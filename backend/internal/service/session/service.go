@@ -2331,28 +2331,31 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 // equivalents; an unrecognized error passes through and surfaces as a 500.
 func toAPIError(err error) error {
 	original := ownership.Own(err, ownership.OwnerHTTP)
-	// An API error was mapped already; mapping it a second time would rewrite
-	// the message it carries.
+	// An API error keeps its cause, which can match a sentinel again; mapping it
+	// a second time would rewrite the message it already carries.
 	if errors.As(original, new(*apierr.Error)) {
 		return original
 	}
-	return ownership.Preserve(original, withAPIOrigin(mapSessionError(original), original))
+	return ownership.Preserve(original, withAPICause(mapSessionError(original), original))
 }
 
-// withAPIOrigin keeps the failure behind an API error that a mapping built
-// from it, so crash reports show where the failure began and not only where
-// it was translated. The response, error matching and report grouping are
-// unchanged (see apierr.WithOrigin).
-func withAPIOrigin(mapped, origin error) error {
+// withAPICause keeps the failure behind an API error that a mapping built from
+// it, so crash reports show where the failure began and not only where it was
+// translated. The response is unchanged: the envelope renders only the code
+// and message. A shared package-level API error is copied, never modified.
+func withAPICause(mapped, cause error) error {
 	var api *apierr.Error
-	if origin == nil || !errors.As(mapped, &api) || api.Cause != nil || api.ReportOrigin() != nil {
+	if !errors.As(mapped, &api) || api.Cause != nil || cause == nil {
 		return mapped
 	}
-	// A failure that already holds an API error was passed through, not mapped.
-	if errors.As(origin, new(*apierr.Error)) {
+	// A cause that already holds an API error was passed through, not mapped.
+	var inner *apierr.Error
+	if errors.As(cause, &inner) {
 		return mapped
 	}
-	return api.WithOrigin(origin)
+	withCause := *api
+	withCause.Cause = cause
+	return &withCause
 }
 
 func mapSessionError(err error) error {
@@ -2629,7 +2632,7 @@ func projectNotARepoError(err error) error {
 // preflight) still win via toAPIError. Already-mapped *apierr.Error values are
 // returned as-is so emitSpawnFailed can classify raw or pre-mapped errors.
 func toSpawnAPIError(err error) error {
-	return withAPIOrigin(mapSpawnError(err), err)
+	return withAPICause(mapSpawnError(err), err)
 }
 
 func mapSpawnError(err error) error {
@@ -2646,7 +2649,7 @@ func mapSpawnError(err error) error {
 	if errors.As(err, &already) {
 		return already
 	}
-	if mapped := toAPIError(err); !errors.Is(mapped, err) {
+	if mapped := toAPIError(err); errors.As(mapped, new(*apierr.Error)) {
 		return mapped
 	}
 	// A failed Setup step already explains itself; the spawn stage prefix is noise.
