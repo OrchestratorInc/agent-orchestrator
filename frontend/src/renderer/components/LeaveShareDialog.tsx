@@ -56,9 +56,10 @@ function LeaveShareDialogBody({ target, onClose }: { target: LeaveShareTarget; o
 		const projectGone = !lists.some(([, workspaces]) => workspaces && withoutLeftShare(workspaces, target)
 			.some((workspace) => workspace.id === target.projectId && workspace.cloudOrgId === target.orgId));
 		const onProject = route.projectId === target.projectId;
+		// A left project's pages go too, even if a refresh already dropped its sessions from the lists.
 		const viewing = !route.hostId && (
 			(route.sessionId !== undefined && left.has(route.sessionId)) ||
-			(onProject && route.sessionId === undefined && projectGone)
+			(onProject && (target.kind === "project" || (route.sessionId === undefined && projectGone)))
 		);
 		if (viewing) {
 			try {

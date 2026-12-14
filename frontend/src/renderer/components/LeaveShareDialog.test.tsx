@@ -92,6 +92,20 @@ describe("LeaveShareDialog", () => {
 		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/", replace: true });
 	});
 
+	it("leaves the page of a left project's session even when a refresh already dropped it from the lists", async () => {
+		mocks.params = { projectId: "proj-1", sessionId: "s-1" };
+		mount(projectTarget, [other]);
+		await userEvent.click(screen.getByRole("button", { name: "Leave" }));
+		await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: "/", replace: true }));
+	});
+
+	it("leaves the page of a left session even when a refresh already dropped it from the lists", async () => {
+		mocks.params = { sessionId: "s-1" };
+		mount({ kind: "session", orgId: "org-2", projectId: "proj-1", sessionId: "s-1", name: "s-1" }, [other]);
+		await userEvent.click(screen.getByRole("button", { name: "Leave" }));
+		await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: "/", replace: true }));
+	});
+
 	it("leaves one session of a project shared as a whole: the project stays, and its board replaces the session", async () => {
 		mocks.params = { projectId: "proj-1", sessionId: "s-1" };
 		const queryClient = mount({ kind: "session", orgId: "org-2", projectId: "proj-1", sessionId: "s-1", name: "s-1" });
