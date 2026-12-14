@@ -341,4 +341,53 @@ describe("CloudDesktopPanel", () => {
 			unsubscribe();
 		}
 	});
+
+	it("requests a refresh when the initial keyframe arrives before the canvas mounts", async () => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: true, available: true }) });
+		vi.stubGlobal("fetch", fetchMock);
+
+		const makeKeyframe = () => {
+			const buf = new ArrayBuffer(24);
+			const view = new DataView(buf);
+			view.setUint32(0, 0x414f4446, false);
+			view.setUint32(4, 1, false);
+			view.setUint16(8, 0, false);
+			view.setUint16(10, 0, false);
+			view.setUint16(12, 1280, false);
+			view.setUint16(14, 800, false);
+			view.setUint16(16, 1280, false);
+			view.setUint16(18, 800, false);
+			return buf;
+		};
+
+		class EarlyFrameWebSocket extends FakeWebSocket {
+			constructor(url: string) {
+				super(url);
+				queueMicrotask(() => {
+					this.onmessage?.({ data: makeKeyframe() });
+				});
+			}
+		}
+
+		const origCreateImageBitmap = globalThis.createImageBitmap;
+		vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ close: vi.fn() } as unknown as ImageBitmap)));
+		vi.stubGlobal("WebSocket", EarlyFrameWebSocket as unknown as typeof WebSocket);
+
+		try {
+			render(
+				<TooltipProvider>
+					<CloudDesktopPanel baseUrl="https://cloud.example.test" isActive orgId="org-1" sessionId="ses-early-frame" />
+				</TooltipProvider>,
+			);
+
+			await screen.findByTestId("cloud-desktop-canvas");
+			const ws = FakeWebSocket.instances[0]!;
+			await waitFor(() => {
+				expect(ws.sent.some((raw) => JSON.parse(raw).type === "refresh")).toBe(true);
+			});
+		} finally {
+			vi.stubGlobal("createImageBitmap", origCreateImageBitmap);
+		}
+	});
 });

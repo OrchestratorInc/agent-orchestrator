@@ -46,7 +46,7 @@ const DEFAULT_ROUTE_TIMEOUTS_MS: Record<"stats" | "start" | "screenshot" | "v/de
 	"v/desktop": 10_000,
 };
 const STRIP_REQUEST_HEADERS = new Set(["host", "origin", "cookie", "authorization", "proxy-authorization", "x-ao-desktop-role", ...HOP_BY_HOP_HEADERS]);
-const STRIP_RESPONSE_HEADERS = new Set([...HOP_BY_HOP_HEADERS, "set-cookie"]);
+const STRIP_RESPONSE_HEADERS = new Set([...HOP_BY_HOP_HEADERS, "set-cookie", "access-control-allow-origin", "access-control-allow-credentials"]);
 
 function cpDesktopUrl(target: SessionTarget, tail: string, search = ""): URL {
 	const basePath = target.base.pathname.replace(/\/+$/, "");
@@ -151,10 +151,11 @@ export function createCloudDesktopProxy(
 
 			proxied = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, { method: req.method, headers }, (upstream) => {
 				const status = upstream.statusCode ?? 502;
-				const out: OutgoingHttpHeaders = { "access-control-allow-origin": "*" };
+				const out: OutgoingHttpHeaders = {};
 				for (const [name, value] of Object.entries(upstream.headers)) {
 					if (!STRIP_RESPONSE_HEADERS.has(name.toLowerCase())) out[name] = value;
 				}
+				out["access-control-allow-origin"] = "*";
 				res.writeHead(status, out);
 				upstream.once("end", clearDeadline);
 				upstream.once("close", clearDeadline);

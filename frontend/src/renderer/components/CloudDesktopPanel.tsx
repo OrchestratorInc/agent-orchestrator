@@ -138,6 +138,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 	const addDesktopAnnotationToChat = useAddDesktopAnnotationToChat(sessionId);
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
 	const canvasInitializedRef = useRef(false);
+	const needsRefreshRef = useRef(false);
 	const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
 	const commentInputRef = useRef<HTMLTextAreaElement | null>(null);
 	const wsRef = useRef<WebSocket | null>(null);
@@ -168,6 +169,13 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			canvasInitializedRef.current = true;
 			node.width = dimensionsRef.current.width;
 			node.height = dimensionsRef.current.height;
+			if (needsRefreshRef.current) {
+				needsRefreshRef.current = false;
+				const ws = wsRef.current;
+				if (ws && ws.readyState === WebSocket.OPEN) {
+					ws.send(JSON.stringify({ type: "refresh" }));
+				}
+			}
 		}
 	}, []);
 
@@ -215,6 +223,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 
 	const connectStream = useCallback((wsUrl: string) => {
 		closeSocket();
+		needsRefreshRef.current = false;
 		setStatus("connecting");
 		setErrorText(null);
 		framesThisSecRef.current = 0;
@@ -288,6 +297,9 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 						setDimensions({ width: fullW, height: fullH });
 					}
 					canvas.getContext("2d")?.drawImage(bitmap, x, y, w, h);
+					needsRefreshRef.current = false;
+				} else if (!canvas && fullW > 0 && fullH > 0) {
+					needsRefreshRef.current = true;
 				}
 				bitmap?.close();
 				framesThisSecRef.current += 1;
@@ -845,7 +857,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 											<MoreHorizontal aria-hidden="true" className="size-icon-sm" />
 										</Button>
 									</PopoverTrigger>
-									<PopoverContent align="end" className="w-60 p-1.5" data-testid="cloud-desktop-controls-menu">
+									<PopoverContent align="end" className="w-60" data-testid="cloud-desktop-controls-menu">
 										<div className="flex flex-col gap-0.5">
 											<div className="flex items-center justify-between gap-2 rounded-sm px-2 py-1.5">
 												<div className="flex items-center gap-2.5">

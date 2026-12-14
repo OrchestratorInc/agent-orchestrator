@@ -30,7 +30,11 @@ describe("createCloudDesktopProxy", () => {
 				if (req.url.includes("ses-hang")) {
 					return;
 				}
-				res.writeHead(200, { "content-type": "application/json" });
+				res.writeHead(200, {
+					"content-type": "application/json",
+					"access-control-allow-origin": "https://app.example.test",
+					"access-control-allow-credentials": "true",
+				});
 				res.end(JSON.stringify({ running: true, width: 1280, height: 800 }));
 				return;
 			}
@@ -66,6 +70,8 @@ describe("createCloudDesktopProxy", () => {
 
 			const statsRes = await fetch(`${endpoint!.httpUrl}/stats`);
 			expect(statsRes.status).toBe(200);
+			expect(statsRes.headers.get("access-control-allow-origin")).toBe("*");
+			expect(statsRes.headers.get("access-control-allow-credentials")).toBeNull();
 			expect(await statsRes.json()).toEqual({ running: true, width: 1280, height: 800 });
 			expect(lastAuthHeader).toBe("Bearer cloud-bearer-secret");
 			expect(lastPath).toBe("/api/cloud/v1/orgs/org-1/sessions/ses-1/desktop/stats");
