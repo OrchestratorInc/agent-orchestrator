@@ -819,12 +819,7 @@ export interface CloudCpClient {
 	 * answers 404.
 	 */
 	leaveSharedProject(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<void>;
-	/**
-	 * Leaves one session shared with the caller, on its own or as part of its
-	 * whole project, as {@link leaveSharedProject} does a project. The project
-	 * stays the caller's, with its other sessions. A control plane from before
-	 * leaving one session of a whole project answers 403 for such a session.
-	 */
+	/** Leaves one shared session, even one reached through its whole project; the project stays. */
 	leaveSharedSession(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<void>;
 	/** The workspace's teams. */
 	listTeams(orgId: string, options?: CloudCpRequestOptions): Promise<{ teams: CloudCpTeam[] }>;
@@ -837,11 +832,7 @@ export interface CloudCpClient {
 	updateTeamMember(orgId: string, teamId: string, memberId: string, role: "owner" | "member", options?: CloudCpRequestOptions): Promise<CloudCpTeamDetail>;
 	removeTeamMember(orgId: string, teamId: string, memberId: string, options?: CloudCpRequestOptions): Promise<void>;
 	teamMemberImpact(orgId: string, teamId: string, memberId: string, options?: CloudCpRequestOptions): Promise<CloudCpTeamImpact>;
-	/**
-	 * Gives a person in the team back every project and session of the team's
-	 * they left while staying in it, and tells them. Only the team's owners
-	 * and workspace admins may (403 otherwise). Answers with the team.
-	 */
+	/** Restores what a team member left of the team's shares; team managers only (403 otherwise). */
 	reinviteTeamMember(orgId: string, teamId: string, memberId: string, options?: CloudCpRequestOptions): Promise<CloudCpTeamDetail>;
 	/** The teams the caller is in, in every workspace. */
 	listMyTeams(options?: CloudCpRequestOptions): Promise<{ teams: CloudCpTeam[] }>;

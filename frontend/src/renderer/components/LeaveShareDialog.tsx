@@ -50,12 +50,7 @@ function LeaveShareDialogBody({ target, onClose }: { target: LeaveShareTarget; o
 	async function finish() {
 		const { showGlobalToast } = useUiStore.getState();
 		onClose();
-		// Leave a page that shows what was left before it goes from the lists,
-		// so nothing renders a project or session that is gone: a session left,
-		// or a project that leaves the list (left as a whole, or its last
-		// shared session left). A session left of a project that stays goes
-		// back to the project's board; anything else goes home. Replace, so
-		// Back does not return to it either.
+		// Navigate off the left item before the lists drop it; replace so Back can't return.
 		const lists = sharedLists();
 		const left = new Set(lists.flatMap(([, workspaces]) => [...sessionsLeftBy(workspaces ?? [], target)]));
 		const projectGone = !lists.some(([, workspaces]) => workspaces && withoutLeftShare(workspaces, target)
