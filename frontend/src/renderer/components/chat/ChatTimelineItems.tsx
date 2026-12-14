@@ -575,7 +575,9 @@ export function CompactionMarker({ activity }: { activity: ConversationActivity 
 		? t("chat.compaction.running")
 		: failed
 			? t("chat.compaction.failed")
-			: t("chat.compaction.done");
+			: activity.detail?.restartsFromSummary
+				? t("chat.compaction.restarted")
+				: t("chat.compaction.done");
 	const detail = running
 		? undefined
 		: failed
