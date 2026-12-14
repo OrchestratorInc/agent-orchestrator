@@ -67,6 +67,9 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 	const panel = useCenterPanelBox();
 	const notice = useHarnessUpdateNoticeRect();
 	const [hovered, setHovered] = useState(false);
+	// Keyboard focus inside the deck holds the timers as hover does, so a focused
+	// action never disappears while it is being read.
+	const [focused, setFocused] = useState(false);
 	const [expanded, setExpanded] = useState(false);
 	const [heights, setHeights] = useState<Record<string, number>>({});
 	const deckRef = useRef<HTMLElement>(null);
@@ -75,7 +78,7 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 	// Newest first.
 	const ordered = items.slice().reverse();
 	const open = expanded && ordered.length > 1;
-	const paused = hovered || open;
+	const paused = hovered || focused || open;
 	const onPausedChangeRef = useRef(onPausedChange);
 	onPausedChangeRef.current = onPausedChange;
 	useEffect(() => onPausedChangeRef.current?.(paused), [paused]);
@@ -126,8 +129,11 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 					setHovered(false);
 					setExpanded(false);
 				}}
+				onFocus={() => setFocused(true)}
 				onBlur={(event) => {
-					if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setExpanded(false);
+					if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+					setFocused(false);
+					setExpanded(false);
 				}}
 				// Closed, a click (or Enter on the front card) opens the deck instead
 				// of the card; × still clears the front card.

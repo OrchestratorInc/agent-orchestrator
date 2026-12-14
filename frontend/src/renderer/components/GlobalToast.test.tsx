@@ -159,6 +159,22 @@ describe("GlobalToast", () => {
 		expect(screen.getByText("Broken")).toBeInTheDocument();
 	});
 
+	it("pauses auto-dismiss while keyboard focus is inside the deck", () => {
+		vi.useFakeTimers();
+		useUiStore.getState().showGlobalToast("Plain");
+		render(<GlobalToast />);
+
+		const button = deck().querySelector("button");
+		expect(button).not.toBeNull();
+		act(() => { button!.focus(); });
+		act(() => { vi.advanceTimersByTime(10_000); });
+		expect(screen.getByText("Plain")).toBeInTheDocument();
+
+		act(() => { button!.blur(); });
+		act(() => { vi.advanceTimersByTime(10_000); });
+		expect(screen.queryByText("Plain")).not.toBeInTheDocument();
+	});
+
 	it("holds auto-dismiss while the window is hidden", () => {
 		vi.useFakeTimers();
 		const setVisibility = (state: DocumentVisibilityState) => {
