@@ -322,7 +322,9 @@ function SessionFileExplorerContent({
 	// already holds text.
 	const toolbarRow = !isMaximized && Boolean(filesTopbarHost?.hasAttribute("data-files-toolbar-row"));
 	const setFilterValue = (value: string) => { setFilter(value); filtersBySource.current.set(filterKey, value); };
-	const filterShown = !toolbarRow || filterOpen || filter !== "";
+	// The Files tab's row holds little else, so its filter stays open, at the row's start.
+	const filterPinned = toolbarRow && mode === "files";
+	const filterShown = !toolbarRow || filterPinned || filterOpen || filter !== "";
 	// Escape unmounts the focused field; focus moves to the search button that replaces it.
 	const filterButtonRef = useRef<HTMLButtonElement>(null);
 	const refocusFilterButton = useRef(false);
@@ -332,18 +334,18 @@ function SessionFileExplorerContent({
 		filterButtonRef.current?.focus();
 	}, [filterShown]);
 	const filterField = (
-		<label className={cn("relative min-w-0", toolbarRow ? "w-52 shrink" : filesTopbarHost ? "files-popout-titlebar__filter block w-full" : "w-64 shrink")}>
+		<label className={cn("relative min-w-0", filterPinned ? "ml-1 w-52 shrink" : toolbarRow ? "w-52 shrink" : filesTopbarHost ? "files-popout-titlebar__filter block w-full" : "w-64 shrink")}>
 			<Search className="pointer-events-none absolute left-2.5 top-1/2 size-icon-sm -translate-y-1/2 text-passive" />
 			<Input
 				aria-label={t("files.explorer.filter")}
-				autoFocus={toolbarRow && filterOpen}
+				autoFocus={toolbarRow && filterOpen && !filterPinned}
 				className={cn("inspector-field-input pl-8", toolbarRow && "h-control-sm! text-xs!")}
-				onBlur={toolbarRow ? () => setFilterOpen(false) : undefined}
+				onBlur={toolbarRow && !filterPinned ? () => setFilterOpen(false) : undefined}
 				onChange={(event) => setFilterValue(event.target.value)}
 				onKeyDown={toolbarRow ? (event) => {
 					if (event.key !== "Escape") return;
 					event.stopPropagation();
-					refocusFilterButton.current = true;
+					refocusFilterButton.current = !filterPinned;
 					setFilterValue("");
 					setFilterOpen(false);
 				} : undefined}
@@ -401,8 +403,11 @@ function SessionFileExplorerContent({
 			<TooltipContent side="bottom">{t(reviewAllCollapsed ? "files.expandAll" : "files.collapseAll")}</TooltipContent>
 		</Tooltip>
 	) : null;
+	// The Changes tab's row has room for the layout as a button of its own, so its menu drops the pair.
+	const layoutInRow = mode === "changes";
 	const viewMenu = prView ? (showLayout ? (
 		<>
+		{layoutInRow ? layoutToggle : null}
 		<DropdownMenu>
 			<Tooltip>
 				{/* A closing menu hands focus back here, and a tooltip that opens on
@@ -417,11 +422,15 @@ function SessionFileExplorerContent({
 				<TooltipContent side="bottom">{t("files.viewOptions")}</TooltipContent>
 			</Tooltip>
 			<DropdownMenuContent align="end" className="min-w-56">
-				<DropdownMenuRadioGroup onValueChange={(value) => setLayout(value === "split")} value={split ? "split" : "unified"}>
-					<DropdownMenuRadioItem className="gap-2" value="unified"><Rows3 aria-hidden="true" className="size-icon-sm text-passive" />{t("files.layoutUnified")}</DropdownMenuRadioItem>
-					<DropdownMenuRadioItem className="gap-2" value="split"><Columns2 aria-hidden="true" className="size-icon-sm text-passive" />{t("files.layoutSplit")}</DropdownMenuRadioItem>
-				</DropdownMenuRadioGroup>
-				<DropdownMenuSeparator />
+				{layoutInRow ? null : (
+					<>
+						<DropdownMenuRadioGroup onValueChange={(value) => setLayout(value === "split")} value={split ? "split" : "unified"}>
+							<DropdownMenuRadioItem className="gap-2" value="unified"><Rows3 aria-hidden="true" className="size-icon-sm text-passive" />{t("files.layoutUnified")}</DropdownMenuRadioItem>
+							<DropdownMenuRadioItem className="gap-2" value="split"><Columns2 aria-hidden="true" className="size-icon-sm text-passive" />{t("files.layoutSplit")}</DropdownMenuRadioItem>
+						</DropdownMenuRadioGroup>
+						<DropdownMenuSeparator />
+					</>
+				)}
 				<DropdownMenuSwitchItem checked={viewOptions.wrap} onCheckedChange={(next) => setDiffViewOption("wrap", next)}>{t("files.wrapLines")}</DropdownMenuSwitchItem>
 				<DropdownMenuSwitchItem checked={viewOptions.words} onCheckedChange={(next) => setDiffViewOption("words", next)}>{t("files.highlightWords")}</DropdownMenuSwitchItem>
 				{showChanges ? <DropdownMenuSwitchItem checked={viewOptions.ignoreWhitespace} onCheckedChange={(next) => setDiffViewOption("ignoreWhitespace", next)}>{t("files.ignoreWhitespace")}</DropdownMenuSwitchItem> : null}
@@ -584,9 +593,10 @@ function SessionFileExplorerContent({
 			{toolbarRow && filesTopbarHost ? createPortal(
 				<div className="@container/files-header flex min-w-0 items-center gap-1" data-telemetry-zone="files.header">
 					{showHeader ? viewTabs : null}
+					{filterPinned ? filterField : null}
 					{showHeader ? pickers : null}
 					<span aria-hidden="true" className="min-w-0 flex-1" />
-					{filterShown ? filterField : filterButton}
+					{filterPinned ? null : filterShown ? filterField : filterButton}
 					{showHeader ? viewControls : null}
 				</div>,
 				filesTopbarHost,

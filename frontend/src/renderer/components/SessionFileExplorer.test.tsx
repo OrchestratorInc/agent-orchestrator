@@ -363,6 +363,57 @@ describe("SessionFileExplorer", () => {
 		actionsHost.remove();
 	});
 
+	it("keeps the Files tab's filter open at the start of the toolbar row", async () => {
+		const rowHost = document.createElement("div");
+		rowHost.setAttribute("data-files-toolbar-row", "");
+		document.body.append(rowHost);
+		renderWithQuery(
+			<FilesTopbarHostContext.Provider value={rowHost}>
+				<SessionFileExplorer mode="files" sessionId="sess-files-row" />
+			</FilesTopbarHostContext.Provider>,
+		);
+
+		expect(await screen.findByTestId("tree-changed-only")).toBeInTheDocument();
+		const filter = screen.getByRole("textbox", { name: "Filter files" });
+		expect(rowHost).toContainElement(filter);
+		expect(filter).not.toHaveFocus();
+		expect(screen.queryByRole("button", { name: "Filter files" })).not.toBeInTheDocument();
+		// First in the row, and Escape clears it without closing it.
+		expect(rowHost.querySelector("label, button")).toBe(filter.closest("label"));
+		await userEvent.type(filter, "src");
+		await userEvent.keyboard("{Escape}");
+		expect(screen.getByRole("textbox", { name: "Filter files" })).toHaveValue("");
+		await userEvent.tab();
+		expect(screen.getByRole("textbox", { name: "Filter files" })).toBeInTheDocument();
+		rowHost.remove();
+	});
+
+	it("gives the Changes tab's row the layout toggle as a button, and leaves it out of View options", async () => {
+		useUiStore.setState({ developerMode: true, prView: true });
+		const rowHost = document.createElement("div");
+		rowHost.setAttribute("data-files-toolbar-row", "");
+		document.body.append(rowHost);
+		renderWithQuery(
+			<FilesTopbarHostContext.Provider value={rowHost}>
+				<SessionFileExplorer mode="changes" sessionId="sess-changes-row" />
+			</FilesTopbarHostContext.Provider>,
+		);
+
+		expect(await screen.findByTestId("review-pane")).toBeInTheDocument();
+		const layout = await screen.findByRole("button", { name: "Split diff view" });
+		expect(rowHost).toContainElement(layout);
+		await userEvent.click(screen.getByRole("button", { name: "View options" }));
+		expect(await screen.findByRole("menuitemcheckbox", { name: "Wrap lines" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: "Unified" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: "Split" })).not.toBeInTheDocument();
+		await userEvent.keyboard("{Escape}");
+		await userEvent.click(layout);
+		expect(screen.getByTestId("review-pane")).toBeInTheDocument();
+		expect(window.localStorage.getItem("ao.files.diffStyle")).toBe("split");
+		useUiStore.setState({ developerMode: false, prView: false });
+		rowHost.remove();
+	});
+
 	it("defaults to the continuous changes review and can switch to the full file tree", async () => {
 		const sessionId = "sess-explorer-2";
 		renderWithQuery(<SessionFileExplorer sessionId={sessionId} />);
