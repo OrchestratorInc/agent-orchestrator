@@ -9580,6 +9580,46 @@ paths:
       summary: Replace one repo's own setup
       tags:
       - projects
+  /api/v1/projects/{id}/routines:
+    get:
+      operationId: listProjectRoutines
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListRoutinesResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List a project's orchestrator routines with their next and last runs
+        (V2)
+      tags:
+      - projects
   /api/v1/projects/{id}/tasks/prepare:
     post:
       operationId: prepareTask
@@ -33727,6 +33767,15 @@ components:
       - runs
       - activeReviewers
       type: object
+    ListRoutinesResponse:
+      properties:
+        routines:
+          items:
+            $ref: '#/components/schemas/RoutineResponse'
+          type: array
+      required:
+      - routines
+      type: object
     ListSessionConnectorsResponse:
       properties:
         connectors:
@@ -34666,6 +34715,8 @@ components:
       type: object
     OrchestratorRoutine:
       properties:
+        catchUp:
+          type: string
         createdAt:
           format: date-time
           type: string
@@ -36658,6 +36709,59 @@ components:
       required:
       - ok
       - sessionId
+      type: object
+    RoutineResponse:
+      properties:
+        catchUp:
+          type: string
+        id:
+          type: string
+        instruction:
+          type: string
+        lastResult:
+          enum:
+          - woke
+          - skipped_unchanged
+          - held_paused
+          - failed
+          - missed
+          type: string
+        lastRunAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        missedCount:
+          format: int64
+          type: integer
+        name:
+          type: string
+        nextRunAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        onlyIfChanged:
+          type: boolean
+        runAs:
+          enum:
+          - worker
+          - orchestrator
+          type: string
+        schedule:
+          type: string
+        scheduleText:
+          type: string
+      required:
+      - id
+      - name
+      - schedule
+      - scheduleText
+      - instruction
+      - runAs
+      - onlyIfChanged
+      - catchUp
+      - missedCount
       type: object
     SaveMediaArtifactRequest:
       properties:

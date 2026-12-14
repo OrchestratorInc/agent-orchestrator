@@ -102,3 +102,41 @@ func TestOrchestratorYAMLAlwaysShowsPausedAndRoutineDefaults(t *testing.T) {
 		t.Fatalf("paused project yaml:\n%s", out)
 	}
 }
+
+func TestRoutineCatchUpWindow(t *testing.T) {
+	for _, ok := range []string{"", "next", "90m", "2h", "168h"} {
+		if err := ValidateRoutineCatchUp(ok); err != nil {
+			t.Fatalf("%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"soon", "10s", "200h", "-1h"} {
+		if err := ValidateRoutineCatchUp(bad); err == nil {
+			t.Fatalf("%q was accepted", bad)
+		}
+	}
+	if d, fixed := (OrchestratorRoutine{CatchUp: "2h"}).CatchUpWindow(); !fixed || d != 2*time.Hour {
+		t.Fatalf("2h window = %v %v", d, fixed)
+	}
+	if _, fixed := (OrchestratorRoutine{}).CatchUpWindow(); fixed {
+		t.Fatal("an empty window should run until the next scheduled time")
+	}
+}
+
+func TestDescribeCron(t *testing.T) {
+	cases := map[string]string{
+		"30 18 * * *":   "Every day at 6:30 pm",
+		"0 9 * * 1-5":   "Weekdays at 9:00 am",
+		"0 9,17 * * *":  "Every day at 9:00 am and 5:00 pm",
+		"15 10 * * mon": "Every Monday at 10:15 am",
+		"0 8 1 * *":     "Monthly on day 1 at 8:00 am",
+		"*/30 * * * *":  "Every 30 minutes",
+		"0 */2 * * *":   "Every 2 hours at :00",
+		"0 9 1-7 * 1":   "0 9 1-7 * 1",
+		"0 9 * 1,6 *":   "0 9 * 1,6 *",
+	}
+	for expr, want := range cases {
+		if got := DescribeCron(expr); got != want {
+			t.Fatalf("DescribeCron(%q) = %q, want %q", expr, got, want)
+		}
+	}
+}

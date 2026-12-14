@@ -47,6 +47,9 @@ func OrchestratorIdentityYAML(project ProjectRecord, repos []WorkspaceRepoRecord
 		onlyIfChanged := r.ChangesOnly()
 		r.OnlyIfChanged = &onlyIfChanged
 		r.RunAs = r.RunAs.WithDefault()
+		if r.CatchUp == "" {
+			r.CatchUp = RoutineCatchUpNext
+		}
 		settings.Routines[i] = r
 	}
 	config, err := jsonAsYAML(settings)

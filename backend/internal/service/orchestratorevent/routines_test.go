@@ -27,7 +27,7 @@ func (f *flow) routineLoop() *HealthLoop {
 
 func (f *flow) at(h *HealthLoop, day, hour, minute int) {
 	f.t.Helper()
-	f.now = time.Date(2026, 12, day, hour, minute, 0, 0, time.UTC)
+	f.now = time.Date(2026, 12, day, hour, minute, 30, 0, time.UTC)
 	f.tick(h)
 }
 
@@ -178,7 +178,7 @@ func TestRoutineRetriesAFailedWakeAndKeepsItsFingerprint(t *testing.T) {
 	f.report(f.session(domain.KindWorker), domain.ReportNeedsInput, "which region?")
 
 	f.delivery.err = errors.New("orchestrator unreachable")
-	f.now = time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	f.now = time.Date(2026, 12, 15, 9, 0, 30, 0, time.UTC)
 	if err := h.Tick(f.ctx); err == nil || !strings.Contains(err.Error(), "orchestrator unreachable") {
 		t.Fatalf("tick error = %v, want the failed delivery", err)
 	}
@@ -192,5 +192,98 @@ func TestRoutineRetriesAFailedWakeAndKeepsItsFingerprint(t *testing.T) {
 	}
 	if got := f.routineRun("rt_brief"); got.LastResult != domain.RoutineRunWoke || got.LastFingerprint == before.LastFingerprint {
 		t.Fatalf("run after retry = %+v, want woke with a new fingerprint", got)
+	}
+}
+
+func (f *flow) addCatchUpRoutine(id, name, schedule, catchUp string) {
+	f.editConfig(func(c *domain.ProjectConfig) {
+		changesOnly := false
+		c.Routines = append(c.Routines, domain.OrchestratorRoutine{
+			ID: id, Name: name, Schedule: schedule, Instruction: "Tell the user it's time to dance", OnlyIfChanged: &changesOnly,
+			RunAs: domain.RoutineRunAsOrchestrator, CatchUp: catchUp, CreatedAt: f.now,
+		})
+	})
+}
+
+func TestRoutineMissedForDaysCatchesUpOnceAndSaysItIsLate(t *testing.T) {
+	f := newFlow(t)
+	f.addCatchUpRoutine("rt_brief", "Morning brief", "0 9 * * *", "")
+	f.at(f.routineLoop(), 14, 9, 0)
+	restarted := f.routineLoop()
+	f.at(restarted, 17, 9, 40)
+	f.at(restarted, 17, 9, 41)
+	wakes := f.routineWakes()
+	if len(wakes) != 2 {
+		t.Fatalf("wakes = %+v, want the first run and one catch-up", f.delivery.sent)
+	}
+	if msg := wakes[1].message; !strings.Contains(msg, "is due late: it was due at 9:00 am and runs late because Orchestrator wasn't running then") {
+		t.Fatalf("catch-up wake = %q, want it marked late", msg)
+	}
+	if got := f.routineRun("rt_brief"); got.LastResult != domain.RoutineRunWoke || got.MissedCount != 2 {
+		t.Fatalf("run = %+v, want woke with the 2 earlier times missed", got)
+	}
+}
+
+func TestReminderPastItsCatchUpWindowIsMissed(t *testing.T) {
+	f := newFlow(t)
+	f.addCatchUpRoutine("rt_dance", "Dance", "30 18 * * *", "2h")
+	h := f.routineLoop()
+	f.at(h, 14, 23, 0)
+	if len(f.delivery.sent) != 0 {
+		t.Fatalf("a 6:30 pm reminder fired at 11 pm: %+v", f.delivery.sent)
+	}
+	if got := f.routineRun("rt_dance"); got.LastResult != domain.RoutineRunMissed || got.MissedCount != 2 {
+		t.Fatalf("run = %+v, want missed, counting the 13th and 14th", got)
+	}
+	f.at(h, 15, 18, 30)
+	if wakes := f.routineWakes(); len(wakes) != 1 || strings.Contains(wakes[0].message, "late") {
+		t.Fatalf("wakes = %+v, want the next day's reminder on time", f.delivery.sent)
+	}
+}
+
+func TestReminderInsideItsCatchUpWindowRunsLate(t *testing.T) {
+	f := newFlow(t)
+	f.addCatchUpRoutine("rt_dance", "Dance", "30 18 * * *", "2h")
+	f.at(f.routineLoop(), 14, 19, 30)
+	wakes := f.routineWakes()
+	if len(wakes) != 1 || !strings.Contains(wakes[0].message, "due at 6:30 pm and runs late") || !strings.Contains(wakes[0].message, "Say it is late") {
+		t.Fatalf("wakes = %+v, want one late reminder", f.delivery.sent)
+	}
+}
+
+func TestRoutineWaitsForTheQuietWindowUnlessTheOrchestratorIsWorking(t *testing.T) {
+	f := newFlow(t)
+	f.addCatchUpRoutine("rt_dance", "Dance", "30 18 * * *", "2h")
+	h := f.routineLoop()
+	f.now = time.Date(2026, 12, 14, 18, 30, 5, 0, time.UTC)
+	f.tick(h)
+	if len(f.delivery.sent) != 0 {
+		t.Fatalf("woke inside the quiet window: %+v", f.delivery.sent)
+	}
+	f.setActivity(f.orchestratorID(), domain.ActivityActive)
+	f.tick(h)
+	if len(f.routineWakes()) != 1 {
+		t.Fatalf("wakes = %+v, want the routine at once while the orchestrator works", f.delivery.sent)
+	}
+}
+
+func TestRoutineStatusesShowScheduleNextRunAndLastResult(t *testing.T) {
+	f := newFlow(t)
+	f.addCatchUpRoutine("rt_dance", "Dance", "30 18 * * *", "2h")
+	f.at(f.routineLoop(), 14, 23, 0)
+	statuses, err := NewRoutineStatuses(f.store, func() time.Time { return f.now }, time.UTC).List(f.ctx, "proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(statuses) != 1 {
+		t.Fatalf("statuses = %+v", statuses)
+	}
+	got := statuses[0]
+	if got.ScheduleText != "Every day at 6:30 pm" || !got.NextRunAt.Equal(time.Date(2026, 12, 15, 18, 30, 0, 0, time.UTC)) ||
+		got.Run.LastResult != domain.RoutineRunMissed || got.Run.MissedCount != 2 {
+		t.Fatalf("status = %+v", got)
+	}
+	if _, err := NewRoutineStatuses(f.store, nil, time.UTC).List(f.ctx, "nope"); err == nil {
+		t.Fatal("an unknown project listed routines")
 	}
 }

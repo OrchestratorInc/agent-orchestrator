@@ -172,6 +172,7 @@ type routineConfig struct {
 	Instruction   string     `json:"instruction"`
 	OnlyIfChanged *bool      `json:"onlyIfChanged,omitempty"`
 	RunAs         string     `json:"runAs,omitempty"`
+	CatchUp       string     `json:"catchUp,omitempty"`
 	CreatedAt     *time.Time `json:"createdAt,omitempty"`
 }
 

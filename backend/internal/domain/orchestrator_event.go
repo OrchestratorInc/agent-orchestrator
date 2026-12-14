@@ -173,6 +173,27 @@ type RoutineDue struct {
 	Name        string    `json:"name"`
 	Instruction string    `json:"instruction"`
 	DueAt       time.Time `json:"dueAt"`
+	// ScheduledFor is DueAt as the user reads it, in the machine's time zone.
+	ScheduledFor string `json:"scheduledFor,omitempty"`
+	// LateBecause is set on a run that starts well after its time: RoutineLateNotRunning or RoutineLatePaused.
+	LateBecause string `json:"lateBecause,omitempty"`
+}
+
+// Why a routine run is late.
+const (
+	RoutineLateNotRunning = "not_running"
+	RoutineLatePaused     = "paused"
+)
+
+// LateText says why a run is late, or "" when it is on time.
+func (r RoutineDue) LateText() string {
+	switch r.LateBecause {
+	case RoutineLatePaused:
+		return "it was due at " + r.ScheduledFor + " and runs late because you were paused"
+	case RoutineLateNotRunning:
+		return "it was due at " + r.ScheduledFor + " and runs late because Orchestrator wasn't running then"
+	}
+	return ""
 }
 
 // ScheduledTickPayload is the payload of a scheduled.tick event: every routine of the project due on one tick.

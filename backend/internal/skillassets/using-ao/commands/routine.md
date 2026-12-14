@@ -6,7 +6,7 @@ brief. Add, change or remove routines only when the user asks.
 ## Syntax
 
 ```text
-ao routine add <project> --name <name> --schedule "<cron>" [--run-as worker|orchestrator] [--only-if-changed=false] <instruction>
+ao routine add <project> --name <name> --schedule "<cron>" [--run-as worker|orchestrator] [--catch-up 2h|next] [--only-if-changed=false] <instruction>
 ao routine list [project] [--json]
 ao routine remove <id> [--project <project>]
 ```
@@ -35,8 +35,17 @@ characters.
 - With `--only-if-changed` (the default) a run is skipped when nothing changed
   since the last run: no new report, no worker's latest report changed, and
   the open follow-ups are the same.
-- A run missed while Orchestrator was off happens once when it starts again,
-  not once per missed time.
+- Runs missed while Orchestrator was off collapse into one catch-up run, not
+  one per missed time, and only inside `--catch-up`: a duration such as `2h`,
+  or `next` (the default) for any time before the next scheduled run. Past
+  the window the run is skipped and recorded as missed. Use about `1h` to `2h`
+  for a reminder tied to a time of day, and `next` for briefs and summaries.
+- A late run says it is late ("due at 6:30 pm, runs late because Orchestrator
+  wasn't running"); pass that on to the user.
+- Like other background wakes, a routine waits 20 seconds after its time while
+  the orchestrator is idle, so wakes that land together go out as one.
+- Routines show in the orchestrator's panel with their schedule, next run and
+  last result.
 - While the project is paused (`ao project set-config <project> --paused true`)
   a due routine waits, and comes once in the message sent on unpause.
 - Changes take effect without restarting the orchestrator.

@@ -437,6 +437,10 @@ func (f *Filter) followUpText(ctx context.Context, projectID domain.ProjectID, p
 func routinesText(routines []domain.RoutineDue) string {
 	lines := make([]string, len(routines))
 	for i, r := range routines {
+		if late := r.LateText(); late != "" {
+			lines[i] = fmt.Sprintf("Routine '%s' is due late: %s. Say it is late when you pass it on. %s", r.Name, late, r.Instruction)
+			continue
+		}
 		lines[i] = fmt.Sprintf("Routine '%s' is due: %s", r.Name, r.Instruction)
 	}
 	return strings.Join(lines, "\n")
