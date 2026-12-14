@@ -64,13 +64,13 @@ function VersionItem({
 				{restoredNote ? <span className="truncate text-caption text-passive">{restoredNote}</span> : null}
 			</span>
 			{/* Who wrote it: the agent's logo, or the user's avatar for a save made in the app. One fixed box keeps both the same size and centre. */}
-			<span className="ml-auto flex size-icon-lg shrink-0 items-center justify-center" title={version.source === "user" ? login || t("artifacts.history.you") : undefined}>
+			<span className="ml-auto flex size-icon-md shrink-0 items-center justify-center" title={version.source === "user" ? login || t("artifacts.history.you") : undefined}>
 				{version.source === "user" ? (
 					login ? (
 						<GithubAvatar className="size-full" login={login} />
 					) : (
 						<span aria-hidden="true" className="flex size-full items-center justify-center rounded-full bg-muted text-muted-foreground">
-							<User className="size-3" />
+							<User className="size-icon-xs" />
 						</span>
 					)
 				) : (

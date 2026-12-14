@@ -25,7 +25,7 @@ export function DockedPanelChip({ active, icon, label, onActivate, onClose }: {
 				title: label,
 				type: "button",
 			}}
-			icon={<span className="inline-flex shrink-0 [&_svg]:size-icon-base">{icon}</span>}
+			icon={<span className="inline-flex shrink-0 [&_svg]:size-icon-md">{icon}</span>}
 			label={label}
 			onClose={onClose}
 		/>

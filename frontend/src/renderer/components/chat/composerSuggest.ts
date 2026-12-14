@@ -12,7 +12,9 @@
  */
 
 import type { ComposerMention } from "../../lib/cloud-mentions";
+import type { ArtifactKind } from "../../types/workspace";
 import type { ChatSkill } from "../../types/conversation";
+import type { ComposerFeature, ComposerFeatureId } from "./composerFeatures";
 
 /** What kind of thing the caret is currently completing. */
 export type TriggerKind = "skill" | "file";
@@ -143,6 +145,64 @@ export interface Suggestion {
 	section?: string;
 	/** A person or team: picking it makes a mention chip instead of inserting `value`. */
 	mention?: ComposerMention;
+	/** A session or pull request: picking it makes its chip instead of inserting `value`. */
+	reference?: ComposerReference;
+	/**
+	 * Opens this level of the menu in place: a group, a plugin's skills or a
+	 * folder. A folder still inserts `value` on Enter; the others only open.
+	 */
+	opens?: MenuLevel;
+	/** The level's first row, which goes back to this level. */
+	back?: MenuLevel;
+	/** An Orchestrator feature: picking it inserts this chip. */
+	feature?: ComposerFeature;
+	/** An artifact, by its picker key: picking it attaches the file. */
+	artifact?: string;
+	/** What the row shows before its name, when its kind alone does not say. */
+	icon?: SuggestionIcon;
+}
+
+/** Where the `/` or `@` menu is: [] is its top level, then each opened level's id. */
+export type MenuLevel = readonly string[];
+
+export type SuggestionIcon =
+	| { kind: "feature"; id: ComposerFeatureId }
+	| { kind: "group"; group: "skills" | "plugin" | "files" | "sessions" | "pullRequests" | "artifacts" | "people" }
+	| { kind: "skill" }
+	| { kind: "compact" }
+	| { kind: "agent"; provider: string }
+	| { kind: "artifact"; artifact: { kind: ArtifactKind; path: string } };
+
+/** What a picked session or pull request puts in the message. */
+export type ComposerReference =
+	| { kind: "link"; href: string }
+	| { kind: "session"; href: string; title: string; provider: string };
+
+export interface ComposerSessionCandidate {
+	/** The session's `ao://sessions/...` link. */
+	href: string;
+	title: string;
+	/** The agent running it, for its logo. */
+	provider: string;
+	detail?: string;
+}
+
+export interface ComposerPullRequestCandidate {
+	url: string;
+	number: number;
+	detail?: string;
+	badge?: string;
+}
+
+/** Sessions, pull requests and changed files for the `@` menu, beside files. */
+export interface ComposerReferenceSource {
+	/** Told when `@` is typed, so the changed files are read only once it is used. */
+	onQuery?: () => void;
+	changedPaths?: ReadonlySet<string>;
+	sessions: readonly ComposerSessionCandidate[];
+	pullRequests: readonly ComposerPullRequestCandidate[];
+	/** This session's own agent, for the `/model` row's logo. */
+	provider?: string;
 }
 
 /**
@@ -209,7 +269,7 @@ function titleFromSlug(slug: string): string {
  * name is read as a title, without the `skill:` prefix or a plugin namespace
  * (shown quietly when it matters), so every agent's menu reads alike.
  */
-function skillLabel(skill: ChatSkill): string {
+export function skillLabel(skill: ChatSkill): string {
 	if (skill.displayName && skill.displayName !== skill.name) return skillCommandName(skill.displayName) ?? skill.displayName;
 	const bare = skillCommandName(skill.name) ?? skill.name;
 	// A malformed name such as `plugin:` has nothing after its namespace; show it whole.
@@ -220,7 +280,7 @@ function skillLabel(skill: ChatSkill): string {
  * The namespace in front of a skill's name (`plugin:skill`), if it has one. Shown
  * quietly only when two listed skills would otherwise read the same.
  */
-function skillNamespace(name: string): string | undefined {
+export function skillNamespace(name: string): string | undefined {
 	const id = skillCommandName(name) ?? name;
 	const colon = id.lastIndexOf(":");
 	return colon > 0 ? id.slice(0, colon) : undefined;
@@ -276,11 +336,27 @@ export function rankSkills(skills: readonly ChatSkill[], query: string): Suggest
 	return scored.slice(0, MAX_SUGGESTIONS).map((entry) => entry.suggestion);
 }
 
-function skillDetail(skill: ChatSkill): string | undefined {
+export function skillDetail(skill: ChatSkill): string | undefined {
 	const description = summary(skill.description);
 	const hint = firstLine(skill.inputHint);
 	if (description && hint) return `${description} · ${hint}`;
 	return description || hint;
+}
+
+const FOLDERS = new WeakMap<readonly string[], string[]>();
+
+/** Every folder above the listed paths, each with its trailing slash. */
+function foldersOf(paths: readonly string[]): string[] {
+	let folders = FOLDERS.get(paths);
+	if (!folders) {
+		const seen = new Set<string>();
+		for (const path of paths) {
+			for (let slash = path.indexOf("/"); slash > 0; slash = path.indexOf("/", slash + 1)) seen.add(path.slice(0, slash + 1));
+		}
+		folders = [...seen];
+		FOLDERS.set(paths, folders);
+	}
+	return folders;
 }
 
 /**
@@ -288,11 +364,16 @@ function skillDetail(skill: ChatSkill): string | undefined {
  *
  * The basename is scored ahead of the full path: people search for `ChatComposer`,
  * not for the directories above it. The full path is still matched so a directory
- * fragment narrows the list.
+ * fragment narrows the list. A query with a slash also offers folders, and
+ * `chat/` puts that folder first. Changed files lead their equals and wear a badge.
  */
-export function rankFiles(paths: readonly string[], query: string): Suggestion[] {
+export function rankFiles(
+	paths: readonly string[],
+	query: string,
+	changed?: { paths: ReadonlySet<string>; badge: string },
+): Suggestion[] {
 	const needle = query.trim().toLowerCase();
-	const scored: { suggestion: Suggestion; score: number; path: string }[] = [];
+	const scored: { suggestion: Suggestion; score: number; path: string; changed: boolean }[] = [];
 
 	for (const path of paths) {
 		if (!path) continue;
@@ -308,22 +389,135 @@ export function rankFiles(paths: readonly string[], query: string): Suggestion[]
 		);
 		if (candidates.length === 0) continue;
 
+		const isChanged = Boolean(changed?.paths.has(path));
 		scored.push({
 			score: Math.min(...candidates),
 			path,
+			changed: isChanged,
 			// The row reads as "name, then where it lives", but the value inserted is
 			// always the whole path — the label is never what the agent resolves.
-			suggestion: { value: path, label: base, detail: parent || undefined },
+			suggestion: {
+				value: path,
+				label: base,
+				detail: parent || undefined,
+				...(isChanged ? { badge: changed?.badge } : {}),
+			},
 		});
+	}
+
+	if (needle.includes("/")) {
+		const folderNeedle = needle.replace(/\/+$/, "");
+		for (const path of foldersOf(paths)) {
+			const name = path.slice(0, -1);
+			const slash = name.lastIndexOf("/");
+			const base = slash < 0 ? name : name.slice(slash + 1);
+			const candidates = [score(base, folderNeedle, 0), score(name, folderNeedle, 10)].filter(
+				(value): value is number => value !== null,
+			);
+			if (candidates.length === 0) continue;
+			scored.push({
+				score: Math.min(...candidates),
+				path,
+				changed: false,
+				suggestion: { value: path, label: `${base}/`, detail: slash < 0 ? undefined : name.slice(0, slash) },
+			});
+		}
 	}
 
 	// Shorter paths first among equals: a file at the repo root is more often what
 	// was meant than one buried six directories deep.
 	scored.sort(
 		(a, b) =>
-			a.score - b.score || a.path.length - b.path.length || a.path.localeCompare(b.path),
+			a.score - b.score ||
+			Number(b.changed) - Number(a.changed) ||
+			a.path.length - b.path.length ||
+			a.path.localeCompare(b.path),
 	);
 	return scored.slice(0, MAX_SUGGESTIONS).map((entry) => entry.suggestion);
+}
+
+function rankCandidates<T>(
+	candidates: readonly T[],
+	rank: (candidate: T) => number | null,
+	row: (candidate: T) => Suggestion,
+): Suggestion[] {
+	return candidates
+		.flatMap((candidate, index) => {
+			const rating = rank(candidate);
+			return rating === null ? [] : [{ rating, index, candidate }];
+		})
+		.sort((a, b) => a.rating - b.rating || a.index - b.index)
+		.map((entry) => row(entry.candidate));
+}
+
+function best(...ratings: Array<number | null>): number | null {
+	const found = ratings.filter((value): value is number => value !== null);
+	return found.length > 0 ? Math.min(...found) : null;
+}
+
+/** Rank sessions for an `@` query by title, keeping the given order among equals. */
+function rankSessions(sessions: readonly ComposerSessionCandidate[], query: string): Suggestion[] {
+	const needle = query.trim().toLowerCase();
+	return rankCandidates(
+		sessions,
+		(session) => looseScore(session.title, needle, 0),
+		(session) => ({
+			value: session.href,
+			label: session.title,
+			detail: session.detail,
+			reference: { kind: "session", href: session.href, title: session.title, provider: session.provider },
+		}),
+	);
+}
+
+/** Rank pull requests for an `@` query by number, by `pr`, then by what the row says of them. */
+function rankPullRequests(pullRequests: readonly ComposerPullRequestCandidate[], query: string): Suggestion[] {
+	const needle = query.trim().toLowerCase();
+	return rankCandidates(
+		pullRequests,
+		(pullRequest) =>
+			best(
+				score(`#${pullRequest.number}`, needle, 0),
+				score(String(pullRequest.number), needle, 0),
+				"pr".startsWith(needle) ? 5 : null,
+				needle === "" ? null : looseScore(pullRequest.detail ?? "", needle, 20),
+			),
+		(pullRequest) => ({
+			value: pullRequest.url,
+			label: `#${pullRequest.number}`,
+			detail: pullRequest.detail,
+			badge: pullRequest.badge,
+			reference: { kind: "link", href: pullRequest.url },
+		}),
+	);
+}
+
+/** Rows of each kind shown for a bare `@`, then for a typed query. */
+const REFERENCE_ROWS = {
+	bare: { files: 2, sessions: 2, pullRequests: 1 },
+	typed: { files: 5, sessions: 3, pullRequests: 3 },
+} as const;
+
+/**
+ * The `@` menu with sessions and pull requests beside files: the top few of each
+ * kind under its own heading, files first so the row Enter takes stays a file.
+ * With no session or pull request to offer the files are returned as they came.
+ */
+export function withReferences(
+	files: Suggestion[],
+	source: ComposerReferenceSource,
+	query: string,
+	sections: { files: string; sessions: string; pullRequests: string },
+): Suggestion[] {
+	const sessions = rankSessions(source.sessions, query);
+	const pullRequests = rankPullRequests(source.pullRequests, query);
+	if (sessions.length === 0 && pullRequests.length === 0) return files;
+	const rows = query.trim() === "" ? REFERENCE_ROWS.bare : REFERENCE_ROWS.typed;
+	return [
+		...files.slice(0, rows.files).map((row) => ({ ...row, section: sections.files })),
+		...sessions.slice(0, rows.sessions).map((row) => ({ ...row, section: sections.sessions })),
+		...pullRequests.slice(0, rows.pullRequests).map((row) => ({ ...row, section: sections.pullRequests })),
+	];
 }
 
 /**

@@ -491,6 +491,44 @@ func TestNotificationStore_CheckConstraintRejectsInvalidStatus(t *testing.T) {
 	}
 }
 
+// A chat's notification also stands for its subagents, so one answer does not close it while another waits.
+func TestNotificationStore_NeedsInputWaitsForEverySubagent(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	create := func(kind domain.SessionKind, parent domain.SessionID, state domain.ActivityState) domain.SessionRecord {
+		rec := sampleRecord("mer")
+		rec.Kind, rec.ParentSessionID, rec.Activity.State = kind, parent, state
+		created, err := s.CreateSession(ctx, rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created
+	}
+	parent := create(domain.KindWorker, "", domain.ActivityIdle)
+	child := create(domain.KindSubagent, parent.ID, domain.ActivityIdle)
+	nested := create(domain.KindSubagent, child.ID, domain.ActivityBlocked)
+	now := time.Now().UTC().Truncate(time.Second)
+	if _, inserted, err := s.CreateNotification(ctx, domain.NotificationRecord{
+		ID: "ask", SessionID: parent.ID, ProjectID: "mer", Type: domain.NotificationNeedsInput, Title: "ask", Status: domain.NotificationUnread, CreatedAt: now,
+	}); err != nil || !inserted {
+		t.Fatalf("inserted=%v err=%v", inserted, err)
+	}
+	if rows, err := s.ResolveSessionNotifications(ctx, parent.ID, domain.NotificationNeedsInput, now); err != nil || len(rows) != 0 {
+		t.Fatalf("resolved = %+v, %v while a nested subagent waits", rows, err)
+	}
+	if rows, err := s.ReconcileResolvedNotifications(ctx, now); err != nil || len(rows) != 0 {
+		t.Fatalf("reconciled = %+v, %v while a nested subagent waits", rows, err)
+	}
+	nested.Activity.State = domain.ActivityActive
+	if err := s.UpdateSession(ctx, nested); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := s.ResolveSessionNotifications(ctx, parent.ID, domain.NotificationNeedsInput, now); err != nil || len(rows) != 1 {
+		t.Fatalf("resolved = %+v, %v, want the answered notification", rows, err)
+	}
+}
+
 // Readiness is more than open/closed. The SCM observer persists PR facts before
 // it asks lifecycle to resolve, so a crash in that window leaves an open PR
 // whose CI (or review, or mergeability) already moved against it. Startup

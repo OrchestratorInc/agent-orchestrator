@@ -68,12 +68,13 @@ func TestBotCreatePostsDefinitionWithAbsoluteRepoPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v stderr=%s", err, stderr)
 	}
+	absWeb, _ := filepath.Abs("/src/web")
 	relAPI, _ := filepath.Abs("rel/api")
 	if body.Name != "Ship" || body.Color != "violet" {
 		t.Fatalf("body = %+v", body)
 	}
-	if len(body.Repos) != 2 || body.Repos[0].Path != "/src/web" || body.Repos[1].Path != relAPI {
-		t.Fatalf("repos = %+v, want /src/web and %s", body.Repos, relAPI)
+	if len(body.Repos) != 2 || body.Repos[0].Path != absWeb || body.Repos[1].Path != relAPI {
+		t.Fatalf("repos = %+v, want %s and %s", body.Repos, absWeb, relAPI)
 	}
 	if body.Settings == nil || body.Settings.Orchestrator.Agent != "claude-code" || body.Settings.Worker.Agent != "codex" {
 		t.Fatalf("settings = %+v", body.Settings)

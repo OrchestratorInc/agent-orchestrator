@@ -75,7 +75,7 @@ export function SharedProjectPanel({ orchestrator, sessions, hostId }: {
 					title={`${title}: ${summary}`}
 				>
 					<span className="relative inline-flex shrink-0">
-						<Users aria-hidden="true" className="size-icon-md" />
+						<Users aria-hidden="true" className="size-icon-sm" />
 						{/* On the icon, so a request waiting on the owner shows when the label compacts away. */}
 						{toApprove ? (
 							<span aria-hidden="true" className="pointer-events-none absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-status-in-review ring-1 ring-background" data-shared-project-pending="" />
@@ -120,7 +120,7 @@ export function SharedProjectPanel({ orchestrator, sessions, hostId }: {
 					))}
 					{elsewhere.length > 0 ? (
 						<section className="flex flex-col gap-1.5 py-1.5" data-shared-project-session={orchestrator.id}>
-							<p className="truncate px-1 text-2xs text-muted-foreground">{t("shareProject.openedInProject")}</p>
+							<p className="truncate px-1 text-caption text-muted-foreground">{t("shareProject.openedInProject")}</p>
 							<PullRequestRows
 								canDecide={!guest}
 								guest={guest}
@@ -158,7 +158,7 @@ function SessionPullRequests({ canDecide, guest, hostId, liveSessionId, openedBy
 	const prs = sessionPRDisplaySummaries(session, scm.data?.prs).filter((pr) => own.has(prDisplayKey(pr)));
 	return (
 		<section className="flex flex-col gap-1.5 py-1.5" data-shared-project-session={session.id}>
-			<p className="truncate px-1 text-2xs text-muted-foreground">
+			<p className="truncate px-1 text-caption text-muted-foreground">
 				{t("shareProject.openedBy", { name: openedBy, session: session.title })}
 			</p>
 			<PullRequestRows
@@ -244,7 +244,7 @@ function PullRequestRows({ canDecide, guest, hostId, liveSessionId, orgId, proje
 							</div>
 						) : null}
 						{request && decision instanceof Error ? (
-							<p role="alert" className="px-1 text-2xs text-error">{decision.message}</p>
+							<p role="alert" className="px-1 text-caption text-error">{decision.message}</p>
 						) : null}
 					</div>
 				);

@@ -1,15 +1,6 @@
 import { useCanGoBack, useRouter } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
-import {
-  ArrowLeft,
-  ArrowRight,
-  Copy,
-  Minus,
-  PanelLeft,
-  Square,
-  X,
-} from "@/components/app-icons";
+import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
 import { useEffect, useState } from "react";
 import { sidebarIsVisible, useUiStore } from "../stores/ui-store";
 import { useCanGoForward } from "./TitlebarNav";
@@ -89,57 +80,6 @@ function TopMenu({
   );
 }
 
-function WindowControls({
-  isMaximized,
-  t,
-}: {
-  isMaximized: boolean;
-  t: TFunction;
-}) {
-  return (
-    <div
-      aria-label={t("titlebar.window")}
-      className="window-titlebar__controls"
-      role="group"
-    >
-      <Pressable
-        aria-label={t("titlebar.minimize")}
-        className="window-titlebar__control"
-        onClick={act("window.minimize")}
-        type="button"
-      >
-        <Minus aria-hidden="true" className="window-titlebar__control-icon" />
-      </Pressable>
-      <Pressable
-        aria-label={t("titlebar.maximize")}
-        className="window-titlebar__control"
-        onClick={act("window.maximize")}
-        type="button"
-      >
-        {isMaximized ? (
-          <Copy
-            aria-hidden="true"
-            className="window-titlebar__control-icon window-titlebar__control-icon--maximize"
-          />
-        ) : (
-          <Square
-            aria-hidden="true"
-            className="window-titlebar__control-icon window-titlebar__control-icon--maximize"
-          />
-        )}
-      </Pressable>
-      <Pressable
-        aria-label={t("titlebar.close")}
-        className="window-titlebar__control window-titlebar__control--close"
-        onClick={act("window.close")}
-        type="button"
-      >
-        <X aria-hidden="true" className="window-titlebar__control-icon" />
-      </Pressable>
-    </div>
-  );
-}
-
 export function WindowTitlebar({ onBack }: { onBack?: () => void }) {
   const { t } = useTranslation();
   // The person's own binding for the shortcuts list, not a fixed Ctrl+/.
@@ -150,23 +90,6 @@ export function WindowTitlebar({ onBack }: { onBack?: () => void }) {
   const canGoBack = useCanGoBack();
   const canGoForward = useCanGoForward();
   const [openMenu, setOpenMenu] = useState<MenuKey | null>(null);
-  const [isMaximized, setIsMaximized] = useState(false);
-
-  useEffect(() => {
-    if (!isWindows) return;
-    let active = true;
-    void window.ao?.window?.isMaximized().then((maximized) => {
-      if (active) setIsMaximized(maximized);
-    });
-    const unsubscribe = window.ao?.window?.onMaximized((maximized) =>
-      setIsMaximized(maximized),
-    );
-    return () => {
-      active = false;
-      unsubscribe?.();
-    };
-  }, []);
-
   // Tell main when a non-browser shell surface is used. BrowserPanel reports
   // its own interactions separately; the titlebar menu intentionally preserves
   // the previous target so its actions still apply to the underlying panel.
@@ -311,8 +234,6 @@ export function WindowTitlebar({ onBack }: { onBack?: () => void }) {
           </DropdownMenuItem>
         </TopMenu>
       </nav>
-      <div className="window-titlebar__spacer" />
-      <WindowControls isMaximized={isMaximized} t={t} />
     </header>
   );
 }

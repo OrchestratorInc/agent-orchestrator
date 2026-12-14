@@ -293,7 +293,7 @@ export function CloudProjectCoderSettings({ project }: { project: CloudCpProject
 				)
 			) : templateRequired ? (
 				<span className="settings-row-value flex items-center gap-1.5 text-error" role="alert">
-					<TriangleAlert className="size-4 shrink-0" aria-hidden="true" />
+					<TriangleAlert className="size-icon-md shrink-0" aria-hidden="true" />
 					{t("settings.project.coderTemplateMissing")}
 				</span>
 			) : (
@@ -469,7 +469,7 @@ function CloudAgentPicker({ role, draft, value, disabled, onChange }: ProjectAge
 	const { t } = useTranslation();
 	// Show the agent a reviewer actually runs with when none is chosen.
 	const shown = value || (role === "reviewer" ? defaultReviewerHarness(draft.workerAgent, true) : "");
-	const agents = CLOUD_AGENT_PROVIDERS.map((agent) => ({ value: agent, label: agentLabel(agent), icon: <AgentAvatar provider={agent} className="size-icon-lg" decorative /> }));
+	const agents = CLOUD_AGENT_PROVIDERS.map((agent) => ({ value: agent, label: agentLabel(agent), icon: <AgentAvatar provider={agent} className="size-icon-md" decorative /> }));
 	const label = role === "orchestrator" ? t("settings.project.defaultOrchestrator") : role === "worker" ? t("settings.project.defaultWorker") : `${t(`settings.models.${role}Role`)} ${t("settings.project.agent").toLocaleLowerCase()}`;
 	return <SettingsOptionMenu aria-label={label}
 		disabled={disabled} value={shown} placeholder={t("settings.cloudProject.sessionSelection")}

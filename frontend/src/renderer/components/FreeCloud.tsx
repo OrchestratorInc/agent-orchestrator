@@ -57,7 +57,7 @@ export function FreeCloudChip({ session }: { session: Pick<WorkspaceSession, "cl
 				<span className="inline-flex min-w-0 shrink" style={noDragStyle}>
 					{/* Quiet metadata, drawn like the owner tag beside it (SessionOwnerTag). */}
 					<span
-						className="inline-flex min-w-0 max-w-full items-center rounded-full bg-muted px-2 py-0.5 text-2xs font-medium tabular-nums text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+						className="inline-flex min-w-0 max-w-full items-center rounded-full bg-muted px-2 py-0.5 text-caption font-medium tabular-nums text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 						data-testid="free-cloud-chip"
 						data-free-cloud-minutes-left={freeCloud.minutesLeft}
 						tabIndex={0}

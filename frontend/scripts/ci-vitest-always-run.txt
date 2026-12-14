@@ -33,3 +33,4 @@ src/renderer/components/chat/comment-design.test.tsx
 src/renderer/components/chat/ActivityRows.test.tsx
 vite.renderer.config.test.ts
 scripts/release-telemetry.test.ts
+src/renderer/design-system-guard.test.ts

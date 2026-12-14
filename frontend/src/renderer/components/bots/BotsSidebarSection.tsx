@@ -108,7 +108,7 @@ function BotsSection({ renderHeader }: { renderHeader: (props: BotsSectionHeader
 										variant="quiet"
 										data-telemetry-id="sidebar.new_bot"
 										aria-label={t("bots.palette.new")}
-										className="sidebar-icon-action [&_svg]:size-icon-md"
+										className="sidebar-icon-action [&_svg]:size-icon-sm"
 										onClick={() => void start()}
 										type="button"
 									>
@@ -214,7 +214,7 @@ function LiveBotRow({ bot, active }: { bot: Bot; active: boolean }) {
 										variant="quiet"
 										data-telemetry-id="sidebar.bot_menu"
 										aria-label={t("bots.sidebar.actions", { name: bot.name })}
-										className="sidebar-icon-action [&_svg]:size-icon-md"
+										className="sidebar-icon-action [&_svg]:size-icon-sm"
 										type="button"
 									>
 										<MoreVertical aria-hidden="true" />

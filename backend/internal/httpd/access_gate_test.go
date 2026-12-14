@@ -318,6 +318,11 @@ func TestRealRouterGatesTokensAndServesWhoami(t *testing.T) {
 	if w := call(http.MethodGet, "/api/v1/sessions/x/workspace/file?path=.env", secret); w.Code != 403 {
 		t.Errorf("a route outside the catalog: status %d, want 403", w.Code)
 	}
+	for _, route := range [][2]string{{http.MethodGet, "/api/v1/computer-use/lent/tools"}, {http.MethodPost, "/api/v1/computer-use/lent/call?hostId=h"}} {
+		if w := call(route[0], route[1], secret); w.Code != 403 {
+			t.Errorf("a token on %s %s: status %d, want 403", route[0], route[1], w.Code)
+		}
+	}
 	if w := call(http.MethodGet, "/mux", secret); w.Code != 403 && w.Code != 404 {
 		t.Errorf("the terminal socket: status %d, want 403 or 404", w.Code)
 	}
@@ -538,6 +543,7 @@ func (f *fakeWebhooks) Config() (webhook.Config, bool, error) { return f.saved, 
 func (f *fakeWebhooks) Save(c webhook.Config) error           { f.saved = c; return nil }
 func (f *fakeWebhooks) Remove() error                         { f.saved = webhook.Config{}; return nil }
 func (f *fakeWebhooks) Test(context.Context) (int, error)     { return http.StatusOK, nil }
+func (f *fakeWebhooks) SaveBot(string, webhook.Config) error  { return nil }
 
 func TestWebhookRoutesServeTheUserAndAManageToken(t *testing.T) {
 	registry, err := access.LoadRegistry(access.TokensPath(t.TempDir()))

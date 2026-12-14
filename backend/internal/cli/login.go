@@ -67,8 +67,8 @@ type cliLogin struct {
 }
 
 var (
-	errNotSignedIn   = errors.New("not signed in; run `ao login`")
-	errSignInExpired = errors.New("your sign-in expired; run `ao login`")
+	errNotSignedIn   = hintedError{errors.New("not signed in"), "run `ao login`"}
+	errSignInExpired = hintedError{errors.New("your sign-in expired"), "run `ao login`"}
 )
 
 // errTunnelNotReady means the wait ran out before the daemon reported an
@@ -106,15 +106,15 @@ func newLoginCommand(ctx *commandContext) *cobra.Command {
 			"Signing in does not add this machine to your account; `ao remote on` does.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return ctx.runLogin(cmd.Context(), cmd.OutOrStdout(), !noQR)
+			return ctx.runLogin(cmd, !noQR)
 		},
 	}
 	cmd.Flags().BoolVar(&noQR, "no-qr", false, "Do not print a QR code for the sign-in link")
-	return cmd
+	return markJSON(cmd)
 }
 
-func newLogoutCommand(*commandContext) *cobra.Command {
-	return &cobra.Command{
+func newLogoutCommand(ctx *commandContext) *cobra.Command {
+	return markJSON(&cobra.Command{
 		Use:   "logout",
 		Short: "Forget this machine's sign-in to your Orchestrator account",
 		Args:  noArgs,
@@ -132,10 +132,9 @@ func newLogoutCommand(*commandContext) *cobra.Command {
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), "Signed out. If this machine is on your account, it stays there; `ao remote devices revoke` removes it.")
-			return err
+			return ctx.printResult(cmd.OutOrStdout(), map[string]bool{"signedOut": true}, "Signed out. If this machine is on your account, it stays there; `ao remote devices revoke` removes it.")
 		},
-	}
+	})
 }
 
 type accountLink struct {
@@ -144,12 +143,14 @@ type accountLink struct {
 	directory accountHostDirectory
 }
 
-func (c *commandContext) runLogin(ctx context.Context, out io.Writer, showQR bool) error {
-	if _, err := c.signIn(ctx, out, showQR); err != nil {
+func (c *commandContext) runLogin(cmd *cobra.Command, showQR bool) error {
+	ctx := cmd.Context()
+	account, err := c.signIn(ctx, c.humanOut(cmd), showQR)
+	if err != nil {
 		return err
 	}
 	var status remoteHostStatus
-	err := c.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status)
+	err = c.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status)
 	if err != nil && !errors.Is(err, errDaemonNotRunning) {
 		return remoteHostDaemonError(err)
 	}
@@ -157,8 +158,7 @@ func (c *commandContext) runLogin(ctx context.Context, out io.Writer, showQR boo
 	if err == nil && (!status.Enabled || !status.AccountLinked || status.AccountLinkRefused) {
 		hint += " To reach this machine from your other devices too, run `ao remote on`."
 	}
-	_, err = fmt.Fprintln(out, hint)
-	return err
+	return c.printResult(cmd.OutOrStdout(), map[string]any{"signedIn": true, "email": account.session.User.Email, "hosts": len(account.directory.Hosts)}, hint)
 }
 
 func (c *commandContext) signIn(ctx context.Context, out io.Writer, showQR bool) (accountLink, error) {

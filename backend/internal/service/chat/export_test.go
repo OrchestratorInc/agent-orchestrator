@@ -36,6 +36,14 @@ func SetDeltaFlushInterval(interval time.Duration) (restore func()) {
 // DeltaRunMaxBytes is the most delta text one batched write carries.
 const DeltaRunMaxBytes = deltaRunMaxBytes
 
+// SetChatWakeLimit shortens one wake attempt for tests and returns a restore
+// function.
+func SetChatWakeLimit(limit time.Duration) (restore func()) {
+	previous := chatWakeLimit
+	chatWakeLimit = limit
+	return func() { chatWakeLimit = previous }
+}
+
 func SetForcedHandoffInterruptLimit(limit time.Duration) (restore func()) {
 	previous := forcedHandoffInterruptLimit
 	forcedHandoffInterruptLimit = limit
