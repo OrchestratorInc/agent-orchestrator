@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -37,17 +36,17 @@ func (s *Service) SetAgentChoiceRecorder(recorder AgentChoiceRecorder) {
 	s.agentChoices = recorder
 }
 
-// RuntimeEnvAugmenter adds the per-agent runtime environment (an AO-saved
-// Claude setup token, an isolated profile) a launch of that agent carries. A
-// switch needs it for the target, because it starts from the source's launch.
-type RuntimeEnvAugmenter interface {
-	AugmentAgentRuntimeEnv(domain.AgentHarness, map[string]string)
+// TargetEnvPreparer builds the launch environment of a chat as the given agent
+// would start it: that agent's endpoint and credential policy, then its own
+// runtime environment (an AO-saved Claude setup token). A switch needs it
+// because the source's prepared environment follows the source agent's policy.
+type TargetEnvPreparer interface {
+	PrepareChatEnvForHarness(context.Context, domain.SessionID, domain.AgentHarness, domain.SessionControllerOwner) (map[string]string, error)
 }
 
-// SetRuntimeEnvAugmenter gives the service where to add the target agent's
-// runtime environment on a switch.
-func (s *Service) SetRuntimeEnvAugmenter(augmenter RuntimeEnvAugmenter) {
-	s.runtimeEnv = augmenter
+// SetTargetEnvPreparer gives the service where to build a switch target's env.
+func (s *Service) SetTargetEnvPreparer(preparer TargetEnvPreparer) {
+	s.targetEnv = preparer
 }
 
 type providerSwitchActivityDetail struct {
@@ -738,10 +737,11 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	// The source may have been rejoined after a daemon restart. The target is a
 	// new provider with no host to rejoin, so it must be allowed to start one.
 	targetCfg.ReconnectOnly = false
-	// The env is the source agent's launch. Without the target's own runtime
-	// env, an agent signed in through AO (Claude Code's saved setup token) reads
-	// as signed out and the start fails as an unavailable driver.
-	s.augmentTargetEnv(&targetCfg)
+	// The prepared env follows the source agent's endpoint and credential
+	// policy. Without the target's own, an agent signed in through AO (Claude
+	// Code's saved setup token) reads as signed out and the start fails as an
+	// unavailable driver.
+	s.useTargetEnv(id, &targetCfg)
 	targetCfg.ProviderSwitch = &domain.ChatProviderSwitch{
 		ConversationID: conversation.ID, SourceBranchID: activeBranch.ID,
 		SourceSequence: conversation.LatestSequence, Bootstrap: handoffNote,
@@ -885,53 +885,15 @@ func (s *Service) adoptTargetsLiveModel(ctx context.Context, id domain.SessionID
 	}
 }
 
-// augmentTargetEnv adds the target agent's runtime environment to a switch's
-// start env, and to each env the controller prepares at launch. The saved start
-// config keeps the wrapped preparation, so a later switch finds the original
-// again (in switchEnvBases) and wraps that, not the previous target's wrapper.
-func (s *Service) augmentTargetEnv(cfg *StartConfig) {
-	if s.runtimeEnv == nil {
+// useTargetEnv makes the target's launch env come from the target agent's own
+// policy instead of the source's. It replaces, never wraps, the saved
+// preparation, so repeated switches do not stack layers.
+func (s *Service) useTargetEnv(id domain.SessionID, cfg *StartConfig) {
+	if s.targetEnv == nil || cfg.PrepareControllerEnv == nil {
 		return
 	}
-	harness := cfg.Harness
-	s.runtimeEnv.AugmentAgentRuntimeEnv(harness, cfg.Env)
-	if cfg.PrepareControllerEnv == nil {
-		return
+	preparer, harness := s.targetEnv, cfg.Harness
+	cfg.PrepareControllerEnv = func(ctx context.Context, owner domain.SessionControllerOwner) (map[string]string, error) {
+		return preparer.PrepareChatEnvForHarness(ctx, id, harness, owner)
 	}
-	owner := conversationOwner(*cfg)
-	base := cfg.PrepareControllerEnv
-	s.mu.Lock()
-	if s.switchEnvBases == nil {
-		s.switchEnvBases = make(map[domain.ConversationOwner]func(context.Context, domain.SessionControllerOwner) (map[string]string, error))
-	}
-	if isSwitchEnvWrapper(base) {
-		base = s.switchEnvBases[owner]
-	} else {
-		s.switchEnvBases[owner] = base
-	}
-	s.mu.Unlock()
-	if base == nil {
-		return
-	}
-	cfg.PrepareControllerEnv = switchEnvWrapper(base, func(env map[string]string) {
-		s.runtimeEnv.AugmentAgentRuntimeEnv(harness, env)
-	})
-}
-
-func switchEnvWrapper(base func(context.Context, domain.SessionControllerOwner) (map[string]string, error), augment func(map[string]string)) func(context.Context, domain.SessionControllerOwner) (map[string]string, error) {
-	return func(ctx context.Context, owner domain.SessionControllerOwner) (map[string]string, error) {
-		env, err := base(ctx, owner)
-		if err != nil {
-			return nil, err
-		}
-		augment(env)
-		return env, nil
-	}
-}
-
-// isSwitchEnvWrapper reports whether prepare was built by switchEnvWrapper:
-// every closure of one function literal shares its code pointer.
-func isSwitchEnvWrapper(prepare func(context.Context, domain.SessionControllerOwner) (map[string]string, error)) bool {
-	probe := switchEnvWrapper(nil, nil)
-	return reflect.ValueOf(prepare).Pointer() == reflect.ValueOf(probe).Pointer()
 }
