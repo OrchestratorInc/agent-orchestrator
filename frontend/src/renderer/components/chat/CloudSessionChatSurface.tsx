@@ -3177,7 +3177,6 @@ export function CloudSessionChatSurface({
 		<ChatWorkspace
 			snapshot={snapshot}
 			onAddToSideChat={sideEnabled && sideBackend ? attachToSide : undefined}
-			skills={sideEnabled && sideBackend ? [{ name: "btw", displayName: "btw", description: "Open a new side chat", source: "AO" }] : undefined}
 			// Until the first read the chat's history is unknown, not empty: a Cloud
 			// session says nothing of its messages, so it opens as one that has some.
 			// A new orchestrator (openedNew) has none, so it opens as the new chat it
@@ -3196,7 +3195,7 @@ export function CloudSessionChatSurface({
 			onSessionLinkOpen={openSessionLink}
 			agentSwitch={agentSwitch}
 			models={models}
-			skills={skills}
+			skills={sideEnabled && sideBackend ? [{ name: "btw", displayName: "btw", description: "Open a new side chat", source: "AO" }, ...skills.filter((skill) => skill.name !== "btw")] : skills}
 			skillsLoading={skillsQuery.isLoading && skillsQuery.fetchStatus === "fetching"}
 			skillsFailed={skillsQuery.isError && skillsQuery.data === undefined}
 			configOptions={configOptions}

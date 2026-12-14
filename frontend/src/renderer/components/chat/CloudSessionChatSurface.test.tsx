@@ -4602,7 +4602,7 @@ describe("Cloud side chats", () => {
 		renderSurface();
 		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
 		expect(cloudMocks.chatProps.mock.lastCall?.[0].onAddToSideChat).toBeUndefined();
-		expect(cloudMocks.chatProps.mock.lastCall?.[0].skills).toBeUndefined();
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].skills ?? []).not.toContainEqual(expect.objectContaining({ name: "btw" }));
 		await act(async () => { await cloudMocks.chatProps.mock.lastCall?.[0].onSend("/btw hello", undefined, "plain-1"); });
 		expect(cloudMocks.createSideChat).not.toHaveBeenCalled();
 		expect(cloudMocks.listSideChats).not.toHaveBeenCalled();
