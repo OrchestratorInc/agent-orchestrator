@@ -135,6 +135,7 @@ export function ThisComputerAccess() {
 		setPending(next);
 		setNeedsConnector(false);
 		setError("");
+		setCloudSessionsError("");
 		void (next ? turnOn() : turnOff(current.hostId ?? ""))
 			.catch((cause: unknown) => setError(cause instanceof Error && cause.message ? cause.message : t("remote.shareThisComputerFailed")))
 			.finally(async () => {
@@ -204,7 +205,7 @@ export function ThisComputerAccess() {
 					<Switch
 						aria-label={t("remote.cloudSessions")}
 						checked={cloudSessionsPending ?? record.cloudSessions}
-						disabled={cloudSessionsPending !== null}
+						disabled={cloudSessionsPending !== null || pending !== null}
 						onCheckedChange={(next) => changeCloudSessions(record.hostId, next)}
 					/>
 				</SettingsRow>
