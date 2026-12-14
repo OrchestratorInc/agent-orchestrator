@@ -14,6 +14,10 @@ export type CloudDesktopEndpoint = {
 	wsUrl: string;
 };
 
+export type CloudDesktopProxyOptions = {
+	routeTimeoutsMs?: Partial<Record<"stats" | "start" | "screenshot" | "v/desktop", number>>;
+};
+
 export type CloudDesktopProxy = {
 	desktopEndpoint: (baseUrl: unknown, orgId: unknown, sessionId: unknown) => Promise<CloudDesktopEndpoint | null>;
 	close: () => Promise<void>;
@@ -34,6 +38,12 @@ type RunningProxy = {
 
 const ID = /^[\w-]{1,128}$/;
 const ALLOWED_GET_TAILS = /^(?:stats|screenshot|v\/desktop)$/;
+const DEFAULT_ROUTE_TIMEOUTS_MS: Record<"stats" | "start" | "screenshot" | "v/desktop", number> = {
+	stats: 10_000,
+	start: 25_000,
+	screenshot: 15_000,
+	"v/desktop": 10_000,
+};
 const STRIP_REQUEST_HEADERS = new Set(["host", "origin", "cookie", "authorization", "proxy-authorization", "x-ao-desktop-role", ...HOP_BY_HOP_HEADERS]);
 const STRIP_RESPONSE_HEADERS = new Set([...HOP_BY_HOP_HEADERS, "set-cookie"]);
 
@@ -53,7 +63,12 @@ function safeEqual(a: string, b: string): boolean {
  * Keeps the user's Cloud bearer token in the main process and binds each
  * registered session to an unguessable per-launch path token on 127.0.0.1.
  */
-export function createCloudDesktopProxy(getDataDir: () => string, controlPlaneUrl?: ControlPlaneUrlResolver): CloudDesktopProxy {
+export function createCloudDesktopProxy(
+	getDataDir: () => string,
+	controlPlaneUrl?: ControlPlaneUrlResolver,
+	options?: CloudDesktopProxyOptions,
+): CloudDesktopProxy {
+	const routeTimeoutsMs = { ...DEFAULT_ROUTE_TIMEOUTS_MS, ...options?.routeTimeoutsMs };
 	const bearer = async (): Promise<string | null> => (await getCloudAccessToken(getDataDir()).catch(() => null)) || null;
 	let current: Promise<RunningProxy> | undefined;
 	const sessionTokens = new Map<string, string>();
@@ -113,10 +128,20 @@ export function createCloudDesktopProxy(getDataDir: () => string, controlPlaneUr
 			headers.authorization = `Bearer ${token}`;
 
 			const url = cpDesktopUrl(found.target, found.tail, found.search);
+			const deadlineMs = routeTimeoutsMs[found.tail as keyof typeof DEFAULT_ROUTE_TIMEOUTS_MS] ?? DEFAULT_ROUTE_TIMEOUTS_MS.stats;
+			let timedOut = false;
+			let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+			const clearDeadline = () => {
+				if (deadlineTimer !== undefined) {
+					clearTimeout(deadlineTimer);
+					deadlineTimer = undefined;
+				}
+			};
 			const fail = (error: Error): void => {
+				clearDeadline();
 				if (aborted) return;
 				if (res.headersSent) res.destroy(error);
-				else answerJson(res, 502, "Orchestrator Cloud desktop unreachable");
+				else answerJson(res, timedOut ? 504 : 502, timedOut ? "Orchestrator Cloud desktop request timed out" : "Orchestrator Cloud desktop unreachable");
 			};
 
 			proxied = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, { method: req.method, headers }, (upstream) => {
@@ -126,10 +151,19 @@ export function createCloudDesktopProxy(getDataDir: () => string, controlPlaneUr
 					if (!STRIP_RESPONSE_HEADERS.has(name.toLowerCase())) out[name] = value;
 				}
 				res.writeHead(status, out);
-				upstream.on("error", () => res.destroy());
+				upstream.once("end", clearDeadline);
+				upstream.once("close", clearDeadline);
+				upstream.on("error", () => {
+					clearDeadline();
+					res.destroy();
+				});
 				upstream.pipe(res);
 			});
-			proxied.setTimeout(0);
+			deadlineTimer = setTimeout(() => {
+				timedOut = true;
+				proxied?.destroy(new Error("cloud desktop request timed out"));
+			}, deadlineMs);
+			res.once("close", clearDeadline);
 			proxied.on("error", fail);
 			req.pipe(proxied);
 		};

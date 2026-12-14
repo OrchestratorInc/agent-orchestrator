@@ -27,6 +27,9 @@ describe("createCloudDesktopProxy", () => {
 			lastAuthHeader = req.headers.authorization;
 			lastPath = req.url;
 			if (req.url?.endsWith("/desktop/stats")) {
+				if (req.url.includes("ses-hang")) {
+					return;
+				}
 				res.writeHead(200, { "content-type": "application/json" });
 				res.end(JSON.stringify({ running: true, width: 1280, height: 800 }));
 				return;
@@ -94,6 +97,20 @@ describe("createCloudDesktopProxy", () => {
 			expect(await proxy2.desktopEndpoint(cpUrl, "org-1", "ses-1")).toBeNull();
 		} finally {
 			await proxy2.close();
+		}
+	});
+
+	it("aborts stalled finite HTTP requests at the route deadline", async () => {
+		const proxy = createCloudDesktopProxy(() => "/tmp/unused", async () => cpUrl, {
+			routeTimeoutsMs: { stats: 75 },
+		});
+		try {
+			const endpoint = await proxy.desktopEndpoint(cpUrl, "org-1", "ses-hang");
+			expect(endpoint).not.toBeNull();
+			const res = await fetch(`${endpoint!.httpUrl}/stats`);
+			expect(res.status).toBe(504);
+		} finally {
+			await proxy.close();
 		}
 	});
 });
