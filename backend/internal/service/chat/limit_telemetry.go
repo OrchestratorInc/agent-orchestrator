@@ -30,6 +30,7 @@ const (
 // UsageLimitedFact is a turn the agent's account refused at its usage limit.
 type UsageLimitedFact struct {
 	Harness      domain.AgentHarness
+	Model        string
 	Kind         string
 	ResetsAt     *time.Time
 	FailedAt     time.Time
@@ -117,7 +118,7 @@ func (c *Controller) reportUsageLimited(ctx context.Context, providerTurnID stri
 		c.now().Sub(*turn.CompletedAt) > freshUsageLimit || !c.telemetry.claim("limited:"+turn.ID) {
 		return
 	}
-	fact := UsageLimitedFact{Harness: c.harness, Kind: usagelimit.Kind(turn.ErrorMessage), ResetsAt: turn.UsageLimit.ResetsAt, FailedAt: *turn.CompletedAt}
+	fact := UsageLimitedFact{Harness: c.harness, Model: c.Settings().Model, Kind: usagelimit.Kind(turn.ErrorMessage), ResetsAt: turn.UsageLimit.ResetsAt, FailedAt: *turn.CompletedAt}
 	if prompt, err := c.store.RetryPrompt(ctx, c.conversation.ID, turn.ID); err == nil {
 		fact.PromptOrigin = prompt.Origin
 	}

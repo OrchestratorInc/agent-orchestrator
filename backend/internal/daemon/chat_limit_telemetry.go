@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"slices"
@@ -53,7 +54,7 @@ func (t *chatLimitTelemetry) UsageLimited(id domain.SessionID, fact chatsvc.Usag
 		if fact.PromptOrigin != "" {
 			payload["prompt_origin"] = string(fact.PromptOrigin)
 		}
-		if model := sessionmanager.TelemetryModel(rec.Metadata.Model); model != "" {
+		if model := sessionmanager.TelemetryModel(cmp.Or(fact.Model, rec.Metadata.Model)); model != "" {
 			payload["model"] = model
 		}
 		if ready, ok := t.otherAgentsReady(ctx, fact.Harness); ok {
