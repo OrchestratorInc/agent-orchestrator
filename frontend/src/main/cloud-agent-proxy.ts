@@ -47,8 +47,6 @@ const ID = /^[\w-]{1,128}$/;
 // The viewer's own routes, by method; its socket is ws/cdp. DevTools for one
 // tab: the front end's files and that page's socket (never the browser's).
 const GET_TAILS = /^(?:v\/cdp|stats|download\/[\w-]+|devtools\/(?!page(?:\/|$)|browser)\w[\w.-]*(?:\/\w[\w.-]*)*)$/;
-// Electron's built-in DevTools front end, which opens the page socket.
-const DEVTOOLS_ORIGIN = "devtools://devtools";
 const STRIP_REQUEST_HEADERS = new Set(["host", "origin", "cookie", "authorization", "proxy-authorization", ...HOP_BY_HOP_HEADERS]);
 // The CP's cookies are not the viewer's.
 const STRIP_RESPONSE_HEADERS = new Set([...HOP_BY_HOP_HEADERS, "set-cookie"]);
@@ -184,9 +182,8 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			const found = route(req.headers.host, req.url);
 			if (!found) return void socket.destroy();
 			const origin = req.headers.origin;
-			const allowed = found.tail === "ws/cdp"
-				? origin === found.origin
-				: DEVTOOLS_PAGE_TAIL.test(found.tail) && (origin === found.origin || origin === DEVTOOLS_ORIGIN);
+			const allowed = origin === found.origin &&
+				(found.tail === "ws/cdp" || DEVTOOLS_PAGE_TAIL.test(found.tail));
 			if (!allowed) return void socket.destroy();
 			const token = await bearer();
 			if (!token || socket.destroyed) return void socket.destroy();

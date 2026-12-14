@@ -239,9 +239,10 @@ describe("cloud agent proxy", () => {
 			expect((await send(agent, "GET", target)).status, target).toBe(404);
 		}
 		const page = "/devtools/page/0123456789ABCDEF0123456789ABCDEF";
-		// Its socket: from the viewer's origin or the built-in front end only, and never the browser's.
+		// Its socket: from the viewer's origin only, and never the browser's.
 		expect(await upgrade(agent, "https://evil.example", agent.host, page)).toBe("");
 		expect(await upgrade(agent, undefined, agent.host, page)).toBe("");
+		expect(await upgrade(agent, "devtools://devtools", agent.host, page)).toBe("");
 		expect(await upgrade(agent, "devtools://devtools", agent.host, "/devtools/browser/0123456789ABCDEF0123456789ABCDEF")).toBe("");
 		expect(await upgrade(agent, "devtools://devtools", agent.host, "/devtools/page/0123456789abcdef0123456789abcdef")).toBe("");
 		expect(await upgrade(agent, "devtools://devtools", agent.host, "/ws/cdp")).toBe("");
@@ -260,7 +261,7 @@ describe("cloud agent proxy", () => {
 		expect((await send(agent, "GET", "/v/cdp")).status).toBe(502);
 	});
 
-	it("bridges the viewer's socket to the control plane with the bearer", async () => {
+	it.each(["ws/cdp?token=null", "devtools/page/0123456789ABCDEF0123456789ABCDEF"])("bridges the same-origin %s socket to the control plane with the bearer", async (tail) => {
 		const { baseUrl } = await startCp();
 		const wss = new WebSocketServer({ noServer: true });
 		let upgradeUrl = "";
@@ -274,14 +275,14 @@ describe("cloud agent proxy", () => {
 		});
 		proxy = createCloudAgentProxy(() => dataDir);
 		const agent = new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1"));
-		const viewer = new WebSocket(`wss://127.0.0.1:${agent.port}/ws/cdp?token=null`, { ...trust(agent), origin: agent.origin, headers: { Host: agent.host, Cookie: "session=viewer" } });
+		const viewer = new WebSocket(`wss://127.0.0.1:${agent.port}/${tail}`, { ...trust(agent), origin: agent.origin, headers: { Host: agent.host, Cookie: "session=viewer" } });
 		const echoed = await new Promise<string>((resolve, reject) => {
 			viewer.once("error", reject);
 			viewer.once("open", () => viewer.send("hello"));
 			viewer.once("message", (data) => resolve(String(data)));
 		});
 		expect(echoed).toBe("echo hello");
-		expect(upgradeUrl).toBe(route("ws/cdp?token=null"));
+		expect(upgradeUrl).toBe(route(tail));
 		expect(upgradeAuth).toBe("Bearer cloud-token");
 		expect(upgradeCookie).toBeUndefined();
 		// Either side closing closes the other.
