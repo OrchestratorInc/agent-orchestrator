@@ -579,6 +579,22 @@ describe("XtermTerminal", () => {
 			});
 			expect(revealed).toBe(true);
 
+			// A box that moved since the last settled fit (a sidebar opened, say)
+			// waits for it to settle again.
+			width.mockReturnValue(900);
+			let moved = false;
+			void terminal!.prepareForActivation().then(() => { moved = true; });
+			await act(async () => {
+				vi.advanceTimersByTime(10);
+				await Promise.resolve();
+			});
+			expect(moved).toBe(false);
+			await act(async () => {
+				vi.advanceTimersByTime(200);
+				await Promise.resolve();
+			});
+			expect(moved).toBe(true);
+
 			// A parked terminal coming back waits for its slot to settle again.
 			view.rerender(<XtermTerminal theme="dark" isVisible={false} onReady={onReady} />);
 			view.rerender(<XtermTerminal theme="dark" onReady={onReady} />);

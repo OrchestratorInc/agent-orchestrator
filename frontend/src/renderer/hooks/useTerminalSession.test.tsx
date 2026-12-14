@@ -829,6 +829,26 @@ describe("useTerminalSession", () => {
 				act(() => void vi.advanceTimersByTime(60 + 180));
 				expect(view.result.current.replaySettled).toBe(true);
 			});
+
+			it("ignores the boundary of a daemon re-attach that sent no new opened", () => {
+				const { view, terminal, muxes } = setup();
+				act(() => muxes[0].emitOpened("handle-1", promised));
+				act(() => muxes[0].emitData("handle-1", "history"));
+				act(() => muxes[0].emitReplayEnd("handle-1"));
+				expect(view.result.current.replaySettled).toBe(true);
+				expect(terminal.latestOutputRequests).toBe(1);
+
+				// The daemon re-attached the runtime on its own: the new replay and
+				// its boundary arrive as live output on the same attachment.
+				act(() => muxes[0].emitData("handle-1", "re-attach replay"));
+				act(() => muxes[0].emitReplayEnd("handle-1"));
+				act(() => muxes[0].emitData("handle-1", "live"));
+				act(() => void vi.advanceTimersByTime(2_000));
+				expect(terminal.lines).toEqual(["history", "re-attach replay", "live"]);
+				expect(terminal.sources).toEqual(["replay", "live", "live"]);
+				expect(view.result.current.replaySettled).toBe(true);
+				expect(terminal.latestOutputRequests).toBe(1);
+			});
 		});
 
 		it("lands buffered output and lifts the cover when the pane exits mid-replay", () => {
