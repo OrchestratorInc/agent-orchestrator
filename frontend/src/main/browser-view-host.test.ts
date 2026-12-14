@@ -1370,7 +1370,7 @@ function setupTabHost(
 			executeJavaScript: vi.fn(async (_script: string) => undefined),
 			reload: () => undefined,
 			send: vi.fn(),
-			setAudioMuted: () => undefined,
+			setAudioMuted: vi.fn((_muted: boolean) => undefined),
 			isAudioMuted: () => false,
 			setWindowOpenHandler: (
 				handler: (details: Electron.HandlerDetails) => Electron.WindowOpenHandlerResponse,
@@ -8597,5 +8597,31 @@ describe("hidden tab cap", () => {
 			activeTabId: "t1",
 			tabs: [{ id: "t1", url: page("s1"), active: true }],
 		});
+	});
+
+	it("keeps a muted tab muted when it is rebuilt", async () => {
+		const { emit, viewIds, views } = await fourHiddenSessions();
+		Object.assign(views[0]!.webContents, { isAudioMuted: () => true });
+		await vi.advanceTimersByTimeAsync(IDLE_MS);
+
+		emit("browser:setBounds", { viewId: viewIds[0], ...shown });
+		await vi.advanceTimersByTimeAsync(0);
+		const rebuilt = views[4]!.webContents as unknown as { setAudioMuted: ReturnType<typeof vi.fn> };
+		expect(rebuilt.setAudioMuted).toHaveBeenCalledWith(true);
+	});
+
+	it("never closes a remote host's session", async () => {
+		vi.useFakeTimers();
+		const { invoke, views } = setupTabHost(undefined, false, undefined, undefined, undefined, {
+			isAgentWorking: async () => false,
+		});
+		for (const sessionId of [remoteBrowserSessionId("h_box", "r1"), "s2", "s3", "s4"]) {
+			const nav = (await invoke("browser:ensure", sessionId, false)) as BrowserNavState;
+			await invoke("browser:navigate", { viewId: nav.viewId, url: page("s") });
+			await vi.advanceTimersByTimeAsync(1_000);
+		}
+		await vi.advanceTimersByTimeAsync(IDLE_MS);
+		// The remote session is the least recently used, so the next one goes.
+		expect(views.map((view) => view.webContents.close.mock.calls.length > 0)).toEqual([false, true, false, false]);
 	});
 });
