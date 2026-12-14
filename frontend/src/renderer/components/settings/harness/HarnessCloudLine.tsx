@@ -7,6 +7,7 @@ import { cn } from "../../../lib/utils";
 import { MiddleTruncatedText } from "../../MiddleTruncatedText";
 import { Button } from "../../ui/button";
 import { HarnessStatusDot } from "./harness-ui";
+import { Pressable } from "../../ui/pressable";
 
 /** AO Cloud's side of one harness, as its row on the Harness page shows it. */
 export interface HarnessCloudState {
@@ -47,9 +48,9 @@ export function HarnessCloudLine({ state, standaloneUpdate, onUpdate, onReset }:
 	return <div data-harness-cloud-line="" className="flex min-w-0 basis-full flex-col gap-2">
 		{/* One line, the same height loading or loaded, so nothing below it moves when the versions arrive. */}
 		<div className="flex min-h-5 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-			<button
+			<Pressable
 				type="button"
-				className="inline-flex shrink-0 items-center gap-1.5 rounded-sm text-settings-muted outline-none hover:text-settings-label focus-visible:ring-2 focus-visible:ring-ring disabled:hover:text-settings-muted"
+				className="text-center inline-flex shrink-0 items-center gap-1.5 rounded-sm text-settings-muted outline-none hover:text-settings-label focus-visible:ring-2 focus-visible:ring-ring disabled:hover:text-settings-muted"
 				aria-expanded={details ? expanded : undefined}
 				aria-controls={details ? detailsId : undefined}
 				disabled={!details}
@@ -58,7 +59,7 @@ export function HarnessCloudLine({ state, standaloneUpdate, onUpdate, onReset }:
 				<Cloud className="size-icon-sm" aria-hidden="true" />
 				<span>{t("settings.harness.cloud.label")}</span>
 				{details ? <ChevronDown className={cn("size-icon-xs transition-transform duration-moderate motion-reduce:transition-none", expanded && "rotate-180")} aria-hidden="true" /> : null}
-			</button>
+			</Pressable>
 			{details ? <MiddleTruncatedText className="whitespace-nowrap font-mono text-settings-label" text={versionLabel(details.currentVersion)} />
 				: <span className="text-settings-muted">{state.loading ? t("settings.harness.cloud.loading") : t("settings.harness.versionUnavailable")}</span>}
 			{pending ? <span role="status" className="inline-flex items-center gap-1 text-settings-muted"><LoaderCircle className="size-icon-xs animate-spin" aria-hidden="true" />{t("settings.harness.updating")}</span>

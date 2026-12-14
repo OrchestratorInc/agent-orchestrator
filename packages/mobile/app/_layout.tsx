@@ -32,8 +32,8 @@ import { CloudProvider } from "../lib/cloud/CloudProvider";
 import { appFonts } from "../lib/appFonts";
 import { symbolFonts } from "../lib/symbolFonts";
 import { ThemeProvider, useTheme, useThemeState } from "../lib/ThemeProvider";
-import { loadThemeSettings, type ThemeSettings } from "../lib/themeStore";
-import { loadBoardSections } from "../lib/boardSectionsStore";
+import { loadThemeSettings, readThemeSettingsSync, type ThemeSettings } from "../lib/themeStore";
+import { hydrateBoardSectionsSync, loadBoardSections } from "../lib/boardSectionsStore";
 import { sheetCornerRadius } from "../lib/tokens";
 import { WindowOverlayHost } from "../lib/WindowOverlay";
 
@@ -112,25 +112,35 @@ export default function RootLayout() {
 	// `loaded`, so waiting on that flag alone left the app on a blank root forever,
 	// with no way out and nothing on screen to say why. A missing family is worth
 	// losing to a system fallback; it is not worth losing the app to.
-	const [fontsReady, fontError] = useFonts({ ...appFonts, GeistMono_400Regular, ...symbolFonts });
+	// Android embeds DM Sans and GeistMono natively via the expo-font plugin
+	// (matching their exact filenames), so only Material Symbols load at runtime.
+	// iOS keeps useFonts for the DMSans_* family-name aliases RN Text resolves.
+	const [fontsReady, fontError] = useFonts(
+		Platform.OS === "android" ? symbolFonts : { ...appFonts, GeistMono_400Regular, ...symbolFonts },
+	);
 	const fontsSettled = fontsReady || fontError != null;
-	// The stored theme is read under the splash too, for the same reason as the
-	// fonts: the first frame should already be the user's palette, not the default
-	// one swapped out a tick later. The board's folded sections come in with it,
-	// so a folded Pinned is not drawn open and then snapped shut. Neither read
-	// rejects (each falls back to its default), so they cannot hold the splash
-	// forever.
-	const [themeSettings, setThemeSettings] = useState<ThemeSettings | null>(null);
+	// The stored theme and folded board sections are read synchronously via
+	// expo-sqlite/kv-store when available, avoiding an async splash hold on
+	// warm/repeat launches; first launch after upgrade falls back to AsyncStorage
+	// and backfills sync storage.
+	const [themeSettings, setThemeSettings] = useState<ThemeSettings | null>(() => readThemeSettingsSync());
+	const [sectionsReady, setSectionsReady] = useState<boolean>(() => hydrateBoardSectionsSync());
 	useEffect(() => {
+		if (themeSettings !== null && sectionsReady) return;
 		let active = true;
-		void Promise.all([loadThemeSettings(), loadBoardSections()]).then(([settings]) => {
-			if (active) setThemeSettings(settings);
+		void Promise.all([
+			themeSettings !== null ? Promise.resolve(themeSettings) : loadThemeSettings(),
+			sectionsReady ? Promise.resolve() : loadBoardSections(),
+		]).then(([settings]) => {
+			if (!active) return;
+			setThemeSettings(settings);
+			setSectionsReady(true);
 		});
 		return () => {
 			active = false;
 		};
-	}, []);
-	const ready = fontsSettled && themeSettings !== null;
+	}, [themeSettings, sectionsReady]);
+	const ready = fontsSettled && themeSettings !== null && sectionsReady;
 	useEffect(() => {
 		if (ready) void SplashScreen.hideAsync().catch(() => {});
 	}, [ready]);

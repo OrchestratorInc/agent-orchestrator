@@ -508,6 +508,7 @@ func IsInternalReplayContent(content ChatContent) bool {
 
 // ChatUserMessage is one inbound request to the agent.
 type ChatUserMessage struct {
+	ExpectedOwnerID string `json:"-"`
 	// InteractionAt preserves initial acceptance across transition outbox replay.
 	InteractionAt time.Time
 	Text          string
@@ -555,7 +556,8 @@ type ChatUserMessage struct {
 // MessageDeliveryOptions describes facts about the message independent of the
 // mechanism AO uses to deliver it.
 type MessageDeliveryOptions struct {
-	InteractionAt time.Time
+	ExpectedOwnerID string `json:"-"`
+	InteractionAt   time.Time
 	// SenderSessionID is cooperative local identity, resolved from stored metadata.
 	SenderSessionID string
 	SenderName      string
@@ -1120,6 +1122,8 @@ const (
 	// conversation can reach, which is what explains a tool call that failed for a
 	// reason the agent had no part in.
 	ChatEventMCPServers ChatEventKind = "mcp.servers"
+	// ChatEventConfigOptions carries no payload: clients reread the agent's options.
+	ChatEventConfigOptions ChatEventKind = "config.options"
 	// ChatEventPromptSuggestion carries, in Text, the provider's suggested next
 	// message for the turn that just settled.
 	ChatEventPromptSuggestion ChatEventKind = "prompt.suggestion"

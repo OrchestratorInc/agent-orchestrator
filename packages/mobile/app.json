@@ -125,9 +125,22 @@
 					"color": "#4d8dff"
 				}
 			],
+			"expo-image",
+			"expo-sqlite",
 			"expo-secure-store",
 			"expo-status-bar",
-			"expo-font",
+			[
+				"expo-font",
+				{
+					"fonts": [
+						"./assets/fonts/dm-sans/DMSans_400Regular.ttf",
+						"./assets/fonts/dm-sans/DMSans_500Medium.ttf",
+						"./assets/fonts/dm-sans/DMSans_600SemiBold.ttf",
+						"./assets/fonts/dm-sans/DMSans_700Bold.ttf",
+						"./node_modules/@expo-google-fonts/geist-mono/400Regular/GeistMono_400Regular.ttf"
+					]
+				}
+			],
 			[
 				"expo-splash-screen",
 				{

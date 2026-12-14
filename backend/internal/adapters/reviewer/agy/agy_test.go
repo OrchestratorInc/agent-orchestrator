@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -634,4 +636,9 @@ func TestVersionAtLeast(t *testing.T) {
 			t.Errorf("versionAtLeast(%q) = %v, want %v", tc.got, got, tc.want)
 		}
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := testReviewer("", "").verifyCompatibility(context.Background(), "/opt/agy/bin/agy", nil)
+	errorstest.RequireOriginStack(t, err, "adapters/reviewer/agy")
 }
