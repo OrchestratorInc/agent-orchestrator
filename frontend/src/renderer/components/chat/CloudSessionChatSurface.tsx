@@ -3457,6 +3457,7 @@ export function CloudSessionChatSurface({
 							onDismiss={accountSwitch.clearError}
 						/>
 					) : showHeldQueueNotice && heldQueueNotice ? (
+						<>
 						<ComposerErrorNotice
 							title={appI18n.t("cloud.startupError.title")}
 							message={heldQueueNotice.message}
@@ -3473,6 +3474,8 @@ export function CloudSessionChatSurface({
 								</Button>
 							)}
 						/>
+						{live && sharedComposerNoticeShows(live, lease, me) && <SharedComposerNotice live={live} lease={lease} userId={me} />}
+						</>
 					) : planRefusal?.key === refusalKey || (live && sharedComposerNoticeShows(live, lease, me)) ? (
 						<>
 							{planRefusal?.key === refusalKey && <PlanLimitNotice code={planRefusal.code} shared={cloud?.shared === true} onDismiss={() => setPlanRefusal(undefined)} />}
