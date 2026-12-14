@@ -17619,7 +17619,8 @@ components:
           description: >-
             Publish only while the link stays private: when the link it would
             update is public or shared with anyone, the route answers 409
-            artifact_share_user_shared and publishes nothing.
+            artifact_share_user_shared and publishes nothing. It needs access
+            restricted and no emails (400 invalid_request otherwise).
         files:
           type: array
           maxItems: 200
@@ -17716,7 +17717,8 @@ components:
           description: >-
             Publish only while the link stays private: when the link it would
             update is public or shared with anyone, the route answers 409
-            artifact_share_user_shared and publishes nothing.
+            artifact_share_user_shared and publishes nothing. It needs access
+            restricted and no emails (400 invalid_request otherwise).
         files:
           type: array
           maxItems: 200
