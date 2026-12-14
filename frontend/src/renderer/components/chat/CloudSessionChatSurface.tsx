@@ -3131,7 +3131,7 @@ export function CloudSessionChatSurface({
 			: eventsQuery.error instanceof Error
 					? eventsQuery.error
 				: chatControls.branchesFailed
-					? new Error(appI18n.t("cloud.chat.branchesFailed"))
+					? new AoError("CLOUD_CHAT_BRANCHES_FAILED", appI18n.t("cloud.chat.branchesFailed"))
 				: send.error instanceof Error
 					? send.error
 					: undefined;
