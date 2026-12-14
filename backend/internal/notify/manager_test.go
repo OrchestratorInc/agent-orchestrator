@@ -378,7 +378,6 @@ func TestManagerResolveClosesSessionNotificationsAndPublishes(t *testing.T) {
 	default:
 		t.Fatal("expected published resolution")
 	}
-	// Resolving reads the row too, so clients reload their unread counts.
 	select {
 	case got := <-ch:
 		if got.Kind != domain.NotificationReadChanged {

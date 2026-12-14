@@ -77,8 +77,6 @@ SET status = 'read'
 WHERE status = 'unread'
   AND dismissed_at IS NULL;
 
--- Resolving a notification also reads it: once the session got its input or
--- the PR stopped waiting there is nothing left to see, so it leaves the badge.
 -- name: ResolveSessionNotificationsByType :many
 UPDATE notifications
 SET resolved_at = sqlc.arg(resolved_at),

@@ -3733,9 +3733,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		);
 	}
 
-	// Notifications are read only with the agent's conversation in front: a shell or
-	// reviewer terminal tab, a file, PR or group tab, a reviewer chat, a split without
-	// the session's pane, or maximized Files covers it.
 	const conversationShown = routedTerminalTarget.kind === "worker" &&
 		!(mainActiveFilePath || activeWorkspaceTabKey || mainReviewerChatId || sessionPaneHidden || activePRUrl || filesPoppedOut);
 	const view = (

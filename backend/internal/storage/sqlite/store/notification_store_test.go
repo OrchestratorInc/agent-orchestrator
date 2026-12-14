@@ -141,8 +141,6 @@ func TestNotificationStore_ResolutionNotReadReopensDedupe(t *testing.T) {
 	}
 }
 
-// Once the session got its input there is nothing left to see, so resolving a
-// notification also reads it and it leaves the bell and the Dock badge.
 func TestNotificationStore_ResolutionReadsTheRow(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

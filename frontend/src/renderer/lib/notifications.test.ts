@@ -381,8 +381,6 @@ describe("notification cache helpers", () => {
 		});
 	});
 
-	// The daemon reads a notification when it resolves it: once the session got its
-	// input there is nothing left to see, so the row leaves the unread count.
 	it("takes a resolved notification off the unread count", () => {
 		const qc = queryClient();
 		mergeUnreadNotification(qc, notification());
