@@ -2,10 +2,12 @@ package chat_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -757,6 +759,51 @@ func TestHeldQueueAfterProviderExit(t *testing.T) {
 				t.Fatalf("target got %q after retry and drain, err %v", target.sentTexts(), err)
 			}
 		})
+	}
+}
+
+func TestRestartRequiresHeldQueueRecovery(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := t.Context()
+	exitProviderWithHeldQueue(t, h, domain.MessageOriginAutomation, []string{"queued prompt"})
+	// Fail only the hold write in the harness database, leaving cleanup and drain available.
+	project, ok, err := h.st.GetProject(ctx, string(testProject))
+	if err != nil || !ok {
+		t.Fatalf("read test project: %v, %v", ok, err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(project.Path, "ao.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(ctx, `CREATE TRIGGER fail_hold BEFORE UPDATE OF queue_held_turn_id ON conversations
+		WHEN NEW.queue_held_turn_id IS NOT NULL BEGIN SELECT RAISE(ABORT, 'injected hold write failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	cfg := chatsvc.StartConfig{
+		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
+		WorkspacePath: t.TempDir(), ProviderConversationID: h.conv.ProviderConversationID(),
+	}
+	if _, err := h.svc.Start(ctx, cfg); !errors.Is(err, domain.ErrQueueHoldRecovery) {
+		t.Fatalf("start without a durable hold: %v", err)
+	}
+	if _, err := h.svc.Controller(testSession); !errors.Is(err, chatsvc.ErrNoController) {
+		t.Fatalf("controller after failed recovery: %v", err)
+	}
+
+	if _, err := db.ExecContext(ctx, "DROP TRIGGER fail_hold"); err != nil {
+		t.Fatal(err)
+	}
+	resumed := newFakeConversation()
+	driver.resumed[cfg.ProviderConversationID] = resumed
+	if _, err := h.svc.Start(ctx, cfg); err != nil {
+		t.Fatalf("restart after recovery: %v", err)
+	}
+	if err := h.svc.DrainQueued(ctx, testSession); err != nil || len(resumed.sentTexts()) != 0 {
+		t.Fatalf("drain after recovery = %v, sent = %q", err, resumed.sentTexts())
+	}
+	if state := turnStateByText(t, loadTestSnapshot(t, h))["queued prompt"]; state != domain.TurnStateQueued {
+		t.Fatalf("prompt after recovery = %q, want queued", state)
 	}
 }
 

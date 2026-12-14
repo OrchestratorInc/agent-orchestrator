@@ -546,9 +546,8 @@ type strandedActivitySettler interface {
 }
 
 // settleStrandedActivities stops the spinners older daemons left behind: they
-// stored replayed provider notices as running rows on long-settled turns. Like
-// settleOrphanedWork it is best-effort, so a failure is logged and never blocks
-// the session from starting.
+// stored replayed provider notices as running rows on long-settled turns. A
+// failure is logged and never blocks the session from starting.
 func (s *Service) settleStrandedActivities(ctx context.Context, session domain.SessionID, conversationID string) {
 	settler, ok := s.store.(strandedActivitySettler)
 	if !ok {
@@ -559,25 +558,26 @@ func (s *Service) settleStrandedActivities(ctx context.Context, session domain.S
 	}
 }
 
-// settleOrphanedWork closes out a previous controller's in-flight work.
-//
-// Best-effort by design: a failure here must not stop a session from coming back,
-// because a session the user cannot reopen is worse than a stale row. Both
-// failures are logged rather than swallowed.
-func (s *Service) settleOrphanedWork(ctx context.Context, session domain.SessionID, conversationID string, sameProviderBranch bool) {
+// Stale rows need not block a restart, but the controller must know which
+// prompts it can send before it starts.
+func (s *Service) settleOrphanedWork(ctx context.Context, session domain.SessionID, conversationID string, sameProviderBranch bool) error {
 	now := s.now()
 	resumedConversationID := ""
 	if sameProviderBranch {
 		resumedConversationID = conversationID
 	}
 	if err := s.store.SettleOrphanedTurns(ctx, session, resumedConversationID, now); err != nil {
+		if errors.Is(err, domain.ErrQueueHoldRecovery) {
+			return err
+		}
 		s.log.Error("chat start: settle orphaned turns", "session", session, "error", err)
 	}
 	s.failOrphanedRequests(ctx, session, conversationID, now)
+	return nil
 }
 
 // failOrphanedRequests closes the approvals and questions a previous controller
-// left pending. Best-effort, like settleOrphanedWork.
+// left pending. This cleanup is best-effort.
 func (s *Service) failOrphanedRequests(ctx context.Context, session domain.SessionID, conversationID string, now time.Time) {
 	// An approval left pending can never be answered: the provider call it was
 	// blocking died with the process that was holding it.
@@ -1321,7 +1321,10 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		branchHandle := cmp.Or(activeBranch.ProviderConversationID, sessionRecord.Metadata.ProviderConversationID)
 		sameProviderBranch := providerBoundary == nil && cfg.Harness == sessionRecord.Harness &&
 			cfg.ProviderConversationID != "" && cfg.ProviderConversationID == branchHandle
-		s.settleOrphanedWork(ctx, cfg.SessionID, conversation.ID, sameProviderBranch)
+		if err := s.settleOrphanedWork(ctx, cfg.SessionID, conversation.ID, sameProviderBranch); err != nil {
+			_ = cleanupUnpublishedConversation(conv, false)
+			return nil, err
+		}
 	} else if switchKeepsQueue {
 		// The queued messages go on to the new agent, but the approvals and
 		// questions the old one left cannot be answered there. A forced switch

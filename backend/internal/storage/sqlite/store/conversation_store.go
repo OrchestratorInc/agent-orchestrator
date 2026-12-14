@@ -2081,9 +2081,18 @@ func terminalActivityStatus(state domain.TurnState) domain.ActivityStatus {
 func (s *Store) SettleOrphanedTurns(ctx context.Context, session domain.SessionID, resumedConversationID string, now time.Time) error {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
+	// Recover the hold before best-effort cleanup. Even if cleanup fails, a
+	// replacement must not drain these prompts ahead of the limited turn.
 	heldConversationID, inferredTurnID, err := heldQueueForSettlement(ctx, q, resumedConversationID, now)
 	if err != nil {
-		return err
+		return errors.Errorf("%w: %w", domain.ErrQueueHoldRecovery, err)
+	}
+	if inferredTurnID != "" {
+		if err := q.RestoreConversationQueueHold(ctx, gen.RestoreConversationQueueHoldParams{
+			ConversationID: heldConversationID, TurnID: nullableString(inferredTurnID), SessionID: &session,
+		}); err != nil {
+			return errors.Errorf("%w for %s: %w", domain.ErrQueueHoldRecovery, heldConversationID, err)
+		}
 	}
 	if err := q.FailOrphanedConversationActivities(ctx,
 		gen.FailOrphanedConversationActivitiesParams{
@@ -2099,13 +2108,6 @@ func (s *Store) SettleOrphanedTurns(ctx context.Context, session domain.SessionI
 			HeldConversationID: heldConversationID,
 		}); err != nil {
 		return errors.Errorf("settle orphaned turns for %s: %w", session, err)
-	}
-	if inferredTurnID != "" {
-		if err := q.RestoreConversationQueueHold(ctx, gen.RestoreConversationQueueHoldParams{
-			ConversationID: heldConversationID, TurnID: nullableString(inferredTurnID), SessionID: &session,
-		}); err != nil {
-			return errors.Errorf("restore queue hold of %s: %w", heldConversationID, err)
-		}
 	}
 	return nil
 }
