@@ -314,6 +314,8 @@
 	"scriptRun.announce.timedOut": "{{phase}}-Schritt {{step}}: Zeitlimit überschritten",
 	"chat.usageLimit.title": "Nutzungslimit erreicht",
 	"chat.usageLimit.scheduled": "Die automatische Fortsetzung ist geplant.",
+	"chat.usageLimit.scheduledAt": "Wird um {{time}} automatisch fortgesetzt.",
+	"chat.usageLimit.resetsAt": "Wird um {{time}} zurückgesetzt.",
 	"chat.usageLimit.waiting": "Die automatische Fortsetzung wartet auf einen erneuten Versuch.",
 	"chat.usageLimit.resume": "Fortsetzen",
 	"chat.usageLimit.cancelAutoResume": "Automatische Fortsetzung abbrechen",

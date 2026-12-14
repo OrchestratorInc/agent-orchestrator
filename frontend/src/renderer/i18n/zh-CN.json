@@ -314,6 +314,8 @@
 	"scriptRun.announce.timedOut": "{{phase}}第 {{step}} 步超时",
 	"chat.usageLimit.title": "已达到使用上限",
 	"chat.usageLimit.scheduled": "已安排自动恢复。",
+	"chat.usageLimit.scheduledAt": "将于 {{time}} 自动恢复。",
+	"chat.usageLimit.resetsAt": "将于 {{time}} 重置。",
 	"chat.usageLimit.waiting": "自动恢复正在等待重试。",
 	"chat.usageLimit.resume": "恢复",
 	"chat.usageLimit.cancelAutoResume": "取消自动恢复",

@@ -320,6 +320,8 @@
 	"scriptRun.announce.timedOut": "{{phase}}: время ожидания шага {{step}} истекло",
 	"chat.usageLimit.title": "Достигнут лимит использования",
 	"chat.usageLimit.scheduled": "Автоматическое возобновление запланировано.",
+	"chat.usageLimit.scheduledAt": "Автовозобновление в {{time}}.",
+	"chat.usageLimit.resetsAt": "Сброс в {{time}}.",
 	"chat.usageLimit.waiting": "Ожидание повторной попытки автоматического возобновления.",
 	"chat.usageLimit.resume": "Продолжить",
 	"chat.usageLimit.cancelAutoResume": "Отменить автовозобновление",
