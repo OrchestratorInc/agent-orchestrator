@@ -140,6 +140,7 @@ func TestVibeEnvFileAuthStatusUnknownForEmptyValue(t *testing.T) {
 
 func TestVibeAuthStatusAuthorizedFromLinuxKeyring(t *testing.T) {
 	clearVibeAuthEnv(t, vibeDefaultAPIKeyEnvVar, "VIBE_CODE_API_KEY")
+	t.Setenv("VIBE_TOKEN_STORE", "keyring")
 	t.Setenv("VIBE_HOME", filepath.Join(t.TempDir(), ".vibe"))
 	prevGOOS, prevFound := vibeGOOS, vibeKeyringFound
 	t.Cleanup(func() { vibeGOOS, vibeKeyringFound = prevGOOS, prevFound })
@@ -189,6 +190,21 @@ func TestVibeAuthStatusIgnoresOIDCKeyringWhenTokenStoreIsNotKeyring(t *testing.T
 		if err != nil || got != want {
 			t.Errorf("VIBE_TOKEN_STORE=%q: AuthStatus = %q, %v; want %q", store, got, err, want)
 		}
+	}
+}
+
+func TestVibeTokenStoreReadsEnvFileWhenProcessValueEmpty(t *testing.T) {
+	envFile := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(envFile, []byte("VIBE_TOKEN_STORE=\"file\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("VIBE_TOKEN_STORE", "")
+	if got := vibeTokenStore(envFile); got != "file" {
+		t.Fatalf("env file value = %q, want file", got)
+	}
+	t.Setenv("VIBE_TOKEN_STORE", "keyring")
+	if got := vibeTokenStore(envFile); got != "keyring" {
+		t.Fatalf("process value = %q, want keyring", got)
 	}
 }
 

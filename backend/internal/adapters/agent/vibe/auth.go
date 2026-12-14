@@ -95,7 +95,7 @@ func vibeLocalAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, erro
 	if fileErr != nil || fileOK {
 		return fileStatus, fileOK, fileErr
 	}
-	if vibeKeyringHasCredential(ctx, envVars) {
+	if vibeKeyringHasCredential(ctx, envVars, envFile) {
 		return ports.AgentAuthStatusAuthorized, true, nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -108,7 +108,7 @@ func vibeLocalAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, erro
 // or its browser sign-in tokens. Only the Linux Secret Service is probed, by
 // attributes through SearchItems, which never reads a secret or unlocks a
 // collection, so passive readiness cannot raise an unlock prompt.
-func vibeKeyringHasCredential(ctx context.Context, envVars []string) bool {
+func vibeKeyringHasCredential(ctx context.Context, envVars []string, envFile string) bool {
 	if vibeGOOS != "linux" {
 		return false
 	}
@@ -117,11 +117,30 @@ func vibeKeyringHasCredential(ctx context.Context, envVars []string) bool {
 			return true
 		}
 	}
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("VIBE_TOKEN_STORE"))) {
+	switch strings.ToLower(vibeTokenStore(envFile)) {
 	case "", "keyring":
 		return vibeKeyringFound(ctx, vibeOIDCKeyringService, vibeOIDCKeyringEntry)
 	}
 	return false
+}
+
+// vibeTokenStore returns VIBE_TOKEN_STORE the way Vibe resolves it: a nonempty
+// process value wins, otherwise the one in VIBE_HOME/.env.
+func vibeTokenStore(envFile string) string {
+	if value := strings.TrimSpace(os.Getenv("VIBE_TOKEN_STORE")); value != "" {
+		return value
+	}
+	data, err := os.ReadFile(envFile)
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok && strings.TrimSpace(key) == "VIBE_TOKEN_STORE" {
+			return strings.Trim(strings.TrimSpace(value), `"'`)
+		}
+	}
+	return ""
 }
 
 func secretServiceItemExists(ctx context.Context, service, username string) bool {
