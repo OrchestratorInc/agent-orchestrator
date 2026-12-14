@@ -213,6 +213,21 @@ describe("shared session chat", () => {
 		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { fastMode: true }));
 	});
 
+	// Live state before the model lists: the first share went without Fast mode,
+	// and nothing shared it once the list said the model has it.
+	it("shares a saved Fast choice once the list says the model has it", async () => {
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model: "opus", fastMode: true }));
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		let answer: (value: unknown) => void = () => {};
+		mocks.listUserAgentModels.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+		mocks.live = liveState({}, [me, alice], true, "user-me", {}, true);
+		renderSurface({ ...session, provider: "claude-code" });
+		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenCalledWith("org-1", session.id, { model: "opus" }));
+		await act(async () => answer({ models: [{ id: "opus", displayName: "Opus", default: true, supportsFast: true }] }));
+		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model: "opus", fastMode: true }));
+		expect(mocks.setSessionChatSettings).toHaveBeenCalledTimes(2);
+	});
+
 	it("shares the worker's model with the session when it replaces the owner's choice", async () => {
 		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
 		mocks.listChatModels.mockResolvedValue({ models: [{ id: "gpt-5.5", displayName: "GPT-5.5" }], model: "gpt-5.5", reasoningEffort: "high" });

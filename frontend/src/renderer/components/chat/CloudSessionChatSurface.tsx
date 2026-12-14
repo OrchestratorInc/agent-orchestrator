@@ -2116,6 +2116,19 @@ export function CloudSessionChatSurface({
 		reasoningEffort: settings.reasoningEffort ?? pendingEffort,
 	}, [pendingEffort, pendingModel, settings]);
 	listedModelsRef.current = { models: listedModels, pendingModel };
+	// A Fast choice shared before the models were listed went without Fast mode
+	// (shareSettings): once the list says the model has it, the owner's choice
+	// is shared again, once per model, so a refused write is not repeated.
+	const fastModel = settings.fastMode && live?.canConfigure && live.chatSettings?.fastMode !== true
+		? (listedModels.find((model) => model.id === (settings.model ?? pendingModel)) ?? listedModels.find((model) => model.default))
+		: undefined;
+	const fastShareKey = fastModel?.supportsFast ? `${settingsKey}:${fastModel.id}` : undefined;
+	const fastSharedRef = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		if (!fastShareKey || fastSharedRef.current === fastShareKey) return;
+		fastSharedRef.current = fastShareKey;
+		if (settingsRef.current.key === settingsKey) shareSettingsNow(settingsRef.current.settings);
+	}, [fastShareKey, settingsKey, shareSettingsNow]);
 	const selectedModel = listedModels.find((model) => model.id === shownSettings.model) ?? listedModels.find((model) => model.default);
 	// The session's approval modes the selected model can run: Claude offers
 	// Auto-approve only for models that support it (not Haiku).

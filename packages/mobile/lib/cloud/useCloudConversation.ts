@@ -254,7 +254,8 @@ export function useCloudConversation(input: {
 	// The session (`org/session`) whose stored choice `ownSettings` holds, once read.
 	const [settingsRead, setSettingsRead] = useState<string>();
 	// The owner's choice the session should hold, until the server takes it.
-	const [unshared, setUnshared] = useState<{ key: string; settings: CloudSessionChatSettings }>();
+	// Kept as chosen: each attempt shares what the models listed then allow (shareable).
+	const [unshared, setUnshared] = useState<{ key: string; settings: CloudTurnSettings }>();
 	const [settingsShareError, setSettingsShareError] = useState<string>();
 	const [live, setLive] = useState<CloudSessionLive | undefined>();
 	// An archived session has no one to be present with: its stream asks for no live state.
@@ -751,6 +752,8 @@ export function useCloudConversation(input: {
 		const fastOffered = Boolean(session && cloudTurnSettings(models, session, chosen).fastMode);
 		return toSessionChatSettings(fastOffered ? chosen : { ...chosen, fastMode: undefined });
 	}, [models, session]);
+	const shareableRef = useRef(shareable);
+	shareableRef.current = shareable;
 	const chooseSettings = useCallback(async (next: CloudTurnSettings) => {
 		if (!orgId || lockedSettings) return;
 		const merged = { ...ownSettings, ...next };
@@ -762,8 +765,8 @@ export function useCloudConversation(input: {
 		if (harness) await writeSettings(settingsKey(orgId, sessionId, harness), merged).catch(() => {});
 		// The owner's choice becomes the session's, so everyone in it runs with it;
 		// not once the session moved to another agent while it was saved.
-		if (canConfigure && settingsHarness.current === harness) setUnshared({ key: `${orgId}/${sessionId}`, settings: shareable(merged) });
-	}, [canConfigure, harnessNow, lockedSettings, models, orgId, ownSettings, sessionId, shareable]);
+		if (canConfigure && settingsHarness.current === harness) setUnshared({ key: `${orgId}/${sessionId}`, settings: merged });
+	}, [canConfigure, harnessNow, lockedSettings, models, orgId, ownSettings, sessionId]);
 
 	// Shares the owner's choice until the server takes it: a refused write
 	// leaves everyone else on the old settings, so it is offered again, and the
@@ -773,7 +776,7 @@ export function useCloudConversation(input: {
 		const pending = unshared;
 		let cancelled = false;
 		let retry: ReturnType<typeof setTimeout> | undefined;
-		void client.setSessionChatSettings(orgId, sessionId, pending.settings).then(() => {
+		void client.setSessionChatSettings(orgId, sessionId, shareableRef.current(pending.settings)).then(() => {
 			if (cancelled) return;
 			setSettingsShareError(undefined);
 			setUnshared((current) => (current === pending ? undefined : current));
@@ -796,9 +799,23 @@ export function useCloudConversation(input: {
 	useEffect(() => {
 		if (!orgId || !canConfigure || !liveSettingsEmpty || settingsRead !== sessionKey || seeded.current === sessionKey) return;
 		seeded.current = sessionKey;
-		const shared = shareable(ownSettings);
-		if (Object.keys(shared).length) setUnshared((current) => (current?.key === sessionKey ? current : { key: sessionKey, settings: shared }));
+		if (Object.keys(shareable(ownSettings)).length) setUnshared((current) => (current?.key === sessionKey ? current : { key: sessionKey, settings: ownSettings }));
 	}, [canConfigure, liveSettingsEmpty, orgId, ownSettings, sessionKey, settingsRead, shareable]);
+
+	// A Fast choice shared before the models were listed went without Fast mode
+	// (shareable): once the list says the model has it, the owner's choice is
+	// shared again, once per model, so a refused write is not repeated.
+	const fastModel = session && ownSettings.fastMode && canConfigure && live?.chatSettings?.fastMode !== true && settingsRead === sessionKey
+		? cloudTurnSettings(models, session, ownSettings) : undefined;
+	const fastShareKey = fastModel?.fastMode ? `${sessionKey}:${fastModel.model ?? ""}` : undefined;
+	const fastShared = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		if (!fastShareKey || fastShared.current === fastShareKey) return;
+		fastShared.current = fastShareKey;
+		setUnshared({ key: sessionKey, settings: ownSettings });
+		// Only a newly listed Fast model shares again.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [fastShareKey]);
 
 	const loadOlderPage = useCallback(() => loadOlder(), [loadOlder]);
 
