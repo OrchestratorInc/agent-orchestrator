@@ -208,10 +208,9 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const [shareTarget, setShareTarget] = useState<WorkspaceSession | null>(null);
 	const [shareOpen, setShareOpen] = useState(false);
 	const shareTargetWorkspace = shareTarget ? workspaces.find((candidate) => candidate.id === shareTarget.workspaceId) : undefined;
-	// Cloud lanes come from the control plane, even when a worker has no signal.
-	// Without a lane, the grid falls back to status; keep the local override here.
 	const boardSessions = activeSessions.map((session) =>
-		!session.cloud && (session.status === "no_signal" || session.displayStatus === "No signal")
+		(!session.cloud && (session.status === "no_signal" || session.displayStatus === "No signal")) ||
+		(!session.kanbanColumn && session.status === "no_signal")
 			? { ...session, kanbanColumn: "building" as const }
 			: session,
 	);
