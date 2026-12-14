@@ -129,14 +129,14 @@ type LoginSnapshot struct {
 }
 
 type loginOperation struct {
-	snapshot      LoginSnapshot
-	cancel        context.CancelFunc
-	done          chan struct{}
-	terminalID    string
+	snapshot        LoginSnapshot
+	cancel          context.CancelFunc
+	done            chan struct{}
+	terminalID      string
 	cleanupFailed   bool
 	alreadyLoggedIn bool
-	stdin         io.WriteCloser
-	codeSubmitted bool
+	stdin           io.WriteCloser
+	codeSubmitted   bool
 	// rejectionsSeen counts the plan's codeRejected text in the output last
 	// observed before the code was typed, so only a rejection printed after
 	// it fails the login.
