@@ -1,0 +1,54 @@
+diff --git a/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/dataParsers/ResolvingShareIntentDataParser.kt b/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/dataParsers/ResolvingShareIntentDataParser.kt
+index ec43c24..4e50728 100644
+--- a/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/dataParsers/ResolvingShareIntentDataParser.kt
++++ b/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/dataParsers/ResolvingShareIntentDataParser.kt
+@@ -26,7 +26,21 @@ class ResolvingShareIntentDataParser {
+ 
+     private fun handleSendAction(context: Context, intent: Intent, type: String): List<ResolvedSharePayload> {
+       return if (type == "text/plain") {
+-        extractTextPayload(intent)
++        // A text file arrives as text/plain with a stream and often no EXTRA_TEXT.
++        // Its text then stays plain, so a link that can't be fetched can't lose the file.
++        val stream = intent.getParcelableExtraCompat<Uri>(Intent.EXTRA_STREAM)?.let { resolveUri(context, it, type) }
++        if (stream == null) {
++          extractTextPayload(intent)
++        } else {
++          val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.let { text ->
++            ResolvedSharePayload().apply {
++              value = text
++              shareType = ShareType.Text
++              mimeType = "text/plain"
++            }
++          }
++          listOfNotNull(text, stream)
++        }
+       } else {
+         val uri = intent.getParcelableExtraCompat<Uri>(Intent.EXTRA_STREAM)
+         listOfNotNull(uri?.let { resolveUri(context, it, type) })
+diff --git a/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/dataParsers/SimpleShareIntentDataParser.kt b/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/dataParsers/SimpleShareIntentDataParser.kt
+index 8dd50e8..0e3d0bc 100644
+--- a/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/dataParsers/SimpleShareIntentDataParser.kt
++++ b/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/dataParsers/SimpleShareIntentDataParser.kt
+@@ -18,16 +18,17 @@ internal class SimpleShareIntentDataParser {
+ 
+     private fun handleSendAction(context: Context, intent: Intent, type: String): List<SharePayload> {
+       return if (type == "text/plain") {
+-        val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return emptyList()
+-        val isUrl = android.util.Patterns.WEB_URL.matcher(text).matches()
+-
+-        listOf(
++        // A text file arrives as text/plain with a stream and often no EXTRA_TEXT.
++        val stream = intent.getParcelableExtraCompat<Uri>(Intent.EXTRA_STREAM)?.let { createUriPayload(context, it, type) }
++        val textPayload = intent.getStringExtra(Intent.EXTRA_TEXT)?.let { text ->
++          val isUrl = android.util.Patterns.WEB_URL.matcher(text).matches()
+           SharePayload().apply {
+             value = text
+             shareType = if (isUrl) ShareType.Url else ShareType.Text
+             mimeType = "text/plain"
+           }
+-        )
++        }
++        listOfNotNull(textPayload, stream)
+       } else {
+         val uri = intent.getParcelableExtraCompat<Uri>(Intent.EXTRA_STREAM)
+         listOfNotNull(uri?.let { createUriPayload(context, it, type) })

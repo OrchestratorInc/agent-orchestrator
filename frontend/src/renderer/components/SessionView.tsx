@@ -7,6 +7,7 @@ import { useDevicesEnabled } from "../lib/devices-enabled";
 import { getApiBaseUrl } from "../lib/api-client";
 import { baseUrlForHost } from "../lib/host-clients";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
+import { useTransferState } from "../hooks/useSessionMovedTo";
 import { isCancelledError, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, PanelRight, Plus, SquareTerminal } from "@/components/app-icons";
 import { useBlocker } from "@tanstack/react-router";
@@ -30,6 +31,7 @@ import { isFileViewCapture } from "../../shared/chat-file-reference";
 import { cloudFileAnnotationOpen, fileAnnotationRange } from "../lib/file-annotation-open";
 import { BrowserPanelView, useBrowserAnnotationQueue } from "./BrowserPanel";
 import { CenterPane } from "./CenterPane";
+import { MoveBanner } from "./MoveBanner";
 import { AgentAvatar } from "./AgentAvatar";
 import { SplitCloseFocusedContext, SplitHiddenTabKeysContext } from "./split-pane-context";
 import { agentLabel } from "../lib/agent-options";
@@ -83,7 +85,7 @@ import { CHAT_EVENTS_SAFETY_POLL_MS, CloudSessionChatSurface } from "./chat/Clou
 import { useCloudOpening } from "../lib/cloud-opening";
 import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
 import { CloudReviewerChatSurface } from "./chat/CloudReviewerChatSurface";
-import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, INSPECTOR_SPRING_EASING, type InspectorSizing } from "./SessionInspectorRail";
+import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, type InspectorSizing } from "./SessionInspectorRail";
 import { SessionFileExplorer } from "./SessionFileExplorer";
 import { CloudSuggestionSessionBanner } from "./cloud-suggestions/CloudSuggestionSessionBanner";
 import { FilesTopbarHostContext } from "./files-topbar-host";
@@ -169,7 +171,7 @@ import { subscribeChatReveal } from "../lib/chat-context-bus";
 import { cloudCheckoutOnOpen } from "../../../../packages/shared/cloud/session-lifecycle";
 import { cloudChatStartingInPlace, cloudLifecycleStage, cloudSessionFacts, cloudStartupProblem, cloudWaitingOnProvider, isCloudPausedStage, isWorkspaceFailure, requestCloudWorkspaceCheckout, resumeCloudSession } from "../lib/cloud-lifecycle";
 import { cloudWorkerStartingWait, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
-import { FREESTYLE_PROVIDER, SHARE_FEATURE } from "../lib/cloud-offering";
+import { SHARE_FEATURE, startsInPlace } from "../lib/cloud-offering";
 import { useCloudSessionEventStream } from "../hooks/useCloudSessionEvents";
 import { latestScriptRun } from "../lib/cloud-script-runs";
 import { cloudChatEventsQueryKey, recordCloudScriptStepEvents, useCachedQueryData, useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
@@ -220,7 +222,6 @@ import { inspectorIsOpen, useResolvedTheme, useUiStore, type InspectorView } fro
 import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
 import { useComputerUseRunsElsewhere } from "../hooks/useComputerUseRunsElsewhere";
 import { useSettings } from "../hooks/useSettings";
-import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { useSideChatTab, useSideChatsAvailable } from "../lib/side-chats";
 import {
 	INSPECTOR_SEPARATOR_RESERVE_PX,
@@ -676,7 +677,7 @@ function CloudInterfaceSwitchLoader({ target, agent }: { target: "chat" | "tui";
 /** Paused-sandbox chip. Names Coder only for a Coder session; any other provider reads "Paused". */
 /**
  * The corner status of a cloud session that is not running and not behind
- * the startup screen: paused (by AO or by Coder), or a Freestyle Chat session
+ * the startup screen: paused (by AO or by Coder), or a boat or Freestyle Chat session
  * waiting on its sandbox provider while the control plane retries.
  */
 function CloudPausedStatus({ stage }: { stage: "paused" | "paused_by_coder" | "waiting_on_provider" }) {
@@ -918,6 +919,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const resumeOnOpen = autoResume.mutateAsync;
 	// This session's background resume failed; the chat shows why.
 	const autoResumeFailed = autoResume.variables === sessionId && autoResume.isError;
+	const pendingResume = autoResumeFailed && apiErrorCode(autoResume.error) === "TRANSFER_PENDING";
+	const transferState = useTransferState(pendingResume ? session ?? undefined : undefined);
 	const remoteConnection = useRef({ key: "", base: remoteBase, at: 0 });
 	const refetchRemoteSession = remoteSessionQuery.refetch;
 	// Read only for a remote session. For a local one this is the local
@@ -973,10 +976,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	useLayoutEffect(() => {
 		setBrowserPanelVisible(inspectorView === "browser" && inspectorPanelVisibleRef.current);
 	}, [inspectorView]);
-	// The rail itself runs SHELL_SPRING (SessionInspectorRail); these timings are
-	// for the top bar chrome that follows it in CSS, on Interface v2 the left
-	// sidebar's drawer.
-	const newDesktopUi = useUiStore(newDesktopUiEnabled);
 	const [terminalTarget, setTerminalTarget] = useState<TerminalTarget>({ kind: "worker" });
 	const [reviewerChatId, setReviewerChatId] = useState<string | null>(null);
 	const [browserPopOutState, setBrowserPopOutState] = useState<BrowserPopOutState>({
@@ -1168,14 +1167,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// relay drop mid-turn). A terminal re-mint (cloudReconnecting, covers a blank
 	// flash) and a genuine workspace restart still raise the loader.
 	const cloudSessionResolving = cloudLookupEnabled && cloudRouteSession.isLoading;
-	// A Freestyle Chat session starting or waking stays on its conversation, not
+	// A boat or Freestyle Chat session starting or waking stays on its conversation, not
 	// the startup screen: its composer shimmers and its messages queue until the
 	// worker connects (cloudChatStartingInPlace). Latched until it connects, so
 	// the moment its sandbox reports running before the worker does never
 	// flashes the screen in. Other providers keep the startup screen: a Coder
 	// start shows its steps and its workspace link there.
 	const chatStartingInPlaceRef = useRef("");
-	const freestyleChat = session?.mode === "chat" && session.cloud?.sandboxProvider === FREESTYLE_PROVIDER;
+	const freestyleChat = session?.mode === "chat" && startsInPlace(session.cloud?.sandboxProvider);
 	if (cloudChatStartingInPlace(session)) chatStartingInPlaceRef.current = sessionId;
 	else if (!freestyleChat || cloudStage === "connected" || isCloudPausedStage(cloudStage)) chatStartingInPlaceRef.current = "";
 	const chatStartingInPlace = chatStartingInPlaceRef.current === sessionId;
@@ -3715,7 +3714,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// row. Keep the session surface (and its switch control) mounted while the
 	// direct control-plane lookup is in flight; only show "not found" after
 	// both sources have settled.
-	if (!session && (hostId ? !remoteSessionQuery.isLoading : !workspaceQuery.isLoading && !workspaceSessionQuery.isLoading && !cloudSessionResolving)) {
+	// A session that just moved here is missing from the list read before it arrived; wait for the first read after that.
+	const remoteListSettled = !remoteSessionQuery.isFetching || remoteSessionQuery.isFetchedAfterMount;
+	if (!session && (hostId ? !remoteSessionQuery.isLoading && remoteListSettled : !workspaceQuery.isLoading && !workspaceSessionQuery.isLoading && !cloudSessionResolving)) {
 		const remoteError = hostId ? t(remoteCode === "BAD_PASSWORD" ? "remote.hostUnauthorized"
 			: remoteCode === "HOST_API_INCOMPATIBLE" ? "remote.hostIncompatible"
 			: hostUnreachable
@@ -3754,9 +3755,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				/>
 			) : null}
 			<DeviceRevealWatcher enabled={deviceAvailable} onReveal={revealDevice} sessionId={sessionId} terminated={terminated} uiSessionId={uiSessionId} />
-			{!session?.cloud && session?.mode !== "chat" && sessionAgentExited(session) && autoResume.variables === sessionId && autoResume.isError ? (
+
+			{!session?.cloud && session?.mode !== "chat" && sessionAgentExited(session) && autoResume.variables === sessionId && autoResume.isError &&
+				!(pendingResume && transferState.data?.pending) ? (
 				<p className="px-4 py-2 text-xs text-error" role="alert">
 					{apiErrorMessage(autoResume.error)}
+					{pendingResume ? <Button size="sm" variant="ghost" onClick={() => void transferState.refetch()}>{t("moveSession.retry")}</Button> : null}
 				</p>
 			) : null}
 			<div
@@ -3771,8 +3775,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							sizing.maxPercent,
 							sizing.chatMinWidth,
 						),
-						"--session-inspector-motion-duration": newDesktopUi ? "var(--duration-shell)" : `${INSPECTOR_SPRING_MS}ms`,
-						"--session-inspector-motion-easing": newDesktopUi ? "var(--ease-drawer)" : INSPECTOR_SPRING_EASING,
+						"--session-inspector-motion-duration": "var(--duration-shell)",
+						"--session-inspector-motion-easing": "var(--ease-drawer)",
 					} as CSSProperties
 				}
 			>
@@ -3787,6 +3791,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							data-testid="session-topbar-host"
 						/>
 						<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-slot="session-panel-body">
+						{session ? <MoveBanner session={session} /> : null}
 						{/* Offers Orchestrator Cloud to a long local task on a low battery, and, in the
 						    terminal, to an orchestrator's worker plan (Chat draws that card in the chat). */}
 						{session && !session.cloud && !hostId ? <CloudSuggestionSessionBanner sessionId={session.id} terminal={session.mode !== "chat"} /> : null}
@@ -3835,6 +3840,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							{showChatSurface && session?.cloud ? (
 								<>
 								<CloudSessionChatSurface
+									sideChatContainer={sideChatContainer}
+									onSideChatsChange={onSideChatsChange}
 									controllerTransitioning={interfaceUi.controllerTransitioning}
 									headerActions={sessionHeaderActions}
 									newWorkDisabled={interfaceUi.newWorkDisabled}

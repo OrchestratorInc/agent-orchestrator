@@ -33,12 +33,14 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		HarnessDefaults:      row.HarnessDefaults,
 		VersionRefresh:       row.VersionRefresh,
 		ComputerUse:          row.ComputerUse,
+		ClaudeInChrome:       row.ClaudeInChrome,
 		CommitAttribution:    row.CommitAttribution,
 		SkillSharing:         row.SkillSharing,
 		Canvas:               row.Canvas,
 		BotsExperience:       row.BotsExperience,
 		SessionRetentionDays: row.SessionRetentionDays,
 		AccountHandoff:       row.AccountHandoff,
+		ArchiveOnMerge:       row.ArchiveOnMerge,
 		UpdatedAt:            row.UpdatedAt,
 	}, nil
 }
@@ -59,8 +61,16 @@ func (s settingsStore) SetComputerUse(ctx context.Context, enabled bool, now tim
 	return s.store.SetComputerUse(ctx, enabled, now)
 }
 
+func (s settingsStore) SetClaudeInChrome(ctx context.Context, mode domain.ClaudeInChromeMode, now time.Time) error {
+	return s.store.SetClaudeInChrome(ctx, mode, now)
+}
+
 func (s settingsStore) SetCommitAttribution(ctx context.Context, enabled bool, now time.Time) error {
 	return s.store.SetCommitAttribution(ctx, enabled, now)
+}
+
+func (s settingsStore) SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error {
+	return s.store.SetArchiveOnMerge(ctx, enabled, now)
 }
 
 func (s settingsStore) SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error {

@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronLeft, Search, Users } from "@/components/app-icons";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { useAllArtifacts } from "../../hooks/useAllArtifacts";
 import { useCloudCp } from "../../hooks/useCloudCp";
@@ -32,6 +32,7 @@ import { OptionMenuItem, OptionMenuLabel } from "../ui/option-menu";
 
 
 import type { AddArtifacts, ArtifactFileReader } from "./ComposerArtifactEntry";
+import type { ComposerArtifactCandidate } from "./composerMenuTree";
 
 const MENU_RECENT = 6;
 const MENU_SHARED = 3;
@@ -485,3 +486,37 @@ const BrowseRow = memo(function BrowseRow({ id, item, query, active, checked, so
 		</div>
 	);
 });
+
+/** What the composer's `@` menu calls to attach an artifact it listed. */
+export type ComposerArtifactSourceHandle = { attach: (key: string, add: AddArtifacts) => void };
+
+/**
+ * The artifacts the composer's `@` menu lists. Mounted only while `@` is open,
+ * so a chat that never types `@` never reads them; it hands the ranked list up
+ * and keeps the reader that turns a picked one into the file the composer attaches.
+ */
+export function ComposerArtifactSource({ ref, sessionId, projectId, onCandidates }: {
+	ref?: Ref<ComposerArtifactSourceHandle | null>;
+	sessionId?: string;
+	/** The session's project; undefined for a Scratchpad session. */
+	projectId?: string;
+	onCandidates: (candidates: readonly ComposerArtifactCandidate[]) => void;
+}) {
+	const { ranked } = useRankedArtifacts(sessionId, projectId);
+	const read = useArtifactFileReader();
+	useEffect(() => {
+		onCandidates(ranked.map((item) => ({
+			key: item.key,
+			name: item.row.name,
+			detail: item.groupName,
+			artifact: { kind: item.row.kind, path: item.row.path },
+		})));
+	}, [ranked, onCandidates]);
+	useImperativeHandle(ref, () => ({
+		attach: (key, add) => {
+			const item = ranked.find((candidate) => candidate.key === key);
+			if (item) add([item.row], read);
+		},
+	}), [ranked, read]);
+	return null;
+}

@@ -27,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 type fakeTelemetrySink struct{ events []ports.TelemetryEvent }
@@ -337,6 +338,29 @@ func TestGetRecordReadsOnlyTheStoredRow(t *testing.T) {
 		var apiError *apierr.Error
 		if !errors.As(err, &apiError) || apiError.Code != "SESSION_NOT_FOUND" {
 			t.Fatalf("GetRecord(%s) error = %v, want SESSION_NOT_FOUND", id, err)
+		}
+	}
+}
+
+func TestArtifactRecordResolvesTheDirectoryFromTheStoredRowAlone(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Metadata: domain.SessionMetadata{ArtifactDir: "/stored"}}
+	st.sessions["mer-2"] = domain.SessionRecord{ID: "mer-2", ProjectID: "mer"}
+	st.sessions["mer-3"] = domain.SessionRecord{ID: "mer-3", ProjectID: "mer", IsTaskPreparation: true}
+	svc := &Service{store: st, dataDir: "/data"}
+
+	for id, want := range map[domain.SessionID]string{"mer-1": "/stored", "mer-2": sessionartifacts.Dir("/data", "mer-2")} {
+		rec, kept, err := svc.ArtifactRecord(context.Background(), id)
+		if err != nil || kept || rec.Metadata.ArtifactDir != want {
+			t.Fatalf("ArtifactRecord(%s) = %q, %v, %v; want %q", id, rec.Metadata.ArtifactDir, kept, err, want)
+		}
+	}
+	if st.listPRFactsCalls != 0 || st.listReviewRunsCalls != 0 {
+		t.Fatalf("ArtifactRecord read PR facts %d times and review runs %d times, want none", st.listPRFactsCalls, st.listReviewRunsCalls)
+	}
+	for _, id := range []domain.SessionID{"mer-3", "missing"} {
+		if _, _, err := svc.ArtifactRecord(context.Background(), id); !isNotFound(err) {
+			t.Fatalf("ArtifactRecord(%s) error = %v, want not found", id, err)
 		}
 	}
 }
@@ -6357,6 +6381,38 @@ func (f *fakeCommander) RequestKill(ctx context.Context, id domain.SessionID) (s
 	}
 	freed, err := f.Kill(ctx, id)
 	return sessionmanager.KillResult{Freed: freed}, err
+}
+
+func TestAutomationResumeAndKillRecheckOwnershipUnderClaimLock(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["s"] = domain.SessionRecord{ID: "s", OwnerID: "a", ProjectID: "mer", Kind: domain.KindWorker}
+	fc := &fakeCommander{}
+	svc := NewWithDeps(Deps{Manager: fc, Store: st})
+	if err := svc.SetOwner(t.Context(), "s", "b", "B"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ResumeAutomationAgent(t.Context(), "s", "a"); err == nil || len(fc.resumed) != 0 {
+		t.Fatalf("previous owner resumed session: %v %v", fc.resumed, err)
+	}
+	fc.restoreResult.Session = st.sessions["s"]
+	for i, owner := range []string{"b", ""} {
+		if err := svc.ResumeAutomationAgent(t.Context(), "s", owner); err != nil || len(fc.resumed) != i+1 {
+			t.Fatalf("resume for %q: %v %v", owner, fc.resumed, err)
+		}
+	}
+	if _, err := svc.RequestAutomationKill(t.Context(), "s", "a"); err != nil || len(fc.killed) != 0 {
+		t.Fatalf("previous owner killed session: %v %v", fc.killed, err)
+	}
+	svc.SetUsageArchiveFlush(func(context.Context) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := svc.SetOwner(ctx, "s", "c", "C"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("claim during kill: %v", err)
+		}
+	})
+	if _, err := svc.RequestAutomationKill(t.Context(), "s", "b"); err != nil || len(fc.killed) != 1 {
+		t.Fatalf("current owner kill: %v %v", fc.killed, err)
+	}
 }
 
 func TestArchiveFlushesPendingUsageSummary(t *testing.T) {

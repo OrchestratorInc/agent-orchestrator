@@ -194,6 +194,36 @@ function RouteHarness({ cfg, id = "qa-session", wait }: { cfg: ServerConfig | nu
 	return null;
 }
 
+it("keeps a switch's Ultracode for its retry, even when the draft already named it", async () => {
+	await mountWithFailedSend({ id: "switch-1", draftText: "Ultracode: fix it", text: "Ultracode: fix it", hasAttachments: false, kind: "send", providerSwitch: { targetHarness: "claude-code", ultracode: true } });
+	await act(async () => { await conversation.retrySend("switch-1"); });
+	const switched = posts("/provider-switch");
+	expect(switched).toHaveLength(1);
+	expect(JSON.parse(String(switched[0][2].body))).not.toHaveProperty("ultracode");
+	expect(conversation.completedRetry).toEqual({ id: "switch-1", draftText: "Ultracode: fix it", switchUltracode: true });
+});
+
+it("does not hand a retry's completion to the chat opened while it was delivered", async () => {
+	stored.set(key, JSON.stringify({ id: "switch-2", draftText: "Ultracode:\nfix it", typedDraft: "fix it", text: "Ultracode:\nfix it", hasAttachments: false, kind: "send", providerSwitch: { targetHarness: "claude-code", ultracode: true } }));
+	const wait = vi.fn(async () => config);
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={wait} />); });
+	let answer!: () => void;
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/provider-switch")) {
+			await new Promise<void>((resolve) => { answer = resolve; });
+			return { json: async () => ({}) };
+		}
+		return { json: async () => ({ controller: "ready", capabilities: [], messages: [] }) };
+	});
+	let retried!: Promise<void>;
+	await act(async () => { retried = conversation.retrySend("switch-2"); });
+	await act(async () => renderer!.update(<RouteHarness cfg={config} id="other-session" wait={wait} />));
+	await act(async () => { answer(); await retried; });
+	expect(posts("/provider-switch")).toHaveLength(1);
+	expect(conversation.completedRetry).toBeUndefined();
+	expect(stored.has(key)).toBe(false);
+});
+
 it("does not send again when the chat was left while the resend waited for a route", async () => {
 	let release!: (found: ServerConfig) => void;
 	const wait = vi.fn(() => new Promise<ServerConfig>((resolve) => { release = resolve; }));
