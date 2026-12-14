@@ -717,9 +717,16 @@ export function createBrowserViewHost(
     const sendNavigationUsage = (kind: NavigationUsageKind | undefined) => {
       if (kind && isCurrentEntry()) shellWebContents.send("browser:usage", kind);
     };
+    // A viewer that failed to load still marks its tab as the agent's, so the
+    // panel would wait on it: load it again while the tab is open, unless the
+    // tab has moved on to another page since.
+    let viewerRetry: ReturnType<typeof setTimeout> | undefined;
     view.webContents.on("did-start-navigation", (event, _url, _inPlace, legacyMainFrame) => {
       const details = event as unknown as { isMainFrame?: boolean; initiator?: unknown };
-      if (!(details.isMainFrame ?? legacyMainFrame) || entry.agentTab !== undefined) return;
+      if (!(details.isMainFrame ?? legacyMainFrame)) return;
+      clearTimeout(viewerRetry);
+      viewerRetry = undefined;
+      if (entry.agentTab !== undefined) return;
       navigationStarted(navigationUsage, {
         agentActive: agentActiveHere(),
         frameInitiated: details.initiator != null,
@@ -737,9 +744,6 @@ export function createBrowserViewHost(
         navigationCommitted(navigationUsage, { agentActive: agentActiveHere(), frameInitiated: true }),
       );
     });
-    // A viewer that failed to load still marks its tab as the agent's, so the
-    // panel would wait on it: load it again while the tab is open.
-    let viewerRetry: ReturnType<typeof setTimeout> | undefined;
     view.webContents.on("did-fail-load", (_event, code, _description, url, isMainFrame) => {
       if (isMainFrame) navigationFailed(navigationUsage);
       if (!isMainFrame || code === -3 || viewerRetry || entry.agentTab === undefined || !options.isAgentBrowserUrl?.(url)) return;

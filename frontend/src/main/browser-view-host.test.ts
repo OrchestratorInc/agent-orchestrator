@@ -4921,6 +4921,11 @@ describe("agent browser runtime", () => {
 			expect(view.webContents.loadURL).toHaveBeenCalledWith(viewer);
 
 			failLoad(-102);
+			(view.listeners.get("did-start-navigation") as (...args: unknown[]) => void)({ isMainFrame: true }, `${AGENT_VIEWER.replace("47663", "51000")}?embed=1`, false, true);
+			vi.advanceTimersByTime(15_000);
+			expect(view.webContents.loadURL).toHaveBeenCalledTimes(1);
+
+			failLoad(-102);
 			await host.invoke("browser:closeTab", { viewId, tabId: "a1" });
 			vi.advanceTimersByTime(15_000);
 			expect(view.webContents.loadURL).toHaveBeenCalledTimes(1);
