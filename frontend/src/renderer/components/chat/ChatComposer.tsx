@@ -185,7 +185,7 @@ const DEFINITIVE_SEND_REJECTIONS = new Set<string>(SEND_REJECTION_CODES);
 const SEND_CONCEAL_MS = 3000;
 const MAX_NATIVE_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_NATIVE_IMAGES_BYTES = 25 * 1024 * 1024;
-const PASTED_TEXT_ATTACHMENT_CHARS = 5000;
+export const PASTED_TEXT_ATTACHMENT_CHARS = 5000;
 
 // The artifact list and Browse all load on demand (the + menu starts loading
 // them as it opens), so a chat that never picks an artifact never loads them.
@@ -206,9 +206,9 @@ function isPlainPasteShortcut(event: KeyboardEvent<HTMLDivElement>): boolean {
 	return isV && event.shiftKey && (event.metaKey || event.ctrlKey);
 }
 
-function pastedTextFileName(text: string, taken: string[]): string {
+export function pastedTextFileName(text: string, taken: string[]): string {
 	const firstLine = text.split("\n").find((line) => line.trim()) ?? "";
-	const base = firstLine.replace(/[\\/\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60).trim() || "pasted-text";
+	const base = firstLine.replace(/[\\/\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60).replace(/[\uD800-\uDBFF]$/, "").trim() || "pasted-text";
 	for (let index = 1; ; index++) {
 		const name = index === 1 ? `${base}.txt` : `${base} ${index}.txt`;
 		if (!taken.includes(name)) return name;
@@ -268,7 +268,7 @@ type HeldSubmit = {
 const STEER_NEXT_AFTER_SEND_MS = 1000;
 
 /** The idle composer teaches its two shortcuts: `/` opens skills, `@` adds context. */
-const DEFAULT_CHAT_PLACEHOLDER = "Ask anything, / for skills, @ for context";
+export const DEFAULT_CHAT_PLACEHOLDER = "Ask anything, / for skills, @ for context";
 
 /** How long a discarded unsent message can be brought back. */
 const UNSENT_UNDO_MS = 5000;
@@ -406,6 +406,7 @@ export const ChatComposer = memo(function ChatComposer({
 	onCompact,
 	compacting,
 	compactUnavailable,
+	compactDescription,
 	compactBlocked,
 	autoFocusKey,
 	autoFocus = true,
@@ -613,6 +614,8 @@ export const ChatComposer = memo(function ChatComposer({
 	compacting?: boolean;
 	/** A typed provider refusal from the last compaction attempt. */
 	compactUnavailable?: string;
+	/** The /compact command's description, when compacting is not the agent's own compaction. */
+	compactDescription?: string;
 	/** A running turn must be stopped before its history can be compacted. */
 	compactBlocked?: boolean;
 	/** Changes when the owning chat surface should reclaim composer focus. */
@@ -1068,7 +1071,7 @@ export const ChatComposer = memo(function ChatComposer({
 			...(offersCompact ? [{
 				name: "compact",
 				displayName: "compact",
-				description: "Summarize earlier history to reclaim context",
+				description: compactDescription ?? "Summarize earlier history to reclaim context",
 				source: "AO",
 			}] : []),
 			...(offersModelCommand ? [{
@@ -1080,7 +1083,7 @@ export const ChatComposer = memo(function ChatComposer({
 		];
 		if (own.length === 0) return skills;
 		return [...own, ...skills.filter((skill) => !own.some((command) => command.name === skill.name))];
-	}, [compactUnavailable, offersModelCommand, onCompact, skills]);
+	}, [compactDescription, compactUnavailable, offersModelCommand, onCompact, skills]);
 	// The tree lists Orchestrator's own commands on its top level and the rest under Skills.
 	const ownCommandNames = useMemo(() => new Set(slashCommands.filter((skill) => skill.source === "AO").map((skill) => skill.name)), [slashCommands]);
 

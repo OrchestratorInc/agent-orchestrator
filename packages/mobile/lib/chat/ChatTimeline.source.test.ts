@@ -681,7 +681,7 @@ describe("keyboard frames on Android", () => {
 	});
 
 	it("keeps the keyboard from Compose hosts that ignore it", () => {
-		const patch = read("../../patches/@expo+ui+57.0.26.patch");
+		const patch = read("../../patches/@expo+ui+58.1.2.patch");
 		expect(patch).toContain("+    if (previous != null && previous != insets && sameButKeyboard(previous, insets)) {");
 		expect(patch).toContain("+    return super.dispatchApplyWindowInsets(withoutKeyboard(insets))");
 		expect(patch).toContain("+    if (heldInsetsAnimations.remove(animation)) return");
@@ -707,5 +707,16 @@ describe("conversation list row motion", () => {
 		const motion = readFileSync(new URL("./TurnFoldMotion.tsx", import.meta.url), "utf8");
 		expect(motion).toContain("entering={FadeIn.duration(CROSSFADE_MS)}");
 		expect(motion).not.toContain("exiting=");
+	});
+});
+
+describe("rendered pages", () => {
+	// A cloud session's chat frames its control plane's pages; a machine's chat never does.
+	it("reads a cloud render route only inside a cloud session's chat", () => {
+		expect(source).toContain("const cloudChat = useCloudChat();");
+		expect(source).toContain('readRenderRef(item.detail, cloudChat ? "cloud" : "machine")');
+		for (const screen of ["../cloud/CloudSessionScreen.tsx", "../cloud/CloudReviewerScreen.tsx"]) {
+			expect(readFileSync(new URL(screen, import.meta.url), "utf8"), screen).toMatch(/<CloudChatScope value>\s*<ChatTimeline/);
+		}
 	});
 });

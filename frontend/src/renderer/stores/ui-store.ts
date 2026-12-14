@@ -48,6 +48,11 @@ export function useBotChatStyle(botId: string): BotChatStyle {
 	return useUiStore((state) => state.botChatStyles[botId] ?? "bubbles");
 }
 
+/** Whether the bot's right panel is open: kept per bot, like a session's panel, for as long as the app runs. */
+export function useBotPanelOpen(botId: string): boolean {
+	return useUiStore((state) => state.botPanels[botId] ?? false);
+}
+
 export type GlobalSettingsSection =
 	| "general"
 	| "harness"
@@ -379,6 +384,8 @@ export type UiState = {
 	chatFollowUpMode: ChatFollowUpMode;
 	/** Each bot's chat style by bot id; a bot not here opens in Bubbles. */
 	botChatStyles: Record<string, BotChatStyle>;
+	/** Each bot's right panel, open or closed. Not saved: like a session's panel, it starts closed on launch. */
+	botPanels: Record<string, boolean>;
 	navigationGestures: boolean;
 	/** Clicking a project in the sidebar opens its orchestrator instead of the board. Default on. */
 	openOrchestratorOnProjectClick: boolean;
@@ -495,6 +502,7 @@ export type UiState = {
 	setChatSendKeyMode: (mode: ChatSendKeyMode) => void;
 	setChatFollowUpMode: (mode: ChatFollowUpMode) => void;
 	setBotChatStyle: (botId: string, style: BotChatStyle) => void;
+	setBotPanelOpen: (botId: string, open: boolean) => void;
 	setNavigationGestures: (enabled: boolean) => void;
 	setOpenOrchestratorOnProjectClick: (enabled: boolean) => void;
 	markProjectClickOrchestratorNoticeSeen: () => void;
@@ -517,6 +525,8 @@ export type UiState = {
 	/** `options` as a string is the owning daemon's host ID (remote projects). */
 	openProjectSettings: (projectId: string, options?: string | { section?: ProjectSettingsSection; cloudOrgId?: string; hostId?: string }) => void;
 	closeSettings: () => void;
+	/** Closes Settings entirely, including project settings it was opened over. */
+	leaveSettings: () => void;
 	loginReturn: LoginReturn | null;
 	/** Remember a chat whose agent refused its login while that login is fixed. */
 	startLoginReturn: (intent: Omit<LoginReturn, "loggedInAt" | "settled" | "turnId">) => void;
@@ -858,6 +868,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	chatSendKeyMode: initialChatSendKeyMode(),
 	chatFollowUpMode: initialChatFollowUpMode(),
 	botChatStyles: initialBotChatStyles(),
+	botPanels: {},
 	navigationGestures: getLocalStorage()?.getItem(navigationGesturesStorageKey) !== "false",
 	openOrchestratorOnProjectClick: getLocalStorage()?.getItem(openOrchestratorOnProjectClickStorageKey) !== "false",
 	projectClickOrchestratorNoticeSeen: getLocalStorage()?.getItem(projectClickOrchestratorNoticeSeenStorageKey) === "true",
@@ -1113,6 +1124,10 @@ export const useUiStore = create<UiState>((set, get) => ({
 		}
 		set({ botChatStyles });
 	},
+	setBotPanelOpen: (botId, open) => {
+		if ((get().botPanels[botId] ?? false) === open) return;
+		set({ botPanels: { ...get().botPanels, [botId]: open } });
+	},
 	updateInstallPromptOpen: false,
 	moveSessionTarget: null,
 	openMoveSession: (session) => {
@@ -1162,6 +1177,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 		accountLogin: null,
 		settingsModal: state.settingsModal?.scope === "global" ? state.settingsModal.returnTo ?? null : null,
 	})),
+	leaveSettings: () => set({ accountLogin: null, settingsModal: null }),
 	loginReturn: null,
 	startLoginReturn: (intent) => set({ loginReturn: intent }),
 	completeLoginReturn: (agentId, hostId, accountId) => set((state) => {

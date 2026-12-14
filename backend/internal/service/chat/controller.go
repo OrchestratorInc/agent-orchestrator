@@ -79,6 +79,7 @@ type Store interface {
 	AppendReviewUserMessage(ctx context.Context, conversationID string, session domain.SessionID, reviewID, generation string, msg domain.ConversationMessage, turnID string, now time.Time) (bool, error)
 	ConversationMessageByClientID(ctx context.Context, conversationID, clientMessageID string) (domain.ConversationMessage, bool, error)
 	ConversationMessages(ctx context.Context, conversationID string) ([]domain.ConversationMessage, error)
+	ConversationActivities(ctx context.Context, conversationID string) ([]domain.ConversationActivity, error)
 	AppendRetryUserMessage(ctx context.Context, conversationID string, session domain.SessionID, generation string, msg domain.ConversationMessage, turnID, retryOfTurnID string, now time.Time) (bool, error)
 	AppendReviewRetryUserMessage(ctx context.Context, conversationID string, session domain.SessionID, reviewID, generation string, msg domain.ConversationMessage, turnID, retryOfTurnID string, now time.Time) (bool, error)
 	MarkTurnDispatching(ctx context.Context, turnID string) error
@@ -1776,6 +1777,14 @@ func (c *Controller) sendLocked(
 	if handoff {
 		return domain.ConversationTurn{}, ErrControllerHandoff
 	}
+	// A retry of a message AO already recorded gets its usual answer; anything
+	// new is refused here, before it is recorded, while the provider cannot
+	// take it. sendMu, held here, is what a rollback holds too.
+	if msg.ClientMessageID == "" || !messageAlreadyRecorded(ctx, c.store, c.conversation.ID, msg.ClientMessageID) {
+		if err := c.sendBlocked(ctx); err != nil {
+			return domain.ConversationTurn{}, err
+		}
+	}
 
 	// Bind retries to the client request before adding durable continuation context.
 	var err error
@@ -1914,6 +1923,48 @@ func (c *Controller) RetryTurn(ctx context.Context, turnID string) (domain.Conve
 	return c.retryTurnLocked(ctx, turnID, false)
 }
 
+// sendBlocked is why the provider cannot take a prompt now, such as a rollback
+// it has not settled, naming that rollback's turn; nil when it can.
+func (c *Controller) sendBlocked(ctx context.Context) error {
+	gate, ok := c.conv.(ports.ChatSendGate)
+	if !ok {
+		return nil
+	}
+	err := gate.SendBlocked()
+	if err != nil && c.finishRecordedRollback(ctx, err) {
+		err = gate.SendBlocked()
+	}
+	if err != nil {
+		return c.withPendingRollback(ctx, classify(err))
+	}
+	return nil
+}
+
+// finishRecordedRollback tells the provider again of a rollback AO already
+// recorded, which it still holds as unconfirmed because it was never told: the
+// daemon stopped between AO's write and the telling, or the provider could not
+// drop its record then. AO records a rollback only once the provider reported it
+// done, so a pending rollback whose turn AO holds as rolled back is settled and
+// needs no second revert. One whose turn AO still holds is left to block.
+func (c *Controller) finishRecordedRollback(ctx context.Context, err error) bool {
+	var pending *ports.ChatRollbackPending
+	if !errors.As(err, &pending) || !errors.Is(err, ports.ErrChatRollbackUnconfirmed) || errors.Is(err, ports.ErrChatRollbackDiverged) {
+		return false
+	}
+	recorder, ok := c.conv.(ports.ChatRollbackRecorder)
+	if !ok {
+		return false
+	}
+	turn, _, found := c.pendingRollbackTurn(ctx, pending.Target)
+	if !found || turn.RolledBackAt == nil {
+		return false
+	}
+	c.log.Info("chat rollback: finishing a rollback AO recorded but the provider was not told of",
+		"session", c.sessionID, "turn", turn.ID)
+	recorder.RollbackRecorded(context.WithoutCancel(ctx), pending.Target)
+	return true
+}
+
 func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoResume bool) (domain.ConversationTurn, error) {
 	if c.handoffActive() {
 		return domain.ConversationTurn{}, ErrControllerHandoff
@@ -1971,6 +2022,11 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 
 	if c.busy() {
 		return domain.ConversationTurn{}, ErrTurnRunning
+	}
+	// A new attempt is refused before it is recorded while the provider cannot
+	// take it, so the retry stays available for once it can.
+	if err := c.sendBlocked(ctx); err != nil {
+		return domain.ConversationTurn{}, err
 	}
 
 	relayed := prompt.AuthoredByUser && cmp.Or(prompt.ProviderInputText, prompt.Text) == prompt.Text
@@ -2568,6 +2624,13 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 	if held, err := c.queueHeld(ctx); err != nil || held {
 		return err
 	}
+	// The provider cannot take a prompt while a rollback is unsettled. Queued work
+	// waits for it rather than being claimed and failed; asking again here, at the
+	// next drain, is also what lets the provider settle the rollback.
+	if err := c.sendBlocked(ctx); err != nil {
+		c.log.Info("chat: queued messages wait for an unsettled rollback", "session", c.sessionID, "error", err)
+		return nil
+	}
 
 	take := limit
 	for {
@@ -2597,6 +2660,11 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 		if limit == 0 {
 			preview = preview[:drainRun(preview)]
 			take = len(preview)
+		}
+		if cancelled, err := c.cancelDisabledReviewTurnsInPreview(ctx, preview); err != nil {
+			return err
+		} else if cancelled {
+			continue
 		}
 		if _, err := c.queuedBatchInput(ctx, preview, nil); err != nil {
 			if id, ok := invalidBatchTurn(err); ok {
@@ -2631,6 +2699,125 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 		return err
 	}
 	return nil
+}
+
+type sessionAutoInjectStore interface {
+	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+}
+
+func isAutoInjectReviewClientMessage(clientMessageID string) bool {
+	return strings.HasPrefix(clientMessageID, "review-feedback:")
+}
+
+func reviewDoneRunID(clientMessageID string) (string, bool) {
+	const prefix = "review-done:"
+	if !strings.HasPrefix(clientMessageID, prefix) {
+		return "", false
+	}
+	value := strings.TrimPrefix(clientMessageID, prefix)
+	separator := strings.LastIndexByte(value, ':')
+	if separator <= 0 || separator == len(value)-1 {
+		return "", false
+	}
+	return value[:separator], true
+}
+
+func hasAutoInjectReviewTurn(batch []domain.QueuedTurn) bool {
+	for _, q := range batch {
+		if isAutoInjectReviewClientMessage(q.ClientMessageID) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Controller) autoInjectReviewDisabled(ctx context.Context, batch []domain.QueuedTurn) (bool, error) {
+	if !hasAutoInjectReviewTurn(batch) {
+		return false, nil
+	}
+	ps, ok := c.store.(sessionAutoInjectStore)
+	if !ok {
+		return false, nil
+	}
+	rec, found, err := ps.GetSession(ctx, c.sessionID)
+	if err != nil {
+		return false, err
+	}
+	return found && !rec.AutoInjectReview, nil
+}
+
+type reviewRunReader interface {
+	GetReviewRun(ctx context.Context, id string) (domain.ReviewRun, bool, error)
+}
+
+func (c *Controller) reviewDoneNoticeDisabled(ctx context.Context, q domain.QueuedTurn) (bool, error) {
+	runID, ok := reviewDoneRunID(q.ClientMessageID)
+	if !ok {
+		return false, nil
+	}
+	runs, ok := c.store.(reviewRunReader)
+	if !ok {
+		return false, nil
+	}
+	run, found, err := runs.GetReviewRun(ctx, runID)
+	if err != nil || !found {
+		return false, err
+	}
+	if run.WorkerNotice != domain.ReviewWorkerNoticePending ||
+		(run.Status == domain.ReviewRunCompleted && !run.AutoInjectReview) {
+		return true, nil
+	}
+	sessions, ok := c.store.(sessionAutoInjectStore)
+	if !ok {
+		return false, nil
+	}
+	worker, found, err := sessions.GetSession(ctx, run.SessionID)
+	if err != nil {
+		return false, err
+	}
+	return !found || !worker.AutoInjectReview, nil
+}
+
+func (c *Controller) cancelDisabledReviewTurnsInPreview(ctx context.Context, preview []domain.QueuedTurn) (bool, error) {
+	feedbackDisabled, err := c.autoInjectReviewDisabled(ctx, preview)
+	if err != nil {
+		return false, err
+	}
+	cancelled := false
+	for _, q := range preview {
+		disabled := feedbackDisabled && isAutoInjectReviewClientMessage(q.ClientMessageID)
+		if !disabled {
+			disabled, err = c.reviewDoneNoticeDisabled(ctx, q)
+			if err != nil {
+				return false, err
+			}
+		}
+		if !disabled {
+			continue
+		}
+		if err := c.store.CancelQueuedTurnByID(ctx, c.conversation.ID, q.TurnID, c.now()); err != nil {
+			return false, err
+		}
+		cancelled = true
+	}
+	return cancelled, nil
+}
+
+func (c *Controller) claimSteerBatch(ctx context.Context) ([]domain.QueuedTurn, error) {
+	for {
+		preview, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, 0)
+		if err != nil {
+			return nil, err
+		}
+		cancelled, err := c.cancelDisabledReviewTurnsInPreview(ctx, preview)
+		if err != nil {
+			return nil, err
+		}
+		if !cancelled {
+			break
+		}
+	}
+	return c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
 }
 
 // queuedClientIDs returns the client message ids of a claimed queued batch.
@@ -3478,8 +3665,7 @@ func (c *Controller) awaitTurnAcknowledged(ctx context.Context, turn string) boo
 // cannot start between the check and the provider call. That is the difference
 // between refusing a rollback and racing one.
 func (c *Controller) Rollback(ctx context.Context, turnID, filePlanID string) (int, error) {
-	rollbacker, ok := c.conv.(ports.ChatRollbacker)
-	if !ok {
+	if !ports.SupportsRollback(c.conv) {
 		return 0, ErrRollbackUnsupported
 	}
 
@@ -3525,6 +3711,14 @@ func (c *Controller) Rollback(ctx context.Context, turnID, filePlanID string) (i
 		return 0, errors.Errorf("%w: %s", ErrTurnNotRollbackable, turnID)
 	}
 
+	// A rollback AO recorded but the provider was not told of would otherwise
+	// read as unfinished and refuse this one.
+	if gate, ok := c.conv.(ports.ChatSendGate); ok {
+		if blocked := gate.SendBlocked(); blocked != nil {
+			c.finishRecordedRollback(ctx, blocked)
+		}
+	}
+
 	var restore filesnapshot.Restore
 	if filePlanID != "" {
 		if restore, err = c.restoreFiles(ctx, turnID, filePlanID); err != nil {
@@ -3532,18 +3726,35 @@ func (c *Controller) Rollback(ctx context.Context, turnID, filePlanID string) (i
 		}
 	}
 
-	if err := rollbacker.Rollback(ctx, turn.ProviderTurnID); err != nil {
-		return 0, c.undoFileRestore(ctx, restore, classify(errors.Errorf("roll back turn %s: %w", turnID, err)))
+	recorded, err := c.rollbackProvider(ctx, turn)
+	if err != nil {
+		return 0, c.undoFileRestore(ctx, restore, c.withPendingRollback(ctx, classify(errors.Errorf("roll back turn %s: %w", turnID, err))))
 	}
 
-	discarded, err := c.store.RollbackTurns(ctx, c.conversation.ID, turnID, c.now())
+	// The provider has discarded the history, so AO records it even if the
+	// client that asked has gone: a timeline left showing turns the agent forgot
+	// is the disagreement a rollback exists to prevent.
+	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), rollbackRecordTimeout)
+	defer cancelRecord()
+	discarded, err := c.store.RollbackTurns(recordCtx, c.conversation.ID, turnID, c.now())
 	if err != nil {
 		c.log.Error("chat rollback: provider discarded history but AO rows did not follow",
 			"session", c.sessionID, "turn", turnID, "error", err)
 		return 0, errors.Errorf("record rollback of %s: %w", turnID, err)
 	}
+	recorded()
+	if _, gated := c.conv.(ports.ChatSendGate); gated {
+		// Queued work this rollback kept may have waited for it to settle.
+		if err := c.drainLocked(recordCtx, true); err != nil {
+			c.log.Warn("chat rollback: queued messages could not be sent after it", "session", c.sessionID, "error", err)
+		}
+	}
 	return discarded, nil
 }
+
+// rollbackRecordTimeout bounds AO's write of a rollback the provider already
+// performed, which outlives the request that asked for it.
+const rollbackRecordTimeout = 30 * time.Second
 
 // Close detaches this daemon's controller. Persistent provider hosts keep the
 // native connection and any in-flight turn alive; non-persistent drivers retain

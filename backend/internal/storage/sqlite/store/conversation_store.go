@@ -1288,6 +1288,18 @@ func (s *Store) ConversationQueueHeldByFailedTurn(ctx context.Context, conversat
 	return row.State == domain.TurnStateFailed, nil
 }
 
+// HasDispatchedConversationTurn reports whether the active branch lineage keeps
+// a turn the provider accepted: one not rolled back that it gave an id. A turn
+// still queued, cancelled, or failed before it reached the provider is no
+// history of the provider's.
+func (s *Store) HasDispatchedConversationTurn(ctx context.Context, conversationID string) (bool, error) {
+	dispatched, err := s.conversationReader(ctx).HasDispatchedConversationTurn(ctx, conversationID)
+	if err != nil {
+		return false, errors.Errorf("check dispatched turns of %s: %w", conversationID, err)
+	}
+	return dispatched, nil
+}
+
 // TurnByProviderID is the conversation's turn the provider knows as
 // providerTurnID.
 func (s *Store) TurnByProviderID(ctx context.Context, conversationID, providerTurnID string) (domain.ConversationTurn, error) {
@@ -1609,6 +1621,20 @@ func (s *Store) ConversationMessages(ctx context.Context, conversationID string)
 		messages = append(messages, messageToDomain(row))
 	}
 	return messages, nil
+}
+
+// ConversationActivities is the conversation's activities the agent still
+// holds: the active branch's, without rolled-back turns, like ConversationMessages.
+func (s *Store) ConversationActivities(ctx context.Context, conversationID string) ([]domain.ConversationActivity, error) {
+	rows, err := s.qr.SelectConversationActivities(ctx, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	activities := make([]domain.ConversationActivity, 0, len(rows))
+	for _, row := range rows {
+		activities = append(activities, activityToDomain(row))
+	}
+	return activities, nil
 }
 
 // AdoptProviderTurn records a turn the provider started that AO never dispatched.
@@ -4297,6 +4323,18 @@ func (s *Store) RollbackTurns(
 		}
 		discarded = rows
 
+		// The provider may hand the discarded items' ids to its next replies.
+		if err := q.RetireRolledBackMessageProviderItems(ctx, gen.RetireRolledBackMessageProviderItemsParams{
+			UpdatedAt: now, ConversationID: conversationID,
+		}); err != nil {
+			return errors.Errorf("retire rolled back message provider items: %w", err)
+		}
+		if err := q.RetireRolledBackActivityProviderItems(ctx, gen.RetireRolledBackActivityProviderItemsParams{
+			UpdatedAt: now, ConversationID: conversationID,
+		}); err != nil {
+			return errors.Errorf("retire rolled back activity provider items: %w", err)
+		}
+
 		if err := q.InterruptRolledBackQueuedTurns(ctx,
 			gen.InterruptRolledBackQueuedTurnsParams{
 				CompletedAt:    sql.NullTime{Time: now, Valid: true},
@@ -4876,60 +4914,22 @@ func (s *Store) conversationVisibleAfterSequence(
 		}
 		return 0, nil
 	}
-	if conv.Scope != domain.ConversationScopeProject || conv.CurrentSessionID == nil || *conv.CurrentSessionID == "" {
-		return 0, nil
-	}
-	sequence, err := s.qr.SelectConversationContextResetSequence(ctx, gen.SelectConversationContextResetSequenceParams{
-		ConversationID: conv.ID,
-		ProviderItemID: domain.ConversationContextResetProviderItemID(*conv.CurrentSessionID),
-	})
-	if err != nil {
-		return 0, errors.Errorf("select context reset boundary for conversation %s: %w", conv.ID, err)
-	}
-	if sequence == 0 {
-		pending, pendingErr := s.projectConversationResetPending(ctx, conv)
-		if pendingErr != nil {
-			return 0, pendingErr
-		}
-		if pending {
-			return conv.LatestSequence, nil
-		}
-	}
-	return sequence, nil
-}
-
-func (s *Store) projectConversationResetPending(ctx context.Context, conv gen.Conversation) (bool, error) {
-	if conv.Scope != domain.ConversationScopeProject ||
-		conv.CurrentSessionID == nil ||
-		*conv.CurrentSessionID == "" ||
-		conv.LatestSequence <= 0 {
-		return false, nil
-	}
-	current, err := s.qr.GetSession(ctx, *conv.CurrentSessionID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, errors.Errorf("select current session %s: %w", *conv.CurrentSessionID, err)
-	}
-	if current.ProviderConversationID != "" {
-		return false, nil
-	}
-	active, err := s.qr.SelectConversationBranch(ctx, gen.SelectConversationBranchParams{
-		ConversationID: conv.ID,
-		BranchID:       conv.ActiveBranchID,
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, errors.Errorf("select active branch %s: %w", conv.ActiveBranchID, err)
-	}
-	return active.SessionID.Valid && active.SessionID.String != string(*conv.CurrentSessionID), nil
+	// A project conversation keeps its history across orchestrators: what came
+	// before a new orchestrator's "Agent context reset" stays visible above that
+	// divider, read-only (the edit floor is the active branch's fork point).
+	return 0, nil
 }
 
 func conversationTurnVisibleAfterSequence(row gen.ConversationTurn, conv gen.Conversation, visibleAfterSequence int64) bool {
-	if visibleAfterSequence <= 0 || conv.CurrentSessionID == nil {
+	if conv.CurrentSessionID == nil {
+		return true
+	}
+	if conv.Scope == domain.ConversationScopeProject && row.HandledBySessionID != "" && row.HandledBySessionID != *conv.CurrentSessionID {
+		// An earlier orchestrator's turn shows once it ended; one it left open
+		// is not the current orchestrator's to run. Its messages show either way.
+		return row.State.Terminal()
+	}
+	if visibleAfterSequence <= 0 {
 		return true
 	}
 	return row.HandledBySessionID == *conv.CurrentSessionID

@@ -1,5 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useIsFocused, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { usePreventRemove } from "expo-router/react-navigation";
+import { leaveThroughHold } from "../lib/navigationHold";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
@@ -18,6 +20,7 @@ import { haptics } from "../lib/haptics";
 import { autoSpawnHostId, connectedSpawnHosts, selectSpawnHost, spawnHostNeedsRetry, spawnHostRequestIsCurrent } from "../lib/hostRoute";
 import { rememberLastProject, useLastProject } from "../lib/lastProject";
 import { ALL_PROJECTS, STANDALONE_PROJECT, resolveSpawnProject } from "../lib/projectFilter";
+import { useExperiment } from "../lib/experiments/store";
 import { claudeAliasModel, defaultEffortModel, defaultRowModelToSend, MENU_MODEL_LIMIT, menuModelName, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelLabel, spawnModelSourceChanged, variantEffortModel } from "../lib/spawnModel";
 import { appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
 import { handOnShare, onShareHanded, takeHandedShare, type IncomingShare } from "../lib/incomingShare";
@@ -460,10 +463,14 @@ function SpawnPage() {
 	// A started request can't be called back, so the page holds while it runs.
 	// A ref, not state, so the success path can let go and replace the page in
 	// the same tick.
+	// React Navigation holds a re-dispatched removal again, so let go first.
 	const holding = useRef(false);
-	useEffect(() => navigation.addListener("beforeRemove", (event) => {
-		if (holding.current) event.preventDefault();
-	}), [navigation]);
+	const [leaving, setLeaving] = useState(false);
+	const letGo = usePreventRemove(busy && !leaving, ({ data }) => {
+		if (holding.current) return;
+		setLeaving(true);
+		leaveThroughHold(letGo, () => navigation.dispatch(data.action));
+	});
 
 	// Seed from this machine's routed project, the project last worked in on it,
 	// or the selected machine's active project. A project id is never carried
@@ -625,10 +632,15 @@ function SpawnPage() {
 		: undefined), [ultracode, ultracodeOffered]);
 	// Each agent's menu list, built once per change rather than per keystroke:
 	// some catalogs run to thousands of models.
+	const modelPickerOn = useExperiment("model-picker");
+	const harnessTakesCustom = modelCatalog?.agentId === harness && (modelCatalog.selectionMode === "text" || modelCatalog.allowCustom);
 	const agentMenuModels = useMemo(() => Object.fromEntries(agents.filter((agent) => agent.selectable).map((agent) => [
 		agent.id,
-		menuModels(agent.id === harness ? currentModels : agentModelLists[agent.id] ?? [], agent.id === harness ? modelSelection : "__auto__", MENU_MODEL_LIMIT, agent.id),
-	])), [agentModelLists, agents, currentModels, harness, modelSelection]);
+		{
+			...menuModels(agent.id === harness ? currentModels : agentModelLists[agent.id] ?? [], agent.id === harness ? modelSelection : "__auto__", modelPickerOn ? Number.POSITIVE_INFINITY : MENU_MODEL_LIMIT, agent.id),
+			...(agent.id === harness && harnessTakesCustom ? { allowCustom: true } : {}),
+		},
+	])), [agentModelLists, agents, currentModels, harness, harnessTakesCustom, modelPickerOn, modelSelection]);
 	const hostNotices = selectedHostId === null && hostSelectionInitialized.current
 		? [routeHostId ? "That machine is not connected." : "No connected machines are available."]
 		: [];

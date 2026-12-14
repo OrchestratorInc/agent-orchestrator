@@ -372,6 +372,14 @@ describe("BrowserPanel", () => {
 		};
 	});
 
+	it("offers Maximize only where the page has somewhere to put the browser", () => {
+		const view = render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+		expect(screen.getByRole("button", { name: "Maximize" })).toBeInTheDocument();
+		view.rerender(<TooltipProvider><BrowserPanel active poppedOut={false} session={session} /></TooltipProvider>);
+		expect(screen.getByRole("textbox", { name: /browser url/i })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Maximize" })).not.toBeInTheDocument();
+	});
+
 	it("navigates to the entered URL on submit", async () => {
 		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
 		const input = screen.getByRole("textbox", { name: /browser url/i });
