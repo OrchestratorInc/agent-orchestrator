@@ -34,7 +34,7 @@ describe("background task queries", () => {
 		client.clear();
 	});
 
-	it("reads a chat that reports task changes only when a finished task leaves the list", async () => {
+	it("reads a chat that reports task changes once a minute and when a finished task leaves the list", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		setEventsConnectionState("connected");
 		const reading = { sessionId: "s", availability: "partial", tasks: [] };
@@ -48,7 +48,7 @@ describe("background task queries", () => {
 		try {
 			await waitFor(() => expect(screen.getByText("watching")).toBeVisible());
 			await vi.advanceTimersByTimeAsync(10 * 60_000);
-			expect(getMock).toHaveBeenCalledTimes(1);
+			expect(getMock).toHaveBeenCalledTimes(11);
 			getMock.mockResolvedValue({ data: { ...reading, availability: "ready", watching: true, tasks: [
 				{ id: "t", kind: "shell", state: "completed", endedAt: new Date(Date.now() - 10_000).toISOString() },
 			] } });
@@ -60,7 +60,7 @@ describe("background task queries", () => {
 			await vi.advanceTimersByTimeAsync(2_000);
 			expect(getMock).toHaveBeenCalledTimes(1);
 			await vi.advanceTimersByTimeAsync(60_000);
-			expect(getMock).toHaveBeenCalledTimes(1);
+			expect(getMock).toHaveBeenCalledTimes(2);
 
 			act(() => setEventsConnectionState("disconnected"));
 			getMock.mockClear();
@@ -73,12 +73,12 @@ describe("background task queries", () => {
 			getMock.mockClear();
 			await vi.advanceTimersByTimeAsync(60_000);
 			expect(getMock).toHaveBeenCalledTimes(30);
-			// A chat with no readable provider waits for its session to change.
+			// So is a chat with no readable provider, between changes to its session.
 			getMock.mockResolvedValue({ data: { ...reading, availability: "unavailable" } });
 			await vi.advanceTimersByTimeAsync(2_000);
 			getMock.mockClear();
 			await vi.advanceTimersByTimeAsync(60_000);
-			expect(getMock).not.toHaveBeenCalled();
+			expect(getMock).toHaveBeenCalledTimes(1);
 		} finally {
 			view.unmount();
 			client.clear();
