@@ -2126,12 +2126,25 @@ function ChatWorkspaceContent({
 	const stableModelReroute = useStableValue(currentModelReroute);
 	const stablePendingApproval = useStableValue(pendingApproval);
 	const stablePendingUserInput = useStableValue(pendingUserInput);
+	const hasSavedElicitationDraftsRef = useRef<boolean | null>(null);
 	useEffect(() => {
-		if (!draftPersistenceAvailable) return;
+		hasSavedElicitationDraftsRef.current = null;
+	}, [draftPersistenceAvailable, draftScopeKey]);
+	useEffect(() => {
+		if (!draftPersistenceAvailable || savedCopy) return;
+		if (stablePendingUserInput) {
+			hasSavedElicitationDraftsRef.current = true;
+		} else if (hasSavedElicitationDraftsRef.current === false) {
+			return;
+		}
 		const savedIds = Object.keys(readChatSessionDraft(draftScope).elicitations ?? {});
-		if (savedIds.length === 0) return;
+		if (savedIds.length === 0) {
+			hasSavedElicitationDraftsRef.current = false;
+			return;
+		}
 		const turnRunning = turn?.state === "running";
 		const authoritativeHistory = !loadingQuietly && settingsReady && snapshot.turns.length > 0;
+		let remaining = savedIds.length;
 		for (const savedRequestId of savedIds) {
 			const resolved = snapshot.items.some(
 				(item) =>
@@ -2148,10 +2161,13 @@ function ChatWorkspaceContent({
 					item.requestId === savedRequestId,
 			);
 			if (resolved || (authoritativeHistory && !stillPending && !turnRunning)) {
-				clearChatElicitationDraft(draftScope, savedRequestId);
+				if (clearChatElicitationDraft(draftScope, savedRequestId).cleared) {
+					remaining -= 1;
+				}
 			}
 		}
-	}, [draftPersistenceAvailable, draftScope, loadingQuietly, settingsReady, snapshot.items, snapshot.turns.length, turn?.state]);
+		hasSavedElicitationDraftsRef.current = remaining > 0;
+	}, [draftPersistenceAvailable, draftScope, loadingQuietly, savedCopy, settingsReady, snapshot.items, snapshot.turns.length, stablePendingUserInput, turn?.state]);
 	const hasVisibleItems = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item));
 	const composerSettings = useMemo(
 		() =>
@@ -2275,7 +2291,7 @@ function ChatWorkspaceContent({
 		() =>
 			stablePendingUserInput ? (
 				<ElicitationDock
-					key={`${chatDraftScopeKey(draftScope)}:${stablePendingUserInput.id}`}
+					key={`${draftScopeKey}:${draftPersistenceAvailable ? "saved" : "memory"}:${stablePendingUserInput.id}`}
 					activity={stablePendingUserInput}
 					harness={snapshot.harness}
 					draftScope={draftPersistenceAvailable ? draftScope : undefined}
