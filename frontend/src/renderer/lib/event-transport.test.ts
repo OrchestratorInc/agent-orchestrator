@@ -1265,6 +1265,10 @@ describe("id-only session updates", () => {
 		const disconnect = createEventTransport(client).connect();
 		const taskRefreshes = () => vi.mocked(client.invalidateQueries).mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["background-tasks"]').length;
 		const initialTasks = taskRefreshes();
+		cdcSources()[0].emit("background_tasks_changed", JSON.stringify("busy"));
+		await vi.advanceTimersByTimeAsync(150);
+		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["background-tasks", "busy"] }, { cancelRefetch: false });
+		expect(taskRefreshes()).toBe(initialTasks);
 		idOnly("busy");
 		await vi.advanceTimersByTimeAsync(1_000);
 		idOnly("busy");
@@ -1288,6 +1292,23 @@ describe("id-only session updates", () => {
 		// Those refreshes already covered the waiting id-only update.
 		await vi.advanceTimersByTimeAsync(6_000);
 		expect(workspaceRefreshes(client)).toBe(4);
+		disconnect();
+	});
+
+	it("reads tasks again on a session update only while they could not be read", async () => {
+		vi.useFakeTimers();
+		const client = fakeQueryClient();
+		let availability = "unavailable";
+		vi.mocked(client.getQueryData).mockImplementation((key) => JSON.stringify(key) === '["background-tasks","a"]' ? { availability } : undefined);
+		const disconnect = createEventTransport(client).connect();
+		const taskReads = () => vi.mocked(client.invalidateQueries).mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["background-tasks","a"]').length;
+		sessionRow("a", "active");
+		await vi.advanceTimersByTimeAsync(150);
+		expect(taskReads()).toBe(1);
+		availability = "ready";
+		sessionRow("a", "idle");
+		await vi.advanceTimersByTimeAsync(150);
+		expect(taskReads()).toBe(1);
 		disconnect();
 	});
 
