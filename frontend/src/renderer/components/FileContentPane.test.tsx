@@ -395,6 +395,12 @@ describe("FileContentPane", () => {
 		expect(getMock).not.toHaveBeenCalled();
 	});
 
+	it("stays blank when the tree beside it has no file to select", () => {
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} nothingToSelect path={null} sessionId="sess-1" split={false} />);
+		expect(screen.queryByText("Select a file to preview")).not.toBeInTheDocument();
+		expect(document.querySelector("[data-ruto-scene]")).toBeNull();
+	});
+
 	it("explains an outside-workspace path without fetching or offering Retry", () => {
 		renderWithQuery(<FileContentPane annotation={noopAnnotation()} path="/Users/me/notes/plan.md" sessionId="sess-1" split={false} />);
 		expect(screen.getByText("This file is outside the session's workspace, so it can't be opened here.")).toBeInTheDocument();

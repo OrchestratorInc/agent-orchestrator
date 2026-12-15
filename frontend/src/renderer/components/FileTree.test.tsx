@@ -235,10 +235,14 @@ describe("FileTree", () => {
 
 	it("draws Ruto over an empty folder, and not over a filter that matched nothing", async () => {
 		getMock.mockImplementation(async (path: string) => path.endsWith("/search") ? { data: { sessionId: "sess-1", query: "zzz", results: [] } } : treeResponse("", []));
-		const view = renderWithQuery(<FileTree changedOnly={false} changedOnlyData={[]} onSelectPath={vi.fn()} selectedPath={null} sessionId="sess-1" filterText="" />);
+		const onEmptyChange = vi.fn();
+		const view = renderWithQuery(<FileTree changedOnly={false} changedOnlyData={[]} onEmptyChange={onEmptyChange} onSelectPath={vi.fn()} selectedPath={null} sessionId="sess-1" filterText="" />);
 		expect(await screen.findByText("This folder is empty")).toBeInTheDocument();
 		expect(document.querySelector('[data-ruto-scene="emptyFolder"]')).not.toBeNull();
+		// The preview beside the tree drops its own drawing while this one shows.
+		expect(onEmptyChange).toHaveBeenLastCalledWith(true);
 		view.unmount();
+		expect(onEmptyChange).toHaveBeenLastCalledWith(false);
 
 		renderWithQuery(<FileTree changedOnly={false} changedOnlyData={[]} onSelectPath={vi.fn()} selectedPath={null} sessionId="sess-1" filterText="zzz" />);
 		expect(await screen.findByText("No files match this filter.")).toBeInTheDocument();
