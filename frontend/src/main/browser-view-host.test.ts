@@ -4864,9 +4864,9 @@ describe("agent browser runtime", () => {
 		expect(JSON.stringify(usage())).not.toContain("private.example");
 	});
 
-	it("hands a session link a page opens to the app, but not one the agent's command opens", async () => {
+	it("hands a session link to the app only from the tab on screen, not one the agent's command opens", async () => {
 		const openSessionLink = vi.fn();
-		const { host, invoke, runtime, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { openSessionLink });
+		const { emit, host, invoke, runtime, sent, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { openSessionLink });
 		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
 		await invoke("browser:navigate", { viewId, url: "https://orchestrator.inc/open/session/proj-1/sess-2" });
 		const willNavigate = views.find((view) => view.listeners.has("will-navigate"))!.listeners.get("will-navigate") as (event: { preventDefault(): void }, url: string) => void;
@@ -4876,8 +4876,19 @@ describe("agent browser runtime", () => {
 			expect(preventDefault).toHaveBeenCalled();
 		};
 
+		const errors = () => sent.filter(({ channel, payload }) => channel === "browser:navState" && (payload as BrowserNavState).error);
+		const rect = { x: 0, y: 0, width: 400, height: 300 };
+
+		open("ao-app://sessions/proj-1/sess-2");
+		expect(openSessionLink).not.toHaveBeenCalled();
+		emit("browser:setBounds", { viewId, revision: 1, rect, visible: true });
 		open("ao-app://sessions/proj-1/sess-2");
 		expect(openSessionLink.mock.calls).toEqual([["ao-app://sessions/proj-1/sess-2"]]);
+		await invoke("browser:openTab", { viewId, url: "https://example.com" });
+		open("ao-app://sessions/proj-1/sess-2");
+		expect(openSessionLink).toHaveBeenCalledTimes(1);
+		expect(errors()).toEqual([]);
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
 
 		open("ao-app://callback?code=1");
 		const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;

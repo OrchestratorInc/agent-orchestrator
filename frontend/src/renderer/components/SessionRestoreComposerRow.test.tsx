@@ -69,6 +69,7 @@ describe("SessionRestoreComposerRow", () => {
 	beforeEach(() => {
 		navigateMock.mockReset();
 		postMock.mockReset();
+		cloudRestoreMock.mockReset();
 		useContentExpiredSessionsStore.setState({ ids: {} });
 	});
 
@@ -128,8 +129,9 @@ describe("SessionRestoreComposerRow", () => {
 		await waitFor(() => expect(screen.getByTestId("composer")).toHaveTextContent("Send a message to restore this session"));
 	});
 
-	it("restores a Cloud session the sessions list does not have through the control plane", async () => {
+	it.each([true, false])("restores the session shown, not one with its ID that only a Cloud lookup has (Cloud: %s)", async (cloud) => {
 		cloudRestoreMock.mockResolvedValue({});
+		postMock.mockResolvedValue({ data: { sessionId: "sess-1" }, error: undefined });
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 		const lookupKey = ["cloud-session", "https://cp", "org-1", "sess-1"];
 		queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cp" });
@@ -137,12 +139,17 @@ describe("SessionRestoreComposerRow", () => {
 		queryClient.setQueryData(lookupKey, { id: "sess-1", kind: "worker", workerEpoch: 3, isTerminated: true });
 		render(
 			<QueryClientProvider client={queryClient}>
-				<SessionRestoreComposerRow session={{ ...baseSession, isTerminated: true, status: "terminated", cloud: { orgId: "org-1" } }} />
+				<SessionRestoreComposerRow session={{ ...baseSession, isTerminated: true, status: "terminated", cloud: cloud ? { orgId: "org-1" } : undefined }} />
 			</QueryClientProvider>,
 		);
 
 		await userEvent.click(screen.getByRole("button", { name: "Restore session" }));
 
+		if (!cloud) {
+			await waitFor(() => expect(postMock).toHaveBeenCalled());
+			expect(cloudRestoreMock).not.toHaveBeenCalled();
+			return;
+		}
 		await waitFor(() => expect(cloudRestoreMock).toHaveBeenCalledWith("org-1", "sess-1"));
 		await waitFor(() => expect(queryClient.getQueryState(lookupKey)?.isInvalidated).toBe(true));
 		expect(postMock).not.toHaveBeenCalled();

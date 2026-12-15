@@ -777,7 +777,7 @@ export function createBrowserViewHost(
       options,
       entry,
       () => isCurrentEntry() && !session.profileReplacing,
-      agentActiveHere,
+      () => session.visible && session.activeTabId === entry.tabId && !agentActiveHere(),
       webPreferences,
       (windowOptions, details) => {
         // Adopt Electron's exact guest, rather than creating an unrelated
