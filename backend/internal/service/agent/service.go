@@ -74,7 +74,8 @@ type modelCatalogCall struct {
 	catalog    ports.AgentModelCatalog
 	err        error
 	generation int64
-	quieted    bool // the load hid a failure; guarded by modelCallMu, a later refresh reruns
+	quieted    bool // the load hid a failure; set under modelCallMu, read after done
+	discovered bool // the load reached Discover; read after done
 }
 
 // Service owns normalized harness readiness and the unchanged model catalog.
@@ -869,21 +870,18 @@ func (s *Service) coalesceModelLoad(
 	key := agentID + "\x00" + projectID
 	s.modelCallMu.Lock()
 	if active := s.modelCalls[key]; active != nil {
-		rerun := false
 		if mode == modelLoadRefresh {
 			select {
 			case <-active.refresh:
 			default:
 				close(active.refresh)
 			}
-			// Same lock as allowQuiet: the load reports the failure, or this reruns.
-			rerun = active.quieted
 		}
 		s.modelCallMu.Unlock()
 		select {
 		case <-active.done:
-			if rerun {
-				// A new call with its own generation for cache writes.
+			// A refresh the load did not serve (no discovery, or a hidden failure) runs anew.
+			if mode == modelLoadRefresh && (!active.discovered || active.quieted) {
 				return s.coalesceModelLoad(ctx, agentID, projectID, modelLoadRefresh)
 			}
 			return active.catalog, active.err
@@ -944,7 +942,8 @@ func (s *Service) coalesceModelLoad(
 			call.quieted = true
 			return true
 		}
-		call.catalog, call.err = s.loadModels(loadCtx, agentID, projectID, mode, call.generation, allowQuiet)
+		discovering := func() { call.discovered = true }
+		call.catalog, call.err = s.loadModels(loadCtx, agentID, projectID, mode, call.generation, allowQuiet, discovering)
 		s.modelCallMu.Lock()
 		delete(s.modelCalls, key)
 		close(call.done)
@@ -960,7 +959,8 @@ func (s *Service) coalesceModelLoad(
 }
 
 // allowQuiet reports whether a failure may be stored without its text; nil allows it.
-func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mode modelLoadMode, generation int64, allowQuiet func() bool) (ports.AgentModelCatalog, error) {
+// discovering, if set, is called just before Discover runs.
+func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mode modelLoadMode, generation int64, allowQuiet func() bool, discovering func()) (ports.AgentModelCatalog, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.AgentModelCatalog{}, err
 	}
@@ -1050,6 +1050,9 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	// visible without causing cache subscribers to show a loader.
 	if mode == modelLoadRefresh {
 		_ = s.persistCatalogState(ctx, cached, hasCached, "refreshing", "", time.Time{}, generation)
+	}
+	if discovering != nil {
+		discovering()
 	}
 	discovered, discoverErr := s.discoverer.Discover(ctx, request)
 	discovered = applyCustomModelEntryPolicy(discovered, policy)

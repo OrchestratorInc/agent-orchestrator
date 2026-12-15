@@ -568,3 +568,84 @@ func TestRefreshJoiningAfterTheFailureWasHiddenStillReportsIt(t *testing.T) {
 		t.Fatalf("catalog = %#v, want the late refresh to report the failure", got.catalog)
 	}
 }
+
+// readPausingCache pauses the next catalog read once armed. A load reads the
+// cache after fixing its mode, so pausing there lets a refresh join an
+// automatic load that will not run discovery.
+type readPausingCache struct {
+	*fakeModelCache
+	paused  chan struct{}
+	release chan struct{}
+}
+
+func (c *readPausingCache) GetAgentModelCatalog(ctx context.Context, agentID, projectID string) (ports.CachedAgentModelCatalog, bool, error) {
+	if c.paused != nil {
+		paused := c.paused
+		c.paused = nil
+		close(paused)
+		<-c.release
+	}
+	return c.fakeModelCache.GetAgentModelCatalog(ctx, agentID, projectID)
+}
+
+func TestRefreshJoiningAnUpdateInRetryBackoffRunsDiscovery(t *testing.T) {
+	cache := &readPausingCache{fakeModelCache: &fakeModelCache{}}
+	discoverer := &binaryAwareDiscoverer{
+		fakeModelDiscoverer: successfulModelDiscoverer(),
+		binaryVersion:       "cursor-1",
+		configVersion:       "signed-in",
+	}
+	svc := newService([]agentregistry.HarnessAgent{harnessAgent("cursor", "Cursor", nil)}, cache, discoverer)
+	if _, err := svc.Models(context.Background(), "cursor", "", true); err != nil {
+		t.Fatal(err)
+	}
+	// A quiet failure after a self-update schedules its first retry.
+	discoverer.binaryVersion = "cursor-2"
+	discoverer.err = errors.New("cursor model discovery timed out after 20s")
+	discoverer.catalog.Models = nil
+	if _, err := svc.RevalidateModels(context.Background(), "cursor", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// An automatic update starts inside that backoff; it will return the saved
+	// catalog without running discovery.
+	paused := make(chan struct{})
+	cache.paused = paused
+	cache.release = make(chan struct{})
+	background := make(chan ports.AgentModelCatalog, 1)
+	go func() {
+		catalog, err := svc.RevalidateModels(context.Background(), "cursor", "")
+		if err != nil {
+			t.Error(err)
+		}
+		background <- catalog
+	}()
+	<-paused
+
+	type result struct {
+		catalog ports.AgentModelCatalog
+		err     error
+	}
+	refreshed := make(chan result, 1)
+	go func() {
+		catalog, err := svc.Models(context.Background(), "cursor", "", true)
+		refreshed <- result{catalog, err}
+	}()
+	waitForJoinedRefresh(joinTimeout(t), t, svc)
+	calls := discoverer.discoverCalls.Load()
+	close(cache.release)
+
+	if quiet := <-background; quiet.RefreshError != "" {
+		t.Fatalf("automatic update = %#v, want the backoff result unchanged", quiet)
+	}
+	got := <-refreshed
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if discoverer.discoverCalls.Load() != calls+1 {
+		t.Fatalf("discovery calls = %d, want the refresh to run discovery once", discoverer.discoverCalls.Load()-calls)
+	}
+	if len(got.catalog.Models) != 1 || got.catalog.RefreshError == "" {
+		t.Fatalf("catalog = %#v, want the refresh to report the failure", got.catalog)
+	}
+}
