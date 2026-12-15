@@ -2,7 +2,6 @@ import { useSyncExternalStore } from "react";
 import {
 	annotationElementKind,
 	browserAnnotationMessageFits,
-	compactAnnotationText,
 	createBrowserAnnotationSession,
 	formatBrowserAnnotationMessage,
 	type BrowserAnnotationContext,
@@ -95,8 +94,20 @@ export function previewCommentMarks(comments: readonly PreviewComment[]): Annota
 
 export function previewCommentLabel(context: BrowserAnnotationContext): string {
 	const kind = annotationElementKind(context);
-	const name = compactAnnotationText(context.ariaLabel || context.visibleText || "", 40);
-	return name ? `${kind} · “${name}”` : kind;
+	const name = (context.ariaLabel || context.visibleText || "").replace(/\s+/g, " ").trim();
+	if (!name) return kind;
+	return `${kind} · “${name.length > 40 ? `${name.slice(0, 39).trimEnd()}…` : name}”`;
+}
+
+// Numbered as the markers are; pages are named only when there is more than one.
+export function previewCommentSummary(comments: readonly PreviewComment[], pageName: (url: string) => string = (url) => url): string {
+	const pages = [...byPage(comments)].map(([url, onPage]) => ({ url, onPage, title: onPage.find((comment) => comment.context.title)?.context.title }));
+	const shared = (title: string) => pages.filter((page) => page.title === title).length > 1;
+	return pages.map(({ url, onPage, title }) => {
+		const lines = onPage.map((comment, index) => `${index + 1}. ${previewCommentLabel(comment.context)}: ${comment.body}`);
+		if (pages.length === 1) return lines.join("\n");
+		return [title && !shared(title) ? title : pageName(url), ...lines].join("\n");
+	}).join("\n\n");
 }
 
 export type PreviewPageSource = { url: string; source: "file" | "artifact" | "url"; sourceUrl?: string };
@@ -125,7 +136,8 @@ export function agentPageURL(viewed: string, preview: PreviewPageSource | null |
 	if (!route || !page.pathname.startsWith(route)) return viewed;
 	try {
 		const path = page.pathname.slice(route.length).split("/").map(decodeURIComponent).join("/");
-		return `${path}${page.search}${page.hash}`;
+		const local = `${path}${page.search}${page.hash}`;
+		return preview.source === "artifact" ? `${local} (session artifact)` : local;
 	} catch {
 		return viewed;
 	}

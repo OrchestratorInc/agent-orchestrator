@@ -40,7 +40,7 @@ export function annotateOverlayScript(token: string): string {
 	var STYLE_KEYS = ${JSON.stringify(STYLE_KEYS)};
 	var GUTTER = 14, GAP = 10, WIDTH = 320, CONTROL = 32;
 	var state = { enabled: false, theme: {}, marks: [] };
-	var host = null, root = null, selected = null, editing = null, touchStart = null, lastTouchPick = 0;
+	var host = null, root = null, shield = null, selected = null, editing = null, touchStart = null, lastTouchPick = 0;
 
 	function utf8Length(text) {
 		return window.TextEncoder ? new TextEncoder().encode(text).length : unescape(encodeURIComponent(text)).length;
@@ -115,9 +115,19 @@ export function annotateOverlayScript(token: string): string {
 			computedStyle: computed
 		};
 	}
+	function frameAt(el, x, y) {
+		var frames = el.querySelectorAll("iframe, embed, object");
+		for (var i = frames.length - 1; i >= 0; i--) {
+			var r = frames[i].getBoundingClientRect();
+			if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return frames[i];
+		}
+		return null;
+	}
 	function targetAt(x, y) {
 		var el = document.elementFromPoint(x, y);
 		if (!el || el === host) return null;
+		var frame = frameAt(el, x, y);
+		if (frame) return frame;
 		var picked = (el.closest && (el.closest("button, a, input, textarea, select, [role], img, svg, video, picture, canvas") || (el.closest(".markdown-body") ? el.closest("${MARKDOWN_TARGETS}") : null) || el.closest("[data-testid], [id], [class]"))) || el;
 		return picked === document.documentElement || picked === document.body ? null : picked;
 	}
@@ -153,6 +163,7 @@ export function annotateOverlayScript(token: string): string {
 		".hover{position:fixed;box-sizing:border-box;border:2px solid #4d8dff;border-radius:var(--radius);background:rgba(77,141,255,.10);pointer-events:none;transition:left .2s ease-in-out,top .2s ease-in-out,width .2s ease-in-out,height .2s ease-in-out}" +
 		".marker{position:fixed;width:22px;height:22px;box-sizing:border-box;border:2px solid var(--bg);border-radius:50%;background:#74b98a;color:#101512;padding:0;display:flex;align-items:center;justify-content:center;font:600 11px/1 system-ui,-apple-system,sans-serif;font-variant-numeric:tabular-nums;pointer-events:auto;box-shadow:0 2px 8px rgba(0,0,0,.28);cursor:pointer}" +
 		".marker::after{content:'';position:absolute;inset:-11px}" +
+		".marker.orphan{background:var(--bg);color:var(--fg);border:1.5px dashed #74b98a}" +
 		".composer{position:fixed;box-sizing:border-box;border:1px solid var(--border);border-radius:16px;background:var(--bg);color:var(--fg);box-shadow:0 8px 28px rgba(0,0,0,.32);pointer-events:auto;padding:var(--pad) 10px;transition:opacity .15s ease-out}" +
 		".row{display:flex;min-width:0;align-items:flex-start;gap:var(--gap)}" +
 		".note{display:block;box-sizing:border-box;min-width:0;flex:1;resize:none;border:0;background:transparent;color:var(--fg);caret-color:var(--fg);margin:0;padding:6px 0 0;height:" + CONTROL + "px;min-height:" + CONTROL + "px;font:400 16px/20px system-ui,-apple-system,sans-serif;outline:none;overflow-y:hidden;-webkit-appearance:none}" +
@@ -172,11 +183,16 @@ export function annotateOverlayScript(token: string): string {
 		(document.documentElement || document.body).appendChild(host);
 		root = apply(attachShadow, host, [{ mode: "closed" }]);
 		root.innerHTML = "<style></style><div class='hover' hidden></div><div class='markers'></div><div class='composer-mount'></div>";
+		// Frames take their own touches, which never reach these listeners.
+		shield = document.createElement("style");
+		shield.textContent = "iframe,embed,object{pointer-events:none!important}";
+		host.parentNode.insertBefore(shield, host);
 		return root;
 	}
 	function removeOverlay() {
 		if (host && host.parentNode) host.parentNode.removeChild(host);
-		host = null; root = null;
+		if (shield && shield.parentNode) shield.parentNode.removeChild(shield);
+		host = null; root = null; shield = null;
 	}
 	// iOS measures rects from the visual viewport but places fixed boxes in the layout one.
 	function shift() {
@@ -202,21 +218,29 @@ export function annotateOverlayScript(token: string): string {
 		else hover.hidden = true;
 		var markers = shadow.querySelector(".markers");
 		markers.innerHTML = "";
-		var stacks = {};
+		var stacks = {}, orphans = 0;
 		marksHere().forEach(function (mark) {
-			var el = resolve(mark.selector);
-			if (!el) return;
-			var rect = el.getBoundingClientRect(), d = shift();
-			var key = Math.round(rect.left) + ":" + Math.round(rect.top);
-			var offset = stacks[key] || 0;
-			stacks[key] = offset + 1;
+			var el = resolve(mark.selector), d = shift();
 			var marker = document.createElement("button");
 			marker.className = "marker";
 			marker.type = "button";
 			marker.textContent = String(mark.number);
 			marker.setAttribute("aria-label", "Edit comment " + mark.number);
-			marker.style.left = Math.min(rect.right + d.x - 11 + offset * 16, visible().width - 28) + "px";
-			marker.style.top = Math.max(rect.top + d.y - 11, 2) + "px";
+			if (el) {
+				var rect = el.getBoundingClientRect();
+				var key = Math.round(rect.left) + ":" + Math.round(rect.top);
+				var offset = stacks[key] || 0;
+				stacks[key] = offset + 1;
+				marker.style.left = Math.min(rect.right + d.x - 11 + offset * 16, visible().width - 28) + "px";
+				marker.style.top = Math.max(rect.top + d.y - 11, 2) + "px";
+			} else {
+				el = orphanAnchor(orphans++);
+				var spot = el.getBoundingClientRect();
+				marker.className = "marker orphan";
+				marker.setAttribute("aria-label", "Edit comment " + mark.number + ", its element is gone");
+				marker.style.left = spot.left + d.x + "px";
+				marker.style.top = spot.top + d.y + "px";
+			}
 			marker.addEventListener("click", function (event) {
 				event.stopPropagation();
 				if (!editing) openComposer(el, mark);
@@ -224,6 +248,16 @@ export function annotateOverlayScript(token: string): string {
 			markers.appendChild(marker);
 		});
 		placeComposer();
+	}
+	// Where a comment whose element is gone sits: in a row along the top of the view.
+	function orphanAnchor(index) {
+		return {
+			isConnected: false,
+			getBoundingClientRect: function () {
+				var d = shift(), left = GUTTER + index * 28 - d.x, top = visible().top + GUTTER - d.y;
+				return { left: left, top: top, right: left + 22, bottom: top + 22, width: 22, height: 22 };
+			}
+		};
 	}
 	function placeComposer() {
 		var form = root && root.querySelector(".composer");

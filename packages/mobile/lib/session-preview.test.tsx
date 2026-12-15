@@ -645,7 +645,7 @@ describe("commenting on the app preview", () => {
 		await post({ action: "add", context: context("h1", "http://desktop.local:3011/preview/artifacts/about.html"), body: "Bigger" });
 		await act(async () => nodes("ReviewButton")[0].props.onPress());
 		expect(fixtures.alert.mock.lastCall![0]).toBe("Send 2 comments to the agent?");
-		expect(fixtures.alert.mock.lastCall![1]).toBe("1. Button · “Save”: Green\n1. Button · “Save”: Bigger");
+		expect(fixtures.alert.mock.lastCall![1]).toBe(`${appPreview.url}\n1. Button · “Save”: Green\n\nhttp://desktop.local:3011/preview/artifacts/about.html\n1. Button · “Save”: Bigger`);
 		await act(async () => alertButtons().find((button) => button.text === "Send")!.onPress!());
 		expect(fixtures.sendMessage).toHaveBeenCalledTimes(2);
 		const [config, sessionId, message, options] = fixtures.sendMessage.mock.calls[0];

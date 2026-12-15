@@ -19,7 +19,7 @@ import { annotateOverlayScript, annotateSyncScript, parseAnnotateMessage, type A
 import { BrowserLivePane } from "../../lib/preview/BrowserLivePane";
 import { LoadingBar } from "../../lib/preview/LoadingBar";
 import { previewModeMenu, type PreviewMode } from "../../lib/preview/previewModeMenu";
-import { addPreviewComment, agentPageURL, previewCommentLabel, previewCommentMarks, previewCommentMessages, previewComments, removePreviewComments, removeSentPreviewComments, updatePreviewComment, usePreviewComments, type PreviewComment } from "../../lib/preview/previewComments";
+import { addPreviewComment, agentPageURL, previewCommentMarks, previewCommentMessages, previewComments, removePreviewComments, removeSentPreviewComments, previewCommentSummary, updatePreviewComment, usePreviewComments, type PreviewComment } from "../../lib/preview/previewComments";
 import { HostScope, useApp } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles, useThemeState } from "../../lib/ThemeProvider";
@@ -236,8 +236,7 @@ function SessionPreviewContent() {
 		const pending = previewComments(commentsKey);
 		if (!pending.length || commentBusy) return;
 		const noun = pending.length === 1 ? "comment" : "comments";
-		const byId = new Map(pending.map((comment) => [comment.id, comment]));
-		const summary = previewCommentMarks(pending).map((mark) => `${mark.number}. ${previewCommentLabel(byId.get(mark.id)!.context)}: ${mark.body}`).join("\n");
+		const summary = previewCommentSummary(pending, (url) => agentPageURL(url, shownPreview.current));
 		Alert.alert(`Send ${pending.length} ${noun} to the agent?`, summary, [
 			{ text: "Cancel", style: "cancel" },
 			{ text: "Discard", style: "destructive", onPress: () => removeSentPreviewComments(commentsKey, pending) },

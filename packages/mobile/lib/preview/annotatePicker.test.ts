@@ -41,6 +41,10 @@ describe("annotateOverlayScript", () => {
 	it("caps what can be typed at what the agent receives", () => {
 		expect(annotateOverlayScript(TOKEN)).toContain("maxlength='1400'");
 	});
+
+	it("keeps frames from taking taps while commenting", () => {
+		expect(annotateOverlayScript(TOKEN)).toContain("iframe,embed,object{pointer-events:none!important}");
+	});
 });
 
 describe("annotateSyncScript", () => {
