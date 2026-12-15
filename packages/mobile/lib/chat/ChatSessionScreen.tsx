@@ -78,6 +78,7 @@ import { useSessionDevice } from "../useSessionDevice";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
 import { toolbarIcon } from "../toolbarIcon";
 import { useChatViewLease } from "./useChatViewLease";
+import { useMarkChatRead } from "./useMarkChatRead";
 import { ScreenActiveContext } from "../screenActivity";
 import { useOpenPage } from "../pageNavigation";
 import { usePRSummaries } from "../usePRSummaries";
@@ -152,7 +153,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const openPage = useOpenPage();
 	// `config` makes requests and drops on every app switch; `machine` keys what
 	// this screen shows and keeps it across one (see viewMachine.ts).
-	const { config, machine, currentHostId, connection, unreachable, linkHealth, projects, sessions, refresh: refreshBoard, refreshHost, setWorkerPinned, kill, waitForConnection } = useApp();
+	const { config, machine, currentHostId, connection, unreachable, linkHealth, projects, sessions, refresh: refreshBoard, refreshHost, setWorkerPinned, setWorkerRead, kill, waitForConnection } = useApp();
 	// The board's row, with its provisioning facts re-read every second while it starts.
 	const session = useStartupSession(config, boardSession);
 	// Actions taken while the machine's route is checked again (after a return
@@ -180,6 +181,10 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}, [loadTurnOptionsOnView, refreshOnView]);
 	// Whether the chat can be seen: on top, or under nothing but a chat sheet.
 	const chatViewing = useChatViewLease(config, session.id, onViewing);
+	// Reading the chat reads the worker's reply, on every screen (the board's
+	// row carries the machine's read state; see useMarkChatRead).
+	const markChatRead = useCallback((id: string, replyAt: string) => setWorkerRead(id, true, replyAt), [setWorkerRead]);
+	useMarkChatRead(chatViewing, sessions.find((row) => row.id === session.id), markChatRead);
 	// Plain focus, not the lease's "focused or under chat sheets": every chat
 	// sheet is a bottom sheet over the composer, where the MCP note sits.
 	const chatFocused = useIsFocused();

@@ -4,7 +4,7 @@ import { useMemo, useRef } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { BoardTabBar } from "../../lib/BoardTabBar";
 import { reselectBoardTab } from "../../lib/boardTabReselect";
-import { boardTabs, boardTitle, workersNeedingYou, type BoardTabName } from "../../lib/board-tabs";
+import { boardTabs, boardTitle, workersForYou, type BoardTabName } from "../../lib/board-tabs";
 import { startNewTask } from "../../lib/newTaskAction";
 import { useApp } from "../../lib/store";
 import { symbols } from "../../lib/symbols";
@@ -25,7 +25,7 @@ export default function BoardTabsLayout() {
 	const t = useTheme();
 	const router = useRouter();
 	const { allSessions } = useApp();
-	const waiting = workersNeedingYou(allSessions);
+	const waiting = workersForYou(allSessions);
 	// Android's tabs lay their pages out under the floating bar and keep their
 	// content clear of it themselves (`useTabBarFrost`). iOS's tabs keep the
 	// system's own insets.

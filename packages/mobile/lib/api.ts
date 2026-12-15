@@ -108,6 +108,13 @@ export type DashboardSession = {
 	 * read it through `eventAtOf`, which falls back.
 	 */
 	lastEventAt?: string;
+	/** When a person or the project's orchestrator last messaged the worker: the board's order, as on desktop. */
+	lastInteractionAt?: string | null;
+	lastUserMessageAt?: string | null;
+	/** When the agent last finished a turn; read state from the daemon, absent on older ones. */
+	replyAt?: string | null;
+	readAt?: string | null;
+	unread?: boolean;
 	pr?: DashboardPR | null;
 	prs?: DashboardPR[];
 	metadata?: Record<string, string>;
@@ -1836,6 +1843,16 @@ export async function pinSession(cfg: ServerConfig, id: string): Promise<void> {
 
 export async function unpinSession(cfg: ServerConfig, id: string): Promise<void> {
 	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/pin`, { method: "DELETE" });
+}
+
+/** Reads a session up to the reply the app showed; a newer reply stays unread. */
+export async function markSessionRead(cfg: ServerConfig, id: string, upTo: string): Promise<void> {
+	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/read`, { method: "POST", body: JSON.stringify({ upTo }) });
+}
+
+/** Marks a session's last reply unread again. */
+export async function markSessionUnread(cfg: ServerConfig, id: string): Promise<void> {
+	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/read`, { method: "POST", body: JSON.stringify({ unread: true }) });
 }
 
 /** Automatically launch a review whenever this session's PR head changes. */

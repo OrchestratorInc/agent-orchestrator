@@ -79,7 +79,7 @@ vi.mock("./ThemeProvider", () => {
 });
 vi.mock("./worker-action-model", async (importOriginal) => ({
 	...await importOriginal<typeof import("./worker-action-model")>(),
-	workerContextActions: () => [],
+	workerContextActions: vi.fn(() => []),
 }));
 vi.mock("./worker-row-actions", () => ({ WorkerRowActions: "WorkerRowActions" }));
 // A host that keeps the row's handlers, so a test can press, act and swipe.
@@ -109,6 +109,7 @@ vi.mock("./reviewView", async (importOriginal) => ({ ...await importOriginal<typ
 import { pullRequestLabel, WorkerListRow } from "./worker-list-row";
 import { prMergeKey, resetPRMerges, trackPRMerge } from "./prMergeTracker";
 import { WorkerBoardList } from "./worker-board-list";
+import { workerContextActions } from "./worker-action-model";
 
 const session: DashboardSession = {
 	id: "worker-1",
@@ -149,22 +150,19 @@ describe("WorkerListRow", () => {
 		expect(renderer.root.findByType("virtual-list" as never).props.data).toBe(before);
 		act(() => renderer.unmount());
 	});
-	it("accepts pending order without animating recycled cells or scrolling during the reorder", () => {
-		const a = { ...session, id: "a", hostId: "mac", lastEventAt: "2026-10-08T02:00:00Z" };
-		const b = { ...session, id: "b", hostId: "mac", lastEventAt: "2026-10-08T01:00:00Z" };
+	it("moves a newly messaged worker without animating recycled cells or scrolling", () => {
+		const a = { ...session, id: "a", hostId: "mac", lastInteractionAt: "2026-10-08T02:00:00Z" };
+		const b = { ...session, id: "b", hostId: "mac", lastInteractionAt: "2026-10-08T01:00:00Z" };
 		const scrollToOffset = counters.scrollToOffset.mockClear();
 		const listRef = { current: null } as never;
 		const render = (sessions: DashboardSession[]) => <WorkerBoardList sessions={sessions} listRef={listRef} contentBottomInset={0} refreshing={false} onRefresh={vi.fn()} />;
 		let renderer!: ReactTestRenderer;
 		act(() => { renderer = create(render([a, b])); });
-		act(() => { renderer.update(render([a, { ...b, lastEventAt: "2026-10-08T03:00:00Z" }])); });
-		const pill = renderer.root.findAllByType("Pressable" as never).find(node => node.props.accessibilityLabel?.includes("updated"))!;
-		expect(pill).toBeTruthy();
-		act(() => { pill.props.onPress(); });
+		act(() => { renderer.update(render([a, { ...b, lastInteractionAt: "2026-10-08T03:00:00Z" }])); });
 		const list = renderer.root.findByType("virtual-list" as never);
 		expect(list.props.data.filter((row: {kind: string}) => row.kind === "session").map((row: {session: DashboardSession}) => row.session.id)).toEqual(["b", "a"]);
 		expect(list.props.itemLayoutAnimation).toBeUndefined();
-		expect(scrollToOffset).toHaveBeenCalledWith({ offset: 0, animated: false });
+		expect(scrollToOffset).not.toHaveBeenCalled();
 		act(() => renderer.unmount());
 	});
 
@@ -197,7 +195,7 @@ describe("WorkerListRow", () => {
 		const props = {
 			session, projectName: "Project", isRenaming: false, nowBucket: 1,
 			onSwipeOpen: vi.fn(), onSwipeClose: vi.fn(), onRenameStart: vi.fn(), onRenameCancel: vi.fn(),
-			onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}),
+			onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onSetRead: vi.fn(async () => {}),
 			onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
 		};
 		const rows = Array.from({ length: 120 }, (_, index) => <WorkerListRow key={index} {...props} />);
@@ -218,7 +216,7 @@ describe("WorkerListRow", () => {
 				<WorkerListRow
 					session={session} projectName="Project" isRenaming={false} nowBucket={1}
 					onSwipeOpen={vi.fn()} onSwipeClose={vi.fn()} onRenameStart={vi.fn()} onRenameCancel={vi.fn()}
-					onRename={vi.fn(async () => {})} onSetPinned={vi.fn(async () => {})} onDelete={vi.fn()} onResume={vi.fn()} onRestore={vi.fn()}
+					onRename={vi.fn(async () => {})} onSetPinned={vi.fn(async () => {})} onSetRead={vi.fn(async () => {})} onDelete={vi.fn()} onResume={vi.fn()} onRestore={vi.fn()}
 				/>,
 			);
 		});
@@ -240,7 +238,7 @@ describe("WorkerListRow", () => {
 					onRenameStart={vi.fn()}
 					onRenameCancel={vi.fn()}
 					onRename={vi.fn(async () => {})}
-					onSetPinned={vi.fn(async () => {})}
+					onSetPinned={vi.fn(async () => {})} onSetRead={vi.fn(async () => {})}
 					onDelete={vi.fn()}
 					onResume={vi.fn()}
 					onRestore={vi.fn()}
@@ -259,7 +257,7 @@ describe("WorkerListRow", () => {
 		let renderer!: ReactTestRenderer;
 		const handlers = {
 			onSwipeOpen: vi.fn(), onSwipeClose: vi.fn(), onRenameStart: vi.fn(), onRenameCancel: vi.fn(),
-			onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
+			onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onSetRead: vi.fn(async () => {}), onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
 		};
 		act(() => {
 			renderer = create(<WorkerListRow session={session} projectName="Agent Orchestrator" unreachable isRenaming={false} nowBucket={1} {...handlers} />);
@@ -297,14 +295,13 @@ describe("switching the board's filter", () => {
 		act(() => renderer.unmount());
 	});
 
-	it("starts the new board at its top, in its current order, with no news held back", () => {
+	it("starts the new board at its top, in its current order", () => {
 		const scrollToOffset = counters.scrollToOffset.mockClear();
 		let renderer!: ReactTestRenderer;
 		act(() => { renderer = create(render([a, b], "all|all")); });
-		const newer = { ...b, lastEventAt: "2026-10-08T03:00:00Z" };
+		const newer = { ...b, lastInteractionAt: "2026-10-08T03:00:00Z" };
 		act(() => { renderer.update(render([a, newer], "all|all")); });
-		// Held still on the same board, behind the pill.
-		expect(rowIds(renderer)).toEqual(["a", "b"]);
+		expect(rowIds(renderer)).toEqual(["b", "a"]);
 		expect(scrollToOffset).not.toHaveBeenCalled();
 		act(() => { renderer.update(render([a, newer], "all|project-1")); });
 		expect(rowIds(renderer)).toEqual(["b", "a"]);
@@ -364,7 +361,7 @@ describe("renaming a worker in place", () => {
 				<WorkerListRow
 					session={session} projectName="Agent Orchestrator" isRenaming nowBucket={1}
 					onSwipeOpen={vi.fn()} onSwipeClose={vi.fn()} onRenameStart={vi.fn()} onRenameCancel={onRenameCancel}
-					onRename={onRename} onSetPinned={vi.fn(async () => {})} onDelete={vi.fn()} onResume={vi.fn()} onRestore={vi.fn()}
+					onRename={onRename} onSetPinned={vi.fn(async () => {})} onSetRead={vi.fn(async () => {})} onDelete={vi.fn()} onResume={vi.fn()} onRestore={vi.fn()}
 				/>,
 			);
 		});
@@ -784,6 +781,55 @@ describe("a machine that pages its archive", () => {
 	});
 });
 
+// An unread worker has a reply the person has not opened on any screen yet.
+describe("an unread worker row", () => {
+	const handlers = () => ({
+		onSwipeOpen: vi.fn(), onSwipeClose: vi.fn(), onRenameStart: vi.fn(), onRenameCancel: vi.fn(),
+		onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onSetRead: vi.fn(async () => {}), onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
+	});
+	const render = (over: Partial<DashboardSession>, h: ReturnType<typeof handlers>) => {
+		let renderer!: ReactTestRenderer;
+		act(() => { renderer = create(<WorkerListRow session={{ ...session, ...over }} projectName="Agent Orchestrator" isRenaming={false} nowBucket={1} {...h} />); });
+		return renderer;
+	};
+	const flat = (style: unknown) => Object.assign({}, ...([style].flat(Infinity).filter(Boolean) as object[]));
+
+	it("fills its ring, sets its title in semibold, and says Unread", () => {
+		const h = handlers();
+		const unread = render({ status: "idle", unread: true, replyAt: "2026-12-15T10:00:00Z" }, h);
+		const read = render({ status: "idle", unread: false, replyAt: "2026-12-15T10:00:00Z", readAt: "2026-12-15T10:01:00Z" }, h);
+		const ring = (r: ReactTestRenderer) => flat(r.root.findByProps({ testID: "worker-status-ring" }).props.style);
+		expect(ring(unread).backgroundColor).toBeDefined();
+		expect(ring(read).backgroundColor).toBeUndefined();
+		const title = (r: ReactTestRenderer) => flat(r.root.findAllByType("Text" as never).find((t) => t.props.numberOfLines === 1)!.props.style);
+		expect(title(unread).fontWeight).toBe("600");
+		expect(title(read).fontWeight).not.toBe("600");
+		const label = (r: ReactTestRenderer) => r.root.findByType("RowInteraction" as never).props.accessibilityLabel as string;
+		expect(label(unread)).toContain("Unread");
+		expect(label(read)).not.toContain("Unread");
+		act(() => { unread.unmount(); read.unmount(); });
+	});
+
+	it("marks itself read or unread from the menu, and never archives", () => {
+		const h = handlers();
+		const renderer = render({ unread: true, replyAt: "2026-12-15T10:00:00Z" }, h);
+		expect(vi.mocked(workerContextActions)).toHaveBeenLastCalledWith(expect.objectContaining({ readable: true, unread: true }));
+		const row = renderer.root.findByType("RowInteraction" as never);
+		act(() => row.props.onAction("markRead"));
+		act(() => row.props.onAction("markUnread"));
+		expect(h.onSetRead.mock.calls).toEqual([[true], [false]]);
+		expect(h.onDelete).not.toHaveBeenCalled();
+		act(() => renderer.unmount());
+	});
+
+	it("offers no read action on a session the machine has no read state for", () => {
+		const h = handlers();
+		const renderer = render({ unread: undefined }, h);
+		expect(vi.mocked(workerContextActions)).toHaveBeenLastCalledWith(expect.objectContaining({ readable: false }));
+		act(() => renderer.unmount());
+	});
+});
+
 describe("pullRequestLabel", () => {
 	it("names the worker's pull request by number, counts the rest, and is null with none", () => {
 		expect(pullRequestLabel({ pr: { number: 1253 } } as never)).toBe("#1253");
@@ -798,7 +844,7 @@ describe("the pull request pill on a row", () => {
 	afterEach(() => resetPRMerges());
 	const handlers = {
 		onSwipeOpen: vi.fn(), onSwipeClose: vi.fn(), onRenameStart: vi.fn(), onRenameCancel: vi.fn(),
-		onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
+		onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onSetRead: vi.fn(async () => {}), onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
 	};
 	const render = (over: Partial<DashboardSession>) => {
 		let renderer!: ReactTestRenderer;
