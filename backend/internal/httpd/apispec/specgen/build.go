@@ -28,6 +28,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 )
 
@@ -181,6 +182,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersConversationFindResponse":                  "ConversationFindResponse",
 	"ChatFindOccurrence":                                   "ConversationFindOccurrence",
 	"ControllersBackgroundTaskResponse":                    "BackgroundTaskResponse",
+	"ControllersTaskStatusResponse":                        "TaskStatusResponse",
 	"ControllersBackgroundTasksResponse":                   "BackgroundTasksResponse",
 	"ControllersBackgroundTaskOutputResponse":              "BackgroundTaskOutputResponse",
 	"ControllersListBackgroundTasksResponse":               "ListBackgroundTasksResponse",
@@ -247,10 +249,15 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateComputerUseRequest":                  "UpdateComputerUseRequest",
 	"ControllersUpdateCommitAttributionRequest":            "UpdateCommitAttributionRequest",
 	"ControllersUpdateSkillSharingRequest":                 "UpdateSkillSharingRequest",
+	"ControllersLocalSkillResponse":                        "LocalSkillResponse",
+	"ControllersLocalSkillsResponse":                       "LocalSkillsResponse",
+	"ControllersUnreadableLocalSkill":                      "UnreadableLocalSkill",
 	"ControllersUpdateCanvasRequest":                       "UpdateCanvasRequest",
 	"ControllersUpdateBotsExperienceRequest":               "UpdateBotsExperienceRequest",
+	"ControllersUpdateOrchestratorModeRequest":             "UpdateOrchestratorModeRequest",
 	"ControllersUpdateSessionRetentionRequest":             "UpdateSessionRetentionRequest",
 	"ControllersUpdateAccountHandoffRequest":               "UpdateAccountHandoffRequest",
+	"ControllersUpdateArchiveOnMergeRequest":               "UpdateArchiveOnMergeRequest",
 	"ControllersConversationSnapshotResponse":              "ConversationSnapshotResponse",
 	"ControllersConversationTurnResponse":                  "ConversationTurnResponse",
 	"ControllersConversationUsageLimitResponse":            "ConversationUsageLimitResponse",
@@ -546,6 +553,15 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersArtifactSnapshotPartHashesResponse":       "ArtifactSnapshotPartHashesResponse",
 	"ControllersArtifactSnapshotPresignedPart":            "ArtifactSnapshotPresignedPart",
 	"ControllersUploadArtifactSnapshotRequest":            "UploadArtifactSnapshotRequest",
+	"ControllersShareLinkRecord":                          "ShareLinkRecord",
+	"ControllersShareLinksResponse":                       "ShareLinksResponse",
+	"ControllersSetShareLinkRequest":                      "SetShareLinkRequest",
+	"ControllersShareLinkAccessRequest":                   "ShareLinkAccessRequest",
+	"ControllersAdoptShareLinkRequest":                    "AdoptShareLinkRequest",
+	"ControllersShareLinkState":                           "ShareLinkState",
+	"ControllersSyncShareLinksRequest":                    "SyncShareLinksRequest",
+	"ControllersRecordSnapshotShareRequest":               "RecordSnapshotShareRequest",
+	"ControllersShareLinkIDParam":                         "ShareLinkIDParam",
 	"ControllersRegisterArtifactsResponse":                "RegisterArtifactsResponse",
 	"ControllersPRFileQuery":                              "PRFileQuery",
 	"ControllersPRFileRevisionQuery":                      "PRFileRevisionQuery",
@@ -964,6 +980,14 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ProjectSetConfigInput":             "SetProjectConfigInput",
 	"ProjectUpdateSettingsInput":        "UpdateProjectSettingsInput",
 	"ProjectWorkspaceRepo":              "WorkspaceRepo",
+	"ProjectAddRepoInput":               "AddProjectRepoInput",
+	"ProjectUpdateRepoInput":            "UpdateProjectRepoInput",
+	"ControllersProjectReposResponse":   "ProjectReposResponse",
+	"DomainWorkspaceRepoSetup":          "WorkspaceRepoSetup",
+	"ProjectSetIdentityInput":           "SetOrchestratorIdentityInput",
+	"SessionEnsureChatResult":           "EnsureChatOrchestratorResult",
+	"ProjectIdentityView":               "OrchestratorIdentityView",
+	"DomainOrchestratorIdentity":        "OrchestratorIdentity",
 	"SessionWorkspaceFileStatus":        "WorkspaceFileStatus",
 	// httpd/controllers: GitHub PAT wire envelopes
 	"ControllersPutGitHubPATRequest": "PutGitHubPATRequest",
@@ -1140,6 +1164,7 @@ func operations() []operation {
 	ops = append(ops, shellTerminalOperations()...)
 	ops = append(ops, botOperations()...)
 	ops = append(ops, botFolderOperations()...)
+	ops = append(ops, repoSetupOperations()...)
 	ops = append(ops, connectorOperations()...)
 	ops = append(ops, systemOperations()...)
 	ops = append(ops, computerUseOperations()...)
@@ -2260,6 +2285,39 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPatch, path: "/api/v1/settings/orchestrator-mode", id: "updateOrchestratorMode", tag: "settings",
+			summary: "Switch the app between Orchestrator V1 (projects) and V2 (bots)",
+			reqBody: controllers.UpdateOrchestratorModeRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/settings/cloud-skills/local", id: "listLocalSkills", tag: "settings",
+			summary: "List the user's own skills on this computer as AO Cloud would store them, and this computer's id",
+			resps: []respUnit{
+				{http.StatusOK, controllers.LocalSkillsResponse{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/settings/cloud-skills/local/{folder}/bundle", id: "getLocalSkillBundle", tag: "settings",
+			summary:    "Pack one of the user's own skills as a gzipped tar for AO Cloud, leaving out files that look like secrets",
+			pathParams: []any{controllers.LocalSkillFolderParam{}},
+			resps: []respUnit{
+				{http.StatusOK, ""},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusUnprocessableEntity, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+			contentTypes: map[int]string{http.StatusOK: "application/gzip"},
+		},
+		{
 			method: http.MethodPatch, path: "/api/v1/settings/bots-experience", id: "updateBotsExperience", tag: "settings",
 			summary: "Show or hide bots in the app",
 			reqBody: controllers.UpdateBotsExperienceRequest{},
@@ -2304,6 +2362,17 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPatch, path: "/api/v1/settings/archive-on-merge", id: "updateArchiveOnMerge", tag: "settings",
+			summary: "Choose whether worker sessions are archived once all their pull requests merge",
+			reqBody: controllers.UpdateArchiveOnMergeRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPatch, path: "/api/v1/settings/commit-attribution", id: "updateCommitAttribution", tag: "settings",
 			summary: "Choose whether new sessions credit Orchestrator on their commits and PRs (beta)",
 			reqBody: controllers.UpdateCommitAttributionRequest{},
@@ -2331,6 +2400,18 @@ func shellTerminalOperations() []operation {
 			summary:    "List native background work for attached session controllers",
 			pathParams: []any{controllers.ListUsageSessionsQuery{}},
 			resps:      []respUnit{{http.StatusOK, controllers.ListBackgroundTasksResponse{}}},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/task", id: "getTaskStatus", tag: "conversations",
+			summary:    "Read whether a Chat session's task, its workers and their reports are done",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.TaskStatusQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.TaskStatusResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusBadGateway, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/background-tasks", id: "getBackgroundTasks", tag: "conversations",
@@ -4587,6 +4668,67 @@ func projectOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPatch, path: "/api/v1/projects/{id}/identity", id: "setOrchestratorIdentity", tag: "projects",
+			summary:    "Edit a project's bot: name, color, objective and set-up state",
+			pathParams: []any{controllers.ProjectIDParam{}},
+			reqBody:    projectsvc.SetIdentityInput{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ProjectResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/projects/{id}/repos", id: "listProjectRepos", tag: "projects",
+			summary:    "List a project's repos",
+			pathParams: []any{controllers.ProjectIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ProjectReposResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/projects/{id}/repos", id: "addProjectRepo", tag: "projects",
+			summary:    "Add a repo from anywhere on disk to a project",
+			pathParams: []any{controllers.ProjectIDParam{}},
+			reqBody:    projectsvc.AddRepoInput{},
+			resps: []respUnit{
+				{http.StatusCreated, controllers.ProjectResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/projects/{id}/repos/{name}", id: "updateProjectRepo", tag: "projects",
+			summary:    "Replace one repo's own setup",
+			pathParams: []any{controllers.ProjectRepoParam{}},
+			reqBody:    projectsvc.UpdateRepoInput{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ProjectResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/projects/{id}/repos/{name}", id: "removeProjectRepo", tag: "projects",
+			summary:    "Remove a repo added to a project; scanned repos follow the folder",
+			pathParams: []any{controllers.ProjectRepoParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ProjectResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodDelete, path: "/api/v1/projects/{id}", id: "removeProject", tag: "projects",
 			summary:    "Remove a project; stops sessions, cleans workspaces, unregisters",
 			pathParams: []any{controllers.ProjectIDParam{}},
@@ -4608,6 +4750,7 @@ func sessionOperations() []operation {
 			pathParams: []any{controllers.ListSessionsQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.ListSessionsResponse{}},
+				{http.StatusNotModified, nil},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 			},
@@ -5056,6 +5199,53 @@ func sessionOperations() []operation {
 				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/artifact-snapshots/{snapshotId}/share-record", id: "recordArtifactSnapshotShare", tag: "sessions",
+			summary:    "Record that a snapshot was published as a share link, as the desktop records its own publish",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.ArtifactSnapshotParam{}},
+			reqBody:    controllers.RecordSnapshotShareRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/share-links", id: "listShareLinkRecords", tag: "sessions",
+			summary: "List which share link each artifact file was published to",
+			resps:   []respUnit{{http.StatusOK, controllers.ShareLinksResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/share-links", id: "setShareLinkRecord", tag: "sessions",
+			summary: "Record the share link one artifact file was published to",
+			reqBody: controllers.SetShareLinkRequest{},
+			resps:   []respUnit{{http.StatusNoContent, nil}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/share-links/access", id: "setShareLinkRecordAccess", tag: "sessions",
+			summary: "Record who a share link opens for now",
+			reqBody: controllers.ShareLinkAccessRequest{},
+			resps:   []respUnit{{http.StatusNoContent, nil}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/share-links/adopt", id: "adoptShareLinkRecord", tag: "sessions",
+			summary: "Move a file's share link record to another key, unless that key has one",
+			reqBody: controllers.AdoptShareLinkRequest{},
+			resps:   []respUnit{{http.StatusNoContent, nil}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/share-links/sync", id: "syncShareLinkRecords", tag: "sessions",
+			summary: "Bring share link records up to date with the person's list of links",
+			reqBody: controllers.SyncShareLinksRequest{},
+			resps:   []respUnit{{http.StatusNoContent, nil}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/share-links/{shareId}", id: "forgetShareLinkRecords", tag: "sessions",
+			summary:    "Drop every record of a share link after it is unpublished",
+			pathParams: []any{controllers.ShareLinkIDParam{}},
+			resps:      []respUnit{{http.StatusNoContent, nil}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/artifact-registrations", id: "registerSessionArtifacts", tag: "sessions",
@@ -6080,6 +6270,18 @@ func sessionOperations() []operation {
 			reqBody: controllers.SpawnOrchestratorRequest{},
 			resps: []respUnit{
 				{http.StatusCreated, controllers.SpawnOrchestratorResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/projects/{id}/orchestrator/ensure-chat", id: "ensureChatOrchestrator", tag: "sessions",
+			summary:    "Make sure a project has one orchestrator and that it runs in Chat, starting or switching it as needed",
+			pathParams: []any{controllers.ProjectIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, sessionsvc.EnsureChatResult{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},

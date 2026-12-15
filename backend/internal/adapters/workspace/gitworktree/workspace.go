@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
@@ -216,18 +217,9 @@ func (w *Workspace) ResolveDefaultBranchWithin(ctx, remoteCtx context.Context, r
 			Fetched: fetched,
 		}, nil
 	}
-	remote := "origin"
-	qualifiedRemote := false
-	if candidateRemote, candidateBranch, ok := strings.Cut(branch, "/"); ok && candidateRemote != "" && candidateBranch != "" {
-		exists, err := w.remoteExists(ctx, repo, candidateRemote)
-		if err != nil {
-			return ports.WorkspaceDefaultBranch{}, err
-		}
-		if exists {
-			remote = candidateRemote
-			branch = candidateBranch
-			qualifiedRemote = true
-		}
+	remote, branch, qualifiedRemote, err := w.resolveConfiguredRemoteBranch(ctx, repo, branch)
+	if err != nil {
+		return ports.WorkspaceDefaultBranch{}, err
 	}
 	if err := w.validateBranch(ctx, repo, branch); err != nil {
 		return ports.WorkspaceDefaultBranch{}, err
@@ -355,7 +347,7 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 		if cfg.FreshBranch {
 			return ports.WorkspaceInfo{}, errors.Errorf("gitworktree: prepared workspace path %q already exists", path)
 		}
-		refs, err := w.resolveWorktreeRefsWithBudget(ctx, repo, cfg.Branch, cfg.BaseBranch)
+		refs, err := w.resolveWorktreeRefsLocalWithBudget(ctx, repo, cfg.Branch, cfg.BaseBranch)
 		if err != nil {
 			return ports.WorkspaceInfo{}, err
 		}
@@ -365,7 +357,11 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 	seedRef := ""
 	seedSHA := ""
 	if cfg.FreshBranch && cfg.StartRef == "" {
-		refs, err := w.resolveWorktreeRefsWithBudget(ctx, repo, cfg.Branch, cfg.BaseBranch)
+		resolveRefs := w.resolveWorktreeRefsWithBudget
+		if cfg.BaseRef != "" {
+			resolveRefs = w.resolveWorktreeRefsLocalWithBudget
+		}
+		refs, err := resolveRefs(ctx, repo, cfg.Branch, cfg.BaseBranch)
 		if err != nil {
 			return ports.WorkspaceInfo{}, err
 		}
@@ -475,6 +471,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		repoPath:   rootRepo,
 		outputPath: rootPath,
 		baseBranch: cfg.BaseBranch,
+		baseRef:    cfg.BaseRef,
 	})
 	for _, child := range cfg.Repos {
 		repoPath, err := physicalAbs(child.RepoPath)
@@ -535,9 +532,10 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 			return ports.WorkspaceProjectInfo{}, err
 		}
 	}
-	// Resolve every repository base before creating the first worktree. Besides
-	// keeping remote probing within one aggregate budget, this prevents a later
-	// unresolved child from leaving session branches behind in earlier repos.
+	// Resolve every repository base before creating the first worktree,
+	// preventing a later unresolved child from leaving session branches behind
+	// in earlier repos. One remote budget covers the full pass; local-ref
+	// fallback remains available after it expires.
 	remoteCtx, cancelRemote := context.WithTimeout(ctx, defaultBranchResolutionBudget)
 	defer cancelRemote()
 	for i := range repos {
@@ -546,7 +544,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 			continue
 		}
 		if i == 0 {
-			refs, err := w.resolveWorkspaceRootRefs(ctx, repos[i].repoPath, repos[i].baseBranch)
+			refs, err := w.resolveWorkspaceRootRefs(ctx, remoteCtx, repos[i].repoPath, repos[i].baseBranch, repos[i].baseRef == "")
 			if err != nil {
 				return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: resolve workspace repo %q base: %w", repos[i].name, err)
 			}
@@ -564,7 +562,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 			}
 			continue
 		}
-		refs, err := w.resolveWorktreeRefs(ctx, remoteCtx, repos[i].repoPath, branch, repos[i].baseBranch)
+		refs, err := w.resolveWorktreeRefs(ctx, remoteCtx, repos[i].repoPath, branch, repos[i].baseBranch, true)
 		if err != nil {
 			return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: resolve workspace repo %q base: %w", repos[i].name, err)
 		}
@@ -673,7 +671,7 @@ func (w *Workspace) rollbackWorkspaceProjectPreparation(ctx context.Context, out
 	return remaining, cause
 }
 
-func (w *Workspace) resolveWorkspaceRootRefs(ctx context.Context, repo, configuredBranch string) (worktreeRefs, error) {
+func (w *Workspace) resolveWorkspaceRootRefs(ctx, remoteCtx context.Context, repo, configuredBranch string, fetchBase bool) (worktreeRefs, error) {
 	branch := strings.TrimSpace(configuredBranch)
 	if branch == "" {
 		if out, err := w.run(ctx, w.binary, "-C", repo, "config", "--local", "--get", gitdefault.ManagedDefaultConfigKey); err == nil {
@@ -682,6 +680,9 @@ func (w *Workspace) resolveWorkspaceRootRefs(ctx context.Context, repo, configur
 	}
 	if branch == "" {
 		return w.repairWorkspaceRootDefault(ctx, repo)
+	}
+	if fetchBase {
+		w.fetchConfiguredBaseBestEffort(remoteCtx, repo, branch)
 	}
 	return w.resolveWorktreeRefsFromDefault(ctx, repo, "", branch)
 }
@@ -1268,6 +1269,7 @@ func (w *Workspace) AddExclude(ctx context.Context, info ports.WorkspaceInfo, pa
 		return errors.Errorf("gitworktree: AddExclude create info dir: %w", err)
 	}
 	excludePath := filepath.Join(infoDir, "exclude")
+	defer hookutil.LockExclude(excludePath)()
 	existing, _ := os.ReadFile(excludePath)
 	var toAdd []string
 	for _, p := range patterns {
@@ -1618,7 +1620,7 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 		// base metadata and only needs to reattach that branch; making it resolve
 		// again can fail after remote metadata becomes unavailable.
 		if resolveExistingBase {
-			refs, err := w.resolveWorktreeRefsWithBudget(ctx, repo, branch, baseBranch)
+			refs, err := w.resolveWorktreeRefsLocalWithBudget(ctx, repo, branch, baseBranch)
 			if err != nil {
 				if errors.Is(err, errNoBaseRef) {
 					return "", errors.Errorf("%w: %q has no local head, no remote, and no tag — run `git fetch` then retry", ErrBranchNotFetched, branch)
@@ -2041,8 +2043,11 @@ type worktreeRefs struct {
 	baseRef string
 }
 
-func (w *Workspace) resolveWorktreeRefs(ctx, remoteCtx context.Context, repo, branch, baseBranch string) (worktreeRefs, error) {
+func (w *Workspace) resolveWorktreeRefs(ctx, remoteCtx context.Context, repo, branch, baseBranch string, fetchBase bool) (worktreeRefs, error) {
 	if strings.TrimSpace(baseBranch) != "" {
+		if fetchBase {
+			w.fetchConfiguredBaseBestEffort(remoteCtx, repo, baseBranch)
+		}
 		return w.resolveWorktreeRefsFromDefault(ctx, repo, branch, baseBranch)
 	}
 	resolver := gitdefault.New(w.binary, gitdefault.Runner(w.run))
@@ -2050,7 +2055,7 @@ func (w *Workspace) resolveWorktreeRefs(ctx, remoteCtx context.Context, repo, br
 	if requestedErr != nil && !errors.Is(requestedErr, gitdefault.ErrUnresolved) {
 		return worktreeRefs{}, errors.Errorf("gitworktree: inspect requested branch for %q: %w", repo, requestedErr)
 	}
-	resolution, _, err := w.resolveAutomaticDefault(ctx, remoteCtx, repo, false)
+	resolution, fetched, err := w.resolveAutomaticDefault(ctx, remoteCtx, repo, false)
 	if err != nil {
 		if errors.Is(err, gitdefault.ErrUnresolved) {
 			// A fetched requested branch remains a valid seed when the remote
@@ -2066,6 +2071,9 @@ func (w *Workspace) resolveWorktreeRefs(ctx, remoteCtx context.Context, repo, br
 			)
 		}
 		return worktreeRefs{}, errors.Errorf("gitworktree: resolve repository default for %q: %w", repo, err)
+	}
+	if fetchBase && !fetched && resolution.Remote != "" && resolution.Branch != "" {
+		w.fetchBranchBestEffort(remoteCtx, repo, resolution.Remote, resolution.Branch)
 	}
 	slog.Debug("gitworktree: resolved automatic default branch",
 		"repo", repo,
@@ -2203,7 +2211,62 @@ func (w *Workspace) defaultBranchRemedy(ctx context.Context, repo string) string
 func (w *Workspace) resolveWorktreeRefsWithBudget(ctx context.Context, repo, branch, baseBranch string) (worktreeRefs, error) {
 	remoteCtx, cancelRemote := context.WithTimeout(ctx, defaultBranchResolutionBudget)
 	defer cancelRemote()
-	return w.resolveWorktreeRefs(ctx, remoteCtx, repo, branch, baseBranch)
+	return w.resolveWorktreeRefs(ctx, remoteCtx, repo, branch, baseBranch, true)
+}
+
+func (w *Workspace) resolveWorktreeRefsLocalWithBudget(ctx context.Context, repo, branch, baseBranch string) (worktreeRefs, error) {
+	remoteCtx, cancelRemote := context.WithTimeout(ctx, defaultBranchResolutionBudget)
+	defer cancelRemote()
+	return w.resolveWorktreeRefs(ctx, remoteCtx, repo, branch, baseBranch, false)
+}
+
+func (w *Workspace) resolveConfiguredRemoteBranch(ctx context.Context, repo, configuredBranch string) (remote, branch string, qualifiedRemote bool, err error) {
+	branch = strings.TrimSpace(configuredBranch)
+	remote = "origin"
+	if candidateRemote, candidateBranch, ok := strings.Cut(branch, "/"); ok && candidateRemote != "" && candidateBranch != "" {
+		exists, err := w.remoteExists(ctx, repo, candidateRemote)
+		if err != nil {
+			return "", "", false, err
+		}
+		if exists {
+			return candidateRemote, candidateBranch, true, nil
+		}
+	}
+	return remote, branch, false, nil
+}
+
+func (w *Workspace) fetchConfiguredBaseBestEffort(ctx context.Context, repo, defaultBranch string) {
+	branch := strings.TrimSpace(defaultBranch)
+	if branch == "" || strings.HasPrefix(branch, "refs/") {
+		return
+	}
+	remote, branch, qualifiedRemote, err := w.resolveConfiguredRemoteBranch(ctx, repo, branch)
+	if err != nil {
+		return
+	}
+	if err := w.validateBranch(ctx, repo, branch); err != nil {
+		return
+	}
+	if !qualifiedRemote {
+		exists, err := w.remoteExists(ctx, repo, remote)
+		if err != nil || !exists {
+			return
+		}
+	}
+	w.fetchBranchBestEffort(ctx, repo, remote, branch)
+}
+
+func (w *Workspace) fetchBranchBestEffort(ctx context.Context, repo, remote, branch string) {
+	if _, err := w.run(ctx, w.binary, fetchBranchArgs(repo, remote, branch)...); err != nil {
+		if w.logger != nil {
+			w.logger.Warn("gitworktree: best-effort base branch fetch failed; continuing with local refs",
+				"repo", repo,
+				"remote", remote,
+				"branch", branch,
+				"error", err,
+			)
+		}
+	}
 }
 
 func (w *Workspace) resolveWorktreeRefsFromDefault(ctx context.Context, repo, branch, defaultBranch string) (worktreeRefs, error) {
@@ -2212,7 +2275,16 @@ func (w *Workspace) resolveWorktreeRefsFromDefault(ctx context.Context, repo, br
 	if err != nil {
 		return worktreeRefs{}, err
 	}
-	baseCandidates := configuredBaseRefCandidates(defaultBranch)
+	var baseCandidates []string
+	if trimmed := strings.TrimSpace(defaultBranch); strings.HasPrefix(trimmed, "refs/") {
+		baseCandidates = []string{trimmed}
+	} else if _, resolvedBranch, qualifiedRemote, err := w.resolveConfiguredRemoteBranch(ctx, repo, trimmed); err != nil {
+		baseCandidates = configuredBaseRefCandidates(trimmed)
+	} else if qualifiedRemote {
+		baseCandidates = []string{trimmed}
+	} else {
+		baseCandidates = []string{"origin/" + resolvedBranch, "refs/heads/" + resolvedBranch}
+	}
 	for _, ref := range baseCandidates {
 		exists, err := w.refExists(ctx, repo, ref)
 		if err != nil {

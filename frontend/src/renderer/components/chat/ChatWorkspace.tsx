@@ -82,7 +82,7 @@ import {
 	type Virtualizer,
 } from "@tanstack/react-virtual";
 import { isShownAORender } from "../../lib/mcp-tool";
-import { isOrchestratorPlumbing } from "./activity-step";
+import { isOrchestratorPlumbing, ranCommand } from "./activity-step";
 import { cn } from "../../lib/utils";
 import { sessionBranchPresentation } from "../../lib/session-branch";
 import { annotationBody, annotationTextMatches, annotationReferenceRange, annotationDiagramBlock, highlightChatAnnotation, revealFoldedRange } from "../../lib/chat-annotation-navigation";
@@ -151,6 +151,7 @@ import { useSplitCloseFocused, useSplitHiddenTabKeys } from "../split-pane-conte
 import { TabContextMenu, type TabMenuSpec } from "../TabContextMenu";
 import { Button } from "../ui/button";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { botEras } from "../../lib/bot-chat";
 import { SessionTopbarPortal } from "../SessionTopbarPortal";
 import { SessionTabsTopbar } from "../PageTopbar";
 import { BotSessionCrumb } from "../bots/BotSessionCrumb";
@@ -161,6 +162,10 @@ import {
 	ApprovalCard,
 	AssistantMessage,
 	CompactionMarker,
+	LiveWorkingMarkOverride,
+	TurnActionsCopyOnly,
+	OrchestratorV1Marker,
+	OrchestratorV2Marker,
 	ProviderSwitchMarker,
 	ContinuedMarker,
 	HumanMessage,
@@ -184,9 +189,15 @@ import {
 	type TurnOutcomeLogin,
 	type TurnOutcomeRetryControl,
 	BubbleLeadReply,
+	TurnCommandRuns,
+	BotEraLook,
 	BubbleReplies,
 	ChatHostId,
+	FirstNewMessage,
+	TimeStampedMessages,
 } from "./ChatTimelineItems";
+import { useFirstNewMessageId } from "./chatReadThrough";
+import { timeStampedMessageIds } from "./chatTimeStamps";
 import { chatFailureReason } from "../../lib/chat-failure-reason";
 import {
 	type BackgroundTally,
@@ -204,9 +215,11 @@ import {
 	renamedTitle,
 	EndedSpawnsContext,
 	SpawnedAgents,
+	SpawnedAgentsBubble,
 	spawnedBy,
 	spawnedSessionIds,
 	spawnedWorker,
+	type SpawnedWorker,
 	TaskNamedLine,
 	terminatedBy,
 	useEndedSpawns,
@@ -247,7 +260,7 @@ import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
 import { isDefaultBranchUnresolvedError, SessionStartup, StartupErrorDetail, startupStatusLabel } from "./SessionStartup";
 import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
-import { OpenSubagentContext, SubagentTeam } from "./SubagentTeam";
+import { OpenSubagentContext, SubagentsBubble, SubagentTeam } from "./SubagentTeam";
 import { isSubagentLaunch, isSubagentSpawn, isUnfinished, launchedSession, partitionSubagentSteps, readSubagent, unloadedSubagents, withLaunchHarness, withSpawnedSessions, type SessionReport, type SubagentRef, type SubagentSession } from "./subagent-team";
 import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns } from "./activity-action";
 import { isFailedCall } from "./activity-command";
@@ -268,6 +281,7 @@ import {
 	brokenMcpServers,
 	can,
 	isCompaction,
+	orchestratorModeMarker,
 	isSteer,
 	fullQueuedTurnOrder,
 	hiddenTimelineTurnIds,
@@ -311,10 +325,7 @@ const CHAT_FONT_SIZE_DEFAULT = 14;
  */
 export const SENT_OUTSIDE_TRANSCRIPT = Symbol("chat.sentOutsideTranscript");
 
-// The daemon enriches this request with the interrupted task and response tail.
-// Continue starts another turn in the existing conversation; it is not an exact
-// execution checkpoint.
-export const CONTINUE_STOPPED_TURN_PROMPT = "Continue from where you stopped.";
+export { CONTINUE_STOPPED_TURN_PROMPT } from "./continue-prompt";
 
 /** The latest turn that still counts is one the user stopped. */
 export function continuableTurnId(snapshot: ConversationSnapshot): string {
@@ -523,7 +534,7 @@ export interface ChatWorkspaceProps {
 	/** Fence new agent work without blocking decisions required by the current turn. */
 	newWorkDisabled?: boolean;
 	/**
-	 * A Freestyle cloud orchestrator being created, before its session exists:
+	 * A boat or Freestyle cloud orchestrator being created, before its session exists:
 	 * drawn as that session's in-place start (prompt suggestions and the queue
 	 * placeholder) so the handoff to it changes nothing on screen.
 	 */
@@ -675,11 +686,13 @@ export interface ChatWorkspaceProps {
 	configOptionPending?: boolean;
 	configOptionError?: string;
 	/** Summarize earlier history to reclaim context. */
-	onCompact?: () => void;
+	onCompact?: () => void | Promise<unknown>;
 	/** A compaction is running provider-side. It takes seconds, not milliseconds. */
 	compacting?: boolean;
 	/** Why compaction is not available right now, from the daemon's typed refusal. */
 	compactUnavailable?: string;
+	/** What compacting does, when it is not the agent's own compaction (a Cloud chat restarts the agent from a summary). */
+	compactNote?: string;
 	/**
 	 * Discard a turn and everything after it, restoring the worktree too when the
 	 * confirmation listed its files, whose preview's planId is filePlanId. Absent
@@ -729,6 +742,8 @@ export interface ChatWorkspaceProps {
 	skills?: ChatSkill[];
 	/** The agent's skills are still being read; the `/` menu says so instead of staying shut. */
 	skillsLoading?: boolean;
+	/** The agent's skills could not be read and none are cached. */
+	skillsFailed?: boolean;
 	/** Worktree paths offered for `@`. */
 	filePaths?: string[];
 	/** Told what follows "@" in the composer, for files that are searched rather than listed (see ChatComposer). */
@@ -1045,6 +1060,7 @@ function ChatWorkspaceContent({
 	onCompact,
 	compacting,
 	compactUnavailable,
+	compactNote,
 	onRollback,
 	onPreviewRollback,
 	rollbackPending,
@@ -1066,6 +1082,7 @@ function ChatWorkspaceContent({
 	activateBranchError,
 	skills,
 	skillsLoading,
+	skillsFailed,
 	filePaths,
 	filePathsTruncated,
 	filePathsLoading,
@@ -1862,6 +1879,17 @@ function ChatWorkspaceContent({
 	// The turn a confirmation is open for. Undo is not reversible and it changes what
 	// the agent knows, so it is never one click.
 	const [confirming, setConfirming] = useState<string | undefined>(undefined);
+	// The agent can stop offering rollback while the confirmation is open, such as
+	// after a switch to another provider; Confirm would then do nothing.
+	const canRollback = Boolean(onRollback);
+	// Counts rollback attempts; a failed one reopens its confirmation only while
+	// it is still the latest, so one the agent stopped offering stays closed.
+	const rollbackAttemptRef = useRef(0);
+	useEffect(() => {
+		if (canRollback) return;
+		rollbackAttemptRef.current += 1;
+		setConfirming(undefined);
+	}, [canRollback]);
 	const previewRollback = useStableCallback(onPreviewRollback);
 	const surfaceRef = useRef<HTMLElement | null>(null);
 	const ownComposerRef = useRef<ChatComposerHandle>(null);
@@ -2103,7 +2131,7 @@ function ChatWorkspaceContent({
 			settingsReady && (onChooseSettings || onChooseConfigOption) ? (
 				<TurnSettingsBar
 					agentSwitch={agentSwitch}
-					beforePicker={agentSwitch ? <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} /> : undefined}
+					beforePicker={agentSwitch ? <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} compactNote={compactNote} /> : undefined}
 					afterPicker={connectorsMenu}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
 					modelsLoading={settingsLoading}
@@ -2179,7 +2207,7 @@ function ChatWorkspaceContent({
 		() =>
 			draftSettings ?? (
 				<>
-					{agentSwitch ? null : <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} />}
+					{agentSwitch ? null : <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} compactNote={compactNote} />}
 					{/* Shown so the chat reads as itself, but nothing runs its picks until it is restored. */}
 					{terminated && composerSettings ? <div inert className="contents">{composerSettings}</div> : composerSettings}
 				</>
@@ -2306,7 +2334,7 @@ function ChatWorkspaceContent({
 		startupState === "provisioning" || agentResuming ||
 		(!loadingQuietly && (snapshot.controller.state === "connecting" || snapshot.controller.state === "recovering"))
 	);
-	// A Freestyle Chat session starting or waking stays on its conversation:
+	// A boat or Freestyle Chat session starting or waking stays on its conversation:
 	// the composer shimmers and its messages wait in the control plane's turn
 	// queue until the worker connects (cloudChatStartingInPlace).
 	const cloudStarting = cloudChatStartingInPlace(session);
@@ -2802,7 +2830,7 @@ function ChatWorkspaceContent({
 											}
 									}
 									openingStartedAt={openingStartedAt}
-									// A Freestyle Chat session started from this device: the row under its
+									// A boat or Freestyle Chat session started from this device: the row under its
 									// brief says the session is still starting until its worker connects.
 									openingStartupLabel={cloudStarting && openingStartedAt ? t("chat.startup.startingSession") : undefined}
 									// A Cloud turn no agent has taken yet: the session is starting until its
@@ -2821,8 +2849,6 @@ function ChatWorkspaceContent({
 						    prompts stand in a stack above it. The top padding is that stack's
 						    room, measured with the prompts shown so it holds while they come and
 						    go, and so the composer sits where the centered group used to put it. */}
-						{/* A hidden chat box (a bot's setup) still shows what blocks the chat. */}
-						{hideComposer && standaloneBand ? <div className="shrink-0 px-4 pb-3"><div className="mx-auto w-full max-w-3xl">{standaloneBand}</div></div> : null}
 						<div
 							ref={composerDockRef}
 							hidden={hideComposer}
@@ -2998,6 +3024,7 @@ function ChatWorkspaceContent({
 										emptyPlaceholder={conversationEmpty ? (artifactSession ? t("chat.welcome.artifactPlaceholder") : sessionRole === "orchestrator" ? t("chat.welcome.orchestratorPlaceholder") : emptyComposerPlaceholder) : undefined}
 										skills={skills}
 										skillsLoading={skillsLoading}
+										skillsFailed={skillsFailed}
 										filePaths={filePaths}
 										filePathsTruncated={filePathsTruncated}
 										filePathsLoading={filePathsLoading}
@@ -3022,6 +3049,7 @@ function ChatWorkspaceContent({
 										onCompact={newWorkDisabled || snapshot.controller.state === "hibernated" ? undefined : onCompact}
 										compacting={compacting}
 										compactUnavailable={compactRefusal}
+										compactDescription={compactNote}
 										compactBlocked={Boolean(durableTurn)}
 										draftSessionId={draftPersistenceAvailable && !queueEdit ? draftScope.sessionId : undefined}
 										draftSessionIncarnation={draftPersistenceAvailable ? draftScope.incarnation : undefined}
@@ -3057,16 +3085,17 @@ function ChatWorkspaceContent({
 			</div>
 
 			<RollbackConfirmation
-				open={Boolean(confirming) && !reviewerActive && !shellActive}
+				open={Boolean(confirming) && canRollback && !reviewerActive && !shellActive}
 				turnId={confirming}
 				busy={rollbackPending}
 				error={rollbackError}
 				onPreview={onPreviewRollback ? previewRollback : undefined}
 				onConfirm={(turnId, filePlanId) => {
 					setConfirming(undefined);
+					const attempt = ++rollbackAttemptRef.current;
 					void Promise.resolve(onRollback?.(turnId, filePlanId)).catch(() => {
 						// Open it again so the error shows; this also reads the file list fresh.
-						setConfirming(turnId);
+						if (rollbackAttemptRef.current === attempt) setConfirming(turnId);
 					});
 				}}
 				onClose={() => setConfirming(undefined)}
@@ -3569,7 +3598,7 @@ function ChatHeader({
 	const tabListRef = useTabListTabStop<HTMLDivElement>();
 	const header = (
 		<SessionTabsTopbar
-			leading={<BotSessionCrumb botId={session?.botId} ownerName={session?.ownerName} />}
+			leading={<BotSessionCrumb botId={session?.botId} ownerName={session?.ownerName} session={session} />}
 			className={slideIn ? "chat-header-slide-in" : undefined}
 			fullscreen={fullscreen}
 			actions={headerActions}
@@ -5606,6 +5635,51 @@ export function Timeline({
 	// Fork is offered on finished turns; the latest is marked because every
 	// agent can fork it, while older turns need one that cuts its copy.
 	const latestForkTurnId = useMemo(() => groups.flatMap(turnsIn).findLast(forkableGroup)?.turnId, [groups]);
+	// A bot's chat draws bubbles only below the line where its orchestrator became a
+	// bot (Orchestrator V2): the turns above keep the look they had in V1.
+	const bubbleReplies = useContext(BubbleReplies);
+	const { markers: scrollMarkers, current: currentMarker } = scrollbar;
+	const markerTicks = useMemo(
+		() => (minimapEnabled
+			? scrollMarkers.map((marker, index) => {
+								const distance =
+									hoveredMarker === null
+										? Number.POSITIVE_INFINITY
+										: Math.abs(index - hoveredMarker);
+								return (
+									<span
+										key={index}
+										data-chat-scroll-marker=""
+										data-scroll-target={marker.scrollTop}
+										data-marker-index={index}
+										onPointerEnter={() => setHoveredMarker(index)}
+										className="chat-scroll-marker-hit"
+										style={{ top: marker.top }}
+									>
+										<span
+											aria-hidden="true"
+											className={cn(
+												"chat-scroll-marker",
+												index === currentMarker && "chat-scroll-marker-current",
+												distance === 0 && "chat-scroll-marker-active",
+												distance === 1 && "chat-scroll-marker-adjacent",
+												distance === 2 && "chat-scroll-marker-near",
+											)}
+										/>
+									</span>
+								);
+							})
+			: null),
+		[minimapEnabled, scrollMarkers, currentMarker, hoveredMarker],
+	);
+	const firstNewMessageId = useFirstNewMessageId(bubbleReplies, snapshot.sessionId, snapshot.latestSequence, timelineItems);
+	const timeStamped = useMemo(() => (bubbleReplies ? timeStampedMessageIds(timelineItems) : NO_TIME_STAMPS), [bubbleReplies, timelineItems]);
+	// On the orchestrator's own chat (V2 off) the bot's stretch keeps the bot's look.
+	const botEraLook = useContext(BotEraLook);
+	const botEraGroups = useMemo(
+		() => botEras(groups, (group) => group.items.map(orchestratorModeMarker).findLast(Boolean), !botEraLook),
+		[groups, botEraLook],
+	);
 	const renderedGroups = virtualized
 		? virtualRows.map((row) => ({ group: groups[row.index]!, row, index: row.index }))
 		: groups.map((group, index) => ({ group, row: undefined, index }));
@@ -5884,25 +5958,29 @@ export function Timeline({
 				atEnd,
 			}),
 		};
-		setScrollbar((current) =>
-			current.visible === next.visible &&
-			current.atEnd === next.atEnd &&
-			current.current === next.current &&
-			Math.abs(current.top - next.top) < 0.5 &&
-			Math.abs(current.height - next.height) < 0.5 &&
-			current.percent === next.percent &&
-			current.markers.length === next.markers.length &&
-			current.markers.every((marker, index) => {
-				const candidate = next.markers[index];
-				return (
-					candidate !== undefined &&
-					Math.abs(marker.top - candidate.top) < 0.5 &&
-					Math.abs(marker.scrollTop - candidate.scrollTop) < 0.5
-				);
-			})
-				? current
-				: next,
-		);
+		setScrollbar((current) => {
+			const sameMarkers =
+				current.markers.length === next.markers.length &&
+				current.markers.every((marker, index) => {
+					const candidate = next.markers[index];
+					return (
+						candidate !== undefined &&
+						Math.abs(marker.top - candidate.top) < 0.5 &&
+						Math.abs(marker.scrollTop - candidate.scrollTop) < 0.5
+					);
+				});
+			if (
+				sameMarkers &&
+				current.visible === next.visible &&
+				current.atEnd === next.atEnd &&
+				current.current === next.current &&
+				Math.abs(current.top - next.top) < 0.5 &&
+				Math.abs(current.height - next.height) < 0.5 &&
+				current.percent === next.percent
+			) return current;
+			// The ticks keep their array while only the thumb moves, so they are not redrawn on every scroll frame.
+			return sameMarkers ? { ...next, markers: current.markers } : next;
+		});
 	}, [virtualized, virtualizer, groups]);
 
 	/**
@@ -6875,6 +6953,8 @@ export function Timeline({
 		<ChatEntrance.Provider value={entranceGate}>
 		<RevealedChatActivity.Provider value={revealedActivity}>
 		<LiveStepChoices.Provider value={liveStepChoices}>
+		<FirstNewMessage.Provider value={firstNewMessageId}>
+		<TimeStampedMessages.Provider value={timeStamped}>
 		<div
 			ref={findSurface}
 			data-chat-find-surface=""
@@ -7032,6 +7112,8 @@ export function Timeline({
 								key={group.key}
 								ref={virtualizer.measureElement}
 								data-index={index}
+								// A turn drawn as bubbles: its bubbles take the tailed shape (styles.css).
+								data-bubble-turn={(botEraLook ? botEraLook.bubbles : bubbleReplies) && botEraGroups[index] ? "" : undefined}
 								style={row ? {
 									position: "absolute", top: 0, left: 0, width: "100%",
 									transform: `translateY(${row.start - virtualScrollMargin}px)`,
@@ -7044,6 +7126,7 @@ export function Timeline({
 								<EndedSpawnsContext.Provider value={endedSpawns}>
 								<BatchedReportsContext.Provider value={batchedReports}>
 								<LatestForkTurnContext.Provider value={latestForkTurnId}>
+								<BotEraGroup look={botEraLook} bot={botEraGroups[index] ?? false} bubbles={bubbleReplies}>
 								{group.folded ? (
 									<FoldedTurns
 										group={group}
@@ -7052,6 +7135,7 @@ export function Timeline({
 										renderTurn={renderTurn}
 									/>
 								) : renderTurn(group)}
+								</BotEraGroup>
 								</LatestForkTurnContext.Provider>
 								</BatchedReportsContext.Provider>
 								</EndedSpawnsContext.Provider>
@@ -7161,36 +7245,7 @@ export function Timeline({
 				>
 					{/* Kept while crowded: widening the chat reveals the track without a rerender. */}
 					<div className="absolute inset-0 cursor-grab group-active/scroll:cursor-grabbing">
-						{minimapEnabled
-						? scrollbar.markers.map((marker, index) => {
-								const distance =
-									hoveredMarker === null
-										? Number.POSITIVE_INFINITY
-										: Math.abs(index - hoveredMarker);
-								return (
-									<span
-										key={index}
-										data-chat-scroll-marker=""
-										data-scroll-target={marker.scrollTop}
-										data-marker-index={index}
-										onPointerEnter={() => setHoveredMarker(index)}
-										className="chat-scroll-marker-hit"
-										style={{ top: marker.top }}
-									>
-										<span
-											aria-hidden="true"
-											className={cn(
-												"chat-scroll-marker",
-												index === scrollbar.current && "chat-scroll-marker-current",
-												distance === 0 && "chat-scroll-marker-active",
-												distance === 1 && "chat-scroll-marker-adjacent",
-												distance === 2 && "chat-scroll-marker-near",
-											)}
-										/>
-									</span>
-								);
-							})
-						: null}
+						{markerTicks}
 				</div>
 
 				{minimapEnabled &&
@@ -7236,6 +7291,8 @@ export function Timeline({
 				</Button>
 			) : null}
 		</div>
+		</TimeStampedMessages.Provider>
+		</FirstNewMessage.Provider>
 		</LiveStepChoices.Provider>
 		</RevealedChatActivity.Provider>
 		</ChatEntrance.Provider>
@@ -7471,6 +7528,7 @@ const TurnGroup = memo(function TurnGroup({
 	const endedSpawns = useContext(EndedSpawnsContext);
 	// A chat drawn as bubbles keeps only the replies: no "Worked for" over them.
 	const bubbleReplies = useContext(BubbleReplies);
+	const openSubagent = useContext(OpenSubagentContext);
 	const { t } = useTranslation();
 	const reducedMotion = useReducedMotion();
 	const { steps: subagentSteps, live: subagentsLive, stopped: subagentsStopped } = groupSubagents(group);
@@ -7569,7 +7627,7 @@ const TurnGroup = memo(function TurnGroup({
 	// So does a subagent team, which says who did the work and opens each of them.
 	const noticeRuns = group.outcome
 		// A bubbles chat has no "Worked for" to unfold, so what the agent said mid-turn stays out of the fold too.
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || run.kind === "subagents" || (bubbleReplies && isReplyRun(run) && !rendersNothing(run)))
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || (bubbleReplies && isReplyRun(run) && !rendersNothing(run)))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
@@ -7620,6 +7678,8 @@ const TurnGroup = memo(function TurnGroup({
 	const liveTask = liveStep ?? currentTask;
 	const renderRun = (run: TimelineRun) => {
 		if (run.kind === "subagents") {
+			// A bubbles chat: the bot says what it started. With a Subagents panel, a name opens it there.
+			if (bubbleReplies) return <SubagentsBubble key={run.key} launches={run.items} harness={harness} onOpen={openSubagent} />;
 			return (
 				<SubagentTeam
 					key={run.key}
@@ -7816,8 +7876,34 @@ const TurnGroup = memo(function TurnGroup({
 	const recordedSpawns = workerUpdates ? group.items.flatMap((item) => spawnedWorker(item) ?? []) : [];
 	const commandSpawns = workerUpdates && outcome ? spawnedSessionIds(group.items) : [];
 	// The tree goes with its last waiting worker, so the reply keeps no empty space for it.
-	const waitingWorkers = waitingSpawns(recordedSpawns, commandSpawns, updateIndex, endedSpawns);
-	const spawnTree = waitingWorkers.length > 0 ? <SpawnedAgents key="spawned" spawns={waitingWorkers} /> : null;
+	// A bubbles chat (a bot's) hides the workers' reports, so its tree keeps every worker the turn started.
+	const waitingWorkers = bubbleReplies ? waitingSpawns(recordedSpawns, commandSpawns, null) : waitingSpawns(recordedSpawns, commandSpawns, updateIndex, endedSpawns);
+	const spawnTree = waitingWorkers.length === 0 || bubbleReplies ? null : <SpawnedAgents key="spawned" spawns={waitingWorkers} />;
+	// In a bubbles chat a worker's card sits where the bot started it, so what the bot
+	// says afterwards reads below the card. One with no record of when goes last.
+	let cardsLeft = bubbleReplies ? waitingWorkers : [];
+	const spawnCards = (spawns: readonly SpawnedWorker[]) => <SpawnedAgentsBubble key={`spawned:${spawns[0]!.sessionId}`} spawns={spawns} />;
+	const cardsBefore = (run: TimelineRun): ReactNode[] => {
+		const at = group.items.findIndex((item) => item.id === run.items[0]?.id);
+		const due = cardsLeft.filter((spawn) => {
+			const started = group.items.findIndex((item) => spawnedWorker(item)?.sessionId === spawn.sessionId);
+			return started >= 0 && started < at;
+		});
+		if (due.length === 0) return [];
+		cardsLeft = cardsLeft.filter((spawn) => !due.includes(spawn));
+		return [spawnCards(due)];
+	};
+	const renderRunsWithCards = (list: readonly TimelineRun[]): ReactNode[] => {
+		const out: ReactNode[] = [];
+		let from = 0;
+		list.forEach((run, index) => {
+			const cards = cardsLeft.length > 0 ? cardsBefore(run) : [];
+			if (cards.length === 0) return;
+			out.push(...renderWorkerRuns(list.slice(from, index)), ...cards);
+			from = index;
+		});
+		return [...out, ...renderWorkerRuns(list.slice(from))];
+	};
 	const finalReply = finalRun?.kind === "single" && finalRun.items[0]?.kind === "message" && finalRun.items[0].role === "assistant";
 	const hasFoldedWork = foldedRuns.length > 0;
 	const foldedWork = (): ReactNode[] => renderWorkerRuns(foldedRuns);
@@ -7854,22 +7940,29 @@ const TurnGroup = memo(function TurnGroup({
 	// a step keeps its element as later ones land under it and an image the reader
 	// opened from it stays open. Once the turn settles they fold beneath "Worked for".
 	// A bubbles chat keeps the steps out of it: the live row names the one under way,
-	// and only what is said (replies, steers, questions and errors) shows while it works.
-	if (!outcome) body.push(...renderWorkerRuns(bubbleReplies ? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || isReplyRun(run)) : workedRuns));
+	// and only what is said (replies, steers, questions and errors) and the subagents it starts show while it works.
+	if (!outcome) body.push(...renderRunsWithCards(bubbleReplies ? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || isReplyRun(run) || run.kind === "subagents") : workedRuns));
 	// Settled steers still carry the reports they delivered.
-	if (outcome) body.push(...renderWorkerRuns(noticeRuns));
+	if (outcome) body.push(...renderRunsWithCards(noticeRuns));
 	// Under the reply, so the reply streams in above the tree, and above the reply's
 	// copy and undo row, which belongs to the whole turn.
-	if (finalRun) body.push(finalReply && spawnTree ? renderSingleRun(finalRun, spawnTree) : renderRun(finalRun));
+	if (finalRun) body.push(...cardsBefore(finalRun), finalReply && spawnTree ? renderSingleRun(finalRun, spawnTree) : renderRun(finalRun));
 	if (spawnTree && !finalReply) body.push(spawnTree);
+	if (cardsLeft.length > 0) body.push(spawnCards(cardsLeft));
 	// A bubbles chat shows one face per response, beside its first bubble. It is picked
 	// from the replies drawn above, so the face always has a bubble to sit beside.
+	const commandRuns = !bubbleReplies ? [] : group.items.flatMap((item) => {
+		if (item.kind !== "activity" || item.activityKind !== "command" || (item.status !== "completed" && item.status !== "failed")) return [];
+		const command = (ranCommand(item.detail) ?? item.detail?.command)?.trim();
+		return command ? [{ command, failed: item.status === "failed" }] : [];
+	});
 	const leadReplyId = !bubbleReplies
 		? undefined
 		: [...workedRuns.filter(isReplyRun), ...(finalReply && finalRun ? [finalRun] : [])]
 			.map((run) => run.items[0])
 			.find((item) => item?.kind === "message" && item.text.trim() !== "")?.id;
 	return (
+		<TurnCommandRuns.Provider value={commandRuns}>
 		<BubbleLeadReply.Provider value={leadReplyId}>
 		{/* Positioned, so the live row that popLayout lifts out of the flow as the turn
 		    settles fades where it was rather than against some outer ancestor. */}
@@ -7946,6 +8039,7 @@ const TurnGroup = memo(function TurnGroup({
 			) : null}
 		</div>
 		</BubbleLeadReply.Provider>
+		</TurnCommandRuns.Provider>
 	);
 });
 
@@ -8139,6 +8233,12 @@ const TimelineItem = memo(function TimelineItem({
 	if (item.detail?.event === "provider_switch") {
 		return item.detail.silent ? null : <ProviderSwitchMarker activity={item} />;
 	}
+	if (item.activityKind === "system" && item.detail?.event === "orchestrator.v2") {
+		return <OrchestratorV2Marker activity={item} />;
+	}
+	if (item.activityKind === "system" && item.detail?.event === "orchestrator.v1") {
+		return <OrchestratorV1Marker />;
+	}
 	// Read by the event, not the kind: a steer is stored as a `system` activity
 	// because that is AO's only durable write that can attach to a turn in flight,
 	// but it is the user speaking and the timeline shows it that way.
@@ -8190,6 +8290,23 @@ const isSilentProviderSwitch = (item: ConversationItem): boolean =>
  * so React keeps the node and its label morphs from "Switching…" to "Switched". The line
  * can arrive before its message does; it then takes the id of the echo still showing.
  */
+/**
+ * One turn group's look. A bot's chat draws bubbles only in the bot's stretch.
+ * The orchestrator's own chat (`look` set) draws that stretch as the bot's chat
+ * drew it: its face, its bubbles and Copy alone under a reply.
+ */
+function BotEraGroup({ look, bot, bubbles, children }: { look: { face: ReactNode; bubbles: boolean } | undefined; bot: boolean; bubbles: boolean; children: ReactNode }) {
+	if (!look) return <BubbleReplies.Provider value={bubbles && bot}>{children}</BubbleReplies.Provider>;
+	if (!bot) return <>{children}</>;
+	return (
+		<LiveWorkingMarkOverride.Provider value={look.face}>
+			<TurnActionsCopyOnly.Provider value>
+				<BubbleReplies.Provider value={look.bubbles}>{children}</BubbleReplies.Provider>
+			</TurnActionsCopyOnly.Provider>
+		</LiveWorkingMarkOverride.Provider>
+	);
+}
+
 function withSwitchMarkerKeys(items: ConversationItem[], echoes: readonly ConversationLocalEcho[]): ConversationItem[] {
 	const nextMessageId = (marker: ConversationItem) => {
 		let next: ConversationMessage | undefined;
@@ -8243,6 +8360,7 @@ function withLocalSwitchMarker(echo: ConversationLocalEcho, items: ConversationI
 }
 
 const NO_TURN_IDS: ReadonlySet<string> = new Set();
+const NO_TIME_STAMPS: ReadonlySet<string> = new Set();
 
 /** Whether a durable row is the one a local echo stands in for. */
 function echoMatchesItem(
@@ -9223,8 +9341,9 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 			// adjacent activities, so a wall of tool calls stopped collapsing and the
 			// conversation turned back into a log. Grouping must not depend on
 			// correlation succeeding.
+			// A switch line starts a group of its own, so the rows before it keep their look.
 			const last = groups.at(-1);
-			if (last && last.turnId === undefined) {
+			if (last && last.turnId === undefined && !orchestratorModeMarker(item)) {
 				last.items.push(item);
 				continue;
 			}
@@ -9687,20 +9806,21 @@ function isReplyRun(run: TimelineRun): boolean {
 	return run.kind === "single" && item?.kind === "message" && item.role === "assistant";
 }
 
-function isNoticeRun(run: TimelineRun): boolean {
+function isNoticeRun(run: TimelineRun, quietFailedCalls = false): boolean {
 	// Read as the run draws them: a failed spawn's call carries the daemon's reason once merged.
 	const items: readonly ConversationItem[] = run.items;
-	return mergeFailedSpawns(items.filter((item) => item.kind === "activity")).some(isNoticeItem);
+	return mergeFailedSpawns(items.filter((item) => item.kind === "activity")).some((item) => isNoticeItem(item, quietFailedCalls));
 }
 
-function isNoticeItem(item: ConversationItem | undefined): boolean {
+/** `quietFailedCalls`: a bubbles chat shows no steps, so a failed call is no notice there; the reply says what went wrong. */
+function isNoticeItem(item: ConversationItem | undefined, quietFailedCalls = false): boolean {
 	if (item?.kind !== "activity") return false;
 	if (item.activityKind === "error") return true;
 	// A run holding a failed call stays out of the fold, so the failure shows under it.
 	// A spawn that failed folds into Worked for with the rest of the work: its step
 	// says why there, and the reply above the fold already tells the reader. One the
 	// daemon gave no reason for stays out like any failed call.
-	if (isOrdinaryActivity(item) && isFailedCall(item) && !isFailedSpawn(item)) return true;
+	if (isOrdinaryActivity(item) && isFailedCall(item) && !isFailedSpawn(item)) return !quietFailedCalls;
 	if (item.activityKind === "user_input") return item.status !== "pending";
 	// A compaction stays too: it is where the agent's earlier history was summarized.
 	return item.detail?.event !== undefined && !isSteer(item) && item.activityKind !== "plan";

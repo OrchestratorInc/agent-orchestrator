@@ -144,6 +144,8 @@ type Service struct {
 
 	mu               sync.RWMutex
 	controllers      map[domain.SessionID]*Controller
+	taskMu           sync.Mutex
+	taskSubscribers  map[chan domain.SessionID]struct{}
 	ownerControllers map[domain.ConversationOwner]*Controller
 	startConfigs     map[domain.ConversationOwner]StartConfig
 	awakeInterrupted map[domain.ConversationOwner]domain.AwakeAgentTarget
@@ -1111,7 +1113,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			SessionID:              hostID,
 			ProviderConversationID: cfg.ProviderConversationID,
 			FreshIfMissing:         freshIfMissing,
-			HasPriorTurns:          conversation.LatestSequence > 0 && !unanswered,
+			HasPriorTurns:          conversation.LatestSequence > 0 && !unanswered && !s.everyTurnRolledBack(ctx, conversation.ID),
 			DataDir:                cfg.DataDir,
 			WorkspacePath:          cfg.WorkspacePath,
 			Env:                    cfg.Env,
@@ -1343,6 +1345,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// A live host kept the options it was launched with.
 	controller.nativeSuggestions = nativeSuggestions && !liveReconnect
 	if owner.Kind != domain.ConversationOwnerReview {
+		s.watchBackgroundTasks(controller)
 		controller.artifactDir = s.sessionArtifactDir(ctx, cfg.SessionID)
 		controller.workspaceDir = cfg.WorkspacePath
 		controller.dataDir = s.dataDir
@@ -1584,6 +1587,10 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	delete(s.awakeInterrupted, owner)
 	controller.start()
 	s.mu.Unlock()
+	if owner.Kind == domain.ConversationOwnerSession {
+		// A live reconnect can bring back tasks that kept running.
+		s.publishBackgroundTasksChanged(cfg.SessionID)
+	}
 
 	// Drop the registry entry when the provider stream ends, so a later command
 	// reports ErrNoController instead of writing into a dead controller.
@@ -1604,6 +1611,10 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			}
 		}
 		s.mu.Unlock()
+		if owner.Kind == domain.ConversationOwnerSession {
+			// The stopped controller's tasks can no longer be read.
+			s.publishBackgroundTasksChanged(cfg.SessionID)
+		}
 	}()
 
 	return controller, nil
@@ -1709,7 +1720,7 @@ func (s *Service) Send(
 	}
 	restarting, writerErr := s.checkOtherWriter(ctx, record)
 	if writerErr != nil {
-		if found, err := s.sentMessageRetry(ctx, id, msg); found || err != nil {
+		if _, found, err := s.sentMessageRetry(ctx, id, msg); found || err != nil {
 			return domain.ConversationTurn{}, err
 		}
 		return domain.ConversationTurn{}, writerErr
@@ -1727,7 +1738,7 @@ func (s *Service) Send(
 		}
 	}
 	if sharedClaudeImport && record.HibernatedAt != nil {
-		if found, err := s.sentMessageRetry(ctx, id, msg); found || err != nil {
+		if _, found, err := s.sentMessageRetry(ctx, id, msg); found || err != nil {
 			return domain.ConversationTurn{}, err
 		}
 		// Native history must be projected before this prompt gets a sequence.
@@ -1770,7 +1781,7 @@ func (s *Service) Send(
 		// acknowledged as it is, with its payload checked, before a refresh
 		// that could fail and report a delivered message as not sent.
 		// A session with no conversation yet has recorded nothing to retry.
-		if found, err := s.sentMessageRetry(ctx, id, msg); found || (err != nil && !errors.Is(err, domain.ErrNoConversation)) {
+		if _, found, err := s.sentMessageRetry(ctx, id, msg); found || (err != nil && !errors.Is(err, domain.ErrNoConversation)) {
 			return domain.ConversationTurn{}, err
 		}
 		if err := s.syncBotHome(ctx, record); err != nil {
@@ -1837,7 +1848,7 @@ func (s *Service) Send(
 			_ = s.reports.ReleasePiggyback(ctx, reports, errors.New("duplicate chat message"))
 			return turn, nil
 		}
-		if err := s.reports.AcceptPiggyback(ctx, reports); err != nil {
+		if err := s.reports.AcceptPiggyback(ctx, reports, turn.ID); err != nil {
 			return domain.ConversationTurn{}, errors.Errorf("acknowledge worker reports: %w", err)
 		}
 	}
@@ -2993,6 +3004,29 @@ func withHandoffNote(systemPrompt, note string) string {
 	return strings.TrimSpace(strings.TrimSpace(systemPrompt) + "\n\nAO provider handoff context:\n\n" + note)
 }
 
+// everyTurnRolledBack reports a conversation that had turns and has none left
+// on its active branch that reached the agent: each was rolled back, so the
+// agent holds no history either, and the next prompt is its first and must
+// carry the standing instructions again. A prompt since that has not reached
+// the agent, such as one queued while the session slept or one that failed
+// before it was sent, does not count.
+// The sequence only grows, so it cannot tell this apart from a conversation
+// that still has turns. False when it cannot be read.
+func (s *Service) everyTurnRolledBack(ctx context.Context, conversationID string) bool {
+	reader, ok := s.store.(interface {
+		HasConversationTurns(ctx context.Context, conversationID string) (bool, error)
+		HasDispatchedConversationTurn(ctx context.Context, conversationID string) (bool, error)
+	})
+	if !ok {
+		return false
+	}
+	if had, err := reader.HasConversationTurns(ctx, conversationID); err != nil || !had {
+		return false
+	}
+	kept, err := reader.HasDispatchedConversationTurn(ctx, conversationID)
+	return err == nil && !kept
+}
+
 // branchUnanswered reports a branch whose agent never had a turn, so its
 // provider may never have saved the conversation: one a switch opened (its
 // handoff note holds the context), or a provider boundary the session reserved
@@ -3254,6 +3288,10 @@ func (s *Service) SetConfigOption(
 		// way the turn-settings route does.
 		s.persistPickedSelection(id, previous, settings)
 	}
+	// A mode with no AO setting (Claude's Don't Ask) moves no column the settings trigger watches.
+	if !storedSettingsChanged(previous, settings) {
+		_ = controller.NoteConfigOptionsChanged(ctx, s.now())
+	}
 	return composerConfigOptions(record.Harness, options), nil
 }
 
@@ -3479,10 +3517,19 @@ func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, o
 	if err := controller.SetSettings(ctx, settings); err != nil {
 		return domain.ConversationSettings{}, err
 	}
+	// Fast and Plan are not stored, so the settings trigger cannot announce them.
+	if settings.FastMode != previous.FastMode || settings.PlanMode != previous.PlanMode {
+		_ = controller.NoteConfigOptionsChanged(ctx, s.now())
+	}
 	if owner.Kind == domain.ConversationOwnerSession {
 		s.persistPickedSelection(domain.SessionID(owner.ID), previous, settings)
 	}
 	return controller.Settings(), nil
+}
+
+func storedSettingsChanged(previous, next domain.ConversationSettings) bool {
+	previous.FastMode, previous.PlanMode = next.FastMode, next.PlanMode
+	return previous != next
 }
 
 // persistPickedSelection keeps session metadata in sync with Chat settings,
@@ -3563,8 +3610,8 @@ func (s *Service) relayChatTurn(
 		}
 		restarting, writerErr := s.checkOtherWriter(ctx, record)
 		if writerErr != nil {
-			if found, err := s.sentMessageRetry(ctx, id, msg); found || err != nil {
-				return "", err
+			if turn, found, err := s.sentMessageRetry(ctx, id, msg); found || err != nil {
+				return turn.ID, err
 			}
 			return "", writerErr
 		}
@@ -3575,9 +3622,10 @@ func (s *Service) relayChatTurn(
 		if record.HibernatedAt != nil {
 			turn, err := s.queueWithoutController(ctx, record, msg, false)
 			if err == nil {
-				if turn.ID != "" {
-					s.startBackgroundWake(id)
+				if turn.ID == "" {
+					return s.retriedTurnID(ctx, id, msg), nil
 				}
+				s.startBackgroundWake(id)
 				return turn.ID, nil
 			}
 			if !errors.Is(err, ErrNotProvisioning) {
@@ -3599,8 +3647,16 @@ func (s *Service) relayChatTurn(
 		if err != nil {
 			return "", err
 		}
+		if turn.ID == "" {
+			return s.retriedTurnID(ctx, id, msg), nil
+		}
 		return turn.ID, nil
 	}
+}
+
+func (s *Service) retriedTurnID(ctx context.Context, id domain.SessionID, msg ports.ChatUserMessage) string {
+	turn, _, _ := s.sentMessageRetry(ctx, id, msg)
+	return turn.ID
 }
 
 // RelaySessionChatTurn preserves cooperative sender identity and automation origin.

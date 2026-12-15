@@ -1,4 +1,4 @@
-import { fireEvent, render as rtlRender, screen } from "@testing-library/react";
+import { fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { ReactElement } from "react";
 import { ActivityRow } from "./ChatTimelineItems";
@@ -568,9 +568,9 @@ describe("file cards in the timeline", () => {
 		);
 		fireEvent.click(screen.getAllByRole("button")[0]!);
 		expect(document.querySelector("[data-chat-file-card]")).toBeNull();
-		// The command is one $ line; the output sits in a Shell card.
+		// The command is one $ line with its own copy; the output sits in a Shell card.
 		expect(document.querySelector("[data-command-line]")).toHaveTextContent("$ cat src/app.ts | head");
-		expect(screen.queryByRole("button", { name: "Copy command" })).not.toBeInTheDocument();
+		expect(within(document.querySelector<HTMLElement>("[data-command-line]")!).getByRole("button", { name: "Copy command" })).toBeInTheDocument();
 		expect(document.querySelector("[data-command-shell]")).toHaveTextContent("Shell");
 		expect(screen.getByRole("button", { name: "Copy output" })).toBeInTheDocument();
 	});
