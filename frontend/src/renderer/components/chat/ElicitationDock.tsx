@@ -121,8 +121,10 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 									</div>
 								</div>
 							) : index === asked.length - 1 ? (
-								// Not the user's words, so not their bubble.
-								<p className="text-xs text-muted-foreground">{showsAnswers ? (content ? "No answer provided" : "Answer unavailable") : outcome}</p>
+								// Not the user's words, so not their bubble: the bot says how its question ended.
+								<div data-history-ending="" className={cn(REPLY_BUBBLE_CLASS, "text-muted-foreground")}>
+									{showsAnswers ? (content ? "No answer provided" : "Answer unavailable") : outcome === "Question closed" ? "This question was not answered." : outcome}
+								</div>
 							) : null}
 						</Fragment>
 					);

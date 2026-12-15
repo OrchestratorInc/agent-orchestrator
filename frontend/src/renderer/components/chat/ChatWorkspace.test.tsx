@@ -2040,9 +2040,10 @@ describe("ChatWorkspace timeline", () => {
 		expect(document.querySelector("[data-turn-actions]")).toBeNull();
 		unmount();
 
-		// A turn that closed with no reply still says it worked, so its steps stay reachable.
+		// A turn that closed with no reply has none either: a bubbles chat never shows its steps.
 		draw([prompt, call("build", 2, "go build ./...")]);
-		expect(screen.getByText(/Worked for/)).toBeInTheDocument();
+		expect(screen.queryByText(/Worked for/)).toBeNull();
+		expect(document.querySelector("[data-turn-worked]")).toBeNull();
 	});
 
 	it("keeps a failed call in view after the turn settles and folds its work", () => {

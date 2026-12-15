@@ -167,7 +167,17 @@ describe("ElicitationHistory", () => {
 				<ElicitationHistory activity={question({ inputResponse: { action: "decline" } })} />
 			</BubbleReplies.Provider>,
 		);
-		expect(screen.getByText("Skipped")).toBeVisible();
+		expect(screen.getByText("Skipped")).toHaveClass("chat-reply-bubble");
 		expect(container.querySelector("[data-history-answer]")).toBeNull();
+	});
+
+	it("says a question that closed unanswered was not answered, in a bubble of the bot's", () => {
+		render(
+			<BubbleReplies.Provider value>
+				<ElicitationHistory activity={question({ inputResponse: undefined })} />
+			</BubbleReplies.Provider>,
+		);
+		expect(screen.queryByText("Question closed")).toBeNull();
+		expect(screen.getByText("This question was not answered.")).toHaveClass("chat-reply-bubble");
 	});
 });

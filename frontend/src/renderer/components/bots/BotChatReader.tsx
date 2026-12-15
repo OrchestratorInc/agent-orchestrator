@@ -6,6 +6,7 @@ import type { BotChatStyle } from "../../stores/ui-store";
 import type { SideChatsState } from "../../lib/side-chats";
 import type { WorkspaceSession } from "../../types/workspace";
 import { BubbleReplies, ChatBotIdentity, HideLiveStartup, LiveWorkingMarkOverride, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
+import { SendsDirectly } from "../chat/chatBubble";
 import { CloudSessionChatSurface } from "../chat/CloudSessionChatSurface";
 import { SessionChatSurface } from "../chat/SessionChatSurface";
 import { BotLookPopover } from "./BotLookPopover";
@@ -72,6 +73,8 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 			<TurnActionsCopyOnly.Provider value>
 				<BubbleReplies.Provider value={style === "bubbles"}>
 					<HideLiveStartup.Provider value={hideStartup}>
+					{/* Every message goes straight to the bot: none waits in a queue. */}
+					<SendsDirectly.Provider value>
 						{/* Text here can be selected, but nothing is picked up and dragged: not a selection, a link or a worker's card. A row made to be dragged, such as a queued message, still is. */}
 						<div className="contents" data-testid="bot-chat-no-drag" onDragStart={keepInPlace}>
 						{home.cloud ? (
@@ -90,6 +93,7 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 							/>
 						)}
 						</div>
+					</SendsDirectly.Provider>
 					</HideLiveStartup.Provider>
 				</BubbleReplies.Provider>
 			</TurnActionsCopyOnly.Provider>

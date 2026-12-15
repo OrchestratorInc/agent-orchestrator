@@ -7919,9 +7919,8 @@ const TurnGroup = memo(function TurnGroup({
 	const foldedWork = (): ReactNode[] => renderWorkerRuns(foldedRuns);
 	const showsWorked = Boolean(
 		// A message refused for its login did no work, so it gets no "Worked for".
-		// A bubbles chat leaves it out: a reply, or the bubble saying how the turn ended, stands for the turn.
-		// Only a turn that finished with nothing said keeps it, or the turn would show nothing at all.
-		outcome && !onlyRead && !loginNoteMessageId && (!bubbleReplies || (!finalReply && group.outcome?.state === "completed")) && (hasFoldedWork || workedDurationMs !== undefined),
+		// A bubbles chat never has one: it shows what the bot says, never its steps.
+		outcome && !onlyRead && !loginNoteMessageId && !bubbleReplies && (hasFoldedWork || workedDurationMs !== undefined),
 	);
 	body.push(
 		<AnimatePresence key="turn-worked" initial={false}>
