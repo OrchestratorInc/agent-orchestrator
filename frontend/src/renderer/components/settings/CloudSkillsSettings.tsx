@@ -141,7 +141,9 @@ function SkippedList({ skipped }: { skipped: SkillSyncSkip[] }) {
 		<span className="flex flex-col">
 			{skipped.map((skip) => (
 				<span key={skip.folder}>
-					{t(`settings.cloudSkills.skip.${skip.reason}`, { folder: skip.folder })}
+					{skip.reason === "unreadable" && skip.message
+						? t("settings.cloudSkills.skip.unreadableBecause", { folder: skip.folder, reason: skip.message })
+						: t(`settings.cloudSkills.skip.${skip.reason}`, { folder: skip.folder })}
 				</span>
 			))}
 		</span>
