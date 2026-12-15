@@ -408,8 +408,7 @@ func claudeInChromeSwitch(env map[string]string) string {
 	return os.Getenv(claudeInChromeEnv)
 }
 
-// ClaudeInChromeEnvValue is the CLAUDE_CODE_ENABLE_CFC value a launch on goos
-// reads from env, and whether env sets one.
+// ClaudeInChromeEnvValue reads CLAUDE_CODE_ENABLE_CFC from env as a launch on goos does.
 func ClaudeInChromeEnvValue(env map[string]string, goos string) (string, bool) {
 	return claudeInChromeEnvValue(env, goos)
 }
