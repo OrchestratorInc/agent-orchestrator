@@ -513,6 +513,44 @@ describe("HarnessLoginPanel", () => {
 		}
 	});
 
+	it("retries the first-prompt deadline when stopping the sign-in stalls", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			const silent: AgentLoginSnapshot = { ...snapshot, loginUrl: undefined, deviceCode: undefined };
+			vi.mocked(startAgentUILogin).mockResolvedValue(silent);
+			vi.mocked(getAgentUILogin).mockResolvedValue(silent);
+			vi.mocked(cancelAgentUILogin).mockReturnValueOnce(new Promise(() => undefined));
+			const { user } = setup("remote-1");
+			await user.click(screen.getByRole("button", { name: "Device code" }));
+			await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+			expect(cancelAgentUILogin).toHaveBeenCalledTimes(1);
+			await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+			expect(cancelAgentUILogin).toHaveBeenCalledTimes(2);
+			expect(await screen.findByText("The sign-in did not show a code or link. Try again or use the terminal login.")).toBeVisible();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("keeps a remote sign-in that succeeded while its deadline was stopping it", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			const silent: AgentLoginSnapshot = { ...snapshot, loginUrl: undefined, deviceCode: undefined };
+			vi.mocked(startAgentUILogin).mockResolvedValue(silent);
+			vi.mocked(getAgentUILogin).mockResolvedValue(silent);
+			vi.mocked(cancelAgentUILogin).mockImplementationOnce(async () => {
+				vi.mocked(getAgentUILogin).mockResolvedValue({ ...silent, status: "succeeded" });
+			});
+			const { user, onVerify } = setup("remote-1");
+			await user.click(screen.getByRole("button", { name: "Device code" }));
+			await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+			await waitFor(() => expect(onVerify).toHaveBeenCalledWith("device_code"));
+			expect(screen.queryByText("The sign-in did not show a code or link. Try again or use the terminal login.")).toBeNull();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("keeps following a remote Claude sign-in after its code was submitted", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		try {

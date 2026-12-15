@@ -26,6 +26,8 @@ const CATALOG_METHOD = "provider_key";
 // offers the terminal instead of a silent spinner.
 const NATIVE_STALL_MS = 12_000;
 const REMOTE_PROMPT_MS = 60_000;
+const REMOTE_PROMPT_RETRY_MS = 5_000;
+const REMOTE_CANCEL_TIMEOUT_MS = 10_000;
 // Crush providers whose stored sign-in Crush itself removes when a key is
 // saved for them (backend crushSignInFields).
 const CRUSH_SIGN_IN_PROVIDERS = new Set(["openai", "xai", "anthropic"]);
@@ -403,8 +405,6 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		return () => window.clearTimeout(timer);
 	}, [operation?.id, operation?.status, operation?.method, operation?.nativePrompt]);
 	const needsTerminal = running && (operation?.nativePrompt === "terminal_required" || stalled);
-	// A remote CLI that never prints its code or link leaves nothing to open,
-	// so a remote sign-in gets a bounded wait for its first prompt.
 	const remotePromptFlow = remote && (agentId === "codex" ? operation?.method === "device_code" : agentId === "claude-code" && operation?.method !== "native");
 	const showsPrompt = agentId === "codex" ? Boolean(operation?.deviceCode) : Boolean(operation?.acceptsCode && operation.loginUrl);
 	if (running && remotePromptFlow && showsPrompt) promptedOperation.current = operation.id;
@@ -412,23 +412,38 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	useEffect(() => {
 		if (!awaitingPrompt || !operation) return;
 		const id = operation.id;
-		const timer = window.setTimeout(() => void (async () => {
-			if (pending.current || operationRef.current?.id !== id || operationRef.current.status !== "running") return;
+		let active = true;
+		let timer: ReturnType<typeof setTimeout>;
+		const retry = () => { if (active) timer = setTimeout(() => void expire(), REMOTE_PROMPT_RETRY_MS); };
+		const cancelWithin = () => new Promise<void>((resolve, reject) => {
+			const limit = setTimeout(() => reject(new Error(t("settings.harness.authFailed"))), REMOTE_CANCEL_TIMEOUT_MS);
+			cancelAgentUILogin(agentId, id, hostId).then(resolve, reject).finally(() => clearTimeout(limit));
+		});
+		const expire = async () => {
+			if (!active || operationRef.current?.id !== id || operationRef.current.status !== "running") return;
+			if (pending.current) return retry();
 			pending.current = true;
 			setBusy(true);
 			try {
-				await runAgentLoginTask(agentId, hostId, () => cancelAgentUILogin(agentId, id, hostId));
-				if (!mounted.current || operationRef.current?.id !== id) return;
+				await runAgentLoginTask(agentId, hostId, cancelWithin);
+				const settled = await getAgentUILogin(agentId, id, hostId).catch(() => undefined);
+				if (!mounted.current || operationRef.current?.id !== id || operationRef.current.status !== "running") return;
+				if (settled?.status === "succeeded") {
+					updateOperation(settled);
+					return;
+				}
 				setPromptMissing(id);
 				updateOperation({ ...operationRef.current, status: "failed", loginUrl: undefined, deviceCode: undefined, acceptsCode: false });
 			} catch (err) {
 				if (mounted.current) setError(err instanceof Error ? err.message : t("settings.harness.authFailed"));
+				retry();
 			} finally {
 				pending.current = false;
 				if (mounted.current) setBusy(false);
 			}
-		})(), REMOTE_PROMPT_MS);
-		return () => window.clearTimeout(timer);
+		};
+		timer = setTimeout(() => void expire(), REMOTE_PROMPT_MS);
+		return () => { active = false; clearTimeout(timer); };
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [awaitingPrompt, operation?.id]);
 	const toggleEndpoint = () => {
