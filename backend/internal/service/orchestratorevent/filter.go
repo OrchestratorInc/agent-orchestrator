@@ -32,6 +32,7 @@ type FilterStore interface {
 	CloseOrchestratorFollowUp(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
 	RecentDeliveredReport(ctx context.Context, id domain.SessionID, state domain.ReportState, since time.Time) (domain.ReportRecord, bool, error)
 	HoldRepeatReport(ctx context.Context, report domain.ReportRecord, repeats int64, replaced []string, reason string, availableAt, at time.Time) (bool, error)
+	ListReportsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReportRecord, error)
 }
 
 // StuckCooldown is how long a worker's further stuck reports ride along after one reached the orchestrator.
@@ -88,6 +89,15 @@ func (f *Filter) DueEvents(ctx context.Context, projectID domain.ProjectID, at t
 		if fu.ProjectID != projectID {
 			continue
 		}
+		if fu.Kind == domain.FollowUpEventWatch {
+			reports, err := f.store.ListReportsBySession(ctx, fu.TargetSessionID)
+			if err != nil {
+				return nil, err
+			}
+			if _, confirmed := pausedConfirmation(fu, reports); confirmed {
+				continue
+			}
+		}
 		text, err := f.render(ctx, domain.FollowUpDueEvent(fu, at))
 		if err != nil {
 			return nil, err
@@ -128,7 +138,12 @@ func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) err
 		}
 		routineResult = (event.Kind == domain.OrchestratorEventDone || event.Kind == domain.OrchestratorEventSilent) && f.fromRoutineWorker(ctx, self)
 		if config.Paused {
-			if absorbed, err := f.absorbRepeat(ctx, event, self, earlier, now); err != nil || absorbed {
+			if kept, absorbed, err := f.absorbRepeat(ctx, event, self, earlier, now); err != nil || absorbed {
+				if err == nil {
+					// The kept report now stands for this one too, so it needs the hold this one would get.
+					err = f.hold(ctx, kept, nil, event.Kind, config, routineResult, now)
+					f.waker.Wake()
+				}
 				return err
 			}
 			err := f.hold(ctx, self, earlier, event.Kind, config, routineResult, now)
@@ -143,7 +158,7 @@ func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) err
 		f.waker.Wake()
 		return err
 	}
-	if absorbed, err := f.absorbRepeat(ctx, event, self, earlier, now); err != nil || absorbed {
+	if _, absorbed, err := f.absorbRepeat(ctx, event, self, earlier, now); err != nil || absorbed {
 		return err
 	}
 	if routineResult {
@@ -163,7 +178,7 @@ func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) err
 }
 
 // absorbRepeat counts an exact repeat of an undelivered report on that report instead of keeping it.
-func (f *Filter) absorbRepeat(ctx context.Context, event domain.OrchestratorEvent, self domain.ReportRecord, earlier []domain.ReportRecord, now time.Time) (bool, error) {
+func (f *Filter) absorbRepeat(ctx context.Context, event domain.OrchestratorEvent, self domain.ReportRecord, earlier []domain.ReportRecord, now time.Time) (domain.ReportRecord, bool, error) {
 	for _, other := range earlier {
 		key, err := domain.EventFromReport(other)
 		// A held stuck may be disarmed; holdStuckRepeat merges same-note repeats and re-arms the cooldown. One held for a pause merges here.
@@ -173,10 +188,10 @@ func (f *Filter) absorbRepeat(ctx context.Context, event domain.OrchestratorEven
 		}
 		absorbed, err := f.store.AbsorbRepeatReport(ctx, other, self, "repeat of "+other.ID, now)
 		if err != nil || absorbed {
-			return absorbed, err
+			return other, absorbed, err
 		}
 	}
-	return false, nil
+	return domain.ReportRecord{}, false, nil
 }
 
 // holdStuckRepeat makes a stuck inside StuckCooldown ride along with the burst's count, replacing earlier held repeats.
@@ -199,7 +214,7 @@ func (f *Filter) holdStuckRepeat(ctx context.Context, self domain.ReportRecord, 
 	if len(replaced) == 0 {
 		repeats = prior.RepeatCount
 	}
-	reason := "repeat of a stuck report delivered " + shortDuration(now.Sub(prior.AcknowledgedAt)) + " ago; rides along, or wakes when the cooldown ends"
+	reason := domain.ReportStuckCooldownPrefix + "repeat of a stuck report delivered " + shortDuration(now.Sub(prior.AcknowledgedAt)) + " ago; rides along, or wakes when the cooldown ends"
 	return f.store.HoldRepeatReport(ctx, self, repeats, replaced, reason, prior.AcknowledgedAt.Add(StuckCooldown), now)
 }
 

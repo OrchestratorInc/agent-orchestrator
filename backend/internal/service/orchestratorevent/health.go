@@ -36,6 +36,7 @@ type HealthStore interface {
 	RetireFilteredReport(ctx context.Context, id string, decision domain.ReportFilterDecision, reason string, at time.Time) (bool, error)
 	ListWaitingDoneReports(ctx context.Context) ([]domain.ReportRecord, error)
 	ListOrchestratorFollowUps(ctx context.Context, projectID domain.ProjectID) ([]domain.OrchestratorFollowUp, error)
+	ListReportsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReportRecord, error)
 	HoldPendingProjectReports(ctx context.Context, projectID domain.ProjectID) (int, error)
 	ListHeldReports(ctx context.Context) ([]domain.ReportRecord, error)
 	ListReportIDsByProjectSince(ctx context.Context, projectID domain.ProjectID, since time.Time) ([]string, error)
@@ -187,7 +188,7 @@ func (h *HealthLoop) Tick(ctx context.Context) error {
 	for id := range h.wasPaused {
 		keep[id] = true
 	}
-	return errors.Join(silentErr, unpauseErr, h.sweepRideAlong(ctx, keep, now), h.fireTimers(ctx, t), h.checkWorkersIdle(ctx, t), h.runRoutines(ctx, t), h.checkRoutineWorkers(ctx, t))
+	return errors.Join(silentErr, unpauseErr, h.sweepRideAlong(ctx, keep, now), h.fireDeliveredPausedWatches(ctx, t), h.fireTimers(ctx, t), h.checkWorkersIdle(ctx, t), h.runRoutines(ctx, t), h.checkRoutineWorkers(ctx, t))
 }
 
 // sweepRideAlong retires waiting checkpoints no wake picked up within a day, except in projects in keep.

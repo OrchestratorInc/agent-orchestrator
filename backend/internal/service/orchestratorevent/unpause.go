@@ -145,6 +145,49 @@ func (h *HealthLoop) unpauseProject(ctx context.Context, project domain.ProjectR
 	return errors.Join(errs...)
 }
 
+// pausedConfirmation is a report held for a pause that fires watch: the unpause wake reports it, so it never times out.
+func pausedConfirmation(watch domain.OrchestratorFollowUp, reports []domain.ReportRecord) (domain.ReportRecord, bool) {
+	for _, rec := range reports {
+		if rec.FilterReason == domain.ReportHeldPaused && !rec.CreatedAt.Before(watch.CreatedAt) &&
+			(rec.DeliveryState == domain.ReportPending || rec.DeliveryState == domain.ReportClaimed || rec.DeliveryState == domain.ReportAcknowledged) && watch.Matches(rec) {
+			return rec, true
+		}
+	}
+	return domain.ReportRecord{}, false
+}
+
+// fireDeliveredPausedWatches fires open watches whose held confirmation was already delivered, so a failed fire after an unpause wake is retried.
+func (h *HealthLoop) fireDeliveredPausedWatches(ctx context.Context, t *tickState) error {
+	var errs []error
+	for _, project := range t.projects {
+		projectID := domain.ProjectID(project.ID)
+		if t.skip[projectID] {
+			continue
+		}
+		followUps, err := h.store.ListOrchestratorFollowUps(ctx, projectID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, f := range followUps {
+			if f.Kind != domain.FollowUpEventWatch || f.Status != domain.FollowUpOpen {
+				continue
+			}
+			reports, err := h.store.ListReportsBySession(ctx, f.TargetSessionID)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if rec, ok := pausedConfirmation(f, reports); ok && rec.DeliveryState == domain.ReportAcknowledged {
+				if _, err := h.store.FireOrchestratorFollowUp(ctx, f.ID, rec.ID, t.now); err != nil {
+					errs = append(errs, errors.Errorf("follow-up %s: %w", f.ID, err))
+				}
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // summarizeHeld counts held reports per worker and state, repeats included; confirmations are named by their watch instead.
 func summarizeHeld(held []domain.ReportRecord) []domain.HeldReportSummary {
 	var out []domain.HeldReportSummary

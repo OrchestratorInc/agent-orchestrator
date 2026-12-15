@@ -692,20 +692,26 @@ func (q *Queries) GetReportInterrupt(ctx context.Context, sessionID string) (tim
 const holdPendingProjectReports = `-- name: HoldPendingProjectReports :execrows
 UPDATE reports
 SET filter_decision = 'ride_along',
-    filter_reason = CASE WHEN filter_decision = 'ride_along' THEN filter_reason ELSE ?1 END,
-    available_at = ?2,
+    filter_reason = CASE WHEN filter_decision = 'ride_along' AND filter_reason NOT LIKE ?1 THEN filter_reason ELSE ?2 END,
+    available_at = ?3,
     delivery_batch_id = ''
-WHERE project_id = ?3 AND target_session_id = '' AND delivery_state = 'pending'
+WHERE project_id = ?4 AND target_session_id = '' AND delivery_state = 'pending'
 `
 
 type HoldPendingProjectReportsParams struct {
-	FilterReason sql.NullString
-	AvailableAt  time.Time
-	ProjectID    string
+	CooldownPattern sql.NullString
+	FilterReason    sql.NullString
+	AvailableAt     time.Time
+	ProjectID       string
 }
 
 func (q *Queries) HoldPendingProjectReports(ctx context.Context, arg HoldPendingProjectReportsParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, holdPendingProjectReports, arg.FilterReason, arg.AvailableAt, arg.ProjectID)
+	result, err := q.db.ExecContext(ctx, holdPendingProjectReports,
+		arg.CooldownPattern,
+		arg.FilterReason,
+		arg.AvailableAt,
+		arg.ProjectID,
+	)
 	if err != nil {
 		return 0, err
 	}

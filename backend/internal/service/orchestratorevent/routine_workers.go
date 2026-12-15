@@ -45,16 +45,29 @@ func newestOrchestrator(t *tickState, projectID domain.ProjectID) (domain.Sessio
 	return newest.ID, newest.ID != ""
 }
 
-func workerAlive(t *tickState, id domain.SessionID) bool {
+// workerRunning reports whether a routine's last worker is still doing the work: not ended, not failed to start, and no result yet.
+// A finished one stays only so the orchestrator can read it, and a failed one is stopped.
+func (h *HealthLoop) workerRunning(ctx context.Context, t *tickState, id domain.SessionID) (bool, error) {
 	if id == "" {
-		return false
+		return false, nil
 	}
 	for _, rec := range t.sessions {
-		if rec.ID == id {
-			return !rec.IsTerminated
+		if rec.ID != id {
+			continue
 		}
+		if rec.IsTerminated {
+			return false, nil
+		}
+		if rec.ProvisionState == domain.SessionProvisionFailed {
+			return false, h.workers.Stop(ctx, id)
+		}
+		latest, found, err := h.store.GetLatestReportBySession(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		return !found || (latest.State != domain.ReportDone && latest.State != domain.ReportSilent), nil
 	}
-	return false
+	return false, nil
 }
 
 // startRoutineWorkers starts one hidden worker per due routine; a run that comes due while the last worker still runs is left to it.
@@ -65,7 +78,12 @@ func (h *HealthLoop) startRoutineWorkers(ctx context.Context, projectID domain.P
 	}
 	var errs []error
 	for _, d := range due {
-		if workerAlive(t, d.run.WorkerSessionID) {
+		running, err := h.workerRunning(ctx, t, d.run.WorkerSessionID)
+		if err != nil {
+			errs = append(errs, errors.Errorf("routine %s worker: %w", d.routine.ID, err))
+			continue
+		}
+		if running {
 			d.worker = d.run.WorkerSessionID
 			errs = append(errs, h.recordRoutine(ctx, d, projectID, domain.RoutineRunWoke, t))
 			continue

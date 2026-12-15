@@ -164,6 +164,9 @@ func WorkersIdleEvent(projectID ProjectID, lastReportID string, doneReports int,
 // ReportHeldPaused is the filter reason of a report held while its orchestrator is paused.
 const ReportHeldPaused = "held: paused"
 
+// ReportStuckCooldownPrefix starts the filter reason of a stuck repeat waiting out its cooldown; a pause holds it like a wake.
+const ReportStuckCooldownPrefix = "cooldown: "
+
 // ReportHeldUntil is the available_at of a held report, so the report coordinator never finds it due.
 var ReportHeldUntil = time.Date(2200, 1, 1, 0, 0, 0, 0, time.UTC)
 

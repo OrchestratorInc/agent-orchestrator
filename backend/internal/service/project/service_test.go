@@ -3075,3 +3075,34 @@ func TestManager_SetConfigRefusesAWriteFromAnOlderRead(t *testing.T) {
 	_, err = m.SetConfig(ctx, "scratch", project.SetConfigInput{Config: domain.ProjectConfig{AgentRules: "stale"}, BaseRevision: read.Project.ConfigRevision})
 	wantCode(t, err, "PROJECT_CONFIG_CHANGED")
 }
+
+func TestManager_SetConfigRefusesARoutineIDAnotherProjectUses(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	m := project.NewWithDeps(project.Deps{Store: store})
+	for _, id := range []string{"alpha", "beta"} {
+		if err := store.UpsertProject(ctx, domain.ProjectRecord{
+			ID: id, Path: filepath.Join(t.TempDir(), id), DisplayName: id, RegisteredAt: time.Now().UTC(), Kind: domain.ProjectKindScratch,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	routine := func(id string) []domain.OrchestratorRoutine {
+		return []domain.OrchestratorRoutine{{ID: id, Name: "Brief", Schedule: "0 9 * * *", Instruction: "Summarize"}}
+	}
+	if _, err := m.SetConfig(ctx, "alpha", project.SetConfigInput{Config: domain.ProjectConfig{Routines: routine("rt_shared")}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.SetConfig(ctx, "beta", project.SetConfigInput{Config: domain.ProjectConfig{Routines: routine("rt_shared")}})
+	wantCode(t, err, "INVALID_PROJECT_CONFIG")
+	if _, err := m.SetConfig(ctx, "beta", project.SetConfigInput{Config: domain.ProjectConfig{Routines: routine("rt_other")}}); err != nil {
+		t.Fatalf("a new id: %v", err)
+	}
+	if _, err := m.SetConfig(ctx, "alpha", project.SetConfigInput{Config: domain.ProjectConfig{Routines: routine("rt_shared"), AgentRules: "brief"}}); err != nil {
+		t.Fatalf("the owner re-saving its routine: %v", err)
+	}
+}

@@ -187,3 +187,46 @@ func TestOrchestratorRoutineStillWakesWhenWorkersAreAvailable(t *testing.T) {
 		t.Fatalf("started %v wakes %+v, want the orchestrator woken", workers.started, f.delivery.sent)
 	}
 }
+
+func (f *flow) everyQuarterHour(id string) {
+	f.editConfig(func(c *domain.ProjectConfig) {
+		for i := range c.Routines {
+			if c.Routines[i].ID == id {
+				c.Routines[i].Schedule = "*/15 * * * *"
+			}
+		}
+	})
+}
+
+func TestNextRunStartsANewWorkerOnceTheLastOneReportedItsResult(t *testing.T) {
+	f := newFlow(t)
+	f.addWorkerRoutine("rt_brief", "Morning brief")
+	f.everyQuarterHour("rt_brief")
+	h, workers := f.workerRoutineLoop()
+	f.at(h, 14, 9, 0)
+	f.reportAs(workers.started[0], domain.ReportDone, "nothing new")
+	f.runDue()
+	f.at(h, 14, 9, 15)
+	if len(workers.started) != 2 {
+		t.Fatalf("started %v, want a second worker for 9:15 while the finished one is kept for reading", workers.started)
+	}
+	if run := f.routineRun("rt_brief"); run.WorkerSessionID != workers.started[1] {
+		t.Fatalf("run worker = %s, want the new one", run.WorkerSessionID)
+	}
+}
+
+func TestNextRunReplacesAWorkerThatFailedToStart(t *testing.T) {
+	f := newFlow(t)
+	f.addWorkerRoutine("rt_brief", "Morning brief")
+	f.everyQuarterHour("rt_brief")
+	h, workers := f.workerRoutineLoop()
+	f.at(h, 14, 9, 0)
+	failed := workers.started[0]
+	if _, err := f.store.SetSessionProvisionState(f.ctx, failed, domain.SessionProvisionFailed, "worktree failed", f.now); err != nil {
+		t.Fatal(err)
+	}
+	f.at(h, 14, 9, 15)
+	if len(workers.started) != 2 || len(workers.stopped) != 1 || workers.stopped[0] != failed {
+		t.Fatalf("started %v, stopped %v; want the failed worker stopped and a new one started", workers.started, workers.stopped)
+	}
+}

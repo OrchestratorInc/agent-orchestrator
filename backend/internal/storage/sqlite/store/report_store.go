@@ -571,7 +571,8 @@ func (s *Store) HoldPendingProjectReports(ctx context.Context, projectID domain.
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	n, err := s.qw.HoldPendingProjectReports(ctx, gen.HoldPendingProjectReportsParams{
-		FilterReason: nullString(domain.ReportHeldPaused), AvailableAt: domain.ReportHeldUntil, ProjectID: string(projectID),
+		FilterReason: nullString(domain.ReportHeldPaused), CooldownPattern: nullString(domain.ReportStuckCooldownPrefix + "%"),
+		AvailableAt: domain.ReportHeldUntil, ProjectID: string(projectID),
 	})
 	if err != nil {
 		return 0, errors.Errorf("hold reports of project %s: %w", projectID, err)

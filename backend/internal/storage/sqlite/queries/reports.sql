@@ -228,7 +228,7 @@ LIMIT 1;
 -- name: HoldPendingProjectReports :execrows
 UPDATE reports
 SET filter_decision = 'ride_along',
-    filter_reason = CASE WHEN filter_decision = 'ride_along' THEN filter_reason ELSE sqlc.arg(filter_reason) END,
+    filter_reason = CASE WHEN filter_decision = 'ride_along' AND filter_reason NOT LIKE sqlc.arg(cooldown_pattern) THEN filter_reason ELSE sqlc.arg(filter_reason) END,
     available_at = sqlc.arg(available_at),
     delivery_batch_id = ''
 WHERE project_id = sqlc.arg(project_id) AND target_session_id = '' AND delivery_state = 'pending';

@@ -1003,6 +1003,12 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if err := in.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
+	// Routine runs are kept by routine id, so an id may belong to one project only; addMu keeps two saves from both passing.
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
+	if err := m.routineIDsFree(ctx, row.ID, in.Config.Routines); err != nil {
+		return Project{}, err
+	}
 	updated, err := m.store.ReplaceProjectConfigAt(ctx, row.ID, in.BaseRevision, in.Config)
 	if errors.Is(err, domain.ErrProjectConfigChanged) {
 		return Project{}, apierr.Conflict("PROJECT_CONFIG_CHANGED", "The config changed since it was read; read it again and retry", nil)
@@ -1019,6 +1025,31 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	}
 	m.refreshProjectFiles(ctx, fresh)
 	return m.projectFromRow(ctx, fresh), nil
+}
+
+func (m *Service) routineIDsFree(ctx context.Context, id string, routines []domain.OrchestratorRoutine) error {
+	if len(routines) == 0 {
+		return nil
+	}
+	projects, err := m.store.ListProjects(ctx)
+	if err != nil {
+		return apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load projects")
+	}
+	taken := map[string]string{}
+	for _, other := range projects {
+		if other.ID == id || !other.ArchivedAt.IsZero() {
+			continue
+		}
+		for _, r := range other.Config.Routines {
+			taken[r.ID] = other.ID
+		}
+	}
+	for _, r := range routines {
+		if owner, ok := taken[r.ID]; ok {
+			return apierr.Invalid("INVALID_PROJECT_CONFIG", fmt.Sprintf("routine id %s is already used by %s; give this routine a new id", r.ID, owner), nil)
+		}
+	}
+	return nil
 }
 
 func validateScratchProjectConfig(cfg domain.ProjectConfig) error {
