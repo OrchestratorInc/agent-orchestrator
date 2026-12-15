@@ -576,6 +576,8 @@ describe("NotificationCenter", () => {
 		expect(screen.getByText("Checkout flow needs input").className).toContain("font-medium");
 		expect(screen.getByLabelText("Fix checkout totals · PR #67").className).toContain("font-medium");
 		expect(screen.getByText("Docs sweep needs input").className).not.toContain("font-medium");
+		expect(rowOf("Checkout flow needs input").querySelector("[data-unread-dot]")).not.toBeNull();
+		expect(rowOf("Docs sweep needs input").querySelector("[data-unread-dot]")).toBeNull();
 	});
 
 	it("retries mark-read after a transient failure without closing the panel", async () => {

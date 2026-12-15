@@ -901,10 +901,10 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 				{...PANEL_POSITION[placement]}
 				aria-label={t("notify.title")}
 				data-telemetry-surface="notifications_panel"
-				className={cn("flex max-h-[calc(100dvh-5rem)] w-notification-width max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg p-0 [&_button]:transition-none [&_a]:transition-none", placement === "footer" && "origin-bottom")}
+				className={cn("flex max-h-[calc(100dvh-5rem)] w-notification-width max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-(--radius-overlay) p-0 [&_button]:transition-none [&_a]:transition-none", placement === "footer" && "origin-bottom")}
 				sideOffset={6}
 			>
-				<div className="flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-3">
+				<div className="flex min-h-9 shrink-0 items-center justify-between gap-3 pl-3.5 pr-1 pt-1">
 					<div className="flex min-w-0 items-center gap-2">
 						<Bell className="size-icon-sm shrink-0 text-muted-foreground" aria-hidden="true" />
 						<h2 className="truncate text-control font-medium text-foreground">{t("notify.title")}</h2>
@@ -997,7 +997,7 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 						<>
 						<div
 						aria-busy={allQuery.isFetchingNextPage || remoteLoadingEarlierHost !== null}
-						className="board-scrollbar min-h-0 max-h-notification-max-height overflow-x-hidden overflow-y-auto overscroll-contain"
+						className="board-scrollbar min-h-0 max-h-notification-max-height overflow-x-hidden overflow-y-auto overscroll-contain p-1"
 						onScroll={loadEarlierOnScroll}
 						role="list"
 					>
@@ -1072,7 +1072,7 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 						{allQuery.isFetchNextPageError ? (
 							<div
 								aria-live="polite"
-								className="flex items-center justify-center gap-2 border-t border-border bg-surface px-3 py-3 text-caption text-error"
+								className="flex items-center justify-center gap-2 px-2.5 py-2 text-caption text-error"
 							>
 								{t("notify.earlierLoadFailed")}
 								<Button
@@ -1087,7 +1087,7 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 						) : allQuery.isFetchingNextPage ? (
 							<div
 								aria-live="polite"
-								className="flex items-center justify-center gap-2 border-t border-border bg-surface px-3 py-3 text-caption text-muted-foreground"
+								className="flex items-center justify-center gap-2 px-2.5 py-2 text-caption text-muted-foreground"
 							>
 								<LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />
 								{t("notify.loadingEarlier")}
@@ -1099,7 +1099,7 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 							if (!cursor || !host.data) return null;
 							return (
 								<Pressable
-									className="block w-full border-t border-border bg-surface px-3 py-3 text-center text-caption font-medium text-muted-foreground transition-none hover:bg-interactive-hover hover:text-foreground disabled:opacity-50"
+									className="block w-full rounded-(--radius-overlay-row) px-2.5 py-2 text-center text-caption font-medium text-muted-foreground transition-none hover:bg-interactive-hover hover:text-foreground disabled:opacity-50"
 									disabled={remoteLoadingEarlierHost !== null}
 									key={host.hostId}
 									onClick={() => void loadRemoteEarlier(host.hostId, cursor)}
@@ -1130,6 +1130,69 @@ function NotificationEmpty({ icon: Icon, message }: { icon: typeof Bell; message
 			</div>
 			<p className="text-control text-muted-foreground">{message}</p>
 		</div>
+	);
+}
+
+/** Rounded and inset like a menu's rows; only the hovered row is filled. */
+const NOTIFICATION_ROW_CLASS =
+	"group relative grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-(--radius-overlay-row) px-2.5 py-2 text-left transition-none hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60";
+
+/** The time and unread dot at the row's right edge. Hover swaps them for Clear, as the sidebar's rows do. */
+function NotificationRowTrailing({
+	clearDisabled,
+	clearing,
+	createdAt,
+	onClear,
+	title,
+	unread,
+}: {
+	clearDisabled: boolean;
+	clearing: boolean;
+	createdAt: string;
+	onClear: () => void;
+	title: string;
+	unread: boolean;
+}) {
+	const { t } = useTranslation();
+	return (
+		<>
+			<span
+				className={cn(
+					"flex h-5 min-w-5 shrink-0 items-center justify-end gap-1.5",
+					clearing ? "opacity-0" : "group-focus-within:opacity-0 group-hover:opacity-0 [@media(hover:none)]:opacity-0",
+				)}
+			>
+				<time className="whitespace-nowrap text-caption tabular-nums text-muted-foreground" dateTime={createdAt}>
+					{formatTimeCompact(createdAt)}
+				</time>
+				{unread ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-status-working" data-unread-dot="" /> : null}
+			</span>
+			<Button
+				aria-label={t("notify.clearOne", { title })}
+				title=""
+				className={cn(
+					"absolute right-1.5 top-1.5",
+					clearing
+						? "disabled:opacity-100"
+						: "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
+				)}
+				disabled={clearDisabled}
+				onClick={(event) => {
+					event.stopPropagation();
+					onClear();
+				}}
+				onKeyDown={(event) => event.stopPropagation()}
+				size="icon-xs"
+				type="button"
+				variant="quiet"
+			>
+				{clearing ? (
+					<LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />
+				) : (
+					<X className="size-icon-sm" aria-hidden="true" />
+				)}
+			</Button>
+		</>
 	);
 }
 
@@ -1190,13 +1253,9 @@ const NotificationItem = memo(function NotificationItem({
 	const rowRef = useRef<HTMLDivElement>(null);
 	useSwipeToDismiss(rowRef, () => onClear(notification), !clearDisabled);
 	return (
-		<div ref={rowRef} className="touch-pan-y select-none border-b border-border last:border-b-0" role="listitem">
+		<div ref={rowRef} className="touch-pan-y select-none" role="listitem">
 			<div
-				className={cn(
-					"group grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 pl-3.5 pr-3 py-3 text-left transition-none hover:bg-interactive-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
-					highlighted && "bg-interactive-hover",
-					canOpenSession && "active:bg-interactive-active",
-				)}
+				className={cn(NOTIFICATION_ROW_CLASS, canOpenSession && "active:bg-interactive-active")}
 				onClick={openRow}
 				onKeyDown={(event) => {
 					if (!canOpenSession || event.target !== event.currentTarget) return;
@@ -1251,12 +1310,12 @@ const NotificationItem = memo(function NotificationItem({
 						</span>
 					</div>
 					{copy.body ? (
-						<p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
+						<p className="mt-0.5 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
 							{copy.body}
 						</p>
 					) : null}
 					{hostLabel || projectName || showSessionMeta || (offerRestore && sessionId) ? (
-						<div className="mt-2 flex min-w-0 flex-col items-start gap-1.5">
+						<div className="mt-1 flex min-w-0 flex-col items-start gap-1">
 						{hostLabel || projectName || showSessionMeta ? (
 							<p className="flex min-w-0 max-w-full items-center gap-1.5 text-caption leading-4 text-muted-foreground">
 								{hostLabel ? <span className="shrink-0 font-medium text-muted-foreground">{hostLabel}</span> : null}
@@ -1288,39 +1347,14 @@ const NotificationItem = memo(function NotificationItem({
 						</div>
 					) : null}
 				</div>
-				<div className="flex min-w-14 shrink-0 flex-col items-end gap-1">
-					<time className="flex h-5 items-center whitespace-nowrap text-caption tabular-nums text-muted-foreground" dateTime={notification.createdAt}>
-						{formatTimeCompact(notification.createdAt)}
-					</time>
-					<div className="flex items-center gap-0.5">
-
-					<Button
-						aria-label={t("notify.clearOne", { title: hostLabel ? `${hostLabel}: ${copy.title}` : copy.title })}
-						title=""
-						className={cn(
-							"size-notification-icon",
-							clearing
-								? "opacity-100 disabled:opacity-100"
-								: "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
-						)}
-						disabled={clearDisabled}
-						onClick={(event) => {
-							event.stopPropagation();
-							void onClear(notification);
-						}}
-						onKeyDown={(event) => event.stopPropagation()}
-						size="none"
-						type="button"
-						variant="quiet"
-					>
-						{clearing ? (
-							<LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />
-						) : (
-							<X className="size-icon-sm" aria-hidden="true" />
-						)}
-					</Button>
-					</div>
-				</div>
+				<NotificationRowTrailing
+					clearDisabled={clearDisabled}
+					clearing={clearing}
+					createdAt={notification.createdAt}
+					onClear={() => void onClear(notification)}
+					title={hostLabel ? `${hostLabel}: ${copy.title}` : copy.title}
+					unread={highlighted}
+				/>
 			</div>
 		</div>
 	);
@@ -1377,13 +1411,9 @@ const CloudNotificationItem = memo(function CloudNotificationItem({
 	const rowRef = useRef<HTMLDivElement>(null);
 	useSwipeToDismiss(rowRef, () => onClear(notification), !clearDisabled);
 	return (
-		<div ref={rowRef} className="touch-pan-y select-none border-b border-border last:border-b-0" data-notification-source="cloud" role="listitem">
+		<div ref={rowRef} className="touch-pan-y select-none" data-notification-source="cloud" role="listitem">
 			<div
-				className={cn(
-					"group grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 pl-3.5 pr-3 py-3 text-left transition-none hover:bg-interactive-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
-					highlighted && "bg-interactive-hover",
-					canOpenSession && "active:bg-interactive-active",
-				)}
+				className={cn(NOTIFICATION_ROW_CLASS, canOpenSession && "active:bg-interactive-active")}
 				onClick={openRow}
 				onKeyDown={(event) => {
 					if (!canOpenSession || event.target !== event.currentTarget) return;
@@ -1418,12 +1448,12 @@ const CloudNotificationItem = memo(function CloudNotificationItem({
 						<CloudMark className="h-5" />
 					</div>
 					{notification.body ? (
-						<p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
+						<p className="mt-0.5 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
 							{notification.body}
 						</p>
 					) : null}
 					{projectName || showSessionMeta || (offerRestore && sessionId && projectId) ? (
-						<div className="mt-2 flex min-w-0 flex-col items-start gap-1.5">
+						<div className="mt-1 flex min-w-0 flex-col items-start gap-1">
 						{projectName || showSessionMeta ? (
 							<p className="flex min-w-0 max-w-full items-center gap-1.5 text-caption leading-4 text-muted-foreground">
 								{projectName ? (
@@ -1453,39 +1483,14 @@ const CloudNotificationItem = memo(function CloudNotificationItem({
 						</div>
 					) : null}
 				</div>
-				<div className="flex min-w-14 shrink-0 flex-col items-end gap-1">
-					<time className="flex h-5 items-center whitespace-nowrap text-caption tabular-nums text-muted-foreground" dateTime={notification.createdAt}>
-						{formatTimeCompact(notification.createdAt)}
-					</time>
-					<div className="flex items-center gap-0.5">
-
-					<Button
-						aria-label={t("notify.clearOne", { title: notification.title })}
-						title=""
-						className={cn(
-							"size-notification-icon",
-							clearing
-								? "opacity-100 disabled:opacity-100"
-								: "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
-						)}
-						disabled={clearDisabled}
-						onClick={(event) => {
-							event.stopPropagation();
-							void onClear(notification);
-						}}
-						onKeyDown={(event) => event.stopPropagation()}
-						size="none"
-						type="button"
-						variant="quiet"
-					>
-						{clearing ? (
-							<LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />
-						) : (
-							<X className="size-icon-sm" aria-hidden="true" />
-						)}
-					</Button>
-					</div>
-				</div>
+				<NotificationRowTrailing
+					clearDisabled={clearDisabled}
+					clearing={clearing}
+					createdAt={notification.createdAt}
+					onClear={() => void onClear(notification)}
+					title={notification.title}
+					unread={highlighted}
+				/>
 			</div>
 		</div>
 	);
