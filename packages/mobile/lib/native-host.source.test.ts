@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
@@ -28,7 +28,7 @@ const screenHosts = [
 
 function sources(dir: string): string[] {
 	return readdirSync(join(root, dir)).flatMap((name) => {
-		const path = join(dir, name);
+		const path = join(dir, name).split(sep).join("/");
 		if (statSync(join(root, path)).isDirectory()) return name === "node_modules" ? [] : sources(path);
 		return /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) ? [path] : [];
 	});
