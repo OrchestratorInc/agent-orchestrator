@@ -101,6 +101,9 @@ type cliErrorBody struct {
 // PrintError writes a failed command's error to w, as one JSON object when the
 // command ran with --json.
 func PrintError(w io.Writer, err error) {
+	if errors.As(err, new(quietExitError)) {
+		return
+	}
 	if !errors.As(err, new(jsonModeError)) {
 		WriteError(w, err)
 		return

@@ -356,6 +356,8 @@ export type WorkspaceSession = {
 		coderWorkspaceUrl?: string;
 		/** Where the session runs: AO Cloud, or one of the org's own compute connections (byo). */
 		compute?: { kind: string; provider: string; connectionId?: string };
+		/** The cloud computer the session runs on (offering feature computers). */
+		computer?: { id: string; name: string };
 		/** The session moved to another computer and continues there; it cannot be restored. */
 		movedAway?: true;
 		/** Whether this person can open side chats in the session; absent from an older control plane, so none are offered. */

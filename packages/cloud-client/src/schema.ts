@@ -1211,6 +1211,348 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/oac/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The JSON Schema (draft 2020-12) of the orchestrator file (orchestrator.yaml, apiVersion ao/v1), the same one the ao CLI embeds (ao schema). Needs no sign-in and is served whether or not orchestrator as code is offered, so an editor resolves a file's $schema line anywhere. It accepts every file the checks accept; rules it cannot state (duration ranges, timezones, cron and RRULE grammar, byte limits, references between resources) are checked by validateOacFile and createOacPlan. */
+        get: operations["getOacSchema"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/oac/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Check an orchestrator file without planning: its shape (as getOacSchema), then what needs the organization: members named by email (UNKNOWN_MEMBER), granted repositories (REPO_NOT_GRANTED), references to projects and images the file does not declare, harnesses and models, sizes (SIZE_UNAVAILABLE) and compute (COMPUTE_UNAVAILABLE). Every problem carries a code and, when it is in the file, a line and column. Any member may call it. Offered when offering.features lists orchestrator-as-code; otherwise 404 OAC_DISABLED. */
+        post: operations["validateOacFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/oac/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Compare an orchestrator file with what the organization has and save the result as a plan that can be applied exactly, once, by id (createOacApply) within 7 days. A plan reads and never changes or locks anything. Resources match by the file's managed set (oac:<metadata.name>); an unmanaged resource with the same name (a project: the same repository, or its id) matches only with adopt: true, else the plan reports EXISTS_UNMANAGED; one another set manages reports MANAGED_BY_OTHER. Only declared fields are compared. A managed resource the file no longer names is released (kept, unmanaged) unless prune is set, which deletes it; replacing or deleting a protected resource (projects, computers) needs allowDestroy (PROTECTED otherwise). refreshOnly reports drift and unmanaged resources and never applies. A plan with errors is saved with status blocked and cannot be applied. Sealed content (an automation's prompt, an orchestrator's objective) appears in before and after only to callers who may read it, otherwise as {"sha256": "..."}. Any member may plan; a private orchestrator is planned only by its owner (ORCHESTRATOR_PRIVATE). Rate limited to 30 plans a minute per organization (429 rate_limited). A file that is not valid answers 422 OAC_FILE_INVALID with details.problems. Offered when offering.features lists orchestrator-as-code; otherwise 404 OAC_DISABLED. */
+        post: operations["createOacPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/oac/plans/{planId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                planId: components["parameters"]["OacPlanId"];
+            };
+            cookie?: never;
+        };
+        /** @description One plan, with its current status (an applied plan reads applied, an old one expired). format text or markdown returns the plan rendered the way the ao CLI prints it (ao plan, ao plan --markdown), for a terminal or a pull request. Any member may read it; sealed content follows the same rule as createOacPlan. */
+        get: operations["getOacPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/oac/applies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The organization's applies, newest first, optionally of one set. Any member may read them. */
+        get: operations["listOacApplies"];
+        put?: never;
+        /** @description Apply exactly one plan: its changes in dependency order, never a new plan. Only organization owners and admins apply (403 ORG_ADMIN_REQUIRED); an API key needs the manage level and acts as its creator, who must be an owner or admin. A shared orchestrator is applied by any of them, a private one only by its owner. A plan is applied once; the same Idempotency-Key returns the same apply. The apply is refused with 409 PLAN_STALE when the managed set was applied since the plan was made or anything the plan read has changed (details revisionNow, lastApply {id, by, at}, changed: [addresses]), PLAN_FILE_MISMATCH when expectFileHash is not the plan's fileHash (the file being applied is not the file planned), PLAN_NOT_APPLICABLE when the plan is blocked, refresh-only, applied or expired, and APPLY_IN_PROGRESS while another apply of the organization runs. If-Match, when sent, must equal the plan's etag (412 PRECONDITION_FAILED). The apply runs in the background (202): follow it with getOacApply. A failed step does not roll back; its dependents are skipped and the next plan shows what is left. */
+        post: operations["createOacApply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/oac/applies/{applyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                applyId: components["parameters"]["OacApplyId"];
+            };
+            cookie?: never;
+        };
+        /** @description One apply with the state of each step. Any member may read it. */
+        get: operations["getOacApply"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/oac/sets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The organization's managed sets (one per orchestrator file name), with their revision, last apply and how many resources each manages. */
+        get: operations["listOacSets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/oac/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Write what the organization has as an orchestrator file. all writes every resource the caller can see, of every type; set writes the resources a managed set holds; addresses writes only those (as ao adopt does). Unmanaged resources carry adopt: true; resources another set manages are left out and listed in warnings; other members' private orchestrators are invisible; environment variable values never appear. Fields equal to their default are left out, so planning the result changes nothing. source last-applied returns the set's last applied file as it was written (comments and x- keys kept) when nothing drifted since. */
+        post: operations["exportOac"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/computers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The organization's cloud computers: VMs that keep their disk, sleep when idle and run sessions placed on them (createSession computerId). Every member lists every computer with its state; access says what the caller may do with each. Offered when offering.features lists computers; otherwise 404 COMPUTERS_DISABLED. */
+        get: operations["listComputers"];
+        put?: never;
+        /** @description Create a computer outside any orchestrator file (unmanaged; ao adopt brings it under one). Any member creates a personal computer they own; a shared one (shared) needs an organization owner or admin (403 ORG_ADMIN_REQUIRED). The image must exist (404 UNKNOWN_IMAGE). A size the deployment does not offer is refused with 422 SIZE_UNAVAILABLE. The computer is returned in state creating; follow it with getComputer. A name in use is refused with 409 conflict. */
+        post: operations["createComputer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/computers/{computerId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The computer's id (c_...) or its exact name. */
+                computerId: components["parameters"]["ComputerId"];
+            };
+            cookie?: never;
+        };
+        /** @description One computer. Any member may read it. */
+        get: operations["getComputer"];
+        put?: never;
+        post?: never;
+        /** @description Delete a computer, its VM, its deep-sleep snapshot and its workspace archive. Needs force=true (409 COMPUTER_PROTECTED otherwise). A personal computer is deleted by its owner or an organization owner or admin, a shared one by an owner or admin. A computer an orchestrator file manages is deleted only by applying that file with prune and allowDestroy (409 MANAGED_BY_FILE, details.set). */
+        delete: operations["deleteComputer"];
+        options?: never;
+        head?: never;
+        /** @description Change a computer (JSON merge patch: absent keeps, null clears project). A personal computer is changed by its owner or an organization owner or admin, a shared one by an owner or admin (403 COMPUTER_FORBIDDEN). A new image or size takes effect at the next wake from deep sleep or rebuild, keeping /workspace. A computer an orchestrator file manages may be changed; the next plan of that file shows the change as drift. */
+        patch: operations["updateComputer"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/computers/{computerId}/sleep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The computer's id (c_...) or its exact name. */
+                computerId: components["parameters"]["ComputerId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Put a computer to sleep now (memory and disk kept), or into deep sleep with deep (VM removed, disk kept; waking takes longer). With sessions running on it the call is refused with 409 COMPUTER_BUSY (details.sessions) unless force, which pauses them first. Allowed to whoever may use it: its owner, or a listed member of a shared one (403 COMPUTER_FORBIDDEN). */
+        post: operations["sleepComputer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/computers/{computerId}/wake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The computer's id (c_...) or its exact name. */
+                computerId: components["parameters"]["ComputerId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Wake a computer (also retries one in error). Same permission as sleepComputer. Poll getComputer until state is awake. */
+        post: operations["wakeComputer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/computers/{computerId}/rebuild": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The computer's id (c_...) or its exact name. */
+                computerId: components["parameters"]["ComputerId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Move a computer to its desired image version and size now: sessions on it are paused, /workspace (repositories, home, logins) is archived, the VM is replaced and /workspace restored. Anything outside /workspace and running processes are lost. Same permission as updateComputer. */
+        post: operations["rebuildComputer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The organization's computer images with their versions and builds. Images are declared in orchestrator files. Offered when offering.features lists computers; otherwise 404 COMPUTERS_DISABLED. */
+        get: operations["listImages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/images/{imageName}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The image's name. */
+                imageName: components["parameters"]["ImageName"];
+            };
+            cookie?: never;
+        };
+        /** @description One image with its versions and builds. */
+        get: operations["getImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/images/{imageName}/builds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The image's name. */
+                imageName: components["parameters"]["ImageName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Build an image version (default: the current one) for a size (default: default) now, instead of when a computer first needs it. Organization owners and admins only (403 ORG_ADMIN_REQUIRED). A build that is already ready or running is returned as it is. */
+        post: operations["buildImage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/images/{imageName}/builds/{buildId}/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The image's name. */
+                imageName: components["parameters"]["ImageName"];
+                buildId: string;
+            };
+            cookie?: never;
+        };
+        /** @description What each setup step of a build printed: the last 64 KiB of each, with known token formats redacted. Builds get no secrets. */
+        get: operations["getImageBuildLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/identity": {
         parameters: {
             query?: never;
@@ -4252,6 +4594,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/worker/oac/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Plan an orchestrator file from inside a session (the in-sandbox ao plan), as the session's run-as principal: the same plan as createOacPlan, with createdBy.via worker. Needs the worker:oac scope, which a session's credential carries while orchestrator as code is offered. There is no worker route that applies: a person or CI applies the plan by id. */
+        post: operations["createWorkerOacPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/worker/transport/claim": {
         parameters: {
             query?: never;
@@ -5712,7 +6071,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator-as-code when orchestrator files can be validated, planned, applied and exported (the Orchestrator as code operations); without it they answer 404 OAC_DISABLED. computers when the organization has cloud computers and images (the Computers and Images operations, createSession computerId); without it they answer 404 COMPUTERS_DISABLED and a client shows none of them. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -6046,6 +6405,426 @@ export interface components {
             label: string;
             capabilities: components["schemas"]["AgentCapability"][];
             availability: components["schemas"]["AgentAvailability"];
+        };
+        OacFileInput: {
+            /** @description The orchestrator file's content, YAML or JSON (at most 512 KiB). */
+            file: string;
+            /** @description The file's name, used in problem messages (orchestrator.yaml when absent). */
+            fileName?: string;
+        };
+        CreateOacPlanInput: {
+            file: string;
+            fileName?: string;
+            /**
+             * @description Delete managed resources the file no longer names, instead of releasing them.
+             * @default false
+             */
+            prune: boolean;
+            /**
+             * @description Allow replacing or deleting protected resources (projects, computers).
+             * @default false
+             */
+            allowDestroy: boolean;
+            /**
+             * @description Report drift and unmanaged resources only; the plan cannot be applied.
+             * @default false
+             */
+            refreshOnly: boolean;
+        };
+        CreateWorkerOacPlanInput: {
+            file: string;
+            fileName?: string;
+            /** @default false */
+            prune: boolean;
+        };
+        OacProblem: {
+            /** @enum {string} */
+            severity: "error" | "warning";
+            /** @description Such as UNKNOWN_FIELD, REQUIRED_FIELD, INVALID_VALUE, OWNER_XOR_SHARED, UNKNOWN_MEMBER, REPO_NOT_GRANTED, EXISTS_UNMANAGED, MANAGED_BY_OTHER or PROTECTED. */
+            code: string;
+            message: string;
+            /** @description The dotted path of the value, such as computers.qa-box.size; empty for the whole file. */
+            path: string;
+            line?: number;
+            column?: number;
+            /** @description What to do, such as ao adopt computer scratch. */
+            hint?: string;
+        };
+        OacProblemList: {
+            problems: components["schemas"]["OacProblem"][];
+        };
+        /** @description A resource address, <type>.<name>, such as computer.qa-box or secret.api.STRIPE_TEST_KEY. */
+        OacAddress: string;
+        /** @enum {string} */
+        OacResourceType: "project" | "image" | "computer" | "orchestrator" | "automation" | "secret";
+        /** @enum {string} */
+        OacAction: "create" | "update" | "replace" | "delete" | "adopt" | "release" | "noop";
+        OacActor: {
+            /** @enum {string} */
+            kind: "user" | "service_key";
+            id: string;
+            /** @description The person's email, or the key's name. */
+            name: string;
+            /** @enum {string} */
+            via?: "cli" | "mcp" | "app" | "worker" | "ci";
+        };
+        OacPlanOptions: {
+            prune: boolean;
+            allowDestroy: boolean;
+            refreshOnly: boolean;
+        };
+        OacPlanSummary: {
+            create: number;
+            update: number;
+            replace: number;
+            delete: number;
+            adopt: number;
+            release: number;
+            noop: number;
+            /** @description Managed resources changed outside the file since the last apply. */
+            drift: number;
+            /** @description Errors that keep the plan from being applied. */
+            blocked: number;
+        };
+        OacDriftField: {
+            path: string;
+            /** @description The value the last apply set. */
+            applied: unknown;
+            /** @description The value now. */
+            live: unknown;
+            changedBy?: string;
+            /** Format: date-time */
+            changedAt?: string;
+            via?: string;
+        };
+        OacDrift: {
+            address: components["schemas"]["OacAddress"];
+            fields: components["schemas"]["OacDriftField"][];
+        };
+        OacUnmanaged: {
+            address: components["schemas"]["OacAddress"];
+            createdBy?: string;
+            /** Format: date-time */
+            createdAt: string;
+            hint?: string;
+        };
+        OacFieldDiff: {
+            /** @description The field, such as max_sessions, sleep.after or setup[2]. */
+            path: string;
+            /** @enum {string} */
+            op: "add" | "remove" | "replace";
+            /** @description The value before; absent for add. */
+            before?: unknown;
+            /** @description The value after; absent for remove. */
+            after?: unknown;
+        };
+        OacChange: {
+            /** @description Stable across plans of the same inputs (chg_ and 12 hex digits). */
+            id: string;
+            address: components["schemas"]["OacAddress"];
+            type: components["schemas"]["OacResourceType"];
+            name: string;
+            action: components["schemas"]["OacAction"];
+            /** @description file_changed, drift, missing, removed_from_file or adopt; comma-separated when more than one holds. */
+            reason?: string;
+            /** @description The resource as it is, file-shaped; sealed fields as {"sha256": "..."}. */
+            before?: {
+                [key: string]: unknown;
+            };
+            /** @description The resource as the file declares it, file-shaped. */
+            after?: {
+                [key: string]: unknown;
+            };
+            /** @description The digest of the resource when planned; the apply refuses the step when it moved. */
+            beforeVersion?: string;
+            diff: components["schemas"]["OacFieldDiff"][];
+            forcesReplacement: string[];
+            protected: boolean;
+            /** @description Ids of changes that run first. */
+            requires: string[];
+            /** @description When the change takes effect, such as at the next wake from deep sleep. */
+            note?: string;
+        };
+        OacSecretState: {
+            address: components["schemas"]["OacAddress"];
+            /** @enum {string} */
+            state: "present" | "missing";
+            hint?: string;
+        };
+        /** @enum {string} */
+        OacPlanStatus: "ready" | "invalid" | "blocked" | "applying" | "applied" | "stale" | "expired";
+        /** @description What applying a file would change. The ao CLI prints it with oacfile.RenderText and RenderMarkdown (getOacPlan format text and markdown return the same text). */
+        OacPlan: {
+            /** @enum {string} */
+            apiVersion: "ao/v1";
+            /** @enum {string} */
+            kind: "Plan";
+            id: string;
+            orgId: string;
+            /** @description The managed set, oac:<metadata.name>. */
+            set: string;
+            /** @description sha256:<hex> of the planned file (CRLF read as LF); createOacApply's expectFileHash is compared with it. */
+            fileHash: string;
+            /** Format: int64 */
+            baseRevision: number;
+            stateDigest: string;
+            etag: string;
+            status: components["schemas"]["OacPlanStatus"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            createdBy: components["schemas"]["OacActor"];
+            options: components["schemas"]["OacPlanOptions"];
+            summary: components["schemas"]["OacPlanSummary"];
+            drift: components["schemas"]["OacDrift"][];
+            unmanaged: components["schemas"]["OacUnmanaged"][];
+            changes: components["schemas"]["OacChange"][];
+            secrets: components["schemas"]["OacSecretState"][];
+            warnings: components["schemas"]["OacProblem"][];
+            errors: components["schemas"]["OacProblem"][];
+        };
+        CreateOacApplyInput: {
+            planId: string;
+            /** @description The fileHash of the file being applied (as CI computes it); refused with 409 PLAN_FILE_MISMATCH when it differs from the plan's. */
+            expectFileHash?: string;
+        };
+        OacApplyStep: {
+            changeId: string;
+            address: components["schemas"]["OacAddress"];
+            action: components["schemas"]["OacAction"];
+            /** @enum {string} */
+            status: "pending" | "running" | "succeeded" | "failed" | "stale" | "skipped";
+            /** @description A short note on a running step, such as building (large). */
+            progress?: string;
+            errorCode?: string;
+            message?: string;
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            finishedAt?: string;
+        };
+        OacApply: {
+            id: string;
+            planId: string;
+            set: string;
+            /** @enum {string} */
+            status: "running" | "succeeded" | "failed";
+            /**
+             * Format: int64
+             * @description The set's revision this apply made.
+             */
+            revision: number;
+            steps: components["schemas"]["OacApplyStep"][];
+            createdBy?: components["schemas"]["OacActor"];
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            finishedAt?: string;
+        };
+        OacApplyList: {
+            applies: components["schemas"]["OacApply"][];
+            nextCursor?: string;
+        };
+        OacSet: {
+            /** @description The managed set id, oac:<metadata.name>. */
+            name: string;
+            /** Format: int64 */
+            revision: number;
+            lastApply?: {
+                id: string;
+                by: string;
+                /** Format: date-time */
+                at: string;
+            };
+            /** @description How many resources the set manages. */
+            resources: number;
+        };
+        OacSetList: {
+            sets: components["schemas"]["OacSet"][];
+        };
+        ExportOacInput: {
+            /** @description A managed set id (oac:platform) or file name (platform). */
+            set?: string;
+            /** @default false */
+            all: boolean;
+            addresses?: components["schemas"]["OacAddress"][];
+            /**
+             * @default live
+             * @enum {string}
+             */
+            source: "live" | "last-applied";
+            /**
+             * @default yaml
+             * @enum {string}
+             */
+            format: "yaml" | "json";
+        };
+        OacExport: {
+            file: string;
+            warnings: components["schemas"]["OacProblem"][];
+        };
+        /** @enum {string} */
+        ComputerState: "creating" | "awake" | "asleep" | "deep_sleep" | "error" | "deleted";
+        ComputerPerson: {
+            id: string;
+            email: string;
+        };
+        Computer: {
+            /** @description c_ and a UUID. */
+            id: string;
+            name: string;
+            state: components["schemas"]["ComputerState"];
+            /**
+             * @description What the computer is doing now, while it is in flight.
+             * @enum {string}
+             */
+            transition?: "waking" | "sleeping" | "deep_sleeping" | "rebuilding" | "deleting";
+            /** @enum {string} */
+            desiredState: "awake" | "asleep" | "deep_sleep" | "deleted";
+            /** Format: date-time */
+            stateSince: string;
+            owner?: components["schemas"]["ComputerPerson"];
+            /** @description Present on a shared computer. all means every member of the organization. */
+            shared?: {
+                all: boolean;
+                members: components["schemas"]["ComputerPerson"][];
+            };
+            /** @description What the caller may do: use (start sessions on it, take control of its desktop, sleep and wake it) and change (updateComputer, rebuildComputer). */
+            access?: {
+                use: boolean;
+                change: boolean;
+            };
+            image: {
+                name: string;
+                /** @description The version the computer runs. */
+                version: number;
+                /** @description The version it moves to at the next wake from deep sleep or rebuild. */
+                desiredVersion: number;
+                latestVersion: number;
+            };
+            size: string;
+            desiredSize: string;
+            desktop: boolean;
+            maxSessions: number;
+            sessions: {
+                running: number;
+                ids: string[];
+            };
+            sleep: {
+                /** @description Idle time before asleep, such as 15m. */
+                after: string;
+                /** @description Time asleep before deep sleep, such as 1d, or never. */
+                deepAfter: string;
+            };
+            /** @description freestyle, boat or byo:<connection label>. */
+            compute: string;
+            /** @description The default project of a session started on it without one. */
+            project?: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            };
+            /** @description The managed set (oac:<name>) of the orchestrator file that manages it. */
+            managedBy?: string;
+            lastError?: {
+                code: string;
+                message: string;
+                /** Format: date-time */
+                at: string;
+            };
+            createdBy?: components["schemas"]["ComputerPerson"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ComputerList: {
+            computers: components["schemas"]["Computer"][];
+        };
+        CreateComputerInput: {
+            name: string;
+            image: string;
+            /** @enum {string} */
+            size?: "small" | "default" | "large" | "xlarge";
+            desktop?: boolean;
+            maxSessions?: number;
+            sleepAfter?: string;
+            deepSleepAfter?: string;
+            /** @description The owner's email; the caller when neither owner nor shared is sent. */
+            owner?: string;
+            /** @description Member emails, or org for every member. Makes a shared computer. */
+            shared?: "org" | string[];
+            /** @description The default project's id or name. */
+            project?: string;
+        };
+        UpdateComputerInput: {
+            maxSessions?: number;
+            sleepAfter?: string;
+            deepSleepAfter?: string;
+            /** @enum {string} */
+            size?: "small" | "default" | "large" | "xlarge";
+            image?: string;
+            desktop?: boolean;
+            /** @description The default project's id or name; null clears it. */
+            project?: string | null;
+        };
+        SleepComputerInput: {
+            /** @default false */
+            deep: boolean;
+            /**
+             * @description Pause sessions running on it instead of refusing with COMPUTER_BUSY.
+             * @default false
+             */
+            force: boolean;
+        };
+        ImageBuild: {
+            id: string;
+            version: number;
+            provider: string;
+            size: string;
+            /** @enum {string} */
+            state: "queued" | "building" | "ready" | "failed" | "deleted";
+            errorCode?: string;
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            finishedAt?: string;
+        };
+        ImageVersion: {
+            version: number;
+            specHash: string;
+            /** Format: date-time */
+            createdAt: string;
+            builds: components["schemas"]["ImageBuild"][];
+        };
+        Image: {
+            name: string;
+            currentVersion: number;
+            versions: components["schemas"]["ImageVersion"][];
+            managedBy?: string;
+        };
+        ImageList: {
+            images: components["schemas"]["Image"][];
+        };
+        BuildImageInput: {
+            version?: number;
+            /** @enum {string} */
+            size?: "small" | "default" | "large" | "xlarge";
+        };
+        ImageBuildLog: {
+            steps: {
+                index: number;
+                command: string;
+                exitCode?: number | null;
+                /** @description The last 64 KiB, with known token formats redacted. */
+                output: string;
+            }[];
+        };
+        /** @description The cloud computer a session runs on. */
+        SessionComputer: {
+            id: string;
+            name: string;
         };
         ErrorEnvelope: {
             error: string;
@@ -8233,6 +9012,8 @@ export interface components {
              */
             coderWorkspaceUrl?: string;
             compute?: components["schemas"]["SessionCompute"];
+            /** @description The cloud computer the session runs on (createSession computerId); null or absent for a session on its own sandbox. */
+            computer?: components["schemas"]["SessionComputer"] | null;
             activeTurn?: components["schemas"]["Turn"];
             isTerminated: boolean;
             /** @description The session moved to another computer: it was deleted by the conditional delete (?moveId=) that finished its move, and continues there. It cannot be restored (restoreSession answers 409 SESSION_MOVED_AWAY). Absent or false for any other session. */
@@ -9003,6 +9784,8 @@ export interface components {
             sandboxProviderConnectionId?: string;
             /** @description One of the organization's own compute connections to run the session on (bring-your-own compute), or an empty string for AO Cloud. Absent, a worker of a project with an active orchestrator runs on the orchestrator's compute, any other session on the project's config.defaultComputeConnectionId while bring-your-own compute is on, else AO Cloud. Send it only when /me offering.features lists byo_compute. A child an orchestrator spawns runs on its orchestrator's compute unless the spawn names another. Refused with 404 BYO_COMPUTE_DISABLED without the feature, 409 COMPUTE_CONNECTION_INVALID for a connection that has not validated, 409 COMPUTE_NOT_PREPARED for one whose provider needs preparing and is not prepared, and 402 CREDITS_REQUIRED when the organization's usage credits cannot cover it. A failure the provider reports later is the session's startupError with failureOwner provider. */
             computeConnectionId?: string;
+            /** @description Run the session on one of the organization's cloud computers, by id (c_...) or exact name, instead of a sandbox of its own. The caller must be allowed to use it (its owner, or a member of a shared one; 403 COMPUTER_FORBIDDEN); an unknown computer is 404 COMPUTER_NOT_FOUND; one already running maxSessions sessions is 409 COMPUTER_FULL (details maxSessions, running). A sleeping computer is woken and the session starts once it is awake. Not sent with computeConnectionId or sandboxProviderConnectionId (409 COMPUTER_PLACEMENT_CONFLICT). Send it only when /me offering.features lists computers. */
+            computerId?: string;
             requestedOutput?: components["schemas"]["RequestedOutput"];
             /** @description Interface the session starts in. Optional; omitted resolves it from defaultInterfaceMode, else starts in the terminal (tui). chat needs a harness listed in the current account's chatHarnesses, else the request is refused with SESSION_MODE_UNSUPPORTED. A session that starts in chat queues its prompt as its first turn and launches its terminal without it. */
             interfaceMode?: components["schemas"]["SessionInterfaceMode"];
@@ -10747,6 +11530,24 @@ export interface components {
                 "application/json": components["schemas"]["ErrorEnvelope"];
             };
         };
+        /** @description OAC_DISABLED. Orchestrator as code is off for the deployment or not offered to the organization (offering.features lacks orchestrator-as-code). */
+        OacDisabled: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /** @description COMPUTERS_DISABLED. Cloud computers are off for the deployment or not offered to the organization (offering.features lacks computers). */
+        ComputersDisabled: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
         /** @description The request is syntactically valid but violates a resource constraint. */
         ValidationError: {
             headers: {
@@ -10812,6 +11613,12 @@ export interface components {
         CloudHarnessAgent: "claude-code" | "codex" | "cursor";
         OrgId: string;
         ProjectId: string;
+        /** @description The computer's id (c_...) or its exact name. */
+        ComputerId: string;
+        /** @description The image's name. */
+        ImageName: string;
+        OacPlanId: string;
+        OacApplyId: string;
         SessionId: string;
         /** @description A chat render's id, from its thread row (render.id). */
         RenderId: string;
@@ -13409,6 +14216,605 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOacSchema: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-None-Match"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The JSON Schema. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/schema+json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description The schema matches If-None-Match. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    validateOacFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OacFileInput"];
+            };
+        };
+        responses: {
+            /** @description The problems, errors first by position. Empty when the file is valid. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OacProblemList"];
+                };
+            };
+            404: components["responses"]["OacDisabled"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createOacPlan: {
+        parameters: {
+            query?: {
+                /** @description Include noop changes (resources that already match). */
+                verbose?: boolean;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOacPlanInput"];
+            };
+        };
+        responses: {
+            /** @description The plan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OacPlan"];
+                };
+            };
+            404: components["responses"]["OacDisabled"];
+            /** @description OAC_FILE_INVALID. details.problems lists OacProblem values. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            429: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getOacPlan: {
+        parameters: {
+            query?: {
+                format?: "json" | "text" | "markdown";
+                verbose?: boolean;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                planId: components["parameters"]["OacPlanId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OacPlan"];
+                    "text/plain": string;
+                    "text/markdown": string;
+                };
+            };
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listOacApplies: {
+        parameters: {
+            query?: {
+                /** @description A managed set id such as oac:platform. */
+                set?: string;
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of applies. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OacApplyList"];
+                };
+            };
+            404: components["responses"]["OacDisabled"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createOacApply: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Reusing a key with the same command returns the original result.
+                 *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
+                 *      */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match"?: string;
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOacApplyInput"];
+            };
+        };
+        responses: {
+            /** @description The apply, running. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OacApply"];
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["OacDisabled"];
+            409: components["responses"]["Error"];
+            412: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getOacApply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                applyId: components["parameters"]["OacApplyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The apply. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OacApply"];
+                };
+            };
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listOacSets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sets. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OacSetList"];
+                };
+            };
+            404: components["responses"]["OacDisabled"];
+            default: components["responses"]["Error"];
+        };
+    };
+    exportOac: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportOacInput"];
+            };
+        };
+        responses: {
+            /** @description The file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OacExport"];
+                };
+            };
+            404: components["responses"]["OacDisabled"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listComputers: {
+        parameters: {
+            query?: {
+                /** @description Only the computer with this exact name. */
+                name?: string;
+                state?: components["schemas"]["ComputerState"];
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The computers, by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerList"];
+                };
+            };
+            404: components["responses"]["ComputersDisabled"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createComputer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Reusing a key with the same command returns the original result.
+                 *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
+                 *      */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateComputerInput"];
+            };
+        };
+        responses: {
+            /** @description The computer, creating. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Computer"];
+                };
+            };
+            404: components["responses"]["ComputersDisabled"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getComputer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The computer's id (c_...) or its exact name. */
+                computerId: components["parameters"]["ComputerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The computer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Computer"];
+                };
+            };
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteComputer: {
+        parameters: {
+            query?: {
+                force?: boolean;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The computer's id (c_...) or its exact name. */
+                computerId: components["parameters"]["ComputerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The computer is being deleted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateComputer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The computer's id (c_...) or its exact name. */
+                computerId: components["parameters"]["ComputerId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateComputerInput"];
+            };
+        };
+        responses: {
+            /** @description The computer after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Computer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    sleepComputer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The computer's id (c_...) or its exact name. */
+                computerId: components["parameters"]["ComputerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SleepComputerInput"];
+            };
+        };
+        responses: {
+            /** @description The computer, going to sleep. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Computer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    wakeComputer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The computer's id (c_...) or its exact name. */
+                computerId: components["parameters"]["ComputerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The computer, waking. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Computer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    rebuildComputer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The computer's id (c_...) or its exact name. */
+                computerId: components["parameters"]["ComputerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The computer, rebuilding. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Computer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listImages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The images, by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageList"];
+                };
+            };
+            404: components["responses"]["ComputersDisabled"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The image's name. */
+                imageName: components["parameters"]["ImageName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Image"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    buildImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The image's name. */
+                imageName: components["parameters"]["ImageName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["BuildImageInput"];
+            };
+        };
+        responses: {
+            /** @description The build. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageBuild"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getImageBuildLog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The image's name. */
+                imageName: components["parameters"]["ImageName"];
+                buildId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The build's steps. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageBuildLog"];
                 };
             };
             default: components["responses"]["Error"];
@@ -19064,6 +20470,35 @@ export interface operations {
             401: components["responses"]["WorkerUnauthorized"];
             403: components["responses"]["WorkerScopeRequired"];
             404: components["responses"]["Error"];
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    createWorkerOacPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateWorkerOacPlanInput"];
+            };
+        };
+        responses: {
+            /** @description The plan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OacPlan"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            404: components["responses"]["OacDisabled"];
             422: components["responses"]["ValidationError"];
         };
     };

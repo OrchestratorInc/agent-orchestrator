@@ -44,6 +44,7 @@ type spawnOptions struct {
 	skipAgentCheck  bool
 	json            bool
 	trackerProvider string
+	computer        string
 	// removedRepo catches the removed --repo flag, so using it is a clear
 	// usage error rather than an unknown flag.
 	removedRepo []string
@@ -95,13 +96,19 @@ type spawnResult struct {
 func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	var opts spawnOptions
 	cmd := &cobra.Command{
-		Use:   "spawn",
+		Use:   "spawn [PROMPT]",
 		Short: "Spawn an agent session",
 		Long: "Spawn an agent session in a registered project, or a standalone worker with --standalone.\n\n" +
 			"The session runs the chosen agent in a\n" +
 			"fresh isolated workspace. Git projects use worktrees; standalone agents use an Orchestrator-managed plain directory.",
-		Args: noArgs,
+		Args: atMostOneArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 {
+				if opts.prompt != "" {
+					return usageError{fmt.Errorf("pass the prompt as an argument or with --prompt, not both")}
+				}
+				opts.prompt = args[0]
+			}
 			if opts.standalone && strings.TrimSpace(opts.project) != "" {
 				return usageError{fmt.Errorf("--standalone and --project cannot be used together")}
 			}
@@ -110,6 +117,16 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			}
 			if opts.review && opts.claimPR == "" {
 				return usageError{fmt.Errorf("--review requires --claim-pr")}
+			}
+			computer, cloud, err := ctx.spawnPlacement(cmd.Context(), opts.computer)
+			if err != nil {
+				return err
+			}
+			if cloud {
+				return ctx.spawnOnCloud(cmd, opts, computer)
+			}
+			if cmd.Flags().Changed("org") {
+				return usageError{fmt.Errorf("--org applies only to a session on Orchestrator Cloud (--host cloud, --computer, or --host naming a cloud computer)")}
 			}
 			name := strings.TrimSpace(opts.name)
 			if name == "" {
@@ -165,7 +182,6 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			opts.trackerProvider = tp
 
 			var project projectDetails
-			var err error
 			if !opts.standalone && !botWorker {
 				project, err = ctx.resolveSpawnProject(cmd.Context(), opts.project)
 				if err != nil {
@@ -319,12 +335,14 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.permission, "permission", "", "Permission mode for this session only: default, accept-edits, auto, or bypass-permissions; a same-project parent cannot exceed the project's role setting, and an orchestrator cannot exceed its own mode when the project sets none")
 	f.StringVar(&opts.issue, "issue", "", "Issue id to associate with the session")
 	f.StringVar(&opts.trackerProvider, "tracker-provider", "github", "Issue tracker provider: github or gitlab")
-	f.StringVar(&opts.name, "name", "", "Display name shown in the sidebar (required, max 100 characters)")
+	f.StringVar(&opts.name, "name", "", "Display name shown in the sidebar (max 100 characters; required except on Orchestrator Cloud, where it defaults to the prompt)")
+	f.StringVar(&opts.computer, "computer", "", "Run on one of your organization's cloud computers, by name or id from `ao hosts --kind cloud`")
 	f.StringVar(&opts.claimPR, "claim-pr", "", "Claim PR ownership metadata only for the spawned session; does not check out the PR branch")
 	f.BoolVar(&opts.noTakeover, "no-takeover", false, "Refuse if another active session owns the claimed PR (requires --claim-pr)")
 	f.BoolVar(&opts.review, "review", false, "Claim the PR to review it, not work on it: start with automatic CI and review-comment fixing and native auto-review off; implies --no-takeover (requires --claim-pr)")
 	f.BoolVar(&opts.skipAgentCheck, "skip-agent-check", false, "Skip CLI readiness warnings (the daemon still validates launch readiness)")
 	ctx.bindJSON(cmd, &opts.json)
+	cmd.Annotations[cloudOnlyAnnotation] = "true"
 	return cmd
 }
 

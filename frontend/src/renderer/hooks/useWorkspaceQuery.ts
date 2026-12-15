@@ -760,6 +760,7 @@ export function toCloudWorkspaceSession(
 			startupError: session.startupError,
 			coderWorkspaceUrl: session.coderWorkspaceUrl,
 			...(session.compute ? { compute: session.compute } : {}),
+			...(session.computer ? { computer: { id: session.computer.id, name: session.computer.name } } : {}),
 			...(session.movedAway ? { movedAway: true as const } : {}),
 			...(session.workerEpoch ? { workerEpoch: session.workerEpoch } : {}),
 			...(session.requestedBy ? { requestedBy: session.requestedBy } : {}),

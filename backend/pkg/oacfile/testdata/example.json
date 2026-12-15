@@ -1,0 +1,11 @@
+{
+  "$schema": "https://api.aoagents.dev/api/cloud/v1/oac/schema",
+  "apiVersion": "ao/v1",
+  "kind": "Setup",
+  "metadata": {"name": "ops"},
+  "projects": {"web": {"repo": "github.com/acme/web", "setup": [{"command": "npm ci", "timeout": "20m"}], "x-owner": "web team"}},
+  "images": {"base": {}, "browser": {"from": "image:base", "desktop": true, "setup": [{"run": "apt-get install -y chromium", "user": "root"}]}},
+  "computers": {"shared-box": {"image": "browser", "shared": "org", "desktop": true, "max_sessions": 2, "sleep": {"deep_after": "never"}}},
+  "orchestrators": {"mine": {"owner": "dev@acme.dev", "display_name": "My orchestrator", "repos": ["web", "github.com/acme/docs"]}},
+  "automations": {"weekly": {"project": "web", "schedule": {"rrule": "FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=9;BYMINUTE=0"}, "prompt": "Summarise last month", "max_runtime": "2h", "mode": "standard", "enabled": false}}
+}

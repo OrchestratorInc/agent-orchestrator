@@ -44,6 +44,10 @@ type cloudFake struct {
 	reject401 int
 	forward   bool
 	requests  []cloudFakeRequest
+	// public serves routes that need no sign-in; extra serves routes the
+	// switch below does not. Each reports whether it answered.
+	public func(w http.ResponseWriter, r *http.Request) bool
+	extra  func(w http.ResponseWriter, r *http.Request, orgPath string, req cloudFakeRequest) bool
 }
 
 func newCloudFake(t *testing.T) *cloudFake {
@@ -108,6 +112,9 @@ func (f *cloudFake) cloud(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, content)
 		return
 	}
+	if f.public != nil && f.public(w, r) {
+		return
+	}
 	byKey := r.Header.Get("Authorization") == "Bearer aok_test"
 	if !byKey && r.Header.Get("Authorization") != "Bearer "+f.access {
 		w.WriteHeader(http.StatusUnauthorized)
@@ -125,6 +132,9 @@ func (f *cloudFake) cloud(w http.ResponseWriter, r *http.Request) {
 	f.requests = append(f.requests, req)
 	write := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 	orgPath, inOrg := strings.CutPrefix(path, "/orgs/org_team")
+	if f.extra != nil && f.extra(w, r, orgPath, req) {
+		return
+	}
 	parts := strings.Split(strings.Trim(orgPath, "/"), "/")
 	switch {
 	case path == "/me":

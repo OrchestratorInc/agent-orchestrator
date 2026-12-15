@@ -4242,7 +4242,12 @@ function SessionRowDetail({ session, project, cloud, grouped, hostLabel }: {
 			<span className="min-w-0 shrink truncate" data-session-detail-text="" title={label === session.latestMessage ? label : undefined}>
 				{label}
 			</span>
-			{cloud ? (
+			{session.cloud?.computer ? (
+				<span className="inline-flex min-w-0 max-w-1/2 shrink items-center gap-1 text-passive" data-session-where="computer" title={t("shell.runsOnHost", { host: session.cloud.computer.name })}>
+					<CloudMark className="shrink-0" />
+					<span className="truncate">{session.cloud.computer.name}</span>
+				</span>
+			) : cloud ? (
 				<span className="inline-flex shrink-0" data-session-where="cloud" title={t("shell.runsInCloud")}>
 					<CloudMark className="opacity-70" />
 				</span>

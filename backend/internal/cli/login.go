@@ -429,15 +429,21 @@ func refreshWorkOSSession(ctx context.Context, login *cliLogin) (workOSDeviceSes
 
 // refreshAccountHosts reads the account's machines and saves them for --host.
 func (c *commandContext) refreshAccountHosts(ctx context.Context) (*cliLogin, error) {
+	login, _, err := c.refreshAccountHostsSession(ctx)
+	return login, err
+}
+
+func (c *commandContext) refreshAccountHostsSession(ctx context.Context) (*cliLogin, workOSDeviceSession, error) {
 	login, session, err := c.accountSession(ctx)
 	if err != nil {
-		return nil, err
+		return nil, session, err
 	}
 	directory, err := readAccountHosts(ctx, login.CloudURL, session.AccessToken)
 	if err != nil {
-		return nil, err
+		return nil, session, err
 	}
-	return updateCLILogin(ctx, login, func(latest *cliLogin) { latest.Hosts = directory.Hosts })
+	login, err = updateCLILogin(ctx, login, func(latest *cliLogin) { latest.Hosts = directory.Hosts })
+	return login, session, err
 }
 
 func readAccountHosts(ctx context.Context, cloudBase, accessToken string) (accountHostDirectory, error) {
@@ -594,6 +600,7 @@ type cloudError struct {
 	status  int
 	code    string
 	message string
+	details json.RawMessage
 }
 
 func (e *cloudError) Error() string {
@@ -644,11 +651,12 @@ func cloudJSON(ctx context.Context, client *http.Client, method, target, bearer,
 
 func newCloudError(status int, data []byte) *cloudError {
 	var envelope struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
+		Code    string          `json:"code"`
+		Message string          `json:"message"`
+		Details json.RawMessage `json:"details"`
 	}
 	_ = json.Unmarshal(data, &envelope)
-	return &cloudError{status: status, code: envelope.Code, message: envelope.Message}
+	return &cloudError{status: status, code: envelope.Code, message: envelope.Message, details: envelope.Details}
 }
 
 func fitHostLabel(name string) string {

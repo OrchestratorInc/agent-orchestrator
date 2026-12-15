@@ -332,6 +332,7 @@ this grant is read, and session.send needs operate
 | `3` | A person must act: the session waits for an answer or an approval. |
 | `4` | Still going when the wait ended. Do not start it again. |
 | `5` | Refused by the grant or the token. Do not retry; tell the person what was refused. |
+| `6` | `ao plan` succeeded and found changes to apply. |
 
 A failed command prints its error on stderr. When the error is a mistyped
 command, subcommand or flag, `Did you mean this?` follows with the closest
@@ -407,8 +408,10 @@ in. A message sent from inside a session is labelled `[from <session-id>]`.
 | --- | --- |
 | `ao login` | Sign this CLI in to your Orchestrator account. It prints a link and a QR code (`--no-qr` for the link only); open it on any device, check that it shows the same code, and sign in. |
 | `ao logout` | Forget the sign-in. A machine on your account stays there. |
-| `ao hosts` | List your account's machines: name, id, `online` or `offline`, and address. |
-| `--host NAME` | Run a command on one of those machines, by name or id. Works on `task`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` and `search`. |
+| `ao hosts` | List your account's machines: name, id, `online` or `offline`, and address. When your organization has cloud computers, they are listed too, with their state, owner, image, sessions and the orchestrator file that manages them (`--kind linked` or `--kind cloud` for one kind). |
+| `ao hosts create\|set\|sleep\|wake\|rebuild\|rm NAME` | Make, change, sleep, wake, move to a new image, or delete a cloud computer (`rm` needs `--force`). |
+| `ao images` | List computer images; `ao images logs NAME[@VERSION]` and `ao images build NAME`. |
+| `--host NAME` | Run a command on one of those machines, by name or id. Works on `task`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `search` and `spawn`. For `ao spawn` it also takes a cloud computer's name (`--computer NAME` takes only cloud computers); a name a linked machine and a cloud computer share is refused with `HOST_AMBIGUOUS`. |
 | `ao remote` | Show whether other devices can reach this machine. `ao remote on` turns remote access on and adds this machine to your account, signing in first when needed. `ao remote off` turns it off. See [remote access](#remote-access). |
 
 ```console
@@ -426,6 +429,26 @@ background and reads their output; see
 A `--host` call goes with your account sign-in, not with `AO_TOKEN`. The other
 machine takes it as you, with no limit. To hold a caller to a grant on another
 machine, make the token on that machine and call it there.
+
+### Orchestrator as code
+
+`orchestrator.yaml` describes AO Cloud projects, images, cloud computers,
+orchestrators and automations; see [the file reference](../orchestrator-file.md).
+These commands talk to AO Cloud with the `ao login` sign-in or `AO_API_KEY`, and
+take `--org`.
+
+| Command | What it does |
+| --- | --- |
+| `ao validate [-f FILE] [--offline]` | Check the file. `--offline` needs no AO Cloud. Exit `2` when invalid. |
+| `ao schema [--remote]` | Print the file's JSON Schema. |
+| `ao plan [--prune] [--allow-destroy] [--refresh-only] [--markdown]` | Ask AO Cloud what it would change and save that as a plan (`pln_...`). Exit `0` no changes, `6` changes, `2` invalid file, `3` a person must decide. |
+| `ao apply PLAN_ID [-f FILE]` | Apply exactly that plan and follow it (`--wait=false` to return at once). With `-f`, refused unless the plan was made from this file. |
+| `ao apply [--yes]` | Plan, show the plan, confirm on a terminal (or `--yes`), apply. |
+| `ao export [TYPE NAME] [--set NAME\|--all] [--out FILE] [--merge]` | Write what AO Cloud has as a file; unmanaged resources carry `adopt: true`. `--merge` keeps the file's comments and `x-` keys. |
+| `ao adopt TYPE NAME` | Add one existing resource to the file with `adopt: true`. |
+
+`ao apply` is refused inside an AO session unless `AO_API_KEY` is set: agents
+plan, people and CI apply.
 
 ### Agents started outside the app
 

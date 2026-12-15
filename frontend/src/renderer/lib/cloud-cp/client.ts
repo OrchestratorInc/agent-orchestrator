@@ -46,6 +46,8 @@ import type { CloudCpCreditLedger,
 	CloudCpCoderTemplateParametersResponse,
 	CloudCpCoderTemplatesResponse,
 	CloudCpComputeConnection,
+	CloudCpComputer,
+	CloudCpSleepComputerRequest,
 	CloudCpComputeProvider,
 	CloudCpCreateComputeConnectionRequest,
 	CloudCpUpdateComputeConnectionRequest,
@@ -603,6 +605,12 @@ export interface CloudCpClient {
 	validateComputeConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions): Promise<CloudCpComputeConnection>;
 	/** Starts preparing the account (AO's base image in it); the list shows its progress. */
 	prepareComputeConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions): Promise<CloudCpComputeConnection>;
+	/** Lists the org's cloud computers with their state and what the caller may do with each. */
+	listComputers(orgId: string, options?: CloudCpRequestOptions): Promise<{ computers: CloudCpComputer[] }>;
+	/** Puts a computer to sleep (deep: removes the VM, keeps the disk); force pauses its sessions first. */
+	sleepComputer(orgId: string, computerId: string, body: CloudCpSleepComputerRequest, options?: CloudCpRequestOptions): Promise<CloudCpComputer>;
+	/** Wakes a computer, or retries one in error. */
+	wakeComputer(orgId: string, computerId: string, options?: CloudCpRequestOptions): Promise<CloudCpComputer>;
 	/** Lists the sessions an orchestrator spawned, with each child's pull requests. */
 	listSessionChildren(
 		orgId: string,
@@ -1571,6 +1579,12 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("POST", `/orgs/${seg(orgId)}/compute/connections/${seg(connectionId)}/validate`, { signal: o?.signal, resourceForbidden: true }),
 		prepareComputeConnection: (orgId, connectionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/compute/connections/${seg(connectionId)}/prepare`, { signal: o?.signal, resourceForbidden: true }),
+		listComputers: (orgId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/computers`, { signal: o?.signal, resourceForbidden: true }),
+		sleepComputer: (orgId, computerId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/computers/${seg(computerId)}/sleep`, { body, signal: o?.signal, resourceForbidden: true }),
+		wakeComputer: (orgId, computerId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/computers/${seg(computerId)}/wake`, { signal: o?.signal, resourceForbidden: true }),
 		listSessionChildren: (orgId, sessionId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/children`, {
 				query: { limit: query?.limit, cursor: query?.cursor },

@@ -80,6 +80,12 @@ export const MENTIONS_FEATURE = "mentions";
  */
 export const BYO_COMPUTE_FEATURE = "byo_compute";
 /**
+ * Offering feature the control plane sends when the org has cloud computers
+ * and images: Settings > Computers and a session's computer name. Without it
+ * none of them show.
+ */
+export const COMPUTERS_FEATURE = "computers";
+/**
  * Offering feature the control plane sends when its sessions can be forked:
  * Fork on a Cloud chat's turns, the session menu and the inspector's Forks.
  */

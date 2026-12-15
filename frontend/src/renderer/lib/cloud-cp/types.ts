@@ -605,6 +605,7 @@ import type { AddAgentAccountInput, BillingNudgeSignals, CloudAgentAccount, Clou
 import type { SessionForkOptions } from "../../../../../packages/cloud-client/src/types";
 import type { CreateCustomModelConnectionInput, CustomModelCheck, CustomModelCheckResult, CustomModelConnection, CustomModelConnectionList, CustomModelProtocol, UpdateCustomModelConnectionInput, VerifyCustomModelInput } from "../../../../../packages/cloud-client/src/types";
 import type { ComputeConnection, ComputeProvider, ComputeProviderField, CreateComputeConnectionInput, SessionCompute, SessionFailureOwner, UpdateComputeConnectionInput } from "../../../../../packages/cloud-client/src/types";
+import type { Computer, ComputerState, SessionComputer, SleepComputerInput } from "../../../../../packages/cloud-client/src/types";
 
 // ---------------------------------------------------------------------------
 // Bring-your-own compute (`/orgs/{orgId}/compute/*`, offered with byo_compute)
@@ -622,6 +623,17 @@ export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput
 export type CloudCpSessionCompute = SessionCompute;
 /** Whose failure a session's startup error was. */
 export type CloudCpSessionFailureOwner = SessionFailureOwner;
+
+// ---------------------------------------------------------------------------
+// Cloud computers (`/orgs/{orgId}/computers`, offered with computers)
+// ---------------------------------------------------------------------------
+
+/** A cloud computer: a VM that keeps its disk, sleeps when idle and runs sessions placed on it. */
+export type CloudCpComputer = Computer;
+export type CloudCpComputerState = ComputerState;
+export type CloudCpSleepComputerRequest = SleepComputerInput;
+/** The cloud computer a session runs on. */
+export type CloudCpSessionComputer = SessionComputer;
 import type { Project as CloudProjectSchema, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey } from "../../../../../packages/cloud-client/src/types";
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
@@ -1171,6 +1183,8 @@ export interface CloudCpSession {
 	coderWorkspaceUrl?: string;
 	/** Where the session runs (AO Cloud or the org's own compute). Absent from older control planes. */
 	compute?: CloudCpSessionCompute;
+	/** The cloud computer the session runs on; null or absent for a session on its own sandbox. */
+	computer?: CloudCpSessionComputer | null;
 	isTerminated: boolean;
 	/**
 	 * The session moved to another computer: the delete that finished its move

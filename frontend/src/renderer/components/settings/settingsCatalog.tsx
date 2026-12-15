@@ -1,6 +1,6 @@
 import { BrowserApprovalsSection } from "./BrowserApprovalsSection";
 import { BrowserIcon, type AppIcon } from "../icons";
-import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, KeyRound, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
+import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, KeyRound, Monitor, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
@@ -14,6 +14,7 @@ import { OtherComputersSection } from "./OtherComputersSection";
 import { CoderSettingsSection } from "./CoderSettingsSection";
 import { ComputeSettingsSection } from "./ComputeSettingsSection";
 import { ComputerUseSection } from "./ComputerUseSection";
+import { ComputersSection } from "./ComputersSection";
 import { ConnectMobileContent } from "./ConnectMobileContent";
 import { ConnectorsSection } from "./ConnectorsSection";
 import { GeneralSettingsSection } from "./GeneralSettingsSection";
@@ -71,6 +72,8 @@ type CatalogContext = {
 	 * the Compute page (bring-your-own compute connections).
 	 */
 	byoCompute?: boolean;
+	/** The offering lists computers: gates the Computers page (the org's cloud computers). */
+	computers?: boolean;
 	/** The org is on self-serve billing: gates the Upgrade (plans and usage) page. */
 	selfServeBilling: boolean;
 	/** Not signed in to AO Cloud: Upgrade shows the plans to sign in for. */
@@ -196,6 +199,13 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		visible: ({ cloudEnabled, byoCompute }) => cloudEnabled && byoCompute === true,
 		// Its section heading (Connections) is not the page title, so it shows on its own page too.
 		render: (_t, titleHidden) => <ComputeSettingsSection titleHidden={titleHidden} />,
+	},
+	{
+		id: "computers",
+		icon: Monitor,
+		label: (t) => t("computers.navLabel"),
+		visible: ({ cloudEnabled, computers }) => cloudEnabled && computers === true,
+		render: (_t, titleHidden) => <ComputersSection titleHidden={titleHidden} />,
 	},
 	{
 		id: "remoteHosts",
