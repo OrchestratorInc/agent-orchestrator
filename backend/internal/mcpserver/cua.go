@@ -47,7 +47,7 @@ type cuaAgentTool struct {
 }
 
 // readOnlyCuaTools look at the screen without acting on it.
-var readOnlyCuaTools = map[string]bool{"list_windows": true, "get_window_state": true}
+var readOnlyCuaTools = map[string]bool{"list_windows": true, "get_window_state": true, "computer_use_stop": true}
 
 // loadCuaTools adds the computer-use tools this server offers: none unless
 // the session has computer use, and none while the daemon cannot list them
@@ -75,7 +75,7 @@ func (s *server) loadCuaTools(ctx context.Context) {
 		readOnly := readOnlyCuaTools[tool.Name]
 		s.mcp.AddTool(&mcp.Tool{
 			Name:        tool.Name,
-			Description: "Computer use (Cua Driver). " + tool.Description,
+			Description: "Computer use (Orchestrator). " + tool.Description,
 			InputSchema: cuaInputSchema(tool.InputSchema),
 			Annotations: &mcp.ToolAnnotations{
 				ReadOnlyHint: readOnly, DestructiveHint: boolPtr(!readOnly),

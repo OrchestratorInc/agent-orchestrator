@@ -68,22 +68,76 @@ type agentToolScan struct {
 // shorter than a first read takes.
 const agentToolScanTimeout = 2 * time.Minute
 
-// AgentTools returns the MCP tools AO offers agents, with each tool's
-// description and input schema read from the installed driver, so they match
-// its release. They are read once per driver version. With "Run computer use
-// on" set to another computer, they are that computer's tools.
-func (s *Service) AgentTools(ctx context.Context) ([]AgentTool, error) {
-	if _, on := s.lentScreen(); on {
-		return s.lentAgentTools(ctx)
+// agentDiscoveryTools are the window-lifecycle driver tools exposed directly
+// to coding agents alongside AO's goal-driven computer-use layer. Low-level
+// capture and input tools stay internal to AO's local-first computer-use engine.
+var agentDiscoveryTools = map[string]bool{
+	"list_windows": true, "launch_app": true, "bring_to_front": true,
+}
+
+func engineAgentTools() []AgentTool {
+	return []AgentTool{
+		{
+			Name:        "computer_use_task",
+			Description: "Delegate a native desktop goal to Orchestrator's local-first computer-use layer. Orchestrator observes the bound window, runs local instant shortcuts or its configured vision planner (streaming/baseline/freefall), validates coordinates and safety rules, executes actions, and verifies the final state.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"goal":         map[string]any{"type": "string", "description": "Concise natural-language goal to perform inside the bound window."},
+					"pid":          map[string]any{"type": "integer", "description": "Process ID of the target window (from list_windows)."},
+					"window_id":    map[string]any{"type": "integer", "description": "Window ID of the target window (from list_windows)."},
+					"app":          map[string]any{"type": "string", "description": "App name to match or launch when pid and window_id are omitted."},
+					"window_title": map[string]any{"type": "string", "description": "Optional window title substring to disambiguate windows."},
+					"max_steps":    map[string]any{"type": "integer", "description": "Optional step limit (1-50)."},
+					"dry_run":      map[string]any{"type": "boolean", "description": "Plan and validate without posting input."},
+				},
+				"required": []any{"goal"},
+			},
+		},
+		{
+			Name:        "computer_use_stop",
+			Description: "Emergency-stop any active computer-use task running for this session, cancelling in-flight model calls and queued frames immediately.",
+			InputSchema: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{},
+			},
+		},
 	}
-	to, err := s.forwarding("")
+}
+
+// AgentTools returns AO's goal-driven computer-use tools plus window discovery
+// tools from the active computer (local, remote, or lent). Low-level driver
+// input tools remain internal to AO's computer-use layer.
+func (s *Service) AgentTools(ctx context.Context) ([]AgentTool, error) {
+	var driverTools []AgentTool
+	var err error
+	if _, on := s.lentScreen(); on {
+		driverTools, err = s.lentAgentTools(ctx)
+	} else {
+		to, fwdErr := s.forwarding("")
+		if fwdErr != nil {
+			return nil, fwdErr
+		}
+		if to.target != nil {
+			driverTools, err = s.remoteAgentTools(ctx, *to.target, to.credential)
+		} else {
+			driverTools, err = s.localAgentTools(ctx)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
-	if to.target != nil {
-		return s.remoteAgentTools(ctx, *to.target, to.credential)
+	return filterAgentTools(driverTools), nil
+}
+
+func filterAgentTools(driverTools []AgentTool) []AgentTool {
+	tools := engineAgentTools()
+	for _, tool := range driverTools {
+		if agentDiscoveryTools[tool.Name] {
+			tools = append(tools, tool)
+		}
 	}
-	return s.localAgentTools(ctx)
+	return tools
 }
 
 // localAgentTools reads the tools from this computer's driver. The read runs

@@ -20,6 +20,8 @@ func renderCuaCall(response cuaCallResponse) (string, bool) {
 	}
 	var out cuaText
 	switch {
+	case response.Tool == "computer_use_task":
+		out.computerUseTask(result)
 	case response.Tool == "get_window_state":
 		out.window(result)
 	case response.Tool == "run_steps":
@@ -44,6 +46,46 @@ type cuaText struct {
 func (t *cuaText) line(text string) {
 	t.WriteString(text)
 	t.WriteByte('\n')
+}
+
+func (t *cuaText) computerUseTask(result map[string]any) {
+	status := cuaString(result["status"])
+	summary := cuaString(result["summary"])
+	mode := cuaString(result["plannerMode"])
+	totalMS := cuaNumber(result["totalMs"])
+	header := fmt.Sprintf("computer_use_task [%s]", status)
+	if mode != "" {
+		header += " mode=" + mode
+	}
+	if totalMS != "" {
+		header += " " + totalMS + "ms"
+	}
+	t.line(header)
+	if summary != "" {
+		t.line(summary)
+	}
+	if steps, _ := result["steps"].([]any); len(steps) > 0 {
+		for _, raw := range steps {
+			step, _ := raw.(map[string]any)
+			num := cuaNumber(step["step"])
+			stepSummary := cuaString(step["summary"])
+			source := cuaString(step["source"])
+			ms := cuaNumber(step["totalMs"])
+			line := fmt.Sprintf("%s. %s", num, stepSummary)
+			if source != "" {
+				line += " [" + source + "]"
+			}
+			if ms != "" {
+				line += " (" + ms + "ms)"
+			}
+			if step["ok"] != true {
+				if errText := cuaString(step["error"]); errText != "" {
+					line += " — " + errText
+				}
+			}
+			t.line(line)
+		}
+	}
 }
 
 func (t *cuaText) action(result map[string]any) {

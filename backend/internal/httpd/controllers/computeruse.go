@@ -36,6 +36,14 @@ type ComputerUse interface {
 
 	Timeline(ctx context.Context, sessionID string) ([]computeruse.TimelineEntry, error)
 	ScreenshotPath(ctx context.Context, sessionID, name string) (string, error)
+
+	EngineConfig(ctx context.Context) (computeruse.EngineConfigView, error)
+	UpdateEngineConfig(ctx context.Context, patch computeruse.UpdateEngineConfigRequest) (computeruse.EngineConfigView, error)
+	Metrics(ctx context.Context) (computeruse.MetricsSummary, error)
+	RunTask(ctx context.Context, req computeruse.TaskRequest) (computeruse.TaskResult, error)
+	ActiveSessions(ctx context.Context) ([]computeruse.SessionSnapshot, error)
+	StopSession(ctx context.Context, sessionID, reason string) (computeruse.StopSessionResponse, error)
+	ServeWebSocket(w http.ResponseWriter, r *http.Request)
 }
 
 // ComputerUseController owns the /computer-use routes behind Settings and the
@@ -67,6 +75,13 @@ func (c *ComputerUseController) Register(r chi.Router) {
 	r.Get("/computer-use/sessions/{sessionId}/timeline", c.timeline)
 	r.Get("/computer-use/sessions/{sessionId}/target", c.sessionTarget)
 	r.Get("/computer-use/sessions/{sessionId}/screenshots/{name}", c.screenshot)
+	r.Get("/computer-use/config", c.engineConfig)
+	r.Patch("/computer-use/config", c.updateEngineConfig)
+	r.Get("/computer-use/metrics", c.metrics)
+	r.Post("/computer-use/tasks", c.runTask)
+	r.Get("/computer-use/sessions", c.activeSessions)
+	r.Post("/computer-use/sessions/{sessionId}/stop", c.stopSession)
+	r.Get("/computer-use/ws", c.ws)
 
 	r.Get("/remote-computer-use/status", c.remoteOffer)
 	r.Get("/remote-computer-use/agent-tools", c.remoteAgentTools)
@@ -377,4 +392,104 @@ func writeComputerUse(w http.ResponseWriter, r *http.Request, okStatus int) func
 		}
 		envelope.WriteJSON(w, okStatus, status)
 	}
+}
+
+func (c *ComputerUseController) engineConfig(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/computer-use/config")
+		return
+	}
+	cfg, err := c.Svc.EngineConfig(r.Context())
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, cfg)
+}
+
+func (c *ComputerUseController) updateEngineConfig(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/computer-use/config")
+		return
+	}
+	var req UpdateComputerUseEngineConfigRequest
+	if err := decodeJSONStrict(r, &req); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_COMPUTER_USE_CONFIG", "invalid computer-use engine config", nil)
+		return
+	}
+	cfg, err := c.Svc.UpdateEngineConfig(r.Context(), req)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, cfg)
+}
+
+func (c *ComputerUseController) metrics(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/computer-use/metrics")
+		return
+	}
+	summary, err := c.Svc.Metrics(r.Context())
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, summary)
+}
+
+func (c *ComputerUseController) runTask(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/computer-use/tasks")
+		return
+	}
+	var req ComputerUseTaskRequest
+	if err := decodeJSONStrict(r, &req); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_COMPUTER_USE_TASK", "invalid computer-use task request", nil)
+		return
+	}
+	res, err := c.Svc.RunTask(r.Context(), req)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, res)
+}
+
+func (c *ComputerUseController) activeSessions(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/computer-use/sessions")
+		return
+	}
+	sessions, err := c.Svc.ActiveSessions(r.Context())
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ComputerUseSessionsResponse{Sessions: sessions})
+}
+
+func (c *ComputerUseController) stopSession(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/computer-use/sessions/{sessionId}/stop")
+		return
+	}
+	var req ComputerUseStopSessionRequest
+	if r.Body != nil && r.ContentLength != 0 {
+		_ = decodeJSONStrict(r, &req)
+	}
+	res, err := c.Svc.StopSession(r.Context(), chi.URLParam(r, "sessionId"), req.Reason)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, res)
+}
+
+func (c *ComputerUseController) ws(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/computer-use/ws")
+		return
+	}
+	c.Svc.ServeWebSocket(w, r)
 }

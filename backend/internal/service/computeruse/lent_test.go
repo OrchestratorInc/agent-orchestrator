@@ -120,13 +120,13 @@ func TestLentScreenClearsStoredTarget(t *testing.T) {
 
 func TestLentAgentTools(t *testing.T) {
 	local := newTestService(t, &fakeDriver{missing: true}, "linux")
-	lender := &fakeScreenLender{mac: "MacBook Pro", on: true, value: []any{map[string]any{"name": "click", "description": "Click", "inputSchema": map[string]any{}}}}
+	lender := &fakeScreenLender{mac: "MacBook Pro", on: true, value: []any{map[string]any{"name": "list_windows", "description": "List windows", "inputSchema": map[string]any{}}}}
 	local.UseLender(lender)
 	tools, err := local.AgentTools(context.Background())
 	if err != nil {
 		t.Fatalf("AgentTools() error = %v", err)
 	}
-	if len(tools) != 1 || tools[0].Name != "click" || !reflect.DeepEqual(lender.actions, []string{"__computer-use-tools"}) {
+	if len(tools) != 3 || tools[0].Name != "computer_use_task" || tools[2].Name != "list_windows" || !reflect.DeepEqual(lender.actions, []string{"__computer-use-tools"}) {
 		t.Fatalf("tools = %+v actions = %v", tools, lender.actions)
 	}
 }
