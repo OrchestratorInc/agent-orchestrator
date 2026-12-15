@@ -25,6 +25,7 @@ const CATALOG_METHOD = "provider_key";
 // A native screen AO cannot read stays "waiting"; after this long the panel
 // offers the terminal instead of a silent spinner.
 const NATIVE_STALL_MS = 12_000;
+const REMOTE_PROMPT_MS = 60_000;
 // Crush providers whose stored sign-in Crush itself removes when a key is
 // saved for them (backend crushSignInFields).
 const CRUSH_SIGN_IN_PROVIDERS = new Set(["openai", "xai", "anthropic"]);
@@ -123,6 +124,8 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	// screen hands straight off to the terminal instead of asking.
 	const nativeAnswered = useRef(false);
 	const [stalled, setStalled] = useState(false);
+	const promptedOperation = useRef<string | undefined>(undefined);
+	const [promptMissing, setPromptMissing] = useState<string | undefined>(undefined);
 	const verifyRef = useRef(onVerify);
 	verifyRef.current = onVerify;
 	const method = availableMethods.find((item) => item.id === methodId) ?? (methodId ? availableMethods[0] : undefined);
@@ -196,7 +199,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		const poll = async () => {
 			try {
 				const next = await getAgentUILogin(agentId, operation.id, hostId);
-				if (!active) return;
+				if (!active || operationRef.current?.id !== operation.id || operationRef.current.status !== "running") return;
 				operationRef.current = next;
 				setOperation(next);
 				setError("");
@@ -400,6 +403,34 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		return () => window.clearTimeout(timer);
 	}, [operation?.id, operation?.status, operation?.method, operation?.nativePrompt]);
 	const needsTerminal = running && (operation?.nativePrompt === "terminal_required" || stalled);
+	// A remote CLI that never prints its code or link leaves nothing to open,
+	// so a remote sign-in gets a bounded wait for its first prompt.
+	const remotePromptFlow = remote && (agentId === "codex" ? operation?.method === "device_code" : agentId === "claude-code" && operation?.method !== "native");
+	const showsPrompt = agentId === "codex" ? Boolean(operation?.deviceCode) : Boolean(operation?.acceptsCode && operation.loginUrl);
+	if (running && remotePromptFlow && showsPrompt) promptedOperation.current = operation.id;
+	const awaitingPrompt = running && remotePromptFlow && !showsPrompt && promptedOperation.current !== operation.id;
+	useEffect(() => {
+		if (!awaitingPrompt || !operation) return;
+		const id = operation.id;
+		const timer = window.setTimeout(() => void (async () => {
+			if (pending.current || operationRef.current?.id !== id || operationRef.current.status !== "running") return;
+			pending.current = true;
+			setBusy(true);
+			try {
+				await runAgentLoginTask(agentId, hostId, () => cancelAgentUILogin(agentId, id, hostId));
+				if (!mounted.current || operationRef.current?.id !== id) return;
+				setPromptMissing(id);
+				updateOperation({ ...operationRef.current, status: "failed", loginUrl: undefined, deviceCode: undefined, acceptsCode: false });
+			} catch (err) {
+				if (mounted.current) setError(err instanceof Error ? err.message : t("settings.harness.authFailed"));
+			} finally {
+				pending.current = false;
+				if (mounted.current) setBusy(false);
+			}
+		})(), REMOTE_PROMPT_MS);
+		return () => window.clearTimeout(timer);
+	// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [awaitingPrompt, operation?.id]);
 	const toggleEndpoint = () => {
 		if (locked) return;
 		setEndpointOpen((wasOpen) => !wasOpen);
@@ -532,10 +563,10 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	};
 	const status = verifying ? t("settings.harness.checkingLogin")
 		: connected ? configured ? t("settings.harness.models.configuredProvider") : t("settings.harness.loginUi.connected")
-		: operation?.status === "failed" ? t("settings.harness.loginUi.failed")
+		: operation?.status === "failed" ? t(promptMissing === operation.id ? "settings.harness.loginUi.promptMissing" : "settings.harness.loginUi.failed")
 		: operation?.status === "timed_out" ? t("settings.harness.loginUi.timedOut")
 		: operation?.status === "cancelled" ? t("settings.harness.loginUi.cancelled")
-		: running ? selectedMethodId === "native" ? t(operation?.nativePrompt === "terminal_required" ? "settings.harness.loginUi.nativeFallback" : operation?.nativePrompt === "menu" ? "settings.harness.loginUi.nativeMenu" : stalled ? "settings.harness.loginUi.nativeStalled" : "settings.harness.loginUi.nativeWaiting") : t(method?.secret ? "settings.harness.loginUi.saving" : operation?.deviceCode ? "settings.harness.loginUi.waitingForCode" : "settings.harness.loginUi.waiting") : "";
+		: running ? selectedMethodId === "native" ? t(operation?.nativePrompt === "terminal_required" ? "settings.harness.loginUi.nativeFallback" : operation?.nativePrompt === "menu" ? "settings.harness.loginUi.nativeMenu" : stalled ? "settings.harness.loginUi.nativeStalled" : "settings.harness.loginUi.nativeWaiting") : t(method?.secret ? "settings.harness.loginUi.saving" : operation?.deviceCode ? "settings.harness.loginUi.waitingForCode" : awaitingPrompt ? "settings.harness.loginUi.awaitingPrompt" : "settings.harness.loginUi.waiting") : "";
 
 	const secretPlaceholder = (id: string) => id === "setup_token" ? t("settings.harness.loginUi.setupTokenPlaceholder")
 		: id === "api_key" ? t(agentId === "claude-code" ? "settings.harness.loginUi.claudeKeyPlaceholder" : "settings.harness.loginUi.openaiKeyPlaceholder")

@@ -491,6 +491,51 @@ describe("HarnessLoginPanel", () => {
 		expect(await screen.findByLabelText("Sign-in code")).toBeVisible();
 	});
 
+	it("stops a remote sign-in that never shows a code or link, so it can be retried", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			const silent: AgentLoginSnapshot = { ...snapshot, loginUrl: undefined, deviceCode: undefined };
+			vi.mocked(startAgentUILogin).mockResolvedValue(silent);
+			vi.mocked(getAgentUILogin).mockResolvedValue(silent);
+			const { user } = setup("remote-1");
+			await user.click(screen.getByRole("button", { name: "Device code" }));
+			expect(await screen.findByText("Waiting for the sign-in code or link…")).toBeVisible();
+			await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+			await waitFor(() => expect(cancelAgentUILogin).toHaveBeenCalledWith("codex", "login-1", "remote-1"));
+			expect(await screen.findByText("The sign-in did not show a code or link. Try again or use the terminal login.")).toBeVisible();
+			vi.mocked(startAgentUILogin).mockResolvedValue(snapshot);
+			vi.mocked(getAgentUILogin).mockResolvedValue(snapshot);
+			await user.click(screen.getByRole("button", { name: "Device code" }));
+			expect(await screen.findByText("ABCD-EFGHI")).toBeVisible();
+			expect(startAgentUILogin).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("keeps following a remote Claude sign-in after its code was submitted", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			const claude: AgentLoginSnapshot = { ...snapshot, agentId: "claude-code", method: "console", acceptsCode: true, loginUrl: "https://platform.claude.com/oauth/authorize?code=true", deviceCode: undefined };
+			const submitted = { ...claude, acceptsCode: false, loginUrl: undefined };
+			vi.mocked(startAgentUILogin).mockResolvedValue(claude);
+			vi.mocked(getAgentUILogin).mockResolvedValue(claude);
+			vi.mocked(submitAgentUILoginCode).mockResolvedValue(submitted);
+			vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+			render(<HarnessLoginPanel agentId="claude-code" methods={[{ id: "console", label: "Anthropic Console", secret: false }]} hostId="remote-1" onVerify={vi.fn()} onClose={vi.fn()} onTerminal={vi.fn()} />);
+			const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+			await user.click(screen.getByRole("button", { name: "Anthropic Console" }));
+			await user.type(await screen.findByLabelText("Sign-in code"), "one-time-code#state");
+			vi.mocked(getAgentUILogin).mockResolvedValue(submitted);
+			await user.click(screen.getByRole("button", { name: "Submit code" }));
+			await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+			expect(cancelAgentUILogin).not.toHaveBeenCalled();
+			expect(screen.queryByText("The sign-in did not show a code or link. Try again or use the terminal login.")).toBeNull();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("starts device-code sign-in on selection and opens the sign-in page without a terminal", async () => {
 		const open = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		const copy = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
