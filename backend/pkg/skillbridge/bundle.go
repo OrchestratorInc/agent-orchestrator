@@ -98,7 +98,7 @@ func collectSkill(ctx context.Context, dir string, limits Limits, emit func(name
 	}
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return BundleInfo{}, err
+		return BundleInfo{}, fileError(filepath.Dir(dir), err)
 	}
 	if _, ok := readSkill(resolved); !ok {
 		return BundleInfo{}, errors.New("no SKILL.md in the skill folder")
@@ -127,8 +127,11 @@ func collectSkill(ctx context.Context, dir string, limits Limits, emit func(name
 			return BundleInfo{}, err
 		}
 		data, err := readBounded(file.source, limits.SkillBytes-info.Bytes)
+		if errors.Is(err, errOverBudget) {
+			return BundleInfo{}, errors.Errorf("%s takes the skill over the limit of %d MB", name, limits.SkillBytes>>20)
+		}
 		if err != nil {
-			return BundleInfo{}, err
+			return BundleInfo{}, fileError(resolved, err)
 		}
 		mode := bundleMode(file.mode)
 		if emit != nil {
@@ -168,10 +171,12 @@ func readBounded(name string, budget int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(data)) > budget {
-		return nil, errors.Errorf("the skill is over the limit of %d MB", budget>>20)
+		return nil, errOverBudget
 	}
 	return data, nil
 }
+
+var errOverBudget = errors.New("over the size limit")
 
 // bundlePaths refuses a path a bundle cannot hold next to the others: the
 // same path in another case, or a file where another path needs a folder.
