@@ -30,7 +30,7 @@ func request(kind *acpsdk.ToolKind, options []acpsdk.PermissionOption) acpsdk.Re
 // The three shapes in use: a provider that settles auto and bypass at launch
 // keeps them out of the policy (Cline), one that offers no persistent auto mode
 // blanket-allows only bypass (Auggie, Cursor), and one that resolves everything
-// over ACP blanket-allows both (Kiro).
+// over ACP blanket-allows both (Kiro, Autohand).
 func TestStandardPermissionPolicyResolvesPerBindingModes(t *testing.T) {
 	edit, execute := acpsdk.ToolKindEdit, acpsdk.ToolKindExecute
 	all := offered(

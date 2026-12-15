@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -14,7 +15,17 @@ import (
 
 var _ ports.AgentAuthChecker = (*Plugin)(nil)
 
+// durableCredentialPrefix marks Autohand credentials that do not expire.
+const durableCredentialPrefix = "ahc_"
+
 // AuthStatus returns the plugin's local authentication status.
+//
+// Autohand refuses to run without its own account sign-in: the CLI stops with
+// "Not signed in" and the ACP adapter's session/new returns "Authentication
+// required" until `autohand login` has stored an account token in its config.
+// Provider API keys only choose the model and never stand in for that sign-in,
+// so they are not evidence here. Only `--bare` accepts AUTOHAND_API_KEY instead,
+// and AO does not launch Autohand in bare mode.
 func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.AgentAuthStatusUnknown, err
@@ -22,81 +33,56 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 	if _, err := p.ResolveBinary(ctx); err != nil {
 		return ports.AgentAuthStatusUnknown, err
 	}
-	// Autohand's own config decides first; a key in the environment is the
-	// fallback. A config read error only surfaces when no key is set either.
 	configPath := autohandConfigPath()
-	status, configErr := autohandConfigAuthStatus(configPath)
-	if configErr == nil && status != ports.AgentAuthStatusUnknown {
-		if status == ports.AgentAuthStatusAuthorized {
-			ports.RecordAuthEvidence(ctx, authprobe.FileSource(configPath).WithMethod(domain.AgentAccountMethodAccount))
-		}
-		return status, nil
+	status, err := autohandConfigAuthStatus(configPath, time.Now())
+	if err != nil {
+		return ports.AgentAuthStatusUnknown, err
 	}
-	for _, name := range []string{
-		"AUTOHAND_API_KEY", "AUTOHAND_AUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY",
-		"GOOGLE_API_KEY", "OPENROUTER_API_KEY", "MISTRAL_API_KEY", "GROQ_API_KEY",
-	} {
-		if strings.TrimSpace(os.Getenv(name)) != "" {
-			method := domain.AgentAccountMethodAPIKey
-			if strings.HasSuffix(name, "_TOKEN") {
-				method = domain.AgentAccountMethodToken
-			}
-			ports.RecordAuthEvidence(ctx, domain.EnvironmentSource(name).WithMethod(method))
-			return ports.AgentAuthStatusAuthorized, nil
-		}
+	if status == ports.AgentAuthStatusAuthorized {
+		ports.RecordAuthEvidence(ctx, authprobe.FileSource(configPath).WithMethod(domain.AgentAccountMethodAccount))
 	}
-	if configErr != nil {
-		return ports.AgentAuthStatusUnknown, configErr
-	}
-	// The documented CLI flow prompts for browser sign-in on first use; it does
-	// not expose a stable non-interactive `auth status` command.
-	return ports.AgentAuthStatusUnknown, nil
+	return status, nil
 }
 
-func autohandConfigAuthStatus(configPath string) (ports.AgentAuthStatus, error) {
+// autohandConfigAuthStatus reads the account sign-in from Autohand's config.
+// A missing file or token means `autohand login` has not run, and a token past
+// its recorded expiry means Autohand will ask to sign in again.
+func autohandConfigAuthStatus(configPath string, now time.Time) (ports.AgentAuthStatus, error) {
 	data, err := os.ReadFile(configPath) //nolint:gosec // path is the user's own Autohand config
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return ports.AgentAuthStatusUnknown, nil
+			return ports.AgentAuthStatusUnauthorized, nil
 		}
 		return ports.AgentAuthStatusUnknown, err
 	}
 	if strings.TrimSpace(string(data)) == "" {
-		return ports.AgentAuthStatusUnknown, nil
+		return ports.AgentAuthStatusUnauthorized, nil
 	}
 
-	var config map[string]json.RawMessage
+	var config struct {
+		Auth *struct {
+			Token     string `json:"token"`
+			ExpiresAt string `json:"expiresAt"`
+		} `json:"auth"`
+	}
 	if err := json.Unmarshal(data, &config); err != nil {
 		return ports.AgentAuthStatusUnknown, err
 	}
-
-	authReady, authKnown := autohandCloudAuthReady(config)
-	if authReady {
+	if config.Auth == nil || !usableSecret(config.Auth.Token) {
+		return ports.AgentAuthStatusUnauthorized, nil
+	}
+	// Autohand never expires its durable "ahc_" credentials; other tokens carry
+	// an ISO expiry, and one Autohand cannot parse is not treated as expired.
+	if strings.HasPrefix(strings.TrimSpace(config.Auth.Token), durableCredentialPrefix) {
 		return ports.AgentAuthStatusAuthorized, nil
 	}
-	if authKnown {
-		return ports.AgentAuthStatusUnknown, nil
+	if expiresAt := strings.TrimSpace(config.Auth.ExpiresAt); expiresAt != "" {
+		expiry, err := time.Parse(time.RFC3339, expiresAt)
+		if err == nil && !expiry.After(now) {
+			return ports.AgentAuthStatusUnauthorized, nil
+		}
 	}
-	return ports.AgentAuthStatusUnknown, nil
-}
-
-func autohandCloudAuthReady(config map[string]json.RawMessage) (ready, known bool) {
-	authRaw, ok := config["auth"]
-	if !ok {
-		return false, false
-	}
-	var auth struct {
-		Token        string `json:"token"`
-		APIKeyHelper string `json:"apiKeyHelper"`
-	}
-	if err := json.Unmarshal(authRaw, &auth); err != nil {
-		return false, false
-	}
-	// apiKeyHelper is a documented command which Autohand invokes to obtain an
-	// API key. Its presence alone does not prove the command still exists or
-	// yields a usable key, and AO must not execute arbitrary user commands for
-	// an advisory probe.
-	return usableSecret(auth.Token), true
+	return ports.AgentAuthStatusAuthorized, nil
 }
 
 func usableSecret(value string) bool {

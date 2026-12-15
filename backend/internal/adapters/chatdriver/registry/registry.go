@@ -12,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/auggie"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/autohand"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cline"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
@@ -37,6 +38,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/vibe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/agyacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/auggieacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/autohandacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/claudeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/clineacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver"
@@ -91,7 +93,7 @@ func New(drivers ...ports.ChatDriver) *Registry {
 //
 // Codex uses its native app-server protocol. Claude Code uses AO's reusable ACP
 // transport plus claude-agent-acp, pointed at the user's own Claude executable.
-// Auggie, Cline, Cursor, Goose, Kilo Code, Kiro, OpenCode, Droid,
+// Auggie, Autohand, Cline, Cursor, Goose, Kilo Code, Kiro, OpenCode, Droid,
 // Grok, Kimi, Kimchi, Pi, Qwen, Vibe, OMP, Command Code, DeepSeek Harness,
 // Hermes, and GitHub Copilot expose ACP themselves, so AO launches the exact
 // executable resolved by each existing agent plugin. No path scrapes terminal output or
@@ -116,6 +118,8 @@ func Build(log *slog.Logger, onClaudeAuthRejected func()) *Registry {
 	add(claudeacp.New(claudePlugin, log, onClaudeAuthRejected), claudePlugin)
 	auggiePlugin := auggie.New()
 	add(auggieacp.New(auggiePlugin, log), auggiePlugin)
+	autohandPlugin := autohand.New()
+	add(autohandacp.New(autohandPlugin, log), autohandPlugin)
 	clinePlugin := cline.New()
 	add(clineacp.New(clinePlugin, log), clinePlugin)
 	goosePlugin := goose.New()

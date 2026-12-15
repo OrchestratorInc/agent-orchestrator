@@ -12,9 +12,11 @@ import (
 
 func TestEverySupportedHarnessHasAccountSetupMethod(t *testing.T) {
 	// These CLIs authenticate through their own account flow and have no
-	// documented provider-key environment source for their runtime.
+	// documented provider-key environment source for their runtime. Autohand
+	// reads model keys from its own config and needs `autohand login` either way.
 	accountOnly := map[domain.AgentHarness]bool{
 		domain.HarnessAgy: true, domain.HarnessAuggie: true, domain.HarnessMiMoCode: true,
+		domain.HarnessAutohand: true,
 	}
 	for _, harness := range domain.AllHarnesses {
 		methods := loginMethods(string(harness))
