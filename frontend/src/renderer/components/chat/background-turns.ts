@@ -32,32 +32,25 @@ export function turnStanding(items: readonly ConversationItem[], outcome: Outcom
 	return settled ? "background" : "up";
 }
 
-/**
- * A turn AO opened for an orchestrator rather than the user, that Orchestrator V2
- * keeps out of the chat: a report batch, a worker's message, a wake such as a due
- * follow-up or routine, or the task-naming prompt. One still shows when it needs
- * the user: an approval or question, a reply that asks something, a worker that
- * needs them, or a turn that failed on their account (sign-in or a usage limit).
- */
-export function isWakeTurn(items: readonly ConversationItem[], outcome: Outcome | undefined, index: WorkerUpdateIndex | null, carried: ReadonlyMap<string, readonly WorkerUpdate[]>): boolean {
-	const lead = items[0];
-	if (lead?.kind !== "message" || lead.role !== "user" || items.some(isYours)) return false;
-	if (!isWorkerLead(lead) && (lead.origin !== "automation" || lead.authoredByUser || lead.continuation || automationOf(lead) !== null)) return false;
-	if (outcome && accountFailure(outcome)) return false;
-	if (turnUpdates(items, carried).some((update) => needsYouNow(index, update))) return false;
-	return !asksUser(finalReply(items));
-}
-
 /** Orchestrator V2: a tell or digest the daemon recorded for the user, shown in place of the wake turn that produced it. */
 export const isOrchestratorMessage = (item: ConversationItem) =>
 	item.kind === "activity" && item.activityKind === "system" && item.detail?.event === "orchestrator_message";
 
+/** A turn AO opened, not the user, that asks nothing of them in the chat and did not fail on their account. */
+function isDaemonTurn(items: readonly ConversationItem[], outcome: Outcome | undefined): boolean {
+	const lead = items[0];
+	if (lead?.kind !== "message" || lead.role !== "user" || items.some(isYours)) return false;
+	if (!isWorkerLead(lead) && (lead.origin !== "automation" || lead.authoredByUser || lead.continuation || automationOf(lead) !== null)) return false;
+	return !(outcome && accountFailure(outcome));
+}
+
 /**
- * What Orchestrator V2 shows of a turn: all of the user's own turns, only the
- * message of a wake turn whose outcome told the user something, and nothing of
- * a wake turn that stayed silent or acted without a message.
+ * What Orchestrator V2 shows of a turn: all of the user's own turns, and of a
+ * turn AO opened only the tell or digest its outcome sent the user. The
+ * orchestrator's own reply text in a wake never shows: what reaches the user
+ * passes through its outcome.
  */
-export function shownWakeItems(items: readonly ConversationItem[], outcome: Outcome | undefined, index: WorkerUpdateIndex | null, carried: ReadonlyMap<string, readonly WorkerUpdate[]>): readonly ConversationItem[] {
-	if (!isWakeTurn(items, outcome, index, carried)) return items;
+export function shownWakeItems(items: readonly ConversationItem[], outcome: Outcome | undefined): readonly ConversationItem[] {
+	if (!isDaemonTurn(items, outcome)) return items;
 	return items.filter(isOrchestratorMessage);
 }

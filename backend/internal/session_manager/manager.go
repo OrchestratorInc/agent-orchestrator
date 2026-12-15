@@ -7920,6 +7920,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 			if ok {
 				cfg.OrchestratorSessionID = string(orchestratorID)
 			}
+			cfg.V2 = m.orchestratorMode(ctx) == domain.OrchestratorModeV2
 		}
 		parentID, err := m.reportingParent(ctx, sessionID)
 		if err != nil {

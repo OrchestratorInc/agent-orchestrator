@@ -1622,7 +1622,7 @@ describe("Orchestrator V2 chat", () => {
 		}
 	});
 
-	it("still shows a wake turn that needs the user", () => {
+	it("never shows a wake turn's own reply, even one that asks or concerns a worker needing the user; a turn that failed on the user's account still shows", () => {
 		const needing: ConversationItem[] = [
 			report("t4", 4, "[done] [Audit usage](ao://sessions/proj/proj-288)\nmerged"), reply("t4", 4, "Merged. Should I start the release now?"),
 			report("t5", 5, "[needs_input] [Checkout](ao://sessions/proj/proj-290)\nwhich region?"), reply("t5", 5, "Checkout is waiting on a region."),
@@ -1640,8 +1640,8 @@ describe("Orchestrator V2 chat", () => {
 				</TooltipProvider>
 			</QueryClientProvider>,
 		);
-		expect(screen.getByText("Merged. Should I start the release now?")).toBeInTheDocument();
-		expect(screen.getByText("Checkout is waiting on a region.")).toBeInTheDocument();
+		expect(screen.queryByText("Merged. Should I start the release now?")).not.toBeInTheDocument();
+		expect(screen.queryByText("Checkout is waiting on a region.")).not.toBeInTheDocument();
 		expect(screen.getByText("Looked at the deploy.")).toBeInTheDocument();
 		expect(screen.queryByText("Nothing new.")).not.toBeInTheDocument();
 	});

@@ -5389,7 +5389,7 @@ export function Timeline({
 		if (!workerUpdates) return groups;
 		const shown = hideWakeTurns
 			? groups.flatMap((group) => {
-				const items = shownWakeItems(group.items, group.outcome, workerUpdateIndex, batchedReports.under);
+				const items = shownWakeItems(group.items, group.outcome);
 				if (items === group.items) return [group];
 				return items.length > 0 ? [{ ...group, items: [...items] }] : [];
 			})

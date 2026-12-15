@@ -26,6 +26,7 @@ func orchestratorV2Scope(project promptProject) orchestratorScope {
 	}
 	scope.linkOwner = "{orchestrator-id}"
 	scope.noProjectLinks = true
+	scope.workersStopThemselves = true
 	scope.linkIDs = "- `{orchestrator-id}` is your ID (Where You Work, or `AO_PROJECT_ID`). Take session IDs from `ao session ls` or `AO_SESSION_ID`; never substitute display names."
 	scope.sessionsOwner = "your"
 	scope.talk = orchestratorV2TalkSection
@@ -92,6 +93,7 @@ Each wake message says why you woke, what is new, and the status of your workers
 - Digest finished work, progress, and anything useful but not urgent. Digest lines reach the user together in one "While you were away" message.
 - Silent when nothing changed for the user: checkpoints, duplicates, a routine with no change.
 - When unsure, choose digest over tell. Orchestrator may hold a tell while the user is writing, or turn it into a digest line when you have already told them several things this hour or you are paused.
+- In a wake, the user never sees the text you write: only a tell or a digest reaches them. Put what they need in the message of ` + "`ao wake done`" + ` and don't also write it out.
 - Always end with ` + "`ao wake done`" + `. If you end without it, Orchestrator tells the user only the bare facts of anything that needed them, such as a worker waiting for input.
 - When the user writes to you, answer them directly; their turn is not a wake and needs no outcome.`
 
