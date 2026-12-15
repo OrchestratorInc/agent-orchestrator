@@ -37,6 +37,7 @@ type fakeStore struct {
 	signatureWrites   int
 	chatSpawnErr      error
 	chatSpawnCalls    []domain.ConversationBranch
+	replies           []time.Time
 }
 
 func newFakeStore() *fakeStore {
@@ -49,6 +50,11 @@ func newFakeStore() *fakeStore {
 		prPolicies: map[string]bool{},
 		signatures: map[string]string{},
 	}
+}
+
+func (f *fakeStore) RecordSessionReply(_ context.Context, _ domain.SessionID, at time.Time) error {
+	f.replies = append(f.replies, at)
+	return nil
 }
 
 func (f *fakeStore) GetSession(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
@@ -6061,5 +6067,64 @@ func TestActivity_LatePromptStillAcceptsItsDelivery(t *testing.T) {
 	}
 	if !slices.Contains(semantic.accepted, "session-send:review-notice") {
 		t.Fatalf("accepted deliveries = %q, want the late prompt's", semantic.accepted)
+	}
+}
+
+func TestReplyRecordedOnTurnEnd(t *testing.T) {
+	for _, tc := range []struct {
+		event string
+		state domain.ActivityState
+	}{
+		{"stop", domain.ActivityIdle},
+		{"permission-request", domain.ActivityWaitingInput},
+	} {
+		t.Run(tc.event, func(t *testing.T) {
+			m, st, _ := newManager()
+			rec := working("mer-1")
+			rec.Metadata.RuntimeLaunchID = "launch-1"
+			st.sessions[rec.ID] = rec
+			at := time.Now().Add(time.Second).UTC()
+			if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{
+				Valid: true, State: tc.state, Event: tc.event, LaunchID: "launch-1", Timestamp: at,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if len(st.replies) != 1 || !st.replies[0].Equal(at) {
+				t.Fatalf("replies = %v, want one at %v", st.replies, at)
+			}
+		})
+	}
+}
+
+func TestReplyNotRecordedForNonTurnEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		from  domain.ActivityState
+		event string
+		state domain.ActivityState
+	}{
+		{"idle repeat", domain.ActivityIdle, "session-start", domain.ActivityIdle},
+		{"agent exited", domain.ActivityActive, "process-exit", domain.ActivityExited},
+		{"interrupted", domain.ActivityActive, "chat.interrupt.reconciled", domain.ActivityIdle},
+		{"turn started", domain.ActivityIdle, "user-prompt-submit", domain.ActivityActive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, _ := newManager()
+			rec := working("mer-1")
+			rec.Activity.State = tc.from
+			rec.Metadata.RuntimeLaunchID = "launch-1"
+			st.sessions[rec.ID] = rec
+			if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{
+				Valid: true, State: tc.state, Event: tc.event, LaunchID: "launch-1", Timestamp: time.Now().Add(time.Second),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if st.sessions[rec.ID].Activity.State != tc.state {
+				t.Fatalf("signal not applied: state %s", st.sessions[rec.ID].Activity.State)
+			}
+			if len(st.replies) != 0 {
+				t.Fatalf("replies = %v, want none", st.replies)
+			}
+		})
 	}
 }

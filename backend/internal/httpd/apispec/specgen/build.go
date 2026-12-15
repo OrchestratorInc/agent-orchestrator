@@ -4767,6 +4767,19 @@ func sessionOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/read", id: "markSessionRead", tag: "sessions",
+			summary:    "Mark a session read up to a reply, or its last reply unread",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.MarkSessionReadRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SessionResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodDelete, path: "/api/v1/sessions/{sessionId}/pin", id: "unpinSession", tag: "sessions",
 			summary:    "Unpin a session",
 			pathParams: []any{controllers.SessionIDParam{}},

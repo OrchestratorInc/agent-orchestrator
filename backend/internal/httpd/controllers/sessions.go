@@ -244,6 +244,16 @@ type SessionsController struct {
 	// LatestMessages fills each listed chat session's latestMessage; nil
 	// leaves chats with only what their metadata holds.
 	LatestMessages SessionLatestMessageReader
+	// ReadStates holds how far each session has been read; nil leaves sessions
+	// without read state and the read route unimplemented.
+	ReadStates SessionReadStateStore
+}
+
+// SessionReadStateStore reads and moves sessions' read positions.
+type SessionReadStateStore interface {
+	SessionReadStates(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.SessionReadState, error)
+	MarkSessionRead(ctx context.Context, id domain.SessionID, upTo time.Time) error
+	MarkSessionUnread(ctx context.Context, id domain.SessionID) error
 }
 
 // SessionLatestMessageReader reads chat sessions' newest transcript text in
@@ -349,6 +359,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/activity/codewhale", c.codewhaleActivity)
 	r.Post("/sessions/{sessionId}/pin", c.pin)
 	r.Delete("/sessions/{sessionId}/pin", c.unpin)
+	r.Post("/sessions/{sessionId}/read", c.markRead)
 	r.Get("/orchestrators", c.listOrchestrators)
 	r.Post("/orchestrators", c.spawnOrchestrator)
 	r.Post("/projects/{id}/orchestrator/ensure-chat", c.ensureChatOrchestrator)
@@ -384,7 +395,7 @@ func (c *SessionsController) list(w http.ResponseWriter, r *http.Request) {
 	}
 	// Every client polls this list; one that has not changed costs a 304.
 	writeJSONWithETag(w, r, ListSessionsResponse{
-		Sessions:   c.withLatestMessages(r, sessionViews(r, c.HostID, page.Sessions)),
+		Sessions:   c.withReadStates(r, c.withLatestMessages(r, sessionViews(r, c.HostID, page.Sessions))),
 		NextCursor: page.NextCursor,
 		Archived:   archiveSummaryView(page.Archived),
 		PRState:    filter.PRState,
@@ -672,7 +683,7 @@ func (c *SessionsController) get(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	views := c.withLatestMessages(r, []SessionView{sessionView(r, c.HostID, sess)})
+	views := c.withReadStates(r, c.withLatestMessages(r, []SessionView{sessionView(r, c.HostID, sess)}))
 	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: views[0]})
 }
 
@@ -2495,6 +2506,38 @@ func (c *SessionsController) pin(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, sess)})
 }
 
+func (c *SessionsController) markRead(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil || c.ReadStates == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/read")
+		return
+	}
+	var in MarkSessionReadRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if !in.valid() {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "READ_CHANGE_REQUIRED", "set exactly one of upTo or unread", nil)
+		return
+	}
+	sess, err := c.Svc.Get(r.Context(), sessionID(r))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	if in.Unread {
+		err = c.ReadStates.MarkSessionUnread(r.Context(), sess.ID)
+	} else {
+		err = c.ReadStates.MarkSessionRead(r.Context(), sess.ID, *in.UpTo)
+	}
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	views := c.withReadStates(r, []SessionView{sessionView(r, c.HostID, sess)})
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: views[0]})
+}
+
 func (c *SessionsController) unpin(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "DELETE", "/api/v1/sessions/{sessionId}/pin")
@@ -3601,6 +3644,32 @@ func (c *SessionsController) withLatestMessages(r *http.Request, views []Session
 				views[i].LatestMessage = line
 			}
 		}
+	}
+	return views
+}
+
+// withReadStates fills each listed session's reply and read positions.
+// Best-effort: a failed read leaves the rows without them.
+func (c *SessionsController) withReadStates(r *http.Request, views []SessionView) []SessionView {
+	if c.ReadStates == nil || len(views) == 0 {
+		return views
+	}
+	ids := make([]domain.SessionID, len(views))
+	for i, v := range views {
+		ids[i] = v.ID
+	}
+	states, err := c.ReadStates.SessionReadStates(r.Context(), ids)
+	if err != nil {
+		return views
+	}
+	for i := range views {
+		state, ok := states[views[i].ID]
+		if !ok {
+			continue
+		}
+		views[i].ReplyAt = optionalTime(state.ReplyAt)
+		views[i].ReadAt = optionalTime(state.ReadAt)
+		views[i].Unread = state.Unread()
 	}
 	return views
 }

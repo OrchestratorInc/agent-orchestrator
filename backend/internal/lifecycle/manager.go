@@ -1272,6 +1272,9 @@ retryProjection:
 			ender.SessionTurnEnded(next)
 		}
 	}
+	if agentReplied(prevState, next.Activity.State, s.Event, completedIdleTurn) {
+		m.recordReply(ctx, next.ID, next.Activity.LastActivityAt)
+	}
 	if next.Activity.State == domain.ActivityIdle && (prevState != domain.ActivityIdle || completedIdleTurn) {
 		switch {
 		case !parentEnd.reduced:
@@ -1294,6 +1297,36 @@ retryProjection:
 		}
 	}
 	return nil
+}
+
+// agentReplied reports a transition that ends a turn the agent ran: finished,
+// or stopped to wait on the person. Process exits, interrupts and AO's own
+// resets are not replies.
+func agentReplied(prev, next domain.ActivityState, event string, completedIdleTurn bool) bool {
+	if completedIdleTurn {
+		return true
+	}
+	if prev != domain.ActivityActive {
+		return false
+	}
+	if next == domain.ActivityIdle {
+		return event != "chat.interrupt.reconciled"
+	}
+	return next.NeedsInput()
+}
+
+type replyRecorder interface {
+	RecordSessionReply(ctx context.Context, id domain.SessionID, at time.Time) error
+}
+
+func (m *Manager) recordReply(ctx context.Context, id domain.SessionID, at time.Time) {
+	recorder, ok := m.store.(replyRecorder)
+	if !ok {
+		return
+	}
+	if err := recorder.RecordSessionReply(ctx, id, at); err != nil {
+		slog.Default().Warn("lifecycle: record reply failed", "session", id, "err", err)
+	}
 }
 
 func (m *Manager) scheduleDeferredMerge(ctx context.Context, id domain.SessionID) {
