@@ -136,6 +136,8 @@ func TestGuidedLoginDarwin(t *testing.T) {
 		fn   func(*testing.T)
 	}{
 		{"AgyGoogleLoginOpensOtherSignInOptionsWhenGoogleCloudComesFirst", testAgyGoogleLoginOpensOtherSignInOptionsWhenGoogleCloudComesFirst},
+		{"AgyGoogleLoginChoosesContinueWithGoogleOnTheSSOMenu", testAgyGoogleLoginChoosesContinueWithGoogleOnTheSSOMenu},
+		{"AgyCloudProjectLoginFailsOnTheSSOMenu", testAgyCloudProjectLoginFailsOnTheSSOMenu},
 		{"AgyGoogleLoginDrivesMenuShowsLinkAndFinishesWhileAgyRuns", testAgyGoogleLoginDrivesMenuShowsLinkAndFinishesWhileAgyRuns},
 		{"AgyCloudProjectLoginWalksBothMenus", testAgyCloudProjectLoginWalksBothMenus},
 		{"GuidedLoginFinishesOnlyAfterItsStepsAreSent", testGuidedLoginFinishesOnlyAfterItsStepsAreSent},
@@ -177,6 +179,68 @@ func testAgyGoogleLoginOpensOtherSignInOptionsWhenGoogleCloudComesFirst(t *testi
 	waitFor(t, "Google OAuth to be chosen", 5*time.Second, func() bool { return len(pty.pressed()) >= 3 })
 	if got := pty.pressed(); !reflect.DeepEqual(got, []string{"next", "select", "select"}) {
 		t.Fatalf("keys = %v, want [next select select] ending on Google OAuth", got)
+	}
+}
+
+// agySSOMenuScreen is Agy 1.5.30's login menu, as a signed-out agy shows it
+// on start and right after /logout.
+const agySSOMenuScreen = "Welcome to the Antigravity CLI. You are currently not signed in.\n" +
+	"Select login method:\n > 1. Continue with Google\n   2. Use enterprise SSO\n↑/↓ Navigate · enter Select\n"
+
+// On Agy 1.5.30 a Google sign-in is the highlighted first entry: Enter alone
+// chooses it, no later step waits for a menu that never comes, and the code
+// box opens under the link.
+func testAgyGoogleLoginChoosesContinueWithGoogleOnTheSSOMenu(t *testing.T) {
+
+	pty := &guidedTerminalFake{output: agySSOMenuScreen}
+	svc := NewWithAgentResolver(foundExecutable("agy"), &switchableProberFake{state: domain.AgentAuthenticationUnknown}, pty, "")
+	t.Cleanup(svc.Close)
+
+	started, err := svc.StartLogin(t.Context(), "agy", "browser", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "Continue with Google to be chosen", 5*time.Second, func() bool { return len(pty.pressed()) >= 1 })
+	if got := pty.pressed(); !reflect.DeepEqual(got, []string{"select"}) {
+		t.Fatalf("keys = %v, want [select] for the highlighted Continue with Google entry", got)
+	}
+	pty.setOutput(agySSOMenuScreen + " ⣷  Signing in...Your browser should open automatically. If not:\n " + agyShortLink + "\n" +
+		" → Click here to authenticate\n If you aren't automatically redirected, paste the authorization code below:\n authorization code...\n")
+	var current LoginSnapshot
+	waitFor(t, "the code box", 5*time.Second, func() bool {
+		current, err = svc.Login(t.Context(), "agy", started.ID)
+		return err == nil && current.AcceptsCode
+	})
+	if current.Status != "running" || current.LoginURL != agyShortLink {
+		t.Fatalf("snapshot = %+v, want running with the link and the code box", current)
+	}
+	if got := pty.pressed(); !reflect.DeepEqual(got, []string{"select"}) {
+		t.Fatalf("keys = %v, want no key after Continue with Google", got)
+	}
+}
+
+// Agy 1.5.30's menu has no Google Cloud entry; its second entry is enterprise
+// SSO. A Google Cloud login must fail without pressing a key.
+func testAgyCloudProjectLoginFailsOnTheSSOMenu(t *testing.T) {
+
+	pty := &guidedTerminalFake{output: agySSOMenuScreen}
+	svc := NewWithAgentResolver(foundExecutable("agy"), &switchableProberFake{state: domain.AgentAuthenticationUnknown}, pty, "")
+	t.Cleanup(svc.Close)
+
+	started, err := svc.StartLogin(t.Context(), "agy", "cloud_project", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var current LoginSnapshot
+	waitFor(t, "the login to end", 5*time.Second, func() bool {
+		current, err = svc.Login(t.Context(), "agy", started.ID)
+		return err == nil && current.Status != "running"
+	})
+	if current.Status != "failed" {
+		t.Fatalf("status = %q, want failed on the enterprise SSO menu", current.Status)
+	}
+	if got := pty.pressed(); len(got) != 0 {
+		t.Fatalf("keys = %v, want none", got)
 	}
 }
 

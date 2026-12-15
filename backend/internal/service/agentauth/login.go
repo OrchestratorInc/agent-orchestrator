@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -693,17 +694,19 @@ func (s *Service) observeHiddenLogin(ctx context.Context, terminal guidedAuthTer
 		s.advanceGuidedLogin(ctx, terminal, op, output)
 		plan := planByAgentID[op.snapshot.AgentID]
 		plain := terminalui.PlainTerminalText(output)
-		for _, text := range plan.unsupportedScreens {
-			if strings.Contains(plain, text) {
-				// No reviewed step answers this screen: fail now so the
-				// panel offers a retry instead of waiting for the deadline.
-				s.mu.Lock()
-				if op.snapshot.Status == "running" {
-					op.snapshot.Status = "failed"
-				}
-				s.mu.Unlock()
-				return true
+		unsupported := slices.ContainsFunc(plan.unsupportedScreens, func(text string) bool { return strings.Contains(plain, text) })
+		if !unsupported {
+			unsupported = slices.ContainsFunc(plan.methodUnsupportedScreens[op.snapshot.Method], func(screen guidedStep) bool { return screen.shows(plain) })
+		}
+		if unsupported {
+			// No reviewed step answers this screen: fail now so the
+			// panel offers a retry instead of waiting for the deadline.
+			s.mu.Lock()
+			if op.snapshot.Status == "running" {
+				op.snapshot.Status = "failed"
 			}
+			s.mu.Unlock()
+			return true
 		}
 		rejections := 0
 		if plan.codeRejected != "" {
@@ -736,7 +739,7 @@ func (s *Service) observeHiddenLogin(ctx context.Context, terminal guidedAuthTer
 			if link := printedLoginURL(op.snapshot.AgentID, output); link != "" {
 				op.snapshot.LoginURL = link
 			}
-			op.snapshot.AcceptsCode = len(op.guidedSteps) == 0 && !op.guidedStuck && plan.codePrompt != "" && strings.Contains(plain, plan.codePrompt)
+			op.snapshot.AcceptsCode = len(op.guidedSteps) == 0 && !op.guidedStuck && showsCodePrompt(plan, plain)
 		}
 		s.mu.Unlock()
 		if rejected {
@@ -814,13 +817,14 @@ func (s *Service) advanceGuidedLogin(ctx context.Context, terminal guidedAuthTer
 		return
 	}
 	plain := terminalui.PlainTerminalText(output)
-	step := op.guidedSteps[0]
-	if step.optional && len(op.guidedSteps) > 1 && !strings.Contains(plain, step.readyText) && strings.Contains(plain, op.guidedSteps[1].readyText) {
-		op.guidedSteps = op.guidedSteps[1:]
+	// Skip optional steps whose screen is absent while a later step's shows:
+	// that later screen belongs to another version of the CLI's menus.
+	for skip := laterStepShowing(op.guidedSteps, plain); skip > 0; skip = laterStepShowing(op.guidedSteps, plain) {
+		op.guidedSteps = op.guidedSteps[skip:]
 		op.guidedReady = false
-		step = op.guidedSteps[0]
 	}
-	if !strings.Contains(plain, step.readyText) {
+	step := op.guidedSteps[0]
+	if !step.shows(plain) {
 		op.guidedReady = false
 		return
 	}
@@ -855,10 +859,43 @@ func (s *Service) advanceGuidedLogin(ctx context.Context, terminal guidedAuthTer
 		}
 	}
 	op.guidedSteps = op.guidedSteps[1:]
+	if step.last {
+		// Only the method's own steps follow a last step: sign-out steps
+		// always run before them.
+		op.guidedSteps = nil
+	}
 	op.guidedReady = false
 	if step.restart {
 		op.restartAt = time.Now().Add(restartCheckDelay)
 	}
+}
+
+// laterStepShowing returns how many leading optional steps to skip: the
+// count before the first later step whose screen shows, when every step
+// before it is optional and absent. It returns 0 when the first step shows or
+// a required step stands before any showing one.
+func laterStepShowing(steps []guidedStep, plain string) int {
+	for i, step := range steps {
+		if step.shows(plain) {
+			return i
+		}
+		if !step.optional {
+			return 0
+		}
+	}
+	return 0
+}
+
+// showsCodePrompt reports whether a plan's code prompt is on screen, without
+// regard to case.
+func showsCodePrompt(plan Plan, plain string) bool {
+	lower := strings.ToLower(plain)
+	for _, prompt := range plan.codePrompts {
+		if strings.Contains(lower, prompt) {
+			return true
+		}
+	}
+	return false
 }
 
 // commandSettleDelay is how long a typed command sits before Enter;
@@ -1290,7 +1327,7 @@ func (s *Service) SubmitLoginCode(ctx context.Context, agentID, id, code string)
 		s.mu.Unlock()
 		return LoginSnapshot{}, apierr.NotFound("AGENT_AUTH_OPERATION_NOT_FOUND", "Login operation not found.")
 	}
-	if op.snapshot.Status == "running" && op.snapshot.AcceptsCode && op.terminalID != "" && planByAgentID[agentID].codePrompt != "" {
+	if op.snapshot.Status == "running" && op.snapshot.AcceptsCode && op.terminalID != "" && len(planByAgentID[agentID].codePrompts) > 0 {
 		op.snapshot.AcceptsCode = false
 		op.codeSubmitted = true
 		op.snapshot.LoginURL = ""

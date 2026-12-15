@@ -131,17 +131,21 @@ type Plan struct {
 	// sign-in.
 	signedInScreens []string
 	signOutSteps    []guidedStep
-	// codePrompt is the text a guided login's CLI shows when it waits for the
-	// authorization code the browser page displays; while it shows, the panel
-	// offers its code box and SubmitLoginCode types the code into the CLI.
-	// codeRejected is the text the CLI shows when it rejects that code.
-	codePrompt   string
+	// codePrompts are the texts, in lower case, a guided login's CLI shows
+	// when it waits for the authorization code the browser page displays;
+	// they match the screen without regard to case. While one shows, the
+	// panel offers its code box and SubmitLoginCode types the code into the
+	// CLI. codeRejected is the text the CLI shows when it rejects that code.
+	codePrompts  []string
 	codeRejected string
 	// unsupportedScreens are texts of CLI screens a guided login has no
 	// reviewed step for. The hidden terminal offers no way to answer them, so
 	// a login that reaches one fails at once instead of waiting out its
-	// deadline.
-	unsupportedScreens []string
+	// deadline. methodUnsupportedScreens are such screens for one guided
+	// method only, matched like a step's screen (readyText without
+	// unlessText); their other step fields are unused.
+	unsupportedScreens       []string
+	methodUnsupportedScreens map[string][]guidedStep
 	// accountFolders lets a guided method add an agent account: it runs in
 	// the account folder the account catalog describes, with that folder's
 	// arguments, and finishes on that folder's sign-in check (the CLI's own

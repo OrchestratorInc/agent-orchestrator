@@ -115,15 +115,26 @@ func kimiLoginPlan() Plan {
 // then Enter) and presses its keys in order. Keys are limited to the auth
 // terminal's reviewed actions ("previous", "next", "select") and commands to
 // plain slash commands written in the plan, so no free-form or UI-supplied
-// input ever reaches the CLI. An optional step is skipped when the next
-// step's screen shows without it. After a restart step the CLI is closed and
-// started afresh once a fresh auth check no longer finds the old sign-in.
+// input ever reaches the CLI. A step whose unlessText is on screen is not
+// ready, so a menu that shares readyText with another can be told apart. An
+// optional step is skipped when a later step's screen shows without it, which
+// lets one method list the steps of several versions of a CLI's menus; a
+// last step drops the steps after it once it is sent. After a restart step the
+// CLI is closed and started afresh once a fresh auth check no longer finds the
+// old sign-in.
 type guidedStep struct {
-	readyText string
-	command   string
-	keys      []string
-	optional  bool
-	restart   bool
+	readyText  string
+	unlessText string
+	command    string
+	keys       []string
+	optional   bool
+	last       bool
+	restart    bool
+}
+
+// shows reports whether the step's screen is up in plain terminal text.
+func (step guidedStep) shows(plain string) bool {
+	return strings.Contains(plain, step.readyText) && (step.unlessText == "" || !strings.Contains(plain, step.unlessText))
 }
 
 // loginURLRule allows a sign-in link the CLI prints in its hidden terminal to
@@ -152,14 +163,24 @@ func agyLoginPlan() Plan {
 		// leads to a billing model choice) and moves Google OAuth under
 		// "Other sign-in options". Open that submenu when it is offered; an
 		// older Agy lists Google OAuth first, so the optional step is skipped.
+		// Agy 1.5.30 offers only "1. Continue with Google" (highlighted) and
+		// "2. Use enterprise SSO": choose the first entry and stop there. Its
+		// marker is the SSO entry, since "Continue with Google" also begins
+		// the 1.5 menu's "Continue with Google Cloud".
 		agyGoogleMethod: {
+			{readyText: agyEnterpriseSSO, unlessText: agyCloudEntry, keys: []string{"select"}, optional: true, last: true},
 			{readyText: agyOtherSignIn, keys: []string{"next", "select"}, optional: true},
 			{readyText: agyGoogleOAuth, keys: []string{"select"}},
 		},
 		agyCloudMethod: {
 			{readyText: "Select login method", keys: []string{"next", "select"}},
-			{readyText: "Continue with Google Cloud", keys: []string{"select"}},
+			{readyText: agyCloudEntry, keys: []string{"select"}},
 		},
+	}
+	// Agy 1.5.30's menu has no Google Cloud entry; its second entry is
+	// enterprise SSO, which the Cloud steps must not choose. Fail at once.
+	p.methodUnsupportedScreens = map[string][]guidedStep{
+		agyCloudMethod: {{readyText: agyEnterpriseSSO, unlessText: agyCloudEntry}},
 	}
 	p.signInKeepsRunning = true
 	// Agy prints state last, so a link missing it was cut short.
@@ -173,8 +194,17 @@ func agyLoginPlan() Plan {
 	// the menu and waits), then walk the menu as usual.
 	p.signedInScreens = []string{agyTrustPrompt, agyChatPrompt}
 	// Google's callback page shows an authorization code to paste back into
-	// Agy, which waits for it under the sign-in link.
-	p.codePrompt = "paste the authorization code below"
+	// Agy, which waits for it under the sign-in link. Agy words that prompt
+	// differently across its screens and versions; these are the wordings in
+	// Agy 1.5.30, matched without regard to case.
+	p.codePrompts = []string{
+		"paste the authorization code below",
+		"paste the authorization code here",
+		"paste the authorization code (or full callback url)",
+		"paste the authorization code, or the full url",
+		"paste the authorization code from the page",
+		"enter the authorization code:",
+	}
 	p.codeRejected = "Got an error:"
 	// Agy 1.4.11+ asks for a billing model (Gemini subscription or Pay As
 	// You Go) after a Google Cloud sign-in. AO does not choose who pays, so
@@ -196,6 +226,8 @@ const (
 	agyBillingPrompt = "Select billing model:"
 	agyOtherSignIn   = "Other sign-in options"
 	agyGoogleOAuth   = "Google OAuth"
+	agyEnterpriseSSO = "Use enterprise SSO"
+	agyCloudEntry    = "Continue with Google Cloud"
 	agyGoogleMethod  = "browser"
 	agyCloudMethod   = "cloud_project"
 )
