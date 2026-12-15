@@ -338,6 +338,7 @@ func (b *Broker) DestroySession(ctx context.Context, sessionID domain.SessionID)
 	return err
 }
 
+// ForceDestroySession tears down sessionID's browser view even if it is currently visible.
 func (b *Broker) ForceDestroySession(ctx context.Context, sessionID domain.SessionID) error {
 	_, err := b.Execute(ctx, sessionID, "__destroy-session", map[string]any{"force": true})
 	if errors.Is(err, ErrUnavailable) {
