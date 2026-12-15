@@ -450,3 +450,31 @@ func TestRefreshJoiningARunningSelfUpdateCheckReportsTheFailure(t *testing.T) {
 		t.Fatalf("catalog = %#v, want saved models with the refresh error reported to the person who pressed Refresh", got.catalog)
 	}
 }
+
+func TestQuietSelfUpdateFailureIsReportedOnceRetriesAreSpent(t *testing.T) {
+	svc, discoverer := selfUpdatedFailingCursor(t, errors.New("cursor model discovery: exit status 1"))
+	base := time.Now()
+	// The first automatic update, then each retry once its backoff has passed.
+	for attempt := 1; attempt <= modelCatalogMaxRetries+1; attempt++ {
+		at := base.Add(time.Duration(attempt) * time.Hour)
+		svc.now = func() time.Time { return at }
+		calls := discoverer.discoverCalls.Load()
+		got, err := svc.RevalidateModels(context.Background(), "cursor", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if discoverer.discoverCalls.Load() != calls+1 {
+			t.Fatalf("attempt %d did not run discovery", attempt)
+		}
+		if len(got.Models) != 1 {
+			t.Fatalf("attempt %d: catalog = %#v, want the saved models kept", attempt, got)
+		}
+		last := attempt == modelCatalogMaxRetries+1
+		if last && got.RefreshError == "" {
+			t.Fatalf("attempt %d spent the retry budget without reporting the failure: %#v", attempt, got)
+		}
+		if !last && (got.RefreshError != "" || got.Warning != "") {
+			t.Fatalf("attempt %d reported a failure while retries remained: %#v", attempt, got)
+		}
+	}
+}

@@ -1406,8 +1406,18 @@ func (s *Service) catalogConfigFingerprint(ctx context.Context, request ports.Ag
 // them same-input failures. Sign-in failures (a warning code) and settled
 // failures are setup problems the person must see, and an explicit Refresh
 // always reports why it failed.
+//
+// A quiet failure still spends the retry budget, and once that is spent no
+// automatic update runs again (the daily check included). The failure that
+// spends it is therefore reported: by then it is not a blip, and without a
+// message nothing would tell the person to press Refresh while the list stays
+// frozen.
 func quietBackgroundFailure(mode modelLoadMode, cached decodedCatalog, binaryOnlyChange bool, warningCode string, settled bool) bool {
 	if mode == modelLoadRefresh || warningCode != "" || settled {
+		return false
+	}
+	// saveFailedCatalog stores this failure as attempt RetryCount+1.
+	if cached.RetryCount+1 > int64(modelCatalogMaxRetries) {
 		return false
 	}
 	previouslyQuiet := cached.RefreshState == "error" && cached.RefreshError == ""
