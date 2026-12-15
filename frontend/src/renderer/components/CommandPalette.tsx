@@ -69,6 +69,7 @@ import { RoundedInterfaceIcon } from "./SessionInterfaceSwitch";
 import { useLocaleStore } from "../stores/locale-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSoundNotificationsStore } from "../stores/sound-notifications-store";
+import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog } from "./SessionArchiveDialog";
 import { useCopyToClipboard, useSessionMenuEntries } from "./SessionContextMenuItems";
@@ -282,6 +283,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const restartingProjectIds = useUiStore((s) => s.restartingProjectIds);
 	const developerMode = useUiStore((s) => s.developerMode);
 	const diagnostics = useUiStore((s) => s.developerMode && s.diagnostics);
+	const notificationsEnabled = useNotificationPreferencesStore((s) => s.enabled);
 	const splitPanes = useSplitPanesEnabled();
 	// The palette stays mounted to preserve its close animation and global
 	// shortcut. While closed, commands are invisible, so retain the cached
@@ -636,7 +638,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					? { session: currentSession && !currentSession.cloud && !currentSession.hostId && !params.hostId ? "local" as const : "elsewhere" as const }
 					: {}),
 			}),
-			...buildSettingsCommands(t, { developerMode, diagnostics, mac: isMac, windows: isWindowsPlatform(), prefs }),
+			...buildSettingsCommands(t, { developerMode, diagnostics, mac: isMac, windows: isWindowsPlatform(), notificationsEnabled, prefs }),
 			// The bell's panel and the footer's Connect mobile, which have no route.
 			{ id: "global-notifications", group: "global" as const, title: t("notify.title"), icon: <Bell aria-hidden="true" />, keywords: ["alerts", "inbox", "bell"], action: { kind: "run" as const, run: () => runAppMenuAction("toggle-notifications") } },
 			...(isMac && stayAwake.supported
@@ -650,7 +652,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					]
 				: []),
 		],
-		[botsExperience, workspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, cloudReady, orchestrators, developerMode, diagnostics, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
+		[botsExperience, workspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, cloudReady, orchestrators, developerMode, diagnostics, notificationsEnabled, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
 	);
 	const scoped = useMemo(
 		() => (view.mode === "session-actions" ? findSession(workspaces, view.sessionId) : undefined),

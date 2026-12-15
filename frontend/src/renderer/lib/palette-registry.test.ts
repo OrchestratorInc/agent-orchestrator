@@ -111,6 +111,13 @@ describe("palette registry", () => {
 		expect(items.find((item) => item.id === "setting:manage-notifications")?.action).toEqual({ kind: "open-settings-section", section: "notifications", focus: t("settings.notifications.manage") });
 	});
 
+	it("leaves out Sound and Manage notifications while notifications are off, as their page does", () => {
+		const ids = buildSettingsCommands(t, { developerMode: false, diagnostics: false, notificationsEnabled: false }).map((item) => item.id);
+		expect(ids).toContain("setting:notifications");
+		expect(ids).not.toContain("setting:sound");
+		expect(ids).not.toContain("setting:manage-notifications");
+	});
+
 	it("lands a row on itself and a page on its top", () => {
 		const items = buildSettingsCommands(t, { developerMode: false, diagnostics: false });
 		expect(items.find((item) => item.id === "setting:theme")?.action).toEqual({ kind: "open-settings-section", section: "general", focus: t("settings.theme") });

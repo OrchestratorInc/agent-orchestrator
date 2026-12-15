@@ -79,7 +79,7 @@ type SettingsEntry = {
 	label: MessageKey;
 	keywords: string[];
 	/** Shown only where the settings page shows the row. */
-	when?: "developerMode" | "mac" | "notWindows";
+	when?: "developerMode" | "mac" | "notWindows" | "notificationsOn";
 };
 
 /**
@@ -129,8 +129,8 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "cli-link", section: "general", label: "settings.cliLink.label", keywords: ["cli", "terminal command", "install"], when: "notWindows" },
 	{ id: "split-panes", section: "general", label: "settings.splitPanes", keywords: ["split", "side by side", "panes", "drag tabs"], when: "developerMode" },
 	{ id: "notifications", section: "notifications", label: "settings.notifications", keywords: [] },
-	{ id: "sound", section: "notifications", label: "settings.soundNotifications", keywords: ["sounds", "chime", "alert sound"] },
-	{ id: "manage-notifications", section: "notifications", label: "settings.notifications.manage", keywords: ["mute", "notification types", "machines"] },
+	{ id: "sound", section: "notifications", label: "settings.soundNotifications", keywords: ["sounds", "chime", "alert sound"], when: "notificationsOn" },
+	{ id: "manage-notifications", section: "notifications", label: "settings.notifications.manage", keywords: ["mute", "notification types", "machines"], when: "notificationsOn" },
 	{ id: "harness", section: "harness", label: "settings.harness", keywords: [] },
 	{ id: "harness-logins", section: "harness", label: "settings.harness.viewLabel", keywords: ["login", "agent login", "api key", "provider key", "environment variable", "anthropic", "openai", "openrouter"] },
 	{ id: "connectors", section: "connectors", label: "settings.connectors", keywords: ["mcp", "mcp servers", "tools", "integrations"], when: "developerMode" },
@@ -247,14 +247,16 @@ export function choiceValue(itemId: string): string | undefined {
 	return itemId.startsWith("choice:") ? itemId.split(":").slice(2).join(":") : undefined;
 }
 
-type SettingsVisibility = { developerMode: boolean; diagnostics: boolean; mac?: boolean; windows?: boolean; prefs?: PalettePreferences };
+type SettingsVisibility = { developerMode: boolean; diagnostics: boolean; mac?: boolean; windows?: boolean; notificationsEnabled?: boolean; prefs?: PalettePreferences };
 
 /** Mirrors the settings catalog's and General page's visibility rules for the entries here. */
-function entryVisible(entry: SettingsEntry, { developerMode, diagnostics, mac = false, windows = false }: SettingsVisibility): boolean {
+function entryVisible(entry: SettingsEntry, { developerMode, diagnostics, mac = false, windows = false, notificationsEnabled = true }: SettingsVisibility): boolean {
 	if (entry.section === "diagnostics" && !(developerMode && diagnostics)) return false;
 	if (entry.when === "developerMode") return developerMode;
 	if (entry.when === "mac") return mac;
 	if (entry.when === "notWindows") return !windows;
+	// Sound and Manage notifications rest while notifications are off, as on their page.
+	if (entry.when === "notificationsOn") return notificationsEnabled;
 	return true;
 }
 
