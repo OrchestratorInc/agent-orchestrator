@@ -20,6 +20,7 @@ import {
 import {
 	DropdownMenu,
 	DropdownMenuContent,
+	DropdownMenuGroup,
 	DropdownMenuItem,
 	DropdownMenuLabel,
 	DropdownMenuRadioGroup,
@@ -490,22 +491,24 @@ function NewAutomationMenu({ onCreate }: { onCreate: (template?: AutomationTempl
 					<ChevronDown aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" className="min-w-52" data-browser-native-overlay="true">
+			{/* Each row keeps its icon, so the starters read as a set without a heading. */}
+			<DropdownMenuContent align="end" className="menu-keeps-icons min-w-52" data-browser-native-overlay="true">
 				<DropdownMenuItem onSelect={() => onCreate()}>
 					<Plus aria-hidden="true" className="size-icon-sm" />
 					{t("automations.new.scratch")}
 				</DropdownMenuItem>
 				<DropdownMenuSeparator />
-				<DropdownMenuLabel>{t("automations.templates.label")}</DropdownMenuLabel>
-				{AUTOMATION_TEMPLATES.map((template) => {
-					const Icon = TEMPLATE_ICONS[template.id];
-					return (
-						<DropdownMenuItem key={template.id} onSelect={() => onCreate(template.id)}>
-							<Icon aria-hidden="true" className="size-icon-sm" />
-							{t(`automations.template.${template.id}`)}
-						</DropdownMenuItem>
-					);
-				})}
+				<DropdownMenuGroup aria-label={t("automations.templates.label")} className="flex flex-col gap-px">
+					{AUTOMATION_TEMPLATES.map((template) => {
+						const Icon = TEMPLATE_ICONS[template.id];
+						return (
+							<DropdownMenuItem key={template.id} onSelect={() => onCreate(template.id)}>
+								<Icon aria-hidden="true" className="size-icon-sm" />
+								{t(`automations.template.${template.id}`)}
+							</DropdownMenuItem>
+						);
+					})}
+				</DropdownMenuGroup>
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);
