@@ -146,6 +146,14 @@ type conversation struct {
 	announcedChanged chan struct{}
 	restoredRuns     []string
 
+	// rollback is the binding's way to discard history, with the launch it
+	// needs to find the agent's copy of the conversation. See rollback.go.
+	rollback       *Rollback
+	rollbackLaunch LaunchConfig
+	// openedWith is how the live session was opened, to reopen it after a
+	// rollback. Guarded by mu.
+	openedWith *sessionParams
+
 	// handshake is the agent's initialize answer, for steering details that
 	// vary by agent version.
 	handshake       acpsdk.InitializeResponse
@@ -321,6 +329,10 @@ type conversation struct {
 	mcpToggle                    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string, bool) error
 	historyNotice                func(string) bool
 	hideCommand                  func(acpsdk.AvailableCommand) bool
+	nativeTasksUnsupported       atomic.Bool
+	backgroundWatching           atomic.Bool
+	awaitingNativeTasks          atomic.Bool
+	backgroundChanged            func()
 	// compactionMessage: see Config.CompactionMessage.
 	compactionMessage func(string, map[string]any) (CompactionReport, bool)
 	// promptErrorFailure: see Config.PromptErrorFailure.
@@ -734,6 +746,9 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	c.mu.Unlock()
 	if busy {
 		return ports.ChatTurnRef{}, errors.New("ACP conversation already has a turn in flight")
+	}
+	if err := c.unsettledRollback(); err != nil {
+		return ports.ChatTurnRef{}, err
 	}
 	if err := c.checkModelSwitch(ctx, msg.Settings.Model); err != nil {
 		return ports.ChatTurnRef{}, c.providerSessionLost(err)
@@ -2246,6 +2261,13 @@ func (c *conversation) Terminate() error {
 // session from hibernating after its last event. ACP cannot enumerate native
 // jobs, so a completion the provider never sends must not block it forever.
 const staleBackgroundTask = 30 * time.Minute
+
+func (c *conversation) IdleTimeout() time.Duration {
+	if c.proc != nil && c.proc.shared {
+		return 2 * time.Minute
+	}
+	return 0
+}
 
 func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 	if c.providerCycleActive(time.Now()) {

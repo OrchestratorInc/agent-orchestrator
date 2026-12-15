@@ -1887,6 +1887,24 @@ func TestReconnectMissingHostNeverLaunchesProvider(t *testing.T) {
 	}
 }
 
+func TestPooledBrowserCapabilityIsLocalToAOServer(t *testing.T) {
+	env := map[string]string{"AO_SESSION_ID": "chat"}
+	servers := []ports.ChatMCPServerConfig{
+		{Name: "ao", Type: "stdio", Env: env},
+		{Name: "other", Type: "stdio", Env: env},
+	}
+	c := conversation{shellEnv: map[string]string{"AO_BROWSER_CAPABILITY": "prepared"}}
+	config := c.threadConfig("", servers)["mcp_servers"].(map[string]any)
+	local := config["ao"].(map[string]any)["env"].(map[string]string)
+	other := config["other"].(map[string]any)["env"].(map[string]string)
+	if local["AO_BROWSER_CAPABILITY"] != "prepared" || local["AO_SESSION_ID"] != "chat" {
+		t.Fatal("missing browser capability or session ID")
+	}
+	if other["AO_BROWSER_CAPABILITY"] != "" || env["AO_BROWSER_CAPABILITY"] != "" {
+		t.Fatal("browser capability escaped into another server or the saved config")
+	}
+}
+
 func TestStartAndResumePassAOToolServersInThreadConfig(t *testing.T) {
 	servers := []ports.ChatMCPServerConfig{{
 		Name: "ao", Type: "stdio", Command: "/opt/ao/bin/ao", Args: []string{"mcp"},

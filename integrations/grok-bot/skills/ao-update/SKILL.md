@@ -224,11 +224,11 @@ The routine's prompt is: "Orchestrator Bot weekly update. Follow ao-update "Week
 5. `HASH_MISMATCH` or a failed step: say what was and wasn't updated, once per version and error, and note it in memory so later runs stay quiet until the version or the error changes.
 
 ## After an update
-Bot-side things a new version may change. Do each after every update, then save the memory note "Orchestrator Bot checks done for <version>".
+Bot-side things a new version may change. Do each after every update, then save the memory note "Orchestrator Bot checks done for <version>". A check that fails, such as an event webhook that can't be set: say so and don't save the note, so the next weekly run tries again.
 
 | Check | If so |
 |---|---|
-| A routine named **AO events to chat** exists and its prompt isn't `AO events to chat. Follow ao-event.` | Replace its prompt with that text (UpdateRoutine). The webhook URL and key stay, so nothing is pasted again |
+| A routine named **AO events to chat** exists | An earlier version made it, and Orchestrator on the computers may still send every session's events to it. If memory says "Live events: on", run ao-setup "Event webhook": it deletes the old routine once the new one is set. Otherwise delete it |
 | The **Orchestrator Bot updates** routine's prompt differs from "Weekly update run" | Replace it. Keep its schedule and whether it is on or paused |
 | Memory has no "Orchestrator Bot updates" note and the routine exists | On means auto, paused means off. Don't ask; say once that "notify" exists |
-| The **AO hosts** note has `via`, `base` or `header` fields | Run ao-setup "Install", "Connect" and "Find machines", then replace the note with the names from `ao hosts` |
+| The **AO hosts** note has no connector name | Run ao-setup "Connect" and "Find computers", then replace the note with the names from `host_list` |

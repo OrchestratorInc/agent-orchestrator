@@ -17,6 +17,9 @@ type AddInput struct {
 	Config             *domain.ProjectConfig `json:"config,omitempty"`
 	AsWorkspace        bool                  `json:"asWorkspace,omitempty"`
 	ClonePreparationID string                `json:"clonePreparationId,omitempty"`
+	// Repos, with no Path, creates a project whose root Orchestrator owns
+	// under its data folder, holding these repos (possibly none).
+	Repos []AddRepoInput `json:"repos,omitempty"`
 }
 
 // CloneInput is the body shape for POST /api/v1/projects/clone. The daemon

@@ -179,7 +179,8 @@ type BrowserPanelProps = {
 	session?: WorkspaceSession;
 	active: boolean;
 	poppedOut: boolean;
-	onTogglePopOut: (next: boolean) => void;
+	/** Maximize and back; without it (a page with no centre to fill) there is no button. */
+	onTogglePopOut?: (next: boolean) => void;
 	topbarHost?: HTMLElement | null;
 };
 
@@ -1261,7 +1262,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const annotationIdle = annotationState.count === 0 && !annotationState.hasDraft;
 	const annotationToolbar = (
 		<div className="browser-panel__toolbar browser-panel__toolbar--annotation">
-			<div className="browser-panel__annotation-actions browser-panel__annotation-actions--leading">
+			<div className="browser-panel__annotation-actions">
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button
@@ -1367,8 +1368,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		<div
 			className={cn(
 				"browser-panel flex h-full min-h-browser-min flex-col overflow-hidden border border-border bg-background",
-				poppedOut && "browser-panel--popped-out",
-				agentStatusLabel && "browser-panel--agent-active",
 			)}
 			data-browser-dock-target={poppedOut ? undefined : ""}
 			data-browser-native-page={active && navState.url ? "live" : "empty"}
@@ -1578,17 +1577,19 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						</DropdownMenuContent>
 					</DropdownMenu>
 				) : null}
-				<BrowserControlTooltip label={t(poppedOut ? "common.returnToPanel" : "common.maximize")}>
-					<Button
-						aria-label={t(poppedOut ? "common.returnToPanel" : "common.maximize")}
-						onClick={() => onTogglePopOut(!poppedOut)}
-						size="icon-sm"
-						type="button"
-						variant="quiet"
-					>
-						{poppedOut ? <Minimize2 aria-hidden="true" className="size-icon-md" /> : <Maximize2 aria-hidden="true" className="size-icon-md" />}
-					</Button>
-				</BrowserControlTooltip>
+				{onTogglePopOut ? (
+					<BrowserControlTooltip label={t(poppedOut ? "common.returnToPanel" : "common.maximize")}>
+						<Button
+							aria-label={t(poppedOut ? "common.returnToPanel" : "common.maximize")}
+							onClick={() => onTogglePopOut(!poppedOut)}
+							size="icon-sm"
+							type="button"
+							variant="quiet"
+						>
+							{poppedOut ? <Minimize2 aria-hidden="true" className="size-icon-md" /> : <Maximize2 aria-hidden="true" className="size-icon-md" />}
+						</Button>
+					</BrowserControlTooltip>
+				) : null}
 				<DropdownMenu
 					onOpenChange={(open) => {
 						setControlsOpen(open);
