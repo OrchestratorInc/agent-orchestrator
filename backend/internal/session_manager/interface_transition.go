@@ -314,6 +314,11 @@ func (m *Manager) launchInterfaceTransition(ctx context.Context, transition doma
 		// must not return while a Chat completion can still promote queued work;
 		// target preflight and provider cancellation happen asynchronously later.
 		m.waitForResumeToEnd(ctx, transition.SessionID)
+		if store, ok := m.store.(interfaceTransitionStore); ok {
+			if current, found, err := store.GetActiveSessionInterfaceTransition(ctx, transition.SessionID); err == nil && (!found || current.ID != transition.ID) {
+				return nil
+			}
+		}
 		if err := handoff.ArmChatHandoff(ctx, transition.SessionID, transition.Policy); err != nil {
 			finishErr := m.finishInterfaceTransition(transition.ID,
 				domain.SessionInterfaceTransitionFailed, "SOURCE_FENCE_FAILED", err.Error())

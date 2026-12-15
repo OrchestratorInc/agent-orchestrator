@@ -186,16 +186,7 @@ func TestAccountTransitionFencesTheChatAWakeIsStarting(t *testing.T) {
 		transition, err = manager.StartAccountTransition(context.Background(), "session-1", "acct-b", domain.SessionInterfaceTransitionDrain)
 		accepted <- err
 	}()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if _, active, _ := store.GetActiveSessionInterfaceTransition(context.Background(), "session-1"); active || len(chat.armed) > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the move never started")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	awaitMoveStarted(t, store, chat)
 	select {
 	case policy := <-chat.armed:
 		t.Fatalf("armed %s before the wake's controller existed", policy)
@@ -222,6 +213,53 @@ func TestAccountTransitionFencesTheChatAWakeIsStarting(t *testing.T) {
 	}
 	if accounts.boundTo("session-1") != "acct-b" {
 		t.Fatal("binding did not move to acct-b")
+	}
+}
+
+func awaitMoveStarted(t *testing.T, store *transitionStore, chat *transitionChat) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, active, _ := store.GetActiveSessionInterfaceTransition(context.Background(), "session-1"); active || len(chat.armed) > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the move never started")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestAccountTransitionCancelledBehindAWakeDoesNotFenceTheChat(t *testing.T) {
+	manager, store, _, chat, accounts, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+	if err := manager.beginAgentResume(context.Background(), "session-1"); err != nil {
+		t.Fatal(err)
+	}
+	accepted := make(chan error, 1)
+	go func() {
+		_, err := manager.StartAccountTransition(context.Background(), "session-1", "acct-b", domain.SessionInterfaceTransitionDrain)
+		accepted <- err
+	}()
+	awaitMoveStarted(t, store, chat)
+	if err := manager.CancelInterfaceTransition(context.Background(), "session-1"); err != nil {
+		t.Fatal(err)
+	}
+	manager.endAgentResume("session-1")
+	select {
+	case err := <-accepted:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the move never returned after the wake ended")
+	}
+	select {
+	case <-chat.armed:
+		t.Fatal("a cancelled move fenced the chat")
+	default:
+	}
+	if accounts.boundTo("session-1") != "device-claude" {
+		t.Fatal("a cancelled move changed the binding")
 	}
 }
 
