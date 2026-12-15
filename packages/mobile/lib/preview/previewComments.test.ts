@@ -100,6 +100,11 @@ describe("agentPageURL", () => {
 		expect(agentPageURL("http://192.168.1.4:3011/api/v1/sessions/s%201/preview/files/site/about%20us.html#team", files)).toBe("site/about us.html#team");
 		expect(agentPageURL("http://192.168.1.4:3011/api/v1/sessions/s%201/preview/artifacts/r.html", { ...files, url: "http://192.168.1.4:3011/api/v1/sessions/s%201/preview/artifacts/index.html", source: "artifact" })).toBe("r.html (session artifact)");
 	});
+	it("puts a proxied page back on its source's origin", () => {
+		const proxied = { url: "http://192.168.1.4:47100/", source: "url" as const, sourceUrl: "http://localhost:3000/app" };
+		expect(agentPageURL("http://192.168.1.4:47100/checkout?step=2#/pay", proxied)).toBe("http://localhost:3000/checkout?step=2#/pay");
+		expect(agentPageURL("http://192.168.1.4:47100//assets/docs", proxied)).toBe("http://localhost:3000//assets/docs");
+	});
 	it("leaves pages elsewhere as they are", () => {
 		expect(agentPageURL("https://example.com/", files)).toBe("https://example.com/");
 		expect(agentPageURL("http://192.168.1.4:3011/other", files)).toBe("http://192.168.1.4:3011/other");

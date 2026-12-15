@@ -125,7 +125,11 @@ export function agentPageURL(viewed: string, preview: PreviewPageSource | null |
 	if (preview.source === "url") {
 		if (!preview.sourceUrl) return viewed;
 		try {
-			return new URL(`${page.pathname}${page.search}${page.hash}`, new URL(preview.sourceUrl).origin).href;
+			const source = new URL(new URL(preview.sourceUrl).origin);
+			source.pathname = page.pathname;
+			source.search = page.search;
+			source.hash = page.hash;
+			return source.href;
 		} catch {
 			return viewed;
 		}
