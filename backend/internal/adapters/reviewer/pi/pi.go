@@ -2,6 +2,7 @@
 package pi
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	_ "embed"
@@ -218,8 +219,9 @@ var defaultKeys = []string{"defaultProvider", "defaultModel"}
 // keys to their value, so cleanup can tell inherited content from a local
 // replacement.
 type seedMarker struct {
-	Files    map[string]string `json:"files"`
-	Defaults map[string]string `json:"defaults"`
+	Files     map[string]string `json:"files"`
+	Providers map[string]string `json:"providers"`
+	Defaults  map[string]string `json:"defaults"`
 }
 
 func contentHash(data []byte) string {
@@ -257,7 +259,10 @@ func seedHostConfig(ctx context.Context, configRoot, hostDir string) (err error)
 	}
 	// Provenance is committed even when a later step fails, so a copy made
 	// before the failure is still recognised as inherited on retry.
-	next := seedMarker{Files: maps.Clone(prev.Files), Defaults: maps.Clone(prev.Defaults)}
+	next := seedMarker{Files: maps.Clone(prev.Files), Providers: maps.Clone(prev.Providers), Defaults: maps.Clone(prev.Defaults)}
+	if next.Providers == nil {
+		next.Providers = map[string]string{}
+	}
 	if next.Files == nil {
 		next.Files = map[string]string{}
 	}
@@ -273,7 +278,12 @@ func seedHostConfig(ctx context.Context, configRoot, hostDir string) (err error)
 			err = mErr
 		}
 	}()
-	for _, name := range []string{"auth.json", "models.json"} {
+	providers, err := syncAuth(filepath.Join(hostDir, "auth.json"), filepath.Join(dstDir, "auth.json"), prev.Providers)
+	if err != nil {
+		return err
+	}
+	next.Providers = providers
+	for _, name := range []string{"models.json"} {
 		dst := filepath.Join(dstDir, name)
 		data, err := os.ReadFile(filepath.Join(hostDir, name)) //nolint:gosec // fixed filenames under the host Pi config dir
 		if errors.Is(err, os.ErrNotExist) {
@@ -367,4 +377,69 @@ func syncDefaultModel(hostDir, dstDir string, prevSeeded map[string]string) (map
 		return nil, err
 	}
 	return seeded, hookutil.AtomicWriteFile(dstPath, out, 0o600)
+}
+
+// syncAuth merges the host's auth.json providers into the reviewer's own file.
+// Host entries win per provider; providers the reviewer signed into itself are
+// kept, and a previously inherited provider is dropped only when the host no
+// longer has it and the reviewer's entry is still the inherited one. It returns
+// the inherited providers with content hashes.
+func syncAuth(hostPath, dstPath string, prev map[string]string) (map[string]string, error) {
+	host, err := readAuthEntries(hostPath)
+	if err != nil {
+		return nil, err
+	}
+	local, err := readAuthEntries(dstPath)
+	if err != nil {
+		return nil, err
+	}
+	for name, want := range prev {
+		if _, still := host[name]; !still && entryHash(local[name]) == want {
+			delete(local, name)
+		}
+	}
+	inherited := map[string]string{}
+	for name, raw := range host {
+		local[name] = raw
+		inherited[name] = entryHash(raw)
+	}
+	if len(local) == 0 {
+		if rmErr := os.Remove(dstPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			return nil, rmErr
+		}
+		return inherited, nil
+	}
+	out, err := json.Marshal(local)
+	if err != nil {
+		return nil, err
+	}
+	return inherited, hookutil.AtomicWriteFile(dstPath, out, 0o600)
+}
+
+// readAuthEntries returns the provider entries of an auth.json; a missing or
+// unparsable file yields none.
+func readAuthEntries(path string) (map[string]json.RawMessage, error) {
+	raw, err := os.ReadFile(path) //nolint:gosec // fixed auth.json under the host or reviewer Pi dir
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]json.RawMessage{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	entries := map[string]json.RawMessage{}
+	if json.Unmarshal(raw, &entries) != nil || entries == nil {
+		return map[string]json.RawMessage{}, nil
+	}
+	return entries, nil
+}
+
+func entryHash(raw json.RawMessage) string {
+	if raw == nil {
+		return ""
+	}
+	var buf bytes.Buffer
+	if json.Compact(&buf, raw) != nil {
+		return contentHash(raw)
+	}
+	return contentHash(buf.Bytes())
 }

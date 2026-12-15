@@ -519,3 +519,36 @@ func TestReviewCommandRecoversProvenanceAfterPartialSeedFailure(t *testing.T) {
 		t.Fatalf("inherited copy survived host deletion: %v", err)
 	}
 }
+
+func TestReviewCommandRestoreKeepsReviewerLocalProviderWhenHostFileExists(t *testing.T) {
+	host := piHost(t, map[string]string{"auth.json": `{"a":{"key":"host"}}`})
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "auth.json")
+	if err := os.WriteFile(dst, []byte(`{"a":{"key":"host"},"b":{"key":"local"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := testReviewer("").ReviewRestoreCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]map[string]string
+	raw, _ := os.ReadFile(dst)
+	if err := json.Unmarshal(raw, &got); err != nil || got["a"]["key"] != "host" || got["b"]["key"] != "local" {
+		t.Fatalf("auth.json = %s", raw)
+	}
+	// Host drops A: the unchanged inherited A goes, local B stays.
+	if err := os.WriteFile(filepath.Join(host, "auth.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := testReviewer("").ReviewRestoreCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = os.ReadFile(dst)
+	if strings.Contains(string(raw), `"a"`) || !strings.Contains(string(raw), `"b"`) {
+		t.Fatalf("auth.json after host drop = %s", raw)
+	}
+}
