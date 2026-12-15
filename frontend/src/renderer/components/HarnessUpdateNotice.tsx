@@ -267,11 +267,16 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 			|| isActiveInstallJob(jobs.data?.find((job) => job.target === agentId))) return [];
 		return [{ agentId, advisory, methodId: method.id }];
 	}) : [];
+	// Only one stack opens at a time, so the two never outgrow the panel together.
+	const openStack = (place: "local" | "cloud") => {
+		setExpanded(place === "local");
+		setCloudExpanded(place === "cloud");
+	};
 	const runAllUpdates = async (targets: typeof updateAllTargets, skipped: Array<{ agentId: AgentId; count: number }>) => {
 		if (updateAllInFlight.current) return;
 		updateAllInFlight.current = true;
 		setStartingAll(true);
-		setExpanded(true);
+		openStack("local");
 		setUpdateAllSummary(null);
 		let started = 0;
 		try {
@@ -306,7 +311,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	};
 	// AO Cloud's side only saves a release, so it never waits on a session.
 	const startAllCloudUpdates = () => {
-		setCloudExpanded(true);
+		openStack("cloud");
 		for (const target of cloudUpdateAllTargets) void startCloudUpdate(target.agentId, target.details);
 	};
 
@@ -385,10 +390,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 				: details.actionable ? <Button size="sm" className="min-w-20" onClick={() => void startCloudUpdate(agentId, details)}>{t(error ? "settings.harness.retryUpdate" : "settings.harness.update")}</Button>
 				: <Button size="sm" variant="secondary" onClick={() => openCloudHarness(agentId)}>{t("settings.harness.viewDetails")}</Button>}
 			</div>
-			{error && !busy ? <div className="mt-2 flex flex-col items-start gap-1.5">
-				<p role="alert" className="line-clamp-3 break-words text-caption text-error">{error}</p>
-				{details.actionable ? <Button type="button" size="sm" variant="secondary" onClick={() => openCloudHarness(agentId)}>{t("settings.harness.viewDetails")}</Button> : null}
-			</div> : null}
+			{error && !busy ? <p role="alert" className="mt-2 break-words text-caption text-error">{error}</p> : null}
 		</SwipeCard>;
 	};
 	const updatedItem = (place: "local" | "cloud", agentId: AgentId, version: string) => <SwipeCard key={`updated:${place}:${agentId}`} variant="card" label={agentLabel(agentId)} role="status"
@@ -421,7 +423,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		help={updateAllSummary && !startingAll ? updateAllSummary : help}
 		footer={<>
 			{/* The list toggle keeps one place, opposite Update all, whichever way it points. */}
-			{stackToggle(isExpanded, updates.length, stackId, () => setExpanded(!isExpanded))}
+			{stackToggle(isExpanded, updates.length, stackId, () => isExpanded ? setExpanded(false) : openStack("local"))}
 			<span className="flex-1" />
 			{updateAllButton}
 		</>}>
@@ -433,7 +435,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		title={t("settings.harness.cloud.updateStackTitle", { count: cloudUpdates.length })}
 		help={cloudHelp}
 		footer={<>
-			{stackToggle(isCloudExpanded, cloudUpdates.length, cloudStackId, () => setCloudExpanded(!isCloudExpanded))}
+			{stackToggle(isCloudExpanded, cloudUpdates.length, cloudStackId, () => isCloudExpanded ? setCloudExpanded(false) : openStack("cloud"))}
 			<span className="flex-1" />
 			<Button type="button" size="sm" className="min-w-20 shrink-0" disabled={cloudUpdateAllTargets.length === 0} onClick={startAllCloudUpdates}>{t("settings.harness.updateAll")}</Button>
 		</>}>
@@ -480,7 +482,7 @@ function UpdateStackRows({ id, expanded, children }: { id: string; expanded: boo
 		className={cn("-mx-3 overflow-hidden transition-[height,opacity] duration-moderate ease-out [interpolate-size:allow-keywords] motion-reduce:transition-none",
 			expanded ? "h-auto opacity-100" : "h-0 opacity-0")}>
 		<div id={id} ref={ref} onScroll={updateCue}
-			className={cn("mt-2 max-h-[min(280px,calc(100dvh-240px))] divide-y divide-(--color-border-overlay) overflow-x-hidden overflow-y-auto overscroll-contain border-y border-(--color-border-overlay)",
+			className={cn("mt-2 max-h-[min(280px,calc(100dvh-360px))] divide-y divide-(--color-border-overlay) overflow-x-hidden overflow-y-auto overscroll-contain border-y border-(--color-border-overlay)",
 				overflows && "[mask-image:linear-gradient(to_bottom,black_calc(100%-32px),transparent)]")}>
 			{children}
 		</div>

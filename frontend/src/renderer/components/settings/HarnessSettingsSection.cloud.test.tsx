@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
@@ -23,7 +23,8 @@ vi.mock("./harness/harness-ui", async (importOriginal) => {
 	return { ...actual, useWideLayout: () => layout.wide };
 });
 vi.mock("../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: true, localEnabled: true, client: "", loading: false }) }));
-vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1" }, isLoading: false, error: null, ready: true }) }));
+const activeOrg = vi.hoisted(() => ({ id: "org-1" }));
+vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: activeOrg.id }, isLoading: false, error: null, ready: true }) }));
 // The signed-in person's saved credentials (GET /me/providers), as the hook would return them.
 const providerConnections = vi.hoisted(() => ({ value: [] as Array<{ id: string; provider: string; label: string; validationState: string; config?: Record<string, unknown> }> }));
 vi.mock("../../hooks/useProviderConnections", async (importOriginal) => {
@@ -95,7 +96,7 @@ function mockLocal(status: { codex: "current" | "behind_latest"; claude?: "curre
 
 function renderSection() {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	return render(<QueryClientProvider client={client}><TooltipProvider><HarnessSettingsSection /></TooltipProvider></QueryClientProvider>);
+	return render(<QueryClientProvider client={client}><TooltipProvider delayDuration={0}><HarnessSettingsSection /></TooltipProvider></QueryClientProvider>);
 }
 
 async function openHarness(agentId: string): Promise<HTMLElement> {
@@ -166,6 +167,7 @@ describe("AO Cloud on the Local view", () => {
 describe("AO Cloud updates on the Cloud view", () => {
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
+		activeOrg.id = "org-1";
 		providerConnections.value = [];
 		layout.wide = false;
 	});
@@ -195,6 +197,47 @@ describe("AO Cloud updates on the Cloud view", () => {
 		await userEvent.click(within(card).getByRole("button", { name: "Update" }));
 		expect(await within(card).findByRole("alert")).toHaveTextContent("Cloud is unreachable");
 		expect(within(card).getByRole("button", { name: "Retry update" })).toBeInTheDocument();
+	});
+
+	it("says nothing about Latest when Cloud could not check for a newer release", async () => {
+		const unchecked = cloudHarnessEntry("codex", { current: "0.165.0", editable: true });
+		unchecked.advisory = { ...unchecked.advisory, status: "unknown", latestVersion: undefined };
+		cloud.value = cloudHarnessVersions({ editable: true, agents: [unchecked] });
+		await renderCloudView();
+		const card = cloudInstallation(await openHarness("codex"));
+		expect(card).toHaveTextContent("v0.165.0");
+		expect(card).not.toHaveTextContent("Latest");
+		expect(within(card).queryByRole("button", { name: "Update" })).toBeNull();
+	});
+
+	it("tells screen readers which harness failed to install on Cloud", async () => {
+		cloud.value = cloudHarnessVersions({ editable: true, agents: [cloudHarnessEntry("codex", {
+			current: "0.167.0", tested: "0.165.0", editable: true, failed: { error: "integrity mismatch" },
+		})] });
+		await renderCloudView();
+		const listRow = await waitFor(() => document.querySelector<HTMLElement>('button[data-agent="codex"]')!);
+		expect(listRow).toHaveAccessibleDescription("Not connected Update failed");
+	});
+
+	it("drops an update result from the organization the person has left", async () => {
+		let finish: (result: { error?: string }) => void = () => undefined;
+		cloud.value = cloudHarnessVersions({ editable: true, agents: [cloudHarnessEntry("codex", { current: "0.165.0", latest: "0.167.0", editable: true })] }, {
+			startUpdate: vi.fn(() => new Promise<{ error?: string }>((resolve) => { finish = resolve; })),
+		});
+		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const content = () => <QueryClientProvider client={client}><TooltipProvider><CloudHarnessContent search="" /></TooltipProvider></QueryClientProvider>;
+		const view = render(content());
+		const card = cloudInstallation(await openHarness("codex"));
+		await userEvent.click(within(card).getByRole("button", { name: "Update" }));
+		expect(within(card).getByRole("button", { name: /Updating/ })).toBeDisabled();
+
+		activeOrg.id = "org-2";
+		view.rerender(content());
+		const nextCard = cloudInstallation(await openHarness("codex"));
+		await act(async () => finish({ error: "org-1 could not save the version" }));
+		expect(within(nextCard).queryByRole("alert")).toBeNull();
+		expect(within(nextCard).getByRole("button", { name: "Update" })).toBeEnabled();
 	});
 
 	it("keeps a failed return to the AO-tested version apart from an update", async () => {

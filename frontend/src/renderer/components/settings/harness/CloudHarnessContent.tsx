@@ -39,7 +39,7 @@ export function CloudHarnessContent({ focusAgentId, search, onDetailChange }: { 
 	if (connections.isPending) return null;
 	return <>
 		{/* Mounted once connections are known, so the layout measures its width on mount. */}
-		<CloudHarnessPages connections={connections.data} focusAgentId={focusAgentId} onDetailChange={onDetailChange} orgId={org.id} search={search} />
+		<CloudHarnessPages key={org.id} connections={connections.data} focusAgentId={focusAgentId} onDetailChange={onDetailChange} orgId={org.id} search={search} />
 		{hasSavedGitHubToken(connections.data) ? <div className="mt-3 shrink-0 border-t border-border px-3 pt-3"><SavedGitHubTokenRow /></div> : null}
 	</>;
 }
@@ -212,10 +212,15 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 						const statusId = `cloud-harness-list-status-${agentId}`;
 						const cloudSide = cloudState(agentId);
 						const latest = cloudSide?.details?.actionable ? cloudSide.details.latestVersion : undefined;
+						const updateStatusId = `cloud-harness-list-update-${agentId}`;
+						const updateStatus = cloudSide?.pending ? t("settings.harness.updating")
+							: latest ? t("settings.harness.versionAvailable", { version: versionLabel(latest) })
+							: cloudNeedsAttention(cloudSide) ? t("settings.harness.cloud.updateFailed")
+							: undefined;
 						return <Pressable key={agentId}
 							aria-label={t("settings.harness.openDetails", { agent: agentLabel(agentId) })}
 							// The receding avatar is visual only; its words reach screen readers here.
-							aria-describedby={statusId}
+							aria-describedby={updateStatus ? `${statusId} ${updateStatusId}` : statusId}
 							aria-current={current ? "true" : undefined}
 							className={cn(
 								"flex w-full items-center gap-3",
@@ -228,6 +233,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 							onClick={() => openDetail(agentId)}
 						>
 							<span id={statusId} className="sr-only">{t(loggedIn ? "settings.harness.loggedIn" : onEndpoint ? "settings.harness.cloudEndpointReady" : "settings.harness.cloudNotConnected")}</span>
+							{updateStatus ? <span id={updateStatusId} className="sr-only">{updateStatus}</span> : null}
 							{/* Harnesses with no Cloud login or endpoint stay in place but recede, like uninstalled local ones. */}
 							<AgentAvatar className={cn("shrink-0", split ? "size-5" : "size-6", !connected && "opacity-45 grayscale")} decorative provider={agentId} />
 							<span className={cn("min-w-0 flex-1 truncate text-sm", connected || current ? "text-settings-label" : "text-settings-muted")}>{agentLabel(agentId)}</span>
