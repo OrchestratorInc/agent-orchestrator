@@ -909,7 +909,15 @@ func (c *conversation) expandModelVariant(options []SessionOption) []SessionOpti
 			if offered, _ := c.configOptionOffers("model", base); offered {
 				options[i].Value = base
 				options[i].Name = ""
-				options = append(options, c.variantOptionFor(variant))
+				// A required explicit option for the same control outranks the suffix;
+				// an optional one may be rejected, so the suffix stays as the fallback.
+				variant = c.variantOptionFor(variant)
+				explicit := slices.ContainsFunc(options, func(o SessionOption) bool {
+					return o.ID == variant.ID && o.Value != "" && !o.Optional
+				})
+				if !explicit {
+					options = append(options, variant)
+				}
 			}
 		}
 		break

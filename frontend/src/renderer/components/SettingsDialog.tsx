@@ -33,6 +33,7 @@ import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { useAppShortcut } from "../hooks/useAppShortcut";
 import { type GlobalSettingsSection, type HarnessDiagnosticsRequest, type ProjectSettingsSection, type SettingsModal, useUiStore } from "../stores/ui-store";
 import { cn } from "../lib/utils";
+import { modelFilterTakesEscape } from "./settings/harness/modelFilterEscape";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogOverlay, DialogTitle, settingsDialogBodyClass, settingsDialogContentClass, settingsDialogHeaderClass } from "./ui/dialog";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { Button } from "./ui/button";
@@ -618,6 +619,8 @@ function ActiveSettingsBridge({
 			const focused = document.activeElement instanceof Element ? document.activeElement : null;
 			const popup = '[role="menu"], [role="listbox"], [role="dialog"], [data-radix-popper-content-wrapper]';
 			if ([target, focused].some((element) => element?.closest(popup))) return;
+			// A focused Models filter with text clears itself first, ahead of the rail search.
+			if (modelFilterTakesEscape(target, event.repeat)) return;
 			// A rail search query goes first, wherever focus is; the next Escape closes Settings.
 			if (activeRef.current?.searchQuery) {
 				event.preventDefault();

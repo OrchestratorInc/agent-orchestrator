@@ -2891,3 +2891,33 @@ func switchAndSend(ctx context.Context, h *harness, id domain.SessionID, request
 	result, err := h.svc.SwitchProviderAndSend(ctx, id, request, msg)
 	return result.Turn, result.Switched, err
 }
+
+type recordingTargetEnv struct {
+	harnesses []domain.AgentHarness
+}
+
+func (r *recordingTargetEnv) PrepareChatEnvForHarness(_ context.Context, _ domain.SessionID, harness domain.AgentHarness, _ domain.SessionControllerOwner) (map[string]string, error) {
+	r.harnesses = append(r.harnesses, harness)
+	return map[string]string{"TARGET_RUNTIME_ENV": string(harness)}, nil
+}
+
+// A switch's target is launched with the env its own agent's policy builds, not
+// the source agent's, or an agent signed in through AO (Claude Code's saved
+// setup token) reads as signed out and the switch fails as CHAT_DRIVER_UNAVAILABLE.
+func TestProviderSwitchLaunchesTheTargetWithItsOwnEnv(t *testing.T) {
+	h, _, driver := newEditHarnessWithControllerEnv(t, false,
+		func(context.Context, domain.SessionControllerOwner) (map[string]string, error) {
+			return map[string]string{"SOURCE_POLICY_ENV": "codex"}, nil
+		})
+	h.svc.SetTargetEnvPreparer(&recordingTargetEnv{})
+
+	if err := h.svc.SwitchProvider(context.Background(), testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "switch-env",
+	}); err != nil {
+		t.Fatalf("SwitchProvider: %v", err)
+	}
+	env := lastStart(driver).Env
+	if env["TARGET_RUNTIME_ENV"] != string(domain.HarnessClaudeCode) || env["SOURCE_POLICY_ENV"] != "" {
+		t.Fatalf("target env = %v, want the target's own env and none of the source's", env)
+	}
+}

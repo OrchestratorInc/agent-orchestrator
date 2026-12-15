@@ -57,11 +57,13 @@ type VersionProbe func(ctx context.Context, bin string) error
 
 // Config describes the small provider-specific portion of a native ACP binding.
 type Config struct {
-	Harness           domain.AgentHarness
-	Capabilities      ports.ChatCapabilities
-	Configure         Configure
-	SessionMode       func(ports.PermissionMode) string
-	SessionOptions    func(ports.ChatTurnSettings) []acpdriver.SessionOption
+	Harness        domain.AgentHarness
+	Capabilities   ports.ChatCapabilities
+	Configure      Configure
+	SessionMode    func(ports.PermissionMode) string
+	SessionOptions func(ports.ChatTurnSettings) []acpdriver.SessionOption
+	// SplitModelVariant: see acpdriver.Config.
+	SplitModelVariant func(model string) (string, acpdriver.SessionOption, bool)
 	PromptFailureCode func(error) domain.ConversationFailureCode
 	// LaunchSessionOptions, RequireAdvertisedOptions, and
 	// CloseSessionBeforeReload: see acpdriver.Config.
@@ -218,6 +220,7 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		},
 		SessionMode:                  cfg.SessionMode,
 		SessionOptions:               cfg.SessionOptions,
+		SplitModelVariant:            cfg.SplitModelVariant,
 		PromptFailureCode:            cfg.PromptFailureCode,
 		LaunchSessionOptions:         cfg.LaunchSessionOptions,
 		RequireAdvertisedOptions:     cfg.RequireAdvertisedOptions,

@@ -36,6 +36,19 @@ func (s *Service) SetAgentChoiceRecorder(recorder AgentChoiceRecorder) {
 	s.agentChoices = recorder
 }
 
+// TargetEnvPreparer builds the launch environment of a chat as the given agent
+// would start it: that agent's endpoint and credential policy, then its own
+// runtime environment (an AO-saved Claude setup token). A switch needs it
+// because the source's prepared environment follows the source agent's policy.
+type TargetEnvPreparer interface {
+	PrepareChatEnvForHarness(context.Context, domain.SessionID, domain.AgentHarness, domain.SessionControllerOwner) (map[string]string, error)
+}
+
+// SetTargetEnvPreparer gives the service where to build a switch target's env.
+func (s *Service) SetTargetEnvPreparer(preparer TargetEnvPreparer) {
+	s.targetEnv = preparer
+}
+
 type providerSwitchActivityDetail struct {
 	Event         string              `json:"event"`
 	SourceHarness domain.AgentHarness `json:"sourceHarness"`
@@ -724,6 +737,11 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	// The source may have been rejoined after a daemon restart. The target is a
 	// new provider with no host to rejoin, so it must be allowed to start one.
 	targetCfg.ReconnectOnly = false
+	// The prepared env follows the source agent's endpoint and credential
+	// policy. Without the target's own, an agent signed in through AO (Claude
+	// Code's saved setup token) reads as signed out and the start fails as an
+	// unavailable driver.
+	s.useTargetEnv(id, &targetCfg)
 	targetCfg.ProviderSwitch = &domain.ChatProviderSwitch{
 		ConversationID: conversation.ID, SourceBranchID: activeBranch.ID,
 		SourceSequence: conversation.LatestSequence, Bootstrap: handoffNote,
@@ -864,5 +882,18 @@ func (s *Service) adoptTargetsLiveModel(ctx context.Context, id domain.SessionID
 			s.log.Warn("save the switch target's own model", "session", id, "error", err)
 		}
 		return
+	}
+}
+
+// useTargetEnv makes the target's launch env come from the target agent's own
+// policy instead of the source's. It replaces, never wraps, the saved
+// preparation, so repeated switches do not stack layers.
+func (s *Service) useTargetEnv(id domain.SessionID, cfg *StartConfig) {
+	if s.targetEnv == nil || cfg.PrepareControllerEnv == nil {
+		return
+	}
+	preparer, harness := s.targetEnv, cfg.Harness
+	cfg.PrepareControllerEnv = func(ctx context.Context, owner domain.SessionControllerOwner) (map[string]string, error) {
+		return preparer.PrepareChatEnvForHarness(ctx, id, harness, owner)
 	}
 }
