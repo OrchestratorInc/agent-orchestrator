@@ -31,7 +31,7 @@ vi.mock("./haptics", () => ({ haptics: { tap: vi.fn() } }));
 vi.mock("./icons", () => ({ Feather: "Feather" }));
 vi.mock("./ThemeProvider", () => ({ useTheme: () => ({}), useThemedStyles: () => ({}) }));
 vi.mock("./tokens", () => ({ fontScaleCap: {}, iconSize: {}, space: {}, type: {} }));
-vi.mock("./ui", () => ({ EmptyState: "EmptyState" }));
+vi.mock("./ui", () => ({ Button: "Button", EmptyState: "EmptyState" }));
 vi.mock("./useHeaderOverlap", () => ({ useGlassBarInset: () => 0 }));
 
 import { ArtifactMedia } from "./ArtifactMedia";
@@ -46,8 +46,8 @@ afterEach(() => {
 	platform.OS = "ios";
 });
 
-function element(props: { active: boolean; uri?: string; renew?: () => void }) {
-	return createElement(ArtifactMedia, { source: { uri: props.uri ?? "https://signed/old/clip.mp4" }, kind: "video", active: props.active, name: "clip.mp4", label: "MP4 file", renew: props.renew });
+function element(props: { active: boolean; uri?: string; renew?: () => void; retry?: () => void }) {
+	return createElement(ArtifactMedia, { source: { uri: props.uri ?? "https://signed/old/clip.mp4" }, kind: "video", active: props.active, name: "clip.mp4", label: "MP4 file", renew: props.renew, retry: props.retry });
 }
 
 function render(props: Parameters<typeof element>[0]) {
@@ -92,6 +92,16 @@ describe("ArtifactMedia", () => {
 		player.status = "error";
 		const root = render({ active: true });
 		expect(titles(root)).toEqual(["This video can't play on the phone"]);
+	});
+
+	it("offers Try again on a failed load when the page can load the file again", () => {
+		const retry = vi.fn();
+		player.status = "error";
+		const root = render({ active: true, retry });
+		const action = root.root.find((node) => (node.type as unknown) === "EmptyState").props.action as { props: { title: string; onPress: () => void } };
+		expect(action.props.title).toBe("Try again");
+		action.props.onPress();
+		expect(retry).toHaveBeenCalledTimes(1);
 	});
 
 	it("draws its own controls on iOS, where the platform player's never came up", () => {

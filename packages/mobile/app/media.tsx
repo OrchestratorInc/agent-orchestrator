@@ -1,5 +1,5 @@
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { ActivityIndicator, Platform, StyleSheet, View } from "react-native";
 import { ArtifactMedia } from "../lib/ArtifactMedia";
 import { backOr } from "../lib/backNavigation";
@@ -32,6 +32,8 @@ function MediaViewerPage() {
 	const loadable = Boolean(path && isMediaPath(path));
 	const { uri, headers, available } = useRenderSource(loadable && path ? path : "");
 	const source = useMemo(() => (uri ? { uri, headers } : undefined), [uri, headers]);
+	// "Try again" after a failed load remounts the player, which loads the file afresh.
+	const [attempt, setAttempt] = useState(0);
 	const headerItems = useMemo(() => Platform.OS === "ios" ? (
 		<Stack.Toolbar placement="right">
 			<Stack.Toolbar.Button icon={toolbarIcon("close")} accessibilityLabel="Close" onPress={() => backOr(router)} />
@@ -41,7 +43,7 @@ function MediaViewerPage() {
 	if (!loadable) body = <View style={styles.center}><EmptyState icon="warning" title="This video can't be shown" message="Open it again from its conversation." /></View>;
 	else if (!available) body = <View style={styles.center}><EmptyState icon="offline" title="Not connected" message="Connect to the machine this conversation runs on to watch it." /></View>;
 	else if (!source) body = <View style={[styles.center, styles.centered]}><ActivityIndicator color={t.accent} /></View>;
-	else body = <ArtifactMedia source={source} kind="video" active name={pageTitle} label={details || pageTitle} hint="Watch it in this conversation on your computer." />;
+	else body = <ArtifactMedia key={attempt} retry={() => setAttempt((n) => n + 1)} source={source} kind="video" active name={pageTitle} label={details || pageTitle} hint="Watch it in this conversation on your computer." />;
 	return (
 		<>
 			<Stack.Screen options={{ title: pageTitle }} />
