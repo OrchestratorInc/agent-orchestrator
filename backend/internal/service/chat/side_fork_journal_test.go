@@ -2,7 +2,6 @@ package chat
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -67,36 +66,13 @@ func TestReturnedForkSurvivesDaemonCrashForCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.sides.retryCleanup()
+	svc.sides.retryCleanup()
 	if len(parent.deleted) != 1 || parent.deleted[0] != "returned-child" {
-		t.Fatalf("recovered deletion: %v", parent.deleted)
+		t.Fatalf("a failed delete must be tried once: %v", parent.deleted)
 	}
 	files, err := filepath.Glob(filepath.Join(dir, "side-forks", "*.json"))
-	if err != nil || len(files) != 1 {
-		t.Fatalf("failed cleanup lost record: %v %v", files, err)
-	}
-	// A second crash may recover the pending cleanup through Electron's JSON snapshot.
-	body, err := json.Marshal(svc.sides.store.(*memorySideStore).export("launch"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var records []SideRecoveryRecord
-	if err := json.Unmarshal(body, &records); err != nil {
-		t.Fatal(err)
-	}
-	recovered := newMemorySideStore()
-	_, _ = recovered.ClaimSideLaunch(t.Context(), "launch", time.Now())
-	if _, err := recovered.recover("launch", records, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	items, err := recovered.SideProviderCleanupPending(t.Context())
-	if err != nil || len(items) != 1 || items[0].Harness != domain.HarnessClaudeCode || items[0].ForkID != "returned-child" {
-		t.Fatalf("second daemon cleanup: %v %v", items, err)
-	}
-	parent.deleteErr = nil
-	svc.sides.retryCleanup()
-	files, err = filepath.Glob(filepath.Join(dir, "side-forks", "*.json"))
-	if err != nil || len(files) != 0 || len(parent.deleted) != 2 {
-		t.Fatalf("cleanup did not settle: files=%v deleted=%v error=%v", files, parent.deleted, err)
+	if err != nil || len(files) != 0 {
+		t.Fatalf("cleanup did not settle: files=%v error=%v", files, err)
 	}
 	store := svc.sides.store.(*memorySideStore)
 	if !store.closed["side"] {
@@ -188,5 +164,23 @@ func TestFailedForkCleanupDoesNotExportDuplicateOrDeletedChild(t *testing.T) {
 	records = store.export("launch")
 	if len(records) != 1 || records[0].ProviderForkID != "" {
 		t.Fatalf("deleted child exported: %v", records)
+	}
+}
+
+func TestTimedOutForkDeleteStillDropsRecord(t *testing.T) {
+	dir := t.TempDir()
+	svc := New(Options{DataDir: dir, AppRunID: "launch"})
+	side := domain.SideConversation{MainConversationID: "main", ID: "side", AppRunID: "launch", SessionID: "parent", ProviderHostID: "btw-launch-side", Harness: domain.HarnessClaudeCode}
+	if err := svc.sides.writeForkRecord(t.Context(), side, "child", false); err != nil {
+		t.Fatal(err)
+	}
+	parent := &sideCleanupTestConversation{deleteErr: context.DeadlineExceeded}
+	svc.controllers["parent"] = &Controller{conv: parent, harness: domain.HarnessClaudeCode}
+	expired, cancel := context.WithCancel(t.Context())
+	cancel()
+	svc.sides.deleteRegisteredForkOnce(expired, side, "child")
+	files, err := filepath.Glob(filepath.Join(dir, "side-forks", "*.json"))
+	if err != nil || len(parent.deleted) != 1 || len(files) != 0 {
+		t.Fatalf("deleted=%v files=%v err=%v", parent.deleted, files, err)
 	}
 }

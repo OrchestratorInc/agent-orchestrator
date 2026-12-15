@@ -25,6 +25,7 @@ type browserRequestCapture struct {
 	annotationsUnavailable bool
 	annotationsIgnored     bool
 	statusPath             string
+	statusRunsOn           string
 	profileResult          string
 	actions                []string
 	loginCandidates        bool
@@ -38,7 +39,7 @@ func browserCLIServer(t *testing.T, capture *browserRequestCapture) *httptest.Se
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/browser/status" {
 			capture.statusPath = r.URL.RequestURI()
-			_, _ = io.WriteString(w, `{"sessionId":"ao-1","connected":true,"transport":"electron-webcontents-debugger"}`)
+			_, _ = io.WriteString(w, `{"sessionId":"ao-1","connected":true,"transport":"electron-webcontents-debugger","runsOn":"`+capture.statusRunsOn+`"}`)
 			return
 		}
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/browser/commands" {
@@ -138,6 +139,24 @@ func TestBrowserStatusAndSnapshot(t *testing.T) {
 		!strings.Contains(out, "<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>") ||
 		!strings.Contains(out, "<<<END UNTRUSTED EXTERNAL CONTENT>>>") {
 		t.Fatalf("get text err=%v stderr=%s stdout=%s", err, errOut, out)
+	}
+}
+
+func TestBrowserStatusPrintsRunsOn(t *testing.T) {
+	setBrowserIdentity(t)
+	cfg := setConfigEnv(t)
+	capture := &browserRequestCapture{statusRunsOn: "MacBook Pro"}
+	srv := browserCLIServer(t, capture)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	out, errOut, err := executeCLI(t, deps, "browser", "status")
+	if err != nil || !strings.Contains(out, "Browser runtime: connected (electron-webcontents-debugger, runs on MacBook Pro)") {
+		t.Fatalf("status err=%v stderr=%s stdout=%s", err, errOut, out)
+	}
+	out, _, err = executeCLI(t, deps, "browser", "status", "--json")
+	if err != nil || !strings.Contains(out, `"runsOn": "MacBook Pro"`) {
+		t.Fatalf("status json err=%v stdout=%s", err, out)
 	}
 }
 

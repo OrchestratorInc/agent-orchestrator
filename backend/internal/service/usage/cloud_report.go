@@ -81,11 +81,20 @@ func cloudEvent(snapshot *pricing.Snapshot, hour domain.CloudUsageHour) domain.U
 // (OpenRouter, OpenCode) is priced as the one provider whose catalog has the
 // model, if exactly one does.
 func cloudProvider(snapshot *pricing.Snapshot, upstream, model string) (domain.UsageProviderID, string) {
-	switch strings.ToLower(strings.TrimSpace(upstream)) {
+	normalizedUpstream := strings.ToLower(strings.TrimSpace(upstream))
+	switch normalizedUpstream {
 	case "anthropic":
 		return domain.UsageProviderAnthropic, "anthropic"
 	case "openai", "chatgpt":
 		return domain.UsageProviderOpenAI, "openai"
+	}
+	// agy's Cloud Code calls go to Google's API whatever the model. Its Gemini
+	// models are priced from the Gemini catalog, which ProviderForModel never
+	// searches (it is not a required catalog); its Claude and GPT models fall
+	// through to ProviderForModel, as the local agy reader bills them by model.
+	if (normalizedUpstream == "google" || normalizedUpstream == "gemini") &&
+		strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "gemini-") {
+		return "", "gemini"
 	}
 	billing := snapshot.ProviderForModel(model)
 	switch billing {

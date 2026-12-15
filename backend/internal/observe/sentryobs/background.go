@@ -2,10 +2,11 @@ package sentryobs
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"regexp"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/getsentry/sentry-go"
 
@@ -27,6 +28,8 @@ var backgroundComponents = map[string]struct{}{
 	"scm":             {},
 	"systeminstall":   {},
 	"trackerintake":   {},
+	"chat_host":       {},
+	"mcp":             {},
 }
 
 var backgroundOperationLabels = map[string]string{
@@ -45,6 +48,8 @@ var backgroundOperationLabels = map[string]string{
 	"scm_persist":          "SCM observer write failed",
 	"agent_install":        "Agent install job failed",
 	"tracker_spawn":        "Tracker auto-spawn failed",
+	"helper_exit":          "Helper process exited with an error",
+	"helper_panic":         "Helper process panicked",
 }
 
 // safeAgentID matches AO's fixed harness identifiers (claude-code, codex,
@@ -107,7 +112,10 @@ func CaptureBackground(ctx context.Context, err error, component, operation stri
 		}
 	}
 	fingerprint := telemetrymeta.Fingerprint("background", component, operation, errorType, code, tags["agent"], tags["reason"])
-	captureAsync(ctx, err, withErrorTags(tags, err), fingerprint, telemetrymeta.SafeRoute{}, telemetrymeta.FailureSite{}, operation)
+	// Used only when err carries no stack of its own (a driver or stdlib
+	// error returned as it is): the event then shows who reported it.
+	site := telemetrymeta.CallerFailureSite()
+	captureAsync(ctx, err, withErrorTags(tags, err), fingerprint, telemetrymeta.SafeRoute{}, site, operation)
 }
 
 // captureAsync shares bounded admission across HTTP and background reports.

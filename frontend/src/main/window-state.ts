@@ -27,6 +27,7 @@ export type WindowStateSource = {
 };
 
 const WINDOW_STATE_FILENAME = "window-state.json";
+const WINDOW_TRANSLUCENCY_FILENAME = "window-translucency.json";
 const MIN_VISIBLE_WIDTH = 100;
 const MIN_VISIBLE_HEIGHT = 40;
 
@@ -100,6 +101,33 @@ export function writeWindowState(dir: string, state: PersistedWindowState): void
 		renameSync(tmp, target);
 	} catch (error) {
 		console.warn("AO: failed to persist window state:", error);
+	}
+}
+
+export function readWindowTranslucencyPreference(dir: string): boolean {
+	try {
+		const raw = readFileSync(path.join(dir, WINDOW_TRANSLUCENCY_FILENAME), "utf8");
+		const parsed = JSON.parse(raw) as { enabled?: unknown } | null;
+		if (parsed && typeof parsed === "object" && typeof parsed.enabled === "boolean") {
+			return parsed.enabled;
+		}
+	} catch {
+		// Absent or unreadable: default to macOS translucency enabled.
+	}
+	return true;
+}
+
+export function writeWindowTranslucencyPreference(dir: string, enabled: boolean): boolean {
+	try {
+		mkdirSync(dir, { recursive: true });
+		const target = path.join(dir, WINDOW_TRANSLUCENCY_FILENAME);
+		const tmp = `${target}.${process.pid}.tmp`;
+		writeFileSync(tmp, JSON.stringify({ enabled }), "utf8");
+		renameSync(tmp, target);
+		return true;
+	} catch (error) {
+		console.warn("AO: failed to persist window translucency preference:", error);
+		return false;
 	}
 }
 

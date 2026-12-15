@@ -22,6 +22,8 @@ const fixtures = vi.hoisted(() => ({
 	clients: [] as Array<{ handlers: Handlers; sent: unknown[]; closed: boolean }>,
 	appState: null as ((state: string) => void) | null,
 	appStateNow: "active",
+	cancelAnimation: vi.fn(),
+	keyboard: {} as Record<string, (e: { endCoordinates: { height: number } }) => void>,
 	network: null as ((state: { isConnected: boolean }) => void) | null,
 }));
 
@@ -32,6 +34,7 @@ vi.mock("react-native", async () => {
 		Image: host("Image"), View: host("View"), Text: host("Text"),
 		AppState: { get currentState() { return fixtures.appStateNow; }, addEventListener: (_event: string, listener: (state: string) => void) => { fixtures.appState = listener; return { remove: () => { fixtures.appState = null; } }; } },
 		Platform: fixtures.platform,
+		Keyboard: { addListener: (event: string, listener: (e: { endCoordinates: { height: number } }) => void) => { fixtures.keyboard[event] = listener; return { remove: () => { delete fixtures.keyboard[event]; } }; } },
 		StyleSheet: { create: (styles: unknown) => styles, absoluteFill: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 } },
 	};
 });
@@ -47,7 +50,7 @@ vi.mock("react-native-gesture-handler", async () => {
 		return gesture;
 	};
 	return {
-		Gesture: { Tap: () => builder("tap"), Pan: () => builder("pan"), Pinch: () => builder("pinch"), Race: (...gestures: unknown[]) => ({ race: gestures }) },
+		Gesture: { Tap: () => builder("tap"), Pan: () => builder("pan"), Pinch: () => builder("pinch"), Race: (...gestures: unknown[]) => ({ race: gestures }), Exclusive: (...gestures: unknown[]) => ({ exclusive: gestures }) },
 		GestureDetector: ({ gesture, children }: { gesture: unknown; children: React.ReactNode }) => React.createElement("GestureDetector", { gesture }, children),
 	};
 });
@@ -58,6 +61,7 @@ vi.mock("react-native-reanimated", async () => {
 		useSharedValue: (initial: unknown) => React.useRef({ value: initial }).current,
 		useAnimatedStyle: (style: () => unknown) => style(),
 		withTiming: (value: unknown) => value,
+		cancelAnimation: fixtures.cancelAnimation,
 	};
 });
 vi.mock("expo-network", () => ({
@@ -140,6 +144,9 @@ const onTitle = vi.fn();
 const onAddress = vi.fn();
 const headerItem = <span key="mode">view menu</span>;
 const nodes = (name: string) => screen.root.findAll((node) => (node.type as unknown) === name);
+// The two frame layers keep their order; the one on screen is raised with zIndex.
+const flatStyle = (image: ReactTestInstance) => Object.assign({}, ...[image.props.style].flat(Infinity)) as Record<string, unknown>;
+const frontImage = () => nodes("Image").find((image) => flatStyle(image).zIndex === 1) ?? nodes("Image")[0];
 const client = () => fixtures.clients.at(-1)!;
 const sent = () => client().sent;
 
@@ -161,9 +168,14 @@ function tabsMenu() {
 }
 
 type GestureConfig = Record<string, ((...args: never[]) => void) | unknown>;
-function gesture(kind: "tap" | "pan" | "pinch"): Record<string, (...args: unknown[]) => void> & GestureConfig {
-	const race = nodes("GestureDetector")[0].props.gesture.race as GestureConfig[];
-	return race.find((entry) => entry.kind === kind) as never;
+function gesture(kind: "tap" | "doubleTap" | "pan" | "pinch"): Record<string, (...args: unknown[]) => void> & GestureConfig {
+	const race = nodes("GestureDetector")[0].props.gesture.race as Array<GestureConfig & { exclusive?: GestureConfig[] }>;
+	const all = race.flatMap((entry) => ("exclusive" in entry ? entry.exclusive as GestureConfig[] : [entry]));
+	// The builders answer any property with a setter, so ask what was set.
+	const taps = (entry: GestureConfig) => ("numberOfTaps" in entry ? entry.numberOfTaps : 1);
+	if (kind === "doubleTap") return all.find((entry) => entry.kind === "tap" && taps(entry) === 2) as never;
+	if (kind === "tap") return all.find((entry) => entry.kind === "tap" && taps(entry) === 1) as never;
+	return all.find((entry) => entry.kind === kind) as never;
 }
 
 async function render() {
@@ -178,6 +190,11 @@ async function open(state: BrowserLiveState = page) {
 }
 
 /** A 1280×800 frame in a 390×600 viewport: fitted 390×243.75 at the top of 178.125. */
+/** Pages open at the reading zoom; a double-tap goes to fit, the whole page. */
+async function toFit() {
+	await act(async () => gesture("doubleTap").onEnd({ x: 195, y: 300 }, true));
+}
+
 async function showFrame() {
 	await act(async () => {
 		nodes("View").find((node) => typeof node.props.onLayout === "function")!.props.onLayout({ nativeEvent: { layout: { width: 390, height: 600 } } });
@@ -352,6 +369,25 @@ describe("live browser states", () => {
 		expect(screen.root.findAll((node) => node.props.accessibilityRole === "alert")).toHaveLength(0);
 	});
 
+	it("says when the agent takes the browser, once each time", async () => {
+		await render();
+		await open();
+		const toast = () => nodes("ToastHost")[0].props.toast.current;
+		const said = "The agent is using the desktop browser. Touch the page to take over.";
+		expect(toast()).toBeFalsy();
+		await open({ ...page, control: "agent" } as BrowserLiveState);
+		const first = toast();
+		expect(first.text).toBe(said);
+		// The agent keeping it says nothing new; the person taking it back and
+		// the agent taking it again does.
+		await open({ ...page, title: "Next", control: "agent" } as BrowserLiveState);
+		expect(toast()).toBe(first);
+		await open({ ...page, control: "human" } as BrowserLiveState);
+		await open({ ...page, control: "agent" } as BrowserLiveState);
+		expect(toast()).not.toBe(first);
+		expect(toast().text).toBe(said);
+	});
+
 	it("announces a failed connection with a retry that reconnects", async () => {
 		await render();
 		await act(async () => client().handlers.onStatus("error", "Another phone is controlling this browser."));
@@ -517,10 +553,80 @@ describe("live browser gestures", () => {
 		expect(gesture("pan").enabled).toBe(true);
 	});
 
+	it("after a reconnect, takes no taps until the new connection's own frame is on screen", async () => {
+		await render();
+		await open();
+		await act(async () => { client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0x01]).buffer }); });
+		const oldLayer = nodes("Image")[0];
+		await act(async () => { oldLayer.props.onLoad?.({}); });
+		expect(gesture("tap").enabled).toBe(true);
+		fixtures.config = null;
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		fixtures.config = { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" };
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		await open();
+		// The desktop page moved meanwhile: the new connection's frame differs.
+		await act(async () => { client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0x02]).buffer }); });
+		// Still showing the old image while the new one decodes behind it.
+		expect(gesture("tap").enabled).toBe(false);
+		// A late load of the old connection's layer doesn't count.
+		const stale = nodes("Image").find((image) => image.props.source.uri === oldLayer.props.source.uri)!;
+		await act(async () => { stale.props.onLoad?.({}); });
+		expect(gesture("tap").enabled).toBe(false);
+		const fresh = nodes("Image").find((image) => image.props.source.uri !== oldLayer.props.source.uri)!;
+		await act(async () => { fresh.props.onLoad?.({}); });
+		expect(gesture("tap").enabled).toBe(true);
+	});
+
+	it("after a reconnect, a frame the back layer already shows decoded goes live at once (A, B, then A again)", async () => {
+		await render();
+		await open();
+		const frame = (byte: number) => act(async () => { client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, byte]).buffer }); });
+		const load = (byte: number) => act(async () => { nodes("Image").find((image) => String(image.props.source.uri).endsWith(btoa(String.fromCharCode(0xff, 0xd8, byte))))!.props.onLoad?.({}); });
+		await frame(1); await load(1);
+		await frame(2); await load(2);
+		fixtures.config = null;
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		fixtures.config = { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" };
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		await open();
+		// The new connection's first frame is A, already decoded behind B: no onLoad will come.
+		await frame(1);
+		expect(String(frontImage().props.source.uri).endsWith(btoa(String.fromCharCode(0xff, 0xd8, 1)))).toBe(true);
+		expect(gesture("tap").enabled).toBe(true);
+	});
+
+	it("a late load of a frame that a newer one replaced, or of an older connection's frame, doesn't bring it forward", async () => {
+		await render();
+		await open();
+		const data = (byte: number) => `data:image/jpeg;base64,${btoa(String.fromCharCode(0xff, 0xd8, byte))}`;
+		const frame = (byte: number) => act(async () => { client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, byte]).buffer }); });
+		const layerShowing = (byte: number) => nodes("Image").find((image) => image.props.source.uri === data(byte))!;
+		await frame(1);
+		await act(async () => { layerShowing(1).props.onLoad({ nativeEvent: { source: { uri: data(1) } } }); });
+		// A2 starts loading behind; before it loads, a reconnect brings B, which replaces it there.
+		await frame(2);
+		const backLayer = layerShowing(2);
+		fixtures.config = null;
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		fixtures.config = { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" };
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		await open();
+		await frame(3);
+		// The old A2's load completes late on that layer: it must not promote B undecoded or enable input.
+		await act(async () => { backLayer.props.onLoad({ nativeEvent: { source: { uri: data(2) } } }); });
+		expect(frontImage().props.source.uri).toBe(data(1));
+		expect(gesture("tap").enabled).toBe(false);
+		await act(async () => { layerShowing(3).props.onLoad({ nativeEvent: { source: { uri: data(3) } } }); });
+		expect(frontImage().props.source.uri).toBe(data(3));
+		expect(gesture("tap").enabled).toBe(true);
+	});
+
 	it("clicks the page where a tap lands, and ignores the letterbox", async () => {
 		await render();
 		await open();
 		await showFrame();
+		await toFit();
 		await act(async () => gesture("tap").onEnd({ x: 195, y: 300 }, true));
 		await act(async () => gesture("tap").onEnd({ x: 195, y: 20 }, true));
 		await act(async () => gesture("tap").onEnd({ x: 195, y: 300 }, false));
@@ -534,6 +640,7 @@ describe("live browser gestures", () => {
 		await render();
 		await open();
 		await showFrame();
+		await toFit();
 		const fitted = 390 / 1280;
 		await act(async () => gesture("pan").onChange({ changeX: 0, changeY: -30 }));
 		expect(sent()).toEqual([{ type: "input", payload: { kind: "wheel", deltaX: 0, deltaY: -30 / fitted } }]);
@@ -545,10 +652,185 @@ describe("live browser gestures", () => {
 			gesture("pinch").onUpdate({ focalX: 195, focalY: 300, scale: 2 });
 			gesture("pinch").onEnd();
 		});
+		// At 2x this page is still shorter than the pane, so it stays centred: an
+		// up-drag scrolls the page instead of moving the image into the letterbox.
 		await act(async () => gesture("pan").onChange({ changeX: 0, changeY: -30 }));
-		await act(async () => gesture("tap").onEnd({ x: 195 + 97.5, y: 300 }, true));
 		expect(sent()[0]).toEqual({ type: "input", payload: { kind: "wheel", deltaX: 0, deltaY: -30 / (fitted * 2) } });
-		expect(sent()[1]).toEqual({ type: "input", payload: { kind: "pointer", phase: "down", x: 0.625, y: 0.5, button: "left" } });
+		client().sent.length = 0;
+		await act(async () => gesture("tap").onEnd({ x: 195 + 97.5, y: 300 }, true));
+		expect(sent()[0]).toEqual({ type: "input", payload: { kind: "pointer", phase: "down", x: 0.625, y: 0.5, button: "left" } });
+	});
+});
+
+describe("reading a desktop page on the phone", () => {
+	it("double-tap zooms in at the tap and back out; a tap there still clicks what was under it", async () => {
+		await render();
+		await open();
+		await showFrame();
+		await toFit();
+		await act(async () => gesture("tap").onEnd({ x: 100, y: 250 }, true));
+		const atFit = sent()[0];
+		client().sent.length = 0;
+		await act(async () => gesture("doubleTap").onEnd({ x: 100, y: 250 }, true));
+		await act(async () => gesture("tap").onEnd({ x: 100, y: 250 }, true));
+		// Sideways the tapped spot stays under the finger; up and down the image
+		// now fills the pane, so it is held to the image's edges.
+		expect((sent()[0] as { payload: { x: number } }).payload.x).toBeCloseTo((atFit as { payload: { x: number } }).payload.x);
+		// Zoomed in: a sideways drag pans instead of scrolling.
+		client().sent.length = 0;
+		await act(async () => gesture("pan").onChange({ changeX: -10, changeY: 0 }));
+		expect(sent()).toEqual([]);
+		// Double-tap again: back to fit, where a drag scrolls the page.
+		await act(async () => gesture("doubleTap").onEnd({ x: 100, y: 250 }, true));
+		await act(async () => gesture("pan").onChange({ changeX: 0, changeY: -10 }));
+		expect(sent()[0]).toMatchObject({ payload: { kind: "wheel" } });
+	});
+
+	it("a reconnect keeps the zoom the person chose: the same page doesn't reopen at the reading zoom", async () => {
+		await render();
+		await open();
+		await showFrame();
+		await toFit();
+		fixtures.config = null;
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		fixtures.config = { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" };
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		await open();
+		await showFrame();
+		// Still at fit: a sideways drag scrolls the page (at the reading zoom it would pan).
+		client().sent.length = 0;
+		await act(async () => gesture("pan").onChange({ changeX: -10, changeY: 0 }));
+		expect(sent()[0]).toMatchObject({ payload: { kind: "wheel" } });
+	});
+
+	it("a frame that lands while the pane has no height still opens at the reading zoom once it has one", async () => {
+		await render();
+		await open();
+		const layout = (height: number) => nodes("View").find((node) => typeof node.props.onLayout === "function")!.props.onLayout({ nativeEvent: { layout: { width: 390, height } } });
+		await act(async () => {
+			layout(0);
+			client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0xff]).buffer });
+		});
+		await act(async () => layout(600));
+		// At the reading zoom a sideways drag pans the view; at fit it would scroll the page.
+		client().sent.length = 0;
+		await act(async () => gesture("pan").onChange({ changeX: -10, changeY: 0 }));
+		expect(sent()).toEqual([]);
+	});
+
+	it("pan, then tap a field: the focus and title updates that follow leave the view where it is", async () => {
+		await render();
+		await open();
+		await showFrame();
+		// Pan sideways at the reading zoom, then note where a tap lands on the page.
+		await act(async () => gesture("pan").onChange({ changeX: -60, changeY: 0 }));
+		client().sent.length = 0;
+		await act(async () => gesture("tap").onEnd({ x: 120, y: 300 }, true));
+		const before = sent()[0];
+		// The tap focused a field: the host reports focus, a new title and a new
+		// frame on the same URL, and a stale blip comes and goes.
+		await open({ ...page, title: "Sign in", focusedEditable: { kind: "email" } } as never);
+		await showFrame();
+		await act(async () => { client().handlers.onStatus("open"); });
+		client().sent.length = 0;
+		await act(async () => gesture("tap").onEnd({ x: 120, y: 300 }, true));
+		expect(sent()[0]).toEqual(before);
+	});
+
+	it("a pan or a pinch that starts mid-animation stops every part of it, so scale and position never drift apart", async () => {
+		await render();
+		await open();
+		await showFrame();
+		fixtures.cancelAnimation.mockClear();
+		await act(async () => gesture("pan").onStart?.({}));
+		expect(fixtures.cancelAnimation).toHaveBeenCalledTimes(3);
+		fixtures.cancelAnimation.mockClear();
+		await act(async () => gesture("pinch").onStart({ focalX: 195, focalY: 300 }));
+		expect(fixtures.cancelAnimation).toHaveBeenCalledTimes(3);
+	});
+
+	it("a drag past the zoomed view's edge scrolls the page with what is left", async () => {
+		await render();
+		await open();
+		await showFrame();
+		await act(async () => gesture("doubleTap").onEnd({ x: 195, y: 300 }, true));
+		await act(async () => gesture("pan").onChange({ changeX: 0, changeY: -5000 }));
+		expect(sent()[0]).toMatchObject({ payload: { kind: "wheel" } });
+	});
+
+	it("a page opens readable, zoomed to its top, centred across, and so does the next page after navigating", async () => {
+		await render();
+		await open();
+		await showFrame();
+		// No gesture yet: a tap near the pane's top-centre lands near the page's top-centre.
+		await act(async () => gesture("tap").onEnd({ x: 195, y: 10 }, true));
+		const first = sent()[0] as { payload: { x: number; y: number } };
+		expect(first.payload.x).toBeCloseTo(0.5, 2);
+		expect(first.payload.y).toBeLessThan(0.05);
+		// Zoomed in, a sideways drag pans across the page instead of scrolling it.
+		client().sent.length = 0;
+		await act(async () => gesture("pan").onChange({ changeX: -10, changeY: 0 }));
+		expect(sent()).toEqual([]);
+		// The image fills the pane's height, so an up-drag scrolls the page at once: no letterbox to pan into.
+		await act(async () => gesture("pan").onChange({ changeX: 0, changeY: -10 }));
+		expect(sent()[0]).toMatchObject({ payload: { kind: "wheel" } });
+		// Go to fit, then navigate: the next page opens readable again.
+		await toFit();
+		await open({ ...page, url: "http://localhost:3000/other" });
+		await showFrame();
+		client().sent.length = 0;
+		await act(async () => gesture("tap").onEnd({ x: 195, y: 10 }, true));
+		expect((sent()[0] as { payload: { x: number } }).payload.x).toBeCloseTo(0.5, 2);
+	});
+
+	it("the keyboard for this app's own Open URL prompt scrolls nothing, even with a page field focused", async () => {
+		await render();
+		await open({ ...page, focusedEditable: { kind: "email" } } as never);
+		await showFrame();
+		await act(async () => gesture("tap").onEnd({ x: 195, y: 560 }, true));
+		await act(async () => menuAction(tabsMenu(), "Open URL…").props.onPress());
+		client().sent.length = 0;
+		await act(async () => fixtures.keyboard.keyboardDidShow?.({ endCoordinates: { height: 300 } }));
+		expect(sent()).toEqual([]);
+	});
+
+	it("a keyboard with no page field focused, or while the stream is stale, scrolls nothing", async () => {
+		await render();
+		await open();
+		await showFrame();
+		await act(async () => gesture("tap").onEnd({ x: 195, y: 560 }, true));
+		client().sent.length = 0;
+		// The host reports no focused field: the keyboard is something else's.
+		await act(async () => fixtures.keyboard.keyboardDidShow?.({ endCoordinates: { height: 300 } }));
+		expect(sent()).toEqual([]);
+		// A focused field, but the stream dropped: no input to the page.
+		await open({ ...page, focusedEditable: { kind: "text" } } as never);
+		await act(async () => gesture("tap").onEnd({ x: 195, y: 560 }, true));
+		await act(async () => { client().handlers.onStatus("closed"); });
+		client().sent.length = 0;
+		await act(async () => fixtures.keyboard.keyboardDidShow?.({ endCoordinates: { height: 300 } }));
+		expect(sent()).toEqual([]);
+	});
+
+	it("when the keyboard opens for a tapped field the host reports focused, the page moves it above the keyboard, once", async () => {
+		await render();
+		await open({ ...page, focusedEditable: { kind: "email" } } as never);
+		await showFrame();
+		await toFit();
+		await act(async () => gesture("doubleTap").onEnd({ x: 195, y: 300 }, true));
+		await act(async () => gesture("tap").onEnd({ x: 195, y: 400 }, true));
+		const before = sent().at(-1);
+		client().sent.length = 0;
+		await act(async () => fixtures.keyboard.keyboardDidShow?.({ endCoordinates: { height: 300 } }));
+		// The image already fills the pane's height, so the page scrolls the field up instead.
+		const wheel = sent().find((command) => (command as { payload: { kind: string } }).payload.kind === "wheel") as { payload: { deltaY: number } } | undefined;
+		// The same direction as a finger dragging the page up.
+		expect(wheel?.payload.deltaY).toBeLessThan(0);
+		void before;
+		// The tap is used up: a later keyboard with no new tap does nothing.
+		client().sent.length = 0;
+		await act(async () => fixtures.keyboard.keyboardDidShow?.({ endCoordinates: { height: 300 } }));
+		expect(sent()).toEqual([]);
 	});
 });
 
@@ -626,6 +908,37 @@ describe("live browser recovery", () => {
 	});
 });
 
+describe("frames on Android", () => {
+	const frameAt = (bytes: number[]) => act(async () => {
+		client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from(bytes).buffer });
+	});
+	const shown = () => frontImage().props.source.uri as string;
+
+	it("draws frames with no fade-in, which Android plays on every new source", async () => {
+		await render();
+		await open();
+		await frameAt([0xff, 0xd8, 0x01]);
+		await frameAt([0xff, 0xd8, 0x02]);
+		expect(nodes("Image").length).toBeGreaterThan(0);
+		for (const image of nodes("Image")) expect(image.props.fadeDuration).toBe(0);
+	});
+
+	it("keeps the shown frame up until the next one has decoded, so nothing blanks between frames", async () => {
+		await render();
+		await open();
+		await frameAt([0xff, 0xd8, 0x01]);
+		const first = shown();
+		await act(async () => { nodes("Image")[0].props.onLoad?.({ nativeEvent: { source: { width: 1280, height: 800 } } }); });
+		await frameAt([0xff, 0xd8, 0x02]);
+		// The new frame loads behind the one on screen.
+		expect(nodes("Image")).toHaveLength(2);
+		expect(shown()).toBe(first);
+		const next = nodes("Image").find((image) => image.props.source.uri !== first)!;
+		await act(async () => { next.props.onLoad({ nativeEvent: { source: { width: 1280, height: 800 } } }); });
+		expect(shown()).not.toBe(first);
+	});
+});
+
 describe("transport contract", () => {
 	function fakeTransport(capabilities: Partial<BrowserCapabilities> = {}) {
 		const record = { handlers: null as Handlers | null, sent: [] as unknown[], closed: false };
@@ -665,7 +978,39 @@ describe("transport contract", () => {
 		});
 		expect(nodes("EmptyState").map((node) => node.props.title)).toContain("Waiting for the agent browser…");
 		expect(nodes("View").some((node) => node.props.accessibilityLabel === "Agent browser, Todo app")).toBe(true);
-		expect(nodes("OpenURLPrompt")[0].props.browserName).toBe("agent browser");
+	});
+
+	it("opens Open URL from outside on the page's own address, only while it can take one", async () => {
+		const fake = fakeTransport();
+		const openURLRef: { current: (() => void) | null } = { current: null };
+		// The header offers it only while it works: told each time that changes.
+		const canOpen = vi.fn();
+		await act(async () => { screen = create(<BrowserLivePane sessionID="cloud-1" transport={fake.factory} browserName="agent browser" openURLRef={openURLRef} onCanOpenURL={canOpen} />); });
+		expect(openURLRef.current).toBeNull();
+		expect(canOpen.mock.lastCall).toEqual([false]);
+		await act(async () => {
+			fake.record.handlers!.onStatus("open");
+			fake.record.handlers!.onState(page);
+		});
+		expect(openURLRef.current).toBeTypeOf("function");
+		expect(canOpen.mock.lastCall).toEqual([true]);
+		// A new page while open is no change: nothing more to tell.
+		const told = canOpen.mock.calls.length;
+		await act(async () => fake.record.handlers!.onState({ ...page, title: "Next" }));
+		expect(canOpen.mock.calls).toHaveLength(told);
+		await act(async () => openURLRef.current!());
+		expect(nodes("OpenURLPrompt")[0].props).toMatchObject({ visible: true, defaultValue: "http://localhost:3000/" });
+		// A blank page has no address to start from.
+		await act(async () => fake.record.handlers!.onState({ ...page, url: "", title: "" }));
+		expect(nodes("OpenURLPrompt")[0].props.defaultValue).toBeUndefined();
+		await act(async () => fake.record.handlers!.onStatus("error", "gone"));
+		expect(openURLRef.current).toBeNull();
+		expect(canOpen.mock.lastCall).toEqual([false]);
+		await act(async () => fake.record.handlers!.onStatus("open"));
+		expect(canOpen.mock.lastCall).toEqual([true]);
+		act(() => { screen.unmount(); });
+		expect(openURLRef.current).toBeNull();
+		expect(canOpen.mock.lastCall).toEqual([false]);
 	});
 
 	it("draws only a fullscreen frame's page part, so taps land where it shows", async () => {
@@ -679,7 +1024,7 @@ describe("transport contract", () => {
 		});
 		const [image] = nodes("Image");
 		// The 400×225 frame shows the 1280×720 crop; the 1920×1080 image overflows it, clipped.
-		expect(image.props.style).toEqual({ position: "absolute", left: 0, top: 0, width: 600, height: 337.5 });
+		expect(flatStyle(image)).toEqual({ position: "absolute", left: 0, top: 0, width: 600, height: 337.5, zIndex: 1 });
 		await act(async () => { gesture("tap").onEnd({ x: 400, y: 225 }, true); });
 		expect(fake.record.sent.at(-1)).toMatchObject({ payload: { kind: "pointer", x: 1, y: 1 } });
 	});

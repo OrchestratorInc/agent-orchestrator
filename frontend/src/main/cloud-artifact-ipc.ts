@@ -8,6 +8,7 @@
  */
 
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
+import { fetchWithIdleTimeout, readLimitedBody } from "../shared/limited-body";
 import { createWriteStream } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -98,35 +99,8 @@ export type SharedArtifactFile = { bytes: Uint8Array; name: string; contentType:
 
 const LINK_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
-/**
- * Reads a response body, refusing it as soon as it passes `limit` bytes, so a
- * response without a Content-Length is never buffered whole first.
- */
-export async function readLimitedBody(response: Response, limit: number): Promise<Uint8Array> {
-	const declared = Number(response.headers.get("content-length"));
-	if (Number.isFinite(declared) && declared > limit) throw new AoError("SHARED_ARTIFACT_TOO_LARGE", "Artifact is too large");
-	if (!response.body) return new Uint8Array();
-	const reader = response.body.getReader();
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		total += value.byteLength;
-		if (total > limit) {
-			await reader.cancel().catch(() => undefined);
-			throw new AoError("SHARED_ARTIFACT_TOO_LARGE", "Artifact is too large");
-		}
-		chunks.push(value);
-	}
-	const bytes = new Uint8Array(total);
-	let offset = 0;
-	for (const chunk of chunks) {
-		bytes.set(chunk, offset);
-		offset += chunk.byteLength;
-	}
-	return bytes;
-}
+// The body is read in parts with a size cap and a stall timeout (shared with the renderer's artifact reads).
+export { readLimitedBody };
 
 /**
  * Reads the file of a link shared with the signed-in person. The renderer
@@ -137,7 +111,8 @@ export async function readLimitedBody(response: Response, limit: number): Promis
 export async function fetchSharedArtifact(session: Pick<Session, "fetch">, linkId: string, viewShare: ViewSharedArtifact): Promise<SharedArtifactFile> {
 	if (!LINK_ID.test(linkId)) throw new AoError("SHARED_ARTIFACT_LINK_INVALID", "Invalid shared artifact link");
 	const view = await viewShare(linkId);
-	const response = await session.fetch(sharedArtifactRawUrl(view.contentUrl));
+	// Gives up when the share host does not answer, or stops sending, for 30 s.
+	const response = await fetchWithIdleTimeout((url, init) => session.fetch(url, init), sharedArtifactRawUrl(view.contentUrl));
 	if (!response.ok) throw new AoError("SHARED_ARTIFACT_READ_FAILED", `Artifact request failed (${response.status})`);
 	return { bytes: await readLimitedBody(response, MAX_CLOUD_ARTIFACT_BYTES), name: view.name, contentType: view.contentType };
 }
