@@ -40,6 +40,11 @@ export function resetBrowserImportStartCache(): void {
 	knownSignInSources = undefined;
 }
 
+export function forgetBrowserImportSiteData(profileId: string): void {
+	profilesWithSiteData.delete(profileId);
+	profilesWithoutSiteData.delete(profileId);
+}
+
 function loadSignInSources(): Promise<BrowserImportSource[]> {
 	const bridge = window.ao?.browserProfiles;
 	if (!bridge) return Promise.resolve([]);
