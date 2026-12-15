@@ -1421,10 +1421,6 @@ function PRSettingsHint({ session, hostId }: { session: WorkspaceSession; hostId
 	const seen = useUiStore((state) => state.prSettingsHintSeen);
 	const markSeen = useUiStore((state) => state.markPrSettingsHintSeen);
 	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
-	const settingsOpen = useUiStore((state) => state.settingsModal?.scope === "project" && state.settingsModal.projectId === session.workspaceId);
-	useEffect(() => {
-		if (settingsOpen && !seen) markSeen();
-	}, [settingsOpen, seen, markSeen]);
 	if (seen) return null;
 	return (
 		<div className="my-1 rounded-md bg-muted px-3 pt-2 pb-1" data-testid="pr-settings-hint" role="note">
@@ -1434,10 +1430,7 @@ function PRSettingsHint({ session, hostId }: { session: WorkspaceSession; hostId
 					size="sm"
 					type="button"
 					variant="quiet"
-					onClick={() => {
-						markSeen();
-						openProjectSettings(session.workspaceId, session.cloud ? { cloudOrgId: session.cloud.orgId } : { hostId });
-					}}
+					onClick={() => openProjectSettings(session.workspaceId, session.cloud ? { cloudOrgId: session.cloud.orgId } : { hostId })}
 				>
 					{t("inspector.prSettingsHintSettings")}
 				</Button>
