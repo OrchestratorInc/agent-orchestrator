@@ -109,6 +109,22 @@ describe("BrowserImportStart", () => {
 		expect(hasSiteData).toHaveBeenCalledTimes(2);
 	});
 
+	it("does not let a check that started before the clear restore the profile to the cache", async () => {
+		let answer: (value: boolean) => void = () => undefined;
+		hasSiteData.mockReturnValueOnce(new Promise<boolean>((resolve) => { answer = resolve; }));
+		const { unmount } = render(<BrowserImportStart blank fallback={<p>Enter a URL</p>} onUseProfile={vi.fn()} profileId={PROFILE} />);
+		await waitFor(() => expect(hasSiteData).toHaveBeenCalledTimes(1));
+		forgetBrowserImportSiteData(PROFILE);
+		answer(true);
+		expect(await screen.findByText("Enter a URL")).toBeTruthy();
+		unmount();
+
+		hasSiteData.mockResolvedValue(false);
+		renderStart();
+		expect(await screen.findByRole("button", { name: /Firefox/ })).toBeTruthy();
+		expect(hasSiteData).toHaveBeenCalledTimes(2);
+	});
+
 	it("hides for good on Skip", async () => {
 		renderStart();
 		await userEvent.click(await screen.findByRole("button", { name: "Skip, start fresh" }));
