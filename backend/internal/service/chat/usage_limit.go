@@ -218,7 +218,7 @@ func (s *Service) resetEarly(ctx context.Context, store usageLimitStore, source 
 	if len(limits.Windows) == 0 || limits.Incomplete {
 		return false, nil
 	}
-	if provider, ok := domain.AgentAccountProviderFor(harness); ok {
+	if provider, ok := domain.AgentAccountProviderFor(harness); ok && provider == domain.AgentAccountProviderAgy {
 		model, ok := s.sessionModel(ctx, source.HandledBySessionID)
 		if !ok {
 			return false, nil
