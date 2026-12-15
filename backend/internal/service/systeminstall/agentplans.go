@@ -909,8 +909,6 @@ func pathWithoutDir(goos, pathList, dir string) string {
 	return strings.Join(kept, separator)
 }
 
-// pathWithDirFirst moves dir to the front of pathList and keeps the other
-// entries in order.
 func pathWithDirFirst(goos, pathList, dir string) string {
 	separator := ":"
 	if goos == "windows" {

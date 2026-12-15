@@ -31,8 +31,7 @@ func TestDroidUpdateTurnsDroidsAutoUpdateBackOn(t *testing.T) {
 	}
 }
 
-// Codex's Windows installer and `codex update` extract with tar; Git for
-// Windows' GNU tar ahead of System32 cannot read the archive.
+// Git for Windows' GNU tar ahead of System32 breaks Codex's archive extraction.
 func TestWindowsCodexOfficialJobsPutSystemToolsFirstOnPath(t *testing.T) {
 	previous := windowsSystemDirectory
 	windowsSystemDirectory = func() string { return `C:\Windows\system32` }
