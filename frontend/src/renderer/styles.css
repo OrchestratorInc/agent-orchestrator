@@ -2656,6 +2656,54 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 	--chat-tree-gap: 0px;
 }
 
+/* An opened step's details (a command and its output, a diff, an action's lines) hang
+   on one straight line under the step's icon, in the tree rail's stroke and colour,
+   and start where the step's label does. It is drawn the same for a step on its own
+   and for one already on a group's tree, beside that tree's spine, not instead of it. */
+html[data-new-desktop-ui] :is(.activity-step-line, .activity-row-toggle[data-step-open]) {
+	--step-line: color-mix(in srgb, var(--color-text-muted) 15%, transparent);
+	--step-stroke: 1.5px;
+}
+
+/* Under the opened row's icon: the row sets --step-icon-x (7px for a compact row), and
+   the details start 15px past it, at the compact row's label. Painted as a fill, like
+   the tree's spine, since a 1.5px border is rounded down to 1px. */
+html[data-new-desktop-ui] .activity-step-line {
+	position: relative;
+	margin-left: calc(var(--step-icon-x, 7px) - var(--step-stroke) / 2);
+	padding-left: calc(15px + var(--step-stroke) / 2);
+	background: linear-gradient(var(--step-line), var(--step-line)) 0 0 / var(--step-stroke) 100% no-repeat;
+}
+
+/* Up through the space above the details (cut off by their own frame, so it never
+   reaches past the row). */
+html[data-new-desktop-ui] .activity-step-line::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: -12px;
+	width: var(--step-stroke);
+	height: 12px;
+	background: var(--step-line);
+	pointer-events: none;
+}
+
+/* The row whose details drew that line starts it 3px under its icon. */
+html[data-new-desktop-ui] .activity-row-toggle[data-step-open] {
+	position: relative;
+}
+
+html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
+	content: "";
+	position: absolute;
+	left: calc(var(--step-icon-x, 7px) - var(--step-stroke) / 2);
+	top: calc(50% + 10px);
+	bottom: 0;
+	width: var(--step-stroke);
+	background: var(--step-line);
+	pointer-events: none;
+}
+
 /* The live row's label (current step, retry chip, setup label) fades in once when the
    row changes what it is showing; the text inside then updates in place. */
 .chat-live-label {
