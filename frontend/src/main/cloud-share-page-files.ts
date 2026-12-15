@@ -548,16 +548,12 @@ function callsGlobalFetch(code: string, index: number): boolean {
 	return code[start - 1] !== ".";
 }
 
-/**
- * Whether the import( at index in code is a dynamic import, not a method
- * or name that ends in import (loader.import("x"), System . import("x"),
- * $import("x")), which loads no file of the page's.
- */
+/** Whether the import( at index is a dynamic import, not a method like loader.import("x"). */
 function callsImport(code: string, index: number): boolean {
 	if (code[index - 1] === "$") return false;
 	let j = index;
 	while (j > 0 && /\s/.test(code[j - 1])) j -= 1;
-	return code[j - 1] !== ".";
+	return code[j - 1] !== "." || code.slice(j - 3, j) === "...";
 }
 
 /** Whether what is at index in code is the browser's fetch()'s first argument. */
