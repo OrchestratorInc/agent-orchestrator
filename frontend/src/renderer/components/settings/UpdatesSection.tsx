@@ -162,9 +162,13 @@ export function UpdatesSection({ titleHidden }: { titleHidden?: boolean } = {}) 
 	const channelOptions: { value: PrimaryValue; label: string }[] = [
 		{ value: "latest", label: t("settings.updates.channel.stable") },
 		{ value: "nightly", label: t("settings.updates.channel.nightly") },
+		{ value: "rc", label: t("settings.updates.channel.rc") },
 		{ value: "feature", label: t("settings.updates.channel.feature") },
 	];
-	const primaryValue: PrimaryValue = developerMode && (form.feature !== null || showFeature) ? "feature" : form.channel;
+	// Release Candidate and feature builds exist only in Developer Mode. Main
+	// saves RC as Stable once Developer Mode is off; mirror that until it refetches.
+	const homeChannel: UpdateChannel = form.channel === "rc" && !developerMode ? "latest" : form.channel;
+	const primaryValue: PrimaryValue = developerMode && (form.feature !== null || showFeature) ? "feature" : homeChannel;
 
 	const setEnabled = (enabled: boolean) => {
 		setSavingField("automatic");
@@ -272,7 +276,9 @@ export function UpdatesSection({ titleHidden }: { titleHidden?: boolean } = {}) 
 						description={t("settings.updates.featureTracking", { pr: featurePr })}
 					>
 						<Button type="button" variant="quiet" size="sm" onClick={() => void handleReturnToHome()}>
-							{form.channel === "nightly" ? t("settings.updates.returnToNightly") : t("settings.updates.returnToStable")}
+							{homeChannel === "nightly" ? t("settings.updates.returnToNightly")
+								: homeChannel === "rc" ? t("settings.updates.returnToRc")
+								: t("settings.updates.returnToStable")}
 						</Button>
 					</SettingsRow>
 				)}
@@ -301,6 +307,8 @@ export function UpdatesSection({ titleHidden }: { titleHidden?: boolean } = {}) 
 							// kept for states that are actually broken and actionable.
 							// It stands in for the generic help so the row keeps one line.
 							<span className="nightly-warning">{t("settings.updates.nightlyWarning")}</span>
+						) : primaryValue === "rc" ? (
+							t("settings.updates.rcHelp")
 						) : (
 							t("settings.updates.channelHelp")
 						)
@@ -309,7 +317,7 @@ export function UpdatesSection({ titleHidden }: { titleHidden?: boolean } = {}) 
 					<SettingsOptionMenu
 						aria-label={t("settings.updates.channel")}
 						value={primaryValue}
-						options={developerMode ? channelOptions : channelOptions.filter((option) => option.value !== "feature")}
+						options={developerMode ? channelOptions : channelOptions.filter((option) => option.value !== "feature" && option.value !== "rc")}
 						onChange={handlePrimaryChannel}
 						disabled={savingField === "channel"}
 					/>
@@ -455,7 +463,9 @@ function UpdateActions({
 		? t("settings.updates.channelSwitchUpdate", {
 			// Short form: "Restart to switch to Nightly (Pre-release)." reads as a
 			// parenthetical stuck mid-sentence. The suffix belongs in the picker.
-			channel: channelSwitch.channel === "nightly" ? t("settings.updates.channel.nightlyShort") : t("settings.updates.channel.stable"),
+			channel: channelSwitch.channel === "nightly" ? t("settings.updates.channel.nightlyShort")
+				: channelSwitch.channel === "rc" ? t("settings.updates.channel.rcShort")
+				: t("settings.updates.channel.stable"),
 		})
 		: null;
 
@@ -647,7 +657,7 @@ function UpdateActions({
 					<p className="text-sm font-medium text-settings-label">{t("update.restart.whatsNew")}</p>
 					<DesktopReleaseNotes
 						notes={status.releaseNotes}
-						textClassName="settings-thin-scrollbar max-h-40 overflow-y-auto overscroll-contain text-pretty text-sm leading-5 text-settings-label"
+						textClassName="harness-list-scrollbar max-h-40 overflow-y-auto overscroll-contain pr-2 pb-1 text-pretty text-sm leading-5 text-settings-label"
 					/>
 				</div>
 			) : null}
@@ -659,7 +669,7 @@ function UpdateActions({
 function UpdateNotice({ tone, text }: { tone: "warning" | "error"; text: string }) {
 	return (
 		<p className={cn("flex items-start gap-1.5 text-xs leading-4", tone === "warning" ? "text-warning" : "text-error")}>
-			<AlertTriangle className="mt-px size-icon-sm shrink-0" aria-hidden="true" />
+			<AlertTriangle className="mt-[1.5px] size-icon-sm shrink-0" aria-hidden="true" />
 			<span className="min-w-0">{text}</span>
 		</p>
 	);

@@ -82,7 +82,15 @@ test("renderer: Cmd/Ctrl+Shift+M opens the model menu on the new chat page and i
 		const prompt = page.getByRole("combobox", { name: "Message the agent" });
 		await expect(prompt).toBeVisible();
 		await expect(page.locator("[data-shortcut-target='model-picker']")).toBeEnabled();
+		// The click's selectionchange reaches the editor as its own task. Lexical
+		// focuses its root when it applies that selection, so a shortcut pressed
+		// before then has its menu closed under it: wait for it to land first.
+		const selectionSettled = page.evaluate(() => new Promise<void>((resolve) => {
+			document.addEventListener("selectionchange", () => setTimeout(resolve, 0), { once: true });
+			setTimeout(resolve, 1000);
+		}));
 		await prompt.click();
+		await selectionSettled;
 		await page.keyboard.press("ControlOrMeta+Shift+KeyM");
 		await expect(page.getByRole("menu")).toBeVisible();
 		// Closing hands the caret back to the composer.

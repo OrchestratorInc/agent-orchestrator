@@ -16,7 +16,7 @@ import type {
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { CloudCpError, joinWorkspaceRepositoryPath, splitWorkspaceRepositoryPath, workspaceRepositoryOf } from "../lib/cloud-cp";
 import { FILE_REFERENCE_RESOLVE_UNSUPPORTED, type ChatFileReference, type FileAnnotationResolution } from "../../shared/chat-file-reference";
-import { cloudWorkerReadRetry, cloudWorkerRequest, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
+import { cloudWorkerReadRetry, cloudWorkerRequest, isCloudWorkerTimeout, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
 import { workspaceSelectionKey } from "../lib/files-review-selection";
 import { useCloudSessionEventListener } from "./useCloudSessionEvents";
 import type { FilesReviewDataSource } from "./useFilesReviewSelection";
@@ -42,6 +42,91 @@ function repositoryKey(client: CloudCpClient, baseUrl: string, orgId: string, se
 	const repository = workspaceRepositoryOf(client);
 	const key = cloudWorkspaceReviewQueryKey(baseUrl, orgId, sessionId);
 	return repository ? [...key, `repository:${repository}`] as const : key;
+}
+
+/** How often a visible summary is polled while it answers. */
+export const REVIEW_SUMMARY_POLL_MS = 5_000;
+/** The longest wait between polls of a summary that keeps failing. */
+export const REVIEW_SUMMARY_MAX_POLL_MS = 5 * 60_000;
+/**
+ * Failed polls in a row after which a summary stops polling: one session's
+ * failing review (a worker answer the control plane times out on) kept
+ * asking every few seconds for hours. It asks again when the person selects
+ * Retry, the window regains focus, or the workspace reports a change.
+ */
+export const REVIEW_SUMMARY_MAX_FAILED_POLLS = 6;
+
+type ReviewSummaryState = { status: string; errorUpdateCount: number };
+type ReviewSummaryQuery = { state: ReviewSummaryState };
+
+/**
+ * Each summary query's error count when it last answered. It is keyed by the
+ * TanStack Query instance that owns errorUpdateCount: a summary whose query was
+ * garbage-collected (the panel closed past gcTime) comes back as a new
+ * instance counting from 0, with no baseline left over from the old one.
+ */
+const reviewSummaryErrorsAtSuccess = new WeakMap<object, number>();
+
+/**
+ * How many polls of a summary have failed in a row: its errors since it last
+ * answered (TanStack Query counts every failed fetch in errorUpdateCount). A
+ * summary that never answered reads as pending again while it is refetched,
+ * so only an answer ends the streak.
+ */
+export function reviewSummaryFailedPolls(query: ReviewSummaryQuery): number {
+	const { state } = query;
+	if (state.status === "success") {
+		reviewSummaryErrorsAtSuccess.set(query, state.errorUpdateCount);
+		return 0;
+	}
+	return Math.max(0, state.errorUpdateCount - (reviewSummaryErrorsAtSuccess.get(query) ?? 0));
+}
+
+/**
+ * The summary's next poll: every 5 s while it answers; after a failure, 10 s
+ * doubling to 5 minutes; after {@link REVIEW_SUMMARY_MAX_FAILED_POLLS} failures
+ * in a row, none until the summary is asked for again.
+ */
+export function reviewSummaryPollInterval(failedPolls: number): number | false {
+	if (failedPolls <= 0) return REVIEW_SUMMARY_POLL_MS;
+	if (failedPolls >= REVIEW_SUMMARY_MAX_FAILED_POLLS) return false;
+	return Math.min(REVIEW_SUMMARY_POLL_MS * 2 ** failedPolls, REVIEW_SUMMARY_MAX_POLL_MS);
+}
+
+/**
+ * Whether a summary stopped polling after failing too many times in a row (the
+ * panel offers Retry). query is the summary's Query in the cache; none (not
+ * created yet, or collected) has not failed.
+ */
+export function reviewSummaryPollingStopped(query: ReviewSummaryQuery | undefined): boolean {
+	return query !== undefined && reviewSummaryPollInterval(reviewSummaryFailedPolls(query)) === false;
+}
+
+/**
+ * A timeout from the control plane waiting on the worker (504, WORKER_TIMEOUT,
+ * TRANSPORT_TIMEOUT) is not asked again within the same poll: each try waits
+ * out the control plane's whole timeout, and the poll's own backoff spaces
+ * the next one.
+ */
+export function cloudWorkspaceReviewSummaryRetry(failureCount: number, error: Error): boolean {
+	if (isCloudWorkerTimeout(error)) return false;
+	return cloudWorkspaceReviewRetry(failureCount, error);
+}
+
+/**
+ * The summary's retry options: a workspace read's (cloudWorkerReadRetry), but
+ * a timeout is not asked again within the poll even while cloudWorkerRequest
+ * reads it as a starting worker (the first three in a row), which the shared
+ * options would retry before cloudWorkspaceReviewSummaryRetry is asked. The
+ * control plane's explicit starting answer (WORKER_STARTING) is still waited
+ * out and asked again.
+ */
+function cloudWorkspaceReviewSummaryReadRetry(orgId: string, sessionId: string) {
+	const read = cloudWorkerReadRetry(orgId, sessionId, cloudWorkspaceReviewSummaryRetry);
+	return {
+		...read,
+		retry: (failureCount: number, error: Error) => !isCloudWorkerTimeout(error) && read.retry(failureCount, error),
+	};
 }
 
 /** A view's part of a cache key, with its fence and picked SHAs; empty without a view. */
@@ -89,12 +174,21 @@ export function cloudWorkspaceReviewSummaryQueryOptions(args: {
 		// every other read whether the worker is still preparing the workspace.
 		queryFn: () => cloudWorkerRequest(orgId, sessionId, () => client.getWorkspaceReview(orgId, sessionId)),
 		enabled: args.enabled ?? true,
-		refetchInterval: args.visible === false ? false as const : 5_000,
+		// A summary that keeps failing backs off, then stops until it is asked
+		// for again (reviewSummaryPollInterval).
+		refetchInterval: args.visible === false
+			? false as const
+			: (query: ReviewSummaryQuery) => reviewSummaryPollInterval(reviewSummaryFailedPolls(query)),
+		// A summary that stopped polling asks again when the window regains
+		// focus, so a worker that recovered meanwhile shows up without a
+		// Retry. The app's queries do not refetch on focus otherwise, and a
+		// summary still polled has no need to.
+		refetchOnWindowFocus: (query: ReviewSummaryQuery) => reviewSummaryPollingStopped(query),
 		// A worker still preparing its workspace is asked again after its
 		// Retry-After (or a growing wait) while the panel keeps loading, not
 		// every poll, for as long as the session's starting budget lasts
-		// (cloud-worker-starting).
-		...cloudWorkerReadRetry(orgId, sessionId, cloudWorkspaceReviewRetry),
+		// (cloud-worker-starting). A timeout waits for the next poll.
+		...cloudWorkspaceReviewSummaryReadRetry(orgId, sessionId),
 	};
 }
 

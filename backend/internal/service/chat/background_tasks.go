@@ -2,11 +2,12 @@ package chat
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/sync/errgroup"
 

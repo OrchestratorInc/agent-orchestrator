@@ -3,18 +3,17 @@ package session
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // autoSpawnFailureLimit is how many automatic starts in a row may fail with
@@ -35,9 +34,12 @@ const autoSpawnFailureSpacing = 10 * time.Second
 
 // automaticSpawn reports a start no person asked for just now: tracker intake
 // (CreatedBy automation) or a schedule occurrence (AutomationRunID). Manual
-// starts from the desktop, CLI or mobile, and agents running `ao spawn`, are
-// never paused.
+// starts from the desktop, CLI or mobile, an automation's Run now
+// (ManualStart), and agents running `ao spawn`, are never paused.
 func automaticSpawn(cfg ports.SpawnConfig) bool {
+	if cfg.ManualStart {
+		return false
+	}
 	return cfg.AutomationRunID != nil || cfg.CreatedBy == domain.SessionCreatedByAutomation
 }
 
@@ -254,9 +256,9 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 				if !strings.HasSuffix(reason, ".") {
 					reason += "."
 				}
-				return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionAutoSpawnPausedCheckCauses, errid.ServiceSessionCauseAutoSpawnPaused, apierr.Conflict("AUTO_SPAWN_PAUSED",
+				return domain.Session{}, 0, 0, apierr.Conflict("AUTO_SPAWN_PAUSED",
 					fmt.Sprintf("Automatic starts for this launch configuration are paused after %d failed starts: %s A probe is allowed after a 30-minute cooldown. Start this configuration manually to retry sooner.", pause.Failures, reason),
-					map[string]any{"harness": string(harness), "model": key.model, "effort": key.effort, "errorCode": pause.ErrorCode}))
+					map[string]any{"harness": string(harness), "model": key.model, "effort": key.effort, "errorCode": pause.ErrorCode})
 			}
 			ctx = context.WithValue(ctx, autoSpawnAttemptKey{}, attempt)
 		}

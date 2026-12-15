@@ -7,6 +7,8 @@
  * route is read.
  */
 
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
+import { fetchWithIdleTimeout, readLimitedBody } from "../shared/limited-body";
 import { createWriteStream } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -58,6 +60,61 @@ export async function fetchCloudArtifact(session: Pick<Session, "fetch">, url: s
 	const bytes = new Uint8Array(await response.arrayBuffer());
 	if (bytes.byteLength > MAX_CLOUD_ARTIFACT_BYTES) throw new Error("Artifact is too large");
 	return bytes;
+}
+
+/**
+ * The URL a shared link's file is read from as uploaded: the `contentUrl` the
+ * control plane answered for it (its root, with a view token for a private
+ * link) at `/raw`. Anything else is refused, so the renderer cannot use this
+ * to read another URL past the browser's cross-origin rule.
+ */
+export function sharedArtifactRawUrl(contentUrl: string): string {
+	let parsed: URL;
+	try {
+		parsed = new URL(contentUrl);
+	} catch {
+		throw new AoError("SHARED_ARTIFACT_URL_INVALID", "Invalid shared artifact URL");
+	}
+	const params = [...parsed.searchParams.keys()];
+	if (
+		(parsed.protocol !== "https:" && parsed.protocol !== "http:")
+		|| parsed.username !== "" || parsed.password !== ""
+		|| parsed.pathname !== "/" || parsed.hash !== ""
+		|| params.some((name) => name !== "vt") || params.length > 1
+	) {
+		throw new AoError("SHARED_ARTIFACT_URL_REFUSED", "Not a shared artifact URL");
+	}
+	parsed.pathname = "/raw";
+	return parsed.toString();
+}
+
+/** What the control plane answers for a shared link that opens for the signed-in person. */
+export type SharedArtifactView = { contentUrl: string; name: string; contentType: string };
+
+/** Asks the control plane, as the signed-in person, for a link's view; main's own request, never a renderer URL. */
+export type ViewSharedArtifact = (linkId: string) => Promise<SharedArtifactView>;
+
+/** A shared link's file as uploaded, with the name and type its link gives. */
+export type SharedArtifactFile = { bytes: Uint8Array; name: string; contentType: string };
+
+const LINK_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+// The body is read in parts with a size cap and a stall timeout (shared with the renderer's artifact reads).
+export { readLimitedBody };
+
+/**
+ * Reads the file of a link shared with the signed-in person. The renderer
+ * names only the link: the main process asks the control plane for the link's
+ * view itself, so only the share host the control plane answers is ever read,
+ * and a link no longer shared with the person is refused there.
+ */
+export async function fetchSharedArtifact(session: Pick<Session, "fetch">, linkId: string, viewShare: ViewSharedArtifact): Promise<SharedArtifactFile> {
+	if (!LINK_ID.test(linkId)) throw new AoError("SHARED_ARTIFACT_LINK_INVALID", "Invalid shared artifact link");
+	const view = await viewShare(linkId);
+	// Gives up when the share host does not answer, or stops sending, for 30 s.
+	const response = await fetchWithIdleTimeout((url, init) => session.fetch(url, init), sharedArtifactRawUrl(view.contentUrl));
+	if (!response.ok) throw new AoError("SHARED_ARTIFACT_READ_FAILED", `Artifact request failed (${response.status})`);
+	return { bytes: await readLimitedBody(response, MAX_CLOUD_ARTIFACT_BYTES), name: view.name, contentType: view.contentType };
 }
 
 /**
@@ -227,8 +284,14 @@ export function registerCloudArtifactIpc(deps: {
 	openInFileManager?: (target: string, isFile: boolean) => Promise<void> | void;
 	/** Opens a file in the system's default browser. */
 	openInBrowser?: (target: string) => Promise<void> | void;
+	/** The control plane's view of a link shared with the signed-in person; absent, shared links can't be read. */
+	viewSharedArtifact?: ViewSharedArtifact;
 }): void {
 	deps.ipcMain.handle("cloudArtifact:fetch", (event, url: string) => fetchCloudArtifact(event.sender.session, String(url)));
+	deps.ipcMain.handle("cloudArtifact:fetchShared", (event, linkId: string) => {
+		if (!deps.viewSharedArtifact) throw new AoError("SHARED_ARTIFACT_UNAVAILABLE", "Shared artifacts can't be read here");
+		return fetchSharedArtifact(event.sender.session, String(linkId), deps.viewSharedArtifact);
+	});
 	deps.ipcMain.handle("cloudArtifact:openFolder", async (event, input: { sessionId: string; files: CloudArtifactFolderFile[]; reveal?: string; open?: "browser" }) => {
 		// A browser opens only the copied file named by reveal, and only one it renders itself.
 		const browser = input.open === "browser";

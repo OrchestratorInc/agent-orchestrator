@@ -1,5 +1,5 @@
 import { apiErrorCode, apiErrorDetails, apiErrorMessage } from "./api-client";
-import { CloudCpError, type CloudCpClient, type CloudCpCreateProjectRequest, type CloudCpMoveExportResponse, type CloudCpMoveExportResult, type CloudCpMoveExportRunning } from "./cloud-cp";
+import { CloudCpError, type CloudCpClient, type CloudCpCreateGitHubProjectRequest, type CloudCpCreateProjectRequest, type CloudCpMoveExportResponse, type CloudCpMoveExportResult, type CloudCpMoveExportRunning } from "./cloud-cp";
 import type { clientForSessionHost } from "./host-clients";
 import { repoKey } from "./repo-key";
 
@@ -163,9 +163,31 @@ export function moveLeftSessionAsItWas(error: MoveError): boolean {
 	return error.step === "export" && error.code !== undefined && EXPORT_REFUSED_UNTOUCHED.has(error.code);
 }
 
+/**
+ * The Cloud project a move creates when Orchestrator Cloud has none for the
+ * repository: through the organization's GitHub App when it grants the
+ * repository (no GitHub token involved), or, for someone who still has a
+ * GitHub token saved in Cloud and no App grant, from the repository URL.
+ * Either way only a Cloud project is made, for the repository that exists.
+ */
+export type MoveNewProject = (
+	| { kind: "github"; repositoryKey: string; request: CloudCpCreateGitHubProjectRequest }
+	| { kind: "token"; repositoryKey: string; request: CloudCpCreateProjectRequest }
+) & {
+	/**
+	 * Every key an existing Cloud project of the repository may be listed
+	 * under, such as the origin's old name after the repository was renamed
+	 * or transferred. Only repositoryKey when unset.
+	 */
+	repositoryKeys?: readonly string[];
+};
+
+/** AO Cloud's answer when the organization already has a live project for the repository. */
+export const PROJECT_REPOSITORY_EXISTS = "project_repository_exists";
+
 export interface MoveDeps {
 	source: DaemonClient;
-	cloud: Pick<CloudCpClient, "createSession" | "createProject">;
+	cloud: Pick<CloudCpClient, "createSession" | "createProject" | "createGitHubProject" | "listProjects">;
 	onStep?: (step: MoveStep) => void;
 	/** Called with the Cloud project the move created, so Try again moves into it. */
 	onProjectCreated?: (projectId: string) => void;
@@ -202,7 +224,7 @@ export interface MoveDeps {
  * says what was pushed. moveId makes each call safe to retry.
  */
 export async function moveSession(
-	input: { sessionId: string; sourceLabel?: string; target: MoveTarget; createProject?: CloudCpCreateProjectRequest; moveId?: string },
+	input: { sessionId: string; sourceLabel?: string; target: MoveTarget; createProject?: MoveNewProject; moveId?: string },
 	deps: MoveDeps,
 ): Promise<MoveResult> {
 	const { sessionId, target } = input;
@@ -211,19 +233,32 @@ export async function moveSession(
 
 	let projectId = target.projectId;
 	if (!projectId) {
-		if (!input.createProject) throw new MoveError("No Orchestrator Cloud project to move the session into", "project", undefined, true);
-		const defaultBranch = input.createProject.defaultBranch?.trim();
-		if (!defaultBranch || defaultBranch === "auto") {
-			throw new MoveError("Orchestrator could not tell the repository's default branch, so it cannot create the Cloud project.", "project", undefined, true);
+		const create = input.createProject;
+		if (!create) throw new MoveError("No cloud project to move the session into", "project", undefined, true);
+		if (create.kind === "token") {
+			const defaultBranch = create.request.defaultBranch?.trim();
+			if (!defaultBranch || defaultBranch === "auto") {
+				throw new MoveError("Orchestrator could not tell the repository's default branch, so it cannot create the Cloud project.", "project", undefined, true);
+			}
 		}
 		// The agent here has not stopped yet, so a failure leaves the session as it was.
 		deps.onStep?.("project");
 		try {
-			const { project } = await deps.cloud.createProject(target.orgId, input.createProject, { idempotencyKey: `${moveId}-project` });
+			const { project } = create.kind === "github"
+				? await deps.cloud.createGitHubProject(target.orgId, create.request, { idempotencyKey: `${moveId}-github-project` })
+				: await deps.cloud.createProject(target.orgId, create.request, { idempotencyKey: `${moveId}-project` });
 			projectId = project.id;
 		} catch (error) {
-			const reason = error instanceof CloudCpError && error.status !== 0 ? error : "Could not reach Orchestrator Cloud.";
-			throw new MoveError(apiErrorMessage(reason, "Could not create the Orchestrator Cloud project"), "project", errorCode(error), true);
+			// The organization has a project for the repository already, one this
+			// computer did not list: the session moves into it.
+			const existing = error instanceof CloudCpError && error.code === PROJECT_REPOSITORY_EXISTS
+				? await findCloudProject(deps.cloud, target.orgId, create.repositoryKeys ?? [create.repositoryKey]).catch(() => undefined)
+				: undefined;
+			if (!existing) {
+				const reason = error instanceof CloudCpError && error.status !== 0 ? error : "Could not reach Orchestrator Cloud.";
+				throw new MoveError(apiErrorMessage(reason, "Could not connect the repository to Orchestrator Cloud"), "project", errorCode(error), true);
+			}
+			projectId = existing;
 		}
 		deps.onProjectCreated?.(projectId);
 	}
@@ -237,7 +272,7 @@ export async function moveSession(
 	const rollback = async (step: MoveStep, error: unknown, fallback: string, pushed?: MovePushed): Promise<never> => {
 		if (state.createUnsettled) {
 			throw new MoveError(
-				`${apiErrorMessage(error, fallback)} An earlier attempt may already have started the session in Orchestrator Cloud. ${settle}`,
+				`${apiErrorMessage(error, fallback)} An earlier attempt may already have started the session in the cloud. ${settle}`,
 				step,
 				apiErrorCode(error),
 				false,
@@ -296,11 +331,11 @@ export async function moveSession(
 				// then, under a fresh key.
 				state.current = undefined;
 				state.key = crypto.randomUUID();
-				return rollback("import", failure, "Could not start the session in Orchestrator Cloud", pushed);
+				return rollback("import", failure, "Could not start the session in the cloud", pushed);
 			}
 			throw new MoveError(
 				cloudRefused(failure)
-					? `${apiErrorMessage(failure)} An earlier attempt may already have started the session in Orchestrator Cloud. ${settle}`
+					? `${apiErrorMessage(failure)} An earlier attempt may already have started the session in the cloud. ${settle}`
 					: `Orchestrator Cloud did not answer, so the session may already be starting there. ${settle}`,
 				"import",
 				errorCode(failure),
@@ -726,6 +761,32 @@ export async function moveSessionHere(
 		}
 	}
 	return { ...moved, ...(deleteError ? { deleteError } : {}) };
+}
+
+/** Pages read looking for a project, at most: 2,000 projects. */
+const MAX_PROJECT_PAGES = 20;
+
+/**
+ * The id of the organization's live Cloud project for the repository whose
+ * repoKey is any of repositoryKeys (its names before and after a rename),
+ * reading every page of its projects; undefined when none is listed.
+ */
+export async function findCloudProject(
+	cloud: Pick<CloudCpClient, "listProjects">,
+	orgId: string,
+	repositoryKeys: readonly string[],
+): Promise<string | undefined> {
+	const keys = new Set(repositoryKeys.filter(Boolean));
+	if (keys.size === 0) return undefined;
+	let cursor: string | undefined;
+	for (let page = 0; page < MAX_PROJECT_PAGES; page++) {
+		const answer = await cloud.listProjects(orgId, { limit: 100, cursor, standaloneAgents: "exclude" });
+		const found = answer.items.find((project) => keys.has(repoKey(project.repositoryUrl)));
+		if (found) return found.id;
+		if (!answer.page.hasMore || !answer.page.nextCursor || answer.page.nextCursor === cursor) return undefined;
+		cursor = answer.page.nextCursor;
+	}
+	return undefined;
 }
 
 /**

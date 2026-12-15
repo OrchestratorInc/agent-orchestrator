@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 )
@@ -39,9 +40,11 @@ func TestPreflightReviewChatSurfacesTheSandboxError(t *testing.T) {
 	}}})
 
 	err := svc.PreflightReviewChat(context.Background(), domain.HarnessCodex, t.TempDir())
-	if !errors.Is(err, ports.ErrChatSandboxUnavailable) {
-		t.Fatalf("err = %v, want ErrChatSandboxUnavailable", err)
+	if !errors.Is(err, ports.ErrChatSandboxUnavailable) || !errors.Is(err, want) {
+		t.Fatalf("err = %v, want the driver's ErrChatSandboxUnavailable cause", err)
 	}
+	// The driver's error is stackless, so the report must point at chat's wrap.
+	errorstest.RequireOriginStack(t, err, "service/chat")
 	if !strings.Contains(err.Error(), "bwrap: setting up uid map: Permission denied") {
 		t.Fatalf("err = %v, want the provider's message preserved", err)
 	}

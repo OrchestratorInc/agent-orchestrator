@@ -2,13 +2,12 @@ package agentlaunch
 
 import (
 	"bytes"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // A login shell runs the user's startup files after AO pins its ao first on
@@ -30,7 +29,9 @@ const repinPOSIX = `if [ -n "$AO_PATH_PIN" ]; then case ":$PATH:" in ":$AO_PATH_
 
 const repinPromptHook = `if [ -z "$_AO_PATH_REPINNED" ]; then _AO_PATH_REPINNED=1; ` + repinPOSIX + `; fi`
 
-const bashEnvWrapper = "# Written by Orchestrator: runs your BASH_ENV, then keeps Orchestrator's ao first on PATH.\n" +
+const wrapperMarker = "# Written by Orchestrator: "
+
+const bashEnvWrapper = wrapperMarker + "runs your BASH_ENV, then keeps Orchestrator's ao first on PATH.\n" +
 	`if [ -n "$AO_USER_BASH_ENV" ] && [ -r "$AO_USER_BASH_ENV" ]; then . "$AO_USER_BASH_ENV"; fi` + "\n" +
 	repinPOSIX + "\n"
 
@@ -38,21 +39,20 @@ const bashEnvWrapper = "# Written by Orchestrator: runs your BASH_ENV, then keep
 // pinned PATH first in zsh and bash once the user's startup files have run.
 // configured and getenv supply the user's own ZDOTDIR, BASH_ENV and
 // PROMPT_COMMAND, which still run. It returns nil on Windows.
-func LoginShellEnv(path string, getenv func(string) string, configured map[string]string, dataDir string) (_ map[string]string, err error) {
-	defer func() { err = atPlace(errid.AgentlaunchLoginShellEnvBuildCauses, err) }()
+func LoginShellEnv(path string, getenv func(string) string, configured map[string]string, dataDir string) (map[string]string, error) {
 	if runtime.GOOS == "windows" {
 		return nil, nil
 	}
 	pin, _, _ := strings.Cut(path, string(os.PathListSeparator))
 	if !filepath.IsAbs(pin) {
-		return nil, fmt.Errorf("pinned PATH must start with an absolute directory, got %q", pin)
+		return nil, errors.Errorf("pinned PATH must start with an absolute directory, got %q", pin)
 	}
 	if !filepath.IsAbs(dataDir) {
-		return nil, fmt.Errorf("the Orchestrator login-shell data directory must be absolute, got %q", dataDir)
+		return nil, errors.Errorf("the Orchestrator login-shell data directory must be absolute, got %q", dataDir)
 	}
 	dir := filepath.Join(dataDir, "runtime", "login-shell")
 	if err := writeLoginShellFiles(dir); err != nil {
-		return nil, fmt.Errorf("write Orchestrator login-shell wrappers: %w", err)
+		return nil, errors.Errorf("write Orchestrator login-shell wrappers: %w", err)
 	}
 	bashEnv := filepath.Join(dir, "bash_env")
 	lookup := func(key string) string {
@@ -61,13 +61,15 @@ func LoginShellEnv(path string, getenv func(string) string, configured map[strin
 		}
 		return getenv(key)
 	}
-	// A daemon started from an AO shell already sees these wrappers; the
-	// user's own value is the one they saved.
-	userValue := func(key, saved, ours string) string {
-		if value := lookup(key); value != ours {
-			return value
+	// A daemon started from an AO shell, of this or another data dir, already
+	// sees AO's wrappers; the user's own value is the one they saved.
+	userValue := func(key, saved string, wrapperFile func(string) string) string {
+		for _, name := range []string{key, saved} {
+			if value := lookup(name); value == "" || !isLoginShellWrapper(wrapperFile(value)) {
+				return value
+			}
 		}
-		return lookup(saved)
+		return ""
 	}
 	// An interactive bash reads no BASH_ENV: before its first prompt, after
 	// every startup file, this puts the pin back once.
@@ -82,15 +84,15 @@ func LoginShellEnv(path string, getenv func(string) string, configured map[strin
 	return map[string]string{
 		envPathPin:       pin,
 		"ZDOTDIR":        dir,
-		envUserZDOTDIR:   userValue("ZDOTDIR", envUserZDOTDIR, dir),
+		envUserZDOTDIR:   userValue("ZDOTDIR", envUserZDOTDIR, func(dir string) string { return filepath.Join(dir, ".zshenv") }),
 		"BASH_ENV":       bashEnv,
-		envUserBashEnv:   userValue("BASH_ENV", envUserBashEnv, bashEnv),
+		envUserBashEnv:   userValue("BASH_ENV", envUserBashEnv, func(file string) string { return file }),
 		"PROMPT_COMMAND": prompt,
 	}, nil
 }
 
 func zshWrapper(name string) string {
-	return "# Written by Orchestrator: runs your " + name + ", then keeps Orchestrator's ao first on PATH.\n" +
+	return wrapperMarker + "runs your " + name + ", then keeps Orchestrator's ao first on PATH.\n" +
 		"_ao_zdotdir=\"$ZDOTDIR\"\n" +
 		"ZDOTDIR=\"${AO_USER_ZDOTDIR:-$HOME}\"\n" +
 		// /etc/zshrc names the history file after ZDOTDIR before .zshrc runs.
@@ -109,6 +111,11 @@ func zshWrapper(name string) string {
 var lastInteractiveFile = map[string]string{
 	".zshrc":  "[[ -o interactive && ! -o login ]] && ZDOTDIR=\"$AO_USER_ZDOTDIR\"\n",
 	".zlogin": "[[ -o interactive ]] && ZDOTDIR=\"$AO_USER_ZDOTDIR\"\n",
+}
+
+func isLoginShellWrapper(file string) bool {
+	content, err := os.ReadFile(file) //nolint:gosec // an inherited startup-file path, only read
+	return err == nil && bytes.HasPrefix(content, []byte(wrapperMarker))
 }
 
 func writeLoginShellFiles(dir string) error {

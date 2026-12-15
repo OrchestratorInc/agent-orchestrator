@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -656,14 +657,31 @@ func TestOpenCodeV2KeyIsImportedAndSelectedInIsolatedNativeHome(t *testing.T) {
 		t.Skip("needs /bin/sh")
 	}
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("OPENCODE_DB", filepath.Join(t.TempDir(), "external.db"))
+	t.Setenv("AO_OPENCODE_V2_AUTH_SOURCE_HOME", t.TempDir())
 	svc := NewWithAgentResolver(foundExecutable("opencode"), nil, nil, t.TempDir())
 	t.Cleanup(svc.Close)
 	calls, capture := fakeOpenCodeV2Auth(t, svc, 0)
+	command := svc.commandContext
+	var syncErr error
+	svc.commandContext = func(ctx context.Context, bin string, args ...string) *exec.Cmd {
+		if args[1] == "switch" {
+			// A simultaneous launch after import must not switch the old
+			// account back before the user's explicit selection commits.
+			probe, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+			defer cancel()
+			syncErr = opencode.SyncV2Credentials(probe, bin, filepath.Join(os.Getenv("XDG_DATA_HOME"), "opencode-v2-home"), "", nil)
+		}
+		return command(ctx, bin, args...)
+	}
 	login, err := svc.StartLogin(t.Context(), "opencode-v2", "anthropic_key", "test-secret")
 	if err != nil || login.Status != "succeeded" {
 		t.Fatalf("login = %+v, %v", login, err)
 	}
 	checkOpenCodeV2Import(t, *calls, capture, "anthropic", "test-secret")
+	if !errors.Is(syncErr, context.DeadlineExceeded) {
+		t.Fatalf("credential sync entered during sign-in: %v", syncErr)
+	}
 
 	// A key OpenCode 2 stored but could not select is not reported as saved:
 	// the provider's earlier credential stays in use.

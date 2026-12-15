@@ -294,3 +294,48 @@ func TestLateToolStartDoesNotCreateStepAfterIdle(t *testing.T) {
 		t.Fatalf("steps = %+v, want no late step after the turn ended", got)
 	}
 }
+
+// A post that fired before the session went idle but reaches AO after it is a
+// late signal: it cannot change the state, but its tool really finished, so
+// it still closes the step its pre opened. A late pre must not open one.
+func TestLatePostToolUseStillClosesItsStep(t *testing.T) {
+	for _, newIdentity := range []bool{false, true} {
+		t.Run(fmt.Sprintf("metadata change=%t", newIdentity), func(t *testing.T) {
+			m, st, _ := newManager()
+			rec := working("mer-1")
+			base := time.Now().UTC().Truncate(time.Second)
+			rec.Activity.LastActivityAt = base
+			st.sessions[rec.ID] = rec
+			ctx := context.Background()
+			apply := func(s ports.ActivitySignal) {
+				t.Helper()
+				if err := m.ApplyActivitySignal(ctx, rec.ID, s); err != nil {
+					t.Fatal(err)
+				}
+			}
+			apply(ports.ActivitySignal{Valid: true, State: domain.ActivityActive, Event: "pre-tool-use",
+				ToolName: "Bash", ToolUseID: "t1", Timestamp: base.Add(10 * time.Second)})
+			apply(ports.ActivitySignal{Valid: true, State: domain.ActivityIdle, Event: "stop", Timestamp: base.Add(20 * time.Second)})
+			latePost := ports.ActivitySignal{Valid: true, State: domain.ActivityActive, Event: "post-tool-use",
+				ToolName: "Bash", ToolUseID: "t1", Timestamp: base.Add(15 * time.Second)}
+			if newIdentity {
+				latePost.AgentSessionID = "native-late"
+			}
+			apply(latePost)
+			apply(ports.ActivitySignal{Valid: true, State: domain.ActivityActive, Event: "pre-tool-use",
+				ToolName: "Read", ToolUseID: "t2", Timestamp: base.Add(12 * time.Second)})
+
+			got, _, err := st.GetSession(ctx, rec.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Activity.State != domain.ActivityIdle {
+				t.Fatalf("activity = %s, want the late signals to leave it idle", got.Activity.State)
+			}
+			steps := m.Steps(rec.ID)
+			if len(steps) != 1 || steps[0].ToolUseID != "t1" || steps[0].EndedAt.IsZero() {
+				t.Fatalf("steps = %+v, want only t1, closed by its late post", steps)
+			}
+		})
+	}
+}

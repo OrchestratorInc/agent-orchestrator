@@ -30,6 +30,28 @@ export const CLOUD_WORKSPACE_LABELS: SessionStartupView["labels"] = {
 };
 
 /**
+ * Startup errors about creating the sandbox itself: the provider could not
+ * create or build it, had no room, was not answering, or the sandbox never
+ * became ready. A parked session is observed "terminated" with no worker, so
+ * without this its failure read as the worker failing to connect, under a
+ * message saying the workspace could not be created.
+ */
+const WORKSPACE_STEP_ERRORS = new Set([
+	"workspace_create_failed",
+	"workspace_build_failed",
+	"capacity_unavailable",
+	"provider_unavailable",
+	"workspace_not_ready",
+]);
+
+/** The stage a start the control plane gave up on failed at: creating the sandbox for its own codes, else the furthest one reached. */
+function failedStage(session: CloudSession, reached: number): number {
+	const code = session.startupError?.code;
+	if (code && WORKSPACE_STEP_ERRORS.has(code)) return 0;
+	return Math.min(reached, 2);
+}
+
+/**
  * Which stage is under way: 0 the sandbox is being created, 1 the worker inside
  * it is connecting, 2 the worker is preparing the repository and starting the
  * agent, 3 the agent is up.
@@ -75,7 +97,7 @@ export function cloudStartupView(session: CloudSession, snapshot: Turns | null |
 	if (stage === "paused" || stage === "resuming") return undefined;
 	const reached = cloudStartupIndex(session);
 	if (problem?.kind === "startup_failed") {
-		const failedAt = Math.min(reached, 2);
+		const failedAt = failedStage(session, reached);
 		return {
 			...base,
 			failed: true,
@@ -126,3 +148,4 @@ export function useCloudStartup(session: CloudSession | null | undefined, snapsh
 		}),
 	};
 }
+

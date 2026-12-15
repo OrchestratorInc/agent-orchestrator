@@ -4,10 +4,11 @@ package conpty
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // HostOptions are the optional pty-host behaviours chosen at spawn.
@@ -100,7 +101,7 @@ func splitHostOptionArgs(args []string) (HostOptions, []string) {
 // partial-effect result instead of incorrectly claiming no effect.
 func cleanupStartedHostFailure(pid int, cause error, kill func() error) (int, error) {
 	if killErr := kill(); killErr != nil {
-		return pid, errors.Join(cause, fmt.Errorf("kill started pty-host pid %d: %w", pid, killErr))
+		return pid, errors.Join(cause, errors.Errorf("kill started pty-host pid %d: %w", pid, killErr))
 	}
 	return 0, cause
 }

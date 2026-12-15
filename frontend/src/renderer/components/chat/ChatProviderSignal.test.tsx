@@ -103,10 +103,11 @@ describe("MCP tool call", () => {
 
 	it("names the server and the tool, not a shell command", () => {
 		render(<ActivityRow activity={call} />);
-		expect(screen.getByText("search_issues")).toBeInTheDocument();
+		expect(screen.getByText("Search issues")).toBeInTheDocument();
 		// The distinction the kind exists to draw: nothing ran in the worktree, a
-		// tool server answered. The row reads "<tool> · <server>".
-		expect(screen.getByText("· github")).toBeInTheDocument();
+		// tool server answered. The row shows the humanized tool, primary target, and server chip.
+		expect(screen.getByText("aoagents/ao")).toBeInTheDocument();
+		expect(screen.getByText("GitHub")).toBeInTheDocument();
 	});
 
 	it("shows the arguments and the answer when opened", async () => {
@@ -114,7 +115,7 @@ describe("MCP tool call", () => {
 		await userEvent.click(screen.getByRole("button"));
 		expect(screen.getByText("Arguments")).toBeInTheDocument();
 		expect(screen.getByText("Result")).toBeInTheDocument();
-		expect(screen.getByText(/aoagents\/ao/)).toBeInTheDocument();
+		expect(screen.getByText(/"aoagents\/ao"/)).toBeInTheDocument();
 	});
 
 	it("reports a failed call as failed", () => {
@@ -163,6 +164,26 @@ describe("MCP tool call", () => {
 		expect(screen.getByText(/2\.0 MB/)).toBeInTheDocument();
 	});
 
+	// An object past the cap keeps its short fields: they are shown, under a note
+	// that its long text was left out, without the stand-in's own fields.
+	it("shows the fields a payload past the cap kept", async () => {
+		render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "mcp_tool",
+					detail: {
+						toolName: "canvas_put_frames",
+						result: { frames: [{ id: "home-screen", width: 390 }], truncated: true, bytes: 40_960, note: "long text fields were not stored" },
+					},
+				})}
+			/>,
+		);
+		await userEvent.click(screen.getByRole("button"));
+		expect(screen.getByText(/its long text was left out/i)).toBeInTheDocument();
+		expect(screen.getByText(/home-screen/)).toBeInTheDocument();
+		expect(screen.queryByText(/long text fields were not stored/)).not.toBeInTheDocument();
+	});
+
 	it("shows the latest progress line while a long call runs", () => {
 		render(
 			<ActivityRow
@@ -197,19 +218,19 @@ describe("auto review", () => {
 	it("reads as a decision taken for the user, not one they made", async () => {
 		render(<ActivityRow activity={review} />);
 		expect(screen.getByText("Auto-approved")).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button"));
+		await userEvent.click(screen.getByRole("button", { expanded: false }));
 		expect(screen.getByText(/You were not asked/)).toBeInTheDocument();
 	});
 
 	it("makes the rationale reachable", async () => {
 		render(<ActivityRow activity={review} />);
-		await userEvent.click(screen.getByRole("button"));
+		await userEvent.click(screen.getByRole("button", { expanded: false }));
 		expect(screen.getByText("Read-only request to an allow-listed host.")).toBeInTheDocument();
 	});
 
 	it("carries the provider's own word for who decided", async () => {
 		render(<ActivityRow activity={review} />);
-		await userEvent.click(screen.getByRole("button"));
+		await userEvent.click(screen.getByRole("button", { expanded: false }));
 		// "agent" means a model made the call, which is materially different from a
 		// policy rule matching — so it is not flattened to "automatically".
 		expect(screen.getByText("agent · 812ms")).toBeInTheDocument();
@@ -274,7 +295,8 @@ describe("auto review", () => {
 			/>,
 		);
 		await userEvent.click(screen.getByRole("button"));
-		expect(screen.getByText("src/a.ts, src/b.ts")).toBeInTheDocument();
+		expect(screen.getByText("src/a.ts").closest("[data-step-file-chip]")).toHaveAttribute("data-step-file-chip", "file");
+		expect(screen.getByText("src/b.ts").closest("[data-step-file-chip]")).toHaveAttribute("data-step-file-chip", "file");
 	});
 });
 
@@ -329,8 +351,7 @@ describe("steer message", () => {
 		expect(screen.getByText(/Steered/i)).toBeInTheDocument();
 	});
 
-	it("draws a steered chat excerpt as an annotation chip, without the placeholder message", async () => {
-		const user = userEvent.setup();
+	it("draws a steered chat excerpt as its quote, without the placeholder message", () => {
 		render(
 			<SteerMessage
 				sessionId="ao-1"
@@ -351,12 +372,10 @@ describe("steer message", () => {
 		);
 		expect(screen.queryByText(/Use the attached/)).not.toBeInTheDocument();
 		expect(screen.queryByText("excerpt")).not.toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "1 annotation" }));
-		expect(await screen.findByText("Split across two pastes")).toBeInTheDocument();
+		expect(screen.getByText("“Split across two pastes”")).toBeInTheDocument();
 	});
 
-	it("keeps an automation steer's annotation and comment", async () => {
-		const user = userEvent.setup();
+	it("keeps an automation steer's annotation and comment", () => {
 		render(
 			<SteerMessage
 				sessionId="target-1"
@@ -377,8 +396,7 @@ describe("steer message", () => {
 			/>,
 		);
 		expect(screen.getByText("look at this")).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "1 annotation" }));
-		expect(await screen.findByText("Split across two pastes")).toBeInTheDocument();
+		expect(screen.getByText("“Split across two pastes”")).toBeInTheDocument();
 		expect(screen.getByText("Why twice?")).toBeInTheDocument();
 	});
 
@@ -463,6 +481,30 @@ describe("steer message", () => {
 			"href",
 			"ao://sessions/project-2/worker-2",
 		);
+	});
+
+	it("loads an automation steer's image only once its report is opened", async () => {
+		const user = userEvent.setup();
+		const steer = (body: string) => (
+			<SteerMessage
+				sessionId="target-1"
+				activity={activity({
+					activityKind: "system",
+					summary: `[from worker-2] ${body}`,
+					detail: { event: "steer", text: `[from worker-2] ${body}`, origin: "human", senderSessionId: "worker-2", senderProjectId: "project-1" },
+				})}
+			/>
+		);
+		const pixel = 'img[src="https://example.org/pixel.png"]';
+		const short = render(steer("![status](https://example.org/pixel.png) all green"));
+		expect(document.querySelector(pixel)).toBeNull();
+		expect(screen.getByText("status")).toBeInTheDocument();
+		short.unmount();
+
+		render(steer(`![status](https://example.org/pixel.png) ${"A long steering report. ".repeat(30)}`));
+		expect(document.querySelector(pixel)).toBeNull();
+		await user.click(screen.getByRole("button", { name: "Show full report" }));
+		expect(document.querySelector(pixel)).not.toBeNull();
 	});
 });
 
@@ -706,7 +748,11 @@ describe("file changes", () => {
 		render(<ActivityRow activity={edit} />);
 		await userEvent.click(screen.getByRole("button", { name: /Edited 2 files/ }));
 		await userEvent.click(screen.getByRole("button", { name: /src\/a\.ts/ }));
-		expect(screen.getByText(/@@ -1 \+1,2 @@/)).toBeInTheDocument();
+		// The card numbers the lines from the hunk's range instead of printing it.
+		const card = document.querySelector('[data-chat-file-card="edit"]');
+		expect(card).toHaveTextContent("src/a.ts");
+		expect(card?.querySelectorAll("[data-tool-diff-row]").length).toBeGreaterThan(0);
+		expect(screen.queryByText(/@@ -1 \+1,2 @@/)).not.toBeInTheDocument();
 	});
 
 	it("opens a single-file edit straight onto its patch without listing the file again", async () => {
@@ -730,9 +776,13 @@ describe("file changes", () => {
 			/>,
 		);
 		await userEvent.click(screen.getByRole("button", { name: /Edited/ }));
-		expect(screen.getByText(/@@ -1 \+1 @@/)).toBeInTheDocument();
-		// Header already shows the basename; do not repeat "Edited FAQ.tsx" in the body.
-		expect(screen.getAllByText("FAQ.tsx")).toHaveLength(1);
+		// Straight onto the file's card, not a one-item "Edited FAQ.tsx" list.
+		const card = document.querySelector('[data-chat-file-card="edit"]');
+		expect(card).toHaveTextContent("src/FAQ.tsx");
+		// The number, the screen-reader word for the side, then the line.
+		expect(card?.querySelector('[data-kind="del"]')).toHaveTextContent("1Removed old");
+		expect(card?.querySelector('[data-kind="add"]')).toHaveTextContent("1Added new");
+		expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
 	});
 
 	// A file with no patch is not a button: a control that does nothing when pressed
@@ -790,11 +840,12 @@ describe("file changes", () => {
 		expect(screen.getByText("modified")).toBeInTheDocument();
 	});
 
-	it("shows the full path when hovering an edited basename", async () => {
+	it("shows an edited file's whole path in a tooltip on its chip", async () => {
 		const user = userEvent.setup();
 		render(<ActivityRow activity={edit} />);
 		await user.click(screen.getByRole("button", { name: /Edited 2 files/ }));
 		await user.hover(screen.getByText("a.ts"));
+		// The chip shows the base name; the tooltip tells same-named files apart.
 		expect(await screen.findByRole("tooltip")).toHaveTextContent("src/a.ts");
 	});
 });

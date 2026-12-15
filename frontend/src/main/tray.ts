@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { app, Menu, nativeImage, Tray, type MenuItemConstructorOptions } from "electron";
+import { buildTrayIconWithLabel } from "./tray-badge";
 // A tray-only catalog: importing the renderer's catalogs put every locale file
 // (1.3 MB) into main.js. Regenerate with `node scripts/sync-tray-catalog.mjs`.
 import { trayCatalogs, type TrayMessageKey } from "./tray-catalog.generated";
@@ -80,17 +81,24 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 
 	const sessionItem = (entry: TraySessionEntry): MenuItemConstructorOptions => {
 		const title = entry.title || t("tray.untitledSession");
+		const label = entry.projectName ? `${title}  ·  ${entry.projectName}` : title;
 		return {
-			label: entry.projectName ? `${title}  ·  ${entry.projectName}` : title,
+			label: label.replaceAll("&", "&&"),
 			click: () => options.openSession({ projectId: entry.projectId, sessionId: entry.sessionId }),
 		};
 	};
 
 	const render = () => {
 		const count = sessions.length;
-		// A compact drawn cup stays legible without relying on font glyph sizing.
-		tray.setImage(lastAwake ? awakeIcon : icon);
-		tray.setTitle([lastAwake && awake === null ? "?" : "", count > 0 ? String(count) : ""].filter(Boolean).join(" "));
+		const baseIcon = lastAwake ? awakeIcon : icon;
+		const badgeLabel = [lastAwake && awake === null ? "?" : "", count > 0 ? String(count) : ""].filter(Boolean).join(" ");
+		// The drawn badge uses pre-rasterized SF Pro glyphs so it aligns with the
+		// icon; keep the text title when a screen reader is active, because that
+		// title is what VoiceOver reads.
+		const accessibleText = app.isAccessibilitySupportEnabled?.() === true;
+		const renderedIcon = accessibleText ? baseIcon : buildTrayIconWithLabel(baseIcon, badgeLabel);
+		tray.setImage(renderedIcon);
+		tray.setTitle(accessibleText || renderedIcon === baseIcon ? badgeLabel : "");
 		const awakeLabel = awake === true ? t("tray.awakeActive") : awake === null && lastAwake ? t("tray.awakeUnknown") : "";
 		tray.setToolTip([count > 0 ? tPlural("tray.attentionTooltip", count) : "Orchestrator", awakeLabel].filter(Boolean).join(" — "));
 
@@ -127,6 +135,10 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 		tray.setContextMenu(Menu.buildFromTemplate(items));
 	};
 
+	// Re-render when a screen reader comes or goes so the title reflects the
+	// accessible-text mode immediately instead of waiting for the next update.
+	const onAccessibilityChange = () => render();
+	app.on("accessibility-support-changed", onAccessibilityChange);
 	render();
 
 	return {
@@ -150,6 +162,7 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 			render();
 		},
 		dispose() {
+			app.removeListener("accessibility-support-changed", onAccessibilityChange);
 			tray.destroy();
 		},
 	};

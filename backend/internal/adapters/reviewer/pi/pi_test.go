@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reviewgateway"
 )
@@ -215,4 +217,9 @@ func TestReviewMessageAndEscapeCancel(t *testing.T) {
 	if err != nil || cancel.Mode != ports.ReviewCancelInput || cancel.Input != "\x1b" {
 		t.Fatalf("ReviewCancel = %+v, %v", cancel, err)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := testReviewer("").ReviewPreflight(context.Background(), "/ws")
+	errorstest.RequireOriginStack(t, err, "adapters/reviewer/pi")
 }

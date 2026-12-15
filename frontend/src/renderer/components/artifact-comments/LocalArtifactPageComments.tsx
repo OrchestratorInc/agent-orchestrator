@@ -3,9 +3,10 @@ import { createPortal } from "react-dom";
 import type { ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
 import { useArtifactCommentsStore } from "../../stores/artifact-comments-store";
 import { FileAnnotationComposer, fileAnnotationKey, isPickedTarget, type FileAnnotationModel } from "../WorkspaceDiffView";
-import { LocalCommentCard, useDismissShown } from "./LocalArtifactComments";
+import { ShownLocalCommentCard, useDismissShown } from "./LocalArtifactComments";
 import { describeElementBy } from "../ArtifactSelectionAsk";
 import { commentBridgeTheme } from "./useCommentBridge";
+import { ARTIFACT_COMMENT_POPOVER_CLASS } from "./artifact-comment-popover";
 
 type FrameBox = { x: number; y: number; w: number; h: number };
 
@@ -17,7 +18,7 @@ function isBox(value: unknown): value is FrameBox {
 	return ["x", "y", "w", "h"].every((key) => typeof box[key] === "number" && Number.isFinite(box[key]));
 }
 
-/** A message from the page's bootstrap (render_bootstrap.js) about comments, or null. The page may forge any of them. */
+/** A message from the page's comment mode (backend/pkg/pagecomments: in the render bootstrap, or served into a Cloud page) about comments, or null. The page may forge any of them. */
 function readCommentMessage(data: unknown): { method: string; params: Record<string, unknown> } | null {
 	if (!data || typeof data !== "object") return null;
 	const message = data as Record<string, unknown>;
@@ -41,6 +42,12 @@ function useFrameIn(wrapperRef: RefObject<HTMLElement | null>): HTMLIFrameElemen
 	return frame;
 }
 
+/** How much a transform scales the frame on screen: its drawn width over its layout width, 1 when unknown. */
+export function frameScale(frame: HTMLIFrameElement, at: DOMRect): number {
+	const scale = frame.offsetWidth > 0 ? at.width / frame.offsetWidth : 1;
+	return Number.isFinite(scale) && scale > 0 ? scale : 1;
+}
+
 /** Places `popover` beside a box in the frame: under it, or above it without room. */
 function usePlaceBeside(popoverRef: RefObject<HTMLElement | null>, frame: HTMLIFrameElement | null, box: FrameBox | null) {
 	useLayoutEffect(() => {
@@ -48,11 +55,13 @@ function usePlaceBeside(popoverRef: RefObject<HTMLElement | null>, frame: HTMLIF
 		if (!popover || !frame || !box) return;
 		const place = () => {
 			const at = frame.getBoundingClientRect();
-			const top = at.top + box.y;
-			const bottom = at.top + box.y + box.h;
+			// The box is in the frame's own CSS px; a Cloud or host page's frame zooms with a scale transform.
+			const scale = frameScale(frame, at);
+			const top = at.top + box.y * scale;
+			const bottom = at.top + (box.y + box.h) * scale;
 			const below = bottom + GAP;
 			popover.style.top = `${below + popover.offsetHeight <= window.innerHeight - GAP ? below : Math.max(GAP, top - GAP - popover.offsetHeight)}px`;
-			popover.style.left = `${Math.min(Math.max(GAP, at.left + box.x), window.innerWidth - popover.offsetWidth - GAP)}px`;
+			popover.style.left = `${Math.min(Math.max(GAP, at.left + box.x * scale), window.innerWidth - popover.offsetWidth - GAP)}px`;
 		};
 		place();
 		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
@@ -203,21 +212,12 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 			{shown && shownBox
 				? createPortal(
 					<div
-						className="fixed flex max-h-[calc(100vh-12px)] w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) animate-popover-in"
+						className={`fixed flex max-h-[calc(100vh-12px)] w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden ${ARTIFACT_COMMENT_POPOVER_CLASS}`}
 						data-artifact-comment-ui=""
 						ref={cardRef}
 						style={{ left: 0, top: 0, zIndex: "calc(var(--z-overlay) + 1)" }}
 					>
-						<LocalCommentCard
-							comment={shown}
-							number={shownIndex + 1}
-							onClose={() => setShown(null)}
-							onRemove={() => {
-								queue.remove(shown.id);
-								setShown(null);
-							}}
-							onSend={() => queue.sendOne(shown.id)}
-						/>
+						<ShownLocalCommentCard comment={shown} number={shownIndex + 1} queue={queue} />
 					</div>,
 					document.body,
 				)

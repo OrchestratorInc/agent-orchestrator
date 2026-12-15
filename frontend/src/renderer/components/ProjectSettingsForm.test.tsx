@@ -2148,39 +2148,19 @@ describe("ProjectSettingsForm", () => {
 		);
 	});
 
-	it("persists reviewer approval selected from the inherited reviewer after reload", async () => {
-		let savedConfig: Record<string, unknown> = {
-			worker: { agent: "codex" },
-			orchestrator: { agent: "claude-code" },
-		};
+	it("does not offer a reviewer approval for local projects", async () => {
 		getMock.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/agents/readiness") return agentCatalogResponse;
 			if (path === "/api/v1/agents/{agent}/models") return { data: { agentId: "codex", selectionMode: "text", models: [] } };
 			return { data: { status: "ok", project: {
 				id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one",
-				repo: "", config: savedConfig,
+				repo: "", config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" }, reviewers: [{ harness: "agy" }] },
 			} } };
 		});
-		putMock.mockImplementation(async (_path: string, request: { body: { config: Record<string, unknown> } }) => {
-			savedConfig = request.body.config;
-			return { data: { project: {} }, error: undefined };
-		});
 
-		const first = render(
-			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-				<TestProjectSettings projectId="proj-1" section="agents" />
-			</QueryClientProvider>,
-		);
-		const approval = await screen.findByRole("button", { name: "Reviewer approval" });
-		expect(approval).toHaveTextContent("Auto");
-		await chooseOption(approval, "Accept edits");
-		submitSettings();
-		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
-		expect(savedConfig.reviewers).toEqual([{ harness: "codex", agentConfig: { permissions: "accept-edits" } }]);
-
-		first.unmount();
 		renderSettings("proj-1", undefined, "agents");
-		expect(await screen.findByRole("button", { name: "Reviewer approval" })).toHaveTextContent("Accept edits");
+		expect(await screen.findByRole("button", { name: "Worker approval" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Reviewer approval" })).not.toBeInTheDocument();
 	});
 
 	it("hides the Copilot reviewer when its binary is missing", async () => {
@@ -2405,6 +2385,12 @@ describe("ProjectSettingsForm", () => {
 		);
 		await userEvent.click(await screen.findByRole("button", { name: "Add assignee" }));
 		await userEvent.type(screen.getByLabelText("Assignee"), "octocat");
+		await userEvent.click(screen.getByRole("button", { name: "Add label" }));
+		await userEvent.type(screen.getByLabelText("Label"), "self-merge-candidate");
+		fireEvent.keyDown(screen.getByLabelText("Label"), { key: "Enter", isComposing: true });
+		expect(screen.getByRole("textbox", { name: "Label" })).toBeInTheDocument();
+		await userEvent.keyboard("{Enter}");
+		expect(screen.queryByRole("textbox", { name: "Label" })).not.toBeInTheDocument();
 
 		submitSettings();
 
@@ -2413,6 +2399,43 @@ describe("ProjectSettingsForm", () => {
 		expect(body.config.trackerIntake).toEqual({
 			enabled: true,
 			assignee: "octocat",
+			label: "self-merge-candidate",
+		});
+	});
+
+	it("saves an intake label only when editing finishes, and Escape discards the edit", async () => {
+		mockProject({
+			id: "proj-1",
+			name: "Project One",
+			kind: "single_repo",
+			path: "/repo/project-one",
+			repo: "git@github.com:acme/project-one.git",
+			defaultBranch: "main",
+			config: {
+				worker: { agent: "codex" },
+				orchestrator: { agent: "claude-code" },
+				trackerIntake: { enabled: true, assignee: "*", label: "ready" },
+			},
+		});
+
+		renderSettings("proj-1", undefined, "general");
+
+		await userEvent.click(await screen.findByRole("button", { name: "Edit Label" }));
+		await userEvent.clear(screen.getByRole("textbox", { name: "Label" }));
+		await new Promise((resolve) => setTimeout(resolve, 1_000));
+		expect(putMock).not.toHaveBeenCalled();
+		await userEvent.keyboard("{Escape}");
+		expect(screen.getByText("ready")).toBeInTheDocument();
+
+		await userEvent.click(screen.getByRole("button", { name: "Edit Label" }));
+		await userEvent.clear(screen.getByRole("textbox", { name: "Label" }));
+		await userEvent.type(screen.getByRole("textbox", { name: "Label" }), "self-merge-candidate{Enter}");
+
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1), { timeout: 3_000 });
+		expect(putMock.mock.calls[0]?.[1]?.body.config.trackerIntake).toEqual({
+			enabled: true,
+			assignee: "*",
+			label: "self-merge-candidate",
 		});
 	});
 
