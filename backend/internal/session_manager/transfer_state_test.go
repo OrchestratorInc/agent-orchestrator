@@ -498,6 +498,47 @@ func TestTransferCleanupRetriesFailedPreRemoveBeforeRemoval(t *testing.T) {
 	}
 }
 
+type timedRemovalWorkspace struct {
+	*fakeWorkspace
+}
+
+func (w timedRemovalWorkspace) StashUncommitted(ctx context.Context, info ports.WorkspaceInfo) (string, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		return "", errors.New("stash has no deadline")
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return w.fakeWorkspace.StashUncommitted(ctx, info)
+}
+
+func (w timedRemovalWorkspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) error {
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("removal has no deadline")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return w.fakeWorkspace.ForceDestroy(ctx, info)
+}
+
+func TestTransferCleanupRefreshesDeadlineAfterPreRemove(t *testing.T) {
+	m, _, ws, rec := newCleanupFixture(t, "echo ready > ready")
+	m.workspace = timedRemovalWorkspace{ws}
+	rec.IsTerminated = true
+	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	if err := m.archiveMovedWorktree(expired, rec, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(rec.Metadata.WorkspacePath, "ready")); err != nil {
+		t.Fatal(err)
+	}
+	if ws.stashCalls != 1 || !slices.Contains(ws.calls, "ForceDestroy:"+string(rec.ID)) {
+		t.Fatalf("cleanup incomplete: %v", ws.calls)
+	}
+}
+
 func TestTransferCleanupWaitsForShellAndRetriesOnStartup(t *testing.T) {
 	m, store, ws, _ := newMoveManager(t)
 	rec := store.sessions["mer-1"]
