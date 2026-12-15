@@ -25,7 +25,12 @@ listed as one artifact.
   relative links between them intact. Register and attach only the entry file
   unless the user also asked for a supporting file as a separate deliverable.
 
-Everything else is working material and goes in the system temp directory unless
+For cloud HTML, embed images, styles, scripts and other required assets in the
+HTML so the download works offline. Download saves only the selected file.
+
+A diagnostic file needed to explain an actionable failure may be attached
+without registration as described in [the report guide](report.md).
+Other working material goes in the system temp directory unless
 the user asked for it: frames and partial renders, drafts, downloaded inputs,
 caches, build output, logs, and the scripts that generate the deliverable. Do not
 write deliverables into the git workspace, even temporarily or under `docs/` or

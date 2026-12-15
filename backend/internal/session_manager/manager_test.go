@@ -7996,8 +7996,8 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 		t.Fatalf("system prompt missing artifact dir %q:\n%s", wantDir, sp)
 	}
 	for _, want := range []string{
-		"Keep plans, status notes and test evidence out of Artifacts",
-		"Everything produced along the way is working material and goes in the system temp directory unless the user asked for it",
+		"Do not register plans, status notes or test evidence",
+		"Other working material goes in the system temp directory unless the user asked for it",
 		"the scripts that generate the deliverable",
 		"Register and attach only the entry file",
 		"leave them unregistered unless separately requested",

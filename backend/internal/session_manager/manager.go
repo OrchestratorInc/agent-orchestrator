@@ -8224,11 +8224,11 @@ func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
 	}
 	return "## Session Artifacts\n\n" +
 		"Write deliverables that are not part of a pull request to `" + dir + "`, never into the git workspace, even temporarily or under `docs/` or `notes/`. " +
-		"Only a finished deliverable the user asked for or will open directly, and files it needs to work, such as a page's images, belong there. " +
-		"Everything produced along the way is working material and goes in the system temp directory unless the user asked for it: frames and partial renders, drafts, downloaded inputs, caches, build output, logs, and the scripts that generate the deliverable.\n\n" +
-		"Keep plans, status notes and test evidence out of Artifacts unless the user requests them as deliverables. " +
+		"Keep the finished deliverable and its dependencies there. The only exception for working material is a diagnostic file needed for a failure attachment. " +
+		"Other working material goes in the system temp directory unless the user asked for it: frames and partial renders, drafts, downloaded inputs, caches, build output, logs, and the scripts that generate the deliverable.\n\n" +
+		"Do not register plans, status notes or test evidence unless the user requests them as deliverables. " +
 		"Prefer one consolidated file for user review. Keep routine summaries, final answers, and validation results in chat." + inThread + "\n\n" +
-		"Run `ao artifact add <path>` once per finished user-facing deliverable. Register and attach only the entry file. Keep supporting files beside it with relative links and leave them unregistered unless separately requested. " +
+		"Run `ao artifact add <path>` once per finished user-facing deliverable. Register and attach only the entry file. For cloud HTML, embed assets so the downloaded file works offline. For hosted pages with supporting files, preserve relative links and leave them unregistered unless separately requested. " +
 		"Only registered files appear once you register a deliverable, and neither `ao report --artifact` nor a kept render registers one. " +
 		"A later round on the same thread or topic is a revision, not a new deliverable, even when it covers a new detail. Edit or overwrite the existing file, and to retitle it, rename it with `mv` to an unused name. " +
 		comparisons + reviewVisuals + " Details: the `commands/artifact.md` guide.\n\n" +

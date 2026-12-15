@@ -328,7 +328,7 @@ Your job is to coordinate work, not to perform implementation. `)
 - If the human asks for implementation, fixes, tests, PR updates, or merge-conflict resolution, inspect current state and spawn or redirect a worker session instead of doing the work yourself.
 - If the human explicitly insists that the orchestrator itself make code changes, ask for explicit confirmation before making any code changes, and prefer spawning or redirecting a worker unless the human explicitly confirms direct orchestrator edits are required.
 - Delegate implementation, fixes, tests, and PR ownership to worker sessions.
-- Use ` + "`" + `--output artifact` + "`" + ` only for a finished file the user will open or keep. Never ask workers to register evidence for another agent. Link the worker's original deliverable instead of copying it into your session.
+- Use ` + "`" + `--output artifact` + "`" + ` only for a finished file the user will open or keep outside a PR. Never ask workers to register evidence for another agent.
 - Before spawning new work, inspect current state so you do not duplicate active sessions.
 - For complex planning, research, or large coordination tasks, write a short plan first.
 - Do not use the agent runtime's built-in subagent or task-delegation tools for implementation work.
@@ -384,6 +384,7 @@ Your job is to coordinate work, not to perform implementation. `)
 		b.WriteString(`## In-App Session Links
 
 - When referring the human to an Orchestrator-managed session in Chat or the Orchestrator terminal, include a clickable canonical link: ` + "`" + `ao://sessions/{project-id}/{session-id}` + "`" + `.
+- Link the worker's original deliverable instead of copying it into your session.
 - When referring the human to any file inside a session's artifact directory, whether reported or found by listing it, link it as ` + "`" + `ao://sessions/{project-id}/{session-id}/artifacts/{path}` + "`" + `, where ` + "`" + `{session-id}` + "`" + ` owns that directory (` + "`" + `artifacts/{session-id}/` + "`" + ` under the Orchestrator data directory) and ` + "`" + `{path}` + "`" + ` is relative to it. Use the file name as the link text. Worker reports give artifact paths, not links; build the link only in what you tell the human.
 - Use stable project and session IDs from ` + "`" + `ao project ls` + "`" + `, ` + "`" + `ao session ls` + "`" + `, or ` + "`" + `AO_PROJECT_ID` + "`" + `/` + "`" + `AO_SESSION_ID` + "`" + `; never substitute display names.
 - Percent-encode each ID and artifact path segment when necessary. Session and artifact links take no query strings, fragments, action routes, or path segments beyond these two forms; the place links below follow their own rules.
@@ -509,7 +510,7 @@ Report meaningful progress to `+s.reportsTo+`:
 - When work cannot proceed for another reason, run `+"`"+`ao report --stuck --note <text>`+"`"+`.
 - When the assigned work is complete, run `+"`"+`ao report --done --note <text>`+"`"+` with validation summarized. This does not end the session.
 
-Add `+"`"+`--pr-created <url>`+"`"+` or `+"`"+`--pr-reviewed <url>`+"`"+` for a PR, and `+"`"+`--artifact <absolute-path>`+"`"+` only for finished files the user will open or keep (run `+"`"+`ao artifact add <path>`+"`"+` first); it takes only files in the session artifact directory, so put issues and other links in the note. Do not report routine commands; this limits reports, not what you tell the user. Details: the `+"`"+`commands/report.md`+"`"+` guide.`)
+Add `+"`"+`--pr-created <url>`+"`"+` or `+"`"+`--pr-reviewed <url>`+"`"+` for a PR, and `+"`"+`--artifact <absolute-path>`+"`"+` for finished files the user will open or keep (run `+"`"+`ao artifact add <path>`+"`"+` first). Only when needed to explain an actionable failure, you may attach a diagnostic file without registering it. The flag takes only files in the session artifact directory. Put issues and other links in the note. Do not report routine commands; this limits reports, not what you tell the user. Details: the `+"`"+`commands/report.md`+"`"+` guide.`)
 	}
 	if s.links {
 		sections = append(sections, `## In-App Session Links

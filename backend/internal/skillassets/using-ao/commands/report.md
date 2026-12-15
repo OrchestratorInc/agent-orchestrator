@@ -33,16 +33,19 @@ one flag per deliverable, not its supporting files. Examples include a requested
 document, a rendered dashboard, or another output the user
 needs to open directly. `--artifact` takes only a path to a file in the session
 artifact directory; mention issues, links, and other URLs in the note.
-`--artifact` does not make a file appear as a session artifact: run
-[`ao artifact add`](artifact.md) for that, before you report it.
+Attaching a file does not register it. For a deliverable, run
+[`ao artifact add`](artifact.md) before attaching it.
 In a chat session, an HTML file from the artifact directory that you attach
 with `--artifact` shows in the thread as a row naming it, not as the page
 itself; the reader opens it in the Artifacts tab. If the reader should read the
 page in the thread, use `ao render`.
 
 Routine test logs, command output, scratch notes, and intermediate diagnostics
-are working material, not deliverables. Register and attach evidence
-only when the user requests it as a deliverable.
+are working material, not deliverables. Register evidence only when the
+user requests it as a deliverable. Otherwise, leave diagnostics unattached
+unless a file is needed to explain an actionable failure. In that case, place
+just that file in the session artifact directory and attach it with
+`--artifact` without registering it.
 
 Saving a local artifact or attaching its reference to an Orchestrator report is not
 external publishing authorization. Publish externally only within the
