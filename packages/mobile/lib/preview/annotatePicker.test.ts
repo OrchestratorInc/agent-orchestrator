@@ -4,11 +4,13 @@ import { ANNOTATE_MESSAGE_TYPE, annotateOverlayScript, annotateSyncScript, parse
 const TOKEN = "secret-token";
 const context = { url: "http://x/", tag: "a", selector: "a#home", classes: ["nav", 3], size: { width: 1, height: 2 }, rect: { x: 0, y: 0, width: 1, height: 2 }, computedStyle: { color: "red", evil: "x" } };
 const message = (fields: Record<string, unknown>, token = TOKEN) => JSON.stringify({ type: ANNOTATE_MESSAGE_TYPE, token, ...fields });
+const install = (window: Record<string, unknown>, token = TOKEN) =>
+	new Function("window", "document", "location", "Element", annotateOverlayScript(token))(window, {}, { href: "http://x/" }, { prototype: { attachShadow: vi.fn() } });
 
 describe("annotateOverlayScript", () => {
 	it("is valid JavaScript that installs one frozen API, before the page's scripts", () => {
 		const window: Record<string, unknown> = { addEventListener: vi.fn(), ReactNativeWebView: { postMessage: vi.fn() } };
-		const run = () => new Function("window", "document", "location", annotateOverlayScript(TOKEN))(window, {}, { href: "http://x/" });
+		const run = () => install(window);
 		run();
 		const api = window.__aoAnnotate as { sync: unknown };
 		expect(typeof api.sync).toBe("function");
@@ -25,7 +27,7 @@ describe("annotateOverlayScript", () => {
 			addEventListener: (type: string, listener: (event: Record<string, unknown>) => void) => listeners.set(type, listener),
 			ReactNativeWebView: { postMessage: vi.fn() },
 		};
-		new Function("window", "document", "location", annotateOverlayScript(TOKEN))(window, {}, { href: "http://x/" });
+		install(window);
 		const event = { cancelable: true, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() };
 		listeners.get("click")!(event);
 		listeners.get("pointerdown")!(event);
@@ -35,6 +37,10 @@ describe("annotateOverlayScript", () => {
 
 	it("carries its token into every message", () => {
 		expect(annotateOverlayScript("abc123")).toContain('var TOKEN = "abc123";');
+	});
+
+	it("caps what can be typed at what the agent receives", () => {
+		expect(annotateOverlayScript(TOKEN)).toContain("maxlength='1400'");
 	});
 });
 
@@ -61,7 +67,7 @@ describe("parseAnnotateMessage", () => {
 	it("bounds what the page sends", () => {
 		const parsed = parseAnnotateMessage(message({ action: "add", context: { ...context, visibleText: "x".repeat(10_000) }, body: "y".repeat(10_000) }), TOKEN);
 		expect(parsed?.action === "add" && parsed.context.visibleText).toHaveLength(700);
-		expect(parsed?.action === "add" && parsed.body).toHaveLength(4_000);
+		expect(parsed?.action === "add" && parsed.body).toHaveLength(1_400);
 	});
 
 	it("rejects a message without this web view's token: the page made it up", () => {
