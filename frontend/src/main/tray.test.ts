@@ -110,6 +110,18 @@ afterEach(() => {
 });
 
 describe("createTrayController", () => {
+	it("lists Cloud sessions using this computer with Stop", () => {
+		const { controller, tray } = setup();
+		const stop = vi.fn();
+		controller.setLendInUse([{ title: "Cloud session 1a2b3c4d" }], stop);
+		expect(tray.template[0]).toMatchObject({ label: "In use by “Cloud session 1a2b3c4d” (screen)", enabled: false });
+		const item = tray.template.find((i) => i.label === "Stop Cloud sessions using this computer");
+		item?.click?.();
+		expect(stop).toHaveBeenCalled();
+		controller.setLendInUse([], stop);
+		expect(tray.template.some((i) => i.label?.startsWith("In use by"))).toBe(false);
+	});
+
 	it("keeps the awake indicator independent of attention counts and renderer resets", () => {
 		const { controller, tray } = setup();
 		controller.setAwakeState(true);

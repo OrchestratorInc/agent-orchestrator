@@ -156,7 +156,10 @@ describe("cloud lend", () => {
 		const socket = await open();
 		await step(socket, "c1", "click", { pid: 7 });
 		const listed = await step(socket, "c2", "list_windows");
-		expect((listed.result as { windows: unknown[] }).windows).toEqual([WINDOWS.result.windows[0]]);
+		expect((listed.result as { windows: unknown[] }).windows).toEqual([
+			WINDOWS.result.windows[0],
+			{ pid: 9, window_id: 2, app_name: "Mail" },
+		]);
 	});
 
 	it("confirms steps that send or submit, and long secret-looking text", async () => {

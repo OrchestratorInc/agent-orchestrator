@@ -60,6 +60,8 @@ export type CloudLendDeps = {
 	revoked(): void;
 	/** Sessions using this computer now, for the menu-bar "In use" item. */
 	inUse(sessions: SessionRef[]): void;
+	/** The socket's state, for Settings. */
+	state?(state: "connected" | "unreachable" | "off"): void;
 	now?(): number;
 	newId?(): string;
 	log?(message: string, error?: unknown): void;
@@ -387,9 +389,13 @@ export function startCloudLend(deps: CloudLendDeps) {
 		if (!answer?.result || !Array.isArray(answer.result.windows)) return raw;
 		return {
 			...answer,
-			result: { ...answer.result, windows: windowsOf(answer).filter((window) => {
+			// Windows outside the grant show only which app they are, never
+			// their titles, so the agent can name an app for the next card.
+			result: { ...answer.result, windows: windowsOf(answer).flatMap((window) => {
 				const app = windowApp(window);
-				return !!app && appMatches(grant.scope.apps, app);
+				if (!app) return [];
+				if (appMatches(grant.scope.apps, app)) return [window];
+				return [{ pid: window.pid, window_id: window.window_id, app_name: app }];
 			}) },
 		};
 	};
@@ -497,6 +503,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 		opened.on("open", () => {
 			if (socket !== opened) return;
 			connected = true;
+			deps.state?.("connected");
 			send({
 				type: "hello", version: PROTOCOL_VERSION, deviceId: device.deviceId, name: deps.name(),
 				rows: deps.rows(), grants: [...grants.values()].filter(live),
@@ -522,6 +529,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 			// Steps in flight can't report back; the grants stay, so a
 			// reconnect continues them.
 			abortSession(undefined, new LendRefusal("failed", "LOCAL_OFFLINE", "The connection to AO Cloud closed."));
+			deps.state?.(code === CLOSE_REVOKED || code === CLOSE_REPLACED ? "off" : "unreachable");
 			if (code === CLOSE_REVOKED) {
 				stopAll("This computer was removed from Cloud lending.");
 				deps.revoked();
@@ -544,6 +552,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 				socket?.close(1000, "rows off");
 				socket = undefined;
 				connected = false;
+				deps.state?.("off");
 				return;
 			}
 			if (socket && connected) {
