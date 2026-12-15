@@ -8,7 +8,7 @@ import { syncAccountHosts } from "../lib/accountHosts";
 import { AppSymbol } from "../lib/AppSymbol";
 import { loadHosts } from "../lib/hosts";
 import { completeOnboarding } from "../lib/onboardingNavigation";
-import { useApp } from "../lib/store";
+import { useAppSelector } from "../lib/store";
 import { useCloud } from "../lib/cloud/CloudProvider";
 import { Button, MASCOT_ASPECT } from "../lib/ui";
 import MASCOT from "../assets/mascot.png";
@@ -37,7 +37,7 @@ export default function OnboardingScreen() {
 	const navigation = useNavigation();
 	const focused = useIsFocused();
 	const insets = useSafeAreaInsets();
-	const { reloadConfig } = useApp();
+	const reloadConfig = useAppSelector((state) => state.reloadConfig);
 	const { client: cloudClient } = useCloud();
 	// From the account's state: busy only while a sign-in is in front of the
 	// person; back here with one still open in the browser, the button continues it.

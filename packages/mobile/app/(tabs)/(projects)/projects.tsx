@@ -35,6 +35,8 @@ import { reachIsLoading } from "../../../lib/machineConnection";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
 
+const projectRowKey = (row: HostedProjectRow) => hostedProjectKey(row.project);
+
 export default function ProjectsScreen() {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -144,11 +146,22 @@ export default function ProjectsScreen() {
 		</View>
 	) : undefined;
 
-	const openProject = (row: OrchestratorProjectRow) => {
+	const showMachine = hostStates.length + (cloud ? 1 : 0) > 1;
+	const openProject = useCallback((row: OrchestratorProjectRow) => {
 		const hostId = "hostId" in row.project && typeof row.project.hostId === "string" ? row.project.hostId : undefined;
 		if (!hostId) return;
 		router.push({ pathname: "/project/[id]", params: { id: row.project.id, hostId } });
-	};
+	}, [router]);
+	const renderProjectCard = useCallback(({ item }: { item: HostedProjectRow }) => (
+		<ProjectCard
+			row={item}
+			busy={busyProjects.has(hostedProjectKey(item.project))}
+			showMachine={showMachine}
+			freshness={showMachine ? freshness.get(item.project.hostId) : undefined}
+			onOpenProject={openProject}
+			onOrchestrator={openOrchestrator}
+		/>
+	), [busyProjects, freshness, openOrchestrator, openProject, showMachine]);
 
 	if (unpaired) {
 		return (
@@ -164,8 +177,6 @@ export default function ProjectsScreen() {
 		);
 	}
 
-	const showMachine = hostStates.length + (cloud ? 1 : 0) > 1;
-
 	return (
 		<View style={styles.screen}>
 			{(fleetLoading || cloudPending || cloudLoading) && allProjects.length === 0 && !cloudReady ? (
@@ -180,7 +191,10 @@ export default function ProjectsScreen() {
 				<FlatList
 					ref={listRef}
 					data={rows}
-					keyExtractor={(row) => hostedProjectKey(row.project)}
+					keyExtractor={projectRowKey}
+					initialNumToRender={10}
+					maxToRenderPerBatch={8}
+					windowSize={7}
 					contentInsetAdjustmentBehavior="automatic"
 					// Android's tab bar is clear and the list runs on under it.
 					contentContainerStyle={{ flexGrow: 1, paddingBottom: space.xxl + tabBar.inset }}
@@ -189,16 +203,7 @@ export default function ProjectsScreen() {
 					ListFooterComponent={sharedSection}
 					onScroll={largeTitle.onScroll}
 					scrollEventThrottle={largeTitle.onScroll ? 16 : undefined}
-					renderItem={({ item }) => (
-						<ProjectCard
-							row={item}
-							busy={busyProjects.has(hostedProjectKey(item.project))}
-							showMachine={showMachine}
-							freshness={showMachine ? freshness.get(item.project.hostId) : undefined}
-							onOpenProject={openProject}
-							onOrchestrator={openOrchestrator}
-						/>
-					)}
+					renderItem={renderProjectCard}
 					ListEmptyComponent={
 						// Only shared projects: they are the list, with no "No projects" over them.
 						sharedSection ? undefined : cloudFailed ? (

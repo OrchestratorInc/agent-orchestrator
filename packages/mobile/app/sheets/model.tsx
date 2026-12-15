@@ -7,13 +7,13 @@ import { agentModelCatalog } from "../../lib/cloud/modelCatalog";
 import { cloudModelCatalog } from "../../lib/cloud/spawnSource";
 import { ModelPickerSheet } from "../../lib/ModelPickerSheet";
 import { releaseSheetResult, takeSheetResult } from "../../lib/sheetResult";
-import { useApp } from "../../lib/store";
+import { useAppSelector } from "../../lib/store";
 import { backOr } from "../../lib/backNavigation";
 import { userFacingError } from "../../lib/connectionError";
 
 export default function ModelSheetRoute() {
 	const router = useRouter();
-	const { config } = useApp();
+	const config = useAppSelector((state) => state.config);
 	const cloud = useCloud();
 	const { resultKey, agentId = "", projectId = "", selected = "", hostId } = useLocalSearchParams<{ resultKey?: string; agentId?: string; projectId?: string; selected?: string; hostId?: string }>();
 	// Orchestrator Cloud's catalog for a cloud task, else the paired machine's.

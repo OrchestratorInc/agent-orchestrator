@@ -59,7 +59,10 @@ vi.mock("../lib/accountHosts", () => ({ syncAccountHosts: fixtures.sync }));
 vi.mock("../lib/AppSymbol", () => ({ AppSymbol: host("AppSymbol") }));
 vi.mock("../lib/hosts", () => ({ loadHosts: async () => fixtures.hosts }));
 vi.mock("../lib/onboardingNavigation", () => ({ completeOnboarding: fixtures.complete }));
-vi.mock("../lib/store", () => ({ useApp: () => ({ reloadConfig: fixtures.reloadConfig }) }));
+vi.mock("../lib/store", () => ({
+	useApp: () => ({ reloadConfig: fixtures.reloadConfig }),
+	useAppSelector: (selector: (s: { reloadConfig: typeof fixtures.reloadConfig }) => unknown) => selector({ reloadConfig: fixtures.reloadConfig }),
+}));
 vi.mock("../lib/cloud/CloudProvider", () => ({
 	useCloud: () => ({ client: { getMe: async () => { if (!fixtures.cloud) throw new Error("no cloud"); return {}; } } }),
 }));

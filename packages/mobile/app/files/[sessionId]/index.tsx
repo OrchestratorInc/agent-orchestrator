@@ -49,6 +49,8 @@ export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoun
 type Tab = "changes" | "all";
 
 /** The session's files: what the agent changed, and the whole worktree to browse. */
+const changeFileKey = (file: { path: string }) => file.path;
+
 export default function SessionFilesScreen() {
 	const { hostId } = useLocalSearchParams<{ hostId?: string }>();
 	return hostId ? <HostScope key={hostId} hostId={hostId}><SessionFilesContent /></HostScope> : <SessionFilesContent />;
@@ -183,29 +185,41 @@ function SessionFilesContent() {
 		</View>
 	);
 
+	const busy = loading || (!list.groups && !list.error && !(error && fromManifest));
+	const changeSections = useMemo(
+		() => (busy ? [] : groups.map((group) => ({ key: group.key, title: group.title, data: group.files }))),
+		[busy, groups],
+	);
+	const renderChangeSectionHeader = useCallback(({ section }: { section: { title: string; data: readonly unknown[] } }) => (
+		<View style={styles.sectionHead}>
+			<Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.sectionTitle}>{section.title}</Text>
+			<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.sectionCount}>{section.data.length}</Text>
+		</View>
+	), [styles]);
+	const renderChangeItem = useCallback(({ item }: { item: (typeof groups)[number]["files"][number] }) => (
+		<ChangeRow file={item} comments={commentsByPath.get(item.path) ?? 0} onPress={openChange} onAction={changeAction} />
+	), [changeAction, commentsByPath, openChange]);
+
 	let body: React.ReactNode;
 	if (tab === "changes") {
 		// The list stays mounted while loading: under the clear glass bar only a
 		// scroll view insets itself below the header and its search field, and a
 		// plain view there drew the tabs under the search field. A failed manifest
 		// read leaves a worktree pick without groups; show its error, not the spinner.
-		const busy = loading || (!list.groups && !list.error && !(error && fromManifest));
 		body = (
 			<SectionList
-				sections={busy ? [] : groups.map((group) => ({ key: group.key, title: group.title, data: group.files }))}
-				keyExtractor={(file) => file.path}
+				sections={changeSections}
+				keyExtractor={changeFileKey}
+				initialNumToRender={20}
+				maxToRenderPerBatch={16}
+				windowSize={7}
 				ListHeaderComponent={header}
 				contentInsetAdjustmentBehavior="automatic"
 				stickySectionHeadersEnabled={false}
 				contentContainerStyle={{ flexGrow: 1, paddingBottom: bottomInset }}
 				refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} {...refreshControlColors(t)} />}
-				renderSectionHeader={({ section }) => (
-					<View style={styles.sectionHead}>
-						<Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.sectionTitle}>{section.title}</Text>
-						<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.sectionCount}>{section.data.length}</Text>
-					</View>
-				)}
-				renderItem={({ item }) => <ChangeRow file={item} comments={commentsByPath.get(item.path) ?? 0} onPress={openChange} onAction={changeAction} />}
+				renderSectionHeader={renderChangeSectionHeader}
+				renderItem={renderChangeItem}
 				ItemSeparatorComponent={FileRowDivider}
 				ListEmptyComponent={busy ? (
 					<EmptyState busy title={viewing ? `Reading ${shownBranch}…` : "Reading the worktree…"} />
