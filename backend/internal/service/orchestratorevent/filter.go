@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testclock"
 )
 
 // RideAlongLimit is how long a held checkpoint waits for a wake before the health loop retires it.
@@ -39,7 +40,7 @@ type FilterStore interface {
 }
 
 // StuckCooldown is how long a worker's further stuck reports ride along after one reached the orchestrator.
-const StuckCooldown = 15 * time.Minute
+var StuckCooldown = testclock.Scale(15 * time.Minute)
 
 // Waker delivers what the filter decided to wake for.
 type Waker interface {

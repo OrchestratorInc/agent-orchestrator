@@ -18,14 +18,15 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testclock"
 )
 
 // ReportInterruptWindow is the durable per-worker urgent interruption limit.
-const ReportInterruptWindow = 3 * time.Minute
+var ReportInterruptWindow = testclock.Scale(3 * time.Minute)
 
 // OrchestratorBusyRetry is how long a batch refused with ErrOrchestratorBusy
 // waits before its next delivery attempt.
-const OrchestratorBusyRetry = 30 * time.Second
+var OrchestratorBusyRetry = testclock.Scale(30 * time.Second)
 
 // DefaultMaxDeliveryAttempts is the upper bound on delivery attempts for a
 // report batch before transitioning it to a terminal failed state.
