@@ -5,7 +5,8 @@ description: >-
   approval as tap-to-answer options, and send the user's pick back to that
   session, following ao-rules "Decisions". Use for "what's waiting on me",
   "answer <session>", "approve it", the AO waiting check routine, "I'm away
-  till 6", and any message from the user while memory says away mode is on.
+  till 6", "I'm back", and any message from the user while memory says away
+  mode is on.
 ---
 Follow the ao-rules skill. Its "Decisions" section says who may answer. Answers go straight to the worker, not through the orchestrator: the user's pick must arrive exactly as given.
 
@@ -36,4 +37,4 @@ Only with the user's pick for that request, on the host that owns the session:
 Confirm in one line. "Request is not pending" means it was already answered or closed: say so. Then run step 1 for that session again, and deal with anything still open.
 
 ## Away mode
-When memory says away mode is on and its end time hasn't passed, don't send a card for each item. The next time the user writes, or the **AO waiting check** runs after the end time, run "Find what's waiting" again and send everything still waiting in one summary, with every card, including items already in `shown.txt`. Then add them to `shown.txt` and save away mode off, so the summary goes once. Something high risk or blocking a whole project: message the user about it at once.
+When memory says away mode is on and its end time hasn't passed, don't send a card for each item. If the user writes about something else meanwhile, do that, add one line with how many items wait ("say I'm back to see them"), and stay in away mode. When the user says they're back, or writes or the **AO waiting check** runs after the end time, run "Find what's waiting" again and send everything still waiting in one summary, with every card, including items already in `shown.txt`. Then add them to `shown.txt` and save away mode off, so the summary goes once. Something high risk or blocking a whole project: message the user about it at once.
