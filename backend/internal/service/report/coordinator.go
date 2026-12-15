@@ -1040,6 +1040,18 @@ func (b PreparedBatch) AppendToUserMessage(message string) string {
 	return message + "\n\n" + chatReportOpen + "\n" + text + "\n" + chatReportClose
 }
 
+// AppendNoteToUserMessage adds Orchestrator's note to a user's message inside the hidden envelope,
+// joining the reports already there.
+func AppendNoteToUserMessage(message, note string) string {
+	if note == "" {
+		return message
+	}
+	if strings.HasSuffix(message, "\n"+chatReportClose) {
+		return strings.TrimSuffix(message, chatReportClose) + note + "\n" + chatReportClose
+	}
+	return message + "\n\n" + chatReportOpen + "\n" + note + "\n" + chatReportClose
+}
+
 // IdempotencyKey returns the stable durable delivery identity.
 func (b PreparedBatch) IdempotencyKey() string {
 	if b.ID != "" {

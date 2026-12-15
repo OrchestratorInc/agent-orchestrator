@@ -50,10 +50,33 @@ func (m *Manager) WriteProjectFiles(ctx context.Context, projectID domain.Projec
 	return nil
 }
 
-// checkedOutFrom reports a session whose root checkout came from root.
+// checkedOutFrom reports a session whose root checkout came from root. A nested
+// session made fresh records no source, so its checkout's git link decides.
 func checkedOutFrom(rec domain.SessionRecord, root string) bool {
-	source := rec.Metadata.WorkspaceRepoPath
-	return source != "" && root != "" && filepath.Clean(source) == filepath.Clean(root)
+	if root == "" {
+		return false
+	}
+	if source := rec.Metadata.WorkspaceRepoPath; source != "" {
+		return filepath.Clean(source) == filepath.Clean(root)
+	}
+	return worktreeOf(rec.Metadata.WorkspacePath, root)
+}
+
+// worktreeOf reports a git worktree at dir whose repository is the one at root.
+func worktreeOf(dir, root string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, ".git"))
+	if err != nil {
+		return false
+	}
+	gitdir, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: ")
+	if !ok {
+		return false
+	}
+	if !filepath.IsAbs(gitdir) {
+		gitdir = filepath.Join(dir, gitdir)
+	}
+	sep := string(filepath.Separator)
+	return strings.HasPrefix(filepath.Clean(gitdir)+sep, filepath.Join(root, ".git")+sep)
 }
 
 // writeSessionReposFile writes REPOS.md into a new session's root checkout.

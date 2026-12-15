@@ -44,6 +44,7 @@ type OutcomeStore interface {
 	CreateOrchestratorDigestItem(ctx context.Context, item domain.OrchestratorDigestItem) (bool, error)
 	ListPendingOrchestratorDigestItems(ctx context.Context) ([]domain.OrchestratorDigestItem, error)
 	MarkOrchestratorDigestItemsDelivered(ctx context.Context, ids []string, deliveredIn string, at time.Time) (int, error)
+	ListWorkspaceRepos(ctx context.Context, projectID string) ([]domain.WorkspaceRepoRecord, error)
 }
 
 // OutcomeDeps configures Outcomes. Attended, Poke, Now, Logger and NewKey are optional.
@@ -71,6 +72,8 @@ type Outcomes struct {
 	tells    map[domain.ProjectID][]time.Time
 	lastUser map[domain.ProjectID]time.Time
 	away     bool
+	// repos holds, per orchestrator, the repo names it was last told; absent means not told since the daemon started.
+	repos map[domain.SessionID][]string
 }
 
 type openWake struct {
@@ -103,7 +106,7 @@ func NewOutcomes(d OutcomeDeps) *Outcomes {
 	if d.NewKey == nil {
 		d.NewKey = func() string { return "wk_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16] }
 	}
-	return &Outcomes{d: d, open: map[domain.SessionID][]*openWake{}, tells: map[domain.ProjectID][]time.Time{}, lastUser: map[domain.ProjectID]time.Time{}}
+	return &Outcomes{d: d, open: map[domain.SessionID][]*openWake{}, tells: map[domain.ProjectID][]time.Time{}, lastUser: map[domain.ProjectID]time.Time{}, repos: map[domain.SessionID][]string{}}
 }
 
 func (o *Outcomes) v2(ctx context.Context) bool {
@@ -122,6 +125,14 @@ func (o *Outcomes) ComposeWake(ctx context.Context, in reportsvc.WakeInput) (rep
 	}
 	b.WriteString("What's new:")
 	news := 0
+	if !in.UserTurn {
+		if orchestrator, ok := o.liveOrchestrator(ctx, in.ProjectID); ok {
+			if note := o.RepoNote(ctx, orchestrator); note != "" {
+				b.WriteString("\n\n" + note)
+				news++
+			}
+		}
+	}
 	for _, e := range in.Events {
 		b.WriteString("\n\n" + e.Text)
 		news++
@@ -234,6 +245,9 @@ func (o *Outcomes) status(ctx context.Context, projectID domain.ProjectID) strin
 	}
 	if workers == 0 {
 		lines = append(lines, "- No workers running.")
+	}
+	if repos, err := o.d.Store.ListWorkspaceRepos(ctx, string(projectID)); err == nil {
+		lines = append(lines, "Repos: "+repoList(repoNames(repos)))
 	}
 	followUps, err := o.d.Store.ListOrchestratorFollowUps(ctx, projectID)
 	if err == nil {
@@ -599,10 +613,11 @@ func newestLiveOrchestrator(sessions []domain.SessionRecord) (domain.SessionReco
 	return selected, selected.ID != ""
 }
 
-// UserMessage is the user writing to their V2 orchestrator: the digest goes out first, and follow-ups waiting on a reply close or fire.
-func (o *Outcomes) UserMessage(ctx context.Context, orchestrator domain.SessionRecord) {
+// UserMessage is the user writing to their V2 orchestrator: the digest goes out first, follow-ups waiting on a reply
+// close or fire, and it returns what the message must carry for the orchestrator, such as a change to its repos.
+func (o *Outcomes) UserMessage(ctx context.Context, orchestrator domain.SessionRecord) string {
 	if !o.v2(ctx) || orchestrator.ProjectID == "" {
-		return
+		return ""
 	}
 	now := o.d.Now().UTC()
 	o.mu.Lock()
@@ -614,6 +629,75 @@ func (o *Outcomes) UserMessage(ctx context.Context, orchestrator domain.SessionR
 	if err := o.userEvent(ctx, orchestrator.ProjectID, now, domain.FollowUpUserReplied, domain.FollowUpQuestionAnswered); err != nil {
 		o.d.Logger.Warn("orchestrator user follow-ups on user message", "projectID", orchestrator.ProjectID, "error", err)
 	}
+	return o.RepoNote(ctx, orchestrator)
+}
+
+// RepoNote says what changed in an orchestrator's repos since it was last told, or lists them when it has not
+// been told since the daemon started; "" when nothing changed. Repos can change while it works, and its prompt
+// only catches up on a restart, so its next message carries the change.
+func (o *Outcomes) RepoNote(ctx context.Context, orchestrator domain.SessionRecord) string {
+	repos, err := o.d.Store.ListWorkspaceRepos(ctx, string(orchestrator.ProjectID))
+	if err != nil {
+		o.d.Logger.Warn("orchestrator repo note", "projectID", orchestrator.ProjectID, "error", err)
+		return ""
+	}
+	names := repoNames(repos)
+	o.mu.Lock()
+	told, known := o.repos[orchestrator.ID]
+	o.repos[orchestrator.ID] = names
+	o.mu.Unlock()
+	if known && slices.Equal(told, names) {
+		return ""
+	}
+	current := "Your repos now: " + repoList(names) + ". REPOS.md lists them, and workers you start get a checkout of each."
+	if !known {
+		return current
+	}
+	var changes []string
+	if added := missingFrom(told, names); len(added) > 0 {
+		changes = append(changes, "added "+strings.Join(added, ", "))
+	}
+	if removed := missingFrom(names, told); len(removed) > 0 {
+		changes = append(changes, "removed "+strings.Join(removed, ", "))
+	}
+	return "The user changed your repos: " + strings.Join(changes, "; ") + ". " + current
+}
+
+func (o *Outcomes) liveOrchestrator(ctx context.Context, projectID domain.ProjectID) (domain.SessionRecord, bool) {
+	sessions, err := o.d.Store.ListSessions(ctx, projectID)
+	if err != nil {
+		return domain.SessionRecord{}, false
+	}
+	return newestLiveOrchestrator(sessions)
+}
+
+func repoNames(repos []domain.WorkspaceRepoRecord) []string {
+	names := make([]string, 0, len(repos))
+	for _, repo := range repos {
+		if repo.Name != domain.RootWorkspaceRepoName {
+			names = append(names, repo.Name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+func repoList(names []string) string {
+	if len(names) == 0 {
+		return "none yet (ask the user to add one in your panel)"
+	}
+	return strings.Join(names, ", ")
+}
+
+// missingFrom lists names in b that are not in a.
+func missingFrom(a, b []string) []string {
+	var out []string
+	for _, name := range b {
+		if !slices.Contains(a, name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // userEvent closes each nudge waiting on one of events as satisfied, and fires each user watch for one.

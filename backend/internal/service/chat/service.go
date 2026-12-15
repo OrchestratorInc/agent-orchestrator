@@ -82,7 +82,7 @@ type Service struct {
 	onEffortChanged  func(domain.SessionID, string)
 	stopProviderHost func(context.Context, domain.SessionID) error
 	reports          *reportsvc.Coordinator
-	userMessage      func(context.Context, domain.SessionRecord)
+	userMessage      func(context.Context, domain.SessionRecord) string
 	renders          RenderFiles
 	media            MediaFiles
 	dataDir          string
@@ -166,8 +166,9 @@ type Service struct {
 	botHomeSync        BotHomeSync
 }
 
-// SetOrchestratorUserMessage runs hear before each message the user sends an orchestrator.
-func (s *Service) SetOrchestratorUserMessage(hear func(ctx context.Context, orchestrator domain.SessionRecord)) {
+// SetOrchestratorUserMessage runs hear before each message the user sends an orchestrator; what it returns
+// travels with the message, hidden from the chat like piggybacked reports.
+func (s *Service) SetOrchestratorUserMessage(hear func(ctx context.Context, orchestrator domain.SessionRecord) string) {
 	s.userMessage = hear
 }
 
@@ -1795,8 +1796,9 @@ func (s *Service) Send(
 			return domain.ConversationTurn{}, err
 		}
 	}
+	var orchestratorNote string
 	if s.userMessage != nil && record.Kind == domain.KindOrchestrator && msg.Origin != domain.MessageOriginAutomation {
-		s.userMessage(ctx, record)
+		orchestratorNote = s.userMessage(ctx, record)
 	}
 	var reports reportsvc.PreparedBatch
 	if s.reports != nil && msg.Origin != domain.MessageOriginAutomation {
@@ -1807,6 +1809,7 @@ func (s *Service) Send(
 		}
 		msg.Text = reports.AppendToUserMessage(msg.Text)
 	}
+	msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, orchestratorNote)
 	var turn domain.ConversationTurn
 	if record.ProvisionState.IsProvisioning() || record.HibernatedAt != nil || behindAccountMove {
 		// Keep messages on the durable queue until provisioning finishes so a

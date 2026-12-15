@@ -490,3 +490,49 @@ func TestUserFollowUps(t *testing.T) {
 		}
 	})
 }
+
+func (r *outcomeRig) addRepo(name string) {
+	r.t.Helper()
+	if err := r.store.AddWorkspaceRepo(r.ctx, "proj", domain.WorkspaceRepoRecord{
+		Name: name, RelativePath: name, RegisteredAt: r.now, Origin: domain.WorkspaceRepoOriginAdded,
+	}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func TestRepoChangesReachTheOrchestratorsNextTurn(t *testing.T) {
+	r := newOutcomeRig(t)
+	orchestrator, _, err := r.store.GetSession(r.ctx, r.orchestratorID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if note := r.o.UserMessage(r.ctx, orchestrator); !strings.Contains(note, "Your repos now: none yet") {
+		t.Fatalf("first note = %q, want the current repos", note)
+	}
+	if note := r.o.UserMessage(r.ctx, orchestrator); note != "" {
+		t.Fatalf("unchanged repos noted again: %q", note)
+	}
+	r.addRepo("agent-orchestrator")
+	if note := r.o.UserMessage(r.ctx, orchestrator); !strings.Contains(note, "added agent-orchestrator") {
+		t.Fatalf("note after adding = %q", note)
+	}
+	if _, err := r.store.RemoveAddedWorkspaceRepo(r.ctx, "proj", "agent-orchestrator"); err != nil {
+		t.Fatal(err)
+	}
+	r.addRepo("gritgirl")
+	worker := r.session(domain.KindWorker)
+	r.report(worker, domain.ReportNeedsInput, "which colour?")
+	r.afterGather()
+	if len(r.delivery.sent) != 1 {
+		t.Fatalf("submissions = %+v", r.delivery.sent)
+	}
+	msg := r.delivery.sent[0].message
+	for _, want := range []string{"added gritgirl", "removed agent-orchestrator", "Your repos now: gritgirl", "Repos: gritgirl"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("wake is missing %q:\n%s", want, msg)
+		}
+	}
+	if note := r.o.UserMessage(r.ctx, orchestrator); note != "" {
+		t.Fatalf("a change the wake already carried was noted again: %q", note)
+	}
+}

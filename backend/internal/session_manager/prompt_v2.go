@@ -25,6 +25,7 @@ func orchestratorV2Scope(project promptProject) orchestratorScope {
 		strings.ReplaceAll(`- `+"`"+`ao spawn --orchestrator %s --name "<label>" --issue <issue-id>`+"`"+` - spawn a worker for an issue.`, "%s", project.ID),
 	}
 	scope.linkOwner = "{orchestrator-id}"
+	scope.noProjectLinks = true
 	scope.linkIDs = "- `{orchestrator-id}` is your ID (Where You Work, or `AO_PROJECT_ID`). Take session IDs from `ao session ls` or `AO_SESSION_ID`; never substitute display names."
 	scope.sessionsOwner = "your"
 	scope.talk = orchestratorV2TalkSection
@@ -41,7 +42,8 @@ func orchestratorV2ContextSection(project promptProject) string {
 - Your ID: %s (pass it as `+"`--orchestrator <id>`"+`)
 - Repository: %s
 - Default branch: %s
-- Path: %s`, project.ID, projectValue(project.Repo), projectValue(project.DefaultBranch), projectValue(project.Path))
+- Path: %s
+- Repos: the user adds and removes them in your panel, even while you work. `+"`REPOS.md`"+` always lists the current ones, and your next message says what changed. Workers you start get a checkout of each current repo.`, project.ID, projectValue(project.Repo), projectValue(project.DefaultBranch), projectValue(project.Path))
 }
 
 const orchestratorV2TalkSection = `## How You Talk to the User
