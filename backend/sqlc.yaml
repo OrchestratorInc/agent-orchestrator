@@ -251,9 +251,13 @@ sql:
             go_type: "bool"
           - column: "app_settings.skill_sharing"
             go_type: "bool"
+          - column: "app_settings.canvas"
+            go_type: "bool"
           - column: "app_settings.limit_history"
             go_type: "bool"
           - column: "app_settings.account_handoff"
+            go_type: "bool"
+          - column: "app_settings.archive_on_merge"
             go_type: "bool"
           - column: "sessions.provision_state"
             go_type:

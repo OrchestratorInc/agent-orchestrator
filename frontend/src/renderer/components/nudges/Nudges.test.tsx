@@ -1,0 +1,374 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { appI18n } from "../../i18n";
+import type { CloudCpBillingSummary, CloudCpNudges } from "../../lib/cloud-cp/types";
+import { resetNudgeLedgerForTest, useNudgeLedger } from "../../lib/nudges/ledger";
+import { useCloudSuggestionsStore } from "../../lib/cloud-suggestions/store";
+import { useUiStore } from "../../stores/ui-store";
+import { CloudChatNudge, NudgeTipsSettingRow, ReengageNudge, TryCloudNudge, UsageNudge } from "./Nudges";
+
+const NOW = Date.now();
+const HOUR = 60 * 60_000;
+const DAY = 24 * HOUR;
+
+const mocks = vi.hoisted(() => ({
+	client: { getBilling: vi.fn(), me: vi.fn(), getPublicFreeCloud: vi.fn(), listProjects: vi.fn(), setCreditOverflow: vi.fn() },
+	capture: vi.fn(async (_event: string, _properties?: Record<string, unknown>) => true),
+	status: "authenticated" as "authenticated" | "unauthenticated" | "loading",
+	role: "owner",
+	nudges: { enabled: true } as CloudCpNudges | undefined,
+	cloudEnabled: true,
+	localSessions: 6,
+	cloudProjects: [] as unknown[],
+	cloudProjectsReady: true,
+	workspaces: [] as unknown[],
+}));
+
+vi.mock("../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: mocks.cloudEnabled }) }));
+vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: mocks.status, signIn: vi.fn() }) }));
+vi.mock("../../hooks/useCloudCp", () => ({
+	useCloudCp: () => ({ client: mocks.client, ready: mocks.status === "authenticated", baseUrl: "https://cp.test", userId: "user-1" }),
+}));
+vi.mock("../../hooks/useCloudOrg", () => ({
+	useCloudOrg: () => ({ org: { id: "org-1", role: mocks.role, offering: { providers: ["freestyle"], defaultProvider: "freestyle", billingMode: "self_serve", kind: "b2c", features: [], nudges: mocks.nudges } } }),
+}));
+vi.mock("../../lib/telemetry", async (original) => ({ ...(await original<typeof import("../../lib/telemetry")>()), captureRendererEvent: mocks.capture }));
+vi.mock("../../hooks/useWorkspaceQuery", async (original) => ({
+	...(await original<typeof import("../../hooks/useWorkspaceQuery")>()),
+	useWorkspaceQuery: (options: { includeCloud?: boolean } = {}) => ({
+		data: options.includeCloud === false
+			? [{ id: "local", name: "local", kind: "project", sessions: Array.from({ length: mocks.localSessions }, (_, i) => ({ id: `s${i}`, kind: "worker" })) }]
+			: mocks.workspaces,
+	}),
+	useCloudProjectsQuery: () => ({ data: mocks.cloudProjects, isPending: !mocks.cloudProjectsReady, isSuccess: mocks.cloudProjectsReady }),
+}));
+
+const starter = { plan: "starter", maxActiveSandboxes: 8, maxRunningSandboxes: 2, orchestratorSlots: 1, windowHours: 6, windowSessionHours: 6, weeklySessionHours: 20, manualResetsPerMonth: 1 };
+const pro = { ...starter, plan: "pro", maxRunningSandboxes: 8, weeklySessionHours: 80 };
+
+function billing(overrides: Partial<CloudCpBillingSummary> = {}, used: { window?: number; week?: number } = {}): CloudCpBillingSummary {
+	return {
+		enabled: true, exempt: false, billingMode: "self_serve", plan: "starter", entitled: true, subscriptionStatus: "active",
+		currentPeriodEnd: new Date(NOW + 10 * DAY).toISOString(), limits: starter,
+		plans: [{ name: "starter", id: "p1", limits: starter }, { name: "pro", id: "p2", limits: pro }],
+		usage: {
+			windowUsedMinutes: used.window ?? 0, windowLimitMinutes: 360, windowHours: 6, windowResetsAt: new Date(NOW + 2 * HOUR).toISOString(),
+			weeklyUsedMinutes: used.week ?? 0, weeklyLimitMinutes: 1200, weeklyResetsAt: new Date(NOW + 3 * DAY).toISOString(),
+			manualResetsAllowed: 1, manualResetsUsed: 0, activeOrchestrators: 0, activeWorkers: 0, runningOrchestrators: 0, runningWorkers: 0,
+		},
+		...overrides,
+	};
+}
+
+function renderWith(node: ReactNode) {
+	return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{node}</QueryClientProvider>);
+}
+
+function events(name: string) {
+	return mocks.capture.mock.calls.filter(([event]) => event === name).map(([, props]) => props);
+}
+
+describe("in-app nudges", () => {
+	beforeEach(async () => {
+		await appI18n.changeLanguage("en");
+		vi.clearAllMocks();
+		window.localStorage.clear();
+		resetNudgeLedgerForTest();
+		useCloudSuggestionsStore.setState({ visible: [] });
+		mocks.status = "authenticated";
+		mocks.role = "owner";
+		mocks.nudges = { enabled: true };
+		mocks.cloudEnabled = true;
+		mocks.localSessions = 6;
+		mocks.cloudProjects = [];
+		mocks.cloudProjectsReady = true;
+		mocks.workspaces = [];
+		mocks.client.getPublicFreeCloud.mockResolvedValue({ enabled: true, minutesTotal: 60, tryCloud: true });
+		mocks.client.me.mockResolvedValue({ user: { id: "user-1" }, organizations: [] });
+	});
+
+	describe("Cloud chat composer", () => {
+		it("warns at 75% with the reset time, and a dismissal holds for the window", async () => {
+			mocks.client.getBilling.mockResolvedValue(billing({}, { window: 270 }));
+			const { unmount } = renderWith(<CloudChatNudge shared={false} />);
+			const band = await screen.findByTestId("nudge-composer-band");
+			expect(band).toHaveAttribute("data-nudge", "info");
+			expect(band).toHaveTextContent(/You've used 75% of this 6-hour window of cloud time\. Resets at .+\./);
+			await waitFor(() => expect(events("ao.renderer.nudge_shown")).toEqual([{ nudge: "near_limit", surface: "chat", level: "warn", scope: "window", plan: "starter" }]));
+			fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+			expect(screen.queryByTestId("nudge-composer-band")).toBeNull();
+			expect(events("ao.renderer.nudge_dismissed")).toHaveLength(1);
+			unmount();
+			renderWith(<CloudChatNudge shared={false} />);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(screen.queryByTestId("nudge-composer-band")).toBeNull();
+		});
+
+		it("without a reset time, a dismissal holds for the window's length, not for good", async () => {
+			const noReset = billing({}, { window: 270 });
+			delete noReset.usage!.windowResetsAt;
+			mocks.client.getBilling.mockResolvedValue(noReset);
+			renderWith(<CloudChatNudge shared={false} />);
+			fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+			const [entry] = Object.values(useNudgeLedger.getState().entries);
+			expect(entry?.never).toBeUndefined();
+			expect((entry?.snoozedUntil ?? 0) - Date.now()).toBeGreaterThan(5.9 * HOUR);
+			expect((entry?.snoozedUntil ?? 0) - Date.now()).toBeLessThanOrEqual(6 * HOUR);
+		});
+
+		it("urges at 90% with minutes left and Upgrade plan", async () => {
+			mocks.client.getBilling.mockResolvedValue(billing({}, { window: 330 }));
+			renderWith(<CloudChatNudge shared={false} />);
+			const band = await screen.findByTestId("nudge-composer-band");
+			expect(band).toHaveAttribute("data-nudge", "warn");
+			expect(band).toHaveTextContent("91% of this 6-hour window used");
+			expect(band).toHaveTextContent("About 30 minutes of cloud time left.");
+			// See usage is an underlined link, as on the 75% strip, never muted text that reads as plain text.
+			expect(screen.getByRole("button", { name: "See usage" })).toHaveClass("underline");
+			fireEvent.click(screen.getByRole("button", { name: "Upgrade plan" }));
+			expect(events("ao.renderer.nudge_clicked")).toEqual([expect.objectContaining({ action: "upgrade", level: "urgent" })]);
+			expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
+		});
+
+		it("names the week when it is the tighter one, and offers Upgrade plan whatever the person's role", async () => {
+			// Every account is one person's own: no admin to ask.
+			mocks.role = "member";
+			mocks.client.getBilling.mockResolvedValue(billing({}, { week: 1100 }));
+			renderWith(<CloudChatNudge shared={false} />);
+			const band = await screen.findByTestId("nudge-composer-band");
+			expect(band).toHaveTextContent("91% of this week's cloud hours used");
+			expect(band).toHaveTextContent("Pro has 4× the hours.");
+			expect(band).not.toHaveTextContent(/admin/i);
+			expect(screen.getByRole("button", { name: "Upgrade plan" })).toBeInTheDocument();
+		});
+
+		it("at the limit says when agents resume, cannot be dismissed, and offers no credits without them", async () => {
+			mocks.client.getBilling.mockResolvedValue(billing({}, { window: 360 }));
+			renderWith(<CloudChatNudge shared={false} />);
+			const band = await screen.findByTestId("nudge-composer-band");
+			expect(band).toHaveAttribute("data-nudge", "full");
+			expect(band).toHaveTextContent("You've reached this 6-hour window's limit");
+			expect(band).toHaveTextContent(/Cloud agents are paused until .+\. Local agents keep working\./);
+			expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+			expect(band).not.toHaveTextContent(/credit/i);
+		});
+
+		it("at the limit offers Continue on credits when credits are on, and it turns running on credits on", async () => {
+			const credits = { enabled: true, balance: 12, balanceMinutes: 720, pendingMinutes: 0, overflowEnabled: false, low: false };
+			mocks.client.getBilling.mockResolvedValue(billing({ credits }, { window: 360 }));
+			mocks.client.setCreditOverflow.mockImplementation(async () => {
+				mocks.client.getBilling.mockResolvedValue(billing({ credits: { ...credits, overflowEnabled: true } }, { window: 360 }));
+				return { enabled: true };
+			});
+			renderWith(<CloudChatNudge shared={false} />);
+			fireEvent.click(await screen.findByRole("button", { name: "Continue on credits" }));
+			await waitFor(() => expect(mocks.client.setCreditOverflow).toHaveBeenCalledWith("org-1", true));
+			expect(events("ao.renderer.nudge_clicked")).toEqual([expect.objectContaining({ action: "continue_on_credits", level: "full" })]);
+			// Running on credits, nothing is paused: the strip goes.
+			await waitFor(() => expect(screen.queryByTestId("nudge-composer-band")).toBeNull());
+		});
+
+		it("says nothing is paused once it runs on credits, and offers no credits with none left", async () => {
+			const credits = { enabled: true, balance: 12, balanceMinutes: 720, pendingMinutes: 0, overflowEnabled: true, low: false };
+			mocks.client.getBilling.mockResolvedValue(billing({ credits }, { window: 360 }));
+			const on = renderWith(<CloudChatNudge shared={false} />);
+			await waitFor(() => expect(mocks.client.getBilling).toHaveBeenCalled());
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(screen.queryByTestId("nudge-composer-band")).toBeNull();
+			on.unmount();
+
+			mocks.client.getBilling.mockResolvedValue(billing({ credits: { ...credits, overflowEnabled: false, balance: 0, balanceMinutes: 0 } }, { window: 360 }));
+			renderWith(<CloudChatNudge shared={false} />);
+			await screen.findByTestId("nudge-composer-band");
+			expect(screen.queryByRole("button", { name: "Continue on credits" })).toBeNull();
+		});
+
+		it("shows nothing to a guest, for Free, or while the control plane has nudges off", async () => {
+			mocks.client.getBilling.mockResolvedValue(billing({}, { window: 360 }));
+			const guest = renderWith(<CloudChatNudge shared />);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(screen.queryByTestId("nudge-composer-band")).toBeNull();
+			guest.unmount();
+
+			mocks.nudges = undefined;
+			const off = renderWith(<CloudChatNudge shared={false} />);
+			await waitFor(() => expect(mocks.client.getBilling).toHaveBeenCalled());
+			expect(screen.queryByTestId("nudge-composer-band")).toBeNull();
+			off.unmount();
+
+			mocks.nudges = { enabled: true };
+			mocks.client.getBilling.mockResolvedValue(billing({ entitled: false, plan: "free" }, { window: 360 }));
+			renderWith(<CloudChatNudge shared={false} />);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(screen.queryByTestId("nudge-composer-band")).toBeNull();
+		});
+
+		it("shows nothing in a chat of another org than the selected one, and does not poll for it", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			try {
+				mocks.client.getBilling.mockResolvedValue(billing({}, { window: 360 }));
+				renderWith(<CloudChatNudge shared={false} orgId="org-2" />);
+				await waitFor(() => expect(mocks.client.getBilling).toHaveBeenCalledTimes(1));
+				await vi.advanceTimersByTimeAsync(61_000);
+				expect(mocks.client.getBilling).toHaveBeenCalledTimes(1);
+				expect(screen.queryByTestId("nudge-composer-band")).toBeNull();
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("does not keep reading usage for a Free org, which never gets a warning", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			try {
+				mocks.client.getBilling.mockResolvedValue(billing({ entitled: false, plan: "free" }, { window: 360 }));
+				renderWith(<CloudChatNudge shared={false} orgId="org-1" />);
+				await waitFor(() => expect(mocks.client.getBilling).toHaveBeenCalledTimes(1));
+				await vi.advanceTimersByTimeAsync(61_000);
+				expect(mocks.client.getBilling).toHaveBeenCalledTimes(1);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("reads the plan's usage again while the chat stays open", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			try {
+				mocks.client.getBilling.mockResolvedValue(billing({}, { window: 200 }));
+				renderWith(<CloudChatNudge shared={false} />);
+				await waitFor(() => expect(mocks.client.getBilling).toHaveBeenCalledTimes(1));
+				mocks.client.getBilling.mockResolvedValue(billing({}, { window: 330 }));
+				await vi.advanceTimersByTimeAsync(61_000);
+				expect(await screen.findByTestId("nudge-composer-band")).toHaveAttribute("data-nudge", "warn");
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("tells an admin what the next plan adds when the week is nearly used", async () => {
+			mocks.client.getBilling.mockResolvedValue(billing({}, { week: 1100 }));
+			renderWith(<CloudChatNudge shared={false} />);
+			const band = await screen.findByTestId("nudge-composer-band");
+			expect(band).toHaveTextContent(/About 1\.7 hours left until .+\. Pro has 4× the hours\./);
+		});
+	});
+
+	describe("Usage page", () => {
+		it("suggests the next plan to the signed-in person, whatever their role, when the account keeps reaching its limits", async () => {
+			mocks.role = "member";
+			mocks.client.getBilling.mockResolvedValue(billing({ nudgeSignals: { limitDays: 3, windowDays: 7 } }));
+			renderWith(<UsageNudge />);
+			const row = await screen.findByTestId("nudge-upgrade-row");
+			expect(row).toHaveTextContent("Your cloud agents hit the Starter limit on 3 days this week");
+			expect(row).toHaveTextContent("Pro has 4× the hours and runs 8 agents at once.");
+			expect(screen.getByRole("button", { name: "See Pro" })).toBeInTheDocument();
+		});
+
+		it("steps aside while a cloud suggestion is on screen, and when tips are off", async () => {
+			mocks.client.getBilling.mockResolvedValue(billing({ nudgeSignals: { limitDays: 3, windowDays: 7 } }));
+			useCloudSuggestionsStore.setState({ visible: [{ ruleId: "parallel_sessions", surface: "session_list" } as never] });
+			const onScreen = renderWith(<UsageNudge />);
+			await waitFor(() => expect(mocks.client.getBilling).toHaveBeenCalled());
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(onScreen.queryByTestId("nudge-upgrade-row")).toBeNull();
+			onScreen.unmount();
+
+			useCloudSuggestionsStore.setState({ visible: [] });
+			useNudgeLedger.getState().setTipsEnabled(false);
+			renderWith(<UsageNudge />);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(screen.queryByTestId("nudge-upgrade-row")).toBeNull();
+		});
+
+		it("falls back to the plan's usage once it is urgent", async () => {
+			mocks.client.getBilling.mockResolvedValue(billing({}, { window: 340 }));
+			renderWith(<UsageNudge />);
+			expect(await screen.findByTestId("nudge-near-limit-row")).toHaveTextContent("94% of this 6-hour window used");
+		});
+
+		it("at the limit offers Continue on credits beside Upgrade plan when credits are on", async () => {
+			const credits = { enabled: true, balance: 3, balanceMinutes: 180, pendingMinutes: 0, overflowEnabled: false, low: false };
+			mocks.client.getBilling.mockResolvedValue(billing({ credits }, { window: 360 }));
+			mocks.client.setCreditOverflow.mockRejectedValue(new Error("down"));
+			renderWith(<UsageNudge />);
+			const row = await screen.findByTestId("nudge-near-limit-row");
+			expect(screen.getByRole("button", { name: "Upgrade plan" })).toBeInTheDocument();
+			fireEvent.click(screen.getByRole("button", { name: "Continue on credits" }));
+			await waitFor(() => expect(row).toHaveTextContent("Couldn't turn on credits. Try again."));
+		});
+	});
+
+	describe("Home", () => {
+		it("reminds a paying org whose cloud went quiet, and Start a cloud task opens New task on its project", async () => {
+			mocks.cloudProjects = [{ id: "agent-1", standaloneAgent: true }, { id: "cloud-1", displayName: "api" }];
+			mocks.cloudProjectsReady = true;
+			mocks.client.getBilling.mockResolvedValue(billing({ nudgeSignals: { limitDays: 0, windowDays: 7, lastSessionAt: new Date(NOW - 12 * DAY).toISOString() } }));
+			const requestNewTask = vi.fn();
+			useUiStore.setState({ requestNewTask });
+			renderWith(<ReengageNudge />);
+			const row = await screen.findByTestId("nudge-reengage-row");
+			expect(row).toHaveTextContent("Your cloud agents have been idle for 12 days");
+			expect(row).toHaveTextContent("Starter includes 20 cloud hours a week, renewing");
+			fireEvent.click(screen.getByRole("button", { name: "Start a cloud task" }));
+			expect(requestNewTask).toHaveBeenCalledWith("cloud-1");
+		});
+
+		it("waits for the org's Cloud projects before choosing what Start a cloud task opens", async () => {
+			mocks.cloudProjectsReady = false;
+			mocks.client.getBilling.mockResolvedValue(billing({ nudgeSignals: { limitDays: 0, windowDays: 7 } }));
+			renderWith(<ReengageNudge />);
+			expect(await screen.findByTestId("nudge-reengage-row")).toHaveTextContent("You haven't run a cloud agent yet");
+			expect(screen.getByRole("button", { name: "Start a cloud task" })).toBeDisabled();
+		});
+	});
+
+	describe("New chat", () => {
+		it("offers Try Cloud to a local user after a few tasks; Try Cloud opens Add Project on Cloud", async () => {
+			const before = useUiStore.getState().createCloudProjectNonce;
+			renderWith(<TryCloudNudge />);
+			const line = await screen.findByTestId("nudge-try-cloud");
+			expect(line).toHaveTextContent("Run this in the cloud: it keeps working when your laptop sleeps.");
+			fireEvent.click(screen.getByRole("button", { name: "Try Cloud" }));
+			expect(useUiStore.getState().createCloudProjectNonce).toBe(before + 1);
+		});
+
+		it("is gone for good once dismissed, and never shows to someone with a Cloud project or few tasks", async () => {
+			const first = renderWith(<TryCloudNudge />);
+			fireEvent.click(await screen.findByRole("button", { name: "Don't show again" }));
+			expect(screen.queryByTestId("nudge-try-cloud")).toBeNull();
+			first.unmount();
+			renderWith(<TryCloudNudge />);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(screen.queryByTestId("nudge-try-cloud")).toBeNull();
+
+			window.localStorage.clear();
+			resetNudgeLedgerForTest();
+			mocks.cloudProjects = [{ id: "p" }];
+			const withProject = renderWith(<TryCloudNudge />);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(withProject.queryByTestId("nudge-try-cloud")).toBeNull();
+			withProject.unmount();
+
+			mocks.cloudProjects = [];
+			mocks.localSessions = 2;
+			const fresh = renderWith(<TryCloudNudge />);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(fresh.queryByTestId("nudge-try-cloud")).toBeNull();
+		});
+
+		it("signed out, shows only when the deployment's public read allows it", async () => {
+			mocks.status = "unauthenticated";
+			renderWith(<TryCloudNudge />);
+			expect(await screen.findByTestId("nudge-try-cloud")).toBeInTheDocument();
+		});
+	});
+
+	it("Settings switch turns the promotional nudges off", async () => {
+		renderWith(<NudgeTipsSettingRow />);
+		const toggle = screen.getByRole("switch", { name: "Tips about Orchestrator Cloud and plans" });
+		expect(toggle).toBeChecked();
+		fireEvent.click(toggle);
+		expect(useNudgeLedger.getState().tipsEnabled).toBe(false);
+	});
+});

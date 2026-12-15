@@ -47,7 +47,8 @@ describe("DeviceRevealWatcher", () => {
 		mockApi(state);
 		const onReveal = vi.fn();
 		const client = renderWatcher(onReveal);
-		await waitFor(() => expect(leaseCalls()).toBe(1));
+		// The first answer, not just the request: it is the baseline.
+		await waitFor(() => expect(client.getQueryState(["session-device", "ao-1"])?.dataUpdatedAt).toBeGreaterThan(0));
 
 		state.lease = lease;
 		await act(() => client.invalidateQueries({ queryKey: ["session-device", "ao-1"] }));
@@ -64,12 +65,23 @@ describe("DeviceRevealWatcher", () => {
 		expect(onReveal).not.toHaveBeenCalled();
 	});
 
-	it("asks for no lease while device support is off", async () => {
-		mockApi({ supportOn: false, lease });
+	it("asks whether device support is on without the device list, alongside the lease", async () => {
+		mockApi({ supportOn: true, lease: null });
 		renderWatcher(vi.fn());
-		await waitFor(() => expect(getMock).toHaveBeenCalledWith("/api/v1/devices"));
+		await waitFor(() => expect(leaseCalls()).toBe(1));
+		expect(getMock).toHaveBeenCalledWith("/api/v1/devices", { params: { query: { summary: true } } });
+	});
+
+	it("stops asking for the lease, and ignores it, while device support is off", async () => {
+		mockApi({ supportOn: false, lease });
+		const onReveal = vi.fn();
+		const client = renderWatcher(onReveal);
+		await waitFor(() => expect(client.getQueryState(["devices", "support"])?.status).toBe("success"));
 		await act(async () => {});
-		expect(leaseCalls()).toBe(0);
+		expect(leaseCalls()).toBeLessThanOrEqual(1);
+		await act(() => client.refetchQueries({ queryKey: ["session-device", "ao-1"] }));
+		expect(leaseCalls()).toBeLessThanOrEqual(1);
+		expect(onReveal).not.toHaveBeenCalled();
 	});
 
 	it("does not watch a terminated session", async () => {

@@ -15,7 +15,7 @@ If a person wants the desktop app's UI instead, see [Installation](/installation
    curl -fsSL https://orchestrator.inc/cli/install.sh | sh
    ```
 
-   It downloads the CLI package for this machine from the latest release (about 90 MB: the `ao` command, its daemon, and the Node runtime and tmux that sessions use), checks its SHA-256, installs it under `~/.ao/host`, and writes `~/.local/bin/ao`, a three-line script that runs it. It changes nothing outside `~/.ao` and that one file. If `~/.local/bin` isn't on your `PATH`, or another `ao` comes first, the installer says so and prints the full path to use, for example `~/.local/bin/ao setup`. Run it again at any time to upgrade; add `-s -- --nightly` after `sh` for the newest nightly. On Windows, use the desktop app instead: see [With the desktop app](#with-the-desktop-app).
+   It downloads the CLI package for this machine from the latest release (about 100 MB: the `ao` command, its daemon, and the Node runtime and tmux that sessions use), checks its SHA-256, installs it under `~/.ao/host`, and writes `~/.local/bin/ao`, a three-line script that runs it. It changes nothing outside `~/.ao` and that one file. If `~/.local/bin` isn't on your `PATH`, or another `ao` comes first, the installer says so and prints the full path to use, for example `~/.local/bin/ao setup`. Run it again at any time to upgrade; add `-s -- --nightly` after `sh` for the newest nightly. On Windows, use the desktop app instead: see [With the desktop app](#with-the-desktop-app).
 
 2. Set up the repository in one command. `ao setup` starts or reuses the daemon, picks a ready coding agent (the one you are running in, when it can tell), checks GitHub access, and registers the repository that contains the current directory:
 
@@ -39,7 +39,7 @@ If a person wants the desktop app's UI instead, see [Installation](/installation
    ao task wait <task-id> --until done --json
    ```
 
-   This waits until the task has finished, including any workers an orchestrator started (up to 30 minutes; set `--timeout` to change it), then prints the final reply in `reply` and, for an orchestrator task, each worker's status in `workers`. Exit code `0` means done and `1` means it failed. `3` means it needs the user: answer in the session `fix` names, then run the same command again. `4` means it was still running when the wait ended: don't start it again; run the same command again. `ao task status <task-id> --json` reports the status once without waiting.
+   This waits until the task has finished (up to 30 minutes; set `--timeout` to change it), then prints the orchestrator's final reply in `reply`. It needs a Chat session: on Orchestrator Cloud, or for a task in a terminal (TUI) agent, it exits `2`, so poll `ao task status <task-id> --json` instead. Exit code `0` means done and `1` means it failed. `3` means it needs the user: answer in the session `fix` names, then run the same command again. `4` means it was still running when the wait ended: don't start it again; run the same command again. `ao task status <task-id> --json` reports the status once without waiting.
 
 5. Finish by checking the state and telling the person what happened:
 
@@ -50,7 +50,7 @@ If a person wants the desktop app's UI instead, see [Installation](/installation
 
    Report the work's branch or pull request, and anything you worked around on the way: a model you switched, a daemon you started yourself, or a step a person still has to do. The person sees only your summary, so leave nothing out.
 
-`ao setup --start "<brief>"` does steps 2 and 3 in one call. Every command accepts `--help` for its full flags. If you need to do one part by hand, use the steps under [With the desktop app](#with-the-desktop-app) from step 4. The same steps are at [orchestrator.inc/install.md](https://orchestrator.inc/install.md).
+`ao setup --start "<brief>"` does steps 2 and 3 in one call. To give the coding agents you start yourself the guide to the `ao` commands, run `ao skills install`. Every command accepts `--help` for its full flags. If you need to do one part by hand, use the steps under [With the desktop app](#with-the-desktop-app) from step 4. The same steps are at [orchestrator.inc/install.md](https://orchestrator.inc/install.md).
 
 ## Where the work lands
 
@@ -84,6 +84,7 @@ Some steps need a browser or a person's account. Ask the person to do them, then
 | --- | --- | --- |
 | Sign in to a coding agent | Run the agent's own login command in a terminal, for example `codex login`, or `claude` and then `/login`. With the desktop app, they can also open **Settings → Agents**, select the agent, and choose **Login** (or **Install** first). | `ao agent ls --refresh` |
 | Sign in to GitHub | Run `gh auth login` in a terminal and finish the browser sign-in. | `gh auth status` |
+| Sign in to an Orchestrator account, only for `--host cloud` or your other machines | Run `ao login` (or let the agent run it), open the link it prints, check the code, and sign in. | `ao hosts` |
 | Approve the macOS first launch (desktop app only) | If macOS blocks the app, right-click it in Finder, choose **Open**, and confirm. | `ao status --json` |
 | Answer the app's first-launch questions (desktop app 0.15.9 and earlier) | The app asks once whether to keep Orchestrator up to date automatically, and its daemon doesn't start until someone answers. Choose to keep it up to date: that is the default, and later versions don't ask. These versions also keep showing **Welcome** after `ao setup` registers the project; later versions close it on their own. | `ao status --json` |
 

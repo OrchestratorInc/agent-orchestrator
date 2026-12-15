@@ -1,55 +1,16 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { aoBridge } from "./bridge";
-import { developerModeStorageKey } from "./window-translucency";
-import {
-	applyNewDesktopUi,
-	newDesktopUiEnabled,
-	newDesktopUiStorageKey,
-	readStoredNewDesktopUi,
-} from "./new-desktop-ui";
+import { afterEach, describe, expect, it } from "vitest";
+import { applyNewDesktopUi } from "./new-desktop-ui";
 
-describe("Interface v2 preference", () => {
-	beforeEach(() => {
-		window.localStorage.clear();
-	});
-
+describe("applyNewDesktopUi", () => {
 	afterEach(() => {
-		window.localStorage.clear();
 		delete document.documentElement.dataset.newDesktopUi;
-		vi.restoreAllMocks();
 	});
 
-	it("defaults to on independently of Developer Mode and honors an explicit opt-out", () => {
-		expect(readStoredNewDesktopUi()).toBe(true);
-		expect(newDesktopUiEnabled({ newDesktopUi: true })).toBe(true);
-		expect(newDesktopUiEnabled({ newDesktopUi: false })).toBe(false);
-
-		window.localStorage.setItem(developerModeStorageKey, "false");
-		expect(readStoredNewDesktopUi()).toBe(true);
-
-		window.localStorage.setItem(newDesktopUiStorageKey, "false");
-		expect(readStoredNewDesktopUi()).toBe(false);
-
-		window.localStorage.setItem(developerModeStorageKey, "true");
-		expect(readStoredNewDesktopUi()).toBe(false);
-
-		window.localStorage.setItem(newDesktopUiStorageKey, "true");
-		expect(readStoredNewDesktopUi()).toBe(true);
-	});
-
-	it("marks the document and reports changes to main without duplicating unchanged values", () => {
-		const setInterfaceV2 = vi.spyOn(aoBridge.theme, "setInterfaceV2");
-
-		applyNewDesktopUi(true);
-		applyNewDesktopUi(true);
+	it("marks the document, whatever was saved for the old Interface v2 switch", () => {
+		window.localStorage.setItem("ao.newDesktopUi", "false");
+		applyNewDesktopUi();
+		applyNewDesktopUi();
 		expect(document.documentElement.dataset.newDesktopUi).toBe("true");
-		expect(setInterfaceV2).toHaveBeenCalledTimes(1);
-		expect(setInterfaceV2).toHaveBeenLastCalledWith(true);
-
-		applyNewDesktopUi(false);
-		applyNewDesktopUi(false);
-		expect(document.documentElement.dataset.newDesktopUi).toBeUndefined();
-		expect(setInterfaceV2).toHaveBeenCalledTimes(2);
-		expect(setInterfaceV2).toHaveBeenLastCalledWith(false);
+		window.localStorage.clear();
 	});
 });

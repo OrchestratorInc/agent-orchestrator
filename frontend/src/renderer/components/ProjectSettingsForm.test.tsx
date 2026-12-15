@@ -2385,6 +2385,12 @@ describe("ProjectSettingsForm", () => {
 		);
 		await userEvent.click(await screen.findByRole("button", { name: "Add assignee" }));
 		await userEvent.type(screen.getByLabelText("Assignee"), "octocat");
+		await userEvent.click(screen.getByRole("button", { name: "Add label" }));
+		await userEvent.type(screen.getByLabelText("Label"), "self-merge-candidate");
+		fireEvent.keyDown(screen.getByLabelText("Label"), { key: "Enter", isComposing: true });
+		expect(screen.getByRole("textbox", { name: "Label" })).toBeInTheDocument();
+		await userEvent.keyboard("{Enter}");
+		expect(screen.queryByRole("textbox", { name: "Label" })).not.toBeInTheDocument();
 
 		submitSettings();
 
@@ -2393,6 +2399,43 @@ describe("ProjectSettingsForm", () => {
 		expect(body.config.trackerIntake).toEqual({
 			enabled: true,
 			assignee: "octocat",
+			label: "self-merge-candidate",
+		});
+	});
+
+	it("saves an intake label only when editing finishes, and Escape discards the edit", async () => {
+		mockProject({
+			id: "proj-1",
+			name: "Project One",
+			kind: "single_repo",
+			path: "/repo/project-one",
+			repo: "git@github.com:acme/project-one.git",
+			defaultBranch: "main",
+			config: {
+				worker: { agent: "codex" },
+				orchestrator: { agent: "claude-code" },
+				trackerIntake: { enabled: true, assignee: "*", label: "ready" },
+			},
+		});
+
+		renderSettings("proj-1", undefined, "general");
+
+		await userEvent.click(await screen.findByRole("button", { name: "Edit Label" }));
+		await userEvent.clear(screen.getByRole("textbox", { name: "Label" }));
+		await new Promise((resolve) => setTimeout(resolve, 1_000));
+		expect(putMock).not.toHaveBeenCalled();
+		await userEvent.keyboard("{Escape}");
+		expect(screen.getByText("ready")).toBeInTheDocument();
+
+		await userEvent.click(screen.getByRole("button", { name: "Edit Label" }));
+		await userEvent.clear(screen.getByRole("textbox", { name: "Label" }));
+		await userEvent.type(screen.getByRole("textbox", { name: "Label" }), "self-merge-candidate{Enter}");
+
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1), { timeout: 3_000 });
+		expect(putMock.mock.calls[0]?.[1]?.body.config.trackerIntake).toEqual({
+			enabled: true,
+			assignee: "*",
+			label: "self-merge-candidate",
 		});
 	});
 

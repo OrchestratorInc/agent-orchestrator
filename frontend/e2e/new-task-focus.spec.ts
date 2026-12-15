@@ -144,7 +144,8 @@ for (const animated of [false, true]) {
 	}) => {
 		await setup(page, { animated });
 		await page.goto(`/#/projects/${projectId}/sessions/${sessionA}`);
-		await expect(page.getByRole("combobox", { name: "Message the agent" })).toBeVisible();
+		// A cold renderer on CI can take several seconds to show the chat, as in chat-turn-settle.
+		await expect(page.getByRole("combobox", { name: "Message the agent" })).toBeVisible({ timeout: 15_000 });
 		await openProjectMenu(page);
 		await page.getByRole("menuitem", { name: /New task/ }).click();
 		await expectPromptTakesTyping(page);

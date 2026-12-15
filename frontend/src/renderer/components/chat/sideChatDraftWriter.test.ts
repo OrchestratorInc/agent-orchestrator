@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, expect, it, vi } from "vitest";
 import { readSideChatDraft, saveSideChatDraft } from "./sideChatDraftWriter";
 const { put, get } = vi.hoisted(() => ({ put: vi.fn(), get: vi.fn() }));

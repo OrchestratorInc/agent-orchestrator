@@ -39,7 +39,7 @@ ao send --session mer-3 --message "Run the tests and report the result." --wait 
 
 Exit codes are those of `ao session wait`: 0 the turn finished, 3 the session
 asks for an answer or an approval, 4 still working when the wait ended, 1 the
-session was terminated. Read the reply with
+agent's turn failed or the session was terminated. Read the reply with
 `ao session get mer-3 --transcript 5`.
 
 Send to a session that is idle. If it is in the middle of a turn, a plain

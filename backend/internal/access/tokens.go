@@ -5,8 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,6 +14,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // TokenPrefix marks an agent token, so it is never mistaken for a device token.
@@ -74,14 +74,14 @@ func LoadRegistry(path string) (*Registry, error) {
 		return r, nil
 	}
 	if err != nil {
-		r.writeErr = fmt.Errorf("read agent tokens: %w", err)
+		r.writeErr = errors.Errorf("read agent tokens: %w", err)
 		return r, r.writeErr
 	}
 	var file tokensFile
 	if err := json.Unmarshal(raw, &file); err != nil {
-		cause := fmt.Errorf("read agent tokens: %w", err)
+		cause := errors.Errorf("read agent tokens: %w", err)
 		if moveErr := os.Rename(path, path+".bad"); moveErr != nil {
-			r.writeErr = fmt.Errorf("%w; moving it aside failed: %w", cause, moveErr)
+			r.writeErr = errors.Errorf("%w; moving it aside failed: %w", cause, moveErr)
 			cause = r.writeErr
 		}
 		return r, cause
@@ -120,7 +120,7 @@ func (r *Registry) Unreadable() error {
 func (r *Registry) Create(name string, grant Grant, now time.Time) (Token, string, error) {
 	name = cleanName(name)
 	if name == "" || utf8.RuneCountInString(name) > maxNameLength {
-		return Token{}, "", fmt.Errorf("a token name is required, up to %d characters", maxNameLength)
+		return Token{}, "", errors.Errorf("a token name is required, up to %d characters", maxNameLength)
 	}
 	if strings.HasPrefix(strings.ToLower(name), "tok_") {
 		return Token{}, "", errors.New("a token name cannot start with tok_, which marks a token id")
@@ -147,7 +147,7 @@ func (r *Registry) Create(name string, grant Grant, now time.Time) (Token, strin
 		}
 		active++
 		if strings.EqualFold(existing.Name, name) {
-			return Token{}, "", fmt.Errorf("a token named %q already exists; revoke it first", existing.Name)
+			return Token{}, "", errors.Errorf("a token named %q already exists; revoke it first", existing.Name)
 		}
 	}
 	if active >= maxTokens {
@@ -170,7 +170,7 @@ func (r *Registry) Create(name string, grant Grant, now time.Time) (Token, strin
 			r.tokens[expired.ID] = expired
 			r.byHash[expired.TokenHash] = expired.ID
 		}
-		return Token{}, "", fmt.Errorf("%w: %w", ErrNotSaved, err)
+		return Token{}, "", errors.Errorf("%w: %w", ErrNotSaved, err)
 	}
 	return token, value, nil
 }

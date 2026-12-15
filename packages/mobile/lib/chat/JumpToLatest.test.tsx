@@ -91,4 +91,13 @@ describe("JumpToLatest on Android", () => {
 		act(() => fab.props.onClick());
 		expect(onPress).toHaveBeenCalledOnce();
 	});
+
+	// The host carries 8dp of room for the shadow and Compose pads the 40dp
+	// button to a 48dp target: the drawn button sits 8dp above the composer.
+	it("sits as close to the composer as iOS's button does", async () => {
+		const { JumpToLatest } = await import("./JumpToLatest.android");
+		await act(async () => { renderer = create(<JumpToLatest onPress={vi.fn()} />); });
+		const anchor = renderer!.root.findByType("View" as never);
+		expect(anchor.props.style.bottom + 8 + 4).toBe(8);
+	});
 });

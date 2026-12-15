@@ -1,12 +1,13 @@
 package telemetry
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // firstVersionFile holds the version this install first ran. It is written

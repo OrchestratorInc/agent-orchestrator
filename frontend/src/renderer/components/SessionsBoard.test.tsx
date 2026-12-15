@@ -89,6 +89,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	workspaceQueryKeyForHost: (hostId?: string) => hostId ? ["remote-workspaces", hostId] : ["workspaces"],
 	cloudSessionsQueryKey: ["cloud-sessions"],
 	useWorkspaceQuery: workspaceQueryMock,
+	useRemoteWorkspaces: () => ({ data: [], loadedProjectHostIds: [], failedHostIds: [] }),
 	useRemoteProjectQuery: () => ({ data: undefined, isError: false, isSuccess: false }),
 	useRemoteHostWorkspacesQuery: () => ({ data: undefined, isError: false, isSuccess: false }),
 	useCloudProjectsQuery: () => ({ data: cloudProjectsMock() }),
@@ -277,6 +278,24 @@ describe("SessionsBoard", () => {
 		renderBoard("p1");
 		expect(screen.queryByRole("button", { name: /^(Task|New task)$/ })).toBeNull();
 		expect(screen.queryByText("No orchestrator is running for this project.")).toBeNull();
+	});
+
+	it("offers a guest Leave project in the header of a project shared as a whole, and the owner none", () => {
+		useUiStore.setState({ leaveShareTarget: null });
+		const worker = boardSession({ id: "s1", title: "Upgrade to React 20", status: "working", cloud: { orgId: "org-elsewhere", shared: true } });
+		workspaceQueryMock.mockReturnValue({ data: [{ ...workspaceWithSessions([worker]), kind: "cloud", cloudOrgId: "org-elsewhere", shared: { byName: "Asha", wholeProject: { byName: "Asha" }, sessions: {} } }], isSuccess: true });
+		renderBoard("p1");
+		fireEvent.click(screen.getByRole("button", { name: "Leave project" }));
+		expect(useUiStore.getState().leaveShareTarget).toMatchObject({ kind: "project", orgId: "org-elsewhere", projectId: "p1" });
+		cleanup();
+		// Only some sessions shared: nothing to leave from the project's header.
+		workspaceQueryMock.mockReturnValue({ data: [{ ...workspaceWithSessions([worker]), kind: "cloud", cloudOrgId: "org-elsewhere", shared: { byName: "Asha", sessions: { s1: {} } } }], isSuccess: true });
+		renderBoard("p1");
+		expect(screen.queryByRole("button", { name: "Leave project" })).toBeNull();
+		cleanup();
+		workspaceQueryMock.mockReturnValue({ data: [{ ...workspaceWithSessions([worker]), kind: "cloud", cloudOrgId: "org-mine" }], isSuccess: true });
+		renderBoard("p1");
+		expect(screen.queryByRole("button", { name: "Leave project" })).toBeNull();
 	});
 
 	it("keeps Task and the missing-orchestrator notice on the owner's own project", () => {
@@ -994,7 +1013,7 @@ describe("SessionsBoard", () => {
 		);
 	});
 
-	it("places a no-signal display status alongside idle even with a review column", () => {
+	it("places a local no-signal display status alongside idle even with a review column", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([
 				boardSession({
@@ -1014,6 +1033,56 @@ describe("SessionsBoard", () => {
 		const building = screen.getAllByTestId("board-column").find((column) => column.dataset.column === "building");
 		expect(building).toBeDefined();
 		expect(within(building!).getByText("silent reviewer")).toBeInTheDocument();
+	});
+
+	it.each([
+		["building", "building"],
+		["validating", "validating"],
+		["needs_review", "needs_review"],
+		["ready", "ready"],
+		[undefined, "validating"],
+	] as const)("places a silent cloud session with lane %s in %s", (kanbanColumn, expectedColumn) => {
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				boardSession({
+					id: "cloud-no-signal-review",
+					title: "silent cloud reviewer",
+					status: "review_pending",
+					kanbanColumn,
+					displayStatus: "No signal",
+					cloud: { orgId: "org-mine" },
+				}),
+			])],
+			isError: false,
+		});
+
+		renderBoard("p1");
+		const card = screen.getByText("silent cloud reviewer").closest('[data-testid="board-session-card"]') as HTMLElement;
+		expect(within(card).getByText("No signal").parentElement).toHaveAttribute("data-kanban-column", expectedColumn);
+		expect(card.closest('[data-testid="board-column"]')).toHaveAttribute("data-column", expectedColumn);
+	});
+
+	it.each([
+		[undefined, "building"],
+		["needs_review", "needs_review"],
+	] as const)("places a cloud no_signal status with lane %s in %s", (kanbanColumn, expectedColumn) => {
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				boardSession({
+					id: "cloud-legacy-no-signal",
+					title: "silent cloud worker",
+					status: "no_signal",
+					kanbanColumn,
+					cloud: { orgId: "org-mine" },
+				}),
+			])],
+			isError: false,
+		});
+
+		renderBoard("p1");
+		const card = screen.getByText("silent cloud worker").closest('[data-testid="board-session-card"]') as HTMLElement;
+		expect(within(card).getByText("No signal").parentElement).toHaveAttribute("data-kanban-column", expectedColumn);
+		expect(card.closest('[data-testid="board-column"]')).toHaveAttribute("data-column", expectedColumn);
 	});
 
 	it("keeps a PR-less exited session in the building lane with an Exited badge", () => {

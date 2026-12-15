@@ -2,7 +2,6 @@ package bot
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -11,6 +10,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -69,7 +70,7 @@ func NewDeletes(ctx context.Context, svc *Service, dir string, logger *slog.Logg
 		deleting: map[domain.BotID]bool{}, resumable: map[domain.BotID]string{}}
 	entries, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("read bot deletes: %w", err)
+		return nil, errors.Errorf("read bot deletes: %w", err)
 	}
 	for _, entry := range entries {
 		if entry.IsDir() {
@@ -126,17 +127,17 @@ func (d *Deletes) Delete(ctx context.Context, id domain.BotID) error {
 	}
 	if err := os.MkdirAll(d.dir, 0o700); err != nil {
 		d.unclaim(id)
-		return fmt.Errorf("record bot delete: %w", err)
+		return errors.Errorf("record bot delete: %w", err)
 	}
 	if err := os.WriteFile(path, []byte(bot.Name), 0o600); err != nil {
 		d.unclaim(id)
-		return fmt.Errorf("record bot delete: %w", err)
+		return errors.Errorf("record bot delete: %w", err)
 	}
 	tombstone := deletingBotName(id)
 	if _, err := d.svc.Update(ctx, id, UpdateInput{Name: &tombstone}); err != nil {
 		_ = os.Remove(path)
 		d.unclaim(id)
-		return fmt.Errorf("free bot name: %w", err)
+		return errors.Errorf("free bot name: %w", err)
 	}
 	d.start(id, bot.Name)
 	return nil
@@ -262,7 +263,7 @@ func (d *Deletes) finish(id domain.BotID) {
 func (d *Deletes) markerPath(id domain.BotID) (string, error) {
 	name := string(id)
 	if name == "" || name != filepath.Base(name) || name == "." || name == ".." {
-		return "", fmt.Errorf("%w: %q", domain.ErrBotNotFound, id)
+		return "", errors.Errorf("%w: %q", domain.ErrBotNotFound, id)
 	}
 	return filepath.Join(d.dir, name), nil
 }
@@ -322,6 +323,14 @@ func (d *Deletes) Update(ctx context.Context, id domain.BotID, in UpdateInput) (
 		return domain.Bot{}, domain.ErrBotNotFound
 	}
 	return d.svc.Update(ctx, id, in)
+}
+
+// SetObjective sets the objective of a bot that is not being deleted.
+func (d *Deletes) SetObjective(ctx context.Context, id domain.BotID, objective string, byAgent bool) (domain.Bot, error) {
+	if d.isDeleting(id) {
+		return domain.Bot{}, domain.ErrBotNotFound
+	}
+	return d.svc.SetObjective(ctx, id, objective, byAgent)
 }
 
 // ReplaceRepos sets the repos of a bot that is not being deleted.

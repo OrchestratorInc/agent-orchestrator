@@ -82,10 +82,15 @@ func TestConnectorProposeGivesTheDaemonsRefusal(t *testing.T) {
 }
 
 func TestAWaitForTheUsersAnswerDoesNotHoldTheOtherCalls(t *testing.T) {
-	for name, want := range map[string]mcpLineKind{"session_wait": mcpLineWait, "connector_propose": mcpLineWait, "connector_list": mcpLineOther} {
-		id, kind := classifyMCPLine([]byte(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"` + name + `"}}`))
-		if kind != want || (want == mcpLineWait && id != "4") {
-			t.Errorf("%s = %q, %v", name, id, kind)
-		}
+	startFakeDaemon(t, map[string]func() (int, string){
+		"POST /api/v1/connectors/proposals":   fixed(http.StatusCreated, `{"proposal":{"id":"p1","key":"sentry","state":"pending"}}`),
+		"GET /api/v1/connectors/proposals/p1": fixed(http.StatusOK, `{"proposal":{"id":"p1","key":"sentry","state":"pending"}}`),
+	})
+	replies := runMCPOpen(t, 1,
+		mcpCall("connector_propose", map[string]any{"key": "sentry", "url": "https://mcp.sentry.dev/mcp", "reason": "x"}),
+		`{"jsonrpc":"2.0","id":8,"method":"ping"}`,
+	)
+	if len(replies) != 1 || string(replies[0].ID) != "8" {
+		t.Fatalf("replies = %+v; a pending proposal must not hold a ping back", replies)
 	}
 }

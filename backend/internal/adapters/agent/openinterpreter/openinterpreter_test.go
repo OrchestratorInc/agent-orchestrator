@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	"github.com/klauspost/compress/zstd"
 	"github.com/pelletier/go-toml/v2"
 
@@ -490,4 +492,11 @@ func TestChatNativeRestoreFailsClosedWithoutChangingTUIFallback(t *testing.T) {
 	if err := p.ValidateNativeRestore(ctx, map[string]string{"INTERPRETER_HOME": home}, workspace, id); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled guard = %v", err)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := (&Plugin{}).GetLaunchCommand(context.Background(), ports.LaunchConfig{AllowedTools: []string{"Read"}})
+	errorstest.RequireStackless(t, errNativeHistoryTooLarge)
+	errorstest.RequireStackless(t, errNativeRecordTooLarge)
+	errorstest.RequireOriginStack(t, err, "adapters/agent/openinterpreter")
 }

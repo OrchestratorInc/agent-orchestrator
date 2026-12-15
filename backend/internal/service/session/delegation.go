@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
@@ -109,7 +108,7 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 		Branch:            in.Branch,
 		RequireNewBranch:  in.Branch != "",
 		Prompt:            prompt,
-		DisplayName:       delegatedTaskDisplayName(in.Brief),
+		DisplayName:       delegatedTaskDisplayName(domain.WithoutRelayHeader(in.Brief)),
 		NameFromPrompt:    prompt != "" && in.Branch == "" && project.Kind.WithDefault() != domain.ProjectKindScratch,
 		AgentConfig: ports.AgentConfig{
 			Model:       strings.TrimSpace(in.Model),
@@ -155,7 +154,7 @@ func (s *Service) requireUnusedTaskBranch(ctx context.Context, project domain.Pr
 		}
 		for _, repo := range repos {
 			if repo.GitStatus.WithDefault() == domain.GitStatusReady {
-				paths = append(paths, filepath.Join(project.Path, filepath.FromSlash(repo.RelativePath)))
+				paths = append(paths, repo.SourcePathUnder(project.Path))
 			}
 		}
 	}
@@ -222,7 +221,8 @@ func (s *Service) refineDelegatedTaskTitleInBackground(workerID domain.SessionID
 }
 
 func (s *Service) refineDelegatedTaskTitle(ctx context.Context, workerID domain.SessionID, in DelegateTaskInput) error {
-	raw, err := s.manager.RunBackgroundTask(ctx, workerID, delegatedTaskTitleSystemPrompt, in.Brief)
+	brief := domain.WithoutRelayHeader(in.Brief)
+	raw, err := s.manager.RunBackgroundTask(ctx, workerID, delegatedTaskTitleSystemPrompt, brief)
 	if err != nil {
 		return errors.Errorf("generate title with worker harness: %w", err)
 	}
@@ -231,7 +231,7 @@ func (s *Service) refineDelegatedTaskTitle(ctx context.Context, workerID domain.
 		return errors.New("worker harness returned an empty title")
 	}
 	_, err = s.store.RenameSessionIfDisplayName(
-		ctx, workerID, delegatedTaskDisplayName(in.Brief), title, s.now(),
+		ctx, workerID, delegatedTaskDisplayName(brief), title, s.now(),
 	)
 	if err != nil {
 		return errors.Errorf("apply generated title to %s: %w", workerID, err)

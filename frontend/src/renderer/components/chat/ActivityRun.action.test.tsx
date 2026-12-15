@@ -139,11 +139,12 @@ describe("a failed spawn", () => {
 		const row = screen.getByRole("button", { name: /Auto-approved.*medium risk/ });
 		expect(row).toHaveAttribute("aria-expanded", "false");
 		expect(row.querySelector("svg.icon-chevron-right")).not.toHaveClass("rotate-90");
-		// Closed, only the row's one-line summary names it.
-		expect(screen.getAllByText("ao spawn --project market-place --name 'background config snapshot'")).toHaveLength(1);
+		// Closed, the row shows the human-readable summary chip rather than the raw command.
+		expect(screen.getByText("Started background config snapshot")).toBeInTheDocument();
+		expect(screen.queryByText("ao spawn --project market-place --name 'background config snapshot'")).not.toBeInTheDocument();
 		await user.click(row);
 		expect(row).toHaveAttribute("aria-expanded", "true");
 		expect(row.querySelector("svg.icon-chevron-right")).toHaveClass("rotate-90");
-		expect(screen.getAllByText("ao spawn --project market-place --name 'background config snapshot'")).toHaveLength(2);
+		expect(screen.getByText("ao spawn --project market-place --name 'background config snapshot'")).toBeInTheDocument();
 	});
 });

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
 	buildChatSearchCommands,
+	buildArtifactCommands,
 	buildCommands,
+	PALETTE_ARTIFACT_ROWS,
 	buildFileSessionCommands,
 	bestMatch,
 	buildProjectActions,
@@ -988,6 +990,16 @@ describe("the blank palette", () => {
 		expect(filterCommands(items, "42").some((item) => item.id === "pr:w-pr:42")).toBe(true);
 	});
 
+	it("names projects as orchestrators in Orchestrator V2", () => {
+		const items = byId(buildCommands({ workspaces: workspaces(), orchestrators: true }));
+		expect(items.get("global-go-to-project")?.title).toBe("Go to orchestrator");
+		expect(items.get("global-go-to-project")?.action).toMatchObject({ view: { title: "Go to orchestrator" } });
+		expect(items.get("global-new-project")?.title).toBe("New orchestrator");
+		const v1 = byId(buildCommands({ workspaces: workspaces() }));
+		expect(v1.get("global-go-to-project")?.title).toBe("Go to project");
+		expect(v1.get("global-new-project")?.title).toBe("New project");
+	});
+
 	it("lists every project and session from Go to project and Go to session", () => {
 		const items = buildCommands({ workspaces: workspaces() });
 		expect(byId(items).get("global-go-to-project")?.action).toMatchObject({ kind: "open-view", view: { mode: "go-to", target: "projects" } });
@@ -1099,5 +1111,32 @@ describe("chat search rows", () => {
 		const [row] = buildChatSearchCommands([hit("m1", "s1", "line one\n\n  line \x02two\x03")]);
 		expect(row?.snippet?.text).toBe("line one line two");
 		expect(row?.snippet?.highlights).toEqual([{ start: 14, end: 17 }]);
+	});
+});
+
+describe("buildArtifactCommands", () => {
+	const item = (name: string, extra: Partial<import("./artifacts").ArtifactRow> = {}): import("./artifact-picker").PickerArtifact => ({
+		key: `k:${name}`,
+		row: { path: `out/${name}`, name, kind: "file", updatedAt: "2026-12-01T00:00:00Z", sessionId: "s1", sessionTitle: "Pricing", ...extra },
+		groupName: "app",
+		shared: Boolean(extra.shared),
+		updatedAt: 0,
+	});
+
+	it("lists at most a few search-only rows that open the artifact", () => {
+		const rows = buildArtifactCommands(Array.from({ length: 9 }, (_, index) => item(`a${index}.md`)));
+		expect(rows).toHaveLength(PALETTE_ARTIFACT_ROWS);
+		expect(rows[0]).toMatchObject({ group: "artifacts", title: "a0.md", subtitle: "Pricing · app", searchOnly: true, action: { kind: "open-artifact", projectName: "app" } });
+	});
+
+	it("names a shared link by its sharer line only", () => {
+		const [row] = buildArtifactCommands([{ ...item("q4.html", { shared: { linkId: "l1", access: "restricted" }, sessionTitle: "Design team" }), groupName: "Design team" }]);
+		expect(row?.subtitle).toBe("Design team");
+	});
+
+	it("never shows artifacts in the blank palette and groups them under Artifacts while searching", () => {
+		const rows = buildArtifactCommands([item("pricing.md")]);
+		expect(filterCommands(rows, "")).toEqual([]);
+		expect(displayGroups(rows, "pricing").map((group) => group.id)).toEqual(["artifacts"]);
 	});
 });

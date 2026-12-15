@@ -2,8 +2,9 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -221,4 +222,10 @@ type SCMAttachmentStore interface {
 	AttachmentAccess(ctx context.Context, pr SCMPRRef) (SCMAttachmentAccess, error)
 	StoreAttachments(ctx context.Context, batch SCMAttachmentBatch) (SCMStoredAttachments, error)
 	DiscardAttachments(ctx context.Context, pr SCMPRRef, handle string) error
+}
+
+// SCMAdminMergeChecker says whether the signed-in account may merge a PR past
+// its branch's rules (failing checks, missing reviews), as an admin merge does.
+type SCMAdminMergeChecker interface {
+	CanMergeAsAdmin(ctx context.Context, pr SCMPRRef) (bool, error)
 }

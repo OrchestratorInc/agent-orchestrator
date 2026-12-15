@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ActionCall is what a caller needs from one catalog action to build its request.
@@ -87,7 +89,7 @@ func (a ActionCall) Request(input map[string]any) (path string, body any, err er
 		}
 	}
 	if strings.Contains(path, "{") {
-		return "", nil, fmt.Errorf("%s: the catalog path %s has a parameter the daemon did not describe", a.ID, a.Path)
+		return "", nil, errors.Errorf("%s: the catalog path %s has a parameter the daemon did not describe", a.ID, a.Path)
 	}
 	if encoded := query.Encode(); encoded != "" {
 		path += "?" + encoded

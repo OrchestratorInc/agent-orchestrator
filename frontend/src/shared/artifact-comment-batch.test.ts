@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { formatArtifactCommentBatch, formatArtifactCommentBatches, formatArtifactCommentsWithMessage, parseArtifactCommentBatch, parseArtifactCommentMessage, type ArtifactCommentBatch } from "./artifact-comment-batch";
 import { MAX_FILE_ANNOTATION_MESSAGE_LENGTH } from "./file-annotations";

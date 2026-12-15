@@ -3,6 +3,8 @@ export const SET_CHAT_DRAFT_RISK_CHANNEL = "chat-draft:set-risk";
 export const CHAT_DRAFT_BOUNDARY_KINDS = [
 	"persistence-failed",
 	"pending-attachments",
+	// An edited Cloud file whose changes are only in this window.
+	"unsaved-files",
 ] as const;
 
 export type ChatDraftBoundaryKind = (typeof CHAT_DRAFT_BOUNDARY_KINDS)[number];

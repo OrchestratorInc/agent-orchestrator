@@ -37,7 +37,7 @@ export function ImportedAgentBlocked({ agent, block }: { agent: string; block: A
 	const Icon = signedOut ? KeyRound : Download;
 	return (
 		<div role="status" className="flex items-center gap-2.5 rounded-[var(--radius-chat-composer)] border border-border bg-surface px-4 py-2.5">
-			<Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+			<Icon aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 			<p className="min-w-0 flex-1 text-sm text-foreground">
 				{t(signedOut ? "sessionImport.blockedSignedOut" : "sessionImport.blockedMissing", { agent: agentLabel(agent) })}
 			</p>
@@ -90,7 +90,7 @@ export const ReauthBanner = memo(function ReauthBanner({
 	const host = hostId ? labelForHost(hostId) ?? hostId : undefined;
 	return (
 		<div role="status" className="flex shrink-0 items-center gap-2.5 border-b border-border bg-surface px-4 py-2">
-			<KeyRound aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+			<KeyRound aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 			<p className="min-w-0 flex-1 text-xs leading-snug text-foreground">
 				{host ? t("chat.reauth.expiredOnHost", { agent, host }) : t("chat.reauth.expired", { agent })}
 			</p>
@@ -162,7 +162,7 @@ export const ThreadStateBanner = memo(function ThreadStateBanner({
 			aria-atomic="true"
 			className="flex shrink-0 items-start gap-2.5 border-b border-border bg-surface px-4 py-2.5"
 		>
-			<TriangleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0 text-warning" />
+			<TriangleAlert aria-hidden="true" className="mt-px size-icon-sm shrink-0 text-warning" />
 			<div className="flex min-w-0 flex-col gap-0.5">
 				<strong className="text-xs font-medium text-warning">{copy.title}</strong>
 				<span className="text-xs leading-snug text-muted-foreground">{copy.body}</span>
@@ -258,7 +258,7 @@ export const McpServerBanner = memo(function McpServerBanner({
 				phase === "fading" && "opacity-0",
 			)}
 		>
-			<Plug aria-hidden="true" className="size-3 shrink-0" />
+			<Plug aria-hidden="true" className="size-icon-xs shrink-0" />
 			<span className="truncate">
 				{t("chat.mcpNotice.unavailable", { names, count: servers.length })}
 			</span>

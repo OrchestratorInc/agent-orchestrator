@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { useState, type ComponentProps, type ReactNode } from "react";
@@ -9,6 +9,7 @@ import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { ShellProvider, type ShellContextValue } from "../lib/shell-context";
 import { TooltipProvider } from "./ui/tooltip";
 import { CloudCpError } from "../lib/cloud-cp";
+import { resetTileCopyBucketForTest } from "../lib/cloud-tile-bucket";
 
 // Import preparation assumes GitHub is ready. The setup panel's real auth and
 // terminal lifecycle are covered in the board empty states integration suite.
@@ -124,6 +125,7 @@ const cloudMocks = vi.hoisted(() => ({
 	createStandaloneProject: vi.fn(),
 	getCoderTemplateParameters: vi.fn(),
 	listProjects: vi.fn(),
+	getPublicFreeCloud: vi.fn(),
 	signIn: vi.fn(),
 }));
 
@@ -141,6 +143,14 @@ vi.mock("../hooks/useCloudOffering", () => ({
 			isLoading: false,
 		};
 	},
+}));
+
+const placementEvents = vi.hoisted(() => ({ shown: vi.fn(), chosen: vi.fn(), backedOut: vi.fn() }));
+vi.mock("../lib/cloud-telemetry", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/cloud-telemetry")>()),
+	reportProjectPlacementShown: placementEvents.shown,
+	reportProjectPlacementChosen: placementEvents.chosen,
+	reportProjectPlacementBackedOut: placementEvents.backedOut,
 }));
 
 vi.mock("../hooks/useOrgCoderConfig", () => ({
@@ -182,6 +192,7 @@ vi.mock("../hooks/useCloudCp", () => ({
 			evaluateCoderTemplateParameters: (orgId: string, templateId: string, _values: unknown, options: unknown) =>
 				cloudMocks.getCoderTemplateParameters(orgId, templateId, options),
 			listProjects: cloudMocks.listProjects,
+			getPublicFreeCloud: cloudMocks.getPublicFreeCloud,
 		},
 		ready: cloudMocks.cloudEnabled && cloudMocks.sessionStatus === "authenticated",
 		baseUrl: "https://cp.example.com",
@@ -421,6 +432,12 @@ beforeEach(() => {
 	hostMocks.aGet.mockReset(); hostMocks.aPost.mockReset();
 	hostMocks.bGet.mockReset(); hostMocks.bPost.mockReset();
 	apiMocks.apiErrorMessage.mockClear();
+	placementEvents.shown.mockReset();
+	placementEvents.chosen.mockReset();
+	placementEvents.backedOut.mockReset();
+	window.localStorage.removeItem("ao.cloudFree.public");
+	// The deployment's public free-hour read: unreachable unless a test answers it.
+	cloudMocks.getPublicFreeCloud.mockReset().mockRejectedValue(new TypeError("fetch failed"));
 	cloudMocks.cloudEnabled = false;
 	cloudMocks.gateLoading = false;
 	cloudMocks.coderAvailable = false;
@@ -652,6 +669,21 @@ describe("CreateProjectFlow droppedPath", () => {
 	it("does not open on mount", () => {
 		render(<CreateProjectFlow mode="choose" {...noop} droppedPath={null} />);
 		expect(screen.queryByRole("button", { name: "Open a workspace" })).not.toBeInTheDocument();
+	});
+
+	it("opens for a drop still pending at mount and reports it handled", async () => {
+		const onDroppedPathHandled = vi.fn();
+		render(
+			<CreateProjectFlow
+				mode="choose"
+				{...noop}
+				droppedPath={{ nonce: 3, path: "/dropped/while-hidden" }}
+				onDroppedPathHandled={onDroppedPathHandled}
+			/>,
+		);
+
+		expect(await screen.findByRole("button", { name: "Open a local folder" })).toBeInTheDocument();
+		expect(onDroppedPathHandled).toHaveBeenCalledWith(3);
 	});
 
 	it("opens the mode picker without invoking the native folder chooser", async () => {
@@ -1259,7 +1291,7 @@ describe("CreateProjectFlow project import validation", () => {
 		expect(screen.getByText("Importing a workspace requires at least one direct child Git repository that already has a commit and an origin remote. You can import this folder as a project instead.")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Import as project" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Go Back" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
 		expect(useUiStore.getState().globalToast).toBeNull();
 		expect(screen.getByRole("dialog", { name: "Import workspace" })).not.toHaveClass("modal-shake");
 	});
@@ -1607,9 +1639,13 @@ describe("CreateProjectFlow project import validation", () => {
 	});
 
 	it.each([
-		"/repo/AO Desktop App",
-		"C:\\repo\\AO Desktop App",
-	])("normalizes spaces in a repository name from %s", async (repoPath) => {
+		["/repo/AO Desktop App", "AO Desktop App", "AO-Desktop-App"],
+		["C:\\repo\\AO Desktop App", "AO Desktop App", "AO-Desktop-App"],
+		["/repo/notes, ideas, drafts", "notes, ideas, drafts", "notes-ideas-drafts"],
+		["/repo/Q3 plan (v2)", "Q3 plan (v2)", "Q3-plan-v2"],
+		["/repo/notes.git, v2.git", "notes.git, v2", "notes.git-v2"],
+		["/repo/--release--", "--release--", "release"],
+	])("normalizes a repository name from %s", async (repoPath, folderName, repoName) => {
 		const user = userEvent.setup();
 		bridgeMocks.chooseDirectory.mockResolvedValue(repoPath);
 		apiMocks.POST
@@ -1629,11 +1665,11 @@ describe("CreateProjectFlow project import validation", () => {
 		renderChooseFlow();
 		await openSource(user, "Open a local folder");
 
-		expect(await screen.findByLabelText("Repository name")).toHaveValue("AO Desktop App");
-		expect(screen.getByText("Will create `AO-Desktop-App`")).toBeInTheDocument();
+		expect(await screen.findByLabelText("Repository name")).toHaveValue(folderName);
+		expect(screen.getByText(`Will create \`${repoName}\``)).toBeInTheDocument();
 		await waitFor(() => expect(bridgeMocks.checkGitHubRepositoryAvailability).toHaveBeenCalledWith({
 			owner: "username",
-			name: "AO-Desktop-App",
+			name: repoName,
 		}));
 		await waitFor(() => expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeEnabled());
 		await user.click(screen.getByRole("button", { name: "Create repository and continue" }));
@@ -1643,11 +1679,50 @@ describe("CreateProjectFlow project import validation", () => {
 				importKind: "project",
 				path: repoPath,
 				approvedActions: ["create_remote_repository"],
-				remoteUrl: "https://github.com/username/AO-Desktop-App.git",
-				githubRepository: { owner: "username", name: "AO-Desktop-App", private: true },
+				remoteUrl: `https://github.com/username/${repoName}.git`,
+				githubRepository: { owner: "username", name: repoName, private: true },
 				stepwise: true,
 			},
 		}));
+	});
+
+	it.each(["/repo/日本語", "/repo/🚀", "/repo/,,,,"])("starts from a generic repository name when %s has no character GitHub keeps", async (repoPath) => {
+		const user = userEvent.setup();
+		bridgeMocks.chooseDirectory.mockResolvedValue(repoPath);
+		apiMocks.POST.mockResolvedValueOnce({
+			data: projectValidation(repoPath, {
+				nextStep: "prepare_git",
+				root: { hasOrigin: false, requiredActions: ["create_remote_repository"] },
+			}),
+		});
+
+		renderChooseFlow();
+		await openSource(user, "Open a local folder");
+
+		expect(await screen.findByLabelText("Repository name")).toHaveValue("repository");
+		await waitFor(() => expect(bridgeMocks.checkGitHubRepositoryAvailability).toHaveBeenCalledWith({ owner: "username", name: "repository" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeEnabled());
+	});
+
+	it("says why a typed repository name with no valid character cannot be created", async () => {
+		const user = userEvent.setup();
+		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/project");
+		apiMocks.POST.mockResolvedValueOnce({
+			data: projectValidation("/repo/project", {
+				nextStep: "prepare_git",
+				root: { hasOrigin: false, requiredActions: ["create_remote_repository"] },
+			}),
+		});
+
+		renderChooseFlow();
+		await openSource(user, "Open a local folder");
+		const repoNameInput = await screen.findByLabelText("Repository name");
+		await user.clear(repoNameInput);
+		await user.type(repoNameInput, "日本, 🚀");
+
+		expect(await screen.findByRole("alert")).toHaveTextContent("Add at least one of the letters A–Z or a–z, or a digit 0–9.");
+		expect(repoNameInput).toHaveAccessibleDescription(/letters A–Z or a–z, or a digit 0–9/);
+		expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeDisabled();
 	});
 
 	it("prepares the project and then opens agent selection", async () => {
@@ -2087,7 +2162,9 @@ describe("CreateProjectFlow project import validation", () => {
 			await waitFor(() => expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeEnabled());
 			await user.click(screen.getByRole("button", { name: "Create repository and continue" }));
 
-		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toMatch(/failed while running Initial commit/i));
+		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toBe("Orchestrator could not create the first commit in this folder."));
+		expect(screen.getAllByText("Orchestrator could not create the first commit in this folder.").length).toBeGreaterThan(0);
+		expect(screen.getByText("commit hook failed")).toBeInTheDocument();
 		await waitFor(() => expect(screen.getByRole("dialog", { name: "Prepare project" })).toHaveClass("modal-shake"));
 		expect(screen.getAllByText("Done")).toHaveLength(1);
 		expect(screen.getAllByText("Needs attention")).toHaveLength(1);
@@ -2118,8 +2195,8 @@ describe("CreateProjectFlow project import validation", () => {
 		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
 
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
-		expect(screen.getByText(/sign in to Cloud to give each agent its own hosted sandbox/i)).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Sign in to cloud" }));
+		expect(screen.getByText(/sign in to Orchestrator Cloud to give each agent its own hosted sandbox/i)).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Sign in to Orchestrator Cloud" }));
 		expect(cloudMocks.signIn).toHaveBeenCalledOnce();
 	});
 
@@ -2129,7 +2206,7 @@ describe("CreateProjectFlow project import validation", () => {
 
 		view.rerender(<CreateProjectFlow mode="choose" sourceSignal={{ source: "cloud", nonce: 1 }} {...noop} />);
 
-		expect(await screen.findByText(/sign in to Cloud to give each agent its own hosted sandbox/i)).toBeInTheDocument();
+		expect(await screen.findByText(/sign in to Orchestrator Cloud to give each agent its own hosted sandbox/i)).toBeInTheDocument();
 	});
 
 	it("asks Local or Cloud before showing any project sources", async () => {
@@ -2155,6 +2232,59 @@ describe("CreateProjectFlow project import validation", () => {
 
 		expect(screen.getByRole("button", { name: "Cloud" })).toBeInTheDocument();
 		await waitFor(() => expect(screen.queryByRole("button", { name: "Open a local folder" })).not.toBeInTheDocument());
+	});
+
+	it("shows the Orchestrator Cloud copy and its price badge on the experiment's new side", async () => {
+		resetTileCopyBucketForTest(0);
+		cloudMocks.cloudEnabled = true;
+		const user = userEvent.setup();
+		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
+
+		const tile = screen.getByTestId("placement-cloud");
+		expect(tile).toHaveAttribute("data-cloud-tile-variant", "benefit");
+		// Signed out, with the public free-hour read unreachable: the plan cloud starts on; never Pro.
+		expect(tile).toHaveAccessibleName("Orchestrator Cloud, Starter");
+		expect(tile).toHaveTextContent("Run agents in sandboxes");
+		expect(within(tile).getByTestId("cloud-offer-badge")).toHaveTextContent("Starter");
+		await waitFor(() => expect(placementEvents.shown).toHaveBeenCalledWith({ variant: "benefit", badge: "starter", signedIn: false }));
+
+		await user.click(tile);
+		expect(placementEvents.chosen).toHaveBeenCalledWith({ variant: "benefit", badge: "starter", signedIn: false }, "cloud");
+		expect(placementEvents.backedOut).not.toHaveBeenCalled();
+	});
+
+	it("names the free hour on the badge when the deployment offers it, read signed out", async () => {
+		resetTileCopyBucketForTest(0);
+		cloudMocks.getPublicFreeCloud.mockResolvedValue({ enabled: true, minutesTotal: 60 });
+		cloudMocks.cloudEnabled = true;
+		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
+
+		await waitFor(() => expect(screen.getByTestId("placement-cloud")).toHaveAccessibleName("Orchestrator Cloud, 1 hour free"));
+		expect(placementEvents.shown).toHaveBeenCalledTimes(1);
+		expect(placementEvents.shown).toHaveBeenCalledWith({ variant: "benefit", badge: "free", signedIn: false });
+	});
+
+	it("keeps the earlier copy on the control side and counts leaving the step without a choice", async () => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.sessionStatus = "authenticated";
+		const user = userEvent.setup();
+		const view = render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
+
+		const tile = screen.getByTestId("placement-cloud");
+		expect(tile).toHaveAttribute("data-cloud-tile-variant", "control");
+		expect(tile).toHaveAccessibleName("Cloud");
+		expect(within(tile).queryByTestId("cloud-offer-badge")).not.toBeInTheDocument();
+		await waitFor(() => expect(placementEvents.shown).toHaveBeenCalledWith({ variant: "control", badge: "none", signedIn: true }));
+
+		// Choosing this computer is a choice, not backing out; Back shows the step again.
+		await user.click(screen.getByRole("button", { name: "On this computer" }));
+		expect(placementEvents.chosen).toHaveBeenCalledWith({ variant: "control", badge: "none", signedIn: true }, "local");
+		await user.click(screen.getByRole("button", { name: "Back" }));
+		await waitFor(() => expect(placementEvents.shown).toHaveBeenCalledTimes(2));
+
+		view.unmount();
+		expect(placementEvents.backedOut).toHaveBeenCalledTimes(1);
+		expect(placementEvents.backedOut).toHaveBeenCalledWith({ variant: "control", badge: "none", signedIn: true });
 	});
 
 	it("waits for the cloud gate instead of flashing the local sources", () => {
@@ -2440,13 +2570,59 @@ describe("CreateProjectFlow project import validation", () => {
 		await user.click(await screen.findByRole("button", { name: "Create" }));
 
 		// Rather than surface the conflict as an error, the flow opens the project
-		// that already backs this repository.
+		// that already backs this repository, and says that is what happened.
 		await waitFor(() =>
 			expect(cloudMocks.listProjects).toHaveBeenCalledWith("org-1", expect.objectContaining({ limit: 100 })),
 		);
 		await waitFor(() => expect(openProject).toHaveBeenCalledWith("cp-existing"));
+		expect(useUiStore.getState().globalToast).toMatchObject({
+			title: "Project already added",
+			body: "This repository already has a cloud project, so it was opened instead.",
+		});
 		expect(screen.queryByText(/already exists/i)).not.toBeInTheDocument();
 		expect(screen.queryByText(/conflicts with an existing record/i)).not.toBeInTheDocument();
+	});
+
+	it("says where the existing cloud project is when the conflicting project cannot be found", async () => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.sessionStatus = "authenticated";
+		cloudMocks.listGitHubInstallations.mockResolvedValue({
+			installations: [{
+				id: "inst-1", githubInstallationId: "100", accountLogin: "acme", accountType: "Organization",
+				status: "active", repositorySelection: "all", syncStatus: "ready", createdAt: "", updatedAt: "",
+			}],
+		});
+		cloudMocks.listGitHubRepositories.mockResolvedValue({
+			items: [{
+				githubRepositoryId: "555", name: "private-repo", fullName: "acme/private-repo",
+				htmlUrl: "https://github.com/acme/private-repo", defaultBranch: "main", visibility: "private",
+				isPrivate: true, isArchived: false, access: "write", grantedAt: "",
+			}],
+			page: { hasMore: false },
+		});
+		cloudMocks.createGitHubProject.mockRejectedValue(
+			new CloudCpError("a project already exists for this repository in this organization", {
+				status: 409,
+				code: "project_repository_exists",
+			}),
+		);
+		cloudMocks.listProjects.mockResolvedValue({ items: [], page: { hasMore: false } });
+		const user = userEvent.setup();
+		const openProject = vi.fn();
+		render(
+			<ShellProvider value={{ openProject } as unknown as ShellContextValue}>
+				<CreateProjectFlow embedded mode="choose" {...noop} />
+			</ShellProvider>,
+			{ wrapper: CloudTestProviders },
+		);
+
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+		await user.click(await screen.findByRole("combobox", { name: "Select a repository" }));
+		await user.click(await screen.findByRole("option", { name: /acme\/private-repo/ }));
+		await user.click(await screen.findByRole("button", { name: "Create" }));
+
+		expect(await screen.findByText("This repository already has a cloud project. Open it from the sidebar.")).toBeInTheDocument();
+		expect(openProject).not.toHaveBeenCalled();
 	});
 
 	it("resolves the conflicting project by exact repo path, not a substring of a sibling", async () => {
