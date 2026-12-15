@@ -129,12 +129,10 @@ type APIDeps struct {
 	// PaneTerminals lets an agent type into and read its session's shell terminals.
 	PaneTerminals controllers.PaneTerminalService
 	// Devices serves simulators and emulators to sessions; nil answers 501.
-	Devices                  controllers.DeviceService
-	PreviewServer            controllers.ManagedPreviewServer
-	PreviewPages             controllers.PreviewPageWatcher
-	SessionCapabilities      controllers.SessionCapabilityValidator
-	ShellPreviewCapabilities controllers.ShellPreviewCapabilityValidator
-	SystemChecks             controllers.SystemChecker
+	Devices             controllers.DeviceService
+	PreviewPages        controllers.PreviewPageWatcher
+	SessionCapabilities controllers.SessionCapabilityValidator
+	SystemChecks        controllers.SystemChecker
 	// HostID is this machine's stable, machine-bound identity, served by the
 	// unauthenticated GET /api/v1/identity probe so a phone can confirm which
 	// machine answered before presenting a credential.
@@ -288,29 +286,27 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		},
 		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks, HostID: deps.HostID},
 		sessions: &controllers.SessionsController{
-			Svc:                      deps.Sessions,
-			Projects:                 deps.Projects,
-			Activity:                 deps.Activity,
-			PRRefresh:                deps.PRRefresh,
-			CreatedPRs:               deps.CreatedPRs,
-			NativeSessions:           deps.NativeSessions,
-			TerminalReplies:          deps.TerminalReplies,
-			DataDir:                  cfg.DataDir,
-			Usage:                    deps.UsageHooks,
-			Attachments:              attachmentstore.New(cfg.DataDir),
-			PreviewServer:            deps.PreviewServer,
-			PreviewPages:             deps.PreviewPages,
-			Capabilities:             deps.SessionCapabilities,
-			ArtifactVersions:         deps.ArtifactVersions,
-			Canvas:                   canvas.NewStore(cfg.DataDir),
-			Snapshots:                artifactSnapshots(cfg.DataDir),
-			ShareLinks:               deps.ShareLinks,
-			ShellPreviewCapabilities: deps.ShellPreviewCapabilities,
-			AgentBrowser:             agentBrowserURL(cfg.AgentBrowserURL),
-			AgentBrowserToken:        cfg.AgentBrowserToken,
-			HostID:                   deps.HostID,
-			LatestMessages:           deps.LatestMessages,
-			ReadStates:               deps.SessionReads,
+			Svc:               deps.Sessions,
+			Projects:          deps.Projects,
+			Activity:          deps.Activity,
+			PRRefresh:         deps.PRRefresh,
+			CreatedPRs:        deps.CreatedPRs,
+			NativeSessions:    deps.NativeSessions,
+			TerminalReplies:   deps.TerminalReplies,
+			DataDir:           cfg.DataDir,
+			Usage:             deps.UsageHooks,
+			Attachments:       attachmentstore.New(cfg.DataDir),
+			PreviewPages:      deps.PreviewPages,
+			Capabilities:      deps.SessionCapabilities,
+			ArtifactVersions:  deps.ArtifactVersions,
+			Canvas:            canvas.NewStore(cfg.DataDir),
+			Snapshots:         artifactSnapshots(cfg.DataDir),
+			ShareLinks:        deps.ShareLinks,
+			AgentBrowser:      agentBrowserURL(cfg.AgentBrowserURL),
+			AgentBrowserToken: cfg.AgentBrowserToken,
+			HostID:            deps.HostID,
+			LatestMessages:    deps.LatestMessages,
+			ReadStates:        deps.SessionReads,
 		},
 		automations:   &controllers.AutomationsController{Svc: deps.Automations, Webhook: deps.Webhook},
 		desktop:       &controllers.DesktopWorkspaceController{Svc: deps.DesktopWorkspaces},
@@ -513,13 +509,11 @@ func (a *API) Register(root chi.Router) {
 						deviceCommand.ServeHTTP(w, req)
 						return
 					}
-					// A managed preview carries the dev server's HMR socket and event
-					// streams, and the agent browser its stream socket: both stay open
-					// as long as the page does. A file upload streams to disk for as
+					// The agent browser's stream socket stays open as long as the
+					// page does. A file upload streams to disk for as
 					// long as its bytes keep coming; the handler ends one that stalls.
 					// A served file streams for as long as its player keeps reading.
-					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/sessions/{sessionId}/preview/app/*" ||
-						pattern == "/api/v1/sessions/{sessionId}/agent-browser/*" ||
+					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/sessions/{sessionId}/agent-browser/*" ||
 						pattern == "/api/v1/attachment-uploads" ||
 						pattern == "/api/v1/sessions/{sessionId}/preview/files/*" ||
 						pattern == "/api/v1/sessions/{sessionId}/preview/artifacts/*" ||

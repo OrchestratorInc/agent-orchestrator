@@ -101,12 +101,10 @@ func (s *Service) ReopenShellTerminal(ctx context.Context, in ReopenShellTermina
 	if err != nil {
 		return ShellTerminal{}, err
 	}
-	defer launch.done()
 
 	cfg := openTerminalConfig{
 		argv: launch.argv, env: launch.env, projectEnv: projectEnv, projectID: projectID, sessionID: rec.SessionID,
 		workingDir: workingDir, title: rec.Title, titleExplicit: rec.TitleExplicit,
-		previewVerifier:  launch.verifier,
 		cols:             in.Cols,
 		rows:             in.Rows,
 		replaces:         rec.HandleID,

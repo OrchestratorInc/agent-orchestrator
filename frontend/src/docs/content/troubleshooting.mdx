@@ -94,10 +94,7 @@ A failed external link preview shows the plain link. Orchestrator waits briefly 
 
 <Accordions>
 	<Accordion title="The Browser tab is blank">
-		Select a target explicitly with `ao preview <url>`, or use `ao preview start` when the worktree contains a valid `.ao/launch.json`. Orchestrator does not auto-discover a preview for every new worker.
-	</Accordion>
-	<Accordion title="A configured preview server will not start">
-		Run `ao preview start <configuration>` and inspect the returned error. Verify the command and working directory in the session's `.ao/launch.json`, then run the same command in its worktree shell.
+		Select a target explicitly with `ao preview <url>`. Orchestrator does not auto-discover a preview for every new worker.
 	</Accordion>
 	<Accordion title="Browser automation targets the wrong page">
 		Select the correct session and browser tab. Commands are authorized for the selected session. Temporary profiles are isolated; named profiles deliberately reuse saved browser state. Check the selected profile, and refresh snapshots after navigation. Keep the panel visible for screenshots/human pointer actions. Profile imports have platform-dependent cookie support; a missing login may require signing in again.

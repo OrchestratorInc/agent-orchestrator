@@ -62,7 +62,7 @@ const UNUSED_PORT = 1;
 // "agent" is the host's agent browser (the Chromium the session's agent drives),
 // streamed through the daemon's agent-browser route. "render" is an agent page
 // framed in the chat, served by the daemon's render route.
-type PreviewTarget = { sessionId: string; kind: "static" | "app" | "artifact" | "agent" | "render"; entry: string };
+type PreviewTarget = { sessionId: string; kind: "static" | "artifact" | "agent" | "render"; entry: string };
 
 // What both loopback servers hand the shared handler: HTTP/1.1 requests from
 // the plain server, and HTTP/1.1 or HTTP/2 ones from the TLS server.
@@ -153,8 +153,6 @@ const STRIP_REQUEST_HEADERS = [
 	"host",
 	"origin",
 	"proxy-authorization",
-	"x-ao-preview-app-authorization",
-	"x-ao-preview-app-origin",
 	"x-ao-expected-host-id",
 	"x-ao-event-stream-compression",
 	...HOP_BY_HOP_HEADERS,
@@ -244,7 +242,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		// Except the agent viewer, which drives the host's browser: it is the
 		// Browser panel's alone, over HTTPS.
 		if (!target || (scheme === "http" && target.kind === "agent")) return null;
-		if (target.kind !== "app" && target.kind !== "agent" && method !== "GET" && method !== "HEAD") return null;
+		if (target.kind !== "agent" && method !== "GET" && method !== "HEAD") return null;
 		// The target is a path: "//x" names no host, and must not throw as one.
 		const parsed = new URL(`http://localhost${rawUrl}`);
 		const asset = target.kind === "static" ? previewAssetPath(target.entry, parsed.pathname) : parsed.pathname.replace(/^\/+/, "");
@@ -260,8 +258,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			query.set("source", "artifact");
 			return { path: `${prefix}/api/v1/sessions/${encodeURIComponent(target.sessionId)}/preview/files/${asset}?${query}`, kind: target.kind };
 		}
-		const route = target.kind === "static" ? "files" : "app";
-		return { path: `${prefix}/api/v1/sessions/${encodeURIComponent(target.sessionId)}/preview/${route}/${asset}${parsed.search}`, kind: target.kind };
+		return { path: `${prefix}/api/v1/sessions/${encodeURIComponent(target.sessionId)}/preview/files/${asset}${parsed.search}`, kind: target.kind };
 	};
 
 	const forwardHeaders = (incoming: IncomingHttpHeaders, previewKind?: PreviewTarget["kind"]): OutgoingHttpHeaders => {
@@ -269,12 +266,6 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		for (const [name, value] of Object.entries(incoming)) {
 			// HTTP/2 pseudo-headers (":authority", ":path") are not forwardable headers.
 			if (!name.startsWith(":") && !STRIP_REQUEST_HEADERS.includes(name.toLowerCase())) out[name] = value;
-		}
-		// The outer Authorization authenticates to AO. Keep app credentials and
-		// same-origin intent in separate headers for the managed-app proxy only.
-		if (previewKind === "app") {
-			if (incoming.authorization) out["x-ao-preview-app-authorization"] = incoming.authorization;
-			if (incoming.origin) out["x-ao-preview-app-origin"] = incoming.origin;
 		}
 		if (previewKind === undefined) {
 			delete out["sec-fetch-site"];
@@ -305,7 +296,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			: req.headers.origin === rendererOrigin;
 
 	const validPreviewOrigin = (scheme: "http" | "https", host: string | undefined, origin: string | undefined, kind?: PreviewTarget["kind"]): boolean =>
-		(kind !== "app" && kind !== "agent") || !origin || origin === `${scheme}://${host}`;
+		kind !== "agent" || !origin || origin === `${scheme}://${host}`;
 
 	// Addresses can be reassigned while the desktop stays open. Check before
 	// HTTP/1.1 requests and WebSockets carry the credential, not only when the
@@ -600,13 +591,6 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			return true;
 		}, (error: unknown) => error instanceof AoError && error.code === "LOOPBACK_PORT_REFUSED");
 
-	const unmanagedPreview = async (res: ProxyResponse, path: string): Promise<string | undefined> => {
-		if (!(res.socket as Partial<TLSSocket> | null | undefined)?.encrypted) return undefined;
-		const [, sessionId, tail] = /\/sessions\/([^/]+)\/preview\/app(\/.*)$/.exec(path) ?? [];
-		const source = sessionId && previewSessions.get(decodeURIComponent(sessionId))?.sourceHref;
-		return source && await loopbackReach() ? new URL(tail!, source).href : undefined;
-	};
-
 	const relayResponse = (
 		res: ProxyResponse,
 		status: number,
@@ -623,19 +607,6 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		if (!(status >= 200 && status <= 599)) {
 			body.resume();
 			answerUpstreamFailure(res, new Error(`invalid status ${status}`), method, path, kind);
-			return;
-		}
-		if (kind === "app" && status === 409 && upstreamHeaders["x-ao-preview-managed-required"] === "1") {
-			body.resume();
-			void unmanagedPreview(res, path).then((location) => {
-				if (location) {
-					res.writeHead(302, { location, "cache-control": "no-store" });
-					res.end();
-					return;
-				}
-				res.writeHead(409, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-				res.end("<main style='font:16px system-ui;padding:24px'><h1>Remote preview needs a managed server</h1><p>Run <code>ao preview start</code> in this session on the host.</p></main>");
-			});
 			return;
 		}
 		let dropped = false;
@@ -671,7 +642,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			.split(",").map((value) => value.trim()).filter(Boolean);
 		if (!vary.some((value) => value === "*" || value.toLowerCase() === "origin")) vary.push("origin");
 		Object.assign(headers, corsHeaders, { vary: vary.join(", ") });
-		if (kind !== undefined && kind !== "app") delete headers["set-cookie"];
+		if (kind !== undefined) delete headers["set-cookie"];
 		res.writeHead(status, headers);
 		// Node holds the header block until the first body byte or an explicit
 		// flush. An SSE upstream (GET /api/v1/events) can go arbitrarily long
@@ -851,7 +822,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		const preview = previewPath(req.headers.host, req.url, req.method, scheme);
 		// Static preview hosts never tunnel sockets. In particular a path
 		// containing the control token must not fall back to the daemon mux.
-		if (preview && preview.kind !== "app" && preview.kind !== "agent") {
+		if (preview && preview.kind !== "agent") {
 			socket.destroy();
 			return;
 		}
@@ -979,18 +950,12 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 				previewHosts.delete(previous.host);
 				previewSessions.delete(sessionId);
 			}
-			let kind: PreviewTarget["kind"];
-			const previewHost = parsed.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "");
-			const loopback = previewHost === "localhost" || previewHost === "0.0.0.0" || previewHost === "::1" ||
-				(isIP(previewHost) === 4 && previewHost.startsWith("127.")) ||
-				(isIP(previewHost) === 6 && /^::ffff:7f[0-9a-f]{2}:/i.test(previewHost));
-			if (previewHost === previewHostForSession(sessionId)) kind = "static";
-			else if (parsed.protocol === "http:" && loopback) kind = "app";
-			else if (/^ao-preview[-.].*\.localhost$/i.test(previewHost)) throw new Error("preview does not belong to this session");
-			else return sourceUrl;
-			// Per kind too: a static preview (HTML an agent wrote) must not share the app's storage.
-			const host = `ao-preview-${originMac(`${kind}\n${sessionId}`).toString("hex", 0, 16)}.localhost`;
-			previewHosts.set(host, { sessionId, kind, entry: parsed.pathname });
+			if (parsed.hostname !== previewHostForSession(sessionId)) {
+				if (/^ao-preview[-.].*\.localhost\.*$/i.test(parsed.hostname)) throw new Error("preview does not belong to this session");
+				return parsed.href;
+			}
+			const host = `ao-preview-${originMac(`static\n${sessionId}`).toString("hex", 0, 16)}.localhost`;
+			previewHosts.set(host, { sessionId, kind: "static", entry: parsed.pathname });
 			const url = `https://${host}:${securePort}${parsed.pathname}${parsed.search}${parsed.hash}`;
 			previewSessions.set(sessionId, { host, sourceUrl, sourceHref: parsed.href, url });
 			return url;

@@ -50,7 +50,6 @@ func TestEmbeddedPreviewGuidanceDoesNotScaffoldStaticSites(t *testing.T) {
 	for _, required := range []string{
 		"Static HTML and Markdown do not need a development server",
 		"Never create or modify `package.json`",
-		"Do not create `.ao/launch.json` unless the user asks",
 		"reuse the repository's existing dev command",
 		"Do not run `ao preview` on a deliverable in this session's artifact directory, whatever its file type",
 		"renders it in the session's Artifacts tab",

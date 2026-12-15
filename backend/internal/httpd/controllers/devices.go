@@ -453,7 +453,7 @@ func (c *DevicesController) hub(w http.ResponseWriter, r *http.Request) {
 	stop := context.AfterFunc(leaseCtx, cancel)
 	defer stop()
 	r = r.WithContext(ctx)
-	tail, _, err := wildcardPath(r)
+	tail, err := wildcardPath(r)
 	if err != nil || !devices.HubRouteAllowed(lease.Device, tail, r.URL.Query().Get("device")) {
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "DEVICE_HUB_NOT_FOUND", "Not a device stream route", nil)
 		return

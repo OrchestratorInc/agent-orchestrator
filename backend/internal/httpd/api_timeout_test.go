@@ -165,25 +165,6 @@ func TestMoveTargetsRouteUsesExtendedTimeout(t *testing.T) {
 	}
 }
 
-// A managed preview carries the dev server's HMR socket and event streams; the
-// REST budget cut them at a minute (504) and reloaded the page.
-func TestManagedPreviewAppProxyHasNoRequestTimeout(t *testing.T) {
-	svc := &timeoutProbeSessionService{previewBudget: make(chan time.Duration, 1)}
-	router := NewRouterWithControl(
-		config.Config{RequestTimeout: 250 * time.Millisecond},
-		discardLogger(),
-		nil,
-		APIDeps{Sessions: svc, PreviewServer: struct {
-			controllers.ManagedPreviewServer
-		}{}},
-		ControlDeps{},
-	)
-	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/sessions/ao-1/preview/app/_next/webpack-hmr", nil))
-	if budget := svc.recordBudget(t); budget != 0 {
-		t.Fatalf("managed preview budget = %s, want no deadline", budget)
-	}
-}
-
 // The agent browser's stream socket stays open as long as its tab does.
 func TestAgentBrowserProxyHasNoRequestTimeout(t *testing.T) {
 	svc := &timeoutProbeSessionService{previewBudget: make(chan time.Duration, 1)}
