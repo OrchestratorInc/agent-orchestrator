@@ -643,6 +643,19 @@ describe("commenting on the app preview", () => {
 		expect(lastSync().composing).toBe(false);
 	});
 
+	it("keeps an edit to a comment that was sent meanwhile as a new comment", async () => {
+		await startCommenting();
+		await addComment(context("button#save"), "Make it green");
+		const [mark] = lastSync().marks;
+		await post({ action: "edit", id: mark.id });
+		act(() => removePreviewComments("host-1|session-1", [mark.id]));
+		await act(async () => dock().props.onSave("Make it red"));
+		const queued = previewComments("host-1|session-1");
+		expect(queued.map((comment) => comment.body)).toEqual(["Make it red"]);
+		expect(queued[0].id).not.toBe(mark.id);
+		expect(queued[0].context.selector).toBe("button#save");
+	});
+
 	it("closes the comment box, then comment mode, with Android's back", async () => {
 		fixtures.platform.OS = "android";
 		await startCommenting();

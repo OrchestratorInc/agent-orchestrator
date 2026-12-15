@@ -261,8 +261,8 @@ function SessionPreviewContent() {
 	}, [commenting, commentsKey, sessionID]);
 	const saveDraft = useCallback((body: string) => {
 		if (!draft) return;
-		if (draft.editing) updatePreviewComment(commentsKey, draft.editing, body);
-		else addPreviewComment(commentsKey, draft.context, body, (page) => agentPageURL(page, shownPreview.current));
+		// A comment sent or discarded while it was being edited comes back as a new one.
+		if (!draft.editing || !updatePreviewComment(commentsKey, draft.editing, body)) addPreviewComment(commentsKey, draft.context, body, (page) => agentPageURL(page, shownPreview.current));
 		haptics.success();
 		setDraft(undefined);
 	}, [commentsKey, draft]);
