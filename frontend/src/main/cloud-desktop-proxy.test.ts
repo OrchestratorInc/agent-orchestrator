@@ -124,6 +124,23 @@ describe("createCloudDesktopProxy", () => {
 		}
 	});
 
+	it("closes a panel socket that sends an oversized message (1009)", async () => {
+		const proxy = createCloudDesktopProxy(() => "/tmp/unused", async () => cpUrl);
+		try {
+			const endpoint = await proxy.desktopEndpoint(cpUrl, "org-1", "ses-1");
+			const ws = new WebSocket(endpoint!.wsUrl);
+			await new Promise((resolve, reject) => {
+				ws.once("message", resolve);
+				ws.once("error", reject);
+			});
+			const closedCode = new Promise<number>((resolve) => ws.once("close", (code) => resolve(code)));
+			ws.send(Buffer.alloc((1 << 20) + 1));
+			expect(await closedCode).toBe(1009);
+		} finally {
+			await proxy.close();
+		}
+	});
+
 	it("handles abnormal upstream WebSocket drops (1006) without throwing", async () => {
 		const proxy = createCloudDesktopProxy(() => "/tmp/unused", async () => cpUrl);
 		try {

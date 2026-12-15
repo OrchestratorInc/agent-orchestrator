@@ -153,6 +153,8 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 	const [status, setStatus] = useState<DesktopStatus>("loading");
 	const [errorText, setErrorText] = useState<string | null>(null);
 	const [holding, setHolding] = useState(false);
+	const holdingRef = useRef(false);
+	holdingRef.current = holding;
 	const [canControl, setCanControl] = useState(false);
 	const [owner, setOwner] = useState<"none" | "person">("none");
 	const [dimensions, setDimensions] = useState<{ width: number; height: number }>({ width: 1280, height: 800 });
@@ -309,7 +311,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 
 		ws.onerror = () => {
 			if (wsRef.current !== ws) return;
-			setErrorText("Connection to the cloud desktop stream was interrupted.");
+			setErrorText(t("cloudDesktop.error.interrupted"));
 		};
 
 		ws.onclose = () => {
@@ -318,7 +320,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			setHolding(false);
 			setStatus((prev) => (prev === "idle" ? prev : "unavailable"));
 		};
-	}, [closeSocket, sendMessage]);
+	}, [closeSocket, sendMessage, t]);
 
 	const probeDesktop = useCallback(async () => {
 		const opId = ++opIdRef.current;
@@ -329,7 +331,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			if (opIdRef.current !== opId) return;
 			if (!endpoint) {
 				setStatus("unavailable");
-				setErrorText("Sign in to Orchestrator Cloud to view this sandbox's desktop.");
+				setErrorText(t("cloudDesktop.error.signIn"));
 				return;
 			}
 			httpUrlRef.current = endpoint.httpUrl;
@@ -339,12 +341,12 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			if (opIdRef.current !== opId) return;
 			if (res.status === 409) {
 				setStatus("unavailable");
-				setErrorText("Cloud desktop is not connected yet for this sandbox.");
+				setErrorText(t("cloudDesktop.error.notConnected"));
 				return;
 			}
 			if (!res.ok) {
 				setStatus("error");
-				setErrorText(`Cloud desktop status failed (${res.status}).`);
+				setErrorText(t("cloudDesktop.error.statusFailed", { status: res.status }));
 				return;
 			}
 			const stats = (await res.json()) as DesktopStats;
@@ -357,9 +359,9 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		} catch (error) {
 			if (opIdRef.current !== opId) return;
 			setStatus("error");
-			setErrorText(error instanceof Error ? error.message : "Could not reach cloud desktop.");
+			setErrorText(t("cloudDesktop.error.unreachable"));
 		}
-	}, [baseUrl, connectStream, orgId, sessionId]);
+	}, [baseUrl, connectStream, orgId, sessionId, t]);
 
 	const handleStart = useCallback(async () => {
 		const httpUrl = httpUrlRef.current;
@@ -376,16 +378,16 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			if (opIdRef.current !== opId) return;
 			if (!res.ok) {
 				setStatus("error");
-				setErrorText(res.status === 403 ? "Only session editors can start the cloud desktop." : `Could not start cloud desktop (${res.status}).`);
+				setErrorText(res.status === 403 || res.status === 409 ? t("cloudDesktop.error.editorsOnly") : t("cloudDesktop.error.startFailed", { status: res.status }));
 				return;
 			}
 			connectStream(wsUrl);
 		} catch (error) {
 			if (opIdRef.current !== opId) return;
 			setStatus("error");
-			setErrorText(error instanceof Error ? error.message : "Failed to start cloud desktop.");
+			setErrorText(t("cloudDesktop.error.unreachable"));
 		}
-	}, [connectStream, probeDesktop]);
+	}, [connectStream, probeDesktop, t]);
 
 	const handleScreenshot = useCallback(async () => {
 		const httpUrl = httpUrlRef.current;
@@ -425,6 +427,12 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 
 	useEffect(() => {
 		sendMessage({ type: "visibility", hidden: !isActive });
+		// Hiding the tab hands control back: a person who can't see the desktop
+		// mustn't keep the agent blocked. The host does the same on its side.
+		if (!isActive && holdingRef.current) {
+			sendMessage({ type: "control", action: "release" });
+			setHolding(false);
+		}
 	}, [isActive, sendMessage]);
 
 	// Sample FPS and send RTT ping once per second while connected.

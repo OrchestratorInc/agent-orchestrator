@@ -63,6 +63,27 @@ function safeEqual(a: string, b: string): boolean {
 	return ab.length === bb.length && timingSafeEqual(ab, bb);
 }
 
+/** Largest message the panel may send: input, paste text and acks are small. */
+const PANEL_MAX_PAYLOAD = 1 << 20;
+/** Largest message the desktop may send: one full-screen JPEG frame. */
+const DESKTOP_MAX_PAYLOAD = 16 << 20;
+/** Unsent bytes queued for one side before reading from the other pauses. */
+const BUFFER_HIGH = 8 << 20;
+
+/**
+ * Forwards from's messages to to. While to has more than BUFFER_HIGH bytes
+ * unsent, from is paused, so a slow side can't grow the main process's memory.
+ */
+function pipeSocket(from: WebSocket, to: WebSocket): void {
+	from.on("message", (data, isBinary) => {
+		if (to.readyState !== WebSocket.OPEN) return;
+		to.send(data, { binary: isBinary }, () => {
+			if (from.isPaused && to.bufferedAmount < BUFFER_HIGH / 2) from.resume();
+		});
+		if (to.bufferedAmount > BUFFER_HIGH) from.pause();
+	});
+}
+
 /**
  * Loopback HTTP + WebSocket proxy fronting AO Cloud sessions' virtual desktops.
  * Keeps the user's Cloud bearer token in the main process and binds each
@@ -82,7 +103,8 @@ export function createCloudDesktopProxy(
 		const secret = randomBytes(24).toString("hex");
 		const targets = new Map<string, SessionTarget>();
 		const sockets = new Set<Socket>();
-		const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
+		// The panel sends only small control messages (input, paste, acks).
+		const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: PANEL_MAX_PAYLOAD });
 
 		const parsePath = (rawUrl: string | undefined) => {
 			if (!rawUrl?.startsWith("/")) return null;
@@ -186,6 +208,7 @@ export function createCloudDesktopProxy(
 				headers: { authorization: `Bearer ${token}` },
 				perMessageDeflate: false,
 				handshakeTimeout: 10_000,
+				maxPayload: DESKTOP_MAX_PAYLOAD,
 			});
 			let client: WebSocket | undefined;
 			upstream.on("error", () => undefined);
@@ -208,12 +231,8 @@ export function createCloudDesktopProxy(
 				wss.handleUpgrade(req, socket, head, (accepted) => {
 					client = accepted;
 					accepted.on("error", () => undefined);
-					accepted.on("message", (data, isBinary) => {
-						if (upstream.readyState === WebSocket.OPEN) upstream.send(data, { binary: isBinary });
-					});
-					upstream.on("message", (data, isBinary) => {
-						if (accepted.readyState === WebSocket.OPEN) accepted.send(data, { binary: isBinary });
-					});
+					pipeSocket(accepted, upstream);
+					pipeSocket(upstream, accepted);
 					accepted.once("close", () => upstream.close());
 				});
 			});

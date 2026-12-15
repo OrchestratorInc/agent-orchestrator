@@ -272,6 +272,27 @@ describe("CloudDesktopPanel", () => {
 		}
 	});
 
+	it("hands control back when the Desktop tab is hidden", async () => {
+		vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ running: true, available: true }) }));
+		const panel = (isActive: boolean) => (
+			<TooltipProvider>
+				<CloudDesktopPanel baseUrl="https://cloud.example.test" isActive={isActive} orgId="org-1" sessionId="ses-hide" />
+			</TooltipProvider>
+		);
+		const { rerender } = render(panel(true));
+		await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+		const ws = FakeWebSocket.instances[0]!;
+		ws.onmessage?.({ data: JSON.stringify({ type: "state", canControl: true, owner: "person", holding: true, width: 1280, height: 800 }) });
+		await waitFor(() => expect(screen.getByTestId("cloud-desktop-control-btn")).toHaveTextContent("Give back"));
+
+		rerender(panel(false));
+		await waitFor(() => {
+			const sent = ws.sent.map((raw) => JSON.parse(raw) as { type: string; action?: string; hidden?: boolean });
+			expect(sent).toContainEqual({ type: "visibility", hidden: true });
+			expect(sent).toContainEqual({ type: "control", action: "release" });
+		});
+	});
+
 	it("connects an already-mounted idle panel when detectedRunning flips to true", async () => {
 		const fetchMock = vi.fn()
 			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: false, available: true }) });
