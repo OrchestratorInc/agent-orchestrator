@@ -5317,8 +5317,9 @@ export interface components {
             devices: components["schemas"]["LendDevice"][];
         };
         /** @description A grant the person gave on the lending computer. Grants live on the
-         *     computer; it reports them so AO Cloud can refuse calls with no live
-         *     grant early. AO Cloud never creates or widens one.
+         *     computer, which alone decides whether a step runs; it reports them
+         *     only so a session can list them. AO Cloud never creates, widens or
+         *     enforces one.
          *      */
         LendGrant: {
             /** Format: uuid */

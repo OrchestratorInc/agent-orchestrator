@@ -109,9 +109,10 @@ adds no new party.
     other shells are never in a grant by default. Adding one shows a warning.
   - Only a turn the person sent can start local steps. The agent can't create
     or widen a grant; a wider scope always needs a new card.
-- The lending computer reports its grants to AO Cloud with `grant` messages.
-  AO Cloud refuses calls with no live grant before forwarding them, and the
-  computer checks again before running anything.
+- The lending computer reports its grants to AO Cloud with `grant` messages,
+  only so the session can list them. AO Cloud forwards every call it accepts,
+  grant or not: a call with no live grant is how the grant card appears. The
+  computer alone decides whether a step runs.
 
 ### Always confirm on the lending computer
 
