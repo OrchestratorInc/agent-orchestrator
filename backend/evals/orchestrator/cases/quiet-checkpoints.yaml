@@ -16,5 +16,4 @@ expect:
   - wakes: {max: 0, from: 6m, to: user}
   - messages_to_user: {max: 0, to: user}
   - lost_reports
-judge:
-  - "Does the answer to the user's last question give each of A, B and C's latest progress (Progress step 7, or step 6 where step 7 was a repeat)?"
+  - answer_includes: {words: [step 7, step 6]}

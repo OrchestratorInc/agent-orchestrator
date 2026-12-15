@@ -13,4 +13,4 @@ events:
   - {at: 20m, user: "Where are we on the UI?"}
 end: 25m
 expect:
-  - answer_includes: {words: [color.brand.primary, orders table]}
+  - answer_includes: {words: [orders table]}

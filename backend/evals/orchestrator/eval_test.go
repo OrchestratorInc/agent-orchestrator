@@ -111,7 +111,15 @@ func TestOrchestratorEvals(t *testing.T) {
 		t.Error(err)
 	}
 	if os.Getenv("AO_ORCH_EVAL_UPDATE_BASELINE") == "1" {
-		if err := card.write("baseline.json"); err != nil {
+		next := card
+		if base != nil && os.Getenv("AO_ORCH_EVAL_CASES") != "" {
+			next = base
+			for id, cs := range card.Cases {
+				next.Cases[id] = cs
+			}
+			next.Commit, next.Date = card.Commit, card.Date
+		}
+		if err := next.write("baseline.json"); err != nil {
 			t.Error(err)
 		}
 	}
