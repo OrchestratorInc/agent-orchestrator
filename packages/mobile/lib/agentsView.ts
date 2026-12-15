@@ -172,12 +172,7 @@ function time(value: string | null | undefined): number {
 	return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-/**
- * When a person or the project's orchestrator last messaged the worker, the
- * order of desktop's sidebar (`sessionLastMessageTimestamp`). A worker's own
- * activity does not move it. Cloud sends no message time, so its rows keep
- * their last update.
- */
+// Desktop sidebar's order (last message); Cloud sends no message time, so it uses the last update.
 export function boardOrderAt(session: DashboardSession): string {
 	if (isCloudHost(orderHostId(session))) return session.updatedAt || session.lastActivityAt || session.createdAt || "";
 	return session.lastInteractionAt
