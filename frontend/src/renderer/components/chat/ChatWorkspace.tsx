@@ -5365,6 +5365,7 @@ export function Timeline({
 	const hasSubagentSpawns = useMemo(() => snapshot.items.some(isSubagentSpawn), [snapshot.items]);
 	const runKeys = useRef<ReadonlyMap<string, string>>(new Map());
 	const developerMode = useUiStore((state) => state.developerMode);
+	const collapseEmptyTurns = useContext(BubbleReplies);
 	const grouped = useMemo(() => {
 		const hiddenTurns = hiddenTimelineTurnIds(snapshot);
 		if (openingTurnId) hiddenTurns.delete(openingTurnId);
@@ -5389,7 +5390,13 @@ export function Timeline({
 				? { ...group, liveStartupLabel: pendingTurnLabel }
 				: group));
 		if (!workerUpdates) return groups;
-		const shown = hideWakeTurns ? groups.filter((group) => !isWakeTurn(group.items, group.outcome, workerUpdateIndex, batchedReports.under)) : groups;
+		// A bubbles chat draws no card for a routine's hidden worker, so the record of its
+		// start would leave a turn with nothing in it. Dropped here, with any turn it empties.
+		const startsRoutine = (item: ConversationItem) => { const worker = spawnedWorker(item); return worker !== undefined && isRoutineWorker(worker); };
+		const drawn = !collapseEmptyTurns || !groups.some((group) => group.items.some(startsRoutine)) ? groups : groups
+			.map((group) => group.items.some(startsRoutine) ? { ...group, items: group.items.filter((item) => !startsRoutine(item)) } : group)
+			.filter((group) => group.live || group.items.length > 0);
+		const shown = hideWakeTurns ? drawn.filter((group) => !isWakeTurn(group.items, group.outcome, workerUpdateIndex, batchedReports.under)) : drawn;
 		const placed = batchedReports.moved.size > 0 ? shown.filter((group) => !group.turnId || !batchedReports.moved.has(group.turnId)) : shown;
 		// A worker this chat spawned is drawn by its spawn tree row and then by its reports,
 		// so the daemon's records of it would only repeat them: its termination while the row
@@ -5410,7 +5417,7 @@ export function Timeline({
 		const folded = foldBackground(cleaned, workerUpdateIndex, endedSpawns, new Set(snapshot.turns.map((turn) => turn.id)), runKeys.current, batchedReports.under, find.gapBeforeSequence, queued);
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
 		return folded;
-	}, [batchedReports, controllerStopped, developerMode, endedSpawns, find.gapBeforeSequence, hideWakeTurns, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, snapshot, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates, workingChildren]);
+	}, [batchedReports, collapseEmptyTurns, controllerStopped, developerMode, endedSpawns, find.gapBeforeSequence, hideWakeTurns, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, snapshot, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates, workingChildren]);
 	const groups = useStableList(grouped, groupKey, sameGroup);
 	// Read from every group, not the mounted ones: the timeline is virtualized, and the
 	// panel lists a child whose turn has scrolled far out of view.
@@ -5547,7 +5554,11 @@ export function Timeline({
 			}
 			// The resize this measure leads to is applied synchronously, right after it.
 			spacerTakes(pinnedRef.current && index >= groups.findLastIndex(groupHasHumanPrompt));
-			const size = measureElement(element, entry, instance) || CHAT_ESTIMATED_TURN_HEIGHT;
+			// A bubbles chat can have a turn with nothing to draw (a routine's wake that only
+			// started its hidden worker). It takes no room, not the estimate, and gives back
+			// the gap that follows it, so the turns around it sit one gap apart.
+			const drawsNothing = collapseEmptyTurns && element.childElementCount > 0 && element.textContent === "" && element.getBoundingClientRect().height === 0;
+			const size = drawsNothing ? -CHAT_TURN_GAP : measureElement(element, entry, instance) || CHAT_ESTIMATED_TURN_HEIGHT;
 			// Rows re-measure at the new width a frame after the viewport's last
 			// resize, with no further resize to restore after them: one above the
 			// anchored row would push it a line. Fresh from a resize run, a row that

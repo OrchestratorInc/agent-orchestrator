@@ -1766,6 +1766,41 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByText("Routine: Change digest")).toBeNull();
 	});
 
+	it("leaves no empty turn where a routine's hidden worker started on its own", () => {
+		const at = "2026-08-11T10:01:00Z";
+		const say = (id: string, turnId: string, sequence: number, role: "user" | "assistant", text: string) => ({
+			kind: "message" as const, id, turnId, sequence, revision: 0, role, origin: role === "user" ? "human" as const : "provider" as const, text, streaming: false, createdAt: at,
+		});
+		const turn = (id: string) => ({ id, state: "completed" as const, requestedAt: at, startedAt: at, completedAt: "2026-08-11T10:01:09Z" });
+		render(
+			<BubbleReplies.Provider value>
+				<ChatWorkspace
+					sessionRole="orchestrator"
+					snapshot={{
+						...chatFixtureEmpty,
+						latestSequence: 5,
+						turns: [turn("a"), turn("b")],
+						items: [
+							say("ask", "a", 1, "user", "Hello"),
+							say("reply", "a", 2, "assistant", "Hi."),
+							// Recorded between turns, in none of them.
+							{
+								kind: "activity", id: "ao-action:session.spawned:proj-15", sequence: 3, revision: 0,
+								activityKind: "ao_action", status: "completed", summary: "Spawned an agent", createdAt: at,
+								detail: { action: "session.spawned", displayName: "Routine: Change digest", harness: "claude-code", href: "ao://sessions/proj/proj-15", targetSessionId: "proj-15" },
+							},
+							say("ask2", "b", 4, "user", "Anything new?"),
+							say("reply2", "b", 5, "assistant", "Nothing needs your attention."),
+						],
+					}}
+				/>
+			</BubbleReplies.Provider>,
+		);
+		const turns = [...document.querySelectorAll("[data-chat-turn]")];
+		expect(turns).toHaveLength(2);
+		for (const row of turns) expect(row.textContent).not.toBe("");
+	});
+
 	it("draws a bubbles chat's failed or stopped turn as a bubble of the bot's, with no rows", () => {
 		const turnId = "turn-ended";
 		const snapshot = (turn: Partial<ConversationSnapshot["turns"][number]>): ConversationSnapshot => ({
