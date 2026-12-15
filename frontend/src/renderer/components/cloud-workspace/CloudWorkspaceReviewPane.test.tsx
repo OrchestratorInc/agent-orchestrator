@@ -158,6 +158,17 @@ describe("CloudWorkspaceReviewPane", () => {
 			expect(screen.getByTestId("diff:src/App.tsx")).toHaveAttribute("data-version", "v2");
 		});
 
+		it("drops the kept diffs of a batch that fails, and shows its error", async () => {
+			const getWorkspaceReviewDiffs = vi.fn().mockResolvedValueOnce(answer("v1", "first")).mockRejectedValue(new CloudCpError("The worker failed.", { status: 422, code: "validation_error" }));
+			const client = { getWorkspaceReviewDiffs } as unknown as CloudCpClient;
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const { rerender } = render(pane(queryClient, client, twoFiles("v1")));
+			await screen.findByTestId("diff:src/App.tsx");
+			rerender(pane(queryClient, client, twoFiles("v2")));
+			expect(await screen.findByText("The worker failed.", undefined, { timeout: 5_000 })).toBeInTheDocument();
+			expect(screen.queryByTestId("diff:src/App.tsx")).not.toBeInTheDocument();
+		});
+
 		it("drops a kept diff that the next version defers", async () => {
 			const deferredNow = { workspaceVersion: "v2", groups: [{ patch: part("src/util.ts", "second"), truncated: false, includedPaths: ["src/util.ts"], deferred: [{ path: "src/App.tsx", reason: "too_large" }], errors: [] }] };
 			const getWorkspaceReviewDiffs = vi.fn().mockResolvedValueOnce(answer("v1", "first")).mockResolvedValueOnce(deferredNow);

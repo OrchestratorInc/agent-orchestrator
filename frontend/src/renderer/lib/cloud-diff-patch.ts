@@ -49,28 +49,22 @@ function partPaths(part: string): string[] {
 	return [...paths];
 }
 
-const MAX_CACHED_PATCHES = 32;
-const splitCache = new Map<string, SplitPatch>();
+// Each answer's split, for as long as the answer itself is kept (a query's
+// data): nothing outlives the queries that hold the patches.
+const splits = new WeakMap<object, SplitPatch>();
 
-/**
- * splitPatchByFile, kept for the last few batch patches: each batch is split
- * once however many of its files render, and again only when its patch
- * changes.
- */
-export function cachedSplitPatch(patch: string): SplitPatch {
-	const cached = splitCache.get(patch);
-	if (cached) return cached;
-	const split = splitPatchByFile(patch);
-	splitCache.set(patch, split);
-	if (splitCache.size > MAX_CACHED_PATCHES) {
-		const oldest = splitCache.keys().next().value;
-		if (oldest !== undefined) splitCache.delete(oldest);
+/** splitPatchByFile of an answer's patch, split once however many of its files render. */
+export function splitOf(answer: { readonly patch: string }): SplitPatch {
+	let split = splits.get(answer);
+	if (!split) {
+		split = splitPatchByFile(answer.patch);
+		splits.set(answer, split);
 	}
 	return split;
 }
 
-/** The part of a batch patch for one file, or the whole patch when its part cannot be found. */
-export function filePatch(patch: string, path: string, previousPath?: string): string {
-	const split = cachedSplitPatch(patch);
-	return split.get(path) ?? (previousPath ? split.get(previousPath) : undefined) ?? patch;
+/** The part of an answer's patch for one file, or the whole patch when its part cannot be found. */
+export function filePatch(answer: { readonly patch: string }, path: string, previousPath?: string): string {
+	const split = splitOf(answer);
+	return split.get(path) ?? (previousPath ? split.get(previousPath) : undefined) ?? answer.patch;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cachedSplitPatch, filePatch, splitPatchByFile } from "./cloud-diff-patch";
+import { filePatch, splitOf, splitPatchByFile } from "./cloud-diff-patch";
 import { parseUnifiedDiff } from "./diff-parser";
 
 const rows = (raw: string) => parseUnifiedDiff(raw).filter((row) => row.kind !== "hunk").map((row) => [row.kind, row.text]);
@@ -171,20 +171,22 @@ describe("splitPatchByFile", () => {
 		expect(splitPatchByFile("").size).toBe(0);
 		const quoted = "diff --git \"a/t\\303\\251.ts\" \"b/t\\303\\251.ts\"\n--- \"a/t\\303\\251.ts\"\n+++ \"b/t\\303\\251.ts\"\n@@ -1 +1 @@\n-a\n+b\n";
 		expect(splitPatchByFile(quoted).size).toBe(0);
-		expect(filePatch(quoted, "té.ts")).toBe(quoted);
+		expect(filePatch({ patch: quoted }, "té.ts")).toBe(quoted);
 	});
 });
 
 describe("filePatch", () => {
 	it("splits a batch once however many of its files ask", () => {
-		const fresh = `${batch}\n`;
-		const split = cachedSplitPatch(fresh);
-		for (const path of ["src/a.ts", "src/b.ts", "gone.ts"]) filePatch(fresh, path);
-		expect(cachedSplitPatch(fresh)).toBe(split);
+		const answer = { patch: batch };
+		const split = splitOf(answer);
+		for (const path of ["src/a.ts", "src/b.ts", "gone.ts"]) filePatch(answer, path);
+		expect(splitOf(answer)).toBe(split);
+		// Another answer (a new query's data) is split on its own.
+		expect(splitOf({ patch: batch })).not.toBe(split);
 	});
 
 	it("falls back to the previous path, then the whole patch", () => {
-		expect(filePatch(batch, "renamed-again.ts", "old name.ts")).toBe(renamed);
-		expect(filePatch(batch, "unknown.ts")).toBe(batch);
+		expect(filePatch({ patch: batch }, "renamed-again.ts", "old name.ts")).toBe(renamed);
+		expect(filePatch({ patch: batch }, "unknown.ts")).toBe(batch);
 	});
 });

@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { agentModelsQueryKey } from "../../hooks/useAgentModelsQuery";
 import { settingsQueryKey } from "../../hooks/useSettings";
 import type { CloudCpClient, CloudCpClientEvent } from "../../lib/cloud-cp";
-import { resetComposerFileSearchForTests } from "../../lib/cloud-composer-files";
+import { narrowComposerFiles, PATH_SEARCH_RETRY_MS, resetComposerFileSearchForTests, searchComposerFiles } from "../../lib/cloud-composer-files";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import { reportPlanRefusal, reportUpgradeViewed } from "../../lib/cloud-telemetry";
 import { useUiStore } from "../../stores/ui-store";
@@ -420,6 +420,33 @@ describe("CloudSessionChatSurface", () => {
 			typeFileQuery("ch");
 			await waitFor(() => expect(offered()).toEqual(["src/chat.ts"]));
 			expect(cloudMocks.searchWorkspaceReview).toHaveBeenLastCalledWith("org-1", session.id, { query: "ch", limit: 100, mode: "path" }, expect.anything());
+		});
+
+		it("narrows a chain of lists only while the worker's own answer is fresh", () => {
+			const fetched = { paths: ["src/chat.ts", "src/ChatComposer.tsx"], truncated: false, query: "chat", complete: true, fetchedAt: 1_000 };
+			const once = narrowComposerFiles(fetched, "chatc", 30_000, 20_000);
+			expect(once).toEqual({ paths: ["src/ChatComposer.tsx"], truncated: false, query: "chatc", complete: true, fetchedAt: 1_000 });
+			// Narrowed 31 s after the worker answered "chat": asked again, however recently "chatc" was narrowed.
+			expect(narrowComposerFiles(once, "chatco", 30_000, 32_000)).toBeUndefined();
+		});
+
+		it("asks for path search again once a refusal has stood for ten minutes", async () => {
+			const client = { searchWorkspaceReview: vi.fn(async (_org: string, _session: string, query: { query: string; mode?: string }) => {
+				if (query.mode) throw new CloudCpError("mode must be content when set.", { status: 400, code: "invalid_request" });
+				return { query: query.query, truncated: false, results: [] };
+			}) } as unknown as CloudCpClient;
+			const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+			try {
+				await searchComposerFiles(client, "org-1", "s", "a");
+				await searchComposerFiles(client, "org-1", "s", "b");
+				now.mockReturnValue(1_000_000 + PATH_SEARCH_RETRY_MS + 1);
+				await searchComposerFiles(client, "org-1", "s", "c");
+			} finally {
+				now.mockRestore();
+			}
+			const modes = vi.mocked(client.searchWorkspaceReview).mock.calls.map(([, , query]) => query.mode ?? "");
+			// a: path refused, then general; b: general only; c: path asked again.
+			expect(modes).toEqual(["path", "", "", "path", ""]);
 		});
 
 		it("falls back to the general search on a control plane that refuses path search, and does not narrow it", async () => {

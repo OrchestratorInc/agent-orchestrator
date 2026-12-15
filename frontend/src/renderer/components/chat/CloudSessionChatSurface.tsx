@@ -2805,9 +2805,7 @@ export function CloudSessionChatSurface({
 			// listed, still fresh, without asking the worker again.
 			for (let length = query.length - 1; length > 0; length--) {
 				const key = ["cloud-composer-files", cloud?.orgId ?? "", session.id, query.slice(0, length)];
-				const state = queryClient.getQueryState<ComposerFileList>(key);
-				if (!state?.data || Date.now() - state.dataUpdatedAt > COMPOSER_FILES_STALE_MS) continue;
-				const narrowed = narrowComposerFiles(state.data, query);
+				const narrowed = narrowComposerFiles(queryClient.getQueryData<ComposerFileList>(key), query, COMPOSER_FILES_STALE_MS);
 				if (narrowed) return narrowed;
 			}
 			return cloudWorkerRequest(cloud!.orgId, session.id, () => searchComposerFiles(client, cloud!.orgId, session.id, query, signal));
