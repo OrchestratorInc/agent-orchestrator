@@ -1,4 +1,4 @@
-import { Plus, X } from "@/components/app-icons";
+import { Clock, Plus, X } from "@/components/app-icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { apiErrorMessage } from "../../lib/api-client";
@@ -163,14 +163,19 @@ function RoutinesSection() {
 					const lastKey = routine.lastResult ? LAST_RUN_KEYS[routine.lastResult] : undefined;
 					const last = lastKey ? t(lastKey, { time: routine.lastRunAt ? routineTimeText(routine.lastRunAt) : "" }) : undefined;
 					return (
-						<li key={routine.id} className="flex min-w-0 flex-col gap-0.5 px-3 py-2" title={routine.instruction}>
-							<span className="truncate text-sm text-foreground">{routine.name}</span>
-							<span className="text-xs text-muted-foreground">
-								{routine.scheduleText}
-								{routine.nextRunAt ? ` · ${t("projectBots.routines.next", { time: routineTimeText(routine.nextRunAt) })}` : null}
+						<li key={routine.id} className="flex min-w-0 items-center gap-3 px-3 py-2.5" title={routine.instruction}>
+							<span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center self-start rounded-md bg-muted text-muted-foreground">
+								<Clock className="size-icon-sm" />
 							</span>
-							{routine.runAs === "worker" ? <span className="text-xs text-muted-foreground">{t("projectBots.routines.worker")}</span> : null}
-							{last ? <span className={cn("text-xs", routine.lastResult === "missed" || routine.lastResult === "failed" ? "text-warning" : "text-muted-foreground")}>{last}</span> : null}
+							<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+								<span className="truncate text-sm font-medium text-foreground">{routine.name}</span>
+								<span className="text-xs text-muted-foreground">
+									{routine.scheduleText}
+									{routine.nextRunAt ? ` · ${t("projectBots.routines.next", { time: routineTimeText(routine.nextRunAt) })}` : null}
+								</span>
+								{routine.runAs === "worker" ? <span className="text-xs text-muted-foreground">{t("projectBots.routines.worker")}</span> : null}
+								{last ? <span className={cn("text-xs", routine.lastResult === "missed" || routine.lastResult === "failed" ? "text-warning" : "text-muted-foreground")}>{last}</span> : null}
+							</span>
 						</li>
 					);
 				})}
