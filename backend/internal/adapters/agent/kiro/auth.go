@@ -65,9 +65,7 @@ func kiroWhoamiAuthDiagnostics(ctx context.Context, binary string) (ports.AgentA
 	return status, account, steps, err
 }
 
-// kiroWhoamiAccount reads the email and auth method from a signed-in `whoami`,
-// inline or under "account". ApiKey payloads stay distinct from native accounts
-// so browser login probes do not treat API-key-only auth as a native session.
+// kiroWhoamiAccount reads the email and auth method from a signed-in whoami.
 func kiroWhoamiAccount(out []byte) domain.AgentAccountIdentity {
 	var payload struct {
 		Email       string `json:"email"`
