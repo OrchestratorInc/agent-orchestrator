@@ -18,6 +18,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/hostcall"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 // moveFixture is a session here and another computer's daemon.
@@ -233,6 +234,40 @@ func TestHostMoveRunsTheAppsStepsWithTheTokenForThatComputer(t *testing.T) {
 		if auth != "Bearer tok host-b" {
 			t.Fatalf("a call carried %q", auth)
 		}
+	}
+}
+
+type pendingMoveSource struct {
+	*moveFixture
+	pending domain.ProjectID
+}
+
+func (s *pendingMoveSource) PrepareTransfer(ctx context.Context, id domain.SessionID, tid, label string, dest domain.SessionTransferDestination, stop bool) (domain.SessionTransfer, error) {
+	if s.pending != "" && s.pending != dest.ProjectID {
+		return domain.SessionTransfer{}, transferError(sessionmanager.ErrTransferPending)
+	}
+	s.pending = dest.ProjectID
+	return s.moveFixture.PrepareTransfer(ctx, id, tid, label, dest, stop)
+}
+
+func TestHostMoveConflictingRetryKeepsSourceStopped(t *testing.T) {
+	f := newMoveFixture(t)
+	f.receive = func(int) (int, string) { return http.StatusBadGateway, "reply lost" }
+	source := &pendingMoveSource{moveFixture: f}
+	in := HostMoveRequest{Destination: hostcall.Host{HostID: f.hostID, URL: f.server.URL}, TransferID: newTransferID()}
+	move := func(project domain.ProjectID) HostMoveStatus {
+		in.ProjectID = project
+		run := &hostMoveRun{status: HostMoveStatus{State: "moving", TransferID: in.TransferID}}
+		runHostMove(t.Context(), source, slog.New(slog.DiscardHandler), "1", in, run)
+		return run.get()
+	}
+
+	if st := move("first"); st.Code != "RECEIVE_UNCONFIRMED" || f.receives == 0 || st.SourceRunning {
+		t.Fatalf("expected unconfirmed receive, got %+v", st)
+	}
+	st := move("second")
+	if st.Code != "TRANSFER_PENDING" || st.SourceRunning || slices.Contains(f.calls, "cancel") || slices.Contains(f.calls, "resume") {
+		t.Fatalf("retry code = %s, source running = %v, calls = %q", st.Code, st.SourceRunning, f.calls)
 	}
 }
 
