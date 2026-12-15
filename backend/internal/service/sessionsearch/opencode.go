@@ -12,9 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // openCodeStore is the read-only handle to one OpenCode database.
@@ -169,7 +168,7 @@ func (s *openCodeStore) messages(ctx context.Context, sessionID string, v2 bool,
 		if hasMessage {
 			return snapshot, nil
 		}
-		return openCodeRead{}, fmt.Errorf("opencode store has no message table")
+		return openCodeRead{}, errors.Errorf("opencode store has no message table")
 	}
 	if ok, err := s.hasTable(ctx, "session_message"); err != nil {
 		return openCodeRead{}, err
@@ -302,7 +301,7 @@ ORDER BY m.seq, p.ordinal`, sessionID, afterSeq, afterUpdated)
 	}
 	haveMessage := false
 	flush := func() {
-		if !haveMessage || (message.kind != "user" && message.kind != "assistant") {
+		if !haveMessage {
 			return
 		}
 		at := time.UnixMilli(message.created).UTC()
@@ -400,6 +399,22 @@ ORDER BY COALESCE(m.time_created, 0), m.id`
 // thing: a command and its output, a file change with its path, a tool call,
 // or prose. Reasoning parts are not indexed (coverage.go).
 func openCodeMessageUnits(role, data string, parts ...string) []nativeLine {
+	switch role {
+	case "shell":
+		var shell struct {
+			Command string `json:"command"`
+			Output  struct {
+				Text string `json:"output"`
+			} `json:"output"`
+		}
+		if json.Unmarshal([]byte(data), &shell) != nil || strings.TrimSpace(shell.Command) == "" {
+			return nil
+		}
+		return []nativeLine{{kind: domain.SessionSearchKindCommand, text: toolText("shell", shell.Command, shell.Output.Text)}}
+	case "user", "assistant":
+	default:
+		return nil
+	}
 	type messagePart struct {
 		Type  string          `json:"type"`
 		Text  string          `json:"text"`
@@ -421,18 +436,18 @@ func openCodeMessageUnits(role, data string, parts ...string) []nativeLine {
 	if strings.TrimSpace(payload.Text) != "" {
 		units = append(units, nativeLine{kind: proseKind, text: payload.Text})
 	}
-	// Some versions may still carry inline content. Prefer persisted parts when
-	// present to avoid indexing the same reply twice.
-	if len(parts) > 0 {
-		payload.Content = nil
-		for _, data := range parts {
-			var part messagePart
-			if json.Unmarshal([]byte(data), &part) == nil {
-				payload.Content = append(payload.Content, part)
-			}
+	content := make([]messagePart, 0, len(parts)+len(payload.Content))
+	for _, data := range parts {
+		var part messagePart
+		if json.Unmarshal([]byte(data), &part) != nil {
+			continue
 		}
+		if role == "user" && part.Type == "text" && part.Text == payload.Text {
+			continue
+		}
+		content = append(content, part)
 	}
-	for _, part := range payload.Content {
+	for _, part := range append(content, payload.Content...) {
 		switch part.Type {
 		case "text":
 			if strings.TrimSpace(part.Text) != "" {
@@ -498,20 +513,24 @@ func openCodeLegacyMessage(data string, storedParts ...string) (role, text strin
 	if json.Unmarshal([]byte(data), &payload) != nil {
 		return "", ""
 	}
+	content := payload.Content
 	if len(storedParts) > 0 && storedParts[0] != "" {
 		var parts []string
 		if json.Unmarshal([]byte(storedParts[0]), &parts) == nil && len(parts) > 0 {
-			payload.Content = nil
+			textParts := make([]textPart, 0, len(parts))
 			for _, raw := range parts {
 				var part textPart
-				if json.Unmarshal([]byte(raw), &part) == nil {
-					payload.Content = append(payload.Content, part)
+				if json.Unmarshal([]byte(raw), &part) == nil && part.Type == "text" && strings.TrimSpace(part.Text) != "" {
+					textParts = append(textParts, part)
 				}
+			}
+			if len(textParts) > 0 {
+				content = textParts
 			}
 		}
 	}
 	var builder strings.Builder
-	for _, part := range payload.Content {
+	for _, part := range content {
 		if part.Type != "text" || strings.TrimSpace(part.Text) == "" {
 			continue
 		}
@@ -572,8 +591,7 @@ func (s *Service) indexOpenCodeSession(ctx context.Context, target domain.Sessio
 	fingerprint := nativeFormat + ":" + providerID
 	switch {
 	case v2:
-		// Older cursors could skip seq 0 or fail on null timestamps.
-		fingerprint = nativeFormat + "+opencode-v2-parts2:" + providerID
+		fingerprint = nativeFormat + "+opencode-v2-parts3:" + providerID
 	case store.mixed:
 		fingerprint = nativeFormat + "+opencode-v1-mixed:" + providerID
 	}
