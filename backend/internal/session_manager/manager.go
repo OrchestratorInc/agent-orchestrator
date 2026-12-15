@@ -951,6 +951,10 @@ type BrowserLifecycle interface {
 	DestroySession(ctx context.Context, id domain.SessionID) error
 }
 
+type forceBrowserDestroyer interface {
+	ForceDestroySession(ctx context.Context, id domain.SessionID) error
+}
+
 // BrowserCapabilityIssuer mints the split capability injected into a worker
 // and persisted as a one-way verifier on its session row.
 type BrowserCapabilityIssuer interface {
@@ -3968,6 +3972,23 @@ func (m *Manager) destroyBrowserBestEffort(ctx context.Context, id domain.Sessio
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := m.browser.DestroySession(cleanupCtx, id); err != nil {
+		m.logger.Warn("session browser cleanup failed", "sessionID", id, "error", err)
+	}
+}
+
+func (m *Manager) destroyBrowserForceBestEffort(ctx context.Context, id domain.SessionID) {
+	if m.browser == nil {
+		return
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	var err error
+	if forced, ok := m.browser.(forceBrowserDestroyer); ok {
+		err = forced.ForceDestroySession(cleanupCtx, id)
+	} else {
+		err = m.browser.DestroySession(cleanupCtx, id)
+	}
+	if err != nil {
 		m.logger.Warn("session browser cleanup failed", "sessionID", id, "error", err)
 	}
 }

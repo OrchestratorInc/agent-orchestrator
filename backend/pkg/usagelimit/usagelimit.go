@@ -161,3 +161,25 @@ func jsonRPCString(raw, field string) string {
 	}
 	return internalErrorPrefix.ReplaceAllString(value, "")
 }
+
+// Kind names the limit a recognized refusal states, so a refusal can be
+// counted without its text: credits, plan, weekly, daily, session, model or usage.
+func Kind(message string) string {
+	m := strings.ToLower(message)
+	switch {
+	case strings.Contains(m, "seat type") || strings.Contains(m, "disabled by your admin") || strings.Contains(m, "set to $0"):
+		return "plan"
+	case strings.Contains(m, "credits") || strings.Contains(m, "extra usage") || strings.Contains(m, "add funds") ||
+		strings.Contains(m, "prepaid balance") || strings.Contains(m, "out of usage"):
+		return "credits"
+	case strings.Contains(m, "weekly"):
+		return "weekly"
+	case strings.Contains(m, "daily"):
+		return "daily"
+	case strings.Contains(m, "session") || strings.Contains(m, "5-hour") || strings.Contains(m, "five-hour"):
+		return "session"
+	case strings.Contains(m, "opus") || strings.Contains(m, "sonnet") || strings.Contains(m, "fable") || strings.Contains(m, "model"):
+		return "model"
+	}
+	return "usage"
+}

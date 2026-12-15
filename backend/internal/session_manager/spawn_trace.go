@@ -111,6 +111,16 @@ func NoteSpawnModel(ctx context.Context, model string, listed bool) {
 	trace.model = model
 }
 
+// TelemetryModel is a session's model as telemetry may send it: a Claude
+// family alias (optionally [1m]) or "custom", and "" when none is set.
+func TelemetryModel(model string) string {
+	model = strings.ToLower(strings.TrimSpace(model))
+	if model == "" || containsString(claudeFamilyAliases, strings.TrimSuffix(model, "[1m]")) {
+		return model
+	}
+	return customSpawnModel
+}
+
 // SpawnTraceFacts is a snapshot of a trace.
 type SpawnTraceFacts struct {
 	// StepMs holds only the steps that ran, keyed "<step>_ms".

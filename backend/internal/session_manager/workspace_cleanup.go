@@ -601,6 +601,7 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 	m.cleanupSystemPromptDir(id)
 	m.cleanupAttachments(ctx, id)
 	m.cleanupChatHost(ctx, id)
+	m.destroyBrowserForceBestEffort(ctx, id)
 	return nil
 }
 
