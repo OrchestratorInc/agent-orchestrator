@@ -186,6 +186,16 @@ func TestAccountTransitionFencesTheChatAWakeIsStarting(t *testing.T) {
 		transition, err = manager.StartAccountTransition(context.Background(), "session-1", "acct-b", domain.SessionInterfaceTransitionDrain)
 		accepted <- err
 	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, active, _ := store.GetActiveSessionInterfaceTransition(context.Background(), "session-1"); active || len(chat.armed) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the move never started")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	select {
 	case policy := <-chat.armed:
 		t.Fatalf("armed %s before the wake's controller existed", policy)
@@ -194,8 +204,13 @@ func TestAccountTransitionFencesTheChatAWakeIsStarting(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 	manager.endAgentResume("session-1")
-	if err := <-accepted; err != nil {
-		t.Fatal(err)
+	select {
+	case err := <-accepted:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the move never returned after the wake ended")
 	}
 	select {
 	case <-chat.armed:
