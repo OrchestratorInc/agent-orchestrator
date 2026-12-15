@@ -31,6 +31,7 @@ export function useMarkChatRead(
 		const key = `${id}\n${replyAt}`;
 		if (sent.current === key) return;
 		sent.current = key;
+		clearTimeout(retryTimer.current);
 		markRead(id, replyAt).catch(() => {
 			if (sent.current !== key) return;
 			sent.current = null;

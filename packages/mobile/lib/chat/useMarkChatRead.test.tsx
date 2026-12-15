@@ -107,4 +107,21 @@ describe("useMarkChatRead", () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it("drops an older reply's pending retry when a newer reply arrives", async () => {
+		vi.useFakeTimers();
+		try {
+			const markRead = vi.fn(async (_id: string, _replyAt: string) => { throw new Error("500"); });
+			const older = { id: "w1", unread: true, replyAt: "2026-12-15T10:00:00Z" };
+			const newer = { ...older, replyAt: "2026-12-15T10:05:00Z" };
+			const renderer = render({ viewing: true, row: older, markRead });
+			for (const delay of MARK_READ_RETRY_MS.slice(0, 2)) await act(async () => { await vi.advanceTimersByTimeAsync(delay); });
+			act(() => renderer.update(<Probe viewing row={newer} markRead={markRead} />));
+			for (let second = 0; second < 60; second += 1) await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+			expect(markRead.mock.calls.filter(([, replyAt]) => replyAt === newer.replyAt)).toHaveLength(MARK_READ_RETRY_MS.length + 1);
+			act(() => renderer.unmount());
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });
