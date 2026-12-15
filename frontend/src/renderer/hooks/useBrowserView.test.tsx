@@ -162,7 +162,7 @@ function setupBridge() {
 				placement: placement ?? "undocked",
 			}),
 		),
-		getProfile: vi.fn(async (viewId: string) => ({
+		getProfile: vi.fn(async (viewId: string): Promise<import("../../shared/browser-profiles").BrowserProfileViewState> => ({
 			viewId,
 			profileId: null,
 			temporary: true,
@@ -2583,6 +2583,92 @@ describe("useBrowserView", () => {
 		await waitFor(() => expect(bridge.ensure).toHaveBeenCalledWith("remote:box-a:ao-1", false));
 		await waitFor(() => expect(bridge.detachAgentTabs).toHaveBeenCalledWith("42:remote:box-a:ao-1"));
 		expect(agentBrowserUrl).not.toHaveBeenCalled();
+	});
+
+	it("destroys and recreates a remote Temporary browser on session end while preserving a named remote profile", async () => {
+		const tempBridge = setupBridge();
+		let tempInstance = 1;
+		tempBridge.ensure.mockImplementation(async (sessionId: string) => ({
+			viewId: `42:${sessionId}`,
+			instanceId: tempInstance,
+			url: tempInstance === 1 ? "https://signed-in.example.com/" : "",
+			title: "",
+			canGoBack: false,
+			canGoForward: false,
+			isLoading: false,
+		}));
+		tempBridge.destroy.mockImplementation(() => {
+			tempInstance += 1;
+		});
+		const tempOrigin = { hostId: "box-a", sessionId: "ao-temp", proxyBase: "http://127.0.0.1:4000/token" };
+		const tempHook = renderHook(
+			({ sessionEnded }) =>
+				useBrowserView({
+					sessionId: "remote:box-a:ao-temp",
+					origin: tempOrigin,
+					active: true,
+					poppedOut: false,
+					previewUnavailable: sessionEnded,
+					sessionEnded,
+				}),
+			{ initialProps: { sessionEnded: false } },
+		);
+		await waitFor(() => expect(tempHook.result.current.navState.url).toBe("https://signed-in.example.com/"));
+		act(() => {
+			tempBridge.emitTabs({
+				viewId: "42:remote:box-a:ao-temp",
+				activeTabId: "t1",
+				tabs: [{ id: "t1", url: "https://signed-in.example.com/", title: "Signed in", active: true }],
+				change: {
+					kind: "closed",
+					tabId: "t2",
+					tab: { id: "t2", url: "https://other.example.com/", title: "Other", active: false },
+				},
+			});
+		});
+		expect(tempHook.result.current.closedTabs).toHaveLength(1);
+
+		tempHook.rerender({ sessionEnded: true });
+		await waitFor(() => expect(tempBridge.destroy).toHaveBeenCalledWith("42:remote:box-a:ao-temp"));
+		await waitFor(() => expect(tempHook.result.current.navState.url).toBe(""));
+		expect(tempHook.result.current.closedTabs).toEqual([]);
+		tempHook.unmount();
+
+		const namedBridge = setupBridge();
+		namedBridge.getProfile.mockImplementation(async (viewId: string) => ({
+			viewId,
+			profileId: "profile-work",
+			temporary: false,
+		}));
+		namedBridge.ensure.mockImplementation(async (sessionId: string) => ({
+			viewId: `42:${sessionId}`,
+			instanceId: 10,
+			url: "https://docs.example.com/",
+			title: "Docs",
+			canGoBack: false,
+			canGoForward: false,
+			isLoading: false,
+		}));
+		const namedOrigin = { hostId: "box-a", sessionId: "ao-named", proxyBase: "http://127.0.0.1:4000/token" };
+		const namedHook = renderHook(
+			({ sessionEnded }) =>
+				useBrowserView({
+					sessionId: "remote:box-a:ao-named",
+					origin: namedOrigin,
+					active: true,
+					poppedOut: false,
+					previewUnavailable: sessionEnded,
+					sessionEnded,
+				}),
+			{ initialProps: { sessionEnded: false } },
+		);
+		await waitFor(() => expect(namedHook.result.current.navState.url).toBe("https://docs.example.com/"));
+
+		namedHook.rerender({ sessionEnded: true });
+		await waitFor(() => expect(namedBridge.detachAgentTabs).toHaveBeenCalledWith("42:remote:box-a:ao-named"));
+		expect(namedBridge.destroy).not.toHaveBeenCalled();
+		expect(namedHook.result.current.navState.url).toBe("https://docs.example.com/");
+		namedHook.unmount();
 	});
 
 	it("preserves manual navigation after a local artifact when the native target survives termination, and replays only when recreated", async () => {

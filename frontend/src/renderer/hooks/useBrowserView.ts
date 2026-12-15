@@ -197,7 +197,13 @@ const closedTabsBySession = new Map<string, ClosedBrowserTab[]>();
 // outlives a session switch, so switching back can show it in the same frame
 // instead of waiting for `ensure` to answer: the panel is transparent over a
 // live page, so that wait painted the bare window (black) for 100-150 ms.
-type CachedNativeView = { viewId: string; instanceId?: number; navState: BrowserNavState; tabsState: BrowserTabsState };
+type CachedNativeView = {
+	viewId: string;
+	instanceId?: number;
+	sessionEnded?: boolean;
+	navState: BrowserNavState;
+	tabsState: BrowserTabsState;
+};
 const nativeViewBySession = new Map<string, CachedNativeView>();
 
 export function resetNativeViewCacheForTest(): void {
@@ -350,6 +356,8 @@ export function useBrowserView({
 	previewUrl,
 	previewRevision,
 }: UseBrowserViewOptions): BrowserViewModel {
+	const isRemoteOrCloudRef = useRef(Boolean(origin || cloudAgentBrowser));
+	isRemoteOrCloudRef.current = Boolean(origin || cloudAgentBrowser);
 	const lifecycleRef = useRef({ sessionId, sessionEnded: Boolean(sessionEnded) });
 	lifecycleRef.current = { sessionId, sessionEnded: Boolean(sessionEnded) };
 	const transientClosedRef = useRef(false);
@@ -631,42 +639,65 @@ export function useBrowserView({
 				viewIdRef.current = "";
 			};
 		}
-		window.ao?.browser.ensure(sessionId, false).then((state) => {
+		void window.ao?.browser.ensure(sessionId, false).then(async (state) => {
 			if (disposed) {
 				if (transient) {
 					window.ao?.browser.destroy(state.viewId);
 				}
 				return;
 			}
+			let activeState = state;
+			let initialProfile: BrowserProfileViewState | undefined;
+			if (cached?.sessionEnded === false && lifecycleRef.current.sessionEnded && isRemoteOrCloudRef.current) {
+				initialProfile = await window.ao?.browser.getProfile(state.viewId).catch(() => undefined);
+				if (disposed) return;
+				if (initialProfile?.temporary) {
+					sendHiddenBounds(state.viewId);
+					window.ao?.browser.destroy(state.viewId);
+					consumedPreviewTriggers.delete(sessionId);
+					previewTriggerRef.current = null;
+					closedTabsBySession.delete(sessionId);
+					nativeViewBySession.delete(sessionId);
+					setClosedTabs([]);
+					const fresh = await window.ao?.browser.ensure(sessionId, false);
+					if (!fresh || disposed) return;
+					activeState = fresh;
+					initialProfile = undefined;
+				}
+			}
 			const recreatedWhileAway =
 				cached?.instanceId !== undefined &&
-				state.instanceId !== undefined &&
-				state.instanceId !== cached.instanceId;
-			viewIdRef.current = state.viewId;
-			viewInstanceIdRef.current = state.instanceId;
-			ownViewId = state.viewId;
-			setViewId(state.viewId);
-			setNavState(state);
+				activeState.instanceId !== undefined &&
+				activeState.instanceId !== cached.instanceId;
+			viewIdRef.current = activeState.viewId;
+			viewInstanceIdRef.current = activeState.instanceId;
+			ownViewId = activeState.viewId;
+			setViewId(activeState.viewId);
+			setNavState(activeState);
 			if (recreatedWhileAway) {
 				consumedPreviewTriggers.delete(sessionId);
 				previewTriggerRef.current = null;
 				closedTabsBySession.delete(sessionId);
 				setClosedTabs([]);
 			}
+			if (initialProfile && viewIdRef.current === initialProfile.viewId) {
+				setProfileState(initialProfile);
+			} else {
+				void window.ao?.browser
+					.getProfile(activeState.viewId)
+					.then((profile) => {
+						if (!disposed && viewIdRef.current === profile.viewId) setProfileState(profile);
+					})
+					.catch(() => undefined);
+			}
 			void window.ao?.browser
-				.getProfile(state.viewId)
-				.then((profile) => {
-					if (!disposed && viewIdRef.current === profile.viewId) setProfileState(profile);
-				})
-				.catch(() => undefined);
-			void window.ao?.browser
-				.getTabs(state.viewId)
+				.getTabs(activeState.viewId)
 				.then((tabs) => {
 					if (!disposed && viewIdRef.current === tabs.viewId) setTabsState(tabs);
 				})
 				.catch(() => undefined);
 			void window.ao?.browser
-				.getFindState(state.viewId)
+				.getFindState(activeState.viewId)
 				.then((find) => {
 					if (!disposed && viewIdRef.current === find.viewId) setFindState(find);
 				})
@@ -739,10 +770,46 @@ export function useBrowserView({
 		const prevInstanceId = viewInstanceIdRef.current;
 		void window.ao?.browser.ensure(sessionId, false).then(async (state) => {
 			if (cancelled || lifecycleRef.current.sessionId !== sessionId) return;
+			const initialProfile = await window.ao?.browser.getProfile(state.viewId).catch(() => undefined);
+			if (cancelled || lifecycleRef.current.sessionId !== sessionId) return;
+			if (isRemoteOrCloudRef.current && initialProfile?.temporary) {
+				sendHiddenBounds(state.viewId);
+				window.ao?.browser.destroy(state.viewId);
+				consumedPreviewTriggers.delete(sessionId);
+				previewTriggerRef.current = null;
+				closedTabsBySession.delete(sessionId);
+				nativeViewBySession.delete(sessionId);
+				setClosedTabs([]);
+				const fresh = await window.ao?.browser.ensure(sessionId, false);
+				if (!fresh || cancelled || lifecycleRef.current.sessionId !== sessionId) return;
+				viewIdRef.current = fresh.viewId;
+				viewInstanceIdRef.current = fresh.instanceId;
+				setViewId(fresh.viewId);
+				setNavState(fresh);
+				const freshTabs = await window.ao?.browser.getTabs(fresh.viewId).catch(() => undefined);
+				if (cancelled || lifecycleRef.current.sessionId !== sessionId) return;
+				if (freshTabs && viewIdRef.current === freshTabs.viewId) setTabsState(freshTabs);
+				void window.ao?.browser
+					.getProfile(fresh.viewId)
+					.then((profile) => {
+						if (!cancelled && viewIdRef.current === profile.viewId) setProfileState(profile);
+					})
+					.catch(() => undefined);
+				void window.ao?.browser
+					.getFindState(fresh.viewId)
+					.then((find) => {
+						if (!cancelled && viewIdRef.current === find.viewId) setFindState(find);
+					})
+					.catch(() => undefined);
+				setLifecycleSync({ sessionId, sessionEnded: true });
+				scheduleSettleMeasure();
+				return;
+			}
 			viewIdRef.current = state.viewId;
 			viewInstanceIdRef.current = state.instanceId;
 			setViewId(state.viewId);
 			setNavState(state);
+			if (initialProfile && viewIdRef.current === initialProfile.viewId) setProfileState(initialProfile);
 			const tabs =
 				(await window.ao?.browser.detachAgentTabs?.(state.viewId).catch(() => undefined)) ??
 				(await window.ao?.browser.getTabs(state.viewId).catch(() => undefined));
@@ -770,12 +837,6 @@ export function useBrowserView({
 				}
 			}
 			void window.ao?.browser
-				.getProfile(state.viewId)
-				.then((profile) => {
-					if (!cancelled && viewIdRef.current === profile.viewId) setProfileState(profile);
-				})
-				.catch(() => undefined);
-			void window.ao?.browser
 				.getFindState(state.viewId)
 				.then((find) => {
 					if (!cancelled && viewIdRef.current === find.viewId) setFindState(find);
@@ -787,7 +848,7 @@ export function useBrowserView({
 		return () => {
 			cancelled = true;
 		};
-	}, [hasNativeBrowser, scheduleSettleMeasure, sessionEnded, sessionId]);
+	}, [hasNativeBrowser, scheduleSettleMeasure, sendHiddenBounds, sessionEnded, sessionId]);
 
 	// Swap native views as the destination session first paints: show its
 	// cached view, then hide the departing one, so no frame shows neither.
@@ -819,8 +880,14 @@ export function useBrowserView({
 
 	useEffect(() => {
 		if (!hasNativeBrowser || stateSessionId !== sessionId || !viewId) return;
-		nativeViewBySession.set(sessionId, { viewId, instanceId: viewInstanceIdRef.current, navState, tabsState });
-	}, [hasNativeBrowser, navState, sessionId, stateSessionId, tabsState, viewId]);
+		nativeViewBySession.set(sessionId, {
+			viewId,
+			instanceId: viewInstanceIdRef.current,
+			sessionEnded: Boolean(sessionEnded),
+			navState,
+			tabsState,
+		});
+	}, [hasNativeBrowser, navState, sessionEnded, sessionId, stateSessionId, tabsState, viewId]);
 
 	useEffect(() => {
 		return window.ao?.browser.onNavState((state) => {
