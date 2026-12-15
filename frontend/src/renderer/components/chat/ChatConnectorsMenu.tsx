@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { ExternalLink, Plug, Settings2 } from "@/components/app-icons";
+import { Plug, Settings2 } from "@/components/app-icons";
 import { cn } from "@/lib/utils";
 import { connectorsApi, sessionConnectorsQueryKey, type SessionConnector } from "../../hooks/useConnectors";
 import { GitHubIcon } from "../GitHubIcon";
@@ -258,7 +258,6 @@ export function ChatConnectorsMenu({ quickDetailsContainer, sessionId, hostId, a
 													}}
 												>
 													{t("settings.connectors.signIn")}
-													<ExternalLink className="size-icon-xs" aria-hidden="true" />
 												</Button>
 											) : ownSignIn && canSignInOwn(server) ? (
 												<Button
