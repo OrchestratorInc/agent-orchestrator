@@ -851,15 +851,15 @@ describe("NotificationCenter", () => {
 		openExternal.mockRestore();
 	});
 
-	it("shows the PR title prominently and does not repeat the session name in metadata", async () => {
+	it("shows the PR title over one line with its state and project", async () => {
 		renderNotificationCenter();
 		await clickOpen();
 
 		const title = screen.getByLabelText("Fix checkout totals · PR #67");
 		const row = title.closest('[role="listitem"]');
 		expect(row).not.toBeNull();
-		expect(row).toHaveTextContent("acme/app");
-		expect(row?.textContent?.match(/Checkout flow/g)).toHaveLength(1);
+		expect(row).toHaveTextContent("Ready to merge · acme/app");
+		expect(row).not.toHaveTextContent("Checkout flow");
 	});
 
 	it("normalizes legacy ready notifications without rewriting stored history", async () => {
@@ -885,12 +885,29 @@ describe("NotificationCenter", () => {
 		await clickOpen();
 
 		expect(screen.getByLabelText("PR #67 is ready to merge")).toBeInTheDocument();
-		expect(
-			screen.getByText(
-				"PR from session Checkout flow is ready to merge. CI passed with no blocking review feedback.",
-			),
-		).toBeInTheDocument();
+		expect(screen.queryByText(/CI passed/)).not.toBeInTheDocument();
 		expect(screen.queryByText("Checkout flow is ready to merge")).not.toBeInTheDocument();
+	});
+
+	it.each([
+		["needs_input", "api-retries needs your input", "Your agent is waiting on you to continue.", null],
+		["pr_merged", "PR #12 merged", "Retry failed webhooks is now on main.", "Retry failed webhooks"],
+		["pr_closed_unmerged", "PR #12 closed", "Retry failed webhooks was closed without merging. Reopen it if this wasn't intended.", "Retry failed webhooks"],
+		["review_completed", "Review complete for PR #12", "Orchestrator finished reviewing this pull request and approved it.", "Approved"],
+		["ready_to_merge", "Retry failed webhooks · PR #12", "CI passed with no blocking review feedback.", "Ready to merge"],
+	] as const)("keeps only what the %s body adds to its title", async (type, title, body, detail) => {
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) => ({
+			...notificationQueryResult(status),
+			data: {
+				pageParams: [""],
+				pages: [{ notifications: [{ ...allNotifications[0], type, title, body }], unreadCount: 1, unresolvedCount: 1 }],
+			},
+		}));
+		renderNotificationCenter();
+		await clickOpen();
+
+		expect(screen.queryByText(body)).not.toBeInTheDocument();
+		if (detail) expect(screen.getByText(detail)).toBeInTheDocument();
 	});
 
 	it("marks a browser approval row with its own shield icon in the needs-you colour", async () => {

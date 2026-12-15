@@ -2,6 +2,7 @@ import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { AppLink } from "./AppLink";
 import { CloudMark } from "./CloudMark";
 import { useQueryClient } from "@tanstack/react-query";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useParams } from "@tanstack/react-router";
 import {
@@ -23,7 +24,7 @@ import {
 	ShieldAlert,
 	X,
 } from "@/components/app-icons";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
 	useClearAllNotificationsMutation,
 	useClearNotificationMutation,
@@ -36,7 +37,7 @@ import { useDesktopAttentionReporter } from "../hooks/useDesktopAttentionReporte
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { useSwipeToDismiss } from "../hooks/useSwipeToDismiss";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
-import type { WorkspaceSummary } from "../types/workspace";
+import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { aoBridge } from "../lib/bridge";
 import { formatTimeCompact } from "../lib/format-time";
 import { LOCAL_HOST, parseRefKey, refKey, sessionUiKey, type HostId } from "../lib/hosts";
@@ -1062,7 +1063,7 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 									restoreDisabled={restoringSessionId !== undefined}
 									hostLabel={label}
 									local={hostId === LOCAL_HOST}
-									projectName={meta?.projectName}
+									projectName={meta?.projectId === STANDALONE_WORKSPACE_ID ? undefined : meta?.projectName}
 									sessionName={meta?.sessionName}
 									sessionsReady={sessionReady}
 									terminated={terminated}
@@ -1245,9 +1246,11 @@ const NotificationItem = memo(function NotificationItem({
 	const Icon = notificationIcon(notification.type);
 	const sessionId = notification.target.sessionId || notification.sessionId;
 	const canOpenSession = Boolean(sessionId) && sessionsReady && (!terminated || !offerRestore);
-	const copy = notificationCopy(notification, sessionName);
-	const titleLink = notificationPRTitleLink(notification, copy.title);
-	const showSessionMeta = Boolean(sessionName) && !notificationMentions(copy, sessionName ?? "");
+	const title = notificationTitle(notification, sessionName);
+	const titleLink = notificationPRTitleLink(notification, title);
+	const detail = notificationDetail(notification, title, t);
+	const session = detail || notificationMentions({ title, body: detail }, sessionName ?? "") ? undefined : sessionName;
+	const line = [detail, hostLabel, projectName, session].filter(Boolean);
 	const openRow = () => {
 		if (canOpenSession) onOpenSession(notification);
 	};
@@ -1280,7 +1283,7 @@ const NotificationItem = memo(function NotificationItem({
 				<div className="min-w-0">
 					<div className="flex min-h-5 items-start">
 						<span
-							aria-label={copy.title}
+							aria-label={title}
 							className={cn(
 								"min-w-0 break-words text-control leading-5 text-foreground",
 								highlighted && "font-medium",
@@ -1306,46 +1309,36 @@ const NotificationItem = memo(function NotificationItem({
 									{titleLink.after}
 								</>
 							) : (
-								copy.title
+								title
 							)}
 						</span>
 					</div>
-					{copy.body ? (
+					{line.length > 0 ? (
 						<p className="mt-0.5 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
-							{copy.body}
+							{line.map((part, index) => (
+								<Fragment key={index}>
+									{index > 0 ? <span aria-hidden="true"> · </span> : null}
+									<span>{part}</span>
+								</Fragment>
+							))}
 						</p>
 					) : null}
-					{hostLabel || projectName || showSessionMeta || (offerRestore && sessionId) ? (
-						<div className="mt-1 flex min-w-0 flex-col items-start gap-1">
-						{hostLabel || projectName || showSessionMeta ? (
-							<p className="flex min-w-0 max-w-full items-center gap-1.5 text-caption leading-4 text-muted-foreground">
-								{hostLabel ? <span className="shrink-0 font-medium text-muted-foreground">{hostLabel}</span> : null}
-								{hostLabel && (projectName || showSessionMeta) ? <span aria-hidden="true">·</span> : null}
-								{projectName ? (
-									<span className="truncate font-medium text-muted-foreground">{projectName}</span>
-								) : null}
-								{projectName && showSessionMeta ? <span aria-hidden="true">·</span> : null}
-								{showSessionMeta ? <span className="truncate">{sessionName}</span> : null}
-							</p>
-						) : null}
-						{offerRestore && sessionId ? (
-							<Button
-								title=""
-								className="min-h-6 max-w-full gap-1.5 whitespace-normal text-left text-muted-foreground"
-								variant="link"
-								disabled={restoreDisabled}
-								onClick={(event) => {
-									event.stopPropagation();
-									onRestore(notification);
-								}}
-								onKeyDown={(event) => event.stopPropagation()}
-								type="button"
-							>
-								{restoring ? <LoaderCircle className="size-icon-sm shrink-0 animate-spin" aria-hidden="true" /> : null}
-								<span className="text-caption leading-snug">{restoring ? t("shell.restoringSession") : t("notify.restoreArchivedPrompt")}</span>
-							</Button>
-						) : null}
-						</div>
+					{offerRestore && sessionId ? (
+						<Button
+							title=""
+							className="min-h-6 max-w-full gap-1.5 whitespace-normal text-left text-muted-foreground"
+							variant="link"
+							disabled={restoreDisabled}
+							onClick={(event) => {
+								event.stopPropagation();
+								onRestore(notification);
+							}}
+							onKeyDown={(event) => event.stopPropagation()}
+							type="button"
+						>
+							{restoring ? <LoaderCircle className="size-icon-sm shrink-0 animate-spin" aria-hidden="true" /> : null}
+							<span className="text-caption leading-snug">{restoring ? t("shell.restoringSession") : t("notify.restoreArchivedPrompt")}</span>
+						</Button>
 					) : null}
 				</div>
 				<NotificationRowTrailing
@@ -1353,7 +1346,7 @@ const NotificationItem = memo(function NotificationItem({
 					clearing={clearing}
 					createdAt={notification.createdAt}
 					onClear={() => void onClear(notification)}
-					title={hostLabel ? `${hostLabel}: ${copy.title}` : copy.title}
+					title={hostLabel ? `${hostLabel}: ${title}` : title}
 					unread={highlighted}
 				/>
 			</div>
@@ -1516,26 +1509,39 @@ function notificationPRTitleLink(
 	};
 }
 
-function notificationCopy(notification: NotificationDTO, sessionName?: string): NotificationCopy {
-	if (notification.type !== "ready_to_merge") {
-		return { title: notification.title, body: notification.body };
-	}
-
+function notificationTitle(notification: NotificationDTO, sessionName?: string): string {
 	const session = sessionName?.trim();
-	if (!session) {
-		return { title: notification.title, body: notification.body };
-	}
-
+	if (notification.type !== "ready_to_merge" || !session) return notification.title;
 	const legacySessionTitle = `${session} is ready to merge`;
-	const title =
-		notification.title.trim().toLocaleLowerCase() === legacySessionTitle.toLocaleLowerCase()
-			? readyNotificationFallbackTitle(notification)
-			: notification.title;
+	return notification.title.trim().toLocaleLowerCase() === legacySessionTitle.toLocaleLowerCase()
+		? readyNotificationFallbackTitle(notification)
+		: notification.title;
+}
 
-	return {
-		title,
-		body: `PR from session ${session} is ready to merge. CI passed with no blocking review feedback.`,
-	};
+/** The daemon's stock sentences that only repeat the title. */
+const REDUNDANT_BODIES = new Set([
+	"Your agent is waiting on you to continue.",
+	"The pull request was merged.",
+	"Closed without merging. Reopen it if this wasn't intended.",
+	"Orchestrator finished reviewing this pull request and found changes to address.",
+]);
+
+/** What the body adds to the title: a PR's name, an outcome or an agent's request, else nothing. */
+function notificationDetail(notification: NotificationDTO, title: string, t: TFunction): string {
+	const body = notification.body.trim();
+	if (REDUNDANT_BODIES.has(body)) return "";
+	switch (notification.type) {
+		case "ready_to_merge":
+			return /ready to merge/i.test(title) ? "" : t("pr.card.readyToMerge");
+		case "pr_merged":
+			return body.replace(/ (?:is now on \S+|was merged)\.$/, "");
+		case "pr_closed_unmerged":
+			return body.replace(/ was closed without merging\. Reopen it if this wasn't intended\.$/, "");
+		case "review_completed":
+			return body === "Orchestrator finished reviewing this pull request and approved it." ? t("pr.review.approved") : body;
+		default:
+			return body;
+	}
 }
 
 function readyNotificationFallbackTitle(notification: NotificationDTO): string {
