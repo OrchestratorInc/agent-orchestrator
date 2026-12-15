@@ -1255,7 +1255,7 @@ const NotificationItem = memo(function NotificationItem({
 		if (canOpenSession) onOpenSession(notification);
 	};
 	const rowRef = useRef<HTMLDivElement>(null);
-	useSwipeToDismiss(rowRef, () => onClear(notification), !clearDisabled);
+	useSwipeToDismiss(rowRef, () => onClear(notification), !clearDisabled, { fade: false });
 	return (
 		<div ref={rowRef} className="mt-1 touch-pan-y select-none first:mt-0" role="listitem">
 			<div
@@ -1403,7 +1403,7 @@ const CloudNotificationItem = memo(function CloudNotificationItem({
 		if (canOpenSession && projectId) onOpenSession(projectId, sessionId, notification);
 	};
 	const rowRef = useRef<HTMLDivElement>(null);
-	useSwipeToDismiss(rowRef, () => onClear(notification), !clearDisabled);
+	useSwipeToDismiss(rowRef, () => onClear(notification), !clearDisabled, { fade: false });
 	return (
 		<div ref={rowRef} className="mt-1 touch-pan-y select-none first:mt-0" data-notification-source="cloud" role="listitem">
 			<div
