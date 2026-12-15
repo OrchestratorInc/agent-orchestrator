@@ -468,8 +468,9 @@ func readAuthEntries(ctx context.Context, path string) (map[string]json.RawMessa
 		return nil, err
 	}
 	entries := map[string]json.RawMessage{}
-	if json.Unmarshal(raw, &entries) != nil || entries == nil {
-		return map[string]json.RawMessage{}, nil
+	if err := json.Unmarshal(raw, &entries); err != nil || entries == nil {
+		// Unparsable credentials count as none; Pi rewrites the file on login.
+		return map[string]json.RawMessage{}, nil //nolint:nilerr // tolerate a corrupt auth.json
 	}
 	return entries, nil
 }
