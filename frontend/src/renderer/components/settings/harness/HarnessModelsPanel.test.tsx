@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HarnessModelsPanel } from "./HarnessModelsPanel";
@@ -45,6 +45,41 @@ vi.mock("../../../hooks/useAgentModelsQuery", () => ({
 }));
 
 describe("HarnessModelsPanel", () => {
+	it("clears a populated model filter on the first Escape and keeps focus", async () => {
+		h.catalog = { models: Array.from({ length: 12 }, (_, i) => ({ id: `model-${i}`, label: `Model ${i}` })) };
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<HarnessModelsPanel agentId="codex" installed needsLogin={false} onOpenAccount={() => {}} />
+			</QueryClientProvider>,
+		);
+		const filter = await screen.findByRole("searchbox");
+		await userEvent.type(filter, "model-1");
+		expect(filter).toHaveValue("model-1");
+		fireEvent.keyDown(filter, { key: "Escape" });
+		expect(filter).toHaveValue("");
+		expect(filter).toHaveFocus();
+		// A held key repeats keydown; the cleared press is still the filter's, not Settings'.
+		expect(filter.dataset.escapeCleared).toBe("true");
+		expect(fireEvent.keyDown(filter, { key: "Escape", repeat: true })).toBe(false);
+		fireEvent.keyUp(filter, { key: "Escape" });
+		expect(filter.dataset.escapeCleared).toBeUndefined();
+		// The next ordinary Escape on the empty field is left for Settings.
+		expect(fireEvent.keyDown(filter, { key: "Escape" })).toBe(true);
+	});
+
+	it("keeps the committed filter when Escape ends IME composition", async () => {
+		h.catalog = { models: Array.from({ length: 12 }, (_, i) => ({ id: `model-${i}`, label: `Model ${i}` })) };
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<HarnessModelsPanel agentId="codex" installed needsLogin={false} onOpenAccount={() => {}} />
+			</QueryClientProvider>,
+		);
+		const filter = await screen.findByRole("searchbox");
+		await userEvent.type(filter, "model-1");
+		fireEvent.keyDown(filter, { key: "Escape", isComposing: true });
+		expect(filter).toHaveValue("model-1");
+	});
+
 	it("explains Mastra Code model-ID entry when its native catalog is freeform", async () => {
 		h.catalog = { models: [], allowCustom: true, customModelEntry: "direct" };
 		render(

@@ -33,6 +33,11 @@ export const SEND_REJECTION_CODES = [
 	// composer; nothing was accepted, so the text goes back to the draft.
 	"COMPOSER_LOCKED",
 	"COMPOSER_LEASE_LOST",
+	// The agent holds a rollback that is not settled, or that left its history
+	// apart from the chat. The daemon refuses the send before recording it, so
+	// the draft goes back with the way out: roll back again.
+	"CHAT_ROLLBACK_UNCONFIRMED",
+	"CHAT_ROLLBACK_DIVERGED",
 	// Excerpts are verified before AppendUserMessage, so retrying the same
 	// references can only fail again; return them to the draft for removal.
 	"CHAT_EXCERPT_INVALID",

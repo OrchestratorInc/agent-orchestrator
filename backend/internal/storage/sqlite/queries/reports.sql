@@ -64,7 +64,8 @@ RETURNING *;
 
 -- name: AcknowledgeReportBatch :many
 UPDATE reports
-SET delivery_state = 'acknowledged', acknowledged_at = sqlc.arg(acknowledged_at)
+SET delivery_state = 'acknowledged', acknowledged_at = sqlc.arg(acknowledged_at),
+    delivered_turn_id = sqlc.arg(delivered_turn_id)
 WHERE project_id = sqlc.arg(project_id) AND delivery_state = 'claimed'
   AND claim_token = sqlc.arg(claim_token)
 RETURNING *;

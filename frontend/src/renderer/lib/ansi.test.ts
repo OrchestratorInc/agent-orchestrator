@@ -86,6 +86,24 @@ describe("stripAnsi", () => {
 		expect(stripAnsi(`ok${ESC}`)).toBe("ok");
 		expect(stripAnsi(`ok${ESC}[`)).toBe("ok");
 		expect(stripAnsi(`ok${ESC}[3`)).toBe("ok");
+		expect(stripAnsi(`ok${ESC}]0;partial`)).toBe("ok");
+	});
+
+	it("keeps text on later lines when an OSC sequence has no terminator", () => {
+		expect(stripAnsi(`${ESC}]0;title\nerror: download failed`)).toBe("\nerror: download failed");
+		expect(stripAnsi(`${ESC}]0;title\r\nerror: download failed`)).toBe("\nerror: download failed");
+	});
+
+	it("preserves surrogate-pair Unicode on carriage-return lines", () => {
+		expect(stripAnsi("🍺 brew failed\r\n")).toBe("🍺 brew failed\n");
+		expect(stripAnsi("🍺 old\r✅ new")).toBe("✅ new");
+	});
+
+	it("applies erase-line controls during carriage-return redraws", () => {
+		expect(stripAnsi(`Downloading 100%\r${ESC}[KDone`)).toBe("Done");
+		expect(stripAnsi(`Downloading 100%\r${ESC}[0KDone`)).toBe("Done");
+		expect(stripAnsi(`Downloading 100%${ESC}[2K\rDone`)).toBe("Done");
+		expect(stripAnsi(`abcdef\rxy${ESC}[K`)).toBe("xy");
 	});
 });
 

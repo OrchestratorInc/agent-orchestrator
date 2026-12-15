@@ -45,6 +45,7 @@ import (
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workspacewatch"
 )
 
@@ -237,7 +238,9 @@ type SessionsController struct {
 	// Snapshots prepares artifacts for a client publishing them elsewhere;
 	// nil leaves the artifact-snapshots routes unimplemented.
 	Snapshots *artifactsnapshot.Store
-	HostID    string
+	// ShareLinks nil leaves the share-links routes unimplemented.
+	ShareLinks *sessionartifacts.ShareLinks
+	HostID     string
 	// LatestMessages fills each listed chat session's latestMessage; nil
 	// leaves chats with only what their metadata holds.
 	LatestMessages SessionLatestMessageReader
@@ -271,6 +274,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Put("/sessions/{sessionId}/artifact-files", c.updateArtifactFile)
 	c.registerCanvasRoutes(r)
 	c.registerArtifactSnapshotRoutes(r)
+	c.registerShareLinkRoutes(r)
 	r.Post("/sessions/{sessionId}/artifact-registrations", c.registerArtifacts)
 	r.Get("/sessions/{sessionId}/artifact-versions", c.listArtifactVersions)
 	r.Get("/sessions/{sessionId}/artifact-versions/{version}", c.getArtifactVersion)
@@ -347,6 +351,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Delete("/sessions/{sessionId}/pin", c.unpin)
 	r.Get("/orchestrators", c.listOrchestrators)
 	r.Post("/orchestrators", c.spawnOrchestrator)
+	r.Post("/projects/{id}/orchestrator/ensure-chat", c.ensureChatOrchestrator)
 	r.Post("/orchestrators/delegate", c.delegateTask)
 	r.Post("/projects/{id}/tasks/prepare", c.prepareTask)
 	r.Delete("/task-preparations/{token}", c.cancelTaskPreparation)
@@ -377,7 +382,8 @@ func (c *SessionsController) list(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{
+	// Every client polls this list; one that has not changed costs a 304.
+	writeJSONWithETag(w, r, ListSessionsResponse{
 		Sessions:   c.withLatestMessages(r, sessionViews(r, c.HostID, page.Sessions)),
 		NextCursor: page.NextCursor,
 		Archived:   archiveSummaryView(page.Archived),
@@ -3146,6 +3152,29 @@ func capActivityText(v string, maxLen int) string {
 	head := budget / 2
 	tail := budget - head
 	return strings.ToValidUTF8(string([]byte(v)[:head])+marker+string([]byte(v)[len(v)-tail:]), "?")
+}
+
+// OrchestratorChatEnsurer makes sure a project's orchestrator runs in Chat.
+// It is separate from SessionService so services that predate V2 need not
+// implement it.
+type OrchestratorChatEnsurer interface {
+	EnsureChatOrchestrator(ctx context.Context, projectID domain.ProjectID) (sessionsvc.EnsureChatResult, error)
+}
+
+// ensureChatOrchestrator starts or switches a project's orchestrator to Chat.
+// It is idempotent: a second call while a switch runs joins it.
+func (c *SessionsController) ensureChatOrchestrator(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(OrchestratorChatEnsurer)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/projects/{id}/orchestrator/ensure-chat")
+		return
+	}
+	result, err := svc.EnsureChatOrchestrator(r.Context(), domain.ProjectID(chi.URLParam(r, "id")))
+	if err != nil {
+		envelope.WriteErrorWithCode(w, r, err, "ORCHESTRATOR_ENSURE_CHAT_FAILED", "Unable to bring the orchestrator to Chat")
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, result)
 }
 
 func (c *SessionsController) spawnOrchestrator(w http.ResponseWriter, r *http.Request) {

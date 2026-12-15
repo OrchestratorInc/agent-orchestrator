@@ -24,7 +24,7 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 	if rec.BorrowsWorkspace() {
 		return m.checkSubagentHealth(ctx, rec)
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
 	}
@@ -44,7 +44,7 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 		if m.chat == nil {
-			return ports.ErrChatUnsupported
+			return errors.WithStack(ports.ErrChatUnsupported)
 		}
 		if m.chat.HasLiveChatController(rec.ID) {
 			return nil
