@@ -355,7 +355,8 @@ const MarkdownImage = memo(function MarkdownImage({ alt, url, selectionColor, sh
 	const [failed, setFailed] = useState(false);
 	const source = resolve ? resolve(url) : { uri: url };
 	if (failed || !source) return <Text selectable uiTextView selectionColor={selectionColor} style={styles.imageFallback}>Image unavailable: {alt || url}</Text>;
-	return <View style={styles.imageCard}><Image accessibilityLabel={alt || "Conversation image"} accessibilityIgnoresInvertColors source={source} contentFit="contain" cachePolicy="memory-disk" recyclingKey={source.uri} onError={() => setFailed(true)} style={styles.image} />{alt && showCaption ? <Text selectable uiTextView selectionColor={selectionColor} style={styles.imageCaption}>{alt}</Text> : null}</View>;
+	const cachePolicy = source.headers && !/^(https?:|data:)/i.test(url.trim()) ? "memory-disk" : "memory";
+	return <View style={styles.imageCard}><Image accessibilityLabel={alt || "Conversation image"} accessibilityIgnoresInvertColors source={source} contentFit="contain" cachePolicy={cachePolicy} recyclingKey={source.uri} onError={() => setFailed(true)} style={styles.image} />{alt && showCaption ? <Text selectable uiTextView selectionColor={selectionColor} style={styles.imageCaption}>{alt}</Text> : null}</View>;
 });
 
 // React Native has no grid layout, so a column's width is estimated from its
