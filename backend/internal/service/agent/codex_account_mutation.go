@@ -3,10 +3,11 @@ package agent
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -93,7 +94,7 @@ func (m *codexAccountManager) logout(ctx context.Context, accountID string) erro
 	}
 
 	if _, err := m.catalog.markSignedOut(accountID); err != nil {
-		return apierr.Conflict("CODEX_ACCOUNT_LOGOUT_UNCONFIRMED", "Codex logged out, but AO could not update the account. Try again.", nil)
+		return apierr.Conflict("CODEX_ACCOUNT_LOGOUT_UNCONFIRMED", "Codex logged out, but Orchestrator could not update the account. Try again.", nil)
 	}
 	if active {
 		m.mu.Lock()

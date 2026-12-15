@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TurnPlan } from "./TurnPlan";
@@ -23,6 +23,15 @@ const plan: ConversationPlan = {
 };
 
 describe("TurnPlan", () => {
+	it("renders a plan's explanation and steps as markdown, so code and file names read as chips", () => {
+		const { container } = render(
+			<TurnPlan plan={{ explanation: "Rename `total` in `src/cart-page.ts`.", steps: [{ text: "Run `npm test`", status: "pending" }] }} />,
+		);
+		expect(container.querySelector("code")?.textContent).toBe("total");
+		expect(container.querySelector("[data-named-path=\"file\"]")?.textContent).toContain("src/cart-page.ts");
+		expect([...container.querySelectorAll("code")].map((code) => code.textContent)).toContain("npm test");
+	});
+
 	it("renders the steps as a list with the plan's own explanation", () => {
 		render(<TurnPlan plan={plan} />);
 		expect(screen.getByRole("list")).toBeInTheDocument();
@@ -45,6 +54,73 @@ describe("TurnPlan", () => {
 	it("says the plan can still change while the turn runs", () => {
 		render(<TurnPlan plan={plan} live />);
 		expect(screen.getByRole("region", { name: "Agent plan" })).toHaveAttribute("aria-busy", "true");
+	});
+
+	// The step in progress spins only while the agent can still be working on it. A
+	// settled turn's unfinished step keeps its faint ring, with no arc.
+	it("shows the spinning arc only while the turn runs", () => {
+		const { container, rerender } = render(<TurnPlan plan={plan} live />);
+		expect(container.querySelector(".animate-spin")).not.toHaveClass("opacity-0");
+		rerender(<TurnPlan plan={plan} />);
+		expect(screen.getByLabelText("Run the backend tests — in progress")).toBeInTheDocument();
+		expect(container.querySelector(".animate-spin")).toHaveClass("opacity-0");
+	});
+
+	// Every step draws an arc; only the visible one turns. An SVG circle's spin is
+	// not composited, so a hidden one still repainted every frame.
+	it("turns only the visible arc, and stops it once it has faded", () => {
+		vi.useFakeTimers();
+		try {
+			const { container, rerender } = render(<TurnPlan plan={plan} live />);
+			expect(container.querySelectorAll(".animate-spin")).toHaveLength(3);
+			expect(container.querySelectorAll(".animate-spin[data-turning]")).toHaveLength(1);
+			expect(screen.getByLabelText("Run the backend tests — in progress").querySelector("[data-turning]")).not.toBeNull();
+
+			rerender(<TurnPlan plan={plan} />);
+			// Still turning while it fades out.
+			expect(container.querySelectorAll(".animate-spin[data-turning]")).toHaveLength(1);
+			act(() => {
+				vi.advanceTimersByTime(200);
+			});
+			expect(container.querySelectorAll(".animate-spin[data-turning]")).toHaveLength(0);
+			expect(container.querySelectorAll(".animate-spin")).toHaveLength(3);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("stops a completed step's arc after its fade while the turn continues", () => {
+		vi.useFakeTimers();
+		try {
+			const { container, rerender } = render(<TurnPlan plan={plan} live />);
+			rerender(<TurnPlan plan={{ ...plan, steps: plan.steps.map((step) => ({ ...step, status: step.status === "in_progress" ? "completed" : step.status })) }} live />);
+			expect(container.querySelectorAll(".animate-spin[data-turning]")).toHaveLength(1);
+			act(() => {
+				vi.advanceTimersByTime(200);
+			});
+			expect(container.querySelectorAll(".animate-spin[data-turning]")).toHaveLength(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("keeps the arc turning when the turn resumes during the fade", () => {
+		vi.useFakeTimers();
+		try {
+			const { container, rerender } = render(<TurnPlan plan={plan} live />);
+			rerender(<TurnPlan plan={plan} />);
+			act(() => {
+				vi.advanceTimersByTime(100);
+			});
+			rerender(<TurnPlan plan={plan} live />);
+			act(() => {
+				vi.advanceTimersByTime(200);
+			});
+			expect(container.querySelectorAll(".animate-spin[data-turning]")).toHaveLength(1);
+			expect(container.querySelector(".animate-spin[data-turning]")).not.toHaveClass("opacity-0");
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	// A finished plan is not still planning, even on a turn that is technically live.
@@ -120,6 +196,27 @@ describe("TurnPlan", () => {
 		expect(await screen.findByRole("list")).toBeInTheDocument();
 		expect(screen.getByText("3/4")).toBeInTheDocument();
 	});
+
+	it("keeps a plan the reader folded folded, across a remount and a re-plan", async () => {
+		const user = userEvent.setup();
+		const first = render(<TurnPlan plan={plan} live stateKey="turn-folded" />);
+		await user.click(screen.getByRole("button", { name: "Collapse plan" }));
+		first.unmount();
+
+		const { rerender } = render(<TurnPlan plan={plan} live stateKey="turn-folded" />);
+		expect(screen.getByRole("button", { name: "Expand plan" })).toBeInTheDocument();
+		expect(screen.queryByRole("list")).not.toBeInTheDocument();
+
+		rerender(<TurnPlan plan={finished(plan)} live stateKey="turn-folded" />);
+		rerender(
+			<TurnPlan
+				plan={{ steps: [...finished(plan).steps, { text: "Fix the flaky test", status: "in_progress" }] }}
+				live
+				stateKey="turn-folded"
+			/>,
+		);
+		expect(screen.queryByRole("list")).not.toBeInTheDocument();
+	});
 });
 
 describe("TurnPlan scroll window", () => {
@@ -136,10 +233,10 @@ describe("TurnPlan scroll window", () => {
 		const scrollTo = vi.fn();
 		Object.defineProperty(Element.prototype, "scrollTo", { configurable: true, writable: true, value: scrollTo });
 		vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
-			return this.classList.contains("edge-fade-viewport") ? rows * ROW + 8 : 0;
+			return this.classList.contains("edge-fade") ? rows * ROW + 8 : 0;
 		});
 		vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
-			return this.classList.contains("edge-fade-viewport") ? WINDOW : 0;
+			return this.classList.contains("edge-fade") ? WINDOW : 0;
 		});
 		vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
 			return 4 + Number(this.dataset.planStep ?? 0) * ROW;
@@ -163,9 +260,9 @@ describe("TurnPlan scroll window", () => {
 
 		// Step 8 starts at 4 + 7 × 24 = 172px; centring it in a 192px window puts it 84px down.
 		expect(scrollTo).toHaveBeenLastCalledWith({ top: 88, behavior: "auto" });
-		const viewport = container.querySelector(".edge-fade-viewport")!;
-		expect(viewport).toHaveAttribute("data-fade-bottom");
-		expect(viewport).not.toHaveAttribute("data-fade-top");
+		const viewport = container.querySelector(".edge-fade")!;
+		expect(viewport).toHaveAttribute("data-fade-end");
+		expect(viewport).not.toHaveAttribute("data-fade-start");
 
 		rerender(<TurnPlan plan={longPlan(8)} live />);
 		// Clamped to the most the window can scroll: 12 × 24 + 8 − 192 = 104px.
@@ -177,9 +274,9 @@ describe("TurnPlan scroll window", () => {
 		const { container } = render(<TurnPlan plan={plan} live />);
 
 		expect(scrollTo).not.toHaveBeenCalled();
-		const viewport = container.querySelector(".edge-fade-viewport")!;
-		expect(viewport).not.toHaveAttribute("data-fade-top");
-		expect(viewport).not.toHaveAttribute("data-fade-bottom");
+		const viewport = container.querySelector(".edge-fade")!;
+		expect(viewport).not.toHaveAttribute("data-fade-start");
+		expect(viewport).not.toHaveAttribute("data-fade-end");
 	});
 });
 

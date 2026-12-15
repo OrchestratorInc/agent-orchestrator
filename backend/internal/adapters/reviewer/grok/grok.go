@@ -3,18 +3,18 @@ package grok
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"strings"
 
 	workergrok "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/grok"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // HostTrustWarning documents that Grok relies on its normal interactive
 // approval flow rather than an AO-enforced read-only sandbox.
-const HostTrustWarning = "experimental user-approved reviewer: Grok uses its normal permission prompts because AO cannot enforce a read-only sandbox"
+const HostTrustWarning = "experimental user-approved reviewer: Grok uses its normal permission prompts because Orchestrator cannot enforce a read-only sandbox"
 
 // Reviewer builds Grok's persistent interactive reviewer command.
 type Reviewer struct {
@@ -42,7 +42,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	}
 	rules, err := os.ReadFile(inv.SystemPromptFile) //nolint:gosec // AO-owned prompt path
 	if err != nil {
-		return ports.ReviewCommandSpec{}, fmt.Errorf("grok reviewer: read system prompt: %w", err)
+		return ports.ReviewCommandSpec{}, errors.Errorf("grok reviewer: read system prompt: %w", err)
 	}
 	return ports.ReviewCommandSpec{Argv: []string{binary, "--no-auto-update", "--rules", string(rules), "--", inv.Prompt}}, nil
 }

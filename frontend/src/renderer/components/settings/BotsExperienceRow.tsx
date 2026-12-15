@@ -1,0 +1,33 @@
+import { useTranslation } from "react-i18next";
+import { useUpdateBotsExperience } from "../../hooks/useBotsExperience";
+import { useSettings } from "../../hooks/useSettings";
+import { cn } from "../../lib/utils";
+import { Switch } from "../ui/switch";
+import { SettingsRow } from "./SettingsRow";
+
+/**
+ * Developer Mode-only switch for bots, off by default. Daemon-owned so every
+ * window agrees. Off hides every bot surface; bots and their data are kept.
+ */
+export function BotsExperienceRow() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const { update, saving, error } = useUpdateBotsExperience();
+	return (
+		<SettingsRow
+			label={t("settings.botsExperience")}
+			description={
+				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
+					{error ? t("settings.botsExperienceSaveFailed") : t("settings.botsExperienceHint")}
+				</span>
+			}
+		>
+			<Switch
+				aria-label={t("settings.botsExperience")}
+				checked={settings?.botsExperience ?? false}
+				disabled={saving || !settings}
+				onCheckedChange={update}
+			/>
+		</SettingsRow>
+	);
+}

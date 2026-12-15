@@ -1,4 +1,5 @@
-import { Code2, File, FileJson2, FileText, Image, Video } from "lucide-react";
+// @vitest-environment node
+import { Code2, File, FileJson2, FileText, Image, Video } from "@/components/app-icons";
 import { describe, expect, it } from "vitest";
 import { composerFileIcon } from "./composerFileIcon";
 

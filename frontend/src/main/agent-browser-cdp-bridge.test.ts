@@ -64,7 +64,7 @@ describe("worker-scoped agent-browser CDP bridge", () => {
 				{ method: "Target.targetDestroyed", params: { targetId: "t2" } },
 			]);
 			const outsideWorker = await rpc(socket, 5, "Target.attachToTarget", { targetId: "sibling-worker-tab" });
-			expect(outsideWorker.error?.message).toBe("Target is outside this AO worker");
+			expect(outsideWorker.error?.message).toBe("Target is outside this worker");
 		} finally {
 			socket.close();
 			await bridge.close();
@@ -206,7 +206,7 @@ describe("worker-scoped agent-browser CDP bridge", () => {
 			expect(blockedNavigation.error?.message).toContain("Navigation scheme is not permitted");
 
 			const sibling = await rpc(socket, 4, "Target.attachToTarget", { targetId: "other-worker" });
-			expect(sibling.error?.message).toContain("outside this AO worker");
+			expect(sibling.error?.message).toContain("outside this worker");
 
 			const close = await rpc(socket, 5, "Browser.close");
 			expect(close.error?.message).toContain("not permitted");
@@ -335,6 +335,146 @@ describe("worker-scoped agent-browser CDP bridge", () => {
 		}
 	});
 
+	it("fails a child-session command at once when its frame detaches before answering", async () => {
+		const debug = new FakeDebugger();
+		// Electron never settles a command for a child session that detached.
+		debug.sendCommand.mockImplementation(async (method: string, params?: Record<string, unknown>, sessionId?: string) => {
+			if (sessionId === "chromium-ad-frame") return new Promise(() => undefined);
+			return { method, params };
+		});
+		const targets: AgentBrowserTarget[] = [{ id: "t1", url: "https://example.com/", title: "Example", debugger: debug }];
+		const bridge = new AgentBrowserCDPBridge({
+			listTargets: () => targets,
+			createTarget: vi.fn(async () => targets[0]),
+			activateTarget: vi.fn(),
+			closeTarget: vi.fn(),
+		});
+		const endpoint = await bridge.start();
+		const socket = await connect(endpoint);
+
+		try {
+			const page = (await rpc(socket, 1, "Target.attachToTarget", { targetId: "t1", flatten: true })).result as {
+				sessionId: string;
+			};
+			const attached = nextCDPEvent(socket, "Target.attachedToTarget");
+			debug.emit("message", {}, "Target.attachedToTarget", {
+				sessionId: "chromium-ad-frame",
+				targetInfo: { targetId: "ad-frame", type: "iframe", url: "https://ads.example/" },
+				waitingForDebugger: true,
+			});
+			await attached;
+
+			const pending = rpc(socket, 2, "Runtime.enable", {}, "chromium-ad-frame");
+			await waitFor(() => expect(debug.sendCommand).toHaveBeenCalledWith("Runtime.enable", {}, "chromium-ad-frame"));
+			debug.emit("message", {}, "Target.detachedFromTarget", { sessionId: "chromium-ad-frame", targetId: "ad-frame" });
+
+			const response = await pending;
+			expect(response.error?.message).toBe("Target closed: CDP session chromium-ad-frame detached");
+			// Page commands are unaffected.
+			await expectRPCResult(socket, 3, "Runtime.evaluate", { expression: "1" }, page.sessionId);
+		} finally {
+			socket.close();
+			await bridge.close();
+		}
+	});
+
+	it("does not let a vanished frame hold up the next AO command", async () => {
+		const debug = new FakeDebugger();
+		const targets: AgentBrowserTarget[] = [{ id: "t1", url: "https://example.com/", title: "Example", debugger: debug }];
+		const bridge = new AgentBrowserCDPBridge({
+			listTargets: () => targets,
+			createTarget: vi.fn(async () => targets[0]),
+			activateTarget: vi.fn(),
+			closeTarget: vi.fn(),
+		});
+		const endpoint = await bridge.start();
+		const socket = await connect(endpoint);
+
+		try {
+			await bridge.beginCommand();
+			await rpc(socket, 1, "Target.attachToTarget", { targetId: "t1", flatten: true });
+			const attached = nextCDPEvent(socket, "Target.attachedToTarget");
+			debug.emit("message", {}, "Target.attachedToTarget", {
+				sessionId: "chromium-ad-frame",
+				targetInfo: { targetId: "ad-frame", type: "iframe", url: "https://ads.example/" },
+				waitingForDebugger: false,
+			});
+			await attached;
+			await expectRPCResult(socket, 2, "Runtime.enable", {}, "chromium-ad-frame");
+			await bridge.endCommand();
+
+			// The frame is going away: re-enabling Runtime for it never answers.
+			debug.sendCommand.mockImplementation(async (method: string, params?: Record<string, unknown>, sessionId?: string) => {
+				if (sessionId === "chromium-ad-frame") return new Promise(() => undefined);
+				return { method, params };
+			});
+			const begun = bridge.beginCommand();
+			await waitFor(() => expect(debug.sendCommand).toHaveBeenLastCalledWith("Runtime.enable", {}, "chromium-ad-frame"));
+			debug.emit("message", {}, "Target.detachedFromTarget", { sessionId: "chromium-ad-frame", targetId: "ad-frame" });
+			await begun;
+
+			// The vanished frame is forgotten: the next quiet/wake cycle skips it.
+			await bridge.endCommand();
+			const calls = debug.sendCommand.mock.calls.length;
+			await bridge.beginCommand();
+			expect(debug.sendCommand.mock.calls.slice(calls).some(([, , sessionId]) => sessionId === "chromium-ad-frame")).toBe(false);
+			await bridge.endCommand();
+		} finally {
+			socket.close();
+			await bridge.close();
+		}
+	});
+
+	it("skips a frame that detached while an earlier frame was waking", async () => {
+		const debug = new FakeDebugger();
+		const targets: AgentBrowserTarget[] = [{ id: "t1", url: "https://example.com/", title: "Example", debugger: debug }];
+		const bridge = new AgentBrowserCDPBridge({
+			listTargets: () => targets,
+			createTarget: vi.fn(async () => targets[0]),
+			activateTarget: vi.fn(),
+			closeTarget: vi.fn(),
+		});
+		const endpoint = await bridge.start();
+		const socket = await connect(endpoint);
+
+		try {
+			await bridge.beginCommand();
+			await rpc(socket, 1, "Target.attachToTarget", { targetId: "t1", flatten: true });
+			for (const frame of ["chromium-frame-a", "chromium-frame-b"]) {
+				const attached = nextCDPEvent(socket, "Target.attachedToTarget");
+				debug.emit("message", {}, "Target.attachedToTarget", {
+					sessionId: frame,
+					targetInfo: { targetId: frame, type: "iframe", url: "https://ads.example/" },
+					waitingForDebugger: false,
+				});
+				await attached;
+			}
+			await expectRPCResult(socket, 2, "Runtime.enable", {}, "chromium-frame-a");
+			await expectRPCResult(socket, 3, "Runtime.enable", {}, "chromium-frame-b");
+			await bridge.endCommand();
+
+			// Both frames are going away: a command for either never answers.
+			debug.sendCommand.mockImplementation(async (method: string, params?: Record<string, unknown>, sessionId?: string) => {
+				if (sessionId?.startsWith("chromium-frame-")) return new Promise(() => undefined);
+				return { method, params };
+			});
+			const before = debug.sendCommand.mock.calls.length;
+			const begun = bridge.beginCommand();
+			await waitFor(() => expect(debug.sendCommand).toHaveBeenLastCalledWith("Runtime.enable", {}, "chromium-frame-a"));
+			// B detaches first, while A's enable is pending; then A detaches.
+			debug.emit("message", {}, "Target.detachedFromTarget", { sessionId: "chromium-frame-b", targetId: "chromium-frame-b" });
+			debug.emit("message", {}, "Target.detachedFromTarget", { sessionId: "chromium-frame-a", targetId: "chromium-frame-a" });
+
+			const settled = await Promise.race([begun.then(() => "settled"), new Promise((resolve) => setTimeout(() => resolve("hung"), 500))]);
+			expect(settled).toBe("settled");
+			expect(debug.sendCommand.mock.calls.slice(before).some(([, , sessionId]) => sessionId === "chromium-frame-b")).toBe(false);
+			await bridge.endCommand();
+		} finally {
+			socket.close();
+			await bridge.close();
+		}
+	});
+
 	it("does not elevate an agent connection through forged query parameters", async () => {
 		const debug = new FakeDebugger();
 		const target: AgentBrowserTarget = {
@@ -402,6 +542,158 @@ describe("worker-scoped agent-browser CDP bridge", () => {
 			await expect(slow).resolves.toMatchObject({ id: 2 });
 		} finally {
 			releaseSlow?.();
+			socket.close();
+			await bridge.close();
+		}
+	});
+
+	it("turns Runtime off between AO commands and back on for the next one", async () => {
+		const debug = new FakeDebugger();
+		const targets: AgentBrowserTarget[] = [
+			{ id: "t1", url: "https://example.com/", title: "Example", debugger: debug },
+		];
+		const provider = {
+			listTargets: () => targets,
+			createTarget: vi.fn(async () => targets[0]),
+			activateTarget: vi.fn(),
+			closeTarget: vi.fn(),
+		};
+		const bridge = new AgentBrowserCDPBridge(provider);
+		const endpoint = await bridge.start();
+		const socket = await connect(endpoint);
+		const methods = () => debug.sendCommand.mock.calls.map(([method]) => method);
+
+		try {
+			await bridge.beginCommand();
+			const attached = await rpc(socket, 1, "Target.attachToTarget", { targetId: "t1", flatten: true });
+			const sessionId = (attached.result as { sessionId: string }).sessionId;
+			await expectRPCResult(socket, 2, "Runtime.enable", {}, sessionId);
+			await bridge.endCommand();
+			expect(methods()).toEqual(["Runtime.enable", "Runtime.disable"]);
+
+			const cleared = nextCDPEvent(socket, "Runtime.executionContextsCleared");
+			await bridge.beginCommand();
+			await expect(cleared).resolves.toMatchObject({ sessionId });
+			expect(methods()).toEqual(["Runtime.enable", "Runtime.disable", "Runtime.enable"]);
+
+			// Nested commands keep Runtime on until the last one ends.
+			await bridge.beginCommand();
+			await bridge.endCommand();
+			expect(methods().at(-1)).toBe("Runtime.enable");
+			await bridge.endCommand();
+			expect(methods().at(-1)).toBe("Runtime.disable");
+
+			// A client command that arrives while quiet wakes Runtime first.
+			await expectRPCResult(socket, 3, "Runtime.evaluate", { expression: "1" }, sessionId);
+			expect(methods().slice(-2)).toEqual(["Runtime.enable", "Runtime.evaluate"]);
+		} finally {
+			socket.close();
+			await bridge.close();
+		}
+	});
+
+	it("goes quiet again after client traffic between AO commands", async () => {
+		const debug = new FakeDebugger();
+		const targets: AgentBrowserTarget[] = [
+			{ id: "t1", url: "https://example.com/", title: "Example", debugger: debug },
+		];
+		const provider = {
+			listTargets: () => targets,
+			createTarget: vi.fn(async () => targets[0]),
+			activateTarget: vi.fn(),
+			closeTarget: vi.fn(),
+		};
+		const bridge = new AgentBrowserCDPBridge(provider);
+		const endpoint = await bridge.start();
+		const socket = await connect(endpoint);
+		const methods = () => debug.sendCommand.mock.calls.map(([method]) => method);
+
+		try {
+			await bridge.beginCommand();
+			const attached = await rpc(socket, 1, "Target.attachToTarget", { targetId: "t1", flatten: true });
+			const sessionId = (attached.result as { sessionId: string }).sessionId;
+			await expectRPCResult(socket, 2, "Runtime.enable", {}, sessionId);
+			await bridge.endCommand();
+
+			// A background command wakes Runtime, which must not stay on.
+			await expectRPCResult(socket, 3, "Runtime.evaluate", { expression: "1" }, sessionId);
+			await waitFor(() => expect(methods().at(-1)).toBe("Runtime.disable"));
+
+			// A client enabling Runtime while idle, as for a new popup, goes quiet too.
+			await expectRPCResult(socket, 4, "Runtime.disable", {}, sessionId);
+			await expectRPCResult(socket, 5, "Runtime.enable", {}, sessionId);
+			expect(methods().at(-1)).toBe("Runtime.enable");
+			await waitFor(() => expect(methods().at(-1)).toBe("Runtime.disable"));
+
+			// A running command is never interrupted by the idle timer.
+			await bridge.beginCommand();
+			await expectRPCResult(socket, 6, "Runtime.evaluate", { expression: "2" }, sessionId);
+			await new Promise((resolve) => setTimeout(resolve, 400));
+			expect(methods().at(-1)).toBe("Runtime.evaluate");
+			await bridge.endCommand();
+			expect(methods().at(-1)).toBe("Runtime.disable");
+		} finally {
+			socket.close();
+			await bridge.close();
+		}
+	});
+
+	it("does not quiet a target whose clients never enabled Runtime", async () => {
+		const debug = new FakeDebugger();
+		const targets: AgentBrowserTarget[] = [
+			{ id: "t1", url: "https://example.com/", title: "Example", debugger: debug },
+		];
+		const provider = {
+			listTargets: () => targets,
+			createTarget: vi.fn(async () => targets[0]),
+			activateTarget: vi.fn(),
+			closeTarget: vi.fn(),
+		};
+		const bridge = new AgentBrowserCDPBridge(provider);
+		const endpoint = await bridge.start();
+		const socket = await connect(endpoint);
+
+		try {
+			await bridge.beginCommand();
+			await rpc(socket, 1, "Target.attachToTarget", { targetId: "t1", flatten: true });
+			await bridge.endCommand();
+			expect(debug.sendCommand).not.toHaveBeenCalled();
+		} finally {
+			socket.close();
+			await bridge.close();
+		}
+	});
+
+	it("keeps the page's real viewport", async () => {
+		const debug = new FakeDebugger();
+		const targets: AgentBrowserTarget[] = [
+			{ id: "t1", url: "https://example.com/", title: "Example", debugger: debug },
+		];
+		const provider = {
+			listTargets: () => targets,
+			createTarget: vi.fn(async () => targets[0]),
+			activateTarget: vi.fn(),
+			closeTarget: vi.fn(),
+		};
+		const bridge = new AgentBrowserCDPBridge(provider);
+		const endpoint = await bridge.start();
+		const socket = await connect(endpoint);
+
+		try {
+			const attached = await rpc(socket, 1, "Target.attachToTarget", { targetId: "t1", flatten: true });
+			const sessionId = (attached.result as { sessionId: string }).sessionId;
+			const set = await rpc(
+				socket,
+				2,
+				"Emulation.setDeviceMetricsOverride",
+				{ width: 1280, height: 720, deviceScaleFactor: 0, mobile: false },
+				sessionId,
+			);
+			const clear = await rpc(socket, 3, "Emulation.clearDeviceMetricsOverride", {}, sessionId);
+			expect(set.error).toBeUndefined();
+			expect(clear.error).toBeUndefined();
+			expect(debug.sendCommand).not.toHaveBeenCalled();
+		} finally {
 			socket.close();
 			await bridge.close();
 		}

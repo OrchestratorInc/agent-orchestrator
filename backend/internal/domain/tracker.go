@@ -1,9 +1,10 @@
 package domain
 
 import (
-	"fmt"
 	"net/url"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // TrackerProvider identifies an issue-tracker provider implementation.
@@ -101,6 +102,9 @@ type ListFilter struct {
 // cannot accidentally drain an entire issue backlog.
 type TrackerIntakeConfig struct {
 	Enabled bool `json:"enabled,omitempty"`
+	// A project move saves the destination when it pauses intake so a retry can finish the handoff.
+	MoveHostID    string    `json:"moveHostId,omitempty"`
+	MoveProjectID ProjectID `json:"moveProjectId,omitempty"`
 	// Provider defaults to github when Enabled is true. Supported values:
 	// "github" and "gitlab".
 	Provider TrackerProvider `json:"provider,omitempty" enum:"github,gitlab"`
@@ -111,6 +115,7 @@ type TrackerIntakeConfig struct {
 	// Assignee narrows eligible issues to one assignee. Provider-specific values
 	// such as "*" are passed through unchanged.
 	Assignee string `json:"assignee,omitempty"`
+	Label    string `json:"label,omitempty"`
 }
 
 // WithDefaults leaves the provider empty when not explicitly set so the
@@ -156,7 +161,7 @@ func (c TrackerIntakeConfig) Validate() error {
 		return nil
 	}
 	if c.Provider != "" && c.Provider != TrackerProviderGitHub && c.Provider != TrackerProviderGitLab {
-		return fmt.Errorf("trackerIntake.provider: unsupported provider %q", c.Provider)
+		return errors.Errorf("trackerIntake.provider: unsupported provider %q", c.Provider)
 	}
 	if err := validateNoWhitespaceField("trackerIntake.repo", c.Repo); err != nil {
 		return err
@@ -164,8 +169,11 @@ func (c TrackerIntakeConfig) Validate() error {
 	if err := validateNoWhitespaceField("trackerIntake.assignee", c.Assignee); err != nil {
 		return err
 	}
+	if err := validateNoWhitespaceField("trackerIntake.label", c.Label); err != nil {
+		return err
+	}
 	if strings.TrimSpace(c.Assignee) == "" {
-		return fmt.Errorf("trackerIntake: assignee is required when enabled")
+		return errors.Errorf("trackerIntake: assignee is required when enabled")
 	}
 	return nil
 }

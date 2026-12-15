@@ -1,6 +1,7 @@
 import { ApiError, apiRequest } from "./api";
 import { authHeaders, type ServerConfig } from "./config";
-import { browserLiveURL, decodeBrowserFrame, type BrowserLiveFrame } from "./browserLiveProtocol";
+import { browserLiveURL, decodeBrowserFrame } from "./browserLiveProtocol";
+import { commandSupported, toViewState, type BrowserCapabilities, type BrowserCommand, type BrowserTransport, type BrowserTransportHandlers } from "./browserTransport";
 
 export { browserLiveURL, decodeBrowserFrame, type BrowserLiveFrame } from "./browserLiveProtocol";
 
@@ -21,22 +22,36 @@ export type BrowserLiveCommand =
 	| { type: "navigate"; payload: { action: "open" | "back" | "forward" | "reload" | "stop"; url?: string } }
 	| { type: "tab"; payload: { action: "new" | "select" | "close"; tabId?: string; url?: string } };
 
-type BrowserLiveHandlers = {
-	onStatus(status: "connecting" | "open" | "closed" | "error", message?: string): void;
-	onState(state: BrowserLiveState): void;
-	onFrame(frame: BrowserLiveFrame): void;
-	// Also used when an older desktop does not support browser streaming.
-	onDisabled?(): void;
-};
+/**
+ * Host errors that refuse one command and leave the stream healthy: the page
+ * stays up and the error is shown as a notice. Each maps to the copy the phone
+ * shows, or to null to show the desktop's own message.
+ */
+const RECOVERABLE_ERRORS = new Map<string, string | null>([
+	["BROWSER_REMOTE_READ_ONLY", null],
+	["BROWSER_REMOTE_NOT_VIEWED", null],
+	["INVALID_ARGUMENT", null],
+	// The desktop's wording for these is written for the `ao browser` CLI.
+	["URL_REQUIRED", "Enter an address to open."],
+	["INVALID_URL", "Enter a web address, like localhost:3000 or example.com."],
+	["BROWSER_URL_FORBIDDEN", "The desktop browser opens only http and https addresses."],
+	["TAB_NOT_FOUND", "That tab has already closed."],
+	["TAB_ID_REQUIRED", "That tab has already closed."],
+]);
 
-export class BrowserLiveClient {
+/** The desktop's browser, streamed through the daemon's live socket. */
+export class LocalBrowserTransport implements BrowserTransport {
+	// The desktop accepts key and text input; the rest arrive in later releases.
+	readonly capabilities: BrowserCapabilities = { text: true, keys: true, viewport: false, quality: false, control: false, dialogs: false };
 	private socket: WebSocket | null = null;
 	private closed = false;
 	private reportedError = false;
+	private handlers: BrowserTransportHandlers = { onStatus() {}, onState() {}, onFrame() {} };
 
-	constructor(private readonly config: ServerConfig, private readonly sessionID: string, private readonly handlers: BrowserLiveHandlers) {}
+	constructor(private readonly config: ServerConfig, private readonly sessionID: string) {}
 
-	connect(): void {
+	connect(handlers: BrowserTransportHandlers): void {
+		this.handlers = handlers;
 		this.closed = false;
 		this.reportedError = false;
 		this.handlers.onStatus("connecting");
@@ -76,15 +91,17 @@ export class BrowserLiveClient {
 			// OTA mobile updates can reach desktops that predate this route.
 			// Keep their selected app preview accessible without enabling streaming.
 			if (error.status === 404) {
-				this.handlers.onStatus("error", "Update the desktop app to view its browser from your phone.");
-				this.handlers.onDisabled?.();
+				const reason = "Update the desktop app to view its browser from your phone.";
+				this.handlers.onStatus("error", reason);
+				this.handlers.onDisabled?.(reason);
 			} else if (error.code === "BROWSER_REMOTE_DISABLED") {
 				this.handlers.onDisabled?.();
 			}
 		}
 	}
 
-	send(command: BrowserLiveCommand): void {
+	send(command: BrowserCommand): void {
+		if (!commandSupported(this.capabilities, command)) return;
 		if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(command));
 	}
 
@@ -97,11 +114,14 @@ export class BrowserLiveClient {
 	private async handleMessage(data: unknown): Promise<void> {
 		if (typeof data === "string") {
 			const message = JSON.parse(data) as { type?: string; payload?: BrowserLiveState; code?: string; message?: string };
-			if (message.type === "state" && message.payload) this.handlers.onState(message.payload);
+			// Newer daemons say they are there every 2 s, so a still page's
+			// silence can be told apart from a dead stream.
+			this.handlers.onAlive?.({ heartbeat: message.type === "heartbeat" });
+			if (message.type === "state" && message.payload) this.handlers.onState(toViewState(message.payload));
 			if (message.type === "error") {
 				const detail = message.message ?? message.code ?? "Browser host error";
-				if (message.code === "BROWSER_REMOTE_READ_ONLY" || message.code === "BROWSER_REMOTE_NOT_VIEWED" || message.code === "INVALID_ARGUMENT") {
-					this.handlers.onStatus("open", detail);
+				if (message.code && RECOVERABLE_ERRORS.has(message.code)) {
+					this.handlers.onStatus("open", RECOVERABLE_ERRORS.get(message.code) ?? detail);
 				} else {
 					this.handlers.onStatus("error", detail);
 				}
@@ -115,6 +135,7 @@ export class BrowserLiveClient {
 				: null;
 		if (buffer) {
 			const frame = decodeBrowserFrame(buffer);
+			this.handlers.onAlive?.({ heartbeat: false });
 			// Host errors can be recoverable while the WebSocket remains connected.
 			// A later valid frame proves the stream is healthy again, so remove the
 			// blocking error state without forcing the user to reconnect.

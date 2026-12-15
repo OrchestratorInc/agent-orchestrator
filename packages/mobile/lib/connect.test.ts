@@ -61,6 +61,26 @@ describe("connectHost", () => {
 		...over,
 	});
 
+	it("hands back the connection without waiting long for the endpoint refresh, which still lands", async () => {
+		vi.useFakeTimers();
+		try {
+			let answer!: (endpoints: Endpoint[]) => void;
+			const d = deps({ refreshEndpoints: vi.fn(() => new Promise<Endpoint[]>((resolve) => { answer = resolve; })) });
+			let settled = false;
+			const connecting = connectHost("h_paired", { ...d, refreshWaitMs: 1_000 }).then((result) => { settled = true; return result; });
+			await vi.advanceTimersByTimeAsync(999);
+			expect(settled).toBe(false);
+			await vi.advanceTimersByTimeAsync(1);
+			expect((await connecting).ok).toBe(true);
+			expect(d.saveEndpoints).not.toHaveBeenCalled();
+			answer([lan]);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(d.saveEndpoints).toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("returns a usable config for the endpoint that won", async () => {
 		const d = deps();
 		const got = await connectHost("h_paired", d);
@@ -89,6 +109,21 @@ describe("connectHost", () => {
 		await connectHost("h_paired", d);
 
 		expect(d.saveEndpoints).toHaveBeenCalledWith("h_paired", [lan, manual]);
+	});
+
+	// The pairing's own name must survive a connect that an IP won: the IP is
+	// what a DHCP lease change kills, and the name is how the phone finds the
+	// machine afterwards.
+	it("keeps the machine's LAN name when one of its IPs wins the race", async () => {
+		const named: Endpoint = { kind: "lan", host: "studio.local", port: 3011, secure: false };
+		const d = deps({
+			findHost: vi.fn(async () => host({ endpoints: [named, lan] })),
+			refreshEndpoints: vi.fn(async () => [lan]),
+		});
+
+		await connectHost("h_paired", d);
+
+		expect(d.saveEndpoints).toHaveBeenCalledWith("h_paired", [lan, named]);
 	});
 
 	// A quick tunnel takes ~34s to restart and settle, and the daemon advertises
@@ -159,5 +194,152 @@ describe("connectHost", () => {
 		const got = await connectHost("h_paired", d);
 
 		expect(got.ok).toBe(true);
+	});
+});
+
+describe("connectHost with device tokens", () => {
+	const token = "aod_" + "a".repeat(64);
+	const deps = (saved: Host, over: Record<string, unknown> = {}) => ({
+		findHost: vi.fn(async () => saved),
+		race: vi.fn(async () => ({ ok: true as const, endpoint: lan, hostId: "h_paired" })),
+		refreshEndpoints: vi.fn(async (_config: { password: string }) => [lan, tunnel]),
+		saveEndpoints: vi.fn(async () => {}),
+		adoptIdentity: vi.fn(async () => {}),
+		touch: vi.fn(async () => {}),
+		pair: vi.fn(async (): Promise<import("./deviceToken").PairDeviceResult> => ({ kind: "paired", token, credential: "password" })),
+		saveToken: vi.fn(async () => {}),
+		...over,
+	});
+
+	it("swaps a saved pairing password for this phone's own token and keeps the password", async () => {
+		const d = deps(host());
+		const got = await connectHost("h_paired", d);
+
+		expect(d.pair).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ password: "pw", hostId: "h_paired" }));
+		expect(d.saveToken).toHaveBeenCalledExactlyOnceWith("h_paired", token, "pw");
+		expect(got.ok && got.config.password).toBe(token);
+		expect(d.refreshEndpoints).toHaveBeenCalledWith(expect.objectContaining({ password: token }));
+	});
+
+	it.each([["unsupported"], ["unauthorized"], ["offline"]] as const)("keeps the password when the swap answers %s", async (kind) => {
+		const d = deps(host(), { pair: vi.fn(async () => ({ kind })) });
+		const got = await connectHost("h_paired", d);
+		expect(d.saveToken).not.toHaveBeenCalled();
+		expect(got.ok && got.config.password).toBe("pw");
+		// A refused password is not sent again for the refresh.
+		expect(d.refreshEndpoints).toHaveBeenCalledTimes(kind === "unauthorized" ? 0 : 1);
+	});
+
+	it("leaves a device token and an account token alone", async () => {
+		for (const saved of [host({ token }), host({ token: "a".repeat(64), accountUserId: "user-a" })]) {
+			const d = deps(saved);
+			const got = await connectHost("h_paired", d);
+			expect(d.pair).not.toHaveBeenCalled();
+			expect(d.saveToken).not.toHaveBeenCalled();
+			expect(got.ok && got.config.password).toBe(saved.token);
+		}
+	});
+
+	const refused = (code: string | undefined) => Object.assign(new Error("endpoint refresh returned 401"), { status: 401, code });
+	const refreshRefusing = (code: string | undefined) => vi.fn(async (config: { password: string }) => {
+		if (config.password === token) throw refused(code);
+		return [lan, tunnel];
+	});
+
+	it("falls back to the kept password on a machine that no longer knows device tokens", async () => {
+		const d = deps(host({ token, fallbackToken: "pw" }), {
+			refreshEndpoints: refreshRefusing("BAD_PASSWORD"),
+			pair: vi.fn(async () => ({ kind: "unsupported" as const })),
+		});
+		const got = await connectHost("h_paired", d);
+		expect(d.saveToken).toHaveBeenCalledExactlyOnceWith("h_paired", "pw");
+		expect(got.ok && got.config.password).toBe("pw");
+		expect(d.refreshEndpoints.mock.calls.map(([config]) => config.password)).toEqual([token, "pw"]);
+		expect(d.saveEndpoints).toHaveBeenCalledOnce();
+	});
+
+	it("keeps the device token when the machine refuses the kept password too", async () => {
+		const d = deps(host({ token, fallbackToken: "pw" }), { refreshEndpoints: vi.fn(async () => { throw refused("BAD_PASSWORD"); }) });
+		const got = await connectHost("h_paired", d);
+		expect(d.saveToken).not.toHaveBeenCalled();
+		expect(got.ok && got.config.password).toBe(token);
+	});
+
+	it.each([["removed this phone", "DEVICE_REVOKED"], ["sent no error code", undefined]])("does not use the kept password when the machine %s", async (_name, code) => {
+		const d = deps(host({ token, fallbackToken: "pw" }), { refreshEndpoints: refreshRefusing(code) });
+		const got = await connectHost("h_paired", d);
+		expect(d.saveToken).not.toHaveBeenCalled();
+		expect(d.pair).not.toHaveBeenCalled();
+		expect(d.refreshEndpoints).toHaveBeenCalledOnce();
+		expect(got.ok && got.config.password).toBe(token);
+	});
+
+	it("keeps the token when the refresh fails for another reason", async () => {
+		for (const failure of [Object.assign(new Error("endpoint refresh returned 503"), { status: 503 }), new TypeError("Network request failed")]) {
+			const d = deps(host({ token, fallbackToken: "pw" }), { refreshEndpoints: vi.fn(async () => { throw failure; }) });
+			const got = await connectHost("h_paired", d);
+			expect(d.saveToken).not.toHaveBeenCalled();
+			expect(got.ok && got.config.password).toBe(token);
+		}
+	});
+
+	it("reports a fallback to the kept password that lands after the connection was handed back", async () => {
+		vi.useFakeTimers();
+		try {
+			const d = deps(host({ token, fallbackToken: "pw" }), {
+				refreshEndpoints: vi.fn(async (config: { password: string }) => {
+					await new Promise((resolve) => setTimeout(resolve, 1_500));
+					if (config.password === token) throw refused("BAD_PASSWORD");
+					return [lan, tunnel];
+				}),
+				pair: vi.fn(async () => ({ kind: "unsupported" as const })),
+			});
+			const connecting = connectHost("h_paired", { ...d, refreshWaitMs: 1_000 });
+			await vi.advanceTimersByTimeAsync(1_000);
+			const got = await connecting;
+			expect(got.ok && got.config.password).toBe(token);
+			const repair = got.ok ? got.credentialRepair : undefined;
+			expect(repair).toBeDefined();
+			await vi.advanceTimersByTimeAsync(3_000);
+			await expect(repair).resolves.toBe(true);
+			expect(d.saveToken).toHaveBeenCalledExactlyOnceWith("h_paired", "pw");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("reports no repair when a late refresh simply succeeds", async () => {
+		vi.useFakeTimers();
+		try {
+			const d = deps(host({ token, fallbackToken: "pw" }), {
+				refreshEndpoints: vi.fn(() => new Promise<Endpoint[]>((resolve) => setTimeout(() => resolve([lan]), 1_500))),
+			});
+			const connecting = connectHost("h_paired", { ...d, refreshWaitMs: 1_000 });
+			await vi.advanceTimersByTimeAsync(1_000);
+			const got = await connecting;
+			await vi.advanceTimersByTimeAsync(1_000);
+			await expect(got.ok ? got.credentialRepair : undefined).resolves.toBe(false);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("saves the refresh only against the endpoint revision it merged into", async () => {
+		let revision = 0;
+		const d = deps(host({ token, fallbackToken: "pw" }), {
+			endpointRevision: () => revision,
+			refreshEndpoints: vi.fn(async () => { revision += 1; return [lan]; }),
+		});
+		await connectHost("h_paired", d);
+		expect(d.saveEndpoints).toHaveBeenCalledExactlyOnceWith("h_paired", [lan, tunnel], 0);
+	});
+
+	it("makes no extra request for a working token with a kept password", async () => {
+		const d = deps(host({ token, fallbackToken: "pw" }));
+		const got = await connectHost("h_paired", d);
+		expect(d.refreshEndpoints).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ password: token }));
+		expect(d.pair).not.toHaveBeenCalled();
+		expect(d.saveToken).not.toHaveBeenCalled();
+		expect(got.ok && got.config.password).toBe(token);
 	});
 });

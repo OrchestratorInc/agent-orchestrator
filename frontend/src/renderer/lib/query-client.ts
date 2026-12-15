@@ -1,6 +1,12 @@
-import { QueryClient } from "@tanstack/react-query";
+import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
+import { patchMutationObserverForActivity } from "./mutation-observer-activity-fix";
+import { captureRendererException } from "./telemetry";
+
+patchMutationObserverForActivity();
 
 export const queryClient = new QueryClient({
+	queryCache: new QueryCache({ onError: (error) => { void captureRendererException(error, { operation: "query" }); } }),
+	mutationCache: new MutationCache({ onError: (error) => { void captureRendererException(error, { operation: "mutation" }); } }),
 	defaultOptions: {
 		queries: {
 			staleTime: 10_000,

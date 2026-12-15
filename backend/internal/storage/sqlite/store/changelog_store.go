@@ -3,10 +3,10 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -14,7 +14,7 @@ import (
 func (s *Store) EventsAfter(ctx context.Context, after int64, limit int) ([]cdc.Event, error) {
 	rows, err := s.qr.ReadChangeLogAfter(ctx, gen.ReadChangeLogAfterParams{Seq: after, Limit: int64(limit)})
 	if err != nil {
-		return nil, fmt.Errorf("read change_log after %d: %w", after, err)
+		return nil, errors.Errorf("read change_log after %d: %w", after, err)
 	}
 	events := make([]cdc.Event, 0, len(rows))
 	for _, r := range rows {
@@ -27,7 +27,7 @@ func (s *Store) EventsAfter(ctx context.Context, after int64, limit int) ([]cdc.
 func (s *Store) LatestSeq(ctx context.Context) (int64, error) {
 	seq, err := s.qr.MaxChangeLogSeq(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("max change_log seq: %w", err)
+		return 0, errors.Errorf("max change_log seq: %w", err)
 	}
 	return seq, nil
 }
@@ -42,7 +42,7 @@ func (s *Store) PruneChangeLogBefore(ctx context.Context, before time.Time, limi
 		Limit:     limit,
 	})
 	if err != nil {
-		return 0, fmt.Errorf("prune change_log before %s: %w", before.UTC().Format(time.RFC3339), err)
+		return 0, errors.Errorf("prune change_log before %s: %w", before.UTC().Format(time.RFC3339), err)
 	}
 	return n, nil
 }
@@ -57,7 +57,7 @@ func (s *Store) PruneChangeLogToMaxRows(ctx context.Context, maxRows, limit int6
 		MaxRows:    maxRows,
 	})
 	if err != nil {
-		return 0, fmt.Errorf("prune change_log to %d rows: %w", maxRows, err)
+		return 0, errors.Errorf("prune change_log to %d rows: %w", maxRows, err)
 	}
 	return n, nil
 }

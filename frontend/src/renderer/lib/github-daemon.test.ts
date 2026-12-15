@@ -1,8 +1,10 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GitHubDaemonError, isGitHubAuthInvalidError, listGitHubRepos } from "./github-daemon";
 
 vi.mock("./api-client", () => ({
 	getApiBaseUrl: () => "http://127.0.0.1:3002",
+	reportingFetch: (input: Request) => fetch(input),
 }));
 
 describe("GitHub daemon client", () => {

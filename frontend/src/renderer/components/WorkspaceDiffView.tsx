@@ -12,7 +12,7 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { Check, LoaderCircle, Plus, Send as SendIcon, type LucideIcon } from "lucide-react";
+import { Check, LoaderCircle, Plus, Send as SendIcon, type AppIcon } from "@/components/app-icons";
 import type { FileAnnotationTarget } from "../../shared/file-annotations";
 import {
 	type WorkspaceCompareMode,
@@ -29,6 +29,7 @@ import type { DiffRun } from "../lib/diff-highlight";
 import { Button } from "./ui/button";
 import { ImageDiffView } from "./ImageDiffView";
 import "./chat/code-theme.css";
+import { primaryModifierPrefix } from "../lib/platform";
 
 type WorkspaceFileStatus = WorkspaceFileSummary["status"];
 
@@ -54,6 +55,13 @@ export type FileAnnotationModel = {
 	cancel: (target?: ActiveFileAnnotationTarget) => void;
 	/** Sends the comment on `target` (`text` is that box's local draft), or every written comment when no target is given. */
 	submit: (target?: ActiveFileAnnotationTarget, text?: string) => Promise<void>;
+	/**
+	 * Keeps the comment on `target` to send later with the others, and closes its
+	 * box. Present where comments wait to be sent together (an artifact's); the
+	 * box then offers Add comment (Enter), with Send to agent (Cmd/Ctrl+Enter),
+	 * which sends that comment straight away, beside it; Esc closes it.
+	 */
+	add?: (target: ActiveFileAnnotationTarget, text: string) => void;
 };
 
 /** Closes every open box that `match` picks out, leaving comments elsewhere alone. */
@@ -62,7 +70,12 @@ export function cancelFileAnnotations(annotation: FileAnnotationModel, match: (t
 }
 
 export function fileAnnotationKey(target: ActiveFileAnnotationTarget): string {
-	return [target.surface ?? "", target.scope ?? "", target.side, target.line ?? "", target.path, target.quote ?? ""].join("\u0000");
+	return [target.surface ?? "", target.scope ?? "", target.side, target.line ?? "", target.path, target.quote ?? "", target.element ?? ""].join("\u0000");
+}
+
+/** A box on part of a rendered file: selected text, or a picked element with no text. */
+export function isPickedTarget(target: ActiveFileAnnotationTarget): boolean {
+	return target.quote != null || target.element != null;
 }
 
 // Split (old | new) view only means something when both sides have content to
@@ -259,6 +272,9 @@ function DiffView({
 	truncated?: boolean;
 	wrap: boolean;
 }) {
+	// @tanstack/react-virtual's useVirtualizer mutates its returned instance in place;
+	// React Compiler would otherwise memoize virtualizer.getVirtualItems() to an empty list.
+	"use no memo";
 	const { t } = useTranslation();
 	const containerRef = useRef<HTMLDivElement>(null);
 	const [hasSelection, setHasSelection] = useState(false);
@@ -363,8 +379,8 @@ function DiffView({
 const HunkBand = memo(function HunkBand({ row }: { row: DiffRow }) {
 	return (
 		<div className="flex select-none items-baseline gap-2 bg-surface-faint px-2.5 py-0.75 text-passive">
-			<span className="shrink-0 text-passive/70">{row.text}</span>
-			{row.section ? <span className="min-w-0 truncate text-passive/90">{row.section}</span> : null}
+			<span className="shrink-0 text-passive">{row.text}</span>
+			{row.section ? <span className="min-w-0 truncate text-passive">{row.section}</span> : null}
 		</div>
 	);
 });
@@ -400,7 +416,7 @@ function DiffRowContentInner({ annotation, index, path, previousPath, row, runs,
 					t={t}
 					target={lineAnnotationTarget(path, previousPath, row, index)}
 				/>
-				<span className="w-9 shrink-0 select-none border-r border-border/50 bg-terminal px-1.5 text-right text-passive/70 tabular-nums">
+				<span className="w-9 shrink-0 select-none border-r border-border/50 bg-terminal px-1.5 text-right text-passive tabular-nums">
 					{row.newNo ?? row.oldNo ?? ""}
 				</span>
 				<span
@@ -593,7 +609,7 @@ function SplitSide({
 					target={target}
 				/>
 			) : null}
-			<span className="w-9 shrink-0 select-none border-r border-border/50 bg-terminal px-1.5 text-right text-passive/70 tabular-nums">
+			<span className="w-9 shrink-0 select-none border-r border-border/50 bg-terminal px-1.5 text-right text-passive tabular-nums">
 				{lineNo ?? ""}
 			</span>
 			<span className="min-w-0 whitespace-pre-wrap break-all px-1.5">{renderDiffRuns(runs, row.kind === "add")}</span>
@@ -666,7 +682,7 @@ export function LineFeedbackButtonControl({
 			aria-label={label}
 			aria-expanded={expanded || undefined}
 			className={cn(
-				"z-20 size-6 rounded-sm border-primary/70 shadow-md shadow-black/30 active:translate-y-0 active:scale-100",
+				"z-20 size-6 rounded-sm border-primary/70 shadow-md shadow-black/30",
 				gutter
 					? "relative size-5"
 					: "absolute inset-y-0 left-6 my-auto opacity-0 transition-opacity focus-visible:opacity-100 group-hover/line:opacity-100",
@@ -680,7 +696,7 @@ export function LineFeedbackButtonControl({
 			type="button"
 			variant="primary"
 		>
-			<Plus className="size-4" aria-hidden="true" />
+			<Plus className="size-icon-md" aria-hidden="true" />
 		</Button>
 	);
 }
@@ -738,7 +754,7 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 	}, [fitHeight, target]);
 	const side = target.side === "file" ? "" : t(target.side === "old" ? "files.oldSide" : "files.newSide");
 	const targetLabel =
-		target.quote != null
+		isPickedTarget(target)
 			? t("files.selectionFeedbackTarget", { file: target.path })
 			: target.side === "file"
 			? t("files.fileFeedbackTarget", { file: target.path })
@@ -760,6 +776,11 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 		annotation.setDraft(target, text);
 		void annotation.submit();
 	};
+	const add = annotation.add;
+	const addComment = () => {
+		if (!add || !text.trim() || sending || sent) return;
+		add(target, text);
+	};
 
 	return (
 		<div className="p-2 font-sans">
@@ -773,7 +794,7 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 				<textarea
 					aria-label={t("files.feedbackLabel", { target: targetLabel })}
 					className={cn(
-						"board-scrollbar block min-h-7 w-full resize-none border-0 bg-transparent py-1 text-[13px] leading-5 text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-60",
+						"board-scrollbar block min-h-7 w-full resize-none border-0 bg-transparent py-1 text-control leading-5 text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-60",
 						// Empty, a placeholder that wraps in a narrow column is clipped rather
 						// than growing a scrollbar in a one-line box.
 						text ? "overflow-y-auto" : "overflow-hidden",
@@ -800,6 +821,11 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 						if (event.key === "Escape") {
 							event.preventDefault();
 							annotation.cancel(target);
+						} else if (add && event.key === "Enter" && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) {
+							// Enter keeps the comment with the others; Cmd/Ctrl+Enter sends it now.
+							event.preventDefault();
+							if (event.metaKey || event.ctrlKey) submit();
+							else addComment();
 						} else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
 							event.preventDefault();
 							submitAll();
@@ -823,28 +849,42 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 				) : null}
 				<div className="mt-1 flex items-center justify-end gap-1">
 					{/* Truncates rather than squeezing the buttons in a narrow split column. */}
-					<span className="mr-auto min-w-0 truncate text-caption text-passive">{writtenCount > 1 ? t("files.feedbackShortcutAll") : t("files.feedbackShortcut")}</span>
+					<span className="mr-auto min-w-0 truncate text-caption text-passive">{add ? t("artifactComments.local.shortcut", { mod: primaryModifierPrefix() }) : writtenCount > 1 ? t("files.feedbackShortcutAll") : t("files.feedbackShortcut")}</span>
+					{/* Where comments wait to be sent together, Esc cancels: no Cancel button. */}
+					{add ? null : (
 					<Button
-						className="px-2 text-xs text-muted-foreground hover:text-foreground"
+						className="px-2"
 						disabled={sending}
 						onClick={() => annotation.cancel(target)}
 						size="sm"
 						type="button"
-						variant="ghost"
+						variant="quiet"
 					>
 						{t("files.cancelFeedback")}
 					</Button>
-					<Button
-						aria-label={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
-						className="text-muted-foreground hover:text-foreground disabled:opacity-100"
-						disabled={!text.trim() || sending || sent}
-						size="icon-sm"
-						title={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
-						type="submit"
-						variant="ghost"
-					>
-						{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : sent ? <Check aria-hidden="true" className="text-success" /> : <SendIcon aria-hidden="true" className={cn(!text.trim() && "opacity-50")} />}
-					</Button>
+					)}
+					{add ? (
+						<>
+							<Button className="px-2" disabled={!text.trim() || sending || sent} size="sm" type="submit" variant="quiet">
+								{t("artifactComments.local.send")}
+							</Button>
+							<Button className="px-2" disabled={!text.trim() || sending || sent} onClick={addComment} size="sm" type="button" variant="primary">
+								{t("artifactComments.local.add")}
+							</Button>
+						</>
+					) : (
+						<Button
+							aria-label={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
+							className="disabled:opacity-100"
+							disabled={!text.trim() || sending || sent}
+							size="icon-sm"
+							title={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
+							type="submit"
+							variant="quiet"
+						>
+							{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : sent ? <Check aria-hidden="true" className="text-success" /> : <SendIcon aria-hidden="true" className={cn(!text.trim() && "opacity-50")} />}
+						</Button>
+					)}
 				</div>
 			</form>
 		</div>
@@ -866,10 +906,10 @@ export function FileAnnotationSendBar({ annotation, className, surface }: { anno
 			<span className="mr-auto min-w-0 truncate text-xs text-muted-foreground" role="status">
 				{annotation.status === "error" ? <span className="text-error">{annotation.error}</span> : sent ? t("files.feedbackSent") : null}
 			</span>
-			<Button className="px-2 text-xs text-muted-foreground hover:bg-error/10 hover:text-error focus-visible:text-error active:bg-error/15 dark:hover:bg-error/10" disabled={sending || sent} onClick={() => annotation.cancel()} size="sm" type="button" variant="ghost">
+			<Button className="px-2" disabled={sending || sent} onClick={() => annotation.cancel()} size="sm" type="button" variant="destructive-ghost">
 				{t("files.discardFeedback")}
 			</Button>
-			<Button className="px-2 text-xs" disabled={sending || sent} onClick={() => void annotation.submit()} size="sm" type="button" variant="primary">
+			<Button className="px-2" disabled={sending || sent} onClick={() => void annotation.submit()} size="sm" type="button" variant="primary">
 				{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : sent ? <Check aria-hidden="true" /> : <SendIcon aria-hidden="true" />}
 				{t("files.sendAllFeedback", { count: written.length })}
 			</Button>
@@ -909,6 +949,7 @@ export function PanelMessage({ action, children, compact = false }: { action?: R
 				"grid place-items-center text-center text-xs text-muted-foreground",
 				compact ? "min-h-16 p-3" : "min-h-[180px] p-6",
 			)}
+			data-telemetry-zone="files.message"
 		>
 			<div className="flex max-w-sm flex-col items-center gap-3">
 				<p>{children}</p>
@@ -923,7 +964,7 @@ export function PanelMessage({ action, children, compact = false }: { action?: R
  * way out, a little above the middle of the space it fills (where the eye
  * lands), so it reads as a state of the pane rather than a stray line at its top.
  */
-export function EmptyMessage({ icon: Icon, title, action }: { icon: LucideIcon; title: ReactNode; action?: ReactNode }) {
+export function EmptyMessage({ icon: Icon, title, action }: { icon: AppIcon; title: ReactNode; action?: ReactNode }) {
 	return (
 		<div className="flex min-h-[180px] flex-1 flex-col items-center justify-center gap-3 p-6 pb-[15vh] text-center" data-testid="empty-message">
 			<span aria-hidden="true" className="flex size-10 items-center justify-center rounded-lg bg-interactive-hover text-muted-foreground">
@@ -935,10 +976,10 @@ export function EmptyMessage({ icon: Icon, title, action }: { icon: LucideIcon; 
 	);
 }
 
-export function RetryButton({ onClick }: { onClick: () => void }) {
+export function RetryButton({ onClick, disabled = false }: { onClick: () => void; disabled?: boolean }) {
 	const { t } = useTranslation();
 	return (
-		<Button onClick={onClick} size="sm" type="button" variant="outline">
+		<Button disabled={disabled} onClick={onClick} size="sm" type="button" variant="secondary">
 			{t("files.retry")}
 		</Button>
 	);

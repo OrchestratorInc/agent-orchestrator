@@ -20,6 +20,7 @@ export function CenterPanelShell({
 	children,
 	titlebarAlign = true,
 	notifications = false,
+	topbar = true,
 }: {
 	/** Extra classes on the outer frame. */
 	className?: string;
@@ -28,6 +29,8 @@ export function CenterPanelShell({
 	titlebarAlign?: boolean;
 	/** Workspace pages opt in; utility and settings pages keep quiet chrome. */
 	notifications?: boolean;
+	/** False for a page with no top bar: the panel grows into the band above it. */
+	topbar?: boolean;
 }) {
 	const isSidebarOpen = useUiStore(sidebarOccupiesLayout);
 	const isFullScreen = useWindowFullScreen();
@@ -36,12 +39,25 @@ export function CenterPanelShell({
 	const align = titlebarAlign && isMac;
 	const titlebarClearance = align && !isSidebarOpen;
 	const linuxTitlebarClearance = titlebarAlign && isLinux && !isSidebarOpen;
+	// With the sidebar closed the traffic lights and nav cluster float over the
+	// panel's top-left corner, so the band stays even when the page has no bar.
+	const reservesTopbarBand = topbar || titlebarClearance;
+	const floatingTopbar = align;
+	const bare = floatingTopbar && !reservesTopbarBand;
+	const floatingFrame = floatingTopbar;
+	// Tabs are pills on every macOS panel, whatever its band, so no frame can
+	// draw them in the other platforms' flat strip.
+	const pillTabs = align;
 
 	return (
 		<div
 			className={cn(
 				"center-panel-shell",
 				align && "center-panel-shell--mac",
+				// The top bar floats on the window chrome; the panel starts below it.
+				floatingFrame && "center-panel-shell--floating-topbar",
+				bare && "center-panel-shell--bare",
+				pillTabs && "center-panel-shell--tab-pills",
 				titlebarClearance && "center-panel-shell--titlebar-clearance",
 				titlebarClearance && isFullScreen && "center-panel-shell--titlebar-clearance-fullscreen",
 				linuxTitlebarClearance && "center-panel-shell--titlebar-clearance-linux",

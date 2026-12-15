@@ -1,9 +1,11 @@
+import { apiErrorException } from "../../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { useSettings } from "../../hooks/useSettings";
-import { deleteAccountRemoteHost, listAccountRemoteHosts } from "../../lib/account-remote-hosts";
-import { apiClient, apiErrorMessage } from "../../lib/api-client";
+import { deleteAccountRemoteHost, listAccountRemoteHosts, setAccountHostCloudSessions } from "../../lib/account-remote-hosts";
+import { apiClient } from "../../lib/api-client";
 import { useCloudSession } from "../../lib/cloud-session";
 import { linkThisComputer } from "../../lib/link-this-computer";
 import { Switch } from "../ui/switch";
@@ -11,23 +13,26 @@ import { fetchMobileStatus, mobileStatusQueryKey, mobileStatusRefetchInterval, t
 import { InstallCloudflared } from "./InstallCloudflared";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { UseTailscaleRow } from "./UseTailscaleSection";
 
 type MobileStatus = Awaited<ReturnType<typeof fetchMobileStatus>>;
 
 async function disableRemoteAccess() {
 	const stopped = await apiClient.POST("/api/v1/mobile/disable");
 	// Disable can report an error after the listener has already stopped.
-	if (stopped.error && (await fetchMobileStatus()).enabled) throw new Error(apiErrorMessage(stopped.error));
+	if (stopped.error && (await fetchMobileStatus()).enabled) throw apiErrorException(stopped.error);
 }
 
 /** Puts remote access back the way it was before a turn-on that did not link this computer. */
 async function restoreRemoteAccess(before: MobileStatus) {
-	if (!before.enabled) return disableRemoteAccess();
+	if (!before.enabled) await disableRemoteAccess();
 	// Remote access that was already on stays on. A LAN-only bridge loses the
 	// tunnel again but keeps its password, so a paired phone stays paired.
-	if (!before.noPublicTunnel) return;
-	const restored = await apiClient.POST("/api/v1/mobile/enable-lan-only");
-	if (restored.error) throw new Error(apiErrorMessage(restored.error));
+	if (before.enabled ? !before.noPublicTunnel : !before.useTailscale) return;
+	const restored = before.useTailscale
+		? await apiClient.POST("/api/v1/mobile/tailscale", { body: { enabled: true } })
+		: await apiClient.POST("/api/v1/mobile/enable-lan-only");
+	if (restored.error) throw apiErrorException(restored.error);
 }
 
 /**
@@ -47,6 +52,8 @@ export function ThisComputerAccess() {
 	const [pending, setPending] = useState<boolean | null>(null);
 	const [needsConnector, setNeedsConnector] = useState(false);
 	const [error, setError] = useState("");
+	const [cloudSessionsPending, setCloudSessionsPending] = useState<boolean | null>(null);
+	const [cloudSessionsError, setCloudSessionsError] = useState("");
 
 	const usable = Boolean(cloudBaseUrl && accountId);
 	const status = useQuery({
@@ -58,7 +65,7 @@ export function ThisComputerAccess() {
 	const accountHosts = useQuery({
 		queryKey: accountHostsKey,
 		// Only what this row shows: the cache never holds other hosts' tokens.
-		queryFn: async () => (await listAccountRemoteHosts(cloudBaseUrl)).map(({ hostId, label }) => ({ hostId, label })),
+		queryFn: async () => (await listAccountRemoteHosts(cloudBaseUrl)).map(({ hostId, label, cloudSessions }) => ({ hostId, label, cloudSessions })),
 		enabled: usable,
 	});
 
@@ -66,7 +73,7 @@ export function ThisComputerAccess() {
 
 	const current = status.data;
 	const record = current ? accountHosts.data?.find((host) => host.hostId === current.hostId) : undefined;
-	const on = Boolean(current?.enabled && !current.noPublicTunnel && record);
+	const on = Boolean(current?.enabled && (current.useTailscale || !current.noPublicTunnel) && record);
 	const loaded = current !== undefined && accountHosts.data !== undefined;
 	const loadError = [status.error, accountHosts.error].find((cause) => cause instanceof Error)?.message ?? "";
 
@@ -83,8 +90,15 @@ export function ThisComputerAccess() {
 			// while the link runs leaves remote access on, not a LAN-only computer.
 			if (!before.enabled) {
 				const started = await apiClient.POST("/api/v1/mobile/enable");
-				if (started.error || !started.data) throw new Error(apiErrorMessage(started.error));
+				if (started.error || !started.data) throw apiErrorException(started.error);
 				password = started.data.password ?? "";
+			}
+			if (before.useTailscale) {
+				const tailnet = (await apiClient.POST("/api/v1/mobile/tailscale", { body: { enabled: true } })).data?.securePairing;
+				if (!tailnet?.active) throw new AoError("TAILSCALE_NOT_RUNNING", t("mobile.useTailscale.stopped"));
+				({ hostId, added } = await linkThisComputer(cloudBaseUrl, accountId, before.hostId ?? "", password, { url: `https://${tailnet.host}` }));
+				shared = true;
+				return;
 			}
 			// remote-access then moves the tunnel to the fixed address the link gave this computer. When
 			// AO Cloud cannot give it one, it is listed at the quick tunnel's address below, as before.
@@ -92,7 +106,7 @@ export function ThisComputerAccess() {
 				() => ({ hostId: "", added: false }),
 			));
 			const access = await apiClient.POST("/api/v1/mobile/remote-access");
-			if (access.error) throw new Error(apiErrorMessage(access.error));
+			if (access.error) throw apiErrorException(access.error);
 			const ready = await waitForTunnel(t("remote.shareThisComputerTimeout"));
 			if (!ready) {
 				setNeedsConnector(true);
@@ -121,6 +135,7 @@ export function ThisComputerAccess() {
 		setPending(next);
 		setNeedsConnector(false);
 		setError("");
+		setCloudSessionsError("");
 		void (next ? turnOn() : turnOff(current.hostId ?? ""))
 			.catch((cause: unknown) => setError(cause instanceof Error && cause.message ? cause.message : t("remote.shareThisComputerFailed")))
 			.finally(async () => {
@@ -133,12 +148,24 @@ export function ThisComputerAccess() {
 			});
 	};
 
+	const changeCloudSessions = (hostId: string, next: boolean) => {
+		setCloudSessionsPending(next);
+		setCloudSessionsError("");
+		void setAccountHostCloudSessions(cloudBaseUrl, hostId, next)
+			.catch(() => setCloudSessionsError(t("remote.cloudSessionsFailed")))
+			.finally(async () => {
+				await queryClient.invalidateQueries({ queryKey: accountHostsKey });
+				setCloudSessionsPending(null);
+			});
+	};
+
 	// Linked but not reachable: still starting, or the connector has failed.
-	const unreachable = on && current !== undefined && !tunnelUrl(current);
+	const unreachable = on && current !== undefined && !current.useTailscale && !tunnelUrl(current);
 	const tunnelError = unreachable ? current?.tunnel?.lastError ?? "" : "";
 	let description = t("remote.shareThisComputerDescription");
 	if (pending === true || (unreachable && !tunnelError)) description = t("remote.shareThisComputerStarting");
-	else if (on && record) description = t("remote.shareThisComputerOn", { name: record.label });
+	else if (on && record) description = t(current?.useTailscale ? "remote.shareThisComputerOnTailscale" : "remote.shareThisComputerOn", { name: record.label });
+	else if (current?.useTailscale) description = t("remote.shareThisComputerDescriptionTailscale", "Devices signed in to your account can open this computer through Tailscale.");
 	const shownError = error || tunnelError || loadError;
 
 	return (
@@ -165,6 +192,25 @@ export function ThisComputerAccess() {
 					onCheckedChange={change}
 				/>
 			</SettingsRow>
+			{on && record && typeof record.cloudSessions === "boolean" ? (
+				<SettingsRow
+					label={t("remote.cloudSessions")}
+					description={
+						<>
+							<span className="block">{t("remote.cloudSessionsDescription")}</span>
+							{cloudSessionsError ? <span className="mt-1 block text-error" role="alert">{cloudSessionsError}</span> : null}
+						</>
+					}
+				>
+					<Switch
+						aria-label={t("remote.cloudSessions")}
+						checked={cloudSessionsPending ?? record.cloudSessions}
+						disabled={cloudSessionsPending !== null || pending !== null}
+						onCheckedChange={(next) => changeCloudSessions(record.hostId, next)}
+					/>
+				</SettingsRow>
+			) : null}
+			<UseTailscaleRow />
 		</SettingsSection>
 	);
 }
