@@ -29,6 +29,7 @@ import (
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 // APIDeps bundles every service the API layer's controllers depend on.
@@ -42,15 +43,17 @@ type APIDeps struct {
 	// SessionStatesQuit sends ao.sessions.state_snapshot and the open
 	// ao.sessions.state_rollup for a desktop quit, or for a close to the menu
 	// bar when hidden is true. Nil sends nothing.
-	SessionStatesQuit  func(ctx context.Context, method string, hidden bool)
-	Awake              controllers.AwakeService
-	Agents             controllers.AgentCatalog
-	CodexAccounts      controllers.CodexAccountService
-	AgentAccounts      controllers.AgentAccountService
-	Projects           projectsvc.Manager
-	Sessions           controllers.SessionService
-	SessionMoves       controllers.SessionMover
-	ArtifactVersions   controllers.ArtifactVersionService
+	SessionStatesQuit func(ctx context.Context, method string, hidden bool)
+	Awake             controllers.AwakeService
+	Agents            controllers.AgentCatalog
+	CodexAccounts     controllers.CodexAccountService
+	AgentAccounts     controllers.AgentAccountService
+	Projects          projectsvc.Manager
+	Sessions          controllers.SessionService
+	SessionMoves      controllers.SessionMover
+	ArtifactVersions  controllers.ArtifactVersionService
+	// ShareLinks is the session service's record of published artifact links.
+	ShareLinks         *sessionartifacts.ShareLinks
 	Automations        controllers.AutomationService
 	DesktopWorkspaces  controllers.DesktopWorkspaceService
 	Activity           controllers.ActivityRecorder
@@ -292,6 +295,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			ArtifactVersions:         deps.ArtifactVersions,
 			Canvas:                   canvas.NewStore(cfg.DataDir),
 			Snapshots:                artifactSnapshots(cfg.DataDir),
+			ShareLinks:               deps.ShareLinks,
 			ShellPreviewCapabilities: deps.ShellPreviewCapabilities,
 			AgentBrowser:             agentBrowserURL(cfg.AgentBrowserURL),
 			AgentBrowserToken:        cfg.AgentBrowserToken,
