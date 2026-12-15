@@ -170,6 +170,35 @@ func TestSend_SteerIdleStartsOneNormalChatTurn(t *testing.T) {
 	}
 }
 
+// A queued steer-or-send, from an agent that cannot take guidance mid-turn or
+// from a queue held after a usage limit, is reported as queued without saying
+// why, instead of claiming no turn was active.
+func TestSend_SteerBusyAgentWithoutSteeringQueues(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "")
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/internal/") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"outcome":"sent","turnId":"turn-2","state":"queued","duplicate":false}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"send", "--session", "demo-1", "--steer", "--client-message-id", "handle-1", "--message", "next")
+	if err != nil {
+		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+	}
+	want := "Message queued as the agent's next turn with delivery handle handle-1; it is delivered when the agent can take it."
+	if !strings.Contains(out, want) || strings.Contains(out, "No active turn") || strings.Contains(out, "mid-turn") {
+		t.Fatalf("output = %q", out)
+	}
+}
+
 func TestSend_SteerStateChangeRaceUsesOneAtomicRequest(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "")
 	clearCallerEnv(t)
