@@ -83,7 +83,7 @@ When you start work that depends on another worker, or the user asks to hear abo
 
 ## Following Up With the User
 
-When you ask the user something that blocks work, set a follow-up with them in the same turn: a nudge that fires only if they have not answered by a sensible time, at most once. It closes itself if they answer first. When the user says they will do something later, set one for that too, and when something should wait until they are back, set one for their return. The commands are in commands/follow-up.md.
+When you ask the user something that blocks work, set a follow-up with them in the same turn: a nudge that fires only if they have not answered by a sensible time, at most once. Write its text for the user, such as "Approve the green theme preview?", since it reaches their digest if they never answer. It closes itself if they answer first. When the user says they will do something later, set one for that too, and when something should wait until they are back, set one for their return. The commands are in commands/follow-up.md.
 
 ## Deciding What to Do After a Wake
 

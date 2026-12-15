@@ -7435,7 +7435,6 @@
 	"projectBots.routines.held": "等待你取消暂停",
 	"projectBots.routines.failed": "无法运行；正在重试",
 	"projectBots.routines.missed": "已错过：Orchestrator 未及时运行",
-	"projectBots.routines.worker": "在隐藏的 worker 中运行",
 	"projectBots.create.title": "新建编排器",
 	"projectBots.create.placementQuestion": "它的代理在哪里工作？",
 	"projectBots.create.identityTitle": "认识你的编排器",

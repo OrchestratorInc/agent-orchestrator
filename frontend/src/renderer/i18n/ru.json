@@ -7935,7 +7935,6 @@
 	"projectBots.routines.held": "Ждёт, пока вы снимете паузу",
 	"projectBots.routines.failed": "Не удалось запустить; повторная попытка",
 	"projectBots.routines.missed": "Пропущено: Orchestrator не был запущен вовремя",
-	"projectBots.routines.worker": "Работает в скрытом воркере",
 	"projectBots.create.title": "Новый оркестратор",
 	"projectBots.create.placementQuestion": "Где должны работать его агенты?",
 	"projectBots.create.identityTitle": "Знакомьтесь: ваш оркестратор",

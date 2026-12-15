@@ -7433,7 +7433,6 @@
 	"projectBots.routines.held": "Waiting until you unpause",
 	"projectBots.routines.failed": "Couldn't run; trying again",
 	"projectBots.routines.missed": "Missed: Orchestrator wasn't running in time",
-	"projectBots.routines.worker": "Runs in a hidden worker",
 	"projectBots.create.title": "New orchestrator",
 	"projectBots.create.placementQuestion": "Where should its agents work?",
 	"projectBots.create.identityTitle": "Meet your orchestrator",

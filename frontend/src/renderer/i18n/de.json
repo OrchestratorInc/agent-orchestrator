@@ -7453,7 +7453,6 @@
 	"projectBots.routines.held": "Wartet, bis du fortsetzt",
 	"projectBots.routines.failed": "Konnte nicht laufen; neuer Versuch",
 	"projectBots.routines.missed": "Verpasst: Orchestrator lief nicht rechtzeitig",
-	"projectBots.routines.worker": "Läuft in einem verborgenen Worker",
 	"projectBots.create.title": "Neuer Orchestrator",
 	"projectBots.create.placementQuestion": "Wo sollen seine Agents arbeiten?",
 	"projectBots.create.identityTitle": "Lerne deinen Orchestrator kennen",

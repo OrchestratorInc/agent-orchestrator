@@ -105,7 +105,6 @@ func (f *Filter) trigger(ctx context.Context, event domain.OrchestratorEvent) (r
 			t.Why = "Routine run " + p.Name + " ran too long and is being stopped."
 		} else {
 			t.Why = "Routine run " + p.Name + " is waiting for an approval or an answer."
-			t.Facts = []string{"Routine run " + p.Name + " needs an approval or an answer."}
 		}
 	case domain.OrchestratorEventUnpaused:
 		var p domain.UnpausedPayload

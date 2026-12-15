@@ -169,7 +169,6 @@ function RoutinesSection() {
 								{routine.scheduleText}
 								{routine.nextRunAt ? ` · ${t("projectBots.routines.next", { time: routineTimeText(routine.nextRunAt) })}` : null}
 							</span>
-							{routine.runAs === "worker" ? <span className="text-xs text-muted-foreground">{t("projectBots.routines.worker")}</span> : null}
 							{last ? <span className={cn("text-xs", routine.lastResult === "missed" || routine.lastResult === "failed" ? "text-warning" : "text-muted-foreground")}>{last}</span> : null}
 						</li>
 					);

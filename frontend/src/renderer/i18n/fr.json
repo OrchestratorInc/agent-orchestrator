@@ -7698,7 +7698,6 @@
 	"projectBots.routines.held": "En attente de la reprise",
 	"projectBots.routines.failed": "Échec ; nouvel essai",
 	"projectBots.routines.missed": "Manquée : Orchestrator ne tournait pas à temps",
-	"projectBots.routines.worker": "S'exécute dans un worker masqué",
 	"projectBots.create.title": "Nouvel orchestrateur",
 	"projectBots.create.placementQuestion": "Où ses agents doivent-ils travailler ?",
 	"projectBots.create.identityTitle": "Voici votre orchestrateur",

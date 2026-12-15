@@ -58,6 +58,9 @@ characters.
 - `watch --user --state <event>`: wakes you when the event happens, such as
   `user_returned` to raise something once the user is back.
 - `--about` names the notification, question or digest item it follows up on.
+- Write the text of a follow-up with the user for the user, such as "Approve
+  the green theme preview?": if they never answer, it goes to their digest as
+  "Still waiting on you: <text>".
 
 A wake from a follow-up with the user still ends with one outcome
 (`ao wake done`), and a tell still passes the ping cap, quiet window and pause
