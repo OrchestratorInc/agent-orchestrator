@@ -11,7 +11,7 @@ Follow the ao-rules skill. Start the Cloud work only after the user confirms the
 ## 1. Gather
 1. Find the session (`<host>/<id>`). Read its last 20 turns (`session_read` with `limit` 20), its PRs (`pr_status`) and its `projectId` and `branch` (`session_get`).
 2. Cloud sees only what is committed and pushed, and Orchestrator doesn't show uncommitted edits. Ask the user: "Ask <session> to commit and push all its work first, so Cloud gets it?" and wait for the answer. On yes, ask the session to commit and push all its work and to reply with the commit it pushed, and wait for its reply, as ao-orchestrator "Send" and "The reply" do for an orchestrator. Go on when its reply says the push worked and names the commit. Its reply says the push failed or names no commit: stop, tell the user what the session said, and go on only after they say yes to leaving that work behind. If the user says no to pushing, hand off from what is pushed, or the default branch, and say that uncommitted and unpushed work stays on the computer. Write the brief only after this step, so it names the branch as pushed.
-3. Find the Cloud project for the same repo: `project_list` without `host`. Pick the one whose name matches the computer's project, and ask the user to confirm it is the same repo. None: stop and tell the user to add the repo in Orchestrator Cloud first.
+3. Find the Cloud project for the same repo: `project_list` without `host`. Pick the one whose name matches the computer's project, and ask the user to confirm it is the same repo. No name matches, or the user says it isn't the same repo: list the Cloud projects and ask which one uses that repo. None of them: stop and tell the user to add the repo in Orchestrator Cloud first.
 
 ## 2. Brief
 ```
