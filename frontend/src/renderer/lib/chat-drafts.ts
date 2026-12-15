@@ -873,7 +873,7 @@ function isFileReference(value: unknown): value is ChatFileReference {
 function isElicitationDraftValue(value: unknown): value is ElicitationDraftValue {
 	return (
 		typeof value === "string" ||
-		typeof value === "number" ||
+		(typeof value === "number" && Number.isFinite(value)) ||
 		typeof value === "boolean" ||
 		(Array.isArray(value) && value.every((item) => typeof item === "string"))
 	);
@@ -886,6 +886,14 @@ function isElicitationDraft(value: unknown): value is ChatElicitationDraft {
 	if (!Number.isSafeInteger(draft.activeQuestion) || (draft.activeQuestion ?? -1) < 0) return false;
 	if (!draft.values || typeof draft.values !== "object" || Array.isArray(draft.values)) return false;
 	return Object.values(draft.values).every(isElicitationDraftValue);
+}
+
+function sanitizeElicitationDraftMap(value: unknown): Record<string, ChatElicitationDraft> | undefined {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+	const entries = Object.entries(value).filter(
+		([key, entry]) => key.length > 0 && isElicitationDraft(entry) && entry.requestId === key,
+	);
+	return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
 function isElicitationDraftMap(value: unknown): value is Record<string, ChatElicitationDraft> {
@@ -977,10 +985,21 @@ export function loadChatSessionDraft(
 		"incarnation" in parsed &&
 		(parsed as { incarnation?: unknown }).incarnation !== scope.incarnation
 	) return { ok: false, draft: empty };
- if (parsed && typeof parsed === "object" && "schemaVersion" in parsed && parsed.schemaVersion === 2) parsed = { ...parsed, schemaVersion: CHAT_DRAFT_SCHEMA_VERSION };
- return {
-  ok: true,
-  draft: isChatSessionDraft(parsed, scope) ? parsed : empty,
+	if (parsed && typeof parsed === "object") {
+		const normalized: Record<string, unknown> = { ...(parsed as Record<string, unknown>) };
+		if (normalized.schemaVersion === 2) {
+			normalized.schemaVersion = CHAT_DRAFT_SCHEMA_VERSION;
+		}
+		if (normalized.elicitations !== undefined) {
+			const sanitized = sanitizeElicitationDraftMap(normalized.elicitations);
+			if (sanitized) normalized.elicitations = sanitized;
+			else delete normalized.elicitations;
+		}
+		parsed = normalized;
+	}
+	return {
+		ok: true,
+		draft: isChatSessionDraft(parsed, scope) ? parsed : empty,
 	};
 }
 
@@ -1795,23 +1814,18 @@ export function readChatElicitationDraft(
 
 export function writeChatElicitationDraft(
 	scope: ChatDraftScopeInput,
-	elicitation: ChatElicitationDraft | undefined,
+	elicitation: ChatElicitationDraft,
 	storage: DraftStorage | undefined = rendererStorage(),
 ): DraftWriteResult {
 	return mutateDraft(
 		scope,
-		(draft) => {
-			const next = { ...draft };
-			if (elicitation) {
-				next.elicitations = {
-					...draft.elicitations,
-					[elicitation.requestId]: elicitation,
-				};
-			} else {
-				delete next.elicitations;
-			}
-			return next;
-		},
+		(draft) => ({
+			...draft,
+			elicitations: {
+				...draft.elicitations,
+				[elicitation.requestId]: elicitation,
+			},
+		}),
 		storage,
 	);
 }
