@@ -4901,6 +4901,22 @@ describe("agent browser runtime", () => {
 		expect(openSessionLink).toHaveBeenCalledTimes(1);
 	});
 
+	it("keeps a session link in the first tab the agent opens, from before its page loads", async () => {
+		const openSessionLink = vi.fn();
+		const preventDefault = vi.fn();
+		const { emit, host, invoke, views } = setupTabHost(undefined, false, async (viewIndex, url) => {
+			if (!url.includes("/open/session/")) return;
+			(views[viewIndex]!.listeners.get("will-navigate") as (event: { preventDefault(): void }, url: string) => void)({ preventDefault }, "ao-app://sessions/proj-1/sess-2");
+		}, undefined, undefined, { openSessionLink });
+		const { viewId } = (await invoke("browser:ensure", "sess-1", false)) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 0, y: 0, width: 400, height: 300 }, visible: true });
+
+		await host.execute("sess-1", "tab-new", { url: "https://orchestrator.inc/open/session/proj-1/sess-2" });
+
+		expect(preventDefault).toHaveBeenCalledOnce();
+		expect(openSessionLink).not.toHaveBeenCalled();
+	});
+
 	it("keeps the panel's address bar on the person's tab while the agent's new tab loads behind it", async () => {
 		const { host, sent } = setupTabHost();
 		await host.execute("sess-1", "open", { url: "http://localhost:3000" });

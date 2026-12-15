@@ -2011,9 +2011,10 @@ export function createBrowserViewHost(
     session: BrowserSessionEntry,
     url?: string,
     preview = false,
+    forAgent = false,
   ): Promise<BrowserTabsState> => {
     if (!options.agentBrowserRuntime) {
-      await openTab(session, url, true, "opened", false, preview);
+      await openTab(session, url, true, "opened", false, preview, forAgent);
       return listTabs(session);
     }
     return queueNativeOperation(session, async () => {
@@ -2027,7 +2028,7 @@ export function createBrowserViewHost(
       // tab. Creating it directly also keeps a first tab from racing the
       // bootstrap page agent-browser makes when it connects to zero targets.
       // A preview tab is the agent's (openTab): its next command acts there.
-      await openTab(session, url, true, "opened", false, preview);
+      await openTab(session, url, true, "opened", false, preview, forAgent);
       session.nativeActiveTabId = undefined;
       session.snapshotDeltaBaseline = undefined;
       options.agentBrowserRuntime!.reconcileTargets(session.sessionId);
