@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH, parseBrowserAnnotationMessage, utf8Length, type BrowserAnnotationContext } from "../../../shared/browser/browser-annotations";
-import { addPreviewComment, agentPageURL, previewCommentLabel, previewCommentMessages, previewComments, removePreviewComments, removeSentPreviewComments, updatePreviewComment } from "./previewComments";
+import { addPreviewComment, agentPageURL, previewCommentLabel, previewCommentMessages, previewCommentSummary, previewComments, removePreviewComments, removeSentPreviewComments, updatePreviewComment } from "./previewComments";
 
 function context(url: string, overrides: Partial<BrowserAnnotationContext> = {}): BrowserAnnotationContext {
 	return {
@@ -98,7 +98,7 @@ describe("agentPageURL", () => {
 	const files = { url: "http://192.168.1.4:3011/api/v1/sessions/s%201/preview/files/site/index.html", source: "file" as const };
 	it("turns a preview-files route into the workspace path", () => {
 		expect(agentPageURL("http://192.168.1.4:3011/api/v1/sessions/s%201/preview/files/site/about%20us.html#team", files)).toBe("site/about us.html#team");
-		expect(agentPageURL("http://192.168.1.4:3011/api/v1/sessions/s%201/preview/artifacts/r.html", { ...files, url: "http://192.168.1.4:3011/api/v1/sessions/s%201/preview/artifacts/index.html", source: "artifact" })).toBe("r.html");
+		expect(agentPageURL("http://192.168.1.4:3011/api/v1/sessions/s%201/preview/artifacts/r.html", { ...files, url: "http://192.168.1.4:3011/api/v1/sessions/s%201/preview/artifacts/index.html", source: "artifact" })).toBe("r.html (session artifact)");
 	});
 	it("leaves pages elsewhere as they are", () => {
 		expect(agentPageURL("https://example.com/", files)).toBe("https://example.com/");
@@ -130,5 +130,24 @@ describe("previewCommentLabel", () => {
 	it("names the element and its text", () => {
 		expect(previewCommentLabel(context("http://app/", { ariaLabel: "Save changes" }))).toBe("Button · “Save changes”");
 		expect(previewCommentLabel(context("http://app/", { tag: "div", visibleText: undefined }))).toBe("Box");
+	});
+
+	it("ends a long name with an ellipsis", () => {
+		expect(previewCommentLabel(context("http://app/", { visibleText: `Add   ${"x".repeat(60)}` }))).toBe(`Button · “Add ${"x".repeat(35)}…”`);
+	});
+});
+
+describe("previewCommentSummary", () => {
+	const comment = (url: string, body: string, title = "Checkout") => ({ id: body, context: context(url, { title }), body, createdAt: "" });
+
+	it("numbers comments as their markers are, naming pages only when there are several", () => {
+		expect(previewCommentSummary([comment("http://app/", "Green"), comment("http://app/#top", "Bigger")])).toBe("1. Button · “Save”: Green\n2. Button · “Save”: Bigger");
+		expect(previewCommentSummary([comment("http://app/", "Green"), comment("http://app/about", "Bigger", "About"), comment("http://app/", "Round")]))
+			.toBe("Checkout\n1. Button · “Save”: Green\n2. Button · “Save”: Round\n\nAbout\n1. Button · “Save”: Bigger");
+	});
+
+	it("names pages that share a title by their address", () => {
+		expect(previewCommentSummary([comment("http://app/a", "Green"), comment("http://app/b", "Bigger")], (url) => url.slice(11)))
+			.toBe("a\n1. Button · “Save”: Green\n\nb\n1. Button · “Save”: Bigger");
 	});
 });
