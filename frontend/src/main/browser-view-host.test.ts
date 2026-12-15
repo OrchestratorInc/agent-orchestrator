@@ -8132,7 +8132,7 @@ describe("browser view host credential fills", () => {
 		});
 		await page.host.execute("sess-1", "tabs");
 		page.setCurrentURL(`${ORIGIN}/login`);
-		return { ...page, item, inserted, runtime };
+		return { ...page, item, inserted, runtime, filler };
 	}
 
 	it("types the secret over CDP, never through the agent-browser process, and returns a mask", async () => {
@@ -8335,6 +8335,81 @@ describe("browser view host credential fills", () => {
 			host.execute("sess-1", "fill-secret", { ref: "e2", itemId: item.id, field: "password" }),
 		).rejects.toMatchObject({ code: "BROWSER_VAULT_UNAVAILABLE" });
 		expect(inserted).toEqual([]);
+	});
+
+	it("keeps vault protections after __destroy-session retains a visible page and clears them on destroy", async () => {
+		const { emit, filler, host, invoke, item, debuggerSendCommand } = await setupVaultHost({
+			get: { value: PASSWORD },
+			snapshot: { snapshot: `- textbox "Password": ${PASSWORD} [ref=e2]`, refs: {} },
+		});
+		const nav = await invoke("browser:ensure", "sess-1");
+		emit("browser:setBounds", 1, {
+			viewId: nav.viewId,
+			revision: 1,
+			rect: { x: 24, y: 32, width: 640, height: 420 },
+			visible: true,
+		});
+		await host.execute("sess-1", "fill-secret", {
+			ref: "e2",
+			itemId: item.id,
+			field: "password",
+			projectId: "proj",
+			approvedOrigin: ORIGIN,
+		});
+
+		await expect(host.execute("sess-1", "__destroy-session")).resolves.toEqual({ destroyed: false });
+
+		const original = debuggerSendCommand.getMockImplementation()!;
+		debuggerSendCommand.mockImplementation(async (method, params) =>
+			method === "Runtime.evaluate" && String(params?.expression).includes("ao-vault:revealed")
+				? { result: { value: true } }
+				: original(method, params),
+		);
+
+		const value = await host.execute("sess-1", "get", { property: "value", ref: "e2" });
+		const snapshot = await host.execute("sess-1", "snapshot", {});
+		expect(JSON.stringify([value, snapshot])).not.toContain(PASSWORD);
+		await expect(host.execute("sess-1", "screenshot", {})).rejects.toMatchObject({ code: "BROWSER_SECRET_ON_SCREEN" });
+		await expect(
+			host.execute("sess-1", "wait", { selector: 'input[type=password][value^="a"]', timeoutMs: 50 }),
+		).rejects.toMatchObject({ code: "BROWSER_SECRET_FIELD_LOCKED" });
+
+		emit("browser:destroy", 1, nav.viewId);
+		expect(filler.scrub("sess-1", { value: PASSWORD })).toEqual({ value: PASSWORD });
+	});
+
+	it("clears vault records when a retained session's last tab closes or a hidden session is destroyed", async () => {
+		const { emit, filler, host, invoke, item } = await setupVaultHost({});
+		const nav = await invoke("browser:ensure", "sess-1");
+		emit("browser:setBounds", 1, {
+			viewId: nav.viewId,
+			revision: 1,
+			rect: { x: 24, y: 32, width: 640, height: 420 },
+			visible: true,
+		});
+		await host.execute("sess-1", "fill-secret", {
+			ref: "e2",
+			itemId: item.id,
+			field: "password",
+			projectId: "proj",
+			approvedOrigin: ORIGIN,
+		});
+		await expect(host.execute("sess-1", "__destroy-session")).resolves.toEqual({ destroyed: false });
+		expect(JSON.stringify(filler.scrub("sess-1", { value: PASSWORD }))).not.toContain(PASSWORD);
+
+		await invoke("browser:closeTab", { viewId: nav.viewId, tabId: "t1" });
+		expect(filler.scrub("sess-1", { value: PASSWORD })).toEqual({ value: PASSWORD });
+
+		const hidden = await setupVaultHost({});
+		await hidden.host.execute("sess-1", "fill-secret", {
+			ref: "e2",
+			itemId: hidden.item.id,
+			field: "password",
+			projectId: "proj",
+			approvedOrigin: ORIGIN,
+		});
+		await expect(hidden.host.execute("sess-1", "__destroy-session")).resolves.toEqual({ destroyed: true });
+		expect(hidden.filler.scrub("sess-1", { value: PASSWORD })).toEqual({ value: PASSWORD });
 	});
 });
 

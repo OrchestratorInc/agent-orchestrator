@@ -162,11 +162,10 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     throw browserError("INVALID_ARGUMENT", "sessionId is required");
   if (action === "__destroy-session") {
     sessionTeardowns.set(sessionId, (sessionTeardowns.get(sessionId) ?? 0) + 1);
-    const viewId = viewIdsBySessionId.get(sessionId);
     await options.agentBrowserRuntime?.closeSession(sessionId);
-    options.credentialFiller?.forget(sessionId);
+    const viewId = viewIdsBySessionId.get(sessionId);
     const session = viewId ? getSession(viewId) : undefined;
-    if (viewId && session?.visible) {
+    if (viewId && session?.visible && session.tabs.size > 0) {
       if (session.agentIdleTimer) {
         clearTimeout(session.agentIdleTimer);
         session.agentIdleTimer = undefined;
@@ -174,6 +173,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
       return { destroyed: false };
     }
     if (viewId) destroy(viewId);
+    else options.credentialFiller?.forget(sessionId);
     return { destroyed: Boolean(viewId) };
   }
   if (action === "profile") {

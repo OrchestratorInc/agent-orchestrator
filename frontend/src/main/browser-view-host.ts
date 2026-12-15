@@ -1934,6 +1934,7 @@ export function createBrowserViewHost(
       destroyTabView(tab);
     }
     if (session.tabs.size === 0) {
+      options.credentialFiller?.forget(session.sessionId);
       session.activeTabId = "";
       session.nativeActiveTabId = undefined;
       session.snapshotDeltaBaseline = undefined;
@@ -2843,6 +2844,7 @@ export function createBrowserViewHost(
     if (options.mainWindow.isDestroyed?.()) session.devtools = undefined;
     else destroyDevTools(session);
     void options.agentBrowserRuntime?.closeSession(session.sessionId);
+    options.credentialFiller?.forget(session.sessionId);
     entries.delete(viewId);
     viewIdsBySessionId.delete(session.sessionId);
     rendererOwnersByViewId.delete(viewId);
@@ -2889,6 +2891,7 @@ export function createBrowserViewHost(
   type SavedBrowserTab = { tabId: string; url?: string; agentTab?: string; viewer?: string };
 
   const disposeSessionTabs = (session: BrowserSessionEntry): void => {
+    options.credentialFiller?.forget(session.sessionId);
     for (const entry of session.tabs.values()) {
       tabsByWebContentsId.delete(entry.view.webContents.id);
       disposeNetworkCapture(entry, "profile-switch");
