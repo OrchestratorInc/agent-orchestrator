@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Plug, Settings2 } from "@/components/app-icons";
 import { cn } from "@/lib/utils";
@@ -12,6 +13,7 @@ import { apiErrorMessage } from "../../lib/api-client";
 import { PageTopbarActions } from "../PageTopbar";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { Pressable } from "../ui/pressable";
 import { Switch } from "../ui/switch";
 import { CHAT_MENU_CLASS } from "./TurnSettingsBar";
 
@@ -59,7 +61,8 @@ function RowStateLabel({ state, error }: { state: RowState; error?: string }) {
 	);
 }
 
-export function ChatConnectorsMenu({ sessionId, hostId, agentName, servers, ownSignIn, ownToggle, onSignedIn }: {
+export function ChatConnectorsMenu({ quickDetailsContainer, sessionId, hostId, agentName, servers, ownSignIn, ownToggle, onSignedIn }: {
+	quickDetailsContainer?: HTMLDivElement | null;
 	sessionId: string;
 	hostId?: string;
 	agentName: string;
@@ -114,14 +117,32 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentName, servers, ownS
 	return (
 		<>
 		<DropdownMenu open={open} onOpenChange={setOpen}>
-			<PageTopbarActions>
+			{quickDetailsContainer ? createPortal(
 				<DropdownMenuTrigger asChild>
-					<Button type="button" variant="quiet" size="sm" aria-label={label} title={label} data-chat-connectors>
-						<Plug className={cn("size-icon-md", attention && "text-warning")} aria-hidden="true" />
-						<span className="tabular-nums">{total}</span>
-					</Button>
-				</DropdownMenuTrigger>
-			</PageTopbarActions>
+					<Pressable
+						aria-label={label}
+						data-chat-connectors=""
+						data-quick-details-row=""
+						className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=open]:bg-interactive-hover"
+					>
+						<span className="flex min-w-0 items-center gap-2">
+							<Plug aria-hidden="true" className={cn("size-icon-sm shrink-0", attention ? "text-warning" : "text-muted-foreground group-hover:text-foreground")} />
+							<span className="truncate font-medium">{t("settings.connectors")}</span>
+						</span>
+						<span className="shrink-0 text-xs tabular-nums text-muted-foreground group-hover:text-foreground">{total}</span>
+					</Pressable>
+				</DropdownMenuTrigger>,
+				quickDetailsContainer,
+			) : (
+				<PageTopbarActions>
+					<DropdownMenuTrigger asChild>
+						<Button type="button" variant="quiet" size="sm" aria-label={label} title={label} data-chat-connectors>
+							<Plug className={cn("size-icon-md", attention && "text-warning")} aria-hidden="true" />
+							<span className="tabular-nums">{total}</span>
+						</Button>
+					</DropdownMenuTrigger>
+				</PageTopbarActions>
+			)}
 			<DropdownMenuContent align="end" className={cn(CHAT_MENU_CLASS, "min-w-64 max-w-80")}>
 				<div className="flex max-h-80 flex-col overflow-y-auto">
 					{rows.length > 0 ? (

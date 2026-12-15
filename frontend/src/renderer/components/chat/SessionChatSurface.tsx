@@ -101,6 +101,7 @@ const RESUME_ON_PICKED_AGENT_PROMPT = "The previous agent hit its usage limit be
 export const SessionChatSurface = memo(function SessionChatSurface({
 	sideChatContainer,
 	onSideChatsChange,
+	connectorsContainer,
 	subagentContainer,
 	onRevealSubagents,
 	session,
@@ -182,6 +183,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	hideComposer?: boolean;
 	/** The switch to the terminal view, for states without the tab strip and its menu, and its error. */
 	interfaceSwitch?: { control: ReactNode; errorNotice?: ReactNode };
+	connectorsContainer?: HTMLDivElement | null;
 	sideChatContainer?: HTMLDivElement | null;
 	/** Whether this session has any side chat, and whether one is being created, once its list has loaded. */
 	onSideChatsChange?: (state: SideChatsState) => void;
@@ -485,8 +487,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const ownToggle = snapshot ? can(snapshot, "mcp_toggle") : false;
 	const connectorsOn = useUiStore((state) => state.developerMode);
 	const connectorsMenu = useMemo(
-		() => connectorsOn ? <ChatConnectorsMenu sessionId={session.id} hostId={hostId} agentName={connectorAgent} servers={connectorServers} ownSignIn={ownSignIn} ownToggle={ownToggle} onSignedIn={offerConnectorRestart} /> : undefined,
-		[connectorAgent, connectorServers, connectorsOn, hostId, offerConnectorRestart, ownSignIn, ownToggle, session.id],
+		() => connectorsOn ? <ChatConnectorsMenu quickDetailsContainer={connectorsContainer} sessionId={session.id} hostId={hostId} agentName={connectorAgent} servers={connectorServers} ownSignIn={ownSignIn} ownToggle={ownToggle} onSignedIn={offerConnectorRestart} /> : undefined,
+		[connectorAgent, connectorServers, connectorsContainer, connectorsOn, hostId, offerConnectorRestart, ownSignIn, ownToggle, session.id],
 	);
 	const connectorDock = <ConnectorProposalDock sessionId={session.id} hostId={hostId} asked={connectorAsk.asked} waiting={connectorAsk.waiting} restart={connectorRestart} />;
 	// A failed turn (a usage limit, an outage) holds the queue: messages wait with nothing running.
