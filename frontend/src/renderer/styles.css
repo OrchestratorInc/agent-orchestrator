@@ -4738,14 +4738,14 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 /* "Read" takes Delivered's place where it stands, holds, then goes. */
 .chat-receipt-read {
 	opacity: 0;
-	animation: chat-receipt-read 3s ease-out both;
+	animation: chat-receipt-read 1.8s ease-out both;
 }
 
 @keyframes chat-receipt-read {
 	0% {
 		opacity: 0;
 	}
-	4%,
+	7%,
 	80% {
 		opacity: 1;
 	}

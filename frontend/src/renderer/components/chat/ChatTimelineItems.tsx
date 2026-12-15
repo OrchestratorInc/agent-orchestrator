@@ -1517,7 +1517,7 @@ export const UnstartedTurns = createContext<ReadonlySet<string>>(new Set());
 /** How long "Delivered" shows at least. Short: a quick reply must not land before "Read" does. */
 const DELIVERED_MIN_MS = 300;
 /** How long "Read" takes to show and go (the chat-receipt-read animation). */
-const READ_SHOWN_MS = 3000;
+const READ_SHOWN_MS = 1800;
 
 /**
  * Under a message just sent in a chat drawn as bubbles: "Delivered" until the
