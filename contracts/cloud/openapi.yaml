@@ -2605,12 +2605,15 @@ paths:
         in it; anyone else reaches it only through a share. Repositories are
         added afterwards with POST .../repos. No session starts here: the
         orchestrator starts on POST .../orchestrator/ensure-chat. Offered when
-        offering.features lists orchestrators. A name another orchestrator of
-        the organization has, ignoring case, is refused with 409 and error
-        code orchestrator_name_taken. name, color and objective set the
+        offering.features lists orchestrators. A name another of the caller's
+        private orchestrators has, ignoring case, is refused with 409 and
+        error code orchestrator_name_taken; other people's private
+        orchestrators reserve nothing. name, color and objective set the
         identity; config may not carry identity (nor source, layout, repos or
-        the legacy coder.extraRepos), so there is one source for it and the
-        project starts with no repository (422 validation_error otherwise).
+        the legacy coder.extraRepos, in any case), so there is one source for
+        it and the project starts with no repository (422 validation_error
+        otherwise). Its creator is its owner, so config may set Setup,
+        Cleanup and rules without an organization admin.
         orchestratorId keeps the permanent id of an orchestrator that already
         has one, such as a local orchestrator moving to Cloud; without it the
         orchestrator gets a new one.
@@ -2644,9 +2647,10 @@ paths:
         null fields are kept; an empty name goes back to the project's name.
         The objective is added to the orchestrator's instructions, so only the
         owner of a private orchestrator or an organization owner or admin may
-        change it (403 admin_required). A name another orchestrator of the
-        organization has, ignoring case, is refused with 409 and error code
-        orchestrator_name_taken. Fields this version does not know, stored
+        change it (403 admin_required). A name another orchestrator the caller
+        can see has, ignoring case, is refused with 409 and error code
+        orchestrator_name_taken: among the organization's shared projects for
+        a shared one, among its owner's private ones for a private one. Fields this version does not know, stored
         in config.identity by a newer client, are kept. A stored config that
         cannot be read refuses the change with 409 project_config_unreadable
         and is left as it is. An edit is a use in Orchestrator V2, so the
@@ -2735,9 +2739,14 @@ paths:
       tags: [Projects]
       description: >-
         Remove one repository. Removing the main repository makes the next one
-        main; removing the last leaves the project with no repository, as a
-        new orchestrator starts. Same permission as adding one. Sessions
-        already running keep their checkouts.
+        main, on the branch its entry pinned; removing the last leaves a
+        private orchestrator with no repository, as a new orchestrator starts,
+        while a shared project keeps at least one (422
+        project_needs_repository). A repository a Setup or Cleanup step runs
+        in is not removed, nor the main one while it has main-repository steps
+        and others remain (422 validation_error naming the step): change Setup
+        first. Same permission as adding one. Sessions already running keep
+        their checkouts.
       responses:
         "200":
           description: The project and its repositories after the change.
@@ -4556,11 +4565,12 @@ paths:
         has. A control plane that predates files answers 400 invalid_request
         to a request that lists them.
 
-        Only a person publishes: the route accepts only a signed-in account
-        session, the bearer token of every user route. Worker, sandbox and
-        host credentials get 401, so a cloud session's agent cannot publish
-        its own files. Only the person who created the session shares its
-        files, under their own link limit: another member of the organization,
+        The route accepts only a signed-in account session, the bearer token
+        of every user route; worker, sandbox and host credentials get 401. A
+        cloud session's agent publishes its own files with
+        shareWorkerArtifact, as the person who created the session. Only the
+        person who created the session shares its files, under their own link
+        limit: another member of the organization,
         who may read them, gets 403 artifact_share_not_owner, as does anyone
         for a session with no creator on record; a guest of a shared project
         gets 404.
@@ -8166,6 +8176,107 @@ paths:
           $ref: "#/components/responses/WorkerScopeRequired"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/artifacts/share:
+    post:
+      operationId: shareWorkerArtifact
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        Publishes a committed file of the worker's own session as a private
+        share link of the person who created the session, which is what ao
+        artifact share calls. It is the link that person gets from
+        shareSessionArtifact: it counts against their link limit, and sharing
+        the file again updates the link they already have for it, from any
+        client. The link opens only for that person until they make it public
+        or share it, in the app; once they have, sharing the file again is
+        refused with 409 artifact_share_user_shared and the link keeps what it
+        serves. files lists an HTML page's
+        files, as shareSessionArtifact's files do, except that each file's
+        sha256 is its current committed version in the session: the caller
+        finds them in the page and the session's committed files. A listed
+        file the session does not hold is named in pageFiles.missing. Without
+        files, an active link keeps the files it has. 404 for a file not yet
+        synced; 403 artifact_share_not_owner for a session with no creator on
+        record. Registered only while share links are on. Requires
+        `worker:connect`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WorkerArtifactShareInput"
+      responses:
+        "200":
+          description: The link already served this file, or was updated with it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactSharePublishResult"
+        "201":
+          description: A new link serves the file.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactSharePublishResult"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/artifacts/shares:
+    get:
+      operationId: listWorkerArtifactShares
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        Lists the active share links of the worker's own session's files, of
+        the person who created the session, with who each is shared with:
+        what ao artifact shares prints. Links of the person's other files are
+        never listed. Registered only while share links are on. Requires
+        `worker:connect`.
+      responses:
+        "200":
+          description: The session's links.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerArtifactShareList"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/artifacts/shares/{shareId}:
+    parameters:
+      - name: shareId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      operationId: unpublishWorkerArtifactShare
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        Unpublishes a link of the worker's own session's files, as
+        deleteArtifactShare does for its owner: what ao artifact unshare
+        calls. 404 for a link that is not one of the session's files' active
+        links. Requires `worker:connect`.
+      responses:
+        "204":
+          description: The link was revoked.
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/worker/skills:
     get:
       operationId: getWorkerSkills
@@ -8378,6 +8489,20 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "500":
           $ref: "#/components/responses/Error"
+        "502":
+          description: >-
+            With host, the machine could not be reached (HOST_UNREACHABLE) or
+            refused the session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: With host, HOST_OFFLINE. The machine is offline; nothing was started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /api/cloud/v1/worker/children/{sessionId}:
     parameters:
       - $ref: "#/components/parameters/SessionId"
@@ -9478,6 +9603,37 @@ paths:
           $ref: "#/components/responses/BadRequest"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/hosts/{hostId}/cloud-sessions:
+    parameters:
+      - $ref: "#/components/parameters/RemoteHostId"
+    put:
+      operationId: setRemoteHostCloudSessions
+      tags: [Remote Hosts]
+      description: |
+        Turns on or off whether the account's own Cloud sessions may start
+        work on this machine with `ao spawn --host`. Off until turned on. Only
+        the account that lists the machine changes it; service keys cannot.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: ["on"]
+              properties:
+                "on":
+                  type: boolean
+      responses:
+        "204":
+          description: Saved.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          description: "`not_found`: the account does not list this machine."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/push-devices/{installId}:
     parameters:
       - $ref: "#/components/parameters/PushInstallId"
@@ -10176,6 +10332,9 @@ components:
         updatedAt:
           type: string
           format: date-time
+        cloudSessions:
+          type: boolean
+          description: Whether the account's own Cloud sessions may start work on this machine (`ao spawn --host`); absent means false.
     RemoteHostList:
       type: object
       additionalProperties: false
@@ -15439,6 +15598,22 @@ components:
         sandboxProviderConnectionId:
           type: string
           format: uuid
+        host:
+          type: string
+          maxLength: 120
+          description: >-
+            Starts the worker on one of the session creator's linked machines
+            instead, by id or name (`ao spawn --host`), in that machine's
+            project for this project's repository. Refused with 403
+            HOST_REFUSED, naming the rule, unless the session was started by
+            its creator (not by an automation, a bot or a service key) in a
+            project shared with no one else, the machine's cloudSessions is on,
+            every service key that has messaged the session can itself start
+            sessions on the machine, and the machine has exactly one project
+            for the repository; 503
+            HOST_OFFLINE when the machine is offline. The created session is
+            the machine's: it carries id, displayName, status, kind, harness,
+            projectId and branch.
         branch:
           type: string
           minLength: 1
@@ -17930,6 +18105,13 @@ components:
           description: >-
             Emails to share the link with as it is published, as
             addArtifactShareGrants does.
+        privateOnly:
+          type: boolean
+          description: >-
+            Publish only while the link stays private: when the link it would
+            update is public or shared with anyone, the route answers 409
+            artifact_share_user_shared and publishes nothing. It needs access
+            restricted and no emails (400 invalid_request otherwise).
         files:
           type: array
           maxItems: 200
@@ -18021,6 +18203,13 @@ components:
           description: >-
             Emails to share the link with as it is published, as
             addArtifactShareGrants does.
+        privateOnly:
+          type: boolean
+          description: >-
+            Publish only while the link stays private: when the link it would
+            update is public or shared with anyone, the route answers 409
+            artifact_share_user_shared and publishes nothing. It needs access
+            restricted and no emails (400 invalid_request otherwise).
         files:
           type: array
           maxItems: 200
@@ -18603,6 +18792,51 @@ components:
             type: string
             minLength: 1
             maxLength: 1024
+    WorkerArtifactShareInput:
+      type: object
+      additionalProperties: false
+      required: [path]
+      properties:
+        path:
+          type: string
+          minLength: 1
+          maxLength: 1024
+        files:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, artifactPath]
+            properties:
+              path:
+                type: string
+                minLength: 1
+                maxLength: 1024
+                description: Where the page's link serves the file, relative to the page.
+              artifactPath:
+                type: string
+                minLength: 1
+                description: The file's path in the session's artifacts.
+    WorkerArtifactShareList:
+      type: object
+      additionalProperties: false
+      required: [shares]
+      properties:
+        shares:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, share, grants]
+            properties:
+              path:
+                type: string
+                description: The session's file the link serves.
+              share:
+                $ref: "#/components/schemas/ArtifactShare"
+              grants:
+                $ref: "#/components/schemas/ArtifactShareGrantList"
     WorkerArtifactRegistrationResult:
       type: object
       additionalProperties: false
