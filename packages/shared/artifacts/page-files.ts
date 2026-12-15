@@ -62,12 +62,24 @@ function cssURLs(css: string): string[] {
  * HTML comment holds.
  */
 export function pageFileReferences(html: string): PageReference[] {
-	const markup = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<script\b[\s\S]*?<\/script\s*>/gi, "");
+	const markup = /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<([a-z][a-z0-9-]*)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+	const styleReferences: PageReference[] = [];
 	const found: PageReference[] = [];
 	const push = (...urls: string[]) => found.push(...urls.map((url) => ({ url })));
-	for (const style of markup.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi)) push(...cssURLs(style[1]));
-	for (const match of markup.matchAll(/<([a-z][a-z0-9-]*)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi)) {
+	for (let match = markup.exec(html); match; match = markup.exec(html)) {
+		if (!match[1]) continue;
 		const tag = match[1].toLowerCase();
+		if (tag === "script" || tag === "style") {
+			const close = tag === "script" ? /<\/script\s*>/gi : /<\/style\s*>/gi;
+			close.lastIndex = markup.lastIndex;
+			const end = close.exec(html);
+			if (!end) break;
+			if (tag === "style") {
+				for (const url of cssURLs(html.slice(markup.lastIndex, end.index))) styleReferences.push({ url });
+			}
+			markup.lastIndex = close.lastIndex;
+			if (tag === "script") continue;
+		}
 		const attrs = attributes(match[2]);
 		const add = (name: string) => {
 			const value = attrs.get(name);
@@ -106,7 +118,7 @@ export function pageFileReferences(html: string): PageReference[] {
 		const style = attrs.get("style");
 		if (style) push(...cssURLs(style));
 	}
-	return found;
+	return styleReferences.concat(found);
 }
 
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
