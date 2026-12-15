@@ -1,7 +1,7 @@
 import * as Linking from "expo-linking";
 import { useRouter } from "expo-router";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { Pressable, StyleSheet, Text, View, useWindowDimensions, type ViewInstance } from "react-native";
 import { useIsFocused } from "expo-router/react-navigation";
 import { WebView } from "react-native-webview";
 import { AppSymbol } from "../AppSymbol";
@@ -204,7 +204,7 @@ export const RenderFrame = memo(function RenderFrame({ render }: { render: Rende
 	// Held through an app switch: the frame stays as it is instead of folding to
 	// its title and loading its page again on return.
 	const { available, cloud } = useRenderSource(render.path, attempt);
-	const frame = useRef<View>(null);
+	const frame = useRef<ViewInstance>(null);
 	const { height: viewportHeight } = useWindowDimensions();
 	const [width, setWidth] = useState<number>();
 	const [contentHeight, setContentHeight] = useState<number>();

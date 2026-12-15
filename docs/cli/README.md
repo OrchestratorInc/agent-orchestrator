@@ -75,7 +75,7 @@ This is the only time the secret is shown. Revoke it with `ao token revoke notes
 | --- | --- |
 | `read` | Look: sessions, their history, PRs and reviews, projects, automations, agents, accounts, settings and reports. |
 | `operate` | Also run work: start, message, steer, interrupt, restore, rename, fork, switch and kill sessions; answer their questions and approvals; claim and merge PRs and resolve review threads; start and cancel reviews; add a project; create and edit automations and run one now. |
-| `manage` | Also change setup and delete: project settings, removing a project, deleting sessions, deleting automations, machine settings, the default account and moving a session to another account. |
+| `manage` | Also change setup and delete: project settings (including the orchestrator agent that `ensure-chat` would save when it replaces an orchestrator that cannot run in Chat; an `operate` token gets `ORCHESTRATOR_REPLACE_NEEDS_MANAGE` instead), removing a project, deleting sessions, deleting automations, machine settings, the default account and moving a session to another account. |
 
 A token limited to projects is refused for any call that names another
 project, and for calls that reach every project at once: listing all projects,

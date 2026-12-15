@@ -1,5 +1,5 @@
 diff --git a/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/ScreenStackHeaderConfig.kt b/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/ScreenStackHeaderConfig.kt
-index f9648bc..6b0a8c2 100644
+index a64725b..33d45be 100644
 --- a/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/ScreenStackHeaderConfig.kt
 +++ b/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/ScreenStackHeaderConfig.kt
 @@ -7,6 +7,7 @@ import android.text.TextUtils
@@ -10,7 +10,7 @@ index f9648bc..6b0a8c2 100644
  import android.widget.ImageView
  import android.widget.TextView
  import androidx.appcompat.app.ActionBar
-@@ -228,11 +229,29 @@ class ScreenStackHeaderConfig(
+@@ -233,6 +234,24 @@ class ScreenStackHeaderConfig(
              return null
          }
  
@@ -34,14 +34,17 @@ index f9648bc..6b0a8c2 100644
 +
      fun onUpdate() {
          val stack = screenStack
-         val isTop = stack == null || stack.topScreen == parent
+         // A screen that is not in a stack has nothing to configure a header for, and
+@@ -243,7 +262,7 @@ class ScreenStackHeaderConfig(
+         }
+         val isTop = stack.topScreen == parent
  
 -        if (!isAttachedToWindow || !isTop || isDestroyed) {
 +        if (!isAttachedToWindow || !isTop || isDestroyed || isInRemovedSubtree) {
              return
          }
  
-@@ -399,7 +418,7 @@ class ScreenStackHeaderConfig(
+@@ -420,7 +439,7 @@ class ScreenStackHeaderConfig(
      }
  
      private fun maybeUpdate() {
@@ -50,30 +53,16 @@ index f9648bc..6b0a8c2 100644
              onUpdate()
          }
      }
-diff --git a/node_modules/react-native-screens/ios/tabs/host/RNSTabBarController.mm b/node_modules/react-native-screens/ios/tabs/host/RNSTabBarController.mm
-index 481a9e6..f355270 100644
---- a/node_modules/react-native-screens/ios/tabs/host/RNSTabBarController.mm
-+++ b/node_modules/react-native-screens/ios/tabs/host/RNSTabBarController.mm
-@@ -447,6 +447,22 @@ - (BOOL)tabBarController:(UITabBarController *)tabBarController
-   return YES;
- }
+diff --git a/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/gamma/tabs/container/TabsContainer.kt b/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/gamma/tabs/container/TabsContainer.kt
+index 70ae54d..c01316c 100644
+--- a/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/gamma/tabs/container/TabsContainer.kt
++++ b/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/gamma/tabs/container/TabsContainer.kt
+@@ -494,6 +494,8 @@ class TabsContainer internal constructor(
+     }
  
-+#if !TARGET_OS_TV
-+// iOS 18 bridges view-controller tabs to `UITab` and asks this method first.
-+// A tab iOS 26 sets apart (the search role's item) was selected despite
-+// `preventNativeSelection`, then sent back by JS, so the view-controller check
-+// is routed through here too; with this implemented UIKit skips that one.
-+- (BOOL)tabBarController:(UITabBarController *)tabBarController shouldSelectTab:(UITab *)tab API_AVAILABLE(ios(18.0))
-+{
-+  UIViewController *viewController = tab.viewController;
-+  if (![viewController isKindOfClass:RNSTabsScreenViewController.class] &&
-+      ![viewController isKindOfClass:UINavigationController.class]) {
-+    return YES;
-+  }
-+  return [self tabBarController:tabBarController shouldSelectViewController:viewController];
-+}
-+#endif // !TARGET_OS_TV
-+
- - (void)tabBarController:(UITabBarController *)tabBarController
-     didSelectViewController:(UIViewController *)viewController
- {
+     private fun updateBottomNavigationViewAppearanceIfNeeded() {
++        // A posted flush can run before the first tab is selected or after the tabs are gone.
++        if (getFragmentForScreenKey(navState.selectedScreenKey) == null) return
+         if (invalidationFlags.isNavigationMenuAppearanceInvalidated) {
+             invalidationFlags.isNavigationMenuAppearanceInvalidated = false
+             updateBottomNavigationViewAppearance()

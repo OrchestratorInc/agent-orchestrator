@@ -2,7 +2,7 @@
 	"expo": {
 		"name": "Orchestrator",
 		"slug": "ao-mobile",
-		"version": "2.5.0",
+		"version": "2.6.0",
 		"runtimeVersion": {
 			"policy": "fingerprint"
 		},
@@ -110,10 +110,8 @@
 				"expo-build-properties",
 				{
 					"android": {
-						"usesCleartextTraffic": true
-					},
-					"ios": {
-						"enableSceneSupport": true
+						"usesCleartextTraffic": true,
+						"enableMinifyInReleaseBuilds": false
 					}
 				}
 			],

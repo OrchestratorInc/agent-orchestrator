@@ -383,6 +383,8 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 			repo: project.repo || undefined,
 			folderMissing: project.folderMissing,
 			autoSpawnPauses: project.autoSpawnPauses,
+			...(project.rootManaged ? { rootManaged: true } : {}),
+			identity: project.identity,
 			orchestratorAgent: project.orchestratorAgent ? toAgentProvider(project.orchestratorAgent) : undefined,
 			sessions: sessions
 				.filter((session) => session.projectId === project.id)
@@ -464,6 +466,8 @@ function toRemoteWorkspaces(
 		repo: project.repo || undefined,
 		folderMissing: project.folderMissing,
 		autoSpawnPauses: project.autoSpawnPauses,
+		...(project.rootManaged ? { rootManaged: true } : {}),
+		identity: project.identity,
 		orchestratorAgent: project.orchestratorAgent ? toAgentProvider(project.orchestratorAgent) : undefined,
 		sessions: sessions.filter((session) => session.projectId === project.id).map((session) => ({
 			...toWorkspaceSession(session, project, botHomes),
@@ -802,6 +806,9 @@ export function toCloudWorkspace(project: CloudCpProject, sessions: CloudCpSessi
 			}
 			: {}),
 		...(project.standaloneAgent ? { standaloneAgent: true } : {}),
+		// How Orchestrator V2 shows the project's orchestrator, from a control
+		// plane that offers orchestrators.
+		...(project.identity && !project.standaloneAgent ? { identity: project.identity } : {}),
 		...(project.repositoryUrl && !project.standaloneAgent ? { repo: project.repositoryUrl } : {}),
 		// Cloud projects run in control-plane sandboxes; there is no local folder.
 		path: "",
