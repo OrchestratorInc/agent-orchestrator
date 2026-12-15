@@ -679,3 +679,33 @@ func TestReviewCommandChangesNothingWhenMarkerCannotBeWritten(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewCommandKeepsRefreshedOAuthAndDropsItOnHostLogout(t *testing.T) {
+	host := piHost(t, map[string]string{"auth.json": `{"p":{"type":"oauth","access":"a1","refresh":"r1"}}`})
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "auth.json")
+	refreshed := `{"p":{"type":"oauth","access":"a2","refresh":"r2"}}`
+	if err := os.WriteFile(dst, []byte(refreshed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(dst); string(got) != refreshed {
+		t.Fatalf("refreshed credential replaced by stale host copy: %s", got)
+	}
+	if err := os.WriteFile(filepath.Join(host, "auth.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dst); !os.IsNotExist(err) {
+		t.Fatalf("refreshed inherited login survived host logout: %v", err)
+	}
+}
