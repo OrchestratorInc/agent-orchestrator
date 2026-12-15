@@ -2,7 +2,6 @@
 package pi
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	_ "embed"
@@ -422,14 +421,25 @@ func syncAuth(ctx context.Context, hostPath, dstPath string, prev map[string]str
 		return nil, err
 	}
 	for name, want := range prev {
-		if _, still := host[name]; !still && entryHash(local[name]) == want {
+		if _, still := host[name]; still {
+			continue
+		}
+		// An OAuth entry Pi refreshed in the reviewer copy is still the
+		// inherited login, so it goes when the host logs out.
+		if cur, has := local[name]; has && (entryHash(cur) == want || isOAuthEntry(cur)) {
 			delete(local, name)
 		}
 	}
 	inherited := map[string]string{}
 	for name, raw := range host {
+		hostHash := entryHash(raw)
+		inherited[name] = hostHash
+		// Keep the reviewer's refreshed OAuth credential while the host entry is
+		// unchanged: the host copy may hold a spent single-use refresh token.
+		if cur, has := local[name]; has && prev[name] == hostHash && entryHash(cur) != hostHash && isOAuthEntry(cur) {
+			continue
+		}
 		local[name] = raw
-		inherited[name] = entryHash(raw)
 	}
 	if len(local) == 0 {
 		if rmErr := os.Remove(dstPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
@@ -464,13 +474,22 @@ func readAuthEntries(ctx context.Context, path string) (map[string]json.RawMessa
 	return entries, nil
 }
 
+// entryHash hashes an entry in the form json.Marshal stores it (compacted,
+// HTML-escaped), so source and stored copies hash alike.
 func entryHash(raw json.RawMessage) string {
 	if raw == nil {
 		return ""
 	}
-	var buf bytes.Buffer
-	if json.Compact(&buf, raw) != nil {
+	stored, err := json.Marshal(raw)
+	if err != nil {
 		return contentHash(raw)
 	}
-	return contentHash(buf.Bytes())
+	return contentHash(stored)
+}
+
+func isOAuthEntry(raw json.RawMessage) bool {
+	var e struct {
+		Type string `json:"type"`
+	}
+	return json.Unmarshal(raw, &e) == nil && strings.EqualFold(strings.TrimSpace(e.Type), "oauth")
 }
