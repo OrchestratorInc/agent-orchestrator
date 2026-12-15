@@ -1,3 +1,4 @@
+import { Image as ExpoImage } from "expo-image";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -519,7 +520,7 @@ function StripPreview({ backend, sessionId, artifact, failed, visible, versionOf
 	const picture = useVerifiedFor(backend, sourceKey(wanted)) ? wanted : undefined;
 	const verified = useVerifiedOnMount(backend);
 	const previewing = verified && !wanted && hasContentThumbnail(artifact) && !failed;
-	if (picture) return <Image accessibilityIgnoresInvertColors source={imageSourceForPlatform(picture)} resizeMode="cover" onError={() => onFailed(artifact.path, artifact.updatedAt)} style={StyleSheet.absoluteFill} />;
+	if (picture) return <ExpoImage accessibilityIgnoresInvertColors source={picture} contentFit="cover" cachePolicy="memory-disk" recyclingKey={picture.uri} onError={() => onFailed(artifact.path, artifact.updatedAt)} style={StyleSheet.absoluteFill} />;
 	if (previewing) return <ArtifactThumbnail backend={backend} sessionId={sessionId} artifact={artifact} visible={visible} versionOf={versionOf} onFailed={() => onFailed(artifact.path, artifact.updatedAt)} />;
 	return <Feather name={visual.icon} size={18} color={visual.color} />;
 }
