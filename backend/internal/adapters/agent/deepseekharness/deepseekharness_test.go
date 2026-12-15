@@ -298,7 +298,7 @@ records:
       token: tok-account
       issuer: https://platform.deepseek.com
 `,
-			want: ports.AgentAuthStatusAuthorized,
+			want: ports.AgentAuthStatusConfigured,
 		},
 		{
 			name: "account login grant without a token",

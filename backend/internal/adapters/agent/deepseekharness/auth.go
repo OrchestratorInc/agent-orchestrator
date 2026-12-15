@@ -75,7 +75,7 @@ func deepseekStoredAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool,
 		return ports.AgentAuthStatusUnknown, false, err
 	}
 	status, method, ok, err := deepseekCredentialsStatus(path)
-	if status == ports.AgentAuthStatusAuthorized {
+	if status.HasCredential() {
 		ports.RecordAuthEvidence(ctx, authprobe.FileSource(path).WithMethod(method))
 	}
 	return status, ok, err
@@ -131,7 +131,9 @@ func deepseekCredentialsStatus(path string) (ports.AgentAuthStatus, domain.Agent
 		return ports.AgentAuthStatusAuthorized, domain.AgentAccountMethodAPIKey, true, nil
 	}
 	if accountGrantHasToken(store) {
-		return ports.AgentAuthStatusAuthorized, domain.AgentAccountMethodAccount, true, nil
+		// A stored grant is local evidence only; the port reserves
+		// Authorized for a provider round-trip.
+		return ports.AgentAuthStatusConfigured, domain.AgentAccountMethodAccount, true, nil
 	}
 	return ports.AgentAuthStatusUnknown, "", false, nil
 }
