@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect } from "react";
+import { type DragEvent, type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { botChatItems } from "../../lib/bot-chat";
 import { sessionReadKey, useSessionReadStore } from "../../stores/session-read-store";
@@ -72,6 +72,8 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 			<TurnActionsCopyOnly.Provider value>
 				<BubbleReplies.Provider value={style === "bubbles"}>
 					<HideLiveStartup.Provider value={hideStartup}>
+						{/* Text here can be selected, but nothing is picked up and dragged: not a selection, a link or a worker's card. A row made to be dragged, such as a queued message, still is. */}
+						<div className="contents" data-testid="bot-chat-no-drag" onDragStart={keepInPlace}>
 						{home.cloud ? (
 							// An orchestrator in Orchestrator Cloud: the Cloud chat, changed the same way.
 							<CloudSessionChatSurface key={home.id} session={home} {...chat} />
@@ -87,10 +89,16 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 								onSideChatsChange={onSideChatsChange}
 							/>
 						)}
+						</div>
 					</HideLiveStartup.Provider>
 				</BubbleReplies.Provider>
 			</TurnActionsCopyOnly.Provider>
 			</ChatBotIdentity.Provider>
 		</LiveWorkingMarkOverride.Provider>
 	);
+}
+
+function keepInPlace(event: DragEvent<HTMLDivElement>) {
+	const from = event.target instanceof Element ? event.target : (event.target as Node).parentElement;
+	if (!from?.closest('[draggable="true"]')) event.preventDefault();
 }
