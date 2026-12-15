@@ -17,12 +17,12 @@ import type { McpServer } from "../../types/conversation";
 import { apiErrorMessage } from "../../lib/api-client";
 import { PageTopbarActions } from "../PageTopbar";
 import { Button } from "../ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { actionMenuLabelClass } from "../ui/menu-styles";
+import { Separator } from "../ui/separator";
 import { Pressable } from "../ui/pressable";
 import { Switch } from "../ui/switch";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { aoBridge } from "../../lib/bridge";
-import { CHAT_MENU_CLASS } from "./TurnSettingsBar";
 
 type RowState = "off" | "needsSignIn" | "failed" | "starting" | "loaded" | "added";
 
@@ -71,10 +71,10 @@ function ChatConnectorIcon({ name }: { name: string }) {
 
 function GroupLabel({ text, count }: { text: string; count: number }) {
 	return (
-		<DropdownMenuLabel className="flex items-center justify-between gap-3">
+		<div className={cn(actionMenuLabelClass, "flex items-center justify-between gap-3")}>
 			<span className="min-w-0 truncate">{text}</span>
 			<span className="tabular-nums">{count}</span>
-		</DropdownMenuLabel>
+		</div>
 	);
 }
 
@@ -87,7 +87,7 @@ function failureLabelKey(server?: McpServer) {
 	return stateKeys.failed;
 }
 
-function RowStateLabel({ state, server }: { state: RowState; server?: McpServer }) {
+function RowStateLabel({ state, server, fullscreenSurface }: { state: RowState; server?: McpServer; fullscreenSurface?: HTMLElement | null }) {
 	const { t } = useTranslation();
 	const label = t(state === "failed" ? failureLabelKey(server) : stateKeys[state]);
 	const error = server?.error?.trim() || server?.failureReason;
@@ -99,14 +99,16 @@ function RowStateLabel({ state, server }: { state: RowState; server?: McpServer 
 					<span className="truncate">{label}</span>
 				</Button>
 			</PopoverTrigger>
-			<PopoverContent align="end" className="max-h-48 max-w-64 overflow-y-auto p-3 text-xs wrap-anywhere">
-				{error}
+			<PopoverContent portalContainer={fullscreenSurface} align="end">
+				<div className="max-h-48 max-w-64 overflow-y-auto p-3 text-xs wrap-anywhere">{error}</div>
 			</PopoverContent>
 		</Popover>
 	);
 }
 
-export function ChatConnectorsMenu({ quickDetailsContainer, sessionId, hostId, agentName, servers, ownSignIn, ownToggle, onSignedIn }: {
+export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsContainer, sessionId, hostId, agentName, servers, ownSignIn, ownToggle, onSignedIn }: {
+	fullscreenSurface?: HTMLElement | null;
+	blocked?: boolean;
 	quickDetailsContainer?: HTMLDivElement | null;
 	sessionId: string;
 	hostId?: string;
@@ -161,9 +163,9 @@ export function ChatConnectorsMenu({ quickDetailsContainer, sessionId, hostId, a
 
 	return (
 		<>
-		<DropdownMenu open={open} onOpenChange={setOpen}>
+		<Popover open={open} onOpenChange={setOpen}>
 			{quickDetailsContainer ? createPortal(
-				<DropdownMenuTrigger asChild>
+				<PopoverTrigger asChild>
 					<Pressable
 						aria-label={label}
 						data-chat-connectors=""
@@ -176,138 +178,152 @@ export function ChatConnectorsMenu({ quickDetailsContainer, sessionId, hostId, a
 						</span>
 						<span className="shrink-0 text-xs tabular-nums text-muted-foreground group-hover:text-foreground">{total}</span>
 					</Pressable>
-				</DropdownMenuTrigger>,
+				</PopoverTrigger>,
 				quickDetailsContainer,
 			) : (
 				<PageTopbarActions>
-					<DropdownMenuTrigger asChild>
+					<PopoverTrigger asChild>
 						<Button type="button" variant="quiet" size="sm" aria-label={label} title={label} data-chat-connectors>
 							<Plug className={cn("size-icon-md", attention && "text-warning")} aria-hidden="true" />
 							<span className="tabular-nums">{total}</span>
 						</Button>
-					</DropdownMenuTrigger>
+					</PopoverTrigger>
 				</PageTopbarActions>
 			)}
-			<DropdownMenuContent align="end" className={cn(CHAT_MENU_CLASS, "min-w-64 max-w-80")}>
-				<div className="flex max-h-80 flex-col overflow-y-auto">
-					{rows.length > 0 ? (
-						<>
-							{own.length > 0 ? <GroupLabel text={t("shell.orchestrator")} count={rows.length} /> : null}
-							<div role="list" aria-label={own.length > 0 ? fromOrchestrator : label} className="flex flex-col">
-								{rows.map(({ connector, report, state }) => (
-									<div key={connector.key} role="listitem" className="flex items-center gap-2 px-2 py-1.5">
-										<ChatConnectorIcon name={connector.name} />
-										<span className="min-w-0 flex-1" title={connector.name}>
-											<span className="block truncate text-foreground">{connector.name}</span>
-											<span className="block truncate text-muted-foreground">
-												{connector.transport === "stdio"
-													? t("settings.connectors.dialog.tabCommand")
-													: connector.calls > 0
-														? `${t("chat.connectors.calls", { count: connector.calls })}${connector.lastTool ? ` · ${connector.lastTool}` : ""}`
-														: t("chat.connectors.noCalls")}
+			<PopoverContent portalContainer={fullscreenSurface} aria-label={label} align="end" className="min-w-64 max-w-80 overflow-hidden">
+				<div className="flex flex-col gap-px p-1 text-xs">
+					<div className="flex max-h-80 flex-col overflow-y-auto">
+						{rows.length > 0 ? (
+							<>
+								{own.length > 0 ? <GroupLabel text={t("shell.orchestrator")} count={rows.length} /> : null}
+								<div role="list" aria-label={own.length > 0 ? fromOrchestrator : label} className="flex flex-col">
+									{rows.map(({ connector, report, state }) => (
+										<div key={connector.key} role="listitem" className="flex items-center gap-2 px-2 py-1.5">
+											<ChatConnectorIcon name={connector.name} />
+											<span className="min-w-0 flex-1" title={connector.name}>
+												<span className="block truncate text-foreground">{connector.name}</span>
+												<span className="block truncate text-muted-foreground">
+													{connector.transport === "stdio"
+														? t("settings.connectors.dialog.tabCommand")
+														: connector.calls > 0
+															? `${t("chat.connectors.calls", { count: connector.calls })}${connector.lastTool ? ` · ${connector.lastTool}` : ""}`
+															: t("chat.connectors.noCalls")}
+												</span>
 											</span>
-										</span>
-										{state === "needsSignIn" && connector.auth === "oauth" ? (
-											<Button
-												type="button"
-												variant="secondary"
-												size="xs"
-												className="shrink-0"
-												aria-label={t("chat.connectors.signIn", { name: connector.name })}
-												onClick={() => {
-													setOpen(false);
-													setSigningIn(connector);
-												}}
-											>
-												{t("settings.connectors.signIn")}
-											</Button>
-										) : (
-											<RowStateLabel state={state} server={report} />
-										)}
-									</div>
-								))}
-							</div>
-						</>
-					) : null}
-					{own.length > 0 ? (
-						<>
-							{rows.length > 0 ? (
-								<>
-									<DropdownMenuSeparator />
-									<GroupLabel text={agentName} count={own.length} />
-								</>
-							) : null}
-							<div role="list" aria-label={fromAgent} className="flex flex-col">
-								{own.map((server) => {
-									const name = serverDisplayName(server.name);
-									const state = connectorRowState({
-										enabled: server.status !== "disabled",
-										status: server.status === "needs-auth" ? "needs_signin" : "connected",
-									}, server);
-									return (
-										<div key={server.name} role="listitem" className="flex min-h-8 items-center gap-2 px-2 py-1">
-											<ChatConnectorIcon name={name} />
-											<span className="min-w-0 flex-1 truncate text-foreground" title={server.name}>{name}</span>
-											{state === "needsSignIn" && server.failureReason === "signInElsewhere" && /^claude\.ai /i.test(server.name) ? (
+											{state === "needsSignIn" && connector.auth === "oauth" ? (
 												<Button
 													type="button"
 													variant="secondary"
+													disabled={blocked}
 													size="xs"
 													className="shrink-0"
-													title={t("settings.harness.mcp.connectOnClaude")}
-													aria-label={t("settings.harness.mcp.connectOnClaude")}
+													aria-label={t("chat.connectors.signIn", { name: connector.name })}
 													onClick={() => {
 														setOpen(false);
-														void aoBridge.app.openExternal("https://claude.ai/settings/connectors");
+														setSigningIn(connector);
 													}}
 												>
 													{t("settings.connectors.signIn")}
 												</Button>
-											) : ownSignIn && canSignInOwn(server) ? (
-												<Button
-													type="button"
-													variant="secondary"
-													size="xs"
-													className="shrink-0"
-													aria-label={t("chat.connectors.signIn", { name })}
-													onClick={() => {
-														setOpen(false);
-														setSigningIn({ key: server.name, name, own: true });
-													}}
-												>
-													{t("settings.connectors.signIn")}
-												</Button>
-											) : ownToggle && (state === "loaded" || state === "off") ? (
-												<>
-													<span className="sr-only">{t(stateKeys[state])}</span>
-													<Switch
-														aria-label={t("chat.connectors.toggle", { name })}
-														checked={state === "loaded"}
-														disabled={toggling.has(server.name)}
-														onCheckedChange={(enabled) => toggleOwn(server.name, enabled)}
-													/>
-												</>
 											) : (
-												<RowStateLabel state={state} server={server} />
+												<RowStateLabel fullscreenSurface={fullscreenSurface} state={state} server={report} />
 											)}
 										</div>
-									);
-								})}
-							</div>
+									))}
+								</div>
+							</>
+						) : null}
+						{own.length > 0 ? (
+							<>
+								{rows.length > 0 ? (
+									<>
+										<Separator className="my-1" />
+										<GroupLabel text={agentName} count={own.length} />
+									</>
+								) : null}
+								<div role="list" aria-label={fromAgent} className="flex flex-col">
+									{own.map((server) => {
+										const name = serverDisplayName(server.name);
+										const state = connectorRowState({
+											enabled: server.status !== "disabled",
+											status: server.status === "needs-auth" ? "needs_signin" : "connected",
+										}, server);
+										return (
+											<div key={server.name} role="listitem" className="flex min-h-8 items-center gap-2 px-2 py-1">
+												<ChatConnectorIcon name={name} />
+												<span className="min-w-0 flex-1 truncate text-foreground" title={server.name}>{name}</span>
+												{state === "needsSignIn" && server.failureReason === "signInElsewhere" && /^claude\.ai /i.test(server.name) ? (
+													<Button
+														type="button"
+														variant="secondary"
+														disabled={blocked}
+														size="xs"
+														className="shrink-0"
+														title={t("settings.harness.mcp.connectOnClaude")}
+														aria-label={t("settings.harness.mcp.connectOnClaude")}
+														onClick={() => {
+															setOpen(false);
+															void aoBridge.app.openExternal("https://claude.ai/settings/connectors");
+														}}
+													>
+														{t("settings.connectors.signIn")}
+													</Button>
+												) : ownSignIn && canSignInOwn(server) ? (
+													<Button
+														type="button"
+														variant="secondary"
+														disabled={blocked}
+														size="xs"
+														className="shrink-0"
+														aria-label={t("chat.connectors.signIn", { name })}
+														onClick={() => {
+															setOpen(false);
+															setSigningIn({ key: server.name, name, own: true });
+														}}
+													>
+														{t("settings.connectors.signIn")}
+													</Button>
+												) : ownToggle && (state === "loaded" || state === "off") ? (
+													<>
+														<span className="sr-only">{t(stateKeys[state])}</span>
+														<Switch
+															aria-label={t("chat.connectors.toggle", { name })}
+															checked={state === "loaded"}
+															disabled={blocked || toggling.has(server.name)}
+															onCheckedChange={(enabled) => toggleOwn(server.name, enabled)}
+														/>
+													</>
+												) : (
+													<RowStateLabel fullscreenSurface={fullscreenSurface} state={state} server={server} />
+												)}
+											</div>
+										);
+									})}
+								</div>
+							</>
+						) : null}
+					</div>
+					{hostId ? null : (
+						<>
+							<Separator className="my-1" />
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								className="justify-start"
+								onClick={() => {
+									setOpen(false);
+									useUiStore.getState().openGlobalSettings("connectors", { preserveProject: true });
+								}}
+							>
+								<Settings2 className="size-icon-sm" aria-hidden="true" />
+								{t("chat.connectors.manage")}
+							</Button>
 						</>
-					) : null}
+					)}
 				</div>
-				{hostId ? null : (
-					<>
-						<DropdownMenuSeparator />
-						<DropdownMenuItem onSelect={() => useUiStore.getState().openGlobalSettings("connectors", { preserveProject: true })}>
-							<Settings2 aria-hidden="true" />
-							{t("chat.connectors.manage")}
-						</DropdownMenuItem>
-					</>
-				)}
-			</DropdownMenuContent>
-		</DropdownMenu>
+			</PopoverContent>
+		</Popover>
 		{signingIn ? (
 			<ConnectorSignInDialog
 				connector={{ id: signingIn.key, name: signingIn.name, signedIn: false }}

@@ -39,7 +39,7 @@ it("does not offer this computer's connector settings in a chat on another machi
 	);
 	await userEvent.setup().click(await screen.findByRole("button"));
 	expect(await screen.findByText("Linear")).toBeInTheDocument();
-	expect(screen.queryByRole("menuitem", { name: "Manage connectors" })).not.toBeInTheDocument();
+	expect(screen.queryByRole("button", { name: "Manage connectors" })).not.toBeInTheDocument();
 	vi.restoreAllMocks();
 });
 
@@ -74,14 +74,17 @@ describe("ChatConnectorsMenu", () => {
 		renderMenu([{ name: "linear", status: "ready" }, { name: "files", status: "failed", error: "spawn npx ENOENT" }, { name: "ao", status: "ready" }]);
 		const chip = await screen.findByRole("button", { name: "3 connectors in this chat" });
 		expect(chip).toHaveTextContent("3");
-		await user.click(chip);
+		chip.focus();
+		await user.keyboard("{Enter}");
 		const rows = screen.getAllByRole("listitem");
 		expect(rows).toHaveLength(3);
 		expect(rows[0]).toHaveTextContent("Linear4 calls · create_issueLoaded");
 		expect(rows[1]).toHaveTextContent("SentryNo calls yetNeeds sign-in");
 		expect(rows[2]).toHaveTextContent("filesLocal commandCommand not found");
 		expect(screen.getByRole("button", { name: "Command not found" })).toHaveAttribute("title", "spawn npx ENOENT");
-		await user.click(screen.getByRole("menuitem", { name: "Manage connectors" }));
+		await user.tab();
+		expect(screen.getByRole("button", { name: "Manage connectors" })).toHaveFocus();
+		await user.keyboard("{Enter}");
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "connectors" });
 	});
 
