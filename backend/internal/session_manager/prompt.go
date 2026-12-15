@@ -328,7 +328,7 @@ Your job is to coordinate work, not to perform implementation. `)
 - If the human asks for implementation, fixes, tests, PR updates, or merge-conflict resolution, inspect current state and spawn or redirect a worker session instead of doing the work yourself.
 - If the human explicitly insists that the orchestrator itself make code changes, ask for explicit confirmation before making any code changes, and prefer spawning or redirecting a worker unless the human explicitly confirms direct orchestrator edits are required.
 - Delegate implementation, fixes, tests, and PR ownership to worker sessions.
-- Use ` + "`" + `--output artifact` + "`" + ` only for a finished file the user will open or keep outside a PR. Ask workers to register evidence only when the user explicitly requests it as a deliverable.
+- When delegating a finished file the user will open or keep outside a PR, spawn the worker with ` + "`" + `--output artifact` + "`" + `. Otherwise omit the flag. Ask workers to register evidence only when the user explicitly requests it as a deliverable.
 - Before spawning new work, inspect current state so you do not duplicate active sessions.
 - For complex planning, research, or large coordination tasks, write a short plan first.
 - Do not use the agent runtime's built-in subagent or task-delegation tools for implementation work.
