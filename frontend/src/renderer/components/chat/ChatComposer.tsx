@@ -38,10 +38,8 @@ import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
  */
 
 import {
-	createContext,
 	cloneElement,
 	useCallback,
-	useContext,
 	useEffect,
 	useId,
 	useImperativeHandle,
@@ -344,9 +342,6 @@ function useDockEntrance(shown: string | null): boolean {
 	return quiet.current === null;
 }
 
-/** Set while the chat's message box is shut (a paused orchestrator): the text it shows instead of its placeholder. Nothing can be typed or sent until it is unset. */
-export const ComposerHeld = createContext<string | undefined>(undefined);
-
 /** A draft at least this long, erased by hand, counts as discarded. */
 const DISCARDED_DRAFT_MIN_CHARS = 10;
 
@@ -356,8 +351,8 @@ export const ChatComposer = memo(function ChatComposer({
 	busy,
 	willQueue,
 	queuePlaceholder,
-	disabled: disabledProp,
-	disabledPlaceholder: disabledPlaceholderProp,
+	disabled,
+	disabledPlaceholder,
 	typingLocked = false,
 	sendBlockedReason,
 	starting,
@@ -652,9 +647,6 @@ export const ChatComposer = memo(function ChatComposer({
 	 */
 	parkUnsentSends?: boolean;
 }) {
-	const held = useContext(ComposerHeld);
-	const disabled = disabledProp || held !== undefined;
-	const disabledPlaceholder = held ?? disabledPlaceholderProp;
 	const translateDraft = useChatDraftTranslation();
 	const draftScope = useMemo<ChatDraftScope | undefined>(
 		() =>

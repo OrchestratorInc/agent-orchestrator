@@ -74,8 +74,6 @@ export type BotOps = {
 	sessions: { data?: WorkspaceSession[]; isLoading: boolean; failed: boolean };
 	/** A project orchestrator's routines, with their next and last runs. */
 	routines?: { data?: ProjectRoutine[]; failed: boolean };
-	/** Present for an orchestrator that can be paused: whether it is, and the switch. */
-	pause?: { paused: boolean; set: (paused: boolean) => void; pending: boolean };
 };
 
 /** A routine as the panel shows it. */
@@ -191,29 +189,6 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 		retry: false,
 		enabled: !cloudOrgId,
 	});
-	const configKey = ["project-config", hostId ?? "local", projectId];
-	const readConfig = async () => {
-		const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
-		if (error) throw error;
-		// A project whose config cannot be read has none to show or save over.
-		if ("resolveError" in data.project) throw new AoError("PROJECT_CONFIG_UNREADABLE", data.project.resolveError);
-		return data.project;
-	};
-	const config = useQuery({ queryKey: configKey, queryFn: readConfig, retry: false, enabled: !cloudOrgId });
-	const setPaused = useMutation({
-		mutationFn: async (paused: boolean) => {
-			// Read again first: the config is saved whole, and the orchestrator edits it too.
-			const project = await readConfig();
-			const { error } = await clientForSessionHost(hostId).PUT("/api/v1/projects/{id}/config", {
-				params: { path: { id: projectId } },
-				body: { config: { ...project.config, paused }, baseRevision: project.configRevision },
-			});
-			if (error) throw error;
-		},
-		onSettled: () => queryClient.invalidateQueries({ queryKey: configKey }),
-	});
-	const pausedNow = setPaused.isPending ? Boolean(setPaused.variables) : Boolean(config.data?.config?.paused);
-	const canPause = !cloudOrgId && Boolean(config.data?.config);
 	const save = useMutation({
 		mutationFn: async (paths: string[]) => {
 			if (cloudOrgId) {
@@ -288,7 +263,6 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 			recentRepos: [],
 			sessions: { data: sessions, isLoading: false, failed: false },
 			routines: { data: routines.data, failed: routines.isError },
-			pause: canPause ? { paused: pausedNow, set: setPaused.mutate, pending: setPaused.isPending } : undefined,
 		};
-	}, [canPause, cloudOrgId, homeSessionId, hostId, hostLabel, pausedNow, routines.data, routines.isError, save, setBot, setPaused.isPending, setPaused.mutate, workspace.sessions]);
+	}, [cloudOrgId, homeSessionId, hostId, hostLabel, routines.data, routines.isError, save, setBot, workspace.sessions]);
 }
