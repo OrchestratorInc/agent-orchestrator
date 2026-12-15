@@ -17,6 +17,7 @@ import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { DeviceFrame, deviceFrameKind } from "./DeviceFrame";
 import { AOMascot } from "./AOMascot";
+import { EmptyState } from "./EmptyState";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 import { useDocumentVisible } from "../lib/document-visibility";
@@ -574,7 +575,9 @@ function DevicePicker({
 				{/* Devices that could not be listed are not an empty machine: say why. */}
 				{status.error ? <p className="text-xs text-destructive [overflow-wrap:anywhere]">{shortHomePaths(status.error)}</p> : null}
 				{devices.length === 0 ? (
-					status.error ? null : <PanelMessage compact>{t(platform === "ios" ? "device.noIosDevices" : "device.noAndroidDevices")}</PanelMessage>
+					status.error ? null : platform === "ios" ? (
+						<EmptyState className="py-6" scene="iosSimulators" size="panel" title={t("device.noIosDevices")} description={t("device.noIosDevicesHint")} />
+					) : <PanelMessage compact>{t("device.noAndroidDevices")}</PanelMessage>
 				) : (
 					<ul className="shrink-0 divide-y divide-border overflow-hidden rounded-md bg-settings-row">
 						{devices.map((device) => {

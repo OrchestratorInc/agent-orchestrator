@@ -65,8 +65,9 @@ describe("ConnectorsSection", () => {
 
 	it("says so when there is no connector", async () => {
 		mockList([]);
-		renderSection();
-		expect(await screen.findByText("No connectors yet.")).toBeInTheDocument();
+		const { container } = renderSection();
+		expect(await screen.findByText("No connectors yet")).toBeInTheDocument();
+		expect(container.querySelector('[data-ruto-scene="connectors"]')).toBeInTheDocument();
 	});
 
 	it("turns a connector off for new sessions", async () => {

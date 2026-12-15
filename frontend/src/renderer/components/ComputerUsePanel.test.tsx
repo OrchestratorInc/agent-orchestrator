@@ -51,7 +51,8 @@ describe("ComputerUsePanel", () => {
 	});
 
 	it("holds the screenshot's place when no step has one", () => {
-		render(<ComputerUsePanel entries={[entries[2]]} sessionId="ao-1" />);
+		const { container } = render(<ComputerUsePanel entries={[entries[2]]} sessionId="ao-1" />);
 		expect(screen.getByText("No screenshot yet")).toBeInTheDocument();
+		expect(container.querySelector('[data-ruto-scene="computerUse"]')).toBeInTheDocument();
 	});
 });
