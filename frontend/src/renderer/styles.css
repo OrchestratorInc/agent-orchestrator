@@ -4747,14 +4747,21 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 /* The typing bubble eases in from the bot's side, as one does in a phone's chat. */
 .bot-typing-enter {
 	transform-origin: 0 100%;
-	animation: bot-typing-in 260ms var(--ease-out) both;
+	animation: chat-bubble-pop 250ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 
-@keyframes bot-typing-in {
+/* A bubble arriving in a bubbles chat: it rises a little and grows from its own corner. */
+@keyframes chat-bubble-pop {
 	from {
 		opacity: 0;
-		transform: scale(0.9);
+		transform: translateY(10px) scale(0.96);
 	}
+}
+
+/* The user's own message arrives the same way, from its corner on the right. */
+[data-bubble-turn] .chat-human-message-enter {
+	transform-origin: 100% 100%;
+	animation: chat-bubble-pop 320ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 
 /* The typing bubble steps away and comes back where it stands, keeping its room. */
@@ -4771,22 +4778,22 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	pointer-events: none;
 }
 
-/* The dots a bot shows while it has nothing to say yet: each lifts in turn. */
+/* The dots a bot shows while it has nothing to say yet: bright, each lifting in turn. */
 .bot-typing-dot {
-	width: 6px;
-	height: 6px;
+	width: 7px;
+	height: 7px;
 	border-radius: 9999px;
-	background: currentColor;
+	background: var(--foreground);
 	opacity: 0.35;
-	animation: bot-typing-dot-lift 1.2s ease-in-out infinite;
+	animation: bot-typing-dot-lift 1.2s cubic-bezier(0.23, 1, 0.32, 1) infinite;
 }
 
 .bot-typing-dot:nth-child(2) {
-	animation-delay: 0.16s;
+	animation-delay: 0.15s;
 }
 
 .bot-typing-dot:nth-child(3) {
-	animation-delay: 0.32s;
+	animation-delay: 0.3s;
 }
 
 @keyframes bot-typing-dot-lift {
@@ -4798,7 +4805,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	}
 	30% {
 		opacity: 1;
-		transform: translateY(-2px);
+		transform: translateY(-4px);
 	}
 }
 
@@ -4814,6 +4821,10 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 @media (prefers-reduced-motion: reduce) {
 	.bot-typing-presence {
 		transition: none;
+	}
+
+	[data-bubble-turn] .chat-human-message-enter {
+		animation: none;
 	}
 }
 
