@@ -1087,7 +1087,11 @@ export const useUiStore = create<UiState>((set, get) => ({
 		set({ archiveOnMergeNoticeSeen: true });
 	},
 	markPrSettingsHintSeen: () => {
-		getLocalStorage()?.setItem(prSettingsHintSeenStorageKey, "true");
+		try {
+			getLocalStorage()?.setItem(prSettingsHintSeenStorageKey, "true");
+		} catch {
+			// Storage full or blocked: still dismiss in memory so settings can open.
+		}
 		set({ prSettingsHintSeen: true });
 	},
 	setRenderMath: (renderMath) => {
