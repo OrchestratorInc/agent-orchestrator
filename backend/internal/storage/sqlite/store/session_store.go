@@ -1301,22 +1301,6 @@ func (s *Store) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, er
 	return mapListAllSessionsRows(rows), nil
 }
 
-// ListPreviewSessions avoids allocating full session records four times a second.
-func (s *Store) ListPreviewSessions(ctx context.Context) ([]domain.PreviewSession, error) {
-	rows, err := s.qr.ListPreviewSessions(ctx)
-	if err != nil {
-		return nil, errors.Errorf("list preview sessions: %w", err)
-	}
-	out := make([]domain.PreviewSession, len(rows))
-	for i, r := range rows {
-		out[i] = domain.PreviewSession{
-			ID: r.ID, Kind: domain.KindWorker, WorkspacePath: r.WorkspacePath,
-			PreviewURL: r.PreviewURL, PreviewRevision: r.PreviewRevision,
-		}
-	}
-	return out, nil
-}
-
 // ListChatHibernationCandidates avoids decoding inactive sessions and activity JSON.
 func (s *Store) ListChatHibernationCandidates(ctx context.Context) ([]domain.SessionID, error) {
 	ids, err := s.qr.ListChatHibernationCandidates(ctx)
