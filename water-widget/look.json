@@ -1,0 +1,7 @@
+{"level": 3, "use": "personal", "core": "glasses of water today out of 8, add and undo, last 7 days", "asked": "", "theme": false, "build": "water", "things": ["glass", "bottle", "tide line", "raindrop", "tap", "measuring jug"],
+"ideas": [
+ {"name": "Rising water", "body": "water fills the widget from the bottom, deep blue on pale sky", "holds": "water height is today's share, count in the hero", "detail": "no glass outline, no bubbles", "own": true, "ground": "#EAF4FF #2A7BE4 #0B3B73 #FFFFFF, dark #0A1A2E", "type": "rounded", "rows": "7 day bars in large", "fit": 5, "calm": false},
+ {"name": "Glass row", "body": "8 small glass tiles, filled ones blue", "holds": "each tile is a glass", "detail": "no hero ring", "own": true, "ground": "#FFFFFF #1F6FD1 #DCE8F7, dark #101418", "type": "rounded", "rows": "tile grid", "fit": 4, "calm": false},
+ {"name": "Jug scale", "body": "measuring jug marks on the side, level line", "holds": "level line on the ml scale", "detail": "no jug outline", "own": true, "ground": "#F2FAFF #0E5FAF #88B8E8, dark #0B1622", "type": "default", "rows": "marks", "fit": 3, "calm": false},
+ {"name": "Plain card", "body": "white card, ink count, one blue progress bar", "holds": "bar is today's share", "detail": "no picture", "own": false, "ground": "#FFFFFF #111111 #2A7BE4, dark #000000", "type": "default", "rows": "plain", "fit": 4, "calm": true}
+]}
