@@ -228,7 +228,7 @@ Bot-side things a new version may change. Do each after every update, then save 
 
 | Check | If so |
 |---|---|
-| A routine named **AO events to chat** exists | An earlier version made it, and Orchestrator on the computers may still send every session's events to it: delete it. If memory says "Live events: on", run ao-setup "Event webhook" |
+| A routine named **AO events to chat** exists | An earlier version made it, and Orchestrator on the computers may still send every session's events to it. If memory says "Live events: on", run ao-setup "Event webhook": it deletes the old routine once the new one is set. Otherwise delete it |
 | The **Orchestrator Bot updates** routine's prompt differs from "Weekly update run" | Replace it. Keep its schedule and whether it is on or paused |
 | Memory has no "Orchestrator Bot updates" note and the routine exists | On means auto, paused means off. Don't ask; say once that "notify" exists |
 | The **AO hosts** note has no connector name | Run ao-setup "Connect" and "Find computers", then replace the note with the names from `host_list` |

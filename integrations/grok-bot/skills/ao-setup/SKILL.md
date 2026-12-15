@@ -53,14 +53,14 @@ If some computers are offline, count only the online ones on the computers line 
 ## 5. Event webhook (optional)
 Orchestrator can message this bot the moment a session it started or took over needs the user, finishes, fails or stops, or its PR changes. Ask: "Want me to hear the moment one of my sessions needs you, finishes or fails?" On yes, do all of it yourself:
 
-1. Create a routine named **Orchestrator events** with a webhook trigger and this prompt: `Orchestrator events. Follow ao-event.` If it exists, reuse it and set its prompt to that. A routine named **AO events to chat** is from an earlier version, and Orchestrator on the user's computers may still send every session's events to it: delete it and tell the user you did.
+1. Create a routine named **Orchestrator events** with a webhook trigger and this prompt: `Orchestrator events. Follow ao-event.` If it exists, reuse it and set its prompt to that.
 2. Call `webhook_register`. It returns a `url`, a `token` and when the token expires (10 minutes). Then send the routine's URL and key from the box. The key is in `ROUTINE_WEBHOOK_SECRET_<ID>`, where `<ID>` is the first 12 characters of the routine's id in capitals. The URL and key let anyone run the routine: never print the key, and never put either in chat or a tool call.
 ```sh
 f(){ export R='<url from webhook_register>' T='<token>' U='<routine URL>' K="$ROUTINE_WEBHOOK_SECRET_<ID>"; [ -n "$K" ] || { echo NO_KEY; return 1; }
   python3 -c 'import json,os; print(json.dumps({"url":os.environ["U"],"key":os.environ["K"]}))' |
   curl -sS --max-time 30 -X POST -H "Authorization: Bearer $T" -H 'Content-Type: application/json' --data-binary @- "$R"; echo; }; f
 ```
-`{"ok":true}` means it is set. An expired token: call `webhook_register` again. `NO_KEY`: check the routine's id; still missing, skip live events and say so. Any other error: relay it.
+`{"ok":true}` means it is set. Only then, if a routine named **AO events to chat** exists, delete it and tell the user you did: an earlier version made it, and Orchestrator on the user's computers may still send every session's events to it. An expired token: call `webhook_register` again. `NO_KEY`: check the routine's id; still missing, skip live events and say so. Any other error: relay it.
 3. Save "Live events: on" in memory. It covers sessions this bot starts or takes over (`session_claim`, only when the user asks), on Cloud and the ticked computers. Sessions the user starts themselves send no events here: the **AO waiting check** routine (step 6) finds what they wait on, so offer it too.
 4. To turn live events off later, delete the **Orchestrator events** routine and save "Live events: off".
 
