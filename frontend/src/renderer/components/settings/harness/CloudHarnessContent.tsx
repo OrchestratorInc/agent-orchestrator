@@ -39,7 +39,8 @@ export function CloudHarnessContent({ focusAgentId, search, onDetailChange }: { 
 	if (!org?.id) return <p className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.cloudAgents.signIn")}</p>;
 	if (connections.error) return <p className="px-3 py-6 text-sm text-error" role="alert">{String(connections.error)}</p>;
 	if (cloudAgents.error) return <p className="px-3 py-6 text-sm text-error" role="alert">{String(cloudAgents.error)}</p>;
-	if (connections.isPending || !cloudAgents.agents) return null;
+	// Pages mount only once both answers are in, so rows keep their order and the layout measures its width on mount.
+	if (connections.isPending || !cloudAgents.agents) return <p className="px-3 py-6 text-center text-sm text-settings-muted" role="status">{t("settings.harness.cloud.loading")}</p>;
 	return <>
 		{/* Mounted once connections and agents are known, so the layout measures its width on mount. */}
 		<CloudHarnessPages key={org.id} agents={cloudAgents.agents} connections={connections.data} focusAgentId={focusAgentId} focusHandledRef={focusHandledRef} onDetailChange={onDetailChange} orgId={org.id} search={search} />
@@ -77,20 +78,23 @@ function CloudHarnessPages({ agents, connections, focusAgentId, focusHandledRef,
 	// Like the local list: one harness open at a time, its page has Account and Models tabs.
 	const [selectedAgentId, setSelectedAgentId] = useState<CloudHarness | null>(null);
 	const [detailTab, setDetailTab] = useState<CloudDetailTab>("account");
-	const offered = (agentId: CloudHarness) => agents.includes(agentId) && cloudAgentOffered(agentId, chatHarnesses);
-	// An agent Cloud stopped offering stays listed while it has a saved login, so the login can still be removed.
-	const listed = [...agents, ...CLOUD_AGENT_PROVIDERS.filter((agentId) => !agents.includes(agentId))].filter((agentId) =>
-		offered(agentId) || connections?.some((connection) => connection.provider === agentId));
-	const withdrawn = (agentId: CloudHarness) => source !== undefined && !offered(agentId);
-	// Until Cloud says whether it offers the agent, and which account API it takes, its login stays as it is.
-	const unresolved = (agentId: CloudHarness) => source === undefined && !offered(agentId);
-	const targetAgentId = listed.find((agentId) => agentId === focusAgentId);
 	// A browser login waiting in a harness's accounts list, which keeps its own login state.
 	const [pendingLoginAgent, setPendingLoginAgent] = useState<CloudHarness | null>(null);
+	const offered = (agentId: CloudHarness) => agents.includes(agentId) && cloudAgentOffered(agentId, chatHarnesses);
+	// An agent whose login is open stays listed even if a refreshed list drops it,
+	// so the page never unmounts a login (which cancels it) under the person.
+	const loginOpen = (agentId: CloudHarness) => agentId === loginAgent || agentId === pendingLoginAgent;
+	// An agent Cloud stopped offering stays listed while it has a saved login, so the login can still be removed.
+	const listed = [...agents, ...CLOUD_AGENT_PROVIDERS.filter((agentId) => !agents.includes(agentId))].filter((agentId) =>
+		offered(agentId) || loginOpen(agentId) || connections?.some((connection) => connection.provider === agentId));
+	const withdrawn = (agentId: CloudHarness) => source !== undefined && !offered(agentId) && !loginOpen(agentId);
+	// Until Cloud says whether it offers the agent, and which account API it takes, its login stays as it is.
+	const unresolved = (agentId: CloudHarness) => source === undefined && !offered(agentId) && !loginOpen(agentId);
+	const targetAgentId = listed.find((agentId) => agentId === focusAgentId);
 	// A harness with its login open stays listed, as on the local side, so a
 	// search never closes a login (and abandons a browser sign-in) mid-way.
 	const rows = listed.filter((agentId) =>
-		agentId === targetAgentId || agentId === loginAgent || agentId === pendingLoginAgent || agentLabel(agentId).toLowerCase().includes(search.trim().toLowerCase()),
+		agentId === targetAgentId || loginOpen(agentId) || agentLabel(agentId).toLowerCase().includes(search.trim().toLowerCase()),
 	);
 
 	const selected = listed.find((agentId) => agentId === selectedAgentId) ?? null;
