@@ -224,7 +224,7 @@ The routine's prompt is: "Orchestrator Bot weekly update. Follow ao-update "Week
 5. `HASH_MISMATCH` or a failed step: say what was and wasn't updated, once per version and error, and note it in memory so later runs stay quiet until the version or the error changes.
 
 ## After an update
-Bot-side things a new version may change. Do each after every update, then save the memory note "Orchestrator Bot checks done for <version>".
+Bot-side things a new version may change. Do each after every update, then save the memory note "Orchestrator Bot checks done for <version>". A check that fails, such as an event webhook that can't be set: say so and don't save the note, so the next weekly run tries again.
 
 | Check | If so |
 |---|---|

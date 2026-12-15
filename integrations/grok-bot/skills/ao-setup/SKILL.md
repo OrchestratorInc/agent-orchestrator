@@ -32,7 +32,7 @@ Call `host_list`, and `project_list` without `host`. For each computer that is o
 
 **check again** runs this step again.
 
-**Add a computer.** The computers this bot may use are the ones ticked when the user pressed Allow. To add one: in Orchestrator, Settings › API keys (shown with Developer mode on), press Edit on the key named "... (MCP sign-in)", tick the computer and save. Then say **check again**.
+**Add a computer.** The computers this bot may use are the ones ticked when the user pressed Allow. To add one: in Orchestrator, Settings › API keys (shown with Developer mode on), press Edit on the key named "... (MCP sign-in)", tick the computer and save. Then say **check again**. A computer marked "Needs a fixed address" can't be ticked yet: on it, sign in to Orchestrator with the same account and turn on remote access, then edit the key again.
 
 An **AO hosts** note without a connector name is from an earlier version: replace it with the names from `host_list`. Earlier versions also left files the user can delete: `~/.ao-grok` on their computers, and `/workspace/ao-bot/bin` with its sign-in on the box. On a yes, sign the box out and remove that copy: `/workspace/ao-bot/bin/ao logout && rm -rf /workspace/ao-bot/bin /workspace/ao-bot/login.log`. If `ao logout` fails, show its error and keep the files, so the user can try again.
 
@@ -62,8 +62,8 @@ f(){ export R='<url from webhook_register>' T='<token>' U='<routine URL>' K="$RO
   python3 -c 'import json,os; print(json.dumps({"url":os.environ["U"],"key":os.environ["K"]}))' |
   curl -sS --max-time 30 -X POST -H "Authorization: Bearer $T" -H 'Content-Type: application/json' --data-binary @- "$R"; echo; }; f
 ```
-`{"ok":true}` means it is set. Only then, if a routine named **AO events to chat** exists, delete it and tell the user you did: an earlier version made it, and Orchestrator on the user's computers may still send every session's events to it. An expired token: call `webhook_register` again. `NO_KEY`: check the routine's id; still missing, skip live events and say so. Any other error: relay it.
-3. Save "Live events: on" in memory. It covers sessions this bot starts or takes over (`session_claim`, only when the user asks), on Cloud and the ticked computers. Sessions the user starts themselves send no events here: the **AO waiting check** routine (step 6) finds what they wait on, so offer it too.
+`{"ok":true}` means it is set. Only then, if a routine named **AO events to chat** exists, delete it and tell the user: an earlier version made it, and it got events for every session on their computers; live events now cover only sessions this bot starts or takes over (step 3). An expired token: call `webhook_register` again. `NO_KEY`: check the routine's id; still missing, skip live events and say so. Any other error: relay it.
+3. Save "Live events: on" in memory. It covers sessions this bot starts or takes over (`session_claim`, only when the user asks), on Cloud and the ticked computers. Sessions the user starts themselves send no events here: the **AO waiting check** routine (step 6) finds what they wait on, though not when they finish, fail or change a PR, so offer it too.
 4. To turn live events off later, delete the **Orchestrator events** routine and save "Live events: off".
 
 ## 6. Mode and routines

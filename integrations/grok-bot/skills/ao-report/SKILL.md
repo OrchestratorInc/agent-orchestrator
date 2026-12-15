@@ -12,7 +12,7 @@ Follow the ao-rules skill. Read-only in Orchestrator. The page is built on the b
 1. Find the host and project (ao-orchestrator step 1). Period: 14 days, 7 for "this week", and for "this month" today's day of the month (the 14th: 14).
 2. Gather, with that `host`:
    - `session_list` with `projectId` (follow `nextCursor`).
-   - For each session, `session_read` with `limit` 1. Keep the sessions whose newest turn's `at` is inside the period, with what was asked (`userRequest`, first 400 characters) and the end of the reply (`agentResponse`, last 1200). Also keep every session whose `activity` is `active`, `waiting_input` or `blocked`; one with no turn yet shows "no finished turn yet".
+   - For each session, `session_read` with `limit` 1. Keep the sessions whose newest turn's `at` is inside the period, with what was asked (`userRequest`, first 400 characters) and the end of the reply (`agentResponse`, last 1200). Also keep every session whose `activity` is `active`, `waiting_input` or `blocked`, and every one not ended (`isTerminated` false) with no turn yet; those show "no finished turn yet".
    - `pr_status` for each kept worker.
    - What waits on the user in this project: ao-answer "Find what's waiting", for all its live sessions.
    Save it all as JSON in `/workspace/ao-bot/out/<project>-export.json`. A tool fails: stop, build no page, and say which call failed (ao-rules "Errors").

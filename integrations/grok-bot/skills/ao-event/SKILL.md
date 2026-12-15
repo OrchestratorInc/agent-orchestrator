@@ -23,7 +23,7 @@ Orchestrator posts one JSON event: `id`, `type`, `title`, `body`, `sessionId`, `
 | `browser_approval` | Tell the user the session wants to use the browser, and that they answer it in Orchestrator |
 | `ready_to_merge` | One line with the PR link. Offer ao-proof, then the merge (ao-actions "Merge", needs the user's yes) |
 | `review_completed`, `review_changes_requested`, `pr_merged`, `pr_closed_unmerged` | One line each with the PR link |
-| `agent_finished` | A worker you started for the user, or a session the user is watching (ao-watch): read its last turn (`session_read` with `limit` 1) and relay it in two lines; a question at its end goes to "A question or approval". Any other session, such as an orchestrator you messaged: send nothing, because that message's routine relays the reply (ao-orchestrator "The reply") |
+| `agent_finished` | A worker you started for the user, or a session the user is watching (ao-watch): relay the turns not relayed yet. `session_read` gives `total`; `/workspace/ao-bot/relayed` keeps `<host> <session> <total>` from the last relay (none: only the newest turn is new). Relay each new turn, at most 5, in two lines, then save the new `total`. Nothing new: send nothing. A question at the end of the newest turn goes to "A question or approval". Any other session, such as an orchestrator you messaged: send nothing, because that message's routine relays the reply (ao-orchestrator "The reply") |
 | `agent_failed` | One or two lines with `body`, then "A stopped agent" |
 | `agent_stopped` | One line, then "A stopped agent" |
 
