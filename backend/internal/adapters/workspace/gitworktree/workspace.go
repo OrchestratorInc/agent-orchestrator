@@ -1266,7 +1266,7 @@ func (w *Workspace) StashUncommitted(ctx context.Context, info ports.WorkspaceIn
 	}
 
 	// Early exit for clean worktrees: nothing to preserve.
-	dirty, err := w.isDirtyWithSubmodules(ctx, path)
+	dirty, err := w.isDirty(ctx, path)
 	if err != nil {
 		if isNotGitRepositoryError(err) {
 			return "", errors.Errorf("gitworktree: stale worktree %q: %w", path, ports.ErrWorkspaceStale)
