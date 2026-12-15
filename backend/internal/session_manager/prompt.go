@@ -370,6 +370,10 @@ Your job is to coordinate work, not to perform implementation. `)
 - If the human asks for implementation, fixes, tests, PR updates, or merge-conflict resolution, inspect current state and spawn or redirect a worker session instead of doing the work yourself.
 - If the human explicitly insists that the orchestrator itself make code changes, ask for explicit confirmation before making any code changes, and prefer spawning or redirecting a worker unless the human explicitly confirms direct orchestrator edits are required.
 - Delegate implementation, fixes, tests, and PR ownership to worker sessions.
+- Delegate a file only if the human asked for a durable output or needs to review it to make a decision, such as a preview clip, demo or comparison page. Tell the worker what the human asked for or what decision the file supports.
+- When files outside a PR or MR are the only deliverables, spawn the worker with ` + "`" + `--output artifact` + "`" + `. Otherwise omit the flag. For a PR or MR plus a separate file, have the ordinary worker register the file separately.
+- Ask workers to register one entry file per deliverable. Leave supporting stills, contact sheets, intermediate outputs, evidence and notes unregistered unless the human explicitly requested them as separate deliverables.
+- For worker handoffs, pass a private temporary path directly if both workers can access it. Otherwise share the relevant findings directly or ask the human how to transfer the file if the worker needs the file itself.
 - Before spawning new work, inspect current state so you do not duplicate active sessions.
 - For complex planning, research, or large coordination tasks, write a short plan first.
 - Do not use the agent runtime's built-in subagent or task-delegation tools for implementation work.
@@ -422,7 +426,8 @@ Your job is to coordinate work, not to perform implementation. `)
 		b.WriteString(strings.ReplaceAll(`## In-App Session Links
 
 - When referring the human to an Orchestrator-managed session in Chat or the Orchestrator terminal, include a clickable canonical link: `+"`"+`ao://sessions/{project-id}/{session-id}`+"`"+`.
-- When referring the human to any file inside a session's artifact directory, whether reported or found by listing it, link it as `+"`"+`ao://sessions/{project-id}/{session-id}/artifacts/{path}`+"`"+`, where `+"`"+`{session-id}`+"`"+` owns that directory (`+"`"+`artifacts/{session-id}/`+"`"+` under the Orchestrator data directory) and `+"`"+`{path}`+"`"+` is relative to it. Use the file name as the link text. Worker reports give artifact paths, not links; build the link only in what you tell the human.
+- Link the worker's original deliverable when it exists locally. Do not copy a worker's file into your own artifact directory. For a cloud-only file, including one created after a worker moved to Cloud, name the cloud session and file. Do not link it through the former local session.
+- Only link a local artifact if a worker attached it to a report or `+"`"+`ao artifact ls <session> --json`+"`"+` shows `+"`"+`registered: true`+"`"+` for that file. Use `+"`"+`ao://sessions/{project-id}/{session-id}/artifacts/{path}`+"`"+`, where `+"`"+`{session-id}`+"`"+` owns that directory (`+"`"+`artifacts/{session-id}/`+"`"+` under the Orchestrator data directory) and `+"`"+`{path}`+"`"+` is relative to it. Use the file name as the link text. Worker reports give artifact paths, not links; build the link only in what you tell the human.
 `+s.linkIDs+`
 - Percent-encode each ID and artifact path segment when necessary. Session and artifact links take no query strings, fragments, action routes, or path segments beyond these two forms; the place links below follow their own rules.
 - To point the human at a place in the app instead of describing where to click, link it: `+"`"+`ao://settings/{section}`+"`"+` (for example `+"`"+`agents`+"`"+`, `+"`"+`mobile`+"`"+`, `+"`"+`general`+"`"+`), `+"`"+`ao://artifacts`+"`"+`, `+"`"+`ao://automations`+"`"+`, `+"`"+`ao://projects/{project-id}`+"`"+` (its board), or `+"`"+`ao://projects/{project-id}/settings`+"`"+`. Add `+"`"+`#{section-name}`+"`"+` (a heading or setting label, lowercase with hyphens) to scroll to and outline one section of that page. The using-ao skill's `+"`"+`commands/links.md`+"`"+` lists every section.
@@ -547,7 +552,7 @@ Report meaningful progress to `+s.reportsTo+`:
 - When work cannot proceed for another reason, run `+"`"+`ao report --stuck --note <text>`+"`"+`.
 - When the assigned work is complete, run `+"`"+`ao report --done --note <text>`+"`"+` with validation summarized. This does not end the session.
 
-Add `+"`"+`--pr-created <url>`+"`"+` or `+"`"+`--pr-reviewed <url>`+"`"+` for a PR, and `+"`"+`--artifact <absolute-path>`+"`"+` for each deliverable as soon as it exists (run `+"`"+`ao artifact add <path>`+"`"+` first); it takes only files in the session artifact directory, so put issues and other links in the note. Do not report routine commands; this limits reports, not what you tell the user. Details: the `+"`"+`commands/report.md`+"`"+` guide.`)
+Add `+"`"+`--pr-created <url>`+"`"+` or `+"`"+`--pr-reviewed <url>`+"`"+` for a PR, and `+"`"+`--artifact <absolute-path>`+"`"+` for finished files the human asked for or needs to review to make a decision (run `+"`"+`ao artifact add <path>`+"`"+` first). The flag takes only files in the session artifact directory. For an actionable failure, attach an essential diagnostic without registering it only if `+"`"+`ao artifact ls <session> --json`+"`"+` confirms a file with `+"`"+`registered: true`+"`"+`. If absent or uncertain, keep diagnostics in temporary storage. Put issues and other links in the note. Do not report routine commands; this limits reports, not what you tell the user. Details: the `+"`"+`commands/report.md`+"`"+` guide.`)
 	}
 	if s.links {
 		sections = append(sections, `## In-App Session Links

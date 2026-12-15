@@ -243,7 +243,8 @@ func TestBuildSystemPrompt_WorkerRequiresDurableReports(t *testing.T) {
 		"Do not report routine commands; this limits reports, not what you tell the user",
 		"with validation summarized. This does not end the session",
 		"When a decision or missing input blocks progress",
-		"`--artifact <absolute-path>`",
+		"`--artifact <absolute-path>` for finished files the human asked for or needs to review to make a decision",
+		"attach an essential diagnostic without registering it only if `ao artifact ls <session> --json`",
 		"takes only files in the session artifact directory",
 		"the `commands/report.md` guide",
 	} {
