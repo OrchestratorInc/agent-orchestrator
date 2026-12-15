@@ -3593,6 +3593,11 @@ export interface paths {
         put?: never;
         /** @description Completes a claimed durable command. The worker token epoch, request
          *     status, request expiry, and positive claim attempt are checked.
+         *
+         *     A large result may be sent gzip-compressed with `Content-Encoding:
+         *     gzip`; the size limit applies to the decompressed body. A body that
+         *     is not valid gzip is answered 400, and any other encoding 415, after
+         *     which a worker sends the result uncompressed.
          *      */
         post: operations["completeWorkerTransport"];
         delete?: never;
@@ -16479,7 +16484,10 @@ export interface operations {
     completeWorkerTransport: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `gzip` for a compressed body; absent or `identity` for a plain one. */
+                "Content-Encoding"?: "gzip" | "identity";
+            };
             path: {
                 requestId: components["parameters"]["WorkerRequestId"];
             };
@@ -16505,6 +16513,10 @@ export interface operations {
             403: components["responses"]["WorkerScopeRequired"];
             /** @description The command is no longer claimed or has expired. */
             409: components["responses"]["Error"];
+            /** @description The (decompressed) result is larger than the control plane accepts; the request is failed. */
+            413: components["responses"]["Error"];
+            /** @description The body's Content-Encoding is not gzip or identity (code UNSUPPORTED_CONTENT_ENCODING). */
+            415: components["responses"]["Error"];
         };
     };
     failWorkerTransport: {
