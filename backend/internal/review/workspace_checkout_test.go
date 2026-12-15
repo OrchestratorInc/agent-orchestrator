@@ -195,25 +195,51 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 	second.Number = 3
 	second.HeadSHA = git(filepath.Join(root, "cli"), "rev-parse", "HEAD")
 	inputs := []domain.PullRequest{pr, second}
-	e.projects = catalog
-	if _, _, err := e.workspaceBatch(t.Context(), worker, inputs, Plan(inputs, nil), false); err == nil {
-		t.Fatal("accepted mixed-repository batch")
-	}
-	selected, dir, err := e.workspaceBatch(t.Context(), worker, inputs, Plan(inputs, nil), true)
-	if err != nil || len(selected) != 1 || selected[0].PRURL != pr.URL || dir != filepath.Join(root, "api") {
-		t.Fatalf("auto batch: %v %s %v", selected, dir, err)
-	}
-	t.Run("auto does not validate unrelated checkout", func(t *testing.T) {
-		original := catalog.trees
-		t.Cleanup(func() { catalog.trees = original })
-		catalog.trees = slices.Clone(original[:2])
-		due := Plan(inputs, nil)
-		filtered, checkout, err := e.workspaceBatch(t.Context(), worker, inputs, due, true)
-		if err != nil || len(filtered) != 1 || filtered[0].PRURL != pr.URL || checkout != api {
-			t.Fatalf("unrelated missing checkout blocked selected batch: %v %q %v", filtered, checkout, err)
+
+	t.Run("manual trigger reviews one checkout and leaves the next repo due", func(t *testing.T) {
+		st := &fakeStore{}
+		launcher := &fakeLauncher{handle: "manual-pane"}
+		eng := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, fakePRs{prs: inputs}, catalog, launcher)
+		result, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{})
+		if err != nil || len(result.CreatedRuns) != 1 || result.CreatedRuns[0].PRURL != pr.URL || launcher.gotSpec.WorkspacePath != api {
+			t.Fatalf("manual batch: result=%+v checkout=%q err=%v", result, launcher.gotSpec.WorkspacePath, err)
 		}
-		if _, _, err := e.workspaceBatch(t.Context(), worker, inputs, due[1:], true); !errors.Is(err, ErrInvalid) {
-			t.Fatalf("selected missing checkout accepted: %v", err)
+		if len(result.Reviews) != 2 || result.Reviews[1].Status != ReviewStateNeedsReview || result.Reviews[1].LatestRun != nil {
+			t.Fatalf("deferred PR lost its pending state: %+v", result.Reviews)
+		}
+		st.runs[0].Status, st.runs[0].Verdict = domain.ReviewRunCompleted, domain.VerdictApproved
+		launcher.handle, launcher.launchID = "next-pane", ""
+		result, err = eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{})
+		if err != nil || len(result.CreatedRuns) != 1 || result.CreatedRuns[0].PRURL != second.URL || launcher.gotSpec.WorkspacePath != filepath.Join(root, "cli") {
+			t.Fatalf("next manual batch: result=%+v checkout=%q err=%v", result, launcher.gotSpec.WorkspacePath, err)
+		}
+	})
+	t.Run("auto skips ineligible heads and worktrees", func(t *testing.T) {
+		for _, missingTree := range []bool{false, true} {
+			fixture := *catalog
+			blocked := pr
+			if missingTree {
+				fixture.trees = slices.Delete(slices.Clone(catalog.trees), 1, 2)
+			} else {
+				blocked.HeadSHA = newHead
+			}
+			st := &fakeStore{}
+			launcher := &fakeLauncher{handle: "auto-pane"}
+			eng := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, fakePRs{prs: []domain.PullRequest{blocked, second}}, &fixture, launcher)
+			result, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{Source: domain.ReviewTriggerAuto})
+			if err != nil || len(result.CreatedRuns) != 1 || result.CreatedRuns[0].PRURL != second.URL || launcher.gotSpec.WorkspacePath != filepath.Join(root, "cli") {
+				t.Fatalf("auto batch with missingTree=%t: result=%+v checkout=%q err=%v", missingTree, result, launcher.gotSpec.WorkspacePath, err)
+			}
+		}
+
+		missing := pr
+		missing.HeadSHA = newHead
+		st := &fakeStore{}
+		launcher := &fakeLauncher{}
+		eng := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, fakePRs{prs: []domain.PullRequest{missing}}, catalog, launcher)
+		result, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{Source: domain.ReviewTriggerAuto})
+		if err != nil || result.Created || launcher.spawned || st.review != nil || len(st.runs) != 0 {
+			t.Fatalf("ineligible auto batch: result=%+v err=%v", result, err)
 		}
 	})
 
@@ -249,11 +275,27 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 			t.Fatalf("verified root alias: checkout=%q err=%v", got, err)
 		}
 	})
+	t.Run("worktree path uses Windows casing", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			t.Skip("Windows path case coverage")
+		}
+		trees := slices.Clone(catalog.trees)
+		trees[1].WorktreePath = filepath.ToSlash(strings.ToUpper(api))
+		path, err := reviewCheckout(t.Context(), catalog.project, worker, catalog.repos, trees, pr, sha)
+		if err != nil || !sameWorkspacePath(path, api) {
+			t.Fatalf("equivalent Windows checkout: path=%q err=%v", path, err)
+		}
+	})
+
 	t.Run("untracked due pull request", func(t *testing.T) {
 		due := Plan(inputs, nil)
+		workspace, err := e.workspaceReview(t.Context(), worker)
+		if err != nil {
+			t.Fatal(err)
+		}
 		for _, prs := range [][]domain.PullRequest{nil, inputs[:1]} {
 			for _, auto := range []bool{false, true} {
-				_, _, err := e.workspaceBatch(t.Context(), worker, prs, due, auto)
+				_, _, err := workspace.batch(t.Context(), worker, prs, due, auto, "")
 				if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "not tracked in this workspace") {
 					t.Fatalf("auto=%t prs=%d: error=%v", auto, len(prs), err)
 				}
@@ -273,14 +315,23 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 			t.Fatalf("busy auto sweep modified active work: result=%+v err=%v", result, err)
 		}
 	})
-	t.Run("restore requires historical checkout provenance", func(t *testing.T) {
-		for _, prs := range []bool{false, true} {
-			eng := newEngineForTest(&fakeStore{}, fakeSessions{rec: worker, ok: true}, fakePRs{prs: inputs}, catalog, &fakeLauncher{})
-			if !prs {
-				eng.prs = nil
+
+	t.Run("restore legacy run without ReviewID at workspace root", func(t *testing.T) {
+		for _, mode := range []domain.ReviewerInterfaceMode{domain.ReviewerInterfaceTUI, domain.ReviewerInterfaceChat} {
+			row := domain.Review{ID: "legacy", SessionID: worker.ID, Harness: domain.ReviewerCodex, InterfaceMode: mode, ProviderConversationID: "provider"}
+			st := &fakeStore{review: &row, recoverableReviews: []domain.Review{row}, runs: []domain.ReviewRun{
+				{ID: "legacy-run", SessionID: worker.ID, Harness: row.Harness, PRURL: pr.URL, TargetSHA: sha, Status: domain.ReviewRunCompleted},
+			}}
+			launcher := &fakeLauncher{handle: "restored", interfaceMode: mode}
+			eng := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, nil, catalog, launcher)
+			var err error
+			if mode == domain.ReviewerInterfaceChat {
+				err = eng.RecoverChatReviewers(t.Context())
+			} else {
+				_, err = eng.RestoreReviewer(t.Context(), worker.ID)
 			}
-			if path, err := eng.restoreWorkspaceReviewer(t.Context(), worker, domain.Review{}, nil); path != "" || !errors.Is(err, ErrInvalid) {
-				t.Fatalf("restore lacks provenance: checkout=%q err=%v", path, err)
+			if err != nil || !launcher.restored || launcher.gotSpec.WorkspacePath != root {
+				t.Fatalf("legacy %s restore: checkout=%q err=%v", mode, launcher.gotSpec.WorkspacePath, err)
 			}
 		}
 	})
@@ -302,9 +353,35 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 	})
 
 	for _, mode := range []domain.ReviewerInterfaceMode{domain.ReviewerInterfaceTUI, domain.ReviewerInterfaceChat} {
+
+		t.Run("queue in the same checkout "+string(mode), func(t *testing.T) {
+			st := &fakeStore{}
+			launcher := &fakeLauncher{handle: "serving-pane", interfaceMode: mode, agentSessionID: "retained-conversation"}
+			eng := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, fakePRs{prs: []domain.PullRequest{pr}}, catalog, launcher)
+			first, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{})
+			if err != nil || !first.Created {
+				t.Fatalf("start reviewer: %+v %v", first, err)
+			}
+			serving := *st.review
+			next := pr
+			next.Number = 4
+			next.URL = "https://github.com/fixture/api/pull/4"
+			eng.prs = fakePRs{prs: []domain.PullRequest{pr, second, next}}
+			result, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{})
+			if err != nil || len(result.CreatedRuns) != 1 || result.CreatedRuns[0].PRURL != next.URL {
+				t.Fatalf("queue in serving checkout: %+v %v", result, err)
+			}
+			if launcher.spawnCount != 1 || !launcher.notified || launcher.destroyCalls != 0 || launcher.gotSpec.WorkspacePath != api ||
+				st.review.ReviewerLaunchID != serving.ReviewerLaunchID || st.review.AgentSessionID != serving.AgentSessionID || st.review.WorkspaceCheckoutRunID != first.Run.ID {
+				t.Fatalf("queue replaced the %s reviewer: spec=%+v row=%+v", mode, launcher.gotSpec, st.review)
+			}
+			if _, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{PRURL: second.URL}); !errors.Is(err, ErrReviewAlreadyRunning) || launcher.spawnCount != 1 {
+				t.Fatalf("cross-checkout trigger disturbed running %s reviewer: %v", mode, err)
+			}
+		})
 		t.Run("restore "+string(mode), func(t *testing.T) {
 			harness := domain.ReviewerCodex
-			row := domain.Review{ID: "retained", SessionID: worker.ID, Harness: harness, InterfaceMode: mode, ReviewerLaunchID: "previous-launch"}
+			row := domain.Review{ID: "retained", SessionID: worker.ID, Harness: harness, InterfaceMode: mode, ReviewerLaunchID: "previous-launch", ProviderConversationID: "retained-provider"}
 			st := &fakeStore{review: &row, recoverableReviews: []domain.Review{row}, runs: []domain.ReviewRun{
 				{ID: "old-api", ReviewID: row.ID, SessionID: worker.ID, Harness: harness, PRURL: pr.URL, TargetSHA: sha, LaunchID: row.ReviewerLaunchID, CreatedAt: time.Unix(1, 0), Status: domain.ReviewRunCompleted},
 				{ID: "new-cli", ReviewID: row.ID, SessionID: worker.ID, Harness: harness, PRURL: second.URL, TargetSHA: second.HeadSHA, LaunchID: "unrelated", CreatedAt: time.Unix(2, 0), Status: domain.ReviewRunFailed},
@@ -327,16 +404,30 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 			if err != nil || !restorer.restored || restorer.gotSpec.WorkspacePath != api {
 				t.Fatalf("restore used wrong checkout: restored=%t cwd=%q err=%v", restorer.restored, restorer.gotSpec.WorkspacePath, err)
 			}
+
+			restorer.restored, restorer.launchID = false, ""
+			firstRestoreLaunch := st.review.ReviewerLaunchID
+			if mode == domain.ReviewerInterfaceChat {
+				st.recoverableReviews = []domain.Review{*st.review}
+				err = engine.RecoverChatReviewers(t.Context())
+			} else {
+				_, err = engine.RestoreReviewer(t.Context(), worker.ID)
+			}
+			if err != nil || !restorer.restored || restorer.gotSpec.WorkspacePath != api ||
+				st.review.ReviewerLaunchID == firstRestoreLaunch || st.review.WorkspaceCheckoutRunID != "old-api" {
+				t.Fatalf("repeat restore lost checkout: restored=%t cwd=%q row=%+v err=%v", restorer.restored, restorer.gotSpec.WorkspacePath, st.review, err)
+			}
+
+			if mode == domain.ReviewerInterfaceChat && restorer.gotSpec.ProviderConversationID != row.ProviderConversationID {
+				t.Fatalf("repeat Chat restore lost the provider conversation: %+v", restorer.gotSpec)
+			}
+
+			st.mutateReview(harness, func(r *domain.Review) { r.WorkspaceCheckoutRunID = "" })
 			restorer.restored = false
-			// No run carries the generation just created by the restore.
-			// Different prior checkout owners must not be guessed.
 			if _, err := engine.RestoreReviewer(t.Context(), worker.ID); !errors.Is(err, ErrInvalid) || restorer.restored {
-				t.Fatalf("ambiguous second restore launched: restored=%t err=%v", restorer.restored, err)
+				t.Fatalf("restore guessed an ambiguous checkout: restored=%t err=%v", restorer.restored, err)
 			}
-			st.runs = st.runs[:1]
-			if _, err := engine.RestoreReviewer(t.Context(), worker.ID); err != nil || !restorer.restored || restorer.gotSpec.WorkspacePath != api {
-				t.Fatalf("unambiguous second restore failed: restored=%t cwd=%q err=%v", restorer.restored, restorer.gotSpec.WorkspacePath, err)
-			}
+
 		})
 	}
 	t.Run("replacement write failure restores prior terminal launch", func(t *testing.T) {
