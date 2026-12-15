@@ -916,13 +916,66 @@ process.stdin.on("end", () => {
 	}
 }
 
+func TestManagedV2PluginReportsDeliveredQueuedPromptsAsSeparateTurns(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is required to execute the OpenCode 2 plugin fixture")
+	}
+	workspace := t.TempDir()
+	modulePath := filepath.Join(workspace, "ao-activity.mjs")
+	writeV2TestFile(t, modulePath, v2PluginSource, 0o600)
+	harness := writeV2Harness(t, workspace)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, harness, modulePath, workspace, "queued-delivery")
+	cmd.Env = append(envWithoutPath(os.Environ()), "PATH="+t.TempDir())
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("plugin harness failed: %v\n%s", err, output)
+	}
+	const want = `ses_queue session-start
+ses_queue user-prompt-submit first
+ses_queue active
+ses_queue user-prompt-submit steer
+ses_queue stop
+ses_queue permission-blocked
+ses_queue idle
+ses_queue active
+ses_queue user-prompt-submit second
+ses_queue stop
+ses_queue active
+ses_queue user-prompt-submit third
+ses_queue stop`
+	if got := strings.TrimSpace(string(output)); got != want {
+		t.Fatalf("queued prompt lifecycle:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 func writeV2Harness(t *testing.T, root string) string {
 	t.Helper()
 	path := filepath.Join(root, "harness.mjs")
-	writeV2TestFile(t, path, `import { pathToFileURL } from "node:url";
-const loaded = await import(pathToFileURL(process.argv[2]).href);
+	writeV2TestFile(t, path, `import assert from "node:assert/strict";
+import childProcess from "node:child_process";
+import { EventEmitter } from "node:events";
+import { syncBuiltinESMExports } from "node:module";
+import { pathToFileURL } from "node:url";
 const workspace = process.argv[3];
 const mode = process.argv[4];
+if (mode === "queued-delivery") {
+  childProcess.spawn = (command, args) => {
+    assert.equal(command, "ao");
+    const child = new EventEmitter();
+    child.stdin = new EventEmitter();
+    child.stdin.end = input => {
+      const payload = JSON.parse(input);
+      console.log([payload.session_id, args[2], payload.prompt].filter(value => value !== undefined).join(" "));
+      queueMicrotask(() => child.emit("close"));
+    };
+    return child;
+  };
+  syncBuiltinESMExports();
+}
+const loaded = await import(pathToFileURL(process.argv[2]).href);
 const callbacks = {};
 const queue = [];
 let waiter;
@@ -1044,6 +1097,38 @@ if (mode === "single") {
   emit({ type: "session.execution.succeeded", data: { sessionID: "ses_prompts" } });
   emit({ type: "session.status", data: { sessionID: "ses_prompts", status: { type: "idle" } } });
   await flush();
+} else if (mode === "queued-delivery") {
+  const sessionID = "ses_queue";
+  const event = (type, data = {}) => emit({ type, data: { sessionID, ...data } });
+  const enqueue = (inboxID, text, delivery, owner = sessionID) =>
+    event("session.inbox.enqueued", { sessionID: owner, inboxID, item: { type: "user", delivery, payload: { text } } });
+  const delivered = (inboxID, owner = sessionID) => event("session.inbox.delivered", { sessionID: owner, inboxID });
+  const idle = () => event("session.status", { status: { type: "idle" } });
+  event("session.created", { sessionID: "ses_child", parentID: sessionID });
+  enqueue("first", "first", "steer");
+  event("session.execution.started");
+  enqueue("cancelled", "cancelled", "queue");
+  enqueue("second", "second", "queue");
+  enqueue("third", "third", "queue");
+  enqueue("second", "duplicate", "queue");
+  enqueue("child", "child", "queue", "ses_child");
+  delivered("child", "ses_child");
+  delivered("second", "ses_child");
+  enqueue("steer", "steer", "steer");
+  event("session.inbox.cancelled", { inboxID: "cancelled" });
+  event("session.execution.succeeded");
+  event("permission.asked", { id: "post-stop" });
+  idle();
+  event("session.execution.started");
+  delivered("second");
+  delivered("second");
+  idle();
+  event("session.execution.succeeded");
+  idle();
+  event("session.execution.started");
+  delivered("third");
+  event("session.execution.interrupted", { reason: "user" });
+  idle();
 } else if (mode === "queued") {
   const prompt = (sessionID, inboxID) => emit({
     type: "session.inbox.enqueued",

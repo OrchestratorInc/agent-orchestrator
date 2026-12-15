@@ -34,6 +34,7 @@ export default {
     // An inbox item can be re-delivered or reconciled, and a replayed prompt
     // does not clear AO's unsettled checkpoint. Emit each inbox item once.
     const seenInboxItems = new Set()
+    const queuedPrompts = new Map()
     // OpenCode 2 publishes a durable execution lifecycle per turn
     // (session.execution.started -> succeeded / failed / interrupted) and also
     // an ephemeral session.status that can report idle between the steps of a
@@ -48,10 +49,9 @@ export default {
     // Until the plugin has seen a prompt (for example when it subscribed
     // mid-turn), a new execution segment is the only evidence of a new turn.
     const promptedSessions = new Set()
-    // Sessions that reported work after their turn's stop without a new prompt
-    // (a compaction, a synthetic continuation, a queued prompt run as its own
-    // execution). That work reads as active, and its end cannot be a second
-    // stop, so it is settled with a non-boundary `idle` instead.
+    // Work reported after a turn's stop without a new prompt
+    // (a compaction or a synthetic continuation) settles with a non-boundary
+    // `idle`.
     const reopenedSessions = new Set()
     const controller = new AbortController()
 
@@ -91,6 +91,15 @@ export default {
       if (!sessionID || seenSessions.has(sessionID)) return
       seenSessions.add(sessionID)
       report("session-start", sessionID)
+    }
+
+    function reportPrompt(sessionID, text) {
+      adoptRoot(sessionID)
+      ensureSession(sessionID)
+      promptedSessions.add(sessionID)
+      stoppedSessions.delete(sessionID)
+      reopenedSessions.delete(sessionID)
+      report("user-prompt-submit", sessionID, { prompt: text })
     }
 
     // A second stop in the same turn would mark the completed conversation
@@ -227,14 +236,22 @@ export default {
             if (seenInboxItems.has(inboxID)) break
             seenInboxItems.add(inboxID)
           }
-          const root = resolveSessionID(sessionID)
-          ensureSession(root)
-          promptedSessions.add(root)
-          stoppedSessions.delete(root)
-          reopenedSessions.delete(root)
           // Forward only the prompt text; files and metadata stay native.
           const text = typeof item.payload?.text === "string" ? item.payload.text : ""
-          report("user-prompt-submit", root, { prompt: text })
+          if (item.delivery === "queue") {
+            if (inboxID) queuedPrompts.set(inboxID, { sessionID, text })
+          } else {
+            reportPrompt(sessionID, text)
+          }
+          break
+        }
+        case "session.inbox.delivered":
+        case "session.inbox.cancelled": {
+          if (!sessionID || isChildSession(sessionID)) break
+          const prompt = queuedPrompts.get(data.inboxID)
+          if (prompt?.sessionID !== sessionID) break
+          queuedPrompts.delete(data.inboxID)
+          if (event.type === "session.inbox.delivered") reportPrompt(sessionID, prompt.text)
           break
         }
         case "permission.asked": {
