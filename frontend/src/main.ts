@@ -324,7 +324,6 @@ import {
 	allowedWhileNotificationsOff,
 	createTaggedToasts,
 	dockBounceType,
-	playsOwnSound,
 	shouldReplaceBounce,
 	shouldSignalAttention,
 	shouldToast,
@@ -4979,16 +4978,20 @@ ipcMain.handle(
 		// or bounce, only the in-app row. Decided where a toast would show.
 		const wouldToast = (!looking || showsWhileLooking(notification.type)) && shouldToast(notification, ElectronNotification.isSupported());
 		if (wouldToast && notificationHeldOut(notification.type, lastTelemetryBootstrap?.experimentCohort)) return { toasted: false, heldOut: true };
-		// AO's own sound: on Linux even while "looking" (Wayland misreports
-		// focus); on macOS the toast chimes instead, so Focus can hold it back
-		// (see playsOwnSound).
-		const playsSound = playsOwnSound(process.platform, { type: notification.type, looking, toasts: wouldToast }, soundNotificationsEnabled);
+		// On Linux the sound ignores that guess: Wayland gives apps no reliable
+		// visibility, so a window parked on another workspace still reports
+		// focused/visible and would otherwise stay silent. macOS and Windows
+		// report focus accurately and keep the quieter behaviour.
+		const playsSound =
+			shouldSignalAttention(notification.type) &&
+			soundNotificationsEnabled &&
+			(process.platform === "linux" || !looking);
 		if (playsSound) playNotificationSound();
 		if (looking && !showsWhileLooking(notification.type)) return none;
 		// OS toast: a native banner the user can click to jump straight back to the
 		// session. Fires for every backend notification type (see shouldToast), so a
 		// new type in notification.go never silently loses its toast.
-		if (wouldToast) {
+		if (shouldToast(notification, ElectronNotification.isSupported())) {
 			const toast = new ElectronNotification({
 				title: notification.title,
 				body: notification.body,
