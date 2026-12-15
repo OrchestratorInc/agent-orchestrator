@@ -953,6 +953,12 @@ export function formatTurnFailure(error: string | undefined): FormattedTurnFailu
  * like a short reply (mark, what happened, the provider's reason) so a stopped or
  * failed turn keeps the outline of every other turn.
  */
+/** How a turn ended, as the bot says it in a bubbles chat. A state not listed keeps the row's own words. */
+const BUBBLE_OUTCOME_COPY: Partial<Record<keyof typeof TURN_OUTCOME_COPY, string>> = {
+	interrupted: "You stopped me before I finished.",
+	failed: "I ran into a problem and could not finish.",
+};
+
 export function TurnOutcome({
 	state,
 	sessionEnded,
@@ -980,6 +986,9 @@ export function TurnOutcome({
 	login?: TurnOutcomeLogin;
 	usageLimit?: ConversationUsageLimit;
 } & TurnActionsProps) {
+	const bubble = useContext(BubbleReplies);
+	const face = useContext(LiveWorkingMarkOverride);
+	const leadReply = useContext(BubbleLeadReply);
 	// A usage limit has its own notice, whose resume action stands in for Retry. The
 	// turn still closes on the shared row, so copy and undo stay where they always are.
 	if (state === "failed" && usageLimit) {
@@ -1050,6 +1059,35 @@ export function TurnOutcome({
 		: error;
 	const technicalDetails = formattedFailure?.kind === "failed" ? formattedFailure.technicalDetails : undefined;
 	const hasBody = Boolean(needsDeepSeekKey || visibleError || technicalDetails);
+	// A bubbles chat has no rows: the bot says how the turn ended, in a bubble like its replies.
+	if (bubble && !needsDeepSeekKey) {
+		const said = visibleError ?? (stoppedGracefully || endedWithSession || stoppedByPerson ? label : BUBBLE_OUTCOME_COPY[state] ?? label);
+		return (
+			<div className="group/message flex min-w-0 items-start gap-2" data-turn-outcome={state} data-outcome-bubble="">
+				{face !== undefined ? (
+					// The face sits beside the response's first bubble: here only when the turn said nothing else.
+					<span className="flex w-5 shrink-0 justify-center self-end">{leadReply === undefined ? face : null}</span>
+				) : null}
+				<div className="flex min-w-0 flex-1 flex-col gap-1.5">
+					<div className={cn(REPLY_BUBBLE_CLASS, "whitespace-pre-wrap wrap-anywhere", state !== "failed" && "text-muted-foreground")}>
+						{linkifiedProviderErrorText(said)}
+						{technicalDetails ? (
+							<details className="group/details mt-1.5 text-xs text-passive">
+								<summary className="inline-flex list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
+									<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 transition-transform group-open/details:rotate-90" />
+									<span>Technical details</span>
+								</summary>
+								<div className="mt-1.5 max-h-40 overflow-auto font-mono text-caption leading-relaxed text-muted-foreground">
+									{linkifiedProviderErrorText(technicalDetails)}
+								</div>
+							</details>
+						) : null}
+					</div>
+					<TurnActions retry={retry} copyText={copyText} onRollback={onRollback} rollbackDisabled={rollbackDisabled} timestamp={timestamp} />
+				</div>
+			</div>
+		);
+	}
 	return (
 		// A stopped turn is three short lines, so they sit close: 4px under "Worked for",
 		// as an answer's action row does, not the turn's 10px.
