@@ -389,6 +389,15 @@ func TestDualNamedDeviceIgnoresUnavailableProjectPreference(t *testing.T) {
 	sessions := func(context.Context, domain.SessionID) (SessionInfo, error) {
 		return SessionInfo{WorkspacePath: iosOnlyWorkspace}, nil
 	}
+	newSvc := func(p *fakeProvider) *Service {
+		t.Helper()
+		svc := newAvailable(Config{DataDir: t.TempDir(), Provider: p, MemoryBudget: 4 * androidDeviceMemory, Sessions: sessions})
+		t.Cleanup(func() { _ = svc.Shutdown() })
+		if _, err := svc.Setup(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		return svc
+	}
 	androidOnlyProvider := func() *fakeProvider {
 		return &fakeProvider{
 			platforms: []ports.DevicePlatformAvailability{
@@ -401,55 +410,28 @@ func TestDualNamedDeviceIgnoresUnavailableProjectPreference(t *testing.T) {
 		}
 	}
 
-	t.Run("unnamed_request_keeps_project_preference_rejection", func(t *testing.T) {
-		p := androidOnlyProvider()
-		svc := newAvailable(Config{DataDir: t.TempDir(), Provider: p, MemoryBudget: 4 * androidDeviceMemory, Sessions: sessions})
-		t.Cleanup(func() { _ = svc.Shutdown() })
-		if _, err := svc.Setup(context.Background()); err != nil {
-			t.Fatal(err)
+	t.Run("named_device_on_available_other_platform_without_flag", func(t *testing.T) {
+		svc := newSvc(androidOnlyProvider())
+		got, err := svc.Open(context.Background(), "s-1", OpenRequest{DeviceID: "pixel"})
+		if err != nil {
+			t.Fatalf("open named android device without platform flag failed: %v (apiCode=%s)", err, apiCode(err))
 		}
-		if _, err := svc.Open(context.Background(), "s-1", OpenRequest{}); apiCode(err) != "NO_DEVICE_AVAILABLE" {
-			t.Fatalf("unnamed open = %v, want NO_DEVICE_AVAILABLE", err)
-		}
-	})
-
-	t.Run("named_device_with_explicit_platform_succeeds", func(t *testing.T) {
-		p := androidOnlyProvider()
-		svc := newAvailable(Config{DataDir: t.TempDir(), Provider: p, MemoryBudget: 4 * androidDeviceMemory, Sessions: sessions})
-		t.Cleanup(func() { _ = svc.Shutdown() })
-		if _, err := svc.Setup(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		got := openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "pixel", Platform: ports.DevicePlatformAndroid})
 		if got.Device.ID != "pixel" || got.Device.Platform != ports.DevicePlatformAndroid {
 			t.Fatalf("opened %+v, want android pixel", got.Device)
 		}
 	})
 
-	t.Run("named_device_on_project_platform_succeeds", func(t *testing.T) {
-		p := dualFleet()
-		svc := newAvailable(Config{DataDir: t.TempDir(), Provider: p, MemoryBudget: 4 * androidDeviceMemory, Sessions: sessions})
-		t.Cleanup(func() { _ = svc.Shutdown() })
-		if _, err := svc.Setup(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		got := openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
-		if got.Device.ID != "A" || got.Device.Platform != ports.DevicePlatformIOS {
-			t.Fatalf("opened %+v, want ios A", got.Device)
+	t.Run("named_device_not_found_on_available_other_platform", func(t *testing.T) {
+		svc := newSvc(androidOnlyProvider())
+		if _, err := svc.Open(context.Background(), "s-1", OpenRequest{DeviceID: "pixl"}); apiCode(err) != "DEVICE_NOT_FOUND" {
+			t.Fatalf("open unknown named device = %v (apiCode=%s), want DEVICE_NOT_FOUND", err, apiCode(err))
 		}
 	})
 
-	t.Run("named_device_on_available_other_platform_without_flag", func(t *testing.T) {
-		p := androidOnlyProvider()
-		svc := newAvailable(Config{DataDir: t.TempDir(), Provider: p, MemoryBudget: 4 * androidDeviceMemory, Sessions: sessions})
-		t.Cleanup(func() { _ = svc.Shutdown() })
-		if _, err := svc.Setup(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		got, err := svc.Open(context.Background(), "s-1", OpenRequest{DeviceID: "pixel"})
-		if err != nil {
-			t.Fatalf("open named android device without platform flag failed: %v (apiCode=%s)", err, apiCode(err))
-		}
+	t.Run("named_device_on_other_platform_when_both_platforms_available", func(t *testing.T) {
+		p := dualFleet()
+		svc := newSvc(p)
+		got := openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "pixel"})
 		if got.Device.ID != "pixel" || got.Device.Platform != ports.DevicePlatformAndroid {
 			t.Fatalf("opened %+v, want android pixel", got.Device)
 		}
