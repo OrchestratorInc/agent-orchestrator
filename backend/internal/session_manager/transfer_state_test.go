@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -453,6 +454,47 @@ func TestReceiveTransferRecordsTheWorktreeBeforeApplyingTheWork(t *testing.T) {
 	}
 	if recorded == "" {
 		t.Fatal("the moved work went into a worktree the session row does not record")
+	}
+}
+
+func TestTransferCleanupRetriesFailedPreRemoveBeforeRemoval(t *testing.T) {
+	m, store, ws, _ := newMoveManager(t)
+	rec := slices.Collect(maps.Values(store.sessions))[0]
+	rec.Metadata.WorkspacePath = filepath.Join(m.dataDir, "worktrees", "source")
+	if err := os.MkdirAll(rec.Metadata.WorkspacePath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store.sessions[rec.ID] = rec
+	project := store.projects[string(rec.ProjectID)]
+	project.Path = t.TempDir()
+	project.Config.PreRemove = []string{"exit 7"}
+	store.projects[string(rec.ProjectID)] = project
+
+	const transferID = "trcleanup"
+	if _, err := m.PrepareTransfer(ctx, rec.ID, transferID, toB, false); err != nil {
+		t.Fatal(err)
+	}
+	done := toB
+	done.SessionID = "2"
+	if _, err := m.CommitTransfer(ctx, rec.ID, transferID, done); !errors.Is(err, ErrCleanupScript) || !store.sessions[rec.ID].IsTerminated {
+		t.Fatalf("expected cleanup failure after termination, got %v", err)
+	}
+
+	m.retryTransferCleanup(ctx)
+	destroy := "ForceDestroy:" + string(rec.ID)
+	dir, err := m.transferDir(transferID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "cleanup.json")); err != nil || slices.Contains(ws.calls, destroy) {
+		t.Fatalf("failed cleanup: marker error %v, forced removal %v", err, slices.Contains(ws.calls, destroy))
+	}
+
+	project.Config.PreRemove = []string{"echo ready > ready"}
+	store.projects[string(rec.ProjectID)] = project
+	m.retryTransferCleanup(ctx)
+	if _, err := os.Stat(filepath.Join(rec.Metadata.WorkspacePath, "ready")); err != nil || !slices.Contains(ws.calls, destroy) || transferLeft(t, m, transferID) {
+		t.Fatalf("cleanup did not finish after repair: %v, %v", err, ws.calls)
 	}
 }
 

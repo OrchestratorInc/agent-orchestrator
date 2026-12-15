@@ -628,6 +628,11 @@ func (m *Manager) archiveMovedWorktree(ctx context.Context, rec domain.SessionRe
 	}
 	ws := workspaceInfo(rec)
 	if _, err := os.Stat(ws.Path); err == nil {
+		if rec.IsTerminated {
+			if err := m.runPreRemove(rec, ws.Path); err != nil {
+				return err
+			}
+		}
 		if _, err := m.workspace.StashUncommitted(ctx, ws); err != nil {
 			return err
 		}
