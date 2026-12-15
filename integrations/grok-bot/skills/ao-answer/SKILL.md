@@ -36,4 +36,4 @@ Only with the user's pick for that request, on the host that owns the session:
 Confirm in one line. "Request is not pending" means it was already answered or closed: say so. Then run step 1 for that session again, and deal with anything still open.
 
 ## Away mode
-When memory says away mode is on and its end time hasn't passed, don't send a card for each item. When the user is back or the end time passes, run "Find what's waiting" again and send everything still waiting in one summary, with every card. Something high risk or blocking a whole project: message the user about it at once.
+When memory says away mode is on and its end time hasn't passed, don't send a card for each item. The next time the user writes, or the **AO waiting check** runs after the end time, run "Find what's waiting" again and send everything still waiting in one summary, with every card. Something high risk or blocking a whole project: message the user about it at once.

@@ -56,7 +56,7 @@ Pass a stable `requestId` to `session_spawn`, so a retry never starts a second s
 | No Orchestrator tools, or "not connected" | Run ao-setup "Connect" |
 | This key is operate, and the action needs manage | This connection can't do that. Tell the user to do it in Orchestrator |
 | The computer is offline, or a timeout | It is asleep, off, or remote access is off. Ask the user to check Orchestrator on it |
-| A computer is missing from `host_list` | It wasn't ticked when the connector was connected. The user can connect again and tick it |
+| A computer is missing from `host_list` | It wasn't ticked when the connector was connected. The user ticks it: ao-setup "Add a computer" |
 | The message was sent but waiting failed | It was delivered. Never send it again; read the reply later with `session_read` |
 | Unknown tool | This Orchestrator Cloud doesn't have it yet. Say so |
 | Any other error | Relay Orchestrator's message in plain words |

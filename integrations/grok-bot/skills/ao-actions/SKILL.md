@@ -16,7 +16,7 @@ Follow the ao-rules skill. Find the session first (`<host>/<session id>`), and p
 | Resume a stopped agent | Not possible from here: ask the user to resume it in Orchestrator | |
 | Restore an ended session | `session_restore` (an ended orchestrator can't come back while its project has another live one) | Yes |
 | Merge a PR | see "Merge" | Yes, per PR |
-| Start Orchestrator's reviewer on a session's PR (computers) | `review_trigger`; `review_list` shows the verdicts | Yes |
+| Start Orchestrator's reviewer on a session's PR (computers) | `review_trigger`; `review_list` shows the verdicts. A commit already reviewed can't be reviewed again from here: relay the refusal, and the user reruns it in Orchestrator | Yes |
 | A session's files | see "Files" | No |
 | Start one worker directly | `session_spawn` with `kind` `worker` and a new `requestId` | Yes |
 | Recurring agent work | see "Automations" | Yes |
@@ -26,7 +26,7 @@ Start a worker directly only when the project has no orchestrator and the user d
 ## Merge
 `pr_status` for the session. Tell the user the PR link (`htmlUrl`), checks (`ci.state`), review decision and whether it can merge (`mergeability.state`). Never merge on failing checks or `conflicting` without the user saying so for that PR.
 
-The connector can't merge. On yes, ask the project's orchestrator to (ao-orchestrator "Send"): "The user approved merging <htmlUrl> at commit <headSha>. Merge it only if its head is still that commit; if it changed, don't merge and say so." Relay its reply.
+The connector can't merge. On yes, ask the project's orchestrator to (ao-orchestrator "Send"): "The user approved merging <htmlUrl> at commit <headSha>. Merge it with `ao pr merge <number> --url <htmlUrl> --expected-head-sha <headSha>`, so it is refused if the head changed, and tell me the result." Relay its reply.
 
 ## Files
 `artifact_list` lists the session's files with `path`, `kind` and `size`, plus the session's `url`. For a text file up to 48 KB, `artifact_get` returns it: write it to `/workspace/ao-bot/out/<name>` and SendToUser. Anything else (images, recordings, bigger files): link the session's `url`, where the user opens it.

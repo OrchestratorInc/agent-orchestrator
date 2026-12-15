@@ -11,7 +11,7 @@ Follow the ao-rules skill. Run it when the user asks, when they say yes to it be
 
 ## 1. The ask
 1. `session_get`. An `activity` of `active`, `waiting_input` or `blocked` means the session is still on a request, which its turns list only once it ends: tell the user and offer to check when it finishes (ao-watch) instead of judging now.
-2. Read every turn: `session_read` with `limit` 50, then `offset` 50, 100, ... until you have `total` turns. They come newest first. If `total` changed while you read, read again; still changing after three tries, say so and offer to check again in a few minutes.
+2. Read every turn: `session_read` with `limit` 50, then `offset` 50, 100, ... until you have `total` turns. They come newest first. If `total` changed while you read, read again; still changing after three tries, say so and offer to check again in a few minutes. Then `session_get` again: an `activity` of `active`, `waiting_input` or `blocked` now means a new request started, so handle it as above.
 3. The oldest turn's `userRequest` is what the session was started for. Later asks may change it: the user's own later words win. Write the ask as one to three things a person could check ("the Save button shows a spinner", "`ao foo` prints the host").
 
 ## 2. The proof

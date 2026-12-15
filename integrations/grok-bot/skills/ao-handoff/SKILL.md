@@ -28,6 +28,7 @@ Leave out keys, tokens, personal paths and personal data.
 ## 3. Start
 1. Show the brief and ask "Start this in Orchestrator Cloud?".
 2. On yes, `session_spawn` without `host`, with the Cloud `projectId`, the brief as `prompt` and a new `requestId`. An error: relay it and stop; never start the handoff again on your own.
-3. Report `cloud/<session id>` with its `url`. Then tell the computer session's orchestrator, in one line, that the work moved to Cloud, so it doesn't continue in parallel (ao-orchestrator, with `steer` when it is `active`).
+3. `session_wait` on it, again while its `provisionState` is `provisioning`. `failed`: relay `provisionError` and stop; the work stays on the computer.
+4. Report `cloud/<session id>` with its `url`. Then tell the computer session's orchestrator, in one line, that the work moved to Cloud, so it doesn't continue in parallel (ao-orchestrator, with `steer` when it is `active`).
 
 Follow the Cloud session like any other: ao-status, ao-watch, ao-answer. Never merge.
