@@ -121,3 +121,30 @@ it("shows the saved page without a refresh error when the first read went unansw
 	expect(conversation.snapshot?.conversationId).toBe("c-cold");
 	expect(conversation.error).toBeUndefined();
 });
+
+it("reads again when the board reports a new reply, and shows it once that read answers", async () => {
+	function ReplyHarness({ replyAt }: { replyAt: string }) {
+		conversation = useMobileConversation(lan, "host.a", "saved-chat", { boardReplyAt: replyAt });
+		return null;
+	}
+	fixture.request.mockReset().mockImplementation(async () => { throw new UnreachableError("offline"); });
+	await act(async () => { renderer = create(<ReplyHarness replyAt="2026-12-15T10:00:00Z" />); });
+	expect(conversation.snapshot).toBeDefined();
+	expect(conversation.shownReplyAt).toBeUndefined();
+
+	fixture.request.mockReset().mockImplementation(async () => ({
+		json: async () => ({ controller: "ready", capabilities: [], messages: [], conversationId: "c-a" }),
+	}));
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.shownReplyAt).toBe("2026-12-15T10:00:00Z");
+
+	let answer!: () => void;
+	fixture.request.mockReset().mockImplementation(() => new Promise((resolve) => {
+		answer = () => resolve({ json: async () => ({ controller: "ready", capabilities: [], messages: [], conversationId: "c-a" }) });
+	}));
+	await act(async () => renderer!.update(<ReplyHarness replyAt="2026-12-15T10:05:00Z" />));
+	await act(async () => { await vi.waitFor(() => expect(fixture.request).toHaveBeenCalled()); });
+	expect(conversation.shownReplyAt).toBe("2026-12-15T10:00:00Z");
+	await act(async () => { answer(); });
+	await vi.waitFor(() => expect(conversation.shownReplyAt).toBe("2026-12-15T10:05:00Z"));
+});

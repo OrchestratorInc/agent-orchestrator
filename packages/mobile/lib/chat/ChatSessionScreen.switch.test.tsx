@@ -26,6 +26,7 @@ const fixtures = vi.hoisted(() => {
 			controller: { state: "running" } as { state: string; error?: string },
 		},
 		saved: false,
+		shownReplyAt: undefined as string | undefined,
 		loading: false,
 		error: undefined as string | undefined,
 		unavailable: undefined,
@@ -751,13 +752,32 @@ describe("Chat never opened on this phone, whose machine does not answer", () =>
 
 describe("Reading the chat", () => {
 	const replyAt = "2026-12-15T10:00:00Z";
+	const answerRead = async () => {
+		const row = fixtures.boardRows[0] as { replyAt: string };
+		fixtures.conversation = { ...fixtures.conversation, shownReplyAt: row.replyAt };
+		await rerender();
+	};
 	beforeEach(() => {
 		fixtures.boardRows = [{ id: "worker-1", unread: true, replyAt }];
 	});
 
-	it("marks an unread worker read once its conversation shows", async () => {
+	it("marks an unread worker read once a live read shows its conversation", async () => {
 		await mount();
+		expect(fixtures.setWorkerRead).not.toHaveBeenCalled();
+		await answerRead();
 		expect(fixtures.setWorkerRead).toHaveBeenCalledWith("worker-1", true, replyAt);
+	});
+
+	it("leaves a newer reply unread until a read sent after the board showed it answers", async () => {
+		await mount();
+		await answerRead();
+		fixtures.setWorkerRead.mockClear();
+		const newer = "2026-12-15T10:05:00Z";
+		fixtures.boardRows = [{ id: "worker-1", unread: true, replyAt: newer }];
+		await rerender();
+		expect(fixtures.setWorkerRead).not.toHaveBeenCalled();
+		await answerRead();
+		expect(fixtures.setWorkerRead).toHaveBeenCalledWith("worker-1", true, newer);
 	});
 
 	it("leaves the reply unread while the conversation can't load", async () => {
@@ -765,12 +785,14 @@ describe("Reading the chat", () => {
 		shown.snapshot = undefined;
 		shown.error = "Couldn't load the conversation";
 		await mount();
+		await answerRead();
 		expect(fixtures.setWorkerRead).not.toHaveBeenCalled();
 	});
 
 	it("leaves the reply unread when the conversation is unavailable", async () => {
 		(fixtures.conversation as unknown as Record<string, unknown>).unavailable = { message: "The agent's history is gone." };
 		await mount();
+		await answerRead();
 		expect(fixtures.setWorkerRead).not.toHaveBeenCalled();
 	});
 });

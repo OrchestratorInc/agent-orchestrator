@@ -160,7 +160,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// to the app, or a re-race) wait for it rather than failing.
 	// This screen shows the machine's status line, so a read the machine does
 	// not answer stays quiet here (see quietUnanswered).
+	const boardRow = sessions.find((row) => row.id === session.id);
 	const conversation = useMobileConversation(config, machine, session.id, {
+		boardReplyAt: boardRow?.replyAt,
 		waitForConnection,
 		quietUnanswered: { machineAnswering: linkHealth === "ok" || linkHealth === "slow" },
 	});
@@ -183,7 +185,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const chatViewing = useChatViewLease(config, session.id, onViewing);
 	const markChatRead = useCallback((id: string, replyAt: string) => setWorkerRead(id, true, replyAt), [setWorkerRead]);
 	const conversationShown = Boolean(conversation.snapshot) && !conversation.unavailable;
-	useMarkChatRead(chatViewing && conversationShown, sessions.find((row) => row.id === session.id), markChatRead);
+	useMarkChatRead(chatViewing && conversationShown, boardRow && { ...boardRow, replyAt: conversation.shownReplyAt }, markChatRead);
 	// Plain focus, not the lease's "focused or under chat sheets": every chat
 	// sheet is a bottom sheet over the composer, where the MCP note sits.
 	const chatFocused = useIsFocused();
