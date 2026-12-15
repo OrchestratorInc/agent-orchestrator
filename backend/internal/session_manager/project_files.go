@@ -28,9 +28,39 @@ func (m *Manager) WriteProjectFiles(ctx context.Context, projectID domain.Projec
 		m.writeIdentityFile(project.ID, identity)
 	}
 	m.refreshOrchestratorPromptsInBackground(projectID)
+	return m.writeLiveReposFiles(ctx, project)
+}
+
+// RefreshReposFiles rewrites REPOS.md in every live session folder of every
+// project, so a folder that missed a repo change while the daemon was down,
+// or before this was fixed, is current again. It restarts nothing.
+func (m *Manager) RefreshReposFiles(ctx context.Context) error {
+	recs, err := m.store.ListAllSessions(ctx)
+	if err != nil {
+		return err
+	}
+	seen := map[domain.ProjectID]bool{}
+	var errs []error
+	for _, rec := range recs {
+		if rec.ProjectID == "" || rec.IsTerminated || seen[rec.ProjectID] {
+			continue
+		}
+		seen[rec.ProjectID] = true
+		project, err := m.loadProject(ctx, rec.ProjectID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		errs = append(errs, m.writeLiveReposFiles(ctx, project))
+	}
+	return errors.Join(errs...)
+}
+
+func (m *Manager) writeLiveReposFiles(ctx context.Context, project domain.ProjectRecord) error {
 	if !project.RootManaged {
 		return nil
 	}
+	projectID := domain.ProjectID(project.ID)
 	repos, err := m.store.ListWorkspaceRepos(ctx, project.ID)
 	if err != nil {
 		return errors.Errorf("list repos for %s: %w", projectID, err)

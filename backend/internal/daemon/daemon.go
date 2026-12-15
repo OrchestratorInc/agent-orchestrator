@@ -1457,6 +1457,12 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return errors.Errorf("reconcile sessions on boot: %w", reconcileErr)
 	}
 	steps.done(stepStartupReconcile)
+	go func() {
+		defer sentryobs.RecoverBackground()
+		if err := sessMgr.RefreshReposFiles(ctx); err != nil {
+			log.Warn("refresh REPOS.md on boot", "error", err)
+		}
+	}()
 	// Bot deletes left from the last run kill sessions; they wait for the
 	// reconcile above so they never race it.
 	botDeletes.Resume()

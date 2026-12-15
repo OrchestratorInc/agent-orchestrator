@@ -93,3 +93,24 @@ func TestWriteProjectFilesReachesFreshNestedSessionsByTheirGitLink(t *testing.T)
 		}
 	}
 }
+
+// A folder that missed a repo change while the daemon was down is current
+// again after the boot refresh.
+func TestRefreshReposFilesRewritesLiveSessionFolders(t *testing.T) {
+	root, dir := t.TempDir(), t.TempDir()
+	st := newFakeStore()
+	st.projects["ao"] = domain.ProjectRecord{ID: "ao", Path: root, Kind: domain.ProjectKindWorkspace, RootManaged: true}
+	st.workspaceRepo["ao"] = []domain.WorkspaceRepoRecord{{Name: "gritgirl", RelativePath: "gritgirl"}}
+	if err := os.WriteFile(filepath.Join(dir, domain.ProjectReposFileName), []byte("There are no repos yet."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", ProjectID: "ao", Kind: domain.KindOrchestrator, WorkspaceLayout: domain.SessionWorkspaceLayoutNested,
+		Metadata: domain.SessionMetadata{WorkspacePath: dir, WorkspaceRepoPath: root}}
+	m := &Manager{store: st, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if err := m.RefreshReposFiles(context.Background()); err != nil {
+		t.Fatalf("RefreshReposFiles: %v", err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, domain.ProjectReposFileName)); !strings.Contains(string(data), "`gritgirl/`") {
+		t.Fatalf("REPOS.md after the boot refresh = %q", data)
+	}
+}
