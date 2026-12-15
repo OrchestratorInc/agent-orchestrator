@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { shellTerminalsQueryKey, type ShellTerminal } from "../hooks/useShellTerminals";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
+import { moveKey, useMoveStore } from "../lib/move-runner";
 import type { AttachableTerminal } from "../hooks/useTerminalSession";
 import type { TerminalMux } from "../lib/terminal-mux";
 import type { TerminalTarget } from "../types/terminal";
@@ -870,6 +871,31 @@ describe("TerminalPane replay cover", () => {
 		}
 	});
 
+	it("says the session is moving instead of showing the empty terminal the move leaves", () => {
+		replaySettled.value = true;
+		const key = moveKey(undefined, worker.id);
+		useMoveStore.setState({ moves: { [key]: { phase: "moving", targetHostId: "h_b", targetProjectId: "proj-1", targetLabel: "MacBook B" } }, shown: {} });
+		const view = renderPane({ ...worker, terminalHandleId: "term-1" });
+		try {
+			expect(screen.getByText("Moving to MacBook B")).toBeInTheDocument();
+			act(() => useMoveStore.setState({ moves: {}, shown: {} }));
+			expect(screen.queryByText("Moving to MacBook B")).not.toBeInTheDocument();
+		} finally {
+			view.restore();
+			useMoveStore.setState({ moves: {}, shown: {} });
+		}
+	});
+
+	it("says Connecting while a session on another computer replays", () => {
+		replaySettled.value = false;
+		const view = renderPane({ ...worker, terminalHandleId: "term-1", hostId: "h_b" });
+		try {
+			expect(screen.getByTestId("terminal-replay-cover")).toHaveTextContent("Connecting");
+		} finally {
+			view.restore();
+		}
+	});
+
 	it("keeps the replay cover silent even when attachment takes longer", () => {
 		vi.useFakeTimers();
 		try {
@@ -1381,6 +1407,24 @@ describe("terminal restore", () => {
 		}
 	});
 
+	it("discloses raw Cloud restore failures and request IDs in the strip", async () => {
+		terminalState.value = "exited";
+		cloudRestoreMock.mockRejectedValueOnce(new CloudCpError("restore exploded", { status: 503, requestId: "req-restore" }));
+		const view = renderPane({ ...worker, isTerminated: true, status: "terminated", cloud: { orgId: "org-1" }, terminalHandleId: "term-1" });
+		view.queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cloud.example.test" });
+		view.queryClient.setQueryData(["cloud-sessions", "https://cloud.example.test", "org-1"], [{ id: worker.id, kind: "worker", workerEpoch: 3 }]);
+		try {
+			await userEvent.click(screen.getByRole("button", { name: "Restore session" }));
+			const raw = await screen.findByText(/restore exploded/);
+			expect(raw).toHaveTextContent("req-restore");
+			expect(raw).not.toBeVisible();
+			await userEvent.click(screen.getByText("Details"));
+			expect(raw).toBeVisible();
+		} finally {
+			view.restore();
+		}
+	});
+
 	it("says a Cloud session past its data retention can't be restored, and stops offering Restore", async () => {
 		terminalState.value = "exited";
 		cloudRestoreMock.mockRejectedValueOnce(new CloudCpError(
@@ -1402,6 +1446,34 @@ describe("terminal restore", () => {
 		} finally {
 			view.restore();
 			useContentExpiredSessionsStore.setState({ ids: {} });
+		}
+	});
+
+	it("says a Cloud session that moved to another computer continues there when its restore is refused", async () => {
+		terminalState.value = "exited";
+		cloudRestoreMock.mockRejectedValueOnce(new CloudCpError("moved away (CP text)", { status: 409, code: "SESSION_MOVED_AWAY" }));
+		const view = renderPane({ ...worker, isTerminated: true, status: "terminated", cloud: { orgId: "org-1" }, terminalHandleId: "term-1" });
+		view.queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cloud.example.test" });
+		view.queryClient.setQueryData(["cloud-sessions", "https://cloud.example.test", "org-1"], [{ id: worker.id, kind: "worker", workerEpoch: 3 }]);
+		try {
+			await userEvent.click(screen.getByRole("button", { name: "Restore session" }));
+			expect(await screen.findByText(
+				"This session moved to another computer and continues there. To use Orchestrator Cloud again, move it from that computer.",
+			)).toBeInTheDocument();
+			expect(screen.queryByText("moved away (CP text)")).not.toBeInTheDocument();
+		} finally {
+			view.restore();
+		}
+	});
+
+	it("offers no Restore on a Cloud session marked as moved away, and says where it continues", () => {
+		terminalState.value = "exited";
+		const view = renderPane({ ...worker, isTerminated: true, status: "terminated", cloud: { orgId: "org-1", movedAway: true }, terminalHandleId: "term-1" });
+		try {
+			expect(screen.queryByRole("button", { name: "Restore session" })).not.toBeInTheDocument();
+			expect(screen.getByTestId("moved-away")).toHaveTextContent("This session moved to another computer and continues there.");
+		} finally {
+			view.restore();
 		}
 	});
 

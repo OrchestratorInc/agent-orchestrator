@@ -1,5 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { agentAccountLabel, agentAccountName, oneRowPerLogin, withoutSameLogins } from "./useAgentAccounts";
+import { agentAccountLabel, agentAccountName, agentAccountProviderFor, agentAccountProviderHarness, oneRowPerLogin, withoutSameLogins } from "./useAgentAccounts";
+
+describe("agentAccountProviderFor", () => {
+	it("names the account provider of each harness with accounts", () => {
+		expect(agentAccountProviderFor("claude-code")).toBe("claude");
+		expect(agentAccountProviderFor("codex")).toBe("codex");
+		expect(agentAccountProviderFor("agy")).toBe("agy");
+		expect(agentAccountProviderFor("gemini")).toBeNull();
+	});
+});
+
+describe("agentAccountProviderHarness", () => {
+	it("is the harness each provider's accounts sign in, the inverse of agentAccountProviderFor", () => {
+		expect(agentAccountProviderHarness).toEqual({ claude: "claude-code", codex: "codex", agy: "agy" });
+		for (const [provider, harness] of Object.entries(agentAccountProviderHarness)) {
+			expect(agentAccountProviderFor(harness)).toBe(provider);
+		}
+	});
+});
 
 const cli = { id: "device-claude", sameLoginAs: "acct-a" };
 const a = { id: "acct-a" };

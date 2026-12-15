@@ -1,6 +1,7 @@
 package sessionmanager
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -48,7 +49,7 @@ func TestTaskNamingAllShippedAgents(t *testing.T) {
 				launcher.err = ports.ErrChatCapabilityUnavailable
 				want = "fix-login-redirect"
 			}
-			m, st, _ := newChatManager(launcher)
+			m, st, _ := newChatManager(t, launcher)
 			m.dataDir = t.TempDir()
 			m.runBackground = func(work func()) { work() }
 			cfg := asyncChatSpawnConfig("Fix login redirect")
@@ -196,7 +197,9 @@ func TestTaskNamingFallbackAndManualTitle(t *testing.T) {
 		err       error
 		slug      string
 		keepTitle bool
+		prompt    string
 	}{
+		{name: "token label is not the task", err: errors.New("offline"), prompt: "[via api-bot] Fix login redirect"},
 		{name: "generated slug keeps explicit title", result: `{"title":"Replace this title","slug":"login-redirect"}`, slug: "login-redirect", keepTitle: true},
 		{name: "provider error", err: errors.New("offline")},
 		{name: "malformed response", result: "Here is a title"},
@@ -206,7 +209,7 @@ func TestTaskNamingFallbackAndManualTitle(t *testing.T) {
 			m, st, _, _ := newGitTaskPreparationManager(t)
 			m.dataDir = t.TempDir()
 			m.chat = &taskNamingLauncher{result: tt.result, err: tt.err}
-			cfg := asyncChatSpawnConfig("Fix login redirect")
+			cfg := asyncChatSpawnConfig(cmp.Or(tt.prompt, "Fix login redirect"))
 			cfg.NameFromPrompt, cfg.Async, cfg.DisplayName = true, false, "My manual title"
 			cfg.KeepDisplayName = tt.keepTitle
 			rec, _, _, err := m.Spawn(context.Background(), cfg)
@@ -225,7 +228,7 @@ func TestTaskNamingFallbackAndManualTitle(t *testing.T) {
 }
 
 func TestTaskNamingDeadlineAndCapacity(t *testing.T) {
-	m, st, _ := newChatManager(&taskNamingLauncher{wait: true})
+	m, st, _ := newChatManager(t, &taskNamingLauncher{wait: true})
 	m.dataDir = t.TempDir()
 	cfg := asyncChatSpawnConfig("Fix login redirect")
 	cfg.NameFromPrompt = true
@@ -495,7 +498,7 @@ func TestTaskNamingRecordsSplitBranches(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			m, fake, _ := newChatManager(&recordingLauncher{})
+			m, fake, _ := newChatManager(t, &recordingLauncher{})
 			st := sqlitetest.MustOpen(t)
 			if err := st.UpsertProject(ctx, fake.projects["mer"]); err != nil {
 				t.Fatal(err)

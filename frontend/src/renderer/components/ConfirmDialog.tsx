@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { Button } from "./ui/button";
-import { CloseButton } from "./ui/close-button";
 import {
 	Dialog,
 	DialogClose,
@@ -24,9 +23,15 @@ type ConfirmDialogProps = {
 	confirmLabel: string;
 	/** Screen-reader name for the confirm button when "Confirm" alone is vague. */
 	confirmAriaLabel?: string;
-	/** Defaults to "Cancel"; reversible actions can soften it to "No". */
+	/** Defaults to "Cancel". */
 	cancelLabel?: string;
 	destructive?: boolean;
+	/**
+	 * Which button takes focus on open (default: confirm). Pass "cancel" when a
+	 * repeated Enter from the control that opened the dialog would discard the
+	 * user's work, so it has to be a deliberate choice.
+	 */
+	initialFocus?: "cancel" | "confirm";
 	/** Options shown between the description and the buttons. */
 	children?: React.ReactNode;
 	/** Starts here rather than on a button, for a dialog with a field to fill. */
@@ -48,6 +53,7 @@ export function ConfirmDialog({
 	confirmAriaLabel,
 	cancelLabel,
 	destructive,
+	initialFocus,
 	children,
 	initialFocusRef,
 	busy,
@@ -67,6 +73,7 @@ export function ConfirmDialog({
 		<Dialog open={open} onOpenChange={(next) => { if (busy && !next) return; onOpenChange(next); }}>
 			<DialogContent
 				aria-busy={busy || undefined}
+				data-dialog-layout="confirm"
 				showCloseButton={false}
 				className={cn(settingsDialogContentClass, "w-[min(420px,calc(100vw-24px))]")}
 				// React portals re-dispatch synthetic events up the React tree, not the
@@ -78,11 +85,11 @@ export function ConfirmDialog({
 				onClick={(event) => event.stopPropagation()}
 				onContextMenu={(event) => event.stopPropagation()}
 				onOpenAutoFocus={(event) => {
-					// Start on the confirm button, not the close X, so Enter confirms what
-					// the person just asked for; Escape cancels. A disabled button can't
+					// Start on the confirm button (or Cancel when asked), not the close X,
+					// so Enter confirms what the person just asked for; Escape cancels. A disabled button can't
 					// take focus, which would leave it behind the dialog: then Cancel, or
 					// Radix's own choice.
-					const preferred = confirmRef.current;
+					const preferred = initialFocus === "cancel" ? cancelRef.current : confirmRef.current;
 					const target = initialFocusRef?.current ?? (preferred && !preferred.disabled
 						? preferred
 						: [cancelRef.current, confirmRef.current].find((button) => button && !button.disabled));
@@ -93,35 +100,26 @@ export function ConfirmDialog({
 				onCloseAutoFocus={onCloseAutoFocus ?? restoreFocusOnClose}
 				overlay={<DialogOverlay onClick={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()} />}
 			>
-				<DialogClose asChild>
-					<CloseButton
-						floating
-						disabled={busy}
-						tabIndex={-1}
-						aria-label={t("confirm.close")}
-						title={t("confirm.closeEsc")}
-					/>
-				</DialogClose>
 
-				<div className={cn(settingsDialogHeaderClass, "border-b-0 p-5 pr-12")}>
+				<div data-slot="dialog-header" data-dialog-header="" className={cn(settingsDialogHeaderClass, "border-b-0 p-5")}>
 					<DialogTitle className="settings-dialog-title text-base">{title}</DialogTitle>
 					<DialogDescription asChild>
 						<div className="text-control leading-5 text-settings-muted">{description}</div>
 					</DialogDescription>
 				</div>
 
-				{children ? <div className={cn(settingsDialogBodyClass, "px-5 pt-0 pb-3")}>{children}</div> : null}
+				{children ? <div data-slot="dialog-body" className={cn(settingsDialogBodyClass, "px-5 pt-0 pb-3")}>{children}</div> : null}
 				{busy && busyLabel ? <span role="status" aria-live="polite" className="sr-only">{busyLabel}</span> : null}
 
 				{error ? (
-					<div className={cn(settingsDialogBodyClass, "px-5 pt-0 pb-3")}>
+					<div data-slot="dialog-body" className={cn(settingsDialogBodyClass, "px-5 pt-0 pb-3")}>
 						<p role="alert" className="text-caption leading-4 text-error">
 							{error}
 						</p>
 					</div>
 				) : null}
 
-				<div className={cn(settingsDialogFooterClass, "gap-2 border-t-0 p-4 pt-1")}>
+				<div data-slot="dialog-footer" className={cn(settingsDialogFooterClass, "gap-2 border-t-0 p-4 pt-1")}>
 					<DialogClose asChild>
 						<Button ref={cancelRef} type="button" variant="secondary" disabled={busy}>
 							{cancelLabel ?? t("confirm.cancel")}

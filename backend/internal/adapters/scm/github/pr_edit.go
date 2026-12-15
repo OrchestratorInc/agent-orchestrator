@@ -3,11 +3,11 @@ package github
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -18,7 +18,7 @@ var _ ports.SCMPREditor = (*Provider)(nil)
 // write to the repository).
 func (p *Provider) PullRequestContent(ctx context.Context, ref ports.SCMPRRef) (ports.SCMPRContent, error) {
 	if p == nil || p.client == nil {
-		return ports.SCMPRContent{}, fmt.Errorf("github scm: edit provider is not configured")
+		return ports.SCMPRContent{}, errors.Errorf("github scm: edit provider is not configured")
 	}
 	if err := validEditRef(ref); err != nil {
 		return ports.SCMPRContent{}, err
@@ -32,7 +32,7 @@ func (p *Provider) PullRequestContent(ctx context.Context, ref ports.SCMPRRef) (
 	repo, _ := data["repository"].(map[string]any)
 	pr, _ := repo["pullRequest"].(map[string]any)
 	if pr == nil {
-		return ports.SCMPRContent{}, fmt.Errorf("%w: pull request %s#%d", ErrNotFound, repoFullName(ref.Repo), ref.Number)
+		return ports.SCMPRContent{}, errors.Errorf("%w: pull request %s#%d", ErrNotFound, repoFullName(ref.Repo), ref.Number)
 	}
 	canEdit, _ := pr["viewerCanUpdate"].(bool)
 	return ports.SCMPRContent{
@@ -47,16 +47,16 @@ func (p *Provider) PullRequestContent(ctx context.Context, ref ports.SCMPRRef) (
 // the REST pulls endpoint, and returns them as GitHub stored them.
 func (p *Provider) EditPullRequest(ctx context.Context, request ports.SCMPREditRequest) (ports.SCMPRContent, error) {
 	if p == nil || p.client == nil {
-		return ports.SCMPRContent{}, fmt.Errorf("github scm: edit provider is not configured")
+		return ports.SCMPRContent{}, errors.Errorf("github scm: edit provider is not configured")
 	}
 	if err := validEditRef(request.PR); err != nil {
 		return ports.SCMPRContent{}, err
 	}
 	if request.Title == nil && request.Body == nil {
-		return ports.SCMPRContent{}, fmt.Errorf("github scm: nothing to edit")
+		return ports.SCMPRContent{}, errors.Errorf("github scm: nothing to edit")
 	}
 	if request.Title != nil && strings.TrimSpace(*request.Title) == "" {
-		return ports.SCMPRContent{}, fmt.Errorf("github scm: pull request title is required")
+		return ports.SCMPRContent{}, errors.Errorf("github scm: pull request title is required")
 	}
 	// A nil field is left out, so GitHub keeps it; an empty body clears it.
 	payload := struct {
@@ -67,7 +67,7 @@ func (p *Provider) EditPullRequest(ctx context.Context, request ports.SCMPREditR
 		repoPath(request.PR.Repo.Owner, request.PR.Repo.Name, "pulls", strconv.Itoa(request.PR.Number)), nil, payload)
 	if err != nil {
 		if resp.StatusCode == http.StatusForbidden {
-			return ports.SCMPRContent{}, fmt.Errorf("%w: %w", ports.ErrSCMForbidden, err)
+			return ports.SCMPRContent{}, errors.Errorf("%w: %w", ports.ErrSCMForbidden, err)
 		}
 		return ports.SCMPRContent{}, mapMutationStatus(resp.StatusCode, err)
 	}
@@ -77,7 +77,7 @@ func (p *Provider) EditPullRequest(ctx context.Context, request ports.SCMPREditR
 		UpdatedAt string  `json:"updated_at"`
 	}
 	if err := json.Unmarshal(resp.Body, &result); err != nil {
-		return ports.SCMPRContent{}, fmt.Errorf("github scm: decode pull request edit response: %w", err)
+		return ports.SCMPRContent{}, errors.Errorf("github scm: decode pull request edit response: %w", err)
 	}
 	out := ports.SCMPRContent{Title: result.Title, UpdatedAt: parseGitHubTime(result.UpdatedAt), CanEdit: true}
 	if result.Body != nil {
@@ -88,7 +88,7 @@ func (p *Provider) EditPullRequest(ctx context.Context, request ports.SCMPREditR
 
 func validEditRef(ref ports.SCMPRRef) error {
 	if ref.Number <= 0 || strings.TrimSpace(ref.Repo.Owner) == "" || strings.TrimSpace(ref.Repo.Name) == "" {
-		return fmt.Errorf("github scm: invalid pull request reference")
+		return errors.Errorf("github scm: invalid pull request reference")
 	}
 	return nil
 }

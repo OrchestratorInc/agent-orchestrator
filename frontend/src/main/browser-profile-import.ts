@@ -1,3 +1,4 @@
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { createDecipheriv, createHash, pbkdf2Sync, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import {
@@ -50,6 +51,7 @@ const IMPORT_TOTAL_MAX_BYTES = 512 * 1024 * 1024;
 const LOCAL_STATE_MAX_BYTES = 4 * 1024 * 1024;
 const STAGING_STALE_AGE_MS = 24 * 60 * 60 * 1_000;
 const SOURCE_ID_PATTERN = /^[0-9a-f]{32}$/;
+const OMITTED_COOKIE_WARNINGS = new Set<BrowserImportWarning["code"]>(["encrypted-cookies-skipped", "isolated-cookies-skipped", "invalid-cookies-skipped", "cookie-limit-truncated"]);
 
 type BrowserFamily = "chromium" | "firefox" | "safari";
 
@@ -570,6 +572,7 @@ export class BrowserProfileImportService {
 	private activeController: AbortController | null = null;
 	private disposePromise: Promise<void> | null = null;
 	private disposed = false;
+	private readonly lifetime = new AbortController();
 
 	constructor(private readonly options: BrowserProfileImportOptions) {
 		this.context = {
@@ -590,6 +593,7 @@ export class BrowserProfileImportService {
 	dispose(): Promise<void> {
 		if (this.disposePromise) return this.disposePromise;
 		this.disposed = true;
+		this.lifetime.abort();
 		this.activeController?.abort();
 		const activeImport = this.activeImport;
 		this.disposePromise = (async () => {
@@ -682,6 +686,42 @@ export class BrowserProfileImportService {
 		return sources;
 	}
 
+	async readCookies(sourceId: unknown, profileIds: unknown, callerSignal: AbortSignal): Promise<{ cookies: CookiesSetDetails[]; warnings: BrowserImportWarning[] }> {
+		if (this.disposed) throw new AoError("BROWSER_IMPORT_UNAVAILABLE", "Browser profile import is unavailable.");
+		const signal = AbortSignal.any([callerSignal, this.lifetime.signal]);
+		if (typeof sourceId !== "string" || !SOURCE_ID_PATTERN.test(sourceId)) throw new AoError("BROWSER_IMPORT_SOURCE_INVALID", "Browser import source is invalid.");
+		const staging = path.join(this.stagingRoot(), randomUUID());
+		let sourceRoots: string[] = [];
+		try {
+			const sources = await this.discoverInternal(undefined, { sourceId, includeProtectedSource: true });
+			sourceRoots = sources.map((source) => source.root);
+			const source = sources.find((candidate) => candidate.public.id === sourceId);
+			if (!source) throw new AoError("BROWSER_IMPORT_SOURCE_GONE", "The selected browser source is no longer available.");
+			const selected = selectedProfiles(source, profileIds);
+			await mkdir(staging, { recursive: true, mode: 0o700 });
+			const budget = new SourceBudget();
+			const decryptor = await ChromiumCookieDecryptor.create(source, this.context.platform, signal);
+			const cookies: ImportedCookie[] = [];
+			const warnings: BrowserImportWarning[] = [];
+			for (const profile of selected) {
+				throwIfImportAborted(signal);
+				const data = await readProfileData(source, profile, { includeCookies: true, includeHistory: false }, staging, budget, decryptor, this.now());
+				cookies.push(...data.cookies);
+				warnings.push(...data.warnings.filter((warning) => OMITTED_COOKIE_WARNINGS.has(warning.code)));
+			}
+			throwIfImportAborted(signal);
+			return {
+				cookies: dedupeCookies(cookies).cookies.map(({ dedupeKey: _dedupeKey, ...details }) => details),
+				warnings: mergeWarnings(warnings),
+			};
+		} catch (error) {
+			throw redactImportPaths(error, sourceRoots, this.stagingBase());
+		} finally {
+			await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+			await removeEmptyDirectory(this.stagingRoot());
+		}
+	}
+
 	async import(
 		rawRequest: BrowserImportRequest,
 		onProgress: (progress: BrowserImportProgress) => void,
@@ -721,7 +761,7 @@ export class BrowserProfileImportService {
 			sourceRoots = sources.map((source) => source.root);
 			const request = validateRequest(rawRequest, sources, this.options.profileStore.profiles);
 			const source = sources.find((candidate) => candidate.public.id === request.sourceId)!;
-			const selected = request.profileIds.map((id) => source.profiles.find((profile) => profile.id === id)!);
+			const selected = selectedProfiles(source, request.profileIds);
 			onProgress({ requestId: request.requestId, phase: "preparing", completed: 0, total: selected.length });
 			await mkdir(staging, { recursive: true, mode: 0o700 });
 			const budget = new SourceBudget();
@@ -804,7 +844,7 @@ export class BrowserProfileImportService {
 				onProgress({ requestId: request.requestId, phase: "importing", completed: index + 1, total: groups.length });
 			}
 			// Only a committed import may become the default; see createProfile.
-			if (created[0]) await this.options.profileStore.claimDefaultIfFirst(created[0].id);
+			if (created[0]) await this.options.profileStore.claimDefaultForImport(created[0].id);
 			return { sourceName: source.public.name, entries: results };
 		} catch (error) {
 			const cleanupFailures: string[] = [];
@@ -852,7 +892,8 @@ function redactImportPaths(error: unknown, sourceRoots: string[], stagingRoot: s
 	for (const variant of new Set([stagingRoot, stagingRoot.replaceAll("\\", "/")])) {
 		message = message.replaceAll(variant, "<browser import staging>");
 	}
-	return new Error(message || "Browser data could not be imported.");
+	message ||= "Browser data could not be imported.";
+	return error instanceof AoError ? new AoError(error.code, message) : new Error(message);
 }
 
 function validateRequest(
@@ -864,15 +905,7 @@ function validateRequest(
 	if (typeof request.sourceId !== "string" || !SOURCE_ID_PATTERN.test(request.sourceId)) throw new Error("Browser import source is invalid.");
 	const source = sources.find((candidate) => candidate.public.id === request.sourceId);
 	if (!source) throw new Error("The selected browser source is no longer available.");
-	if (
-		!Array.isArray(request.profileIds) ||
-		request.profileIds.length === 0 ||
-		request.profileIds.length > BROWSER_IMPORT_MAX_SOURCE_PROFILES ||
-		new Set(request.profileIds).size !== request.profileIds.length ||
-		request.profileIds.some((id) => typeof id !== "string" || !source.profiles.some((profile) => profile.id === id))
-	) {
-		throw new Error("Selected browser profiles are invalid.");
-	}
+	selectedProfiles(source, request.profileIds);
 	if (request.includeCookies !== true && request.includeHistory !== true) throw new Error("Select cookies, history, or both.");
 	const destination = request.destination;
 	if (!isRecord(destination) || (destination.mode !== "separate" && destination.mode !== "merge")) {
@@ -902,10 +935,23 @@ function validateRequest(
 	return request;
 }
 
+function selectedProfiles(source: InternalSource, profileIds: unknown): InternalSourceProfile[] {
+	if (
+		!Array.isArray(profileIds) ||
+		profileIds.length === 0 ||
+		profileIds.length > BROWSER_IMPORT_MAX_SOURCE_PROFILES ||
+		new Set(profileIds).size !== profileIds.length ||
+		profileIds.some((id) => typeof id !== "string" || !source.profiles.some((profile) => profile.id === id))
+	) {
+		throw new Error("Selected browser profiles are invalid.");
+	}
+	return profileIds.map((id) => source.profiles.find((profile) => profile.id === id)!);
+}
+
 async function readProfileData(
 	source: InternalSource,
 	profile: InternalSourceProfile,
-	request: BrowserImportRequest,
+	request: Pick<BrowserImportRequest, "includeCookies" | "includeHistory">,
 	staging: string,
 	budget: SourceBudget,
 	decryptor: ChromiumCookieDecryptor | null,
@@ -1199,6 +1245,7 @@ function readFirefoxCookies(file: string, now: Date): { cookies: ImportedCookie[
 		const columns = tableColumns(database, "moz_cookies");
 		const hasOriginAttributes = columns.has("originAttributes");
 		const hasSameSite = columns.has("sameSite");
+		const expiryPerSecond = numberValue(database.pragma("user_version", { simple: true })) >= 16 ? 1_000 : 1;
 		const isolationWhere = hasOriginAttributes ? "WHERE COALESCE(originAttributes, '') = ''" : "";
 		const total = countRows(database, "moz_cookies");
 		const eligible = countRows(database, "moz_cookies", isolationWhere);
@@ -1217,7 +1264,7 @@ function readFirefoxCookies(file: string, now: Date): { cookies: ImportedCookie[
 			name: row.name,
 			value: row.value,
 			path: row.path,
-			expires: numberValue(row.expiry),
+			expires: numberValue(row.expiry) / expiryPerSecond,
 			secure: booleanValue(row.isSecure),
 			httpOnly: booleanValue(row.isHttpOnly),
 			sameSite: firefoxSameSite(numberValue(row.sameSite)),

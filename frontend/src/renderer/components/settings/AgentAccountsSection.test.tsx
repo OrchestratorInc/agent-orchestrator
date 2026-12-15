@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useEffect } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { useUiStore } from "../../stores/ui-store";
 import { TooltipProvider } from "../ui/tooltip";
@@ -47,6 +48,7 @@ const findCliLoginRow = () => waitFor(() => {
 });
 
 beforeEach(() => {
+	patchMock.mockReset();
 	useUiStore.setState({ accountLogin: null });
 	getMock.mockReset().mockImplementation((path: string) => Promise.resolve({
 		data: path === "/api/v1/agents/accounts/usage" ? { days: 30, usage: [] } : { accounts: [device, saved] },
@@ -426,6 +428,19 @@ it("shows the usage-limit handoff for two saved accounts with the CLI signed out
 	expect(await screen.findByRole("switch", { name: "Move to another account at a usage limit" })).toBeInTheDocument();
 });
 
+it("offers the usage-limit handoff for two agy accounts, whose limits AO reads", async () => {
+	const agy = { ...saved, provider: "agy", signedIn: true, loggedIn: true };
+	getMock.mockImplementation((path: string) => Promise.resolve({
+		data: path === "/api/v1/agents/accounts/usage" ? { days: 30, usage: [] }
+			: { accounts: [agy, { ...agy, id: "acct-c", email: "c@example.com" }] },
+	}));
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(<QueryClientProvider client={queryClient}><TooltipProvider><AgentAccountsPanel provider="agy" /></TooltipProvider></QueryClientProvider>);
+
+	expect(await screen.findByText("c@example.com")).toBeInTheDocument();
+	expect(await screen.findByRole("switch", { name: "Move to another account at a usage limit" })).toBeInTheDocument();
+});
+
 it("hides the usage-limit handoff after removing the second account", async () => {
 	const user = userEvent.setup();
 	deleteMock.mockReset().mockResolvedValue({ data: { accounts: [device] } });
@@ -511,6 +526,25 @@ it("adds an Anthropic API key from the panel, checked by the daemon first", asyn
 	const row = document.querySelector<HTMLElement>('[data-agent-account="acct-key"]');
 	expect(row).toHaveTextContent("Key ending cdef · Billed per token");
 	expect(row).not.toHaveTextContent("secret");
+});
+
+it("clears a taken-color error once another color is picked", async () => {
+	const user = userEvent.setup();
+	postMock.mockImplementation((path: string) => path === "/api/v1/agents/accounts/api-keys"
+		? Promise.resolve({ error: { code: "AGENT_ACCOUNT_COLOR_TAKEN", message: "Another account already uses this color." } })
+		: Promise.resolve({ data: {} }));
+	renderPanelWithMethods();
+	await user.click(await screen.findByRole("button", { name: "Add account" }));
+	await user.click(screen.getByRole("button", { name: "Anthropic API key" }));
+	await user.type(screen.getByLabelText("Name"), "Work");
+	await user.click(screen.getByRole("radio", { name: "Blue" }));
+	await user.type(screen.getByLabelText("API key"), "sk-ant-api03-secret");
+	await user.click(screen.getByRole("button", { name: "Save and verify" }));
+	expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+	await user.click(screen.getByRole("radio", { name: "Green" }));
+	expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	expect(screen.getByLabelText("API key")).toHaveValue("sk-ant-api03-secret");
 });
 
 it("signs a subscription in through the CLI in the background and saves the account once it finishes", async () => {
@@ -653,4 +687,215 @@ it("waits for the sign-in methods before replacing a key", async () => {
 	// Without the panel's methods, a key has no terminal sign-in to fall back to.
 	expect(within(row).getByRole("button", { name: "Replace key" })).toBeDisabled();
 	expect(postMock).not.toHaveBeenCalled();
+});
+
+function renderForEdit(accounts: unknown[]) {
+	getMock.mockImplementation((path: string) => Promise.resolve({
+		data: path === "/api/v1/agents/accounts/usage" ? { days: 30, usage: [] } : { accounts },
+	}));
+	renderPanel();
+}
+const rowOf = async (id: string) => {
+	await waitFor(() => expect(document.querySelector(`[data-agent-account="${id}"]`)).not.toBeNull());
+	return document.querySelector<HTMLElement>(`[data-agent-account="${id}"]`)!;
+};
+
+it("offers Edit on every account, this computer's login included", async () => {
+	renderForEdit([device, saved]);
+	expect(within(await rowOf("acct-b")).getByRole("button", { name: "Edit" })).toBeInTheDocument();
+	expect(within(await rowOf("device-claude")).getByRole("button", { name: "Edit" })).toBeInTheDocument();
+});
+
+it("gives two accounts whose emails start alike different letters", async () => {
+	renderForEdit([
+		{ ...device, email: "sam.lee@example.com", color: "blue" },
+		{ ...saved, email: "sam@example.org", color: "violet" },
+	]);
+	// The computer's own login picks last, so the saved account keeps its letters as it signs in and out.
+	expect(within(await rowOf("acct-b")).getByRole("img", { name: "sam@example.org" })).toHaveTextContent("SA");
+	expect(within(await rowOf("device-claude")).getByRole("img", { name: "sam.lee@example.com" })).toHaveTextContent("SL");
+});
+
+it("shows an account's name before its email, with a badge once there are two accounts", async () => {
+	renderForEdit([device, { ...saved, name: "Cristian Account", color: "teal" }]);
+	const row = await rowOf("acct-b");
+	expect(row).toHaveTextContent("Cristian Account · b@example.com");
+	expect(within(row).getByRole("img", { name: "Cristian Account" })).toHaveTextContent("CA");
+});
+
+it("saves a new name and color with PATCH and refreshes the accounts", async () => {
+	const user = userEvent.setup();
+	renderForEdit([device, saved]);
+	patchMock.mockResolvedValue({ data: { ...saved, name: "Work", color: "blue" } });
+	await user.click(within(await rowOf("acct-b")).getByRole("button", { name: "Edit" }));
+	const dialog = await screen.findByRole("dialog");
+	await user.type(within(dialog).getByLabelText("Name"), "Work");
+	await user.click(within(dialog).getByRole("radio", { name: "Blue" }));
+	expect(within(dialog).getByRole("radio", { name: "Blue" })).toBeChecked();
+	getMock.mockClear();
+	await user.click(within(dialog).getByRole("button", { name: "Save" }));
+	await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/api/v1/agents/accounts/{accountId}", { params: { path: { accountId: "acct-b" } }, body: { name: "Work", color: "blue" } }));
+	await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+	expect(getMock).toHaveBeenCalled();
+});
+
+it("disables a color another account uses, names that account, and offers no None", async () => {
+	const user = userEvent.setup();
+	renderForEdit([{ ...device, color: "blue" }, { ...saved, name: "Work", color: "teal" }]);
+	await user.click(within(await rowOf("acct-b")).getByRole("button", { name: "Edit" }));
+	const dialog = await screen.findByRole("dialog");
+	expect(within(dialog).getByRole("radio", { name: "Teal" })).toBeChecked();
+	expect(within(dialog).getByRole("radio", { name: "Blue, used by A · a@example.com" })).toBeDisabled();
+	expect(within(dialog).queryByRole("radio", { name: "None" })).not.toBeInTheDocument();
+	expect(within(dialog).getAllByRole("radio")).toHaveLength(8);
+});
+
+it("renames this computer's own login", async () => {
+	const user = userEvent.setup();
+	renderForEdit([{ ...device, color: "blue" }, { ...saved, color: "violet" }]);
+	patchMock.mockResolvedValue({ data: { ...device, name: "Personal", color: "blue" } });
+	await user.click(within(await rowOf("device-claude")).getByRole("button", { name: "Edit" }));
+	const dialog = await screen.findByRole("dialog");
+	await user.type(within(dialog).getByLabelText("Name"), "Personal");
+	await user.click(within(dialog).getByRole("button", { name: "Save" }));
+	await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/api/v1/agents/accounts/{accountId}", { params: { path: { accountId: "device-claude" } }, body: { name: "Personal", color: "blue" } }));
+});
+
+it("does not save on the Enter that confirms an IME composition", async () => {
+	const user = userEvent.setup();
+	renderForEdit([device, saved]);
+	patchMock.mockResolvedValue({ data: { ...saved, name: "仕事" } });
+	await user.click(within(await rowOf("acct-b")).getByRole("button", { name: "Edit" }));
+	const dialog = await screen.findByRole("dialog");
+	const input = within(dialog).getByLabelText("Name");
+	fireEvent.change(input, { target: { value: "仕事" } });
+	fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+	fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+	expect(patchMock).not.toHaveBeenCalled();
+	fireEvent.keyDown(input, { key: "Enter" });
+	await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/api/v1/agents/accounts/{accountId}", { params: { path: { accountId: "acct-b" } }, body: { name: "仕事", color: "" } }));
+});
+
+it("shows the API error inside the edit dialog and keeps it open", async () => {
+	const user = userEvent.setup();
+	renderForEdit([device, saved]);
+	patchMock.mockResolvedValue({ error: { code: "AGENT_ACCOUNT_NOT_FOUND", message: "That account is gone" } });
+	await user.click(within(await rowOf("acct-b")).getByRole("button", { name: "Edit" }));
+	const dialog = await screen.findByRole("dialog");
+	await user.type(within(dialog).getByLabelText("Name"), "Work");
+	await user.click(within(dialog).getByRole("button", { name: "Save" }));
+	expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
+	expect(screen.getByRole("dialog")).toBeInTheDocument();
+});
+
+it("sends the chosen color when adding an API key account", async () => {
+	const user = userEvent.setup();
+	postMock.mockImplementation((path: string) => Promise.resolve({ data: path === "/api/v1/agents/accounts/api-keys" ? { accounts: [device, saved, keyAccount] } : {} }));
+	renderPanelWithMethods();
+	await user.click(await screen.findByRole("button", { name: "Add account" }));
+	await user.click(screen.getByRole("button", { name: "Anthropic API key" }));
+	await user.type(screen.getByLabelText("Name"), "Work");
+	await user.click(screen.getByRole("radio", { name: "Violet" }));
+	await user.type(screen.getByLabelText("API key"), "sk-ant-api03-secret");
+	await user.click(screen.getByRole("button", { name: "Save and verify" }));
+	await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/agents/accounts/api-keys", { body: { provider: "claude", name: "Work", apiKey: "sk-ant-api03-secret", color: "violet" } }));
+});
+
+it("opens an account's sign-in again right under its own row", async () => {
+	const user = userEvent.setup();
+	renderPanel();
+	await user.click(await screen.findByRole("button", { name: "Sign in again" }));
+
+	const row = document.querySelector<HTMLElement>('[data-agent-account="acct-b"]')!;
+	await waitFor(() => expect(row.nextElementSibling?.querySelector('[data-testid="agent-account-login-terminal"]')).toBeInTheDocument());
+});
+
+it("opens a key account's sign-in panel under its own row, and a new account's at the top", async () => {
+	getMock.mockImplementation((path: string) => Promise.resolve({
+		data: path === "/api/v1/agents/accounts/usage" ? { days: 30, usage: [] } : { accounts: [device, saved, keyAccount] },
+	}));
+	const user = userEvent.setup();
+	renderPanelWithMethods();
+	const row = await waitFor(() => {
+		const found = document.querySelector<HTMLElement>('[data-agent-account="acct-key"]');
+		if (!found) throw new Error("no key account row");
+		return found;
+	});
+	await user.click(within(row).getByRole("button", { name: "Replace key" }));
+	expect(row.nextElementSibling?.tagName).toBe("SECTION");
+	expect(row.nextElementSibling).toHaveTextContent("Anthropic API key");
+	await user.click(within(row.nextElementSibling as HTMLElement).getByRole("button", { name: "Cancel" }));
+
+	await user.click(screen.getByRole("button", { name: "Add account" }));
+	expect(row.nextElementSibling?.tagName).not.toBe("SECTION");
+	expect(document.querySelector('[data-agent-account="device-claude"]')?.previousElementSibling?.tagName).toBe("SECTION");
+});
+
+it("shows the computer's own sign-in under its row", async () => {
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(<QueryClientProvider client={queryClient}><TooltipProvider><AgentAccountsPanel provider="claude" cliLoginPanel={<div data-testid="cli-login-panel" />} /></TooltipProvider></QueryClientProvider>);
+	const row = await findCliLoginRow();
+	expect(row.nextElementSibling).toHaveAttribute("data-testid", "cli-login-panel");
+});
+
+function MountCounter({ mounts }: { mounts: { count: number } }) {
+	useEffect(() => { mounts.count += 1; }, [mounts]);
+	return <div data-testid="cli-login-panel" />;
+}
+
+function renderWithCliPanel(mounts: { count: number }) {
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	return render(<QueryClientProvider client={queryClient}><TooltipProvider><AgentAccountsPanel provider="claude" cliLoginPanel={<MountCounter mounts={mounts} />} /></TooltipProvider></QueryClientProvider>);
+}
+
+const savedA = { id: "acct-a", provider: "claude", device: false, default: true, signedIn: true, loggedIn: true, email: "a@example.com", kind: "subscription" };
+const accountsAre = (accounts: object[]) => getMock.mockImplementation((path: string) => Promise.resolve({
+	data: path === "/api/v1/agents/accounts/usage" ? { days: 30, usage: [] } : { accounts },
+}));
+const findRow = (id: string) => waitFor(() => {
+	const found = document.querySelector<HTMLElement>(`[data-agent-account="${id}"]`);
+	if (!found) throw new Error(`no ${id} row`);
+	return found;
+});
+
+it("shows the computer's own sign-in under the saved row its login merged into", async () => {
+	accountsAre([{ ...device, default: false, sameLoginAs: "acct-a" }, savedA]);
+	renderWithCliPanel({ count: 0 });
+	const row = await findRow("acct-a");
+	expect(row.nextElementSibling).toHaveAttribute("data-testid", "cli-login-panel");
+});
+
+it("keeps the computer's own sign-in mounted when its login merges into a saved row mid sign-in", async () => {
+	const user = userEvent.setup();
+	const mounts = { count: 0 };
+	accountsAre([{ ...device, default: false }, savedA]);
+	renderWithCliPanel(mounts);
+	expect((await findCliLoginRow()).nextElementSibling).toHaveAttribute("data-testid", "cli-login-panel");
+
+	accountsAre([{ ...device, default: false, sameLoginAs: "acct-a" }, savedA]);
+	await user.click(screen.getByRole("button", { name: "Refresh limits" }));
+	await waitFor(() => expect(document.querySelector('[data-agent-account="device-claude"]')).not.toBeInTheDocument());
+	expect((await findRow("acct-a")).nextElementSibling).toHaveAttribute("data-testid", "cli-login-panel");
+	expect(mounts.count).toBe(1);
+});
+
+it("shows the computer's own sign-in before the saved accounts when it has no row", async () => {
+	accountsAre([saved]);
+	renderWithCliPanel({ count: 0 });
+	const row = await findRow("acct-b");
+	expect(row.previousElementSibling).toHaveAttribute("data-testid", "cli-login-panel");
+});
+
+it("moves a sign-in opened while the accounts load under its row once they arrive, without restarting it", async () => {
+	let resolve!: (value: unknown) => void;
+	getMock.mockImplementation((path: string) => path === "/api/v1/agents/accounts/usage"
+		? Promise.resolve({ data: { days: 30, usage: [] } })
+		: new Promise((done) => { resolve = done; }));
+	const mounts = { count: 0 };
+	renderWithCliPanel(mounts);
+	expect(await screen.findByTestId("cli-login-panel")).toBeInTheDocument();
+
+	resolve({ data: { accounts: [device, saved] } });
+	expect((await findCliLoginRow()).nextElementSibling).toHaveAttribute("data-testid", "cli-login-panel");
+	expect(mounts.count).toBe(1);
 });

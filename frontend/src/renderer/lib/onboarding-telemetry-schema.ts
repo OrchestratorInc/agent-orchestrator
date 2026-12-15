@@ -1,5 +1,5 @@
 import { ONBOARDING_STEPS, onboardingStepIndex, type OnboardingStep } from "./onboarding-steps";
-import { ONBOARDING_ACTIONS, ONBOARDING_FAILURE_REASONS } from "../../shared/onboarding-failures";
+import { ONBOARDING_ACTIONS, ONBOARDING_FAILURE_CAUSES, ONBOARDING_FAILURE_REASONS, ONBOARDING_INSTALL_METHODS } from "../../shared/onboarding-failures";
 
 // The onboarding funnel's closed vocabulary and its per-event property
 // allowlist. telemetry.ts hands every ao.onboarding.* event here, so a value
@@ -11,8 +11,8 @@ import { ONBOARDING_ACTIONS, ONBOARDING_FAILURE_REASONS } from "../../shared/onb
 // actions and failure reasons live in shared/ so Electron main's Sentry
 // allowlist reads the same lists.
 
-export { ONBOARDING_ACTIONS, ONBOARDING_FAILURE_REASONS };
-export type { OnboardingAction, OnboardingFailureReason } from "../../shared/onboarding-failures";
+export { ONBOARDING_ACTIONS, ONBOARDING_FAILURE_CAUSES, ONBOARDING_FAILURE_REASONS, ONBOARDING_INSTALL_METHODS };
+export type { OnboardingAction, OnboardingFailureCause, OnboardingFailureReason } from "../../shared/onboarding-failures";
 
 export const ONBOARDING_RUN_KINDS = ["first_run", "replay"] as const;
 export type OnboardingRunKind = (typeof ONBOARDING_RUN_KINDS)[number];
@@ -22,7 +22,9 @@ export const ONBOARDING_OUTCOMES = ["finished", "skipped_setup", "superseded"] a
 export type OnboardingOutcome = (typeof ONBOARDING_OUTCOMES)[number];
 
 /** already_done: passed over because there was nothing to do; user: the person moved on without doing it; dismissed: the tour was closed. */
-export const ONBOARDING_SKIP_REASONS = ["already_done", "user", "dismissed"] as const;
+export const ONBOARDING_SKIP_REASONS = ["already_done", "user", "dismissed", "activated", "expired"] as const;
+/** Which version of the post-setup funnel sent a `tour_*` / `first_task` / activation event. */
+export const ONBOARDING_FUNNEL_VARIANTS = ["unguided"] as const;
 export type OnboardingSkipReason = (typeof ONBOARDING_SKIP_REASONS)[number];
 
 /** left: onboarding ended, or the window closed, with the attempt still running, so nothing will see how it ends. */
@@ -39,6 +41,19 @@ export type OnboardingProjectSource = (typeof ONBOARDING_PROJECT_SOURCES)[number
 
 export const ONBOARDING_ACTIVATION_MILESTONES = ["first_message"] as const;
 
+/** Where the first project came from: the chat's buttons, the chat's agent, the Add Project dialog, or anything else. */
+export const ONBOARDING_PROJECT_ENTRIES = ["chat", "chat_agent", "dialog", "other"] as const;
+export type OnboardingProjectEntry = (typeof ONBOARDING_PROJECT_ENTRIES)[number];
+
+/** Typed text is never sent: only how long it was. */
+export function typedLengthBucket(length: number): string {
+	if (length <= 20) return "1_20";
+	if (length <= 80) return "21_80";
+	if (length <= 200) return "81_200";
+	return "201_plus";
+}
+const TYPED_LENGTH_BUCKETS = ["1_20", "21_80", "81_200", "201_plus"] as const;
+
 export const ONBOARDING_EVENTS = new Set([
 	"ao.onboarding.started",
 	"ao.onboarding.resumed",
@@ -52,6 +67,10 @@ export const ONBOARDING_EVENTS = new Set([
 	"ao.onboarding.action_started",
 	"ao.onboarding.action_finished",
 	"ao.onboarding.activated",
+	"ao.onboarding.experiment_exposed",
+	"ao.onboarding.chat_problem_picked",
+	"ao.onboarding.chat_message_sent",
+	"ao.onboarding.chat_reply_failed",
 ]);
 
 const MINUTE = 60_000;
@@ -139,11 +158,31 @@ export function sanitizeOnboardingProperties(event: string, properties?: Propert
 				safe.time_bucket = activationBucket(since);
 			}
 			if (typeof p?.during_tour === "boolean") safe.during_tour = p.during_tour;
+			set(safe, "funnel_variant", oneOf(p?.funnel_variant, ONBOARDING_FUNNEL_VARIANTS));
 			return safe;
 		}
+		// The chat-first test's events: closed values, counts and buckets only.
+		case "ao.onboarding.experiment_exposed":
+			if (p?.experiment === "chat_first") safe.experiment = "chat_first";
+			set(safe, "variant", oneOf(p?.variant, ["chat", "control"] as const));
+			set(safe, "assigned_by", oneOf(p?.assigned_by, ["cohort", "kill_switch"] as const));
+			return safe;
+		case "ao.onboarding.chat_problem_picked":
+			set(safe, "typed_length_bucket", oneOf(p?.typed_length_bucket, TYPED_LENGTH_BUCKETS));
+			return safe;
+		case "ao.onboarding.chat_message_sent":
+			set(safe, "message_index", boundedInt(p?.message_index, 1, 1000));
+			set(safe, "typed_length_bucket", oneOf(p?.typed_length_bucket, TYPED_LENGTH_BUCKETS));
+			return safe;
+		case "ao.onboarding.chat_reply_failed":
+			if (typeof p?.error_code === "string" && ERROR_CODE_PATTERN.test(p.error_code)) safe.error_code = p.error_code;
+			if (typeof p?.harness === "string" && TARGET_PATTERN.test(p.harness)) safe.harness = p.harness;
+			set(safe, "duration_ms", duration(p?.duration_ms));
+			return safe;
 	}
 	stepFields(safe, p);
 	set(safe, "run_kind", oneOf(p?.run_kind, ONBOARDING_RUN_KINDS));
+	set(safe, "funnel_variant", oneOf(p?.funnel_variant, ONBOARDING_FUNNEL_VARIANTS));
 	switch (event) {
 		case "ao.onboarding.step_viewed":
 			set(safe, "missing", missingList(p?.missing));
@@ -155,8 +194,16 @@ export function sanitizeOnboardingProperties(event: string, properties?: Propert
 			set(safe, "story_points_seen", boundedInt(p?.story_points_seen, 1, 3));
 			if (typeof p?.story_completed === "boolean") safe.story_completed = p.story_completed;
 			set(safe, "project_source", oneOf(p?.project_source, ONBOARDING_PROJECT_SOURCES));
+			set(safe, "entry", oneOf(p?.entry, ONBOARDING_PROJECT_ENTRIES));
 			set(safe, "agents_ready", boundedInt(p?.agents_ready, 0, 100));
 			if (typeof p?.gh_ready === "boolean") safe.gh_ready = p.gh_ready;
+			for (const key of ["archive_on_merge", "auto_review", "assigned_issues", "fix_checks", "fix_review_comments"] as const) {
+				if (typeof p?.[key] === "boolean") safe[key] = p[key];
+			}
+			// The agent picked on work_defaults: registry ids, nothing else.
+			for (const key of ["orchestrator_agent", "worker_agent"] as const) {
+				if (typeof p?.[key] === "string" && TARGET_PATTERN.test(p[key])) safe[key] = p[key];
+			}
 			break;
 		case "ao.onboarding.step_abandoned":
 			set(safe, "time_on_step_ms", duration(p?.time_on_step_ms));
@@ -206,6 +253,12 @@ export function sanitizeOnboardingProperties(event: string, properties?: Propert
 			}
 			set(safe, "outcome", oneOf(p?.outcome, ONBOARDING_ACTION_OUTCOMES));
 			set(safe, "reason", oneOf(p?.reason, ONBOARDING_FAILURE_REASONS));
+			// Only with install_failed: why the install job failed, from the daemon's closed list.
+			if (safe.reason === "install_failed") set(safe, "failure_cause", oneOf(p?.failure_cause, ONBOARDING_FAILURE_CAUSES));
+			// Only with an install: the method the daemon ran, from the closed list.
+			if (safe.action === "dependency_install" || safe.action === "gh_install" || safe.action === "agent_install") {
+				set(safe, "install_method", oneOf(p?.install_method, ONBOARDING_INSTALL_METHODS));
+			}
 			if (typeof p?.error_code === "string" && ERROR_CODE_PATTERN.test(p.error_code)) safe.error_code = p.error_code;
 			set(safe, "duration_ms", duration(p?.duration_ms));
 			break;

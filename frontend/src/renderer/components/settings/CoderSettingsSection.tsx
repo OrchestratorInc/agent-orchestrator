@@ -181,7 +181,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 							type="text"
 							autoComplete="off"
 							spellCheck={false}
-							className="font-mono text-[13px]"
+							className="font-mono text-control"
 							placeholder={t("settings.coder.urlPlaceholder")}
 							disabled={busy || !saveAllowed}
 							value={baseUrl}
@@ -197,7 +197,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 							type="password"
 							autoComplete="off"
 							spellCheck={false}
-							className="font-mono text-[13px]"
+							className="font-mono text-control"
 							placeholder={tokenStored ? t("settings.coder.tokenStored") : t("settings.coder.tokenPlaceholder")}
 							disabled={busy || !saveAllowed}
 							value={token}
@@ -229,7 +229,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 						disabled={baseUrl.trim() === ""}
 						onClick={() => void aoBridge.app.openExternal(`${baseUrl.trim().replace(/\/+$/, "")}/settings/tokens/new`)}
 					>
-						<ExternalLink className="size-3.5" aria-hidden="true" />
+						<ExternalLink className="size-icon-sm" aria-hidden="true" />
 						{t("settings.coder.tokenCreate", { defaultValue: "Create a token in Coder" })}
 					</Button>
 				</SettingsRow>
@@ -268,7 +268,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 								disabled={templatesLoading}
 								onClick={() => void queryClient.invalidateQueries({ queryKey: coderTemplatesQueryKey })}
 							>
-								<RefreshCw className={`size-3.5 ${templatesLoading ? "animate-spin" : ""}`} aria-hidden="true" />
+								<RefreshCw className={`size-icon-sm ${templatesLoading ? "animate-spin" : ""}`} aria-hidden="true" />
 							</Button>
 							<Button
 								type="button"
@@ -278,15 +278,15 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 								disabled={baseUrl.trim() === ""}
 								onClick={() => void aoBridge.app.openExternal(`${baseUrl.trim().replace(/\/+$/, "")}/templates/new`)}
 							>
-								<Plus className="size-3.5" aria-hidden="true" />
+								<Plus className="size-icon-sm" aria-hidden="true" />
 								{t("settings.coder.templateCreate", { defaultValue: "New template in Coder" })}
-								<ExternalLink className="size-3" aria-hidden="true" />
+								<ExternalLink className="size-icon-xs" aria-hidden="true" />
 							</Button>
 						</div>
 					</div>
 					{templatesLoading ? (
 						<div className="settings-row-bar justify-start gap-2 text-sm text-settings-muted">
-							<Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+							<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
 							<span>{t("settings.coder.templatesLoading")}</span>
 						</div>
 					) : templatesError ? (
@@ -310,7 +310,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 									disabled={baseUrl.trim() === ""}
 									onClick={() => void aoBridge.app.openExternal(`${baseUrl.trim().replace(/\/+$/, "")}/templates/${encodeURIComponent(tpl.name)}/docs`)}
 								>
-									<ExternalLink className="size-3.5" aria-hidden="true" />
+									<ExternalLink className="size-icon-sm" aria-hidden="true" />
 								</Button>
 							</SettingsRow>
 						))
@@ -387,7 +387,7 @@ function WorkspaceSetupFields({ draft, errors, disabled, readOnly, currentContro
 				type="text"
 				inputMode="numeric"
 				autoComplete="off"
-				className="w-32 font-mono text-[13px]"
+				className="w-32 font-mono text-control"
 				disabled={disabled}
 				aria-invalid={errors[field] ? true : undefined}
 				aria-describedby={describedBy(field, `coder-${field}-hint`)}
@@ -457,7 +457,7 @@ function WorkspaceSetupFields({ draft, errors, disabled, readOnly, currentContro
 					type="text"
 					autoComplete="off"
 					spellCheck={false}
-					className="font-mono text-[13px]"
+					className="font-mono text-control"
 					placeholder={WORKING_DIRECTORY_EXAMPLE}
 					disabled={disabled}
 					aria-invalid={errors.workingDirectory ? true : undefined}
@@ -476,7 +476,7 @@ function WorkspaceSetupFields({ draft, errors, disabled, readOnly, currentContro
 					type="text"
 					autoComplete="off"
 					spellCheck={false}
-					className="font-mono text-[13px]"
+					className="font-mono text-control"
 					placeholder="grep -q '^Ready' ~/.bootstrap-status"
 					disabled={disabled}
 					aria-invalid={errors.readyProbe ? true : undefined}

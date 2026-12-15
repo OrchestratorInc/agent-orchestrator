@@ -58,7 +58,6 @@ import {
 	useReopenShellTerminal,
 	useShellTerminals,
 } from "./useShellTerminals";
-import { takeCloudShellInput } from "../lib/cloud-shell-input";
 import { resetOptimisticRenamesForTest } from "./optimistic-renames";
 import { useUiStore } from "../stores/ui-store";
 import { useShellAgentStore } from "../stores/shell-agent-store";
@@ -343,40 +342,6 @@ describe("Cloud shell tabs across a restart", () => {
 		await waitFor(() => expect(listed.result.current.data).toEqual([]));
 		window.localStorage.removeItem("ao.cloudShellTerminals");
 		reloadCloudShellTerminalsForTest();
-	});
-});
-
-describe("useOpenShellTerminal initial input", () => {
-	it("queues a cloud shell's input before the shell is listed, so its terminal always finds it", async () => {
-		const queryClient = new QueryClient({
-			defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
-		});
-		queryClient.setQueryData(shellTerminalsQueryKey, []);
-		// What a terminal connecting to the shell the moment it is listed would find.
-		const foundOnListing = new Map<string, string | undefined>();
-		const unsubscribe = queryClient.getQueryCache().subscribe(() => {
-			for (const shell of queryClient.getQueryData<ShellTerminal[]>(shellTerminalsQueryKey) ?? []) {
-				if (!shell.optimistic && !foundOnListing.has(shell.handleId)) foundOnListing.set(shell.handleId, takeCloudShellInput(shell.handleId));
-			}
-		});
-		const open = renderHook(() => useOpenShellTerminal(), { wrapper: wrapper(queryClient) });
-
-		const shell = (await act(async () =>
-			open.result.current.mutateAsync({
-				projectId: "cloud-project",
-				sessionId: "cloud-session",
-				cloud: { orgId: "cloud-org" },
-				initialInput: "npm test\r",
-			}),
-		))!;
-		unsubscribe();
-		try {
-			expect(foundOnListing.get(shell.handleId)).toBe("npm test\r");
-			expect(takeCloudShellInput(shell.handleId)).toBeUndefined();
-		} finally {
-			const close = renderHook(() => useCloseShellTerminal(), { wrapper: wrapper(queryClient) });
-			await act(async () => close.result.current.mutateAsync(shell.handleId));
-		}
 	});
 });
 

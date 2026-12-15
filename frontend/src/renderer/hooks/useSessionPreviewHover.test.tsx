@@ -86,9 +86,11 @@ describe("useSessionPreviewHover safe triangle", () => {
 		vi.useRealTimers();
 	});
 
-	it("opens the card the moment the pointer enters a row", () => {
+	it("opens the card after a brief hover intent delay and skips quick pass-throughs", () => {
 		render(<Row id="a" />);
 		fireEvent.pointerEnter(screen.getByTestId("row-a"), { clientX: 100, clientY: 40 });
+		expect(screen.queryByTestId("card-a")).not.toBeInTheDocument();
+		wait(150);
 		expect(screen.getByTestId("card-a")).toBeInTheDocument();
 	});
 
@@ -126,11 +128,12 @@ describe("useSessionPreviewHover safe triangle", () => {
 		expect(screen.getByTestId("card-b")).toBeInTheDocument();
 	});
 
-	it("switches rows at once when the pointer leaves the triangle", () => {
+	it("switches rows smoothly when the pointer leaves the triangle", () => {
 		openFirstRow();
 		fireEvent.pointerLeave(screen.getByTestId("row-a"), { clientX: 120, clientY: 40 });
 		fireEvent.pointerEnter(screen.getByTestId("row-b"), { clientX: 100, clientY: 60 });
 		move(100, 60);
+		wait(60);
 		expect(screen.queryByTestId("card-a")).not.toBeInTheDocument();
 		expect(screen.getByTestId("card-b")).toBeInTheDocument();
 	});
@@ -150,6 +153,24 @@ describe("useSessionPreviewHover safe triangle", () => {
 		move(182, 42);
 		fireEvent.pointerEnter(screen.getByTestId("row-a"), { clientX: 179, clientY: 40 });
 		wait(1000);
+		expect(screen.getByTestId("card-a")).toBeInTheDocument();
+	});
+
+	it("cancels a pending hover open and stays closed when the row is pressed and clicked", () => {
+		render(<Row id="a" />);
+		const row = screen.getByTestId("row-a");
+		fireEvent.pointerEnter(row, { clientX: 100, clientY: 40 });
+		wait(40);
+		fireEvent.pointerDown(row, { button: 0 });
+		fireEvent.focus(row, { relatedTarget: document.body });
+		fireEvent.click(row);
+		wait(300);
+		expect(screen.queryByTestId("card-a")).not.toBeInTheDocument();
+
+		// Leaving and re-entering re-enables hover previews.
+		fireEvent.pointerLeave(row, { clientX: -10, clientY: 40 });
+		fireEvent.pointerEnter(row, { clientX: 100, clientY: 40 });
+		wait(200);
 		expect(screen.getByTestId("card-a")).toBeInTheDocument();
 	});
 });

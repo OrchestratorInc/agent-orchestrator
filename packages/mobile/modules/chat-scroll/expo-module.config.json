@@ -1,0 +1,6 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": ["ao.mobile.chatscroll.ChatScrollModule"]
+  }
+}

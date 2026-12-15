@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/terminalui"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -32,7 +32,7 @@ func (p *Plugin) PrepareNativeRestore(ctx context.Context, cfg ports.RestoreConf
 	if err != nil {
 		return nil, err
 	}
-	argv, err := p.GetLaunchCommand(ctx, ports.LaunchConfig{WorkspacePath: cfg.Session.WorkspacePath, Config: cfg.Config, Permissions: cfg.Permissions, AllowedTools: cfg.AllowedTools, DisallowedTools: cfg.DisallowedTools})
+	argv, err := p.GetLaunchCommand(ctx, ports.LaunchConfig{WorkspacePath: cfg.Session.WorkspacePath, Config: cfg.Config, Permissions: cfg.Permissions, AllowedTools: cfg.AllowedTools, DisallowedTools: cfg.DisallowedTools, Env: cfg.Env})
 	if err != nil {
 		return nil, err
 	}
@@ -68,6 +68,9 @@ func (p *restorePlan) Ready(ctx context.Context, generation, output string) (boo
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
+	if err := memcodeRestoreCrash(output); err != nil {
+		return false, err
+	}
 	if err := p.verifyHistory(); err != nil {
 		return false, err
 	}
@@ -91,6 +94,9 @@ func (p *restorePlan) Ready(ctx context.Context, generation, output string) (boo
 // Restored implements the native TUI adapter contract.
 func (p *restorePlan) Restored(ctx context.Context, generation, output string) (bool, error) {
 	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if err := memcodeRestoreCrash(output); err != nil {
 		return false, err
 	}
 	if err := p.verifyHistory(); err != nil {
@@ -140,7 +146,7 @@ func emptyComposer(output string) bool {
 func transcript(workspace, id string) ([32]byte, int, error) {
 	var zero [32]byte
 	if id == "" {
-		return zero, 0, fmt.Errorf("memcode native session identity missing: %w", ports.ErrNativeHistoryUnavailable)
+		return zero, 0, errors.Errorf("memcode native session identity missing: %w", ports.ErrNativeHistoryUnavailable)
 	}
 	if !nativeIDPattern.MatchString(id) {
 		return zero, 0, errors.New("memcode full native session identity required")
@@ -159,7 +165,7 @@ func transcript(workspace, id string) ([32]byte, int, error) {
 	f, err := confined.Open(relative)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return zero, 0, fmt.Errorf("memcode native history missing: %w", ports.ErrNativeHistoryUnavailable)
+			return zero, 0, errors.Errorf("memcode native history missing: %w", ports.ErrNativeHistoryUnavailable)
 		}
 		return zero, 0, err
 	}
@@ -186,11 +192,14 @@ func transcript(workspace, id string) ([32]byte, int, error) {
 		return zero, 0, errors.New("memcode native history identity mismatch")
 	}
 	if len(history.Messages) == 0 {
-		return zero, 0, fmt.Errorf("memcode native history empty: %w", ports.ErrNativeHistoryUnavailable)
+		return zero, 0, errors.Errorf("memcode native history empty: %w", ports.ErrNativeHistoryUnavailable)
 	}
 	for _, m := range history.Messages {
 		if m.Content == nil || m.Role != "user" && m.Role != "assistant" && m.Role != "system" && m.Role != "tool" {
 			return zero, 0, errors.New("memcode invalid native wire history")
+		}
+		if err := ValidateNativeContent(m.Content); err != nil {
+			return zero, 0, err
 		}
 	}
 	messages, err := json.Marshal(history.Messages)

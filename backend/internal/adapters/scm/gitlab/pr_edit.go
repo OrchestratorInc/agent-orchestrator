@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -27,7 +28,7 @@ func (mr editableMR) content() ports.SCMPRContent {
 
 func editMRPath(ref ports.SCMPRRef) (string, error) {
 	if ref.Number <= 0 || strings.TrimSpace(ref.Repo.Owner) == "" || strings.TrimSpace(ref.Repo.Name) == "" {
-		return "", fmt.Errorf("gitlab scm: invalid merge request reference")
+		return "", errors.Errorf("gitlab scm: invalid merge request reference")
 	}
 	return fmt.Sprintf("/projects/%s/merge_requests/%d", projectPath(ref.Repo.Owner, ref.Repo.Name), ref.Number), nil
 }
@@ -37,7 +38,7 @@ func editMRPath(ref ports.SCMPRRef) (string, error) {
 // CanEdit is always true and GitLab refuses the edit itself.
 func (p *Provider) PullRequestContent(ctx context.Context, ref ports.SCMPRRef) (ports.SCMPRContent, error) {
 	if p == nil || p.client == nil {
-		return ports.SCMPRContent{}, fmt.Errorf("gitlab scm: edit provider is not configured")
+		return ports.SCMPRContent{}, errors.Errorf("gitlab scm: edit provider is not configured")
 	}
 	path, err := editMRPath(ref)
 	if err != nil {
@@ -55,7 +56,7 @@ func (p *Provider) PullRequestContent(ctx context.Context, ref ports.SCMPRRef) (
 	}
 	var mr editableMR
 	if err := json.Unmarshal(resp.Body, &mr); err != nil {
-		return ports.SCMPRContent{}, fmt.Errorf("gitlab scm: decode merge request: %w", err)
+		return ports.SCMPRContent{}, errors.Errorf("gitlab scm: decode merge request: %w", err)
 	}
 	return mr.content(), nil
 }
@@ -65,17 +66,17 @@ func (p *Provider) PullRequestContent(ctx context.Context, ref ports.SCMPRRef) (
 // that too, as it does on GitLab.
 func (p *Provider) EditPullRequest(ctx context.Context, request ports.SCMPREditRequest) (ports.SCMPRContent, error) {
 	if p == nil || p.client == nil {
-		return ports.SCMPRContent{}, fmt.Errorf("gitlab scm: edit provider is not configured")
+		return ports.SCMPRContent{}, errors.Errorf("gitlab scm: edit provider is not configured")
 	}
 	path, err := editMRPath(request.PR)
 	if err != nil {
 		return ports.SCMPRContent{}, err
 	}
 	if request.Title == nil && request.Body == nil {
-		return ports.SCMPRContent{}, fmt.Errorf("gitlab scm: nothing to edit")
+		return ports.SCMPRContent{}, errors.Errorf("gitlab scm: nothing to edit")
 	}
 	if request.Title != nil && strings.TrimSpace(*request.Title) == "" {
-		return ports.SCMPRContent{}, fmt.Errorf("gitlab scm: merge request title is required")
+		return ports.SCMPRContent{}, errors.Errorf("gitlab scm: merge request title is required")
 	}
 	client, err := p.clientForRepoErr(request.PR.Repo)
 	if err != nil {
@@ -87,7 +88,7 @@ func (p *Provider) EditPullRequest(ctx context.Context, request ports.SCMPREditR
 	}{Title: request.Title, Description: request.Body})
 	if err != nil {
 		if resp.StatusCode == http.StatusForbidden {
-			return ports.SCMPRContent{}, fmt.Errorf("%w: %w", ports.ErrSCMForbidden, err)
+			return ports.SCMPRContent{}, errors.Errorf("%w: %w", ports.ErrSCMForbidden, err)
 		}
 		return ports.SCMPRContent{}, mapMutationStatus(resp.StatusCode, err)
 	}
@@ -98,7 +99,7 @@ func (p *Provider) EditPullRequest(ctx context.Context, request ports.SCMPREditR
 	}
 	var mr editableMR
 	if err := json.Unmarshal(resp.Body, &mr); err != nil {
-		return ports.SCMPRContent{}, fmt.Errorf("gitlab scm: decode merge request edit response: %w", err)
+		return ports.SCMPRContent{}, errors.Errorf("gitlab scm: decode merge request edit response: %w", err)
 	}
 	return mr.content(), nil
 }

@@ -26,6 +26,7 @@ import CornerDownRight from "lucide-react-native/icons/corner-down-right";
 import Delete from "lucide-react-native/icons/delete";
 import Disc from "lucide-react-native/icons/disc";
 import CloudDownload from "lucide-react-native/icons/cloud-download";
+import Download from "lucide-react-native/icons/download";
 import PenLine from "lucide-react-native/icons/pen-line";
 import File from "lucide-react-native/icons/file";
 import FileText from "lucide-react-native/icons/file-text";
@@ -37,6 +38,7 @@ import GitMerge from "lucide-react-native/icons/git-merge";
 import GitCommitHorizontal from "lucide-react-native/icons/git-commit-horizontal";
 import GitPullRequest from "lucide-react-native/icons/git-pull-request";
 import GitPullRequestDraft from "lucide-react-native/icons/git-pull-request-draft";
+import GitPullRequestClosed from "lucide-react-native/icons/git-pull-request-closed";
 import MousePointer2 from "lucide-react-native/icons/mouse-pointer-2";
 import Globe from "lucide-react-native/icons/globe";
 import KeyRound from "lucide-react-native/icons/key-round";
@@ -124,6 +126,7 @@ export const glyphs = {
 	"corner-down-right": CornerDownRight,
 	"delete": Delete,
 	"disc": Disc,
+	"download": Download,
 	"download-cloud": CloudDownload,
 	"edit-3": PenLine,
 	"external-link": ExternalLink,
@@ -137,6 +140,7 @@ export const glyphs = {
 	"git-merge": GitMerge,
 	"git-pull-request": GitPullRequest,
 	"git-pull-request-draft": GitPullRequestDraft,
+	"git-pull-request-closed": GitPullRequestClosed,
 	"globe": Globe,
 	"image": Image,
 	"info": Info,
