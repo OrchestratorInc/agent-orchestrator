@@ -6324,7 +6324,13 @@ describe("SessionInspector summary reviews", () => {
     expect(document.querySelector("[data-auto-review-decision]")).toBeNull();
 
     await user.click(screen.getByRole("switch", { name: "Auto-review" }));
-    rerender(<SessionInspector session={{ ...session, autoReviewEnabled: true }} />);
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <SessionInspector session={{ ...session, autoReviewEnabled: true }} />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
 
     await waitFor(() => {
       const el = screen.getByText("Waiting for worker to become idle");
