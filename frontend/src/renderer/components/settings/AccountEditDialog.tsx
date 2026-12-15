@@ -26,7 +26,7 @@ export function AccountEditDialog({ account, label, takenColors, onSave, onClose
 		setPending(true);
 		setError("");
 		try {
-			await onSave(takenColors ? { name: name.trim(), color: color ?? "" } : { name: name.trim() });
+			await onSave(takenColors && color && color !== account.color ? { name: name.trim(), color } : { name: name.trim() });
 			onClose();
 		} catch (failure) {
 			setError(failure instanceof Error ? failure.message : t("settings.agentAccounts.editFailed"));

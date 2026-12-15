@@ -148,7 +148,7 @@ describe("CloudAgentAccountsPanel", () => {
 		expect(await within(dialog).findByText("A live session runs on this account.")).toBeInTheDocument();
 	});
 
-	it("edits an account's name and color, and only its name on a control plane without colors", async () => {
+	it("edits an account's name and color, sends its color only when it changed, and only its name on a control plane without colors", async () => {
 		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [
 			account({ id: "a-1", email: "work@example.com", color: "blue", isDefault: true }),
 			account({ id: "a-2", name: "Personal", email: "me@example.com", color: "" }),
@@ -167,6 +167,13 @@ describe("CloudAgentAccountsPanel", () => {
 		await user.click(within(dialog).getByRole("radio", { name: "Green" }));
 		await user.click(within(dialog).getByRole("button", { name: "Save" }));
 		expect(cloud.updateAgentAccount).toHaveBeenCalledWith("a-2", { name: "Home", color: "green" });
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+		await user.click(within(row("a-1")).getByRole("button", { name: "Edit" }));
+		dialog = await screen.findByRole("dialog");
+		await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Work");
+		await user.click(within(dialog).getByRole("button", { name: "Save" }));
+		expect(cloud.updateAgentAccount).toHaveBeenLastCalledWith("a-1", { name: "Work" });
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
 		await user.click(within(row("a-3")).getByRole("button", { name: "Edit" }));
