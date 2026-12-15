@@ -22,7 +22,7 @@ Once you sent what changed, or there was nothing to send, write the new state to
 A PR by URL: find the session that owns it (`pr_status` of the live workers on that host) and watch that session.
 
 ## Start a watch
-1. Find the session (`<host>/<id>`) and run the check once now. Write the state. Tell the user the current state in one line.
+1. Find the session (`<host>/<id>`) and run the check once now. Write the state. If `/workspace/ao-bot/relayed` has no line for it, add one with the `at` of its newest turn without `unfinished`, so ao-event relays every turn after it. Tell the user the current state in one line.
 2. Create a routine every 10 minutes (5 if they say "soon") with the prompt below filled in. Give each watch its own name and state file.
 3. Reply in one line: what you watch, how often, and the state now.
 
