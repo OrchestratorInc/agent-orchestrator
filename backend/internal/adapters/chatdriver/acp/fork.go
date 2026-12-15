@@ -87,7 +87,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 		}
 	}
 	// Cancellation tears down the destination host before releasing the source.
-	forkCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	forkCtx, cancel := context.WithTimeout(ctx, d.handshakeTimeout)
 	defer cancel()
 	resp, err := conv.conn.UnstableForkSession(forkCtx, acpsdk.UnstableForkSessionRequest{
 		SessionId: acpsdk.SessionId(sourceID), Cwd: cfg.WorkspacePath,
