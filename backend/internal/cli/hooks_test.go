@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -673,7 +674,6 @@ func TestHooks_PayloadLaunchIDFallbackWhenEnvUnset(t *testing.T) {
 }
 
 func TestHooks_StopReportsIdle(t *testing.T) {
-
 	t.Setenv("AO_SESSION_ID", "ao-7")
 	cfg := setConfigEnv(t)
 	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
@@ -2440,13 +2440,7 @@ func TestHooks_AgySessionStartInjectsSystemPromptContext(t *testing.T) {
 	}
 }
 
-// Autohand installs `ao hooks autohand session-start` but had no delivery
-// channel, so a resumed session started with no AO role prompt (#6752).
-//
-// Autohand's native HookResponse is a flat JSON.parse of the hook's stdout, so
-// additionalContext must be top level. Emitting the nested hookSpecificOutput
-// shape that Claude-Code-style harnesses use would be silently ignored.
-func TestHooks_AutohandSessionStartInjectsTopLevelSystemPromptContext(t *testing.T) {
+func TestHooks_AutohandSessionStartEmitsContextOnlyOnResume(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "ao-8")
 	cfg := setConfigEnv(t)
 	promptDir := filepath.Join(cfg.dataDir, "prompts", "ao-8")
@@ -2456,34 +2450,31 @@ func TestHooks_AutohandSessionStartInjectsTopLevelSystemPromptContext(t *testing
 	if err := os.WriteFile(filepath.Join(promptDir, "system.md"), []byte("follow AO standing instructions\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-	writeRunFileFor(t, cfg, srv)
-
-	out, _, err := executeCLI(t, Deps{
-		In:           strings.NewReader(`{"source":"startup"}`),
-		ProcessAlive: func(int) bool { return true },
-	}, "hooks", "autohand", "session-start")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	var got struct {
-		AdditionalContext  string `json:"additionalContext"`
-		HookSpecificOutput struct {
-			HookEventName     string `json:"hookEventName"`
-			AdditionalContext string `json:"additionalContext"`
-		} `json:"hookSpecificOutput"`
-	}
-	if err := json.Unmarshal([]byte(out), &got); err != nil {
-		t.Fatalf("decode Autohand hook output: %v\n%s", err, out)
-	}
-	if got.AdditionalContext != "follow AO standing instructions" {
-		t.Fatalf("top-level additionalContext = %q, want the standing instructions\n%s", got.AdditionalContext, out)
-	}
-	if got.HookSpecificOutput.AdditionalContext != "" {
-		t.Fatalf("hookSpecificOutput must be absent for Autohand, got %q\n%s", got.HookSpecificOutput.AdditionalContext, out)
-	}
-	if got := capturedState(t, capture); got != "active" {
-		t.Errorf("state = %q, want active", got)
+	for _, tc := range []struct {
+		sessionType string
+		want        string
+	}{
+		{sessionType: "startup"},
+		{sessionType: "resume", want: `{"additionalContext":"follow AO standing instructions"}` + "\n"},
+	} {
+		t.Run(tc.sessionType, func(t *testing.T) {
+			srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
+			writeRunFileFor(t, cfg, srv)
+			payload := fmt.Sprintf(`{"session_id":"native-8","cwd":"/workspace","hook_event_name":"session-start","session_type":%q}`, tc.sessionType)
+			out, _, err := executeCLI(t, Deps{
+				In:           strings.NewReader(payload),
+				ProcessAlive: func(int) bool { return true },
+			}, "hooks", "autohand", "session-start")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out != tc.want {
+				t.Errorf("hook stdout = %q, want %q", out, tc.want)
+			}
+			if got := capturedState(t, capture); got != "active" {
+				t.Errorf("state = %q, want active", got)
+			}
+		})
 	}
 }
 
@@ -2496,14 +2487,14 @@ func TestHooks_AutohandSessionStartWithoutSystemPromptFileStaysSilent(t *testing
 	writeRunFileFor(t, cfg, srv)
 
 	out, _, err := executeCLI(t, Deps{
-		In:           strings.NewReader(`{"source":"startup"}`),
+		In:           strings.NewReader(`{"session_id":"native-9","cwd":"/workspace","hook_event_name":"session-start","session_type":"resume"}`),
 		ProcessAlive: func(int) bool { return true },
 	}, "hooks", "autohand", "session-start")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if strings.Contains(out, "additionalContext") {
-		t.Fatalf("expected no additionalContext without system.md, got %s", out)
+	if out != "" {
+		t.Fatalf("expected no stdout without system.md, got %q", out)
 	}
 	if got := capturedState(t, capture); got != "active" {
 		t.Errorf("state = %q, want active", got)
