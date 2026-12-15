@@ -90,7 +90,9 @@ func TestACPCompletionDrainsQueuedCrossSessionSend(t *testing.T) {
 		if _, err := ctrl.Send(ctx, ports.ChatUserMessage{Text: "first", ClientMessageID: "first"}); err != nil {
 			t.Fatal(err)
 		}
-		for forward().ControllerState != ports.ChatControllerBusy {
+		state := forward()
+		for state.ControllerState != ports.ChatControllerBusy {
+			state = forward()
 		}
 		synctest.Wait()
 		if len(prompts) != 1 {
@@ -140,7 +142,9 @@ func TestACPCompletionDrainsQueuedCrossSessionSend(t *testing.T) {
 			t.Fatalf("relay after completion drain: state=%q provider turn=%q error=%q read error=%v",
 				beforeReady.State, beforeReady.ProviderTurnID, beforeReady.ErrorMessage, err)
 		}
-		for event := forward(); event.Kind != ports.ChatEventTurnCompleted || event.ProviderTurnID != beforeReady.ProviderTurnID; event = forward() {
+		completed := forward()
+		for completed.Kind != ports.ChatEventTurnCompleted || completed.ProviderTurnID != beforeReady.ProviderTurnID {
+			completed = forward()
 		}
 		synctest.Wait()
 		settled, err := st.TurnByID(ctx, queued.ID)
