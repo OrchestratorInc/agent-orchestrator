@@ -631,11 +631,34 @@ func TestResolveRuntimeJITRepairLogLines(t *testing.T) {
 	}
 	for _, want := range []string{
 		`level=DEBUG msg="Claude checking packaged Node for JIT repair"`,
-		`level=INFO msg="Claude packaged Node needs no JIT repair"`,
+		`level=INFO msg="Claude packaged Node left as-is"`,
 	} {
 		if !strings.Contains(logged.String(), want) {
 			t.Errorf("log lacks %q:\n%s", want, logged.String())
 		}
+	}
+
+	// A smoke test that cannot run proves nothing about the Node, so the line
+	// must describe what happened without claiming the check passed.
+	logged.Reset()
+	oldSmoke := runNodeSmoke
+	t.Cleanup(func() { runNodeSmoke = oldSmoke })
+	smokes := 0
+	runNodeSmoke = func(context.Context, string) (int, string, error) {
+		smokes++
+		return 0, "", errors.New("smoke test timed out")
+	}
+	jitNodesMu.Lock()
+	jitNodes = map[string]string{}
+	jitNodesMu.Unlock()
+	if _, err := resolveRuntime(context.Background(), log); err != nil {
+		t.Fatalf("resolveRuntime with an inconclusive check: %v", err)
+	}
+	if smokes == 0 {
+		t.Fatal("the inconclusive check never ran the smoke test")
+	}
+	if !strings.Contains(logged.String(), `level=INFO msg="Claude packaged Node left as-is"`) {
+		t.Errorf("inconclusive check logged %q", logged.String())
 	}
 
 	// A caller that needs the runtime alone can leave the logger out.

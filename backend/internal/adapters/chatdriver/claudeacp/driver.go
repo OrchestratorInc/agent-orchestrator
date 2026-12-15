@@ -731,7 +731,7 @@ func resolveRuntime(ctx context.Context, log ...*slog.Logger) (runtimeLaunch, er
 		if node != originalNode {
 			logger.Info("Claude using re-signed Node copy", "source", originalNode, "node", node)
 		} else {
-			logger.Info("Claude packaged Node needs no JIT repair", "node", node)
+			logger.Info("Claude packaged Node left as-is", "node", node)
 		}
 	}
 	launch := runtimeLaunch{command: node, args: []string{entry}}
