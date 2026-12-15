@@ -2625,6 +2625,7 @@ function LocalReviewsSection({
 			if (error) throw apiErrorException(error, t("inspector.reviewRequestFailed"));
 		},
 		onSuccess: () => {
+			void queryClient.invalidateQueries({ queryKey: reviewsKey });
 			void queryClient.invalidateQueries({ queryKey: workspaceKey });
 		},
 	});
@@ -3283,6 +3284,31 @@ function mockProjectConfig(): ProjectConfig {
 	};
 }
 
+const AUTO_REVIEW_DECISION_KEYS = {
+	disabled: "inspector.review.decision.disabled",
+	not_worker: "inspector.review.decision.not_worker",
+	terminated: "inspector.review.decision.terminated",
+	not_idle: "inspector.review.decision.not_idle",
+	idle_threshold_not_met: "inspector.review.decision.idle_threshold_not_met",
+	session_not_found: "inspector.review.decision.session_not_found",
+	missing_reviewer_harness: "inspector.review.decision.missing_reviewer_harness",
+	no_pr: "inspector.review.decision.no_pr",
+	review_running: "inspector.review.decision.review_running",
+	already_approved: "inspector.review.decision.already_approved",
+	changes_requested_same_sha: "inspector.review.decision.changes_requested_same_sha",
+	cancelled_same_sha: "inspector.review.decision.cancelled_same_sha",
+	failed_not_retryable: "inspector.review.decision.failed_not_retryable",
+	failed_same_sha_retry_limit: "inspector.review.decision.failed_same_sha_retry_limit",
+	draft_pr: "inspector.review.decision.draft_pr",
+	merged_pr: "inspector.review.decision.merged_pr",
+	closed_pr: "inspector.review.decision.closed_pr",
+	missing_head_sha: "inspector.review.decision.missing_head_sha",
+	eligible_pending_sweep: "inspector.review.decision.eligible_pending_sweep",
+	triggered: "inspector.review.decision.triggered",
+	planner_ineligible: "inspector.review.decision.planner_ineligible",
+	planner_up_to_date: "inspector.review.decision.planner_up_to_date",
+} as const;
+
 function ReviewPanel({
 	cloud = false,
 	readOnly = false,
@@ -3522,7 +3548,11 @@ function ReviewPanel({
 								data-auto-review-decision={autoReviewDecision.code}
 								role="status"
 							>
-								<span className="min-w-0 break-words">{autoReviewDecision.reason}</span>
+								<span className="min-w-0 break-words">
+									{Object.hasOwn(AUTO_REVIEW_DECISION_KEYS, autoReviewDecision.code)
+										? t(AUTO_REVIEW_DECISION_KEYS[autoReviewDecision.code as keyof typeof AUTO_REVIEW_DECISION_KEYS])
+										: autoReviewDecision.reason}
+								</span>
 								{autoReviewDecision.evaluatedAt ? (
 									<time
 										className="shrink-0 tabular-nums text-passive"
