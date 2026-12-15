@@ -1873,6 +1873,7 @@
 	"notify.emptyAll": "Henüz bildirim yok.",
 	"notify.off": "Bildirimler kapalı. Ayarlar › Bildirimler bölümünden açabilirsin.",
 	"notify.loadFailed": "Bildirimler yüklenemedi.",
+	"notify.loadEarlier": "Öncekileri yükle",
 	"notify.loadEarlierFromHost": "{{host}} bilgisayarından önceki bildirimleri yükleyin",
 	"notify.loading": "Bildirimler yükleniyor…",
 	"notify.loadingEarlier": "Önceki bildirimler yükleniyor…",

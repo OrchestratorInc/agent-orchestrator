@@ -1195,6 +1195,32 @@ describe("NotificationCenter cloud rows", () => {
 			expect(screen.queryByText("acme/cloud#1 was merged.")).not.toBeInTheDocument();
 		});
 
+		it("shows it, and pages no local history, while This computer is muted", async () => {
+			useNotificationPreferencesStore.setState({ filters: { mutedKinds: [], mutedSources: ["local"] } });
+			cloudNotificationsMock.mockReturnValue(withOlder);
+			notificationQueryMock.mockImplementation((status: NotificationListStatus) =>
+				status === "all" ? notificationQueryResult(status, { hasNextPage: true }) : notificationQueryResult(status),
+			);
+			const clientHeight = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
+				return this.getAttribute("role") === "list" ? 420 : 0;
+			});
+			const scrollHeight = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+				return this.getAttribute("role") === "list" ? 80 : 0;
+			});
+			try {
+				renderNotificationCenter();
+				await clickOpen();
+
+				expect(screen.getByText("acme/cloud#1 was merged.")).toBeInTheDocument();
+				await act(async () => undefined);
+				expect(fetchNextPageMock).not.toHaveBeenCalled();
+				expect(screen.queryByRole("button", { name: "Load earlier" })).not.toBeInTheDocument();
+			} finally {
+				clientHeight.mockRestore();
+				scrollHeight.mockRestore();
+			}
+		});
+
 		it("shows it once local history is exhausted", async () => {
 			cloudNotificationsMock.mockReturnValue(withOlder);
 			renderNotificationCenter();
@@ -1356,6 +1382,35 @@ describe("NotificationCenter with notification preferences", () => {
 			clientHeight.mockRestore();
 			scrollHeight.mockRestore();
 		}
+	});
+
+	it("loads a few pages on its own, then offers Load earlier instead of walking the whole history", async () => {
+		cloudNotificationsMock.mockReturnValue(emptyCloudResult);
+		mute({ mutedKinds: ["ready_to_merge", "needs_input"] });
+		const paging = { fetching: false };
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) =>
+			notificationQueryResult(status, { hasNextPage: status === "all", isFetchingNextPage: status === "all" && paging.fetching }),
+		);
+		const view = renderNotificationCenter();
+		await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+		await screen.findByRole("dialog", { name: "Notifications" });
+		const rerender = () => view.rerender(
+			<QueryClientProvider client={new QueryClient()}>
+				<TooltipProvider>
+					<NotificationCenter />
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		for (let page = 0; page < 8; page += 1) {
+			paging.fetching = true;
+			rerender();
+			paging.fetching = false;
+			rerender();
+			await act(async () => undefined);
+		}
+		expect(fetchNextPageMock).toHaveBeenCalledTimes(5);
+		await userEvent.click(screen.getByRole("button", { name: "Load earlier" }));
+		expect(fetchNextPageMock).toHaveBeenCalledTimes(6);
 	});
 
 	it("waits for a scroll once the rows fill the list", async () => {

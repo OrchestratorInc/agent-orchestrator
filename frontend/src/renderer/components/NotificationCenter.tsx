@@ -86,6 +86,9 @@ type NotificationCenterProps = {
 };
 
 const REMOTE_NOTIFICATION_PREFIX = "remote-notification:";
+// Pages of local history the panel loads on its own, per open, to fill a list
+// the preferences leave short; past that, the person asks for more.
+const AUTO_LOCAL_PAGES = 5;
 const CLOUD_NOTIFICATION_PREFIX = "cloud-notification:";
 const EMPTY_CLOUD_NOTIFICATIONS: CloudCpNotification[] = [];
 const notificationKey = (hostId: HostId, id: string) => refKey({ host: hostId, id });
@@ -562,7 +565,10 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 		}
 	}, [remoteAll.hosts, remoteLoadingEarlierHost, remoteOlderPages]);
 	// Hold older Cloud rows until the local pagination window reaches them.
-	const localHasMore = Boolean(allQuery.hasNextPage);
+	// With "This computer" muted no local row can show, so local history is
+	// neither paged nor used to window the Cloud rows.
+	const localMuted = preferences.filters.mutedSources.includes("local");
+	const localHasMore = Boolean(allQuery.hasNextPage) && !localMuted;
 	const visibleCloudItems = useMemo(() => {
 		if (!localHasMore) return cloudItems;
 		const oldestLocal = loadedNotifications.reduce(
@@ -879,7 +885,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 	const loadEarlierOnScroll = (event: React.UIEvent<HTMLDivElement>) => {
 		const list = event.currentTarget;
 		const remaining = list.scrollHeight - list.scrollTop - list.clientHeight;
-		if (remaining > 80 || !allQuery.hasNextPage || allQuery.isFetchingNextPage) return;
+		if (remaining > 80 || !localHasMore || allQuery.isFetchingNextPage) return;
 		void allQuery.fetchNextPage();
 	};
 	const loadRemoteEarlier = async (hostId: string, cursor: string) => {
@@ -945,10 +951,17 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 		measureList();
 	}, [measureList]);
 	useLayoutEffect(measureList, [measureList, rows]);
-	const seekLocal = open && preferencesLoaded && preferences.enabled && (isEmpty || listUnfilled) && localHasMore;
+	const [autoLocalPages, setAutoLocalPages] = useState(0);
+	useEffect(() => {
+		if (!open) setAutoLocalPages(0);
+	}, [open]);
+	const localShort = open && preferencesLoaded && preferences.enabled && (isEmpty || listUnfilled) && localHasMore;
+	const seekLocal = localShort && autoLocalPages < AUTO_LOCAL_PAGES;
+	const offerLocalEarlier = localShort && !seekLocal;
 	const fetchNextLocalPage = allQuery.fetchNextPage;
 	useEffect(() => {
 		if (!seekLocal || allQuery.isFetchingNextPage || allQuery.isFetchNextPageError) return;
+		setAutoLocalPages((pages) => pages + 1);
 		void fetchNextLocalPage();
 	}, [allQuery.isFetchNextPageError, allQuery.isFetchingNextPage, fetchNextLocalPage, seekLocal]);
 
@@ -1179,6 +1192,14 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 								<LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />
 								{t("notify.loadingEarlier")}
 							</div>
+						) : offerLocalEarlier ? (
+							<Pressable
+								className="block w-full border-t border-border bg-surface px-3 py-3 text-center text-caption font-medium text-muted-foreground transition-none hover:bg-interactive-hover hover:text-foreground"
+								onClick={() => void allQuery.fetchNextPage()}
+								type="button"
+							>
+								{t("notify.loadEarlier")}
+							</Pressable>
 						) : null}
 						{remoteAll.hosts.map((host) => {
 							const cursor = remoteEarlierCursor(host);

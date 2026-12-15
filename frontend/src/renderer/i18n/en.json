@@ -1873,6 +1873,7 @@
 	"notify.emptyAll": "No notifications yet.",
 	"notify.off": "Notifications are off. Turn them on in Settings › Notifications.",
 	"notify.loadFailed": "Could not load notifications.",
+	"notify.loadEarlier": "Load earlier",
 	"notify.loadEarlierFromHost": "Load earlier from {{host}}",
 	"notify.loading": "Loading notifications…",
 	"notify.loadingEarlier": "Loading earlier notifications…",

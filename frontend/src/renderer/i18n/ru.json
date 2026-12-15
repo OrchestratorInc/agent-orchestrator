@@ -1867,6 +1867,7 @@
 	"notify.emptyAll": "Уведомлений пока нет.",
 	"notify.off": "Уведомления выключены. Включите их в Настройки › Уведомления.",
 	"notify.loadFailed": "Не удалось загрузить уведомления.",
+	"notify.loadEarlier": "Загрузить предыдущие",
 	"notify.loadEarlierFromHost": "Загрузить более ранние с {{host}}",
 	"notify.loading": "Загрузка уведомлений…",
 	"notify.loadingEarlier": "Загрузка более ранних уведомлений…",

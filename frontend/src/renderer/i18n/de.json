@@ -1904,6 +1904,7 @@
 	"notify.emptyUnread": "Sie sind auf dem neuesten Stand.",
 	"notify.filters": "Benachrichtigungsfilter",
 	"notify.loadFailed": "Benachrichtigungen konnten nicht geladen werden.",
+	"notify.loadEarlier": "Ältere Benachrichtigungen laden",
 	"notify.loadEarlierFromHost": "Ältere Benachrichtigungen von {{host}} laden",
 	"notify.loading": "Benachrichtigungen werden geladen…",
 	"notify.loadingUnread": "Ungelesene Benachrichtigungen werden geladen…",

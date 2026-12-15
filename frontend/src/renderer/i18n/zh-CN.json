@@ -1900,6 +1900,7 @@
 	"notify.emptyAll": "暂无通知。",
 	"notify.off": "通知已关闭。可在 设置 › 通知 中开启。",
 	"notify.loadFailed": "无法加载通知。",
+	"notify.loadEarlier": "加载更早的通知",
 	"notify.loadEarlierFromHost": "加载来自 {{host}} 的更早通知",
 	"notify.loading": "正在加载通知…",
 	"notify.loadingEarlier": "正在加载更早的通知…",
