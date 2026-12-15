@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
@@ -84,3 +85,19 @@ var (
 	// silently dropping attachments.
 	ErrChatSteerContentUnsupported = errors.New("steer content is unsupported")
 )
+
+// SteerContinuation follows steer text for agents that get it as a bare user
+// message (Codex turn/steer, Antigravity's steer prompt): without it they answer
+// the guidance and end the turn, leaving the interrupted task undone. Claude
+// Code frames injected guidance itself, so Claude steers go without it. AO
+// Cloud's worker sends the same text; keep the two equal.
+const SteerContinuation = "\n\n(This message arrived while you were working. Handle it, then continue the task you were working on from where you left off, unless it tells you to stop or change course. Do not redo work you already finished.)"
+
+// WithSteerContinuation is text as an agent that needs SteerContinuation gets it.
+func WithSteerContinuation(text string) string { return text + SteerContinuation }
+
+// WithoutSteerContinuation is the text a person steered, read back from an
+// agent's history.
+func WithoutSteerContinuation(text string) string {
+	return strings.TrimSuffix(text, SteerContinuation)
+}

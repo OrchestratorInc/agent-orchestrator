@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -160,7 +161,7 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 		// allow_always, which would let a cached grant survive a later switch to
 		// a stricter approval mode.
 		PermissionPolicy: permissionPolicy,
-		SteerPrompt:      &acpdriver.SteerPrompt{Supported: cliSteers},
+		SteerPrompt:      &acpdriver.SteerPrompt{Supported: cliSteers, Prompt: steerPrompt},
 		// Subagents run as agy sessions of their own; see subagents.go.
 		ChildSessions: childSessions(agy.GeminiHome),
 		// Rollback reaches agy's own rewind; ACP has no method for it.
@@ -322,4 +323,18 @@ func promptErrorFailure(err error, _ bool) error {
 		return nil
 	}
 	return ports.NewChatProviderFailure(sentence, "", err)
+}
+
+// steerPrompt asks agy to carry on with the task its steer prompt took over.
+func steerPrompt(blocks []acpsdk.ContentBlock) ([]acpsdk.ContentBlock, error) {
+	shaped := slices.Clone(blocks)
+	for i := len(shaped) - 1; i >= 0; i-- {
+		if shaped[i].Text != nil {
+			text := *shaped[i].Text
+			text.Text = ports.WithSteerContinuation(text.Text)
+			shaped[i].Text = &text
+			break
+		}
+	}
+	return shaped, nil
 }

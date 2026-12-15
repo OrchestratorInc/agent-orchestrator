@@ -268,7 +268,7 @@ func historicalUserText(item codexproto.ThreadItem) string {
 	if len(item.Content) > 0 && json.Unmarshal(item.Content, &inputs) == nil {
 		parts := make([]string, 0, len(inputs))
 		for _, input := range inputs {
-			if text := strings.TrimSpace(deref(input.Text)); text != "" {
+			if text := strings.TrimSpace(ports.WithoutSteerContinuation(deref(input.Text))); text != "" {
 				parts = append(parts, text)
 				continue
 			}

@@ -2753,6 +2753,9 @@ func TestHistoricalUserContentDropsStandingInstructionsJoinedToTheFirstMessage(t
 	if got := historicalUserContent(acpsdk.TextBlock("Fix the failing test")); got != "Fix the failing test" {
 		t.Fatalf("ordinary message = %q", got)
 	}
+	if got := historicalUserContent(acpsdk.TextBlock(ports.WithSteerContinuation("Use the staging config"))); got != "Use the staging config" {
+		t.Fatalf("replayed steer = %q, want only what the user typed", got)
+	}
 }
 
 func TestHistoricalUserContentDropsPlainStandingInstructionsJoinedToTheFirstMessage(t *testing.T) {

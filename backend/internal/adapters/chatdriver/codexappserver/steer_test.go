@@ -95,7 +95,7 @@ func TestSteerSendsTheProvidersPreconditionShape(t *testing.T) {
 	if len(params.Input) != 2 || params.Input[0].Type != codexproto.UserInputTypeText {
 		t.Fatalf("input = %+v, want text followed by image", params.Input)
 	}
-	if params.Input[0].Text == nil || *params.Input[0].Text != "actually, stop and just summarize" {
+	if params.Input[0].Text == nil || *params.Input[0].Text != "actually, stop and just summarize"+ports.SteerContinuation {
 		t.Errorf("input text = %v", params.Input[0].Text)
 	}
 	if params.Input[1].Type != codexproto.UserInputTypeImage || params.Input[1].URL == nil ||

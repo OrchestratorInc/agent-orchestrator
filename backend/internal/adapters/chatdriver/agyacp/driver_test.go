@@ -104,6 +104,17 @@ func TestSteeringIsOfferedOnlyForAgyACP(t *testing.T) {
 			t.Errorf("steering for %s %s = %v, want %v", tc.name, tc.version, got, tc.want)
 		}
 	}
+	guidance := []acpsdk.ContentBlock{acpsdk.TextBlock("use the staging config"), acpsdk.ImageBlock("aGVsbG8=", "image/png")}
+	shaped, err := cfg.SteerPrompt.Prompt(guidance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(shaped) != 2 || shaped[0].Text == nil || shaped[0].Text.Text != "use the staging config"+ports.SteerContinuation || shaped[1].Image == nil {
+		t.Fatalf("steer prompt = %+v, want the guidance asking agy to continue its task", shaped)
+	}
+	if guidance[0].Text.Text != "use the staging config" {
+		t.Fatalf("steer prompt changed the guidance it was given: %q", guidance[0].Text.Text)
+	}
 }
 
 func TestAgyACPSkipsTheSeparateServersSignInBootstrap(t *testing.T) {

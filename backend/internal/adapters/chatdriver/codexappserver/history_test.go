@@ -95,6 +95,26 @@ func TestReadHistoryReconstructsNativeTurnsForTheChatTimeline(t *testing.T) {
 	}
 }
 
+func TestReadHistoryShowsASteerAsThePersonTypedIt(t *testing.T) {
+	conv, srv := openConversation(t)
+	steered, err := json.Marshal(ports.WithSteerContinuation("use the staging config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.reply("thread/read", `{"thread":{"id":"thread-1","turns":[{"id":"turn-a","status":"completed","items":[`+
+		`{"type":"userMessage","id":"user-1","content":[{"type":"text","text":"Deploy it"}]},`+
+		`{"type":"userMessage","id":"user-2","clientId":"steer-1","content":[{"type":"text","text":`+string(steered)+`}]}`+
+		`]}]}}`)
+
+	events, err := conv.ReadHistory(context.Background())
+	if err != nil {
+		t.Fatalf("ReadHistory: %v", err)
+	}
+	if len(events) < 3 || events[2].ClientMessageID != "steer-1" || events[2].Text != "use the staging config" {
+		t.Fatalf("steer read back as %#v", events)
+	}
+}
+
 func TestReadHistoryPreservesStructuredProviderFailure(t *testing.T) {
 	conv, srv := openConversation(t)
 	srv.reply("thread/read", `{"thread":{"id":"thread-1","turns":[`+

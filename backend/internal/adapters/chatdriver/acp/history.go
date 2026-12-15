@@ -607,7 +607,7 @@ func PlainStandingInstructionsBlock(text string) acpsdk.ContentBlock {
 func historicalUserContent(content acpsdk.ContentBlock) string {
 	switch {
 	case content.Text != nil:
-		text := content.Text.Text
+		text := ports.WithoutSteerContinuation(content.Text.Text)
 		for _, block := range [][2]string{{standingOpen, standingClose}, {plainStandingOpen, plainStandingClose}} {
 			if _, rest, ok := strings.Cut(text, block[1]); ok && strings.HasPrefix(text, block[0]) {
 				return strings.TrimLeft(rest, "\n")

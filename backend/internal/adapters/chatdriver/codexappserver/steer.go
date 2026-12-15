@@ -121,7 +121,7 @@ func (c *conversation) Steer(
 func steerInput(msg ports.ChatUserMessage) ([]codexproto.UserInput, error) {
 	input := make([]codexproto.UserInput, 0, 1+len(msg.Content))
 	if strings.TrimSpace(msg.Text) != "" {
-		text := msg.Text
+		text := ports.WithSteerContinuation(msg.Text)
 		input = append(input, codexproto.UserInput{Type: codexproto.UserInputTypeText, Text: &text})
 	}
 	for _, item := range msg.Content {
