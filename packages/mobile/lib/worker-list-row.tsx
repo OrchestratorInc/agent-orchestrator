@@ -469,7 +469,7 @@ function WorkerRowContents({
 							</Text>
 							{/* When it last changed, quiet at the line's end, as a mail list dates its rows. */}
 							{trailing !== undefined ? <View style={styles.trailing}>{trailing}</View>
-							: updated ? <Text testID="worker-updated" style={styles.updated} numberOfLines={1}>{updated}</Text> : null}
+							: updated ? <Text testID="worker-updated" style={[styles.updated, unread && styles.updatedUnread]} numberOfLines={1}>{updated}</Text> : null}
 						</View>
 					)}
 				</View>
@@ -626,6 +626,7 @@ const makeStyles = (t: Theme) =>
 		updated: { fontFamily: "DMSans_400Regular", flexShrink: 0, marginLeft: "auto", color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontVariant: ["tabular-nums"] },
 		title: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15 },
 		titleUnread: { fontFamily: "DMSans_600SemiBold", fontWeight: "600" },
+		updatedUnread: { fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.textSecondary },
 		subtitle: { flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0, overflow: "hidden" },
 		meta: { fontFamily: "DMSans_400Regular", flexShrink: 0, color: t.textTertiary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontVariant: ["tabular-nums"] },
 		// Pushed to the line's end. Gives way first when the line runs short: Yoga

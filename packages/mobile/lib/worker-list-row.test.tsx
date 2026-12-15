@@ -804,6 +804,11 @@ describe("an unread worker row", () => {
 		const title = (r: ReactTestRenderer) => flat(r.root.findAllByType("Text" as never).find((t) => t.props.numberOfLines === 1)!.props.style);
 		expect(title(unread).fontWeight).toBe("600");
 		expect(title(read).fontWeight).not.toBe("600");
+		// The row's time reads as part of the unread line, a step stronger than when read.
+		const time = (r: ReactTestRenderer) => flat(r.root.findByProps({ testID: "worker-updated" }).props.style);
+		expect(time(unread)).toMatchObject({ fontWeight: "600", color: "secondary" });
+		expect(time(read).fontWeight).not.toBe("600");
+		expect(time(read).color).toBe("faint");
 		const label = (r: ReactTestRenderer) => r.root.findByType("RowInteraction" as never).props.accessibilityLabel as string;
 		expect(label(unread)).toContain("Unread");
 		expect(label(read)).not.toContain("Unread");
