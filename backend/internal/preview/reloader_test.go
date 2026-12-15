@@ -2,6 +2,7 @@ package preview
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -22,6 +23,7 @@ const (
 type fakePreviews struct {
 	mu     sync.Mutex
 	record domain.SessionRecord
+	fails  int
 	sets   chan string
 }
 
@@ -35,9 +37,16 @@ func (f *fakePreviews) choose(previewURL string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record.Metadata.PreviewURL = previewURL
+	f.record.Metadata.PreviewRevision++
 }
 
 func (f *fakePreviews) SetPreview(_ context.Context, _ domain.SessionID, previewURL string) (domain.Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fails > 0 {
+		f.fails--
+		return domain.Session{}, errors.New("database is locked")
+	}
 	f.sets <- previewURL
 	return domain.Session{}, nil
 }
@@ -83,7 +92,7 @@ func openSite(t *testing.T) (*Reloader, *fakePreviews, string) {
 
 func load(t *testing.T, reloader *Reloader, root, file string, document bool) {
 	t.Helper()
-	reloader.Loaded("ao-1", fileURL(t, file), root, file, document)
+	reloader.Loaded(domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: root}}, fileURL(t, file), file, document)
 }
 
 func fileURL(t *testing.T, entry string) string {
@@ -172,6 +181,36 @@ func TestReloaderFollowsThePageTheUserOpened(t *testing.T) {
 	previews.expect(t, fileURL(t, "site/about.html"))
 }
 
+func TestReloaderKeepsAPreviewChosenDuringARebuild(t *testing.T) {
+	_, previews, root := openSite(t)
+	remove(t, root, "site")
+	time.Sleep(2 * reloadSettle)
+	previews.choose(fileURL(t, "docs/guide.md"))
+	save(t, root, "site/index.html", "second")
+	previews.expectNone(t)
+}
+
+func TestReloaderReloadsWhenASymlinkedFileIsEdited(t *testing.T) {
+	reloader, previews, root := openSite(t)
+	save(t, root, "shared/theme.css", "first")
+	if err := os.Symlink(filepath.Join("..", "shared", "theme.css"), filepath.Join(root, "site", "theme.css")); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+	load(t, reloader, root, "site/index.html", true)
+	load(t, reloader, root, "site/theme.css", false)
+	save(t, root, "shared/theme.css", "second")
+	previews.expect(t, fileURL(t, "site/index.html"))
+}
+
+func TestReloaderRetriesAFailedWrite(t *testing.T) {
+	_, previews, root := openSite(t)
+	previews.mu.Lock()
+	previews.fails = 2
+	previews.mu.Unlock()
+	save(t, root, "site/index.html", "second")
+	previews.expect(t, fileURL(t, "site/index.html"))
+}
+
 func TestReloaderClearsAPageThatStaysDeleted(t *testing.T) {
 	reloader, previews, root := openSite(t)
 	reloader.rebuildWait = 0
@@ -189,12 +228,12 @@ func TestReloaderRestoresSavedPreviewsAtStart(t *testing.T) {
 		{"file gone", fileURL(t, "site/gone.html"), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reloader.Restore(site, []domain.SessionRecord{{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: root, PreviewURL: tc.saved}}})
+			reloader.Restore(context.Background(), site, []domain.SessionRecord{{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: root, PreviewURL: tc.saved}}})
 			previews.expect(t, tc.want)
 		})
 	}
 	for _, unchanged := range []string{"", "https://example.com/", "http://localhost:5173/", fileURL(t, "site/index.html")} {
-		reloader.Restore(site, []domain.SessionRecord{{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: root, PreviewURL: unchanged}}})
+		reloader.Restore(context.Background(), site, []domain.SessionRecord{{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: root, PreviewURL: unchanged}}})
 	}
 	previews.expectNone(t)
 }

@@ -17,8 +17,9 @@ import (
 
 const (
 	reloadSettle  = 100 * time.Millisecond
-	rebuildWait   = time.Minute
-	maxPageFiles  = 256
+	rebuildWait   = 10 * time.Minute
+	writeAttempts = 10
+	maxPageFiles  = 4096
 	changesOfNote = fsnotify.Create | fsnotify.Write | fsnotify.Remove | fsnotify.Rename
 )
 
@@ -40,10 +41,11 @@ type Reloader struct {
 }
 
 type previewPage struct {
-	url     string
-	file    string
-	files   map[string]struct{}
-	watcher *fsnotify.Watcher
+	url      string
+	file     string
+	revision int64
+	files    map[string]struct{}
+	watcher  *fsnotify.Watcher
 }
 
 // NewReloader returns a Reloader. Bind its sessions before the first page loads.
@@ -55,11 +57,12 @@ func NewReloader(ctx context.Context, logger *slog.Logger) *Reloader {
 func (r *Reloader) Bind(sessions previewSessions) { r.sessions = sessions }
 
 // Loaded records a workspace file the session's preview requested, found or not. A document starts a new page.
-func (r *Reloader) Loaded(id domain.SessionID, previewURL, root, asset string, document bool) {
+func (r *Reloader) Loaded(rec domain.SessionRecord, previewURL, asset string, document bool) {
 	clean, ok := CleanWorkspacePath(asset)
 	if !ok {
 		return
 	}
+	id, root := rec.ID, rec.Metadata.WorkspacePath
 	file := filepath.Join(root, filepath.FromSlash(clean))
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -76,20 +79,26 @@ func (r *Reloader) Loaded(id domain.SessionID, previewURL, root, asset string, d
 		if page != nil {
 			_ = page.watcher.Close()
 		}
-		page = &previewPage{url: previewURL, file: file, files: map[string]struct{}{}, watcher: watcher}
+		page = &previewPage{url: previewURL, file: file, revision: rec.Metadata.PreviewRevision, files: map[string]struct{}{}, watcher: watcher}
 		r.pages[id] = page
 		r.group.Go(func() { r.reloadAfterChange(id, page) })
 	}
 	if page == nil || len(page.files) >= maxPageFiles {
 		return
 	}
-	page.files[file] = struct{}{}
-	dir := filepath.Dir(file)
-	for dir != root && !isDirectory(dir) {
-		dir = filepath.Dir(dir)
+	watched := []string{file}
+	if target, linked := linkTarget(root, file); linked {
+		watched = append(watched, target)
 	}
-	if err := page.watcher.Add(dir); err != nil && !errors.Is(err, fsnotify.ErrClosed) {
-		r.logger.Warn("preview reload: cannot watch folder", "session", id, "folder", dir, "err", err)
+	for _, name := range watched {
+		page.files[name] = struct{}{}
+		dir := filepath.Dir(name)
+		for dir != root && !isDirectory(dir) {
+			dir = filepath.Dir(dir)
+		}
+		if err := page.watcher.Add(dir); err != nil && !errors.Is(err, fsnotify.ErrClosed) {
+			r.logger.Warn("preview reload: cannot watch folder", "session", id, "folder", dir, "err", err)
+		}
 	}
 }
 
@@ -107,7 +116,7 @@ func (r *Reloader) StopSession(id domain.SessionID) {
 func (r *Reloader) Wait() { r.group.Wait() }
 
 // Restore points saved file previews at this daemon's address and clears those whose file is gone.
-func (r *Reloader) Restore(baseURL string, sessions []domain.SessionRecord) {
+func (r *Reloader) Restore(ctx context.Context, baseURL string, sessions []domain.SessionRecord) {
 	for _, rec := range sessions {
 		entry, ok := StoredWorkspaceEntry(rec.Metadata.PreviewURL, rec.ID)
 		if rec.IsTerminated || !ok {
@@ -122,47 +131,76 @@ func (r *Reloader) Restore(baseURL string, sessions []domain.SessionRecord) {
 			}
 		}
 		if target != rec.Metadata.PreviewURL {
-			r.setPreview(rec.ID, target)
+			if _, err := r.sessions.SetPreview(ctx, rec.ID, target); err != nil {
+				r.logger.Error("preview reload: restore preview", "session", rec.ID, "err", err)
+			}
 		}
 	}
 }
 
 func (r *Reloader) reloadAfterChange(id domain.SessionID, page *previewPage) {
+	defer r.forget(id, page)
 	changed := r.waitForChange(page)
 	_ = page.watcher.Close()
 	if !changed {
 		return
 	}
-	target := page.url
-	for started := time.Now(); ; {
+	started, failures := time.Now(), 0
+	for {
 		select {
 		case <-r.ctx.Done():
 			return
 		case <-time.After(reloadSettle):
 		}
-		if _, err := os.Stat(page.file); err == nil {
-			break
+		if !r.current(id, page) {
+			return
 		}
-		if time.Since(started) > r.rebuildWait {
+		target := page.url
+		if _, err := os.Stat(page.file); err != nil {
+			if time.Since(started) < r.rebuildWait {
+				continue
+			}
 			target = ""
-			break
+		}
+		err := r.reload(id, page, target)
+		if err == nil {
+			return
+		}
+		failures++
+		if failures == writeAttempts {
+			r.logger.Error("preview reload: set preview", "session", id, "err", err)
+			return
 		}
 	}
-	r.mu.Lock()
-	current := r.pages[id] == page
-	if current {
-		delete(r.pages, id)
-	}
-	r.mu.Unlock()
-	if !current {
-		return
-	}
+}
+
+// reload leaves a preview chosen since the page loaded alone.
+func (r *Reloader) reload(id domain.SessionID, page *previewPage, target string) error {
 	rec, err := r.sessions.GetRecord(r.ctx, id)
-	if err != nil || rec.IsTerminated {
-		return
+	if err != nil {
+		return err
 	}
-	if _, ok := StoredWorkspaceEntry(rec.Metadata.PreviewURL, id); ok {
-		r.setPreview(id, target)
+	if rec.IsTerminated || rec.Metadata.PreviewRevision != page.revision {
+		return nil
+	}
+	if _, ok := StoredWorkspaceEntry(rec.Metadata.PreviewURL, id); !ok {
+		return nil
+	}
+	_, err = r.sessions.SetPreview(r.ctx, id, target)
+	return err
+}
+
+func (r *Reloader) current(id domain.SessionID, page *previewPage) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.pages[id] == page
+}
+
+func (r *Reloader) forget(id domain.SessionID, page *previewPage) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pages[id] == page {
+		delete(r.pages, id)
 	}
 }
 
@@ -198,10 +236,19 @@ func (r *Reloader) pageLoaded(page *previewPage, changed string) bool {
 	return false
 }
 
-func (r *Reloader) setPreview(id domain.SessionID, target string) {
-	if _, err := r.sessions.SetPreview(r.ctx, id, target); err != nil {
-		r.logger.Error("preview reload: set preview", "session", id, "err", err)
+// linkTarget returns the file inside root that a symlinked file leads to.
+func linkTarget(root, file string) (string, bool) {
+	realRoot, rootErr := filepath.EvalSymlinks(root)
+	realFile, fileErr := filepath.EvalSymlinks(file)
+	if rootErr != nil || fileErr != nil {
+		return "", false
 	}
+	rel, err := filepath.Rel(realRoot, realFile)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", false
+	}
+	target := filepath.Join(root, rel)
+	return target, target != file
 }
 
 func isDirectory(path string) bool {
