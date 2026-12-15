@@ -41,7 +41,8 @@ export function CloudHarnessContent({ focusAgentId, search, onDetailChange }: { 
 	if (!org?.id) return <p className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.cloudAgents.signIn")}</p>;
 	if (connections.error) return <p className="px-3 py-6 text-sm text-error" role="alert">{String(connections.error)}</p>;
 	if (cloudAgents.error) return <p className="px-3 py-6 text-sm text-error" role="alert">{String(cloudAgents.error)}</p>;
-	if (connections.isPending || !cloudAgents.agents) return null;
+	// Pages mount only once both answers are in, so rows keep their order and the layout measures its width on mount.
+	if (connections.isPending || !cloudAgents.agents) return <p className="px-3 py-6 text-center text-sm text-settings-muted" role="status">{t("settings.harness.cloud.loading")}</p>;
 	return <>
 		{/* Mounted once connections and agents are known, so the layout measures its width on mount. */}
 		<CloudHarnessPages key={org.id} agents={cloudAgents.agents} connections={connections.data} focusAgentId={focusAgentId} focusHandledRef={focusHandledRef} onDetailChange={onDetailChange} orgId={org.id} search={search} />
@@ -87,7 +88,10 @@ function CloudHarnessPages({ agents, connections, focusAgentId, focusHandledRef,
 	const [pendingLoginAgent, setPendingLoginAgent] = useState<CloudHarness | null>(null);
 	// A harness with its login open stays listed, as on the local side, so a
 	// search never closes a login (and abandons a browser sign-in) mid-way.
-	const rows = agents.filter((agentId) =>
+	// An agent whose login is open stays listed even if a refreshed list drops it,
+	// so the page never unmounts a login (which cancels it) under the person.
+	const listed = [...agents, ...[loginAgent, pendingLoginAgent].filter((agentId): agentId is CloudHarness => agentId !== null && !agents.includes(agentId))];
+	const rows = listed.filter((agentId) =>
 		agentId === targetAgentId || agentId === loginAgent || agentId === pendingLoginAgent || agentLabel(agentId).toLowerCase().includes(search.trim().toLowerCase()),
 	);
 
