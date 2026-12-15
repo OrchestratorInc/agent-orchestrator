@@ -100,7 +100,7 @@ describe("previewCommentMessages", () => {
 		const first = addPreviewComment(key, context("http://10.0.0.5:3000/checkout"), "one", preview("http://localhost:3000/"));
 		const second = addPreviewComment(key, context("http://10.0.0.5:3000/checkout"), "two", preview("http://127.0.0.1:3000/"));
 		const comments = previewComments(key);
-		expect(previewCommentMarks(comments, "http://10.0.0.5:3000/checkout").map((mark) => [mark.body, mark.number])).toEqual([["one", 1], ["two", 2]]);
+		expect(previewCommentMarks(comments, "http://10.0.0.5:3000/checkout").map((mark) => [mark.id, mark.number])).toEqual([[first.id, 1], [second.id, 2]]);
 		const { messages } = previewCommentMessages(comments);
 		expect(messages.map(({ message, comments: sent }) => [sent, parseBrowserAnnotationMessage(message)!.items.map((item) => item.number)])).toEqual([[[first], [1]], [[second], [2]]]);
 		expect(previewCommentSummary(comments)).toBe("http://localhost:3000/checkout\n1. Button · “Save”: one\n\nhttp://127.0.0.1:3000/checkout\n2. Button · “Save”: two");
@@ -120,10 +120,12 @@ describe("previewCommentMessages", () => {
 describe("previewCommentMarks", () => {
 	it("hands the page on screen only its own marks", () => {
 		const key = "host|marks";
-		addPreviewComment(key, context("http://app/a"), "one");
+		const one = addPreviewComment(key, context("http://app/a"), "one");
 		addPreviewComment(key, context("http://app/b"), "two");
-		addPreviewComment(key, context("http://app/a#top"), "three");
-		expect(previewCommentMarks(previewComments(key), "http://app/a").map((mark) => [mark.body, mark.number])).toEqual([["one", 1], ["three", 2]]);
+		const three = addPreviewComment(key, context("http://app/a#top"), "three");
+		const marks = previewCommentMarks(previewComments(key), "http://app/a");
+		expect(marks.map((mark) => [mark.id, mark.number])).toEqual([[one.id, 1], [three.id, 2]]);
+		expect(JSON.stringify(marks)).not.toContain("three");
 		expect(previewCommentMarks(previewComments(key), "https://elsewhere.example/")).toEqual([]);
 		expect(previewCommentMarks(previewComments(key), undefined)).toEqual([]);
 	});
