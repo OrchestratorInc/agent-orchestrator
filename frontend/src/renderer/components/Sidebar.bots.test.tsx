@@ -14,6 +14,7 @@ import {
 
 const { state } = vi.hoisted(() => ({ state: { botsExperience: false } }));
 
+vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 vi.mock("motion/react", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("motion/react")>();
 	return { ...actual, AnimatePresence: ({ children }: { children: React.ReactNode }) => children };

@@ -4,6 +4,7 @@ import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { cn } from "../lib/utils";
 import { NotificationCenter } from "./NotificationCenter";
+import { useIsMobile } from "../hooks/use-mobile";
 import { useSidebarChromeClearanceRef } from "../hooks/useSidebarChromeGeometry";
 import { sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
 
@@ -25,12 +26,14 @@ export const noDragStyle = usesNativeDragRegion ? ({ WebkitAppRegion: "no-drag" 
 
 const TopbarTrailingActionsContext = createContext<HTMLDivElement | null>(null);
 
-/** The panel is the single owner of notification placement and trailing width. */
+/** The panel owns the trailing group and its measured width. The bell lives in the
+ * sidebar footer, and joins this group only while the window hides the sidebar. */
 export function PageTopbarSurface({ children, notifications = false }: { children: ReactNode; notifications?: boolean }) {
 	// Global settings replaces the visible page while its routed session stays
-	// mounted: the bell stays, but session controls must not portal over it.
+	// mounted: session controls must not portal over it.
 	const settingsOpen = useUiStore((state) => state.settingsModal?.scope === "global");
-	const showControls = notifications;
+	const sidebarHidden = useIsMobile();
+	const [hasControls, setHasControls] = useState(false);
 	const surfaceRef = useRef<HTMLDivElement>(null);
 	const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null);
 	useLayoutEffect(() => {
@@ -43,6 +46,7 @@ export function PageTopbarSurface({ children, notifications = false }: { childre
 			if (rounded === lastWidth) return;
 			lastWidth = rounded;
 			surface.style.setProperty("--topbar-trailing-width", `${rounded}px`);
+			setHasControls(rounded > 0);
 		};
 		applyWidth(controls.getBoundingClientRect().width);
 		const observer = new ResizeObserver((entries) => {
@@ -54,20 +58,21 @@ export function PageTopbarSurface({ children, notifications = false }: { childre
 		return () => {
 			observer.disconnect();
 			surface.style.removeProperty("--topbar-trailing-width");
+			setHasControls(false);
 		};
 	}, [actionsHost]);
 
 	return (
-		<TopbarTrailingActionsContext.Provider value={showControls && !settingsOpen ? actionsHost : null}>
-			<div className={cn("center-panel-surface relative", showControls && "has-topbar-controls")} ref={surfaceRef}>
+		<TopbarTrailingActionsContext.Provider value={notifications && !settingsOpen ? actionsHost : null}>
+			<div className={cn("center-panel-surface relative", hasControls && "has-topbar-controls")} ref={surfaceRef}>
 				{children}
 				{/* MUST follow the page in the DOM: Electron builds the macOS window-drag
 				    region in document order, so a no-drag group placed before the page
 				    header would be swallowed by the header's drag rect. */}
-				{showControls ? (
+				{notifications ? (
 					<PageTopbarActions className="panel-topbar-controls" data-testid="panel-topbar-controls">
 						<div className="contents" ref={setActionsHost} />
-						<NotificationCenter style={noDragStyle} />
+						{sidebarHidden ? <NotificationCenter style={noDragStyle} /> : null}
 					</PageTopbarActions>
 				) : null}
 			</div>
@@ -75,7 +80,7 @@ export function PageTopbarSurface({ children, notifications = false }: { childre
 	);
 }
 
-/** Session controls join the panel's trailing group, immediately before the bell. */
+/** Session controls join the panel's trailing group. */
 export function PageTopbarTrailingAction({ children }: { children: ReactNode }) {
 	const host = useContext(TopbarTrailingActionsContext);
 	return host ? createPortal(children, host) : null;

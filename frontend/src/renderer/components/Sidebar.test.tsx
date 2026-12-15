@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 // Disable motion animations so AnimatePresence unmounts children immediately
 // (no exit-animation timer keeps them alive after conditional removal).
+vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 vi.mock("motion/react", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("motion/react")>();
 	return {
@@ -2971,6 +2972,21 @@ describe("Sidebar", () => {
 		const collapsedRailContainer = collapsedRailSettings?.closest('[aria-hidden="true"]');
 		expect(collapsedRailContainer).toBeInTheDocument();
 		expect(collapsedRailContainer).not.toBe(settingsBackRow);
+	});
+
+	it("keeps one bell in the footer, in Settings and in the collapsed rail", async () => {
+		const user = userEvent.setup();
+		const view = renderSidebar({ withSettingsProvider: true });
+		const bell = () => screen.getByRole("button", { name: "Notifications" });
+		expect(bell().closest("[data-sidebar-footer-expanded]")).not.toBeNull();
+
+		await user.click(screen.getAllByRole("button", { name: "Settings" })[0]);
+		await screen.findByRole("button", { name: "Back" });
+		expect(bell().closest("[data-sidebar-footer-expanded]")).not.toBeNull();
+		view.unmount();
+
+		renderSidebar({ initialOpen: false });
+		expect(bell().closest("[data-sidebar-rail-footer]")).not.toBeNull();
 	});
 
 	it("opens the Mobile settings page from the footer and starts pairing", async () => {

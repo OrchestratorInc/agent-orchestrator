@@ -58,10 +58,12 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { cn } from "../lib/utils";
+import { NavRowHighlight } from "./NavRowHighlight";
+import { FOOTER_RAIL_BUTTON_CLASS } from "./SidebarUpdate";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./ui/popover";
-import { TooltipProvider } from "./ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 import { useCloudNotifications } from "../hooks/useCloudNotifications";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
@@ -74,6 +76,9 @@ import { CloudMentionRuntime, useOpenMention } from "./CloudMentionRuntime";
 type SessionMeta = { projectId: string; projectName: string; sessionName: string };
 
 type NotificationCenterProps = {
+	className?: string;
+	placement?: keyof typeof PANEL_POSITION;
+	size?: React.ComponentProps<typeof Button>["size"];
 	style?: React.CSSProperties;
 };
 
@@ -415,7 +420,13 @@ export function NotificationRuntime() {
 	return <CloudMentionRuntime />;
 }
 
-export function NotificationCenter({ style }: NotificationCenterProps) {
+const PANEL_POSITION = {
+	topbar: { align: "end", side: "bottom" },
+	footer: { align: "start", side: "top" },
+	rail: { align: "end", side: "right" },
+} as const;
+
+export const NotificationCenter = memo(function NotificationCenter({ className, placement = "topbar", size = "icon-sm", style }: NotificationCenterProps) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const [actionError, setActionError] = useState<string | null>(null);
@@ -622,7 +633,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 
 	const setPanelOpen = useCallback((nextOpen: boolean) => {
 		setOpen(nextOpen);
-		if (nextOpen) captureTopbarAction("notifications");
+		if (nextOpen && placement === "topbar") captureTopbarAction("notifications");
 		if (!nextOpen) {
 			remoteHistoryGeneration.current += 1;
 			remoteFirstPageKeys.current.clear();
@@ -632,7 +643,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 			keepLatestNotificationsPage(queryClient, unreadNotificationsQueryKey);
 			keepLatestNotificationsPage(queryClient, recentNotificationsQueryKey);
 		}
-	}, [queryClient]);
+	}, [placement, queryClient]);
 
 	// A fullscreen pane mounts its own bell and covers the panel's; only the bell
 	// the user can see answers the menu.
@@ -826,35 +837,67 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 	}, [entries, visibleCloudItems]);
 	const isEmpty = rows.length === 0;
 
+	const label = unreadCount > 0 ? t("notify.unreadCount", { count: unreadCount }) : t("notify.bell");
+	const bell = unreadCount > 0 ? (
+		<BellRing className="size-icon-md fill-current text-foreground" aria-hidden="true" />
+	) : (
+		<Bell className="size-icon-md" aria-hidden="true" />
+	);
+	const badge = unreadCount > 0 ? (
+		<span
+			className={cn(
+				"pointer-events-none absolute right-px top-px z-[1] grid h-3 min-w-3 place-items-center rounded-full bg-accent-strong px-0.5 font-mono text-glyph-xs font-semibold leading-none text-accent-foreground shadow-sm ring-1",
+				placement === "topbar" ? "ring-background" : "ring-sidebar",
+			)}
+		>
+			{unreadCount > 99 ? "99+" : unreadCount}
+		</span>
+	) : null;
+	const trigger = placement === "rail" ? (
+		<Pressable
+			aria-label={label}
+			className={cn(FOOTER_RAIL_BUTTON_CLASS, "relative")}
+			data-telemetry-id="sidebar.notifications"
+			type="button"
+		>
+			<NavRowHighlight active={open} />
+			<span className="relative z-[1] grid place-items-center">{bell}</span>
+			{badge}
+		</Pressable>
+	) : (
+		<Button
+			aria-label={label}
+			className={cn("relative", className)}
+			data-telemetry-id={placement === "topbar" ? "topbar.notifications" : "sidebar.notifications"}
+			size={size}
+			style={style}
+			type="button"
+			variant="quiet"
+		>
+			{bell}
+			{badge}
+		</Button>
+	);
+
 	return (
 		<Popover onOpenChange={setPanelOpen} open={open}>
 			{/* Keep the drawer anchored to layout bounds while the bell scales on press. */}
 			<PopoverAnchor asChild>
 				<span className="inline-flex shrink-0" ref={anchorRef}>
-					<PopoverTrigger asChild>
-						<Button type="button" size="icon-sm"
-							data-telemetry-id="topbar.notifications"
-							aria-label={unreadCount > 0 ? t("notify.unreadCount", { count: unreadCount }) : t("notify.bell")}
-							className="relative"
-							style={style}
-							variant="quiet"
-						>
-							{unreadCount > 0 ? (
-								<BellRing className="size-icon-md fill-current text-foreground" aria-hidden="true" />
-							) : (
-								<Bell className="size-icon-md" aria-hidden="true" />
-							)}
-							{unreadCount > 0 ? (
-								<span className="pointer-events-none absolute right-px top-px grid h-3 min-w-3 place-items-center rounded-full bg-accent-strong px-0.5 font-mono text-glyph-xs font-semibold leading-none text-accent-foreground shadow-sm ring-1 ring-background">
-									{unreadCount > 99 ? "99+" : unreadCount}
-								</span>
-							) : null}
-						</Button>
-					</PopoverTrigger>
+					{placement === "topbar" ? (
+						<PopoverTrigger asChild>{trigger}</PopoverTrigger>
+					) : (
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<PopoverTrigger asChild>{trigger}</PopoverTrigger>
+							</TooltipTrigger>
+							<TooltipContent side={placement === "rail" ? "right" : "top"}>{t("notify.title")}</TooltipContent>
+						</Tooltip>
+					)}
 				</span>
 			</PopoverAnchor>
 			<PopoverContent
-				align="end"
+				{...PANEL_POSITION[placement]}
 				aria-label={t("notify.title")}
 				data-telemetry-surface="notifications_panel"
 				className="flex max-h-[calc(100dvh-5rem)] w-notification-width max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg p-0 [&_button]:transition-none [&_a]:transition-none"
@@ -1076,7 +1119,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 			</PopoverContent>
 		</Popover>
 	);
-}
+});
 
 function NotificationEmpty({ icon: Icon, message }: { icon: typeof Bell; message: string }) {
 	return (

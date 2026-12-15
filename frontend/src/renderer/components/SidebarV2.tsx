@@ -174,6 +174,7 @@ import { sessionPRLine } from "../lib/session-pr-line";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { captureRendererException } from "../lib/telemetry";
 import { FooterDevicesMenu } from "./FooterDevicesMenu";
+import { NotificationCenter } from "./NotificationCenter";
 import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from "./SidebarUpdate";
 import { SettingsSaveStatus, useSettingsPage, type SettingsSearchResult } from "./SettingsDialog";
 import { Input } from "./ui/input";
@@ -734,8 +735,10 @@ export const SidebarV2 = memo(function SidebarV2({
 	const orchestratorMode = useOrchestratorMode();
 	const remoteNavigate = useNavigate();
 	const selection = useSelection();
-	const { state, setOpen, toggleSidebar } = useSidebar();
+	const { isMobile, state, setOpen, toggleSidebar } = useSidebar();
 	const isCollapsed = state === "collapsed";
+	const footerBell = isMobile || isCollapsed ? null : <NotificationCenter placement="footer" />;
+	const railBell = !isMobile && isCollapsed ? <NotificationCenter placement="rail" /> : null;
 	const collapsible = SIDEBAR_COLLAPSIBLE;
 	// List behavior (force-open sections, lifted Show more caps) belongs to the
 	// icon rail only; toggling an offcanvas sidebar must not change any list.
@@ -1647,6 +1650,7 @@ export const SidebarV2 = memo(function SidebarV2({
 									<span className="tracking-tight">{t("settings.back")}</span>
 								</span>
 							</Pressable>
+							{footerBell}
 						</div>
 					) : (
 						<SidebarNavStrip
@@ -1658,6 +1662,7 @@ export const SidebarV2 = memo(function SidebarV2({
 							onOpenSettings={() => selection.goGlobalSettings()}
 							threadsActive={selection.isThreads}
 							threadsUnread={threads.count}
+							notifications={footerBell}
 							devices={<FooterDevicesMenu onOpenDevicesPage={selection.goMobileDevices} tabIndex={isCollapsed ? -1 : 0} />}
 							leading={
 								<FooterAppMenu
@@ -1712,6 +1717,7 @@ export const SidebarV2 = memo(function SidebarV2({
 							rail
 							tabIndex={isCollapsed ? 0 : -1}
 						/>
+						{railBell}
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Pressable
@@ -1737,8 +1743,9 @@ export const SidebarV2 = memo(function SidebarV2({
 					<div
 						aria-hidden={!isCollapsed || undefined}
 						data-sidebar-rail-footer=""
-						className="pointer-events-none absolute inset-x-1.5 bottom-0 top-auto flex flex-col items-center justify-end opacity-0 transition-opacity duration-normal ease-out"
+						className="pointer-events-none absolute inset-x-1.5 bottom-0 top-auto flex flex-col items-center justify-end gap-1 opacity-0 transition-opacity duration-normal ease-out"
 					>
+						{railBell}
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Pressable
@@ -3656,6 +3663,7 @@ function SidebarNavStrip({
 	onOpenThreads,
 	onOpenSettings,
 	devices,
+	notifications,
 	leading,
 }: {
 	automationsActive: boolean;
@@ -3667,8 +3675,9 @@ function SidebarNavStrip({
 	/** Absent until the control plane has the threads view. */
 	onOpenThreads?: () => void;
 	onOpenSettings: () => void;
-	/** The Devices menu (paired phones, pairing, Stay Awake), just before Settings. */
+	/** The Devices menu (paired phones, pairing, Stay Awake), just before the bell and Settings. */
 	devices?: ReactNode;
+	notifications?: ReactNode;
 	/** The app menu (account, Settings, Usage) at the row's start. */
 	leading?: ReactNode;
 }) {
@@ -3694,6 +3703,7 @@ function SidebarNavStrip({
 				</SidebarStripButton>
 			) : null}
 			{devices}
+			{notifications}
 			<SidebarStripButton data-telemetry-id="sidebar.settings" label={t("shell.settings")} onClick={onOpenSettings} shortcut="open-settings">
 				<Settings aria-hidden="true" />
 			</SidebarStripButton>

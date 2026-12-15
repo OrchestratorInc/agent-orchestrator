@@ -178,11 +178,12 @@ vi.mock("../lib/notifications", async (importOriginal) => ({
 
 function renderNotificationCenter(
 	queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+	placement?: "topbar" | "footer" | "rail",
 ) {
 	return render(
 		<QueryClientProvider client={queryClient}>
 			<TooltipProvider>
-				<NotificationCenter />
+				<NotificationCenter placement={placement} />
 			</TooltipProvider>
 		</QueryClientProvider>,
 	);
@@ -351,6 +352,15 @@ describe("NotificationCenter", () => {
 		expect(badge?.classList.contains("h-3")).toBe(true);
 		expect(badge?.classList.contains("min-w-3")).toBe(true);
 		expect(badge?.classList.contains("text-glyph-xs")).toBe(true);
+	});
+
+	it.each(["footer", "rail"] as const)("opens the panel from the sidebar %s", async (placement) => {
+		renderNotificationCenter(undefined, placement);
+		expect(screen.getByRole("button", { name: /unread notifications/ })).toHaveAttribute("data-telemetry-id", "sidebar.notifications");
+
+		await clickOpen();
+
+		expect(screen.getByRole("dialog", { name: "Notifications" })).toBeInTheDocument();
 	});
 
 	it("opens once on click without a hover/focus remount and dismisses outside", async () => {
