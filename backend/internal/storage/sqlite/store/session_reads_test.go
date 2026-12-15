@@ -89,18 +89,39 @@ func TestReadAtNeverMovesBackward(t *testing.T) {
 	ctx := context.Background()
 	t1 := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 	t2 := t1.Add(time.Minute)
+	if err := s.RecordSessionReply(ctx, id, t2); err != nil {
+		t.Fatalf("record reply: %v", err)
+	}
 	if err := s.MarkSessionRead(ctx, id, t2); err != nil {
 		t.Fatalf("mark read: %v", err)
 	}
 	if err := s.MarkSessionRead(ctx, id, t1); err != nil {
 		t.Fatalf("mark read: %v", err)
 	}
-	if err := s.RecordSessionReply(ctx, id, t1); err != nil {
-		t.Fatalf("record reply: %v", err)
-	}
 	state, _ := readState(t, s, id)
 	if !state.ReadAt.Equal(t2) || state.Unread() {
 		t.Fatalf("read position stays at the later read: %+v", state)
+	}
+}
+
+func TestReadPositionStopsAtTheLatestReply(t *testing.T) {
+	s, id := seedReadSession(t)
+	ctx := context.Background()
+	t1 := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	if err := s.RecordSessionReply(ctx, id, t1); err != nil {
+		t.Fatalf("record reply: %v", err)
+	}
+	if err := s.MarkSessionRead(ctx, id, time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatalf("mark read: %v", err)
+	}
+	if state, _ := readState(t, s, id); !state.ReadAt.Equal(t1) {
+		t.Fatalf("read position = %v, want the latest reply %v", state.ReadAt, t1)
+	}
+	if err := s.RecordSessionReply(ctx, id, t1.Add(time.Minute)); err != nil {
+		t.Fatalf("record reply: %v", err)
+	}
+	if state, _ := readState(t, s, id); !state.Unread() {
+		t.Fatalf("a reply after a future-dated read is still unread: %+v", state)
 	}
 }
 

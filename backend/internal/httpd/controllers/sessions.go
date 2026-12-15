@@ -393,9 +393,14 @@ func (c *SessionsController) list(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
+	views, err := c.withReadStates(r, c.withLatestMessages(r, sessionViews(r, c.HostID, page.Sessions)))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
 	// Every client polls this list; one that has not changed costs a 304.
 	writeJSONWithETag(w, r, ListSessionsResponse{
-		Sessions:   c.withReadStates(r, c.withLatestMessages(r, sessionViews(r, c.HostID, page.Sessions))),
+		Sessions:   views,
 		NextCursor: page.NextCursor,
 		Archived:   archiveSummaryView(page.Archived),
 		PRState:    filter.PRState,
@@ -683,7 +688,11 @@ func (c *SessionsController) get(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	views := c.withReadStates(r, c.withLatestMessages(r, []SessionView{sessionView(r, c.HostID, sess)}))
+	views, err := c.withReadStates(r, c.withLatestMessages(r, []SessionView{sessionView(r, c.HostID, sess)}))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
 	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: views[0]})
 }
 
@@ -2534,7 +2543,11 @@ func (c *SessionsController) markRead(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	views := c.withReadStates(r, []SessionView{sessionView(r, c.HostID, sess)})
+	views, err := c.withReadStates(r, []SessionView{sessionView(r, c.HostID, sess)})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
 	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: views[0]})
 }
 
@@ -3649,10 +3662,9 @@ func (c *SessionsController) withLatestMessages(r *http.Request, views []Session
 }
 
 // withReadStates fills each listed session's reply and read positions.
-// Best-effort: a failed read leaves the rows without them.
-func (c *SessionsController) withReadStates(r *http.Request, views []SessionView) []SessionView {
+func (c *SessionsController) withReadStates(r *http.Request, views []SessionView) ([]SessionView, error) {
 	if c.ReadStates == nil || len(views) == 0 {
-		return views
+		return views, nil
 	}
 	ids := make([]domain.SessionID, len(views))
 	for i, v := range views {
@@ -3660,7 +3672,7 @@ func (c *SessionsController) withReadStates(r *http.Request, views []SessionView
 	}
 	states, err := c.ReadStates.SessionReadStates(r.Context(), ids)
 	if err != nil {
-		return views
+		return nil, err
 	}
 	for i := range views {
 		state, ok := states[views[i].ID]
@@ -3671,7 +3683,7 @@ func (c *SessionsController) withReadStates(r *http.Request, views []SessionView
 		views[i].ReadAt = optionalTime(state.ReadAt)
 		views[i].Unread = state.Unread()
 	}
-	return views
+	return views, nil
 }
 
 // metadataLatestMessage is a terminal session's newest turn text as its agent's

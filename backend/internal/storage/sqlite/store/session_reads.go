@@ -20,9 +20,12 @@ func (s *Store) RecordSessionReply(ctx context.Context, id domain.SessionID, at 
 }
 
 // MarkSessionRead moves a session's read position forward to upTo, the reply
-// position the client showed. It never moves the position back.
+// position the client showed, never past the latest reply and never back.
 func (s *Store) MarkSessionRead(ctx context.Context, id domain.SessionID, upTo time.Time) error {
 	return s.updateSessionRead(ctx, id, func(state *domain.SessionReadState) {
+		if upTo.After(state.ReplyAt) {
+			upTo = state.ReplyAt
+		}
 		if upTo.After(state.ReadAt) {
 			state.ReadAt = upTo
 		}

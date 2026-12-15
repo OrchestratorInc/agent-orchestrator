@@ -1310,7 +1310,8 @@ func (m *Manager) recordReply(ctx context.Context, id domain.SessionID, at time.
 	if !ok {
 		return
 	}
-	if err := recorder.RecordSessionReply(ctx, id, at); err != nil {
+	// The activity write has committed; a canceled request must not drop its reply.
+	if err := recorder.RecordSessionReply(context.WithoutCancel(ctx), id, at); err != nil {
 		slog.Default().Warn("lifecycle: record reply failed", "session", id, "err", err)
 	}
 }

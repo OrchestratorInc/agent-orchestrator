@@ -38,6 +38,7 @@ type fakeStore struct {
 	chatSpawnErr      error
 	chatSpawnCalls    []domain.ConversationBranch
 	replies           []time.Time
+	replyCtxErrs      []error
 }
 
 func newFakeStore() *fakeStore {
@@ -52,9 +53,21 @@ func newFakeStore() *fakeStore {
 	}
 }
 
-func (f *fakeStore) RecordSessionReply(_ context.Context, _ domain.SessionID, at time.Time) error {
+func (f *fakeStore) RecordSessionReply(ctx context.Context, _ domain.SessionID, at time.Time) error {
 	f.replies = append(f.replies, at)
+	f.replyCtxErrs = append(f.replyCtxErrs, ctx.Err())
 	return nil
+}
+
+func TestReplyWriteOutlivesACanceledRequest(t *testing.T) {
+	st := newFakeStore()
+	m := &Manager{store: st}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	m.recordReply(ctx, "s-1", time.Now())
+	if len(st.replyCtxErrs) != 1 || st.replyCtxErrs[0] != nil {
+		t.Fatalf("reply write saw ctx errors %v, want it to run uncanceled", st.replyCtxErrs)
+	}
 }
 
 func (f *fakeStore) GetSession(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {

@@ -38,7 +38,10 @@ func TestWithReadStatesFillsRows(t *testing.T) {
 		"unread-1": {ReplyAt: replied},
 		"read-1":   {ReplyAt: replied, ReadAt: replied},
 	}}
-	got := (&SessionsController{ReadStates: reader}).withReadStates(r, views())
+	got, err := (&SessionsController{ReadStates: reader}).withReadStates(r, views())
+	if err != nil {
+		t.Fatalf("withReadStates: %v", err)
+	}
 	if !got[0].Unread || got[0].ReplyAt == nil || !got[0].ReplyAt.Equal(replied) || got[0].ReadAt != nil {
 		t.Fatalf("unread row = %+v", got[0])
 	}
@@ -50,9 +53,8 @@ func TestWithReadStatesFillsRows(t *testing.T) {
 	}
 
 	failing := &fakeReadStates{err: errors.New("db closed")}
-	got = (&SessionsController{ReadStates: failing}).withReadStates(r, views())
-	if got[0].Unread || got[0].ReplyAt != nil {
-		t.Fatalf("failed read must leave rows as they were: %+v", got[0])
+	if _, err := (&SessionsController{ReadStates: failing}).withReadStates(r, views()); err == nil {
+		t.Fatal("a failed lookup must be an error, not rows that look read")
 	}
 }
 

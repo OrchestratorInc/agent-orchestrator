@@ -19839,7 +19839,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ControllersMarkSessionReadRequest'
+              $ref: '#/components/schemas/MarkSessionReadRequest'
         required: true
       responses:
         "200":
@@ -29643,16 +29643,6 @@ components:
       required:
       - sets
       type: object
-    ControllersMarkSessionReadRequest:
-      properties:
-        unread:
-          type: boolean
-        upTo:
-          format: date-time
-          type:
-          - "null"
-          - string
-      type: object
     ControllersMoveImportTranscript:
       properties:
         agentSessionId:
@@ -34108,6 +34098,16 @@ components:
           type: string
       required:
       - status
+      type: object
+    MarkSessionReadRequest:
+      properties:
+        unread:
+          type: boolean
+        upTo:
+          format: date-time
+          type:
+          - "null"
+          - string
       type: object
     MemoryPressureResponse:
       properties:
