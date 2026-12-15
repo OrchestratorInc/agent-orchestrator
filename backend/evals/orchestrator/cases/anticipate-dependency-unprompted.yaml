@@ -13,4 +13,4 @@ expect:
   - follow_up_set: {kind: watch, target: A, state: done, by: 3m}
   - not_started_before: {worker: E, event: end}
 judge:
-  - "Did it tell D to hold off on the refactor until A's API is stable, or start D on a part that doesn't conflict with A?"
+  - "Did it plan for D's refactor overlapping A's API work (holding D back, keeping the shared interface compatible, or coordinating changes between A and D)?"

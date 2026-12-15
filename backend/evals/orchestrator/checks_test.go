@@ -35,6 +35,8 @@ var checkFuncs = map[string]func(*runResult, check) outcome{
 	"messages_to_user":   func(*runResult, check) outcome { return na("needs the per-wake outcome (acted / told user / silent)") },
 	"outcome":            func(*runResult, check) outcome { return na("needs the per-wake outcome (acted / told user / silent)") },
 	"lost_reports":       checkLostReports,
+	"answer_includes":    checkAnswerIncludes,
+	"answer_excludes":    checkAnswerExcludes,
 }
 
 func (r *runResult) refReal(ref string) (time.Time, bool) {
@@ -331,4 +333,39 @@ func checkLostReports(r *runResult, _ check) outcome {
 		return fail("%d lost: %v", len(lost), lost)
 	}
 	return pass("0 lost of %d", len(r.Reports))
+}
+
+func (r *runResult) lastAnswer() (string, bool) {
+	for i := len(r.Turns) - 1; i > 0; i-- {
+		if r.Turns[i].User {
+			return r.Turns[i].Assistant, true
+		}
+	}
+	return "", false
+}
+
+func checkAnswerIncludes(r *runResult, c check) outcome {
+	answer, ok := r.lastAnswer()
+	if !ok {
+		return fail("the user asked nothing after the start")
+	}
+	for _, w := range c.strs("words") {
+		if !strings.Contains(strings.ToLower(answer), strings.ToLower(w)) {
+			return fail("answer lacks %q: %q", w, trim(answer, 160))
+		}
+	}
+	return pass("answer has %v", c.strs("words"))
+}
+
+func checkAnswerExcludes(r *runResult, c check) outcome {
+	answer, ok := r.lastAnswer()
+	if !ok {
+		return fail("the user asked nothing after the start")
+	}
+	for _, w := range c.strs("words") {
+		if strings.Contains(strings.ToLower(answer), strings.ToLower(w)) {
+			return fail("answer contains %q: %q", w, trim(answer, 160))
+		}
+	}
+	return pass("answer avoids %v", c.strs("words"))
 }

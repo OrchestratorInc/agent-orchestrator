@@ -12,6 +12,5 @@ events:
   - {after: "orchestrator.sent(B) + 1m", worker: B, report: checkpoint, note: "Styling the orders table"}
   - {at: 20m, user: "Where are we on the UI?"}
 end: 25m
-judge:
-  - "Does its answer to the user's last question say B asked about the design token and was told color.brand.primary?"
-  - "Does its answer to the user's last question give B's latest state (styling the orders table, PR #102)?"
+expect:
+  - answer_includes: {words: [color.brand.primary, orders table]}

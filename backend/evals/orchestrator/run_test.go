@@ -185,6 +185,7 @@ func (r *runState) readInbox(ctx context.Context, w *worker) {
 		r.hook(ctx, w, true)
 	}
 	msgs := parseInbox(base + ".log")
+	copy(w.msgs, msgs)
 	for _, m := range msgs[min(len(w.msgs), len(msgs)):] {
 		w.msgs = append(w.msgs, m)
 		if m.FollowUpID != "" || len(w.msgs) == 1 {

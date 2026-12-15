@@ -77,6 +77,7 @@ func TestOrchestratorEvals(t *testing.T) {
 	if _, err := buildAO(); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = os.RemoveAll(aoBinDir) })
 	t.Logf("%d cases × %d runs, time scale %g, %d at a time; run folders in %s", len(cases), runs, scale, parallel, out)
 
 	card := &scorecard{Commit: gitHead(), Date: time.Now().UTC().Format("2006-01-02"), Scale: scale, Runs: runs, Cases: map[string]*caseScore{}}

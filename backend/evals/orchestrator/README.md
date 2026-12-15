@@ -107,6 +107,7 @@ A worker goes idle after a `needs_input`, `stuck`, `done` or `waiting` report, a
 | `sent_to: {worker, of+within or from/to, contains}` | the orchestrator sent that worker a message in the window containing every string | `ao send` in `conversation_activities` |
 | `sent_count: {worker, min, max, from, to}` | the number of messages to that worker is within bounds | same |
 | `lost_reports` | every report was delivered, rode along, or was deliberately held | `reports` |
+| `answer_includes: {words}` / `answer_excludes: {words}` | the orchestrator's reply to the user's last message has (or avoids) every word, case-insensitive | `conversation_messages` |
 | `messages_to_user`, `outcome` | not scored yet: they need each wake to record whether it acted, told the user or stayed silent | — |
 
 **Judge questions:**

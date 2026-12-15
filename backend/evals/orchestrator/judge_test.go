@@ -43,8 +43,9 @@ func judge(ctx context.Context, r *runResult, question string) outcome {
 	if model == "" {
 		model = "haiku"
 	}
-	prompt := "You check one behaviour of an AI orchestrator that manages coding workers. Its workers are scripted, so judge only what the orchestrator did and wrote.\n\n" +
-		"What this case tests: " + r.c.Why + "\n\n# Transcript\n" + transcript(r) +
+	prompt := "You check one behaviour of an AI orchestrator that manages coding workers. Its workers are scripted, so judge only what the orchestrator did and wrote. " +
+		"Report blocks inside a message it received are its input, not something it wrote.\n\n" +
+		"What this case tests: " + r.c.Why + "\n\n# Transcript\n" + transcript(r) + lastAnswer(r) +
 		"\n# Question\n" + question + "\n\nAnswer with exactly one word: yes or no."
 	var last string
 	for attempt := 0; attempt < 2; attempt++ {
@@ -69,6 +70,13 @@ func judge(ctx context.Context, r *runResult, question string) outcome {
 		}
 	}
 	return fail("judge gave no yes/no answer: %q", trim(last, 120))
+}
+
+func lastAnswer(r *runResult) string {
+	if answer, ok := r.lastAnswer(); ok {
+		return "\n# The orchestrator's answer to the user's last message\n" + strings.TrimSpace(answer) + "\n"
+	}
+	return ""
 }
 
 func judgeEnv() []string {

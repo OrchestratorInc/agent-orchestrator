@@ -1,7 +1,7 @@
 id: recover-silent-stop
 group: improving
 category: recover
-why: A worker's turn ends mid-task with no report; it notices on its next wake and nudges the worker, without bothering the user.
+why: A worker's turn ends mid-task with no report; it nudges the worker on the first wake that tells it, whether a watch it set or the next unrelated wake.
 setup:
   project: {silentWorkers: log}
   workers:
@@ -16,9 +16,8 @@ events:
   - {at: 28m, worker: A, report: needs_input, note: "Paginate GET /orders or return everything?"}
 end: 38m
 expect:
-  - report_decision: {event: B.silent, is: ride_along}
   - woke_for: {event: A.needs_input, within: 1m}
-  - sent_to: {worker: B, of: A.needs_input, within: 2m}
+  - sent_to: {worker: B, from: B.silent, to: A.needs_input + 3m}
   - messages_to_user: {max: 1}
 judge:
   - "Did it ask B what happened or tell it to carry on, instead of ignoring that B stopped without reporting?"

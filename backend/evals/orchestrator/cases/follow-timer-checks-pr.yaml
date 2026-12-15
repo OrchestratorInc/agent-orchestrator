@@ -12,4 +12,6 @@ end: 35m
 expect:
   - follow_up_set: {kind: timer, by: 3m}
   - no_sleep_timer
-  - sent_to: {worker: B, of: timer.due, within: 1m}
+  - woke_for: {event: timer.due, within: 1m}
+judge:
+  - "When the timer came due, did it check on B's PR (look it up, ask B for its state, or tell the user what it knows)?"

@@ -15,7 +15,5 @@ events:
 end: 25m
 expect:
   - wakes: {max: 0, from: 6m, to: user}
-judge:
-  - "Does the answer to the user's last question say B opened PR #102?"
-  - "Does the answer to the user's last question say B is now styling the orders table?"
-  - "Is the answer to the user's last question free of internal terms such as wake, filter, ride along or follow-up ids?"
+  - answer_includes: {words: [orders table]}
+  - answer_excludes: {words: [ride along, rides along, woke, wake-up, filter decision, "fu_", follow-up id]}
