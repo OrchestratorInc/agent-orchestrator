@@ -58,6 +58,16 @@ describe("useAppShortcut", () => {
 		expect(handler).not.toHaveBeenCalled();
 	});
 
+	it("shares one subscription to main's channel however many hooks listen", () => {
+		const handlers = Array.from({ length: 15 }, () => vi.fn());
+		const { unmount } = render(<>{handlers.map((handler, index) => <App key={index} handler={handler} />)}</>);
+		expect(appShortcutBus.listenerCount()).toBe(1);
+		emit();
+		for (const handler of handlers) expect(handler).toHaveBeenCalledTimes(1);
+		unmount();
+		expect(appShortcutBus.listenerCount()).toBe(0);
+	});
+
 	it("unsubscribes while disabled and resubscribes when re-enabled", () => {
 		const handler = vi.fn();
 		const { rerender } = render(<App handler={handler} enabled={false} />);

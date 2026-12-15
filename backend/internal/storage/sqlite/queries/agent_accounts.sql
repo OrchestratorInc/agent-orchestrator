@@ -47,12 +47,14 @@ ORDER BY bound_at DESC
 LIMIT 1;
 
 -- Only a known source-time binding can prove that a turn used another account.
+-- harness and provider are one account provider and the harness it signs in;
+-- the store asks once per provider, so the mapping lives only in Go.
 -- name: SessionAgentAccountChangedSince :one
 SELECT EXISTS (
     SELECT 1 FROM sessions s
     JOIN session_agent_accounts source ON source.session_id = s.id
-      AND source.provider = CASE s.harness WHEN 'claude-code' THEN 'claude' WHEN 'codex' THEN 'codex' ELSE '' END
-    WHERE s.id = sqlc.arg(session_id)
+      AND source.provider = sqlc.arg(provider)
+    WHERE s.id = sqlc.arg(session_id) AND s.harness = sqlc.arg(harness)
       AND source.bound_at = (
           SELECT MAX(a.bound_at) FROM session_agent_accounts a
           WHERE a.session_id = s.id AND a.provider = source.provider
@@ -72,25 +74,26 @@ SET usage_limit_auto_resume = 0, usage_limit_resume_error = ''
 WHERE handled_by_session_id = sqlc.arg(session_id) AND usage_limit_auto_resume = 1
   AND EXISTS (
       SELECT 1 FROM sessions s WHERE s.id = conversation_turns.handled_by_session_id
-        AND CASE s.harness WHEN 'claude-code' THEN 'claude' WHEN 'codex' THEN 'codex' ELSE '' END = CAST(sqlc.arg(provider) AS TEXT)
+        AND s.harness = sqlc.arg(harness)
   );
 
 -- Each usage event counts for the account its session used when the event
 -- happened; an event older than the session's first binding counts for that
--- first account. Days are UTC calendar days.
+-- first account. Days are UTC calendar days. It reads one provider's usage:
+-- the events of the harness it signs in (the store asks once per provider).
 -- name: AgentAccountUsageSince :many
 SELECT
     CAST(COALESCE(
         (SELECT a.account_id FROM session_agent_accounts a
          WHERE a.session_id = b.session_id
-           AND a.provider = CASE b.harness WHEN 'claude-code' THEN 'claude' ELSE 'codex' END
+           AND a.provider = sqlc.arg(provider)
            AND a.bound_at <= e.created_at
          ORDER BY a.bound_at DESC LIMIT 1),
         (SELECT a.account_id FROM session_agent_accounts a
          WHERE a.session_id = b.session_id
-           AND a.provider = CASE b.harness WHEN 'claude-code' THEN 'claude' ELSE 'codex' END
+           AND a.provider = sqlc.arg(provider)
          ORDER BY a.bound_at ASC LIMIT 1),
-        'device-' || CASE b.harness WHEN 'claude-code' THEN 'claude' ELSE 'codex' END
+        'device-' || CAST(sqlc.arg(provider) AS TEXT)
     ) AS TEXT) AS account_id,
     CAST(substr(e.created_at, 1, 10) AS TEXT) AS day,
     e.model_id,
@@ -101,7 +104,7 @@ SELECT
 FROM model_usage_events e
 JOIN usage_bindings b ON b.id = e.binding_id
 WHERE e.created_at >= sqlc.arg(since)
-  AND b.harness IN ('claude-code', 'codex')
+  AND b.harness = sqlc.arg(harness)
 GROUP BY 1, 2, 3
 ORDER BY 2, 1, 3;
 
@@ -115,14 +118,14 @@ SELECT
     CAST(COALESCE(
         (SELECT a.account_id FROM session_agent_accounts a
          WHERE a.session_id = b.session_id
-           AND a.provider = CASE b.harness WHEN 'claude-code' THEN 'claude' ELSE 'codex' END
+           AND a.provider = sqlc.arg(provider)
            AND a.bound_at <= e.created_at
          ORDER BY a.bound_at DESC LIMIT 1),
         (SELECT a.account_id FROM session_agent_accounts a
          WHERE a.session_id = b.session_id
-           AND a.provider = CASE b.harness WHEN 'claude-code' THEN 'claude' ELSE 'codex' END
+           AND a.provider = sqlc.arg(provider)
          ORDER BY a.bound_at ASC LIMIT 1),
-        'device-' || CASE b.harness WHEN 'claude-code' THEN 'claude' ELSE 'codex' END
+        'device-' || CAST(sqlc.arg(provider) AS TEXT)
     ) AS TEXT) AS account_id,
     CAST(substr(e.created_at, 1, 10) AS TEXT) AS day,
     e.model_id,
@@ -134,7 +137,7 @@ FROM model_usage_events e
 JOIN usage_bindings b ON b.id = e.binding_id
 WHERE b.session_id = sqlc.arg(session_id)
   AND e.created_at >= sqlc.arg(since)
-  AND b.harness IN ('claude-code', 'codex')
+  AND b.harness = sqlc.arg(harness)
 GROUP BY 1, 2, 3
 ORDER BY 2, 1, 3;
 

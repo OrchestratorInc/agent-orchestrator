@@ -446,9 +446,11 @@ func TestSpawnTrailerDecisionHoldsWhenTheFooterIsUnsettled(t *testing.T) {
 	project.Kind = domain.ProjectKindWorkspace
 	project.RepoOriginURL = ""
 	st.projects["mer"] = project
-	// Only the spawn's footer lookup fails; the prompt's own lookup works.
+	// Only the spawn's footer lookup fails; loading the project and the
+	// prompt's own lookup work.
 	st.workspaceRepoErr = errors.New("database is locked")
 	st.workspaceRepoErrOnce = true
+	st.workspaceRepoErrAfter = 1
 
 	_, _, attr, err := m.spawnTexts(ctx, ports.SpawnConfig{Kind: domain.KindWorker, ProjectID: "mer", RequestedMode: domain.SessionModeChat}, "mer-1")
 	if err != nil {

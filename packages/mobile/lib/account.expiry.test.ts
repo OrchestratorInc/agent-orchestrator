@@ -12,6 +12,7 @@ vi.mock("expo-crypto", () => ({
 	CryptoDigestAlgorithm: { SHA256: "SHA-256" },
 	CryptoEncoding: { BASE64: "base64" },
 }));
+vi.mock("react-native", () => ({ Platform: { OS: "ios" }, AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
 vi.mock("expo-web-browser", () => browser);
 vi.mock("expo-secure-store", () => ({
 	getItemAsync: vi.fn(async (key: string) => secure.get(key) ?? null),
@@ -126,5 +127,6 @@ it("gives up on a sign-in whose code exchange is never answered", async () => {
 	void account.signInToAccount().then(() => { outcome = "resolved"; }, () => { outcome = "rejected"; });
 	await vi.advanceTimersByTimeAsync(60_000);
 	expect(outcome).toBe("rejected");
-	expect(account.getAccountState()).toEqual({ kind: "signed-out" });
+	// Said, with the way to try again, rather than quietly back to signed out.
+	expect(account.getAccountState()).toMatchObject({ kind: "sign-in-failed", message: expect.stringMatching(/timed out/) });
 });

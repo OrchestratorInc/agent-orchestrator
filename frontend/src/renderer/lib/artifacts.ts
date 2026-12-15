@@ -63,7 +63,7 @@ export type ArtifactRow = {
 	 * their email or a team they are in, or one they opened from its page. It
 	 * has no session; it opens through the link's viewer access.
 	 */
-	shared?: { linkId: string; viewerUrl?: string; access: CloudShareAccess };
+	shared?: { linkId: string; viewerUrl?: string; access: CloudShareAccess; contentType?: string };
 };
 
 /** The group ID of the links shared with this person. */
@@ -83,6 +83,14 @@ export function sharedThrough(item: SharedArtifactLink): string {
 	return "";
 }
 
+/**
+ * Whether viewing a shared link failed because it does not open for this
+ * person: gone (404), or there but not shared with them (403).
+ */
+export function isSharedLinkUnavailable(error: unknown): boolean {
+	return error instanceof CloudCpError && (error.status === 404 || error.status === 403);
+}
+
 /** A shared link's row; see ArtifactRow.shared. */
 export function sharedArtifactRow(item: SharedArtifactLink): ArtifactRow {
 	const name = item.name;
@@ -98,7 +106,7 @@ export function sharedArtifactRow(item: SharedArtifactLink): ArtifactRow {
 		sessionId: `shared:${item.linkId}`,
 		// Where a session's file names its session, a team's link names the team.
 		sessionTitle: sharedThrough(item),
-		shared: { linkId: item.linkId, ...(item.viewerUrl ? { viewerUrl: item.viewerUrl } : {}), access: item.access },
+		shared: { linkId: item.linkId, ...(item.viewerUrl ? { viewerUrl: item.viewerUrl } : {}), access: item.access, ...(item.contentType ? { contentType: item.contentType } : {}) },
 	};
 }
 

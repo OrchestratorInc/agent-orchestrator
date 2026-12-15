@@ -64,6 +64,30 @@ describe("cloud startup checklist", () => {
 	});
 });
 
+describe("a failed cloud start's step", () => {
+	// Seen in production: a session AO could not create the workspace for
+	// showed "Create the workspace" done and "Connect to the worker" failed,
+	// under "AO couldn't create this session's workspace".
+	it.each(["workspace_create_failed", "workspace_build_failed", "capacity_unavailable", "provider_unavailable", "workspace_not_ready"])(
+		"puts %s on the workspace step", (code) => {
+			const parked = cloudStartupView(session({
+				observedState: "terminated", runtimeState: "terminated",
+				startupError: { code, at: "2026-11-01T00:10:00Z", message: "AO couldn't create this session's workspace (the sandbox provider timed out). Try again shortly." },
+			} as Partial<CloudSession>), turns({ id: "t1", state: "queued" }));
+			expect(statuses(parked)).toEqual(["failed", "pending", "pending"]);
+			expect(parked?.branch).toBeUndefined();
+		},
+	);
+
+	it("puts a worker that never started on the worker step", () => {
+		const parked = cloudStartupView(session({
+			observedState: "terminated", runtimeState: "terminated",
+			startupError: { code: "worker_never_started", at: "2026-11-01T00:10:00Z", message: "The session's worker never started." },
+		} as Partial<CloudSession>), turns({ id: "t1", state: "queued" }));
+		expect(statuses(parked)).toEqual(["done", "failed", "pending"]);
+	});
+});
+
 describe("a starting cloud session's opening brief", () => {
 	// Seen on the Pixel: the brief sat in the timeline as sent and again in the
 	// composer's queue, because only the timeline was told which turn it was.
@@ -83,4 +107,5 @@ describe("a starting cloud session's opening brief", () => {
 		expect(screen).toMatch(/<ChatComposer[\s\S]*?openingTurnId=\{startup\?\.openingTurnId \?\? turnLifecycle\?\.nextTurnId\}[\s\S]*?\/>/);
 	});
 });
+
 

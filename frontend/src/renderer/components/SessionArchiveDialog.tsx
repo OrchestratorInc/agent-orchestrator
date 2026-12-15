@@ -76,7 +76,6 @@ function SessionArchiveDialogModal({
 	const deleting = artifactCount > 0 && deleteArtifacts;
 	return (
 		<ConfirmDialog
-				cancelLabel={t("common.no")}
 				confirmAriaLabel={t("archive.confirmAria")}
 				confirmLabel={t("confirm.confirm")}
 				description={body}

@@ -103,7 +103,9 @@ async function probeOnce(endpoint: Endpoint, signal: AbortSignal, timeoutMs = PR
 	const startedAt = Date.now();
 	try {
 		// Ends when the race picks a winner (signal) or nothing answered in time.
-		return await request(`${endpointBaseUrl(endpoint)}/api/v1/identity`, { method: "GET", signal, timeoutMs }, async (res) => {
+		// "immediate": the reconnect's own check goes out at once, counted in its
+		// host's lane (requestLanes.ts) without waiting behind the chat's reads.
+		return await request(`${endpointBaseUrl(endpoint)}/api/v1/identity`, { method: "GET", signal, timeoutMs, lanePriority: "immediate" }, async (res) => {
 			noteRequestAnswered(startedAt);
 			if (!res.ok) throw new Error(`identity probe returned ${res.status}`);
 			const hostId = identityHost((await res.json()) as { hostId?: unknown; apiVersion?: unknown });
@@ -130,7 +132,7 @@ export async function probeIdentity(cfg: {
 }): Promise<string> {
 	const base = `${cfg.secure ? "https" : "http"}://${cfg.host}:${cfg.httpPort}`;
 	// Bounded like a slow-link probe: connecting by hand must not wait forever.
-	return request(`${base}/api/v1/identity`, { method: "GET", timeoutMs: SLOW_LINK_PROBE_TIMEOUT_MS }, async (res) => {
+	return request(`${base}/api/v1/identity`, { method: "GET", timeoutMs: SLOW_LINK_PROBE_TIMEOUT_MS, lanePriority: "immediate" }, async (res) => {
 		if (!res.ok) throw new Error(`identity probe returned ${res.status}`);
 		return identityHost((await res.json()) as { hostId?: unknown; apiVersion?: unknown });
 	});
@@ -188,6 +190,7 @@ export async function fetchAdvertisedEndpoints(config: ServerConfig): Promise<En
 			...(config.hostId ? { "X-AO-Expected-Host-ID": config.hostId } : {}),
 		},
 		timeoutMs: ENDPOINT_REFRESH_TIMEOUT_MS,
+		lanePriority: "immediate",
 	}, async (res) => {
 		if (!res.ok) {
 			const body = (await res.json().catch(() => null)) as { code?: unknown } | null;

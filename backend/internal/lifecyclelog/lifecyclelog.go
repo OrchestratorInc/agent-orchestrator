@@ -16,7 +16,6 @@ package lifecyclelog
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,6 +25,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const (
@@ -192,7 +193,7 @@ func (l *Log) InstallCrashOutput() error {
 	path := filepath.Join(l.dir, CrashFileName)
 	if info, err := os.Lstat(path); err == nil {
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("%s is not a regular file", CrashFileName)
+			return errors.Errorf("%s is not a regular file", CrashFileName)
 		}
 		if info.Size() > crashMaxBytes {
 			rotate(path, 1)

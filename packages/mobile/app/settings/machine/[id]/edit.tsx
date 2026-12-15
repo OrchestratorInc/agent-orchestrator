@@ -1,11 +1,12 @@
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
-import { usePreventRemove } from "expo-router/build/react-navigation/core";
+import { usePreventRemove } from "expo-router/react-navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Platform, StyleSheet, View } from "react-native";
 import { backOr } from "../../../../lib/backNavigation";
 import { saveEnvironmentMachine } from "../../../../lib/environmentActions";
-import { activeHost, findHost, type Host } from "../../../../lib/hosts";
+import { activeHost, findHost, followHostId, loadHosts, type Host } from "../../../../lib/hosts";
 import { MachineEditorForm } from "../../../../lib/MachineEditorForm";
+import { leaveThroughHold } from "../../../../lib/navigationHold";
 import { hostIdFromMachineRoute, machineRouteId } from "../../../../lib/machineRoute";
 import { Spinner } from "../../../../lib/Spinner";
 import { useApp } from "../../../../lib/store";
@@ -18,7 +19,7 @@ export { RouteErrorBoundary as ErrorBoundary } from "../../../../lib/RouteErrorB
 
 /** Edits a paired machine's name, icon, and the route the phone reaches it by. */
 export default function MachineEditScreen() {
-	const { id: segment } = useLocalSearchParams<{ id: string }>();
+	const { id: segment, key } = useLocalSearchParams<{ id: string; key?: string }>();
 	// A machine with no id yet is addressed by a stand-in (lib/machineRoute).
 	const id = hostIdFromMachineRoute(segment);
 	const t = useTheme();
@@ -26,11 +27,16 @@ export default function MachineEditScreen() {
 	useEffect(() => {
 		let current = true;
 		if (id === null) { setMachine(null); return; }
-		void Promise.all([findHost(id), activeHost()])
+		// Opened by its key, a machine with no id is found at the id it may have
+		// adopted since.
+		const found = id === "" && key
+			? loadHosts().then((saved) => saved.find((host) => host.id === followHostId({ id, unidentifiedKey: key }, saved)) ?? null)
+			: findHost(id);
+		void Promise.all([found, activeHost()])
 			.then(([host, selected]) => { if (current) setMachine(host ? { host, isDefault: selected?.id === host.id } : null); })
 			.catch(() => { if (current) setMachine(null); });
 		return () => { current = false; };
-	}, [id]);
+	}, [id, key]);
 
 	return (
 		<View style={[styles.screen, { backgroundColor: t.bgBase }]}>
@@ -105,12 +111,18 @@ function MachineEditor({ host, isDefault }: { host: Host; isDefault: boolean }) 
 		for (const screen of held) screen?.setOptions({ gestureEnabled: false });
 		return () => { for (const screen of held) screen?.setOptions({ gestureEnabled: true }); };
 	}, [holding, navigation]);
-	usePreventRemove(holding, ({ data }) => {
-		if (saved) { navigation.dispatch(data.action); return; }
+	// React Navigation holds a re-dispatched removal again, so let go first.
+	const [leaving, setLeaving] = useState(false);
+	const letGo = usePreventRemove(holding && !leaving, ({ data }) => {
+		const leave = () => {
+			setLeaving(true);
+			leaveThroughHold(letGo, () => navigation.dispatch(data.action));
+		};
+		if (saved) { leave(); return; }
 		if (saving) return;
 		Alert.alert("Discard changes?", "Your changes to this machine haven't been saved.", [
 			{ text: "Keep editing", style: "cancel" },
-			{ text: "Discard", style: "destructive", onPress: () => navigation.dispatch(data.action) },
+			{ text: "Discard", style: "destructive", onPress: leave },
 		]);
 	});
 	// Leave once the save has landed.

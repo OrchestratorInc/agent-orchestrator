@@ -19,6 +19,7 @@ vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }
 // Saving the transcript for after a restart is not under test here.
 vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
 import { RECONNECTING_ACTION_COPY } from "../connectionError";
+import { setConnectionWaitSink } from "../telemetry/connectionWaits";
 import { useMobileConversation, type MobileConversation } from "./useConversation";
 
 const lan = { hostId: "a", host: "192.168.1.20" } as ServerConfig;
@@ -51,7 +52,7 @@ beforeEach(() => {
 		json: async () => ({ controller: "ready", capabilities: [], messages: [], conversationId: `c-${cfg.hostId}` }),
 	}));
 });
-afterEach(async () => { if (renderer) await act(async () => renderer!.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+afterEach(async () => { if (renderer) await act(async () => renderer!.unmount()); renderer = undefined; vi.unstubAllGlobals(); setConnectionWaitSink(null); });
 
 it("keeps the transcript while the connection is gone, and refreshes when it returns", async () => {
 	await act(async () => { renderer = create(<Harness cfg={lan} machine="host.a" />); });
@@ -84,6 +85,8 @@ it("never shows one machine's conversation for another, or asks it through the w
 it("waits for the connection while reconnecting, then sends", async () => {
 	const connection = deferred<ServerConfig>();
 	const waitForConnection = vi.fn(() => connection.promise);
+	const waits = vi.fn();
+	setConnectionWaitSink(waits);
 	await act(async () => { renderer = create(<Harness cfg={lan} machine="host.a" id="gap" waitForConnection={waitForConnection} />); });
 	await act(async () => renderer!.update(<Harness cfg={null} machine="host.a" id="gap" waitForConnection={waitForConnection} />));
 
@@ -112,6 +115,13 @@ it("waits for the connection while reconnecting, then sends", async () => {
 	expect(posted("/steer")).toEqual([{ host: "a.trycloudflare.com", body: expect.objectContaining({ text: "Steer while away" }) }]);
 	expect(posted("/interrupt")).toHaveLength(1);
 	expect(conversation.pendingSends).toEqual([]);
+	// Each action that waited is counted once, by kind; one sent over a
+	// verified connection (the refresh after delivery) is not a wait.
+	expect(waits.mock.calls.map(([event, props]) => [event, props.action, props.outcome])).toEqual([
+		["mobile.connection_waits.finished", "send", "connected"],
+		["mobile.connection_waits.finished", "steer", "connected"],
+		["mobile.connection_waits.finished", "other", "connected"],
+	]);
 });
 
 // A machine whose check settles without an answer fails the waiting send, and

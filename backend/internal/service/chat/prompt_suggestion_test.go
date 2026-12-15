@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
@@ -388,5 +390,209 @@ func TestPromptSuggestionRevalidatesWithCallerContextAndPreservesReadErrors(t *t
 				t.Fatalf("snapshot failure suppressed: prompt=%q err=%v runner calls=%d", prompt, err, runCalls)
 			}
 		})
+	}
+}
+
+func TestPromptSuggestionAddsLatestTurnsLastToolCall(t *testing.T) {
+	h := newHarness(t)
+	completeTurn(t, h, "Build it", "provider-turn-1")
+	turnID := completeTurn(t, h, "Run the benchmark", "provider-turn-2")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 2 && s.Turns[1].State == domain.TurnStateCompleted && h.ctrl.State() == ports.ChatControllerReady
+	})
+	for _, a := range []struct{ providerTurn, id, summary, output string }{
+		{"provider-turn-1", "old", "go build ./...", "ok"},
+		{"provider-turn-2", "first", "./ab.sh smoke", "smoke ok"},
+		{"provider-turn-2", "last", "./ab.sh run tokens", "round 2 killed"},
+	} {
+		if err := h.st.UpsertActivity(context.Background(), h.ctrl.ConversationID(), a.providerTurn, domain.ConversationActivity{
+			ID: a.id, ProviderItemID: a.id, Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusFailed,
+			Summary: a.summary,
+		}, h.now()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.st.AppendCommandOutput(context.Background(), h.ctrl.ConversationID(), a.id, a.output+"\n", h.now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.svc.SetPromptSuggestionRunner(func(_ context.Context, _ domain.SessionID, _, _, prompt string) (string, error) {
+		if !strings.HasSuffix(prompt, "\n\nLast tool call (failed): ./ab.sh run tokens\nIts last output line: round 2 killed\n") {
+			t.Fatalf("prompt = %q", prompt)
+		}
+		return `{"prompt":"Rerun the tokens A/B."}`, nil
+	})
+	if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, turnID); err != nil || prompt != "Rerun the tokens A/B." {
+		t.Fatalf("suggestion = %q, %v", prompt, err)
+	}
+}
+
+func TestPromptSuggestionReturnsStoredAnswerForSameTurn(t *testing.T) {
+	h := newHarness(t)
+	turnID := settledSuggestionTurn(t, h)
+	var calls int
+	h.svc.SetPromptSuggestionRunner(func(context.Context, domain.SessionID, string, string, string) (string, error) {
+		calls++
+		return fmt.Sprintf(`{"prompt":"Suggestion %d"}`, calls), nil
+	})
+	for range 2 {
+		if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, turnID); err != nil || prompt != "Suggestion 1" || calls != 1 {
+			t.Fatalf("suggestion = %q, %v, calls = %d", prompt, err, calls)
+		}
+	}
+	next := completeTurn(t, h, "Add a test", "provider-turn-2")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 2 && s.Turns[1].State == domain.TurnStateCompleted && h.ctrl.State() == ports.ChatControllerReady
+	})
+	if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, next); err != nil || prompt != "Suggestion 2" || calls != 2 {
+		t.Fatalf("next turn reused the old suggestion: %q, %v, calls = %d", prompt, err, calls)
+	}
+}
+
+type samplingConversation struct {
+	*fakeConversation
+	sample func(providerTurnID, prompt string) (string, error)
+}
+
+func (c *samplingConversation) SamplePrompt(_ context.Context, providerTurnID, prompt string) (string, error) {
+	return c.sample(providerTurnID, prompt)
+}
+
+func TestPromptSuggestionAsksAProviderThatSamplesItsThread(t *testing.T) {
+	var sampledTurn string
+	conv := &samplingConversation{fakeConversation: newFakeConversation(), sample: func(turn, prompt string) (string, error) {
+		sampledTurn = turn
+		if !strings.Contains(prompt, "Suggest the single most useful next message") {
+			t.Fatalf("sample prompt = %q", prompt)
+		}
+		return `{"prompt":"From the whole thread"}`, nil
+	}}
+	h := newHarnessWithConversation(t, conv)
+	turnID := settledSuggestionTurn(t, h)
+	h.svc.SetPromptSuggestionRunner(func(context.Context, domain.SessionID, string, string, string) (string, error) {
+		t.Fatal("the transcript path ran although the provider can sample its thread")
+		return "", nil
+	})
+	if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, turnID); err != nil || prompt != "From the whole thread" || sampledTurn != "provider-turn-1" {
+		t.Fatalf("suggestion = %q, %v, sampled turn %q", prompt, err, sampledTurn)
+	}
+}
+
+func TestPromptSuggestionFallsBackWhenSamplingFails(t *testing.T) {
+	conv := &samplingConversation{fakeConversation: newFakeConversation(), sample: func(string, string) (string, error) {
+		return "", errors.New("sample source must be a persistent root thread")
+	}}
+	h := newHarnessWithConversation(t, conv)
+	turnID := settledSuggestionTurn(t, h)
+	h.svc.SetPromptSuggestionRunner(func(context.Context, domain.SessionID, string, string, string) (string, error) {
+		return `{"prompt":"From the transcript"}`, nil
+	})
+	if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, turnID); err != nil || prompt != "From the transcript" {
+		t.Fatalf("suggestion = %q, %v", prompt, err)
+	}
+}
+
+func TestClaudeCodeSuggestionFallsBackOnlyAfterTheFirstTurn(t *testing.T) {
+	h := newHarnessInWorkspace(t, nil, func(st *sqlite.Store) chatsvc.Store { return st }, domain.HarnessClaudeCode, t.TempDir(),
+		func(cfg *chatsvc.StartConfig) {
+			cfg.Kind, cfg.CreatedBy = domain.KindWorker, domain.SessionCreatedByUser
+		})
+	var calls int
+	h.svc.SetPromptSuggestionRunner(func(context.Context, domain.SessionID, string, string, string) (string, error) {
+		calls++
+		return `{"prompt":"From the transcript"}`, nil
+	})
+	settle := func(n int) string {
+		turnID := completeTurn(t, h, fmt.Sprintf("Message %d", n), fmt.Sprintf("provider-turn-%d", n))
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Turns) == n && s.Turns[n-1].State == domain.TurnStateCompleted && h.ctrl.State() == ports.ChatControllerReady
+		})
+		return turnID
+	}
+
+	first := settle(1)
+	h.advance(time.Minute)
+	if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, first); err != nil || prompt != "" || calls != 0 {
+		t.Fatalf("first turn: suggestion %q, %v, transcript calls %d", prompt, err, calls)
+	}
+	second := settle(2)
+	h.advance(time.Minute)
+	if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, second); err != nil || prompt != "From the transcript" || calls != 1 {
+		t.Fatalf("silent Claude Code: suggestion %q, %v, transcript calls %d", prompt, err, calls)
+	}
+	third := settle(3)
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventPromptSuggestion, Text: "From Claude Code"})
+	if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, third); err != nil || prompt != "From Claude Code" || calls != 1 {
+		t.Fatalf("Claude Code suggestion: %q, %v, transcript calls %d", prompt, err, calls)
+	}
+}
+
+func TestClaudeCodeSuggestionForANewerTurnIsNotReturnedForAnOlderOne(t *testing.T) {
+	h := newHarnessInWorkspace(t, nil, func(st *sqlite.Store) chatsvc.Store { return st }, domain.HarnessClaudeCode, t.TempDir(),
+		func(cfg *chatsvc.StartConfig) {
+			cfg.Kind, cfg.CreatedBy = domain.KindWorker, domain.SessionCreatedByUser
+		})
+	h.svc.SetPromptSuggestionRunner(func(context.Context, domain.SessionID, string, string, string) (string, error) {
+		return `{"prompt":"From the transcript"}`, nil
+	})
+	completeTurn(t, h, "Message 1", "provider-turn-1")
+	second := completeTurn(t, h, "Message 2", "provider-turn-2")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 2 && s.Turns[1].State == domain.TurnStateCompleted && h.ctrl.State() == ports.ChatControllerReady
+	})
+	type answer struct {
+		prompt string
+		err    error
+	}
+	result := make(chan answer, 1)
+	go func() {
+		prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, second)
+		result <- answer{prompt, err}
+	}()
+	completeTurn(t, h, "Message 3", "provider-turn-3")
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventPromptSuggestion, Text: "For turn 3"})
+	if got := <-result; !errors.Is(got.err, chatsvc.ErrPromptSuggestionStale) {
+		t.Fatalf("turn 2 got %q, %v; want stale", got.prompt, got.err)
+	}
+}
+
+func TestPromptSuggestionRegeneratesWhenTheAnswerIsRevised(t *testing.T) {
+	h := newHarness(t)
+	turnID := settledSuggestionTurn(t, h)
+	var calls int
+	h.svc.SetPromptSuggestionRunner(func(context.Context, domain.SessionID, string, string, string) (string, error) {
+		calls++
+		return fmt.Sprintf(`{"prompt":"Suggestion %d"}`, calls), nil
+	})
+	if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, turnID); err != nil || prompt != "Suggestion 1" {
+		t.Fatalf("suggestion = %q, %v", prompt, err)
+	}
+	h.conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventMessageCompleted, ProviderTurnID: "provider-turn-1",
+		ProviderItemID: "msg-provider-turn-1", Text: "revised reply",
+	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return slices.ContainsFunc(s.Messages, func(m domain.ConversationMessage) bool { return m.Text == "revised reply" })
+	})
+	if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, turnID); err != nil || prompt != "Suggestion 2" || calls != 2 {
+		t.Fatalf("revised answer kept the old suggestion: %q, %v, calls = %d", prompt, err, calls)
+	}
+}
+
+func TestPromptSuggestionStoresAnEmptyDecisionButNotAFailure(t *testing.T) {
+	h := newHarness(t)
+	turnID := settledSuggestionTurn(t, h)
+	answers := []string{`{"error":"provider unavailable"}`, `{"prompt":""}`, `{"prompt":"Should not be asked"}`}
+	var calls int
+	h.svc.SetPromptSuggestionRunner(func(context.Context, domain.SessionID, string, string, string) (string, error) {
+		calls++
+		return answers[calls-1], nil
+	})
+	for range 3 {
+		if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, turnID); err != nil || prompt != "" {
+			t.Fatalf("suggestion = %q, %v", prompt, err)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("model calls = %d, want a retry after the failure and none after the empty decision", calls)
 	}
 }

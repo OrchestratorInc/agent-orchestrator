@@ -187,3 +187,44 @@ func TestDeviceAgentAccountIdentityRoundTrip(t *testing.T) {
 		t.Fatalf("identities = %+v, want %+v", got, want)
 	}
 }
+
+// TestAgentAccountUsageCountsAgyForItsAntigravityAccount: an agy session's
+// usage counts for its Antigravity account, never for a Codex one, both while
+// the session exists and after its delete folds the usage away.
+func TestAgentAccountUsageCountsAgyForItsAntigravityAccount(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+	session := seedUsageSession(t, s, domain.HarnessAgy)
+	mustNoError(t, s.CreateAgentAccount(ctx, domain.AgentAccount{
+		ID: "acct-g", Provider: domain.AgentAccountProviderAgy, Home: "/tmp/acct-g", Email: "g@example.com", CreatedAt: t0,
+	}))
+	mustNoError(t, s.BindSessionAgentAccount(ctx, session.ID, domain.AgentAccountProviderAgy, "acct-g", t0))
+	binding := mustUpsertUsageBinding(t, s, session, t0, domain.UsageBindingRecord{NativeRootID: "ses_root", State: domain.UsageBindingActive})
+	source := mustInsertUsageSource(t, s, t0, domain.UsageSourceRecord{
+		BindingID: binding.ID, Kind: domain.UsageSourceAgyConversation, NativeSessionID: "ses_root",
+		ArtifactPath: "/tmp/gemini/antigravity-cli/conversations/ses_root.db", FileIdentity: "dev:ino", State: domain.UsageSourcePending,
+	})
+	event := anthropicUsageEvent("agy-turn", 30, 0, 0, 9)
+	event.CreatedAt = t0.Add(time.Hour)
+	mustNoError(t, s.ApplyUsageChunk(ctx, source.ID, 0, source.UpdatedAt, domain.SourceCursorState{
+		ByteOffset: 2, State: domain.UsageSourceActive, ParserStateJSON: `{}`, UpdatedAt: t0,
+	}, []domain.ModelUsageEvent{event}))
+
+	check := func(when string) {
+		t.Helper()
+		rows, err := s.AgentAccountUsageSince(ctx, t0.Truncate(24*time.Hour))
+		mustNoError(t, err)
+		if len(rows) != 1 || rows[0].AccountID != "acct-g" || rows[0].InputTokens != 30 || rows[0].OutputTokens != 9 {
+			t.Fatalf("%s: usage rows = %+v, want 30 in and 9 out on acct-g", when, rows)
+		}
+	}
+	check("live")
+
+	session.IsTerminated = true
+	mustNoError(t, s.UpdateSession(ctx, session))
+	if deleted, err := s.DeleteTerminatedSession(ctx, session.ID); err != nil || !deleted {
+		t.Fatalf("delete = %v, %v", deleted, err)
+	}
+	check("after delete")
+}

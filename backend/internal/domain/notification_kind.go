@@ -1,0 +1,37 @@
+package domain
+
+// Notification kinds group the notification types that mean the same thing to
+// the person; they are what a person mutes. The ids are the desktop's
+// (NOTIFICATION_KINDS in frontend/src/renderer/lib/notification-preferences.ts),
+// which also groups AO Cloud's types, so a mute chosen there means the same
+// thing here. A type no kind names is "other", so a type added later still
+// notifies until "other" is muted.
+const (
+	NotificationKindNeedsInput      = "needs_input"
+	NotificationKindReadyToMerge    = "ready_to_merge"
+	NotificationKindPRMerged        = "pr_merged"
+	NotificationKindPRClosed        = "pr_closed"
+	NotificationKindReviewCompleted = "review_completed"
+	NotificationKindReviewChanges   = "review_changes"
+	NotificationKindOther           = "other"
+)
+
+// Kind returns the kind t is muted under.
+func (t NotificationType) Kind() string {
+	switch t {
+	case NotificationNeedsInput:
+		return NotificationKindNeedsInput
+	case NotificationReadyToMerge:
+		return NotificationKindReadyToMerge
+	case NotificationPRMerged:
+		return NotificationKindPRMerged
+	case NotificationPRClosedUnmerged:
+		return NotificationKindPRClosed
+	case NotificationReviewCompleted:
+		return NotificationKindReviewCompleted
+	case NotificationReviewChangesRequested:
+		return NotificationKindReviewChanges
+	default:
+		return NotificationKindOther
+	}
+}

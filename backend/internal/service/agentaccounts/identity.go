@@ -2,7 +2,8 @@ package agentaccounts
 
 import (
 	"context"
-	"errors"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -26,9 +27,6 @@ func (s *Service) coloredAccounts(ctx context.Context) ([]domain.AgentAccount, e
 	}
 	taken := map[domain.AgentAccountProvider]map[string]bool{}
 	for i, account := range accounts {
-		if !account.Provider.MultiAccount() {
-			continue
-		}
 		if taken[account.Provider] == nil {
 			taken[account.Provider] = map[string]bool{}
 		}

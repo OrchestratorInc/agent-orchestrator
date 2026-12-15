@@ -18,7 +18,7 @@ import { cn } from "../../lib/utils";
 export const GHOST_PILL_CLASS = [
 	"relative isolate hover:bg-transparent data-[state=open]:bg-transparent",
 	"before:pointer-events-none before:absolute before:inset-1 before:-z-10 before:rounded-[inherit] before:bg-interactive-hover before:opacity-0",
-	"before:transition-none hover:before:transition-[inset] focus-visible:before:transition-[inset] active:before:transition-[inset] before:duration-normal before:ease-[var(--ease-out)] motion-reduce:before:inset-0 motion-reduce:before:transition-none!",
+	"before:transition-none hover:before:transition-[inset] focus-visible:before:transition-[inset] active:before:transition-[inset] before:duration-normal before:ease-out motion-reduce:before:inset-0 motion-reduce:before:transition-none!",
 	"hover:before:inset-0 hover:before:opacity-100 focus-visible:before:inset-0 focus-visible:before:opacity-100",
 	"active:before:inset-0 active:before:opacity-100 active:before:bg-interactive-active",
 	"aria-pressed:before:inset-0 aria-pressed:before:opacity-100 aria-pressed:before:bg-interactive-active aria-pressed:text-foreground",
@@ -29,7 +29,7 @@ export const GHOST_PILL_CLASS = [
 // The default 16px icon size has zero specificity (`:where`) so a caller's
 // `[&_svg]:size-*` always wins over it.
 const buttonVariants = cva(
-	"group/button inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-(--radius-control) border bg-clip-padding text-sm font-normal transition-[background-color,border-color,color,box-shadow,opacity] duration-[200ms] ease-out outline-none select-none motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [:where(&_svg:not([class*='size-']))]:size-4",
+	"group/button inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-(--radius-control) border bg-clip-padding text-sm font-normal transition-[background-color,border-color,color,box-shadow,opacity] duration-moderate ease-out outline-none select-none motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [:where(&_svg:not([class*='size-']))]:size-4",
 	{
 		variants: {
 			variant: {
@@ -46,11 +46,13 @@ const buttonVariants = cva(
 				/** Transparent, foreground text, growing hover pill. */
 				ghost: `border-0 text-foreground ${GHOST_PILL_CLASS}`,
 				/** Ghost that rests muted and brightens on hover — toolbar and row actions. */
-				quiet: `border-0 text-muted-foreground hover:text-foreground focus-visible:text-foreground ${GHOST_PILL_CLASS}`,
+				quiet: `border-0 text-muted-foreground hover:text-foreground focus-visible:text-foreground active:text-foreground ${GHOST_PILL_CLASS}`,
+				/** A control drawn on a photo or video: a 75% fill of the theme's opaque secondary colour (`--solid-secondary` is the real colour in translucent windows, where `--secondary` is a faint tint), full strength on hover and keyboard focus, a further 10% toward the text colour while pressed, no border and no hover pill. */
+				media: "border-0 text-foreground [background-color:color-mix(in_oklch,var(--solid-secondary,var(--secondary))_75%,transparent)] hover:[background-color:var(--solid-secondary,var(--secondary))] focus-visible:[background-color:var(--solid-secondary,var(--secondary))] active:[background-color:color-mix(in_oklch,var(--foreground)_10%,var(--solid-secondary,var(--secondary)))]",
 				/** Danger fill for irreversible actions. */
-				destructive: "button-raised [--button-color:var(--color-danger-strong)] text-white",
+				destructive: "button-raised button-classic button-emphasis [--button-color:var(--color-danger-strong)] text-white",
 				/** Quiet action with a red-tinted hover pill — remove, delete, kill. */
-				"destructive-ghost": `border-0 text-muted-foreground hover:text-destructive focus-visible:text-destructive ${GHOST_PILL_CLASS} before:bg-destructive/12 active:before:bg-destructive/20 aria-pressed:before:bg-destructive/20 data-[state=open]:before:bg-destructive/20 data-[active=true]:before:bg-destructive/20`,
+				"destructive-ghost": `border-0 text-muted-foreground hover:text-destructive focus-visible:text-destructive active:text-destructive ${GHOST_PILL_CLASS} before:bg-destructive/12 active:before:bg-destructive/20 aria-pressed:before:bg-destructive/20 data-[state=open]:before:bg-destructive/20 data-[active=true]:before:bg-destructive/20`,
 				/** Inline text action. Inherits color and font size; ignores size. */
 				link: "h-auto border-transparent rounded-sm p-0 text-[length:inherit] text-inherit underline underline-offset-2 hover:text-foreground",
 			},

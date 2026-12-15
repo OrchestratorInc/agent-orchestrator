@@ -384,8 +384,8 @@ func allowedBySite(t *testing.T, g *Gate, req Request) Request {
 }
 
 func TestScriptCategoryCannotBeAllowedForASite(t *testing.T) {
-	// "script" is the catch-all (eval, unknown commands, unreadable
-	// targets): a site rule for it would let any later script run unasked.
+	// "script" is the catch-all (eval, unknown commands): a site rule for it
+	// would let any later script run unasked.
 	dir := t.TempDir()
 	g, _ := Open(dir)
 	req := sampleRequest()
@@ -409,6 +409,36 @@ func TestScriptCategoryCannotBeAllowedForASite(t *testing.T) {
 	req.Timeout = 20 * time.Millisecond
 	if outcome, _ := reopened.Request(context.Background(), req); outcome.Decision != DecisionTimeout {
 		t.Fatalf("old script rule honoured: %+v", outcome)
+	}
+}
+
+func TestUnidentifiedClicksCanBeAllowedForASite(t *testing.T) {
+	// A click whose target could not be read does only what that element
+	// does, so unlike a script it may be remembered for the site, and only
+	// for that category there.
+	dir := t.TempDir()
+	g, _ := Open(dir)
+	req := sampleRequest()
+	req.Category = CategoryUnidentified
+	out := requestAsync(g, req)
+	if err := g.Decide(waitPending(t, g).ID, DecisionAllowSite); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	<-out
+	rules := g.SiteRules()
+	if len(rules) != 1 || rules[0].Category != CategoryUnidentified || rules[0].Site != req.Site {
+		t.Fatalf("rules = %+v", rules)
+	}
+	reopened, _ := Open(dir)
+	if outcome, _ := reopened.Request(context.Background(), req); outcome.Decision != DecisionSiteAllowed {
+		t.Fatalf("unidentified rule not honoured: %+v", outcome)
+	}
+	// The rule covers unreadable clicks only: a script on the same site still asks.
+	script := req
+	script.Category = CategoryScript
+	script.Timeout = 20 * time.Millisecond
+	if outcome, _ := reopened.Request(context.Background(), script); outcome.Decision != DecisionTimeout {
+		t.Fatalf("script ran under an unidentified rule: %+v", outcome)
 	}
 }
 

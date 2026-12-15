@@ -23,7 +23,7 @@ var plans = []Plan{
 	loginMenuPlan("codex", "codex-login", []string{"--use-default-credential-store"}, "Log in to Codex", []string{"codex", "login"}, "Choose ChatGPT, device code, API key, or access token", "https://github.com/openai/codex"),
 	plan("cursor", ActionLogin, "Log in to Cursor", []string{"cursor-agent", "login"}, "Native browser flow", "https://docs.cursor.com/en/cli/installation"),
 	plan("opencode", ActionLogin, "Log in to OpenCode", []string{"opencode", "auth", "login"}, "Native provider chooser", "https://github.com/anomalyco/opencode"),
-	plan("opencode-v2", ActionLogin, "Log in to OpenCode 2", []string{"opencode", "auth", "login"}, "Native provider chooser", "https://opencode.ai/v2/docs"),
+	plan("opencode-v2", ActionLogin, "Log in to OpenCode 2", []string{"opencode", "auth", "login", "--standalone"}, "Native provider chooser", "https://opencode.ai/v2/docs"),
 	plan("mimo-code", ActionLogin, "Log in to MiMo Code", []string{"mimo", "auth", "login"}, "Native provider chooser", "https://mimo.mi.com/docs/en-US/tokenplan/integration/mimo-code"),
 	// MiniMax's TUI /login offers both China and Global accounts; the bare
 	// `mcode login` subcommand defaults to the China region.
@@ -149,7 +149,14 @@ type loginURLRule struct {
 func agyLoginPlan() Plan {
 	p := plan("agy", ActionLogin, "Log in to Agy", []string{"agy"}, "Choose Google account or Google Cloud project", "https://github.com/google-antigravity/antigravity-cli")
 	p.guidedMethods = map[string][]guidedStep{
-		agyGoogleMethod: {{readyText: "Select login method", keys: []string{"select"}}},
+		// Agy 1.5+ heads its menu with "Continue with Google Cloud" (which
+		// leads to a billing model choice) and moves Google OAuth under
+		// "Other sign-in options". Open that submenu when it is offered; an
+		// older Agy lists Google OAuth first, so the optional step is skipped.
+		agyGoogleMethod: {
+			{readyText: agyOtherSignIn, keys: []string{"next", "select"}, optional: true},
+			{readyText: agyGoogleOAuth, keys: []string{"select"}},
+		},
 		agyCloudMethod: {
 			{readyText: "Select login method", keys: []string{"next", "select"}},
 			{readyText: "Continue with Google Cloud", keys: []string{"select"}},
@@ -170,18 +177,28 @@ func agyLoginPlan() Plan {
 	// Agy, which waits for it under the sign-in link.
 	p.codePrompt = "paste the authorization code below"
 	p.codeRejected = "Got an error:"
+	// Agy 1.4.11+ asks for a billing model (Gemini subscription or Pay As
+	// You Go) after a Google Cloud sign-in. AO does not choose who pays, so
+	// the login ends there rather than waiting on a menu nobody can see.
+	p.unsupportedScreens = []string{agyBillingPrompt}
 	p.signOutSteps = []guidedStep{
 		{readyText: agyTrustPrompt, keys: []string{"select"}, optional: true},
 		{readyText: agyChatPrompt, command: "/logout", restart: true},
 	}
+	// An Antigravity account is an agy folder: its guided sign-in runs there,
+	// with the folder the account catalog names (see AccountLoginMethod).
+	p.accountFolders = true
 	return p
 }
 
 const (
-	agyTrustPrompt  = "Do you trust the contents of this project?"
-	agyChatPrompt   = "? for shortcuts"
-	agyGoogleMethod = "browser"
-	agyCloudMethod  = "cloud_project"
+	agyTrustPrompt   = "Do you trust the contents of this project?"
+	agyChatPrompt    = "? for shortcuts"
+	agyBillingPrompt = "Select billing model:"
+	agyOtherSignIn   = "Other sign-in options"
+	agyGoogleOAuth   = "Google OAuth"
+	agyGoogleMethod  = "browser"
+	agyCloudMethod   = "cloud_project"
 )
 
 // piLoginPlan opens Pi's TUI and injects /login automatically; Pi has no
@@ -313,8 +330,10 @@ func logoutCommand(agentID string) []string {
 		return []string{"codex", "logout"}
 	case "cursor":
 		return []string{"cursor-agent", "logout"}
-	case "opencode", "opencode-v2":
+	case "opencode":
 		return []string{"opencode", "auth", "logout"}
+	case "opencode-v2":
+		return []string{"opencode", "auth", "logout", "--standalone"}
 	case "amp":
 		return []string{"amp", "logout"}
 	case "auggie":

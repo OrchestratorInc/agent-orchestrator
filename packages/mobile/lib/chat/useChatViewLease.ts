@@ -72,7 +72,7 @@ export function useChatViewLease(config: ServerConfig | null, sessionId: string,
 			tail = tail.then(async () => {
 				await apiRequest(config, `/api/v1/sessions/${encodeURIComponent(sessionId)}/chat-view`, {
 					method: "POST", body: JSON.stringify({ viewId, active: viewActive }),
-				});
+				}, undefined, { priority: "background" });
 				if (viewActive && active && sentFor === activation && announced !== activation) {
 					announced = activation;
 					onViewingRef.current?.();

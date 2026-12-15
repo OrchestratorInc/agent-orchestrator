@@ -12,6 +12,7 @@ import (
 	"time"
 
 	codexreview "github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/codex"
+	opencodev2review "github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
@@ -1999,5 +2000,99 @@ func TestNotifyReviewerChatCarriesItsBatch(t *testing.T) {
 	}
 	if chat.reviewID != "review-1" || chat.batchID != "batch-1" {
 		t.Fatalf("review notification: %+v", chat)
+	}
+}
+
+type testScreenRestoringReviewer struct {
+	*fakeReviewerWithLaunchSpec
+	restored bool
+}
+
+func (f *testScreenRestoringReviewer) ReviewRestoreCommand(context.Context, ports.ReviewInvocation) (ports.ReviewCommandSpec, bool, error) {
+	f.restored = true
+	return f.spec, true, nil
+}
+
+func TestRestoredOpenCodeReviewerRequiresCurrentPromptFooter(t *testing.T) {
+	ctx := context.Background()
+	hints, err := opencodev2review.New().ReviewPromptReadinessHints(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hints.InitialDelay, hints.PollInterval, hints.Timeout = 0, time.Millisecond, 16*time.Millisecond
+	const ready = "  ┃  Ao-Review-Mer-1 · Test model\n  ╹▀▀▀▀▀▀\n  commands"
+	for _, tc := range []struct {
+		name, screen string
+		screenErr    error
+		wantSent     bool
+	}{
+		{name: "stale transcript only", screen: "  Ao-Review-Mer-1 · Test model"},
+		{name: "non-reviewer selected", screen: "  ┃  Build · Test model\n  ╹▀▀▀▀▀▀\n  commands"},
+		{name: "different reviewer selected", screen: "  ┃  Ao-Review-Other · Test model\n  ╹▀▀▀▀▀▀\n  commands"},
+		{name: "no rendered viewport", screenErr: ports.ErrStyledTerminalOutputUnavailable},
+		{name: "active reviewer selected", screen: strings.Replace(ready, "Ao-Review", "\x1b[1mAo\x1b[0m-Review", 1), wantSent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reviewer := &testScreenRestoringReviewer{fakeReviewerWithLaunchSpec: &fakeReviewerWithLaunchSpec{
+				spec:  ports.ReviewCommandSpec{Argv: []string{"inert-terminal-fixture"}, InitialMessage: "inert-test-message"},
+				hints: hints,
+			}}
+			rt := &fakeStyledRuntime{fakeRuntime: &fakeRuntime{output: ready}, styled: tc.screen, styledErr: tc.screenErr}
+			spec := launchSpec()
+			spec.AgentSessionID = "fixture-native-id"
+			_, err := newTestLauncher(t, reviewer, rt).Spawn(ctx, spec)
+			if !reviewer.restored || rt.styledReads == 0 || rt.outputReads != 0 {
+				t.Fatalf("restored=%v rendered=%d raw=%d", reviewer.restored, rt.styledReads, rt.outputReads)
+			}
+			if tc.wantSent {
+				if err != nil || len(rt.sentMsgs) != 1 || rt.sentMsgs[0] != "inert-test-message" {
+					t.Fatalf("active reviewer: err=%v sent=%q", err, rt.sentMsg)
+				}
+				t.Log("Active reviewer confirmed. Inert message delivered once.")
+			} else {
+				if !errors.Is(err, errReviewerPromptNotReady) || len(rt.sentMsgs) != 0 {
+					t.Fatalf("expected fail-closed: err=%v sent=%q", err, rt.sentMsg)
+				}
+				t.Log("Not ready. Zero messages delivered.")
+			}
+		})
+	}
+}
+
+func TestLauncherDeferredOpenCodeReviewerRechecksAfterEmptyGateExpires(t *testing.T) {
+	ctx := context.Background()
+	hints, err := opencodev2review.New().ReviewPromptReadinessHints(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hints.InitialDelay, hints.PollInterval, hints.Timeout = 0, time.Millisecond, 16*time.Millisecond
+	reviewer := &fakeReviewerWithLaunchSpec{spec: ports.ReviewCommandSpec{Argv: []string{"inert-terminal-fixture"}}, hints: hints}
+	const ready = "  ┃  Ao-Review-Mer-1 · Test model\n  ╹▀▀▀▀▀▀"
+	rt := &fakeStyledRuntime{fakeRuntime: &fakeRuntime{alive: true, output: ready}, styled: "starting"}
+	l := newTestLauncher(t, reviewer, rt)
+	spec := launchSpec()
+	spec.DeferInitialMessage = true
+	launch, err := l.Spawn(ctx, spec)
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	pending := &l.(*agentLauncher).pending
+	for pending.enqueue(launch.HandleID, "", "", nil) {
+		if time.Now().After(deadline) {
+			t.Fatal("empty readiness gate did not expire")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err := l.Notify(ctx, launch.HandleID, spec); !errors.Is(err, errReviewerPromptNotReady) || len(rt.sentMsgs) != 0 {
+		t.Fatalf("unready reviewer: err=%v sends=%d, want readiness refusal and no sends", err, len(rt.sentMsgs))
+	}
+	rt.styled = ready + "\nNo provider selected"
+	if err := l.Notify(ctx, launch.HandleID, spec); !errors.Is(err, errReviewerPromptBlocked) || len(rt.sentMsgs) != 0 {
+		t.Fatalf("no provider: err=%v sends=%d, want blocked startup and no sends", err, len(rt.sentMsgs))
+	}
+	rt.styled = ready
+	if err := l.Notify(ctx, launch.HandleID, spec); err != nil || len(rt.sentMsgs) != 1 || rt.outputReads != 0 {
+		t.Fatalf("ready reviewer: err=%v sends=%d raw=%d, want one send and rendered-only evidence", err, len(rt.sentMsgs), rt.outputReads)
 	}
 }

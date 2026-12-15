@@ -120,7 +120,7 @@ export function CloudAdditionalReposEditor({
 						}}
 					/>
 					{url !== "" ? (
-						<span className="hidden shrink-0 font-mono text-[12px] text-muted-foreground sm:inline" title={t("cloudRepos.folderHint", { defaultValue: "Checked out beside the main repository" })}>
+						<span className="hidden shrink-0 font-mono text-label text-muted-foreground sm:inline" title={t("cloudRepos.folderHint", { defaultValue: "Checked out beside the main repository" })}>
 							{`../${repoDirName(url)}`}
 						</span>
 					) : null}
@@ -146,7 +146,7 @@ export function CloudAdditionalReposEditor({
 				{t("cloudRepos.add", { defaultValue: "Add a repository" })}
 			</Button>
 			{message ? (
-				<p className="text-[12px] leading-5 text-destructive" role="alert">{message}</p>
+				<p className="text-label leading-5 text-destructive" role="alert">{message}</p>
 			) : null}
 		</div>
 	);

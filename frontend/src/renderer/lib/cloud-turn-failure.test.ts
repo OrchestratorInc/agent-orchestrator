@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { cloudTurnFailureMessage } from "../../../../packages/shared/chat/cloud-turn-failure";
 

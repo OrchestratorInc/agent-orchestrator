@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 )
 
 const loopbackTunnelPath = "/api/v1/loopback-tunnel"
@@ -21,6 +24,10 @@ const (
 )
 
 func (m *LANManager) serveLoopbackTunnel(w http.ResponseWriter, r *http.Request) {
+	if requestscope.CredentialFrom(r.Context()).Kind == requestscope.CredentialAgent {
+		writeGrantRefused(w, r, &access.Refusal{Reason: access.ReasonCatalog, Message: "an agent token cannot open a tunnel to this machine's local ports: it is not a catalog action"})
+		return
+	}
 	port, err := strconv.Atoi(r.URL.Query().Get("port"))
 	if err != nil || port < 1 || port > 65535 || !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		http.Error(w, "a WebSocket upgrade with port 1-65535 is required", http.StatusBadRequest)

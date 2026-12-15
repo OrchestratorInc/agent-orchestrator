@@ -238,6 +238,57 @@ func TestManager_AddDerivesValidIDFromSpecialCharacterFolderName(t *testing.T) {
 	if proj.ID != "cafe-v2-web" {
 		t.Fatalf("derived id = %q, want cafe-v2-web", proj.ID)
 	}
+	if proj.Name != "Café (v2)+web" {
+		t.Fatalf("display name = %q, want the folder name", proj.Name)
+	}
+}
+
+func TestManager_AddNamesTheProjectAfterItsFolder(t *testing.T) {
+	cases := []struct{ folder, id, name string }{
+		{folder: "Q3 plan (v2)", id: "q3-plan-v2", name: "Q3 plan (v2)"},
+		{folder: "notes, ideas", id: "notes-ideas", name: "notes, ideas"},
+		{folder: "日本語", id: "project", name: "日本語"},
+		{folder: "🚀 rocket", id: "rocket", name: "🚀 rocket"},
+		{folder: "test   ", id: "test", name: "test"},
+		{folder: "tab\tname", id: "tab-name", name: "tab name"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.folder, func(t *testing.T) {
+			ctx := context.Background()
+			m := newManager(t)
+			repo := filepath.Join(t.TempDir(), tc.folder)
+			if out, err := exec.Command("git", "init", "-b", "main", repo).CombinedOutput(); err != nil {
+				t.Fatalf("git unavailable: %v (%s)", err, out)
+			}
+			commitEmpty(t, repo)
+
+			proj, err := m.Add(ctx, project.AddInput{Path: repo})
+			if err != nil {
+				t.Fatalf("Add: %v", err)
+			}
+			if string(proj.ID) != tc.id || proj.Name != tc.name {
+				t.Fatalf("project = %q named %q, want %q named %q", proj.ID, proj.Name, tc.id, tc.name)
+			}
+		})
+	}
+}
+
+func TestManager_AddKeepsAnExplicitName(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	repo := filepath.Join(t.TempDir(), "Q3 plan (v2)")
+	if out, err := exec.Command("git", "init", "-b", "main", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git unavailable: %v (%s)", err, out)
+	}
+	commitEmpty(t, repo)
+
+	proj, err := m.Add(ctx, project.AddInput{Path: repo, Name: ptr("Planning")})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if proj.Name != "Planning" {
+		t.Fatalf("name = %q, want the explicit name", proj.Name)
+	}
 }
 
 func TestManager_CloneRegistersRepositoryAndPreservesOrigin(t *testing.T) {
@@ -786,6 +837,103 @@ func TestManager_DefaultsWhenUnconfigured(t *testing.T) {
 	}
 }
 
+// Project IDs that share their first 12 characters must not display the same
+// session prefix; the first project keeps its derived prefix untouched.
+func TestManager_AddGivesSharedPrefixProjectsUniqueSessionPrefixes(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("orch-setup-test")}); err != nil {
+		t.Fatalf("Add first: %v", err)
+	}
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("orch-setup-test2")}); err != nil {
+		t.Fatalf("Add second: %v", err)
+	}
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("other")}); err != nil {
+		t.Fatalf("Add third: %v", err)
+	}
+
+	list, err := m.List(ctx)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	got := map[string]string{}
+	for _, p := range list {
+		got[string(p.ID)] = p.SessionPrefix
+	}
+	want := map[string]string{"orch-setup-test": "orch-setup-t", "orch-setup-test2": "orch-setup-test2", "other": "other"}
+	for id, prefix := range want {
+		if got[id] != prefix {
+			t.Fatalf("session prefix for %s = %q, want %q (all: %v)", id, got[id], prefix, got)
+		}
+	}
+	// A project without a collision keeps an empty explicit prefix.
+	other, err := m.Get(ctx, "other")
+	if err != nil || other.Project == nil || other.Project.Config == nil {
+		t.Fatalf("Get other = %#v, %v", other, err)
+	}
+	if other.Project.Config.SessionPrefix != "" {
+		t.Fatalf("non-colliding project stored explicit prefix %q", other.Project.Config.SessionPrefix)
+	}
+}
+
+// An archived project's branches and worktrees still carry its prefix, so a
+// new project must not reuse it.
+func TestManager_AddAvoidsAnArchivedProjectsSessionPrefix(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("orch-setup-test")}); err != nil {
+		t.Fatalf("Add first: %v", err)
+	}
+	if _, err := m.Remove(ctx, "orch-setup-test"); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("orch-setup-test2")}); err != nil {
+		t.Fatalf("Add second: %v", err)
+	}
+	got, err := m.Get(ctx, "orch-setup-test2")
+	if err != nil || got.Project == nil || got.Project.Config == nil {
+		t.Fatalf("Get = %#v, %v", got, err)
+	}
+	if got.Project.Config.SessionPrefix != "orch-setup-test2" {
+		t.Fatalf("prefix = %q, want orch-setup-test2 (orch-setup-t belongs to the archived project)", got.Project.Config.SessionPrefix)
+	}
+}
+
+// Re-registering an archived project keeps the prefix it had, even when an
+// active project now uses the same one: its branches carry that prefix.
+func TestManager_ReAddingAnArchivedProjectKeepsItsPrefix(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	repo := gitRepo(t)
+
+	// A legacy project with no explicit prefix: it derives orch-setup-t.
+	if _, err := m.Add(ctx, project.AddInput{Path: repo, ProjectID: ptr("orch-setup-test2")}); err != nil {
+		t.Fatalf("Add legacy: %v", err)
+	}
+	if _, err := m.Remove(ctx, "orch-setup-test2"); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	// Another project explicitly took the same prefix meanwhile.
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("other")}); err != nil {
+		t.Fatalf("Add other: %v", err)
+	}
+	if _, err := m.SetConfig(ctx, "other", project.SetConfigInput{Config: domain.ProjectConfig{SessionPrefix: "orch-setup-t"}}); err != nil {
+		t.Fatalf("SetConfig other: %v", err)
+	}
+	if _, err := m.Add(ctx, project.AddInput{Path: repo, ProjectID: ptr("orch-setup-test2")}); err != nil {
+		t.Fatalf("re-Add: %v", err)
+	}
+	got, err := m.Get(ctx, "orch-setup-test2")
+	if err != nil || got.Project == nil || got.Project.Config == nil {
+		t.Fatalf("Get = %#v, %v", got, err)
+	}
+	if got.Project.Config.SessionPrefix != "" {
+		t.Fatalf("re-added project was given prefix %q; it should keep its derived orch-setup-t", got.Project.Config.SessionPrefix)
+	}
+}
+
 func TestManager_GetUsesConfiguredDefaultHarness(t *testing.T) {
 	ctx := context.Background()
 	store, err := sqlitetest.Open(t.TempDir())
@@ -1147,6 +1295,22 @@ func TestManager_ListIncludesOnlySummarySafeProjectConfig(t *testing.T) {
 	}
 	if list[0].OrchestratorAgent != domain.HarnessCodex {
 		t.Fatalf("summary orchestrator agent = %q, want codex", list[0].OrchestratorAgent)
+	}
+}
+
+func TestManager_ListHidesOriginCredentials(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	repo := gitRepoWithOrigin(t, "https://me:ghp_secret@github.com/acme/web.git?token=ghp_secret")
+	if _, err := m.Add(ctx, project.AddInput{Path: repo, ProjectID: ptr("ao")}); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	list, err := m.List(ctx)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("List = %+v, %v", list, err)
+	}
+	if list[0].Repo != "https://github.com/acme/web.git" || list[0].RepoKey != "github.com/acme/web" {
+		t.Fatalf("repo = %q, key = %q; want no credentials", list[0].Repo, list[0].RepoKey)
 	}
 }
 
@@ -2375,6 +2539,56 @@ func TestManager_RememberPortablePermissions(t *testing.T) {
 	}
 }
 
+func TestManager_SetInstructionsPreservesConfig(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao")}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := domain.ProjectConfig{
+		DefaultBranch:     "develop",
+		Env:               map[string]string{"KEEP": "yes"},
+		AgentRules:        "initial worker",
+		AgentRulesFile:    "docs/rules.md",
+		OrchestratorRules: "initial orch",
+		AutoReview:        true,
+	}
+	if _, err := m.UpdateSettings(ctx, "ao", project.UpdateSettingsInput{DisplayName: "Keep name", Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := m.SetInstructions(ctx, "ao", project.SetInstructionsInput{AgentRules: ptr("updated worker")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AgentRules = "updated worker"
+	if got.Name != "Keep name" || got.Config == nil || !reflect.DeepEqual(*got.Config, cfg) {
+		t.Fatalf("partial worker update: %#v config %#v", got, got.Config)
+	}
+
+	got, err = m.SetInstructions(ctx, "ao", project.SetInstructionsInput{OrchestratorRules: ptr("   ")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.OrchestratorRules = ""
+	if got.Config == nil || !reflect.DeepEqual(*got.Config, cfg) {
+		t.Fatalf("clear orchestrator rules: %#v config %#v", got, got.Config)
+	}
+
+	for _, tc := range []struct {
+		id string
+		in project.SetInstructionsInput
+	}{
+		{"missing", project.SetInstructionsInput{AgentRules: ptr("x")}},
+		{"../bad", project.SetInstructionsInput{AgentRules: ptr("x")}},
+		{"ao", project.SetInstructionsInput{}},
+	} {
+		if _, err := m.SetInstructions(ctx, domain.ProjectID(tc.id), tc.in); err == nil {
+			t.Fatalf("accepted %#v", tc)
+		}
+	}
+}
+
 func TestPrepareCloneCreatesDestinationParents(t *testing.T) {
 	m := newManager(t)
 	source := gitRepo(t)
@@ -2785,5 +2999,55 @@ func TestUpdateSettingsReturnsCommittedOrchestratorSelection(t *testing.T) {
 	}
 	if got.Config == nil || got.Config.Orchestrator.Harness != domain.HarnessClaudeCode || got.Config.Orchestrator.AgentConfig.Model != "committed-chat-model" {
 		t.Fatalf("response returned stale selection: %+v", got)
+	}
+}
+
+// A project move turns intake off and back on without touching the project's other settings.
+func TestSetTrackerIntakeKeepsTheOtherSettings(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("GIT_CEILING_DIRECTORIES", os.TempDir())
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	m := project.New(store)
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao")}); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	on := domain.TrackerIntakeConfig{Enabled: true, Repo: "acme/web", Assignee: "*", Label: "ao"}
+	if _, err := m.UpdateSettings(ctx, "ao", project.UpdateSettingsInput{DisplayName: "Web", Config: domain.ProjectConfig{Env: map[string]string{"FOO": "bar"}, TrackerIntake: on}}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+
+	off := on
+	off.Enabled = false
+	if err := m.SetTrackerIntake(ctx, "ao", off); err != nil {
+		t.Fatalf("SetTrackerIntake: %v", err)
+	}
+	if got, err := m.TrackerIntake(ctx, "ao"); err != nil || got != off {
+		t.Fatalf("TrackerIntake = %+v, %v; want %+v", got, err, off)
+	}
+	got, err := m.Get(ctx, "ao")
+	if err != nil || got.Project.Name != "Web" || got.Project.Config.Env["FOO"] != "bar" {
+		t.Fatalf("project = %+v, %v; want its name and env kept", got.Project, err)
+	}
+}
+
+func TestManager_AddKeepsWhitespaceAtTheEndOfAFolderName(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	repo := filepath.Join(t.TempDir(), "test   ")
+	if out, err := exec.Command("git", "init", "-b", "main", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git unavailable: %v (%s)", err, out)
+	}
+	commitEmpty(t, repo)
+
+	proj, err := m.Add(ctx, project.AddInput{Path: repo})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if proj.Path != repo || proj.ID != "test" {
+		t.Fatalf("project = %q at %q, want test at %q", proj.ID, proj.Path, repo)
 	}
 }

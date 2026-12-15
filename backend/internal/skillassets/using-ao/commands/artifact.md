@@ -1,11 +1,14 @@
 # ao artifact
 
-Register files in the session's artifact directory as its deliverables.
+Register files in the session's artifact directory as its deliverables, and
+list or download any session's artifacts.
 
 ## Syntax
 
 ```text
 ao artifact add <path>...
+ao artifact ls <session> [--json]
+ao artifact get <session> <path> [-o FILE | -o -]
 ```
 
 A path is absolute, or relative to the artifact directory. Run from a folder
@@ -13,6 +16,22 @@ inside the artifact directory, a relative path is read from that folder when the
 file is there. Put quotes around a path that contains spaces. It names a regular
 file or a bundle directory (`.icon`, `.app`, `.bundle`, `.xcassets`), which is
 listed as one artifact.
+
+## What belongs in the artifact directory
+
+- A finished deliverable the user asked for or will open directly: a document,
+  page, dashboard, image, video, dataset, or export.
+- Files a deliverable needs to work, such as images a page links to. Keep the
+  relative links between them intact.
+
+Everything else is working material and goes in the system temp directory unless
+the user asked for it: frames and partial renders, drafts, downloaded inputs,
+caches, build output, logs, and the scripts that generate the deliverable. Do not
+write deliverables into the git workspace, even temporarily or under `docs/` or
+`notes/`.
+
+A chart, table, or diagram that answers a question in a chat goes in the thread
+(`html_render`), not here.
 
 ## What registering does
 
@@ -52,6 +71,17 @@ even when it covers a new detail. Do not write a new file and register it.
 
 The command prints how many files stay unlisted and names the ones at the root
 of the directory. If one of those is a deliverable, register it too.
+
+## Listing and downloading
+
+`ao artifact ls` prints a session's artifacts: path, kind, size and last change.
+`ao artifact get` downloads one file by the path `ls` prints; a bundle directory
+such as `.app` cannot be downloaded. It saves the file under its own name in the
+current folder, and stops if a file with that name is already there. `-o FILE`
+saves it to FILE and replaces FILE if it exists; `-o -` writes it to standard
+output. Both work for another machine's session with `--host NAME`, and for an
+Orchestrator Cloud session with `--host cloud`. `ao artifact add` runs only on
+this machine.
 
 `ao report --artifact` does not register a file. Neither does keeping a render
 with `ao render --artifact` or `artifact: true` in `html_render`: run

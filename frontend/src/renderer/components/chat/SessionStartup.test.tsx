@@ -47,24 +47,28 @@ describe("startupStatusLabel", () => {
 	});
 });
 
-describe("SessionStartup error ID", () => {
-	it("shows a failed start's error ID under its reason", () => {
-		show({ error: "could not create the worktree", errorId: "1418000121" });
+describe("SessionStartup default branch unresolved recovery", () => {
+	it("shows guidance and a Project settings button when the default branch is unresolved", () => {
+		const onOpenProjectSettings = vi.fn();
+		show({
+			error: 'spawn paceui.com-1: workspace: workspace: default branch is unresolved: could not resolve remote "origin" HEAD',
+			onOpenProjectSettings,
+			onRetry: vi.fn(),
+		});
 		const startup = within(screen.getByTestId("session-startup"));
-		expect(startup.getByText("could not create the worktree")).toBeInTheDocument();
-		expect(startup.getByTestId("error-id")).toHaveTextContent("Error ID");
-		expect(startup.getByTestId("error-id")).toHaveTextContent("1-418-0001-21");
-		expect(startup.getByRole("button", { name: "Copy error ID" })).toBeInTheDocument();
+		expect(startup.getByText("Choose a base branch in project settings, then start again.")).toBeInTheDocument();
+		const settingsButton = startup.getByRole("button", { name: "Project settings" });
+		settingsButton.click();
+		expect(onOpenProjectSettings).toHaveBeenCalledTimes(1);
 	});
 
-	it("shows nothing extra when the daemon sent no ID", () => {
-		show({ error: "could not create the worktree" });
-		expect(screen.getByText("could not create the worktree")).toBeInTheDocument();
-		expect(screen.queryByTestId("error-id")).not.toBeInTheDocument();
-	});
-
-	it("shows no ID while the start is still running", () => {
-		show({ failed: false, errorId: "1418000121" });
-		expect(screen.queryByTestId("error-id")).not.toBeInTheDocument();
+	it("does not show Project settings for unrelated startup failures", () => {
+		show({
+			error: "could not create the worktree",
+			onOpenProjectSettings: vi.fn(),
+			onRetry: vi.fn(),
+		});
+		const startup = within(screen.getByTestId("session-startup"));
+		expect(startup.queryByRole("button", { name: "Project settings" })).not.toBeInTheDocument();
 	});
 });

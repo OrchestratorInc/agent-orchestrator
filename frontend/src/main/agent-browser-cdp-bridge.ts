@@ -226,6 +226,9 @@ export class AgentBrowserCDPBridge {
 		physical.quiet = false;
 		physical.waking = (async () => {
 			for (const sessionId of [...physical.runtimeSessions]) {
+				// A frame that detached while an earlier one woke is gone: its detach
+				// already passed, so nothing would ever fail a command sent to it.
+				if (!physical.runtimeSessions.has(sessionId)) continue;
 				// Contexts created or destroyed while Runtime was off were never
 				// reported. Clear them the way a navigation does; enabling Runtime
 				// then reports every live context afresh.

@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	qoderCLIMigrationVersion  int64 = 20261201111900000
-	qoderCLIMigrationBaseline int64 = 20261130152106924
+	qoderCLIMigrationVersion  int64 = 20261215071108022
+	qoderCLIMigrationBaseline int64 = 20261214200100000
 )
 
 // TestMigrationQoderCLIAllowsAndReversesTheHarness mirrors the hermes coverage:
