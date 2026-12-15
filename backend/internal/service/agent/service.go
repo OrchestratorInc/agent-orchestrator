@@ -924,7 +924,18 @@ func (s *Service) coalesceModelLoad(
 			mode = modelLoadRefresh
 		default:
 		}
-		call.catalog, call.err = s.loadModels(loadCtx, agentID, projectID, mode, call.generation)
+		// An explicit refresh can also join after the load has started: the
+		// load re-checks this once discovery returns, so the person who pressed
+		// Refresh is told why it failed.
+		refreshRequested := func() bool {
+			select {
+			case <-call.refresh:
+				return true
+			default:
+				return false
+			}
+		}
+		call.catalog, call.err = s.loadModels(loadCtx, agentID, projectID, mode, call.generation, refreshRequested)
 		s.modelCallMu.Lock()
 		delete(s.modelCalls, key)
 		close(call.done)
@@ -939,7 +950,9 @@ func (s *Service) coalesceModelLoad(
 	}
 }
 
-func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mode modelLoadMode, generation int64) (ports.AgentModelCatalog, error) {
+// refreshRequested reports whether an explicit refresh has joined this load,
+// including after it started; nil means none can.
+func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mode modelLoadMode, generation int64, refreshRequested func() bool) (ports.AgentModelCatalog, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.AgentModelCatalog{}, err
 	}
@@ -1073,7 +1086,10 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 			stale.Warning = discoverErr.Error()
 			stale.WarningCode = warningCode
 			stale.RefreshRecommended = true
-			if quietBackgroundFailure(mode, cached, binaryOnlyChange, warningCode, settledFailure) {
+			// Decided after Discover returns: a Refresh pressed while this
+			// automatic update was running must still see the failure.
+			if quietBackgroundFailure(mode, cached, binaryOnlyChange, warningCode, settledFailure) &&
+				(refreshRequested == nil || !refreshRequested()) {
 				// Saved without text, the failure still counts against the retry
 				// budget (RefreshState "error") but the picker shows no error
 				// beside models that are still valid.

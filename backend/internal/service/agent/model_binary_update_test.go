@@ -361,3 +361,92 @@ func TestSelfUpdateSignInFailureStillShown(t *testing.T) {
 		t.Fatalf("catalog = %#v, want saved models with the sign-in problem shown", got)
 	}
 }
+
+// blockingDiscoverer holds discovery open until released, so a test can join
+// an explicit refresh to an automatic update that is already running.
+type blockingDiscoverer struct {
+	*binaryAwareDiscoverer
+	started chan struct{}
+	release chan struct{}
+}
+
+func (d *blockingDiscoverer) Discover(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelCatalog, error) {
+	if d.started != nil {
+		close(d.started)
+		d.started = nil
+		<-d.release
+	}
+	return d.binaryAwareDiscoverer.Discover(ctx, request)
+}
+
+func TestRefreshJoiningARunningSelfUpdateCheckReportsTheFailure(t *testing.T) {
+	cache := &fakeModelCache{}
+	discoverer := &blockingDiscoverer{binaryAwareDiscoverer: &binaryAwareDiscoverer{
+		fakeModelDiscoverer: successfulModelDiscoverer(),
+		binaryVersion:       "cursor-1",
+		configVersion:       "signed-in",
+	}}
+	svc := newService([]agentregistry.HarnessAgent{harnessAgent("cursor", "Cursor", nil)}, cache, discoverer)
+	if _, err := svc.Models(context.Background(), "cursor", "", true); err != nil {
+		t.Fatal(err)
+	}
+
+	// The CLI updated itself; an automatic update starts and its discovery
+	// hangs until the command times out.
+	discoverer.binaryVersion = "cursor-2"
+	discoverer.err = errors.New("cursor model discovery timed out after 20s")
+	discoverer.catalog.Models = nil
+	started := make(chan struct{})
+	discoverer.started = started
+	discoverer.release = make(chan struct{})
+	background := make(chan error, 1)
+	go func() {
+		_, err := svc.RevalidateModels(context.Background(), "cursor", "")
+		background <- err
+	}()
+	<-started
+
+	// The person presses Refresh while that discovery is running.
+	type result struct {
+		catalog ports.AgentModelCatalog
+		err     error
+	}
+	refreshed := make(chan result, 1)
+	go func() {
+		catalog, err := svc.Models(context.Background(), "cursor", "", true)
+		refreshed <- result{catalog, err}
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		svc.modelCallMu.Lock()
+		call := svc.modelCalls["cursor\x00"]
+		joined := false
+		if call != nil {
+			select {
+			case <-call.refresh:
+				joined = true
+			default:
+			}
+		}
+		svc.modelCallMu.Unlock()
+		if joined {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("refresh never joined the running update")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(discoverer.release)
+
+	got := <-refreshed
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if err := <-background; err != nil {
+		t.Fatal(err)
+	}
+	if len(got.catalog.Models) != 1 || got.catalog.RefreshError == "" {
+		t.Fatalf("catalog = %#v, want saved models with the refresh error reported to the person who pressed Refresh", got.catalog)
+	}
+}
