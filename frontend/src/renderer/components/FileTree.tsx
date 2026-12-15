@@ -13,6 +13,7 @@ import { sessionUiKey } from "../lib/hosts";
 import { type FilesSource, isWorkspaceNotFoundError, sessionWorkspaceSearchQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { markFileViewerPerformance } from "../lib/file-viewer-performance";
 import { Button } from "./ui/button";
+import { EmptyState } from "./EmptyState";
 import { Skeleton } from "./ui/skeleton";
 import { cssEase, EASE_OUT, MOTION_S } from "@/lib/motion";
 
@@ -406,7 +407,8 @@ function WorkspaceFileTree({
 				) : <p className="p-3 text-xs text-error">{activeError.message || t("files.error.loadWorkspaceTree")}</p>
 			) : null}
 			{(rootQuery.data?.truncated || directoryQueries.some(query=>query.data?.truncated)) ? <p className="p-3 text-xs text-muted-foreground">{t("files.treeTruncated")}</p> : null}
-   {isEmpty ? <p className="p-3 text-xs text-muted-foreground">{normalizedFilter ? t("files.explorer.noFilterMatches") : t("files.explorer.empty")}</p> : null}
+			{isEmpty && normalizedFilter ? <p className="p-3 text-xs text-muted-foreground">{t("files.explorer.noFilterMatches")}</p> : null}
+			{isEmpty && !normalizedFilter ? <EmptyState className="min-h-0 flex-1 justify-center p-6 pb-empty-offset-y" scene="emptyFolder" size="panel" title={t("files.explorer.empty")} /> : null}
 			{!isPending && !activeError && !isEmpty ? (
 				<PierreTreeSurface
 					data={data}

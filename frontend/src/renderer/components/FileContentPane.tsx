@@ -394,7 +394,7 @@ export function FileContentPane({
 	const retryAction = <span data-file-annotation-retry={annotationRange?.requestKey}><RetryButton onClick={() => void refetch()} /></span>;
 
 	if (!path) {
-		return <EmptyMessage title={t("files.explorer.selectFile")} />;
+		return <EmptyMessage scene="selectFile" title={t("files.explorer.selectFile")} />;
 	}
 	if (outsideWorkspace) {
 		return <PanelMessage>{t("files.error.outsideWorkspace")}</PanelMessage>;
