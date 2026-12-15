@@ -161,8 +161,8 @@ function menuSummary(overrides: Partial<SessionPRSummary> = {}): SessionPRSummar
 }
 
 /** Seeds GitHub's answer to whether this account may merge PR #42 past its branch's rules. */
-function seedMergeAccess(queryClient: QueryClient, canMergeAsAdmin: boolean) {
-	queryClient.setQueryData(["pr-merge-access", "", "https://github.com/org/repo/pull/42"], { canMergeAsAdmin });
+function seedMergeAccess(queryClient: QueryClient, canMergeAsAdmin: boolean, checks = "failing") {
+	queryClient.setQueryData(["pr-merge-access", "", "https://github.com/org/repo/pull/42", "a".repeat(40), "approved", checks], { canMergeAsAdmin });
 }
 
 /** A menu's rows as [label, letter] pairs. */
@@ -1119,7 +1119,7 @@ describe("SessionQuickDetailsPanel", () => {
 
 	it("never offers a conflicting PR Bypass and merge, since bypassing the rules can't resolve conflicts", async () => {
 		const queryClient = makeQueryClient();
-		seedMergeAccess(queryClient, true);
+		seedMergeAccess(queryClient, true, "passing");
 		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), { prs: [menuSummary({ mergeability: { state: "conflicting" } as unknown as SessionPRSummary["mergeability"] })], linkedPrs: [] });
 		renderWithProviders(
 			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable={false} />,
