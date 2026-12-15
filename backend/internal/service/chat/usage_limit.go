@@ -219,11 +219,11 @@ func (s *Service) resetEarly(ctx context.Context, store usageLimitStore, source 
 		return false, nil
 	}
 	if provider, ok := domain.AgentAccountProviderFor(harness); ok {
-		model := ""
-		if conversation, convErr := s.store.ConversationForSession(ctx, source.HandledBySessionID); convErr == nil {
-			model = conversation.Settings.Model
+		conversation, convErr := s.store.ConversationForSession(ctx, source.HandledBySessionID)
+		if convErr != nil {
+			return false, nil
 		}
-		if room, ok := limits.HandoffHeadroom(provider, model); !ok || room <= 0 {
+		if room, ok := limits.HandoffHeadroom(provider, conversation.Settings.Model); !ok || room <= 0 {
 			return false, nil
 		}
 	} else {
@@ -263,11 +263,11 @@ func (s *Service) postponeUsageLimit(ctx context.Context, store usageLimitStore,
 	now := s.now()
 	reset := limits.AutoResumeResetsAt
 	if provider, ok := domain.AgentAccountProviderFor(harness); ok {
-		model := ""
-		if conversation, convErr := s.store.ConversationForSession(ctx, source.HandledBySessionID); convErr == nil {
-			model = conversation.Settings.Model
+		conversation, convErr := s.store.ConversationForSession(ctx, source.HandledBySessionID)
+		if convErr != nil {
+			return false, nil
 		}
-		reset = usageLimitResetAt(limits, provider, model, now)
+		reset = usageLimitResetAt(limits, provider, conversation.Settings.Model, now)
 	}
 	if reset == nil || !reset.After(now) || !reset.After(*source.UsageLimit.ResetsAt) {
 		return false, nil
@@ -309,9 +309,9 @@ func (s *Service) resolveTurnUsageLimitReset(ctx context.Context, source domain.
 	if !ok {
 		return nil
 	}
-	model := ""
-	if conversation, convErr := s.store.ConversationForSession(ctx, source.HandledBySessionID); convErr == nil {
-		model = conversation.Settings.Model
+	conversation, err := s.store.ConversationForSession(ctx, source.HandledBySessionID)
+	if err != nil {
+		return nil
 	}
 	readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	_, limits, err := accounts.SessionLimits(readCtx, source.HandledBySessionID, record.Harness, true)
@@ -320,7 +320,7 @@ func (s *Service) resolveTurnUsageLimitReset(ctx context.Context, source domain.
 		return nil
 	}
 	now := s.now()
-	reset := usageLimitResetAt(limits, provider, model, now)
+	reset := usageLimitResetAt(limits, provider, conversation.Settings.Model, now)
 	if reset == nil || !reset.After(now) {
 		return nil
 	}
