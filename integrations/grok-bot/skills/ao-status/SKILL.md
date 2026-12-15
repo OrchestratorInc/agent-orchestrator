@@ -19,7 +19,7 @@ Keep the reply short enough for a phone, at most 6 lines: first what needs the u
 ## 2. PRs and reviews
 For "what's ready to merge", PR news and the digest: `pr_status` for each live worker on the host.
 - **Ready to merge**: `state` open, `ci.state` passing, `review.decision` approved, and `mergeability.state` mergeable. List these with the `htmlUrl`, and offer the merge (ao-actions "Merge"; needs the user's yes per PR). Offer ao-proof first when the PR changes what users see.
-- **News**: a PR that merged, closed, or got a new review decision since last time. Keep `<host> <number> <state> <review.decision>` per PR in `/workspace/ao-bot/seen-prs-<host>` and report a PR only when its line changed. For "show all news", ignore the seen list.
+- **News**: a PR that merged, closed, or got a new review decision since last time. Keep `<htmlUrl> <state> <review.decision>` per PR in `/workspace/ao-bot/seen-prs-<host>` and report a PR only when the line for its `htmlUrl` changed. For "show all news", ignore the seen list.
 
 ## 3. One session in detail
 For "what is <session> doing": find it (ask which host if the id is on two), then `session_read` with `limit` 1. Summarise what it was asked and the end of its reply in two or three lines. For "catch me up on <project>", ask the project's orchestrator instead (ao-orchestrator).

@@ -32,7 +32,7 @@ Call `host_list`, and `project_list` without `host`. For each computer that is o
 
 **check again** runs this step again.
 
-An **AO hosts** note without a connector name is from an earlier version: replace it with the names from `host_list`. Earlier versions also left files the user can delete: `~/.ao-grok` on their computers, and `/workspace/ao-bot/bin` with its sign-in on the box. On a yes, sign the box out and remove that copy: `/workspace/ao-bot/bin/ao logout; rm -rf /workspace/ao-bot/bin /workspace/ao-bot/login.log`.
+An **AO hosts** note without a connector name is from an earlier version: replace it with the names from `host_list`. Earlier versions also left files the user can delete: `~/.ao-grok` on their computers, and `/workspace/ao-bot/bin` with its sign-in on the box. On a yes, sign the box out and remove that copy: `/workspace/ao-bot/bin/ao logout && rm -rf /workspace/ao-bot/bin /workspace/ao-bot/login.log`. If `ao logout` fails, show its error and keep the files, so the user can try again.
 
 ## 3. First run
 Gets a computer ready: a coding agent, a project and the first orchestrator.
@@ -53,7 +53,7 @@ If some computers are offline, count only the online ones on the computers line 
 ## 5. Event webhook (optional)
 Orchestrator can message this bot the moment a session it started or took over needs the user, finishes, fails or stops, or its PR changes. Ask: "Want me to hear the moment one of my sessions needs you, finishes or fails?" On yes, do all of it yourself:
 
-1. Create a routine named **AO events to chat** with a webhook trigger and this prompt: `AO events to chat. Follow ao-event.` If it exists, reuse it and set its prompt to that.
+1. Create a routine named **Orchestrator events** with a webhook trigger and this prompt: `Orchestrator events. Follow ao-event.` If it exists, reuse it and set its prompt to that. A routine named **AO events to chat** is from an earlier version, and Orchestrator on the user's computers may still send every session's events to it: delete it and tell the user you did.
 2. Call `webhook_register`. It returns a `url`, a `token` and when the token expires (10 minutes). Then send the routine's URL and key from the box. The key is in `ROUTINE_WEBHOOK_SECRET_<ID>`, where `<ID>` is the first 12 characters of the routine's id in capitals. The URL and key let anyone run the routine: never print the key, and never put either in chat or a tool call.
 ```sh
 f(){ export R='<url from webhook_register>' T='<token>' U='<routine URL>' K="$ROUTINE_WEBHOOK_SECRET_<ID>"; [ -n "$K" ] || { echo NO_KEY; return 1; }
@@ -62,7 +62,7 @@ f(){ export R='<url from webhook_register>' T='<token>' U='<routine URL>' K="$RO
 ```
 `{"ok":true}` means it is set. An expired token: call `webhook_register` again. `NO_KEY`: check the routine's id; still missing, skip live events and say so. Any other error: relay it.
 3. Save "Live events: on" in memory. It covers sessions this bot starts or takes over (`session_claim`, only when the user asks), on Cloud and the ticked computers. Sessions the user starts themselves send no events here: the **AO waiting check** routine (step 6) finds what they wait on, so offer it too.
-4. To turn live events off later, delete the **AO events to chat** routine and save "Live events: off".
+4. To turn live events off later, delete the **Orchestrator events** routine and save "Live events: off".
 
 ## 6. Mode and routines
 1. Save **Mode: default** in memory (ao-rules "Decisions"). Say in one line that away mode exists: "Say 'I'm away till 6' and I'll collect what needs you into one summary."

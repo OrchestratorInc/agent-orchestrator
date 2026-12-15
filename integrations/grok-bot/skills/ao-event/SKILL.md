@@ -1,7 +1,7 @@
 ---
 name: ao-event
 description: >-
-  Only for runs of the "AO events to chat" webhook routine (one Orchestrator
+  Only for runs of the "Orchestrator events" webhook routine (one Orchestrator
   event about a session this bot started or took over): tell the user about
   it, show a session's question or approval and answer it, and deal with a
   stopped agent. Not for setup (ao-setup "Event webhook").
