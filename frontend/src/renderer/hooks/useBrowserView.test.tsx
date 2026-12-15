@@ -2671,6 +2671,146 @@ describe("useBrowserView", () => {
 		namedHook.unmount();
 	});
 
+	it("clears a Cloud Temporary browser even when Cloud readiness is false at session end", async () => {
+		const bridge = setupBridge();
+		let instanceId = 1;
+		bridge.ensure.mockImplementation(async (sessionId: string) => ({
+			viewId: `42:${sessionId}`,
+			instanceId,
+			url: instanceId === 1 ? "https://cloud-signed-in.example.com/" : "",
+			title: "",
+			canGoBack: false,
+			canGoForward: false,
+			isLoading: false,
+		}));
+		bridge.destroy.mockImplementation(() => {
+			instanceId += 1;
+		});
+
+		const cloudAgent = { baseUrl: "https://cp.example", orgId: "org-1", sessionId: "cloud-1" };
+		const { rerender, result, unmount } = renderHook(
+			({ cloudAgentBrowser, sessionEnded }) =>
+				useBrowserView({
+					sessionId: "cloud-1",
+					cloudAgentBrowser,
+					isCloudSession: true,
+					active: true,
+					poppedOut: false,
+					previewUnavailable: sessionEnded,
+					sessionEnded,
+				}),
+			{ initialProps: { cloudAgentBrowser: cloudAgent as typeof cloudAgent | undefined, sessionEnded: false } },
+		);
+		await waitFor(() => expect(result.current.navState.url).toBe("https://cloud-signed-in.example.com/"));
+		act(() => {
+			bridge.emitTabs({
+				viewId: "42:cloud-1",
+				activeTabId: "t1",
+				tabs: [{ id: "t1", url: "https://cloud-signed-in.example.com/", title: "Signed in", active: true }],
+				change: {
+					kind: "closed",
+					tabId: "t2",
+					tab: { id: "t2", url: "https://closed.example.com/", title: "Closed", active: false },
+				},
+			});
+		});
+		expect(result.current.closedTabs).toHaveLength(1);
+
+		rerender({ cloudAgentBrowser: undefined, sessionEnded: false });
+		rerender({ cloudAgentBrowser: undefined, sessionEnded: true });
+		await waitFor(() => expect(bridge.destroy).toHaveBeenCalledWith("42:cloud-1"));
+		await waitFor(() => expect(result.current.navState.url).toBe(""));
+		expect(result.current.closedTabs).toEqual([]);
+		unmount();
+	});
+
+	it("retries pending remote Temporary cleanup on return after switching away mid-lookup, while preserving post-cleanup browsing", async () => {
+		const bridge = setupBridge();
+		let tempInstance = 1;
+		let resolvePendingProfile: ((value: import("../../shared/browser-profiles").BrowserProfileViewState) => void) | undefined;
+		let deferProfileLookup = false;
+		const urlsBySession = new Map<string, string>([
+			["remote:box-a:ao-temp", "https://signed-in.example.com/"],
+			["sess-other", "https://other.example.com/"],
+		]);
+		bridge.ensure.mockImplementation(async (sessionId: string) => ({
+			viewId: `42:${sessionId}`,
+			instanceId: sessionId === "remote:box-a:ao-temp" ? tempInstance : 99,
+			url: urlsBySession.get(sessionId) ?? "",
+			title: "",
+			canGoBack: false,
+			canGoForward: false,
+			isLoading: false,
+		}));
+		bridge.destroy.mockImplementation((viewId: string) => {
+			if (viewId === "42:remote:box-a:ao-temp") {
+				tempInstance += 1;
+				urlsBySession.set("remote:box-a:ao-temp", "");
+			}
+		});
+		bridge.navigate.mockImplementation(async ({ viewId, url }) => {
+			const sid = viewId.replace(/^42:/, "");
+			urlsBySession.set(sid, url);
+			return { ...bridge.stateFor(viewId), url };
+		});
+		bridge.getProfile.mockImplementation((viewId: string) => {
+			if (viewId === "42:remote:box-a:ao-temp" && deferProfileLookup) {
+				deferProfileLookup = false;
+				return new Promise((resolve) => {
+					resolvePendingProfile = resolve;
+				});
+			}
+			return Promise.resolve({ viewId, profileId: null, temporary: true });
+		});
+
+		const tempOrigin = { hostId: "box-a", sessionId: "ao-temp", proxyBase: "http://127.0.0.1:4000/token" };
+		const { rerender, result } = renderHook(
+			({ sessionId, origin, sessionEnded }) =>
+				useBrowserView({
+					sessionId,
+					origin,
+					active: true,
+					poppedOut: false,
+					previewUnavailable: sessionEnded,
+					sessionEnded,
+				}),
+			{
+				initialProps: {
+					sessionId: "remote:box-a:ao-temp",
+					origin: tempOrigin as typeof tempOrigin | undefined,
+					sessionEnded: false,
+				},
+			},
+		);
+		await waitFor(() => expect(result.current.navState.url).toBe("https://signed-in.example.com/"));
+
+		deferProfileLookup = true;
+		rerender({ sessionId: "remote:box-a:ao-temp", origin: tempOrigin, sessionEnded: true });
+		await waitFor(() => expect(resolvePendingProfile).toBeDefined());
+
+		rerender({ sessionId: "sess-other", origin: undefined, sessionEnded: false });
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-other"));
+		resolvePendingProfile?.({ viewId: "42:remote:box-a:ao-temp", profileId: null, temporary: true });
+		await Promise.resolve();
+		expect(bridge.destroy).not.toHaveBeenCalled();
+
+		rerender({ sessionId: "remote:box-a:ao-temp", origin: tempOrigin, sessionEnded: true });
+		await waitFor(() => expect(bridge.destroy).toHaveBeenCalledWith("42:remote:box-a:ao-temp"));
+		await waitFor(() => expect(result.current.navState.url).toBe(""));
+
+		await act(async () => {
+			await result.current.navigate("https://after-cleanup.example.com/");
+		});
+		bridge.destroy.mockClear();
+
+		rerender({ sessionId: "sess-other", origin: undefined, sessionEnded: false });
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-other"));
+
+		rerender({ sessionId: "remote:box-a:ao-temp", origin: tempOrigin, sessionEnded: true });
+		await waitFor(() => expect(result.current.navState.url).toBe("https://after-cleanup.example.com/"));
+		expect(bridge.destroy).not.toHaveBeenCalled();
+	});
+
 	it("preserves manual navigation after a local artifact when the native target survives termination, and replays only when recreated", async () => {
 		const bridge = setupBridge();
 		const artifactUrl = "http://127.0.0.1:3001/api/v1/sessions/sess-1/artifacts/report.html";

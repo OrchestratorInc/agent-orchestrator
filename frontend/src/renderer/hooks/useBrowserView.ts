@@ -70,6 +70,8 @@ type UseBrowserViewOptions = {
 	origin?: { hostId: string; sessionId: string; proxyBase: string };
 	/** A cloud session, whose agent browser the control plane serves. */
 	cloudAgentBrowser?: { baseUrl: string; orgId: string; sessionId: string };
+	/** True when this session runs on Cloud, even while Cloud readiness is offline. */
+	isCloudSession?: boolean;
 	active: boolean;
 	poppedOut: boolean;
 	/**
@@ -205,9 +207,13 @@ type CachedNativeView = {
 	tabsState: BrowserTabsState;
 };
 const nativeViewBySession = new Map<string, CachedNativeView>();
+const remoteOrCloudSessions = new Set<string>();
+const pendingTemporaryCleanupSessions = new Set<string>();
 
 export function resetNativeViewCacheForTest(): void {
 	nativeViewBySession.clear();
+	remoteOrCloudSessions.clear();
+	pendingTemporaryCleanupSessions.clear();
 }
 
 // Main reports every view's navigation and tabs, including sessions that are
@@ -348,6 +354,7 @@ export function useBrowserView({
 	sessionId,
 	origin,
 	cloudAgentBrowser,
+	isCloudSession,
 	active,
 	poppedOut,
 	previewUnavailable,
@@ -356,8 +363,11 @@ export function useBrowserView({
 	previewUrl,
 	previewRevision,
 }: UseBrowserViewOptions): BrowserViewModel {
-	const isRemoteOrCloudRef = useRef(Boolean(origin || cloudAgentBrowser));
-	isRemoteOrCloudRef.current = Boolean(origin || cloudAgentBrowser);
+	if (origin || cloudAgentBrowser || isCloudSession) {
+		remoteOrCloudSessions.add(sessionId);
+	}
+	const isRemoteOrCloudRef = useRef(Boolean(origin || cloudAgentBrowser || isCloudSession || remoteOrCloudSessions.has(sessionId)));
+	isRemoteOrCloudRef.current = Boolean(origin || cloudAgentBrowser || isCloudSession || remoteOrCloudSessions.has(sessionId));
 	const lifecycleRef = useRef({ sessionId, sessionEnded: Boolean(sessionEnded) });
 	lifecycleRef.current = { sessionId, sessionEnded: Boolean(sessionEnded) };
 	const transientClosedRef = useRef(false);
@@ -650,12 +660,18 @@ export function useBrowserView({
 			}
 			let activeState = state;
 			let initialProfile: BrowserProfileViewState | undefined;
-			if (cached?.sessionEnded === false && lifecycleRef.current.sessionEnded && isRemoteOrCloudRef.current) {
+			const needsTemporaryCleanup =
+				lifecycleRef.current.sessionEnded &&
+				isRemoteOrCloudRef.current &&
+				(cached?.sessionEnded === false || pendingTemporaryCleanupSessions.has(sessionId));
+			if (needsTemporaryCleanup) {
+				pendingTemporaryCleanupSessions.add(sessionId);
 				initialProfile = await window.ao?.browser.getProfile(state.viewId).catch(() => undefined);
 				if (disposed) return;
 				if (initialProfile?.temporary) {
 					sendHiddenBounds(state.viewId);
 					window.ao?.browser.destroy(state.viewId);
+					pendingTemporaryCleanupSessions.delete(sessionId);
 					consumedPreviewTriggers.delete(sessionId);
 					previewTriggerRef.current = null;
 					closedTabsBySession.delete(sessionId);
@@ -665,6 +681,8 @@ export function useBrowserView({
 					if (!fresh || disposed) return;
 					activeState = fresh;
 					initialProfile = undefined;
+				} else if (initialProfile) {
+					pendingTemporaryCleanupSessions.delete(sessionId);
 				}
 			}
 			const recreatedWhileAway =
@@ -748,6 +766,7 @@ export function useBrowserView({
 		prevLifecycleRef.current = { sessionId, sessionEnded: endedNow };
 		if (prev.sessionId !== sessionId || prev.sessionEnded === endedNow) return;
 		if (!endedNow) {
+			pendingTemporaryCleanupSessions.delete(sessionId);
 			const prevTrigger = previewTriggerRef.current ?? consumedPreviewTriggers.get(sessionId) ?? null;
 			if (prevTrigger) {
 				const carried = { ...prevTrigger, sessionEnded: false };
@@ -771,6 +790,9 @@ export function useBrowserView({
 		let cancelled = false;
 		const prevViewId = viewIdRef.current;
 		const prevInstanceId = viewInstanceIdRef.current;
+		if (isRemoteOrCloudRef.current) {
+			pendingTemporaryCleanupSessions.add(sessionId);
+		}
 		void window.ao?.browser.ensure(sessionId, false).then(async (state) => {
 			if (cancelled || lifecycleRef.current.sessionId !== sessionId) return;
 			const initialProfile = await window.ao?.browser.getProfile(state.viewId).catch(() => undefined);
@@ -778,6 +800,7 @@ export function useBrowserView({
 			if (isRemoteOrCloudRef.current && initialProfile?.temporary) {
 				sendHiddenBounds(state.viewId);
 				window.ao?.browser.destroy(state.viewId);
+				pendingTemporaryCleanupSessions.delete(sessionId);
 				consumedPreviewTriggers.delete(sessionId);
 				previewTriggerRef.current = null;
 				closedTabsBySession.delete(sessionId);
@@ -808,6 +831,9 @@ export function useBrowserView({
 				setLifecycleSync({ sessionId, sessionEnded: true });
 				scheduleSettleMeasure();
 				return;
+			}
+			if (initialProfile) {
+				pendingTemporaryCleanupSessions.delete(sessionId);
 			}
 			viewIdRef.current = state.viewId;
 			viewInstanceIdRef.current = state.instanceId;
@@ -888,7 +914,7 @@ export function useBrowserView({
 		nativeViewBySession.set(sessionId, {
 			viewId,
 			instanceId: viewInstanceIdRef.current,
-			sessionEnded: Boolean(sessionEnded),
+			sessionEnded: Boolean(sessionEnded) && !pendingTemporaryCleanupSessions.has(sessionId),
 			navState,
 			tabsState,
 		});
