@@ -1305,14 +1305,12 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 	var devices []ports.DeviceInfo
 	var listGen uint64
 	hasNamedWithoutPlatform := req.DeviceID != "" && req.Platform == ""
-	shouldList := availability(in.Local, platform).Available
+	projectPlatformAvailable := availability(in.Local, platform).Available
+	shouldList := projectPlatformAvailable
 	if !shouldList && hasNamedWithoutPlatform {
-		for _, a := range in.Local {
-			if a.Available {
-				shouldList = true
-				break
-			}
-		}
+		shouldList = slices.ContainsFunc(in.Local, func(a ports.DevicePlatformAvailability) bool {
+			return a.Available
+		})
 	}
 	if shouldList {
 		s.mu.Lock()
@@ -1326,7 +1324,13 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 		s.mu.Lock()
 		s.forgetStoppedLocked(devices, listGen)
 		s.forgetRebootedLocked(devices, listGen)
-		if candidate, err := s.pickLocked(devices, platform, req.Platform, req.DeviceID, id); err == nil {
+		candidate, err := s.pickLocked(devices, platform, req.Platform, req.DeviceID, id)
+		if err != nil {
+			if !projectPlatformAvailable {
+				s.mu.Unlock()
+				return Lease{}, err
+			}
+		} else {
 			if hasNamedWithoutPlatform && candidate.Platform != "" {
 				platform = candidate.Platform
 				in.Requested = candidate.Platform
