@@ -279,7 +279,7 @@ export async function saveSpawnDraft(draft: SpawnDraft, now = Date.now()): Promi
 			// never leaves a file under the name a draft points at.
 			const partial = new File(dir, `${name}.partial`);
 			if (partial.exists) partial.delete();
-			partial.write(attachment.data, { encoding: "base64" });
+			partial.writeSync(attachment.data, { encoding: "base64" });
 			partial.rename(name);
 		}
 		return { name: attachment.name, mimeType: attachment.mimeType, bytes: attachment.bytes, file: name, image: Boolean(attachment.previewUri) };

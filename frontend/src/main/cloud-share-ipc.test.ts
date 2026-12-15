@@ -10,7 +10,8 @@ vi.mock("./cloud-auth", () => ({ getCloudAccessToken: vi.fn(async () => "token-1
 
 import { CLOUD_SHARE_PROGRESS_CHANNEL } from "../shared/cloud-share";
 import { registerCloudShareIpc } from "./cloud-share-ipc";
-import { ShareLinkRecords, artifactRecordKey, shareRecordKey } from "./cloud-share-links";
+import { artifactRecordKey, shareRecordKey } from "./cloud-share-links";
+import { FileShareLinkRecords } from "./test-fixtures/share-link-records";
 
 // Built at runtime so the repository's secret scanner does not flag the fixture.
 const SHARE_ID = "0b6e7a3c-2f4d-4a51-9c8e-1d2f3a4b5c6d";
@@ -45,7 +46,7 @@ function setup(options: { token?: string | null; finalizeStatus?: number; finali
 	const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
 	const requests: string[] = [];
 	const bodies = new Map<string, unknown>();
-	const records = new ShareLinkRecords(path.join(dataDir, "share-links.json"));
+	const records = new FileShareLinkRecords(path.join(dataDir, "share-links.json"));
 	const sent: unknown[] = [];
 	const authorizations: Array<string | null> = [];
 	const sender = { id: 7, isDestroyed: () => false, send: vi.fn((channel: string, value: unknown) => channel === CLOUD_SHARE_PROGRESS_CHANNEL && sent.push(value)) };
@@ -225,8 +226,7 @@ describe("cloudShare IPC", () => {
 		await expect(invoke("cloudShare:inspect", file)).resolves.not.toHaveProperty("shareId");
 		await publish();
 		await expect(invoke("cloudShare:inspect", file)).resolves.toMatchObject({ shareId: SHARE_ID });
-		// The record survives a restart: a new store reads it back from disk.
-		const reopened = new ShareLinkRecords(path.join(dataDir, "share-links.json"));
+		const reopened = new FileShareLinkRecords(path.join(dataDir, "share-links.json"));
 		await expect(reopened.get(shareRecordKey("https://cp.test", "sess-1", "docs/report.html"))).resolves.toBe(SHARE_ID);
 		// Another control plane's record is a different file.
 		await expect(invoke("cloudShare:inspect", { ...file, baseUrl: "https://other.test" })).resolves.not.toHaveProperty("shareId");

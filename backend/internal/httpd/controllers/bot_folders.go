@@ -4,14 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	botsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/bot"
@@ -286,48 +284,18 @@ func botFolderResponse(facts botsvc.FolderFacts) BotFolderResponse {
 	}
 }
 
-// botFolderAPIError maps folder errors to API errors. A refusal that depends
-// on what the folder is carries the folder, so the picker can show why.
+// botFolderAPIError maps folder errors to API errors, under the bot routes'
+// BOT_FOLDER_* and BOT_REPO_* codes. A refusal that depends on what the
+// folder is carries the folder, so the picker can show why.
 func botFolderAPIError(err error, facts botsvc.FolderFacts) error {
 	var details map[string]any
 	if facts.Path != "" {
 		details = map[string]any{"folder": botFolderResponse(facts)}
 	}
-	var secrets *botsvc.RepoSecretsError
-	if errors.As(err, &secrets) {
-		return apierr.Conflict("BOT_REPO_HAS_SECRETS", err.Error(), map[string]any{"files": secrets.Files})
-	}
-	switch {
-	case errors.Is(err, botsvc.ErrFolderTooLarge):
-		return apierr.Invalid("BOT_FOLDER_TOO_LARGE", err.Error(), nil)
-	case errors.Is(err, botsvc.ErrFolderNeedsConfirm):
-		return apierr.Conflict("BOT_FOLDER_NEEDS_CONFIRM", err.Error(), details)
-	case errors.Is(err, botsvc.ErrFolderHasGitignore):
-		return apierr.Conflict("BOT_FOLDER_HAS_GITIGNORE", err.Error(), details)
-	case errors.Is(err, botsvc.ErrFolderNestedRepos):
-		return apierr.Conflict("BOT_FOLDER_NESTED_REPOS", err.Error(), details)
-	case errors.Is(err, botsvc.ErrFolderNotInitable):
-		return apierr.Conflict("BOT_FOLDER_NOT_INITABLE", err.Error(), details)
-	case errors.Is(err, botsvc.ErrRemoteExists):
-		return apierr.Conflict("BOT_FOLDER_REMOTE_EXISTS", err.Error(), details)
-	case errors.Is(err, botsvc.ErrRemoteNeedsCommit):
-		return apierr.Conflict("BOT_FOLDER_NOT_A_REPO", err.Error(), details)
-	case errors.Is(err, botsvc.ErrFolderUnsafe):
-		return apierr.Invalid("BOT_FOLDER_UNSAFE", err.Error(), nil)
-	case errors.Is(err, botsvc.ErrFolderNotReadable):
-		return apierr.Invalid("BOT_FOLDER_NOT_READABLE", botsvc.ErrFolderNotReadable.Error(), nil)
-	case errors.Is(err, botsvc.ErrRepoOptionInvalid):
-		return apierr.Invalid("BOT_REPO_OPTION_INVALID", err.Error(), nil)
-	case errors.Is(err, botsvc.ErrRemoteInvalid):
-		return apierr.Invalid("BOT_FOLDER_REMOTE_INVALID", err.Error(), nil)
-	case errors.Is(err, botsvc.ErrRemoteCreateFailed):
-		return apierr.Invalid("BOT_FOLDER_REMOTE_CREATE_FAILED", err.Error(), nil)
-	case errors.Is(err, botsvc.ErrRemotePushFailed):
-		return apierr.Invalid("BOT_FOLDER_REMOTE_PUSH_FAILED", err.Error(), details)
-	case errors.Is(err, fs.ErrNotExist):
-		return apierr.Invalid("BOT_FOLDER_NOT_FOUND", "folder not found", nil)
-	case errors.Is(err, botsvc.ErrFolderPath):
-		return apierr.Invalid("BOT_FOLDER_INVALID", err.Error(), nil)
-	}
-	return err
+	return folderSetupAPIError(err, details, func(code string) string {
+		if rest, ok := strings.CutPrefix(code, "REPO_SETUP_"); ok {
+			return "BOT_REPO_" + rest
+		}
+		return strings.Replace(code, "REPO_FOLDER_", "BOT_FOLDER_", 1)
+	})
 }

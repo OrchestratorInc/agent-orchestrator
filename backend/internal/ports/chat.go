@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -554,6 +555,9 @@ type ChatUserMessage struct {
 	// Settings are the per-turn provider choices for this message. Zero means the
 	// conversation's own defaults.
 	Settings ChatTurnSettings
+	// Parked queues the message without starting a turn: it waits for the user's
+	// next message or Service.ReleaseQueued (see ports.WithParked).
+	Parked bool
 	// Continuation marks the user's one-click "continue" after stopping a turn,
 	// so the timeline can show a marker instead of a message bubble.
 	Continuation bool
@@ -1231,6 +1235,8 @@ const (
 type chatProviderFailure struct {
 	message string
 	cause   error
+	// pcs is where the adapter built the failure, for crash reports.
+	pcs []uintptr
 }
 
 // NewChatProviderFailure preserves provider prose as opaque display text. An
@@ -1251,11 +1257,14 @@ func NewChatProviderFailure(title, detail string, cause error) error {
 	if detail != "" {
 		title += "\n\n" + detail
 	}
-	return &chatProviderFailure{message: title, cause: cause}
+	pcs := make([]uintptr, 64)
+	pcs = pcs[:runtime.Callers(2, pcs)]
+	return &chatProviderFailure{message: title, cause: cause, pcs: pcs}
 }
 
-func (f *chatProviderFailure) Error() string { return f.message }
-func (f *chatProviderFailure) Unwrap() error { return f.cause }
+func (f *chatProviderFailure) Error() string         { return f.message }
+func (f *chatProviderFailure) Unwrap() error         { return f.cause }
+func (f *chatProviderFailure) StackTrace() []uintptr { return append([]uintptr(nil), f.pcs...) }
 
 // ChatEvent is one normalized observation from the provider.
 //
