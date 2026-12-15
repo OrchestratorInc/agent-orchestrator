@@ -6014,6 +6014,28 @@ func (q *Queries) SetConversationTurnPlanSuperseded(ctx context.Context, arg Set
 	return err
 }
 
+const setConversationTurnUsageLimitReset = `-- name: SetConversationTurnUsageLimitReset :execrows
+UPDATE conversation_turns
+SET usage_limit_resets_at = ?1
+WHERE id = ?2 AND conversation_id = ?3
+  AND state = 'failed' AND rolled_back_at IS NULL
+  AND usage_limit_resets_at IS NULL
+`
+
+type SetConversationTurnUsageLimitResetParams struct {
+	ResetsAt       sql.NullTime
+	ID             string
+	ConversationID string
+}
+
+func (q *Queries) SetConversationTurnUsageLimitReset(ctx context.Context, arg SetConversationTurnUsageLimitResetParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setConversationTurnUsageLimitReset, arg.ResetsAt, arg.ID, arg.ConversationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setQueuedConversationTurnProviderSwitch = `-- name: SetQueuedConversationTurnProviderSwitch :exec
 UPDATE conversation_turns
 SET provider_switch_json = ?1

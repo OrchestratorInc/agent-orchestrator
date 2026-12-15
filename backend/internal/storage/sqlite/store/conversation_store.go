@@ -4251,6 +4251,36 @@ func (s *Store) PostponeTurnAutoResume(ctx context.Context, conversationID, turn
 	return n > 0, nil
 }
 
+// SetTurnUsageLimitReset records a reset time on a failed turn whose reset is still unknown.
+func (s *Store) SetTurnUsageLimitReset(ctx context.Context, conversationID, turnID string, resetAt time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	turn, err := s.qw.SelectConversationTurnByID(ctx, turnID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Errorf("read turn usage-limit reset: %w", err)
+	}
+	if turn.ConversationID != conversationID || turn.State != domain.TurnStateFailed || turn.RolledBackAt.Valid || turn.UsageLimitResetsAt.Valid {
+		return false, nil
+	}
+	changed, err := sessionAgentAccountChangedSince(ctx, s.qw, turn.HandledBySessionID, turn.RequestedAt)
+	if err != nil {
+		return false, errors.Errorf("read turn account binding: %w", err)
+	}
+	if changed {
+		return false, ports.ErrAgentAccountChanged
+	}
+	n, err := s.qw.SetConversationTurnUsageLimitReset(ctx, gen.SetConversationTurnUsageLimitResetParams{
+		ID: turnID, ConversationID: conversationID, ResetsAt: timeToNullTime(resetAt),
+	})
+	if err != nil {
+		return false, errors.Errorf("set turn usage-limit reset: %w", err)
+	}
+	return n > 0, nil
+}
+
 // AutoResumeTurns reads durable intent and deadlines so a sweep can skip future
 // turns cheaply and validate their eligibility when due.
 func (s *Store) AutoResumeTurns(ctx context.Context) ([]domain.ConversationTurn, error) {
