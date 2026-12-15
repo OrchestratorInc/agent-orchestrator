@@ -4,6 +4,7 @@ import { useReducedMotion } from "motion/react";
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
+	CalendarClock,
 	CheckWaves,
 	ChevronDown,
 	ChevronRight,
@@ -614,7 +615,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					<div className="flex flex-col gap-0.5" data-testid="quick-details-routines">
 						<QuickRow
 							arrow
-							icon={<Clock aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />}
+							icon={<CalendarClock aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />}
 							label={t("projectBots.routines.title")}
 							muted
 							onClick={() => jumpTo("summary")}
@@ -622,7 +623,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 						/>
 						{(routinesExpanded ? botRoutines : botRoutines.slice(0, BOT_ROUTINE_LIMIT)).map((routine) => (
 							<QuickRow
-								icon={<span aria-hidden="true" className="size-icon-sm shrink-0" />}
+								icon={<Clock aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 								key={routine.id}
 								label={routine.name}
 								meta={routine.scheduleText}
