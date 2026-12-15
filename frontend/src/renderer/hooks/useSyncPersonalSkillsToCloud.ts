@@ -68,7 +68,8 @@ export async function syncPersonalSkillsToCloud(deps: SkillSyncDeps, signal?: Ab
 		});
 		const sha256 = bundle.response.headers.get("X-AO-Skill-SHA256");
 		if (bundle.error || !(bundle.data instanceof ArrayBuffer) || !sha256) {
-			skipped.push({ folder: skill.folder, reason: "unreadable" });
+			const message = bundle.error ? bundle.error.message || "the skill could not be packed" : "the skill was packed without its hash";
+			skipped.push({ folder: skill.folder, reason: "unreadable", message });
 			continue;
 		}
 		try {
