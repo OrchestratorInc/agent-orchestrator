@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH, parseBrowserAnnotationMessage, utf8Length, type BrowserAnnotationContext } from "../../../shared/browser/browser-annotations";
-import { addPreviewComment, agentPageURL, previewCommentLabel, previewCommentMessages, previewCommentSummary, previewComments, removePreviewComments, removeSentPreviewComments, updatePreviewComment } from "./previewComments";
+import { addPreviewComment, agentPageURL, previewCommentLabel, previewCommentMarks, previewCommentMessages, previewCommentSummary, previewComments, removePreviewComments, removeSentPreviewComments, updatePreviewComment } from "./previewComments";
 
 function context(url: string, overrides: Partial<BrowserAnnotationContext> = {}): BrowserAnnotationContext {
 	return {
@@ -22,7 +22,7 @@ describe("previewCommentMessages", () => {
 		const key = "host|format";
 		const first = addPreviewComment(key, context("http://app/checkout"), "Make this green");
 		const second = addPreviewComment(key, context("http://app/checkout", { tag: "img", selector: "img.logo", visibleText: undefined }), "Logo is blurry");
-		const messages = previewCommentMessages(previewComments(key));
+		const messages = previewCommentMessages(previewComments(key)).messages;
 
 		expect(messages).toHaveLength(1);
 		expect(messages[0].comments).toEqual([first, second]);
@@ -43,7 +43,7 @@ describe("previewCommentMessages", () => {
 		const a = addPreviewComment(key, context("http://app/a"), "one");
 		const b = addPreviewComment(key, context("http://app/b"), "two");
 		const a2 = addPreviewComment(key, context("http://app/a"), "three");
-		const messages = previewCommentMessages(previewComments(key));
+		const messages = previewCommentMessages(previewComments(key)).messages;
 		expect(messages.map((message) => message.comments)).toEqual([[a, a2], [b]]);
 		expect(parseBrowserAnnotationMessage(messages[1].message)?.pageUrl).toBe("http://app/b");
 	});
@@ -52,7 +52,7 @@ describe("previewCommentMessages", () => {
 		const key = "host|long";
 		const long = (n: number) => addPreviewComment(key, context("http://app/", { selector: `div.card-${n}`, visibleText: "t".repeat(700) }), `${n} ${"c".repeat(1_390)}`);
 		const comments = [1, 2, 3, 4].map(long);
-		const messages = previewCommentMessages(comments);
+		const { messages } = previewCommentMessages(comments);
 		expect(messages.length).toBeGreaterThan(1);
 		expect(messages.flatMap((message) => message.comments)).toEqual(comments);
 		const items = messages.flatMap((message) => {
@@ -66,7 +66,7 @@ describe("previewCommentMessages", () => {
 	it("keeps every message within the daemon's byte limit for non-Latin text", () => {
 		const key = "host|bytes";
 		const comments = [1, 2, 3].map((n) => addPreviewComment(key, context("http://app/", { selector: `p.n${n}`, visibleText: "文".repeat(700) }), "评".repeat(450)));
-		const messages = previewCommentMessages(comments);
+		const { messages } = previewCommentMessages(comments);
 		expect(messages.flatMap((message) => message.comments)).toEqual(comments);
 		for (const { message } of messages) {
 			expect(utf8Length(message)).toBeLessThanOrEqual(MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH);
@@ -81,16 +81,39 @@ describe("previewCommentMessages", () => {
 		const anchor = addPreviewComment(key, context("http://app/#/settings"), "c");
 		const top = addPreviewComment(key, context("http://app/#top"), "d");
 		const plain = addPreviewComment(key, context("http://app/"), "e");
-		const messages = previewCommentMessages(previewComments(key));
+		const messages = previewCommentMessages(previewComments(key)).messages;
 		expect(messages.map((message) => message.comments)).toEqual([[settings, anchor], [profile], [top, plain]]);
 		expect(parseBrowserAnnotationMessage(messages[1].message)?.pageUrl).toBe("http://app/#/profile");
 	});
 
-	it("names the page by the app's own address", () => {
+	it("names the page by the app's own address, as it was when the comment was made", () => {
 		const key = "host|mapped";
-		addPreviewComment(key, context("http://10.0.0.5:3000/checkout?step=2#pay"), "x");
-		const [{ message }] = previewCommentMessages(previewComments(key), (viewed) => agentPageURL(viewed, { url: "http://10.0.0.5:3000/", source: "url", sourceUrl: "http://localhost:3000/" }));
+		const proxied = { url: "http://10.0.0.5:3000/", source: "url" as const, sourceUrl: "http://localhost:3000/" };
+		addPreviewComment(key, context("http://10.0.0.5:3000/checkout?step=2#pay"), "x", (page) => agentPageURL(page, proxied));
+		const [{ message }] = previewCommentMessages(previewComments(key)).messages;
 		expect(parseBrowserAnnotationMessage(message)?.pageUrl).toBe("http://localhost:3000/checkout?step=2");
+	});
+
+	it("keeps a comment that cannot fit whole instead of cutting it", () => {
+		const key = "host|toolong";
+		const page = `http://app/?q=${"界".repeat(600)}`;
+		const fits = addPreviewComment(key, context(page), "short");
+		const big = addPreviewComment(key, context(page, { selector: `div.${"界".repeat(150)}`, visibleText: "t".repeat(700) }), "评".repeat(470));
+		const { messages, tooLong } = previewCommentMessages(previewComments(key));
+		expect(tooLong).toEqual([big]);
+		expect(messages.map((message) => message.comments)).toEqual([[fits]]);
+	});
+});
+
+describe("previewCommentMarks", () => {
+	it("hands the page on screen only its own marks", () => {
+		const key = "host|marks";
+		addPreviewComment(key, context("http://app/a"), "one");
+		addPreviewComment(key, context("http://app/b"), "two");
+		addPreviewComment(key, context("http://app/a#top"), "three");
+		expect(previewCommentMarks(previewComments(key), "http://app/a").map((mark) => [mark.body, mark.number])).toEqual([["one", 1], ["three", 2]]);
+		expect(previewCommentMarks(previewComments(key), "https://elsewhere.example/")).toEqual([]);
+		expect(previewCommentMarks(previewComments(key), undefined)).toEqual([]);
 	});
 });
 
@@ -143,7 +166,7 @@ describe("previewCommentLabel", () => {
 });
 
 describe("previewCommentSummary", () => {
-	const comment = (url: string, body: string, title = "Checkout") => ({ id: body, context: context(url, { title }), body, createdAt: "" });
+	const comment = (url: string, body: string, title = "Checkout") => ({ id: body, context: context(url, { title }), body, pageURL: url.replace(/#(?!!?\/).*$/, ""), createdAt: "" });
 
 	it("numbers comments as their markers are, naming pages only when there are several", () => {
 		expect(previewCommentSummary([comment("http://app/", "Green"), comment("http://app/#top", "Bigger")])).toBe("1. Button · “Save”: Green\n2. Button · “Save”: Bigger");
@@ -152,7 +175,7 @@ describe("previewCommentSummary", () => {
 	});
 
 	it("names pages that share a title by their address", () => {
-		expect(previewCommentSummary([comment("http://app/a", "Green"), comment("http://app/b", "Bigger")], (url) => url.slice(11)))
-			.toBe("a\n1. Button · “Save”: Green\n\nb\n1. Button · “Save”: Bigger");
+		expect(previewCommentSummary([comment("http://app/a", "Green"), comment("http://app/b", "Bigger")]))
+			.toBe("http://app/a\n1. Button · “Save”: Green\n\nhttp://app/b\n1. Button · “Save”: Bigger");
 	});
 });

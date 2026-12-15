@@ -48,9 +48,23 @@ describe("annotateOverlayScript", () => {
 });
 
 describe("annotateSyncScript", () => {
+	const marks = [{ id: "c1", number: 1, url: "http://x/app?tab=1", selector: "a#home", body: "hi" }];
+	const run = (script: string, location: Record<string, string>) => {
+		const sync = vi.fn();
+		new Function("window", "location", script)({ __aoAnnotate: { sync } }, location);
+		return sync.mock.calls;
+	};
+
 	it("hands the overlay the screen's state", () => {
-		const script = annotateSyncScript({ enabled: true, marks: [{ id: "c1", number: 1, url: "http://x/", selector: "a#home", body: "hi" }] });
-		expect(script).toBe('window.__aoAnnotate && window.__aoAnnotate.sync({"enabled":true,"marks":[{"id":"c1","number":1,"url":"http://x/","selector":"a#home","body":"hi"}]}); true;');
+		expect(annotateSyncScript({ enabled: false, marks: [] })).toBe('window.__aoAnnotate && window.__aoAnnotate.sync({"enabled":false,"marks":[]}); true;');
+	});
+
+	it("gives marks only to the document they were made on", () => {
+		const script = annotateSyncScript({ enabled: true, marks }, "http://x/app?tab=1#/edit");
+		expect(run(script, { origin: "http://x", pathname: "/app", search: "?tab=1" })).toEqual([[{ enabled: true, marks }]]);
+		expect(run(script, { origin: "https://other.example", pathname: "/app", search: "?tab=1" })).toEqual([]);
+		expect(run(script, { origin: "http://x", pathname: "/elsewhere", search: "?tab=1" })).toEqual([]);
+		expect(annotateSyncScript({ enabled: true, marks }, undefined)).toContain('"marks":[]');
 	});
 });
 
