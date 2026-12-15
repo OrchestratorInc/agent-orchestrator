@@ -1632,6 +1632,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		ClaudeInChrome:     chromeStatus,
 		CDC:                store,
 		Events:             cdcPipe.Broadcaster,
+		TaskChanges:        chatSvc.SubscribeBackgroundTasks,
 		Activity:           hookActivity,
 		PRRefresh:          reviewRefresher,
 		CreatedPRs:         createdPRs,
