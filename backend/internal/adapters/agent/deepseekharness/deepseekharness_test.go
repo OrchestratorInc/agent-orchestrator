@@ -286,7 +286,6 @@ records:
 			want: ports.AgentAuthStatusUnknown,
 		},
 		{
-			// "Sign in with DeepSeek" stores a grant record, not an API key ref.
 			name: "account login grant",
 			store: `
 version: 1
@@ -343,6 +342,20 @@ records:
 			want: ports.AgentAuthStatusUnknown,
 		},
 		{
+			name: "account grant with a quoted document version",
+			store: `
+version: "1"
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: 1
+      token: tok-account
+      issuer: https://platform.deepseek.com
+`,
+			want: ports.AgentAuthStatusUnknown,
+		},
+		{
 			name: "account grant without payload version",
 			store: `
 version: 1
@@ -383,7 +396,6 @@ records:
 			want: ports.AgentAuthStatusUnknown,
 		},
 		{
-			// The device record shares the scope but is not a sign-in.
 			name: "account device record only",
 			store: `
 version: 1

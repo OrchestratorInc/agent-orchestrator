@@ -30,9 +30,6 @@ const credentialsPathEnv = "DSH_CREDENTIALS_PATH"
 // its own.
 const deepseekCredentialKey = "DEEPSEEK_API_KEY" //nolint:gosec // a credential's name, not a credential value
 
-// deepseekAccountRecordKey addresses the grant DeepSeek Harness stores when the
-// user signs in with a DeepSeek account instead of an API key. It names a store
-// entry and carries no secret.
 const deepseekAccountRecordKey = "deepseek-account-platform/default"
 
 // AuthStatus reports whether DeepSeek Harness has a DeepSeek credential. The
@@ -60,8 +57,6 @@ func deepseekLocalAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, 
 		return ports.AgentAuthStatusUnknown, false, err
 	}
 	status, ok, err := deepseekStoredAuthStatus(ctx)
-	// An account grant is only Configured; a DEEPSEEK_API_KEY in the
-	// environment is the stronger evidence, so it is checked before settling.
 	if err == nil && ok && status == ports.AgentAuthStatusAuthorized {
 		return status, true, nil
 	}
@@ -112,11 +107,9 @@ func deepseekCredentialsPath() (string, error) {
 // layout and a nested secret — because AO only decides whether to show the
 // setup action, and Harness owns the document's real validation.
 //
-// The DeepSeek account sign-in is the one scoped record AO reads: a `grant`
-// at `records: deepseek-account-platform/default` whose payload holds a token.
-// Any other scoped record carries no such ref, so a store holding only those
-// stays unknown rather than claiming a route AO cannot attribute to DeepSeek.
-// The method returned says which evidence was found.
+// A scoped record (`records: <scope>/<id>`) carries no such ref, so a store
+// holding only those stays unknown, except a valid DeepSeek account grant,
+// which is Configured with the account method.
 func deepseekCredentialsStatus(path string) (ports.AgentAuthStatus, domain.AgentAccountMethod, bool, error) {
 	data, err := os.ReadFile(path) //nolint:gosec // path is the Harness credential store, resolved above
 	if os.IsNotExist(err) {
@@ -135,9 +128,13 @@ func deepseekCredentialsStatus(path string) (ports.AgentAuthStatus, domain.Agent
 	if credentialEntryHasSecret(store, deepseekCredentialKey) {
 		return ports.AgentAuthStatusAuthorized, domain.AgentAccountMethodAPIKey, true, nil
 	}
-	if accountGrantHasToken(store) {
-		// A stored grant is local evidence only; the port reserves
-		// Authorized for a provider round-trip.
+	root, _ := store.(map[string]any)
+	records, _ := root["records"].(map[string]any)
+	record, _ := records[deepseekAccountRecordKey].(map[string]any)
+	payload, _ := record["payload"].(map[string]any)
+	issuer, _ := url.Parse(stringValue(payload["issuer"]))
+	if record["kind"] == "grant" && isNumberOne(root["version"]) && isNumberOne(payload["version"]) &&
+		issuer != nil && issuer.Scheme != "" && issuer.Host != "" && strings.TrimSpace(stringValue(payload["token"])) != "" {
 		return ports.AgentAuthStatusConfigured, domain.AgentAccountMethodAccount, true, nil
 	}
 	return ports.AgentAuthStatusUnknown, "", false, nil
@@ -166,39 +163,19 @@ func supportedStoreLayout(store any) bool {
 	}
 }
 
-// accountGrantHasToken reports whether the store holds a DeepSeek account
-// sign-in: a `grant` record at the account plugin's default key whose payload
-// carries a non-empty token. The sibling `device` record is only an install
-// identity, so it is not a sign-in.
-func accountGrantHasToken(store any) bool {
-	root, _ := store.(map[string]any)
-	records, _ := root["records"].(map[string]any)
-	record, _ := records[deepseekAccountRecordKey].(map[string]any)
-	if record["kind"] != "grant" {
-		return false
-	}
-	payload, _ := record["payload"].(map[string]any)
-	// Harness decodes the grant as {version: 1, token: non-empty, issuer: URL}
-	// and refuses anything else, so a grant that fails here is not a sign-in.
-	// The payload version must be the number 1; a quoted "1" fails z.literal(1).
-	switch version := payload["version"].(type) {
+func isNumberOne(v any) bool {
+	switch n := v.(type) {
 	case int:
-		if version != 1 {
-			return false
-		}
+		return n == 1
 	case float64:
-		if version != 1 {
-			return false
-		}
-	default:
-		return false
+		return n == 1
 	}
-	issuer, _ := payload["issuer"].(string)
-	if u, err := url.Parse(issuer); err != nil || u.Scheme == "" || u.Host == "" {
-		return false
-	}
-	token, _ := payload["token"].(string)
-	return strings.TrimSpace(token) != ""
+	return false
+}
+
+func stringValue(v any) string {
+	s, _ := v.(string)
+	return s
 }
 
 // credentialEntryHasSecret walks the store for the entry named key and reports
