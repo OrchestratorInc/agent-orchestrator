@@ -1989,7 +1989,7 @@ function isProbe(segment: Segment): boolean {
 
 type Heredoc = { delimiter: string; stripTabs: boolean };
 const HEREDOC_START = /(?<!<)<<(?!<)(-?)[ \t]*/y;
-const HEREDOC_PART = /\$'((?:\\.|[^'\\])*)'|'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)|\$(?!')|[^ \t|&;()<>"'\\$]+/y;
+const HEREDOC_PART = /\$'((?:\\.|[^'\\])*)'|'([^']*)'|\$?"((?:\\.|[^"\\])*)"|\\(.)|\$(?!['"])|[^ \t|&;()<>"'\\$]+/y;
 const ANSI_DELIMITER_PART = /\\(?:x([\da-fA-F]{1,2})|([0-7]{1,3})|(u[\da-fA-F]{1,4}|U[\da-fA-F]{1,8})|c(\\\\|.)|(.))|[^\\]+/g;
 
 const ANSI_ESCAPES: Record<string, string> = {
@@ -2089,8 +2089,11 @@ function scanLine(text: string, open: string | undefined) {
 			if (char === "'") quote = undefined;
 		} else if (char === "\\") {
 			i += 1;
-		} else if (quote === '"') {
-			if (char === '"') quote = undefined;
+		} else if (quote === '"' || quote === "$'") {
+			if (char === quote.at(-1)) quote = undefined;
+		} else if (char === "$" && text[i + 1] === "'") {
+			quote = "$'";
+			i += 1;
 		} else if (char === '"' || char === "'") {
 			quote = char;
 		} else if (char === "<") {
