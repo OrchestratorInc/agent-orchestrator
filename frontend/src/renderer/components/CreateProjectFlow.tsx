@@ -1675,7 +1675,9 @@ function CloudProjectCard({
 							options={(githubAppRepos.data ?? []).map((repo) => ({ value: repo.githubRepositoryId, label: repo.fullName, private: repo.isPrivate }))}
 							onChange={selectMainRepo}
 							action={{
-								label: t("createProject.connectMoreRepositories", { defaultValue: "Connect more repositories" }),
+								label: github.authorizationRequired
+									? t("createProject.authorizeGitHub", { defaultValue: "Authorize GitHub" })
+									: t("createProject.connectMoreRepositories", { defaultValue: "Connect more repositories" }),
 								disabled: isCreating || githubOAuthBusy,
 								onSelect: () => void connectGitHub(),
 							}}
@@ -1699,7 +1701,11 @@ function CloudProjectCard({
 								disabled={isCreating || githubOAuthBusy}
 								onClick={() => void connectGitHub()}
 							>
-								{t("createProject.reconnectGitHub", { defaultValue: "Reconnect GitHub" })}
+								{/* A connection whose GitHub authorization ended needs the
+								    person to authorize again, not to reinstall the App. */}
+								{github.authorizationRequired
+									? t("createProject.authorizeGitHub", { defaultValue: "Authorize GitHub" })
+									: t("createProject.reconnectGitHub", { defaultValue: "Reconnect GitHub" })}
 							</Button>
 						) : null}
 					</div>

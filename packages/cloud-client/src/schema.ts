@@ -7046,9 +7046,14 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+            /** @description Set when this user-scoped connection acts with the caller's GitHub authorization and they no longer have one: its repositories return once they authorize GitHub again, which startGitHubInstallation then offers. Absent otherwise. */
+            userAuthorizationRequired?: boolean;
         };
         GitHubInstallationStart: {
-            /** Format: uri */
+            /**
+             * Format: uri
+             * @description The GitHub page to open: installing the GitHub App, or GitHub's authorization page when one of the caller's connections has userAuthorizationRequired set.
+             */
             installationUrl: string;
             /** Format: date-time */
             expiresAt: string;
@@ -13222,7 +13227,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A short-lived GitHub App installation attempt. */
+            /** @description A short-lived GitHub App installation attempt, or, when one of the caller's connections needs their GitHub authorization again, a short-lived GitHub authorization attempt. */
             201: {
                 headers: {
                     [name: string]: unknown;

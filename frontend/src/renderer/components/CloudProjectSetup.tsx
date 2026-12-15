@@ -185,6 +185,8 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 	const { org } = useCloudOrg();
 	const queryClient = useQueryClient();
 	const [busy, setBusy] = useState(false);
+	// The running connect flow is GitHub's authorization page, not the install.
+	const [authorizing, setAuthorizing] = useState(false);
 	const [error, setErrorText] = useState<string | null>(null);
 	const [errorDetail, setErrorDetail] = useState<string | undefined>(undefined);
 	const setError = useCallback((next: string | null) => {
@@ -224,9 +226,19 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 	const appRepositorySyncFailed = activeInstallations.some(
 		(installation) => installation.syncStatus === "retry" || installation.syncStatus === "failed",
 	);
+	// Connections whose repositories wait on the person authorizing GitHub
+	// again: the control plane revoked them when the authorization ended, and
+	// the connect flow opens GitHub's authorization page instead of the install.
+	const installationsAwaitingAuthorization = activeInstallations.filter(
+		(installation) => installation.userAuthorizationRequired === true,
+	);
+	const authorizationRequired = installationsAwaitingAuthorization.length > 0;
+	const authorizationAccounts = installationsAwaitingAuthorization.map((installation) => installation.accountLogin).join(", ");
+	// A connection whose authorization returns gets its repositories back, so
+	// it counts as a change that refetches them.
 	const readyInstallationKey = activeInstallations
 		.filter((installation) => installation.syncStatus === "ready")
-		.map((installation) => installation.id)
+		.map((installation) => (installation.userAuthorizationRequired === true ? `${installation.id}!` : installation.id))
 		.sort()
 		.join(":");
 
@@ -255,6 +267,16 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 			const previousUpdatedAtByID = new Map(
 				installationsBeforeConnect.map((installation) => [installation.id, installation.updatedAt]),
 			);
+			// Connections waiting on the person's GitHub authorization: the control
+			// plane then opens GitHub's authorization page, and the flow is done once
+			// they authorized again. updatedAt alone would not tell: a background
+			// re-sync moves it too.
+			const awaitingAuthorization = new Set(
+				installationsBeforeConnect
+					.filter((installation) => installation.status === "active" && installation.userAuthorizationRequired === true)
+					.map((installation) => installation.id),
+			);
+			setAuthorizing(awaitingAuthorization.size > 0);
 			const { installationUrl } = await client.startGitHubInstallation(org.id, { signal: abort.signal });
 			await aoBridge.app.openExternal(installationUrl);
 			// Poll for the installation the CP records once the user finishes in the
@@ -267,7 +289,9 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 				connectedInstallation = installations.find(
 					(installation) =>
 						installation.status === "active" &&
-						previousUpdatedAtByID.get(installation.id) !== installation.updatedAt,
+						(awaitingAuthorization.size > 0
+							? awaitingAuthorization.has(installation.id) && installation.userAuthorizationRequired !== true
+							: previousUpdatedAtByID.get(installation.id) !== installation.updatedAt),
 				);
 				if (connectedInstallation !== undefined) break;
 				if (Date.now() > deadline) {
@@ -312,6 +336,7 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 			}
 			if (connectAbortRef.current === abort) connectAbortRef.current = null;
 			setBusy(false);
+			setAuthorizing(false);
 		}
 	};
 
@@ -339,6 +364,7 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 		connectAbortRef.current?.abort();
 		connectAbortRef.current = null;
 		setBusy(false);
+		setAuthorizing(false);
 	};
 
 	return {
@@ -350,6 +376,12 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 		allActiveInstallationsReady,
 		appRepositorySyncFailed,
 		noRepositoriesShared,
+		/** One of the org's connections waits on the person authorizing GitHub again. */
+		authorizationRequired,
+		/** The GitHub accounts of those connections, for the hint. */
+		authorizationAccounts,
+		/** The running connect flow is GitHub's authorization page. */
+		authorizing,
 		repositories,
 		busy,
 		error,
@@ -378,12 +410,21 @@ export function CloudGitHubConnectCard({ connection, disabled }: { connection: C
 				<span className="block text-body font-medium text-foreground">
 					{connection.busy
 						? t("createProject.githubWaiting", { defaultValue: "Waiting for GitHub..." })
-						: t("createProject.connectRepository", { defaultValue: "Connect repository" })}
+						: connection.authorizationRequired
+							? t("createProject.authorizeGitHub", { defaultValue: "Authorize GitHub" })
+							: t("createProject.connectRepository", { defaultValue: "Connect repository" })}
 				</span>
 				<span className="mt-0.5 block text-label leading-5 text-muted-foreground">
 					{connection.busy
-						? t("createProject.githubCompleteInBrowser", { defaultValue: "Install the app on your repositories in the browser, then return here." })
-						: t("createProject.connectRepositoryHint", { defaultValue: "Choose the GitHub repositories Orchestrator can work on" })}
+						? connection.authorizing
+							? t("createProject.githubAuthorizeInBrowser", { defaultValue: "Authorize GitHub in the browser, then return here." })
+							: t("createProject.githubCompleteInBrowser", { defaultValue: "Install the app on your repositories in the browser, then return here." })
+						: connection.authorizationRequired
+							? t("createProject.authorizeGitHubHint", {
+									accounts: connection.authorizationAccounts,
+									defaultValue: "Your GitHub authorization for {{accounts}} ended. Authorize GitHub again to see its repositories.",
+								})
+							: t("createProject.connectRepositoryHint", { defaultValue: "Choose the GitHub repositories Orchestrator can work on" })}
 				</span>
 			</span>
 			{connection.busy && (
@@ -396,15 +437,17 @@ export function CloudGitHubConnectCard({ connection, disabled }: { connection: C
 /** While GitHub is open in the browser, a way out; then the repositories' sync state and errors. */
 export function CloudGitHubConnectionStatus({ connection }: { connection: CloudGitHubAppConnection }) {
 	const { t } = useTranslation();
-	const { appConnected, appRepositoriesReady, allActiveInstallationsReady, appRepositorySyncFailed, noRepositoriesShared, repositories, busy, error, errorDetail } = connection;
+	const { appConnected, appRepositoriesReady, allActiveInstallationsReady, appRepositorySyncFailed, noRepositoriesShared, authorizationRequired, authorizationAccounts, authorizing, repositories, busy, error, errorDetail } = connection;
 	return (
 		<>
 			{busy ? (
 				<div className="flex items-center justify-between gap-3 text-label leading-5 text-muted-foreground">
 					<span>
-						{appConnected
-							? t("createProject.githubCompleteInBrowser", { defaultValue: "Install the app on your repositories in the browser, then return here." })
-							: null}
+						{authorizing
+							? t("createProject.githubAuthorizeInBrowser", { defaultValue: "Authorize GitHub in the browser, then return here." })
+							: appConnected
+								? t("createProject.githubCompleteInBrowser", { defaultValue: "Install the app on your repositories in the browser, then return here." })
+								: null}
 					</span>
 					<Button
 						type="button"
@@ -416,6 +459,17 @@ export function CloudGitHubConnectionStatus({ connection }: { connection: CloudG
 						{t("createProject.cancel", { defaultValue: "Cancel" })}
 					</Button>
 				</div>
+			) : null}
+
+			{/* The picker shows the other connections' repositories: say why these
+			    are missing. With none at all, the connect card says it instead. */}
+			{authorizationRequired && !busy && !noRepositoriesShared ? (
+				<p className="text-label leading-5 text-muted-foreground">
+					{t("createProject.authorizeGitHubHint", {
+						accounts: authorizationAccounts,
+						defaultValue: "Your GitHub authorization for {{accounts}} ended. Authorize GitHub again to see its repositories.",
+					})}
+				</p>
 			) : null}
 
 			{appConnected ? (

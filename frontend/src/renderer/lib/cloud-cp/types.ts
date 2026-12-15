@@ -2675,6 +2675,12 @@ export interface CloudCpGitHubInstallation {
 	lastError?: string;
 	createdAt: string;
 	updatedAt: string;
+	/**
+	 * This connection acts with the signed-in person's GitHub authorization,
+	 * which they no longer have: its repositories return once they authorize
+	 * GitHub again (the connect flow then opens GitHub's authorization page).
+	 */
+	userAuthorizationRequired?: boolean;
 }
 
 /** GET /orgs/{orgId}/github/installations */

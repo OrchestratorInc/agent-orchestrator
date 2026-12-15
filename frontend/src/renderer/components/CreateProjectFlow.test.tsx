@@ -2734,6 +2734,81 @@ describe("CreateProjectFlow project import validation", () => {
 		await waitFor(() => expect(bridgeMocks.openExternal).toHaveBeenCalledWith("https://github.com/apps/ao/installations/new"));
 	});
 
+	it("asks to authorize GitHub again, beside the other repositories, when a connection's authorization ended", async () => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.sessionStatus = "authenticated";
+		const personal = {
+			id: "inst-1", githubInstallationId: "100", accountLogin: "acme", accountType: "User",
+			status: "active", repositorySelection: "all", syncStatus: "ready", createdAt: "", updatedAt: "",
+		};
+		const team = {
+			id: "inst-2", githubInstallationId: "200", accountLogin: "OrchestratorInc", accountType: "Organization",
+			status: "active", repositorySelection: "all", syncStatus: "ready", createdAt: "", updatedAt: "",
+			userAuthorizationRequired: true,
+		};
+		// A background re-sync moves the personal connection's updatedAt on every
+		// read, which must not end the flow; the team connection's authorization
+		// returns on the third read after the browser opened.
+		let reads = 0;
+		let readsAfterBrowser = -1;
+		cloudMocks.listGitHubInstallations.mockImplementation(async () => {
+			reads += 1;
+			if (readsAfterBrowser >= 0) readsAfterBrowser += 1;
+			const authorized = readsAfterBrowser >= 3;
+			return {
+				installations: [
+					{ ...personal, updatedAt: String(reads) },
+					authorized ? { ...team, userAuthorizationRequired: undefined, updatedAt: String(reads) } : team,
+				],
+			};
+		});
+		cloudMocks.listGitHubRepositories.mockResolvedValue({
+			items: [{ githubRepositoryId: "repo-1", name: "app", fullName: "acme/app", htmlUrl: "https://github.com/acme/app",
+				defaultBranch: "main", visibility: "private", isPrivate: true, isArchived: false, isDisabled: false }],
+			page: { hasMore: false },
+		});
+		cloudMocks.startGitHubInstallation.mockResolvedValue({ installationUrl: "https://github.com/login/oauth/authorize?client_id=ao", expiresAt: "" });
+		bridgeMocks.openExternal.mockImplementation(async () => {
+			readsAfterBrowser = 0;
+		});
+		const user = userEvent.setup();
+		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+
+		const authorize = await screen.findByRole("button", { name: "Authorize GitHub" });
+		expect(screen.queryByRole("button", { name: "Reconnect GitHub" })).not.toBeInTheDocument();
+		expect(screen.getByText("Your GitHub authorization for OrchestratorInc ended. Authorize GitHub again to see its repositories.")).toBeInTheDocument();
+		expect(screen.getByRole("combobox", { name: "Select a repository" })).toBeInTheDocument();
+
+		await user.click(authorize);
+		await waitFor(() => expect(bridgeMocks.openExternal).toHaveBeenCalledWith("https://github.com/login/oauth/authorize?client_id=ao"));
+		expect(await screen.findByText("Authorize GitHub in the browser, then return here.")).toBeInTheDocument();
+		await waitFor(
+			() => expect(cloudMocks.syncGitHubInstallation).toHaveBeenCalledWith("org-1", "inst-2", expect.anything()),
+			{ timeout: 12_000 },
+		);
+		expect(cloudMocks.syncGitHubInstallation).not.toHaveBeenCalledWith("org-1", "inst-1", expect.anything());
+		expect(await screen.findByRole("button", { name: "Reconnect GitHub" }, { timeout: 4000 })).toBeInTheDocument();
+	}, 20_000);
+
+	it("turns the connect card into Authorize GitHub when the only connection waits on the authorization", async () => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.sessionStatus = "authenticated";
+		cloudMocks.listGitHubInstallations.mockResolvedValue({ installations: [{
+			id: "inst-2", githubInstallationId: "200", accountLogin: "OrchestratorInc", accountType: "Organization",
+			status: "active", repositorySelection: "all", syncStatus: "ready", createdAt: "", updatedAt: "",
+			userAuthorizationRequired: true,
+		}] });
+		const user = userEvent.setup();
+		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+
+		const card = await screen.findByRole("button", { name: /^Authorize GitHub/ });
+		expect(card).toHaveTextContent("Your GitHub authorization for OrchestratorInc ended. Authorize GitHub again to see its repositories.");
+		expect(screen.queryByRole("button", { name: /^Connect repository/ })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Reconnect GitHub" })).not.toBeInTheDocument();
+	});
+
 	it("shows repositories from every GitHub App page in the picker", async () => {
 		cloudMocks.cloudEnabled = true;
 		cloudMocks.sessionStatus = "authenticated";
