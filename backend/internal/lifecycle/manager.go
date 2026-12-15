@@ -1090,12 +1090,12 @@ retryProjection:
 			if parentEnd.held != "" {
 				ended := next
 				ended.Activity.LastActivityAt = parentEnd.heldAt
-				m.reportTurnEnd(ended, parentEnd.held, false)
+				m.reportTurnEndAndReply(ctx, ended, parentEnd.held, false)
 			}
 			if lateSignal && parentEnd.event != "" {
 				ended := next
 				ended.Activity.LastActivityAt = timeOr(s.Timestamp, now)
-				m.reportTurnEnd(ended, parentEnd.event, false)
+				m.reportTurnEndAndReply(ctx, ended, parentEnd.event, false)
 			}
 			return applied, false, err
 		}
@@ -1272,15 +1272,17 @@ retryProjection:
 			ender.SessionTurnEnded(next)
 		}
 	}
-	if agentReplied(prevState, next.Activity.State, s.Event, completedIdleTurn) {
+	// An agent that stops mid-turn to ask the person something has a reply
+	// waiting too; its turn end comes later.
+	if prevState == domain.ActivityActive && next.Activity.State.NeedsInput() {
 		m.recordReply(ctx, next.ID, next.Activity.LastActivityAt)
 	}
 	if next.Activity.State == domain.ActivityIdle && (prevState != domain.ActivityIdle || completedIdleTurn) {
 		switch {
 		case !parentEnd.reduced:
-			m.reportTurnEnd(next, s.Event, kimiChild.endsFailedTurn)
+			m.reportTurnEndAndReply(ctx, next, s.Event, kimiChild.endsFailedTurn)
 		case parentEnd.event != "":
-			m.reportTurnEnd(next, parentEnd.event, false)
+			m.reportTurnEndAndReply(ctx, next, parentEnd.event, false)
 		}
 	}
 	if died {
@@ -1297,22 +1299,6 @@ retryProjection:
 		}
 	}
 	return nil
-}
-
-// agentReplied reports a transition that ends a turn the agent ran: finished,
-// or stopped to wait on the person. Process exits, interrupts and AO's own
-// resets are not replies.
-func agentReplied(prev, next domain.ActivityState, event string, completedIdleTurn bool) bool {
-	if completedIdleTurn {
-		return true
-	}
-	if prev != domain.ActivityActive {
-		return false
-	}
-	if next == domain.ActivityIdle {
-		return event != "chat.interrupt.reconciled"
-	}
-	return next.NeedsInput()
 }
 
 type replyRecorder interface {

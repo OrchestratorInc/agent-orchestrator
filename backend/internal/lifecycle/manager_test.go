@@ -6076,6 +6076,8 @@ func TestReplyRecordedOnTurnEnd(t *testing.T) {
 		state domain.ActivityState
 	}{
 		{"stop", domain.ActivityIdle},
+		{"chat.turn.completed", domain.ActivityIdle},
+		{"chat.turn.failed", domain.ActivityIdle},
 		{"permission-request", domain.ActivityWaitingInput},
 	} {
 		t.Run(tc.event, func(t *testing.T) {
@@ -6106,6 +6108,9 @@ func TestReplyNotRecordedForNonTurnEnds(t *testing.T) {
 		{"idle repeat", domain.ActivityIdle, "session-start", domain.ActivityIdle},
 		{"agent exited", domain.ActivityActive, "process-exit", domain.ActivityExited},
 		{"interrupted", domain.ActivityActive, "chat.interrupt.reconciled", domain.ActivityIdle},
+		{"chat turn interrupted", domain.ActivityActive, "chat.turn.interrupted", domain.ActivityIdle},
+		{"terminal interrupt", domain.ActivityActive, "interrupt", domain.ActivityIdle},
+		{"provider settled", domain.ActivityActive, "chat.provider.idle", domain.ActivityIdle},
 		{"turn started", domain.ActivityIdle, "user-prompt-submit", domain.ActivityActive},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

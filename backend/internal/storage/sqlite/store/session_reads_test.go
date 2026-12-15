@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -100,5 +101,47 @@ func TestReadAtNeverMovesBackward(t *testing.T) {
 	state, _ := readState(t, s, id)
 	if !state.ReadAt.Equal(t2) || state.Unread() {
 		t.Fatalf("read position stays at the later read: %+v", state)
+	}
+}
+
+// A reply or a read is a session change every client hears about, with the
+// same payload a session update carries, so a refetch sees the new state.
+func TestReplyAndReadPublishSessionUpdated(t *testing.T) {
+	s, id := seedReadSession(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	for _, step := range []struct {
+		name  string
+		write func() error
+	}{
+		{"reply", func() error { return s.RecordSessionReply(ctx, id, at) }},
+		{"read", func() error { return s.MarkSessionRead(ctx, id, at) }},
+		{"unread", func() error { return s.MarkSessionUnread(ctx, id) }},
+	} {
+		base, err := s.LatestSeq(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := step.write(); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		got, err := s.EventsAfter(ctx, base, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0].Type != "session_updated" || got[0].SessionID != string(id) {
+			t.Fatalf("%s events = %+v, want one session_updated naming %s", step.name, got, id)
+		}
+		var payload struct {
+			ID           string `json:"id"`
+			Activity     string `json:"activity"`
+			IsTerminated *bool  `json:"isTerminated"`
+		}
+		if err := json.Unmarshal(got[0].Payload, &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.ID != string(id) || payload.Activity == "" || payload.IsTerminated == nil {
+			t.Fatalf("%s payload = %s, want the session's own update fields", step.name, got[0].Payload)
+		}
 	}
 }

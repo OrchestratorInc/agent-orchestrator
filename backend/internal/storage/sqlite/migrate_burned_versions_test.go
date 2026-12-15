@@ -354,6 +354,7 @@ var shippedMigrations = map[int64]string{
 	20261215065337461: "20261215065337461_reviewer_workspace_checkout.sql",
 	20261215102110633: "20261215102110633_orchestrator_wake_outcomes.sql",
 	20261215114559574: "20261215114559574_session_reads.sql",
+	20261215125113438: "20261215125113438_session_reads_cdc.sql",
 	20261216132855659: "20261216132855659_retire_browser_approval_notifications.sql",
 }
 
