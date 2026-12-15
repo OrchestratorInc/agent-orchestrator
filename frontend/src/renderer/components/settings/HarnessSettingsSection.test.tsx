@@ -897,6 +897,9 @@ describe("HarnessSettingsSection", () => {
 		renderSection();
 		const page = await findAgentRow("codex");
 		await userEvent.click(within(page).getByRole("tab", { name: "Health" }));
+		expect(within(page).getByText("Sign-in check timed out")).toBeInTheDocument();
+		expect(within(page).getByText(/does not mean you are signed out/)).toBeInTheDocument();
+		expect(within(page).getByText("Last attempted")).toBeInTheDocument();
 		expect(within(page).queryByText("Authentication check timed out.")).toBeNull();
 		expect(within(page).queryByText("Last completed auth check")).toBeNull();
 		expect(within(page).queryByText("Latest auth attempt")).toBeNull();
