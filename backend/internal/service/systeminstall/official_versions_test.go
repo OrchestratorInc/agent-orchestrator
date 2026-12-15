@@ -22,6 +22,7 @@ func TestParseOfficialVersionReadsEachVendorFormat(t *testing.T) {
 		{name: "json manifest", target: TargetDevin, body: `{"version":"3000.11.3","platforms":{}}`, want: "3000.11.3"},
 		{name: "revisioned channel", target: TargetMuse, body: `{"channel":"muse-stable","version":"1.4.3-R5018.1"}`, want: "1.4.3-R5018.1"},
 		{name: "github release", target: TargetMemcode, body: `{"tag_name":"v0.47.4"}`, want: "0.47.4"},
+		{name: "goose stable release", target: TargetGoose, body: `{"version":"1.61.1","minimumMacOSVersion":"13.0.0","minimumSystemVersion":"22.0.0"}`, want: "1.61.1"},
 		{name: "opencode 2 release document", target: TargetOpencodeV2, body: `{"channel":"latest","name":"cli","distribution":"npm","version":"2.1.4","metadata":{"package":"@opencode/cli"}}`, want: "2.1.4"},
 		{name: "install script url", target: TargetCursor, body: `DOWNLOAD_URL="https://downloads.cursor.com/lab/2026.10.01-e373342/${OS}/${ARCH}/agent-cli-package.tar.gz"`, want: "2026.10.01-e373342"},
 	} {
@@ -223,7 +224,7 @@ func TestOfficialGitHubVersionFallsBackToAPIWithoutReleaseRedirect(t *testing.T)
 	}{
 		{name: "no releases", redirect: func() *http.Response {
 			response := managerHTTPResponse(http.StatusFound, "")
-			response.Header.Set("Location", "https://github.com/aaif-goose/goose/releases")
+			response.Header.Set("Location", "https://github.com/getkimchi/kimchi/releases")
 			return response
 		}},
 		{name: "blocked", redirect: func() *http.Response { return managerHTTPResponse(http.StatusTooManyRequests, "") }},
@@ -233,16 +234,33 @@ func TestOfficialGitHubVersionFallsBackToAPIWithoutReleaseRedirect(t *testing.T)
 				if request.URL.Host == "github.com" {
 					return tt.redirect(), nil
 				}
-				if request.URL.String() != "https://api.github.com/repos/aaif-goose/goose/releases/latest" {
+				if request.URL.String() != "https://api.github.com/repos/getkimchi/kimchi/releases/latest" {
 					t.Fatalf("URL = %s", request.URL)
 				}
 				return managerHTTPResponse(http.StatusOK, `{"tag_name":"v1.9.0"}`), nil
 			})}
-			got, err := officialReleaseVersionWith(client, "darwin", "arm64")(context.Background(), TargetGoose)
+			got, err := officialReleaseVersionWith(client, "darwin", "arm64")(context.Background(), TargetKimchi)
 			if err != nil || got != "1.9.0" {
 				t.Fatalf("version=%q err=%v", got, err)
 			}
 		})
+	}
+}
+
+// GitHub's Latest Goose release can lack the CLI archives download_cli.sh
+// fetches, so Goose's version comes from the stable release it installs from.
+func TestGooseVersionReadsStableReleaseNotLatest(t *testing.T) {
+	var requests []string
+	client := &http.Client{Transport: managerRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		requests = append(requests, request.Method+" "+request.URL.String())
+		return managerHTTPResponse(http.StatusOK, `{"version":"1.61.1","minimumMacOSVersion":"13.0.0"}`), nil
+	})}
+	got, err := officialReleaseVersionWith(client, "darwin", "arm64")(context.Background(), TargetGoose)
+	if err != nil || got != "1.61.1" {
+		t.Fatalf("version=%q err=%v", got, err)
+	}
+	if want := []string{"GET https://github.com/aaif-goose/goose/releases/download/stable/mac-update-requirements.json"}; !slices.Equal(requests, want) {
+		t.Fatalf("requests = %v, want %v", requests, want)
 	}
 }
 

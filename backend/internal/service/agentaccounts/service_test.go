@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,21 +19,49 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
 )
 
+// memStore guards its fields with mu: listing accounts can save a color, so a
+// List may write while another reads.
 type memStore struct {
+	mu       sync.Mutex
 	accounts []domain.AgentAccount
+	devices  map[string]domain.AgentAccountLabel
 	defaults map[domain.AgentAccountProvider]string
 	bindings map[domain.SessionID]string
 	hintErr  error // fails UpdateAgentAccountKeyHint
 }
 
 func (m *memStore) ListAgentAccounts(context.Context) ([]domain.AgentAccount, error) {
-	return m.accounts, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]domain.AgentAccount(nil), m.accounts...), nil
 }
 func (m *memStore) CreateAgentAccount(_ context.Context, a domain.AgentAccount) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.accounts = append(m.accounts, a)
 	return nil
 }
+func (m *memStore) ListDeviceAgentAccountIdentities(context.Context) (map[string]domain.AgentAccountLabel, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[string]domain.AgentAccountLabel, len(m.devices))
+	for id, label := range m.devices {
+		out[id] = label
+	}
+	return out, nil
+}
+func (m *memStore) SetDeviceAgentAccountIdentity(_ context.Context, id, name, color string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.devices == nil {
+		m.devices = map[string]domain.AgentAccountLabel{}
+	}
+	m.devices[id] = domain.AgentAccountLabel{Name: name, Color: color}
+	return nil
+}
 func (m *memStore) UpdateAgentAccountKeyHint(_ context.Context, id, hint string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.hintErr != nil {
 		return m.hintErr
 	}
@@ -44,7 +73,23 @@ func (m *memStore) UpdateAgentAccountKeyHint(_ context.Context, id, hint string)
 	}
 	return ports.ErrAgentAccountUnknown
 }
-func (m *memStore) DeleteAgentAccount(context.Context, string) error { return nil }
+func (m *memStore) UpdateAgentAccountIdentity(_ context.Context, id, name, color string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.accounts {
+		if m.accounts[i].ID == id {
+			m.accounts[i].Name, m.accounts[i].Color = name, color
+			return nil
+		}
+	}
+	return ports.ErrAgentAccountUnknown
+}
+func (m *memStore) DeleteAgentAccount(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.accounts = slices.DeleteFunc(m.accounts, func(account domain.AgentAccount) bool { return account.ID == id })
+	return nil
+}
 func (m *memStore) GetAgentAccountDefault(_ context.Context, p domain.AgentAccountProvider) (string, bool, error) {
 	id, ok := m.defaults[p]
 	return id, ok, nil
@@ -74,6 +119,7 @@ type fakeClaude struct {
 	onLimits   func()
 	apiKey     map[string]bool // folders logged in with an API key
 	failing    map[string]bool // folders whose check fails (a timeout)
+	pending    map[string]bool // folders whose login waits on its token's renewal
 	windows    []domain.AgentAccountLimitWindow
 	limitsErr  error
 	orgOf      map[string]string
@@ -134,6 +180,9 @@ func (f *fakeClaude) Identity(_ context.Context, home string) (domain.AgentAccou
 	}
 	if f.failing[home] {
 		return domain.AgentAccountIdentityCheck{}, errors.New("account/read: context deadline exceeded")
+	}
+	if f.pending[home] {
+		return domain.AgentAccountIdentityCheck{}, fmt.Errorf("%w; Claude Code renews it the next time it runs", ports.ErrAgentAccountRenewalPending)
 	}
 	f.mu.Lock()
 	token := f.tokens[home]
@@ -218,14 +267,14 @@ func TestAccountsRefuseTheWrongLogin(t *testing.T) {
 	if err := svc.BindSession(ctx, "s1", domain.HarnessClaudeCode, ""); err != nil || store.bindings["s1"] != "device-claude" {
 		t.Fatalf("default binding = %q err=%v", store.bindings["s1"], err)
 	}
-	env, _ := svc.SessionLaunchEnv(ctx, "s2")
+	env, _ := svc.SessionLaunchEnv(ctx, "s2", domain.HarnessClaudeCode)
 	if len(env) != 0 || store.bindings["s2"] != "device-claude" {
 		t.Fatalf("unbound session env = %v binding=%q", env, store.bindings["s2"])
 	}
 	if err := svc.BindSession(ctx, "s2", domain.HarnessClaudeCode, start.OperationID); err != nil {
 		t.Fatal(err)
 	}
-	if env, _ := svc.SessionLaunchEnv(ctx, "s2"); env["CLAUDE_CONFIG_DIR"] != b {
+	if env, _ := svc.SessionLaunchEnv(ctx, "s2", domain.HarnessClaudeCode); env["CLAUDE_CONFIG_DIR"] != b {
 		t.Fatalf("moved session env = %v", env)
 	}
 
@@ -443,7 +492,7 @@ func TestRemovingAnAccountKeepsNewLaunchesOffIt(t *testing.T) {
 		if got, _ := svc.SessionAccountID(ctx, "running", domain.HarnessClaudeCode); got != accountID {
 			t.Errorf("session on the account reads as %q while it is removed", got)
 		}
-		env, _ := svc.SessionLaunchEnv(ctx, "launching")
+		env, _ := svc.SessionLaunchEnv(ctx, "launching", domain.HarnessClaudeCode)
 		if env["CLAUDE_CONFIG_DIR"] != "" || store.bindings["launching"] != "device-claude" {
 			t.Errorf("a launch during removal got %v bound to %q, want this computer", env, store.bindings["launching"])
 		}
@@ -529,6 +578,12 @@ func TestNewTaskOnAKnownBadDefaultStartsOnAnotherAccount(t *testing.T) {
 	}
 	if err := svc.BindSession(ctx, "none", domain.HarnessClaudeCode, ""); !errors.Is(err, ports.ErrAgentAccountDefaultUnusable) {
 		t.Fatalf("bind with every account signed out: %v", err)
+	}
+	// A custom endpoint sends its own key, not an account's sign-in, so the
+	// same cached signed-out default with no fallback still starts the task.
+	svc.SetCustomEndpoint(func(p domain.AgentAccountProvider) bool { return p == domain.AgentAccountProviderClaude })
+	if err := svc.BindSession(ctx, "endpoint", domain.HarnessClaudeCode, ""); err != nil || store.bindings["endpoint"] != "device-claude" {
+		t.Fatalf("bind on a custom endpoint with every account signed out: %q %v", store.bindings["endpoint"], err)
 	}
 }
 
@@ -779,6 +834,47 @@ func TestAFailedCheckDoesNotReadAsSignedOut(t *testing.T) {
 	for _, view := range views {
 		if view.Account.ID == start.OperationID && (!view.SignedIn || view.IdentityErr == "") {
 			t.Fatalf("after a failed check: signed in %v, problem %q", view.SignedIn, view.IdentityErr)
+		}
+	}
+}
+
+// A login waiting on its token's renewal is not checked, since the CLI would
+// try the renewal and a refused one wipes the login (#8724). It still reads as
+// signed in: with no earlier reading, and across several skipped checks, which
+// keep the last reading's limits.
+func TestALoginAwaitingRenewalStaysSignedIn(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	claude := &fakeClaude{
+		signedInAs: map[string]string{"": "a@example.com"},
+		pending:    map[string]bool{"": true},
+		windows:    []domain.AgentAccountLimitWindow{{ID: "5h", Label: "5h", UsedPercent: 12}},
+	}
+	store := &memStore{defaults: map[domain.AgentAccountProvider]string{}, bindings: map[domain.SessionID]string{}}
+	svc := New(store, []ports.AgentAccountProviderCLI{claude}, root, fakeTerminals{}, nil)
+	start, _ := svc.StartLogin(ctx, domain.AgentAccountProviderClaude, LoginRequest{})
+	b := filepath.Join(root, "claude", start.OperationID)
+	claude.signedInAs[b] = "b@example.com"
+	if _, _, err := svc.VerifyLogin(ctx, start.OperationID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.List(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	claude.pending[b] = true
+	for round := 1; round <= 2; round++ {
+		views, err := svc.List(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, view := range views {
+			if !view.SignedIn || !view.LoggedIn || !strings.Contains(view.IdentityErr, "token expired") {
+				t.Fatalf("round %d, %s: signed in %v, logged in %v, note %q; want signed in, waiting on renewal",
+					round, view.Account.ID, view.SignedIn, view.LoggedIn, view.IdentityErr)
+			}
+			if view.Account.ID == start.OperationID && view.Limits == nil {
+				t.Fatalf("round %d: the account's last limits were dropped", round)
+			}
 		}
 	}
 }
@@ -1073,12 +1169,11 @@ func TestAnOlderReadDoesNotReplaceANewerOne(t *testing.T) {
 	svc := New(store, []ports.AgentAccountProviderCLI{claude}, t.TempDir(), fakeTerminals{}, nil)
 	claude.onLimits = func() {
 		claude.signedInAs[""] = "b@example.com"
-		if _, err := svc.List(ctx, true); err != nil {
-			t.Error(err)
-		}
+		svc.read(ctx, domain.AgentAccount{ID: domain.DeviceAgentAccountID(claude.Provider()), Provider: claude.Provider()})
 		claude.limitsErr = errors.New("claude could not fetch its usage limits")
 	}
-	views, err := svc.List(ctx, true)
+	svc.read(ctx, domain.AgentAccount{ID: domain.DeviceAgentAccountID(claude.Provider()), Provider: claude.Provider()})
+	views, err := svc.List(ctx, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1106,12 +1201,11 @@ func TestAFailedNewerReadDoesNotHideANewerIdentity(t *testing.T) {
 	claude.signedInAs[""] = "b@example.com"
 	claude.onLimits = func() {
 		claude.failing[""] = true
-		if _, err := svc.List(ctx, true); err != nil {
-			t.Error(err)
-		}
+		svc.read(ctx, domain.AgentAccount{ID: domain.DeviceAgentAccountID(claude.Provider()), Provider: claude.Provider()})
 		claude.failing[""] = false
 	}
-	views, err := svc.List(ctx, true)
+	svc.read(ctx, domain.AgentAccount{ID: domain.DeviceAgentAccountID(claude.Provider()), Provider: claude.Provider()})
+	views, err := svc.List(ctx, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1121,5 +1215,1215 @@ func TestAFailedNewerReadDoesNotHideANewerIdentity(t *testing.T) {
 	}
 	if views[0].Account.Email != "b@example.com" || views[0].IdentityErr != "" {
 		t.Fatalf("view = %+v, want the successful b@ reading", views[0])
+	}
+}
+
+// A pending renewal says nothing about whose login a folder holds, so a folder
+// last found holding another login stays refused while its token waits.
+func TestAWrongLoginStaysRefusedWhileItsTokenAwaitsRenewal(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	claude := &fakeClaude{signedInAs: map[string]string{"": "a@example.com"}, pending: map[string]bool{}}
+	store := &memStore{defaults: map[domain.AgentAccountProvider]string{}, bindings: map[domain.SessionID]string{}}
+	svc := New(store, []ports.AgentAccountProviderCLI{claude}, root, fakeTerminals{}, nil)
+	start, _ := svc.StartLogin(ctx, domain.AgentAccountProviderClaude, LoginRequest{})
+	b := filepath.Join(root, "claude", start.OperationID)
+	claude.signedInAs[b] = "b@example.com"
+	if _, _, err := svc.VerifyLogin(ctx, start.OperationID); err != nil {
+		t.Fatal(err)
+	}
+	claude.signedInAs[b] = "someone-else@example.com" // the folder now holds another login
+	if _, err := svc.List(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	claude.pending[b] = true
+	for round := 1; round <= 2; round++ {
+		views, err := svc.List(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, view := range views {
+			if view.Account.ID == start.OperationID && (view.SignedIn || view.IdentityProblem != domain.AgentAccountProblemOtherLogin) {
+				t.Fatalf("round %d: signed in %v, problem %q; want the wrong login still refused", round, view.SignedIn, view.IdentityProblem)
+			}
+		}
+	}
+	if err := svc.ValidateAccount(ctx, domain.HarnessClaudeCode, start.OperationID); !errors.Is(err, ports.ErrAgentAccountSignedOut) {
+		t.Fatalf("ValidateAccount = %v, want the wrong login refused", err)
+	}
+}
+
+// A timeout between a good check and a pending renewal keeps the last good
+// reading, and a timeout after a mismatch keeps the account refused.
+func TestFailedChecksInARowKeepTheLastGoodReadingAndAnyMismatch(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	claude := &fakeClaude{
+		signedInAs: map[string]string{"": "a@example.com"}, failing: map[string]bool{}, pending: map[string]bool{},
+		windows: []domain.AgentAccountLimitWindow{{ID: "5h", Label: "5h", UsedPercent: 12}},
+	}
+	store := &memStore{defaults: map[domain.AgentAccountProvider]string{}, bindings: map[domain.SessionID]string{}}
+	svc := New(store, []ports.AgentAccountProviderCLI{claude}, root, fakeTerminals{}, nil)
+	start, _ := svc.StartLogin(ctx, domain.AgentAccountProviderClaude, LoginRequest{})
+	b := filepath.Join(root, "claude", start.OperationID)
+	claude.signedInAs[b] = "b@example.com"
+	if _, _, err := svc.VerifyLogin(ctx, start.OperationID); err != nil {
+		t.Fatal(err)
+	}
+	view := func() AccountView {
+		t.Helper()
+		views, err := svc.List(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range views {
+			if v.Account.ID == start.OperationID {
+				return v
+			}
+		}
+		t.Fatal("account missing")
+		return AccountView{}
+	}
+	// Good, then a timeout, then a pending renewal.
+	view()
+	claude.failing[b] = true
+	view()
+	claude.failing[b], claude.pending[b] = false, true
+	if got := view(); !got.SignedIn || got.Limits == nil {
+		t.Fatalf("after a timeout and a pending renewal: signed in %v, limits %v; want the last good reading", got.SignedIn, got.Limits)
+	}
+	// Another login, then a timeout, then a pending renewal.
+	claude.pending[b] = false
+	claude.signedInAs[b] = "someone-else@example.com"
+	view()
+	claude.failing[b] = true
+	view()
+	claude.failing[b], claude.pending[b] = false, true
+	if got := view(); got.SignedIn || got.IdentityProblem != domain.AgentAccountProblemOtherLogin {
+		t.Fatalf("after a mismatch, a timeout and a pending renewal: signed in %v, problem %q; want still refused", got.SignedIn, got.IdentityProblem)
+	}
+	if err := svc.ValidateAccount(ctx, domain.HarnessClaudeCode, start.OperationID); !errors.Is(err, ports.ErrAgentAccountSignedOut) {
+		t.Fatalf("ValidateAccount = %v, want the wrong login refused", err)
+	}
+}
+
+type scriptedClaudeIdentity struct {
+	*fakeClaude
+	identity func(context.Context, string) (domain.AgentAccountIdentityCheck, error)
+}
+
+func (p *scriptedClaudeIdentity) Identity(ctx context.Context, home string) (domain.AgentAccountIdentityCheck, error) {
+	return p.identity(ctx, home)
+}
+
+// readPublishGate pauses a read after it has copied the previous reading but
+// before it publishes. It lets the test place another result in that gap.
+type readPublishGate struct {
+	context.Context
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (g *readPublishGate) Err() error {
+	g.once.Do(func() {
+		close(g.entered)
+		<-g.release
+	})
+	return g.Context.Err()
+}
+
+func TestFailedReadKeepsMismatchPublishedAfterItsSnapshot(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"timeout", context.DeadlineExceeded},
+		{"pending renewal", ports.ErrAgentAccountRenewalPending},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mismatchStarted := make(chan struct{})
+			releaseMismatch := make(chan struct{})
+			gate := &readPublishGate{Context: context.Background(), entered: make(chan struct{}), release: make(chan struct{})}
+			var releaseMismatchOnce, releaseFailedOnce sync.Once
+			releaseMismatchRead := func() { releaseMismatchOnce.Do(func() { close(releaseMismatch) }) }
+			releaseFailedRead := func() { releaseFailedOnce.Do(func() { close(gate.release) }) }
+			t.Cleanup(releaseMismatchRead)
+			t.Cleanup(releaseFailedRead)
+
+			calls := 0
+			var callsMu sync.Mutex
+			provider := &scriptedClaudeIdentity{fakeClaude: &fakeClaude{}}
+			provider.identity = func(context.Context, string) (domain.AgentAccountIdentityCheck, error) {
+				callsMu.Lock()
+				calls++
+				call := calls
+				callsMu.Unlock()
+				switch call {
+				case 1:
+					return domain.AgentAccountIdentityCheck{SignedIn: true, LoggedIn: true, Email: "expected@example.com"}, nil
+				case 2:
+					close(mismatchStarted)
+					<-releaseMismatch
+					return domain.AgentAccountIdentityCheck{SignedIn: true, LoggedIn: true, Email: "other@example.com"}, nil
+				default:
+					return domain.AgentAccountIdentityCheck{}, tc.err
+				}
+			}
+			account := domain.AgentAccount{ID: "saved", Provider: domain.AgentAccountProviderClaude, Home: t.TempDir(), Email: "expected@example.com"}
+			svc := New(&memStore{}, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), fakeTerminals{}, nil)
+			if first := svc.read(context.Background(), account); first == nil || !first.identity.SignedIn {
+				t.Fatalf("initial reading = %+v, want the saved login", first)
+			}
+
+			mismatchDone := make(chan *reading, 1)
+			go func() { mismatchDone <- svc.read(context.Background(), account) }()
+			select {
+			case <-mismatchStarted:
+			case <-time.After(5 * time.Second):
+				t.Fatal("mismatch read did not start")
+			}
+			failedDone := make(chan *reading, 1)
+			go func() { failedDone <- svc.probe(gate, account) }()
+			select {
+			case <-gate.entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("failed read did not reach publication")
+			}
+			releaseMismatchRead()
+			select {
+			case mismatch := <-mismatchDone:
+				if !mismatch.mismatch {
+					t.Fatal("the earlier read did not record the wrong login")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("mismatch read did not finish")
+			}
+			releaseFailedRead()
+			var failed *reading
+			select {
+			case failed = <-failedDone:
+			case <-time.After(5 * time.Second):
+				t.Fatal("failed read did not finish")
+			}
+			if !failed.mismatch || failed.identity.SignedIn || failed.identity.LoggedIn || failed.identityProblem != domain.AgentAccountProblemOtherLogin {
+				t.Fatalf("failed read = %+v, want the wrong-login refusal preserved", failed)
+			}
+			svc.mu.Lock()
+			stored := svc.readings[account.ID]
+			svc.mu.Unlock()
+			if stored != failed {
+				t.Fatal("the failed read did not publish the checked result")
+			}
+		})
+	}
+}
+
+type checkedCombinedCLI struct {
+	*fakeClaude
+	identity   domain.AgentAccountIdentityCheck
+	usageReads int
+}
+
+func (c *checkedCombinedCLI) ReadAccount(ctx context.Context, home string) ports.AgentAccountProbe {
+	return c.ReadAccountChecked(ctx, home, nil)
+}
+
+func (c *checkedCombinedCLI) ReadAccountChecked(_ context.Context, _ string, acceptIdentity func(domain.AgentAccountIdentityCheck) bool) ports.AgentAccountProbe {
+	probe := ports.AgentAccountProbe{Identity: c.identity, Limits: &domain.AgentAccountLimits{FetchedAt: time.Now().UTC()}}
+	if acceptIdentity == nil || acceptIdentity(c.identity) {
+		c.usageReads++
+		probe.Limits.Activity = &domain.AgentAccountActivity{}
+	}
+	return probe
+}
+
+func TestReadChecksSavedIdentityBeforeCombinedUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name, email, org string
+		device, metered  bool
+		problem          domain.AgentAccountProblemKind
+		usageReads       int
+	}{
+		{name: "matching", email: "a@example.com", org: "ws-1", usageReads: 1},
+		{name: "email case", email: "A@example.com", org: "ws-1", usageReads: 1},
+		{name: "other login", email: "b@example.com", org: "ws-1", problem: domain.AgentAccountProblemOtherLogin},
+		{name: "other workspace", email: "a@example.com", org: "ws-2", problem: domain.AgentAccountProblemOtherOrg},
+		{name: "omitted workspace", email: "a@example.com", usageReads: 1},
+		{name: "device login changed", email: "b@example.com", org: "ws-2", device: true, usageReads: 1},
+		{name: "metered", email: "a@example.com", org: "ws-1", metered: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &checkedCombinedCLI{fakeClaude: &fakeClaude{}, identity: domain.AgentAccountIdentityCheck{
+				SignedIn: true, LoggedIn: true, Email: tc.email, OrgID: tc.org,
+			}}
+			account := domain.AgentAccount{ID: "saved", Provider: domain.AgentAccountProviderClaude, Home: "/account",
+				Email: "a@example.com", Kind: domain.AgentAccountKindSubscription}
+			if tc.device {
+				account.ID, account.Home = "device-claude", ""
+			}
+			if tc.metered {
+				account.Kind = domain.AgentAccountKindMetered
+			}
+			svc := New(&memStore{}, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), fakeTerminals{}, nil)
+			svc.lastOrg[account.ID] = seenOrg{id: "ws-1"}
+			got := svc.read(context.Background(), account)
+			if got.identityProblem != tc.problem || got.mismatch != (tc.problem != "") || provider.usageReads != tc.usageReads {
+				t.Fatalf("problem = %q, mismatch = %v, usage reads = %d", got.identityProblem, got.mismatch, provider.usageReads)
+			}
+			if (got.limits != nil) != (tc.usageReads != 0) {
+				t.Fatalf("limits = %+v", got.limits)
+			}
+		})
+	}
+}
+
+type refreshProvider struct {
+	*fakeAgy
+	probe func(context.Context, string) ports.AgentAccountProbe
+}
+
+func (p *refreshProvider) ReadAccount(ctx context.Context, home string) ports.AgentAccountProbe {
+	return p.probe(ctx, home)
+}
+
+type refreshWaitContext struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (c *refreshWaitContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
+}
+
+func waitRefreshSignal(t *testing.T, ch <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatal("refresh did not reach the expected state")
+	}
+}
+
+func startRefreshList(ctx context.Context, t *testing.T, svc *Service, force bool) <-chan []AccountView {
+	t.Helper()
+	waiting := &refreshWaitContext{Context: ctx, waiting: make(chan struct{})}
+	done := make(chan []AccountView, 1)
+	go func() {
+		views, err := svc.List(waiting, force)
+		if err != nil {
+			t.Error(err)
+		}
+		done <- views
+	}()
+	waitRefreshSignal(t, waiting.waiting)
+	return done
+}
+
+func refreshListResult(t *testing.T, done <-chan []AccountView) []AccountView {
+	t.Helper()
+	select {
+	case views := <-done:
+		return views
+	case <-time.After(5 * time.Second):
+		t.Fatal("List did not finish")
+		return nil
+	}
+}
+
+func refreshProbe(used float64) ports.AgentAccountProbe {
+	return ports.AgentAccountProbe{
+		Identity: domain.AgentAccountIdentityCheck{SignedIn: true, LoggedIn: true, Email: "test@example.com"},
+		Limits:   &domain.AgentAccountLimits{Windows: []domain.AgentAccountLimitWindow{{ID: "5h", UsedPercent: used}}},
+	}
+}
+
+func TestConcurrentAccountRefreshes(t *testing.T) {
+	for _, mode := range []string{"cold", "stale", "forced", "failure"} {
+		t.Run(mode, func(t *testing.T) {
+			var calls atomic.Int32
+			release := make(chan struct{})
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(release) }) }
+			t.Cleanup(unblock)
+			provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
+			provider.probe = func(ctx context.Context, _ string) ports.AgentAccountProbe {
+				calls.Add(1)
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return ports.AgentAccountProbe{IdentityErr: ctx.Err()}
+				}
+				if mode == "failure" {
+					return ports.AgentAccountProbe{IdentityErr: context.DeadlineExceeded}
+				}
+				return refreshProbe(42)
+			}
+			svc := New(&memStore{}, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+			id := domain.DeviceAgentAccountID(provider.Provider())
+			if mode != "cold" {
+				svc.readings[id] = &reading{at: svc.now(), identity: refreshProbe(10).Identity, limits: refreshProbe(10).Limits}
+				if mode == "stale" || mode == "failure" {
+					svc.readings[id].at = svc.now().Add(-2 * freshFor)
+				}
+			}
+			log := &fakeLimitLog{}
+			svc.SetLimitLog(log)
+			var results []<-chan []AccountView
+			for range 4 {
+				results = append(results, startRefreshList(context.Background(), t, svc, mode == "forced"))
+			}
+			if got := calls.Load(); got > 1 {
+				t.Fatalf("overlapping provider calls = %d, want 1", got)
+			}
+			unblock()
+			for _, done := range results {
+				views := refreshListResult(t, done)
+				if len(views) != 1 || !views[0].SignedIn || views[0].Limits == nil {
+					t.Fatalf("views = %+v", views)
+				}
+				want := 42.0
+				if mode == "failure" {
+					want = 10
+					if views[0].IdentityProblem != domain.AgentAccountProblemSlow {
+						t.Fatalf("failure = %+v", views[0])
+					}
+				}
+				if got := views[0].Limits.Windows[0].UsedPercent; got != want {
+					t.Fatalf("usage = %v, want %v", got, want)
+				}
+			}
+			if got := calls.Load(); got != 1 {
+				t.Fatalf("provider calls = %d, want 1", got)
+			}
+			wantHistory := 1
+			if mode == "failure" {
+				wantHistory = 0
+				if svc.cachedReading(id).failures != 1 {
+					t.Fatal("shared failure increased backoff more than once")
+				}
+			}
+			if got := len(log.all()); got != wantHistory {
+				t.Fatalf("history rows = %d, want %d", got, wantHistory)
+			}
+			if _, err := svc.List(context.Background(), false); err != nil || calls.Load() != 1 {
+				t.Fatalf("cached List: calls = %d, error = %v", calls.Load(), err)
+			}
+			if _, err := svc.List(context.Background(), true); err != nil || calls.Load() != 2 {
+				t.Fatalf("later forced List: calls = %d, error = %v", calls.Load(), err)
+			}
+			t.Logf("four overlapping %s callers: provider calls=1", mode)
+		})
+	}
+}
+
+func TestAccountRefreshCallerCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		cancelFirst, cancelAll bool
+	}{
+		{"first cancels, second succeeds", true, false},
+		{"first cancels, then second cancels", true, true},
+		{"second cancels, then first cancels", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			started := make(chan struct{})
+			stopped := make(chan struct{})
+			release := make(chan struct{})
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(release) }) }
+			t.Cleanup(unblock)
+			provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
+			provider.probe = func(ctx context.Context, _ string) ports.AgentAccountProbe {
+				close(started)
+				defer close(stopped)
+				select {
+				case <-ctx.Done():
+					return ports.AgentAccountProbe{IdentityErr: ctx.Err()}
+				case <-release:
+					return refreshProbe(42)
+				}
+			}
+			svc := New(&memStore{}, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+			log := &fakeLimitLog{}
+			svc.SetLimitLog(log)
+			firstCtx, cancelFirstCtx := context.WithCancel(context.Background())
+			defer cancelFirstCtx()
+			secondCtx, cancelSecondCtx := context.WithCancel(context.Background())
+			defer cancelSecondCtx()
+			first := startRefreshList(firstCtx, t, svc, true)
+			waitRefreshSignal(t, started)
+			svc.mu.Lock()
+			flight := svc.refreshes[domain.DeviceAgentAccountID(provider.Provider())]
+			svc.mu.Unlock()
+			second := startRefreshList(secondCtx, t, svc, true)
+			canceled, remaining := first, second
+			cancelOne, cancelOther := cancelFirstCtx, cancelSecondCtx
+			if !tc.cancelFirst {
+				canceled, remaining = second, first
+				cancelOne, cancelOther = cancelSecondCtx, cancelFirstCtx
+			}
+			cancelOne()
+			refreshListResult(t, canceled)
+			select {
+			case <-stopped:
+				t.Fatal("one caller canceled another caller's refresh")
+			default:
+			}
+			if !tc.cancelAll {
+				unblock()
+				views := refreshListResult(t, remaining)
+				if len(views) != 1 || views[0].Limits == nil || views[0].Limits.Windows[0].UsedPercent != 42 || len(log.all()) != 1 {
+					t.Fatalf("surviving caller = %+v, history rows = %d", views, len(log.all()))
+				}
+				return
+			}
+			cancelOther()
+			refreshListResult(t, remaining)
+			waitRefreshSignal(t, stopped)
+			waitRefreshSignal(t, flight.done)
+			if svc.cachedReading(domain.DeviceAgentAccountID(provider.Provider())) != nil || len(log.all()) != 0 {
+				t.Fatal("canceled refresh updated cache or history")
+			}
+		})
+	}
+}
+
+func TestAccountRefreshInvalidationAndIsolation(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	var calls atomic.Int32
+	provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
+	provider.probe = func(_ context.Context, home string) ports.AgentAccountProbe {
+		if home == "other" {
+			return refreshProbe(70)
+		}
+		if calls.Add(1) == 1 {
+			close(started)
+			<-release
+			return refreshProbe(10)
+		}
+		return refreshProbe(90)
+	}
+	svc := New(&memStore{}, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+	log := &fakeLimitLog{}
+	svc.SetLimitLog(log)
+	first := startRefreshList(context.Background(), t, svc, true)
+	waitRefreshSignal(t, started)
+	id := domain.DeviceAgentAccountID(provider.Provider())
+	svc.mu.Lock()
+	old := svc.refreshes[id]
+	svc.mu.Unlock()
+	other := domain.AgentAccount{ID: "other", Home: "other", Provider: provider.Provider()}
+	if r := svc.refreshReading(context.Background(), other, true); r == nil || r.limits.Windows[0].UsedPercent != 70 {
+		t.Fatalf("other account reading = %+v", r)
+	}
+	fresh := svc.read(context.Background(), domain.AgentAccount{ID: id, Provider: provider.Provider()})
+	if fresh == nil || fresh.limits.Windows[0].UsedPercent != 90 {
+		t.Fatalf("forced reading = %+v", fresh)
+	}
+	refreshListResult(t, first)
+	release <- struct{}{}
+	waitRefreshSignal(t, old.done)
+	if got := svc.cachedReading(id); got == nil || got.limits == nil || got.limits.Windows[0].UsedPercent != 90 {
+		t.Fatalf("cached reading = %+v, want current limits", got)
+	}
+	for _, row := range log.all() {
+		if row.UsedPercent == 10 {
+			t.Fatal("invalidated refresh added history")
+		}
+	}
+}
+
+func TestAccountRefreshRemoval(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
+	provider.probe = func(_ context.Context, home string) ports.AgentAccountProbe {
+		if home != "" {
+			close(started)
+			<-release
+		}
+		return refreshProbe(10)
+	}
+	root := t.TempDir()
+	account := domain.AgentAccount{ID: "saved", Provider: provider.Provider(), Home: filepath.Join(root, "agy", "saved"), Email: "test@example.com"}
+	store := &memStore{accounts: []domain.AgentAccount{account}}
+	svc := New(store, []ports.AgentAccountProviderCLI{provider}, root, nil, nil)
+	log := &fakeLimitLog{}
+	svc.SetLimitLog(log)
+	first := startRefreshList(context.Background(), t, svc, true)
+	waitRefreshSignal(t, started)
+	svc.mu.Lock()
+	old := svc.refreshes[account.ID]
+	svc.mu.Unlock()
+	if err := svc.Remove(context.Background(), account.ID); err != nil {
+		t.Fatal(err)
+	}
+	accounts, err := store.ListAgentAccounts(context.Background())
+	if err != nil || len(accounts) != 0 {
+		t.Fatalf("accounts after removal = %+v, %v", accounts, err)
+	}
+	for _, kind := range []domain.AgentAccountKind{domain.AgentAccountKindSubscription, domain.AgentAccountKindAPIKey} {
+		stale := account
+		stale.Kind = kind
+		if r := svc.refreshReading(context.Background(), stale, true); r != nil {
+			t.Fatalf("removed snapshot registered a %s refresh", kind)
+		}
+	}
+	refreshListResult(t, first)
+	release <- struct{}{}
+	waitRefreshSignal(t, old.done)
+	if svc.cachedReading(account.ID) != nil {
+		t.Fatal("removed account regained a cached reading")
+	}
+	for _, row := range log.all() {
+		if row.AccountID == account.ID {
+			t.Fatal("removed account added history from its invalidated refresh")
+		}
+	}
+}
+
+func TestColdListWaitsAfterSessionLimitsSupersedesItsRefresh(t *testing.T) {
+	started, superseding := make(chan struct{}), make(chan struct{})
+	oldRelease, release := make(chan struct{}), make(chan struct{})
+	var oldOnce, releaseOnce sync.Once
+	releaseOld := func() { oldOnce.Do(func() { close(oldRelease) }) }
+	releaseCurrent := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseOld)
+	t.Cleanup(releaseCurrent)
+	var calls atomic.Int32
+	provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
+	provider.probe = func(context.Context, string) ports.AgentAccountProbe {
+		switch calls.Add(1) {
+		case 1:
+			close(started)
+			<-oldRelease
+		case 2:
+			close(superseding)
+			<-release
+		default:
+			t.Error("List started a third provider call")
+			<-release
+		}
+		return refreshProbe(42)
+	}
+	id := domain.DeviceAgentAccountID(provider.Provider())
+	store := &memStore{bindings: map[domain.SessionID]string{"session": id}}
+	svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+	listed := startRefreshList(context.Background(), t, svc, false)
+	waitRefreshSignal(t, started)
+	limitsDone := make(chan error, 1)
+	go func() {
+		_, limits, err := svc.SessionLimits(context.Background(), "session", domain.HarnessAgy, true)
+		if err == nil && (len(limits.Windows) != 1 || limits.Windows[0].UsedPercent != 42) {
+			err = fmt.Errorf("limits = %+v", limits)
+		}
+		limitsDone <- err
+	}()
+	waitRefreshSignal(t, superseding)
+	timeout := time.NewTimer(5 * time.Second)
+	defer timeout.Stop()
+	for {
+		svc.mu.Lock()
+		direct := svc.refreshes[id]
+		joined := direct != nil && direct.waiters == 2
+		svc.mu.Unlock()
+		if joined {
+			break
+		}
+		select {
+		case views := <-listed:
+			t.Fatalf("List returned before replacement limits: %+v", views)
+		case <-timeout.C:
+			t.Fatal("List did not join the direct refresh")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	releaseCurrent()
+	views := refreshListResult(t, listed)
+	if len(views) != 1 || !views[0].SignedIn || views[0].Limits == nil || views[0].Limits.Windows[0].UsedPercent != 42 {
+		t.Fatalf("List after replacement = %+v", views)
+	}
+	select {
+	case err := <-limitsDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("SessionLimits did not finish")
+	}
+	releaseOld()
+	if calls.Load() != 2 {
+		t.Fatalf("provider calls = %d, want 2", calls.Load())
+	}
+}
+
+func TestOverlappingSessionLimitsKeepsSuccessfulHistory(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	var calls atomic.Int32
+	provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
+	provider.probe = func(context.Context, string) ports.AgentAccountProbe {
+		if calls.Add(1) == 1 {
+			close(started)
+			<-release
+			return refreshProbe(42)
+		}
+		result := refreshProbe(0)
+		result.Limits, result.LimitsErr = nil, context.DeadlineExceeded
+		return result
+	}
+	id := domain.DeviceAgentAccountID(provider.Provider())
+	store := &memStore{bindings: map[domain.SessionID]string{"first": id, "second": id}}
+	svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+	log := &fakeLimitLog{}
+	svc.SetLimitLog(log)
+	first := make(chan struct{})
+	go func() {
+		_, _, _ = svc.SessionLimits(context.Background(), "first", domain.HarnessAgy, true)
+		close(first)
+	}()
+	waitRefreshSignal(t, started)
+	if _, _, err := svc.SessionLimits(context.Background(), "second", domain.HarnessAgy, true); err == nil {
+		t.Fatal("later limits failure was lost")
+	}
+	latest := svc.cachedReading(id)
+	unblock()
+	waitRefreshSignal(t, first)
+	if svc.cachedReading(id) != latest || latest.limitsErr == "" {
+		t.Fatal("older successful limits replaced the newer cache entry")
+	}
+	if rows := log.all(); len(rows) != 1 || rows[0].UsedPercent != 42 || rows[0].AccountID != id {
+		t.Fatalf("history = %+v, want the successful sample", rows)
+	}
+}
+
+func TestAccountRefreshSharesLabelEditsAndIgnoresCanceledReads(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	var calls atomic.Int32
+	provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
+	provider.probe = func(ctx context.Context, _ string) ports.AgentAccountProbe {
+		if calls.Add(1) == 1 {
+			close(started)
+		}
+		select {
+		case <-release:
+			return refreshProbe(42)
+		case <-ctx.Done():
+			return ports.AgentAccountProbe{IdentityErr: ctx.Err()}
+		}
+	}
+	svc := New(&memStore{}, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+	listed := startRefreshList(context.Background(), t, svc, false)
+	waitRefreshSignal(t, started)
+	id := domain.DeviceAgentAccountID(provider.Provider())
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	svc.read(canceled, domain.AgentAccount{ID: id, Provider: provider.Provider()})
+	updated := make(chan AccountView, 1)
+	observed := &refreshWaitContext{Context: context.Background(), waiting: make(chan struct{})}
+	name, color := "Renamed", domain.AgentAccountAutoColors[2]
+	go func() {
+		view, err := svc.UpdateIdentity(observed, id, &name, &color)
+		if err != nil {
+			t.Error(err)
+		}
+		updated <- view
+	}()
+	waitRefreshSignal(t, observed.waiting)
+	unblock()
+	views := refreshListResult(t, listed)
+	if len(views) != 1 || !views[0].SignedIn {
+		t.Fatalf("original List = %+v", views)
+	}
+	select {
+	case view := <-updated:
+		if view.Account.Name != name || view.Account.Color != color || !view.SignedIn {
+			t.Fatalf("updated view = %+v", view)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("identity update did not finish")
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("provider calls = %d, want 1", calls.Load())
+	}
+}
+
+type gatedRemovalHistory struct {
+	*fakeLimitLog
+	accountID string
+	entered   chan struct{}
+	release   chan struct{}
+}
+
+func (l *gatedRemovalHistory) RecordAgentLimitReadings(ctx context.Context, readings []domain.AgentLimitReading) error {
+	if len(readings) != 0 && readings[0].AccountID == l.accountID {
+		close(l.entered)
+		<-l.release
+	}
+	return l.fakeLimitLog.RecordAgentLimitReadings(ctx, readings)
+}
+
+func TestAccountRemovalWaitsForPendingHistory(t *testing.T) {
+	provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
+	provider.probe = func(context.Context, string) ports.AgentAccountProbe { return refreshProbe(42) }
+	root := t.TempDir()
+	account := domain.AgentAccount{ID: "saved", Provider: provider.Provider(), Home: filepath.Join(root, "agy", "saved"), Email: "test@example.com"}
+	store := &memStore{accounts: []domain.AgentAccount{account}}
+	svc := New(store, []ports.AgentAccountProviderCLI{provider}, root, nil, nil)
+	log := &gatedRemovalHistory{fakeLimitLog: &fakeLimitLog{}, accountID: account.ID, entered: make(chan struct{}), release: make(chan struct{})}
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(log.release) }) }
+	t.Cleanup(unblock)
+	svc.SetLimitLog(log)
+	listed := make(chan struct{})
+	go func() {
+		if _, err := svc.List(context.Background(), true); err != nil {
+			t.Error(err)
+		}
+		close(listed)
+	}()
+	waitRefreshSignal(t, log.entered)
+	stopping := make(chan struct{})
+	svc.SetAgentStopper(func(context.Context, string) error { close(stopping); return nil })
+	removed := make(chan error, 1)
+	go func() { removed <- svc.Remove(context.Background(), account.ID) }()
+	waitRefreshSignal(t, stopping)
+	select {
+	case err := <-removed:
+		t.Fatalf("removal finished during a pending history write: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	unblock()
+	waitRefreshSignal(t, listed)
+	select {
+	case err := <-removed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("removal did not finish")
+	}
+	accounts, err := store.ListAgentAccounts(context.Background())
+	if err != nil || len(accounts) != 0 || svc.cachedReading(account.ID) != nil {
+		t.Fatalf("removed account state = %+v, %v", accounts, err)
+	}
+	var samples int
+	for _, row := range log.all() {
+		if row.AccountID == account.ID {
+			samples++
+		}
+	}
+	if samples != 1 {
+		t.Fatalf("history samples = %d, want the sample recorded before removal", samples)
+	}
+}
+
+type directResultWaitContext struct {
+	context.Context
+	blockAt int32
+	calls   atomic.Int32
+	blocked chan struct{}
+	release chan struct{}
+}
+
+func (c *directResultWaitContext) Done() <-chan struct{} {
+	if c.calls.Add(1) == c.blockAt {
+		close(c.blocked)
+		<-c.release
+	}
+	return c.Context.Done()
+}
+
+func TestDirectRefreshCallerCancellation(t *testing.T) {
+	for _, beforeCompletion := range []bool{false, true} {
+		for _, beforeJoin := range []bool{false, true} {
+			t.Run(fmt.Sprintf("before completion=%t/before join=%t", beforeCompletion, beforeJoin), func(t *testing.T) {
+				started, directStarted := make(chan struct{}), make(chan struct{})
+				oldRelease, directRelease := make(chan struct{}), make(chan struct{})
+				gate := &directResultWaitContext{Context: context.Background(), blockAt: 2, blocked: make(chan struct{}), release: make(chan struct{})}
+				if beforeJoin {
+					gate.blockAt = 1
+				}
+				var oldOnce, directOnce, gateOnce sync.Once
+				releaseOld := func() { oldOnce.Do(func() { close(oldRelease) }) }
+				releaseDirect := func() { directOnce.Do(func() { close(directRelease) }) }
+				releaseWaiter := func() { gateOnce.Do(func() { close(gate.release) }) }
+				t.Cleanup(releaseOld)
+				t.Cleanup(releaseDirect)
+				t.Cleanup(releaseWaiter)
+				var calls atomic.Int32
+				provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
+				provider.probe = func(ctx context.Context, _ string) ports.AgentAccountProbe {
+					switch calls.Add(1) {
+					case 1:
+						close(started)
+						<-oldRelease
+					case 2:
+						close(directStarted)
+						<-directRelease
+						if beforeCompletion {
+							return ports.AgentAccountProbe{IdentityErr: ctx.Err()}
+						}
+					default:
+						if beforeCompletion {
+							return refreshProbe(42)
+						}
+						result := refreshProbe(0)
+						result.Limits, result.LimitsErr = nil, context.DeadlineExceeded
+						return result
+					}
+					return refreshProbe(42)
+				}
+				id := domain.DeviceAgentAccountID(provider.Provider())
+				store := &memStore{bindings: map[domain.SessionID]string{"session": id}}
+				svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+				listed := make(chan []AccountView, 1)
+				go func() {
+					views, err := svc.List(gate, true)
+					if err != nil {
+						t.Error(err)
+					}
+					listed <- views
+				}()
+				waitRefreshSignal(t, started)
+				directCtx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				directDone := make(chan error, 1)
+				go func() {
+					_, limits, err := svc.SessionLimits(directCtx, "session", domain.HarnessAgy, true)
+					cancel()
+					if err == nil && (len(limits.Windows) != 1 || limits.Windows[0].UsedPercent != 42) {
+						err = fmt.Errorf("direct limits = %+v", limits)
+					}
+					directDone <- err
+				}()
+				waitRefreshSignal(t, directStarted)
+				waitRefreshSignal(t, gate.blocked)
+				if beforeCompletion {
+					cancel()
+				}
+				releaseDirect()
+				select {
+				case err := <-directDone:
+					if beforeCompletion {
+						if !errors.Is(err, context.Canceled) {
+							t.Fatalf("direct error = %v, want cancellation", err)
+						}
+					} else if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("direct refresh did not finish")
+				}
+				releaseWaiter()
+				views := refreshListResult(t, listed)
+				want := int32(2)
+				if beforeCompletion {
+					want = 3
+				}
+				if calls.Load() != want {
+					t.Fatalf("provider calls = %d, want %d", calls.Load(), want)
+				}
+				if len(views) != 1 || !views[0].SignedIn || views[0].Limits == nil || views[0].LimitsErr != "" || views[0].Limits.Windows[0].UsedPercent != 42 {
+					t.Fatalf("completed direct reading = %+v", views)
+				}
+				releaseOld()
+			})
+		}
+	}
+}
+
+func TestFailedConcurrentRemovalKeepsCompletedInvalidation(t *testing.T) {
+	provider := &fakeClaude{}
+	root := t.TempDir()
+	account := domain.AgentAccount{ID: "saved", Provider: provider.Provider(), Home: filepath.Join(root, "claude", "saved"), Kind: domain.AgentAccountKindAPIKey}
+	store := &memStore{accounts: []domain.AgentAccount{account}}
+	svc := New(store, []ports.AgentAccountProviderCLI{provider}, root, nil, nil)
+	stopping, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	svc.SetAgentStopper(func(context.Context, string) error {
+		if calls.Add(1) == 1 {
+			close(stopping)
+			<-release
+			return errors.New("stop failed")
+		}
+		return nil
+	})
+	failed := make(chan error, 1)
+	go func() { failed <- svc.Remove(context.Background(), account.ID) }()
+	waitRefreshSignal(t, stopping)
+	if err := svc.Remove(context.Background(), account.ID); err != nil {
+		t.Fatal(err)
+	}
+	unblock()
+	select {
+	case err := <-failed:
+		if !errors.Is(err, ports.ErrAgentAccountInUse) {
+			t.Fatalf("failed removal = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("failed removal did not finish")
+	}
+	if r := svc.refreshReading(context.Background(), account, true); r != nil || svc.cachedReading(account.ID) != nil {
+		t.Fatal("failed removal cleared the completed invalidation")
+	}
+}
+
+type displayAccountProvider struct {
+	*fakeClaude
+	started chan struct{}
+	release chan struct{}
+	calls   atomic.Int32
+}
+
+func (p *displayAccountProvider) ReadAccount(ctx context.Context, _ string) ports.AgentAccountProbe {
+	call := p.calls.Add(1)
+	if call > 1 {
+		select {
+		case p.started <- struct{}{}:
+		default:
+		}
+		select {
+		case <-p.release:
+		case <-ctx.Done():
+			return ports.AgentAccountProbe{IdentityErr: ctx.Err()}
+		}
+	}
+	return ports.AgentAccountProbe{
+		Identity: domain.AgentAccountIdentityCheck{SignedIn: true, LoggedIn: true, Email: fmt.Sprintf("display%d@example.com", call)},
+		Limits:   &domain.AgentAccountLimits{Windows: []domain.AgentAccountLimitWindow{{ID: "5h", UsedPercent: float64(call)}}},
+	}
+}
+
+func TestListDisplayRefreshesStaleAccounts(t *testing.T) {
+	p := &displayAccountProvider{fakeClaude: &fakeClaude{}, started: make(chan struct{}, 1), release: make(chan struct{})}
+	unblock := sync.OnceFunc(func() { close(p.release) })
+	defer unblock()
+	svc := New(&memStore{}, []ports.AgentAccountProviderCLI{p}, t.TempDir(), nil, nil)
+	history := &fakeLimitLog{}
+	svc.SetLimitLog(history)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	views, err := svc.ListDisplay(ctx, false)
+	if err != nil || len(views) != 1 || views[0].Account.Email != "display1@example.com" {
+		t.Fatalf("cold list = %+v, %v", views, err)
+	}
+	svc.mu.Lock()
+	svc.readings[views[0].Account.ID].at = svc.now().Add(-freshFor - time.Second)
+	svc.mu.Unlock()
+	type result struct {
+		views []AccountView
+		err   error
+	}
+	done := make(chan result, 1)
+	start := time.Now()
+	go func() {
+		views, err := svc.ListDisplay(ctx, false)
+		done <- result{views, err}
+	}()
+	select {
+	case <-p.started:
+	case <-time.After(time.Second):
+		t.Fatal("refresh did not start")
+	}
+	select {
+	case got := <-done:
+		t.Logf("stale display returned in %s while provider remained blocked", time.Since(start))
+		if got.err != nil || len(got.views) != 1 || got.views[0].Account.Email != "display1@example.com" || got.views[0].Limits.Windows[0].UsedPercent != 1 {
+			t.Fatalf("cached display = %+v, %v", got.views, got.err)
+		}
+	case <-time.After(250 * time.Millisecond):
+		t.Fatalf("stale display still blocked after %s", time.Since(start))
+	}
+	latencies := make([]time.Duration, 100)
+	for i := range latencies {
+		start := time.Now()
+		cached, err := svc.ListDisplay(ctx, false)
+		latencies[i] = time.Since(start)
+		if err != nil || len(cached) != 1 || cached[0].Account.Email != "display1@example.com" {
+			t.Fatalf("cached poll = %+v, %v", cached, err)
+		}
+	}
+	slices.Sort(latencies)
+	t.Logf("100 stale display polls: p95=%s max=%s with provider blocked", latencies[94], latencies[99])
+	forcedCtx, stopForced := context.WithCancel(context.Background())
+	defer stopForced()
+	waiting := &refreshWaitContext{Context: forcedCtx, waiting: make(chan struct{})}
+	forced := make(chan struct{})
+	go func() {
+		_, _ = svc.ListDisplay(waiting, true)
+		close(forced)
+	}()
+	waitRefreshSignal(t, waiting.waiting)
+	select {
+	case <-forced:
+		t.Fatal("explicit refresh returned before provider")
+	case <-time.After(20 * time.Millisecond):
+	}
+	stopForced()
+	waitRefreshSignal(t, forced)
+	cancel()
+	unblock()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		views, err = svc.ListDisplay(context.Background(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if views[0].Account.Email == "display2@example.com" && views[0].Limits.Windows[0].UsedPercent == 2 && len(history.all()) == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("background reading did not become visible")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if got := p.calls.Load(); got != 2 {
+		t.Fatalf("provider calls = %d, want 2", got)
+	}
+	if got := len(history.all()); got != 2 {
+		t.Fatalf("history readings = %d, want 2", got)
+	}
+}
+
+func TestListDisplayWaitsForColdAndExplicitRefresh(t *testing.T) {
+	for _, mode := range []string{"cold", "explicit", "non-display"} {
+		t.Run(mode, func(t *testing.T) {
+			p := &displayAccountProvider{fakeClaude: &fakeClaude{}, started: make(chan struct{}, 1), release: make(chan struct{})}
+			unblock := sync.OnceFunc(func() { close(p.release) })
+			defer unblock()
+			svc := New(&memStore{}, []ports.AgentAccountProviderCLI{p}, t.TempDir(), nil, nil)
+			if mode == "cold" {
+				p.calls.Store(1)
+			} else {
+				views, err := svc.List(context.Background(), false)
+				if err != nil || len(views) != 1 {
+					t.Fatalf("initial list = %+v, %v", views, err)
+				}
+				if mode == "non-display" {
+					svc.mu.Lock()
+					svc.readings[views[0].Account.ID].at = svc.now().Add(-freshFor - time.Second)
+					svc.mu.Unlock()
+				}
+			}
+			done := make(chan error, 1)
+			go func() {
+				list := svc.ListDisplay
+				if mode == "non-display" {
+					list = svc.List
+				}
+				views, err := list(context.Background(), mode == "explicit")
+				if err == nil && (len(views) != 1 || views[0].Account.Email != "display2@example.com") {
+					err = fmt.Errorf("list = %+v", views)
+				}
+				done <- err
+			}()
+			select {
+			case <-p.started:
+			case <-time.After(time.Second):
+				t.Fatal("provider did not start")
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("list returned before provider: %v", err)
+			case <-time.After(20 * time.Millisecond):
+			}
+			unblock()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("list did not return refreshed data")
+			}
+		})
+	}
+}
+
+func TestListDisplayRetriesCanceledSessionLimits(t *testing.T) {
+	p := &displayAccountProvider{fakeClaude: &fakeClaude{}, started: make(chan struct{}, 1), release: make(chan struct{})}
+	unblock := sync.OnceFunc(func() { close(p.release) })
+	defer unblock()
+	id := domain.DeviceAgentAccountID(domain.AgentAccountProviderClaude)
+	svc := New(&memStore{bindings: map[domain.SessionID]string{"session": id}}, []ports.AgentAccountProviderCLI{p}, t.TempDir(), nil, nil)
+	history := &fakeLimitLog{}
+	svc.SetLimitLog(history)
+	if _, err := svc.ListDisplay(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	svc.mu.Lock()
+	svc.readings[id].at = svc.now().Add(-freshFor - time.Second)
+	svc.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	direct := make(chan error, 1)
+	go func() {
+		_, _, err := svc.SessionLimits(ctx, "session", domain.HarnessClaudeCode, true)
+		direct <- err
+	}()
+	waitRefreshSignal(t, p.started)
+	for range 100 {
+		views, err := svc.ListDisplay(context.Background(), false)
+		if err != nil || len(views) != 1 || views[0].Account.Email != "display1@example.com" {
+			t.Fatalf("cached display = %+v, %v", views, err)
+		}
+	}
+	svc.mu.Lock()
+	waiters := svc.refreshes[id].waiters
+	svc.mu.Unlock()
+	if waiters > 2 || p.calls.Load() != 2 {
+		t.Fatalf("direct refresh: waiters=%d calls=%d", waiters, p.calls.Load())
+	}
+	cancel()
+	select {
+	case err := <-direct:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("session limits = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("session limits did not cancel")
+	}
+	waitRefreshSignal(t, p.started)
+	for range 100 {
+		if _, err := svc.ListDisplay(context.Background(), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p.calls.Load() != 3 {
+		t.Fatalf("provider calls = %d, want one canceled read and one background retry", p.calls.Load())
+	}
+	svc.mu.Lock()
+	waiters, background := svc.refreshes[id].waiters, len(svc.backgroundWaiters)
+	svc.mu.Unlock()
+	if waiters != 1 || background != 1 {
+		t.Fatalf("background retry: waiters=%d owners=%d", waiters, background)
+	}
+	unblock()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		views, err := svc.ListDisplay(context.Background(), false)
+		svc.mu.Lock()
+		background := len(svc.backgroundWaiters)
+		svc.mu.Unlock()
+		if err == nil && len(views) == 1 && views[0].Account.Email == "display3@example.com" && views[0].Limits.Windows[0].UsedPercent == 3 && len(history.all()) == 2 && background == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("background retry did not update display and history")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

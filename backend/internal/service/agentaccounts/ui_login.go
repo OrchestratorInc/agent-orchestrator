@@ -2,10 +2,11 @@ package agentaccounts
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -16,9 +17,10 @@ import (
 // UILogin runs a provider CLI's own sign-in in the background for an account
 // folder, the way the harness's in-app sign-in does for the computer's own
 // login: the app shows its link, device code and code field instead of a
-// terminal. env points the CLI at the account's folder.
+// terminal. folder points the CLI at the account's folder and tells when
+// its sign-in lands there.
 type UILogin interface {
-	StartAccountLogin(ctx context.Context, harness domain.AgentHarness, method, secret string, env map[string]string) (string, error)
+	StartAccountLogin(ctx context.Context, harness domain.AgentHarness, method, secret string, folder ports.AgentAccountFolder) (string, error)
 	CancelAccountLogin(ctx context.Context, harness domain.AgentHarness, id string) error
 }
 
@@ -55,6 +57,12 @@ func methodKind(p domain.AgentAccountProvider, method string) (domain.AgentAccou
 		case "api_key":
 			return domain.AgentAccountKindMetered, true
 		}
+	case domain.AgentAccountProviderAgy:
+		// agy's own login menu: a Google account, or a Google Cloud project.
+		switch method {
+		case "browser", "cloud_project":
+			return domain.AgentAccountKindSubscription, true
+		}
 	}
 	return "", false
 }
@@ -83,8 +91,8 @@ func loginKind(op *login) domain.AgentAccountKind {
 
 // harnessOf is the harness whose CLI signs in an account of p.
 func harnessOf(p domain.AgentAccountProvider) domain.AgentHarness {
-	if p == domain.AgentAccountProviderCodex {
-		return domain.HarnessCodex
+	if harness, ok := domain.AgentHarnessFor(p); ok {
+		return harness
 	}
 	return domain.HarnessClaudeCode
 }
@@ -128,14 +136,22 @@ func (s *Service) startUILogin(ctx context.Context, p domain.AgentAccountProvide
 		}
 	}
 	if err := os.MkdirAll(home, 0o700); err != nil {
-		return LoginStart{}, fmt.Errorf("create account folder: %w", err)
+		return LoginStart{}, errors.Errorf("create account folder: %w", err)
 	}
 	// Linking first means the sign-in never creates a private copy of a shared folder.
 	if err := s.prepare(provider, home); err != nil {
 		discard()
 		return LoginStart{}, err
 	}
-	authOp, err := ui.StartAccountLogin(ctx, harnessOf(p), req.Method, req.Secret, provider.LaunchEnv(home))
+	folder := ports.AgentAccountFolder{
+		Env:  provider.LaunchEnv(home),
+		Args: homeArgs(provider, home),
+		SignedIn: func(ctx context.Context) bool {
+			identity, err := provider.Identity(ctx, home)
+			return err == nil && identity.SignedIn
+		},
+	}
+	authOp, err := ui.StartAccountLogin(ctx, harnessOf(p), req.Method, req.Secret, folder)
 	if err != nil {
 		discard()
 		return LoginStart{}, err
@@ -164,7 +180,7 @@ func (s *Service) saveSetupToken(ctx context.Context, p domain.AgentAccountProvi
 	signedIn := func(home string) error {
 		identity, err := provider.Identity(ctx, home)
 		if err != nil {
-			return fmt.Errorf("%w: %w", ports.ErrAgentAccountKeyUnchecked, err)
+			return errors.Errorf("%w: %w", ports.ErrAgentAccountKeyUnchecked, err)
 		}
 		if !identity.SignedIn {
 			return ports.ErrAgentAccountKeyRejected
@@ -199,7 +215,7 @@ func (s *Service) saveSetupToken(ctx context.Context, p domain.AgentAccountProvi
 	id := uuid.NewString()
 	home := filepath.Join(s.root, string(p), id)
 	if err := os.MkdirAll(home, 0o700); err != nil {
-		return LoginStart{}, fmt.Errorf("create account folder: %w", err)
+		return LoginStart{}, errors.Errorf("create account folder: %w", err)
 	}
 	keep := false
 	defer func() {
@@ -220,7 +236,7 @@ func (s *Service) saveSetupToken(ctx context.Context, p domain.AgentAccountProvi
 		ID: id, Provider: p, Home: home, Kind: domain.AgentAccountKindSetupToken,
 		Name: cleanAPIKeyName(req.Name), KeyHint: apiKeyHint(req.Secret), CreatedAt: s.now(),
 	}
-	if err := s.store.CreateAgentAccount(ctx, created); err != nil {
+	if err := s.createColored(ctx, &created, ""); err != nil {
 		return LoginStart{}, err
 	}
 	keep = true

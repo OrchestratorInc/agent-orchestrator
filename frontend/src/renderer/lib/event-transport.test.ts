@@ -49,13 +49,15 @@ vi.mock("./host-clients", () => ({
 	clientForSessionHost: () => ({ GET: remoteGetMock }),
 }));
 
-import { createEventTransport } from "./event-transport";
+import { createEventTransport, EVENT_STREAM_STALL_MS } from "./event-transport";
 import { interfaceTransitionRefetchInterval } from "../hooks/useSessionInterfaceTransition";
 import { getEventsConnectionState, setEventsConnectionState } from "./events-connection";
 import { conversationQueryOptions } from "../hooks/useConversation";
 
 class EventSourceStub {
 	static instances: EventSourceStub[] = [];
+	/** How many upcoming constructions throw, as a browser may for a refused URL. */
+	static failNext = 0;
 	url: string;
 	closed = false;
 	readyState = 0; // CONNECTING
@@ -65,6 +67,10 @@ class EventSourceStub {
 	listeners: string[] = [];
 	handlers = new Map<string, (event: Event) => void>();
 	constructor(url: string) {
+		if (EventSourceStub.failNext > 0) {
+			EventSourceStub.failNext -= 1;
+			throw new Error("EventSource construction failed");
+		}
 		this.url = url;
 		EventSourceStub.instances.push(this);
 	}
@@ -88,12 +94,14 @@ function fakeQueryClient(openChats: Array<[string, string]> = []) {
 	return {
 		invalidateQueries: vi.fn().mockResolvedValue(undefined),
 		isFetching: vi.fn().mockReturnValue(0),
+		isMutating: vi.fn().mockReturnValue(0),
 		refetchQueries: vi.fn().mockResolvedValue(undefined),
 		setQueryData: vi.fn(),
 		getQueryData: vi.fn(),
 		getQueryCache: () => ({
 			find: ({ queryKey }: { queryKey: readonly unknown[] }) => open.find((query) => query.queryKey.length === queryKey.length && matches(query.queryKey, queryKey)),
 			findAll: ({ queryKey }: { queryKey: readonly unknown[] }) => open.filter((query) => matches(query.queryKey, queryKey)),
+			subscribe: () => () => undefined,
 		}),
 	} as unknown as Parameters<typeof createEventTransport>[0];
 }
@@ -109,6 +117,7 @@ function cdcSources() {
 
 beforeEach(() => {
 	EventSourceStub.instances = [];
+	EventSourceStub.failNext = 0;
 	onStatusMock.mockReset().mockReturnValue(removeStatusMock);
 	removeStatusMock.mockReset();
 	getApiBaseUrlMock.mockReset().mockReturnValue("http://127.0.0.1:3001");
@@ -423,6 +432,141 @@ describe("createEventTransport", () => {
 		onStatusHandler();
 
 		expect(EventSourceStub.instances).toHaveLength(1);
+	});
+
+	it("rebuilds a stream that stops delivering after heartbeats, and refreshes open chats", async () => {
+		vi.useFakeTimers();
+		try {
+			const queryClient = fakeQueryClient();
+			createEventTransport(queryClient).connect();
+			const first = cdcSources()[0];
+			first.readyState = 1;
+			first.onopen?.();
+			first.emit("heartbeat", "{}");
+			await vi.advanceTimersByTimeAsync(1_000);
+			(queryClient.invalidateQueries as ReturnType<typeof vi.fn>).mockClear();
+
+			// The browser still calls it open, but nothing arrives: no heartbeat, no event.
+			await vi.advanceTimersByTimeAsync(EVENT_STREAM_STALL_MS + 5_000);
+
+			expect(first.closed).toBe(true);
+			expect(cdcSources()).toHaveLength(2);
+			expect(getEventsConnectionState()).toBe("disconnected");
+			const replacement = cdcSources()[1];
+			replacement.readyState = 1;
+			replacement.onopen?.();
+			await vi.advanceTimersByTimeAsync(200);
+			expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["conversation"] }, { cancelRefetch: false });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("keeps a stream whose heartbeats keep arriving", async () => {
+		vi.useFakeTimers();
+		try {
+			createEventTransport(fakeQueryClient()).connect();
+			const source = cdcSources()[0];
+			source.readyState = 1;
+			source.onopen?.();
+			for (let beat = 0; beat < 12; beat += 1) {
+				source.emit("heartbeat", "{}");
+				await vi.advanceTimersByTimeAsync(10_000);
+			}
+			expect(cdcSources()).toHaveLength(1);
+			expect(source.closed).toBe(false);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("leaves an idle stream alone when the daemon has sent no heartbeat", async () => {
+		vi.useFakeTimers();
+		try {
+			createEventTransport(fakeQueryClient()).connect();
+			const source = cdcSources()[0];
+			source.readyState = 1;
+			source.onopen?.();
+			await vi.advanceTimersByTimeAsync(EVENT_STREAM_STALL_MS * 4);
+			expect(cdcSources()).toHaveLength(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("rebuilds a replacement that never opens once the daemon is known to send heartbeats", async () => {
+		vi.useFakeTimers();
+		try {
+			createEventTransport(fakeQueryClient()).connect();
+			const first = cdcSources()[0];
+			first.readyState = 1;
+			first.onopen?.();
+			first.emit("heartbeat", "{}");
+			await vi.advanceTimersByTimeAsync(EVENT_STREAM_STALL_MS + 5_000);
+			expect(cdcSources()).toHaveLength(2);
+
+			// The replacement hangs in CONNECTING: it is rebuilt in turn.
+			await vi.advanceTimersByTimeAsync(EVENT_STREAM_STALL_MS + 5_000);
+			expect(cdcSources()).toHaveLength(3);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("reopens a stream the browser closed without an error on the next status echo", () => {
+		createEventTransport(fakeQueryClient()).connect();
+		const pushStatus = onStatusMock.mock.calls[0][0] as (status: { state: string; port?: number; pid?: number }) => void;
+		pushStatus({ state: "ready", port: 3001, pid: 10 });
+		const source = cdcSources()[0];
+		source.readyState = 1;
+		source.onopen?.();
+
+		// Closed with no error event: no retry was scheduled.
+		source.readyState = 2;
+		pushStatus({ state: "ready", port: 3001, pid: 10 });
+
+		expect(cdcSources()).toHaveLength(2);
+		expect(cdcSources()[1].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest");
+	});
+
+	it("leaves a scheduled retry's backoff alone on a status echo", () => {
+		vi.useFakeTimers();
+		vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ status: 200 }));
+		try {
+			createEventTransport(fakeQueryClient()).connect();
+			const pushStatus = onStatusMock.mock.calls[0][0] as (status: { state: string; port?: number; pid?: number }) => void;
+			pushStatus({ state: "ready", port: 3001, pid: 10 });
+			const source = cdcSources()[0];
+			source.onopen?.();
+
+			// Closed with an error: the retry owns the next attempt.
+			source.readyState = 2;
+			source.onerror?.();
+			pushStatus({ state: "ready", port: 3001, pid: 10 });
+			expect(cdcSources()).toHaveLength(1);
+
+			vi.advanceTimersByTime(5_000);
+			expect(cdcSources()).toHaveLength(2);
+		} finally {
+			vi.useRealTimers();
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("retries a stream whose construction threw", async () => {
+		vi.useFakeTimers();
+		try {
+			EventSourceStub.failNext = 1;
+			createEventTransport(fakeQueryClient()).connect();
+			expect(cdcSources()).toHaveLength(0);
+			expect(getEventsConnectionState()).toBe("disconnected");
+
+			// The first retry lands within the 5s initial backoff, whatever the jitter.
+			await vi.advanceTimersByTimeAsync(5_000);
+			expect(cdcSources()).toHaveLength(1);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("closes the old connection and reconnects when the base URL changes", () => {
@@ -947,6 +1091,32 @@ describe("createEventTransport", () => {
 });
 
 
+describe("turn settings changed elsewhere", () => {
+	it("reads the open chat's agent options again, and only when flagged", async () => {
+		const client = fakeQueryClient();
+		const disconnect = createEventTransport(client).connect();
+		cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId: "chat-1", payload: { conversationId: "conv-1" } }));
+		await Promise.resolve();
+		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["conversation-config-options", "chat-1"] }, { cancelRefetch: false });
+		vi.mocked(client.invalidateQueries).mockClear();
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId: "chat-1", payload: { conversationId: "conv-1", turnSettings: true } }));
+		await vi.waitFor(() => expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["conversation-config-options", "chat-1"] }, { cancelRefetch: false }));
+		disconnect();
+	});
+
+	it("reads nothing while a pick of the chat's options is being saved", async () => {
+		const client = fakeQueryClient();
+		vi.mocked(client.isMutating).mockImplementation((filters) => (JSON.stringify(filters?.mutationKey) === JSON.stringify(["conversation-config-options", "chat-1", "write"]) ? 1 : 0));
+		const disconnect = createEventTransport(client).connect();
+		cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId: "chat-1", payload: { conversationId: "conv-1", turnSettings: true } }));
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(client.invalidateQueries).toHaveBeenCalled();
+		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["conversation-config-options", "chat-1"] }, { cancelRefetch: false });
+		disconnect();
+	});
+});
+
 describe("bounded live refresh", () => {
 	const emit = (sessionId = "chat-1") => cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId, payload: { conversationId: "conv-1" } }));
 	afterEach(() => vi.useRealTimers());
@@ -1093,6 +1263,12 @@ describe("id-only session updates", () => {
 		vi.useFakeTimers();
 		const client = fakeQueryClient();
 		const disconnect = createEventTransport(client).connect();
+		const taskRefreshes = () => vi.mocked(client.invalidateQueries).mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["background-tasks"]').length;
+		const initialTasks = taskRefreshes();
+		cdcSources()[0].emit("background_tasks_changed", JSON.stringify("busy"));
+		await vi.advanceTimersByTimeAsync(150);
+		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["background-tasks", "busy"] }, { cancelRefetch: false });
+		expect(taskRefreshes()).toBe(initialTasks);
 		idOnly("busy");
 		await vi.advanceTimersByTimeAsync(1_000);
 		idOnly("busy");
@@ -1108,12 +1284,31 @@ describe("id-only session updates", () => {
 		sessionRow("a", "active");
 		await vi.advanceTimersByTimeAsync(150);
 		expect(workspaceRefreshes(client)).toBe(3);
+		expect(taskRefreshes()).toBe(initialTasks);
 		cdcSources()[0].emit("session_created", JSON.stringify({ sessionId: "new", type: "session_created", payload: { id: "new" } }));
 		await vi.advanceTimersByTimeAsync(150);
 		expect(workspaceRefreshes(client)).toBe(4);
+		expect(taskRefreshes()).toBe(initialTasks + 1);
 		// Those refreshes already covered the waiting id-only update.
 		await vi.advanceTimersByTimeAsync(6_000);
 		expect(workspaceRefreshes(client)).toBe(4);
+		disconnect();
+	});
+
+	it("reads tasks again on a session update only while they could not be read", async () => {
+		vi.useFakeTimers();
+		const client = fakeQueryClient();
+		let availability = "unavailable";
+		vi.mocked(client.getQueryData).mockImplementation((key) => JSON.stringify(key) === '["background-tasks","a"]' ? { availability } : undefined);
+		const disconnect = createEventTransport(client).connect();
+		const taskReads = () => vi.mocked(client.invalidateQueries).mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["background-tasks","a"]').length;
+		sessionRow("a", "active");
+		await vi.advanceTimersByTimeAsync(150);
+		expect(taskReads()).toBe(1);
+		availability = "ready";
+		sessionRow("a", "idle");
+		await vi.advanceTimersByTimeAsync(150);
+		expect(taskReads()).toBe(1);
 		disconnect();
 	});
 
@@ -1367,18 +1562,160 @@ describe("local chat tail refresh", () => {
 			remoteGetMock.mockResolvedValueOnce(wire({ afterSequence: 2, oldestSequence: 3, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 3), wireMessage("r2", "t2", 4, "partial and more")] }));
 			emit();
 			await vi.waitFor(() => expect(text("r2")).toBe("partial and more"));
-			expect(queries()).toEqual([{ beforeSequence: undefined, limit: 30 }, { afterSequence: 2, limit: 30 }]);
+			expect(queries()).toEqual([{ beforeSequence: undefined, limit: 30, outputLimit: 512 }, { afterSequence: 2, limit: 30, outputLimit: 512, settledThrough: 4, settledDigest: "2-52c58bb33ed4f4d7" }]);
 
-			// The turn settles: the tail no longer merges, so the whole chat is read as before.
-			remoteGetMock
-				.mockResolvedValueOnce(wire({ afterSequence: 2, oldestSequence: 3, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 3), wireMessage("r2", "t2", 4, "done")] }))
-				.mockResolvedValueOnce(wire({ oldestSequence: 1, turns: [wireTurn("t1", "completed"), wireTurn("t2", "completed")], messages: [wireMessage("m1", "t1", 1), wireMessage("r1", "t1", 2), wireMessage("m2", "t2", 3), wireMessage("r2", "t2", 4, "done")] }));
+			// The turn settles: the tail merges in one delta read without refetching the whole chat.
+			remoteGetMock.mockResolvedValueOnce(wire({ afterSequence: 2, oldestSequence: 3, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 3), wireMessage("r2", "t2", 4, "done")] }));
 			emit();
 			await vi.waitFor(() => expect(text("r2")).toBe("done"));
-			expect(queries().slice(2)).toEqual([{ afterSequence: 2, limit: 30 }, { beforeSequence: undefined, limit: 30 }]);
+			expect(queries().slice(2)).toEqual([{ afterSequence: 2, limit: 30, outputLimit: 512, settledThrough: 4, settledDigest: "2-52c58bb33ed4f4d7" }]);
+
+			// A tail that cannot be merged (missing rows before it) falls back to reading the whole chat.
+			remoteGetMock
+				.mockResolvedValueOnce(wire({ afterSequence: 2, oldestSequence: 3, hasMoreBefore: true, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 3), wireMessage("r2", "t2", 4, "overflow")] }))
+				.mockResolvedValueOnce(wire({ oldestSequence: 1, turns: [wireTurn("t1", "completed"), wireTurn("t2", "completed")], messages: [wireMessage("m1", "t1", 1), wireMessage("r1", "t1", 2), wireMessage("m2", "t2", 3), wireMessage("r2", "t2", 4, "overflow")] }));
+			emit();
+			await vi.waitFor(() => expect(text("r2")).toBe("overflow"));
+			expect(queries().slice(3)).toEqual([{ afterSequence: 2, limit: 30, outputLimit: 512, settledThrough: 4, settledDigest: "2-52c58bb33ed4f4d7" }, { beforeSequence: undefined, limit: 30, outputLimit: 512 }]);
 		} finally {
 			disconnect();
 			unsubscribe();
+			client.clear();
+		}
+	});
+});
+
+describe("board PR summaries and kept artifacts", () => {
+	const scmCalls = (client: ReturnType<typeof fakeQueryClient>) =>
+		vi.mocked(client.invalidateQueries).mock.calls
+			.map(([filters]) => JSON.stringify(filters?.queryKey))
+			.filter((key) => key?.startsWith('["session-scm-summary"'));
+	const keptCalls = (client: ReturnType<typeof fakeQueryClient>) =>
+		vi.mocked(client.invalidateQueries).mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["kept-artifacts"]').length;
+	const emitLocal = (type: string, event: Record<string, unknown>) =>
+		cdcSources()[0].emit(type, JSON.stringify({ seq: 1, type, createdAt: "2026-11-29T00:00:00Z", ...event }));
+
+	// A PR check on one session used to refetch every board card's PR summary.
+	it("refreshes only the PR summary of the session a PR event names", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			emitLocal("pr_check_recorded", { projectId: "proj-1", sessionId: "worker-1", payload: { pr: "https://github.com/o/r/pull/1", name: "ci", status: "in_progress" } });
+			vi.advanceTimersByTime(200);
+			expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["workspaces"] }, { cancelRefetch: false });
+			expect(scmCalls(client)).toEqual(['["session-scm-summary","local","worker-1"]']);
+			expect(keptCalls(client)).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes both sessions when a PR moves from one to another", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			emitLocal("pr_session_changed", { projectId: "proj-1", sessionId: "worker-2", payload: { url: "https://github.com/o/r/pull/1", fromSession: "worker-1", toSession: "worker-2" } });
+			vi.advanceTimersByTime(200);
+			expect(scmCalls(client).sort()).toEqual(['["session-scm-summary","local","worker-1"]', '["session-scm-summary","local","worker-2"]']);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("still refreshes every PR summary and what is kept for an event that names no session", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			emitLocal("pr_updated", { projectId: "proj-1", payload: { url: "https://github.com/o/r/pull/1" } });
+			vi.advanceTimersByTime(200);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary"]']);
+			expect(keptCalls(client)).toBe(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("still refreshes every PR summary and what is kept when the stream reopens", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			cdcSources()[0].onopen?.();
+			vi.advanceTimersByTime(200);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary"]']);
+			expect(keptCalls(client)).toBe(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes only the named summary on the workspace schedule for id-only PR reports", async () => {
+		vi.useFakeTimers();
+		const client = fakeQueryClient();
+		const disconnect = createEventTransport(client).connect();
+		try {
+			const update = (id: string) => emitLocal("session_updated", { projectId: "proj-1", sessionId: id, payload: { id } });
+			update("worker-1");
+			await vi.advanceTimersByTimeAsync(200);
+			update("worker-2");
+			await vi.advanceTimersByTimeAsync(200);
+			update("worker-2");
+			await vi.advanceTimersByTimeAsync(200);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary","local","worker-1"]']);
+			await vi.advanceTimersByTimeAsync(5_000);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary","local","worker-1"]', '["session-scm-summary","local","worker-2"]']);
+			expect(keptCalls(client)).toBe(0);
+		} finally {
+			disconnect();
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes the PR summary of the session that reported a PR", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			emitLocal("session_updated", { projectId: "proj-1", sessionId: "worker-1", payload: { id: "worker-1", reportedPR: "https://github.com/o/r/pull/5" } });
+			vi.advanceTimersByTime(200);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary","local","worker-1"]']);
+			expect(keptCalls(client)).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes what is kept when a session leaves the list or a project leaves or returns, and PR summaries when a project leaves", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		const kept = () => invalidate.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["kept-artifacts"]').length;
+		const allSummaries = () => invalidate.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["session-scm-summary"]').length;
+		const list = (projects: Array<[string, string[]]>) => projects.map(([id, sessions]) => ({ id, name: id, sessions: sessions.map((sessionId) => ({ id: sessionId })) }));
+		// A key gets one refresh in flight and one queued catch-up; let each settle.
+		const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+		client.setQueryData(["workspaces"], list([["p1", ["a", "b"]], ["p2", ["c"]]]));
+		const disconnect = createEventTransport(client).connect();
+		try {
+			client.setQueryData(["workspaces"], list([["p1", ["a", "b", "d"]], ["p2", ["c"]]]));
+			await settle();
+			expect(kept()).toBe(0);
+			client.setQueryData(["workspaces"], list([["p1", ["a", "d"]], ["p2", ["c"]]]));
+			await settle();
+			expect(kept()).toBe(1);
+			expect(allSummaries()).toBe(0);
+			client.setQueryData(["workspaces"], list([["p1", ["a", "d"]]]));
+			await settle();
+			expect(kept()).toBe(2);
+			expect(allSummaries()).toBe(1);
+			client.setQueryData(["workspaces"], list([["p1", ["a", "d"]], ["p2", ["c"]]]));
+			await settle();
+			expect(kept()).toBe(3);
+			expect(allSummaries()).toBe(1);
+		} finally {
+			disconnect();
 			client.clear();
 		}
 	});

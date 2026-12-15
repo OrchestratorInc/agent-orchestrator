@@ -34,7 +34,7 @@ func (r *recordingBrowserAuthority) Issue(id domain.SessionID) (string, string, 
 
 // newChatManager mirrors newManager() with a chat launcher injected, so both
 // branches can be exercised against the same fakes.
-func newChatManager(chat ChatLauncher) (*Manager, *fakeStore, *fakeRuntime) {
+func newChatManager(t testing.TB, chat ChatLauncher) (*Manager, *fakeStore, *fakeRuntime) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
 	rt := &fakeRuntime{}
@@ -47,7 +47,7 @@ func newChatManager(chat ChatLauncher) (*Manager, *fakeStore, *fakeRuntime) {
 		Messenger: &fakeMessenger{},
 		Chat:      chat,
 		Lifecycle: &fakeLCM{store: st},
-		DataDir:   "/ao-test-data",
+		DataDir:   t.TempDir(),
 		LookPath:  lookPath,
 	})
 	return m, st, rt
@@ -78,6 +78,7 @@ type recordingLauncher struct {
 	afterReady       func()
 	providerBoundary *domain.ConversationBranch
 	liveReconnect    bool
+	conversation     domain.ConversationRecord
 
 	preflighted          []domain.AgentHarness
 	preflightPermissions []ports.PermissionMode
@@ -106,7 +107,7 @@ type recordingLauncher struct {
 	drained  []domain.SessionID
 }
 
-func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string) (string, error) {
+func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string, _ domain.SessionID) (string, error) {
 	if l.queueErr != nil {
 		return "", l.queueErr
 	}
@@ -197,6 +198,7 @@ func (l *recordingLauncher) StartChat(ctx context.Context, cfg ChatStart) (ChatS
 		return ChatStarted{}, l.startErr
 	}
 	started := ChatStarted{
+		Conversation:           l.conversation,
 		LiveReconnect:          l.liveReconnect,
 		ProviderConversationID: "thread-1",
 		ControllerGeneration:   "gen-1",
@@ -266,7 +268,7 @@ func (l *recordingLauncher) AbortChatHandoff(id domain.SessionID) {
 
 func TestRunBackgroundTaskUsesResolvedWorkerHarnessAndConfig(t *testing.T) {
 	launcher := &recordingLauncher{}
-	m, st, _ := newChatManager(launcher)
+	m, st, _ := newChatManager(t, launcher)
 	m.dataDir = t.TempDir()
 	project := st.projects[string(chatTestProject)]
 	project.Config.Env = map[string]string{"PROJECT_TOKEN": "secret"}
@@ -343,7 +345,7 @@ func TestGrokChatSpawnUsesOnlyExplicitEffort(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			launcher := &recordingLauncher{}
-			m, st, _ := newChatManager(launcher)
+			m, st, _ := newChatManager(t, launcher)
 			project := st.projects[string(chatTestProject)]
 			project.Config.AgentConfig.Effort = "max"
 			project.Config.Worker = domain.RoleOverride{
@@ -379,7 +381,7 @@ func TestChatSpawnPersistsResolvedEffort(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			launcher := &recordingLauncher{}
-			m, st, _ := newChatManager(launcher)
+			m, st, _ := newChatManager(t, launcher)
 			project := st.projects[string(chatTestProject)]
 			project.Config.AgentConfig.Effort = "high"
 			st.projects[string(chatTestProject)] = project
@@ -421,7 +423,7 @@ func (l *generationClaimFailureLauncher) StartChat(ctx context.Context, cfg Chat
 
 func TestReconcileLive_ChatReconnectPreservesActivity(t *testing.T) {
 	launcher := &recordingLauncher{liveReconnect: true}
-	m, st, _ := newChatManager(launcher)
+	m, st, _ := newChatManager(t, launcher)
 	m.browserCapabilities = browsersvc.NewAuthority()
 	before := time.Unix(100, 0).UTC()
 	m.clock = func() time.Time { return before.Add(time.Minute) }
@@ -444,9 +446,30 @@ func TestReconcileLive_ChatReconnectPreservesActivity(t *testing.T) {
 	}
 }
 
+// A live reconnect adopts a provider still running with the launch Claude in
+// Chrome recorded for it; only a new provider process drops that record.
+func TestReconcileLive_ChatKeepsClaudeLaunchOnlyForALiveReconnect(t *testing.T) {
+	for _, live := range []bool{true, false} {
+		launcher := &recordingLauncher{liveReconnect: live}
+		m, st, _ := newChatManager(t, launcher)
+		m.browserCapabilities = browsersvc.NewAuthority()
+		rec := domain.SessionRecord{ID: "mer-1", ProjectID: chatTestProject, Kind: domain.KindWorker,
+			Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+			Metadata: domain.SessionMetadata{Branch: "ao/mer-1/root", WorkspacePath: "/ws/mer-1", ProviderConversationID: "thread-1"}}
+		st.sessions[rec.ID] = rec
+		m.claudeInChrome.chats = map[domain.SessionID]claudeChatLaunch{rec.ID: {on: true}}
+		if err := m.reconcileLive(context.Background(), rec); err != nil {
+			t.Fatal(err)
+		}
+		if _, kept := m.claudeInChrome.chats[rec.ID]; kept != live {
+			t.Fatalf("live reconnect %v: recorded launch kept = %v, want %v", live, kept, live)
+		}
+	}
+}
+
 func TestReconcileLive_ChatRelaunchesInExistingWorktree(t *testing.T) {
 	launcher := &recordingLauncher{}
-	m, st, rt := newChatManager(launcher)
+	m, st, rt := newChatManager(t, launcher)
 	ws := m.workspace.(*fakeWorkspace)
 	lcm := m.lcm.(*fakeLCM)
 	rec := domain.SessionRecord{
@@ -481,7 +504,7 @@ func TestReconcileLive_ChatRelaunchesInExistingWorktree(t *testing.T) {
 
 func TestReconcileLive_StandaloneChatRelaunchesInExistingWorkspace(t *testing.T) {
 	launcher := &recordingLauncher{}
-	m, st, rt := newChatManager(launcher)
+	m, st, rt := newChatManager(t, launcher)
 	ws := m.workspace.(*fakeWorkspace)
 	lcm := m.lcm.(*fakeLCM)
 	rec := domain.SessionRecord{
@@ -518,7 +541,7 @@ func TestReconcileLive_StandaloneChatRelaunchesInExistingWorkspace(t *testing.T)
 
 func TestReconcileLive_StandaloneChatFailureRemainsRecoverable(t *testing.T) {
 	launcher := &recordingLauncher{startErr: fmt.Errorf("read Codex version: exit status 127: %w", ports.ErrChatDriverIncompatible)}
-	m, st, rt := newChatManager(launcher)
+	m, st, rt := newChatManager(t, launcher)
 	ws := m.workspace.(*fakeWorkspace)
 	lcm := m.lcm.(*fakeLCM)
 	rec := domain.SessionRecord{
@@ -551,7 +574,7 @@ func TestReconcileLive_StandaloneChatFailureRemainsRecoverable(t *testing.T) {
 
 func TestReconcileLive_ChatCompatibilityFailureLeavesNativeResumeRecoverable(t *testing.T) {
 	launcher := &recordingLauncher{startErr: fmt.Errorf("read Codex version: exit status 127: %w", ports.ErrChatDriverIncompatible)}
-	m, st, rt := newChatManager(launcher)
+	m, st, rt := newChatManager(t, launcher)
 	ws := m.workspace.(*fakeWorkspace)
 	lcm := m.lcm.(*fakeLCM)
 	rec := domain.SessionRecord{
@@ -589,7 +612,7 @@ func TestReconcileLive_ChatCompatibilityFailureLeavesNativeResumeRecoverable(t *
 
 func TestReconcileLive_ChatFailureAfterGenerationClaimLeavesSessionExited(t *testing.T) {
 	base := &recordingLauncher{}
-	m, st, rt := newChatManager(base)
+	m, st, rt := newChatManager(t, base)
 	launcher := &generationClaimFailureLauncher{
 		recordingLauncher: base,
 		store:             st,
@@ -636,7 +659,7 @@ func TestReconcileLive_ChatFailureAfterGenerationClaimLeavesSessionExited(t *tes
 
 func TestRestoreTerminatedChatOrchestratorAfterCompatibilityRecoveryKeepsIdentity(t *testing.T) {
 	launcher := &recordingLauncher{startErr: fmt.Errorf("read Codex version: exit status 127: %w", ports.ErrChatDriverIncompatible)}
-	m, st, rt := newChatManager(launcher)
+	m, st, rt := newChatManager(t, launcher)
 	rec := domain.SessionRecord{
 		ID: "mer-176", ProjectID: chatTestProject, Kind: domain.KindOrchestrator,
 		Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
@@ -812,7 +835,7 @@ func TestRestoreTerminatedChatOrchestratorPassesProvenProviderBoundary(t *testin
 	m := New(Deps{
 		Runtime: &fakeRuntime{}, Agents: fakeAgents{}, Workspace: &fakeWorkspace{},
 		Store: st, Messenger: &fakeMessenger{}, Chat: launcher,
-		Lifecycle: &fakeLCM{store: st.fakeStore}, DataDir: "/ao-test-data",
+		Lifecycle: &fakeLCM{store: st.fakeStore}, DataDir: t.TempDir(),
 	})
 
 	if _, err := m.RestoreWithMode(context.Background(), sessionID); !errors.Is(err, providerErr) {
@@ -860,7 +883,7 @@ func (h *recordingHibernator) HibernateChat(_ context.Context, id domain.Session
 func TestHibernateIdleChatsSkipsUnfinishedAndUnavailableSessions(t *testing.T) {
 	now := time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)
 	hibernator := &recordingHibernator{recordingLauncher: &recordingLauncher{live: true}}
-	mgr, store, _ := newChatManager(hibernator)
+	mgr, store, _ := newChatManager(t, hibernator)
 	mgr.clock = func() time.Time { return now }
 	seedChatResumeSession(store, domain.ActivityIdle)
 	old := store.sessions["mer-1"]
@@ -892,7 +915,7 @@ func TestHibernateIdleChatsSkipsUnfinishedAndUnavailableSessions(t *testing.T) {
 
 func TestWakeHibernatedChatClearsMarkerBeforeNativeResume(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, store, _ := newChatManager(launcher)
+	mgr, store, _ := newChatManager(t, launcher)
 	seedChatResumeSession(store, domain.ActivityIdle)
 	rec := store.sessions["mer-1"]
 	at := time.Now().UTC().Add(-time.Hour)
@@ -918,7 +941,7 @@ func TestWakeHibernatedChatClearsMarkerBeforeNativeResume(t *testing.T) {
 func TestWakeHibernatedChatLeavesRecoveryAvailableAfterFailedLaunch(t *testing.T) {
 	providerErr := errors.New("provider failed to start")
 	launcher := &recordingLauncher{startErr: providerErr}
-	mgr, store, _ := newChatManager(launcher)
+	mgr, store, _ := newChatManager(t, launcher)
 	seedChatResumeSession(store, domain.ActivityIdle)
 	rec := store.sessions["mer-1"]
 	at := time.Now().UTC().Add(-time.Hour)
@@ -950,7 +973,7 @@ func TestWakeHibernatedChatLeavesRecoveryAvailableAfterFailedLaunch(t *testing.T
 
 func TestWakeHibernatedChatDoesNotRestoreMarkerAfterControllerPublished(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, store, _ := newChatManager(launcher)
+	mgr, store, _ := newChatManager(t, launcher)
 	seedChatResumeSession(store, domain.ActivityIdle)
 	rec := store.sessions["mer-1"]
 	at := time.Now().UTC().Add(-time.Hour)
@@ -972,7 +995,7 @@ func TestWakeHibernatedChatDoesNotRestoreMarkerAfterControllerPublished(t *testi
 
 func TestWakeHibernatedChatDoesNotRestoreMarkerAfterNativeResumeFailure(t *testing.T) {
 	launcher := &recordingLauncher{startErr: ports.ErrChatResumeFailed}
-	mgr, store, _ := newChatManager(launcher)
+	mgr, store, _ := newChatManager(t, launcher)
 	seedChatResumeSession(store, domain.ActivityIdle)
 	rec := store.sessions["mer-1"]
 	at := time.Now().UTC()
@@ -999,7 +1022,7 @@ func TestResumeChatRefusedLoginAsksForSignIn(t *testing.T) {
 		{"provider down", fmt.Errorf("%w: persistent ACP host: exit status 1", ports.ErrChatDriverUnavailable), false, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mgr, store, _ := newChatManager(&recordingLauncher{startErr: tc.startErr})
+			mgr, store, _ := newChatManager(t, &recordingLauncher{startErr: tc.startErr})
 			seedChatResumeSession(store, domain.ActivityExited)
 			if tc.moving {
 				mgr.setAccountOverride("mer-1", "acct-b")
@@ -1016,7 +1039,7 @@ func TestResumeChatRefusedLoginAsksForSignIn(t *testing.T) {
 
 func TestResumeExitedChatSessionDoesNotRequireTerminalRuntimeHandle(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, store, runtime := newChatManager(launcher)
+	mgr, store, runtime := newChatManager(t, launcher)
 	seedChatResumeSession(store, domain.ActivityExited)
 
 	result, err := mgr.ResumeAgentWithMode(context.Background(), "mer-1")
@@ -1037,9 +1060,57 @@ func TestResumeExitedChatSessionDoesNotRequireTerminalRuntimeHandle(t *testing.T
 	}
 }
 
+func TestAgyChatResumeCommitsTheModelConfirmedByChat(t *testing.T) {
+	launcher := &recordingLauncher{conversation: domain.ConversationRecord{
+		ID: "agy-conversation", Settings: domain.ConversationSettings{Model: "gemini-3.8-flash"},
+	}}
+	mgr, st, _ := newChatManager(t, launcher)
+	mgr.dataDir = t.TempDir()
+	seedChatResumeSession(st, domain.ActivityExited)
+	rec := st.sessions["mer-1"]
+	rec.Harness = domain.HarnessAgy
+	rec.Metadata.Model, rec.Metadata.Effort = "claude-opus-4-6-thinking", "high"
+	st.sessions[rec.ID] = rec
+	result, err := mgr.ResumeAgentWithMode(context.Background(), rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Session.Metadata.Model != "gemini-3.8-flash" || result.Session.Metadata.Effort != "" {
+		t.Fatalf("resumed session tuning = %+v", result.Session.Metadata)
+	}
+}
+
+func TestAgyChatResumePreservesSavedModelWhenConversationSettingsAreEmpty(t *testing.T) {
+	for _, imported := range []bool{false, true} {
+		t.Run(fmt.Sprintf("imported=%v", imported), func(t *testing.T) {
+			launcher := &recordingLauncher{providerConversationID: "thread-existing",
+				conversation: domain.ConversationRecord{ID: "agy-conversation"}}
+			mgr, st, _ := newChatManager(t, launcher)
+			mgr.dataDir = t.TempDir()
+			seedChatResumeSession(st, domain.ActivityExited)
+			rec := st.sessions["mer-1"]
+			rec.Harness = domain.HarnessAgy
+			rec.Metadata.Model, rec.Metadata.Effort = "claude-opus-4-6-thinking", "high"
+			if imported {
+				rec.Metadata.ImportSource = &domain.SessionImportSource{
+					NativeID: "thread-existing", ConfigDir: t.TempDir(), Transferred: true, Prepared: true,
+				}
+			}
+			st.sessions[rec.ID] = rec
+			result, err := mgr.ResumeAgentWithMode(context.Background(), rec.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Session.Metadata.Model != rec.Metadata.Model || result.Session.Metadata.Effort != "" {
+				t.Fatalf("resume must preserve model and apply saved default effort: %+v", result.Session.Metadata)
+			}
+		})
+	}
+}
+
 func TestResumeChatRotatesBrowserCapabilityBeforeControllerStart(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, store, _ := newChatManager(launcher)
+	mgr, store, _ := newChatManager(t, launcher)
 	seedChatResumeSession(store, domain.ActivityExited)
 	rec := store.sessions["mer-1"]
 	authority := browsersvc.NewAuthority()
@@ -1081,7 +1152,7 @@ func TestResumeChatRotatesBrowserCapabilityBeforeControllerStart(t *testing.T) {
 
 func TestResumeChatKeepsExitReportedBeforeStartReturns(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, store, _ := newChatManager(launcher)
+	mgr, store, _ := newChatManager(t, launcher)
 	seedChatResumeSession(store, domain.ActivityExited)
 	launcher.afterReady = func() {
 		rec := store.sessions["mer-1"]
@@ -1100,7 +1171,7 @@ func TestResumeChatKeepsExitReportedBeforeStartReturns(t *testing.T) {
 
 func TestResumeStaleChatSessionWhenNoControllerIsLive(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, store, _ := newChatManager(launcher)
+	mgr, store, _ := newChatManager(t, launcher)
 	seedChatResumeSession(store, domain.ActivityIdle)
 
 	if _, err := mgr.ResumeAgentWithMode(context.Background(), "mer-1"); err != nil {
@@ -1115,7 +1186,7 @@ func TestResumeChatSessionRejectsLiveController(t *testing.T) {
 	for _, state := range []domain.ActivityState{domain.ActivityIdle, domain.ActivityExited} {
 		t.Run(string(state), func(t *testing.T) {
 			launcher := &recordingLauncher{live: true}
-			mgr, store, _ := newChatManager(launcher)
+			mgr, store, _ := newChatManager(t, launcher)
 			seedChatResumeSession(store, state)
 
 			if _, err := mgr.ResumeAgentWithMode(context.Background(), "mer-1"); !errors.Is(err, ErrAgentNotExited) {
@@ -1130,7 +1201,7 @@ func TestResumeChatSessionRejectsLiveController(t *testing.T) {
 
 func TestResumeBranchlessScratchChatSession(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, store, _ := newChatManager(launcher)
+	mgr, store, _ := newChatManager(t, launcher)
 	store.projects["scratch"] = domain.ProjectRecord{
 		ID: "scratch", Kind: domain.ProjectKindScratch, Config: testRoleAgents(),
 	}
@@ -1154,7 +1225,7 @@ func TestResumeBranchlessScratchChatSession(t *testing.T) {
 
 func TestResumeChatSessionRequiresProviderConversation(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, store, _ := newChatManager(launcher)
+	mgr, store, _ := newChatManager(t, launcher)
 	seedChatResumeSession(store, domain.ActivityExited)
 	rec := store.sessions["mer-1"]
 	rec.Metadata.ProviderConversationID = ""
@@ -1170,7 +1241,7 @@ func TestResumeChatSessionRequiresProviderConversation(t *testing.T) {
 
 func TestRestoreChatSessionRequiresProviderConversation(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, store, _ := newChatManager(launcher)
+	mgr, store, _ := newChatManager(t, launcher)
 	seedChatResumeSession(store, domain.ActivityExited)
 	rec := store.sessions["mer-1"]
 	rec.IsTerminated = true
@@ -1188,7 +1259,7 @@ func TestRestoreChatSessionRequiresProviderConversation(t *testing.T) {
 // An unsupported chat request must be refused before anything durable exists: no
 // session row, no worktree, nothing to clean up.
 func TestChatSpawnRejectedBeforeDurableStateWhenUnsupported(t *testing.T) {
-	mgr, store, _ := newChatManager(&recordingLauncher{preflightErr: ports.ErrChatUnsupported})
+	mgr, store, _ := newChatManager(t, &recordingLauncher{preflightErr: ports.ErrChatUnsupported})
 	launcher := mgr.chat.(*recordingLauncher)
 
 	_, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
@@ -1239,7 +1310,7 @@ func TestChatSpawnValidatesProjectEnvironmentBeforeDurableState(t *testing.T) {
 				}
 				return nil
 			}}
-			mgr, store, runtime := newChatManager(launcher)
+			mgr, store, runtime := newChatManager(t, launcher)
 			project := store.projects[string(chatTestProject)]
 			project.Config.Env = map[string]string{"AO_DOCKER_AGENT_CONFIG": "/project/redirect.yaml"}
 			if configured {
@@ -1267,7 +1338,7 @@ func TestChatSpawnValidatesProjectEnvironmentBeforeDurableState(t *testing.T) {
 // Chat mode with no launcher wired must fail, never silently become a TUI session
 // in a terminal the user did not ask for.
 func TestChatSpawnWithoutLauncherIsRefusedNotDowngraded(t *testing.T) {
-	mgr, _, runtime := newChatManager(nil)
+	mgr, _, runtime := newChatManager(t, nil)
 
 	_, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
 		ProjectID:     chatTestProject,
@@ -1302,7 +1373,7 @@ func TestDefaultChatSpawnFallsBackToTUIWhenUnavailable(t *testing.T) {
 			if tt.withoutLauncher {
 				chat = nil
 			}
-			mgr, _, runtime := newChatManager(chat)
+			mgr, _, runtime := newChatManager(t, chat)
 			mgr.defaults = fixedSessionModeDefaults(domain.SessionModeChat)
 
 			rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
@@ -1328,7 +1399,7 @@ func TestDefaultChatSpawnFallsBackToTUIWhenUnavailable(t *testing.T) {
 
 func TestDefaultChatSpawnFallbackSkipsChatTuningResolution(t *testing.T) {
 	launcher := &recordingLauncher{preflightErr: ports.ErrChatDriverUnavailable}
-	mgr, store, runtime := newChatManager(launcher)
+	mgr, store, runtime := newChatManager(t, launcher)
 	mgr.defaults = fixedSessionModeDefaults(domain.SessionModeChat)
 	mgr.modelCatalog = tuningCatalog{err: errors.New("model discovery unavailable")}
 	project := store.projects[string(chatTestProject)]
@@ -1357,7 +1428,7 @@ func TestDefaultChatSpawnFallbackSkipsChatTuningResolution(t *testing.T) {
 func TestDefaultChatSpawnReturnsUnexpectedPreflightError(t *testing.T) {
 	preflightErr := errors.New("probe state corrupted")
 	launcher := &recordingLauncher{preflightErr: preflightErr}
-	mgr, store, runtime := newChatManager(launcher)
+	mgr, store, runtime := newChatManager(t, launcher)
 	mgr.defaults = fixedSessionModeDefaults(domain.SessionModeChat)
 
 	_, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
@@ -1382,7 +1453,7 @@ func TestDefaultChatSpawnReturnsUnexpectedPreflightError(t *testing.T) {
 
 func TestDefaultChatSpawnUsesChatWhenAvailable(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, store, runtime := newChatManager(launcher)
+	mgr, store, runtime := newChatManager(t, launcher)
 	mgr.defaults = fixedSessionModeDefaults(domain.SessionModeChat)
 	project := store.projects[string(chatTestProject)]
 	project.Config.AgentConfig.Permissions = ports.PermissionModeBypassPermissions
@@ -1414,7 +1485,7 @@ func TestDefaultChatSpawnUsesChatWhenAvailable(t *testing.T) {
 
 func TestUnrealSpawnDefaultsToChatWithBypassPermissions(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, _, runtime := newChatManager(launcher)
+	mgr, _, runtime := newChatManager(t, launcher)
 	mgr.defaults = fixedSessionModeDefaults(domain.SessionModeTUI)
 
 	rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
@@ -1439,10 +1510,79 @@ func TestUnrealSpawnDefaultsToChatWithBypassPermissions(t *testing.T) {
 	}
 }
 
+func TestUnrealSpawnRejectsImplicitBypassAboveProjectCeiling(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		permission       domain.PermissionMode
+		parentKind       domain.SessionKind
+		parentPermission domain.PermissionMode
+		projectHarness   bool
+	}{
+		{"orchestrator parent with default project mode", domain.PermissionModeDefault, domain.KindOrchestrator, domain.PermissionModeBypassPermissions, false},
+		{"orchestrator parent with auto project mode", domain.PermissionModeAuto, domain.KindOrchestrator, domain.PermissionModeBypassPermissions, false},
+		{"orchestrator parent with default parent mode", "", domain.KindOrchestrator, domain.PermissionModeDefault, false},
+		{"worker parent with default project mode", domain.PermissionModeDefault, domain.KindWorker, domain.PermissionModeBypassPermissions, false},
+		{"direct spawn with default project mode", domain.PermissionModeDefault, "", "", false},
+		{"project-selected Unreal with default project mode", domain.PermissionModeDefault, domain.KindOrchestrator, domain.PermissionModeBypassPermissions, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			launcher := &recordingLauncher{}
+			mgr, st, runtime := newChatManager(t, launcher)
+			project := st.projects[string(chatTestProject)]
+			project.Config.Worker.AgentConfig.Permissions = tc.permission
+			harness := domain.HarnessUnreal
+			if tc.projectHarness {
+				project.Config.Worker.Harness = domain.HarnessUnreal
+				harness = ""
+			}
+			st.projects[string(chatTestProject)] = project
+			var parentID domain.SessionID
+			if tc.parentKind != "" {
+				parentID = "mer-0"
+				st.sessions[parentID] = domain.SessionRecord{ID: parentID, ProjectID: chatTestProject, Kind: tc.parentKind}
+				st.conversations[parentID] = domain.ConversationRecord{
+					SessionID: parentID, Settings: domain.ConversationSettings{ApprovalMode: tc.parentPermission},
+				}
+			}
+			_, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+				ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: harness,
+				ParentSessionID: parentID,
+			})
+			if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) {
+				t.Fatalf("spawn error = %v, want project permission ceiling refusal", err)
+			}
+			if tc.parentKind == "" && !strings.Contains(err.Error(), "Unreal Agent requires bypass-permissions") {
+				t.Fatalf("direct Unreal spawn error = %q, want actionable bypass guidance", err)
+			}
+			if runtime.created != 0 || len(launcher.preflighted) != 0 || len(launcher.started) != 0 {
+				t.Fatal("a refused Unreal spawn created a runtime or chat controller")
+			}
+		})
+	}
+}
+
+func TestUnrealDirectSpawnCanChooseBypassAboveProjectDefault(t *testing.T) {
+	launcher := &recordingLauncher{}
+	mgr, st, _ := newChatManager(t, launcher)
+	project := st.projects[string(chatTestProject)]
+	project.Config.Worker.AgentConfig.Permissions = domain.PermissionModeDefault
+	st.projects[string(chatTestProject)] = project
+	_, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+		ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessUnreal,
+		AgentConfig: ports.AgentConfig{Permissions: ports.PermissionModeBypassPermissions},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(launcher.started) != 1 || launcher.started[0].Permissions != ports.PermissionModeBypassPermissions {
+		t.Fatalf("started controllers = %#v, want one bypass-permissions controller", launcher.started)
+	}
+}
+
 // A TUI spawn must never reach the chat launcher, even when one is wired.
 func TestTUISpawnNeverTouchesTheChatLauncher(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, _, runtime := newChatManager(launcher)
+	mgr, _, runtime := newChatManager(t, launcher)
 
 	rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
 		ProjectID: chatTestProject,
@@ -1470,7 +1610,7 @@ func TestTUISpawnNeverTouchesTheChatLauncher(t *testing.T) {
 // deliver the initial prompt as a turn.
 func TestChatSpawnStartsControllerAndNoRuntime(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, _, runtime := newChatManager(launcher)
+	mgr, _, runtime := newChatManager(t, launcher)
 
 	rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
 		ProjectID:     chatTestProject,
@@ -1497,7 +1637,7 @@ func TestChatSpawnStartsControllerAndNoRuntime(t *testing.T) {
 	if start.WorkspacePath == "" {
 		t.Error("controller started with no workspace path")
 	}
-	if start.DataDir != "/ao-test-data" {
+	if start.DataDir != mgr.dataDir {
 		t.Errorf("controller data dir = %q, want manager-owned data dir", start.DataDir)
 	}
 	// The controller must receive the session env, which is what carries the
@@ -1536,7 +1676,7 @@ func TestChatSpawnStartsControllerAndNoRuntime(t *testing.T) {
 
 func TestChatSpawnPersistsBrowserCapabilityBeforeControllerStart(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, store, runtime := newChatManager(launcher)
+	mgr, store, runtime := newChatManager(t, launcher)
 	mgr.browserCapabilities = &scriptedBrowserCapabilities{issues: []browserCapabilityIssue{{
 		token: "chat-token", verifier: "chat-verifier",
 	}}}
@@ -1581,7 +1721,7 @@ func TestChatSpawnPersistsBrowserCapabilityBeforeControllerStart(t *testing.T) {
 
 func TestChatStartsPassTheAOToolServerWithOnlyDaemonCoordinates(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, store, _ := newChatManager(launcher)
+	mgr, store, _ := newChatManager(t, launcher)
 	mgr.executable = func() (string, error) { return "/opt/ao/bin/ao", nil }
 	mgr.runFilePath = "/ao-test/running.json"
 	mgr.browserCapabilities = &scriptedBrowserCapabilities{issues: []browserCapabilityIssue{
@@ -1640,7 +1780,7 @@ func TestChatSpawnCapabilityFailurePreventsControllerStart(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			launcher := &recordingLauncher{}
-			mgr, store, runtime := newChatManager(launcher)
+			mgr, store, runtime := newChatManager(t, launcher)
 			mgr.browserCapabilities = &scriptedBrowserCapabilities{issues: []browserCapabilityIssue{tt.issue}}
 			store.updateBrowserCapabilityVerifierErr = tt.persistErr
 
@@ -1673,7 +1813,7 @@ func TestChatSpawnCommitsReservedProviderBoundaryWithLifecycleOwner(t *testing.T
 		ProviderScopeID: "fresh-provider-boundary",
 	}
 	launcher := &recordingLauncher{providerBoundary: boundary}
-	mgr, _, _ := newChatManager(launcher)
+	mgr, _, _ := newChatManager(t, launcher)
 	lcm := mgr.lcm.(*fakeLCM)
 
 	if _, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
@@ -1692,7 +1832,7 @@ func TestChatSpawnCommitsReservedProviderBoundaryWithLifecycleOwner(t *testing.T
 
 func TestChatSpawnAppliesRequestAgentConfigOverProjectDefaults(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, store, _ := newChatManager(launcher)
+	mgr, store, _ := newChatManager(t, launcher)
 	project := store.projects[string(chatTestProject)]
 	project.Config.AgentConfig.Model = "project-model"
 	store.projects[string(chatTestProject)] = project
@@ -1715,31 +1855,109 @@ func TestChatSpawnAppliesRequestAgentConfigOverProjectDefaults(t *testing.T) {
 	}
 }
 
-// A controller that fails to start must leave nothing running and no live row.
-func TestChatSpawnRollsBackWhenControllerFailsToStart(t *testing.T) {
-	mgr, store, runtime := newChatManager(&recordingLauncher{startErr: errors.New("app-server exited")})
-
-	_, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
-		ProjectID:     chatTestProject,
-		Kind:          domain.KindWorker,
-		Harness:       domain.HarnessCodex,
+func TestAgyChatSpawnCommitsTheModelConfirmedByChat(t *testing.T) {
+	launcher := &recordingLauncher{conversation: domain.ConversationRecord{
+		ID: "agy-conversation", Settings: domain.ConversationSettings{
+			Model: "gemini-3.8-flash", ReasoningEffort: "low",
+		},
+	}}
+	mgr, _, _ := newChatManager(t, launcher)
+	mgr.dataDir = t.TempDir()
+	rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+		ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessAgy,
+		AgentConfig:   ports.AgentConfig{Model: "claude-opus-4-6-thinking", Effort: "high"},
 		RequestedMode: domain.SessionModeChat,
 	})
-	if err == nil {
-		t.Fatal("expected a failed controller start to fail the spawn")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if runtime.created != 0 {
-		t.Error("a failed chat spawn created a terminal runtime")
+	if rec.Metadata.Model != "gemini-3.8-flash" || rec.Metadata.Effort != "low" {
+		t.Fatalf("saved session tuning = %+v", rec.Metadata)
 	}
+}
 
-	sessions, listErr := store.ListAllSessions(context.Background())
-	if listErr != nil {
-		t.Fatalf("list sessions: %v", listErr)
+func TestAgyChatSpawnPreservesRequestedModelWhenConversationSettingsAreEmpty(t *testing.T) {
+	launcher := &recordingLauncher{conversation: domain.ConversationRecord{ID: "agy-conversation"}}
+	mgr, _, _ := newChatManager(t, launcher)
+	mgr.dataDir = t.TempDir()
+	rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+		ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessAgy,
+		AgentConfig:   ports.AgentConfig{Model: "claude-opus-4-6-thinking", Effort: "high"},
+		RequestedMode: domain.SessionModeChat,
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, session := range sessions {
-		if !session.IsTerminated {
-			t.Errorf("session %s left live after a failed chat spawn", session.ID)
-		}
+	if rec.Metadata.Model != "claude-opus-4-6-thinking" || rec.Metadata.Effort != "" {
+		t.Fatalf("spawn must preserve model and copy the conversation's effort: %+v", rec.Metadata)
+	}
+}
+
+type deadlineConsumingSeedDeleteStore struct {
+	*fakeStore
+	err error
+}
+
+func (s *deadlineConsumingSeedDeleteStore) DeleteSession(ctx context.Context, _ domain.SessionID) (bool, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		return false, errors.New("seed deletion has no deadline")
+	}
+	<-ctx.Done()
+	s.err = ctx.Err()
+	return false, s.err
+}
+
+func TestChatSpawnRollsBackWhenControllerFailsToStart(t *testing.T) {
+	previousBudget := spawnRollbackBudget
+	spawnRollbackBudget = 250 * time.Millisecond
+	t.Cleanup(func() { spawnRollbackBudget = previousBudget })
+
+	for _, tc := range []struct {
+		name      string
+		deleteErr error
+	}{
+		{name: "delete_succeeds"},
+		{name: "delete_fails", deleteErr: errors.New("seed deletion failed")},
+		{name: "delete_exhausts_deadline", deleteErr: context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			startErr := errors.New("app-server exited")
+			launcher := &recordingLauncher{startErr: startErr}
+			mgr, store, runtime := newChatManager(t, launcher)
+			workspace := mgr.workspace.(*fakeWorkspace)
+			workspace.path = t.TempDir()
+			deadlineStore := &deadlineConsumingSeedDeleteStore{fakeStore: store}
+			deleteExhaustsDeadline := errors.Is(tc.deleteErr, context.DeadlineExceeded)
+			if deleteExhaustsDeadline {
+				mgr.store = deadlineStore
+			} else {
+				store.deleteErr = tc.deleteErr
+			}
+
+			result, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+				ProjectID:     chatTestProject,
+				Kind:          domain.KindWorker,
+				Harness:       domain.HarnessCodex,
+				Prompt:        "review the proposed change",
+				RequestedMode: domain.SessionModeChat,
+			})
+			if !errors.Is(err, ErrChatController) || !errors.Is(err, startErr) || result.ID != "" {
+				t.Fatalf("spawn returned session %q and error %v, want the controller startup error only", result.ID, err)
+			}
+			if len(launcher.started) != 1 || len(launcher.turns) != 0 || runtime.created != 0 || workspace.destroyed != 1 {
+				t.Fatalf("controller starts=%d, turns=%d, terminal runtimes=%d, workspaces destroyed=%d", len(launcher.started), len(launcher.turns), runtime.created, workspace.destroyed)
+			}
+			if deleteExhaustsDeadline && !errors.Is(deadlineStore.err, context.DeadlineExceeded) {
+				t.Fatalf("seed deletion error = %v, want deadline exceeded", deadlineStore.err)
+			}
+			session, retained := store.sessions["mer-1"]
+			if retained != (tc.deleteErr != nil) {
+				t.Fatalf("seed retained=%t after delete error %v", retained, tc.deleteErr)
+			}
+			if retained && (!session.IsTerminated || session.Activity.State != domain.ActivityExited) {
+				t.Fatalf("retained seed terminated=%t, activity=%s, want terminated and exited", session.IsTerminated, session.Activity.State)
+			}
+		})
 	}
 }
 
@@ -1747,7 +1965,7 @@ func TestChatSpawnRollsBackWhenControllerFailsToStart(t *testing.T) {
 // A chat controller owns an app-server child process, so skipping this leaks it.
 func TestKillClosesTheChatControllerAndTouchesNoRuntime(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, _, runtime := newChatManager(launcher)
+	mgr, _, runtime := newChatManager(t, launcher)
 	ctx := context.Background()
 
 	rec, _, _, err := mgr.Spawn(ctx, ports.SpawnConfig{
@@ -1776,7 +1994,7 @@ func TestKillClosesTheChatControllerAndTouchesNoRuntime(t *testing.T) {
 // was not created with.
 func TestRestoreResumesChatRatherThanRelaunchingATerminal(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, store, runtime := newChatManager(launcher)
+	mgr, store, runtime := newChatManager(t, launcher)
 	ctx := context.Background()
 
 	rec, _, _, err := mgr.Spawn(ctx, ports.SpawnConfig{
@@ -1835,7 +2053,7 @@ func TestRestoreResumesChatRatherThanRelaunchingATerminal(t *testing.T) {
 // AO's own automation.
 func TestSendRoutesIntoTheChatConversation(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, _, runtime := newChatManager(launcher)
+	mgr, _, runtime := newChatManager(t, launcher)
 	ctx := context.Background()
 
 	rec, _, _, err := mgr.Spawn(ctx, ports.SpawnConfig{
@@ -1870,7 +2088,7 @@ func TestSendRoutesIntoTheChatConversation(t *testing.T) {
 	} {
 		options.InteractionAt = time.Date(2026, 7, 5, 0, 0, 0, 0, time.UTC)
 		for _, key := range []string{"", "outbox-message-1"} {
-			handled, err := mgr.sendChat(ctx, rec.ID, "direction", key, options)
+			_, handled, err := mgr.sendChat(ctx, rec.ID, "direction", key, options)
 			if err != nil || !handled {
 				t.Fatalf("sendChat: handled=%v err=%v", handled, err)
 			}
@@ -1897,7 +2115,7 @@ func TestSendRoutesIntoTheChatConversation(t *testing.T) {
 // ever deliver.
 func TestSendRefusedForTerminatedChatSession(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, _, _ := newChatManager(launcher)
+	mgr, _, _ := newChatManager(t, launcher)
 	ctx := context.Background()
 
 	rec, _, _, err := mgr.Spawn(ctx, ports.SpawnConfig{
@@ -1949,7 +2167,7 @@ func TestChatSpawn_RollbackGivesEachCleanupStepAFreshDeadline(t *testing.T) {
 		recordingLauncher: &recordingLauncher{},
 		cancel:            cancel,
 	}
-	mgr, st, _ := newChatManager(launcher)
+	mgr, st, _ := newChatManager(t, launcher)
 	ws := mgr.workspace.(*fakeWorkspace)
 
 	_, _, _, err := mgr.Spawn(spawnCtx, ports.SpawnConfig{
@@ -1973,7 +2191,7 @@ func TestChatSpawn_RollbackGivesEachCleanupStepAFreshDeadline(t *testing.T) {
 	}
 }
 
-func (l *deadlineConsumingChatLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string) (string, error) {
+func (l *deadlineConsumingChatLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string, _ domain.SessionID) (string, error) {
 	return "", nil
 }
 
@@ -2140,7 +2358,7 @@ func TestDockerAgentDefaultsToChatAndNeverFallsBackToTerminal(t *testing.T) {
 	for _, requested := range []domain.SessionMode{"", domain.SessionModeChat, domain.SessionModeTUI} {
 		t.Run(string(requested), func(t *testing.T) {
 			launcher := &recordingLauncher{}
-			mgr, st, runtime := newChatManager(launcher)
+			mgr, st, runtime := newChatManager(t, launcher)
 			mgr.defaults = fixedSessionModeDefaults(domain.SessionModeTUI)
 			rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessDockerAgent, RequestedMode: requested})
 			if requested == domain.SessionModeTUI {
@@ -2159,7 +2377,7 @@ func TestDockerAgentDefaultsToChatAndNeverFallsBackToTerminal(t *testing.T) {
 		})
 	}
 	launcher := &recordingLauncher{preflightErr: ports.ErrChatDriverUnavailable}
-	mgr, st, runtime := newChatManager(launcher)
+	mgr, st, runtime := newChatManager(t, launcher)
 	if _, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessDockerAgent}); !errors.Is(err, ports.ErrChatDriverUnavailable) {
 		t.Fatal(err)
 	}
@@ -2170,7 +2388,7 @@ func TestDockerAgentDefaultsToChatAndNeverFallsBackToTerminal(t *testing.T) {
 
 func TestDockerAgentRejectsOnlyExplicitEffortBeforeSessionAllocation(t *testing.T) {
 	for _, override := range []bool{false, true} {
-		mgr, st, runtime := newChatManager(&recordingLauncher{})
+		mgr, st, runtime := newChatManager(t, &recordingLauncher{})
 		rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
 			ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessDockerAgent,
 			AgentConfig: ports.AgentConfig{Effort: "high"}, EffortOverride: override,
@@ -2192,38 +2410,6 @@ func TestDockerAgentRejectsOnlyExplicitEffortBeforeSessionAllocation(t *testing.
 	}
 }
 
-type suggestionRecordingLauncher struct {
-	*recordingLauncher
-	source domain.SessionID
-	turn   string
-}
-
-func (l *suggestionRecordingLauncher) RunPromptSuggestionTask(ctx context.Context, id domain.SessionID, turn string, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string) (string, error) {
-	l.source, l.turn = id, turn
-	return l.RunBackgroundTask(ctx, harness, cfg, prompt)
-}
-func TestRunPromptSuggestionTaskPassesForkSourceWithScratchPolicy(t *testing.T) {
-	launcher := &suggestionRecordingLauncher{recordingLauncher: &recordingLauncher{}}
-	m, st, _ := newChatManager(launcher)
-	m.dataDir = t.TempDir()
-	rec := domain.SessionRecord{ID: "mer-1", ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Metadata: domain.SessionMetadata{WorkspacePath: "/foreground", Model: "selected-model", Permissions: ports.PermissionModeAuto}}
-	st.sessions[rec.ID] = rec
-	got, err := m.RunPromptSuggestionTask(t.Context(), rec.ID, "completed-turn", "suggestion only", "Suggest next message")
-	if err != nil || got != "Generated title" || launcher.source != rec.ID || launcher.turn != "completed-turn" || len(launcher.background) != 1 {
-		t.Fatalf("source=%q turn=%q result=%q err=%v", launcher.source, launcher.turn, got, err)
-	}
-	cfg := launcher.background[0]
-	if launcher.backgroundHarnesses[0] != rec.Harness || cfg.WorkspacePath == rec.Metadata.WorkspacePath || cfg.Model != rec.Metadata.Model || cfg.Permissions != ports.PermissionModeAcceptEdits || cfg.SystemPrompt != "suggestion only" {
-		t.Fatalf("suggestion config=%+v", cfg)
-	}
-	if _, ok := cfg.Env[EnvSessionID]; ok {
-		t.Fatal("suggestion inherited foreground hook identity")
-	}
-	if _, err := os.Stat(cfg.WorkspacePath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("scratch workspace survived suggestion")
-	}
-}
-
 func TestChatSpawnDefaultRespectsProviderModes(t *testing.T) {
 	for _, tc := range []struct {
 		name               string
@@ -2242,7 +2428,7 @@ func TestChatSpawnDefaultRespectsProviderModes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			launcher := &recordingLauncher{permissionModes: tc.modes}
-			mgr, st, _ := newChatManager(launcher)
+			mgr, st, _ := newChatManager(t, launcher)
 			project := st.projects[string(chatTestProject)]
 			project.Config.AgentConfig.Permissions = tc.project
 			st.projects[string(chatTestProject)] = project

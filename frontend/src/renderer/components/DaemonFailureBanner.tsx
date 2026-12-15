@@ -1,3 +1,4 @@
+import { uiUsage } from "../lib/ui-usage-telemetry";
 import { AlertTriangle, Clock3 } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -33,13 +34,21 @@ function DaemonFailureContent({ status }: { status: DaemonStatus }) {
 	const details = status.details?.trim();
 	const hint = slowStartup ? "" : daemonFailureHint(status, t);
 	const title = slowStartup ? t("daemon.title.notReady") : daemonFailureTitle(status, t);
+	// Restarting the same build cannot open a database a newer one migrated.
 	const canRestart =
 		!slowStartup &&
+		status.exitReason !== "schema_newer" &&
 		(status.code === "not_ready" ||
+			// The binary can come back (an installer finishing, antivirus restoring it).
+			status.code === "binary_missing" ||
 			status.code === "spawn_failed" ||
 			status.code === "exited" ||
 			status.code === "identity_mismatch" ||
 			status.code === "daemon_unreachable");
+	// One count per failure shown, keyed on its code; a slow start is not an error.
+	useEffect(() => {
+		if (!slowStartup) uiUsage.errorShown("daemon_unavailable", "banner", undefined, status.code ? status.code.toUpperCase() : undefined);
+	}, [slowStartup, status.code]);
 	useEffect(() => {
 		setCopied(false);
 		return () => {
@@ -84,11 +93,11 @@ function DaemonFailureContent({ status }: { status: DaemonStatus }) {
 			<div className="flex items-start gap-3">
 				{slowStartup ? (
 					<Clock3
-						className="mt-0.5 size-icon-base shrink-0 text-[var(--color-text-import-muted)]"
+						className="size-icon-md shrink-0 text-[var(--color-text-import-muted)]"
 						aria-hidden="true"
 					/>
 				) : (
-					<AlertTriangle className="mt-0.5 size-icon-base shrink-0 text-error" aria-hidden="true" />
+					<AlertTriangle className="size-icon-md shrink-0 text-error" aria-hidden="true" />
 				)}
 				<div className="min-w-0 flex-1">
 					<p className="font-medium text-(--color-text-import-title)">{title}</p>
@@ -101,6 +110,7 @@ function DaemonFailureContent({ status }: { status: DaemonStatus }) {
 							type="button"
 							className="mt-2"
 							disabled={restarting}
+							data-telemetry-id="daemon_banner.retry"
 							onClick={() => void restartDaemon()}
 							size="sm"
 							variant="primary"
@@ -133,7 +143,7 @@ function DaemonFailureContent({ status }: { status: DaemonStatus }) {
 					) : null}
 				</div>
 				{status.code ? (
-					<code className="shrink-0 rounded-md bg-(--color-bg-import-chip) px-1.5 py-0.5 font-mono text-micro text-[var(--color-text-import-muted)]">
+					<code className="shrink-0 rounded-md bg-(--color-bg-import-chip) px-1.5 py-0.5 font-mono text-caption text-[var(--color-text-import-muted)]">
 						{status.code}
 					</code>
 				) : null}

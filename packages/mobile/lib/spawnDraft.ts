@@ -4,6 +4,7 @@ import { loadAccount } from "./account";
 import { isCloudHost } from "./cloud/mapping";
 import { loadHosts } from "./hosts";
 import type { SpawnAttachment } from "./spawn-attachments";
+import { SPAWN_DRAFT_KEEP_MS } from "./spawnDraftKeep";
 
 // The New task page's draft: the prompt and its attachments, saved on the
 // phone so they survive the phone closing the app in the background (cheaper
@@ -16,8 +17,7 @@ import type { SpawnAttachment } from "./spawn-attachments";
 // signed out (or another signed in), and it is deleted when either happens.
 
 export const SPAWN_DRAFT_KEY = "ao.spawn.draft.v1";
-/** A draft untouched for this long is not restored. */
-export const SPAWN_DRAFT_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+export { SPAWN_DRAFT_KEEP_MS };
 
 /** Who a draft was written for: the machine (or Orchestrator Cloud) picked, and the account signed in. */
 export type SpawnDraftOwner = { hostId: string | null; accountId: string | null };
@@ -27,7 +27,14 @@ export type SpawnDraftOwner = { hostId: string | null; accountId: string | null 
  * unchanged, with the same id, the daemon answers with the task it already
  * started instead of starting a second one.
  */
-export type SpawnDraftRequest = { id: string; payload: string; attachments: string };
+/**
+ * A Start's identity, kept with the draft. `model` is the model it sent when
+ * that was not the person's pick (the default row's, the catalog's default), so
+ * a retry sends the same body even if the catalog's default changed meanwhile.
+ * `effort` is the level it sent, for the same reason: on Cloud an unpicked
+ * level is the catalog's default.
+ */
+export type SpawnDraftRequest = { id: string; payload: string; attachments: string; model?: string; effort?: string; fastMode?: boolean };
 /**
  * What was picked on the page besides the prompt: the project, an agent, a
  * model, a level, an approval mode, the session mode. Each goes into a Start,
@@ -40,6 +47,8 @@ export type SpawnDraftSelections = {
 	/** Present only when a model was picked. */
 	model?: string;
 	effort?: string;
+	fastMode?: boolean;
+	ultracode?: boolean;
 	approvalMode?: string;
 	mode?: string;
 	/** Present only when an agent account was picked, not the default one; for `accountHarness` on the draft's machine. */
@@ -105,16 +114,66 @@ export function attachmentsKey(attachments: readonly SpawnAttachment[]): string 
 	return JSON.stringify(attachments.map((attachment) => [attachment.mimeType, contentKey(attachment)]));
 }
 
+/**
+ * Whether a Start failed with a refusal the server answered (a 4xx), so no task
+ * started and the next Start may go under a new request id with the model shown
+ * then. A lost answer, a timeout, a conflict (409) or a rate limit (429) may
+ * have started one, and keep the id so the daemon answers with that task. Read
+ * from the daemon client's ApiError or a CloudError, also as a wrapped cause.
+ */
+export function startRefused(error: unknown): boolean {
+	const statusOf = (value: unknown) => {
+		const status = (value as { status?: unknown } | null | undefined)?.status;
+		return typeof status === "number" ? status : undefined;
+	};
+	const status = statusOf(error) ?? statusOf((error as { cause?: unknown } | null | undefined)?.cause);
+	return status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 409 && status !== 429;
+}
+
 /** Whether a Start would send exactly what `request` sent: then it reuses its id. */
 export function requestMatches(request: SpawnDraftRequest | undefined, payload: string, attachments: readonly SpawnAttachment[]): request is SpawnDraftRequest {
-	return Boolean(request && request.payload === payload && request.attachments === attachmentsKey(attachments));
+	return Boolean(request && request.attachments === attachmentsKey(attachments) &&
+		(request.payload === payload || request.payload === withoutSentUnpickedEffort(request, payload)));
+}
+
+/**
+ * `payload` without its effort when the request already sent that level
+ * unpicked (Cloud sends the level its gauge shows): picking the level shown
+ * changes nothing the server receives, so it must not change the request id.
+ */
+function withoutSentUnpickedEffort(request: SpawnDraftRequest, payload: string): string | undefined {
+	const picked = payloadField(payload, "effort");
+	if (!picked || picked !== request.effort || payloadField(request.payload, "effort")) return undefined;
+	const { effort: _, ...rest } = JSON.parse(payload) as Record<string, unknown>;
+	return JSON.stringify(rest);
+}
+
+/**
+ * The model or effort a request saved before that field was kept sent: then it
+ * went only in the payload. Its retry matches that payload and reuses the id,
+ * so it must send it again: the daemon fingerprints the body.
+ */
+function payloadField(payload: string, key: "model" | "effort"): string | undefined {
+	try {
+		const parsed = JSON.parse(payload) as Record<string, unknown> | null;
+		const value = parsed?.[key];
+		return typeof value === "string" && value ? value : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function keptField(request: Partial<SpawnDraftRequest>, key: "model" | "effort"): string | undefined {
+	const value = request[key];
+	return typeof value === "string" && value ? value : value === undefined ? payloadField(request.payload ?? "", key) : undefined;
 }
 
 function readRequest(value: unknown): SpawnDraftRequest | undefined {
 	const request = value as Partial<SpawnDraftRequest> | null | undefined;
-	return request && typeof request.id === "string" && typeof request.payload === "string" && typeof request.attachments === "string"
-		? { id: request.id, payload: request.payload, attachments: request.attachments }
-		: undefined;
+	if (!(request && typeof request.id === "string" && typeof request.payload === "string" && typeof request.attachments === "string")) return undefined;
+	const model = keptField(request, "model");
+	const effort = keptField(request, "effort");
+	return { id: request.id, payload: request.payload, attachments: request.attachments, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(request.fastMode === true ? { fastMode: true } : {}) };
 }
 
 function readSelections(value: unknown): SpawnDraftSelections | undefined {
@@ -124,6 +183,8 @@ function readSelections(value: unknown): SpawnDraftSelections | undefined {
 		const field = (value as Record<string, unknown>)[key];
 		if (typeof field === "string") selections[key] = field;
 	}
+	if ((value as Record<string, unknown>).fastMode === true) selections.fastMode = true;
+	if ((value as Record<string, unknown>).ultracode === true) selections.ultracode = true;
 	return selections;
 }
 
@@ -218,7 +279,7 @@ export async function saveSpawnDraft(draft: SpawnDraft, now = Date.now()): Promi
 			// never leaves a file under the name a draft points at.
 			const partial = new File(dir, `${name}.partial`);
 			if (partial.exists) partial.delete();
-			partial.write(attachment.data, { encoding: "base64" });
+			partial.writeSync(attachment.data, { encoding: "base64" });
 			partial.rename(name);
 		}
 		return { name: attachment.name, mimeType: attachment.mimeType, bytes: attachment.bytes, file: name, image: Boolean(attachment.previewUri) };

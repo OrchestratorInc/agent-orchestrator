@@ -15,11 +15,16 @@ export default defineConfig({
 	},
 	webServer: {
 		// dev:web serves the renderer alone (VITE_NO_ELECTRON=1) — no Electron child to
-		// launch, which is all the browser-based e2e suite needs.
+		// launch, which is all the browser-based e2e suite needs. In CI, AO_SMOKE_BUILT=1
+		// builds once and serves the static bundle over vite preview instead of transforming
+		// thousands of ESM modules per page load.
 		command: process.env.AO_PERF_PRODUCTION === "1"
 			? "node scripts/performance-web.mjs"
-			: `npm run dev:web -- --port ${port} --host 127.0.0.1`,
+			: process.env.AO_SMOKE_BUILT === "1"
+				? "node scripts/smoke-web.mjs"
+				: `npm run dev:web -- --port ${port} --host 127.0.0.1`,
 		port,
+		timeout: process.env.AO_SMOKE_BUILT === "1" ? 120_000 : 60_000,
 		reuseExistingServer: !process.env.CI,
 	},
 });

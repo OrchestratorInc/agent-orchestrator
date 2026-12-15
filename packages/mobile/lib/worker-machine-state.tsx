@@ -1,6 +1,7 @@
 import { StyleSheet, Text, View } from "react-native";
 import { EnvironmentPicker } from "./environment-picker";
 import type { LinkHealth } from "./linkHealth";
+import { reachIsLoading } from "./machineConnection";
 import { MachineAvatar } from "./MachineIdentity";
 import type { HostSnapshot } from "./otherHosts";
 import { Spinner } from "./Spinner";
@@ -11,7 +12,7 @@ import { Button } from "./ui";
 import type { WorkerEnvironment } from "./worker-controls";
 
 export function WorkerMachineState({ host, environments, onSelectEnvironment, onRetry, retrying = false, linkHealth = "ok" }: {
-	host: Pick<HostSnapshot, "hostId" | "name" | "appearance" | "connection" | "errorStatus">;
+	host: Pick<HostSnapshot, "hostId" | "name" | "appearance" | "reach" | "errorStatus">;
 	/**
 	 * This machine's classified link. "phone-offline" means the phone is the one
 	 * to blame; "reconnecting" means one blip, not yet a machine that is down.
@@ -25,8 +26,10 @@ export function WorkerMachineState({ host, environments, onSelectEnvironment, on
 }) {
 	const styles = useThemedStyles(makeStyles);
 	const phoneOffline = linkHealth === "phone-offline";
-	const reconnecting = linkHealth === "reconnecting" && host.connection !== "open";
-	const connecting = host.connection === "connecting" && !phoneOffline;
+	// Connecting only until the machine's first attempt settles; an offline
+	// machine being retried says why it is offline instead (see machineConnection).
+	const reconnecting = linkHealth === "reconnecting" && host.reach.phase !== "connected";
+	const connecting = reachIsLoading(host.reach) && !phoneOffline;
 	const busy = connecting || reconnecting;
 	const status = connecting ? "Connecting…" : phoneOffline ? "You're offline" : reconnecting ? "Reconnecting…" : "Can't reach this machine";
 	return (

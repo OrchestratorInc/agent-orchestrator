@@ -1,13 +1,17 @@
 ---
 title: クイックスタート
 description: プロジェクトを追加し、ワーカーを 1 つ起動して、タスクからプルリクエストまでを追いかけます。
-translatedFrom: d26c004e3c54
+translatedFrom: 3c3d3a6282e6
 ---
 
 このガイドでは、デスクトップアプリで最初のタスクを進める流れを説明します。リポジトリを追加し、ワーカーを起動し、その作業を追いかけ、結果をレビューします。
 
+<Callout type="info" title="ターミナルやコーディングエージェントから">
+	リポジトリで `ao setup --json` を実行すると、デーモンの起動、エージェントと GitHub の確認、プロジェクトの登録を 1 つのコマンドで行えます。続けて `ao task start "<brief>" --wait` でタスクを渡して開始を確認し、`ao task status <task-id>` で進み具合を追います。[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。
+</Callout>
+
 <Callout type="info" title="始める前に">
-	Orchestrator をインストールし、GitHub のプロジェクトを使う場合は `gh` でサインインしておきます。外部のコーディングエージェントを選ぶ場合は、それをインストールし、**Settings → Harness**（**Install** と **Login**）またはエージェント自身のログインコマンドでサインインしてください。Orchestrator では、これらのツールをハーネスと呼びます。Unreal Agent は、macOS と Linux の Chat 用に組み込まれています。[インストール](/installation)を参照してください。
+	Orchestrator をインストールし、GitHub のプロジェクトを使う場合は `gh` でサインインしておきます。外部のコーディングエージェントを選ぶ場合は、それをインストールし、**Settings → Agents**（**Install** と **Login**）またはエージェント自身のログインコマンドでサインインしてください。Orchestrator では、これらのツールをハーネスと呼びます。Unreal Agent は、macOS と Linux の Chat 用に組み込まれています。[インストール](/installation)を参照してください。
 </Callout>
 
 <span id="pick-a-safe-first-task" />
@@ -37,7 +41,7 @@ Orchestrator を開き、**Add project** を選んで、ローカルのリポジ
 <span id="create-a-worker" />
 ### ワーカーを作成する
 
-プロジェクトの **New task** をクリックして新しいチャットを開き、使えるコーディングエージェントを選んで、具体的なプロンプトを送信します。送信するとセッションが始まります。外部のエージェントはインストール後に表示されます。Unreal Agent は、対応する macOS と Linux の Chat 用に Orchestrator に組み込まれています。Orchestrator では、エージェントは Settings の **Harness** に一覧表示されます。
+プロジェクトの **New task** をクリックして新しいチャットを開き、使えるコーディングエージェントを選んで、具体的なプロンプトを送信します。送信するとセッションが始まります。外部のエージェントはインストール後に表示されます。Unreal Agent は、対応する macOS と Linux の Chat 用に Orchestrator に組み込まれています。Orchestrator では、エージェントは Settings の **Agents** に一覧表示されます。
 
 新しいセッションは **Settings → General** で設定したインターフェースで開きます。Chat に対応していないエージェントは Terminal UI で始まります。
 
@@ -104,7 +108,7 @@ ao preview http://127.0.0.1:5173
 <span id="optional-cli" />
 ## 任意の CLI
 
-CLI は、アプリが管理するデーモンに接続する薄いクライアントです。スクリプトやターミナル中心の作業に便利ですが、通常のデスクトップでの利用には必要ありません。`ao` はアプリに同梱されています。Homebrew cask を使うと `PATH` に追加され、それ以外の場合の場所は[インストール](/installation#where-ao-is)に記載しています。コーディングエージェントに Orchestrator のセットアップと操作を任せるには、[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。
+CLI は、アプリが管理するデーモンに接続する薄いクライアントです。スクリプトやターミナル中心の作業に便利ですが、通常のデスクトップでの利用には必要ありません。`ao` はアプリに同梱されており、可能な場合は初回起動時に `PATH` にリンクされます。Homebrew cask を使うと必ず `PATH` に追加されます。それ以外の場合の場所は[インストール](/installation#where-ao-is)に記載しています。コーディングエージェントに Orchestrator のセットアップと操作を任せるには、[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。
 
 ```bash
 ao status

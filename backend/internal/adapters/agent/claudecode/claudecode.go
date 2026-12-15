@@ -21,7 +21,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -34,6 +33,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentruntime"
 )
@@ -172,7 +172,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	// Defense-in-depth: the project service validates on write, but re-check
 	// here so a config written by any other path can't launch a bad command.
 	if err := cfg.Config.Validate(); err != nil {
-		return nil, fmt.Errorf("claude-code: %w", err)
+		return nil, errors.Errorf("claude-code: %w", err)
 	}
 
 	binary, err := p.claudeBinary(ctx)
@@ -211,11 +211,18 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 // claudeLaunchSettingsArgs passes a session's launch choices to Claude Code as
 // settings: Ultracode, and the token count at which it compacts on its own.
 // They share one --settings flag with the auto-mode dialog guard (see
-// autoDefaultNudgeGuardArgs).
+// autoDefaultNudgeGuardArgs) and the bypass-permissions dialog guard.
 func claudeLaunchSettingsArgs(options domain.AgentLaunchOptions, policy agentruntime.PermissionPolicy) []string {
 	settings := autoDefaultNudgeGuardSettings(policy)
 	if settings == nil {
 		settings = map[string]any{}
+	}
+	if agentruntime.NormalizePermissionPolicy(policy) == agentruntime.PermissionBypassPermissions {
+		// Claude Code asks once before entering bypass-permissions mode. No one
+		// answers that dialog in an AO terminal, so the session would sit on it
+		// with its prompt unread while AO showed it idle (#6484). The mode was
+		// chosen in AO, so it counts as accepted.
+		settings["skipDangerousModePermissionPrompt"] = true
 	}
 	if options.Ultracode {
 		settings["ultracode"] = true
@@ -273,7 +280,7 @@ func (p *Plugin) PreLaunch(ctx context.Context, cfg ports.LaunchConfig) error {
 	if cfg.WorkspacePath == "" {
 		return nil
 	}
-	settingsPath, cfgPath, err := claudeLaunchConfigPaths(cfg.Env)
+	settingsPath, cfgPath, err := claudeLaunchConfigPaths(cfg.Env, cfg.WorkspacePath)
 	if err != nil {
 		return err
 	}
@@ -293,8 +300,10 @@ func (p *Plugin) PreLaunch(ctx context.Context, cfg ports.LaunchConfig) error {
 // one set, settings live in that directory and the global config is its
 // .claude.json; without, they are ~/.claude/settings.json and ~/.claude.json.
 // Claude prefers a non-empty legacy .config.json in the config directory over
-// either global config path, so that file is used when present.
-func claudeLaunchConfigPaths(env map[string]string) (settingsPath, globalConfigPath string, err error) {
+// either global config path, so that file is used when present. A relative
+// CLAUDE_CONFIG_DIR is resolved against workDir, the directory Claude runs in,
+// as Claude itself resolves it.
+func claudeLaunchConfigPaths(env map[string]string, workDir string) (settingsPath, globalConfigPath string, err error) {
 	configDir, ok := env[claudeConfigDirEnv]
 	if !ok {
 		configDir = os.Getenv(claudeConfigDirEnv)
@@ -302,13 +311,16 @@ func claudeLaunchConfigPaths(env map[string]string) (settingsPath, globalConfigP
 	configDir = strings.TrimSpace(configDir)
 	var globalDir string
 	if configDir != "" {
+		if !filepath.IsAbs(configDir) && workDir != "" {
+			configDir = filepath.Join(workDir, configDir)
+		}
 		configDir = filepath.Clean(configDir)
 		globalDir = configDir
 	} else {
 		home := strings.TrimSpace(env["HOME"])
 		if home == "" {
 			if home, err = os.UserHomeDir(); err != nil {
-				return "", "", fmt.Errorf("claude-code: resolve home directory: %w", err)
+				return "", "", errors.Errorf("claude-code: resolve home directory: %w", err)
 			}
 		}
 		configDir, globalDir = filepath.Join(home, ".claude"), home
@@ -319,6 +331,98 @@ func claudeLaunchConfigPaths(env map[string]string) (settingsPath, globalConfigP
 		globalConfigPath = legacy
 	}
 	return filepath.Join(configDir, "settings.json"), globalConfigPath, nil
+}
+
+const claudeInChromeEnv = "CLAUDE_CODE_ENABLE_CFC"
+
+// ClaudeInChromeArgs returns the extra CLI args that apply Claude in Chrome's
+// "Enabled by default" setting, which SDK sessions ignore, for a Claude
+// launched with env in workDir. A non-blank CLAUDE_CODE_ENABLE_CFC is the
+// user's explicit choice and Claude applies it.
+func ClaudeInChromeArgs(env map[string]string, workDir string) map[string]any {
+	if strings.TrimSpace(claudeInChromeSwitch(env)) != "" {
+		return nil
+	}
+	_, path, err := claudeLaunchConfigPaths(env, workDir)
+	if err != nil {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var config struct {
+		ClaudeInChromeDefaultEnabled bool `json:"claudeInChromeDefaultEnabled"`
+	}
+	if json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &config) != nil || !config.ClaudeInChromeDefaultEnabled {
+		return nil
+	}
+	return map[string]any{"chrome": nil}
+}
+
+// ClaudeInChromeEnabled reports whether a Claude launched with env in workDir
+// gets Claude in Chrome: its own switch decides when set, otherwise its
+// setting.
+func ClaudeInChromeEnabled(env map[string]string, workDir string) bool {
+	if value := strings.TrimSpace(claudeInChromeSwitch(env)); value != "" {
+		switch strings.ToLower(value) {
+		case "1", "true", "yes", "on":
+			return true
+		default:
+			return false
+		}
+	}
+	return ClaudeInChromeArgs(env, workDir) != nil
+}
+
+// ApplyClaudeInChrome sets Claude's own Claude in Chrome switch on a launch
+// when the app overrides Claude's setting. A switch the project env sets wins.
+func (p *Plugin) ApplyClaudeInChrome(env map[string]string, mode domain.ClaudeInChromeMode) {
+	applyClaudeInChrome(env, mode, runtime.GOOS)
+}
+
+func applyClaudeInChrome(env map[string]string, mode domain.ClaudeInChromeMode, goos string) {
+	value := map[domain.ClaudeInChromeMode]string{domain.ClaudeInChromeOn: "1", domain.ClaudeInChromeOff: "0"}[mode]
+	if current, _ := claudeInChromeEnvValue(env, goos); value == "" || strings.TrimSpace(current) != "" {
+		return
+	}
+	if goos == "windows" {
+		// A blank entry in another case would otherwise replace this one when
+		// the process environment is merged case-insensitively.
+		for key := range env {
+			if strings.EqualFold(key, claudeInChromeEnv) {
+				delete(env, key)
+			}
+		}
+	}
+	env[claudeInChromeEnv] = value
+}
+
+// claudeInChromeSwitch is the CLAUDE_CODE_ENABLE_CFC value a Claude launched
+// with env receives: the launch environment's whenever it sets the name, even
+// blank, since it replaces the daemon's, otherwise the daemon's own.
+func claudeInChromeSwitch(env map[string]string) string {
+	if value, set := claudeInChromeEnvValue(env, runtime.GOOS); set {
+		return value
+	}
+	return os.Getenv(claudeInChromeEnv)
+}
+
+// claudeInChromeEnvValue is the CLAUDE_CODE_ENABLE_CFC value env sets and
+// whether it sets one. Windows names are case-insensitive and the process
+// environment keeps the entry whose name sorts last.
+func claudeInChromeEnvValue(env map[string]string, goos string) (string, bool) {
+	if goos != "windows" {
+		value, set := env[claudeInChromeEnv]
+		return value, set
+	}
+	name, value, set := "", "", false
+	for key, v := range env {
+		if strings.EqualFold(key, claudeInChromeEnv) && key >= name {
+			name, value, set = key, v, true
+		}
+	}
+	return value, set
 }
 
 // Claude Code (verified in 2.1.287 through 2.1.302; the gate that enables it
@@ -492,7 +596,7 @@ func (p *Plugin) NativeConversationExists(
 	if configDir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return false, fmt.Errorf("claude-code: resolve transcript root: %w", err)
+			return false, errors.Errorf("claude-code: resolve transcript root: %w", err)
 		}
 		configDir = filepath.Join(home, ".claude")
 	}
@@ -502,7 +606,7 @@ func (p *Plugin) NativeConversationExists(
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("claude-code: read transcript root %s: %w", projectsDir, err)
+		return false, errors.Errorf("claude-code: read transcript root %s: %w", projectsDir, err)
 	}
 	for _, project := range projects {
 		if err := ctx.Err(); err != nil {
@@ -518,7 +622,7 @@ func (p *Plugin) NativeConversationExists(
 		case err == nil, os.IsNotExist(err):
 			continue
 		default:
-			return false, fmt.Errorf("claude-code: inspect transcript for %s: %w", id, err)
+			return false, errors.Errorf("claude-code: inspect transcript for %s: %w", id, err)
 		}
 	}
 	return false, nil
@@ -619,7 +723,7 @@ func (p *Plugin) claudeBinary(ctx context.Context) (string, error) {
 func claudeConfigPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("claude-code: resolve home directory: %w", err)
+		return "", errors.Errorf("claude-code: resolve home directory: %w", err)
 	}
 	return filepath.Join(home, ".claude.json"), nil
 }
@@ -668,15 +772,15 @@ func ensureClaudeLaunchConfigForOS(configPath, workspacePath string, markAutoDef
 			// one: refuse to write rather than silently replacing the
 			// user's real config (oauthAccount, projects history, etc.)
 			// with one containing only the trust entry.
-			return fmt.Errorf("claude-code: %s is empty; refusing to overwrite", configPath)
+			return errors.Errorf("claude-code: %s is empty; refusing to overwrite", configPath)
 		}
 		if err := json.Unmarshal(data, &root); err != nil {
-			return fmt.Errorf("claude-code: parse %s: %w", configPath, err)
+			return errors.Errorf("claude-code: parse %s: %w", configPath, err)
 		}
 	case os.IsNotExist(err):
 		// Treat as empty config; we'll create it.
 	default:
-		return fmt.Errorf("claude-code: read %s: %w", configPath, err)
+		return errors.Errorf("claude-code: read %s: %w", configPath, err)
 	}
 
 	projects, _ := root["projects"].(map[string]any)
@@ -707,7 +811,7 @@ func ensureClaudeLaunchConfigForOS(configPath, workspacePath string, markAutoDef
 
 	out, err := json.MarshalIndent(root, "", "  ")
 	if err != nil {
-		return fmt.Errorf("claude-code: encode %s: %w", configPath, err)
+		return errors.Errorf("claude-code: encode %s: %w", configPath, err)
 	}
 
 	// Atomic write: temp file in the same directory, then rename. Matches
@@ -716,24 +820,24 @@ func ensureClaudeLaunchConfigForOS(configPath, workspacePath string, markAutoDef
 	// not used yet may not exist; Claude creates it the same way.
 	dir := filepath.Dir(configPath)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("claude-code: create config directory: %w", err)
+		return errors.Errorf("claude-code: create config directory: %w", err)
 	}
 	tmp, err := os.CreateTemp(dir, ".claude.json.tmp-*")
 	if err != nil {
-		return fmt.Errorf("claude-code: create temp config: %w", err)
+		return errors.Errorf("claude-code: create temp config: %w", err)
 	}
 	tmpName := tmp.Name()
 	defer func() { _ = os.Remove(tmpName) }() // no-op once renamed
 
 	if _, err := tmp.Write(out); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("claude-code: write temp config: %w", err)
+		return errors.Errorf("claude-code: write temp config: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("claude-code: close temp config: %w", err)
+		return errors.Errorf("claude-code: close temp config: %w", err)
 	}
 	if err := os.Rename(tmpName, configPath); err != nil {
-		return fmt.Errorf("claude-code: replace config: %w", err)
+		return errors.Errorf("claude-code: replace config: %w", err)
 	}
 	return nil
 }
