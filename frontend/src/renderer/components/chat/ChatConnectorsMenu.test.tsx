@@ -245,7 +245,7 @@ describe("ChatConnectorsMenu", () => {
 		expect(post).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation/mcp/enabled", { params: { path: { sessionId: "mer-1" } }, body: { server: "tracker", enabled: false } });
 	});
 
-	it("leaves a server that signs in elsewhere without a sign-in button", async () => {
+	it("directs Claude-managed sign-in to Claude instead of the local dialog", async () => {
 		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: { connectors: [] } } as never);
 		const user = userEvent.setup();
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -257,7 +257,7 @@ describe("ChatConnectorsMenu", () => {
 		const trigger = await screen.findByRole("button", { name: "1 connector in this chat" });
 		expect(trigger.querySelector("svg")).not.toHaveClass("text-warning");
 		await user.click(trigger);
-		expect(screen.getByText("Needs sign-in")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Connect on claude.ai" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Sign in to Slack" })).not.toBeInTheDocument();
 	});
 

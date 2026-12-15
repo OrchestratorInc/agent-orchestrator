@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { Plug, Settings2 } from "@/components/app-icons";
+import { Check, ExternalLink, Plug, Settings2 } from "@/components/app-icons";
 import { cn } from "@/lib/utils";
 import { connectorsApi, sessionConnectorsQueryKey, type SessionConnector } from "../../hooks/useConnectors";
 import { GitHubIcon } from "../GitHubIcon";
@@ -19,7 +19,8 @@ import { PageTopbarActions } from "../PageTopbar";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Pressable } from "../ui/pressable";
-import { Switch } from "../ui/switch";
+import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
+import { aoBridge } from "../../lib/bridge";
 import { CHAT_MENU_CLASS } from "./TurnSettingsBar";
 
 type RowState = "off" | "needsSignIn" | "failed" | "starting" | "loaded" | "added";
@@ -78,13 +79,17 @@ function GroupLabel({ text, count }: { text: string; count: number }) {
 
 function RowStateLabel({ state, error }: { state: RowState; error?: string }) {
 	const { t } = useTranslation();
+	const label = t(stateKeys[state]);
+	if (state !== "failed" || !error) return <span className="shrink-0 px-2 text-xs text-muted-foreground">{label}</span>;
 	return (
-		<span
-			className={cn("shrink-0", state === "failed" ? "text-error" : state === "needsSignIn" ? "text-warning" : "text-muted-foreground")}
-			title={state === "failed" ? error : undefined}
-		>
-			{t(stateKeys[state])}
-		</span>
+		<Popover>
+			<PopoverTrigger asChild>
+				<Button type="button" variant="quiet" size="xs" title={error}>{label}</Button>
+			</PopoverTrigger>
+			<PopoverContent align="end" className="max-h-48 max-w-64 overflow-y-auto p-3 text-xs wrap-anywhere">
+				{error}
+			</PopoverContent>
+		</Popover>
 	);
 }
 
@@ -226,11 +231,27 @@ export function ChatConnectorsMenu({ quickDetailsContainer, sessionId, hostId, a
 										<div key={server.name} role="listitem" className="flex min-h-8 items-center gap-2 px-2 py-1">
 											<ChatConnectorIcon name={name} />
 											<span className="min-w-0 flex-1 truncate text-foreground" title={server.name}>{name}</span>
-											{ownSignIn && canSignInOwn(server) ? (
+											{state === "needsSignIn" && server.failureReason === "signInElsewhere" && /^claude\.ai /i.test(server.name) ? (
 												<Button
 													type="button"
-													variant="link"
-													size="none"
+													variant="secondary"
+													size="xs"
+													className="shrink-0"
+													title={t("settings.harness.mcp.connectOnClaude")}
+													aria-label={t("settings.harness.mcp.connectOnClaude")}
+													onClick={() => {
+														setOpen(false);
+														void aoBridge.app.openExternal("https://claude.ai/settings/connectors");
+													}}
+												>
+													{t("settings.connectors.signIn")}
+													<ExternalLink className="size-icon-xs" aria-hidden="true" />
+												</Button>
+											) : ownSignIn && canSignInOwn(server) ? (
+												<Button
+													type="button"
+													variant="secondary"
+													size="xs"
 													className="shrink-0"
 													aria-label={t("chat.connectors.signIn", { name })}
 													onClick={() => {
@@ -241,15 +262,19 @@ export function ChatConnectorsMenu({ quickDetailsContainer, sessionId, hostId, a
 													{t("settings.connectors.signIn")}
 												</Button>
 											) : ownToggle && (state === "loaded" || state === "off") ? (
-												<>
-													<span className="sr-only">{t(stateKeys[state])}</span>
-													<Switch
-														aria-label={t("chat.connectors.toggle", { name })}
-														checked={state === "loaded"}
-														disabled={toggling.has(server.name)}
-														onCheckedChange={(enabled) => toggleOwn(server.name, enabled)}
-													/>
-												</>
+												<Button
+													type="button"
+													variant="secondary"
+													size="xs"
+													role="switch"
+													aria-label={t("chat.connectors.toggle", { name })}
+													aria-checked={state === "loaded"}
+													disabled={toggling.has(server.name)}
+													onClick={() => toggleOwn(server.name, state === "off")}
+												>
+													{state === "loaded" ? <Check className="size-icon-xs" aria-hidden="true" /> : null}
+													{state === "loaded" ? t("command.on") : t("command.off")}
+												</Button>
 											) : (
 												<RowStateLabel state={state} error={server.error} />
 											)}
