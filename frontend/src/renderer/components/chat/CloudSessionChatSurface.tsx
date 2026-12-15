@@ -2044,7 +2044,6 @@ export function CloudSessionChatSurface({
 	useEffect(() => () => retryAbort.current?.abort(), []);
 	// A resume or workspace retry of this session already in flight, from any view: Retry waits for it.
 	const startRequestInFlight = useCloudSessionStartRequestInFlight(cloud?.orgId, session.id);
-	// Counts failed retries, so a dismissed notice returns for a new failure.
 	const [retryFailures, setRetryFailures] = useState(0);
 	const retryStart = useMutation({
 		mutationFn: ({ orgId, sessionId }: { orgId: string; sessionId: string }) => {
@@ -2601,8 +2600,7 @@ export function CloudSessionChatSurface({
 	// A connected worker reporting agent_start_failed is a live VM whose turn queue is held, not a dead controller.
 	const agentStartBlocked = workspaceFailure?.code === "agent_start_failed" && session.runtimeConnected === true;
 	const chatInFront = !workspaceFileActive && !workspaceActiveTabKey && !reviewerTarget && !reviewerChatSelected && !shellTarget;
-	// The hold and retry state as of the latest render: a send that finishes later
-	// reads it here, not from the render that started it.
+	// Latest-render hold and retry state, read when a send finishes.
 	const retryGate = useRef({ sessionId: session.id, blocked: false, busy: false });
 	retryGate.current = { sessionId: session.id, blocked: agentStartBlocked, busy: retryStart.isPending || startRequestInFlight };
 	const startStopped = startFailed && !rerunning && !agentStartBlocked;
