@@ -100,7 +100,7 @@ export function hardenWebContents(
   options: BrowserViewHostOptions,
   entry: BrowserEntry,
   isCurrent: () => boolean,
-  followsSessionLinks: () => boolean,
+  openSessionLink: (url: string) => void,
   popupWebPreferences: Electron.WebPreferences,
   createPopup: (
     windowOptions: BrowserPopupOptions,
@@ -126,7 +126,7 @@ export function hardenWebContents(
       event.preventDefault();
       if (!isCurrent()) return;
       if (isSessionDeepLink(url)) {
-        if (followsSessionLinks()) options.openSessionLink?.(url);
+        openSessionLink(url);
         return;
       }
       entry.state = { ...entry.state, error: "Unsupported browser URL" };

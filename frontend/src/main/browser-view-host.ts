@@ -725,8 +725,16 @@ export function createBrowserViewHost(
         frameInitiated: details.initiator != null,
       });
     });
+    let loadedByAgent = false;
+    const openSessionLink = async (url: string): Promise<void> => {
+      if (!session.visible || session.activeTabId !== entry.tabId || agentActiveHere()) return;
+      if (loadedByAgent && !(await view.webContents.executeJavaScript("navigator.userActivation.hasBeenActive").catch(() => false))) return;
+      options.openSessionLink?.(url);
+    };
     view.webContents.on("did-navigate", () => {
       if (entry.agentTab !== undefined) return;
+      const { inFlight } = navigationUsage;
+      loadedByAgent = inFlight === "agent" || (inFlight === "none" && session.previewTabId === entry.tabId);
       sendNavigationUsage(
         navigationCommitted(navigationUsage, { agentActive: agentActiveHere(), frameInitiated: false }),
       );
@@ -777,7 +785,7 @@ export function createBrowserViewHost(
       options,
       entry,
       () => isCurrentEntry() && !session.profileReplacing,
-      () => session.visible && session.activeTabId === entry.tabId && !agentActiveHere(),
+      (url) => void openSessionLink(url),
       webPreferences,
       (windowOptions, details) => {
         // Adopt Electron's exact guest, rather than creating an unrelated

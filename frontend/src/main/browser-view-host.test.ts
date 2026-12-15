@@ -4901,6 +4901,43 @@ describe("agent browser runtime", () => {
 		expect(openSessionLink).toHaveBeenCalledTimes(1);
 	});
 
+	it.each(["person", "preview", "agent"])("follows a %s-loaded page's redirect to a session only when a person asked for it", async (loadedBy) => {
+		const openSessionLink = vi.fn();
+		const url = "https://orchestrator.inc/open/session/proj-1/sess-2";
+		const fire = (event: string, ...args: unknown[]) =>
+			(views.find((view) => view.listeners.has("will-navigate"))!.listeners.get(event) as unknown as (...args: unknown[]) => void)(...args);
+		const load = () => {
+			fire("did-start-navigation", { isMainFrame: true, initiator: null }, url);
+			fire("did-navigate", {}, url);
+		};
+		const { emit, host, invoke, runtime, views } = setupTabHost(undefined, false, async (_view, loaded) => {
+			if (loaded === url) load();
+		}, undefined, undefined, { openSessionLink });
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 0, y: 0, width: 400, height: 300 }, visible: true });
+		if (loadedBy === "agent") {
+			const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
+			const original = runAction.getMockImplementation()! as (...args: unknown[]) => Promise<unknown>;
+			runAction.mockImplementation(async (...call: unknown[]) => {
+				if (call[1] === "snapshot") load();
+				return original(...call);
+			});
+			await host.execute("sess-1", "snapshot");
+		} else await invoke("browser:navigate", { viewId, url, preview: loadedBy === "preview" });
+		const follow = async () => {
+			fire("will-navigate", { preventDefault: vi.fn() }, "ao-app://sessions/proj-1/sess-2");
+			await new Promise((resolve) => setImmediate(resolve));
+		};
+
+		await follow();
+		expect(openSessionLink).toHaveBeenCalledTimes(loadedBy === "person" ? 1 : 0);
+
+		openSessionLink.mockClear();
+		for (const view of views) view.webContents.executeJavaScript.mockResolvedValue(true);
+		await follow();
+		expect(openSessionLink).toHaveBeenCalledExactlyOnceWith("ao-app://sessions/proj-1/sess-2");
+	});
+
 	it("keeps a session link in the first tab the agent opens, from before its page loads", async () => {
 		const openSessionLink = vi.fn();
 		const preventDefault = vi.fn();
