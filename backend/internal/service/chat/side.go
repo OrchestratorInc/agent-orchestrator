@@ -573,14 +573,6 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 	return side, nil
 }
 
-func (s *Service) resolveSideAnchor(ctx context.Context, source *Controller, ref *ports.ChatExcerptReference) (string, string, string, error) {
-	rows, err := s.reader.LoadConversationSnapshot(ctx, source.conversation.ID)
-	if err != nil {
-		return "", "", "", err
-	}
-	return resolveSideAnchor(rows, source, ref)
-}
-
 func resolveSideAnchor(rows ConversationRows, source *Controller, ref *ports.ChatExcerptReference) (string, string, string, error) {
 	if ref != nil {
 		if ref.ConversationID != source.conversation.ID || ref.MessageID == "" || (ref.Text == "" && !isFlowchartOnlySnapshot(ref.Snapshot)) || len(ref.Text) > maxExcerptTextBytes {
@@ -666,13 +658,12 @@ func sideQuestionWithReferences(turn domain.SideTurn) string {
 }
 
 func (s *Service) validateSideReferences(ctx context.Context, session domain.SessionID, side domain.SideConversation, excerpts []ports.ChatExcerptReference) ([]domain.SideReference, error) {
-	if len(excerpts) > maxExcerptReferences {
-		return nil, errors.Errorf("%w: at most %d excerpts may be attached", ErrExcerptInvalid, maxExcerptReferences)
-	}
 	if len(excerpts) == 0 {
 		return nil, nil
 	}
 	var source *Controller
+	var rows ConversationRows
+	var transcript *excerptTranscript
 	var err error
 	result := make([]domain.SideReference, 0, len(excerpts))
 	total, rawTotal, contextBytes := 0, 0, 0
@@ -702,15 +693,20 @@ func (s *Service) validateSideReferences(ctx context.Context, session domain.Ses
 		switch ref.ConversationID {
 		case side.MainConversationID:
 			if source == nil {
-				source, err = s.Controller(session)
-				if err != nil {
+				if source, err = s.Controller(session); err != nil {
+					return nil, err
+				}
+				if rows, err = s.reader.LoadConversationSnapshot(ctx, source.conversation.ID); err != nil {
+					return nil, err
+				}
+				if transcript, err = loadExcerptTranscript(ctx, source); err != nil {
 					return nil, err
 				}
 			}
-			if _, _, _, err = s.resolveSideAnchor(ctx, source, &ref); err != nil {
+			if _, _, _, err = resolveSideAnchor(rows, source, &ref); err != nil {
 				return nil, err
 			}
-			frozen.Context, err = s.sideReferenceContext(ctx, source, ref)
+			frozen.Context, err = sideReferenceContext(ctx, transcript, ref)
 			if err != nil {
 				return nil, err
 			}

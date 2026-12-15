@@ -81,6 +81,7 @@ vi.mock("../lib/bridge", () => ({
 				return () => clickListeners.delete(listener);
 			},
 		},
+		remotes: { list: async () => [], onLendChanged: () => () => undefined },
 	},
 }));
 

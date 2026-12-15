@@ -9,6 +9,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useEffect, useRef } from "react";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import { appI18n } from "../i18n";
 import { agentLabel } from "../lib/agent-options";
 import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits } from "../lib/cloud-cp";
 import { useCloudCp } from "./useCloudCp";
@@ -95,6 +97,9 @@ export function isCloudSubscriptionAccount(account: Pick<CloudCpAgentAccount, "c
 		account.credentialType === "google_oauth";
 }
 
+/** How long Refresh waits for fresh readings before giving up. */
+const CLOUD_LIMITS_REFRESH_TIMEOUT_MS = 30_000;
+
 export function useCloudAgentAccountActions() {
 	const { client, ready, baseUrl, userId } = useCloudCp();
 	const queryClient = useQueryClient();
@@ -109,22 +114,49 @@ export function useCloudAgentAccountActions() {
 	]);
 	return {
 		refresh,
-		/** Asks for fresh readings where the vendor answers (Codex), then reloads the accounts. */
+		/**
+		 * Asks for fresh readings where the vendor answers (Codex, agy), then
+		 * reloads the accounts and connections. The reload starts even when the
+		 * readings fail, and the failure is thrown without waiting for it. The
+		 * readings wait is bounded, so a request that never answers cannot leave
+		 * the panel busy.
+		 */
 		refreshLimits: async () => {
 			const identity = refreshIdentity.current;
-			if (!identity || identity.baseUrl !== baseUrl || identity.userId !== userId) return;
+			if (!identity || identity.baseUrl !== baseUrl || identity.userId !== userId) {
+				await refresh();
+				return;
+			}
 			const key = cloudAgentAccountLimitsQueryKey(baseUrl, userId);
-			let readings: CloudCpAgentAccountLimits[] | null;
+			let readings: CloudCpAgentAccountLimits[] | null = null;
+			let failure: unknown = null;
+			const deadline = new AbortController();
+			const timer = setTimeout(() => deadline.abort(new AoError("CLOUD_LIMITS_REFRESH_TIMEOUT", appI18n.t("settings.agentAccounts.problem.refreshSlow", { provider: "AO Cloud" }))), CLOUD_LIMITS_REFRESH_TIMEOUT_MS);
 			try {
-				readings = (await client.listAgentAccountLimits({ refresh: true })).agentAccountLimits;
+				readings = (await client.listAgentAccountLimits({ refresh: true }, { signal: deadline.signal })).agentAccountLimits;
 			} catch (error) {
-				if (!limitsUnsupported(error)) throw error;
-				readings = null;
+				if (!limitsUnsupported(error)) failure = error;
+			} finally {
+				clearTimeout(timer);
 			}
 			// Sign-out clears these caches; an old request must not recreate them.
 			if (refreshIdentity.current !== identity) return;
-			queryClient.setQueryData(key, readings);
-			await queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey, exact: true });
+			if (failure === null) {
+				// A poll already in flight must not land after the fresh reading.
+				await queryClient.cancelQueries({ queryKey: key, exact: true });
+				if (refreshIdentity.current !== identity) return;
+				queryClient.setQueryData(key, readings);
+			}
+			// Everything but the limits reading just written, which is not fetched again.
+			const reload = Promise.all([
+				queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey, predicate: (query) => query.queryKey[1] !== "limits" }),
+				queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey }),
+			]);
+			if (failure !== null) {
+				void reload.catch(() => {});
+				throw failure;
+			}
+			await reload;
 		},
 		makeDefault: async (accountId: string) => {
 			await client.makeAgentAccountDefault(accountId);
