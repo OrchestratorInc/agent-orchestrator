@@ -50,6 +50,8 @@ Pass a stable `requestId` to `session_spawn`, so a retry never starts a second s
 
 `activity` values: `active` running, `waiting_input` or `blocked` waiting on the user, `idle` finished its turn, `exited` the agent stopped.
 
+`session_read` shortens long text: it keeps the start and ends it with `[cut: N more bytes]`. The more turns in one call, the shorter each text (50 turns: 200 bytes). For more, read that turn alone, `limit` 1 with its `offset`: up to 6,000 bytes. Still cut: the end is missing, so never treat it as the whole request or the end of the reply. Say so and link the session's `url`.
+
 ### Errors
 | You see | Meaning and next step |
 |---|---|
@@ -58,6 +60,7 @@ Pass a stable `requestId` to `session_spawn`, so a retry never starts a second s
 | The computer is offline, or a timeout | It is asleep, off, or remote access is off. Ask the user to check Orchestrator on it |
 | A computer is missing from `host_list` | It wasn't ticked when the connector was connected. The user ticks it: ao-setup "Add a computer" |
 | The message was sent but waiting failed | It was delivered. Never send it again; read the reply later with `session_read` |
+| This session runs in Terminal UI mode | `session_read` has no turns for it. Go on without them and link its `url` |
 | Unknown tool | This Orchestrator Cloud doesn't have it yet. Say so |
 | Any other error | Relay Orchestrator's message in plain words |
 
