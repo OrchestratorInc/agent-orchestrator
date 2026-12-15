@@ -264,6 +264,7 @@ func splitEnvPrefix(argv []string) (prefix, command []string) {
 	return argv[:i], argv[i:]
 }
 
+// LaunchBinary resolves the executable argument inside the launch wrappers for this platform.
 func LaunchBinary(argv []string) (string, bool) {
 	split := SplitEnvAssignments
 	if runtime.GOOS == "windows" {

@@ -31,6 +31,7 @@ func SplitEnvAssignments(argv []string) (assignments, command []string, ok bool)
 	return argv[1:i], argv[i:], true
 }
 
+// SplitNestedEnvAssignments collects assignments from consecutive env prefixes in order.
 func SplitNestedEnvAssignments(argv []string) ([]string, []string, bool) {
 	var assignments []string
 	for {
