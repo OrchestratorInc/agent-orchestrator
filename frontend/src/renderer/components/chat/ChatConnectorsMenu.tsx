@@ -43,6 +43,13 @@ const stateKeys = {
 	added: "chat.connectors.added",
 } as const;
 
+function ownServerState(server: McpServer) {
+	return connectorRowState({
+		enabled: server.status !== "disabled",
+		status: server.status === "needs-auth" ? "needs_signin" : "connected",
+	}, server);
+}
+
 const canSignInOwn = (server: McpServer) => server.status === "needs-auth" && server.failureReason !== "signInElsewhere";
 
 const ORCHESTRATOR_SERVERS: ReadonlySet<string> = new Set(["ao"]);
@@ -151,13 +158,22 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 	if (total === 0) return null;
 	const reported = new Map(servers.map((server) => [server.name, server]));
 	const rows = connectors.map((connector) => ({ connector, report: reported.get(connector.key), state: connectorRowState(connector, reported.get(connector.key)) }));
-	const attention = rows.some((row) => row.state === "needsSignIn" || row.state === "failed") || (Boolean(ownSignIn) && own.some(canSignInOwn));
+	const connected = [
+		...rows.filter(({ state }) => state === "loaded").map(({ connector }) => connector),
+		...own.filter((server) => server.status === "ready").map((server) => ({ key: server.name, name: serverDisplayName(server.name) })),
+	];
+	const needsAttention = (state: RowState) => state === "needsSignIn" || state === "failed";
+	const managedAttention = rows.some(({ state }) => needsAttention(state));
+	const sidebarAttention = managedAttention || own.some((server) => needsAttention(ownServerState(server)));
+	const headerAttention = managedAttention || (Boolean(ownSignIn) && own.some(canSignInOwn));
 	const ownRefusal = (name: string) => {
 		const row = reported.get(name);
 		if (row?.status === "failed") return row.error || t("chat.connectors.failed");
 		return row?.failureReason === "signInFailed" ? row.error : undefined;
 	};
 	const label = t("chat.connectors.chip", { count: total });
+	const summary = connected.length ? t("settings.connectors.status.connected") : t("devices.notConnected");
+	const sidebarLabel = [label, summary, ...connected.map(({ name }) => name), sidebarAttention && t("shell.activityAttention")].filter(Boolean).join(" · ");
 	const fromOrchestrator = t("chat.connectors.fromOrchestrator");
 	const fromAgent = t("chat.connectors.fromAgent", { agent: agentName });
 
@@ -167,16 +183,24 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 			{quickDetailsContainer ? createPortal(
 				<PopoverTrigger asChild>
 					<Pressable
-						aria-label={label}
+						aria-label={sidebarLabel}
+						title={sidebarLabel}
 						data-chat-connectors=""
 						data-quick-details-row=""
 						className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=open]:bg-interactive-hover"
 					>
 						<span className="flex min-w-0 items-center gap-2">
-							<Plug aria-hidden="true" className={cn("size-icon-sm shrink-0", attention ? "text-warning" : "text-muted-foreground group-hover:text-foreground")} />
-							<span className="truncate font-medium">{t("settings.connectors")}</span>
+							{connected.length ? (
+								<span className="flex shrink-0 items-center gap-1.5" aria-hidden="true">
+									{connected.slice(0, 3).map(({ key, name }) => <ChatConnectorIcon key={key} name={name} />)}
+									{connected.length > 3 ? <span className="text-xs tabular-nums text-muted-foreground">+{connected.length - 3}</span> : null}
+								</span>
+							) : (
+								<Plug aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+							)}
+							<span className="truncate font-medium">{summary}</span>
 						</span>
-						<span className="shrink-0 text-xs tabular-nums text-muted-foreground group-hover:text-foreground">{total}</span>
+						{sidebarAttention ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warning" /> : null}
 					</Pressable>
 				</PopoverTrigger>,
 				quickDetailsContainer,
@@ -184,7 +208,7 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 				<PageTopbarActions>
 					<PopoverTrigger asChild>
 						<Button type="button" variant="quiet" size="sm" aria-label={label} title={label} data-chat-connectors>
-							<Plug className={cn("size-icon-md", attention && "text-warning")} aria-hidden="true" />
+							<Plug className={cn("size-icon-md", headerAttention && "text-warning")} aria-hidden="true" />
 							<span className="tabular-nums">{total}</span>
 						</Button>
 					</PopoverTrigger>
@@ -244,10 +268,7 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 								<div role="list" aria-label={fromAgent} className="flex flex-col">
 									{own.map((server) => {
 										const name = serverDisplayName(server.name);
-										const state = connectorRowState({
-											enabled: server.status !== "disabled",
-											status: server.status === "needs-auth" ? "needs_signin" : "connected",
-										}, server);
+										const state = ownServerState(server);
 										return (
 											<div key={server.name} role="listitem" className="flex min-h-8 items-center gap-2 px-2 py-1">
 												<ChatConnectorIcon name={name} />
