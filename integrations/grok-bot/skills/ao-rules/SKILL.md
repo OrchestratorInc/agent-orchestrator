@@ -76,7 +76,7 @@ Each project has at most one live **orchestrator**: an agent that plans the work
 A worker asks for two kinds of decision. A **question** (`user_input`) asks what to build. An **approval** asks permission to run a command or change files.
 
 1. Show each question or approval to the user as a card with the exact options. Answer only with their pick for that request, and set `confirmed` true only then. Never reuse a pick for a new request, and never answer one yourself.
-2. **Away mode** starts when the user says "I'm away" or "keep it moving". Save the scope and end time in memory. Questions and approvals still wait for the user. Collect them, keep routine reports short, and send one summary when the user is back or the end time passes.
+2. **Away mode** starts when the user says "I'm away" or "keep it moving". Save the scope, start time and end time in memory. Questions and approvals still wait for the user. Collect them, keep routine reports short, and send one summary when the user is back or the end time passes.
 
 Orchestrator gives no risk level, so you judge it. Show it on the card. If a command looks riskier than its row, call it high.
 
