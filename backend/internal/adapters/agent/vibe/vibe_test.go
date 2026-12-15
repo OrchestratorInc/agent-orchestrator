@@ -201,7 +201,7 @@ func TestVibeAuthStatusIgnoresOIDCKeyringWhenTokenStoreIsNotKeyring(t *testing.T
 
 func TestVibeTokenStoreReadsEnvFileWhenProcessValueEmpty(t *testing.T) {
 	envFile := filepath.Join(t.TempDir(), ".env")
-	if err := os.WriteFile(envFile, []byte("VIBE_TOKEN_STORE=keyring\nVIBE_TOKEN_STORE=\"file\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(envFile, []byte("VIBE_TOKEN_STORE=keyring\nexport VIBE_TOKEN_STORE=\"file\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("VIBE_TOKEN_STORE", "")
@@ -209,7 +209,7 @@ func TestVibeTokenStoreReadsEnvFileWhenProcessValueEmpty(t *testing.T) {
 		t.Fatalf("env file value = %q, want file", got)
 	}
 	for raw, want := range map[string]string{
-		"keyring # desktop": "keyring", "'memory' # x": "memory", `"file"`: "file", "file\t# x": "file",
+		"keyring # desktop": "keyring", "'memory' # x": "memory", `"file"`: "file", `" file "`: "file", "file\t# x": "file",
 	} {
 		if got := dotenvValue(raw); got != want {
 			t.Errorf("dotenvValue(%q) = %q, want %q", raw, got, want)

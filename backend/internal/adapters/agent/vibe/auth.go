@@ -105,11 +105,7 @@ func vibeLocalAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, erro
 	return ports.AgentAuthStatusUnknown, false, nil
 }
 
-// vibeKeyringCredentialMethod reports whether Vibe's OS keyring holds an API
-// key or its browser sign-in tokens, and which. Only the Linux Secret Service
-// is probed, by attributes through SearchItems, which never reads a secret or
-// unlocks a collection, so passive readiness cannot raise an unlock prompt.
-// All lookups share one timeout and stop once ctx is done.
+// Probes the Secret Service by attributes only: never reads a secret or unlocks.
 func vibeKeyringCredentialMethod(ctx context.Context, envVars []string, envFile string) (domain.AgentAccountMethod, bool) {
 	if vibeGOOS != "linux" {
 		return "", false
@@ -133,8 +129,6 @@ func vibeKeyringCredentialMethod(ctx context.Context, envVars []string, envFile 
 	return "", false
 }
 
-// vibeTokenStore returns VIBE_TOKEN_STORE the way Vibe resolves it: a nonempty
-// process value wins, otherwise the one in VIBE_HOME/.env.
 func vibeTokenStore(envFile string) string {
 	if value := strings.TrimSpace(os.Getenv("VIBE_TOKEN_STORE")); value != "" {
 		return value
@@ -146,7 +140,8 @@ func vibeTokenStore(envFile string) string {
 	store := ""
 	for _, line := range strings.Split(string(data), "\n") {
 		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if ok && strings.TrimSpace(key) == "VIBE_TOKEN_STORE" {
+		key = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(key), "export "))
+		if ok && key == "VIBE_TOKEN_STORE" {
 			store = dotenvValue(value)
 		}
 	}
@@ -157,7 +152,7 @@ func dotenvValue(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw != "" && (raw[0] == '"' || raw[0] == '\'') {
 		if end := strings.IndexByte(raw[1:], raw[0]); end >= 0 {
-			return raw[1 : 1+end]
+			return strings.TrimSpace(raw[1 : 1+end])
 		}
 	}
 	if i := strings.Index(raw, " #"); i >= 0 {
@@ -175,8 +170,6 @@ func secretServiceItemExists(ctx context.Context, service, username string) bool
 	return err == nil && searchItemsReplyHasItems(string(out))
 }
 
-// searchItemsReplyHasItems parses busctl's `aoao <n> <paths...> <m> <paths...>`
-// reply: unlocked matches first, then locked ones.
 func searchItemsReplyHasItems(out string) bool {
 	fields := strings.Fields(out)
 	if len(fields) < 3 || fields[0] != "aoao" {
