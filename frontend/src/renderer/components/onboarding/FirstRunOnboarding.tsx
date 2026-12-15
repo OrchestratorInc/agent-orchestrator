@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, ChevronRight, Cloud, LoaderCircle, Monitor, RefreshCw, Smartphone, type AppIcon } from "@/components/app-icons";
+import { ArrowLeft, ChevronRight, Cloud, Code2, LoaderCircle, Monitor, RefreshCw, Smartphone, type AppIcon } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
 	createContext,
@@ -75,6 +75,8 @@ import { GitHubIcon } from "../GitHubIcon";
 import { FocusScope } from "@radix-ui/react-focus-scope";
 import { countBy, sessionImportPreviewQuery, useImportableAgents, useImportOfferShown, type ImportCandidate } from "../../lib/session-import";
 import { FolderImport } from "../SessionImportDialog";
+import { AgentSelectMenuItem } from "../settings/AgentSelectMenuItem";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { Badge } from "../ui/badge";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, settingsDialogBodyClass, settingsDialogContentClass, settingsDialogHeaderClass } from "../ui/dialog";
@@ -1206,8 +1208,6 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 
 	const { agents, more, anyReady } = useToolAgents();
 	const defaultAgent = useDefaultAgent(chosenAgent);
-	// Once an agent is ready, the ready rows say which one new projects run on.
-	const choosing = defaultAgent.ranked.length > 0;
 	const saveDefaultAgent = () => saveProjectDefaults(defaultAgent.agent ? { orchestratorAgent: defaultAgent.agent, workerAgent: defaultAgent.agent } : {});
 	const [confirmingSkip, setConfirmingSkip] = useState(false);
 	// A harness's own installers (every method, diagnostics) live in Settings >
@@ -1340,10 +1340,6 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 				detail={manual && !view.ended ? plan?.reason : undefined}
 				trailing={view.busy ? <InstallProgress compact job={view.job} label={agent.label} />
 					: signingIn ? <RowSpinner />
-					: state === "ready" && choosing && agent.id === defaultAgent.agent ? <Badge data-testid="onboarding-default-agent">{t("firstRun.defaultAgent")}</Badge>
-					: state === "ready" && choosing ? (
-						<Button size="sm" variant="quiet" className="-me-2" aria-label={t("firstRun.makeDefaultFor", { agent: agent.label })} onClick={() => onChooseAgent(agent.id)}>{t("firstRun.makeDefault")}</Button>
-					)
 					: state === "ready" ? <RowState>{t("settings.harness.installed")}</RowState>
 					: state === "signin" ? (
 						<Button size="sm" variant="secondary" disabled={startAuth.isPending} onClick={() => void signIn(agent.id)}>{t("firstRun.signIn")}</Button>
@@ -1432,7 +1428,7 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 					</RowGroup>
 					<RowGroup
 						title={t("firstRun.toolsAgentsHeading")}
-						hint={t(choosing ? "firstRun.agentsBodyDefault" : "firstRun.agentsBodyNone")}
+						hint={t("firstRun.agentsBodyNone")}
 						action={
 							// Checks every tool and harness again (one installed outside AO, say).
 							<Button
@@ -1463,6 +1459,17 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 							<ul className={cn(ROW_LIST, "shrink-0")}>{[...listed, ...rest].map(agentRow)}</ul>
 						</MoreHarnessesDialog>
 					</RowGroup>
+					{defaultAgent.agent ? (
+						<ul className={ROW_LIST}>
+							<CheckRow
+								icon={<Code2 className="size-icon-sm text-muted-foreground" />}
+								label={<span id="onboarding-default-agent">{t("firstRun.defaultAgent")}</span>}
+								detail={t("firstRun.defaultAgentDetail")}
+								wrap
+								trailing={<AgentPicker value={defaultAgent.agent} options={defaultAgent.ranked} labelFor={defaultAgent.labelFor} labelledBy="onboarding-default-agent" onChange={onChooseAgent} />}
+							/>
+						</ul>
+					) : null}
 					{/* Projects an import adds start on the default agent, so it is saved first. */}
 					<ImportChatsRow onImport={() => {
 						saveDefaultAgent();
@@ -1523,7 +1530,7 @@ function useReadyAgents() {
 	const agents = readiness.data?.agents ?? [];
 	const ready = agents.filter((agent) => agent.effectiveReadiness === "ready");
 	const ranked = preferredAgentList(ready);
-	return { ranked, ranking: defaultProjectAgents(ready) };
+	return { ranked, ranking: defaultProjectAgents(ready), labelFor: (id: string) => agents.find((agent) => agent.id === id)?.label ?? id };
 }
 
 /** The default agent stored from an earlier run, if any. */
@@ -1536,9 +1543,39 @@ function readStoredDefaultAgent(): string | undefined {
  * chosen while it is ready, else the one a new project would pick anyway.
  * Each project's settings can change it later. */
 function useDefaultAgent(chosen: string | undefined) {
-	const { ranked, ranking } = useReadyAgents();
+	const { ranked, ranking, labelFor } = useReadyAgents();
 	const agent = chosen && ranked.includes(chosen) ? chosen : ranked.includes(ranking.workerAgent) ? ranking.workerAgent : ranked[0];
-	return { agent, ranked };
+	return { agent, ranked, labelFor };
+}
+
+function AgentPicker({ value, options, labelFor, labelledBy, onChange }: {
+	value: string;
+	options: readonly string[];
+	labelFor: (id: string) => string;
+	labelledBy: string;
+	onChange: (id: string) => void;
+}) {
+	return (
+		<Select value={value} onValueChange={onChange}>
+			<SelectTrigger size="sm" aria-labelledby={labelledBy} className="min-w-40">
+				{/* Only the avatar and name: Radix would otherwise copy the whole
+				    menu row, checkmark included, into the trigger. */}
+				<SelectValue>
+					<span className="flex min-w-0 items-center gap-2">
+						<AgentAvatar provider={value} className="size-icon-md" decorative />
+						<span className="min-w-0 truncate">{labelFor(value)}</span>
+					</span>
+				</SelectValue>
+			</SelectTrigger>
+			<SelectContent position="popper" side="bottom" align="end" sideOffset={4} showScrollButtons={false} className="max-h-select-menu-max! min-w-56">
+				{options.map((id) => (
+					<SelectItem key={id} value={id} className="[&>span:last-child]:w-full">
+						<AgentSelectMenuItem agentId={id} label={labelFor(id)} selected={id === value} />
+					</SelectItem>
+				))}
+			</SelectContent>
+		</Select>
+	);
 }
 
 // ── 4. Earlier chats ────────────────────────────────────────────────────────
@@ -1567,17 +1604,15 @@ export function ImportChatsRow({ onImport }: { onImport: () => void }) {
 	// The agents with the most chats first, so the marks shown are the ones
 	// the person uses most.
 	const agents = [...countBy(chats.map((chat) => chat.harness))].sort((a, b) => b[1] - a[1]).map(([agent]) => agent);
-	// Only once the scan has found chats to bring in: never while it reads,
-	// so the row doesn't appear and then vanish on a computer with none.
-	const shown = importable.length > 0 && preview.isSuccess && chats.length > 0;
-	useImportOfferShown("onboarding", shown);
-	if (!shown) return null;
+	// Always offered; the count and agents join once the scan finds chats.
+	const found = importable.length > 0 && preview.isSuccess && chats.length > 0;
+	useImportOfferShown("onboarding", found);
 	// "72 chats · Claude Code and Codex"; past two agents they are counted.
 	const who = agents.length > MAX_NAMED_IMPORT_AGENTS
 		? t("firstRun.importAgentCount", { count: agents.length })
 		: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agents.map(agentLabel));
-	const summary = `${t("sessionImport.chats", { count: chats.length })} · ${who}`;
-	const marks = agents.slice(0, MAX_IMPORT_MARKS);
+	const summary = found ? `${t("sessionImport.chats", { count: chats.length })} · ${who}` : t("firstRun.importAnyAgent");
+	const marks = found ? agents.slice(0, MAX_IMPORT_MARKS) : ["claude-code", "codex"];
 	return (
 		<ul className={ROW_LIST} data-testid="onboarding-import-chats">
 			<li>
