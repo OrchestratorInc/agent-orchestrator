@@ -19,9 +19,11 @@ export const OPTION_MENU_LABEL =
  * everything except the `group/*` token, which each owner names for itself so
  * its own chevron can key off it. Shared because the two are meant to be the
  * same control: a visual tweak here should never need making twice.
+ * Keyboard focus takes the hover face, since the app-wide focus reset removes
+ * button-raised's focus outline.
  */
 export const MENU_TRIGGER_CHROME =
-	"settings-option-trigger button-raised max-w-full min-w-0 border [--button-color:var(--secondary)] text-secondary-foreground motion-reduce:transition-none disabled:opacity-50";
+	"settings-option-trigger button-raised max-w-full min-w-0 border [--button-color:var(--secondary)] text-secondary-foreground focus-visible:[--button-face:color-mix(in_oklab,var(--button-color),#000_7%)] dark:focus-visible:[--button-face:color-mix(in_oklab,var(--button-color),#fff_6%)] motion-reduce:transition-none disabled:opacity-50";
 
 export const MENU_GHOST_TRIGGER_CHROME = cn(
 	"settings-option-trigger max-w-full min-w-0 border-0 text-foreground motion-reduce:transition-none disabled:opacity-50",

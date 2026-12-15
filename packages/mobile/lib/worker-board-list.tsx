@@ -1,7 +1,8 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactElement, type RefObject } from "react";
-import { Alert, AppState, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps, type ViewToken } from "react-native";
+import { Alert, AppState, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps, type ListViewToken } from "react-native";
 import { BoardRowScope, createVisibleRows, VisibleRowsContext } from "./boardRowVisibility";
+import { KeyboardControllerNative, KeyboardEvents, useKeyboardState, useWindowDimensions as useKeyboardWindowDimensions, type KeyboardEventData } from "react-native-keyboard-controller";
 import { LayoutAnimationConfig } from "react-native-reanimated";
 import { SafeAreaListener } from "react-native-safe-area-context";
 import {
@@ -97,6 +98,9 @@ const sessionRow = (session: DashboardSession): BoardRow =>
 export const BOARD_LIST_WINDOW = { initialNumToRender: 12, maxToRenderPerBatch: 8, windowSize: 7 } as const;
 
 /** A row any part of which shows counts as on screen, so its lattice is never seen still. */
+// How far a worker row runs on below its rename field (its subtitle line and
+// padding), plus a little air: what must clear the keyboard with the field.
+const RENAME_ROW_BELOW_FIELD = 35 + space.sm;
 const BOARD_ROW_VIEWABILITY = { itemVisiblePercentThreshold: 1, minimumViewTime: 0 } as const;
 
 /**
@@ -308,7 +312,7 @@ function WorkerBoard({
 	// The rows on screen, so a working row's lattice animates only while it is
 	// seen (see boardRowVisibility). Both stable, as FlatList requires.
 	const [visibleRows] = useState(createVisibleRows);
-	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<BoardRow>[] }) => {
+	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ListViewToken[] }) => {
 		visibleRows.set(new Set(viewableItems.map((token) => token.key)));
 	}).current;
 	// Tabs keep the board mounted while another screen shows, so its lattices
@@ -332,6 +336,34 @@ function WorkerBoard({
 		scrollListeners.current.forEach((listener) => listener());
 		onScroll?.(event);
 	}, [onScroll]);
+	// A row renamed low on the board would sit under the keyboard: neither the
+	// list nor the page moves for it. While a rename has the keyboard up, the
+	// list ends in the keyboard's height of space, so even the last row can rise,
+	// and scrolls just enough for the field and the rest of its row to clear the
+	// keys.
+	const renameKeyboard = useKeyboardState((state) => (state.isVisible ? state.height : 0));
+	const renameRoom = renamingWorkerId && renameKeyboard > 0 ? renameKeyboard : 0;
+	const { height: windowHeight } = useKeyboardWindowDimensions();
+	useEffect(() => {
+		if (!renameRoom) return;
+		let live = true;
+		// Measured natively once the keys are up: React Native's own measure
+		// leaves out the inset iOS adds for the bars, and while the row's menu
+		// closes it still holds the row where the menu lifted it.
+		const reveal = ({ target }: KeyboardEventData) => {
+			if (target <= 0) return;
+			void KeyboardControllerNative.viewPositionInWindow(target).then(({ y, height }) => {
+				const covered = y + height + RENAME_ROW_BELOW_FIELD - (windowHeight - renameRoom);
+				if (!live || covered <= 0) return;
+				list.current?.scrollToOffset({ offset: (scrollY.current ?? -restingTop.current) + covered, animated: true });
+			}, () => undefined);
+		};
+		const shown = KeyboardEvents.addListener("keyboardDidShow", reveal);
+		return () => {
+			live = false;
+			shown.remove();
+		};
+	}, [renameRoom, windowHeight, list]);
 	// The page's header rows (its title spacer, the stale banner, the machine
 	// chips): the pill rests below them rather than over the chips (#7982).
 	const [headerHeight, setHeaderHeight] = useState(0);
@@ -671,9 +703,10 @@ function WorkerBoard({
 					keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
 					keyboardShouldPersistTaps="handled"
 					refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refreshAndResort} progressViewOffset={spinnerOffset} {...refreshControlColors(t)} />}
-					ListHeaderComponent={header}
+					ListHeaderComponent={header ?? undefined}
 					ListHeaderComponentStyle={archiveOnly ? styles.archiveOnly : undefined}
-					ListEmptyComponent={archiveOnly ? null : ListEmptyComponent}
+					ListEmptyComponent={archiveOnly ? undefined : ListEmptyComponent ?? undefined}
+					ListFooterComponent={renameRoom ? <View style={{ height: renameRoom }} /> : undefined}
 					renderItem={renderItem}
 					// The next archive page loads as its end comes into view.
 					onEndReached={archiveOpen || searching ? pagedArchive.loadMore : undefined}

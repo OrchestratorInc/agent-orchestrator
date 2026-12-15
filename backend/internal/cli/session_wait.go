@@ -94,7 +94,7 @@ restart, or any other failure.`,
 	f := cmd.Flags()
 	f.DurationVar(&opts.timeout, "timeout", 10*time.Minute, "Give up after this long and exit 4")
 	f.DurationVar(&opts.interval, "interval", 2*time.Second, "Time between checks when the daemon cannot stream session changes")
-	f.BoolVar(&opts.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
