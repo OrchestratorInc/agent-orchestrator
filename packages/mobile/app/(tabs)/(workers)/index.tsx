@@ -53,6 +53,7 @@ import {
 import { space } from "../../../lib/tokens";
 import { hostedProjectSections } from "../../../lib/hostedRows";
 import { OrchestratorStrip } from "../../../lib/orchestrator-strip";
+import { useStripOrderLoaded } from "../../../lib/stripOrder";
 import { useOrchestratorLauncher } from "../../../lib/useOrchestratorLauncher";
 import { reachIsLoading } from "../../../lib/machineConnection";
 
@@ -313,7 +314,9 @@ export default function FleetScreen() {
 	// workers are on screen.
 	const navigation = useNavigation();
 	const barHeight = useHeaderHeight();
-	const stripShown = !unpaired && orchestratorRows.length > 0;
+	// The strip draws once its saved order is read; until then the title keeps its place.
+	const stripOrderLoaded = useStripOrderLoaded();
+	const stripShown = !unpaired && stripOrderLoaded && orchestratorRows.length > 0;
 	// Where the strip ends in the list's content, measured.
 	const [stripEnd, setStripEnd] = useState(0);
 	const [pastStrip, setPastStrip] = useState(false);

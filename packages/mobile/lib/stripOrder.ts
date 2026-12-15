@@ -86,11 +86,11 @@ export function preloadStripOrder(): void {
 }
 
 /**
- * The strip's order, and a way to save a new one from a drag. `loaded` is
- * false until the saved order is read: drawn before, the squares would take
- * the default order and then move.
+ * Whether the saved order is read, re-rendering when it is or changes. The
+ * strip draws nothing before, so the page waits on it too before giving the
+ * strip the title's place.
  */
-export function useStripOrder(items: readonly StripOrderItem[]): { keys: string[]; loaded: boolean; save: (keys: readonly string[]) => void } {
+export function useStripOrderLoaded(): boolean {
 	const [, setVersion] = useState(0);
 	useEffect(() => {
 		const listener = () => setVersion((version) => version + 1);
@@ -98,6 +98,16 @@ export function useStripOrder(items: readonly StripOrderItem[]): { keys: string[
 		void loadSaved();
 		return () => { listeners.delete(listener); };
 	}, []);
+	return loaded;
+}
+
+/**
+ * The strip's order, and a way to save a new one from a drag. `loaded` is
+ * false until the saved order is read: drawn before, the squares would take
+ * the default order and then move.
+ */
+export function useStripOrder(items: readonly StripOrderItem[]): { keys: string[]; loaded: boolean; save: (keys: readonly string[]) => void } {
+	useStripOrderLoaded();
 	const save = useCallback((keys: readonly string[]) => {
 		saved = mergeStripOrder(keys, saved);
 		void AsyncStorage.setItem(ORDER_KEY, JSON.stringify(saved)).catch(() => {});
