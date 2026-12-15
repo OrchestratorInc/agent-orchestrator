@@ -3613,6 +3613,28 @@ describe("CloudSessionChatSurface", () => {
 		expect(items.some((item) => item.kind === "message")).toBe(false);
 	});
 
+	it("reads a Codex subagent from its spawn and hand-back, and a stopped one as stopped", () => {
+		const activity = (sequence: number, value: Record<string, unknown>): CloudCpClientEvent => ({
+			sessionId: session.id, sequence, type: "chat.activity", createdAt: session.updatedAt,
+			payload: { turnId: "turn-1", attempt: 1, activity: value },
+		});
+		const spawn = (id: string) => ({ id, kind: "mcp_tool", status: "completed", summary: "Check the build", detail: { providerToolName: "spawnAgent", background: true, input: { prompt: "Check the build" } } });
+		const handback = (id: string, parent: string, status: string) => ({ id, kind: "mcp_tool", status, summary: "SubagentHandback", detail: { providerToolName: "SubagentHandback", parentProviderItemId: parent, input: { message: "Build passes." } } });
+		const snapshot = toSnapshot(session, [
+			{ sessionId: session.id, sequence: 1, type: "chat.turn_started", payload: { turnId: "turn-1" }, createdAt: session.updatedAt },
+			activity(2, spawn("spawn-1")),
+			activity(3, { id: "cmd-1", kind: "command", status: "completed", summary: "make", detail: { command: "make", parentProviderItemId: "spawn-1" } }),
+			activity(4, handback("report-1", "spawn-1", "completed")),
+			activity(5, spawn("spawn-2")),
+			activity(6, handback("report-2", "spawn-2", "cancelled")),
+		]);
+		const { items, steps } = partitionSubagentSteps(snapshot.items);
+		const [done, stopped] = items.filter(isSubagentLaunch).map((launch) => readSubagent(launch, steps.get(launch.id) ?? [], true));
+		expect(done).toMatchObject({ title: "Check the build", state: "done", report: "Build passes." });
+		expect(done!.steps.map((step) => step.id)).toEqual(["cloud-activity-turn-1:cmd-1"]);
+		expect(stopped!.state).toBe("stopped");
+	});
+
 	it("gives the chat the inspector's Subagents tab and reports whether it has any", async () => {
 		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, hasOlder: false, nextAfter: 0 });
