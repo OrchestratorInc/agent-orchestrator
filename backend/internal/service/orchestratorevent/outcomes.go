@@ -148,10 +148,12 @@ func (o *Outcomes) ComposeWake(ctx context.Context, in reportsvc.WakeInput) (rep
 	if news == 0 {
 		b.WriteString(" nothing else since your last wake.")
 	}
-	b.WriteString("\n\nStatus:\n" + o.status(ctx, in.ProjectID))
-	if !in.UserTurn {
-		b.WriteString("\n\nFinish this wake by running `ao wake done --outcome <silent|digest|tell|act> --reason \"<short why>\"` with one outcome. Add `--message \"<text>\"` for digest and tell, and a one-line summary of what you did for act.")
+	if in.UserTurn {
+		b.WriteString("\n\nThis is background for you, not for your reply: answer what the user wrote, and mention any of it only if they have to act on it.")
+		return reportsvc.Wake{Key: key, Text: b.String(), Input: in}, true
 	}
+	b.WriteString("\n\nStatus:\n" + o.status(ctx, in.ProjectID))
+	b.WriteString("\n\nFinish this wake by running `ao wake done --outcome <silent|digest|tell|act> --reason \"<short why>\"` with one outcome. Add `--message \"<text>\"` for digest and tell, and a one-line summary of what you did for act.")
 	return reportsvc.Wake{Key: key, Text: b.String(), Input: in}, true
 }
 

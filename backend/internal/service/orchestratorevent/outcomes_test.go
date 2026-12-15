@@ -540,3 +540,24 @@ func TestRepoChangesReachTheOrchestratorsNextTurn(t *testing.T) {
 		t.Fatalf("a change the wake already carried was noted again: %q", note)
 	}
 }
+
+func TestUserTurnCarriesReportsWithoutTheStatusSnapshot(t *testing.T) {
+	r := newOutcomeRig(t)
+	worker := r.session(domain.KindWorker)
+	r.report(worker, domain.ReportCheckpoint, "halfway through the picker")
+	batch, err := r.coordinator.PreparePiggyback(r.ctx, r.orchestratorID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := batch.AppendToUserMessage("hi")
+	for _, want := range []string{"halfway through the picker", "not for your reply"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("user turn is missing %q:\n%s", want, text)
+		}
+	}
+	for _, unwanted := range []string{"Status:", "ao wake done", "Why you woke"} {
+		if strings.Contains(text, unwanted) {
+			t.Fatalf("user turn carries %q:\n%s", unwanted, text)
+		}
+	}
+}
