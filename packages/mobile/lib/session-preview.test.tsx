@@ -11,6 +11,7 @@ const fixtures = vi.hoisted(() => ({
 	backHandlers: [] as Array<() => boolean>,
 	web: { reload: vi.fn(), goBack: vi.fn(), injectJavaScript: vi.fn() },
 	sendMessage: vi.fn(),
+	keyboardController: { dismiss: vi.fn(async () => undefined) },
 	alert: vi.fn(),
 	// The app in the background or reconnecting: no verified connection.
 	away: false,
@@ -107,7 +108,7 @@ vi.mock("./files/ReviewButton", async () => {
 	const React = await import("react");
 	return { ReviewButton: (props: { count: number }) => props.count ? React.createElement("ReviewButton", props) : null };
 });
-vi.mock("react-native-keyboard-controller", () => ({ KeyboardAvoidingView: "KeyboardAvoidingView", useKeyboardState: (select: (state: { isVisible: boolean }) => unknown) => select({ isVisible: false }) }));
+vi.mock("react-native-keyboard-controller", () => ({ KeyboardAvoidingView: "KeyboardAvoidingView", KeyboardController: fixtures.keyboardController, useKeyboardState: (select: (state: { isVisible: boolean }) => unknown) => select({ isVisible: false }) }));
 vi.mock("./preview/PreviewCommentDock", () => ({ PreviewCommentDock: "PreviewCommentDock" }));
 vi.mock("./preview/LoadingBar", async () => {
 	const React = await import("react");
@@ -188,6 +189,7 @@ beforeEach(() => {
 	fixtures.web.reload.mockClear();
 	fixtures.web.goBack.mockClear();
 	fixtures.web.injectJavaScript.mockClear();
+	fixtures.keyboardController.dismiss.mockClear();
 	fixtures.sendMessage.mockReset().mockResolvedValue(undefined);
 	fixtures.alert.mockReset();
 	removePreviewComments("host-1|session-1", previewComments("host-1|session-1").map((comment) => comment.id));
@@ -571,6 +573,14 @@ describe("commenting on the app preview", () => {
 		expect(headerButton("Comment on the app preview")).toBeDefined();
 	});
 
+	it("draws Done as an icon on Android, whose bar shows no text buttons", async () => {
+		fixtures.platform.OS = "android";
+		await startCommenting();
+		const done = headerButton("Stop commenting");
+		expect(done?.props.icon).toBeDefined();
+		expect(done?.props.children).toBeUndefined();
+	});
+
 	it("installs and syncs the overlay again after the page navigates, with no composer open", async () => {
 		await startCommenting();
 		await addComment(context("button#save"), "Green");
@@ -631,6 +641,27 @@ describe("commenting on the app preview", () => {
 		expect(previewComments("host-1|session-1").map((comment) => comment.body)).toEqual(["Make it green"]);
 		expect(nodes("PreviewCommentDock")).toHaveLength(0);
 		expect(lastSync().composing).toBe(false);
+	});
+
+	it("closes the comment box, then comment mode, with Android's back", async () => {
+		fixtures.platform.OS = "android";
+		await startCommenting();
+		await post({ action: "pick", context: context("button#save") });
+		const back = () => { let handled = false; act(() => { handled = fixtures.backHandlers.at(-1)!(); }); return handled; };
+		expect(back()).toBe(true);
+		expect(nodes("PreviewCommentDock")).toHaveLength(0);
+		expect(lastSync().enabled).toBe(true);
+		expect(back()).toBe(true);
+		expect(lastSync().enabled).toBe(false);
+		expect(back()).toBe(false);
+	});
+
+	it("puts the keyboard away when the comment box closes", async () => {
+		await startCommenting();
+		await post({ action: "pick", context: context("button#save") });
+		expect(fixtures.keyboardController.dismiss).not.toHaveBeenCalled();
+		await act(async () => dock().props.onClose());
+		expect(fixtures.keyboardController.dismiss).toHaveBeenCalledTimes(1);
 	});
 
 	it("edits and deletes a queued comment from its marker", async () => {

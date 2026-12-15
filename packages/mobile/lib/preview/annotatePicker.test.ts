@@ -39,11 +39,16 @@ describe("annotateOverlayScript", () => {
 	});
 
 	it("draws no field to type in: comments are typed in the app", () => {
-		expect(annotateOverlayScript(TOKEN)).not.toMatch(/<textarea|<input|contenteditable/i);
+		expect(annotateOverlayScript(TOKEN)).not.toMatch(/<textarea|<input|contenteditable\s*=/i);
 	});
 
 	it("keeps frames from taking taps while commenting", () => {
 		expect(annotateOverlayScript(TOKEN)).toContain("iframe,embed,object{pointer-events:none!important}");
+	});
+
+	it("keeps page fields from holding the keyboard while commenting", () => {
+		expect(annotateOverlayScript(TOKEN)).toContain('window.addEventListener("focusin"');
+		expect(annotateOverlayScript(TOKEN)).toContain("if (state.enabled) blurField();");
 	});
 
 	it("treats a hidden element as gone so its marker stays reachable", () => {

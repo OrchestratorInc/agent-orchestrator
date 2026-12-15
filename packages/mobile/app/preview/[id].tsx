@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { AccessibilityInfo, Alert, BackHandler, Platform, StyleSheet, Text, View } from "react-native";
 import { isAppActive } from "../../lib/appStatePoll";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
+import { KeyboardAvoidingView, KeyboardController, useKeyboardState } from "react-native-keyboard-controller";
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from "react-native-webview";
 import { ApiError, getPreview, sendMessage } from "../../lib/api";
 import { AppSymbol } from "../../lib/AppSymbol";
@@ -150,6 +150,12 @@ function SessionPreviewContent() {
 	// Turned off only once the keyboard is gone: switching it off mid-animation leaves its padding behind.
 	const keyboardOpen = useKeyboardState((state) => state.isVisible);
 	const [avoidingKeyboard, setAvoidingKeyboard] = useState(false);
+	const wasComposing = useRef(false);
+	useEffect(() => {
+		// Android leaves the keyboard up when the focused comment field goes away.
+		if (wasComposing.current && !composing) void KeyboardController.dismiss();
+		wasComposing.current = composing;
+	}, [composing]);
 	useEffect(() => {
 		if (composing) setAvoidingKeyboard(true);
 		else if (!keyboardOpen) setAvoidingKeyboard(false);
@@ -287,25 +293,30 @@ function SessionPreviewContent() {
 	const headerItems = useMemo(() => modeMenu && !showingBrowser ? (
 		<Stack.Toolbar placement="right">
 			{showingApp ? (commenting
-				? <Stack.Toolbar.Button accessibilityLabel="Stop commenting" style={{ fontWeight: "600" }} onPress={toggleCommenting}>Done</Stack.Toolbar.Button>
+				? Platform.OS === "android"
+					? <Stack.Toolbar.Button icon={toolbarIcon("checkmark")} accessibilityLabel="Stop commenting" onPress={toggleCommenting} />
+					: <Stack.Toolbar.Button accessibilityLabel="Stop commenting" style={{ fontWeight: "600" }} onPress={toggleCommenting}>Done</Stack.Toolbar.Button>
 				: <Stack.Toolbar.Button icon={toolbarIcon("chat")} accessibilityLabel="Comment on the app preview" onPress={toggleCommenting} />) : null}
 			{showingApp && !commenting ? <Stack.Toolbar.Button icon={toolbarIcon("refresh")} accessibilityLabel="Reload app preview" onPress={reloadApp} /> : null}
 			{modeMenu}
 		</Stack.Toolbar>
 	) : null, [commenting, modeMenu, reloadApp, showingApp, showingBrowser, toggleCommenting]);
 
-	// Android's back walks the page's own history first, as a browser's does,
-	// and leaves Preview once the page is back where it started.
+	// Android's back closes the comment box, then comment mode, then walks the
+	// page's own history, as a browser's does, and leaves Preview once the page
+	// is back where it started.
 	const canGoBack = useCallback(() => webHistory.current, []);
 	useFocusEffect(useCallback(() => {
 		if (Platform.OS !== "android" || !showingApp) return;
 		const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-			if (!canGoBack()) return false;
-			web.current?.goBack();
+			if (composing) setDraft(undefined);
+			else if (commenting) setCommenting(false);
+			else if (canGoBack()) web.current?.goBack();
+			else return false;
 			return true;
 		});
 		return () => subscription.remove();
-	}, [canGoBack, showingApp]));
+	}, [canGoBack, commenting, composing, showingApp]));
 
 	const refreshPreview = useCallback(async () => {
 		if (!hostMatches || !config || !sessionID) return;
@@ -346,9 +357,10 @@ function SessionPreviewContent() {
 	if (!preview && machine === "offline") return <View style={styles.center}><EmptyState icon="wifi-off" title="Machine offline" message="This preview loads once the app reconnects." /></View>;
 	if (!config && !preview && !browserHeld) return <View style={styles.center}><EmptyState busy title="Connecting to this machine…" /></View>;
 
+	// The keyboard pane stays a native view: Android flattens it otherwise, and the keyboard lift is then measured from the screen top.
 	return <View style={[styles.screen, { paddingTop: glassInset }]}>
 		{headerItems}
-		{refreshingResponsive ? <View style={styles.center}><EmptyState busy title="Loading mobile preview…" /></View> : !showingApp ? <BrowserLivePane sessionID={sessionID} onDisabled={onBrowserDisabled} onTitle={setBrowserTitle} headerItem={modeMenu} /> : appWaits ? <View style={styles.center}>{machine === "rejected" ? <MachineRejectedState /> : <EmptyState busy title="Connecting to this machine…" />}</View> : <KeyboardAvoidingView behavior="padding" automaticOffset enabled={avoidingKeyboard} style={styles.appPane}>
+		{refreshingResponsive ? <View style={styles.center}><EmptyState busy title="Loading mobile preview…" /></View> : !showingApp ? <BrowserLivePane sessionID={sessionID} onDisabled={onBrowserDisabled} onTitle={setBrowserTitle} headerItem={modeMenu} /> : appWaits ? <View style={styles.center}>{machine === "rejected" ? <MachineRejectedState /> : <EmptyState busy title="Connecting to this machine…" />}</View> : <KeyboardAvoidingView behavior="padding" automaticOffset collapsable={false} enabled={avoidingKeyboard} style={styles.appPane}>
 			<WebView
 				ref={web}
 				source={appSource ?? { uri: preview.url }}

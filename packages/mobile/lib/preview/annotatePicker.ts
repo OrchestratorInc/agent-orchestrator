@@ -283,6 +283,14 @@ export function annotateOverlayScript(token: string): string {
 			if (event.cancelable) event.preventDefault();
 		}, { capture: true, passive: false });
 	});
+	// A focused page field takes the keyboard back when the app's comment box closes.
+	function blurField() {
+		var el = document.activeElement;
+		if (el && el.blur && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) el.blur();
+	}
+	window.addEventListener("focusin", function (event) {
+		if (state.enabled && !inOverlay(event)) blurField();
+	}, true);
 	var reflow = function () { if (state.enabled) render(); };
 	// The app's keyboard shrinks the view: keep the element being commented on in sight.
 	var resized = function () {
@@ -308,6 +316,7 @@ export function annotateOverlayScript(token: string): string {
 					marks: Array.isArray(next && next.marks) ? next.marks : []
 				};
 				if (!state.enabled || !state.composing) selected = null;
+				if (state.enabled) blurField();
 				render();
 			}
 		})
