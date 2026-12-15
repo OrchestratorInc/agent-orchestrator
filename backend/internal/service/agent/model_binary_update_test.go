@@ -416,27 +416,7 @@ func TestRefreshJoiningARunningSelfUpdateCheckReportsTheFailure(t *testing.T) {
 		catalog, err := svc.Models(context.Background(), "cursor", "", true)
 		refreshed <- result{catalog, err}
 	}()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		svc.modelCallMu.Lock()
-		call := svc.modelCalls["cursor\x00"]
-		joined := false
-		if call != nil {
-			select {
-			case <-call.refresh:
-				joined = true
-			default:
-			}
-		}
-		svc.modelCallMu.Unlock()
-		if joined {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("refresh never joined the running update")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitForJoinedRefresh(joinTimeout(t), t, svc)
 	close(discoverer.release)
 
 	got := <-refreshed
@@ -499,10 +479,11 @@ func (c *savePausingCache) UpsertAgentModelCatalog(ctx context.Context, record p
 }
 
 // waitForJoinedRefresh blocks until an explicit refresh has joined the running
-// cursor load.
-func waitForJoinedRefresh(t *testing.T, svc *Service) {
+// cursor load, failing the test if ctx ends first.
+func waitForJoinedRefresh(ctx context.Context, t *testing.T, svc *Service) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
 	for {
 		svc.modelCallMu.Lock()
 		call := svc.modelCalls["cursor\x00"]
@@ -518,11 +499,20 @@ func waitForJoinedRefresh(t *testing.T, svc *Service) {
 		if joined {
 			return
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("refresh never joined the running update")
+		select {
+		case <-ctx.Done():
+			t.Fatalf("refresh never joined the running update: %v", ctx.Err())
+		case <-ticker.C:
 		}
-		time.Sleep(time.Millisecond)
 	}
+}
+
+// joinTimeout bounds how long a test waits for a refresh to join a load.
+func joinTimeout(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	t.Cleanup(cancel)
+	return ctx
 }
 
 func TestRefreshJoiningAfterTheFailureWasHiddenStillReportsIt(t *testing.T) {
@@ -563,7 +553,7 @@ func TestRefreshJoiningAfterTheFailureWasHiddenStillReportsIt(t *testing.T) {
 		catalog, err := svc.Models(context.Background(), "cursor", "", true)
 		refreshed <- result{catalog, err}
 	}()
-	waitForJoinedRefresh(t, svc)
+	waitForJoinedRefresh(joinTimeout(t), t, svc)
 	close(cache.release)
 
 	// The automatic update itself stays quiet.
