@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { Check, ExternalLink, Plug, Settings2 } from "@/components/app-icons";
+import { ExternalLink, Plug, Settings2 } from "@/components/app-icons";
 import { cn } from "@/lib/utils";
 import { connectorsApi, sessionConnectorsQueryKey, type SessionConnector } from "../../hooks/useConnectors";
 import { GitHubIcon } from "../GitHubIcon";
@@ -19,6 +19,7 @@ import { PageTopbarActions } from "../PageTopbar";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Pressable } from "../ui/pressable";
+import { Switch } from "../ui/switch";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { aoBridge } from "../../lib/bridge";
 import { CHAT_MENU_CLASS } from "./TurnSettingsBar";
@@ -36,7 +37,7 @@ export function connectorRowState(connector: Pick<SessionConnector, "enabled" | 
 const stateKeys = {
 	off: "settings.connectors.status.off",
 	needsSignIn: "settings.connectors.status.needsSignIn",
-	failed: "chat.connectors.failed",
+	failed: "devices.notConnected",
 	starting: "chat.connectors.starting",
 	loaded: "chat.connectors.loaded",
 	added: "chat.connectors.added",
@@ -77,14 +78,26 @@ function GroupLabel({ text, count }: { text: string; count: number }) {
 	);
 }
 
-function RowStateLabel({ state, error }: { state: RowState; error?: string }) {
+function failureLabelKey(server?: McpServer) {
+	if (server?.status === "cancelled" || server?.failureReason === "cancelled_by_client") return "inspector.review.cancelled";
+	const error = server?.error ?? "";
+	if (server?.failureReason === "startup_timeout" || /\b(?:timed? out|timeout|ETIMEDOUT|deadline exceeded)\b/i.test(error)) return "scriptRun.stepStatus.timedOut";
+	if (/\b(?:spawn .+ ENOENT|command not found|executable file not found)\b/i.test(error)) return "chat.connectors.commandNotFound";
+	if (/\b(?:ECONNREFUSED|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|connection refused|no such host)\b/i.test(error)) return "settings.cloudCustomModels.status.unreachable";
+	return stateKeys.failed;
+}
+
+function RowStateLabel({ state, server }: { state: RowState; server?: McpServer }) {
 	const { t } = useTranslation();
-	const label = t(stateKeys[state]);
-	if (state !== "failed" || !error) return <span className="shrink-0 px-2 text-xs text-muted-foreground">{label}</span>;
+	const label = t(state === "failed" ? failureLabelKey(server) : stateKeys[state]);
+	const error = server?.error?.trim() || server?.failureReason;
+	if (state !== "failed" || !error) return <span className="max-w-36 truncate px-2 text-xs text-muted-foreground" title={label}>{label}</span>;
 	return (
 		<Popover>
 			<PopoverTrigger asChild>
-				<Button type="button" variant="quiet" size="xs" title={error}>{label}</Button>
+				<Button type="button" variant="quiet" size="xs" className="max-w-36" title={error}>
+					<span className="truncate">{label}</span>
+				</Button>
 			</PopoverTrigger>
 			<PopoverContent align="end" className="max-h-48 max-w-64 overflow-y-auto p-3 text-xs wrap-anywhere">
 				{error}
@@ -209,7 +222,7 @@ export function ChatConnectorsMenu({ quickDetailsContainer, sessionId, hostId, a
 												{t("settings.connectors.signIn")}
 											</Button>
 										) : (
-											<RowStateLabel state={state} error={report?.error} />
+											<RowStateLabel state={state} server={report} />
 										)}
 									</div>
 								))}
@@ -262,21 +275,17 @@ export function ChatConnectorsMenu({ quickDetailsContainer, sessionId, hostId, a
 													{t("settings.connectors.signIn")}
 												</Button>
 											) : ownToggle && (state === "loaded" || state === "off") ? (
-												<Button
-													type="button"
-													variant="secondary"
-													size="xs"
-													role="switch"
-													aria-label={t("chat.connectors.toggle", { name })}
-													aria-checked={state === "loaded"}
-													disabled={toggling.has(server.name)}
-													onClick={() => toggleOwn(server.name, state === "off")}
-												>
-													{state === "loaded" ? <Check className="size-icon-xs" aria-hidden="true" /> : null}
-													{state === "loaded" ? t("command.on") : t("command.off")}
-												</Button>
+												<>
+													<span className="sr-only">{t(stateKeys[state])}</span>
+													<Switch
+														aria-label={t("chat.connectors.toggle", { name })}
+														checked={state === "loaded"}
+														disabled={toggling.has(server.name)}
+														onCheckedChange={(enabled) => toggleOwn(server.name, enabled)}
+													/>
+												</>
 											) : (
-												<RowStateLabel state={state} error={server.error} />
+												<RowStateLabel state={state} server={server} />
 											)}
 										</div>
 									);

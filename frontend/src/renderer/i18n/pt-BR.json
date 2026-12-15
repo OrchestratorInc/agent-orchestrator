@@ -179,6 +179,7 @@
 	"chat.connectors.noCalls": "Nenhuma chamada ainda",
 	"chat.connectors.loaded": "Carregado",
 	"chat.connectors.starting": "Iniciando",
+	"chat.connectors.commandNotFound": "Comando não encontrado",
 	"chat.connectors.failed": "Falhou",
 	"chat.connectors.added": "Neste chat",
 	"chat.connectors.fromOrchestrator": "Do Orchestrator",

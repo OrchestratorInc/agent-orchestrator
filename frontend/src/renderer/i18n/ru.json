@@ -176,6 +176,7 @@
 	"chat.connectors.noCalls": "Вызовов пока нет",
 	"chat.connectors.loaded": "Загружен",
 	"chat.connectors.starting": "Запускается",
+	"chat.connectors.commandNotFound": "Команда не найдена",
 	"chat.connectors.failed": "Сбой",
 	"chat.connectors.added": "В этом чате",
 	"chat.connectors.fromOrchestrator": "Из Orchestrator",

@@ -79,8 +79,8 @@ describe("ChatConnectorsMenu", () => {
 		expect(rows).toHaveLength(3);
 		expect(rows[0]).toHaveTextContent("Linear4 calls · create_issueLoaded");
 		expect(rows[1]).toHaveTextContent("SentryNo calls yetNeeds sign-in");
-		expect(rows[2]).toHaveTextContent("filesLocal commandFailed");
-		expect(screen.getByText("Failed")).toHaveAttribute("title", "spawn npx ENOENT");
+		expect(rows[2]).toHaveTextContent("filesLocal commandCommand not found");
+		expect(screen.getByRole("button", { name: "Command not found" })).toHaveAttribute("title", "spawn npx ENOENT");
 		await user.click(screen.getByRole("menuitem", { name: "Manage connectors" }));
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "connectors" });
 	});
@@ -104,8 +104,8 @@ describe("ChatConnectorsMenu", () => {
 		const own = within(screen.getByRole("list", { name: "From Claude Code's own settings" })).getAllByRole("listitem");
 		expect(own[0]).toHaveTextContent("GitHubLoaded");
 		expect(own[1]).toHaveTextContent("NotionNeeds sign-in");
-		expect(own[2]).toHaveTextContent("DocsFailed");
-		expect(screen.getByText("Failed")).toHaveAttribute("title", "spawn docs ENOENT");
+		expect(own[2]).toHaveTextContent("DocsCommand not found");
+		expect(screen.getByRole("button", { name: "Command not found" })).toHaveAttribute("title", "spawn docs ENOENT");
 		expect(screen.getByText("From Orchestrator").parentElement).toHaveTextContent("From Orchestrator2");
 		expect(screen.getByText("From Claude Code's own settings").parentElement).toHaveTextContent("From Claude Code's own settings3");
 	});
@@ -168,7 +168,7 @@ describe("ChatConnectorsMenu", () => {
 		expect(screen.queryByRole("button", { name: "Sign in to Tracker" })).not.toBeInTheDocument();
 		const rows = within(screen.getByRole("list", { name: "From Codex's own settings" })).getAllByRole("listitem");
 		expect(rows[0]).toHaveTextContent("TrackerNeeds sign-in");
-		expect(rows[1]).toHaveTextContent("NotesFailed");
+		expect(rows[1]).toHaveTextContent("NotesNot connected");
 		await user.keyboard("{Escape}");
 		expect(screen.getByRole("button", { name: "2 connectors in this chat" }).querySelector("svg")).not.toHaveClass("text-warning");
 		view.rerender(menu("needs-auth", true));
