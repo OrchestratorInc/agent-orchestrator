@@ -634,7 +634,7 @@ function FileThumb({ file, styles, t }: { file: PickedSpawnAttachment; styles: S
 	const ratio = useImageRatio(image ? file.previewUri : undefined, 0.5);
 	if (image) {
 		const width = Math.round(Math.min(Math.max(THUMB * ratio, THUMB * 0.4), THUMB * 2));
-		return <Image source={{ uri: file.previewUri }} contentFit="cover" cachePolicy="memory-disk" recyclingKey={file.previewUri} style={[styles.thumb, { width, height: THUMB }]} accessibilityLabel={file.name} />;
+		return <Image source={{ uri: file.previewUri }} contentFit="cover" cachePolicy="memory" recyclingKey={file.previewUri} style={[styles.thumb, { width, height: THUMB }]} accessibilityLabel={file.name} />;
 	}
 	return (
 		<View style={[styles.thumb, styles.fileThumb, { width: THUMB, height: THUMB }]} accessibilityLabel={file.name}>
