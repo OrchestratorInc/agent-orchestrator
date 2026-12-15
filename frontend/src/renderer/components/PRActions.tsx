@@ -249,7 +249,7 @@ export function usePRMergeAccess(pr: SessionPRSummary, hostId: string | undefine
 	// A cached answer from when the question applied says nothing now: a PR that
 	// has since hit a conflict, or can merge normally, never offers bypass.
 	return {
-		canBypass: asked && access.data?.canMergeAsAdmin === true,
+		canBypass: asked && access.isSuccess && access.data?.canMergeAsAdmin === true,
 		loading: asked && access.isFetching,
 	};
 }

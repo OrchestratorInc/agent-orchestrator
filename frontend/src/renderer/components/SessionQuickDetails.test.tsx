@@ -1093,12 +1093,16 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(merge).toHaveAttribute("title", "Merging opens once the failing checks pass.");
 	});
 
-	it.each(["allowed", "denied", "dismissed"])("waits for merge access on the first right-click (%s)", async (outcome) => {
+	it.each(["allowed", "denied", "failed", "dismissed"])("waits for merge access on the first right-click (%s)", async (outcome) => {
 		let answer: (value: unknown) => void = () => {};
 		getMock.mockImplementation((path: string) => path === "/api/v1/prs/{id}/merge-access"
 			? new Promise((resolve) => { answer = resolve; })
 			: Promise.reject(new Error(`unexpected GET ${path}`)));
 		const queryClient = makeQueryClient();
+		if (outcome === "failed") {
+			seedMergeAccess(queryClient, true);
+			await queryClient.invalidateQueries({ queryKey: ["pr-merge-access"] });
+		}
 		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), { prs: [menuSummary({ ci: { state: "failing", autoInjectCI: false, failingChecks: [], checks: [] } as unknown as SessionPRSummary["ci"] })], linkedPrs: [] });
 		renderWithProviders(
 			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable={false} />,
@@ -1109,7 +1113,7 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(screen.queryByRole("menu")).toBeNull();
 		if (outcome === "dismissed") fireEvent.keyDown(window, { key: "Escape" });
 		await act(async () => {
-			answer({ data: { canMergeAsAdmin: outcome !== "denied" }, error: undefined });
+			answer(outcome === "failed" ? { data: undefined, error: { error: { message: "Unavailable" } } } : { data: { canMergeAsAdmin: outcome !== "denied" }, error: undefined });
 		});
 		if (outcome === "dismissed") {
 			await waitFor(() => expect(queryClient.isFetching({ queryKey: ["pr-merge-access"] })).toBe(0));
