@@ -1,0 +1,63 @@
+# yaml-language-server: $schema=https://api.aoagents.dev/api/cloud/v1/oac/schema
+apiVersion: ao/v1
+kind: Setup
+metadata:
+  name: platform                 # managed set "oac:platform"
+  org: acme
+
+projects:
+  api:                           # flow 1: written by ao export (adopt: true until first apply)
+    repo: github.com/acme/api
+    branch: main
+    harness: claude-code
+    model: sonnet
+    setup: ["pnpm install"]
+    env: [DATABASE_URL, STRIPE_TEST_KEY]      # names only
+
+images:
+  api-dev:                       # flow 2
+    from: ao/base
+    desktop: true
+    setup:
+      - pnpm install --global pnpm@9
+      - run: >-
+          curl -fsSLo /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+          && apt-get install -y /tmp/chrome.deb
+        timeout: 20m                         # the browser the agent drives in flow 3
+      - docker compose pull postgres:17      # flow 5: added by an agent's PR
+
+computers:
+  pritom-box:                    # flow 8: personal
+    image: api-dev
+    owner: pritom@acme.dev
+    size: large
+    project: api
+    sleep: { after: 15m, deep_after: 24h }    # flow 4
+  mohak-box:
+    image: api-dev
+    owner: mohak@acme.dev
+    project: api
+  qa-box:                        # flows 2, 3, 8: shared, desktop, several sessions
+    image: api-dev
+    shared: [pritom@acme.dev, mohak@acme.dev]
+    size: large
+    desktop: true
+    max_sessions: 3
+    project: api
+    compute: freestyle
+    sleep: { after: 30m, deep_after: 72h }
+
+orchestrators:
+  triage:                        # flow 5: the orchestrator that edits this file
+    project: api                 # shared orchestrator of project api
+    color: blue
+    objective: "Triage new issues; propose setup changes to orchestrator.yaml by PR with ao plan attached"
+
+automations:
+  nightly-deps:
+    project: api
+    schedule: "0 2 * * 1-5"
+    timezone: Europe/Stockholm
+    prompt: "Update dependencies and open one PR"
+
+x-team-notes: "kept verbatim by ao adopt and ao export --merge"   # flow 7 tooling keeps x- keys

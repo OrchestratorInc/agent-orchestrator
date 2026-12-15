@@ -37,6 +37,9 @@ tags:
   - name: Automations
   - name: Service Keys
   - name: Compute
+  - name: Orchestrator as code
+  - name: Computers
+  - name: Images
 paths:
   /api/cloud/v1/me:
     get:
@@ -2632,6 +2635,644 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ProjectResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/oac/schema:
+    get:
+      operationId: getOacSchema
+      tags: [Orchestrator as code]
+      security: []
+      description: >-
+        The JSON Schema (draft 2020-12) of the orchestrator file
+        (orchestrator.yaml, apiVersion ao/v1), the same one the ao CLI
+        embeds (ao schema). Needs no sign-in and is served whether or not
+        orchestrator as code is offered, so an editor resolves a file's
+        $schema line anywhere. It accepts every file the checks accept;
+        rules it cannot state (duration ranges, timezones, cron and RRULE
+        grammar, byte limits, references between resources) are checked by
+        validateOacFile and createOacPlan.
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The JSON Schema.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/schema+json:
+              schema:
+                type: object
+                additionalProperties: true
+        "304":
+          description: The schema matches If-None-Match.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/oac/validate:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    post:
+      operationId: validateOacFile
+      x-ao-key-level: read
+      tags: [Orchestrator as code]
+      description: >-
+        Check an orchestrator file without planning: its shape (as
+        getOacSchema), then what needs the organization: members named by
+        email (UNKNOWN_MEMBER), granted repositories (REPO_NOT_GRANTED),
+        references to projects and images the file does not declare,
+        harnesses and models, sizes (SIZE_UNAVAILABLE) and compute
+        (COMPUTE_UNAVAILABLE). Every problem carries a code and, when it is
+        in the file, a line and column. Any member may call it. Offered when
+        offering.features lists orchestrator-as-code; otherwise 404
+        OAC_DISABLED.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OacFileInput"
+      responses:
+        "200":
+          description: The problems, errors first by position. Empty when the file is valid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OacProblemList"
+        "404":
+          $ref: "#/components/responses/OacDisabled"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/oac/plans:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    post:
+      operationId: createOacPlan
+      x-ao-key-level: read
+      tags: [Orchestrator as code]
+      description: >-
+        Compare an orchestrator file with what the organization has and save
+        the result as a plan that can be applied exactly, once, by id
+        (createOacApply) within 7 days. A plan reads and never changes or
+        locks anything. Resources match by the file's managed set
+        (oac:<metadata.name>); an unmanaged resource with the same name (a
+        project: the same repository, or its id) matches only with adopt:
+        true, else the plan reports EXISTS_UNMANAGED; one another set manages
+        reports MANAGED_BY_OTHER. Only declared fields are compared. A
+        managed resource the file no longer names is released (kept,
+        unmanaged) unless prune is set, which deletes it; replacing or
+        deleting a protected resource (projects, computers) needs
+        allowDestroy (PROTECTED otherwise). refreshOnly reports drift and
+        unmanaged resources and never applies. A plan with errors is saved
+        with status blocked and cannot be applied. Sealed content (an
+        automation's prompt, an orchestrator's objective) appears in before
+        and after only to callers who may read it, otherwise as
+        {"sha256": "..."}. Any member may plan; a private orchestrator is
+        planned only by its owner (ORCHESTRATOR_PRIVATE). Rate limited to 30
+        plans a minute per organization (429 rate_limited). A file that is not
+        valid answers 422 OAC_FILE_INVALID with details.problems. Offered
+        when offering.features lists orchestrator-as-code; otherwise 404
+        OAC_DISABLED.
+      parameters:
+        - name: verbose
+          in: query
+          required: false
+          description: Include noop changes (resources that already match).
+          schema:
+            type: boolean
+            default: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOacPlanInput"
+      responses:
+        "201":
+          description: The plan.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OacPlan"
+        "404":
+          $ref: "#/components/responses/OacDisabled"
+        "422":
+          description: OAC_FILE_INVALID. details.problems lists OacProblem values.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/oac/plans/{planId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/OacPlanId"
+    get:
+      operationId: getOacPlan
+      x-ao-key-level: read
+      tags: [Orchestrator as code]
+      description: >-
+        One plan, with its current status (an applied plan reads applied, an
+        old one expired). format text or markdown returns the plan rendered
+        the way the ao CLI prints it (ao plan, ao plan --markdown), for a
+        terminal or a pull request. Any member may read it; sealed content
+        follows the same rule as createOacPlan.
+      parameters:
+        - name: format
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [json, text, markdown]
+            default: json
+        - name: verbose
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: The plan.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OacPlan"
+            text/plain:
+              schema:
+                type: string
+            text/markdown:
+              schema:
+                type: string
+        "404":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/oac/applies:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listOacApplies
+      x-ao-key-level: read
+      tags: [Orchestrator as code]
+      description: The organization's applies, newest first, optionally of one set. Any member may read them.
+      parameters:
+        - name: set
+          in: query
+          required: false
+          description: A managed set id such as oac:platform.
+          schema:
+            type: string
+            maxLength: 300
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of applies.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OacApplyList"
+        "404":
+          $ref: "#/components/responses/OacDisabled"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createOacApply
+      x-ao-key-level: manage
+      tags: [Orchestrator as code]
+      description: >-
+        Apply exactly one plan: its changes in dependency order, never a new
+        plan. Only organization owners and admins apply (403
+        ORG_ADMIN_REQUIRED); an API key needs the manage level and acts as
+        its creator, who must be an owner or admin. A shared orchestrator is
+        applied by any of them, a private one only by its owner. A plan is
+        applied once; the same Idempotency-Key returns the same apply. The
+        apply is refused with 409 PLAN_STALE when the managed set was applied
+        since the plan was made or anything the plan read has changed
+        (details revisionNow, lastApply {id, by, at}, changed: [addresses]),
+        PLAN_FILE_MISMATCH when expectFileHash is not the plan's fileHash
+        (the file being applied is not the file planned), PLAN_NOT_APPLICABLE
+        when the plan is blocked, refresh-only, applied or expired, and
+        APPLY_IN_PROGRESS while another apply of the organization runs.
+        If-Match, when sent, must equal the plan's etag (412
+        PRECONDITION_FAILED). The apply runs in the background (202): follow
+        it with getOacApply. A failed step does not roll back; its dependents
+        are skipped and the next plan shows what is left.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: If-Match
+          in: header
+          required: false
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOacApplyInput"
+      responses:
+        "202":
+          description: The apply, running.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OacApply"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/OacDisabled"
+        "409":
+          $ref: "#/components/responses/Error"
+        "412":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/oac/applies/{applyId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/OacApplyId"
+    get:
+      operationId: getOacApply
+      x-ao-key-level: read
+      tags: [Orchestrator as code]
+      description: One apply with the state of each step. Any member may read it.
+      responses:
+        "200":
+          description: The apply.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OacApply"
+        "404":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/oac/sets:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listOacSets
+      x-ao-key-level: read
+      tags: [Orchestrator as code]
+      description: The organization's managed sets (one per orchestrator file name), with their revision, last apply and how many resources each manages.
+      responses:
+        "200":
+          description: The sets.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OacSetList"
+        "404":
+          $ref: "#/components/responses/OacDisabled"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/oac/export:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    post:
+      operationId: exportOac
+      x-ao-key-level: read
+      tags: [Orchestrator as code]
+      description: >-
+        Write what the organization has as an orchestrator file. all writes
+        every resource the caller can see, of every type; set writes the
+        resources a managed set holds; addresses writes only those (as ao
+        adopt does). Unmanaged resources carry adopt: true; resources another
+        set manages are left out and listed in warnings; other members'
+        private orchestrators are invisible; environment variable values never
+        appear. Fields equal to their default are left out, so planning the
+        result changes nothing. source last-applied returns the set's last
+        applied file as it was written (comments and x- keys kept) when
+        nothing drifted since.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExportOacInput"
+      responses:
+        "200":
+          description: The file.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OacExport"
+        "404":
+          $ref: "#/components/responses/OacDisabled"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/computers:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listComputers
+      x-ao-key-level: read
+      tags: [Computers]
+      description: >-
+        The organization's cloud computers: VMs that keep their disk, sleep
+        when idle and run sessions placed on them (createSession computerId).
+        Every member lists every computer with its state; access says what
+        the caller may do with each. Offered when offering.features lists
+        computers; otherwise 404 COMPUTERS_DISABLED.
+      parameters:
+        - name: name
+          in: query
+          required: false
+          description: Only the computer with this exact name.
+          schema:
+            type: string
+            maxLength: 63
+        - name: state
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/ComputerState"
+      responses:
+        "200":
+          description: The computers, by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputerList"
+        "404":
+          $ref: "#/components/responses/ComputersDisabled"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createComputer
+      x-ao-key-level: operate
+      tags: [Computers]
+      description: >-
+        Create a computer outside any orchestrator file (unmanaged; ao adopt
+        brings it under one). Any member creates a personal computer they
+        own; a shared one (shared) needs an organization owner or admin (403
+        ORG_ADMIN_REQUIRED). The image must exist (404 UNKNOWN_IMAGE). A
+        size the deployment does not offer is refused with 422
+        SIZE_UNAVAILABLE. The computer is returned in state creating; follow
+        it with getComputer. A name in use is refused with 409 conflict.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateComputerInput"
+      responses:
+        "201":
+          description: The computer, creating.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Computer"
+        "404":
+          $ref: "#/components/responses/ComputersDisabled"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/computers/{computerId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ComputerId"
+    get:
+      operationId: getComputer
+      x-ao-key-level: read
+      tags: [Computers]
+      description: One computer. Any member may read it.
+      responses:
+        "200":
+          description: The computer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Computer"
+        "404":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateComputer
+      x-ao-key-level: operate
+      tags: [Computers]
+      description: >-
+        Change a computer (JSON merge patch: absent keeps, null clears
+        project). A personal computer is changed by its owner or an
+        organization owner or admin, a shared one by an owner or admin (403
+        COMPUTER_FORBIDDEN). A new image or size takes effect at the next
+        wake from deep sleep or rebuild, keeping /workspace. A computer an
+        orchestrator file manages may be changed; the next plan of that file
+        shows the change as drift.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateComputerInput"
+      responses:
+        "200":
+          description: The computer after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Computer"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteComputer
+      x-ao-key-level: manage
+      tags: [Computers]
+      description: >-
+        Delete a computer, its VM, its deep-sleep snapshot and its workspace
+        archive. Needs force=true (409 COMPUTER_PROTECTED otherwise). A
+        personal computer is deleted by its owner or an organization owner or
+        admin, a shared one by an owner or admin. A computer an orchestrator
+        file manages is deleted only by applying that file with prune and
+        allowDestroy (409 MANAGED_BY_FILE, details.set).
+      parameters:
+        - name: force
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "202":
+          description: The computer is being deleted.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/computers/{computerId}/sleep:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ComputerId"
+    post:
+      operationId: sleepComputer
+      x-ao-key-level: operate
+      tags: [Computers]
+      description: >-
+        Put a computer to sleep now (memory and disk kept), or into deep sleep
+        with deep (VM removed, disk kept; waking takes longer). With sessions
+        running on it the call is refused with 409 COMPUTER_BUSY
+        (details.sessions) unless force, which pauses them first. Allowed to
+        whoever may use it: its owner, or a listed member of a shared one (403
+        COMPUTER_FORBIDDEN).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SleepComputerInput"
+      responses:
+        "202":
+          description: The computer, going to sleep.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Computer"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/computers/{computerId}/wake:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ComputerId"
+    post:
+      operationId: wakeComputer
+      x-ao-key-level: operate
+      tags: [Computers]
+      description: >-
+        Wake a computer (also retries one in error). Same permission as
+        sleepComputer. Poll getComputer until state is awake.
+      responses:
+        "202":
+          description: The computer, waking.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Computer"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/computers/{computerId}/rebuild:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ComputerId"
+    post:
+      operationId: rebuildComputer
+      x-ao-key-level: operate
+      tags: [Computers]
+      description: >-
+        Move a computer to its desired image version and size now: sessions
+        on it are paused, /workspace (repositories, home, logins) is archived,
+        the VM is replaced and /workspace restored. Anything outside
+        /workspace and running processes are lost. Same permission as
+        updateComputer.
+      responses:
+        "202":
+          description: The computer, rebuilding.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Computer"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/images:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listImages
+      x-ao-key-level: read
+      tags: [Images]
+      description: >-
+        The organization's computer images with their versions and builds.
+        Images are declared in orchestrator files. Offered when
+        offering.features lists computers; otherwise 404 COMPUTERS_DISABLED.
+      responses:
+        "200":
+          description: The images, by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImageList"
+        "404":
+          $ref: "#/components/responses/ComputersDisabled"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/images/{imageName}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ImageName"
+    get:
+      operationId: getImage
+      x-ao-key-level: read
+      tags: [Images]
+      description: One image with its versions and builds.
+      responses:
+        "200":
+          description: The image.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Image"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/images/{imageName}/builds:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ImageName"
+    post:
+      operationId: buildImage
+      x-ao-key-level: manage
+      tags: [Images]
+      description: >-
+        Build an image version (default: the current one) for a size
+        (default: default) now, instead of when a computer first needs it.
+        Organization owners and admins only (403 ORG_ADMIN_REQUIRED). A build
+        that is already ready or running is returned as it is.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BuildImageInput"
+      responses:
+        "202":
+          description: The build.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImageBuild"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/images/{imageName}/builds/{buildId}/log:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ImageName"
+      - name: buildId
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 64
+    get:
+      operationId: getImageBuildLog
+      x-ao-key-level: read
+      tags: [Images]
+      description: >-
+        What each setup step of a build printed: the last 64 KiB of each,
+        with known token formats redacted. Builds get no secrets.
+      responses:
+        "200":
+          description: The build's steps.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImageBuildLog"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/identity:
@@ -8501,6 +9142,42 @@ paths:
           $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/ValidationError"
+  /api/cloud/v1/worker/oac/plans:
+    post:
+      operationId: createWorkerOacPlan
+      tags: [Worker Orchestration, Orchestrator as code]
+      security:
+        - workerAuth: []
+      description: >-
+        Plan an orchestrator file from inside a session (the in-sandbox ao
+        plan), as the session's run-as principal: the same plan as
+        createOacPlan, with createdBy.via worker. Needs the worker:oac scope,
+        which a session's credential carries while orchestrator as code is
+        offered. There is no worker route that applies: a person or CI
+        applies the plan by id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateWorkerOacPlanInput"
+      responses:
+        "201":
+          description: The plan.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OacPlan"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        "404":
+          $ref: "#/components/responses/OacDisabled"
+        "422":
+          $ref: "#/components/responses/ValidationError"
   /api/cloud/v1/worker/transport/claim:
     post:
       operationId: claimWorkerTransport
@@ -9746,8 +10423,9 @@ components:
         `worker:turn:complete` for turn execution,
         `worker:credential:read` for the agent secret, `worker:git` for a
         checkout grant, `worker:orchestrate` for child controls, and
-        `worker:transport` for workspace and terminal transport, and
-        `worker:notification` for durable agent notification intake.
+        `worker:transport` for workspace and terminal transport,
+        `worker:notification` for durable agent notification intake, and
+        `worker:oac` for planning an orchestrator file.
   parameters:
     SkillFolder:
       name: folder
@@ -9877,6 +10555,37 @@ components:
       schema:
         type: string
         format: uuid
+    ComputerId:
+      name: computerId
+      in: path
+      required: true
+      description: The computer's id (c_...) or its exact name.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+    ImageName:
+      name: imageName
+      in: path
+      required: true
+      description: The image's name.
+      schema:
+        type: string
+        pattern: "^[a-z][a-z0-9-]{0,62}$"
+    OacPlanId:
+      name: planId
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: "^pln_[0-9A-Za-z]{1,64}$"
+    OacApplyId:
+      name: applyId
+      in: path
+      required: true
+      schema:
+        type: string
+        maxLength: 80
     SessionId:
       name: sessionId
       in: path
@@ -10091,6 +10800,23 @@ components:
         BYO_COMPUTE_DISABLED. Bring-your-own compute is off for the
         deployment or not offered to the organization (offering.features
         lacks byo_compute).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    OacDisabled:
+      description: >-
+        OAC_DISABLED. Orchestrator as code is off for the deployment or not
+        offered to the organization (offering.features lacks
+        orchestrator-as-code).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    ComputersDisabled:
+      description: >-
+        COMPUTERS_DISABLED. Cloud computers are off for the deployment or not
+        offered to the organization (offering.features lacks computers).
       content:
         application/json:
           schema:
@@ -11710,7 +12436,13 @@ components:
             operations answer 404 CREDITS_DISABLED and a client shows no
             credits. session-fork when sessions can be forked
             (getSessionForkOptions, forkSession); without it a client offers
-            no Fork. Empty when none apply.
+            no Fork. orchestrator-as-code when orchestrator files can be
+            validated, planned, applied and exported (the Orchestrator as
+            code operations); without it they answer 404 OAC_DISABLED.
+            computers when the organization has cloud computers and images
+            (the Computers and Images operations, createSession computerId);
+            without it they answer 404 COMPUTERS_DISABLED and a client shows
+            none of them. Empty when none apply.
           items:
             type: string
         maxAttachmentBytes:
@@ -12379,6 +13111,857 @@ components:
             $ref: "#/components/schemas/AgentCapability"
         availability:
           $ref: "#/components/schemas/AgentAvailability"
+    OacFileInput:
+      type: object
+      additionalProperties: false
+      required: [file]
+      properties:
+        file:
+          type: string
+          maxLength: 524288
+          description: The orchestrator file's content, YAML or JSON (at most 512 KiB).
+        fileName:
+          type: string
+          maxLength: 255
+          description: The file's name, used in problem messages (orchestrator.yaml when absent).
+    CreateOacPlanInput:
+      type: object
+      additionalProperties: false
+      required: [file]
+      properties:
+        file:
+          type: string
+          maxLength: 524288
+        fileName:
+          type: string
+          maxLength: 255
+        prune:
+          type: boolean
+          default: false
+          description: Delete managed resources the file no longer names, instead of releasing them.
+        allowDestroy:
+          type: boolean
+          default: false
+          description: Allow replacing or deleting protected resources (projects, computers).
+        refreshOnly:
+          type: boolean
+          default: false
+          description: Report drift and unmanaged resources only; the plan cannot be applied.
+    CreateWorkerOacPlanInput:
+      type: object
+      additionalProperties: false
+      required: [file]
+      properties:
+        file:
+          type: string
+          maxLength: 524288
+        fileName:
+          type: string
+          maxLength: 255
+        prune:
+          type: boolean
+          default: false
+    OacProblem:
+      type: object
+      additionalProperties: false
+      required: [severity, code, message, path]
+      properties:
+        severity:
+          type: string
+          enum: [error, warning]
+        code:
+          type: string
+          description: >-
+            Such as UNKNOWN_FIELD, REQUIRED_FIELD, INVALID_VALUE,
+            OWNER_XOR_SHARED, UNKNOWN_MEMBER, REPO_NOT_GRANTED,
+            EXISTS_UNMANAGED, MANAGED_BY_OTHER or PROTECTED.
+        message:
+          type: string
+        path:
+          type: string
+          description: The dotted path of the value, such as computers.qa-box.size; empty for the whole file.
+        line:
+          type: integer
+          minimum: 1
+        column:
+          type: integer
+          minimum: 1
+        hint:
+          type: string
+          description: What to do, such as ao adopt computer scratch.
+    OacProblemList:
+      type: object
+      additionalProperties: false
+      required: [problems]
+      properties:
+        problems:
+          type: array
+          items:
+            $ref: "#/components/schemas/OacProblem"
+    OacAddress:
+      type: string
+      pattern: "^(project|image|computer|orchestrator|automation|secret)\\.\\S+$"
+      description: A resource address, <type>.<name>, such as computer.qa-box or secret.api.STRIPE_TEST_KEY.
+    OacResourceType:
+      type: string
+      enum: [project, image, computer, orchestrator, automation, secret]
+    OacAction:
+      type: string
+      enum: [create, update, replace, delete, adopt, release, noop]
+    OacActor:
+      type: object
+      additionalProperties: false
+      required: [kind, id, name]
+      properties:
+        kind:
+          type: string
+          enum: [user, service_key]
+        id:
+          type: string
+        name:
+          type: string
+          description: The person's email, or the key's name.
+        via:
+          type: string
+          enum: [cli, mcp, app, worker, ci]
+    OacPlanOptions:
+      type: object
+      additionalProperties: false
+      required: [prune, allowDestroy, refreshOnly]
+      properties:
+        prune:
+          type: boolean
+        allowDestroy:
+          type: boolean
+        refreshOnly:
+          type: boolean
+    OacPlanSummary:
+      type: object
+      additionalProperties: false
+      required: [create, update, replace, delete, adopt, release, noop, drift, blocked]
+      properties:
+        create:
+          type: integer
+          minimum: 0
+        update:
+          type: integer
+          minimum: 0
+        replace:
+          type: integer
+          minimum: 0
+        delete:
+          type: integer
+          minimum: 0
+        adopt:
+          type: integer
+          minimum: 0
+        release:
+          type: integer
+          minimum: 0
+        noop:
+          type: integer
+          minimum: 0
+        drift:
+          type: integer
+          minimum: 0
+          description: Managed resources changed outside the file since the last apply.
+        blocked:
+          type: integer
+          minimum: 0
+          description: Errors that keep the plan from being applied.
+    OacDriftField:
+      type: object
+      additionalProperties: false
+      required: [path, applied, live]
+      properties:
+        path:
+          type: string
+        applied:
+          description: The value the last apply set.
+        live:
+          description: The value now.
+        changedBy:
+          type: string
+        changedAt:
+          type: string
+          format: date-time
+        via:
+          type: string
+    OacDrift:
+      type: object
+      additionalProperties: false
+      required: [address, fields]
+      properties:
+        address:
+          $ref: "#/components/schemas/OacAddress"
+        fields:
+          type: array
+          items:
+            $ref: "#/components/schemas/OacDriftField"
+    OacUnmanaged:
+      type: object
+      additionalProperties: false
+      required: [address, createdAt]
+      properties:
+        address:
+          $ref: "#/components/schemas/OacAddress"
+        createdBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        hint:
+          type: string
+    OacFieldDiff:
+      type: object
+      additionalProperties: false
+      required: [path, op]
+      properties:
+        path:
+          type: string
+          description: The field, such as max_sessions, sleep.after or setup[2].
+        op:
+          type: string
+          enum: [add, remove, replace]
+        before:
+          description: The value before; absent for add.
+        after:
+          description: The value after; absent for remove.
+    OacChange:
+      type: object
+      additionalProperties: false
+      required: [id, address, type, name, action, diff, forcesReplacement, protected, requires]
+      properties:
+        id:
+          type: string
+          description: Stable across plans of the same inputs (chg_ and 12 hex digits).
+        address:
+          $ref: "#/components/schemas/OacAddress"
+        type:
+          $ref: "#/components/schemas/OacResourceType"
+        name:
+          type: string
+        action:
+          $ref: "#/components/schemas/OacAction"
+        reason:
+          type: string
+          description: file_changed, drift, missing, removed_from_file or adopt; comma-separated when more than one holds.
+        before:
+          type: object
+          additionalProperties: true
+          description: >-
+            The resource as it is, file-shaped; sealed fields as
+            {"sha256": "..."}.
+        after:
+          type: object
+          additionalProperties: true
+          description: The resource as the file declares it, file-shaped.
+        beforeVersion:
+          type: string
+          description: The digest of the resource when planned; the apply refuses the step when it moved.
+        diff:
+          type: array
+          items:
+            $ref: "#/components/schemas/OacFieldDiff"
+        forcesReplacement:
+          type: array
+          items:
+            type: string
+        protected:
+          type: boolean
+        requires:
+          type: array
+          description: Ids of changes that run first.
+          items:
+            type: string
+        note:
+          type: string
+          description: When the change takes effect, such as at the next wake from deep sleep.
+    OacSecretState:
+      type: object
+      additionalProperties: false
+      required: [address, state]
+      properties:
+        address:
+          $ref: "#/components/schemas/OacAddress"
+        state:
+          type: string
+          enum: [present, missing]
+        hint:
+          type: string
+    OacPlanStatus:
+      type: string
+      enum: [ready, invalid, blocked, applying, applied, stale, expired]
+    OacPlan:
+      type: object
+      additionalProperties: false
+      required: [apiVersion, kind, id, orgId, set, fileHash, baseRevision, stateDigest, etag, status, createdAt, expiresAt, createdBy, options, summary, drift, unmanaged, changes, secrets, warnings, errors]
+      description: >-
+        What applying a file would change. The ao CLI prints it with
+        oacfile.RenderText and RenderMarkdown (getOacPlan format text and
+        markdown return the same text).
+      properties:
+        apiVersion:
+          type: string
+          enum: [ao/v1]
+        kind:
+          type: string
+          enum: [Plan]
+        id:
+          type: string
+        orgId:
+          type: string
+        set:
+          type: string
+          description: The managed set, oac:<metadata.name>.
+        fileHash:
+          type: string
+          description: sha256:<hex> of the planned file (CRLF read as LF); createOacApply's expectFileHash is compared with it.
+        baseRevision:
+          type: integer
+          format: int64
+          minimum: 0
+        stateDigest:
+          type: string
+        etag:
+          type: string
+        status:
+          $ref: "#/components/schemas/OacPlanStatus"
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        createdBy:
+          $ref: "#/components/schemas/OacActor"
+        options:
+          $ref: "#/components/schemas/OacPlanOptions"
+        summary:
+          $ref: "#/components/schemas/OacPlanSummary"
+        drift:
+          type: array
+          items:
+            $ref: "#/components/schemas/OacDrift"
+        unmanaged:
+          type: array
+          items:
+            $ref: "#/components/schemas/OacUnmanaged"
+        changes:
+          type: array
+          items:
+            $ref: "#/components/schemas/OacChange"
+        secrets:
+          type: array
+          items:
+            $ref: "#/components/schemas/OacSecretState"
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/OacProblem"
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/OacProblem"
+    CreateOacApplyInput:
+      type: object
+      additionalProperties: false
+      required: [planId]
+      properties:
+        planId:
+          type: string
+          pattern: "^pln_[0-9A-Za-z]{1,64}$"
+        expectFileHash:
+          type: string
+          description: The fileHash of the file being applied (as CI computes it); refused with 409 PLAN_FILE_MISMATCH when it differs from the plan's.
+    OacApplyStep:
+      type: object
+      additionalProperties: false
+      required: [changeId, address, action, status]
+      properties:
+        changeId:
+          type: string
+        address:
+          $ref: "#/components/schemas/OacAddress"
+        action:
+          $ref: "#/components/schemas/OacAction"
+        status:
+          type: string
+          enum: [pending, running, succeeded, failed, stale, skipped]
+        progress:
+          type: string
+          description: A short note on a running step, such as building (large).
+        errorCode:
+          type: string
+        message:
+          type: string
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+    OacApply:
+      type: object
+      additionalProperties: false
+      required: [id, planId, set, status, revision, steps, startedAt]
+      properties:
+        id:
+          type: string
+        planId:
+          type: string
+        set:
+          type: string
+        status:
+          type: string
+          enum: [running, succeeded, failed]
+        revision:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The set's revision this apply made.
+        steps:
+          type: array
+          items:
+            $ref: "#/components/schemas/OacApplyStep"
+        createdBy:
+          $ref: "#/components/schemas/OacActor"
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+    OacApplyList:
+      type: object
+      additionalProperties: false
+      required: [applies]
+      properties:
+        applies:
+          type: array
+          items:
+            $ref: "#/components/schemas/OacApply"
+        nextCursor:
+          type: string
+    OacSet:
+      type: object
+      additionalProperties: false
+      required: [name, revision, resources]
+      properties:
+        name:
+          type: string
+          description: The managed set id, oac:<metadata.name>.
+        revision:
+          type: integer
+          format: int64
+          minimum: 0
+        lastApply:
+          type: object
+          additionalProperties: false
+          required: [id, by, at]
+          properties:
+            id:
+              type: string
+            by:
+              type: string
+            at:
+              type: string
+              format: date-time
+        resources:
+          type: integer
+          minimum: 0
+          description: How many resources the set manages.
+    OacSetList:
+      type: object
+      additionalProperties: false
+      required: [sets]
+      properties:
+        sets:
+          type: array
+          items:
+            $ref: "#/components/schemas/OacSet"
+    ExportOacInput:
+      type: object
+      additionalProperties: false
+      properties:
+        set:
+          type: string
+          maxLength: 300
+          description: A managed set id (oac:platform) or file name (platform).
+        all:
+          type: boolean
+          default: false
+        addresses:
+          type: array
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/OacAddress"
+        source:
+          type: string
+          enum: [live, last-applied]
+          default: live
+        format:
+          type: string
+          enum: [yaml, json]
+          default: yaml
+    OacExport:
+      type: object
+      additionalProperties: false
+      required: [file, warnings]
+      properties:
+        file:
+          type: string
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/OacProblem"
+    ComputerState:
+      type: string
+      enum: [creating, awake, asleep, deep_sleep, error, deleted]
+    ComputerPerson:
+      type: object
+      additionalProperties: false
+      required: [id, email]
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+    Computer:
+      type: object
+      additionalProperties: false
+      required: [id, name, state, desiredState, stateSince, image, size, desiredSize, desktop, maxSessions, sessions, sleep, compute, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          description: c_ and a UUID.
+        name:
+          type: string
+        state:
+          $ref: "#/components/schemas/ComputerState"
+        transition:
+          type: string
+          enum: [waking, sleeping, deep_sleeping, rebuilding, deleting]
+          description: What the computer is doing now, while it is in flight.
+        desiredState:
+          type: string
+          enum: [awake, asleep, deep_sleep, deleted]
+        stateSince:
+          type: string
+          format: date-time
+        owner:
+          $ref: "#/components/schemas/ComputerPerson"
+        shared:
+          type: object
+          additionalProperties: false
+          required: [all, members]
+          description: Present on a shared computer. all means every member of the organization.
+          properties:
+            all:
+              type: boolean
+            members:
+              type: array
+              items:
+                $ref: "#/components/schemas/ComputerPerson"
+        access:
+          type: object
+          additionalProperties: false
+          required: [use, change]
+          description: >-
+            What the caller may do: use (start sessions on it, take control of
+            its desktop, sleep and wake it) and change (updateComputer,
+            rebuildComputer).
+          properties:
+            use:
+              type: boolean
+            change:
+              type: boolean
+        image:
+          type: object
+          additionalProperties: false
+          required: [name, version, desiredVersion, latestVersion]
+          properties:
+            name:
+              type: string
+            version:
+              type: integer
+              minimum: 0
+              description: The version the computer runs.
+            desiredVersion:
+              type: integer
+              minimum: 0
+              description: The version it moves to at the next wake from deep sleep or rebuild.
+            latestVersion:
+              type: integer
+              minimum: 0
+        size:
+          type: string
+        desiredSize:
+          type: string
+        desktop:
+          type: boolean
+        maxSessions:
+          type: integer
+          minimum: 1
+          maximum: 16
+        sessions:
+          type: object
+          additionalProperties: false
+          required: [running, ids]
+          properties:
+            running:
+              type: integer
+              minimum: 0
+            ids:
+              type: array
+              items:
+                type: string
+                format: uuid
+        sleep:
+          type: object
+          additionalProperties: false
+          required: [after, deepAfter]
+          properties:
+            after:
+              type: string
+              description: Idle time before asleep, such as 15m.
+            deepAfter:
+              type: string
+              description: Time asleep before deep sleep, such as 1d, or never.
+        compute:
+          type: string
+          description: freestyle, boat or byo:<connection label>.
+        project:
+          type: object
+          additionalProperties: false
+          required: [id, name]
+          description: The default project of a session started on it without one.
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+        managedBy:
+          type: string
+          description: The managed set (oac:<name>) of the orchestrator file that manages it.
+        lastError:
+          type: object
+          additionalProperties: false
+          required: [code, message, at]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            at:
+              type: string
+              format: date-time
+        createdBy:
+          $ref: "#/components/schemas/ComputerPerson"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    ComputerList:
+      type: object
+      additionalProperties: false
+      required: [computers]
+      properties:
+        computers:
+          type: array
+          items:
+            $ref: "#/components/schemas/Computer"
+    CreateComputerInput:
+      type: object
+      additionalProperties: false
+      required: [name, image]
+      properties:
+        name:
+          type: string
+          pattern: "^[a-z][a-z0-9-]{0,62}$"
+        image:
+          type: string
+          pattern: "^[a-z][a-z0-9-]{0,62}$"
+        size:
+          type: string
+          enum: [small, default, large, xlarge]
+        desktop:
+          type: boolean
+        maxSessions:
+          type: integer
+          minimum: 1
+          maximum: 16
+        sleepAfter:
+          type: string
+          pattern: "^[0-9]+(m|h|d)$"
+        deepSleepAfter:
+          type: string
+          pattern: "^([0-9]+(m|h|d)|never)$"
+        owner:
+          type: string
+          description: The owner's email; the caller when neither owner nor shared is sent.
+        shared:
+          description: Member emails, or org for every member. Makes a shared computer.
+          oneOf:
+            - type: string
+              enum: [org]
+            - type: array
+              minItems: 1
+              maxItems: 100
+              items:
+                type: string
+        project:
+          type: string
+          description: The default project's id or name.
+    UpdateComputerInput:
+      type: object
+      additionalProperties: false
+      properties:
+        maxSessions:
+          type: integer
+          minimum: 1
+          maximum: 16
+        sleepAfter:
+          type: string
+          pattern: "^[0-9]+(m|h|d)$"
+        deepSleepAfter:
+          type: string
+          pattern: "^([0-9]+(m|h|d)|never)$"
+        size:
+          type: string
+          enum: [small, default, large, xlarge]
+        image:
+          type: string
+          pattern: "^[a-z][a-z0-9-]{0,62}$"
+        desktop:
+          type: boolean
+        project:
+          type: [string, "null"]
+          description: The default project's id or name; null clears it.
+    SleepComputerInput:
+      type: object
+      additionalProperties: false
+      properties:
+        deep:
+          type: boolean
+          default: false
+        force:
+          type: boolean
+          default: false
+          description: Pause sessions running on it instead of refusing with COMPUTER_BUSY.
+    ImageBuild:
+      type: object
+      additionalProperties: false
+      required: [id, version, provider, size, state]
+      properties:
+        id:
+          type: string
+        version:
+          type: integer
+          minimum: 1
+        provider:
+          type: string
+        size:
+          type: string
+        state:
+          type: string
+          enum: [queued, building, ready, failed, deleted]
+        errorCode:
+          type: string
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+    ImageVersion:
+      type: object
+      additionalProperties: false
+      required: [version, specHash, createdAt, builds]
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        specHash:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+        createdAt:
+          type: string
+          format: date-time
+        builds:
+          type: array
+          items:
+            $ref: "#/components/schemas/ImageBuild"
+    Image:
+      type: object
+      additionalProperties: false
+      required: [name, currentVersion, versions]
+      properties:
+        name:
+          type: string
+        currentVersion:
+          type: integer
+          minimum: 0
+        versions:
+          type: array
+          items:
+            $ref: "#/components/schemas/ImageVersion"
+        managedBy:
+          type: string
+    ImageList:
+      type: object
+      additionalProperties: false
+      required: [images]
+      properties:
+        images:
+          type: array
+          items:
+            $ref: "#/components/schemas/Image"
+    BuildImageInput:
+      type: object
+      additionalProperties: false
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        size:
+          type: string
+          enum: [small, default, large, xlarge]
+    ImageBuildLog:
+      type: object
+      additionalProperties: false
+      required: [steps]
+      properties:
+        steps:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [index, command, output]
+            properties:
+              index:
+                type: integer
+                minimum: 0
+              command:
+                type: string
+              exitCode:
+                type: [integer, "null"]
+              output:
+                type: string
+                description: The last 64 KiB, with known token formats redacted.
+    SessionComputer:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      description: The cloud computer a session runs on.
+      properties:
+        id:
+          type: string
+        name:
+          type: string
     ErrorEnvelope:
       type: object
       additionalProperties: false
@@ -17142,6 +18725,13 @@ components:
             Coder or other providers.
         compute:
           $ref: "#/components/schemas/SessionCompute"
+        computer:
+          description: >-
+            The cloud computer the session runs on (createSession computerId);
+            null or absent for a session on its own sandbox.
+          oneOf:
+            - $ref: "#/components/schemas/SessionComputer"
+            - type: "null"
         activeTurn:
           $ref: "#/components/schemas/Turn"
         isTerminated:
@@ -18858,6 +20448,21 @@ components:
             CREDITS_REQUIRED when the organization's usage credits cannot
             cover it. A failure the provider reports later is the session's
             startupError with failureOwner provider.
+        computerId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: >-
+            Run the session on one of the organization's cloud computers, by
+            id (c_...) or exact name, instead of a sandbox of its own. The
+            caller must be allowed to use it (its owner, or a member of a
+            shared one; 403 COMPUTER_FORBIDDEN); an unknown computer is 404
+            COMPUTER_NOT_FOUND; one already running maxSessions sessions is
+            409 COMPUTER_FULL (details maxSessions, running). A sleeping
+            computer is woken and the session starts once it is awake. Not
+            sent with computeConnectionId or sandboxProviderConnectionId (409
+            COMPUTER_PLACEMENT_CONFLICT). Send it only when /me
+            offering.features lists computers.
         requestedOutput:
           $ref: "#/components/schemas/RequestedOutput"
         interfaceMode:

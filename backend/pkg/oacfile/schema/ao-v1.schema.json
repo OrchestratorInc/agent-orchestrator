@@ -1,0 +1,656 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://api.aoagents.dev/api/cloud/v1/oac/schema",
+  "title": "AO orchestrator file (apiVersion ao/v1)",
+  "description": "orchestrator.yaml: AO Cloud projects, images, computers, orchestrators and automations as code. Keys starting with x- are allowed on every object and ignored.",
+  "type": "object",
+  "required": [
+    "apiVersion",
+    "kind",
+    "metadata"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "apiVersion": {
+      "const": "ao/v1"
+    },
+    "kind": {
+      "const": "Setup"
+    },
+    "metadata": {
+      "$ref": "#/$defs/metadata"
+    },
+    "projects": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Projects by name.",
+      "patternProperties": {
+        "^([a-wyz][a-z0-9-]{0,62}|x|x[a-z0-9][a-z0-9-]{0,61})$": {
+          "$ref": "#/$defs/project"
+        },
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "images": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Images by name.",
+      "patternProperties": {
+        "^([a-wyz][a-z0-9-]{0,62}|x|x[a-z0-9][a-z0-9-]{0,61})$": {
+          "$ref": "#/$defs/image"
+        },
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "computers": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Computers by name.",
+      "patternProperties": {
+        "^([a-wyz][a-z0-9-]{0,62}|x|x[a-z0-9][a-z0-9-]{0,61})$": {
+          "$ref": "#/$defs/computer"
+        },
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "orchestrators": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Orchestrators by name.",
+      "patternProperties": {
+        "^([a-wyz][a-z0-9-]{0,62}|x|x[a-z0-9][a-z0-9-]{0,61})$": {
+          "$ref": "#/$defs/orchestrator"
+        },
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "automations": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Automations by name.",
+      "patternProperties": {
+        "^([a-wyz][a-z0-9-]{0,62}|x|x[a-z0-9][a-z0-9-]{0,61})$": {
+          "$ref": "#/$defs/automation"
+        },
+        "^x-": {}
+      },
+      "additionalProperties": false
+    }
+  },
+  "patternProperties": {
+    "^x-": {}
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$",
+      "description": "A resource name: lowercase letters, digits and -, starting with a letter."
+    },
+    "email": {
+      "type": "string",
+      "maxLength": 320,
+      "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+      "description": "An active organization member's email."
+    },
+    "repo": {
+      "type": "string",
+      "pattern": "^github\\.com/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$",
+      "description": "A GitHub repository: github.com/<owner>/<repo>."
+    },
+    "duration": {
+      "type": "string",
+      "pattern": "^[0-9]+(m|h|d)$",
+      "description": "Whole minutes, hours or days: 15m, 8h, 7d."
+    },
+    "agent": {
+      "type": "object",
+      "description": "Agent defaults.",
+      "properties": {
+        "harness": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "effort": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "mode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        }
+      },
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "projectStep": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        {
+          "type": "object",
+          "required": [
+            "command"
+          ],
+          "properties": {
+            "command": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "repository": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "timeout": {
+              "$ref": "#/$defs/duration"
+            }
+          },
+          "patternProperties": {
+            "^x-": {}
+          },
+          "additionalProperties": false
+        }
+      ],
+      "description": "A command, or { command, repository?, timeout? } (timeout 1m to 120m)."
+    },
+    "imageStep": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        {
+          "type": "object",
+          "required": [
+            "run"
+          ],
+          "properties": {
+            "run": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 16384
+            },
+            "timeout": {
+              "$ref": "#/$defs/duration"
+            },
+            "user": {
+              "enum": [
+                "root",
+                "ao"
+              ]
+            }
+          },
+          "patternProperties": {
+            "^x-": {}
+          },
+          "additionalProperties": false
+        }
+      ],
+      "description": "A command run while the image builds, or { run, timeout? (default 10m, at most 60m), user? (root or ao) }. Steps get no project environment or secrets."
+    },
+    "envName": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+      "not": {
+        "anyOf": [
+          {
+            "pattern": "^[Aa][Oo]_"
+          },
+          {
+            "enum": [
+              "HOME",
+              "PATH",
+              "PWD",
+              "SHELL",
+              "USER",
+              "TERM",
+              "ANTHROPIC_API_KEY",
+              "ANTHROPIC_AUTH_TOKEN",
+              "ANTHROPIC_BASE_URL",
+              "CLAUDE_CODE_OAUTH_TOKEN",
+              "CLAUDE_CONFIG_DIR",
+              "OPENAI_API_KEY",
+              "OPENAI_BASE_URL",
+              "CODEX_API_KEY",
+              "CODEX_HOME",
+              "CODEX_CA_CERTIFICATE",
+              "CODEX_REFRESH_TOKEN_URL_OVERRIDE",
+              "CURSOR_API_KEY",
+              "CURSOR_AUTH_TOKEN",
+              "CURSOR_API_ENDPOINT",
+              "AGENT_CLI_CREDENTIAL_STORE",
+              "OPENCODE_API_KEY",
+              "OPENCODE_CONFIG",
+              "OPENROUTER_API_KEY"
+            ]
+          }
+        ]
+      },
+      "description": "An environment variable name (never a value). AO_* and sandbox or agent login names are reserved."
+    },
+    "metadata": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "description": "The managed set is oac:<name>, one per name per organization."
+        },
+        "org": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Organization id or slug. A plan for another organization is refused."
+        }
+      },
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "project": {
+      "type": "object",
+      "description": "An AO Cloud project on a GitHub repository.",
+      "required": [
+        "repo"
+      ],
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "harness": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "effort": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "mode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "orchestrator": {
+          "$ref": "#/$defs/agent"
+        },
+        "setup": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/projectStep"
+          }
+        },
+        "cleanup": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/projectStep"
+          }
+        },
+        "repos": {
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/repo"
+          }
+        },
+        "env": {
+          "type": "array",
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/envName"
+          }
+        },
+        "adopt": {
+          "type": "boolean",
+          "description": "Take over an existing resource with this name (an ownership marker only; ao export writes it on unmanaged resources)."
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          "description": "Pins the entry to one existing project."
+        }
+      },
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "image": {
+      "type": "object",
+      "description": "A computer image: a base plus setup steps. A changed spec is a new version.",
+      "properties": {
+        "from": {
+          "type": "string",
+          "pattern": "^(ao/base|image:[a-z][a-z0-9-]{0,62})$",
+          "description": "ao/base (default) or image:<name> of another image in this file."
+        },
+        "setup": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/imageStep"
+          }
+        },
+        "desktop": {
+          "type": "boolean",
+          "description": "Adds a desktop (Xvfb and a window manager) to the image."
+        },
+        "adopt": {
+          "type": "boolean",
+          "description": "Take over an existing resource with this name (an ownership marker only; ao export writes it on unmanaged resources)."
+        }
+      },
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "computer": {
+      "type": "object",
+      "description": "A cloud computer: a VM that sleeps when idle and keeps its disk.",
+      "required": [
+        "image"
+      ],
+      "properties": {
+        "image": {
+          "$ref": "#/$defs/name"
+        },
+        "owner": {
+          "$ref": "#/$defs/email"
+        },
+        "shared": {
+          "oneOf": [
+            {
+              "const": "org"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 100,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/email"
+              }
+            }
+          ],
+          "description": "Members who may use it, or org for every member."
+        },
+        "size": {
+          "enum": [
+            "small",
+            "default",
+            "large",
+            "xlarge"
+          ]
+        },
+        "desktop": {
+          "type": "boolean"
+        },
+        "max_sessions": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "sleep": {
+          "type": "object",
+          "description": "after: idle time before asleep (5m to 7d, default 15m). deep_after: time asleep before deep sleep (1h to 30d or never, default 24h).",
+          "properties": {
+            "after": {
+              "$ref": "#/$defs/duration"
+            },
+            "deep_after": {
+              "type": "string",
+              "pattern": "^([0-9]+(m|h|d)|never)$"
+            }
+          },
+          "patternProperties": {
+            "^x-": {}
+          },
+          "additionalProperties": false
+        },
+        "project": {
+          "$ref": "#/$defs/name"
+        },
+        "compute": {
+          "type": "string",
+          "pattern": "^(freestyle|boat|byo:\\S.{0,99})$"
+        },
+        "adopt": {
+          "type": "boolean",
+          "description": "Take over an existing resource with this name (an ownership marker only; ao export writes it on unmanaged resources)."
+        }
+      },
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "owner"
+          ]
+        },
+        {
+          "required": [
+            "shared"
+          ]
+        }
+      ]
+    },
+    "orchestrator": {
+      "type": "object",
+      "description": "A private orchestrator (owner) or the shared orchestrator of a project (project).",
+      "properties": {
+        "owner": {
+          "$ref": "#/$defs/email"
+        },
+        "project": {
+          "$ref": "#/$defs/name"
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "color": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$"
+        },
+        "objective": {
+          "type": "string",
+          "maxLength": 16384
+        },
+        "repos": {
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/name"
+              },
+              {
+                "$ref": "#/$defs/repo"
+              }
+            ]
+          }
+        },
+        "adopt": {
+          "type": "boolean",
+          "description": "Take over an existing resource with this name (an ownership marker only; ao export writes it on unmanaged resources)."
+        }
+      },
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "owner"
+          ]
+        },
+        {
+          "required": [
+            "project"
+          ]
+        }
+      ],
+      "not": {
+        "required": [
+          "project",
+          "repos"
+        ]
+      }
+    },
+    "automation": {
+      "type": "object",
+      "description": "A prompt a project's worker runs on a schedule.",
+      "required": [
+        "project",
+        "schedule",
+        "prompt"
+      ],
+      "properties": {
+        "project": {
+          "$ref": "#/$defs/name"
+        },
+        "schedule": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^\\S+(\\s+\\S+){4}$",
+              "not": {
+                "pattern": "[Ff][Rr][Ee][Qq]="
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "rrule"
+              ],
+              "properties": {
+                "rrule": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                }
+              },
+              "patternProperties": {
+                "^x-": {}
+              },
+              "additionalProperties": false
+            }
+          ],
+          "description": "5-field cron (\"0 2 * * 1-5\") or { rrule: \"FREQ=...\" }; at most hourly."
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "IANA timezone, default UTC."
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32768
+        },
+        "harness": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "effort": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "mode": {
+          "enum": [
+            "standard",
+            "trusted"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "max_runtime": {
+          "$ref": "#/$defs/duration"
+        },
+        "delete_session_on_complete": {
+          "type": "boolean"
+        },
+        "adopt": {
+          "type": "boolean",
+          "description": "Take over an existing resource with this name (an ownership marker only; ao export writes it on unmanaged resources)."
+        }
+      },
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    }
+  }
+}
