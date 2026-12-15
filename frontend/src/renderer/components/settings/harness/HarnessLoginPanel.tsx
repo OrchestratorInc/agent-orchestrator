@@ -419,6 +419,31 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const showsPrompt = agentId === "codex" ? Boolean(operation?.deviceCode) : Boolean(operation?.acceptsCode && operation.loginUrl);
 	if (running && remotePromptFlow && showsPrompt) promptedOperation.current = operation.id;
 	const awaitingPrompt = running && remotePromptFlow && !showsPrompt && promptedOperation.current !== operation.id;
+	const stoppedByDeadline = (id: string) => {
+		const current = operationRef.current;
+		return mounted.current && current?.id === id && (current.status === "running" || current.status === "cancelled");
+	};
+	const reconcileDeadlineStop = async (id: string) => {
+		let settled: AgentLoginSnapshot | undefined;
+		try {
+			settled = await settleWithin(getAgentUILogin(agentId, id, hostId), REMOTE_CANCEL_TIMEOUT_MS, t("settings.harness.authFailed"));
+		} catch (err) {
+			if (!loginOperationGone(err)) {
+				if (!stoppedByDeadline(id)) return;
+				setError(err instanceof Error ? err.message : t("settings.harness.authFailed"));
+				setTimeout(() => void reconcileDeadlineStop(id), REMOTE_PROMPT_RETRY_MS);
+				return;
+			}
+		}
+		if (!stoppedByDeadline(id)) return;
+		setError("");
+		if (settled?.status === "succeeded") {
+			updateOperation(settled);
+			return;
+		}
+		setPromptMissing(id);
+		updateOperation({ ...operationRef.current!, status: "failed", loginUrl: undefined, deviceCode: undefined, acceptsCode: false });
+	};
 	useEffect(() => {
 		if (!awaitingPrompt || !operation) return;
 		const id = operation.id;
@@ -430,27 +455,21 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 			if (pending.current) return retry();
 			pending.current = true;
 			setBusy(true);
+			let stopped = false;
 			try {
 				await runAgentLoginTask(agentId, hostId, () => settleWithin(cancelAgentUILogin(agentId, id, hostId), REMOTE_CANCEL_TIMEOUT_MS, t("settings.harness.authFailed")));
-				const settled = await settleWithin(getAgentUILogin(agentId, id, hostId), REMOTE_CANCEL_TIMEOUT_MS, t("settings.harness.authFailed")).catch((err: unknown) => {
-					if (loginOperationGone(err)) return undefined;
-					throw err;
-				});
-				const current = operationRef.current;
-				if (!mounted.current || current?.id !== id || (current.status !== "running" && current.status !== "cancelled")) return;
-				if (settled?.status === "succeeded") {
-					updateOperation(settled);
-					return;
-				}
-				setPromptMissing(id);
-				updateOperation({ ...current, status: "failed", loginUrl: undefined, deviceCode: undefined, acceptsCode: false });
+				stopped = true;
 			} catch (err) {
-				if (mounted.current) setError(err instanceof Error ? err.message : t("settings.harness.authFailed"));
-				retry();
+				if (stoppedByDeadline(id) && operationRef.current?.status !== "running") stopped = true;
+				else {
+					if (mounted.current) setError(err instanceof Error ? err.message : t("settings.harness.authFailed"));
+					retry();
+				}
 			} finally {
 				pending.current = false;
 				if (mounted.current) setBusy(false);
 			}
+			if (stopped) await reconcileDeadlineStop(id);
 		};
 		timer = setTimeout(() => void expire(), REMOTE_PROMPT_MS);
 		return () => { active = false; clearTimeout(timer); };

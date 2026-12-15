@@ -551,7 +551,7 @@ describe("HarnessLoginPanel", () => {
 		}
 	});
 
-	it("retries the deadline when the sign-in state cannot be read after stopping it", async () => {
+	it("retries reading the sign-in state after the deadline stopped it", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		try {
 			const silent: AgentLoginSnapshot = { ...snapshot, loginUrl: undefined, deviceCode: undefined };
@@ -565,11 +565,8 @@ describe("HarnessLoginPanel", () => {
 			await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
 			expect(await screen.findByRole("alert")).toHaveTextContent("Host is unreachable");
 			expect(screen.queryByText("The sign-in did not show a code or link. Try again or use the terminal login.")).toBeNull();
-			vi.mocked(cancelAgentUILogin).mockImplementationOnce(async () => {
-				vi.mocked(getAgentUILogin).mockResolvedValue({ ...silent, status: "succeeded" });
-			});
+			vi.mocked(getAgentUILogin).mockResolvedValue({ ...silent, status: "succeeded" });
 			await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
-			expect(vi.mocked(cancelAgentUILogin).mock.calls.length).toBeGreaterThanOrEqual(2);
 			await waitFor(() => expect(onVerify).toHaveBeenCalledWith("device_code"));
 		} finally {
 			vi.useRealTimers();
@@ -592,6 +589,31 @@ describe("HarnessLoginPanel", () => {
 			await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
 			await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
 			await act(async () => { finishCancel(); });
+			expect(await screen.findByText("The sign-in did not show a code or link. Try again or use the terminal login.")).toBeVisible();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("explains a deadline stop after a failed read, once a poll saw it cancelled", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			const silent: AgentLoginSnapshot = { ...snapshot, loginUrl: undefined, deviceCode: undefined };
+			vi.mocked(startAgentUILogin).mockResolvedValue(silent);
+			vi.mocked(getAgentUILogin).mockResolvedValue(silent);
+			let finishCancel = () => undefined as void;
+			vi.mocked(cancelAgentUILogin).mockImplementationOnce(() => new Promise<void>((resolve) => {
+				vi.mocked(getAgentUILogin).mockResolvedValue({ ...silent, status: "cancelled" });
+				finishCancel = resolve;
+			}));
+			const { user } = setup("remote-1");
+			await user.click(screen.getByRole("button", { name: "Device code" }));
+			await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+			vi.mocked(getAgentUILogin).mockRejectedValueOnce(new Error("Host is unreachable"));
+			await act(async () => { finishCancel(); });
+			expect(await screen.findByRole("alert")).toHaveTextContent("Host is unreachable");
+			await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
 			expect(await screen.findByText("The sign-in did not show a code or link. Try again or use the terminal login.")).toBeVisible();
 		} finally {
 			vi.useRealTimers();
