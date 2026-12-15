@@ -76,9 +76,8 @@ function GroupLabel({ text, count }: { text: string; count: number }) {
 	);
 }
 
-function RowStateLabel({ state, error, hasSwitch }: { state: RowState; error?: string; hasSwitch?: boolean }) {
+function RowStateLabel({ state, error }: { state: RowState; error?: string }) {
 	const { t } = useTranslation();
-	if (hasSwitch && (state === "loaded" || state === "off")) return <span className="sr-only">{t(stateKeys[state])}</span>;
 	return (
 		<span
 			className={cn("shrink-0", state === "failed" ? "text-error" : state === "needsSignIn" ? "text-warning" : "text-muted-foreground")}
@@ -219,10 +218,14 @@ export function ChatConnectorsMenu({ quickDetailsContainer, sessionId, hostId, a
 							<div role="list" aria-label={fromAgent} className="flex flex-col">
 								{own.map((server) => {
 									const name = serverDisplayName(server.name);
+									const state = connectorRowState({
+										enabled: server.status !== "disabled",
+										status: server.status === "needs-auth" ? "needs_signin" : "connected",
+									}, server);
 									return (
 										<div key={server.name} role="listitem" className="flex min-h-8 items-center gap-2 px-2 py-1">
 											<ChatConnectorIcon name={name} />
-											<span className="min-w-0 truncate text-foreground" title={server.name}>{name}</span>
+											<span className="min-w-0 flex-1 truncate text-foreground" title={server.name}>{name}</span>
 											{ownSignIn && canSignInOwn(server) ? (
 												<Button
 													type="button"
@@ -237,20 +240,19 @@ export function ChatConnectorsMenu({ quickDetailsContainer, sessionId, hostId, a
 												>
 													{t("settings.connectors.signIn")}
 												</Button>
-											) : (
-												<RowStateLabel hasSwitch={ownToggle} state={connectorRowState({ enabled: server.status !== "disabled", status: server.status === "needs-auth" ? "needs_signin" : "connected" }, server)} error={server.error} />
-											)}
-											{ownToggle ? (
-												<span className="ml-auto flex shrink-0 pl-2">
+											) : ownToggle && (state === "loaded" || state === "off") ? (
+												<>
+													<span className="sr-only">{t(stateKeys[state])}</span>
 													<Switch
-														className="shrink-0"
 														aria-label={t("chat.connectors.toggle", { name })}
-														checked={server.status !== "disabled"}
+														checked={state === "loaded"}
 														disabled={toggling.has(server.name)}
 														onCheckedChange={(enabled) => toggleOwn(server.name, enabled)}
 													/>
-												</span>
-											) : null}
+												</>
+											) : (
+												<RowStateLabel state={state} error={server.error} />
+											)}
 										</div>
 									);
 								})}
