@@ -2605,12 +2605,15 @@ paths:
         in it; anyone else reaches it only through a share. Repositories are
         added afterwards with POST .../repos. No session starts here: the
         orchestrator starts on POST .../orchestrator/ensure-chat. Offered when
-        offering.features lists orchestrators. A name another orchestrator of
-        the organization has, ignoring case, is refused with 409 and error
-        code orchestrator_name_taken. name, color and objective set the
+        offering.features lists orchestrators. A name another of the caller's
+        private orchestrators has, ignoring case, is refused with 409 and
+        error code orchestrator_name_taken; other people's private
+        orchestrators reserve nothing. name, color and objective set the
         identity; config may not carry identity (nor source, layout, repos or
-        the legacy coder.extraRepos), so there is one source for it and the
-        project starts with no repository (422 validation_error otherwise).
+        the legacy coder.extraRepos, in any case), so there is one source for
+        it and the project starts with no repository (422 validation_error
+        otherwise). Its creator is its owner, so config may set Setup,
+        Cleanup and rules without an organization admin.
         orchestratorId keeps the permanent id of an orchestrator that already
         has one, such as a local orchestrator moving to Cloud; without it the
         orchestrator gets a new one.
@@ -2644,9 +2647,10 @@ paths:
         null fields are kept; an empty name goes back to the project's name.
         The objective is added to the orchestrator's instructions, so only the
         owner of a private orchestrator or an organization owner or admin may
-        change it (403 admin_required). A name another orchestrator of the
-        organization has, ignoring case, is refused with 409 and error code
-        orchestrator_name_taken. Fields this version does not know, stored
+        change it (403 admin_required). A name another orchestrator the caller
+        can see has, ignoring case, is refused with 409 and error code
+        orchestrator_name_taken: among the organization's shared projects for
+        a shared one, among its owner's private ones for a private one. Fields this version does not know, stored
         in config.identity by a newer client, are kept. A stored config that
         cannot be read refuses the change with 409 project_config_unreadable
         and is left as it is. An edit is a use in Orchestrator V2, so the
@@ -2735,9 +2739,14 @@ paths:
       tags: [Projects]
       description: >-
         Remove one repository. Removing the main repository makes the next one
-        main; removing the last leaves the project with no repository, as a
-        new orchestrator starts. Same permission as adding one. Sessions
-        already running keep their checkouts.
+        main, on the branch its entry pinned; removing the last leaves a
+        private orchestrator with no repository, as a new orchestrator starts,
+        while a shared project keeps at least one (422
+        project_needs_repository). A repository a Setup or Cleanup step runs
+        in is not removed, nor the main one while it has main-repository steps
+        and others remain (422 validation_error naming the step): change Setup
+        first. Same permission as adding one. Sessions already running keep
+        their checkouts.
       responses:
         "200":
           description: The project and its repositories after the change.
@@ -8391,6 +8400,20 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "500":
           $ref: "#/components/responses/Error"
+        "502":
+          description: >-
+            With host, the machine could not be reached (HOST_UNREACHABLE) or
+            refused the session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: With host, HOST_OFFLINE. The machine is offline; nothing was started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /api/cloud/v1/worker/children/{sessionId}:
     parameters:
       - $ref: "#/components/parameters/SessionId"
@@ -9631,6 +9654,37 @@ paths:
           $ref: "#/components/responses/BadRequest"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/hosts/{hostId}/cloud-sessions:
+    parameters:
+      - $ref: "#/components/parameters/RemoteHostId"
+    put:
+      operationId: setRemoteHostCloudSessions
+      tags: [Remote Hosts]
+      description: |
+        Turns on or off whether the account's own Cloud sessions may start
+        work on this machine with `ao spawn --host`. Off until turned on. Only
+        the account that lists the machine changes it; service keys cannot.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: ["on"]
+              properties:
+                "on":
+                  type: boolean
+      responses:
+        "204":
+          description: Saved.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          description: "`not_found`: the account does not list this machine."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/push-devices/{installId}:
     parameters:
       - $ref: "#/components/parameters/PushInstallId"
@@ -10329,6 +10383,9 @@ components:
         updatedAt:
           type: string
           format: date-time
+        cloudSessions:
+          type: boolean
+          description: Whether the account's own Cloud sessions may start work on this machine (`ao spawn --host`); absent means false.
     RemoteHostList:
       type: object
       additionalProperties: false
@@ -15788,6 +15845,22 @@ components:
         sandboxProviderConnectionId:
           type: string
           format: uuid
+        host:
+          type: string
+          maxLength: 120
+          description: >-
+            Starts the worker on one of the session creator's linked machines
+            instead, by id or name (`ao spawn --host`), in that machine's
+            project for this project's repository. Refused with 403
+            HOST_REFUSED, naming the rule, unless the session was started by
+            its creator (not by an automation, a bot or a service key) in a
+            project shared with no one else, the machine's cloudSessions is on,
+            every service key that has messaged the session can itself start
+            sessions on the machine, and the machine has exactly one project
+            for the repository; 503
+            HOST_OFFLINE when the machine is offline. The created session is
+            the machine's: it carries id, displayName, status, kind, harness,
+            projectId and branch.
         branch:
           type: string
           minLength: 1
