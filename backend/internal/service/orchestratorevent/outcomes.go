@@ -399,6 +399,10 @@ func (o *Outcomes) Done(ctx context.Context, sessionID domain.SessionID, in doma
 	if err := in.Validate(); err != nil {
 		return WakeResult{}, apierr.Invalid("INVALID_WAKE_OUTCOME", invalidOutcomeText(in), nil)
 	}
+	if in.Outcome == domain.WakeOutcomeTell && domain.TellTooLong(in.Message) {
+		return WakeResult{}, apierr.Invalid("TELL_TOO_LONG", fmt.Sprintf("A tell is one short line of at most two sentences and %d characters: what is ready or what you need, with a link. "+
+			"Leave out what the worker did and how; the link has the details. Shorten it and run ao wake done again.", domain.MaxTellCharacters), nil)
+	}
 	wake := o.take(sessionID, in.WakeKey)
 	if wake == nil {
 		wake = &openWake{Key: cmp.Or(in.WakeKey, o.d.NewKey()), ProjectID: caller.ProjectID, SessionID: sessionID, StartedAt: o.d.Now().UTC()}

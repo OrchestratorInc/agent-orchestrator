@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -19,8 +20,8 @@ const (
 	MaxReportsDays          = 90
 	// TellQuietWindow holds a tell while the user has just sent a message.
 	TellQuietWindow = 60 * time.Second
-	// MaxTellCharacters is how long a tell may be before the rest goes to its detail.
-	MaxTellCharacters = 300
+	// MaxTellCharacters is the longest tell: one notification-sized line.
+	MaxTellCharacters = 240
 	// MaxWakeMessageCharacters bounds the message of ao wake done.
 	MaxWakeMessageCharacters = 4000
 )
@@ -209,6 +210,14 @@ type OrchestratorMessage struct {
 	WakeKey        string                  `json:"wakeKey,omitempty"`
 	NotificationID string                  `json:"notificationId,omitempty"`
 }
+
+// TellTooLong reports a tell longer than two sentences or MaxTellCharacters of visible text; link targets do not count.
+func TellTooLong(message string) bool {
+	_, rest := SplitTell(markdownLinkTarget.ReplaceAllString(message, "]"))
+	return rest != ""
+}
+
+var markdownLinkTarget = regexp.MustCompile(`\]\([^)\s]*\)`)
 
 // SplitTell keeps the first two sentences, up to MaxTellCharacters, as the tell and returns the rest as detail.
 func SplitTell(message string) (string, string) {

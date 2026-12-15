@@ -321,11 +321,15 @@ func TestTellGuardrails(t *testing.T) {
 			t.Fatalf("tell while paused = %+v", res)
 		}
 	})
-	t.Run("long tell keeps the rest as detail", func(t *testing.T) {
+	t.Run("a long tell is refused so the orchestrator shortens it", func(t *testing.T) {
 		r := newOutcomeRig(t)
-		r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "B is blocked. I recommend Postgres. Details: the schema needs JSON columns and we already run it."})
-		if r.notes[0].Title != "B is blocked. I recommend Postgres." || !strings.HasPrefix(r.notes[0].Body, "Details:") || r.shown[0].Detail == "" {
-			t.Fatalf("split = %+v / %+v", r.notes[0], r.shown[0])
+		_, err := r.o.Done(r.ctx, r.orchestratorID(), domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x",
+			Message: "B is blocked. I recommend Postgres. Details: the schema needs JSON columns and we already run it."})
+		if err == nil || !strings.Contains(err.Error(), "one short line") || len(r.notes) != 0 {
+			t.Fatalf("long tell = %v, notes %+v", err, r.notes)
+		}
+		if res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "B is blocked. I recommend Postgres; OK?"}); res.NotificationID == "" {
+			t.Fatalf("short tell = %+v", res)
 		}
 	})
 }
