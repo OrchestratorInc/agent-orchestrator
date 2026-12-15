@@ -338,7 +338,7 @@ describe("CloudSessionStartupError", () => {
 		mount({ phase: "failed", code: "workspace_create_failed", message: "AO couldn't create this session's workspace (the sandbox provider timed out). Try again shortly.", at: "2026-11-29T00:00:00Z" });
 
 		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-		expect(await screen.findByText("AO Cloud didn't answer in time. Try again.")).toBeInTheDocument();
+		expect(await screen.findByText("Orchestrator Cloud didn't answer in time. Try again.")).toBeInTheDocument();
 		expect(retrySessionStartup).toHaveBeenCalledWith("org-1", "sess-1");
 
 		retrySessionStartup.mockResolvedValue({ session: { id: "sess-1" } });

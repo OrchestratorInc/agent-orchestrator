@@ -26,7 +26,7 @@ ao automation create --project <id> --name <name> --prompt <text> (--rrule <rule
 
 | Flag | Meaning | Default / Required |
 |---|---|---|
-| `--project string` | Project id that owns the automation | Required |
+| `-p, --project string` | Project id that owns the automation | Required |
 | `--name string` | Display name | Required |
 | `--prompt string` | Session task prompt | Required |
 | `--rrule string` | RFC 5545 recurrence rule | One of `--rrule`, `--cron`, `--when-called` |
@@ -74,7 +74,7 @@ ao automation list [flags]
 
 | Flag | Meaning | Default / Required |
 |---|---|---|
-| `--project string` | Filter by project id | - |
+| `-p, --project string` | Filter by project id | - |
 | `--enabled bool` | Filter by enabled state when present | - |
 | `--json` | Print JSON | - |
 
@@ -138,6 +138,19 @@ ao automation rm <id> [--yes]
 ```
 
 Without `--yes`, type the automation id when prompted to confirm.
+
+---
+
+### ao automation run
+
+Start one run of a scheduled automation now, without waiting for its schedule. Prints the new run's id.
+
+**Syntax:**
+```text
+ao automation run <id> [--json]
+```
+
+The run starts on the scheduler's next pass. It runs even while the automation is turned off, and it does not turn the automation on or change its schedule or next run. It is a manual start, so a paused launch configuration does not refuse it and its failure does not count toward that pause. It is refused with `AUTOMATION_RUN_IN_PROGRESS` (409) while the automation has a run waiting, starting or running; the error names that run. Automations that run when called cannot be run now, because their prompt is filled from each call.
 
 ---
 

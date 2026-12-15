@@ -9,9 +9,11 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
-const botListJSON = `{"bots":[{"id":"bot-1","name":"Ship","color":"violet","objective":"Keep main green",
+const botListJSON = `{"bots":[{"id":"bot-1","name":"Ship","color":"violet",
   "settings":{"version":1,"orchestrator":{"agent":"claude-code"},"worker":{"agent":"codex"},"role":"orchestrator"},
   "runtime":"local","homeSessionId":"home-1",
   "repos":[{"id":"r1","name":"web","path":"/src/web","defaultBranch":"main"},{"id":"r2","name":"api","path":"/src/api"}],
@@ -61,17 +63,18 @@ func TestBotCreatePostsDefinitionWithAbsoluteRepoPaths(t *testing.T) {
 	})
 
 	out, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
-		"bot", "create", "Ship", "--color", "violet", "--objective", "Keep main green",
+		"bot", "create", "Ship", "--color", "violet",
 		"--repo", "/src/web", "--repo", "rel/api", "--agent", "claude", "--worker-agent", "codex")
 	if err != nil {
 		t.Fatalf("create: %v stderr=%s", err, stderr)
 	}
+	absWeb, _ := filepath.Abs("/src/web")
 	relAPI, _ := filepath.Abs("rel/api")
-	if body.Name != "Ship" || body.Color != "violet" || body.Objective != "Keep main green" {
+	if body.Name != "Ship" || body.Color != "violet" {
 		t.Fatalf("body = %+v", body)
 	}
-	if len(body.Repos) != 2 || body.Repos[0].Path != "/src/web" || body.Repos[1].Path != relAPI {
-		t.Fatalf("repos = %+v, want /src/web and %s", body.Repos, relAPI)
+	if len(body.Repos) != 2 || body.Repos[0].Path != absWeb || body.Repos[1].Path != relAPI {
+		t.Fatalf("repos = %+v, want %s and %s", body.Repos, absWeb, relAPI)
 	}
 	if body.Settings == nil || body.Settings.Orchestrator.Agent != "claude-code" || body.Settings.Worker.Agent != "codex" {
 		t.Fatalf("settings = %+v", body.Settings)
@@ -177,7 +180,7 @@ func TestBotShowFindsBotByName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("show: %v", err)
 	}
-	for _, want := range []string{"bot-1", "Keep main green", "home-1", "claude-code", "codex", "web", "/src/web", "main", "api"} {
+	for _, want := range []string{"bot-1", "home-1", "claude-code", "codex", "web", "/src/web", "main", "api"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("show output lacks %q: %s", want, out)
 		}
@@ -215,68 +218,50 @@ func TestBotDeleteConfirmsUnlessYes(t *testing.T) {
 	}
 }
 
-func TestSpawnRepoStartsBotWorkerWithoutProject(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "home-1")
-	t.Setenv("AO_PROJECT_ID", "")
-	var requests []string
-	var req spawnRequest
-	botDaemon(t, &requests, func(w http.ResponseWriter, r *http.Request) bool {
-		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/sessions" {
-			return false
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			t.Errorf("decode: %v", err)
-		}
-		_, _ = io.WriteString(w, `{"session":{"id":"w-1","status":"working","displayName":"Fix login"}}`)
-		return true
-	})
-
-	out, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
-		"spawn", "--repo", "web", "--repo", " api ", "--name", "Fix login", "--prompt", "Fix the login bug")
-	if err != nil {
-		t.Fatalf("spawn --repo: %v stderr=%s", err, stderr)
-	}
-	if want := []string{"POST /api/v1/sessions"}; !reflect.DeepEqual(requests, want) {
-		t.Fatalf("requests = %v, want %v", requests, want)
-	}
-	if req.ParentSessionID != "home-1" || !reflect.DeepEqual(req.Repos, []string{"web", "api"}) || req.Kind != "worker" ||
-		req.ProjectID != "" || req.Harness != "" || req.Async || req.Prompt != "Fix the login bug" {
-		t.Fatalf("spawn request = %#v", req)
-	}
-	if !strings.Contains(out, "spawned session w-1") {
-		t.Fatalf("output = %q", out)
-	}
-}
-
-func TestSpawnRepoUsageErrors(t *testing.T) {
+// --repo was removed: a bot's worker always gets every repo. It is a usage
+// error everywhere, before any request, and says what to do instead.
+func TestSpawnRepoIsRemoved(t *testing.T) {
 	t.Setenv("AO_PROJECT_ID", "")
 	cases := []struct {
 		name    string
 		session string
+		bot     string
 		args    []string
-		want    string
 	}{
-		{"outside a session", "", []string{"--repo", "web"}, "--repo works only inside a bot's session"},
-		{"blank repo", "home-1", []string{"--repo", " "}, "--repo needs a repo name"},
-		{"with project", "home-1", []string{"--repo", "web", "--project", "demo"}, "--repo cannot be used with --project or --standalone"},
-		{"with standalone", "home-1", []string{"--repo", "web", "--standalone", "--agent", "codex"}, "--repo cannot be used with --project or --standalone"},
-		{"orchestrator", "home-1", []string{"--repo", "web", "--kind", "orchestrator"}, "--repo starts worker sessions only"},
-		{"with branch", "home-1", []string{"--repo", "web", "--branch", "feat/x"}, "--repo does not support --branch, --issue or --claim-pr"},
+		{"inside a bot's session", "home-1", "bot-1", []string{"--repo", "web"}},
+		{"several repos", "home-1", "bot-1", []string{"--repo", "web", "--repo", "api"}},
+		{"outside a session", "", "", []string{"--repo", "web"}},
+		{"with project", "home-1", "bot-1", []string{"--repo", "web", "--project", "demo"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AO_SESSION_ID", tc.session)
+			t.Setenv(sessionenv.EnvBotID, tc.bot)
 			var requests []string
 			botDaemon(t, &requests, nil)
 			args := append([]string{"spawn", "--name", "w"}, tc.args...)
 			_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
-			if err == nil || ExitCode(err) != 2 || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("err = %v exit=%d, want usage error containing %q", err, ExitCode(err), tc.want)
+			if err == nil || ExitCode(err) != 2 || !strings.Contains(err.Error(), "--repo was removed") ||
+				!strings.Contains(err.Error(), "every one of the bot's repos") {
+				t.Fatalf("err = %v exit=%d, want the --repo removed usage error", err, ExitCode(err))
 			}
 			if len(requests) != 0 {
 				t.Fatalf("requests = %v, want none", requests)
 			}
 		})
+	}
+}
+
+func TestBotCreateObjectiveIsRemoved(t *testing.T) {
+	var requests []string
+	botDaemon(t, &requests, nil)
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"bot", "create", "Ship", "--agent", "codex", "--objective", "Keep main green")
+	if err == nil || ExitCode(err) != 2 || !strings.Contains(err.Error(), "unknown flag: --objective") {
+		t.Fatalf("err = %v exit=%d, want unknown flag --objective", err, ExitCode(err))
+	}
+	if len(requests) != 0 {
+		t.Fatalf("requests = %v, want none", requests)
 	}
 }
 
@@ -368,5 +353,52 @@ func TestBotCreateSendsNoRole(t *testing.T) {
 	// Every bot is an orchestrator; the daemon fills the role in.
 	if _, ok := raw["settings"]["role"]; ok {
 		t.Fatalf("settings = %v, want no role sent", raw["settings"])
+	}
+}
+
+func TestBotObjectiveShowsSetsAndResets(t *testing.T) {
+	var requests []string
+	var bodies []string
+	botDaemon(t, &requests, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodPut || r.URL.Path != "/api/v1/bots/bot-1/objective" {
+			return false
+		}
+		var req struct {
+			Objective string `json:"objective"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		bodies = append(bodies, req.Objective)
+		effective := req.Objective
+		if effective == "" {
+			effective = "The default"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"bot": map[string]any{"id": "bot-1", "name": "Ship", "objective": effective, "settings": map[string]any{"objective": req.Objective}}})
+		return true
+	})
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	out, _, err := executeCLI(t, deps, "bot", "objective", "Ship", "--set", "Keep main green")
+	if err != nil || strings.TrimSpace(out) != "Keep main green" {
+		t.Fatalf("set: out=%q err=%v", out, err)
+	}
+	out, _, err = executeCLI(t, deps, "bot", "objective", "bot-1", "--default", "--json")
+	if err != nil || !strings.Contains(out, `"default": true`) || !strings.Contains(out, "The default") {
+		t.Fatalf("reset: out=%q err=%v", out, err)
+	}
+	if want := []string{"Keep main green", ""}; !reflect.DeepEqual(bodies, want) {
+		t.Fatalf("PUT bodies = %q, want %q", bodies, want)
+	}
+
+	requests = nil
+	for _, args := range [][]string{
+		{"bot", "objective", "Ship", "--set", "x", "--default"},
+		{"bot", "objective", "Ship", "--set", "  "},
+	} {
+		if _, _, err := executeCLI(t, deps, args...); err == nil || ExitCode(err) != 2 {
+			t.Fatalf("%v: err=%v exit=%d, want a usage error", args, err, ExitCode(err))
+		}
+	}
+	if len(requests) != 0 {
+		t.Fatalf("usage errors reached the daemon: %v", requests)
 	}
 }

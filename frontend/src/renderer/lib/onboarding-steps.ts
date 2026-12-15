@@ -5,8 +5,10 @@
  * without noting it in docs/telemetry.md ("Desktop onboarding funnel").
  *
  * - dependencies: the blocking startup dialog for git, tmux or a coding agent
- * - welcome: the first page and its three-part story (the last part is CI/CD)
- * - sign_in: the optional AO Cloud account page
+ * - welcome: the first page and its story (not sent since the welcome page
+ *   was removed; the flow opens on tools, or the first page with something to do)
+ * - sign_in: the optional AO Cloud account page (the last page since the
+ *   welcome page was removed)
  * - tools: Your tools, the GitHub CLI and the coding agents
  * - github_auth: signing the GitHub CLI in, on Your tools
  * - import_chats: importing earlier chats (not reachable since #7767)
@@ -17,6 +19,8 @@
  * - work_defaults: what new projects start with (their agent, and how agents
  *   finish their work), the last page
  *   (appended, so its index comes after the steps that follow it in the flow)
+ * - intro_chat: the chat-first onboarding test's chat, between the last page
+ *   and the first project (docs/onboarding.md; appended, index 11)
  */
 export const ONBOARDING_STEPS = [
 	"dependencies",
@@ -30,6 +34,7 @@ export const ONBOARDING_STEPS = [
 	"first_task",
 	"finish",
 	"work_defaults",
+	"intro_chat",
 ] as const;
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 

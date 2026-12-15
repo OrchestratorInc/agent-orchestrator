@@ -65,7 +65,7 @@ export function DeviceEnvToggle({ checked, disabled, onChange, className }: {
 	// click), not as text on the page. The ⓘ sits outside the <label> so
 	// clicking it never toggles the box.
 	return <div className={cn("flex min-w-0 items-center gap-1", className)}>
-		<label className="flex w-fit cursor-pointer items-center gap-2 has-disabled:cursor-default">
+		<label className="flex w-fit items-center gap-2">
 			<Checkbox checked={checked} disabled={disabled} onCheckedChange={(next) => onChange(next === true)} />
 			<span className="text-control leading-5 text-settings-label">{t("settings.apiKeys.device")}</span>
 		</label>
@@ -76,7 +76,7 @@ export function DeviceEnvToggle({ checked, disabled, onChange, className }: {
 					<Button type="button" size="icon-xs" variant="quiet" className="-my-1" aria-label={hint}
 						onPointerDown={(event) => event.preventDefault()}
 						onClick={(event) => { event.preventDefault(); setHintOpen(true); }}>
-						<Info className="size-3.5" aria-hidden="true" />
+						<Info className="size-icon-sm" aria-hidden="true" />
 					</Button>
 				</TooltipTrigger>
 				<TooltipContent className="max-w-72">{hint}</TooltipContent>
@@ -88,7 +88,7 @@ export function DeviceEnvToggle({ checked, disabled, onChange, className }: {
 /** A consequence the user should read before saving, such as billing. */
 export function KeyWarning({ children, className }: { children: ReactNode; className?: string }) {
 	return <p className={cn("flex items-start gap-1.5 text-xs leading-4 text-settings-label", className)}>
-		<TriangleAlert className="mt-px size-3.5 shrink-0 text-warning" aria-hidden="true" />
+		<TriangleAlert className="mt-px size-icon-sm shrink-0 text-warning" aria-hidden="true" />
 		<span>{children}</span>
 	</p>;
 }

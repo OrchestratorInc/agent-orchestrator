@@ -14,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 type fakeEventSource struct {
@@ -140,6 +141,71 @@ func TestEventsStreamForwardsReviewRunCDC(t *testing.T) {
 	events := readSSEEventTypes(t, resp.Body, 2)
 	if got, want := strings.Join(events, ","), "review_run_created,review_run_updated"; got != want {
 		t.Fatalf("event types = %s, want %s", got, want)
+	}
+}
+
+func TestTaskChangeDoesNotAdvanceEventCursor(t *testing.T) {
+	live := &fakeEventSubscriber{}
+	changes := make(chan domain.SessionID, 1)
+	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
+		CDC: &fakeEventSource{live: live}, Events: live,
+		TaskChanges: func() (<-chan domain.SessionID, func()) { return changes, func() {} },
+	}, ControlDeps{})
+	ts := httptest.NewServer(router)
+	defer ts.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	scanner := bufio.NewScanner(resp.Body)
+	changes <- "chat"
+	var frame []string
+	for scanner.Scan() {
+		if scanner.Text() != "" {
+			frame = append(frame, scanner.Text())
+			continue
+		}
+		if strings.Contains(strings.Join(frame, " "), "background_tasks_changed") {
+			if got := strings.Join(frame, "\n"); got != "event: background_tasks_changed\ndata: \"chat\"" {
+				t.Fatal(got)
+			}
+			return
+		}
+		frame = nil
+	}
+	t.Fatalf("missing task change: %v", scanner.Err())
+}
+
+func TestClosedTaskChangesEndTheStream(t *testing.T) {
+	live := &fakeEventSubscriber{}
+	changes := make(chan domain.SessionID)
+	close(changes)
+	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
+		CDC: &fakeEventSource{live: live}, Events: live,
+		TaskChanges: func() (<-chan domain.SessionID, func()) { return changes, func() {} },
+	}, ControlDeps{})
+	ts := httptest.NewServer(router)
+	defer ts.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if _, err := io.ReadAll(resp.Body); err != nil {
+		t.Fatalf("stream did not end: %v", err)
 	}
 }
 

@@ -155,7 +155,7 @@ describe("a cloud session's artifacts backend", () => {
 	it("shows the public link of a file its creator published, for the version on the link", async () => {
 		const sha = (digit: string) => digit.repeat(64);
 		const listArtifactShares = vi.fn(async () => ({ limit: 5, used: 3, shares: [
-			{ id: "l1", name: "report.html", sha256: sha("a"), contentUrl: "https://l1.orchestratorusercontent.com/", viewerUrl: "https://orchestrator.inc/artifact/l1" },
+			{ id: "l1", name: "report.html", sha256: sha("a"), contentUrl: "https://l1.orchestratorusercontent.com/", viewerUrl: "https://orchestrator.inc/artifact/l1", access: "restricted" as const },
 			{ id: "l2", name: "notes.md", sha256: sha("b"), contentUrl: "https://l2.orchestratorusercontent.com/" },
 			{ id: "l3", name: "old.md", sha256: sha("c"), contentUrl: "https://l3.orchestratorusercontent.com/", revokedAt: "2026-11-09T10:00:00Z" },
 			{ id: "l4", name: "changed.md", sha256: sha("d"), contentUrl: "https://l4.orchestratorusercontent.com/" },
@@ -174,10 +174,34 @@ describe("a cloud session's artifacts backend", () => {
 			"old.md": undefined,
 			"changed.md": undefined,
 		});
+		// Who each opens for; a link with no access stated opens for anyone.
+		const access = Object.fromEntries((await backend(client({ listSessionArtifacts, listArtifactShares })).list("s1")).filter((file) => file.shareUrl).map((file) => [file.path, file.shareAccess]));
+		expect(access).toEqual({ "out/report.html": "restricted", "notes.md": "anyone" });
 		// Only the session's creator publishes its files, so nobody else's list asks.
 		listArtifactShares.mockClear();
 		expect((await backend(client({ listSessionArtifacts, listArtifactShares }), false).list("s1")).every((file) => !file.shareUrl)).toBe(true);
 		expect(listArtifactShares).not.toHaveBeenCalled();
+	});
+
+	// A link found by its version (one the desktop published) or one this phone
+	// published stays the file's after the file changes, so Republish can update it.
+	it("keeps a file's link once the file changes, for a link it found or published", async () => {
+		const sha = (digit: string) => digit.repeat(64);
+		const files = (versions: Record<string, string>) => vi.fn(async () => ({ artifacts: Object.entries(versions).map(([path, digest]) => ({ path, name: path, kind: "markdown", size: 3, sha256: digest, updatedAt: "2026-12-08T10:00:00Z" })) }));
+		const shares = vi.fn(async () => ({ limit: 5, used: 1, shares: [
+			{ id: "d1", name: "desk.md", sha256: sha("a"), contentUrl: "https://d1.orchestratorusercontent.com/", viewerUrl: "https://orchestrator.inc/artifact/d1" },
+		] }));
+		const cloudFiles = (cloud: CloudClient) => cloudArtifactsBackend({ client: cloud, orgId: "org", sessionId: "keep-links", root: ROOT, canChange: true, renew: () => {} });
+		const linkOf = async (versions: Record<string, string>) => (await cloudFiles(client({ listSessionArtifacts: files(versions), listArtifactShares: shares })).list("keep-links")).find((file) => file.path === "desk.md")?.shareUrl;
+
+		// Unchanged: found by its version, and remembered.
+		expect(await linkOf({ "desk.md": sha("a") })).toBe("https://orchestrator.inc/artifact/d1");
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		// Committed again: still its link, though the link serves the older version.
+		expect(await linkOf({ "desk.md": sha("b") })).toBe("https://orchestrator.inc/artifact/d1");
+		// Another session's file of the same name and a new version is not.
+		const other = cloudArtifactsBackend({ client: client({ listSessionArtifacts: files({ "desk.md": sha("b") }), listArtifactShares: shares }), orgId: "org", sessionId: "elsewhere", root: ROOT, canChange: true, renew: () => {} });
+		expect((await other.list("elsewhere"))[0]?.shareUrl).toBeUndefined();
 	});
 
 	it("still lists the files when the links can't be read (a control plane without share links answers 404)", async () => {

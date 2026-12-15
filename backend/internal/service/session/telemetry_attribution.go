@@ -16,11 +16,14 @@ type createdByStore interface {
 
 // spawnCreatedBy says who caused this spawn. Only daemon-side facts count: an
 // explicit unattended source, a schedule occurrence, or the AO session that ran
-// `ao spawn` (validated against the store, never trusted from the caller).
+// `ao spawn` (validated against the store, never trusted from the caller). A
+// person who ran an automation now (ManualStart) caused its run, so it is user.
 func (s *Service) spawnCreatedBy(ctx context.Context, cfg ports.SpawnConfig) domain.SessionCreator {
 	switch {
 	case cfg.CreatedBy.Valid():
 		return cfg.CreatedBy
+	case cfg.ManualStart:
+		return domain.SessionCreatedByUser
 	case cfg.AutomationRunID != nil:
 		return domain.SessionCreatedByScheduled
 	case cfg.ParentSessionID != "":

@@ -169,7 +169,7 @@ export function GitHubLoginActions({ login }: { login: GitHubLogin }) {
 					disabled={login.checkPending}
 					onClick={() => void login.checkAgain()}
 				>
-					<RefreshCw className={cn("size-icon-md", login.checkPending && "animate-spin")} aria-hidden="true" />
+					<RefreshCw className={cn("size-icon-sm", login.checkPending && "animate-spin")} aria-hidden="true" />
 				</Button>
 			)}
 			<Button
@@ -209,7 +209,7 @@ export function GitHubLoginTerminal({ login }: { login: GitHubLogin }) {
 							</p>
 						</div>
 						<Button type="button" size="icon-sm" variant="quiet" aria-label={t("common.close")} className="!size-7 shrink-0" onClick={login.close}>
-							<X className="size-4" aria-hidden="true" />
+							<X className="size-icon-md" aria-hidden="true" />
 						</Button>
 					</div>
 					<div className="h-[240px] min-h-0">

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ChatFileReference } from "../../shared/chat-file-reference";
 import { cloudFileAnnotationOpen, fileAnnotationRange } from "./file-annotation-open";

@@ -1,5 +1,6 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import { fetchCloudArtifact, MAX_CLOUD_ARTIFACT_BYTES, registerCloudArtifactIpc } from "./cloud-artifact-ipc";
+import { fetchCloudArtifact, fetchSharedArtifact, MAX_CLOUD_ARTIFACT_BYTES, readLimitedBody, registerCloudArtifactIpc, sharedArtifactRawUrl } from "./cloud-artifact-ipc";
 
 const FILE_URL = "https://cp.test/api/cloud/v1/artifact-files/token/report.pdf?v=1";
 
@@ -33,6 +34,70 @@ describe("fetchCloudArtifact", () => {
 		registerCloudArtifactIpc({ ipcMain: { handle: vi.fn((channel: string, handler: (event: unknown, ...args: unknown[]) => unknown) => registered.set(channel, handler)) } });
 		const source = session(new Response(new Uint8Array([1])));
 		await expect(registered.get("cloudArtifact:fetch")?.({ sender: { session: source } }, FILE_URL)).resolves.toEqual(new Uint8Array([1]));
+	});
+});
+
+describe("sharedArtifactRawUrl", () => {
+	it("reads a link's root at /raw, keeping its view token", () => {
+		expect(sharedArtifactRawUrl("https://abc.share.example.com/?vt=tok")).toBe("https://abc.share.example.com/raw?vt=tok");
+		expect(sharedArtifactRawUrl("https://abc.share.example.com/")).toBe("https://abc.share.example.com/raw");
+		expect(sharedArtifactRawUrl("http://abc.localhost:8080/")).toBe("http://abc.localhost:8080/raw");
+	});
+
+	it("refuses anything but a link's root", () => {
+		for (const url of [
+			"not a url",
+			"file:///etc/passwd",
+			"https://abc.share.example.com/other",
+			"https://abc.share.example.com/raw",
+			"https://abc.share.example.com/?vt=a&x=1",
+			"https://abc.share.example.com/?x=1",
+			"https://user:pw@abc.share.example.com/",
+			"https://abc.share.example.com/#frag",
+		]) {
+			expect(() => sharedArtifactRawUrl(url), url).toThrow();
+		}
+	});
+});
+
+describe("fetchSharedArtifact", () => {
+	const view = vi.fn(async () => ({ contentUrl: "https://abc.share.example.com/?vt=t", name: "q4.html", contentType: "text/html" }));
+
+	it("views the link itself and reads the raw file through the session", async () => {
+		const fetch = vi.fn(async () => new Response(new Uint8Array([7])));
+		await expect(fetchSharedArtifact({ fetch } as never, "link_1", view)).resolves.toEqual({ bytes: new Uint8Array([7]), name: "q4.html", contentType: "text/html" });
+		expect(view).toHaveBeenCalledWith("link_1");
+		expect(fetch).toHaveBeenCalledWith("https://abc.share.example.com/raw?vt=t", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+	});
+
+	it("refuses a malformed link id without asking anyone", async () => {
+		const fetch = vi.fn();
+		view.mockClear();
+		for (const linkId of ["", "../x", "a/b", "https://evil.example.com/", "x".repeat(200)]) {
+			await expect(fetchSharedArtifact({ fetch } as never, linkId, view), linkId).rejects.toThrow("Invalid shared artifact link");
+		}
+		expect(view).not.toHaveBeenCalled();
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it("refuses a failed read and a view whose URL is not a link root", async () => {
+		await expect(fetchSharedArtifact({ fetch: async () => new Response("", { status: 403 }) } as never, "l1", view)).rejects.toThrow("403");
+		const odd = vi.fn(async () => ({ contentUrl: "https://abc.share.example.com/other", name: "", contentType: "" }));
+		await expect(fetchSharedArtifact({ fetch: vi.fn() } as never, "l1", odd)).rejects.toThrow();
+	});
+
+	it("stops reading a body without a length once it passes the limit", async () => {
+		let pulled = 0;
+		const body = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				pulled += 1;
+				controller.enqueue(new Uint8Array(4));
+			},
+		});
+		await expect(readLimitedBody(new Response(body), 10)).rejects.toThrow("too large");
+		expect(pulled).toBeLessThan(10);
+		await expect(readLimitedBody(new Response(new Uint8Array(4), { headers: { "content-length": "99" } }), 10)).rejects.toThrow("too large");
+		await expect(readLimitedBody(new Response(new Uint8Array([1, 2])), 10)).resolves.toEqual(new Uint8Array([1, 2]));
 	});
 });
 

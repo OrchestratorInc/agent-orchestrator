@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { deviceStreamRoutes, encodeButton, encodeTouch, normalizedPoint } from "./device-input";
 
@@ -29,19 +30,19 @@ describe("device input", () => {
 
 	it("builds the daemon's stream routes for the leased device", () => {
 		expect(deviceStreamRoutes("http://127.0.0.1:3001", "ao-1", "ios", "UDID-1")).toEqual({
-			frames: "http://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/UDID-1/stream.mjpeg?repeat=0",
+			frames: "http://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/UDID-1/stream.mjpeg?repeat=0&platform=ios",
 			video: null,
-			input: "ws://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/ws?device=UDID-1",
+			input: "ws://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/ws?device=UDID-1&platform=ios",
 		});
 		// Android frames are the daemon's screenshot route: the hub's own is POST-only.
 		expect(deviceStreamRoutes("http://127.0.0.1:3001", "ao-1", "android", "emulator-5554").video).toBe(
-			"ws://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-emu/ws?device=emulator-5554&frame-meta=1",
+			"ws://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-emu/ws?device=emulator-5554&frame-meta=1&platform=android",
 		);
 		expect(deviceStreamRoutes("http://127.0.0.1:3001", "ao-1", "android", "emulator-5554").frames).toBe(
-			"http://127.0.0.1:3001/api/v1/sessions/ao-1/device/screenshot",
+			"http://127.0.0.1:3001/api/v1/sessions/ao-1/device/screenshot?platform=android",
 		);
 		expect(deviceStreamRoutes("http://127.0.0.1:3001", "ao-1", "android", "emulator-5554").input).toBe(
-			"ws://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-emu/ws?device=emulator-5554&video=0",
+			"ws://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-emu/ws?device=emulator-5554&video=0&platform=android",
 		);
 	});
 });

@@ -21,7 +21,10 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 	if m.isBotSession(rec) {
 		return m.checkBotSessionHealth(ctx, rec)
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	if rec.BorrowsWorkspace() {
+		return m.checkSubagentHealth(ctx, rec)
+	}
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
 	}
@@ -41,7 +44,7 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 		if m.chat == nil {
-			return ports.ErrChatUnsupported
+			return errors.WithStack(ports.ErrChatUnsupported)
 		}
 		if m.chat.HasLiveChatController(rec.ID) {
 			return nil
@@ -56,6 +59,13 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 		}
 		return err
 	}
+	return m.checkTerminalHealth(ctx, rec)
+}
+
+// checkTerminalHealth observes a Terminal UI session's runtime at startup,
+// for project and bot sessions alike: a live one is kept as it is, a gone one
+// is recorded stopped and resumable.
+func (m *Manager) checkTerminalHealth(ctx context.Context, rec domain.SessionRecord) error {
 	handle := runtimeHandle(rec.Metadata)
 	if handle.ID == "" {
 		return m.recordTerminalStoppedAtStartup(ctx, rec)

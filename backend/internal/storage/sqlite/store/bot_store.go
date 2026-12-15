@@ -4,12 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
@@ -21,7 +20,7 @@ import (
 func (s *Store) InsertBot(ctx context.Context, bot domain.Bot, repos []domain.BotRepo) error {
 	if bot.HomeSessionID != "" {
 		// No session can belong to a bot that does not exist yet.
-		return fmt.Errorf("insert bot %s with home session %s: %w", bot.ID, bot.HomeSessionID, domain.ErrBotSessionNotOwned)
+		return errors.Errorf("insert bot %s with home session %s: %w", bot.ID, bot.HomeSessionID, domain.ErrBotSessionNotOwned)
 	}
 	settings, err := marshalBotSettings(bot.Settings)
 	if err != nil {
@@ -48,7 +47,6 @@ func (s *Store) InsertBot(ctx context.Context, bot domain.Bot, repos []domain.Bo
 		OwnerID:   ownerID,
 		Name:      bot.Name,
 		Color:     bot.Color,
-		Objective: bot.Objective,
 		Settings:  settings,
 		Runtime:   runtime,
 		CreatedAt: bot.CreatedAt,
@@ -57,7 +55,7 @@ func (s *Store) InsertBot(ctx context.Context, bot domain.Bot, repos []domain.Bo
 		if isSQLiteUnique(err) {
 			return domain.ErrBotNameExists
 		}
-		return fmt.Errorf("insert bot %s: %w", bot.ID, err)
+		return errors.Errorf("insert bot %s: %w", bot.ID, err)
 	}
 	for _, repo := range repos {
 		repo.BotID = bot.ID
@@ -75,7 +73,7 @@ func (s *Store) GetBot(ctx context.Context, id domain.BotID) (domain.Bot, bool, 
 		return domain.Bot{}, false, nil
 	}
 	if err != nil {
-		return domain.Bot{}, false, fmt.Errorf("select bot %s: %w", id, err)
+		return domain.Bot{}, false, errors.Errorf("select bot %s: %w", id, err)
 	}
 	bot, err := botFromGen(row)
 	if err != nil {
@@ -88,7 +86,7 @@ func (s *Store) GetBot(ctx context.Context, id domain.BotID) (domain.Bot, bool, 
 func (s *Store) ListBots(ctx context.Context, ownerID string) ([]domain.Bot, error) {
 	rows, err := s.qr.ListBotsByOwner(ctx, ownerID)
 	if err != nil {
-		return nil, fmt.Errorf("list bots for %s: %w", ownerID, err)
+		return nil, errors.Errorf("list bots for %s: %w", ownerID, err)
 	}
 	out := make([]domain.Bot, 0, len(rows))
 	for _, row := range rows {
@@ -101,7 +99,7 @@ func (s *Store) ListBots(ctx context.Context, ownerID string) ([]domain.Bot, err
 	return out, nil
 }
 
-// UpdateBot replaces a bot's definition: name, color, objective and settings.
+// UpdateBot replaces a bot's definition: name, color and settings.
 // It reports whether the bot existed, and domain.ErrBotNameExists when a
 // rename collides with another live bot of the same owner.
 func (s *Store) UpdateBot(ctx context.Context, bot domain.Bot) (bool, error) {
@@ -114,7 +112,6 @@ func (s *Store) UpdateBot(ctx context.Context, bot domain.Bot) (bool, error) {
 	affected, err := s.qw.UpdateBotDefinition(ctx, gen.UpdateBotDefinitionParams{
 		Name:      bot.Name,
 		Color:     bot.Color,
-		Objective: bot.Objective,
 		Settings:  settings,
 		UpdatedAt: bot.UpdatedAt,
 		ID:        bot.ID,
@@ -123,7 +120,7 @@ func (s *Store) UpdateBot(ctx context.Context, bot domain.Bot) (bool, error) {
 		if isSQLiteUnique(err) {
 			return false, domain.ErrBotNameExists
 		}
-		return false, fmt.Errorf("update bot %s: %w", bot.ID, err)
+		return false, errors.Errorf("update bot %s: %w", bot.ID, err)
 	}
 	return affected > 0, nil
 }
@@ -136,16 +133,16 @@ func (s *Store) SetBotHomeSession(ctx context.Context, id domain.BotID, sessionI
 	if sessionID != "" {
 		owner, err := s.qw.GetSessionBot(ctx, sessionID)
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("set bot %s home session %s: %w", id, sessionID, ports.ErrSessionNotFound)
+			return errors.Errorf("set bot %s home session %s: %w", id, sessionID, ports.ErrSessionNotFound)
 		}
 		if err != nil {
-			return fmt.Errorf("set bot %s home session %s: %w", id, sessionID, err)
+			return errors.Errorf("set bot %s home session %s: %w", id, sessionID, err)
 		}
 		if owner == nil || *owner != id {
 			if _, err := s.qw.GetBot(ctx, id); errors.Is(err, sql.ErrNoRows) {
 				return domain.ErrBotNotFound
 			}
-			return fmt.Errorf("set bot %s home session %s: %w", id, sessionID, domain.ErrBotSessionNotOwned)
+			return errors.Errorf("set bot %s home session %s: %w", id, sessionID, domain.ErrBotSessionNotOwned)
 		}
 	}
 	affected, err := s.qw.SetBotHomeSession(ctx, gen.SetBotHomeSessionParams{
@@ -155,9 +152,9 @@ func (s *Store) SetBotHomeSession(ctx context.Context, id domain.BotID, sessionI
 	})
 	if err != nil {
 		if isSQLiteForeignKey(err) {
-			return fmt.Errorf("set bot %s home session %s: %w", id, sessionID, ports.ErrSessionNotFound)
+			return errors.Errorf("set bot %s home session %s: %w", id, sessionID, ports.ErrSessionNotFound)
 		}
-		return fmt.Errorf("set bot %s home session: %w", id, err)
+		return errors.Errorf("set bot %s home session: %w", id, err)
 	}
 	if affected == 0 {
 		return domain.ErrBotNotFound
@@ -173,7 +170,7 @@ func (s *Store) DeleteBot(ctx context.Context, id domain.BotID) (bool, error) {
 	defer s.writeMu.Unlock()
 	affected, err := s.qw.DeleteBot(ctx, id)
 	if err != nil {
-		return false, fmt.Errorf("delete bot %s: %w", id, err)
+		return false, errors.Errorf("delete bot %s: %w", id, err)
 	}
 	return affected > 0, nil
 }
@@ -182,26 +179,9 @@ func (s *Store) DeleteBot(ctx context.Context, id domain.BotID) (bool, error) {
 func (s *Store) ListBotRepos(ctx context.Context, botID domain.BotID) ([]domain.BotRepo, error) {
 	rows, err := s.qr.ListBotRepos(ctx, botID)
 	if err != nil {
-		return nil, fmt.Errorf("list repos for bot %s: %w", botID, err)
+		return nil, errors.Errorf("list repos for bot %s: %w", botID, err)
 	}
 	return botReposFromGen(rows)
-}
-
-// GetBotRepoByName resolves the repo `ao spawn --repo <name>` names. Only a
-// repo the bot owns is found, which is the spawn allow-list.
-func (s *Store) GetBotRepoByName(ctx context.Context, botID domain.BotID, name string) (domain.BotRepo, bool, error) {
-	row, err := s.qr.GetBotRepoByName(ctx, gen.GetBotRepoByNameParams{BotID: botID, Name: name})
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.BotRepo{}, false, nil
-	}
-	if err != nil {
-		return domain.BotRepo{}, false, fmt.Errorf("select repo %s of bot %s: %w", name, botID, err)
-	}
-	repo, err := botRepoFromGen(row)
-	if err != nil {
-		return domain.BotRepo{}, false, err
-	}
-	return repo, true, nil
 }
 
 // ReplaceBotRepos makes repos the bot's whole repo list. A repo whose name
@@ -222,11 +202,11 @@ func (s *Store) ReplaceBotRepos(ctx context.Context, botID domain.BotID, repos [
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, domain.ErrBotNotFound
 		}
-		return nil, fmt.Errorf("select bot %s: %w", botID, err)
+		return nil, errors.Errorf("select bot %s: %w", botID, err)
 	}
 	existingRows, err := q.ListBotRepos(ctx, botID)
 	if err != nil {
-		return nil, fmt.Errorf("list repos for bot %s: %w", botID, err)
+		return nil, errors.Errorf("list repos for bot %s: %w", botID, err)
 	}
 	existing := make(map[string]gen.BotRepo, len(existingRows))
 	for _, row := range existingRows {
@@ -245,7 +225,7 @@ func (s *Store) ReplaceBotRepos(ctx context.Context, botID domain.BotID, repos [
 			continue
 		}
 		if _, err := q.DeleteBotRepo(ctx, gen.DeleteBotRepoParams{ID: row.ID, BotID: botID}); err != nil {
-			return nil, fmt.Errorf("delete repo %s of bot %s: %w", row.Name, botID, err)
+			return nil, errors.Errorf("delete repo %s of bot %s: %w", row.Name, botID, err)
 		}
 	}
 	// Kept repos whose path changes move to a placeholder first, so two of
@@ -264,7 +244,7 @@ func (s *Store) ReplaceBotRepos(ctx context.Context, botID domain.BotID, repos [
 			ID:            row.ID,
 			BotID:         botID,
 		}); err != nil {
-			return nil, fmt.Errorf("stage repo %s of bot %s: %w", row.Name, botID, err)
+			return nil, errors.Errorf("stage repo %s of bot %s: %w", row.Name, botID, err)
 		}
 	}
 	for _, repo := range repos {
@@ -293,7 +273,7 @@ func (s *Store) ReplaceBotRepos(ctx context.Context, botID domain.BotID, repos [
 	}
 	rows, err := q.ListBotRepos(ctx, botID)
 	if err != nil {
-		return nil, fmt.Errorf("list repos for bot %s: %w", botID, err)
+		return nil, errors.Errorf("list repos for bot %s: %w", botID, err)
 	}
 	out, err := botReposFromGen(rows)
 	if err != nil {
@@ -310,7 +290,7 @@ func (s *Store) ReplaceBotRepos(ctx context.Context, botID domain.BotID, repos [
 func (s *Store) ListSessionsByBot(ctx context.Context, botID domain.BotID) ([]domain.SessionRecord, error) {
 	rows, err := s.qr.ListSessionsByBot(ctx, &botID)
 	if err != nil {
-		return nil, fmt.Errorf("list sessions for bot %s: %w", botID, err)
+		return nil, errors.Errorf("list sessions for bot %s: %w", botID, err)
 	}
 	out := make([]domain.SessionRecord, 0, len(rows))
 	for _, row := range rows {
@@ -350,13 +330,13 @@ func botRepoWriteError(err error, repo domain.BotRepo) error {
 	if isSQLiteForeignKey(err) {
 		return domain.ErrBotNotFound
 	}
-	return fmt.Errorf("write repo %s of bot %s: %w", repo.Name, repo.BotID, err)
+	return errors.Errorf("write repo %s of bot %s: %w", repo.Name, repo.BotID, err)
 }
 
 func marshalBotSettings(settings domain.BotSettings) (string, error) {
 	data, err := json.Marshal(settings.Normalize())
 	if err != nil {
-		return "", fmt.Errorf("encode bot settings: %w", err)
+		return "", errors.Errorf("encode bot settings: %w", err)
 	}
 	return string(data), nil
 }
@@ -364,7 +344,7 @@ func marshalBotSettings(settings domain.BotSettings) (string, error) {
 func marshalBotRepoSetup(setup domain.BotRepoSetup) (string, error) {
 	data, err := json.Marshal(setup)
 	if err != nil {
-		return "", fmt.Errorf("encode bot repo setup: %w", err)
+		return "", errors.Errorf("encode bot repo setup: %w", err)
 	}
 	return string(data), nil
 }
@@ -372,14 +352,13 @@ func marshalBotRepoSetup(setup domain.BotRepoSetup) (string, error) {
 func botFromGen(row gen.Bot) (domain.Bot, error) {
 	var settings domain.BotSettings
 	if err := json.Unmarshal([]byte(row.Settings), &settings); err != nil {
-		return domain.Bot{}, fmt.Errorf("decode settings of bot %s: %w", row.ID, err)
+		return domain.Bot{}, errors.Errorf("decode settings of bot %s: %w", row.ID, err)
 	}
 	bot := domain.Bot{
 		ID:            row.ID,
 		OwnerID:       row.OwnerID,
 		Name:          row.Name,
 		Color:         row.Color,
-		Objective:     row.Objective,
 		Settings:      settings,
 		Runtime:       row.Runtime,
 		HomeSessionID: idValue(row.HomeSessionID),
@@ -404,7 +383,7 @@ func botReposFromGen(rows []gen.BotRepo) ([]domain.BotRepo, error) {
 func botRepoFromGen(row gen.BotRepo) (domain.BotRepo, error) {
 	var setup domain.BotRepoSetup
 	if err := json.Unmarshal([]byte(row.Setup), &setup); err != nil {
-		return domain.BotRepo{}, fmt.Errorf("decode setup of bot repo %s: %w", row.ID, err)
+		return domain.BotRepo{}, errors.Errorf("decode setup of bot repo %s: %w", row.ID, err)
 	}
 	return domain.BotRepo{
 		ID:            row.ID,
@@ -451,18 +430,18 @@ func (s *Store) SetSessionBotRepos(ctx context.Context, sessionID domain.Session
 	q := s.txQueries(tx)
 	botID, err := q.GetSessionBot(ctx, sessionID)
 	if err != nil {
-		return fmt.Errorf("read bot of session %s: %w", sessionID, err)
+		return errors.Errorf("read bot of session %s: %w", sessionID, err)
 	}
 	for position, repo := range repos {
 		owner, err := q.GetBotRepoOwner(ctx, repo)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && (botID == nil || owner != *botID)) {
-			return fmt.Errorf("record repo %s of session %s: %w", repo, sessionID, domain.ErrBotRepoNotOwned)
+			return errors.Errorf("record repo %s of session %s: %w", repo, sessionID, domain.ErrBotRepoNotOwned)
 		}
 		if err != nil {
-			return fmt.Errorf("read owner of repo %s: %w", repo, err)
+			return errors.Errorf("read owner of repo %s: %w", repo, err)
 		}
 		if err := q.InsertSessionBotRepo(ctx, gen.InsertSessionBotRepoParams{SessionID: sessionID, BotRepoID: repo, Position: int64(position)}); err != nil {
-			return fmt.Errorf("record repo %s of session %s: %w", repo, sessionID, err)
+			return errors.Errorf("record repo %s of session %s: %w", repo, sessionID, err)
 		}
 	}
 	return tx.Commit()
@@ -473,7 +452,7 @@ func (s *Store) SetSessionBotRepos(ctx context.Context, sessionID domain.Session
 func (s *Store) ListSessionBotRepoIDs(ctx context.Context, sessionID domain.SessionID) ([]domain.BotRepoID, error) {
 	ids, err := s.qr.ListSessionBotRepoIDs(ctx, sessionID)
 	if err != nil {
-		return nil, fmt.Errorf("list repos of session %s: %w", sessionID, err)
+		return nil, errors.Errorf("list repos of session %s: %w", sessionID, err)
 	}
 	return ids, nil
 }

@@ -4,7 +4,6 @@ package museacp
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"strings"
 
@@ -12,6 +11,7 @@ import (
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -83,7 +83,7 @@ func validateTurnSettings(initial ports.PermissionMode, settings ports.ChatTurnS
 	initial = ports.NormalizePermissionMode(initial)
 	requested := ports.NormalizePermissionMode(settings.Approval)
 	if unsandboxed(initial) != unsandboxed(requested) {
-		return fmt.Errorf("%w: Muse turns its sandbox on or off when Chat starts; restart Chat to change permissions from %q to %q",
+		return errors.Errorf("%w: Muse turns its sandbox on or off when Chat starts; restart Chat to change permissions from %q to %q",
 			ports.ErrChatPermissionModeUnsupported, initial, requested)
 	}
 	return nil

@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/mastracode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/omp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
@@ -403,6 +405,10 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 		return StartResult{}, apierr.Internal("AGENT_AUTH_TERMINAL_UNAVAILABLE", "Authentication terminal service is unavailable.")
 	}
 	argv := plan.command
+	if plan.AgentID == "opencode-v2" {
+		plan.launcher = "opencode-v2-auth"
+		plan.launcherArgs = []string{string(plan.Action)}
+	}
 	if plan.launcher != "" {
 		self, err := s.selfExecutable()
 		if err != nil || strings.TrimSpace(self) == "" {
@@ -443,7 +449,7 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 		if err != nil {
 			return StartResult{}, apierr.Internal("AGENT_AUTH_DATA_HOME_UNAVAILABLE", err.Error())
 		}
-		env["XDG_DATA_HOME"] = dataHome
+		opencodev2.SetDataHome(env, dataHome)
 	}
 	if plan.AgentID == "prime-agent" && s.dataDir != "" {
 		// Sign in to the profile sessions run with, not ~/.prime/agent.
@@ -494,10 +500,10 @@ func (s *Service) prepareAuthWorkspace(ctx context.Context, plan Plan) (string, 
 	}
 	dir := filepath.Join(s.dataDir, authWorkspaceRootName, plan.AgentID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("create authentication workspace: %w", err)
+		return "", errors.Errorf("create authentication workspace: %w", err)
 	}
 	if err := plan.prepareWorkspace(ctx, dir); err != nil {
-		return "", fmt.Errorf("prepare %s authentication workspace: %w", plan.AgentID, err)
+		return "", errors.Errorf("prepare %s authentication workspace: %w", plan.AgentID, err)
 	}
 	return dir, nil
 }
