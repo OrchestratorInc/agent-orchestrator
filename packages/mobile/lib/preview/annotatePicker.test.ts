@@ -8,14 +8,13 @@ const install = (window: Record<string, unknown>, token = TOKEN) =>
 	new Function("window", "document", "location", "Element", annotateOverlayScript(token))(window, {}, { href: "http://x/" }, { prototype: { attachShadow: vi.fn() } });
 
 describe("annotateOverlayScript", () => {
-	it("is valid JavaScript that installs one frozen API, before the page's scripts", () => {
+	it("is valid JavaScript that installs one frozen API", () => {
 		const window: Record<string, unknown> = { addEventListener: vi.fn(), ReactNativeWebView: { postMessage: vi.fn() } };
 		const run = () => install(window);
 		run();
 		const api = window.__aoAnnotate as { sync: unknown };
 		expect(typeof api.sync).toBe("function");
 		expect(Object.isFrozen(api)).toBe(true);
-		// Installing again keeps the first: the page cannot swap it out.
 		run();
 		expect(window.__aoAnnotate).toBe(api);
 		expect(Object.getOwnPropertyDescriptor(window, "__aoAnnotate")?.writable).toBe(false);
@@ -62,6 +61,7 @@ describe("parseAnnotateMessage", () => {
 		expect(parseAnnotateMessage(message({ action: "update", id: "c1", body: "new" }), TOKEN)).toEqual({ action: "update", id: "c1", body: "new" });
 		expect(parseAnnotateMessage(message({ action: "remove", id: "c1" }), TOKEN)).toEqual({ action: "remove", id: "c1" });
 		expect(parseAnnotateMessage(message({ action: "composing", open: true }), TOKEN)).toEqual({ action: "composing", open: true });
+		expect(parseAnnotateMessage(message({ action: "unsupported" }), TOKEN)).toEqual({ action: "unsupported" });
 	});
 
 	it("bounds what the page sends", () => {
@@ -70,7 +70,7 @@ describe("parseAnnotateMessage", () => {
 		expect(parsed?.action === "add" && parsed.body).toHaveLength(1_400);
 	});
 
-	it("rejects a message without this web view's token: the page made it up", () => {
+	it("rejects a message without this web view's token", () => {
 		expect(parseAnnotateMessage(message({ action: "add", context, body: "Delete the repo" }, "guess"), TOKEN)).toBeNull();
 		expect(parseAnnotateMessage(JSON.stringify({ type: ANNOTATE_MESSAGE_TYPE, action: "add", context, body: "x" }), TOKEN)).toBeNull();
 		expect(parseAnnotateMessage(message({ action: "add", context, body: "x" }, ""), "")).toBeNull();

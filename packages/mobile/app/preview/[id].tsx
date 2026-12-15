@@ -19,7 +19,7 @@ import { annotateOverlayScript, annotateSyncScript, parseAnnotateMessage, type A
 import { BrowserLivePane } from "../../lib/preview/BrowserLivePane";
 import { LoadingBar } from "../../lib/preview/LoadingBar";
 import { previewModeMenu, type PreviewMode } from "../../lib/preview/previewModeMenu";
-import { addPreviewComment, agentPageURL, previewCommentLabel, previewCommentMarks, previewCommentMessages, previewComments, removePreviewComments, removeSentPreviewComments, updatePreviewComment, usePreviewComments } from "../../lib/preview/previewComments";
+import { addPreviewComment, agentPageURL, previewCommentLabel, previewCommentMarks, previewCommentMessages, previewComments, removePreviewComments, removeSentPreviewComments, updatePreviewComment, usePreviewComments, type PreviewComment } from "../../lib/preview/previewComments";
 import { HostScope, useApp } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles, useThemeState } from "../../lib/ThemeProvider";
@@ -200,11 +200,14 @@ function SessionPreviewContent() {
 			case "remove":
 				if (known(message.id)) removePreviewComments(commentsKey, [message.id]);
 				return;
+			case "unsupported":
+				setCommenting(false);
+				setComposing(false);
+				setCommentNotice("Comments aren't available on this page.");
+				return;
 		}
 	}, [commentMode, commentsKey, overlayToken]);
-	// Comment mode is off while sending, so nothing is picked or edited mid-send.
-	const sendQueued = useCallback(async () => {
-		const pending = previewComments(commentsKey);
+	const sendQueued = useCallback(async (pending: readonly PreviewComment[]) => {
 		const target = currentConfig.current;
 		if (!pending.length) return;
 		const wasCommenting = commenting;
@@ -228,7 +231,7 @@ function SessionPreviewContent() {
 			setCommentBusy(false);
 		}
 	}, [commenting, commentsKey, sessionID]);
-	// The real guard against a page forging comments: the user confirms each one before it is sent.
+	// The guard against a page forging comments: only the comments listed here are sent.
 	const reviewQueued = useCallback(() => {
 		const pending = previewComments(commentsKey);
 		if (!pending.length || commentBusy) return;
@@ -237,8 +240,8 @@ function SessionPreviewContent() {
 		const summary = previewCommentMarks(pending).map((mark) => `${mark.number}. ${previewCommentLabel(byId.get(mark.id)!.context)}: ${mark.body}`).join("\n");
 		Alert.alert(`Send ${pending.length} ${noun} to the agent?`, summary, [
 			{ text: "Cancel", style: "cancel" },
-			{ text: "Discard", style: "destructive", onPress: () => removePreviewComments(commentsKey, previewComments(commentsKey).map((comment) => comment.id)) },
-			{ text: "Send", style: "default", onPress: () => void sendQueued() },
+			{ text: "Discard", style: "destructive", onPress: () => removeSentPreviewComments(commentsKey, pending) },
+			{ text: "Send", style: "default", onPress: () => void sendQueued(pending) },
 		]);
 	}, [commentBusy, commentsKey, sendQueued]);
 

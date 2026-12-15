@@ -620,7 +620,7 @@ describe("commenting on the app preview", () => {
 		expect(nodes("ReviewButton")).toHaveLength(0);
 	});
 
-	it("ignores messages the page forged, or sent while comment mode is off", async () => {
+	it("ignores messages without the overlay's token, or sent while comment mode is off", async () => {
 		await openPreview();
 		await setMobile(true);
 		await post({ action: "add", context: context("button#save"), body: "off" });
@@ -668,6 +668,24 @@ describe("commenting on the app preview", () => {
 		expect(fixtures.alert.mock.lastCall![0]).toBe("Couldn't send the comments");
 		expect(previewComments("host-1|session-1")).toHaveLength(1);
 		expect(headerButton("Stop commenting")).toBeDefined();
+	});
+
+	it("sends only the comments the confirmation listed", async () => {
+		await startCommenting();
+		await post({ action: "add", context: context("button#save"), body: "Green" });
+		await act(async () => nodes("ReviewButton")[0].props.onPress());
+		await post({ action: "add", context: context("a#home"), body: "Added after the list was shown" });
+		await act(async () => alertButtons().find((button) => button.text === "Send")!.onPress!());
+		expect(fixtures.sendMessage).toHaveBeenCalledTimes(1);
+		expect(fixtures.sendMessage.mock.calls[0][2]).not.toContain("Added after");
+		expect(previewComments("host-1|session-1").map((comment) => comment.body)).toEqual(["Added after the list was shown"]);
+	});
+
+	it("leaves comment mode on a page the overlay cannot draw on", async () => {
+		await startCommenting();
+		await post({ action: "unsupported" });
+		expect(headerButton("Comment on the app preview")).toBeDefined();
+		expect(lastSync().enabled).toBe(false);
 	});
 
 	it("discards the queued comments on request", async () => {

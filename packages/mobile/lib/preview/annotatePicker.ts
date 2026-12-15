@@ -8,6 +8,7 @@ const MAX_SELECTOR = 500;
 const MAX_URL = 2_000;
 const MAX_CLASSES = 8;
 const MAX_BODY = MAX_BROWSER_ANNOTATION_BODY_LENGTH;
+const MARKDOWN_TARGETS = "h1, h2, h3, h4, h5, h6, p, ul, ol, li, blockquote, pre, table, th, td, figure, figcaption, img, hr, details, summary";
 const STYLE_KEYS: Array<keyof BrowserAnnotationComputedStyle> = [
 	"display", "position", "color", "backgroundColor", "fontFamily", "fontSize", "fontWeight", "opacity",
 	"borderColor", "borderWidth", "borderRadius", "padding", "margin", "width", "height",
@@ -24,10 +25,10 @@ export type AnnotateAction =
 	| { action: "add"; context: BrowserAnnotationContext; body: string }
 	| { action: "update"; id: string; body: string }
 	| { action: "remove"; id: string }
-	| { action: "composing"; open: boolean };
+	| { action: "composing"; open: boolean }
+	| { action: "unsupported" };
 
-// A string, not a function's source: Hermes keeps no source to inject. It runs in the page's realm, so the
-// page can read drafts and forge messages; the send confirmation listing every comment is the real guard.
+// Runs in the page's realm, so the page can read drafts and forge messages: the send confirmation is the guard.
 export function annotateOverlayScript(token: string): string {
 	return String.raw`(function () {
 	"use strict";
@@ -41,6 +42,9 @@ export function annotateOverlayScript(token: string): string {
 	var state = { enabled: false, theme: {}, marks: [] };
 	var host = null, root = null, selected = null, editing = null, touchStart = null, lastTouchPick = 0;
 
+	function utf8Length(text) {
+		return window.TextEncoder ? new TextEncoder().encode(text).length : unescape(encodeURIComponent(text)).length;
+	}
 	function post(action, fields) {
 		var send = postNative || (window.ReactNativeWebView && window.ReactNativeWebView.postMessage.bind(window.ReactNativeWebView));
 		if (!send) return;
@@ -114,12 +118,15 @@ export function annotateOverlayScript(token: string): string {
 	function targetAt(x, y) {
 		var el = document.elementFromPoint(x, y);
 		if (!el || el === host) return null;
-		var picked = (el.closest && (el.closest("button, a, input, textarea, select, [role], img, svg, video, picture, canvas") || el.closest("[data-testid], [id], [class]"))) || el;
+		var picked = (el.closest && (el.closest("button, a, input, textarea, select, [role], img, svg, video, picture, canvas") || (el.closest(".markdown-body") ? el.closest("${MARKDOWN_TARGETS}") : null) || el.closest("[data-testid], [id], [class]"))) || el;
 		return picked === document.documentElement || picked === document.body ? null : picked;
 	}
+	function pageOf(url) {
+		var at = String(url).indexOf("#");
+		return at < 0 || /^#!?\//.test(String(url).slice(at)) ? String(url) : String(url).slice(0, at);
+	}
 	function samePage(a, b) {
-		try { var x = new URL(a), y = new URL(b); x.hash = ""; y.hash = ""; return x.href === y.href; }
-		catch (e) { return String(a).split("#")[0] === String(b).split("#")[0]; }
+		return pageOf(a) === pageOf(b);
 	}
 	function marksHere() {
 		return state.marks.filter(function (mark) { return samePage(mark.url, location.href); });
@@ -171,8 +178,14 @@ export function annotateOverlayScript(token: string): string {
 		if (host && host.parentNode) host.parentNode.removeChild(host);
 		host = null; root = null;
 	}
+	// iOS measures rects from the visual viewport but places fixed boxes in the layout one.
+	function shift() {
+		var vv = window.visualViewport;
+		return vv ? { x: window.scrollX - (vv.pageLeft - vv.offsetLeft), y: window.scrollY - (vv.pageTop - vv.offsetTop) } : { x: 0, y: 0 };
+	}
 	function placeBox(box, rect) {
-		box.style.left = rect.left + "px"; box.style.top = rect.top + "px";
+		var d = shift();
+		box.style.left = rect.left + d.x + "px"; box.style.top = rect.top + d.y + "px";
 		box.style.width = rect.width + "px"; box.style.height = rect.height + "px";
 	}
 	function visible() {
@@ -182,8 +195,8 @@ export function annotateOverlayScript(token: string): string {
 	}
 	function render() {
 		if (!state.enabled) { removeOverlay(); return; }
-		var shadow = ensureOverlay();
-		shadow.querySelector("style").textContent = styles();
+		var shadow = ensureOverlay(), sheet = shadow.querySelector("style"), css = styles();
+		if (sheet.textContent !== css) sheet.textContent = css;
 		var hover = shadow.querySelector(".hover");
 		if (selected && selected.isConnected) { hover.hidden = false; placeBox(hover, selected.getBoundingClientRect()); }
 		else hover.hidden = true;
@@ -193,7 +206,7 @@ export function annotateOverlayScript(token: string): string {
 		marksHere().forEach(function (mark) {
 			var el = resolve(mark.selector);
 			if (!el) return;
-			var rect = el.getBoundingClientRect();
+			var rect = el.getBoundingClientRect(), d = shift();
 			var key = Math.round(rect.left) + ":" + Math.round(rect.top);
 			var offset = stacks[key] || 0;
 			stacks[key] = offset + 1;
@@ -202,8 +215,8 @@ export function annotateOverlayScript(token: string): string {
 			marker.type = "button";
 			marker.textContent = String(mark.number);
 			marker.setAttribute("aria-label", "Edit comment " + mark.number);
-			marker.style.left = Math.min(rect.right - 11 + offset * 16, visible().width - 28) + "px";
-			marker.style.top = Math.max(rect.top - 11, 2) + "px";
+			marker.style.left = Math.min(rect.right + d.x - 11 + offset * 16, visible().width - 28) + "px";
+			marker.style.top = Math.max(rect.top + d.y - 11, 2) + "px";
 			marker.addEventListener("click", function (event) {
 				event.stopPropagation();
 				if (!editing) openComposer(el, mark);
@@ -218,11 +231,11 @@ export function annotateOverlayScript(token: string): string {
 		var view = visible();
 		var width = Math.max(0, Math.min(WIDTH, view.width - GUTTER * 2));
 		var height = form.getBoundingClientRect().height || 50;
-		var rect = selected.getBoundingClientRect();
-		var left = Math.min(Math.max(rect.left, GUTTER), Math.max(GUTTER, view.width - width - GUTTER));
+		var rect = selected.getBoundingClientRect(), d = shift();
+		var left = Math.min(Math.max(rect.left + d.x, GUTTER), Math.max(GUTTER, view.width - width - GUTTER));
 		var bottom = view.top + view.height - GUTTER;
-		var below = rect.bottom + GAP;
-		var top = below + height <= bottom ? below : rect.top - GAP - height;
+		var below = rect.bottom + d.y + GAP;
+		var top = below + height <= bottom ? below : rect.top + d.y - GAP - height;
 		top = Math.min(Math.max(top, view.top + GUTTER), bottom - height);
 		form.style.width = width + "px";
 		form.style.left = left + "px";
@@ -241,13 +254,18 @@ export function annotateOverlayScript(token: string): string {
 		var form = mount.querySelector("form"), note = form.querySelector(".note"), add = form.querySelector(".add");
 		note.value = mark ? mark.body : "";
 		var sync = function () {
+			while (utf8Length(note.value) > ${MAX_BODY}) note.value = note.value.slice(0, -1);
 			add.disabled = !note.value.trim() && !mark;
 			note.style.height = "0px";
 			note.style.height = Math.min(Math.max(note.scrollHeight, ${32}), 160) + "px";
 			placeComposer();
 		};
+		["keyup", "keypress", "input", "beforeinput"].forEach(function (type) {
+			note.addEventListener(type, function (event) { event.stopPropagation(); });
+		});
 		note.addEventListener("input", sync);
 		note.addEventListener("keydown", function (event) {
+			event.stopPropagation();
 			if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); save(note.value); }
 			else if (event.key === "Escape") { event.preventDefault(); closeComposer(); }
 		});
@@ -328,6 +346,8 @@ export function annotateOverlayScript(token: string): string {
 		value: Object.freeze({
 			sync: function (next) {
 				var was = state.enabled;
+				var html = document.documentElement && document.documentElement.namespaceURI === "http://www.w3.org/1999/xhtml";
+				if (next && next.enabled && !html) { post("unsupported", {}); next = { enabled: false }; }
 				state = {
 					enabled: Boolean(next && next.enabled),
 					theme: (next && next.theme) || {},
@@ -372,6 +392,8 @@ export function parseAnnotateMessage(data: string, token: string): AnnotateActio
 		}
 		case "composing":
 			return typeof message.open === "boolean" ? { action: "composing", open: message.open } : null;
+		case "unsupported":
+			return { action: "unsupported" };
 		default:
 			return null;
 	}

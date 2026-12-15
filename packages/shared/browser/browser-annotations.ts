@@ -1,4 +1,3 @@
-// DOM helpers stay in frontend/src/shared/browser-annotations.ts.
 export const MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH = 4_096;
 
 export const MAX_BROWSER_ANNOTATION_BODY_LENGTH = 1_400;
@@ -236,8 +235,21 @@ export function formatBrowserAnnotationMessage(
 	return limitMessage(fullAnnotationMessage(payload, options), MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH);
 }
 
+// The daemon limits a message's UTF-8 bytes, not its characters.
 export function browserAnnotationMessageFits(payload: BrowserAnnotationPageSubmitPayload): boolean {
-	return fullAnnotationMessage(payload).length <= MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH;
+	return utf8Length(fullAnnotationMessage(payload)) <= MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH;
+}
+
+export function utf8Length(text: string): number {
+	let bytes = 0;
+	for (let i = 0; i < text.length; i++) {
+		const code = text.charCodeAt(i);
+		if (code < 0x80) bytes += 1;
+		else if (code < 0x800) bytes += 2;
+		else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) { bytes += 4; i++; }
+		else bytes += 3;
+	}
+	return bytes;
 }
 
 function fullAnnotationMessage(
