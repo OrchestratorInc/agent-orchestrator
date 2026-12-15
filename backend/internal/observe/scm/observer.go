@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -1368,7 +1367,7 @@ func (o *Observer) discoverSubjects(ctx context.Context) (map[string]*subject, [
 	out := map[string]*subject{}
 	var sessionRepos []sessionRepo
 	for _, sess := range sessions {
-		if sess.IsTerminated {
+		if sess.IsTerminated || sess.Kind == domain.KindSubagent {
 			continue
 		}
 		branch := strings.TrimSpace(sess.Metadata.Branch)
@@ -1577,7 +1576,7 @@ func (o *Observer) workspaceSCMSessionRepos(ctx context.Context, proj domain.Pro
 			o.logger.Debug("scm observer: unsupported SCM origin", "project", proj.ID, "repo", child.Name, "origin", child.RepoOriginURL)
 			continue
 		}
-		childPath := filepath.Join(proj.Path, filepath.FromSlash(child.RelativePath))
+		childPath := child.SourcePathUnder(proj.Path)
 		checkouts = append(checkouts, o.resolveScanRepos(ctx, domain.ProjectRecord{Path: childPath}, repo))
 	}
 	return checkoutSessionRepos(sess, branch, true, checkouts...), nil

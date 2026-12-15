@@ -71,29 +71,12 @@ active installs carry `official_build = true`, then apply that property only to
 dates after the cutover. Historical dates retain the earlier filters.
 PostHog-side filter changes and ingestion drops are separate rollout actions.
 
-## Desktop autocapture (on with usage analytics)
+## Desktop autocapture (off)
 
-While Share usage analytics is on, the desktop app sends a PostHog
-`$autocapture` event for each click, form submit and field change, and a
-`$rageclick` event for repeated rapid clicks on one spot. This is on for every
-install that shares usage analytics; it is not part of the replay rollout below.
-
-Each event describes the element and its ancestors as a DOM path
-(`$elements_chain` or `$elements`): tag names, CSS class names, and each
-element's position among its siblings. Class names are styling classes from
-the app's own code, such as layout and colour utilities or the language label
-of a code block. The event never carries element
-text, attribute values (including `title`, `aria-label`, `id` and `value`),
-typed input, copied text or a clicked link's address.
-
-When the clicked element is a registered control, the event carries that
-control's fixed `data-telemetry-id` as `control_id`, from the same closed list
-as `ao.ui.usage_summary`. It also carries the nearest UI area as `surface`,
-from the closed list of surfaces; a click outside any listed area carries
-none. There is no separate `ao_action` identifier system.
-
-`$autocapture` and `$rageclick` obey the remote disabled-events list, so either
-can be stopped without a release.
+The desktop app does not send PostHog `$autocapture` or `$rageclick` events.
+Click autocapture and rage-click capture are turned off in the renderer's
+PostHog configuration. Named events such as `ao.ui.usage_summary` still record
+use of registered controls by their fixed `data-telemetry-id`.
 
 ## Masked desktop replay (default off)
 
@@ -507,6 +490,12 @@ Orchestrator.inc sends structured events in a few broad categories:
   out) or `expired` (Orchestrator's sign-in service ended the session), and
   `sign_in_result` reports how each sign-in ended as `succeeded`, `cancelled`,
   `failed`, or `timed_out`. Neither carries the account's ID or email.
+  `experiment_toggled` is sent when a switch on Settings › Experimental is
+  flipped: `toggle` is `master` (the switch that lists the experiments) or
+  `experiment`, `experiment` is the experiment's id from the app's own list,
+  and `enabled` is the new position. Every phone event also carries
+  `experiment_<id>: true` for each experiment running at the time, so an
+  experiment's effect can be compared with the phones that left it off.
   The phone also reports which of its screens are used and how long its
   launches take (see "Mobile app screens and launches" below)
 - What state your sessions are in, as counts and durations only: how many
@@ -531,6 +520,12 @@ Orchestrator.inc sends structured events in a few broad categories:
   and the daily `ao.app.active` heartbeat, and `ao.projects.click_target_changed`
   (`opens_orchestrator` boolean and `source`: `notice_modal`, `settings`, or
   `cmdk`) when you change it. Never a project name, path, or ID
+- Whether worker sessions are archived once all their pull requests merge: a
+  boolean `archive_on_merge` on the daily `ao.app.active` heartbeat once the
+  app has read the setting, and `ao.sessions.archive_on_merge_changed`
+  (`enabled` boolean and `source`: `notice_modal` or `settings`) when you
+  choose in the one-time notice or change it in Settings. Never a session,
+  project, or path
 - Coarse geographic location (country, and where available region and city),
   derived by PostHog from the connection's IP address when it receives each
   event. Orchestrator.inc does not resolve or send precise coordinates, and does not store
@@ -1264,8 +1259,8 @@ above.
   `PROVIDER_OVERLOADED`, `CONTEXT_TOO_LONG`, `MODEL_UNAVAILABLE`,
   `NETWORK_ERROR`, `TIMED_OUT`, `PROVIDER_SERVER_ERROR`, `AGENT_NOT_INSTALLED`,
   `AGENT_EXITED`, or `CONTENT_REFUSED`. The error text itself is never sent. A
-  failed composer send is one of the app's own reasons (`ANNOTATION_LIMIT`,
-  `MENTION_LIMIT`, `EXCERPT_TOO_LONG`, `MESSAGE_TOO_LONG`, `FILE_REFERENCES_UNSUPPORTED`,
+  failed composer send is one of the app's own reasons (`MENTION_LIMIT`,
+  `EXCERPT_TOO_LONG`, `MESSAGE_TOO_LONG`, `FILE_REFERENCES_UNSUPPORTED`,
   `ATTACHMENTS_UNAVAILABLE`, `ATTACHMENT_UNREADABLE`, `COMPACT_UNAVAILABLE`,
   `COMPACT_FAILED`, `CONTINUE_FAILED`, `QUEUE_SAVE_FAILED`, `SEND_FAILED`,
   `SEND_REJECTED`, `UNSENT_RETRY_FAILED`) or the API code that refused the send,
@@ -1278,7 +1273,8 @@ above.
   `SESSION_NOT_FOUND`, `SESSION_MODE_MISMATCH`, `CHAT_CONTROLLER_NOT_READY`,
   `CHAT_RESUME_FAILED`, `CHAT_USAGE_LIMITED`, `CHAT_INTERFACE_TRANSITION`,
   `CHAT_OPEN_ELSEWHERE`,
-  `COMPOSER_LOCKED`, `COMPOSER_LEASE_LOST`, `CHAT_EXCERPT_INVALID`,
+  `COMPOSER_LOCKED`, `COMPOSER_LEASE_LOST`, `CHAT_ROLLBACK_UNCONFIRMED`,
+  `CHAT_ROLLBACK_DIVERGED`, `CHAT_EXCERPT_INVALID`,
   `CHAT_EXCERPT_STALE`, `CHAT_SIDE_UNAVAILABLE`, `CHAT_SIDE_UNSUPPORTED`,
   `CHAT_SIDE_ANCHOR_UNAVAILABLE`, `CHAT_SIDE_INVALID_REQUEST`,
   `CHAT_SIDE_NOT_READY`, `CHAT_SIDE_RECREATE_REQUIRED`, `CHAT_SIDE_CLOSED`,
@@ -1632,7 +1628,8 @@ screenshot. There is no session replay.
   field), `cloud_new_project`, `cloud_plan`,
   `conversation_usage`, `model_picker`, `agent_picker`, `account`,
   `machine_name`, `onboarding`, `pair`, `connect`, `settings`,
-  `settings_theme`, `settings_machine`, `settings_cloud`, `not_found` (a link
+  `settings_theme`, `settings_experimental`, `settings_machine`,
+  `settings_cloud`, `not_found` (a link
   to a route the app does not have), or `other` for a screen added later.
 - `presentation` is `toast`, `screen`, or `sheet`. `error_kind` is
   `render_crash`, `unreachable`, `auth`, `incompatible_host`, `rate_limited`,
@@ -2766,6 +2763,7 @@ renamed event. Events not listed keep their names.
 | (new) | `ao.surfaces.viewed`, `ao.features.first_used`, `ao.ui.usage_summary`, `ao.ui.error_shown`, `ao.ui.rage_clicked` (see "UI usage") |
 | (new) | `ao.renderer.project_placement_shown`, `ao.renderer.project_placement_chosen`, `ao.renderer.project_placement_backed_out`, `ao.renderer.cloud_free_card_shown`, `ao.renderer.cloud_trial_started_from_free` (see "Orchestrator Cloud placement, free hour and plans") |
 | (new) | `ao.projects.click_target_changed` |
+| (new) | `ao.sessions.archive_on_merge_changed` |
 
 
 ## Questions or corrections

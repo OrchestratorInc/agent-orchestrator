@@ -500,10 +500,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	}
 	var batch []domain.QueuedTurn
 	if err == nil && !held {
-		// The steer folds every queued message into its own; leave out the
-		// automated ones that no longer apply.
-		c.dropStaleQueuedAutomation(ctx)
-		batch, err = c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
+		batch, err = c.claimSteerBatch(ctx)
 	}
 	if errors.Is(err, domain.ErrNoQueuedTurn) {
 		batch = nil
@@ -663,8 +660,13 @@ func (c *Controller) SteerOrSend(
 		}
 	}
 
-	c.dropStaleQueuedAutomation(ctx)
-	batch, batchErr := c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
+	// A provider that cannot take a prompt now, such as one with a rollback
+	// unsettled, refuses this send before the queue is claimed: the queued
+	// messages never reached it, so they stay queued to go once it can.
+	if err := c.sendBlocked(ctx); err != nil {
+		return SteerOrSendResult{}, err
+	}
+	batch, batchErr := c.claimSteerBatch(ctx)
 	if errors.Is(batchErr, domain.ErrNoQueuedTurn) {
 		batch = nil
 	} else if batchErr != nil {

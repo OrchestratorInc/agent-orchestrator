@@ -1,6 +1,7 @@
 import { sessionBrowserUnavailable } from "../lib/artifact-preview";
 import { BrowserIcon } from "./icons";
 import { BrowserSiteBlockRow, continueLabel, useUserBrowser } from "./BrowserContinueElsewhere";
+import { BrowserImportStart } from "./BrowserImportStart";
 import { canOpenInUserBrowser } from "../../shared/browser-site-block";
 import {
 	memo,
@@ -76,6 +77,7 @@ import { ApprovalModeMenuItems, ApprovalModeMenuRow } from "./approvals/Approval
 import { clientForSessionHost } from "../lib/host-clients";
 import { useBrowserView, type BrowserViewModel } from "../hooks/useBrowserView";
 import { useBrowserRuntimeState } from "../hooks/useBrowserRuntimeState";
+import { useLendHosts } from "../hooks/useLendHosts";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { formatBrowserAnnotationMessage, type BrowserAnnotationSubmitPayload } from "../../shared/browser-annotations";
 import type { BrowserProfile } from "../../shared/browser-profiles";
@@ -177,7 +179,8 @@ type BrowserPanelProps = {
 	session?: WorkspaceSession;
 	active: boolean;
 	poppedOut: boolean;
-	onTogglePopOut: (next: boolean) => void;
+	/** Maximize and back; without it (a page with no centre to fill) there is no button. */
+	onTogglePopOut?: (next: boolean) => void;
 	topbarHost?: HTMLElement | null;
 };
 
@@ -592,6 +595,20 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		(profileId: string | null, confirmed = false) => {
 			if (!viewId || !window.ao?.browser) return;
 			void window.ao.browser.selectProfile({ viewId, profileId, confirmed }).catch(() => undefined);
+		},
+		[viewId],
+	);
+
+	const switchToImportedProfile = useCallback(
+		async (profileId: string) => {
+			const browser = window.ao?.browser;
+			if (!viewId || !browser) return false;
+			try {
+				await browser.selectProfile({ viewId, profileId, confirmed: false });
+				return (await browser.getProfile(viewId)).profileId === profileId;
+			} catch {
+				return false;
+			}
 		},
 		[viewId],
 	);
@@ -1028,6 +1045,9 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const runtimeState = useBrowserRuntimeState();
 	// A handshake in flight (launch, Reconnect, a daemon restart's first redial) is
 	// not a disconnect yet; alarming then would flash the alert on every relink.
+	const sessionHostId = session?.hostId;
+	const { hosts: lendHosts } = useLendHosts(Boolean(sessionHostId));
+	const lentTo = sessionHostId ? lendHosts.find((host) => host.hostId === sessionHostId && host.lend?.browser)?.label : undefined;
 	const runtimeDisconnected =
 		hasNativeBrowser && runtimeState !== null && !runtimeState.connected && !runtimeState.connecting;
 	const runtimeRejectedMessage = runtimeState?.rejected ? t(browserRuntimeRejectedKey(runtimeState.rejectionCode)) : null;
@@ -1242,7 +1262,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const annotationIdle = annotationState.count === 0 && !annotationState.hasDraft;
 	const annotationToolbar = (
 		<div className="browser-panel__toolbar browser-panel__toolbar--annotation">
-			<div className="browser-panel__annotation-actions browser-panel__annotation-actions--leading">
+			<div className="browser-panel__annotation-actions">
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button
@@ -1348,8 +1368,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		<div
 			className={cn(
 				"browser-panel flex h-full min-h-browser-min flex-col overflow-hidden border border-border bg-background",
-				poppedOut && "browser-panel--popped-out",
-				agentStatusLabel && "browser-panel--agent-active",
 			)}
 			data-browser-dock-target={poppedOut ? undefined : ""}
 			data-browser-native-page={active && navState.url ? "live" : "empty"}
@@ -1389,6 +1407,11 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			>
 				{browserTabBar}
 				<div className="browser-panel__toolbar" data-testid="browser-toolbar">
+							{lentTo ? (
+								<span className="min-w-0 truncate text-caption text-muted-foreground" data-testid="browser-lent-label">
+									{t("browser.lentTo", { name: lentTo })}
+								</span>
+							) : null}
 							{runtimeDisconnected ? (
 								<div className="flex min-w-0 items-center gap-1.5 text-caption text-destructive" data-testid="browser-runtime-alert" role="alert">
 									<span className="truncate" title={runtimeRejectedMessage ?? undefined}>
@@ -1554,17 +1577,19 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						</DropdownMenuContent>
 					</DropdownMenu>
 				) : null}
-				<BrowserControlTooltip label={t(poppedOut ? "common.returnToPanel" : "common.maximize")}>
-					<Button
-						aria-label={t(poppedOut ? "common.returnToPanel" : "common.maximize")}
-						onClick={() => onTogglePopOut(!poppedOut)}
-						size="icon-sm"
-						type="button"
-						variant="quiet"
-					>
-						{poppedOut ? <Minimize2 aria-hidden="true" className="size-icon-md" /> : <Maximize2 aria-hidden="true" className="size-icon-md" />}
-					</Button>
-				</BrowserControlTooltip>
+				{onTogglePopOut ? (
+					<BrowserControlTooltip label={t(poppedOut ? "common.returnToPanel" : "common.maximize")}>
+						<Button
+							aria-label={t(poppedOut ? "common.returnToPanel" : "common.maximize")}
+							onClick={() => onTogglePopOut(!poppedOut)}
+							size="icon-sm"
+							type="button"
+							variant="quiet"
+						>
+							{poppedOut ? <Minimize2 aria-hidden="true" className="size-icon-md" /> : <Maximize2 aria-hidden="true" className="size-icon-md" />}
+						</Button>
+					</BrowserControlTooltip>
+				) : null}
 				<DropdownMenu
 					onOpenChange={(open) => {
 						setControlsOpen(open);
@@ -1912,11 +1937,16 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						/>
 					</div>
 					{showStaticPreview ? <StaticPreview url={navState.url} /> : null}
-					{navState.url === "" ? (
-						<div className="pointer-events-none absolute inset-0 grid place-items-center p-5 text-center text-xs text-muted-foreground">
-							<p>{browserUnavailable ? t("browser.sessionEnded") : t("browser.emptyUrl")}</p>
-						</div>
-					) : null}
+					<BrowserImportStart
+						blank={navState.url === ""}
+						fallback={
+							<div className="pointer-events-none absolute inset-0 grid place-items-center p-5 text-center text-xs text-muted-foreground">
+								<p>{browserUnavailable ? t("browser.sessionEnded") : t("browser.emptyUrl")}</p>
+							</div>
+						}
+						onUseProfile={switchToImportedProfile}
+						profileId={hasNativeBrowser && !browserUnavailable ? profileState.profileId : null}
+					/>
 					{navState.error ? (
 						<p
 							className={cn(
