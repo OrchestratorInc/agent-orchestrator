@@ -723,7 +723,7 @@ func TestWorkspaceIntegrationDestroyWorktreeWithCheckedOutSubmodule(t *testing.T
 	tmp := t.TempDir()
 	repo, _, _ := setupOriginCloneWithSubmodule(t, git, tmp)
 	// Hide submodule content from the default status view; Destroy must still
-	// see it and refuse instead of deinitializing over uncommitted work.
+	// see it and refuse instead of deleting over uncommitted work.
 	runGit(t, git, repo, "config", "submodule.sm.ignore", "all")
 
 	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
@@ -740,8 +740,8 @@ func TestWorkspaceIntegrationDestroyWorktreeWithCheckedOutSubmodule(t *testing.T
 		t.Fatalf("submodule not checked out: %v", err)
 	}
 
-	// Uncommitted submodule work must keep blocking teardown. Deinit is
-	// unforced, but the pre-probe has to catch this before it touches the tree.
+	// Uncommitted submodule work must keep blocking teardown; the pre-flight
+	// and post-move probes both catch this before deleting the tree.
 	dirty := filepath.Join(info.Path, "sm", "wip.txt")
 	if err := os.WriteFile(dirty, []byte("uncommitted\n"), 0o600); err != nil {
 		t.Fatalf("write submodule wip: %v", err)
@@ -755,8 +755,8 @@ func TestWorkspaceIntegrationDestroyWorktreeWithCheckedOutSubmodule(t *testing.T
 	}
 
 	// A clean checked-out submodule used to make `git worktree remove` refuse
-	// because the index still carried gitlinks. Destroy must now deinitialize
-	// it and reclaim the worktree without --force.
+	// because the index still carried gitlinks. Destroy probes the moved
+	// worktree directly and reclaims it without --force.
 	if err := os.Remove(dirty); err != nil {
 		t.Fatalf("remove submodule wip: %v", err)
 	}
@@ -816,6 +816,112 @@ func TestWorkspaceIntegrationWorktreeDirtyDetectsNestedWriteAfterRename(t *testi
 	ws.undiscard(discarded, info.Path)
 	if err := ws.Destroy(ctx, info); err != nil {
 		t.Fatalf("destroy: %v", err)
+	}
+}
+
+func TestWorkspaceIntegrationDestroyRefusesUnpushedSubmoduleCommitAndStash(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo, _, _ := setupOriginCloneWithSubmodule(t, git, tmp)
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	ctx := context.Background()
+	info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess-unpushed", Branch: "feature/unpushed-sm"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	runGit(t, git, info.Path, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+
+	smDir := filepath.Join(info.Path, "sm")
+	runGit(t, git, smDir, "config", "user.email", "ao@example.com")
+	runGit(t, git, smDir, "config", "user.name", "Ao Agents")
+	runGit(t, git, info.Path, "config", "user.email", "ao@example.com")
+	runGit(t, git, info.Path, "config", "user.name", "Ao Agents")
+
+	// 1. Unpushed commit inside the submodule, with the superproject gitlink
+	// bumped and committed so status and HEAD==gitlink both look clean.
+	unpushedFile := filepath.Join(smDir, "unpushed.txt")
+	if err := os.WriteFile(unpushedFile, []byte("local commit\n"), 0o600); err != nil {
+		t.Fatalf("write unpushed file: %v", err)
+	}
+	runGit(t, git, smDir, "add", "unpushed.txt")
+	runGit(t, git, smDir, "commit", "-m", "unpushed submodule commit")
+	runGit(t, git, info.Path, "add", "sm")
+	runGit(t, git, info.Path, "commit", "-m", "bump gitlink")
+
+	err = ws.Destroy(ctx, info)
+	if !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("destroy unpushed submodule commit = %v, want ports.ErrWorkspaceDirty", err)
+	}
+	if _, statErr := os.Stat(unpushedFile); statErr != nil {
+		t.Fatalf("unpushed submodule commit work was lost: %v", statErr)
+	}
+
+	// 2. Reset superproject and submodule back to the pushed commit, then leave
+	// a stash inside the submodule.
+	runGit(t, git, info.Path, "reset", "--hard", "HEAD~1")
+	runGit(t, git, smDir, "reset", "--hard", "origin/HEAD")
+	if err := os.WriteFile(filepath.Join(smDir, "stashed.txt"), []byte("stash me\n"), 0o600); err != nil {
+		t.Fatalf("write stashed file: %v", err)
+	}
+	runGit(t, git, smDir, "stash", "push", "-u", "-m", "submodule wip")
+
+	err = ws.Destroy(ctx, info)
+	if !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("destroy submodule with stash = %v, want ports.ErrWorkspaceDirty", err)
+	}
+	stashOut, stashErr := exec.Command(git, "-C", smDir, "stash", "list").Output()
+	if stashErr != nil {
+		t.Fatalf("stash list: %v", stashErr)
+	}
+	if !strings.Contains(string(stashOut), "submodule wip") {
+		t.Fatalf("submodule stash was lost: %q", string(stashOut))
+	}
+}
+
+func TestWorkspaceIntegrationDestroyDetectsUndeclaredGitlinkDirty(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo, _, _ := setupOriginCloneWithSubmodule(t, git, tmp)
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	ctx := context.Background()
+	info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess-embedded", Branch: "feature/embedded"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	runGit(t, git, info.Path, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+
+	// Add an undeclared gitlink (not listed in .gitmodules) and populate it.
+	embedded := filepath.Join(info.Path, "embedded")
+	run(t, git, "init", embedded)
+	runGit(t, git, embedded, "config", "user.email", "ao@example.com")
+	runGit(t, git, embedded, "config", "user.name", "Ao Agents")
+	if err := os.WriteFile(filepath.Join(embedded, "E.md"), []byte("seed\n"), 0o600); err != nil {
+		t.Fatalf("write embedded seed: %v", err)
+	}
+	runGit(t, git, embedded, "add", "E.md")
+	runGit(t, git, embedded, "commit", "-m", "embedded seed")
+	embeddedHead, headErr := exec.Command(git, "-C", embedded, "rev-parse", "HEAD").Output()
+	if headErr != nil {
+		t.Fatalf("rev-parse embedded HEAD: %v", headErr)
+	}
+	embeddedSHA := strings.TrimSpace(string(embeddedHead))
+	runGit(t, git, info.Path, "config", "user.email", "ao@example.com")
+	runGit(t, git, info.Path, "config", "user.name", "Ao Agents")
+	runGit(t, git, info.Path, "update-index", "--add", "--cacheinfo", "160000,"+embeddedSHA+",embedded")
+	runGit(t, git, info.Path, "commit", "-m", "add undeclared gitlink")
+
+	err = ws.Destroy(ctx, info)
+	if !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("destroy undeclared gitlink with unpushed commit = %v, want ports.ErrWorkspaceDirty", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(embedded, "E.md")); statErr != nil {
+		t.Fatalf("undeclared gitlink work was lost: %v", statErr)
 	}
 }
 

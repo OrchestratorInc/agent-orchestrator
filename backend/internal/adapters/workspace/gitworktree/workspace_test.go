@@ -1317,6 +1317,8 @@ func TestSubmodulesDirtyDetectsContentAndCommitChanges(t *testing.T) {
 	tests := []struct {
 		name           string
 		status         string
+		unpushed       string
+		stash          string
 		head           string
 		indexed        string
 		headErr        bool
@@ -1325,6 +1327,8 @@ func TestSubmodulesDirtyDetectsContentAndCommitChanges(t *testing.T) {
 	}{
 		{name: "clean", head: "abc", indexed: "160000 abc 0\tsm\n", wantConclusive: true},
 		{name: "content", status: " M f\n", head: "abc", indexed: "160000 abc 0\tsm\n", wantDirty: true, wantConclusive: true},
+		{name: "unpushed", unpushed: "deadbeef\n", head: "abc", indexed: "160000 abc 0\tsm\n", wantDirty: true, wantConclusive: true},
+		{name: "stash", stash: "deadbeef commit\trefs/stash\n", head: "abc", indexed: "160000 abc 0\tsm\n", wantDirty: true, wantConclusive: true},
 		{name: "commit", head: "def", indexed: "160000 abc 0\tsm\n", wantDirty: true, wantConclusive: true},
 		{name: "unmerged", head: "abc", indexed: "160000 abc 1\tsm\n160000 def 2\tsm\n", wantDirty: true, wantConclusive: true},
 		{name: "probe error", head: "abc", indexed: "160000 abc 0\tsm\n", headErr: true},
@@ -1339,6 +1343,10 @@ func TestSubmodulesDirtyDetectsContentAndCommitChanges(t *testing.T) {
 					switch {
 					case strings.Contains(joined, "status --porcelain"):
 						return []byte(tt.status), nil
+					case strings.Contains(joined, "rev-list --all --not --remotes"):
+						return []byte(tt.unpushed), nil
+					case strings.Contains(joined, "for-each-ref refs/stash"):
+						return []byte(tt.stash), nil
 					case strings.Contains(joined, "rev-parse HEAD"):
 						if tt.headErr {
 							return nil, errors.New("probe failed")
@@ -1398,5 +1406,32 @@ func TestSubmodulesDirtyUsesNestedParentIndex(t *testing.T) {
 	}
 	if got := lsArgs[len(lsArgs)-1]; got != ":(literal)nested" {
 		t.Fatalf("ls-files pathspec = %q, want :(literal)nested", got)
+	}
+}
+
+func TestPopulatedSubmodulesDiscoversUndeclaredGitlinks(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "embedded", ".git"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	ws := &Workspace{
+		binary: "git",
+		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			joined := strings.Join(args, " ")
+			if strings.Contains(joined, "-C "+root+" ls-files --stage -z") {
+				return []byte("100644 aaa 0\tREADME.md\x00160000 bbb 0\tembedded\x00"), nil
+			}
+			return nil, nil
+		},
+	}
+	got, err := ws.populatedSubmodules(context.Background(), root)
+	if err != nil {
+		t.Fatalf("populatedSubmodules: %v", err)
+	}
+	want := []submoduleCheckout{
+		{displayPath: "embedded", parent: "", path: "embedded", gitdir: filepath.Join(root, "embedded", ".git")},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("populatedSubmodules = %#v, want %#v", got, want)
 	}
 }
