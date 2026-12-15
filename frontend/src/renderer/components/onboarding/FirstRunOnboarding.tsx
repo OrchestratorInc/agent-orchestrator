@@ -92,8 +92,9 @@ import { SchematicPhoneScreen, SchematicScene } from "./OnboardingSchematic";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 // Two pages: the tools a worker needs (GitHub CLI and a coding agent, and the
-// agent new projects run on), then the optional AO Cloud account. Each is
-// skipped when there is nothing to do on it, the first page included. How
+// agent new projects run on), then the optional AO Cloud account. Tools is
+// always shown, so the default agent and chat import are seen; Sign in is
+// passed over when already signed in. How
 // agents finish their work (review, auto-fix) starts on and is explained where
 // it applies, the first time a chat opens a PR (PRSettingsHint). Then the real
 // app takes over with Add Project open: no tour, the app has to make the first
@@ -260,8 +261,8 @@ export function FirstRunOnboarding({ shellReady = true }: {
 		// Each run judges its own import: one from an earlier run doesn't count.
 		projectsBeforeImport.current = null;
 		// A replay walks the flow as a new machine (dev builds only), so the
-		// Tools page shows its installs instead of being skipped on a machine
-		// that already has everything. It ends with the replay, unless the
+		// Tools page shows its installs on a machine that already has
+		// everything. It ends with the replay, unless the
 		// Simulate a new machine switch was already on.
 		if (!freshMachineSimActive()) {
 			setFreshMachineSim(true, { gitInstalled: true });
@@ -429,10 +430,8 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 	});
 	const ghReady = toolsGate.requirements.find((requirement) => requirement.id === "gh")?.satisfied === true && ghAuth.data?.satisfied === true;
 	const readyAgents = agentReadiness.data?.agents.filter((agent) => agent.effectiveReadiness === "ready").length ?? 0;
-	const skips = (candidate: Step) =>
-		candidate === "signin" ? cloud.status === "authenticated"
-		// With two agents ready, which one new projects run on is the person's choice.
-		: ghReady && readyAgents === 1;
+	// Tools always shows: it is where the default agent is set and chats are imported.
+	const skips = (candidate: Step) => candidate === "signin" && cloud.status === "authenticated";
 	// Past the last page with something to do, setup is over: the app takes
 	// over with Add Project open. `skipped`: the person moved on without doing
 	// the page (Skip on Sign in).
@@ -1207,8 +1206,8 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 
 	const { agents, more, anyReady } = useToolAgents();
 	const defaultAgent = useDefaultAgent(chosenAgent);
-	// With two agents ready, the ready rows say which one new projects run on.
-	const choosing = defaultAgent.ranked.length > 1;
+	// Once an agent is ready, the ready rows say which one new projects run on.
+	const choosing = defaultAgent.ranked.length > 0;
 	const saveDefaultAgent = () => saveProjectDefaults(defaultAgent.agent ? { orchestratorAgent: defaultAgent.agent, workerAgent: defaultAgent.agent } : {});
 	const [confirmingSkip, setConfirmingSkip] = useState(false);
 	// A harness's own installers (every method, diagnostics) live in Settings >

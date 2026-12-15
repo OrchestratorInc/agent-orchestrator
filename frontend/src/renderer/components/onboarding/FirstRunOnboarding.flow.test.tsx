@@ -226,7 +226,7 @@ describe("FirstRunOnboarding flow", () => {
 		expect(probe).toHaveBeenCalledWith("opencode-v2");
 	});
 
-	it("offers the default agent on Tools once two agents are ready, refreshed on focus", async ({ onTestFinished }) => {
+	it("marks the default agent on Tools and offers a choice once two agents are ready, refreshed on focus", async ({ onTestFinished }) => {
 		window.localStorage.setItem("ao.projectDefaults", JSON.stringify({ workerAgent: "opencode-v2" }));
 		const client = queryClient();
 		const codex = agentReadiness("codex", "Codex");
@@ -245,8 +245,10 @@ describe("FirstRunOnboarding flow", () => {
 		});
 		const view = renderOnboarding(client);
 		expect(await pageTitle()).toHaveTextContent("Your tools");
-		// One agent ready: nothing to choose.
-		expect(screen.queryByTestId("onboarding-default-agent")).toBeNull();
+		// One agent ready: it is the default, with nothing else to choose.
+		const codexRow = () => screen.getByText("Codex").closest("li")!;
+		expect(within(codexRow()).getByTestId("onboarding-default-agent")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /^Make .* the default$/ })).toBeNull();
 		focus.mockReturnValue(true);
 		fireEvent.focus(window);
 		fireEvent.focus(window);
@@ -262,18 +264,22 @@ describe("FirstRunOnboarding flow", () => {
 		fireEvent.blur(window);
 		focus.mockReturnValue(true);
 		fireEvent.focus(window);
-		await waitFor(() => expect(screen.queryByTestId("onboarding-default-agent")).toBeNull());
+		await waitFor(() => expect(screen.queryByRole("button", { name: /^Make .* the default$/ })).toBeNull());
+		expect(within(codexRow()).getByTestId("onboarding-default-agent")).toBeInTheDocument();
 		view.unmount();
 		fireEvent.focus(window);
 		expect(ensure).toHaveBeenCalledTimes(2);
 	});
 
-	it("passes over Tools when everything is ready, and offers no Back to it", async () => {
+	it("shows Tools with the default agent even when everything is ready", async () => {
 		mocks.ghReady = true;
 		mocks.agentReady = true;
 		renderOnboarding();
+		expect(await pageTitle()).toHaveTextContent("Your tools");
+		expect(screen.getByTestId("onboarding-default-agent")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 		expect(await pageTitle()).toHaveTextContent("Do more with an account");
-		expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+		expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
 	});
 
 	it("saves review and auto-fix on for new projects when setup finishes", async () => {
@@ -292,17 +298,17 @@ describe("FirstRunOnboarding flow", () => {
 		});
 	});
 
-	it("waits for the agents' own checks before passing over Tools", async () => {
+	it("waits for the agents' own checks before showing Tools", async () => {
 		mocks.ghReady = true;
 		mocks.agentReady = true;
 		mocks.agentChecking = true;
 		const { container, rerenderOnboarding } = renderOnboarding();
 		await waitFor(() => expect(useUiStore.getState().firstRunOnboardingOpen).toBe(true));
-		// Still checking: nothing shown yet, rather than a page about to be passed over.
+		// Still checking: nothing shown yet, rather than rows about to change.
 		expect(container.querySelector("h1")).toBeNull();
 		mocks.agentChecking = false;
 		rerenderOnboarding();
-		expect(await pageTitle()).toHaveTextContent("Do more with an account");
+		expect(await pageTitle()).toHaveTextContent("Your tools");
 	});
 
 	it("finishes when it opens on Sign in already signed in", async () => {

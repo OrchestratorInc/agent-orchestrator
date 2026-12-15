@@ -1833,8 +1833,8 @@ so `step_index` is an order, not a dense funnel:
   same dialog after onboarding (a tool removed months later) sends nothing.
 - `github_auth` shows inside Your tools, or in the clone dialog opened while
   the first project is being added, only while the GitHub CLI needs
-  installing or signing in. It has
-  no `already_done` skip when Your tools itself is skipped. The clone dialog
+  installing or signing in. Your tools is always shown, so it is never
+  passed over as `already_done`. The clone dialog
   outside onboarding sends nothing.
 - `import_chats` is not reachable today.
 
