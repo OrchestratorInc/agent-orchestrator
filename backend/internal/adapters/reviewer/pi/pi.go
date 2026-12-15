@@ -254,8 +254,15 @@ func seedHostConfig(ctx context.Context, configRoot, hostDir string) (err error)
 	}
 	markerPath := filepath.Join(piDir, seedMarkerFilename)
 	var prev seedMarker
-	if raw, err := os.ReadFile(markerPath); err == nil { //nolint:gosec // AO-owned reviewer home
-		_ = json.Unmarshal(raw, &prev)
+	raw, readErr := os.ReadFile(markerPath) //nolint:gosec // AO-owned reviewer home
+	switch {
+	case errors.Is(readErr, os.ErrNotExist):
+	case readErr != nil:
+		return readErr
+	default:
+		if err := json.Unmarshal(raw, &prev); err != nil {
+			return errors.Errorf("parse %s: %w", seedMarkerFilename, err)
+		}
 	}
 	// Provenance is committed even when a later step fails, so a copy made
 	// before the failure is still recognised as inherited on retry.
@@ -268,6 +275,13 @@ func seedHostConfig(ctx context.Context, configRoot, hostDir string) (err error)
 	}
 	if next.Defaults == nil {
 		next.Defaults = map[string]string{}
+	}
+	// Prove the marker is writable before changing anything, so a failed
+	// provenance commit cannot leave untracked inherited copies behind.
+	if out, mErr := json.Marshal(next); mErr != nil {
+		return mErr
+	} else if wErr := hookutil.AtomicWriteFile(markerPath, out, 0o600); wErr != nil {
+		return wErr
 	}
 	defer func() {
 		out, mErr := json.Marshal(next)

@@ -614,3 +614,68 @@ func TestReviewCommandDoesNotReplaceUnreadableReviewerSettings(t *testing.T) {
 		t.Fatalf("reviewer settings replaced: %s", got)
 	}
 }
+
+func TestReviewCommandKeepsMarkerWhenItCannotBeRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission checks do not apply to root")
+	}
+	host := piHost(t, map[string]string{"auth.json": `{"a":{}}`})
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(filepath.Dir(spec.Env["PI_CODING_AGENT_DIR"]), seedMarkerFilename)
+	_ = os.Remove(filepath.Join(host, "auth.json"))
+	if err := os.Chmod(marker, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err == nil {
+		t.Fatal("expected unreadable marker to surface an error")
+	}
+	if err := os.Chmod(marker, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "auth.json")); !os.IsNotExist(err) {
+		t.Fatalf("inherited auth survived after marker recovered: %v", err)
+	}
+}
+
+func TestReviewCommandChangesNothingWhenMarkerCannotBeWritten(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission checks do not apply to root")
+	}
+	host := piHost(t, map[string]string{
+		"auth.json": `{"a":{}}`, "models.json": `{}`, "settings.json": `{"defaultModel":"m"}`,
+	})
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	env, err := reviewgateway.PrepareEnvironment(inv.DataDir, reviewgateway.Manifest{
+		ReviewerID: inv.ReviewerID, WorkerSessionID: inv.WorkerSessionID, WorkspacePath: inv.WorkspacePath,
+		TaskPromptRoot: inv.TaskPromptRoot, Tasks: []reviewgateway.Task{{RunID: "run-1", PRURL: inv.PRURL, TargetSHA: inv.TargetSHA, TaskPromptFile: inv.TaskPromptFile}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := filepath.Join(env.ConfigRoot, ".pi", "agent")
+	if err := os.MkdirAll(agent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	piDir := filepath.Join(env.ConfigRoot, ".pi")
+	if err := os.Chmod(piDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(piDir, 0o700) })
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err == nil {
+		t.Fatal("expected failure when the provenance marker cannot be written")
+	}
+	for _, name := range []string{"auth.json", "models.json", "settings.json"} {
+		if _, err := os.Stat(filepath.Join(agent, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s was written without provenance: %v", name, err)
+		}
+	}
+}
