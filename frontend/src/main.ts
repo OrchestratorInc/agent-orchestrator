@@ -2592,9 +2592,7 @@ async function refreshDaemonStatus(): Promise<DaemonStatus> {
 	);
 	if (!launch) return daemonStatus;
 	const existing = await inspectExistingDaemon(launch);
-	// A spawn may have started while the inspection was in flight; its own
-	// readiness decision owns the status then, and this stale snapshot must not
-	// overwrite it (it carries no shellEnvFallback).
+	// A spawn that started during the inspection owns the status; do not overwrite it.
 	if (daemonProcess) return daemonStatus;
 	if (existing) {
 		if (!daemonAutoRestartStandDown && browserDaemonOwnershipDecision(appRunId, existing).action === "replace") {
