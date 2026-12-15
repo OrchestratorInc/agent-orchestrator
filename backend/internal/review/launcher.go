@@ -37,6 +37,13 @@ const reviewerReadinessDeadlineReserve = 5 * time.Second
 // timeout. Past the budget the wait finishes in the background.
 var reviewerInlineReadinessBudget = 10 * time.Second
 
+// reviewerAliveRetryBudget bounds how long a background delivery keeps
+// retrying a liveness probe that errored after the reviewer showed ready.
+var (
+	reviewerAliveRetryBudget   = 30 * time.Second
+	reviewerAliveRetryInterval = time.Second
+)
+
 // readinessOutputEscape strips CSI and OSC sequences so a marker drawn with
 // styling (rendered screens, colored footers) still matches as plain text. An
 // OSC payload stops at its first terminator, so text between two
@@ -768,10 +775,17 @@ func (l *agentLauncher) deliverWhenReady(ctx context.Context, delivery *pendingD
 		}
 		return
 	}
-	alive, err := l.Alive(ctx, handle.ID, launchID)
+	alive, err := l.aliveAfterReady(ctx, handle.ID, launchID)
+	if err != nil && ctx.Err() == nil {
+		if unsent, held := l.pending.abandon(handle.ID, delivery); held && l.deliveryFailed != nil {
+			slog.Default().WarnContext(ctx, "reviewer liveness unknown; review task not delivered", "handle", handle.ID, "launch", launchID, "err", err)
+			l.deliveryFailed(ctx, workerID, launchID, unsent, errors.Errorf("reviewer liveness: %w", err))
+		}
+		return
+	}
 	if err != nil || !alive {
 		if ctx.Err() == nil {
-			slog.Default().WarnContext(ctx, "reviewer exited before its review task was delivered", "handle", handle.ID, "launch", launchID, "err", err)
+			slog.Default().WarnContext(ctx, "reviewer exited before its review task was delivered", "handle", handle.ID, "launch", launchID)
 		}
 		return
 	}
@@ -785,6 +799,19 @@ func (l *agentLauncher) deliverWhenReady(ctx context.Context, delivery *pendingD
 		// failure keep going.
 		if l.deliveryFailed != nil {
 			l.deliveryFailed(ctx, workerID, launchID, unsent, errors.Errorf("deliver reviewer review task: %w", err))
+		}
+	}
+}
+
+func (l *agentLauncher) aliveAfterReady(ctx context.Context, handleID, launchID string) (bool, error) {
+	deadline := time.Now().Add(reviewerAliveRetryBudget)
+	for {
+		alive, err := l.Alive(ctx, handleID, launchID)
+		if err == nil || !time.Now().Add(reviewerAliveRetryInterval).Before(deadline) {
+			return alive, err
+		}
+		if err := sleepContext(ctx, reviewerAliveRetryInterval); err != nil {
+			return false, err
 		}
 	}
 }
