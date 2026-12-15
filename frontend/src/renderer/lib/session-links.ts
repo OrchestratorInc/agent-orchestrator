@@ -1,4 +1,5 @@
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
+import { isAppLink } from "./app-links";
 import { decodePath } from "./workspace-file-path";
 
 export type SessionLinkTarget = { projectId: string; sessionId: string };
@@ -10,8 +11,10 @@ export type SessionLinkWorkspace = {
 };
 
 const SESSION_LINK_PREFIX = "ao://sessions/";
+const WEB_SESSION_LINK_PREFIX = "https://orchestrator.inc/open/session/";
 const ARTIFACT_SEGMENT = "artifacts";
-const RAW_SESSION_LINK = /ao:\/\/sessions\/\S+/g;
+// Session and artifact links, and in-app place links (app-links.ts).
+const RAW_SESSION_LINK = /ao:\/\/(?:sessions|settings|artifacts|automations|projects)\b\S*/g;
 const TRAILING_PUNCTUATION = /[.,;:!?]+$/;
 const TRAILING_DELIMITERS = [
 	["(", ")"],
@@ -47,6 +50,27 @@ export function parseArtifactLink(value: string): ArtifactLinkTarget | undefined
 		path.push(decoded);
 	}
 	return { ...target, path: path.join("/") };
+}
+
+/** The canonical session route, `ao://sessions/{project}/{session}`, with each id percent-encoded. */
+export function sessionLink(projectId: string, sessionId: string): string {
+	return `${SESSION_LINK_PREFIX}${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}`;
+}
+
+export function cloudSessionWebLink(projectId: string, sessionId: string, orgId: string): string {
+	return `${WEB_SESSION_LINK_PREFIX}${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}?${new URLSearchParams({ host: "cloud", org: orgId })}`;
+}
+
+export function isWebSessionLink(value: string): boolean {
+	return value.startsWith(WEB_SESSION_LINK_PREFIX);
+}
+
+export function sessionLinkForWebLink(value: string, workspaces: Array<{ id: string; sessions: Array<{ id: string; url?: string }> }>): string | undefined {
+	for (const workspace of workspaces) {
+		const session = workspace.sessions.find((entry) => entry.url === value);
+		if (session) return sessionLink(workspace.id, session.id);
+	}
+	return undefined;
 }
 
 /** The canonical artifact route for a slash-separated path inside a session's artifact directory. */
@@ -145,9 +169,9 @@ export function sessionArtifactPath(path: string, sessionId: string): string | u
 	return artifact.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..") ? artifact : undefined;
 }
 
-/** True for either in-app route: a session or one of its artifacts. */
+/** True for any in-app route: a session, one of its artifacts, or a place in the app (app-links.ts). */
 export function isAoLink(value: string): boolean {
-	return parseSessionLink(value) !== undefined || parseArtifactLink(value) !== undefined;
+	return parseSessionLink(value) !== undefined || parseArtifactLink(value) !== undefined || isAppLink(value);
 }
 
 function linkSegments(value: string): string[] | undefined {
@@ -178,10 +202,15 @@ export function isSessionLink(value: string): boolean {
 export function resolveSessionLink(value: string, workspaces: SessionLinkWorkspace[]): ResolvedSessionLink | undefined {
 	const target = parseSessionLink(value) ?? parseArtifactLink(value);
 	if (!target) return undefined;
-	const project = workspaces.find((workspace) => workspace.id === target.projectId);
-	const session = project?.sessions.find((candidate) => candidate.id === target.sessionId);
-	if (!session) return undefined;
-	return { projectId: target.projectId, sessionId: target.sessionId, isTerminated: session.isTerminated === true || session.status === "terminated" };
+	// Remote hosts merge into one list and each contributes its own standalone
+	// entry, so several workspaces can share an id; the first id match is not
+	// necessarily the one holding the session.
+	for (const workspace of workspaces) {
+		if (workspace.id !== target.projectId) continue;
+		const session = workspace.sessions.find((candidate) => candidate.id === target.sessionId);
+		if (session) return { projectId: target.projectId, sessionId: target.sessionId, isTerminated: session.isTerminated === true || session.status === "terminated" };
+	}
+	return undefined;
 }
 
 /** Find raw session and artifact links without swallowing prose punctuation adjacent to them. */

@@ -3,7 +3,6 @@ package claudecode
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -14,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -133,7 +133,7 @@ func (r *ModelVersionRequirements) Record(model, required string) error {
 		return errors.New("claude-code: record model version: empty model")
 	}
 	if _, ok := parseCLIVersion(required); !ok {
-		return fmt.Errorf("claude-code: record model version: invalid version %q", required)
+		return errors.Errorf("claude-code: record model version: invalid version %q", required)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -149,14 +149,14 @@ func (r *ModelVersionRequirements) Record(model, required string) error {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(r.path), 0o700); err != nil {
-		return fmt.Errorf("claude-code: record model version: %w", err)
+		return errors.Errorf("claude-code: record model version: %w", err)
 	}
 	tmp := r.path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return fmt.Errorf("claude-code: record model version: %w", err)
+		return errors.Errorf("claude-code: record model version: %w", err)
 	}
 	if err := os.Rename(tmp, r.path); err != nil {
-		return fmt.Errorf("claude-code: record model version: %w", err)
+		return errors.Errorf("claude-code: record model version: %w", err)
 	}
 	return nil
 }

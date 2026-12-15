@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Folder, FolderOpen } from "@/components/app-icons";
-import { isNewSidebarDesign } from "../lib/new-sidebar-design";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 
@@ -43,7 +42,7 @@ export function ProjectIcon({
 	expanded: boolean;
 	className?: string;
 }) {
-	const avatarsEnabled = useUiStore((state) => state.projectAvatars && isNewSidebarDesign(state));
+	const avatarsEnabled = useUiStore((state) => state.projectAvatars);
 	const [loadedUrl, setLoadedUrl] = useState<string>();
 	const [failedUrl, setFailedUrl] = useState<string>();
 	if (!avatarsEnabled) {
@@ -54,12 +53,12 @@ export function ProjectIcon({
 	const loaded = showAvatar && loadedUrl === avatarUrl;
 	const letter = name.match(/[\p{L}\p{N}]/u)?.[0]?.toUpperCase() ?? "?";
 	return (
-		<span className={cn("relative inline-flex shrink-0", className ?? "size-icon-md")}>
+		<span className={cn("relative inline-flex shrink-0", className ?? "size-icon-sm")}>
 			{loaded ? null : (
 				<span
 					className={cn(
-						"inline-flex size-full items-center justify-center rounded-[4px] font-semibold leading-none text-foreground/80",
-						className ? "text-xs" : "text-[9px]",
+						"inline-flex size-full items-center justify-center rounded-xs font-semibold leading-none text-foreground",
+						className ? "text-xs" : "text-glyph",
 						projectTileColor(seed),
 					)}
 				>
@@ -69,7 +68,7 @@ export function ProjectIcon({
 			{showAvatar ? (
 				<img
 					alt=""
-					className={cn("absolute inset-0 size-full rounded-[4px] object-cover", !loaded && "invisible")}
+					className={cn("absolute inset-0 size-full rounded-xs object-cover", !loaded && "invisible")}
 					draggable={false}
 					onError={() => setFailedUrl(avatarUrl)}
 					onLoad={() => setLoadedUrl(avatarUrl)}

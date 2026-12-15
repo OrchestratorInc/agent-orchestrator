@@ -25,6 +25,9 @@ jobs:
       frontend: ${{ steps.pick.outputs.frontend }}
       full: ${{ steps.pick.outputs.full }}
       vitest: ${{ steps.pick.outputs.vitest }}
+      go_core: ${{ steps.pick.outputs.go_core }}
+      go_core_shards: ${{ steps.pick.outputs.go_core_shards }}
+      go_storage: ${{ steps.pick.outputs.go_storage }}
     steps:
       - uses: actions/checkout@v4
 
@@ -35,12 +38,23 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: node scripts/ci-lanes.mjs >> "$GITHUB_OUTPUT"
 
+      - name: Report PR test delta
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: node scripts/ci-test-delta.mjs
+
   go:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.lanes), 'go')
     uses: ./.github/workflows/go.yml
     with:
       windows: ${{ needs.changes.outputs.full == 'true' }}
+      core_packages: ${{ needs.changes.outputs.go_core }}
+      core_shards: ${{ needs.changes.outputs.go_core_shards }}
+      storage_packages: ${{ needs.changes.outputs.go_storage }}
 
   cli-e2e:
     needs: changes
@@ -75,10 +89,13 @@ jobs:
           node-version: 24
 
       - name: Test CI scripts
-        run: node --test scripts/ci-lanes.test.mjs scripts/ci-sharding.test.mjs scripts/create-migration.test.mjs
+        run: node --test scripts/ci-lanes.test.mjs scripts/ci-go-affected.test.mjs scripts/ci-sharding.test.mjs scripts/create-migration.test.mjs scripts/ci-test-delta.test.mjs
 
   ci-ok:
-    if: always()
+    # Run on any success/failure/skip outcome, but skip when the run itself is
+    # cancelled so a superseded PR run does not queue a zombie ci-ok job that
+    # blocks the new push in `pending`.
+    if: always() && !cancelled() && !contains(needs.*.result, 'cancelled')
     needs: [changes, go, cli-e2e, frontend, mobile, config]
     runs-on: ubuntu-latest
     timeout-minutes: 5

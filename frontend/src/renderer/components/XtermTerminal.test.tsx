@@ -6,13 +6,16 @@ import type { TerminalMux } from "../lib/terminal-mux";
 import { markTerminalHandleFresh } from "../lib/fresh-terminal-handles";
 import { useTerminalSession, type AttachableTerminal } from "../hooks/useTerminalSession";
 import { useUiStore } from "../stores/ui-store";
+import { contrastRatio, mixColor } from "../lib/theme-color";
 import { safeTerminalFind } from "./TerminalSearch";
 import { XtermTerminal } from "./XtermTerminal";
+import { terminalUrlRegex } from "../lib/terminal-web-link";
 
 const state = vi.hoisted(() => ({
 	fit: vi.fn(),
 	lifecycle: [] as string[],
 	linkHandler: null as null | ((event: MouseEvent, uri: string) => void),
+	linkUrlRegex: undefined as RegExp | undefined,
 	queueViewportSyncOnOpen: false,
 	sessionLinkProvider: null as null | {
 		provideLinks: (
@@ -309,8 +312,9 @@ vi.mock("@xterm/addon-unicode11", () => ({
 
 vi.mock("@xterm/addon-web-links", () => ({
 	WebLinksAddon: class FakeWebLinksAddon {
-		constructor(handler?: (event: MouseEvent, uri: string) => void) {
+		constructor(handler?: (event: MouseEvent, uri: string) => void, options?: { urlRegex?: RegExp }) {
 			state.linkHandler = handler ?? null;
+			state.linkUrlRegex = options?.urlRegex;
 		}
 	},
 }));
@@ -537,6 +541,77 @@ describe("XtermTerminal", () => {
 			expect(state.lastTerminal!.scrollToBottom).toHaveBeenCalled();
 			expect(state.lastTerminal!.refresh).not.toHaveBeenCalled();
 		} finally {
+			vi.useRealTimers();
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("skips the quiet fit window only while the box provably has not moved since the last settled fit", async () => {
+		vi.useFakeTimers();
+		vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+			window.setTimeout(() => callback(performance.now()), 0),
+		);
+		vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
+		const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+		const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+		try {
+			let terminal: AttachableTerminal | undefined;
+			const onReady = (ready: AttachableTerminal) => { terminal = ready; };
+			const view = render(<XtermTerminal theme="dark" onReady={onReady} />);
+			const xterm = state.lastTerminal!;
+			xterm.dimensions = { css: { cell: { width: 8, height: 16 } } };
+			state.fit.mockReturnValue({ cols: xterm.cols, rows: xterm.rows });
+
+			// The first activation (before attach) waits for a settled fit.
+			const first = terminal!.prepareForActivation();
+			await act(async () => {
+				vi.advanceTimersByTime(1_300);
+				vi.runAllTimers();
+				await first;
+			});
+
+			// The reveal after the replay: same box, cells and grid, still on screen.
+			let revealed = false;
+			void terminal!.prepareForActivation().then(() => { revealed = true; });
+			await act(async () => {
+				vi.advanceTimersByTime(10);
+				await Promise.resolve();
+			});
+			expect(revealed).toBe(true);
+
+			// A box that moved since the last settled fit waits again.
+			width.mockReturnValue(900);
+			let moved = false;
+			void terminal!.prepareForActivation().then(() => { moved = true; });
+			await act(async () => {
+				vi.advanceTimersByTime(10);
+				await Promise.resolve();
+			});
+			expect(moved).toBe(false);
+			await act(async () => {
+				vi.advanceTimersByTime(200);
+				await Promise.resolve();
+			});
+			expect(moved).toBe(true);
+
+			// A parked terminal coming back waits for its slot to settle again.
+			view.rerender(<XtermTerminal theme="dark" isVisible={false} onReady={onReady} />);
+			view.rerender(<XtermTerminal theme="dark" onReady={onReady} />);
+			let reactivated = false;
+			void terminal!.prepareForActivation().then(() => { reactivated = true; });
+			await act(async () => {
+				vi.advanceTimersByTime(10);
+				await Promise.resolve();
+			});
+			expect(reactivated).toBe(false);
+			await act(async () => {
+				vi.advanceTimersByTime(200);
+				await Promise.resolve();
+			});
+			expect(reactivated).toBe(true);
+		} finally {
+			width.mockRestore();
+			height.mockRestore();
 			vi.useRealTimers();
 			vi.unstubAllGlobals();
 		}
@@ -919,6 +994,37 @@ describe("XtermTerminal", () => {
 		}
 	});
 
+	it("keeps current Cline device-auth output readable after a dark-to-light theme switch", () => {
+		// Sanitized from a Cline 3.0.75 PTY on Windows. Cline ignores NO_COLOR
+		// and dims both lines; the actual device code is deliberately omitted.
+		const authOutput = "\x1b[2m[auth] Enter this code in your browser: <CODE>\r\n\x1b[22m" +
+			"\x1b[2m[auth] https://authkit.cline.bot/device?user_code=<CODE>\r\n\x1b[22m";
+		const sgr = [...authOutput.matchAll(/\x1b\[([\d;]+)m/g)].map((match) => Number(match[1]));
+		expect(sgr).toEqual([2, 22, 2, 22]);
+		// xterm renders SGR 2 at 50% opacity. Without the scoped handler, the
+		// light terminal's #3d3d3d foreground falls below WCAG AA contrast.
+		expect(contrastRatio(mixColor("#3d3d3d", "#fafafa", 0.5), "#fafafa")).toBeLessThan(4.5);
+
+		const view = render(<XtermTerminal theme="dark" suppressLoginDim />);
+		const terminal = state.lastTerminal!;
+		const handler = terminal.csiHandlers.find(({ id }) => id.final === "m" && !id.prefix);
+		// Cline prints the code once. It must be parsed without dim even when
+		// the login starts dark, so the retained buffer stays readable in light.
+		expect(handler?.callback([sgr[0]])).toBe(true);
+		expect(handler?.callback([22])).toBe(false);
+		expect(handler?.callback([2, 31])).toBe(false);
+		view.rerender(<XtermTerminal theme="light" suppressLoginDim />);
+		expect(state.lastTerminal).toBe(terminal);
+		expect(handler?.callback([2])).toBe(true);
+		view.unmount();
+
+		const ordinaryView = render(<XtermTerminal theme="light" />);
+		const ordinaryHandler = state.lastTerminal!.csiHandlers.find(({ id }) => id.final === "m" && !id.prefix);
+		expect(ordinaryHandler?.callback([2])).toBe(false);
+		ordinaryView.rerender(<XtermTerminal theme="dark" />);
+		expect(ordinaryHandler?.callback([2])).toBe(false);
+	});
+
 	it("does not reserve width for the hidden terminal scrollbar outside macOS", () => {
 		const { container } = render(<XtermTerminal theme="dark" />);
 
@@ -1047,6 +1153,40 @@ describe("XtermTerminal", () => {
 		expect(onChangeFontSize).toHaveBeenNthCalledWith(2, -1);
 		expect(increase.preventDefault).toHaveBeenCalledOnce();
 		expect(decrease.preventDefault).toHaveBeenCalledOnce();
+	});
+
+	it.each([
+		["Command", { metaKey: true }],
+		["Ctrl", { ctrlKey: true }],
+	])("resizes the terminal with %s+wheel over xterm and preserves plain scrolling", (_label, modifier) => {
+		const onChangeFontSize = vi.fn();
+		const { container } = render(<XtermTerminal onChangeFontSize={onChangeFontSize} theme="dark" />);
+		const textarea = container.querySelector("textarea")!;
+
+		expect(fireEvent.wheel(textarea, { deltaY: -80, cancelable: true })).toBe(true);
+		expect(onChangeFontSize).not.toHaveBeenCalled();
+
+		expect(fireEvent.wheel(textarea, { ...modifier, deltaY: -40, cancelable: true })).toBe(false);
+		expect(onChangeFontSize).not.toHaveBeenCalled();
+		expect(fireEvent.wheel(textarea, { ...modifier, deltaY: -40, cancelable: true })).toBe(false);
+		expect(onChangeFontSize).toHaveBeenLastCalledWith(1);
+
+		expect(fireEvent.wheel(textarea, { ...modifier, deltaY: 80, cancelable: true })).toBe(false);
+		expect(onChangeFontSize.mock.calls).toEqual([[1], [-1]]);
+	});
+
+	it.each([
+		["line", WheelEvent.DOM_DELTA_LINE, 3],
+		["page", WheelEvent.DOM_DELTA_PAGE, 1],
+	] as const)("zooms one step for each %s-mode wheel event", (_unit, deltaMode, deltaY) => {
+		const onChangeFontSize = vi.fn();
+		const { container } = render(<XtermTerminal onChangeFontSize={onChangeFontSize} theme="dark" />);
+		const textarea = container.querySelector("textarea")!;
+
+		fireEvent.wheel(textarea, { ctrlKey: true, deltaMode, deltaY: -deltaY });
+		fireEvent.wheel(textarea, { ctrlKey: true, deltaMode, deltaY });
+		fireEvent.wheel(textarea, { ctrlKey: true, deltaMode, deltaY: 0, deltaX: deltaY });
+		expect(onChangeFontSize.mock.calls).toEqual([[1], [-1]]);
 	});
 
 	it("reports terminal focus and applies main-process font-size shortcuts only there", () => {
@@ -1964,6 +2104,79 @@ describe("XtermTerminal", () => {
 		expect(onInput).toHaveBeenCalledWith("shortcut paste", "paste");
 	});
 
+	describe("while the terminal search box has focus", () => {
+		async function openSearch() {
+			const onInput = vi.fn();
+			const { container } = render(<XtermTerminal theme="dark" onReady={(terminal) => terminal.onUserInput(onInput)} />);
+			const shell = container.firstElementChild!;
+			fireEvent.contextMenu(shell);
+			fireEvent.click(await screen.findByText("Search terminal"));
+			const input = await screen.findByRole("searchbox", { name: "Search terminal" });
+			await waitFor(() => expect(screen.queryByText("Paste")).not.toBeInTheDocument());
+			return { input, onInput, shell };
+		}
+
+		function clipboardEvent(type: "copy" | "paste", text = "") {
+			const event = new Event(type, { bubbles: true, cancelable: true }) as ClipboardEvent;
+			Object.defineProperty(event, "clipboardData", {
+				value: { getData: vi.fn().mockReturnValue(text), setData: vi.fn() },
+			});
+			return event;
+		}
+
+		it("leaves a paste to the input and never sends it to the terminal", async () => {
+			const { input, onInput } = await openSearch();
+			const event = clipboardEvent("paste", "secret\nrm -rf /");
+
+			input.dispatchEvent(event);
+			await Promise.resolve();
+
+			expect(event.defaultPrevented).toBe(false);
+			expect(onInput).not.toHaveBeenCalled();
+		});
+
+		it("still sends a paste aimed at the terminal itself to the terminal", async () => {
+			const { onInput, shell } = await openSearch();
+			const event = clipboardEvent("paste", "for the terminal");
+
+			shell.firstElementChild!.dispatchEvent(event);
+
+			expect(event.defaultPrevented).toBe(true);
+			expect(onInput).toHaveBeenCalledWith("for the terminal", "paste");
+		});
+
+		it("does not send committed IME text to the terminal", async () => {
+			const { input, onInput } = await openSearch();
+
+			fireEvent.compositionEnd(input, { data: "検索" });
+
+			expect(onInput).not.toHaveBeenCalled();
+		});
+
+		it("copies the input's text, not the terminal's selected match", async () => {
+			const { input } = await openSearch();
+			state.lastTerminal!.selection = "terminal match";
+
+			const copy = clipboardEvent("copy");
+			input.dispatchEvent(copy);
+			const shortcut = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "c", metaKey: true });
+			input.dispatchEvent(shortcut);
+
+			expect(copy.defaultPrevented).toBe(false);
+			expect(shortcut.defaultPrevented).toBe(false);
+			expect(window.ao!.clipboard.writeText).not.toHaveBeenCalled();
+		});
+
+		it("does not open the terminal context menu, whose Paste writes to the terminal", async () => {
+			const { input } = await openSearch();
+
+			fireEvent.contextMenu(input);
+			await new Promise((resolve) => window.setTimeout(resolve, 0));
+
+			expect(screen.queryByText("Paste")).not.toBeInTheDocument();
+		});
+	});
+
 	it("supports classic Windows terminal copy and paste shortcuts", async () => {
 		const onInput = vi.fn();
 		window.ao!.clipboard.readText = vi.fn().mockResolvedValue("insert paste");
@@ -2790,6 +3003,7 @@ describe("XtermTerminal", () => {
 		// A left-click on an http(s) link is reported to the parent (which shows it
 		// in the AO Browser panel); it must NOT spawn a system-browser window.
 		expect(state.linkHandler).toBeTypeOf("function");
+		expect(state.linkUrlRegex).toBe(terminalUrlRegex);
 		state.linkHandler!({} as MouseEvent, "https://example.com");
 
 		expect(onLinkOpen).toHaveBeenCalledWith("https://example.com");

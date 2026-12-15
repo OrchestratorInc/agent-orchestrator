@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
 	attentionZone,
@@ -12,7 +13,6 @@ import {
 	isSessionIdle,
 } from "./session-presentation";
 import type { WorkspaceSession } from "../types/workspace";
-import { useUiStore } from "../stores/ui-store";
 
 function sessionWith(overrides: Partial<WorkspaceSession>): WorkspaceSession {
 	return {
@@ -58,6 +58,16 @@ describe("session presentation", () => {
 			}))).toBe("working");
 		});
 
+		it("shows the fixing_ci state while an active agent is fixing CI failures", () => {
+			expect(getSessionRowIndicator(sessionWith({
+				status: "working",
+				scmStatus: "ci_failed",
+				kanbanColumn: "validating",
+				displayStatus: "Fixing CI failures",
+				activity: { state: "active", lastActivityAt: "2026-01-01T00:00:00Z" },
+			}))).toBe("fixing_ci");
+		});
+
 		it("shows the PR icon once the agent is idle", () => {
 			expect(getSessionRowIndicator(sessionWith({
 				...mergeable,
@@ -70,6 +80,18 @@ describe("session presentation", () => {
 				...mergeable,
 				status: "needs_input",
 				activity: { state: "waiting_input", lastActivityAt: "2026-01-01T00:00:00Z" },
+			}))).toBe("input");
+		});
+
+		it("asks rather than alarms for a permission prompt, and keeps the red alert for failures", () => {
+			expect(getSessionRowIndicator(sessionWith({
+				status: "idle",
+				activity: { state: "blocked", lastActivityAt: "2026-01-01T00:00:00Z" },
+			}))).toBe("input");
+			expect(getSessionRowIndicator(sessionWith({
+				status: "ci_failed",
+				displayStatus: "CI failing",
+				activity: { state: "idle", lastActivityAt: "2026-01-01T00:00:00Z" },
 			}))).toBe("attention");
 		});
 
@@ -88,6 +110,7 @@ describe("session presentation", () => {
 
 	it.each([
 		["Draft", null],
+		["Waiting on base PR", null],
 		["Awaiting review", "review"],
 		["Merge conflicts", "attention"],
 	] as const)("maps in-review sessions with %s to marker %s", (displayStatus, marker) => {
@@ -246,31 +269,6 @@ describe("session presentation", () => {
 		expect(getSessionStatusDotView(merged)).toEqual({ className: "bg-status-merged", breathe: false });
 	});
 
-	it("keeps the old dot when the new sidebar design is switched off in Developer mode", () => {
-		const merged = sessionWith({
-			status: "working",
-			scmStatus: "merged",
-			activity: { state: "active", lastActivityAt: "" },
-		});
-		useUiStore.setState({ developerMode: true, newSidebarDesign: false });
-		try {
-			// The old dot breathes with the agent even after the PR merged.
-			expect(getSessionStatusDotView(merged)).toEqual({ className: "bg-status-merged", breathe: true });
-		} finally {
-			useUiStore.setState({ developerMode: false, newSidebarDesign: true });
-		}
-	});
-
-	it("ignores the switched-off design outside Developer mode", () => {
-		useUiStore.setState({ developerMode: false, newSidebarDesign: false });
-		try {
-			const merged = sessionWith({ status: "working", scmStatus: "merged", activity: { state: "active", lastActivityAt: "" } });
-			expect(getSessionStatusDotView(merged)).toEqual({ className: "bg-status-merged", breathe: false });
-		} finally {
-			useUiStore.setState({ newSidebarDesign: true });
-		}
-	});
-
 	it("flags only sessions waiting on the user for the alert icon", () => {
 		const flagged = (overrides: Partial<WorkspaceSession>) => getSessionStatusDotView(sessionWith(overrides)).needsInput;
 
@@ -331,16 +329,6 @@ describe("session presentation", () => {
 		const session = sessionWith({ status: "idle", scmStatus: "ci_failed", kanbanColumn: "ready", displayStatus: "Mergeable" });
 
 		expect(getSessionStatusDotView(session)).toEqual({ className: "bg-status-ready", breathe: false });
-	});
-
-	it("keeps the legacy dot on the PR the card's phrase describes", () => {
-		useUiStore.setState({ developerMode: true, newSidebarDesign: false });
-		try {
-			const session = sessionWith({ status: "idle", scmStatus: "ci_failed", displayStatus: "Mergeable" });
-			expect(getSessionStatusDotView(session)).toEqual({ className: "bg-status-ready", breathe: false });
-		} finally {
-			useUiStore.setState({ developerMode: false, newSidebarDesign: true });
-		}
 	});
 
 	it.each(["Working", "", undefined])("falls back to SCM state for the phrase %s", (displayStatus) => {

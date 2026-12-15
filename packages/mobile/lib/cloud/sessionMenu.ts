@@ -13,6 +13,9 @@ export const ARCHIVE_CLOUD_SESSION_CONFIRM = {
 	message: "You can always restore it from the Archive section later — its conversation and work are kept. Files attached to its messages are deleted.",
 } as const;
 
+/** The offering feature a control plane that lets an organization share its sessions lists (the desktop's SHARE_FEATURE). */
+export const SHARE_FEATURE = "share";
+
 /** The sheet's Archive subtitle for a cloud session: two lines at most, as the local one's. */
 export const ARCHIVE_CLOUD_SESSION_HINT = "Stops the agent. Keeps its work; deletes attached files.";
 
@@ -33,11 +36,23 @@ export type CloudSessionMenuState = {
 	projectName?: string;
 	/** Its artifact files, where the organization has artifacts and there are some. */
 	artifactCount?: number;
+	/**
+	 * Someone in another organization shared it with this person. The session
+	 * is its owner's: a guest doesn't pin, switch, archive or restore it, nor
+	 * open its workspace shell or agent browser, as the desktop offers none of
+	 * these to a guest.
+	 */
+	shared?: boolean;
+	/**
+	 * This person may share it, as the desktop offers Share session: a session
+	 * of their own organization, where Cloud offers sharing, still running.
+	 */
+	canShare?: boolean;
 };
 
 /**
  * A cloud session's "⋯" sheet, in the local chat's sections and words: the
- * sandbox shell and the agent's terminal first, then pinning and PR Review
+ * sandbox shell, its agent browser and the agent's terminal first, then pinning and PR Review
  * (the pull request's page, as a local worker's), then the session itself:
  * its switch between Chat and Terminal UI, Archive last in red (Restore once
  * it is archived). There is nothing to
@@ -54,18 +69,25 @@ export function cloudSessionMenuGroups(state: CloudSessionMenuState): Conversati
 	};
 	const item = (action: ConversationMenuItem["action"]) => conversationMenuItem(action, base);
 	const open: ConversationMenuItem[] = [
-		...(state.terminated ? [] : [item("shell")]),
+		...(state.terminated || state.shared ? [] : [item("shell"), item("browser")]),
 		...(state.canShowAgentTerminal ? [item("agent_terminal")] : []),
 		...(state.projectName ? [{ ...item("project"), subtitle: state.projectName }] : []),
 		...(state.artifactCount ? [item("artifacts")] : []),
 	];
 	const worker: ConversationMenuItem[] = [
-		item("pin"),
+		...(state.shared ? [] : [item("pin")]),
+		...(state.canShare && !state.shared && !state.terminated ? [item("share")] : []),
 		...(state.pullRequest ? [{ ...item("pull_requests"), subtitle: `Pull request #${state.pullRequest.number}` }] : []),
 	];
 	// As a local chat's sheet: the switch sits with the session, above Archive.
 	const switchItem = state.terminated || !state.interfaceSwitch ? [] : [item(state.interfaceSwitch.to === "tui" ? "switch_tui" : "switch_chat")];
 	const session: ConversationMenuItem[] = [...switchItem, state.terminated ? item("restore") : { ...item("delete"), subtitle: ARCHIVE_CLOUD_SESSION_HINT }];
+	if (state.shared) {
+		return [
+			...(open.length ? [{ title: "Open" as const, items: open }] : []),
+			...(worker.length ? [{ title: "Worker" as const, items: worker }] : []),
+		];
+	}
 	return [
 		...(open.length ? [{ title: "Open" as const, items: open }] : []),
 		{ title: "Worker" as const, items: worker },

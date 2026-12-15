@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	workeragent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -163,6 +165,41 @@ func TestReviewCommandEmitsPersistedNativeSessionID(t *testing.T) {
 	}
 	if emittedID == workeragent.SessionUUID(spec.AgentSessionID) {
 		t.Fatalf("emitted session id was derived twice: %q", emittedID)
+	}
+}
+
+func (a *captureHistoryAgent) NewNativeSessionID() string {
+	return "11111111-2222-4333-8444-555555555555"
+}
+
+func TestReviewCommandUsesNewSessionIDWhenDerivedConversationExists(t *testing.T) {
+	derived := workeragent.SessionUUID("review-w1")
+	agent := &captureHistoryAgent{existing: map[string]bool{derived: true}}
+	r := &Reviewer{agent: agent}
+
+	spec, err := r.ReviewCommand(context.Background(), ports.ReviewInvocation{ReviewerID: "review-w1", Prompt: "review it"})
+	if err != nil {
+		t.Fatalf("ReviewCommand: %v", err)
+	}
+	if spec.AgentSessionID == derived || spec.AgentSessionID != agent.NewNativeSessionID() {
+		t.Fatalf("session id = %q, want a new id because %q already has a conversation", spec.AgentSessionID, derived)
+	}
+	if agent.got.NativeSessionID != spec.AgentSessionID {
+		t.Fatalf("launched with %q, persisted %q", agent.got.NativeSessionID, spec.AgentSessionID)
+	}
+}
+
+func TestReviewCommandKeepsDerivedSessionIDWithoutConversation(t *testing.T) {
+	derived := workeragent.SessionUUID("review-w1")
+	agent := &captureHistoryAgent{}
+	r := &Reviewer{agent: agent}
+
+	spec, err := r.ReviewCommand(context.Background(), ports.ReviewInvocation{ReviewerID: "review-w1", Prompt: "review it"})
+	if err != nil {
+		t.Fatalf("ReviewCommand: %v", err)
+	}
+	if spec.AgentSessionID != derived || agent.got.NativeSessionID != derived {
+		t.Fatalf("session id = %q, launched with %q, want %q", spec.AgentSessionID, agent.got.NativeSessionID, derived)
 	}
 }
 
@@ -589,4 +626,9 @@ func containsPair(argv []string, flag, value string) bool {
 		}
 	}
 	return false
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := pinDefaultMode([]string{"claude", "--settings", "{"})
+	errorstest.RequireOriginStack(t, err, "adapters/reviewer/claudecode")
 }
