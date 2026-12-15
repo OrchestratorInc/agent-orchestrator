@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import { useSessionMenuEntries } from "./SessionContextMenuItems";
 
@@ -15,7 +16,7 @@ vi.mock("../hooks/useEditorHandoff", () => ({
 	useOpenSessionTarget: () => ({ mutate: vi.fn() }),
 	editorHandoffErrorMessage: () => "",
 }));
-vi.mock("./SessionForkControls", () => ({ useForkSessionFromMenu: () => vi.fn(), useSessionForkOptions: () => ({ data: undefined }) }));
+vi.mock("./SessionForkControls", () => ({ useForkSessionFromMenu: () => vi.fn(), useSessionForkOptions: () => ({ data: undefined }), useSessionForkSupported: () => true }));
 
 const worker = {
 	id: "sess-1",
@@ -29,16 +30,37 @@ const worker = {
 	prs: [],
 } as unknown as WorkspaceSession;
 
-function entryIds(session: WorkspaceSession) {
+function renderMenu(session: WorkspaceSession) {
 	const client = new QueryClient();
 	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-	const { result } = renderHook(() => useSessionMenuEntries(session), { wrapper });
-	return result.current.map((entry) => entry.id);
+	return renderHook(() => useSessionMenuEntries(session), { wrapper }).result;
+}
+
+function moveDestinations(session: WorkspaceSession) {
+	const items = renderMenu(session).current;
+	const menu = items.find((entry) => entry.id === "session-move");
+	return (menu?.kind === "submenu" ? menu.items : items).filter((item) => item.id.startsWith("session-move-")).map((item) => item.id);
 }
 
 describe("session menu Move to Orchestrator Cloud", () => {
-	it("is offered for a live worker on this computer", () => {
-		expect(entryIds(worker)).toContain("session-move-to-cloud");
+	it("groups Cloud under Move to only while Developer mode is on", () => {
+		const menu = renderMenu(worker);
+		const cloud = () => menu.current.find((item) => item.id === "session-move-to-cloud");
+		expect(cloud()).toMatchObject({ label: "Move to cloud…" });
+		try {
+			act(() => useUiStore.getState().setDeveloperMode(true));
+			expect(cloud()).toBeUndefined();
+			expect(menu.current.find((item) => item.id === "session-move")).toMatchObject({
+				kind: "submenu", items: [{ id: "session-move-to-cloud", label: "Orchestrator Cloud" }],
+			});
+		} finally {
+			act(() => useUiStore.getState().setDeveloperMode(false));
+		}
+		expect(cloud()).toMatchObject({ label: "Move to cloud…" });
+	});
+
+	it("does not send a remote session through the local Cloud workflow", () => {
+		expect(moveDestinations({ ...worker, hostId: "other" })).toEqual([]);
 	});
 
 	// A bot's sessions run in the bot's folders here and cannot move to AO Cloud.
@@ -47,6 +69,6 @@ describe("session menu Move to Orchestrator Cloud", () => {
 		["a worker of a deleted bot", { botWorker: true }],
 		["a bot's home session", { botHome: true }],
 	])("is not offered for %s", (_name, fields) => {
-		expect(entryIds({ ...worker, workspaceId: "", ...fields } as WorkspaceSession)).not.toContain("session-move-to-cloud");
+		expect(moveDestinations({ ...worker, workspaceId: "", ...fields } as WorkspaceSession)).not.toContain("session-move-to-cloud");
 	});
 });

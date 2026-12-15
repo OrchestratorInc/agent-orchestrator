@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemon"
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -31,7 +33,13 @@ func Execute() error {
 	return executeWithDeps(DefaultDeps(), os.Args[1:])
 }
 
-func executeWithDeps(deps Deps, args []string) error {
+func executeWithDeps(deps Deps, args []string) (err error) {
+	var cmd *cobra.Command
+	defer func() {
+		if err != nil && jsonRequested(cmd, args, err) {
+			err = jsonModeError{err}
+		}
+	}()
 	deps = deps.withDefaults()
 	// A configured self-hosted agent browser has its own command interface, so
 	// `ao browser` must reach it before Cobra parses desktop-only commands
@@ -43,9 +51,15 @@ func executeWithDeps(deps Deps, args []string) error {
 		}
 		return runRemoteBrowserCommand(context.Background(), deps, *remote, rest)
 	}
-	cmd := NewRootCommand(deps)
-	cmd.SetArgs(args)
-	err := cmd.Execute()
+	root, cmdCtx := newRootCommand(deps)
+	if err := findUnknownCommand(root, args); err != nil {
+		return err
+	}
+	root.SetArgs(args)
+	cmd, err = root.ExecuteC()
+	if hint, fromDaemon := findHint(err); fromDaemon {
+		err = hintedError{err, cmdCtx.onHost(hint)}
+	}
 	var ue usageError
 	if err != nil && errors.As(err, &ue) {
 		(&commandContext{deps: deps}).emitCLIUsageError(context.Background(), args, err)
@@ -148,6 +162,7 @@ type Deps struct {
 	CommandOutput         func(ctx context.Context, name string, args ...string) ([]byte, error)
 	CommandOutputInDir    func(ctx context.Context, dir, name string, args ...string) ([]byte, error)
 	RunInteractiveCommand func(ctx context.Context, name, dir string, args []string, stdin io.Reader, stdout, stderr io.Writer) error
+	WithOpenCodeV2Auth    func(context.Context, string, string, string, func() error) error
 	ReadSecret            func(io.Reader) ([]byte, error)
 	// DoctorResolveCodexBinary resolves like a spawn; see checkCodexLaunchFlags.
 	DoctorResolveCodexBinary func(ctx context.Context) (string, error)
@@ -190,6 +205,7 @@ func DefaultDeps() Deps {
 		CommandOutput:            commandOutput,
 		CommandOutputInDir:       commandOutputInDir,
 		RunInteractiveCommand:    runInteractiveCommand,
+		WithOpenCodeV2Auth:       opencode.WithV2NativeAuth,
 		ReadSecret:               readSecret,
 		DoctorResolveCodexBinary: codex.ResolveCodexBinary,
 		DoctorGitHubRESTBase:     defaultDoctorGitHubRESTBase,
@@ -267,6 +283,9 @@ func (d Deps) withDefaults() Deps {
 	if d.RunInteractiveCommand == nil {
 		d.RunInteractiveCommand = def.RunInteractiveCommand
 	}
+	if d.WithOpenCodeV2Auth == nil {
+		d.WithOpenCodeV2Auth = def.WithOpenCodeV2Auth
+	}
 	if d.ReadSecret == nil {
 		d.ReadSecret = def.ReadSecret
 	}
@@ -295,12 +314,17 @@ func (d Deps) withDefaults() Deps {
 }
 
 var hostCommands = map[string]bool{
-	"task": true, "session": true, "project": true, "send": true, "orchestrator": true,
+	"task": true, "session": true, "subagent": true, "project": true, "send": true, "orchestrator": true,
 	"pr": true, "review": true, "automation": true, "search": true, "artifact": true, "call": true, "actions": true,
 }
 
 // NewRootCommand builds a testable root command.
 func NewRootCommand(deps Deps) *cobra.Command {
+	root, _ := newRootCommand(deps)
+	return root
+}
+
+func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	deps = deps.withDefaults()
 	ctx := &commandContext{deps: deps}
 
@@ -316,6 +340,14 @@ func NewRootCommand(deps Deps) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if ctx.json {
+				if reason, refused := jsonRefused[cmd.CommandPath()]; refused {
+					return usageError{fmt.Errorf("`%s` does not take --json: %s", cmd.CommandPath(), reason)}
+				}
+				for _, target := range ctx.jsonTargets {
+					*target = true
+				}
+			}
 			if shouldEmitCLIInvocation(cmd) {
 				ctx.emitCLIInvoked(cmd.Context(), cmd)
 			}
@@ -342,10 +374,11 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.SetOut(deps.Out)
 	root.SetErr(deps.Err)
 	root.CompletionOptions.DisableDefaultCmd = true
+	root.PersistentFlags().BoolVar(&ctx.json, "json", false, "Print the result as one JSON value on stdout, and a failure as one JSON error object on stderr")
 	// Tag flag-parse failures as usage errors so the entrypoint can exit 2 for
 	// misuse versus 1 for runtime failures. Subcommands inherit this func.
-	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
-		return usageError{err}
+	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		return usageError{flagParseError{unknownFlagError(cmd, err)}}
 	})
 
 	root.AddCommand(newDaemonCommand())
@@ -354,6 +387,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newStatusCommand(ctx))
 	root.AddCommand(newServeCommand(ctx))
 	root.AddCommand(newServiceCommand(ctx))
+	root.AddCommand(newUpdateCommand(ctx))
 	root.AddCommand(newSetupCommand(ctx))
 	root.AddCommand(newLoginCommand(ctx))
 	root.AddCommand(newLogoutCommand(ctx))
@@ -378,6 +412,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newMCPCommand(ctx))
 	root.AddCommand(newSkillsCommand())
 	root.AddCommand(newBrowserCommand(ctx))
+	root.AddCommand(newComputerCommand(ctx))
 	root.AddCommand(newBrowserHostCommand())
 	root.AddCommand(newDeviceCommand(ctx))
 	root.AddCommand(newHooksCommand(ctx))
@@ -388,11 +423,13 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newPtyHostCommand())
 	root.AddCommand(newCodexLoginCommand(ctx))
 	root.AddCommand(newClaudeLoginCommand(ctx))
+	root.AddCommand(newOpenCodeV2AuthCommand(ctx))
 	root.AddCommand(newImportCommand(ctx))
 	root.AddCommand(newDevCommand(ctx))
 	root.AddCommand(newProjectCommand(ctx))
 	root.AddCommand(newSessionCommand(ctx))
 	root.AddCommand(newOrchestratorCommand(ctx))
+	root.AddCommand(newSubagentCommand(ctx))
 	root.AddCommand(newPRCommand(ctx))
 	root.AddCommand(newReviewCommand(ctx))
 	root.AddCommand(newAutomationCommand(ctx))
@@ -414,7 +451,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 		}
 	}
 
-	return root
+	return root, ctx
 }
 
 type commandContext struct {
@@ -428,9 +465,13 @@ type commandContext struct {
 	cloud       *cloudAccount
 	org         string
 	fromSession string
+	json        bool
+	jsonTargets []*bool
 	// browserResultObserver, when set, receives each successful browser
 	// command's structured result; `ao browser batch` uses it to judge steps.
 	browserResultObserver func(action string, result map[string]any)
+	local                 *localDaemon
+	noTaskRoute           bool
 }
 
 func shouldEmitCLIInvocation(cmd *cobra.Command) bool {
@@ -443,7 +484,7 @@ func shouldEmitCLIInvocation(cmd *cobra.Command) bool {
 	// "ao completion"/"ao help" are shell setup and self-documentation.
 	// "ao pty-host", "ao browser-host", "ao agent-process", and "ao mcp" are internal runtime
 	// processes. None reflect user activity.
-	case "ao triage", "ao daemon", "ao start", "ao serve", "ao completion", "ao help", "ao pty-host", "ao chat-host", "ao browser-host", "ao unreal-provider", "ao codex-login", "ao claude-login", "ao agent-process", "ao agent-process supervise", "ao mcp":
+	case "ao triage", "ao daemon", "ao start", "ao serve", "ao completion", "ao help", "ao pty-host", "ao chat-host", "ao browser-host", "ao unreal-provider", "ao codex-login", "ao claude-login", "ao opencode-v2-auth", "ao agent-process", "ao agent-process supervise", "ao mcp":
 		return false
 	default:
 		return true
@@ -542,7 +583,7 @@ func newDaemonCommand() *cobra.Command {
 		Hidden: true,
 		Args:   noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return daemon.Run(Version)
+			return daemon.Run(Version, daemonTaskStatus)
 		},
 	}
 }

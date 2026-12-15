@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -13,23 +14,35 @@ import (
 
 // UpsertProject inserts or replaces a registered project row.
 func (s *Store) UpsertProject(ctx context.Context, r domain.ProjectRecord) error {
-	config, err := marshalProjectConfig(r.Config)
-	if err != nil {
-		return err
-	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return upsertProject(ctx, s.qw, r, config)
+	return s.inTx(ctx, "upsert project", func(q *gen.Queries) error {
+		config, err := configForUpsert(ctx, q, r)
+		if err != nil {
+			return err
+		}
+		return upsertProject(ctx, q, r, config)
+	})
+}
+
+// configForUpsert encodes r's config for its row: over the stored one when the
+// row exists, so fields this version does not know are kept.
+func configForUpsert(ctx context.Context, q *gen.Queries, r domain.ProjectRecord) (sql.NullString, error) {
+	stored, err := q.GetProject(ctx, domain.ProjectID(r.ID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return marshalProjectConfig(r.Config)
+	}
+	if err != nil {
+		return sql.NullString{}, err
+	}
+	return encodeConfigOver(stored.Config, r.Config)
 }
 
 // UpsertWorkspaceProject inserts or replaces a workspace project and its child
-// repository registry in one transaction. The child set is authoritative.
+// repository registry in one transaction. The child set replaces every scanned
+// row; rows added through the repo API are kept.
 func (s *Store) UpsertWorkspaceProject(ctx context.Context, r domain.ProjectRecord, repos []domain.WorkspaceRepoRecord) error {
-	config, err := marshalProjectConfig(r.Config)
-	if err != nil {
-		return err
-	}
-	return s.writeWorkspaceProject(ctx, "upsert workspace project", r, repos, func(q *gen.Queries) error {
+	return s.writeWorkspaceProject(ctx, "upsert workspace project", r, repos, func(q *gen.Queries, config sql.NullString) error {
 		return upsertProject(ctx, q, r, config)
 	})
 }
@@ -37,39 +50,36 @@ func (s *Store) UpsertWorkspaceProject(ctx context.Context, r domain.ProjectReco
 // ImportWorkspaceProject inserts or replaces a workspace project from an
 // authoritative import source, including the source registration timestamp.
 func (s *Store) ImportWorkspaceProject(ctx context.Context, r domain.ProjectRecord, repos []domain.WorkspaceRepoRecord) error {
-	config, err := marshalProjectConfig(r.Config)
-	if err != nil {
-		return err
-	}
-	return s.writeWorkspaceProject(ctx, "import workspace project", r, repos, func(q *gen.Queries) error {
+	return s.writeWorkspaceProject(ctx, "import workspace project", r, repos, func(q *gen.Queries, config sql.NullString) error {
 		return importProject(ctx, q, r, config)
 	})
 }
 
-func (s *Store) writeWorkspaceProject(ctx context.Context, label string, r domain.ProjectRecord, repos []domain.WorkspaceRepoRecord, writeProject func(*gen.Queries) error) error {
+func (s *Store) writeWorkspaceProject(ctx context.Context, label string, r domain.ProjectRecord, repos []domain.WorkspaceRepoRecord, writeProject func(*gen.Queries, sql.NullString) error) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, label, func(q *gen.Queries) error {
-		if err := writeProject(q); err != nil {
+		id := domain.ProjectID(r.ID)
+		config, err := configForUpsert(ctx, q, r)
+		if err != nil {
 			return err
 		}
-		if err := q.DeleteWorkspaceReposByProject(ctx, domain.ProjectID(r.ID)); err != nil {
+		before, err := reposSignature(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if err := writeProject(q, config); err != nil {
+			return err
+		}
+		if err := q.DeleteScannedWorkspaceReposByProject(ctx, id); err != nil {
 			return err
 		}
 		for _, repo := range repos {
-			if err := q.UpsertWorkspaceRepo(ctx, gen.UpsertWorkspaceRepoParams{
-				ProjectID:     domain.ProjectID(r.ID),
-				Name:          repo.Name,
-				RelativePath:  repo.RelativePath,
-				RepoOriginURL: repo.RepoOriginURL,
-				DefaultBranch: repo.DefaultBranch,
-				RegisteredAt:  repo.RegisteredAt,
-				GitStatus:     string(repo.GitStatus.WithDefault()),
-			}); err != nil {
+			if err := upsertWorkspaceRepo(ctx, q, id, repo); err != nil {
 				return err
 			}
 		}
-		return nil
+		return bumpIdentityRevisionIfReposChanged(ctx, q, id, before)
 	})
 }
 
@@ -89,9 +99,37 @@ func (s *Store) ListWorkspaceRepos(ctx context.Context, projectID string) ([]dom
 			DefaultBranch: row.DefaultBranch,
 			RegisteredAt:  row.RegisteredAt,
 			GitStatus:     domain.GitStatus(row.GitStatus),
+			SourcePath:    row.SourcePath,
+			Setup:         unmarshalWorkspaceRepoSetup(row.Setup),
+			Origin:        domain.WorkspaceRepoOrigin(row.Origin),
 		})
 	}
 	return out, nil
+}
+
+func upsertWorkspaceRepo(ctx context.Context, q *gen.Queries, projectID domain.ProjectID, repo domain.WorkspaceRepoRecord) error {
+	setup, err := json.Marshal(repo.Setup)
+	if err != nil {
+		return errors.Errorf("encode setup for workspace repo %s: %w", repo.Name, err)
+	}
+	return q.UpsertWorkspaceRepo(ctx, gen.UpsertWorkspaceRepoParams{
+		ProjectID:     projectID,
+		Name:          repo.Name,
+		RelativePath:  repo.RelativePath,
+		RepoOriginURL: repo.RepoOriginURL,
+		DefaultBranch: repo.DefaultBranch,
+		RegisteredAt:  repo.RegisteredAt,
+		GitStatus:     string(repo.GitStatus.WithDefault()),
+		SourcePath:    repo.SourcePath,
+		Setup:         string(setup),
+		Origin:        string(repo.Origin.WithDefault()),
+	})
+}
+
+func unmarshalWorkspaceRepoSetup(raw string) domain.WorkspaceRepoSetup {
+	var setup domain.WorkspaceRepoSetup
+	_ = json.Unmarshal([]byte(raw), &setup)
+	return setup
 }
 
 func upsertProject(ctx context.Context, q *gen.Queries, r domain.ProjectRecord, config sql.NullString) error {
@@ -105,6 +143,7 @@ func upsertProject(ctx context.Context, q *gen.Queries, r domain.ProjectRecord, 
 		ArchivedAt:    nullTime(r.ArchivedAt),
 		Config:        config,
 		Kind:          string(kind),
+		RootManaged:   boolInt(r.RootManaged),
 	})
 }
 
@@ -158,6 +197,7 @@ func importProject(ctx context.Context, q *gen.Queries, r domain.ProjectRecord, 
 		ArchivedAt:    nullTime(r.ArchivedAt),
 		Config:        config,
 		Kind:          string(kind),
+		RootManaged:   boolInt(r.RootManaged),
 	})
 }
 
@@ -221,10 +261,22 @@ func (s *Store) UpdateProjectSettings(ctx context.Context, id, displayName strin
 	defer s.writeMu.Unlock()
 	var updated bool
 	err := s.inTx(ctx, "update project settings", func(q *gen.Queries) error {
+		stored, err := q.GetProject(ctx, domain.ProjectID(id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 		if err := preserveChatOrchestratorSelection(ctx, q, domain.ProjectID(id), &config); err != nil {
 			return err
 		}
-		encodedConfig, err := marshalProjectConfig(config)
+		storedConfig, err := unmarshalProjectConfigStrict(stored.Config)
+		if err != nil {
+			return errors.Errorf("%w: %v", domain.ErrProjectConfigUnreadable, err)
+		}
+		config.Identity = storedConfig.Identity
+		encodedConfig, err := encodeConfigOver(stored.Config, config)
 		if err != nil {
 			return err
 		}
@@ -232,6 +284,11 @@ func (s *Store) UpdateProjectSettings(ctx context.Context, id, displayName strin
 			ID: domain.ProjectID(id), DisplayName: displayName, Config: encodedConfig,
 		})
 		updated = rows > 0
+		// An orchestrator with no name of its own shows the project's.
+		if err != nil || !updated || stored.DisplayName == displayName || (config.Identity != nil && config.Identity.Name != "") {
+			return err
+		}
+		_, err = q.BumpProjectIdentityRevision(ctx, domain.ProjectID(id))
 		return err
 	})
 	return updated, err
@@ -258,7 +315,7 @@ func (s *Store) FillProjectRoleAgents(ctx context.Context, id string, agent doma
 		if !row.ArchivedAt.IsZero() || !row.Config.FillRoleAgents(agent) {
 			return nil
 		}
-		config, err := marshalProjectConfig(row.Config)
+		config, err := encodeConfigOver(stored.Config, row.Config)
 		if err != nil {
 			return err
 		}
@@ -296,13 +353,16 @@ func (s *Store) ArchiveProject(ctx context.Context, id string, at time.Time) (bo
 
 func projectRowFromGen(p gen.Project) domain.ProjectRecord {
 	r := domain.ProjectRecord{
-		ID:            string(p.ID),
-		Path:          p.Path,
-		RepoOriginURL: p.RepoOriginURL,
-		DisplayName:   p.DisplayName,
-		RegisteredAt:  p.RegisteredAt,
-		Kind:          domain.ProjectKind(p.Kind).WithDefault(),
-		Config:        unmarshalProjectConfig(p.Config),
+		ID:               string(p.ID),
+		Path:             p.Path,
+		RepoOriginURL:    p.RepoOriginURL,
+		DisplayName:      p.DisplayName,
+		RegisteredAt:     p.RegisteredAt,
+		Kind:             domain.ProjectKind(p.Kind).WithDefault(),
+		RootManaged:      p.RootManaged != 0,
+		OrchestratorID:   p.OrchestratorID,
+		IdentityRevision: p.IdentityRevision,
+		Config:           unmarshalProjectConfig(p.Config),
 	}
 	if p.ArchivedAt.Valid {
 		r.ArchivedAt = p.ArchivedAt.Time
@@ -401,7 +461,7 @@ func (s *Store) SetProjectPermissions(ctx context.Context, id string, permission
 		row.Config.AgentConfig.Permissions = permissions
 		row.Config.Worker.AgentConfig.Permissions = ""
 		row.Config.Orchestrator.AgentConfig.Permissions = ""
-		config, err := marshalProjectConfig(row.Config)
+		config, err := encodeConfigOver(stored.Config, row.Config)
 		if err != nil {
 			return err
 		}
@@ -442,7 +502,7 @@ func (s *Store) SetProjectInstructions(ctx context.Context, id string, agentRule
 		if orchestratorRules != nil {
 			row.Config.OrchestratorRules = *orchestratorRules
 		}
-		config, err := marshalProjectConfig(row.Config)
+		config, err := encodeConfigOver(stored.Config, row.Config)
 		if err != nil {
 			return err
 		}
@@ -451,4 +511,240 @@ func (s *Store) SetProjectInstructions(ctx context.Context, id string, agentRule
 		return err
 	})
 	return row, updated, err
+}
+
+// OwnProjectRoot records old sessions' layout, points the project at its owned
+// root and, when asked, replaces its repos, in one transaction.
+func (s *Store) OwnProjectRoot(ctx context.Context, change domain.OwnedRootChange) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "own project root", func(q *gen.Queries) error {
+		projectID := domain.ProjectID(change.ProjectID)
+		if err := q.RecordSessionWorkspaceLayouts(ctx, gen.RecordSessionWorkspaceLayoutsParams{
+			WorkspaceLayout: string(change.PriorLayout),
+			ProjectID:       &projectID,
+		}); err != nil {
+			return err
+		}
+		n, err := q.SetProjectOwnedRoot(ctx, gen.SetProjectOwnedRootParams{
+			Path: change.Path,
+			Kind: string(domain.ProjectKindWorkspace),
+			ID:   projectID,
+		})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return errors.Errorf("own project root %s: project not found", change.ProjectID)
+		}
+		repos := change.Repos
+		if change.SetupRepo != "" {
+			// Read the config here, not before the git work that preceded this
+			// call, so an edit made meanwhile is neither lost nor left behind.
+			stored, err := q.GetProject(ctx, projectID)
+			if err != nil {
+				return err
+			}
+			current, err := unmarshalProjectConfigStrict(stored.Config)
+			if err != nil {
+				return err
+			}
+			cfg, setup, branch := current.WithoutRootSetup()
+			storedConfig := stored.Config
+			repos = slices.Clone(repos)
+			moved := false
+			for i := range repos {
+				if repos[i].Name == change.SetupRepo {
+					repos[i].Setup, repos[i].DefaultBranch, moved = setup, branch, true
+				}
+			}
+			if !moved {
+				return errors.Errorf("own project root %s: setup repo %q is not in the repo list", change.ProjectID, change.SetupRepo)
+			}
+			config, err := encodeConfigOver(storedConfig, cfg)
+			if err != nil {
+				return err
+			}
+			if _, err := q.SetProjectConfig(ctx, gen.SetProjectConfigParams{Config: config, ID: projectID}); err != nil {
+				return err
+			}
+		}
+		if repos == nil {
+			return nil
+		}
+		before, err := reposSignature(ctx, q, projectID)
+		if err != nil {
+			return err
+		}
+		if err := q.DeleteWorkspaceReposByProject(ctx, projectID); err != nil {
+			return err
+		}
+		for _, repo := range repos {
+			if err := upsertWorkspaceRepo(ctx, q, projectID, repo); err != nil {
+				return err
+			}
+		}
+		return bumpIdentityRevisionIfReposChanged(ctx, q, projectID, before)
+	})
+}
+
+// AddWorkspaceRepo writes one repo row for a project.
+func (s *Store) AddWorkspaceRepo(ctx context.Context, projectID string, repo domain.WorkspaceRepoRecord) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	id := domain.ProjectID(projectID)
+	return s.inTx(ctx, "add workspace repo", func(q *gen.Queries) error {
+		before, err := reposSignature(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if err := upsertWorkspaceRepo(ctx, q, id, repo); err != nil {
+			return err
+		}
+		return bumpIdentityRevisionIfReposChanged(ctx, q, id, before)
+	})
+}
+
+// RemoveAddedWorkspaceRepo deletes an added repo row. Scanned rows are never
+// removed here; it reports whether a row went.
+func (s *Store) RemoveAddedWorkspaceRepo(ctx context.Context, projectID, name string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var removed bool
+	err := s.inTx(ctx, "remove added workspace repo", func(q *gen.Queries) error {
+		n, err := q.DeleteAddedWorkspaceRepo(ctx, gen.DeleteAddedWorkspaceRepoParams{ProjectID: domain.ProjectID(projectID), Name: name})
+		removed = n > 0
+		if err != nil || !removed {
+			return err
+		}
+		_, err = q.BumpProjectIdentityRevision(ctx, domain.ProjectID(projectID))
+		return err
+	})
+	return removed, err
+}
+
+// UpdateWorkspaceRepoSetup replaces one repo's setup and reports whether the
+// repo exists.
+func (s *Store) UpdateWorkspaceRepoSetup(ctx context.Context, projectID, name string, setup domain.WorkspaceRepoSetup) (bool, error) {
+	data, err := json.Marshal(setup)
+	if err != nil {
+		return false, errors.Errorf("encode setup for workspace repo %s: %w", name, err)
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.UpdateWorkspaceRepoSetup(ctx, gen.UpdateWorkspaceRepoSetupParams{
+		Setup:     string(data),
+		ProjectID: domain.ProjectID(projectID),
+		Name:      name,
+	})
+	return n > 0, err
+}
+
+// ReplaceProjectConfig replaces only a project's config, keeping its stored
+// orchestrator identity and the fields this version does not know. Path, kind
+// and root ownership are left alone, so a config save cannot undo a move onto
+// an owned root.
+func (s *Store) ReplaceProjectConfig(ctx context.Context, id string, config domain.ProjectConfig) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var updated bool
+	err := s.inTx(ctx, "replace project config", func(q *gen.Queries) error {
+		row, err := q.GetProject(ctx, domain.ProjectID(id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		stored, err := unmarshalProjectConfigStrict(row.Config)
+		if err != nil {
+			return errors.Errorf("%w: %v", domain.ErrProjectConfigUnreadable, err)
+		}
+		config.Identity = stored.Identity
+		encoded, err := encodeConfigOver(row.Config, config)
+		if err != nil {
+			return err
+		}
+		rows, err := q.SetProjectConfig(ctx, gen.SetProjectConfigParams{Config: encoded, ID: domain.ProjectID(id)})
+		updated = rows > 0
+		return err
+	})
+	return updated, err
+}
+
+// MarkProjectOrchestratorV2 sets only the orchestrator identity's V2Marked
+// flag, against the config stored at the time of the write.
+func (s *Store) MarkProjectOrchestratorV2(ctx context.Context, id string) (bool, error) {
+	return s.setProjectOrchestratorV2Marked(ctx, id, true)
+}
+
+// UnmarkProjectOrchestratorV2 clears only the orchestrator identity's V2Marked flag,
+// against the config stored at the time of the write.
+func (s *Store) UnmarkProjectOrchestratorV2(ctx context.Context, id string) (bool, error) {
+	return s.setProjectOrchestratorV2Marked(ctx, id, false)
+}
+
+func (s *Store) setProjectOrchestratorV2Marked(ctx context.Context, id string, marked bool) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var updated bool
+	err := s.inTx(ctx, "mark project orchestrator v2", func(q *gen.Queries) error {
+		row, err := q.GetProject(ctx, domain.ProjectID(id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		config, err := unmarshalProjectConfigStrict(row.Config)
+		if err != nil {
+			return errors.Errorf("%w: %v", domain.ErrProjectConfigUnreadable, err)
+		}
+		identity := domain.OrchestratorIdentity{}
+		if config.Identity != nil {
+			identity = *config.Identity
+		}
+		identity.V2Marked = marked
+		config.Identity = &identity
+		encoded, err := encodeConfigOver(row.Config, config)
+		if err != nil {
+			return err
+		}
+		rows, err := q.SetProjectConfig(ctx, gen.SetProjectConfigParams{Config: encoded, ID: domain.ProjectID(id)})
+		updated = rows > 0
+		return err
+	})
+	return updated, err
+}
+
+// SetProjectOrchestratorAgent saves only a project's orchestrator agent,
+// clearing its agent-specific settings, against the config stored at the time
+// of the write.
+func (s *Store) SetProjectOrchestratorAgent(ctx context.Context, id string, harness domain.AgentHarness) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var updated bool
+	err := s.inTx(ctx, "set project orchestrator agent", func(q *gen.Queries) error {
+		row, err := q.GetProject(ctx, domain.ProjectID(id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		config, err := unmarshalProjectConfigStrict(row.Config)
+		if err != nil {
+			return errors.Errorf("%w: %v", domain.ErrProjectConfigUnreadable, err)
+		}
+		config.Orchestrator.Harness = harness
+		config.Orchestrator.AgentConfig = domain.AgentConfig{}
+		encoded, err := encodeConfigOver(row.Config, config)
+		if err != nil {
+			return err
+		}
+		rows, err := q.SetProjectConfig(ctx, gen.SetProjectConfigParams{Config: encoded, ID: domain.ProjectID(id)})
+		updated = rows > 0
+		return err
+	})
+	return updated, err
 }
