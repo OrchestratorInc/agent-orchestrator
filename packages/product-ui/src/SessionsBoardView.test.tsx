@@ -407,11 +407,10 @@ describe("SessionsBoardView", () => {
 		expect(onOpen).toHaveBeenCalledOnce();
 	});
 
-	it.each([false, true])("links the session's tracker issue before it has a PR (compact=%s)", (compact) => {
+	it("links the session's tracker issue before it has a PR", () => {
 		const onOpen = vi.fn();
 		render(
 			<SessionCardView
-				compact={compact}
 				externalLink={ExternalLink}
 				labels={{
 					formatTime: () => "5m ago",
