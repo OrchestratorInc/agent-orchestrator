@@ -490,6 +490,11 @@ func (s *Service) armUsageLimitFallback(ctx context.Context, source domain.Conve
 	if source.UsageLimit == nil || source.UsageLimit.AutoResume {
 		return nil
 	}
+	if source.UsageLimit.ResetsAt == nil {
+		if err := s.resolveTurnUsageLimitReset(ctx, source); err != nil && !permanentUsageLimitResumeError(err) {
+			return err
+		}
+	}
 	if err := s.SetTurnAutoResume(ctx, source.HandledBySessionID, source.ID, true); err != nil && !permanentUsageLimitResumeError(err) {
 		return err
 	}

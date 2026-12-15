@@ -530,9 +530,10 @@ func (d agyUsageData) limits(now time.Time) domain.AgentAccountLimits {
 	out := domain.AgentAccountLimits{Windows: []domain.AgentAccountLimitWindow{}, FetchedAt: now}
 	multiGroup := len(d.Groups) > 1
 	for _, group := range d.Groups {
+		scope := agyGroupPrefix(group.Name)
 		prefix := ""
 		if multiGroup {
-			prefix = agyGroupPrefix(group.Name)
+			prefix = scope
 		}
 		groupWindows := make([]domain.AgentAccountLimitWindow, 0, len(group.Buckets))
 		for _, bucket := range group.Buckets {
@@ -578,7 +579,7 @@ func (d agyUsageData) limits(now time.Time) domain.AgentAccountLimits {
 				Label:           label,
 				UsedPercent:     used,
 				DurationMinutes: durationMinutes,
-				Scope:           prefix,
+				Scope:           scope,
 			}
 			if rawReset := strings.TrimSpace(bucket.ResetTime); rawReset != "" {
 				if at, err := time.Parse(time.RFC3339Nano, rawReset); err == nil && at.Unix() > 0 {
@@ -605,6 +606,7 @@ func (d agyUsageData) limits(now time.Time) domain.AgentAccountLimits {
 		})
 		out.Windows = append(out.Windows, groupWindows...)
 	}
+	out.AutoResumeResetsAt = out.AutoResumeResetFor(domain.AgentAccountProviderAgy, "", now)
 	return out
 }
 

@@ -264,7 +264,10 @@ type Controller struct {
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
 	// queuedSwitch asks for the switch the message at the head of the queue waits
 	// for. It returns at once; the switch drains the queue again when it is done.
-	queuedSwitch func(domain.SessionID)
+	queuedSwitch             func(domain.SessionID)
+	onUsageLimitResetMissing func(context.Context, string, string)
+	bgCtx                    context.Context
+	bgWG                     sync.WaitGroup
 
 	// sendMu serializes command dispatch so only one operation mutates the
 	// provider conversation at a time.
@@ -1812,7 +1815,7 @@ func (c *Controller) sendLocked(
 	// A message sent to another agent waits in the queue even with nothing running:
 	// drain runs its switch first.
 	waitsForSwitch := queueWhenBusy && msg.QueuedProviderSwitch != "" && c.reviewID == ""
-	shouldQueue := queueWhenBusy && (c.busy() || queuedAhead || waitsForSwitch)
+	shouldQueue := queueWhenBusy && (c.busy() || queuedAhead || waitsForSwitch || msg.Parked)
 	markedSending := false
 	if !shouldQueue {
 		c.setSendingTurn(turnID)
@@ -1888,7 +1891,7 @@ func (c *Controller) sendLocked(
 			State:              domain.TurnStateQueued,
 			RequestedAt:        now,
 		}
-		if (queuedAhead || waitsForSwitch) && !c.busy() {
+		if (queuedAhead || waitsForSwitch) && !c.busy() && !msg.Parked {
 			if err := c.drainLocked(ctx, true); err != nil {
 				return queuedTurn, err
 			}
@@ -2710,15 +2713,14 @@ type sessionAutoInjectStore interface {
 }
 
 func isAutoInjectReviewClientMessage(clientMessageID string) bool {
-	return strings.HasPrefix(clientMessageID, "review-feedback:")
+	return strings.HasPrefix(clientMessageID, domain.ReviewFeedbackClientIDPrefix)
 }
 
 func reviewDoneRunID(clientMessageID string) (string, bool) {
-	const prefix = "review-done:"
-	if !strings.HasPrefix(clientMessageID, prefix) {
+	value, ok := strings.CutPrefix(clientMessageID, domain.ReviewDoneClientIDPrefix)
+	if !ok {
 		return "", false
 	}
-	value := strings.TrimPrefix(clientMessageID, prefix)
 	separator := strings.LastIndexByte(value, ':')
 	if separator <= 0 || separator == len(value)-1 {
 		return "", false
@@ -3864,6 +3866,12 @@ func (c *Controller) project(flushInterval time.Duration) {
 	// Detached from any request context: this outlives the call that started the
 	// controller, and must keep persisting until the provider stream ends.
 	ctx := context.WithoutCancel(context.Background())
+	bgCtx, cancelBg := context.WithCancel(ctx)
+	c.bgCtx = bgCtx
+	defer func() {
+		cancelBg()
+		c.bgWG.Wait()
+	}()
 	acknowledger, persistent := c.conv.(ports.ChatProviderEventAcknowledger)
 
 	if !pumpProviderEvents(c.conv.Events(), c.flushRequests, flushInterval, func(unit []ports.ChatEvent) bool {
@@ -4732,6 +4740,14 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		releaseQueue := settledTurnState(event) == domain.TurnStateCompleted ||
 			errors.Is(event.Err, ports.ErrChatPromptStalled)
 		_ = c.drainLocked(ctx, releaseQueue) // drain logs failures.
+		if settledTurnState(event) == domain.TurnStateFailed && event.UsageLimitResetsAt.IsZero() && event.Err != nil && c.onUsageLimitResetMissing != nil {
+			if limit := domain.ParseConversationUsageLimit(event.Err.Error(), &now); limit != nil && limit.ResetsAt == nil {
+				providerTurnID := event.ProviderTurnID
+				c.bgWG.Go(func() {
+					c.onUsageLimitResetMissing(c.bgCtx, c.conversation.ID, providerTurnID)
+				})
+			}
+		}
 	case ports.ChatEventProviderState:
 		c.reportProviderState(ctx, event.ThreadState, now)
 	case ports.ChatEventApprovalRequested:

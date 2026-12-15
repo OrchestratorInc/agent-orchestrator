@@ -62,7 +62,7 @@ const (
 // attempt. Each retry after a failure uses a new id, because the old one
 // already names the failed message.
 func reviewNoticeClientID(run domain.ReviewRun, attempt int) string {
-	return fmt.Sprintf("review-done:%s:%d", run.ID, attempt)
+	return fmt.Sprintf(domain.ReviewDoneClientIDPrefix+"%s:%d", run.ID, attempt)
 }
 
 // chatNoticeDeliveryState checks every delivery attempt of run so far. A
@@ -119,20 +119,9 @@ func (m *Manager) DeliverReviewDoneNotices(ctx context.Context, id domain.Sessio
 	chat, chatOK := m.store.(reviewNoticeChatStore)
 	isChat := chatOK && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat
 	for _, run := range runs {
-		if run.Status == domain.ReviewRunCompleted && !run.AutoInjectReview {
-			if _, err := store.ClearReviewRunNotice(ctx, run.ID); err != nil {
-				return err
-			}
-			continue
-		}
-		reviewed, reviewedOK, err := m.store.GetSession(ctx, run.SessionID)
-		if err != nil {
+		if cleared, err := m.clearDisabledReviewNotice(ctx, store, run); err != nil {
 			return err
-		}
-		if !reviewedOK || !reviewed.AutoInjectReview {
-			if _, err := store.ClearReviewRunNotice(ctx, run.ID); err != nil {
-				return err
-			}
+		} else if cleared {
 			continue
 		}
 		// Keep notices in the order the passes were requested: a later pass
@@ -305,7 +294,7 @@ func (m *Manager) StartReviewDoneSweep(ctx context.Context, interval time.Durati
 }
 
 func reviewFeedbackClientID(key, sig string, attempt int) string {
-	return fmt.Sprintf("review-feedback:%x:%d", sha256.Sum256([]byte(key+"\x00"+sig)), attempt)
+	return fmt.Sprintf(domain.ReviewFeedbackClientIDPrefix+"%x:%d", sha256.Sum256([]byte(key+"\x00"+sig)), attempt)
 }
 
 func chatReviewFeedbackState(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, key, sig string, attempt int) (delivered, queued bool, err error) {
@@ -489,4 +478,23 @@ func reviewDoneVerdict(run domain.ReviewRun) string {
 		return "changes requested"
 	}
 	return "approved"
+}
+
+// clearDisabledReviewNotice drops run's pending notice when its review or the
+// reviewed session no longer auto-injects review feedback, and reports whether
+// it did.
+func (m *Manager) clearDisabledReviewNotice(ctx context.Context, store reviewNoticeStore, run domain.ReviewRun) (bool, error) {
+	disabled := run.Status == domain.ReviewRunCompleted && !run.AutoInjectReview
+	if !disabled {
+		reviewed, found, err := m.store.GetSession(ctx, run.SessionID)
+		if err != nil {
+			return false, err
+		}
+		disabled = !found || !reviewed.AutoInjectReview
+	}
+	if !disabled {
+		return false, nil
+	}
+	_, err := store.ClearReviewRunNotice(ctx, run.ID)
+	return true, err
 }

@@ -681,10 +681,10 @@ func TestMessageAnchoredRollbackNamesADrainedBatchAsOneInput(t *testing.T) {
 	}
 }
 
-// A reordered queue reaches the provider in its new order, while AO's rollback
-// cuts at the order the messages were written in. The provider is named the
-// turns in the order it took them, and a rollback whose two cuts differ is
-// refused before the provider changes anything.
+// A reordered queue reaches the provider in its new order, as one turn: the
+// messages waiting together go as one input. Rolling that turn back names the
+// one prompt the provider took; a message that rode in it is not a turn of its
+// own to roll back.
 func TestMessageAnchoredRollbackFollowsAReorderedQueue(t *testing.T) {
 	recorder := newMessageRollbackRecorder(rollbackCaps())
 	h := newHarnessWithConversation(t, recorder)
@@ -711,55 +711,40 @@ func TestMessageAnchoredRollbackFollowsAReorderedQueue(t *testing.T) {
 	if err := h.svc.ReorderQueuedTurns(ctx, testSession, []string{beta, alpha}); err != nil {
 		t.Fatalf("ReorderQueuedTurns: %v", err)
 	}
-	for i, providerTurn := range []string{"provider-turn-1", "provider-turn-2", "provider-turn-3"} {
-		h.advance(time.Second)
-		if i > 0 {
-			h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == i+1 })
-			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: providerTurn})
-		}
-		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: providerTurn, TurnState: domain.TurnStateCompleted})
-	}
+	h.advance(time.Second)
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == 2 })
+	h.conv.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-2"},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", TurnState: domain.TurnStateCompleted},
+	)
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		completed := 0
 		for _, turn := range s.Turns {
-			if turn.State == domain.TurnStateCompleted {
-				completed++
+			if turn.ProviderTurnID == "provider-turn-2" {
+				return turn.State == domain.TurnStateCompleted
 			}
 		}
-		return completed == 3
+		return false
 	})
-	if got, want := h.conv.sentTexts(), []string{"active", "beta", "alpha"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("sent %q, want %q", got, want)
+	sent := h.conv.sentTexts()
+	if len(sent) != 2 || sent[0] != "active" {
+		t.Fatalf("sent %q, want the reordered messages as one input after active", sent)
+	}
+	items := parseDeliveredBatch(t, sent[1])
+	if len(items) != 2 || items[0].Text != "beta" || items[1].Text != "alpha" {
+		t.Fatalf("batch = %+v, want beta then alpha", items)
 	}
 
-	for _, turnID := range []string{beta, alpha} {
-		if _, err := h.svc.Rollback(ctx, testSession, turnID, ""); !errors.Is(err, chatsvc.ErrRollbackOutOfOrder) {
-			t.Fatalf("Rollback across the reorder: err = %v, want ErrRollbackOutOfOrder", err)
-		}
+	if _, err := h.svc.Rollback(ctx, testSession, alpha, ""); err == nil {
+		t.Fatal("rolled back a message that rode in another turn")
 	}
-	if targets := recorder.rollbackTargets(); len(targets) != 0 {
-		t.Fatalf("provider asked to roll back %+v, want nothing", targets)
-	}
-
-	snapshot, err := h.svc.Snapshot(ctx, testSession)
-	if err != nil {
-		t.Fatalf("Snapshot: %v", err)
-	}
-	first := ""
-	for _, turn := range snapshot.Turns {
-		if turn.ProviderTurnID == "provider-turn-1" {
-			first = turn.ID
-		}
-	}
-	if _, err := h.svc.Rollback(ctx, testSession, first, ""); err != nil {
-		t.Fatalf("Rollback before the reorder: %v", err)
+	if _, err := h.svc.Rollback(ctx, testSession, beta, ""); err != nil {
+		t.Fatalf("Rollback of the reordered turn: %v", err)
 	}
 	targets := recorder.rollbackTargets()
-	if len(targets) != 1 {
-		t.Fatalf("rollback targets = %+v, want one", targets)
-	}
-	if want := []string{"active", "beta", "alpha"}; !reflect.DeepEqual(targets[0].UserMessages, want) {
-		t.Fatalf("user messages = %q, want the order the provider took them %q", targets[0].UserMessages, want)
+	if len(targets) != 1 || targets[0].ProviderTurnID != "provider-turn-2" ||
+		len(targets[0].UserMessages) != 1 || targets[0].UserMessages[0] != sent[1] {
+		t.Fatalf("rollback targets = %+v, want provider-turn-2 and the one prompt it took", targets)
 	}
 }
 
@@ -855,9 +840,13 @@ func TestQueuedWorkWaitsForAnUnsettledRollback(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Send once settled: %v", err)
 	}
-	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == 2 })
-	if got := h.conv.sentTexts(); got[1] != "queued" {
-		t.Fatalf("sent %q, want the waiting message next", got)
+	// The waiting message goes next: alone, or leading the later one when both
+	// are waiting by the time the queue drains.
+	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) >= 2 })
+	if next := h.conv.sentTexts()[1]; next != "queued" {
+		if items := parseDeliveredBatch(t, next); items[0].Text != "queued" {
+			t.Fatalf("sent %+v, want the waiting message first", items)
+		}
 	}
 }
 

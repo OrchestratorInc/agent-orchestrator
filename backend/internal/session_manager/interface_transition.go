@@ -313,7 +313,16 @@ func (m *Manager) launchInterfaceTransition(ctx context.Context, transition doma
 		// This is the acceptance boundary visible to the caller. The transition
 		// must not return while a Chat completion can still promote queued work;
 		// target preflight and provider cancellation happen asynchronously later.
-		if err := handoff.ArmChatHandoff(ctx, transition.SessionID, transition.Policy); err != nil {
+		err := m.waitForResumeToEnd(ctx, transition.SessionID)
+		if err == nil {
+			if store, ok := m.store.(interfaceTransitionStore); ok {
+				if current, found, getErr := store.GetActiveSessionInterfaceTransition(ctx, transition.SessionID); getErr == nil && (!found || current.ID != transition.ID) {
+					return nil
+				}
+			}
+			err = handoff.ArmChatHandoff(ctx, transition.SessionID, transition.Policy)
+		}
+		if err != nil {
 			finishErr := m.finishInterfaceTransition(transition.ID,
 				domain.SessionInterfaceTransitionFailed, "SOURCE_FENCE_FAILED", err.Error())
 			if finishErr != nil {
