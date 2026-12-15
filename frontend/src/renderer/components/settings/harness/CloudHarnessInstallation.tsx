@@ -2,7 +2,7 @@ import { ChevronDown, LoaderCircle } from "@/components/app-icons";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { CloudHarnessDetails } from "../../../hooks/useCloudHarnessVersions";
-import { versionLabel } from "../../../hooks/useHarnessUpdates";
+import { hasDefinitiveUpdateStatus, versionLabel } from "../../../hooks/useHarnessUpdates";
 import { stripAnsi } from "../../../lib/ansi";
 import { cn } from "../../../lib/utils";
 import { MiddleTruncatedText } from "../../MiddleTruncatedText";
@@ -37,7 +37,7 @@ export function CloudHarnessInstallation({ state, onUpdate, onReset }: {
 	const job = details?.entry.job;
 	const jobOutput = job?.output ? stripAnsi(job.output).trim() : "";
 	const failed = !pending && Boolean(details?.editable && (details.failed || (error && updateFailed)));
-	const upToDate = Boolean(details && !details.updateExists && !failed && !pending);
+	const upToDate = Boolean(details && hasDefinitiveUpdateStatus(details.entry.advisory) && !details.updateExists && !failed && !pending);
 	const open = expanded;
 	const action = pending ? <span role="status"><Button type="button" size="default" variant="secondary" className="min-w-20 disabled:opacity-100" aria-busy="true" disabled>
 			<LoaderCircle className="animate-spin" aria-hidden="true" />{t("settings.harness.updating")}
