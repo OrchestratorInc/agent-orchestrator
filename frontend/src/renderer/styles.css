@@ -2331,6 +2331,30 @@ textarea,
 	vertical-align: middle;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+	.session-spinner {
+		overflow: clip;
+	}
+
+	.session-spinner > span {
+		display: none;
+	}
+
+	.session-spinner::before {
+		content: "";
+		position: absolute;
+		inset: 0 auto 0 0;
+		width: 9600%;
+		background: currentColor;
+		mask: url("./assets/session-spinner.svg") center / 100% 100% no-repeat;
+		animation: session-spinner-frames 0.8s steps(96) infinite;
+	}
+}
+
+@keyframes session-spinner-frames {
+	to { transform: translateX(-100%); }
+}
+
 .session-spinner > span {
 	position: absolute;
 	top: 50%;
@@ -2341,22 +2365,16 @@ textarea,
 	margin-top: -14.5%;
 	border-radius: 9999px;
 	background-color: currentColor;
-	animation: session-spinner-fade 0.8s linear infinite;
 }
 
-.session-spinner > span:nth-child(1) { transform: rotate(0deg) translateY(-115%); animation-delay: -0.8s; }
-.session-spinner > span:nth-child(2) { transform: rotate(45deg) translateY(-115%); animation-delay: -0.7s; }
-.session-spinner > span:nth-child(3) { transform: rotate(90deg) translateY(-115%); animation-delay: -0.6s; }
-.session-spinner > span:nth-child(4) { transform: rotate(135deg) translateY(-115%); animation-delay: -0.5s; }
-.session-spinner > span:nth-child(5) { transform: rotate(180deg) translateY(-115%); animation-delay: -0.4s; }
-.session-spinner > span:nth-child(6) { transform: rotate(225deg) translateY(-115%); animation-delay: -0.3s; }
-.session-spinner > span:nth-child(7) { transform: rotate(270deg) translateY(-115%); animation-delay: -0.2s; }
-.session-spinner > span:nth-child(8) { transform: rotate(315deg) translateY(-115%); animation-delay: -0.1s; }
-
-@keyframes session-spinner-fade {
-	0% { opacity: 1; }
-	85%, 100% { opacity: 0.18; }
-}
+.session-spinner > span:nth-child(1) { transform: rotate(0deg) translateY(-115%); }
+.session-spinner > span:nth-child(2) { transform: rotate(45deg) translateY(-115%); }
+.session-spinner > span:nth-child(3) { transform: rotate(90deg) translateY(-115%); }
+.session-spinner > span:nth-child(4) { transform: rotate(135deg) translateY(-115%); }
+.session-spinner > span:nth-child(5) { transform: rotate(180deg) translateY(-115%); }
+.session-spinner > span:nth-child(6) { transform: rotate(225deg) translateY(-115%); }
+.session-spinner > span:nth-child(7) { transform: rotate(270deg) translateY(-115%); }
+.session-spinner > span:nth-child(8) { transform: rotate(315deg) translateY(-115%); }
 
 @media (prefers-reduced-motion: reduce) {
 	.session-spinner > span {
@@ -5000,7 +5018,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	top: 50%;
 	width: 7px;
 	height: 2px;
-	transform: translateY(-50%);
+	margin-top: -1px;
 	border-radius: var(--radius-full);
 	background: color-mix(in srgb, var(--color-text-muted) 40%, transparent);
 	opacity: 0.28;
@@ -5020,7 +5038,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	left: 0;
 	right: 0;
 	height: 8px;
-	transform: translateY(-50%);
+	margin-top: -4px;
 }
 
 .chat-scroll-marker-current {
@@ -10235,7 +10253,9 @@ html[data-window-hidden="true"] *::after {
 	animation-play-state: paused !important;
 }
 
-[data-working-offscreen] :is(.session-spinner > span, .sidebar-working-shimmer, .sidebar-working-shimmer > span),
+[data-working-offscreen] .session-spinner::before,
+html[data-window-inactive="true"] .session-spinner::before,
+[data-working-offscreen] :is(.sidebar-working-shimmer, .sidebar-working-shimmer > span),
 html[data-window-inactive="true"] :is(
 	.multi-step-loader__dot,
 	.chat-working-shimmer,
@@ -10243,7 +10263,6 @@ html[data-window-inactive="true"] :is(
 	.chat-working-sweep > span,
 	.sidebar-working-shimmer,
 	.sidebar-working-shimmer > span,
-	.session-spinner > span,
 	.chat-lattice-dot[data-trail-step],
 	.link-favicon-shimmer,
 	.ao-startup-logo,
