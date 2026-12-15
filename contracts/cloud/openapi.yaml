@@ -3722,14 +3722,19 @@ paths:
       tags: [Account]
       description: >-
         Replace the caller's connectors in this org. They are stored encrypted
-        and given, with their values, to the coding agent of every session the
-        caller starts in this org (and its child sessions), from the session's
-        next launch or turn, including turns a collaborator sends. Anyone who
-        can prompt such a session can have its agent use the connectors' tools
-        and reveal their values, so send only connectors you would trust those
-        people with. Issue intake sessions and sessions started by a service
-        key get none, and a caller who leaves the org stops providing them. A
-        connector Cloud cannot use (a command other than npx, a local address,
+        and offered to the coding agent of every session the caller starts in
+        this org (and its child sessions), from the session's next launch or
+        turn, including turns a collaborator sends. Their values never enter
+        the session's sandbox: the agent reaches an http or sse connector
+        through the control plane, which adds its address and headers to each
+        request, so anyone who can prompt such a session can have its agent use
+        the connector's tools but cannot read its values. Removing or changing
+        a remote connector applies to the next request. A command connector
+        runs in the sandbox, where its command and arguments are readable, so
+        one with environment values is not run there. Issue intake sessions
+        and sessions started by a service key get none, and a caller who
+        leaves the org stops providing them. A connector Cloud cannot use (a
+        command other than npx or with environment values, a local address,
         one local project's connector, a missing or expired sign-in, values
         over Cloud's limits) is kept without its values and reported
         unavailable with its reason.
@@ -22184,10 +22189,12 @@ components:
       description: http is streamable HTTP; stdio runs a command in the sandbox.
     CloudConnectorUnavailableReason:
       type: string
-      enum: [local_command, local_address, project_scoped, signin_missing, signin_expired, too_large]
+      enum: [local_command, command_values, local_address, project_scoped, signin_missing, signin_expired, too_large]
       description: >-
         Why Cloud sessions cannot use a connector. local_command: its command
-        is not a package runner the sandbox has (only npx is). local_address:
+        is not a package runner the sandbox has (only npx is). command_values:
+        it is a command with environment values, which would be readable in
+        the sandbox. local_address:
         its URL is on the sender's computer or private network. project_scoped:
         it is limited to one local project. signin_missing: it has no sign-in.
         signin_expired: its sign-in expired; while the desktop runs it renews
