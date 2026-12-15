@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseBrowserAnnotationMessage, type BrowserAnnotationContext } from "../../../shared/browser/browser-annotations";
-import { addPreviewComment, previewCommentLabel, previewCommentMessages, previewComments, removePreviewComments } from "./previewComments";
+import { MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH, parseBrowserAnnotationMessage, type BrowserAnnotationContext } from "../../../shared/browser/browser-annotations";
+import { addPreviewComment, agentPageURL, previewCommentLabel, previewCommentMessages, previewComments, removePreviewComments, removeSentPreviewComments, updatePreviewComment } from "./previewComments";
 
 function context(url: string, overrides: Partial<BrowserAnnotationContext> = {}): BrowserAnnotationContext {
 	return {
@@ -25,7 +25,7 @@ describe("previewCommentMessages", () => {
 		const messages = previewCommentMessages(previewComments(key));
 
 		expect(messages).toHaveLength(1);
-		expect(messages[0].ids).toEqual([first.id, second.id]);
+		expect(messages[0].comments).toEqual([first, second]);
 		expect(messages[0].message).toContain("Selector: button#save");
 		expect(messages[0].message).toContain("Comment: Make this green");
 		expect(parseBrowserAnnotationMessage(messages[0].message)).toMatchObject({
@@ -44,8 +44,43 @@ describe("previewCommentMessages", () => {
 		const b = addPreviewComment(key, context("http://app/b"), "two");
 		const a2 = addPreviewComment(key, context("http://app/a"), "three");
 		const messages = previewCommentMessages(previewComments(key));
-		expect(messages.map((message) => message.ids)).toEqual([[a.id, a2.id], [b.id]]);
+		expect(messages.map((message) => message.comments)).toEqual([[a, a2], [b]]);
 		expect(parseBrowserAnnotationMessage(messages[1].message)?.pageUrl).toBe("http://app/b");
+	});
+
+	it("splits a page the length limit would cut, so every comment reaches the agent", () => {
+		const key = "host|long";
+		const long = (n: number) => addPreviewComment(key, context("http://app/", { selector: `div.card-${n}`, visibleText: "t".repeat(700) }), `${n} ${"c".repeat(1_390)}`);
+		const comments = [1, 2, 3, 4].map(long);
+		const messages = previewCommentMessages(comments);
+		expect(messages.length).toBeGreaterThan(1);
+		expect(messages.flatMap((message) => message.comments)).toEqual(comments);
+		const items = messages.flatMap((message) => {
+			expect(message.message.length).toBeLessThanOrEqual(MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH);
+			expect(message.message).not.toContain("[truncated]");
+			return parseBrowserAnnotationMessage(message.message)!.items;
+		});
+		expect(items.map((item) => item.number)).toEqual([1, 2, 3, 4]);
+	});
+
+	it("names the page by the app's own address", () => {
+		const key = "host|mapped";
+		addPreviewComment(key, context("http://10.0.0.5:3000/checkout?step=2#pay"), "x");
+		const [{ message }] = previewCommentMessages(previewComments(key), (viewed) => agentPageURL(viewed, { url: "http://10.0.0.5:3000/", source: "url", sourceUrl: "http://localhost:3000/" }));
+		expect(parseBrowserAnnotationMessage(message)?.pageUrl).toBe("http://localhost:3000/checkout?step=2");
+	});
+});
+
+describe("agentPageURL", () => {
+	const files = { url: "http://192.168.1.4:3011/api/v1/sessions/s%201/preview/files/site/index.html", source: "file" as const };
+	it("turns a preview-files route into the workspace path", () => {
+		expect(agentPageURL("http://192.168.1.4:3011/api/v1/sessions/s%201/preview/files/site/about%20us.html#team", files)).toBe("site/about us.html#team");
+		expect(agentPageURL("http://192.168.1.4:3011/api/v1/sessions/s%201/preview/artifacts/r.html", { ...files, url: "http://192.168.1.4:3011/api/v1/sessions/s%201/preview/artifacts/index.html", source: "artifact" })).toBe("r.html");
+	});
+	it("leaves pages elsewhere as they are", () => {
+		expect(agentPageURL("https://example.com/", files)).toBe("https://example.com/");
+		expect(agentPageURL("http://192.168.1.4:3011/other", files)).toBe("http://192.168.1.4:3011/other");
+		expect(agentPageURL("http://10.0.0.5:3000/", null)).toBe("http://10.0.0.5:3000/");
 	});
 });
 
@@ -57,6 +92,14 @@ describe("preview comment queue", () => {
 		removePreviewComments("host|s1", [one.id]);
 		expect(previewComments("host|s1")).toEqual([]);
 		expect(previewComments("host|s2")).toHaveLength(1);
+	});
+
+	it("keeps a comment edited while it was being sent", () => {
+		const sent = addPreviewComment("host|edit", context("http://app/"), "old");
+		const other = addPreviewComment("host|edit", context("http://app/"), "other");
+		updatePreviewComment("host|edit", sent.id, "new");
+		removeSentPreviewComments("host|edit", [sent, other]);
+		expect(previewComments("host|edit").map((comment) => comment.body)).toEqual(["new"]);
 	});
 });
 

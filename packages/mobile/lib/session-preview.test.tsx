@@ -114,7 +114,8 @@ vi.mock("./preview/LoadingBar", async () => {
 
 import SessionPreviewScreen from "../app/preview/[id]";
 import { ANNOTATE_MESSAGE_TYPE } from "./preview/annotatePicker";
-import { previewComments, removePreviewComments } from "./preview/previewComments";
+import { REVIEW_BUTTON_RISE } from "./files/ReviewButton.types";
+import { previewComments, removePreviewComments, updatePreviewComment } from "./preview/previewComments";
 
 const appPreview = { entry: "index.html", url: "http://desktop.local:3011/preview/artifacts/index.html", authenticated: true };
 let screen: ReactTestRenderer;
@@ -550,7 +551,7 @@ describe("commenting on the app preview", () => {
 		await setMobile(true);
 		expect(webView().props.injectedJavaScriptBeforeContentLoaded).toContain("__aoAnnotate");
 		expect(webView().props.injectedJavaScript).toBeUndefined();
-		expect(webView().props.keyboardDisplayRequiresUserAction).toBe(false);
+		expect(webView().props.keyboardDisplayRequiresUserAction).toBeUndefined();
 		expect(headerButton("Comment on the app preview")).toBeDefined();
 	});
 
@@ -563,11 +564,39 @@ describe("commenting on the app preview", () => {
 		expect(headerButton("Comment on the app preview")).toBeDefined();
 	});
 
-	it("syncs the overlay again after the page navigates", async () => {
+	it("installs and syncs the overlay again after the page navigates, with no composer open", async () => {
 		await startCommenting();
+		await post({ action: "add", context: context("button#save"), body: "Green" });
+		await post({ action: "composing", open: true });
 		fixtures.web.injectJavaScript.mockClear();
+		await act(async () => webView().props.onLoadStart());
 		await act(async () => webView().props.onLoadEnd());
+		expect(String(fixtures.web.injectJavaScript.mock.lastCall?.[0])).toContain("if (window.__aoAnnotate) return;");
 		expect(lastSync().enabled).toBe(true);
+		expect(nodes("ReviewButton")).toHaveLength(1);
+	});
+
+	it("keeps the send button clear of a load error", async () => {
+		await startCommenting();
+		await post({ action: "add", context: context("button#save"), body: "Green" });
+		await act(async () => webView().props.onHttpError({ nativeEvent: { statusCode: 500 } }));
+		const banner = nodes("View").find((node) => node.props.accessibilityRole === "alert")!;
+		expect(banner.props.style[1].bottom).toBe(34 + REVIEW_BUTTON_RISE);
+	});
+
+	it("leaves comment mode while sending and keeps a comment edited meanwhile", async () => {
+		let finish!: () => void;
+		fixtures.sendMessage.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+		await startCommenting();
+		await post({ action: "add", context: context("button#save"), body: "Green" });
+		const [mark] = lastSync().marks;
+		await act(async () => nodes("ReviewButton")[0].props.onPress());
+		await act(async () => { alertButtons().find((button) => button.text === "Send")!.onPress!(); });
+		expect(lastSync().enabled).toBe(false);
+		expect(headerButton("Stop commenting")).toBeUndefined();
+		updatePreviewComment("host-1|session-1", mark.id, "Red");
+		await act(async () => finish());
+		expect(previewComments("host-1|session-1").map((comment) => comment.body)).toEqual(["Red"]);
 	});
 
 	it("queues what the overlay adds and marks it, numbered per page", async () => {

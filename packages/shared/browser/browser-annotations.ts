@@ -1,9 +1,7 @@
-// Shared with the mobile app, whose app preview sends the same browser feedback
-// format to the agent. DOM helpers that build a context from a live element
-// stay in frontend/src/shared/browser-annotations.ts.
+// DOM helpers stay in frontend/src/shared/browser-annotations.ts.
 export const MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH = 4_096;
 
-const MAX_ANNOTATION_BODY_LENGTH = 1_400;
+export const MAX_BROWSER_ANNOTATION_BODY_LENGTH = 1_400;
 export const MAX_BROWSER_ANNOTATION_TEXT_LENGTH = 700;
 
 export type BrowserAnnotationSize = { width: number; height: number };
@@ -235,6 +233,17 @@ export function formatBrowserAnnotationMessage(
 	payload: BrowserAnnotationPageSubmitPayload,
 	options?: { screenshotPaths?: string[] },
 ): string {
+	return limitMessage(fullAnnotationMessage(payload, options), MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH);
+}
+
+export function browserAnnotationMessageFits(payload: BrowserAnnotationPageSubmitPayload): boolean {
+	return fullAnnotationMessage(payload).length <= MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH;
+}
+
+function fullAnnotationMessage(
+	payload: BrowserAnnotationPageSubmitPayload,
+	options?: { screenshotPaths?: string[] },
+): string {
 	const { session } = payload;
 	const total = session.annotations.length;
 	const lines = [
@@ -254,7 +263,7 @@ export function formatBrowserAnnotationMessage(
 		const written = compactAnnotationText(context.selectedText || context.visibleText || "", MAX_BROWSER_ANNOTATION_TEXT_LENGTH);
 		if (written) lines.push(`Element text: ${JSON.stringify(written)}`);
 		if (context.ariaLabel) lines.push(`Accessible name: ${JSON.stringify(compactAnnotationText(context.ariaLabel, 180))}`);
-		const comment = compactAnnotationText(annotation.body, MAX_ANNOTATION_BODY_LENGTH);
+		const comment = compactAnnotationText(annotation.body, MAX_BROWSER_ANNOTATION_BODY_LENGTH);
 		if (comment) lines.push(`Comment: ${comment}`);
 		if (annotation.adjustments.length > 0) lines.push("Requested visual changes:");
 		for (const adjustment of annotation.adjustments) {
@@ -267,7 +276,7 @@ export function formatBrowserAnnotationMessage(
 	if (screenshotPaths.length > 0)
 		lines.push("", "Reference screenshots:", ...screenshotPaths.map((path) => `- ${path}`));
 	lines.push("", "</browser_annotations>");
-	return limitMessage(lines.join("\n"), MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH);
+	return lines.join("\n");
 }
 
 /**

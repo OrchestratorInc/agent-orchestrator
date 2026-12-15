@@ -10,6 +10,7 @@ import { authHeaders } from "../../lib/config";
 import { userFacingError } from "../../lib/connectionError";
 import { rowDividerWidth } from "../../lib/divider";
 import { ReviewButton } from "../../lib/files/ReviewButton";
+import { REVIEW_BUTTON_RISE } from "../../lib/files/ReviewButton.types";
 import { reviewKey } from "../../lib/files/reviewStore";
 import { haptics } from "../../lib/haptics";
 import { heldPreview, hostRouteMatches, machineState } from "../../lib/hostRoute";
@@ -18,7 +19,7 @@ import { annotateOverlayScript, annotateSyncScript, parseAnnotateMessage, type A
 import { BrowserLivePane } from "../../lib/preview/BrowserLivePane";
 import { LoadingBar } from "../../lib/preview/LoadingBar";
 import { previewModeMenu, type PreviewMode } from "../../lib/preview/previewModeMenu";
-import { addPreviewComment, previewCommentLabel, previewCommentMarks, previewCommentMessages, previewComments, removePreviewComments, updatePreviewComment, usePreviewComments, type PreviewComment } from "../../lib/preview/previewComments";
+import { addPreviewComment, agentPageURL, previewCommentLabel, previewCommentMarks, previewCommentMessages, previewComments, removePreviewComments, removeSentPreviewComments, updatePreviewComment, usePreviewComments } from "../../lib/preview/previewComments";
 import { HostScope, useApp } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles, useThemeState } from "../../lib/ThemeProvider";
@@ -137,10 +138,6 @@ function SessionPreviewContent() {
 		web.current?.reload();
 	}, [config]);
 
-	// Comment mode, the desktop browser's annotate mode on the phone: the page's
-	// overlay (annotatePicker) outlines a tapped element and opens the desktop's
-	// composer beside it; an added comment is a numbered marker there. The screen
-	// keeps the comments (see previewComments) and sends them as desktop does.
 	const [commenting, setCommenting] = useState(false);
 	const [composing, setComposing] = useState(false);
 	const [commentBusy, setCommentBusy] = useState(false);
@@ -148,7 +145,8 @@ function SessionPreviewContent() {
 	const commentsKey = reviewKey(currentHostId ?? undefined, sessionID);
 	const queuedComments = usePreviewComments(commentsKey);
 	const commentMode = commenting && showingApp;
-	// Signs the overlay's messages; the page never sees it. One per web view.
+	const shownPreview = useRef(preview);
+	shownPreview.current = preview;
 	const overlayToken = useMemo(() => `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`, []);
 	const overlayScript = useMemo(() => annotateOverlayScript(overlayToken), [overlayToken]);
 	const overlayTheme = useMemo((): AnnotateTheme => ({
@@ -160,17 +158,18 @@ function SessionPreviewContent() {
 		accent: t.accent,
 		accentForeground: t.onAccent,
 	}), [t]);
+	const showsSendButton = !composing && queuedComments.length > 0;
 	const marks = useMemo(() => previewCommentMarks(queuedComments), [queuedComments]);
+	// Android may skip the before-content script on a page; installing again is a no-op.
 	const syncOverlay = useCallback(() => {
-		web.current?.injectJavaScript(annotateSyncScript({ enabled: commentMode, theme: overlayTheme, marks }));
-	}, [commentMode, marks, overlayTheme]);
+		web.current?.injectJavaScript(overlayScript + annotateSyncScript({ enabled: commentMode, theme: overlayTheme, marks }));
+	}, [commentMode, marks, overlayScript, overlayTheme]);
 	useEffect(syncOverlay, [syncOverlay]);
 	const toggleCommenting = useCallback(() => {
 		haptics.select();
 		setComposing(false);
 		setCommenting(!commenting);
 	}, [commenting]);
-	// Leaving the app view, or another session, ends comment mode; queued comments stay.
 	useEffect(() => {
 		setCommenting(false);
 		setComposing(false);
@@ -203,31 +202,33 @@ function SessionPreviewContent() {
 				return;
 		}
 	}, [commentMode, commentsKey, overlayToken]);
-	// Sends the queue one page at a time; each message the daemon accepts drops
-	// the comments it carried, so a failure keeps only the rest. As on desktop,
-	// sending ends comment mode.
+	// Comment mode is off while sending, so nothing is picked or edited mid-send.
 	const sendQueued = useCallback(async () => {
 		const pending = previewComments(commentsKey);
 		const target = currentConfig.current;
 		if (!pending.length) return;
+		const wasCommenting = commenting;
 		setCommentBusy(true);
+		setCommenting(false);
+		setComposing(false);
 		try {
 			if (!target) throw new AoError("PREVIEW_COMMENT_OFFLINE", "Not connected to this machine.");
-			for (const { message, ids } of previewCommentMessages(pending)) {
+			const page = shownPreview.current;
+			for (const { message, comments } of previewCommentMessages(pending, (viewed) => agentPageURL(viewed, page))) {
 				await sendMessage(target, sessionID, message, { userAuthored: true });
-				removePreviewComments(commentsKey, ids);
+				removeSentPreviewComments(commentsKey, comments);
 			}
 			haptics.success();
-			setCommenting(false);
 			setCommentNotice("Sent. The agent's reply appears in the session.");
 		} catch (cause) {
 			haptics.error();
+			setCommenting(wasCommenting);
 			Alert.alert("Couldn't send the comments", userFacingError(cause, "Your comments are still here. Try again."));
 		} finally {
 			setCommentBusy(false);
 		}
-	}, [commentsKey, sessionID]);
-	// The confirmation lists what goes, so nothing is sent that the reader did not write.
+	}, [commenting, commentsKey, sessionID]);
+	// The real guard against a page forging comments: the user confirms each one before it is sent.
 	const reviewQueued = useCallback(() => {
 		const pending = previewComments(commentsKey);
 		if (!pending.length || commentBusy) return;
@@ -329,24 +330,21 @@ function SessionPreviewContent() {
 				onLoadStart={() => {
 					setPreviewError(undefined);
 					setWebProgress(0);
+					setComposing(false);
 				}}
 				onLoadProgress={(event) => setWebProgress(event.nativeEvent.progress)}
 				onLoadEnd={() => {
 					setWebProgress(1);
-					// A new page starts with the overlay off: it follows the screen again.
 					syncOverlay();
 				}}
-				// Before the page's scripts, so they cannot see the overlay's token.
 				injectedJavaScriptBeforeContentLoaded={overlayScript}
 				onMessage={onWebMessage}
-				// The composer focuses its field when it opens, keyboard and all.
-				keyboardDisplayRequiresUserAction={false}
 				onNavigationStateChange={onWebNavigation}
 				onHttpError={(event) => setPreviewError(previewHttpErrorCopy(event.nativeEvent.statusCode))}
 				onError={(event) => setPreviewError(event.nativeEvent.description || "Couldn't load this preview.")}
 			/>
 			<LoadingBar loading={webProgress < 1} progress={webProgress} accessibilityLabel="Loading app preview" />
-			{previewError ? <View accessibilityRole="alert" style={[styles.webError, { bottom: insets.bottom + space.lg }]}>
+			{previewError ? <View accessibilityRole="alert" style={[styles.webError, { bottom: insets.bottom + (showsSendButton ? REVIEW_BUTTON_RISE : space.lg) }]}>
 				<AppSymbol name="warning" size={iconSize.md} color={t.red} />
 				<Text style={styles.webErrorText}>{previewError}</Text>
 				<Button variant="ghost" title="Retry" onPress={reloadApp} />
@@ -357,7 +355,7 @@ function SessionPreviewContent() {
 			{commentNotice ? <View pointerEvents="none" style={[styles.commentHint, { top: space.md }]}>
 				<Text style={styles.commentHintText}>{commentNotice}</Text>
 			</View> : null}
-			{composing ? null : <ReviewButton count={queuedComments.length} onPress={reviewQueued} />}
+			{showsSendButton ? <ReviewButton count={queuedComments.length} onPress={reviewQueued} /> : null}
 		</View>}
 	</View>;
 }

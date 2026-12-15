@@ -1,6 +1,5 @@
-import type { BrowserAnnotationComputedStyle, BrowserAnnotationContext } from "../../../shared/browser/browser-annotations";
+import { MAX_BROWSER_ANNOTATION_BODY_LENGTH, type BrowserAnnotationComputedStyle, type BrowserAnnotationContext } from "../../../shared/browser/browser-annotations";
 
-/** Tags the overlay's messages so the screen ignores anything else the page posts. */
 export const ANNOTATE_MESSAGE_TYPE = "ao-annotate";
 
 const MAX_TEXT = 700;
@@ -8,50 +7,32 @@ const MAX_LABEL = 180;
 const MAX_SELECTOR = 500;
 const MAX_URL = 2_000;
 const MAX_CLASSES = 8;
-const MAX_BODY = 4_000;
+const MAX_BODY = MAX_BROWSER_ANNOTATION_BODY_LENGTH;
 const STYLE_KEYS: Array<keyof BrowserAnnotationComputedStyle> = [
 	"display", "position", "color", "backgroundColor", "fontFamily", "fontSize", "fontWeight", "opacity",
 	"borderColor", "borderWidth", "borderRadius", "padding", "margin", "width", "height",
 	"flexDirection", "alignItems", "justifyContent", "columnGap", "rowGap",
 ];
 
-/** Colours for the overlay, the desktop overlay's variables. Any left out keep the desktop's dark defaults. */
 export type AnnotateTheme = Partial<Record<"background" | "foreground" | "muted" | "mutedForeground" | "border" | "accent" | "accentForeground", string>>;
 
-/** A queued comment the overlay marks on its element, numbered as it will be sent. */
 export type AnnotateMark = { id: string; number: number; url: string; selector: string; body: string };
 
 export type AnnotateState = { enabled: boolean; theme?: AnnotateTheme; marks: AnnotateMark[] };
 
-/** What the overlay asks of the screen. Each is checked against the screen's own queue before it is acted on. */
 export type AnnotateAction =
 	| { action: "add"; context: BrowserAnnotationContext; body: string }
 	| { action: "update"; id: string; body: string }
 	| { action: "remove"; id: string }
 	| { action: "composing"; open: boolean };
 
-/**
- * Comment mode for the app preview's web view: the phone's port of the desktop
- * browser's annotate overlay (frontend/src/annotate-preload.ts), comments only.
- *
- * While on, a tap outlines the element under the finger and opens the desktop's
- * composer beside it ("Add a comment...", and the arrow that adds it). An added
- * comment is a numbered marker on its element; tapping a marker edits it, and
- * adding it empty removes it. The page's own handlers never see those taps, and
- * a drag still scrolls. The screen keeps the comments and sends them.
- *
- * The overlay lives in a closed shadow root, as on desktop, so the page cannot
- * read what is typed. It is installed before the page's scripts run and signs
- * each message with `token`, which the page never sees: a comment the page made
- * up is not accepted as the user's.
- *
- * Plain JavaScript in a string rather than a function's source: Hermes compiles
- * the app to bytecode and keeps no source to inject.
- */
+// A string, not a function's source: Hermes keeps no source to inject. It runs in the page's realm, so the
+// page can read drafts and forge messages; the send confirmation listing every comment is the real guard.
 export function annotateOverlayScript(token: string): string {
 	return String.raw`(function () {
 	"use strict";
 	if (window.__aoAnnotate) return;
+	var apply = Reflect.apply, stringify = JSON.stringify, attachShadow = Element.prototype.attachShadow;
 	var bridge = window.ReactNativeWebView;
 	var postNative = bridge && bridge.postMessage ? bridge.postMessage.bind(bridge) : null;
 	var TOKEN = ${JSON.stringify(token)};
@@ -60,15 +41,12 @@ export function annotateOverlayScript(token: string): string {
 	var state = { enabled: false, theme: {}, marks: [] };
 	var host = null, root = null, selected = null, editing = null, touchStart = null, lastTouchPick = 0;
 
-	function post(message) {
+	function post(action, fields) {
 		var send = postNative || (window.ReactNativeWebView && window.ReactNativeWebView.postMessage.bind(window.ReactNativeWebView));
 		if (!send) return;
-		message.type = "${ANNOTATE_MESSAGE_TYPE}";
-		message.token = TOKEN;
-		send(JSON.stringify(message));
+		send(apply(stringify, JSON, [{ type: "${ANNOTATE_MESSAGE_TYPE}", token: TOKEN, action: action, id: fields.id, body: fields.body, context: fields.context, open: fields.open }]));
 	}
 
-	// The element's context, in the desktop's BrowserAnnotationContext shape.
 	function compact(value, max) {
 		var text = String(value == null ? "" : value).replace(/\s+/g, " ").trim();
 		return text.length <= max ? text : text.slice(0, max - 12).trim() + " [truncated]";
@@ -133,8 +111,6 @@ export function annotateOverlayScript(token: string): string {
 			computedStyle: computed
 		};
 	}
-	// The element a tap means, as the desktop picks it: the control or labelled box
-	// around the touch. Media count as targets themselves, as a finger points at them.
 	function targetAt(x, y) {
 		var el = document.elementFromPoint(x, y);
 		if (!el || el === host) return null;
@@ -152,7 +128,6 @@ export function annotateOverlayScript(token: string): string {
 		try { return document.querySelector(selector); } catch (e) { return null; }
 	}
 
-	// The overlay: the desktop's markup and styles in a closed shadow root.
 	function safeColor(value, fallback) {
 		return typeof value === "string" && /^[#(),.%\w\s\/-]{1,64}$/.test(value) ? value : fallback;
 	}
@@ -188,7 +163,7 @@ export function annotateOverlayScript(token: string): string {
 		host.setAttribute("data-ao-annotation-root", "");
 		host.style.cssText = "position:fixed;inset:0;z-index:2147483647;pointer-events:none";
 		(document.documentElement || document.body).appendChild(host);
-		root = host.attachShadow({ mode: "closed" });
+		root = apply(attachShadow, host, [{ mode: "closed" }]);
 		root.innerHTML = "<style></style><div class='hover' hidden></div><div class='markers'></div><div class='composer-mount'></div>";
 		return root;
 	}
@@ -200,7 +175,6 @@ export function annotateOverlayScript(token: string): string {
 		box.style.left = rect.left + "px"; box.style.top = rect.top + "px";
 		box.style.width = rect.width + "px"; box.style.height = rect.height + "px";
 	}
-	// The part of the page the keyboard leaves visible, in the coordinates fixed boxes use.
 	function visible() {
 		var vv = window.visualViewport;
 		var width = Math.min(window.innerWidth, document.documentElement.clientWidth || window.innerWidth);
@@ -249,14 +223,12 @@ export function annotateOverlayScript(token: string): string {
 		var bottom = view.top + view.height - GUTTER;
 		var below = rect.bottom + GAP;
 		var top = below + height <= bottom ? below : rect.top - GAP - height;
-		// Kept on screen, over the element if it must be, so the keyboard never hides it.
 		top = Math.min(Math.max(top, view.top + GUTTER), bottom - height);
 		form.style.width = width + "px";
 		form.style.left = left + "px";
 		form.style.top = top + "px";
 	}
 
-	// The composer: the desktop's comment row, an Enter or the arrow adds the comment.
 	var ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"/></svg>';
 	function openComposer(el, mark) {
 		selected = el;
@@ -264,7 +236,7 @@ export function annotateOverlayScript(token: string): string {
 		render();
 		var mount = root.querySelector(".composer-mount");
 		mount.innerHTML = "<form class='composer' aria-label='Comment on this element'><div class='row'>" +
-			"<textarea class='note' rows='1' aria-label='Comment' placeholder='Add a comment...' enterkeyhint='done'></textarea>" +
+			"<textarea class='note' rows='1' maxlength='${MAX_BODY}' aria-label='Comment' placeholder='Add a comment...' enterkeyhint='done'></textarea>" +
 			"<button type='submit' class='add' aria-label='" + (mark ? "Save comment" : "Add comment") + "'>" + ARROW + "</button></div></form>";
 		var form = mount.querySelector("form"), note = form.querySelector(".note"), add = form.querySelector(".add");
 		note.value = mark ? mark.body : "";
@@ -281,7 +253,7 @@ export function annotateOverlayScript(token: string): string {
 		});
 		form.addEventListener("submit", function (event) { event.preventDefault(); save(note.value); });
 		sync();
-		post({ action: "composing", open: true });
+		post("composing", { open: true });
 		note.focus();
 	}
 	function closeComposer() {
@@ -289,21 +261,20 @@ export function annotateOverlayScript(token: string): string {
 		selected = null; editing = null;
 		if (root) root.querySelector(".composer-mount").innerHTML = "";
 		render();
-		if (wasOpen) post({ action: "composing", open: false });
+		if (wasOpen) post("composing", { open: false });
 	}
 	function save(text) {
 		if (!editing) return;
 		var body = String(text || "").trim();
 		if (editing.mark) {
-			if (body) post({ action: "update", id: editing.mark.id, body: body });
-			else post({ action: "remove", id: editing.mark.id });
+			if (body) post("update", { id: editing.mark.id, body: body });
+			else post("remove", { id: editing.mark.id });
 		} else if (body) {
-			post({ action: "add", context: editing.context, body: body });
+			post("add", { context: editing.context, body: body });
 		}
 		closeComposer();
 	}
 
-	// Taps: picked in comment mode and kept from the page; a drag still scrolls.
 	function inOverlay(event) {
 		return Boolean(host && event.composedPath && event.composedPath().indexOf(host) >= 0);
 	}
@@ -332,7 +303,6 @@ export function annotateOverlayScript(token: string): string {
 		lastTouchPick = Date.now();
 		pickAt(t.clientX, t.clientY);
 	}, { capture: true, passive: false });
-	// A click with no touch before it (a mouse, a stylus, assistive tech) picks too.
 	window.addEventListener("click", function (event) {
 		if (!state.enabled || inOverlay(event)) return;
 		swallow(event);
@@ -373,17 +343,10 @@ export function annotateOverlayScript(token: string): string {
 true;`;
 }
 
-/** Brings the page's overlay in line with the screen: on or off, its colours, and the comments to mark. */
 export function annotateSyncScript(state: AnnotateState): string {
 	return `window.__aoAnnotate && window.__aoAnnotate.sync(${JSON.stringify(state)}); true;`;
 }
 
-/**
- * What an overlay message asks for, or null for anything else the page posts.
- * A message without this web view's `token` did not come from the overlay. Its
- * fields are rebuilt from known ones with every string bounded rather than
- * trusted as sent.
- */
 export function parseAnnotateMessage(data: string, token: string): AnnotateAction | null {
 	let message: unknown;
 	try {
