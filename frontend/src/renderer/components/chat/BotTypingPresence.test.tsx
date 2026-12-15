@@ -8,7 +8,7 @@ const step = (id: string, summary = "Run tests") => ({
 	activityKind: "command", status: "running", summary,
 }) as unknown as ConversationActivity;
 
-function live(props: { task?: string; step?: ConversationActivity }) {
+function live(props: { task?: string; step?: ConversationActivity; replies?: number }) {
 	return (
 		<BubbleReplies.Provider value>
 			<LiveWorkingMarkOverride.Provider value={<i />}>
@@ -42,6 +42,18 @@ describe("a bot's typing bubble", () => {
 		view.rerender(live({ task: "Run tests", step: step("b") }));
 		expect(away(view.container)).toBe(true);
 		act(() => void vi.advanceTimersByTime(500));
+		expect(away(view.container)).toBe(false);
+	});
+
+	it("steps away when a message of the bot's lands, whatever the bubble says", () => {
+		const view = render(live({ task: "Run tests", step: step("a"), replies: 0 }));
+		view.rerender(live({ task: "Run tests", step: step("a"), replies: 1 }));
+		expect(away(view.container)).toBe(true);
+		// What it does next does not cut the pause short.
+		act(() => void vi.advanceTimersByTime(200));
+		view.rerender(live({ task: "Run tests", step: step("b"), replies: 1 }));
+		expect(away(view.container)).toBe(true);
+		act(() => void vi.advanceTimersByTime(550));
 		expect(away(view.container)).toBe(false);
 	});
 

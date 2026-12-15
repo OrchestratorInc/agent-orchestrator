@@ -1514,30 +1514,40 @@ function MessageReceipt({ read }: { read: boolean }) {
 
 /** How long a bot's typing bubble stays away between one task and the next. */
 const TYPING_DIP_MS = 450;
+/** How long it stays away after a message of the bot's lands: it has just said something. */
+const TYPING_SENT_MS = 700;
 /** A bubble that has only just come back does not dip again: quick steps in a row would make it flicker. */
 const TYPING_STEADY_MS = 1200;
 
 /**
- * Whether a bot's typing bubble is there. It is away while the bot has nothing
- * under way to show (`idle`), and steps away for a beat when one task ends and
- * the next starts, as someone typing stops and starts again.
+ * Whether a bot's typing bubble is there, whatever it says (dots or a phrase).
+ * It is away while the bot has nothing under way to show (`idle`), steps away
+ * when a message of the bot's lands (`replies` grows), and for a beat when one
+ * task ends and the next starts, as someone typing stops and starts again.
  */
-function useTypingPresence(taskId: string | undefined, idle: boolean): boolean {
+function useTypingPresence(taskId: string | undefined, replies: number, idle: boolean): boolean {
 	const [dipping, setDipping] = useState(false);
 	const lastTask = useRef(taskId);
+	const lastReplies = useRef(replies);
 	const steadySince = useRef(Date.now());
+	// The dip's own timer: what the bot does next must not cut it short or leave it hanging.
+	const timer = useRef<number | undefined>(undefined);
 	useEffect(() => {
-		if (!taskId || taskId === lastTask.current) return;
-		const first = lastTask.current === undefined;
-		lastTask.current = taskId;
-		if (first || idle || Date.now() - steadySince.current < TYPING_STEADY_MS) return;
+		const sent = replies > lastReplies.current;
+		const next = Boolean(taskId) && taskId !== lastTask.current && lastTask.current !== undefined;
+		lastReplies.current = replies;
+		if (taskId) lastTask.current = taskId;
+		// A message landing always shows; a change of task only once the bubble has been steady.
+		if (idle || !(sent || (next && timer.current === undefined && Date.now() - steadySince.current >= TYPING_STEADY_MS))) return;
 		setDipping(true);
-		const timer = window.setTimeout(() => {
+		window.clearTimeout(timer.current);
+		timer.current = window.setTimeout(() => {
+			timer.current = undefined;
 			steadySince.current = Date.now();
 			setDipping(false);
-		}, TYPING_DIP_MS);
-		return () => window.clearTimeout(timer);
-	}, [idle, taskId]);
+		}, sent ? TYPING_SENT_MS : TYPING_DIP_MS);
+	}, [idle, replies, taskId]);
+	useEffect(() => () => window.clearTimeout(timer.current), []);
 	useEffect(() => {
 		if (!idle) steadySince.current = Date.now();
 	}, [idle]);
@@ -2403,7 +2413,7 @@ const LIVE_RECONNECT_CHIP =
  * when the turn settles this row fades out where it is and "Worked for" opens at the
  * top of the turn, so nothing appears to travel between the two.
  */
-export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, compaction, reconnect, startupPeek, children }: {
+export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, replies = 0, compaction, reconnect, startupPeek, children }: {
 	/** Names this row across remounts (windowing), so its label's entrance plays once. */
 	entranceKey?: string;
 	startedAt?: string;
@@ -2417,6 +2427,8 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	 * row then opens onto the step's command and output, as that row would.
 	 */
 	step?: ConversationActivity;
+	/** How many messages the agent has written in this turn so far. A bot's typing bubble steps away as each lands. */
+	replies?: number;
 	/**
 	 * A compaction under way. The loader stays in front and the row says
 	 * "Compacting conversation" with the compaction's own time in place of the
@@ -2486,7 +2498,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// it only waits on something else, the bubble is away.
 	const said = startupLabel ?? (compacting ? t("chat.compaction.running") : undefined);
 	const phrase = said ? undefined : workingPhrase(step ? { kind: step.activityKind, icon: structuredStep?.icon, verb: structuredStep?.verb } : undefined, task);
-	const typing = useTypingPresence(said ? undefined : step?.id, !said && (phrase === undefined || phrase === "waiting"));
+	const typing = useTypingPresence(said ? undefined : step?.id, replies, !said && (phrase === undefined || phrase === "waiting"));
 	// A bot's bubbles chat says what it is doing in a bubble beside its face, and
 	// nothing else. A failed start and a provider retry keep the row that explains them.
 	if (bubbles && markOverride !== undefined && !failed && !(reconnect && !startupLabel)) {
