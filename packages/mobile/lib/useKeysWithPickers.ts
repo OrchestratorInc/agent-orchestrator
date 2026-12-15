@@ -1,5 +1,5 @@
 import { useEffect, type RefObject } from "react";
-import { Keyboard, type TextInput } from "react-native";
+import { Keyboard, type TextInputInstance } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import type { EffortSliderSwitch } from "./useEffortSlider";
 
@@ -9,7 +9,7 @@ import type { EffortSliderSwitch } from "./useEffortSlider";
  * every picker opens over the keys, in one place, whatever the keyboard was
  * doing. The chat's composer and New task's both use it.
  */
-export function useKeysWithPickers(field: RefObject<TextInput | null>, switches: readonly EffortSliderSwitch[]): void {
+export function useKeysWithPickers(field: RefObject<TextInputInstance | null>, switches: readonly EffortSliderSwitch[]): void {
 	useEffect(() => {
 		const unsubscribe = switches.map((picker) => {
 			let wasOpen = picker.isOpen();
@@ -29,7 +29,7 @@ export function useKeysWithPickers(field: RefObject<TextInput | null>, switches:
  * whose `focus()` then returns before reaching native; keyboard-controller
  * asks the focused field itself to show them.
  */
-export function showKeys(input: TextInput | null): void {
+export function showKeys(input: TextInputInstance | null): void {
 	if (input?.isFocused()) KeyboardController.setFocusTo("current");
 	else input?.focus();
 }

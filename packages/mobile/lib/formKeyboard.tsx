@@ -1,6 +1,6 @@
 import { Host } from "@expo/ui/jetpack-compose";
 import { useCallback, useContext, useEffect, useMemo, useRef, type ComponentProps } from "react";
-import { findNodeHandle, ScrollView, View, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps } from "react-native";
+import { findNodeHandle, ScrollView, View, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewInstance, type ScrollViewProps, type ViewInstance } from "react-native";
 import { KeyboardControllerNative, useKeyboardState, useWindowDimensions } from "react-native-keyboard-controller";
 import { RevealFieldContext, RevealHostContext, type RevealHost } from "./formReveal";
 import { space } from "./tokens";
@@ -28,9 +28,9 @@ const MAX_REMEASURES = 20;
  * never so far that its top passes the top of the page.
  */
 export function FormKeyboardScrollView({ children, onScroll, ...props }: ScrollViewProps) {
-	const scroll = useRef<ScrollView>(null);
+	const scroll = useRef<ScrollViewInstance>(null);
 	const offset = useRef(0);
-	const focusedHost = useRef<View | null>(null);
+	const focusedHost = useRef<ViewInstance | null>(null);
 	const keyboard = useKeyboardState((state) => (state.isVisible ? state.height : 0));
 	const { height: windowHeight } = useWindowDimensions();
 	const geometry = useRef({ keyboard, windowHeight });
@@ -91,7 +91,7 @@ export function FormKeyboardScrollView({ children, onScroll, ...props }: ScrollV
 /** A form's Host: a field in it that takes focus is kept above the keyboard. */
 export function FormHost(props: ComponentProps<typeof Host>) {
 	const revealHost = useContext(RevealHostContext);
-	const host = useRef<View>(null);
+	const host = useRef<ViewInstance>(null);
 	const revealField = useMemo(() => (revealHost ? () => revealHost(host.current) : null), [revealHost]);
 	return (
 		<RevealFieldContext value={revealField}>

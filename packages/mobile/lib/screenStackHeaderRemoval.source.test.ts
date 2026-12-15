@@ -1,19 +1,19 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// The installed react-native-screens, as patches/react-native-screens+4.26.2.patch
+// The installed react-native-screens, as patches/react-native-screens+4.31.0.patch
 // leaves it (postinstall runs patch-package).
-const headerConfig = readFileSync(
-	new URL("../node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/ScreenStackHeaderConfig.kt", import.meta.url),
-	"utf8",
-);
+const installed = (path: string) =>
+	readFileSync(new URL(`../node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/${path}.kt`, import.meta.url), "utf8");
+const headerConfig = installed("ScreenStackHeaderConfig");
+const tabsContainer = installed("gamma/tabs/container/TabsContainer");
 
-function body(signature: string): string {
-	const start = headerConfig.indexOf(signature);
+function body(signature: string, source = headerConfig): string {
+	const start = source.indexOf(signature);
 	expect(start, `${signature} not found`).toBeGreaterThanOrEqual(0);
 	// Up to the next member at the class's indentation.
-	const end = headerConfig.indexOf("\n    }\n", start);
-	return headerConfig.slice(start, end);
+	const end = source.indexOf("\n    }\n", start);
+	return source.slice(start, end);
 }
 
 describe("Android header of a screen inside a leaving screen", () => {
@@ -41,5 +41,14 @@ describe("Android header of a screen inside a leaving screen", () => {
 	it("leaves the toolbar alone on prop, container and attach updates too", () => {
 		const onUpdate = body("fun onUpdate()");
 		expect(onUpdate).toContain("if (!isAttachedToWindow || !isTop || isDestroyed || isInRemovedSubtree) {");
+	});
+});
+
+describe("Android tab bar before a tab is selected", () => {
+	it("skips the posted styling on an unpaired launch and keeps it due", () => {
+		const update = body("private fun updateBottomNavigationViewAppearanceIfNeeded()", tabsContainer);
+		const guard = update.search(/^\s*if \(getFragmentForScreenKey\(navState\.selectedScreenKey\) == null\) return$/m);
+		expect(guard).toBeGreaterThan(0);
+		expect(guard).toBeLessThan(update.indexOf("isNavigationMenuAppearanceInvalidated = false"));
 	});
 });

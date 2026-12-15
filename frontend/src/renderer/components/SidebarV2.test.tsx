@@ -175,9 +175,9 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 			useSyncExternalStore(subscribeRoute, routeVersion);
 			return { ...mockParams };
 		},
-		useRouterState: ({ select }: { select: (state: { location: { pathname: string } }) => unknown }) => {
+		useRouterState: ({ select }: { select: (state: { location: { pathname: string; search: object } }) => unknown }) => {
 			useSyncExternalStore(subscribeRoute, routeVersion);
-			return select({ location: { pathname: mockLocation.pathname } });
+			return select({ location: { pathname: mockLocation.pathname, search: {} } });
 		},
 	};
 });
@@ -208,8 +208,9 @@ vi.mock("../lib/bridge", async (importOriginal) => {
 	};
 });
 
+const { settingsState } = vi.hoisted(() => ({ settingsState: { orchestratorMode: "v1" as "v1" | "v2" } }));
 vi.mock("../hooks/useSettings", () => ({
-	useSettings: () => ({ settings: { trackerIntakeEnabled: true }, isLoading: false, error: undefined }),
+	useSettings: () => ({ settings: { trackerIntakeEnabled: true, orchestratorMode: settingsState.orchestratorMode }, isLoading: false, error: undefined }),
 }));
 
 vi.mock("../lib/api-client", () => ({
@@ -795,6 +796,32 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(useUiStore.getState().createProjectNonce).toBe(before + 1);
 	});
 
+	it("lists every orchestrator at once in Orchestrator V2, and its + makes a new orchestrator, not a project", async () => {
+		const user = userEvent.setup();
+		const identity = { name: "Nova", color: "blue", setUp: true, nameSet: true };
+		const nova: WorkspaceSummary = { ...workspace, identity };
+		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [], identity: { ...identity, name: "Alpha" } };
+		settingsState.orchestratorMode = "v2";
+		try {
+			renderSidebar({ workspaces: [nova, other, adhoc] });
+			const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
+			// Nothing to add first: both orchestrators are listed, with no starter row.
+			expect(section.querySelector('[data-orchestrator-row="proj-1"]')).toBeInTheDocument();
+			expect(section.querySelector('[data-orchestrator-row="proj-0"]')).toBeInTheDocument();
+			expect(section.querySelector("[data-orchestrator-starter]")).toBeNull();
+			// Every orchestrator is listed, so a row has no "Remove from list".
+			expect(section.querySelector("[data-orchestrator-menu]")).toBeNull();
+
+			const before = useUiStore.getState().createProjectNonce;
+			await user.click(within(section).getByRole("button", { name: "New orchestrator" }));
+			expect(screen.queryByTestId("add-orchestrator-new-project")).toBeNull();
+			expect(within(section).queryByText("New project")).toBeNull();
+			expect(useUiStore.getState().createProjectNonce).toBe(before + 1);
+		} finally {
+			settingsState.orchestratorMode = "v1";
+		}
+	});
+
 	it("switches the orchestrator rows' density and order from the Orchestrators ⋯ menu, and saves them", async () => {
 		const user = userEvent.setup();
 		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [] };
@@ -859,6 +886,38 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		const asking = card.querySelector<HTMLElement>('[data-orchestrator-preview-worker="proj-1-w0"]')!;
 		expect(asking.querySelector("[data-orchestrator-preview-worker-status]")).toHaveTextContent("Needs input");
 		expect(row).toHaveAttribute("data-preview-open");
+	});
+
+	it("drops an orchestrator row's unread dot once its orchestrator is open", () => {
+		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator", status: "idle" };
+		const listed = { workspaces: [{ ...workspace, sessions: [orchestrator] }, adhoc] };
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
+		useSessionReadStore.setState({ baseline: 0, readAt: {} });
+		renderSidebar(listed);
+		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-unread-dot]')).not.toBeNull();
+		cleanup();
+
+		mockParams.projectId = "proj-1";
+		mockParams.sessionId = orchestrator.id;
+		renderSidebar(listed);
+		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-unread-dot]')).toBeNull();
+		expect(useSessionReadStore.getState().readAt[":proj-1-orchestrator"]).toBe(Date.parse(orchestrator.updatedAt));
+	});
+
+	it("keeps an orchestrator row's unread dot on its Orchestrator V2 page until the chat itself shows", () => {
+		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator", status: "idle" };
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
+		useSessionReadStore.setState({ baseline: 0, readAt: {} });
+		settingsState.orchestratorMode = "v2";
+		mockLocation.pathname = "/orchestrators/proj-1";
+		try {
+			renderSidebar({ workspaces: [{ ...workspace, identity: { name: "Nova", color: "blue", setUp: true, nameSet: true }, sessions: [orchestrator] }, adhoc] });
+			expect(document.querySelector('[data-orchestrator-row="proj-1"] [aria-current="page"]')).not.toBeNull();
+			expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-unread-dot]')).not.toBeNull();
+		} finally {
+			settingsState.orchestratorMode = "v1";
+			mockLocation.pathname = "/";
+		}
 	});
 
 	it("points the New orchestrator row at the project whose page is open, ahead of the stored last project", () => {

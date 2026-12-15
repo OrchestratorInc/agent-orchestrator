@@ -36,7 +36,7 @@ export function GradientText({ children, style, testID, paused = false }: { chil
 		return () => cancelAnimation(sweep);
 	}, [width, reduceMotion, sweep, paused]);
 	const band = useAnimatedProps(() => ({ x: sweep.value }));
-	const flat = StyleSheet.flatten(style);
+	const flat = StyleSheet.flatten(style) ?? {};
 	// Android's SVG text ignores the system text size that the measured Text follows.
 	const scale = Platform.OS === "android" ? PixelRatio.getFontScale() : 1;
 	const fontSize = (flat.fontSize ?? 14) * scale;

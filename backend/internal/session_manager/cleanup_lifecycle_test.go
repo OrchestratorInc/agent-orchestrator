@@ -13,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 )
 
 // ListTerminalCleanupCandidates mirrors the SQLite scan: terminated sessions
@@ -420,6 +421,54 @@ func TestDeleteSessionRemovesPersistedBackgroundTasks(t *testing.T) {
 	}
 	if _, err := os.Stat(taskFile); !os.IsNotExist(err) {
 		t.Fatalf("background task start times survived the session delete: %v", err)
+	}
+}
+
+type fakeBrowserDestroyer struct {
+	destroyed []domain.SessionID
+}
+
+func (f *fakeBrowserDestroyer) DestroySession(_ context.Context, id domain.SessionID) error {
+	f.destroyed = append(f.destroyed, id)
+	return nil
+}
+
+type fakeForceBrowserDestroyer struct {
+	fakeBrowserDestroyer
+	forced []domain.SessionID
+}
+
+func (f *fakeForceBrowserDestroyer) ForceDestroySession(_ context.Context, id domain.SessionID) error {
+	f.forced = append(f.forced, id)
+	return nil
+}
+
+func TestDeleteSessionDestroysRetainedBrowser(t *testing.T) {
+	m, st, _, _ := newManager()
+	targets, err := browsersvc.OpenTargetStore(filepath.Join(t.TempDir(), "browser-targets.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := targets.Set("mer-1", browsersvc.TargetChrome); err != nil {
+		t.Fatal(err)
+	}
+	panel := &fakeForceBrowserDestroyer{}
+	chrome := &fakeBrowserDestroyer{}
+	lender := &fakeBrowserDestroyer{}
+	m.browser = browsersvc.Lifecycle{Panel: panel, Chrome: chrome, Lender: lender, Targets: targets}
+	seedTerminal(st, "mer-1", domain.SessionMetadata{})
+
+	if err := m.DeleteSession(ctx, "mer-1", false); err != nil {
+		t.Fatal(err)
+	}
+	if len(panel.forced) != 1 || panel.forced[0] != "mer-1" || len(panel.destroyed) != 0 {
+		t.Fatalf("panel forced=%v destroyed=%v, want forced=[mer-1] destroyed=[]", panel.forced, panel.destroyed)
+	}
+	if len(chrome.destroyed) != 1 || chrome.destroyed[0] != "mer-1" || len(lender.destroyed) != 1 || lender.destroyed[0] != "mer-1" {
+		t.Fatalf("chrome=%v lender=%v, want [mer-1]", chrome.destroyed, lender.destroyed)
+	}
+	if targets.Get("mer-1") != browsersvc.TargetPanel {
+		t.Fatalf("target after delete = %q, want %q", targets.Get("mer-1"), browsersvc.TargetPanel)
 	}
 }
 

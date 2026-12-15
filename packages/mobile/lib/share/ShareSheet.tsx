@@ -1,6 +1,6 @@
 import { isCloudHost } from "../cloud/mapping";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BackHandler, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { BackHandler, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type ScrollViewInstance, type TextInputInstance, type ViewInstance } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { Easing, interpolate, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
@@ -119,10 +119,10 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 	const [error, setError] = useState<string | null>(opening.error ?? null);
 	// The header's own height: the reply, preview and composer start under it.
 	const [headerH, setHeaderH] = useState(64);
-	const inputRef = useRef<TextInput>(null);
-	const replyScroll = useRef<ScrollView>(null);
+	const inputRef = useRef<TextInputInstance>(null);
+	const replyScroll = useRef<ScrollViewInstance>(null);
 	const replyMoved = useRef(false);
-	const rowRefs = useRef(new Map<string, View>());
+	const rowRefs = useRef(new Map<string, ViewInstance>());
 	const closing = useRef(false);
 	// Which pick a context read belongs to: a slower read for an earlier pick is dropped.
 	const pickGeneration = useRef(0);
@@ -427,7 +427,7 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 									return (
 										<Pressable
 											key={key}
-											ref={(view) => { if (view) rowRefs.current.set(`w:${key}`, view as unknown as View); else rowRefs.current.delete(`w:${key}`); }}
+											ref={(view) => { if (view) rowRefs.current.set(`w:${key}`, view as unknown as ViewInstance); else rowRefs.current.delete(`w:${key}`); }}
 											accessibilityRole="button"
 											accessibilityLabel={workerRowLabel(t, session, projectName, machine, !live)}
 											accessibilityState={{ selected, disabled: !live }}
