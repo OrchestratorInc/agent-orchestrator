@@ -10,7 +10,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
 	},
 }));
 
-import { afterDraftWrites, attachmentFingerprint, clearPendingSend, failedSendBanner, needsAttachmentRecovery, pendingSendKey, readPendingSend, receivedAsSameMessage, reservePendingSend } from "./pendingSend";
+import { afterDraftWrites, attachmentFingerprint, clearPendingSend, failedSendBanner, needsAttachmentRecovery, pendingDraft, pendingSendKey, readPendingSend, receivedAsSameMessage, reservePendingSend, retriedDraft } from "./pendingSend";
 
 beforeEach(() => saved.clear());
 
@@ -23,6 +23,14 @@ describe("pending Chat send", () => {
 		expect(await readPendingSend(key)).toEqual(candidate);
 		expect(await reservePendingSend(key, { ...candidate, id: "new" })).toEqual(candidate);
 		await expect(reservePendingSend(key, { ...candidate, draftText: "different reference" })).rejects.toThrow("previous message");
+	});
+
+	it("restores a saved send with more than eight excerpts", async () => {
+		const key = pendingSendKey("host", "many-excerpts");
+		const excerpts = Array.from({ length: 12 }, (_, index) => ({ conversationId: "conversation", messageId: "response", revision: 3, text: `Selection ${index}` }));
+		const candidate = { id: "many", draftText: JSON.stringify({ text: "Compare", excerpts }), text: "Compare", excerpts, hasAttachments: false };
+		await reservePendingSend(key, candidate);
+		expect(await readPendingSend(key)).toEqual(candidate);
 	});
 
 	it("reuses a host-scoped steer ID after acceptance, response loss, and app relaunch", async () => {
@@ -83,6 +91,20 @@ describe("pending Chat send", () => {
 		await expect(reservePendingSend(key, { ...plain, id: "running-agent" })).rejects.toThrow("different agent or model");
 		expect(await reservePendingSend(key, { ...toCodex, id: "same-pick" })).toEqual(toCodex);
 		expect(await readPendingSend(key)).toEqual(toCodex);
+	});
+
+	// A send with Ultracode's prefix keeps the draft as typed, through relaunch,
+	// for its retry's completion to match the composer against.
+	it("keeps the draft as typed beside what was sent", async () => {
+		const key = pendingSendKey("host", "typed");
+		const record = { id: "first", ...pendingDraft("Ultracode:\nfix it", "fix it"), text: "Ultracode:\nfix it", hasAttachments: false };
+		expect(record).toMatchObject({ draftText: "Ultracode:\nfix it", typedDraft: "fix it" });
+		await reservePendingSend(key, record);
+		const read = await readPendingSend(key);
+		expect(read && retriedDraft(read)).toBe("fix it");
+		expect(pendingDraft("fix it", "fix it")).toEqual({ draftText: "fix it" });
+		saved.set(key, JSON.stringify({ id: "x", draftText: "a", typedDraft: 3, text: "a", hasAttachments: false }));
+		await expect(readPendingSend(key)).rejects.toThrow("damaged");
 	});
 
 	// Every Resume sends the same prompt; an earlier one's record must not resume another turn.
