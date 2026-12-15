@@ -3,7 +3,11 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../lib/utils";
 import { ProductExternalLink } from "./ProductExternalLink";
+import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
+import { Pressable } from "./ui/pressable";
+
+const GALLERY_ARROW_CLASS = "absolute top-1/2 -translate-y-1/2 bg-background/90 shadow-md hover:bg-background dark:bg-background/90 dark:hover:bg-background";
 
 export type DescriptionImage = { alt: string; src: string };
 
@@ -75,12 +79,13 @@ export function PRImageGallery({ images, index, onIndexChange }: {
 					)}
 					{count > 1 ? (
 						<>
-							<button aria-label={t("pr.description.previousImage")} className="absolute top-1/2 left-2 inline-flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-background/90 text-foreground shadow-md transition-colors hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60" onClick={() => step(-1)} type="button">
+							{/* Outline keeps an opaque face over the picture; a dialog's secondary buttons are a faint tint. */}
+							<Button aria-label={t("pr.description.previousImage")} className={GALLERY_ARROW_CLASS + " left-2"} onClick={() => step(-1)} size="icon" type="button" variant="outline">
 								<ChevronLeft aria-hidden="true" className="size-icon-sm" />
-							</button>
-							<button aria-label={t("pr.description.nextImage")} className="absolute top-1/2 right-2 inline-flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-background/90 text-foreground shadow-md transition-colors hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60" onClick={() => step(1)} type="button">
+							</Button>
+							<Button aria-label={t("pr.description.nextImage")} className={GALLERY_ARROW_CLASS + " right-2"} onClick={() => step(1)} size="icon" type="button" variant="outline">
 								<ChevronRight aria-hidden="true" className="size-icon-sm" />
-							</button>
+							</Button>
 						</>
 					) : null}
 				</div>
@@ -88,16 +93,15 @@ export function PRImageGallery({ images, index, onIndexChange }: {
 					{count > 1 ? (
 						<div className="flex min-w-0 flex-1 justify-center gap-1.5 overflow-x-auto">
 							{images.map((item, i) => (
-								<button
+								<Pressable
 									aria-current={i === shown ? "true" : undefined}
 									aria-label={t("pr.description.showImage", { index: i + 1 })}
 									className={cn("inline-flex h-10 w-14 shrink-0 items-center justify-center overflow-hidden rounded border bg-muted/40 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60", i === shown ? "border-ring ring-2 ring-ring/40" : "border-border opacity-70 hover:opacity-100")}
 									key={`${item.src}-${i}`}
 									onClick={() => onIndexChange(i)}
-									type="button"
 								>
 									<Thumbnail image={item} />
-								</button>
+								</Pressable>
 							))}
 						</div>
 					) : <span className="flex-1" />}

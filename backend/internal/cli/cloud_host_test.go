@@ -44,6 +44,7 @@ type cloudFake struct {
 	reject401 int
 	forward   bool
 	requests  []cloudFakeRequest
+	extra     func(w http.ResponseWriter, r *http.Request, path string, body map[string]any) bool
 }
 
 func newCloudFake(t *testing.T) *cloudFake {
@@ -123,6 +124,9 @@ func (f *cloudFake) cloud(w http.ResponseWriter, r *http.Request) {
 	req := cloudFakeRequest{method: r.Method, path: path, key: r.Header.Get("Idempotency-Key")}
 	_ = json.NewDecoder(r.Body).Decode(&req.body)
 	f.requests = append(f.requests, req)
+	if f.extra != nil && f.extra(w, r, path, req.body) {
+		return
+	}
 	write := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 	orgPath, inOrg := strings.CutPrefix(path, "/orgs/org_team")
 	parts := strings.Split(strings.Trim(orgPath, "/"), "/")
@@ -898,7 +902,7 @@ func TestArtifactLsAndGetOnThisMachine(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/sessions/w1":
-			_, _ = io.WriteString(w, `{"session":{"id":"w1","artifactFiles":[{"path":"report.html","name":"report.html","kind":"html","size":9,"updatedAt":"2026-12-05T09:10:00Z"}]}}`)
+			_, _ = io.WriteString(w, `{"session":{"id":"w1","artifactFiles":[{"path":"report.html","name":"report.html","kind":"html","size":9,"registered":true,"updatedAt":"2026-12-05T09:10:00Z"},{"path":"images/chart.png"}]}}`)
 		case accessCheckPath:
 			_, _ = io.WriteString(w, `{"action":"session.artifact-file","level":"read","target":{"session":"w1"},"allowed":true}`)
 		case "/api/v1/sessions/w1/artifact-files/-":
@@ -926,7 +930,18 @@ func TestArtifactLsAndGetOnThisMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantOutput(t, out, `"artifacts"`, `"path": "report.html"`, `"size": 9`)
+	wantOutput(t, out, `"artifacts"`, `"path": "report.html"`, `"size": 9`, `"path": "images/chart.png"`)
+	var listing struct {
+		Artifacts []struct {
+			Registered bool `json:"registered"`
+		} `json:"artifacts"`
+	}
+	if err := json.Unmarshal([]byte(out), &listing); err != nil {
+		t.Fatal(err)
+	}
+	if len(listing.Artifacts) != 2 || !listing.Artifacts[0].Registered || listing.Artifacts[1].Registered {
+		t.Fatalf("only the entry file should be registered: %s", out)
+	}
 	t.Chdir(t.TempDir())
 	var dry dryRunResult
 	if out, _, err = executeCLI(t, deps, "artifact", "get", "w1", "report.html", "--dry-run"); !errors.As(err, &dry) || !dry.allowed || !strings.Contains(out, "Would run session.artifact-file on w1") {

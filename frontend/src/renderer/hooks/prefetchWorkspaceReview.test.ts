@@ -1,4 +1,6 @@
-import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { act, renderHook } from "@testing-library/react";
+import { createElement } from "react";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceFilesResponse, WorkspaceFileSummary } from "./useSessionWorkspaceFiles";
 import {
@@ -6,10 +8,14 @@ import {
 	prefetchDefaultWorkspaceReviewDiffs,
 	sessionWorkspaceDiffsQueryKey,
 	sessionWorkspaceDiffsQueryOptions,
+	sessionWorkspaceFilesQueryKey,
+	useSessionWorkspaceFilesChangedCount,
 } from "./useSessionWorkspaceFiles";
 import { CHECKED_OUT_BRANCH, DEFAULT_FILES_SELECTION, buildReviewTarget, isLegacyManifest, normalizeChanges } from "../lib/files-review-selection";
 
 const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }));
+
+vi.mock("../lib/workspace-file-events", () => ({ subscribeWorkspaceFileChanges: () => () => {} }));
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: { POST: postMock, GET: getMock },
@@ -221,6 +227,90 @@ describe("prefetchDefaultWorkspaceReviewDiffs", () => {
 		batches[1]({ data: { sessionId: "sess-1", workspaceVersion: "workspace-1", groups: [] } });
 		await done;
 		expect(postMock.mock.calls.map((call) => call[1]?.body.paths.length)).toEqual([24, 6]);
+	});
+
+	it.each([true, false])("finishes a shared read but stops obsolete batches after an edit (empty %s)", async (empty) => {
+		const queryClient = new QueryClient();
+		const sessionId = "review-edit";
+		const files = Array.from({ length: 30 }, (_, index) => file(`src/file-${index}.ts`));
+		let release!: () => void;
+		postMock.mockImplementationOnce(() => new Promise((resolve) => {
+			release = () => resolve({ data: { sessionId, workspaceVersion: "workspace-1", groups: [] } });
+		}));
+		const pending = prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, workspace(files));
+		await vi.waitFor(() => expect(release).toBeDefined());
+		await prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, workspace(empty ? [] : [file("README.md")], { workspaceVersion: "workspace-2" }));
+		release();
+		await pending;
+		const queries = queryClient.getQueryCache().findAll({ queryKey: ["session-workspace-diffs", sessionId] });
+		expect(queries.map((query) => query.queryKey.at(-1))).toEqual(empty ? ["workspace-1"] : ["workspace-1", "workspace-2"]);
+		expect(queries.every((query) => query.state.status === "success")).toBe(true);
+	});
+
+	it("drops invalidated old batches while retaining an open review", async () => {
+		const queryClient = new QueryClient();
+		const sessionId = "review-open";
+		const files = [file("README.md"), ...Array.from({ length: 24 }, (_, index) => file(`src/file-${index}.ts`))];
+		await prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, workspace(files));
+		const queryKey = ["session-workspace-diffs", sessionId];
+		const [open, unused] = queryClient.getQueryCache().findAll({ queryKey });
+		const observer = new QueryObserver(queryClient, { queryKey: open.queryKey, enabled: false });
+		const unsubscribe = observer.subscribe(() => {});
+		await queryClient.invalidateQueries({ refetchType: "none" });
+		const updated = [file("README.md", { fileFingerprint: "new" }), ...files.slice(1)];
+		await prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, workspace(updated, { workspaceVersion: "workspace-2" }));
+		const revisions = queryClient.getQueryCache().findAll({ queryKey: ["files-review-end-of-file", sessionId] });
+		expect(revisions.map((query) => query.queryKey.at(-2))).toEqual(["new"]);
+		expect(queryClient.getQueryData(open.queryKey)).toBe(open.state.data);
+		expect(queryClient.getQueryState(unused.queryKey)).toBeUndefined();
+		unsubscribe();
+	});
+
+	it("cleans idle revisions during continuous edits without warming or dropping an open batch", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+		const sessionId = "review-burst";
+		const key = sessionWorkspaceFilesQueryKey(sessionId);
+		const files = [file("README.md"), ...Array.from({ length: 24 }, (_, i) => file(`src/${i}.ts`))];
+		queryClient.setQueryData(key, workspace(files));
+		await prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, workspace(files));
+		const [open, unused] = queryClient.getQueryCache().findAll({ queryKey: ["session-workspace-diffs", sessionId] });
+		const revisions = () => queryClient.getQueryCache().findAll({ queryKey: ["files-review-end-of-file", sessionId] });
+		expect(revisions()).toHaveLength(1);
+		const observer = new QueryObserver(queryClient, { queryKey: open.queryKey, enabled: false });
+		const unsubscribe = observer.subscribe(() => {});
+		await queryClient.invalidateQueries({ queryKey: ["session-workspace-diffs", sessionId], refetchType: "none" });
+		await queryClient.invalidateQueries({ queryKey: ["files-review-end-of-file", sessionId], refetchType: "none" });
+		postMock.mockClear();
+		getMock.mockClear();
+		vi.useFakeTimers();
+		const view = renderHook(() => useSessionWorkspaceFilesChangedCount(sessionId), {
+			wrapper: ({ children }) => createElement(QueryClientProvider, { client: queryClient }, children),
+		});
+		try {
+			for (let i = 0; i < 26; i++) {
+				await act(async () => { await vi.advanceTimersByTimeAsync(170); });
+				queryClient.setQueryData(key, workspace(files, { workspaceVersion: `edit-${i}` }));
+				view.rerender();
+				if (i === 9) expect(revisions()).toHaveLength(1);
+				if (i === 13) {
+					expect(revisions()).toHaveLength(0);
+					expect(queryClient.getQueryState(unused.queryKey)).toBeUndefined();
+					queryClient.setQueryData(unused.queryKey, unused.state.data);
+					await queryClient.invalidateQueries({ queryKey: unused.queryKey, exact: true, refetchType: "none" });
+					expect(queryClient.getQueryState(unused.queryKey)?.isInvalidated).toBe(true);
+				}
+			}
+			expect(revisions()).toHaveLength(0);
+			expect(queryClient.getQueryState(unused.queryKey)).toBeUndefined();
+			expect(queryClient.getQueryData(open.queryKey)).toBe(open.state.data);
+			expect(postMock).not.toHaveBeenCalled();
+			expect(getMock).not.toHaveBeenCalled();
+		} finally {
+			view.unmount();
+			unsubscribe();
+			queryClient.clear();
+			vi.useRealTimers();
+		}
 	});
 
 	it("lets a review pane that opens meanwhile join the end-of-file read instead of sending its own", async () => {

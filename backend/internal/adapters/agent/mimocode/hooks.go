@@ -2,12 +2,12 @@ package mimocode
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	_ "embed"
 
@@ -37,29 +37,29 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		return errors.New("mimocode.GetAgentHooks: WorkspacePath is required")
 	}
 	if err := writeManagedFile(mimoHookPath(cfg.WorkspacePath), mimoHookSentinel, []byte(mimoHookSource)); err != nil {
-		return fmt.Errorf("mimocode.GetAgentHooks: hook: %w", err)
+		return errors.Errorf("mimocode.GetAgentHooks: hook: %w", err)
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(mimoHookPath(cfg.WorkspacePath)), mimoHookFileName); err != nil {
-		return fmt.Errorf("mimocode.GetAgentHooks: hook gitignore: %w", err)
+		return errors.Errorf("mimocode.GetAgentHooks: hook gitignore: %w", err)
 	}
 	if usesAOAgent(cfg.Config.Permissions, cfg.SystemPrompt, cfg.SystemPromptFile) {
 		body, err := mimoAgentSource(cfg)
 		if err != nil {
-			return fmt.Errorf("mimocode.GetAgentHooks: agent: %w", err)
+			return errors.Errorf("mimocode.GetAgentHooks: agent: %w", err)
 		}
 		agentPath := mimoAgentPath(cfg.WorkspacePath, cfg.SessionID)
 		if err := writeManagedFile(agentPath, mimoAgentSentinel, body); err != nil {
-			return fmt.Errorf("mimocode.GetAgentHooks: agent: %w", err)
+			return errors.Errorf("mimocode.GetAgentHooks: agent: %w", err)
 		}
 		if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(agentPath), filepath.Base(agentPath)); err != nil {
-			return fmt.Errorf("mimocode.GetAgentHooks: agent gitignore: %w", err)
+			return errors.Errorf("mimocode.GetAgentHooks: agent gitignore: %w", err)
 		}
 	}
 	if err := installUsingAOSkill(cfg.WorkspacePath); err != nil {
-		return fmt.Errorf("mimocode.GetAgentHooks: skill: %w", err)
+		return errors.Errorf("mimocode.GetAgentHooks: skill: %w", err)
 	}
 	if err := hookutil.InstallBugTriageSkill(mimoSkillsDir(cfg.WorkspacePath)); err != nil {
-		return fmt.Errorf("mimocode.GetAgentHooks: skill: %w", err)
+		return errors.Errorf("mimocode.GetAgentHooks: skill: %w", err)
 	}
 	return nil
 }
@@ -84,26 +84,26 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 		return errors.New("mimocode.UninstallHooks: workspacePath is required")
 	}
 	if err := removeManagedFile(mimoHookPath(workspacePath), mimoHookSentinel); err != nil {
-		return fmt.Errorf("mimocode.UninstallHooks: hook: %w", err)
+		return errors.Errorf("mimocode.UninstallHooks: hook: %w", err)
 	}
 	agentsDir := filepath.Join(workspacePath, mimoConfigDirName, "agents")
 	entries, err := os.ReadDir(agentsDir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("mimocode.UninstallHooks: read agents: %w", err)
+		return errors.Errorf("mimocode.UninstallHooks: read agents: %w", err)
 	}
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasPrefix(entry.Name(), "ao-") || filepath.Ext(entry.Name()) != ".md" {
 			continue
 		}
 		if err := removeManagedFile(filepath.Join(agentsDir, entry.Name()), mimoAgentSentinel); err != nil {
-			return fmt.Errorf("mimocode.UninstallHooks: agent: %w", err)
+			return errors.Errorf("mimocode.UninstallHooks: agent: %w", err)
 		}
 	}
 	if err := uninstallUsingAOSkill(workspacePath); err != nil {
-		return fmt.Errorf("mimocode.UninstallHooks: skill: %w", err)
+		return errors.Errorf("mimocode.UninstallHooks: skill: %w", err)
 	}
 	if err := hookutil.UninstallBugTriageSkill(mimoSkillsDir(workspacePath)); err != nil {
-		return fmt.Errorf("mimocode.UninstallHooks: skill: %w", err)
+		return errors.Errorf("mimocode.UninstallHooks: skill: %w", err)
 	}
 	return nil
 }
@@ -140,7 +140,7 @@ func writeManagedFile(path, sentinel string, body []byte) error {
 		return err
 	}
 	if _, err := os.Stat(path); err == nil && !managed {
-		return fmt.Errorf("refusing to overwrite non-Orchestrator file at %s", path)
+		return errors.Errorf("refusing to overwrite non-Orchestrator file at %s", path)
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -179,14 +179,14 @@ func installUsingAOSkill(workspace string) error {
 	marker := filepath.Join(parent, mimoSkillMarkerFile)
 	if info, err := os.Stat(skillDir); err == nil {
 		if !info.IsDir() {
-			return fmt.Errorf("refusing to overwrite non-directory at %s", skillDir)
+			return errors.Errorf("refusing to overwrite non-directory at %s", skillDir)
 		}
 		managed, readErr := isManagedFile(marker, mimoSkillSentinel)
 		if readErr != nil {
 			return readErr
 		}
 		if !managed {
-			return fmt.Errorf("refusing to overwrite non-Orchestrator skill at %s", skillDir)
+			return errors.Errorf("refusing to overwrite non-Orchestrator skill at %s", skillDir)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err

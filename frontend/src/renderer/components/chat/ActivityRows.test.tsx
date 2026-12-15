@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { fireEvent, render as rtlRender } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render as rtlRender, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { ActivityRow, FileChangeList } from "./ChatTimelineItems";
 import { ActivityRun } from "./ActivityRun";
 import type { ConversationActivity, FileChangeFile } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
+import { aoBridge } from "../../lib/bridge";
 
 /** Rows carry copy buttons, whose tooltips need the app's provider. */
 function render(ui: ReactElement) {
@@ -178,6 +179,25 @@ describe("step rows and their threads", () => {
 		expect(line?.closest(".activity-step-text")).toBeNull();
 		// Under a thread, the opened row draws no straight line of its own.
 		expect(container.querySelector("[data-step-open]")).toBeNull();
+	});
+
+	it("keeps an opened step's $ command to one line, cut at its end, with a copy button", async () => {
+		const command = "while true; do\n  curl -s http://localhost:3000/health || break\n  sleep 1\ndone && echo done-with-a-long-tail-of-arguments --verbose --retries 5";
+		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		const { container } = render(
+			<ActivityRow activity={activity({ summary: "Ran a health loop", detail: { command, output: "ok", exitCode: 0 } })} />,
+		);
+		fireEvent.click(container.querySelector(".activity-row-toggle")!);
+		const line = container.querySelector("[data-command-line]")!;
+		// One line, cut with an ellipsis rather than wrapped to the whole command.
+		const pre = line.querySelector("pre")!;
+		expect(pre).toHaveClass("truncate");
+		expect(pre.className).not.toMatch(/whitespace-pre-wrap|break-words/);
+		// The copy button sits on the line and takes the whole command.
+		const copy = within(line as HTMLElement).getByRole("button", { name: "Copy command" });
+		fireEvent.click(copy);
+		await waitFor(() => expect(writeText).toHaveBeenCalledWith(command));
+		writeText.mockRestore();
 	});
 
 	it("draws a rail under a step opened on its own", () => {

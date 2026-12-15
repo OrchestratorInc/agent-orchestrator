@@ -11,8 +11,9 @@
 package muse
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -82,7 +83,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	}
 	systemPrompt, err := museSystemPromptText(cfg.SystemPrompt, cfg.SystemPromptFile)
 	if err != nil {
-		return nil, fmt.Errorf("muse.GetLaunchCommand: %w", err)
+		return nil, errors.Errorf("muse.GetLaunchCommand: %w", err)
 	}
 
 	cmd := make([]string, 0, 11)
@@ -93,7 +94,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	if cfg.DataDir != "" || cfg.SessionID != "" {
 		hooksPath, pathErr := museManagedHooksPath(cfg.DataDir, cfg.SessionID)
 		if pathErr != nil {
-			return nil, fmt.Errorf("muse.GetLaunchCommand: %w", pathErr)
+			return nil, errors.Errorf("muse.GetLaunchCommand: %w", pathErr)
 		}
 		env = append(env, museManagedHooksEnvVar+"="+hooksPath)
 	}
@@ -135,7 +136,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 
 	systemPrompt, err := museSystemPromptText(cfg.SystemPrompt, cfg.SystemPromptFile)
 	if err != nil {
-		return nil, false, fmt.Errorf("muse.GetRestoreCommand: %w", err)
+		return nil, false, errors.Errorf("muse.GetRestoreCommand: %w", err)
 	}
 
 	cmd = make([]string, 0, 12)
@@ -146,7 +147,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if cfg.DataDir != "" || cfg.Session.ID != "" {
 		hooksPath, pathErr := museManagedHooksPath(cfg.DataDir, cfg.Session.ID)
 		if pathErr != nil {
-			return nil, false, fmt.Errorf("muse.GetRestoreCommand: %w", pathErr)
+			return nil, false, errors.Errorf("muse.GetRestoreCommand: %w", pathErr)
 		}
 		env = append(env, museManagedHooksEnvVar+"="+hooksPath)
 	}
@@ -233,7 +234,7 @@ func resolveMuseBinary(ctx context.Context, spec binaryutil.BinarySpec) (string,
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	return "", fmt.Errorf("%s: %w", spec.Label, ports.ErrAgentBinaryNotFound)
+	return "", errors.Errorf("%s: %w", spec.Label, ports.ErrAgentBinaryNotFound)
 }
 
 func isOfficialMuseBinary(ctx context.Context, binary string) bool {
