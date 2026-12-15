@@ -540,15 +540,6 @@ func (m *Manager) ConfirmReceive(ctx context.Context, t domain.SessionTransfer, 
 	if receipt.Completed == nil {
 		receipt.Completed = make(map[string]string)
 	}
-	if receipt.ChatPrompt != "" {
-		effects = append(effects, ReceiveEffect{Key: "move-note", Apply: func(bool) string {
-			if err := m.SendWithClientMessageID(ctx, rec.ID, receipt.ChatPrompt, "transfer:"+t.TransferID); err != nil {
-				return fmt.Sprintf("Could not deliver the move note: %v", err)
-			}
-			receipt.ChatPrompt = ""
-			return ""
-		}})
-	}
 	var warnings []string
 	for _, effect := range effects {
 		warning, done := receipt.Completed[effect.Key]
@@ -568,6 +559,19 @@ func (m *Manager) ConfirmReceive(ctx context.Context, t domain.SessionTransfer, 
 		}
 		if warning != "" {
 			warnings = append(warnings, warning)
+		}
+	}
+	if receipt.ChatPrompt != "" {
+		if err := m.SendWithClientMessageID(ctx, rec.ID, receipt.ChatPrompt, "transfer:"+t.TransferID); err != nil {
+			if ctx.Err() != nil {
+				return false, nil, ctx.Err()
+			}
+			warnings = append(warnings, fmt.Sprintf("Could not deliver the move note: %v", err))
+		} else {
+			receipt.ChatPrompt = ""
+			if err := writeFileAtomic(path, receipt); err != nil {
+				return false, nil, err
+			}
 		}
 	}
 	return receipt.Resumed, warnings, nil

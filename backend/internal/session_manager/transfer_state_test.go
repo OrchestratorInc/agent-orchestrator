@@ -304,6 +304,12 @@ func TestPrepareTransferCarriesACodexConversation(t *testing.T) {
 		}
 		return ""
 	}}
+	transitions.activeErr = errors.New("queue unavailable")
+	resumed, warnings, err := dest.ConfirmReceive(ctx, transfer, received, []ReceiveEffect{switchChat})
+	if err != nil || !resumed || len(warnings) != 1 || !strings.Contains(warnings[0], "queue unavailable") {
+		t.Fatalf("failed queue: resumed %v, warnings %v, err %v", resumed, warnings, err)
+	}
+	transitions.activeErr = nil
 	for range 2 {
 		resumed, warnings, err := dest.ConfirmReceive(ctx, transfer, received, []ReceiveEffect{switchChat})
 		if err != nil || !resumed || len(warnings) != 0 {
