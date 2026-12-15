@@ -105,6 +105,13 @@ describe("loopback tunnels", () => {
 		expect(posted).toMatchObject({ body: "hello", headers: { ":status": 201, "x-seen": "POST /api?q=1 localhost:5173 s=1", "set-cookie": ["a=1", "b=2"] } });
 		expect((await ask(client, { ":method": "GET", ":authority": "localhost:5174", ":path": "/" })).headers[":status"]).toBe(502);
 
+		for (const malformed of [{ ":method": "GET", ":scheme": "http", ":authority": "localhost:bad", ":path": "/" }, { ":method": "CONNECT", ":authority": "localhost:bad" }]) {
+			const stream = client.request(malformed);
+			const [received] = (await once(stream, "response")) as [http2.IncomingHttpHeaders];
+			expect(received[":status"]).toBe(400);
+			stream.destroy();
+		}
+
 		const socket = client.request({ ":method": "CONNECT", ":authority": "localhost:4000" });
 		socket.write("ping");
 		expect(String((await once(socket, "data"))[0])).toBe("ping");

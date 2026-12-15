@@ -94,6 +94,16 @@ function unreachable(res: Http2ServerResponse, authority: string): void {
 	res.end(`${authority} on the session's computer did not answer.`);
 }
 
+// Run for each request, so one this proxy cannot parse is refused rather than thrown in the main process.
+function refusingBadRequests(res: Http2ServerResponse, handle: () => void): void {
+	try {
+		handle();
+	} catch {
+		res.writeHead(400);
+		res.end();
+	}
+}
+
 function forward(req: Http2ServerRequest, res: Http2ServerResponse, agent: Agent): void {
 	const url = new URL(`http://${req.authority}${req.url}`);
 	const upstream = request({
@@ -122,9 +132,9 @@ function forward(req: Http2ServerRequest, res: Http2ServerResponse, agent: Agent
 function listenForHost(openTunnel: (port: number, host: string) => Promise<Duplex>): Promise<string> {
 	const agent = new TunnelAgent(openTunnel);
 	const server = createSecureServer(previewCertificate(), (req, res) => {
-		if (req.method !== "CONNECT") forward(req, res, agent);
+		if (req.method !== "CONNECT") refusingBadRequests(res, () => forward(req, res, agent));
 	});
-	server.on("connect", (req: Http2ServerRequest, res: Http2ServerResponse) => {
+	server.on("connect", (req: Http2ServerRequest, res: Http2ServerResponse) => refusingBadRequests(res, () => {
 		const target = new URL(`http://${req.authority}`);
 		openTunnel(Number(target.port || 80), target.hostname).then((tunnel) => {
 			if (res.stream.destroyed) {
@@ -134,7 +144,7 @@ function listenForHost(openTunnel: (port: number, host: string) => Promise<Duple
 			res.writeHead(200);
 			join(res.stream, tunnel);
 		}, () => unreachable(res, req.authority));
-	});
+	}));
 	return new Promise((resolve, reject) => {
 		server.once("error", reject);
 		server.listen(0, "127.0.0.1", () => {
