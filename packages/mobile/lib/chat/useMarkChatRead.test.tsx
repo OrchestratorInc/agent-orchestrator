@@ -35,7 +35,6 @@ describe("useMarkChatRead", () => {
 		const markRead = vi.fn(async () => {});
 		const first = { id: "w1", unread: true, replyAt: "2026-12-15T10:00:00Z" };
 		const renderer = render({ viewing: true, row: first, markRead });
-		// The board has not caught up yet: still unread at the same reply.
 		act(() => renderer.update(<Probe viewing row={{ ...first }} markRead={markRead} />));
 		expect(markRead).toHaveBeenCalledTimes(1);
 		act(() => renderer.update(<Probe viewing row={{ ...first, replyAt: "2026-12-15T10:05:00Z" }} markRead={markRead} />));
@@ -55,6 +54,17 @@ describe("useMarkChatRead", () => {
 
 	it("tries the same reply again after a failed send", async () => {
 		const markRead = vi.fn(async () => { throw new Error("offline"); });
+		const row = { id: "w1", unread: true, replyAt: "2026-12-15T10:00:00Z" };
+		const renderer = render({ viewing: true, row, markRead });
+		await act(async () => { await Promise.resolve(); });
+		act(() => renderer.update(<Probe viewing={false} row={row} markRead={markRead} />));
+		act(() => renderer.update(<Probe viewing row={row} markRead={markRead} />));
+		expect(markRead).toHaveBeenCalledTimes(2);
+		act(() => renderer.unmount());
+	});
+
+	it("reads the same reply again in a new visit after it was marked unread elsewhere", async () => {
+		const markRead = vi.fn(async () => {});
 		const row = { id: "w1", unread: true, replyAt: "2026-12-15T10:00:00Z" };
 		const renderer = render({ viewing: true, row, markRead });
 		await act(async () => { await Promise.resolve(); });

@@ -34,9 +34,7 @@ export type WorkerActionState = {
 	hasPr: boolean;
 	/** An Orchestrator Cloud session. */
 	cloud?: boolean;
-	/** The worker's machine keeps read state, so it can be marked read or unread. */
 	readable?: boolean;
-	/** A finished turn nobody has read yet. */
 	unread?: boolean;
 	/**
 	 * Shared with this person from another organization: the session is its

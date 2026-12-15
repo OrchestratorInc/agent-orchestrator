@@ -83,7 +83,6 @@ export const WorkerListRow = memo(
 	onRenameCancel(): void;
 	onRename(title: string): Promise<void>;
 	onSetPinned(pinned: boolean): Promise<void>;
-	/** Marks the worker's last reply read or unread on its machine. */
 	onSetRead(read: boolean): Promise<void>;
 	onDelete(): void;
 	/** Restart a stopped agent without resurrecting a terminated session. */
@@ -402,7 +401,6 @@ function WorkerRowContents({
 }: {
 	row: ReturnType<typeof workerRowPresentation>;
 	indicator: WorkerRowIndicator;
-	/** A reply nobody has read: the ring fills and the title strengthens, as desktop's sidebar fills its ring. */
 	unread?: boolean;
 	pr: WorkerRowPullRequest | null;
 	updated: string;

@@ -52,6 +52,8 @@ const fixtures = vi.hoisted(() => {
 		conversation: conversation(),
 		freshConversation: conversation,
 		refreshBoard: vi.fn(async () => {}),
+		boardRows: [] as unknown[],
+		setWorkerRead: vi.fn(async (..._args: unknown[]) => {}),
 		refreshHost: vi.fn(async (_hostId: string) => {}),
 		link: { unreachable: false, health: "ok" },
 		agentSwitchMenu: vi.fn((_args: { enabled: boolean }) => undefined as unknown),
@@ -97,10 +99,11 @@ vi.mock("../store", () => ({
 		unreachable: fixtures.link.unreachable,
 		linkHealth: fixtures.link.health,
 		projects: [],
-		sessions: [],
+		sessions: fixtures.boardRows,
 		refresh: fixtures.refreshBoard,
 		refreshHost: fixtures.refreshHost,
 		setWorkerPinned: vi.fn(),
+		setWorkerRead: fixtures.setWorkerRead,
 		kill: vi.fn(),
 	}),
 }));
@@ -206,6 +209,8 @@ beforeEach(() => {
 	fixtures.conversation = fixtures.freshConversation();
 	fixtures.link = { unreachable: false, health: "ok" };
 	fixtures.refreshBoard.mockReset().mockResolvedValue(undefined);
+	fixtures.boardRows = [];
+	fixtures.setWorkerRead.mockReset().mockResolvedValue(undefined);
 	fixtures.refreshHost.mockReset().mockResolvedValue(undefined);
 	fixtures.agentSwitchMenu.mockReset().mockReturnValue(undefined);
 	const error = console.error;
@@ -741,5 +746,31 @@ describe("Chat never opened on this phone, whose machine does not answer", () =>
 		(fixtures.conversation as unknown as Record<string, unknown>).errorUnreachable = false;
 		await mount();
 		expect(emptyTitles()).toEqual(["Couldn't load the conversation"]);
+	});
+});
+
+describe("Reading the chat", () => {
+	const replyAt = "2026-12-15T10:00:00Z";
+	beforeEach(() => {
+		fixtures.boardRows = [{ id: "worker-1", unread: true, replyAt }];
+	});
+
+	it("marks an unread worker read once its conversation shows", async () => {
+		await mount();
+		expect(fixtures.setWorkerRead).toHaveBeenCalledWith("worker-1", true, replyAt);
+	});
+
+	it("leaves the reply unread while the conversation can't load", async () => {
+		const shown = fixtures.conversation as unknown as Record<string, unknown>;
+		shown.snapshot = undefined;
+		shown.error = "Couldn't load the conversation";
+		await mount();
+		expect(fixtures.setWorkerRead).not.toHaveBeenCalled();
+	});
+
+	it("leaves the reply unread when the conversation is unavailable", async () => {
+		(fixtures.conversation as unknown as Record<string, unknown>).unavailable = { message: "The agent's history is gone." };
+		await mount();
+		expect(fixtures.setWorkerRead).not.toHaveBeenCalled();
 	});
 });

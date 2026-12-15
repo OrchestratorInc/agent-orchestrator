@@ -315,7 +315,6 @@ describe("the terminal screen's header", () => {
 	});
 });
 
-// Reading a terminal-mode worker on the phone reads its reply, as a chat does.
 describe("the terminal screen's read state", () => {
 	const unread = { id: "worker-1", projectId: "project-1", status: "idle", activity: "idle", unread: true, replyAt: "2026-12-15T10:00:00Z" };
 

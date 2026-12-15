@@ -173,8 +173,6 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	}, []);
 
 	const { sessions, orchestrators, restore, refresh, setWorkerRead, config: activeConfig } = useApp();
-	// Reading a terminal-mode worker reads its reply, as its chat would; a
-	// worktree shell or a reviewer pane is not the worker's own conversation.
 	const focused = useIsFocused();
 	const markRead = useCallback((readId: string, replyAt: string) => setWorkerRead(readId, true, replyAt), [setWorkerRead]);
 	useMarkChatRead(focused && !shellOnly, shellOnly ? undefined : sessions.find((s) => s.id === sessionId), markRead);

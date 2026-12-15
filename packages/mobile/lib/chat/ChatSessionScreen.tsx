@@ -181,10 +181,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}, [loadTurnOptionsOnView, refreshOnView]);
 	// Whether the chat can be seen: on top, or under nothing but a chat sheet.
 	const chatViewing = useChatViewLease(config, session.id, onViewing);
-	// Reading the chat reads the worker's reply, on every screen (the board's
-	// row carries the machine's read state; see useMarkChatRead).
 	const markChatRead = useCallback((id: string, replyAt: string) => setWorkerRead(id, true, replyAt), [setWorkerRead]);
-	useMarkChatRead(chatViewing, sessions.find((row) => row.id === session.id), markChatRead);
+	const conversationShown = Boolean(conversation.snapshot) && !conversation.unavailable;
+	useMarkChatRead(chatViewing && conversationShown, sessions.find((row) => row.id === session.id), markChatRead);
 	// Plain focus, not the lease's "focused or under chat sheets": every chat
 	// sheet is a bottom sheet over the composer, where the MCP note sits.
 	const chatFocused = useIsFocused();

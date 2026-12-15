@@ -781,7 +781,6 @@ describe("a machine that pages its archive", () => {
 	});
 });
 
-// An unread worker has a reply the person has not opened on any screen yet.
 describe("an unread worker row", () => {
 	const handlers = () => ({
 		onSwipeOpen: vi.fn(), onSwipeClose: vi.fn(), onRenameStart: vi.fn(), onRenameCancel: vi.fn(),
@@ -804,7 +803,6 @@ describe("an unread worker row", () => {
 		const title = (r: ReactTestRenderer) => flat(r.root.findAllByType("Text" as never).find((t) => t.props.numberOfLines === 1)!.props.style);
 		expect(title(unread).fontWeight).toBe("600");
 		expect(title(read).fontWeight).not.toBe("600");
-		// The row's time reads as part of the unread line, a step stronger than when read.
 		const time = (r: ReactTestRenderer) => flat(r.root.findByProps({ testID: "worker-updated" }).props.style);
 		expect(time(unread)).toMatchObject({ fontWeight: "600", color: "secondary" });
 		expect(time(read).fontWeight).not.toBe("600");
