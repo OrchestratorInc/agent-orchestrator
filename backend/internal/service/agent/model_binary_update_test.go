@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -459,22 +460,43 @@ func TestQuietSelfUpdateFailureIsReportedOnceRetriesAreSpent(t *testing.T) {
 	}
 }
 
+// pausePoint pauses the next caller once armed. It is locked because retry
+// timers from earlier failures can reach it on their own goroutines.
+type pausePoint struct {
+	mu      sync.Mutex
+	paused  chan struct{}
+	release chan struct{}
+}
+
+// arm pauses the next pass; paused closes when it arrives, release lets it go.
+func (p *pausePoint) arm() (paused, release chan struct{}) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.paused, p.release = make(chan struct{}), make(chan struct{})
+	return p.paused, p.release
+}
+
+func (p *pausePoint) pass() {
+	p.mu.Lock()
+	paused, release := p.paused, p.release
+	p.paused, p.release = nil, nil
+	p.mu.Unlock()
+	if paused != nil {
+		close(paused)
+		<-release
+	}
+}
+
 // savePausingCache pauses the next catalog save once armed. A failed update
 // saves after deciding whether to hide its error, so pausing there holds the
 // load between that decision and its completion.
 type savePausingCache struct {
 	*fakeModelCache
-	paused  chan struct{}
-	release chan struct{}
+	pausePoint
 }
 
 func (c *savePausingCache) UpsertAgentModelCatalog(ctx context.Context, record ports.CachedAgentModelCatalog) error {
-	if c.paused != nil {
-		paused := c.paused
-		c.paused = nil
-		close(paused)
-		<-c.release
-	}
+	c.pass()
 	return c.fakeModelCache.UpsertAgentModelCatalog(ctx, record)
 }
 
@@ -530,9 +552,7 @@ func TestRefreshJoiningAfterTheFailureWasHiddenStillReportsIt(t *testing.T) {
 	discoverer.binaryVersion = "cursor-2"
 	discoverer.err = errors.New("cursor model discovery timed out after 20s")
 	discoverer.catalog.Models = nil
-	paused := make(chan struct{})
-	cache.paused = paused
-	cache.release = make(chan struct{})
+	paused, release := cache.arm()
 	background := make(chan ports.AgentModelCatalog, 1)
 	go func() {
 		catalog, err := svc.RevalidateModels(context.Background(), "cursor", "")
@@ -554,7 +574,7 @@ func TestRefreshJoiningAfterTheFailureWasHiddenStillReportsIt(t *testing.T) {
 		refreshed <- result{catalog, err}
 	}()
 	waitForJoinedRefresh(joinTimeout(t), t, svc)
-	close(cache.release)
+	close(release)
 
 	// The automatic caller shares the call, so it receives the refresh's result.
 	if shared := <-background; shared.RefreshError == "" {
@@ -574,17 +594,11 @@ func TestRefreshJoiningAfterTheFailureWasHiddenStillReportsIt(t *testing.T) {
 // automatic load that will not run discovery.
 type readPausingCache struct {
 	*fakeModelCache
-	paused  chan struct{}
-	release chan struct{}
+	pausePoint
 }
 
 func (c *readPausingCache) GetAgentModelCatalog(ctx context.Context, agentID, projectID string) (ports.CachedAgentModelCatalog, bool, error) {
-	if c.paused != nil {
-		paused := c.paused
-		c.paused = nil
-		close(paused)
-		<-c.release
-	}
+	c.pass()
 	return c.fakeModelCache.GetAgentModelCatalog(ctx, agentID, projectID)
 }
 
@@ -609,9 +623,7 @@ func TestRefreshJoiningAnUpdateInRetryBackoffRunsDiscovery(t *testing.T) {
 
 	// An automatic update starts inside that backoff; it will return the saved
 	// catalog without running discovery.
-	paused := make(chan struct{})
-	cache.paused = paused
-	cache.release = make(chan struct{})
+	paused, release := cache.arm()
 	background := make(chan ports.AgentModelCatalog, 1)
 	go func() {
 		catalog, err := svc.RevalidateModels(context.Background(), "cursor", "")
@@ -633,7 +645,7 @@ func TestRefreshJoiningAnUpdateInRetryBackoffRunsDiscovery(t *testing.T) {
 	}()
 	waitForJoinedRefresh(joinTimeout(t), t, svc)
 	calls := discoverer.discoverCalls.Load()
-	close(cache.release)
+	close(release)
 
 	if shared := <-background; shared.RefreshError == "" {
 		t.Fatalf("automatic update = %#v, want the joined refresh's reported failure", shared)
@@ -665,9 +677,7 @@ func TestJoinedRefreshRunsEvenAfterItsWaiterStops(t *testing.T) {
 	discoverer.binaryVersion = "cursor-2"
 	discoverer.err = errors.New("cursor model discovery timed out after 20s")
 	discoverer.catalog.Models = nil
-	paused := make(chan struct{})
-	cache.paused = paused
-	cache.release = make(chan struct{})
+	paused, release := cache.arm()
 	background := make(chan error, 1)
 	go func() {
 		_, err := svc.RevalidateModels(context.Background(), "cursor", "")
@@ -690,7 +700,7 @@ func TestJoinedRefreshRunsEvenAfterItsWaiterStops(t *testing.T) {
 		t.Fatalf("waiter error = %v, want it to stop waiting", err)
 	}
 	calls := discoverer.discoverCalls.Load()
-	close(cache.release)
+	close(release)
 	if err := <-background; err != nil {
 		t.Fatal(err)
 	}
