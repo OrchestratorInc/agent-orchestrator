@@ -176,6 +176,15 @@ func TestMCPBrowserRunDynamicAdvertisement(t *testing.T) {
 			"comma-separated selectors",
 			"STRICT_MODE_VIOLATION",
 			"page.url(), page.viewportSize(), and locator builders (getByRole, locator, ref, first, nth) are synchronous",
+			"page.scroll(dir?, { pages?, amount? })",
+			`{ viewport: true | "auto" | { margin } }`,
+			"page.setCookies(cookies)",
+			"page.clearCookies(opts?)",
+			"page.storageState({ path?, includeSessionStorage? })",
+			"page.setStorageState(state | path)",
+			"open/closed Shadow DOM",
+			"cross-origin iframes (OOPIFs)",
+			"viewport- and occlusion-filtered across frames",
 		} {
 			if !strings.Contains(got.Description, want) {
 				t.Fatalf("browser_run description missing %q", want)

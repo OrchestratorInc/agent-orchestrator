@@ -159,6 +159,14 @@ func TestEmbeddedBrowserGuidanceDocumentsRunWorkflow(t *testing.T) {
 		"comma-separated selectors",
 		"STRICT_MODE_VIOLATION",
 		"are synchronous and return plain values, not Promises",
+		`page.scroll("down", { pages: 1 })`,
+		`{ viewport: true | "auto" | { margin } }`,
+		"page.setCookies()",
+		"page.storageState(",
+		"page.setStorageState(",
+		"open/closed Shadow DOM",
+		"cross-origin iframes (OOPIFs)",
+		"viewport- and occlusion-filtered across frames",
 	} {
 		if !strings.Contains(text, required) {
 			t.Fatalf("browser run guidance missing %q:\n%s", required, body)

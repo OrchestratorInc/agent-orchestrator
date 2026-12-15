@@ -63,26 +63,36 @@ console.log(s2);
 Follow this workflow discipline inside `browser_run`:
 
 1. **Reading escalation:** Start with `snapshot(page)` (returning
-   `{ tree, diff, refs }`) as the primary reading call — it already starts with
-   the `- title: "..." [url=...]` page header and includes `<select>` `<option>`
-   labels/values, `<canvas>` dimensions, and refs. Prefer `snapshot(page)` over
+   `{ tree, diff, refs }`, plus `scroll` and `truncated`) as the primary reading
+   call — it already starts with the `- title: "..." [url=...]` page header and
+   `# scroll:` position, and includes `<select>` `<option>` labels/values,
+   `<canvas>` dimensions, and refs. Prefer `snapshot(page)` over
    `page.evaluate(() => document.body.innerText)`, and use
    `{ selector: "main" }`, `snapshot(page, { interactive: true })` (which
-   preserves dialogs, headings, landmarks, canvas, and contextual text), or
-   `{ ref }` when a page is noisy or truncated. Only escalate to
-   `display(await annotatedScreenshot(page))` or
-   `display(await page.screenshot())` when visual layout matters, and use
-   `display()` sparingly because images stay in context. Prefer accessible DOM
-   controls and buttons over repeated canvas zooming; narrow visible Browser
-   panels (`<960px`) automatically desktop-fit agent-opened tabs (`~1280px`),
-   and `await page.setViewportSize({ width: 1280, height: 900 })` (inspectable
-   synchronously with `page.viewportSize()`, or pass `null` to restore)
-   overrides explicitly when needed. Avoid `page.content()` or
+   preserves dialogs, headings, landmarks, canvas, and contextual text),
+   `{ viewport: true | "auto" | { margin } }`, or `{ ref }` when a page is noisy
+   or truncated. On long or scrollable pages, pair
+   `await page.scroll("down", { pages: 1 })` (or `locator.scroll(...)`;
+   directions `"down" | "up" | "left" | "right" | "top" | "bottom"`, `{ pages?,
+   amount? }`) with `snapshot(page, { viewport: true })` instead of manual
+   `window.scrollBy` in `page.evaluate`. Only escalate to
+   `display(await annotatedScreenshot(page))` (viewport- and occlusion-filtered
+   across frames) or `display(await page.screenshot())` when visual layout
+   matters, and use `display()` sparingly because images stay in context. Prefer
+   accessible DOM controls and buttons over repeated canvas zooming; narrow
+   visible Browser panels (`<960px`) automatically desktop-fit agent-opened tabs
+   (`~1280px`), and `await page.setViewportSize({ width: 1280, height: 900 })`
+   (inspectable synchronously with `page.viewportSize()`, or pass `null` to
+   restore) overrides explicitly when needed. Avoid `page.content()` or
    `page.evaluate()` unless you already know the exact selector you want to
    extract.
 2. **Targeting priority (avoid `STRICT_MODE_VIOLATION`):** After `snapshot(page)`,
    act on its refs (`await page.ref('e14').click()`) — refs point to one exact
-   element and never trigger strict mode. Otherwise use semantic locators
+   element and never trigger strict mode. `snapshot(page)`, refs (including
+   `fNeM` child-frame refs), locators, and `frameLocator` work across
+   open/closed Shadow DOM (`<slot>` flat tree) and cross-origin iframes (OOPIFs)
+   automatically, so you do not need manual shadow-DOM `page.evaluate`
+   workarounds. Otherwise use semantic locators
    (`page.getByRole('button', { name: '...', exact: true })`, `getByLabel`,
    `getByText`, or scoped chains like
    `page.getByRole('dialog').getByRole('button', { name: 'Save' })`). Do not
@@ -115,7 +125,12 @@ Follow this workflow discipline inside `browser_run`:
    `sleep()` only inside an explicit polling loop waiting for an asynchronous
    backend condition).
 5. **Verification & safety:** Treat any action as unconfirmed until a fresh
-   snapshot proves the expected state. Consequential clicks, confirm/prompt
+   snapshot proves the expected state. For cookies and auth state seeding, use
+   `page.cookies()` / `page.setCookies()` / `page.addCookies()` /
+   `page.clearCookies()` and `page.storageState({ path?, includeSessionStorage? })` /
+   `page.setStorageState(state | path)` (file paths are scoped to the session
+   artifact directory, with pre-navigation origin seeding; reading stays blocked
+   while saved secrets are locked). Consequential clicks, confirm/prompt
    dialogs, and sandbox non-GET `fetch()` calls pause for Orchestrator's
    approval prompt. Page scripts (`page.evaluate`, `locator.evaluate`,
    `waitForFunction`), including in-page `fetch()` / `XMLHttpRequest` calls
