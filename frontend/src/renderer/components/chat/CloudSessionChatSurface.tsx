@@ -3506,8 +3506,8 @@ export function CloudSessionChatSurface({
 									type="button"
 									variant="link"
 									className="mt-1"
-									disabled={retryStart.isPending || startRequestInFlight}
-									onClick={() => { if (!retryStart.isPending) retryStart.mutate({ orgId: cloud?.orgId ?? "", sessionId: session.id }); }}
+									disabled={retryStart.isPending || startRequestInFlight || newWorkDisabled}
+									onClick={() => { if (!retryStart.isPending && !newWorkDisabled) retryStart.mutate({ orgId: cloud?.orgId ?? "", sessionId: session.id }); }}
 								>
 									{appI18n.t(retryStart.isPending || startRequestInFlight ? "chat.startup.retrying" : "chat.controller.retry")}
 								</Button>
