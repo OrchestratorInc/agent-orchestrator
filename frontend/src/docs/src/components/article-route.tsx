@@ -49,8 +49,8 @@ export function articleRoute(locale: SupportedLocale) {
         <DocsTitle lang={locale} className="docs-title">{page.data.title}</DocsTitle>
         <DocsDescription lang={locale}>{page.data.description && visibleProductName(page.data.description)}</DocsDescription>
         {locale === DEFAULT_LOCALE && <EnglishArticleNotice />}
-        {/* The Markdown copy is English, also for translated articles. */}
-        <PageActions markdownPath={markdownPath(page.slugs)} sourceUrl={sourceUrl(page)} />
+        {/* A translated article has its own Markdown copy, e.g. `/ja/quickstart.md`. */}
+        <PageActions markdownPath={markdownPath(page.slugs, locale)} sourceUrl={sourceUrl(page)} />
         <DocsBody lang={locale}>
           <MDX
             components={getMDXComponents({
