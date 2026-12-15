@@ -4689,6 +4689,16 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border-radius: 16px 4px 16px 16px;
 }
 
+/* A table that stands as its own piece of a reply keeps only the gap between
+   pieces: the margin it has inside running text would double it. */
+[data-bubble-part="table"] .chat-md > :first-child {
+	margin-top: 0;
+}
+
+[data-bubble-part="table"] .chat-md > :last-child {
+	margin-bottom: 0;
+}
+
 /* A worker the bot started, as a card in the reply column: the reply bubble's fill, every corner round. */
 .chat-agent-card {
 	border-radius: 16px;
