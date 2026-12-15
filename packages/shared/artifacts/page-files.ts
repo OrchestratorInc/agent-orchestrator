@@ -32,15 +32,44 @@ function decodeEntities(value: string): string {
 	});
 }
 
-const ATTRIBUTE = /([^\s"'<>/=]+)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+const TEXT_ELEMENTS = new Set(["style", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "script"]);
 
-function attributes(tag: string): Map<string, string> {
-	const found = new Map<string, string>();
-	for (const match of tag.matchAll(ATTRIBUTE)) {
-		const name = match[1].toLowerCase();
-		if (!found.has(name)) found.set(name, decodeEntities(match[3] ?? match[4] ?? match[5] ?? ""));
+function* startTags(markup: string) {
+	const start = /<([a-z][a-z0-9-]*)\b/gi;
+	const attribute = /[\s/]*(?:(>)|([^\s/>][^\s/>=]*)(\s*=\s*)?)/y;
+	const value = /"([^"]*)"|'([^']*)'|((?![\s"'])[^\s>]*)/y;
+	let match;
+	while ((match = start.exec(markup))) {
+		const attrs = new Map<string, string>();
+		attribute.lastIndex = start.lastIndex;
+		let token;
+		while ((token = attribute.exec(markup))) {
+			const [, end, name, hasValue] = token;
+			if (end) {
+				const tag = match[1].toLowerCase();
+				start.lastIndex = attribute.lastIndex;
+				yield { tag, attrs };
+				if (tag === "plaintext") return;
+				if (TEXT_ELEMENTS.has(tag)) {
+					const close = new RegExp(`</${tag}(?=[\\s/>])[^>]*>`, "gi");
+					close.lastIndex = start.lastIndex;
+					if (!close.exec(markup)) return;
+					start.lastIndex = close.lastIndex;
+				}
+				break;
+			}
+			let raw = "";
+			if (hasValue) {
+				value.lastIndex = attribute.lastIndex;
+				const parsed = value.exec(markup);
+				if (!parsed) return;
+				raw = parsed[1] ?? parsed[2] ?? parsed[3];
+				attribute.lastIndex = value.lastIndex;
+			}
+			const key = name.toLowerCase();
+			if (!attrs.has(key)) attrs.set(key, decodeEntities(raw));
+		}
 	}
-	return found;
 }
 
 /** The URLs a srcset lists, without their width or density descriptors. */
@@ -66,9 +95,7 @@ export function pageFileReferences(html: string): PageReference[] {
 	const found: PageReference[] = [];
 	const push = (...urls: string[]) => found.push(...urls.map((url) => ({ url })));
 	for (const style of markup.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi)) push(...cssURLs(style[1]));
-	for (const match of markup.matchAll(/<([a-z][a-z0-9-]*)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi)) {
-		const tag = match[1].toLowerCase();
-		const attrs = attributes(match[2]);
+	for (const { tag, attrs } of startTags(markup)) {
 		const add = (name: string) => {
 			const value = attrs.get(name);
 			if (value) push(value);

@@ -32,6 +32,24 @@ describe("pageFileReferences", () => {
 		expect(pageFileReferences(html).filter((reference) => reference.svgUse).map((reference) => reference.url)).toEqual(["sprite.svg#x"]);
 	});
 
+	it("finds image sources after malformed attributes and quoted tag delimiters", () => {
+		const html = `<img alt=O'Reilly src="cover.png"><img alt='Second cover' src="detail.png">`;
+		expect(pageFileReferences(html)).toEqual([{ url: "cover.png" }, { url: "detail.png" }]);
+		expect(pageFileReferences(`<img alt=O'src=private.png title = "A > B" src="chart.png">`)).toEqual([{ url: "chart.png" }]);
+		expect(pageFileReferences(`<img =x src="a.png">`)).toEqual([{ url: "a.png" }]);
+	});
+
+	it("does not share files named inside an unterminated quoted value", () => {
+		expect(pageFileReferences(`<img alt= "unterminated src=private.png>`)).toEqual([]);
+		expect(pageFileReferences(`<img alt= 'unterminated><img src=private.png>`)).toEqual([]);
+	});
+
+	it("ignores apparent tags in raw text and RCDATA without losing CSS or later images", () => {
+		const html = `<style>body { background: url(bg.png) } /* <img alt=" */</style>
+<textarea><img src=private.png></textarea><img src=cover.png>`;
+		expect(pageFileReferences(html)).toEqual([{ url: "bg.png" }, { url: "cover.png" }]);
+	});
+
 	it("skips comments, scripts and a stylesheet link", () => {
 		const html = `<!-- <img src="hidden.png"> --><script>const s = '<img src="script.png">';</script><link rel="stylesheet" href="a.css"><img src="shown.png">`;
 		expect(pageFileReferences(html)).toEqual([{ url: "shown.png" }]);
