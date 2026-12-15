@@ -1328,6 +1328,11 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 		if err != nil {
 			if !projectPlatformAvailable {
 				s.mu.Unlock()
+				if apiErr := (*apierr.Error)(nil); errors.As(err, &apiErr) && apiErr.Code == "DEVICE_NOT_FOUND" {
+					if reason := availability(in.Local, platform).Reason; reason != "" {
+						return Lease{}, apierr.NotFound(apiErr.Code, apiErr.Message+" "+platformLabel(platform)+": "+reason)
+					}
+				}
 				return Lease{}, err
 			}
 		} else {
