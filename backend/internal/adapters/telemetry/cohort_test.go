@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -89,4 +91,13 @@ func TestPostHogPropertiesCarryExperimentCohort(t *testing.T) {
 	if props["experiment_cohort"] != 7 {
 		t.Fatalf("experiment_cohort = %#v, want 7 from the install, not the payload", props["experiment_cohort"])
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "cohort")
+	if err := os.WriteFile(file, []byte("bogus"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := readExperimentCohort(file)
+	errorstest.RequireOriginStack(t, err, "adapters/telemetry")
 }

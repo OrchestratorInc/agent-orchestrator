@@ -4,8 +4,9 @@ package procmem
 
 import (
 	"context"
-	"fmt"
 	"unsafe"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/sys/windows"
 )
@@ -55,7 +56,7 @@ func Snapshot(ctx context.Context, run Runner) (*Table, error) {
 	if err != nil {
 		// Not ErrUnsupported: that verdict is permanent for the run, and this
 		// call can fail transiently under handle pressure.
-		return nil, fmt.Errorf("procmem: CreateToolhelp32Snapshot: %w", err)
+		return nil, errors.Errorf("procmem: CreateToolhelp32Snapshot: %w", err)
 	}
 	defer func() { _ = windows.CloseHandle(snap) }()
 

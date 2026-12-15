@@ -41,6 +41,19 @@ export type OnboardingProjectSource = (typeof ONBOARDING_PROJECT_SOURCES)[number
 
 export const ONBOARDING_ACTIVATION_MILESTONES = ["first_message"] as const;
 
+/** Where the first project came from: the chat's buttons, the chat's agent, the Add Project dialog, or anything else. */
+export const ONBOARDING_PROJECT_ENTRIES = ["chat", "chat_agent", "dialog", "other"] as const;
+export type OnboardingProjectEntry = (typeof ONBOARDING_PROJECT_ENTRIES)[number];
+
+/** Typed text is never sent: only how long it was. */
+export function typedLengthBucket(length: number): string {
+	if (length <= 20) return "1_20";
+	if (length <= 80) return "21_80";
+	if (length <= 200) return "81_200";
+	return "201_plus";
+}
+const TYPED_LENGTH_BUCKETS = ["1_20", "21_80", "81_200", "201_plus"] as const;
+
 export const ONBOARDING_EVENTS = new Set([
 	"ao.onboarding.started",
 	"ao.onboarding.resumed",
@@ -54,6 +67,10 @@ export const ONBOARDING_EVENTS = new Set([
 	"ao.onboarding.action_started",
 	"ao.onboarding.action_finished",
 	"ao.onboarding.activated",
+	"ao.onboarding.experiment_exposed",
+	"ao.onboarding.chat_problem_picked",
+	"ao.onboarding.chat_message_sent",
+	"ao.onboarding.chat_reply_failed",
 ]);
 
 const MINUTE = 60_000;
@@ -144,6 +161,24 @@ export function sanitizeOnboardingProperties(event: string, properties?: Propert
 			set(safe, "funnel_variant", oneOf(p?.funnel_variant, ONBOARDING_FUNNEL_VARIANTS));
 			return safe;
 		}
+		// The chat-first test's events: closed values, counts and buckets only.
+		case "ao.onboarding.experiment_exposed":
+			if (p?.experiment === "chat_first") safe.experiment = "chat_first";
+			set(safe, "variant", oneOf(p?.variant, ["chat", "control"] as const));
+			set(safe, "assigned_by", oneOf(p?.assigned_by, ["cohort", "kill_switch"] as const));
+			return safe;
+		case "ao.onboarding.chat_problem_picked":
+			set(safe, "typed_length_bucket", oneOf(p?.typed_length_bucket, TYPED_LENGTH_BUCKETS));
+			return safe;
+		case "ao.onboarding.chat_message_sent":
+			set(safe, "message_index", boundedInt(p?.message_index, 1, 1000));
+			set(safe, "typed_length_bucket", oneOf(p?.typed_length_bucket, TYPED_LENGTH_BUCKETS));
+			return safe;
+		case "ao.onboarding.chat_reply_failed":
+			if (typeof p?.error_code === "string" && ERROR_CODE_PATTERN.test(p.error_code)) safe.error_code = p.error_code;
+			if (typeof p?.harness === "string" && TARGET_PATTERN.test(p.harness)) safe.harness = p.harness;
+			set(safe, "duration_ms", duration(p?.duration_ms));
+			return safe;
 	}
 	stepFields(safe, p);
 	set(safe, "run_kind", oneOf(p?.run_kind, ONBOARDING_RUN_KINDS));
@@ -159,6 +194,7 @@ export function sanitizeOnboardingProperties(event: string, properties?: Propert
 			set(safe, "story_points_seen", boundedInt(p?.story_points_seen, 1, 3));
 			if (typeof p?.story_completed === "boolean") safe.story_completed = p.story_completed;
 			set(safe, "project_source", oneOf(p?.project_source, ONBOARDING_PROJECT_SOURCES));
+			set(safe, "entry", oneOf(p?.entry, ONBOARDING_PROJECT_ENTRIES));
 			set(safe, "agents_ready", boundedInt(p?.agents_ready, 0, 100));
 			if (typeof p?.gh_ready === "boolean") safe.gh_ready = p.gh_ready;
 			for (const key of ["archive_on_merge", "auto_review", "assigned_issues", "fix_checks", "fix_review_comments"] as const) {

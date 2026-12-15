@@ -1,11 +1,18 @@
 # ao artifact
 
-Register files in the session's artifact directory as its deliverables.
+Register files in the session's artifact directory as its deliverables, list
+or download any session's artifacts, and publish this session's artifacts as
+share links.
 
 ## Syntax
 
 ```text
 ao artifact add <path>...
+ao artifact ls <session> [--json]
+ao artifact get <session> <path> [-o FILE | -o -]
+ao artifact share <path> [--json]
+ao artifact unshare <path> [--json]
+ao artifact shares [--json]
 ```
 
 A path is absolute, or relative to the artifact directory. Run from a folder
@@ -13,6 +20,22 @@ inside the artifact directory, a relative path is read from that folder when the
 file is there. Put quotes around a path that contains spaces. It names a regular
 file or a bundle directory (`.icon`, `.app`, `.bundle`, `.xcassets`), which is
 listed as one artifact.
+
+## What belongs in the artifact directory
+
+- A finished deliverable the user asked for or will open directly: a document,
+  page, dashboard, image, video, dataset, or export.
+- Files a deliverable needs to work, such as images a page links to. Keep the
+  relative links between them intact.
+
+Everything else is working material and goes in the system temp directory unless
+the user asked for it: frames and partial renders, drafts, downloaded inputs,
+caches, build output, logs, and the scripts that generate the deliverable. Do not
+write deliverables into the git workspace, even temporarily or under `docs/` or
+`notes/`.
+
+A chart, table, or diagram that answers a question in a chat goes in the thread
+(`html_render`), not here.
 
 ## What registering does
 
@@ -53,6 +76,51 @@ even when it covers a new detail. Do not write a new file and register it.
 The command prints how many files stay unlisted and names the ones at the root
 of the directory. If one of those is a deliverable, register it too.
 
+## Listing and downloading
+
+`ao artifact ls` prints a session's artifacts: path, kind, size and last change.
+`ao artifact get` downloads one file by the path `ls` prints; a bundle directory
+such as `.app` cannot be downloaded. It saves the file under its own name in the
+current folder, and stops if a file with that name is already there. `-o FILE`
+saves it to FILE and replaces FILE if it exists; `-o -` writes it to standard
+output. Both work for another machine's session with `--host NAME`, and for an
+Orchestrator Cloud session with `--host cloud`. `ao artifact add` runs only on
+this machine.
+
 `ao report --artifact` does not register a file. Neither does keeping a render
 with `ao render --artifact` or `artifact: true` in `html_render`: run
 `ao artifact add` on the path it returns.
+
+## Share links
+
+Saving or attaching a file does not authorize publishing it. Publish an
+artifact only when the user asks for a link, or the project's rules require one
+(for example a proof page on every fix PR).
+
+```bash
+ao artifact share proof/index.html
+```
+
+- `share` publishes a file in this session's artifacts as a private link and
+  prints it. Only the user can open it: they review it and make it public, or
+  share it with people, from the Share menu in the desktop app. You never make a
+  link public or share it with anyone. An HTML page goes with the images and
+  other files it uses from its own folder; the command names any it left out.
+- Sharing the file again updates the same link while it is still private, so
+  run it after each change you want the link to show. Once the user has made
+  the link public or shared it with someone, `share` refuses (exit 5): only the
+  user can change that link, from the app. Tell them the file changed.
+- `unshare` unpublishes the link: it stops opening at once.
+- `shares` lists this session's links: path, link, who it opens for, and who it
+  is shared with.
+
+The links belong to the person signed in with `ao login` on this machine, and
+show in the desktop app's Share menu and in `ao session get` (not with `--host
+cloud`; there, list them with `ao artifact shares <session> --host cloud`). Without `ao login`
+these commands fail; then ask the user to publish with the desktop app's Share
+button. With `--host cloud`, Orchestrator must also be running on this machine. These commands act
+only on the links of this session's own artifacts. `--host NAME` shares another
+machine's session and `--host cloud` an Orchestrator Cloud session; name the
+session before the path, as in `ao artifact share <session> <path> --host
+cloud`. `--dry-run` checks that you may share without publishing, except with
+`--host cloud`.

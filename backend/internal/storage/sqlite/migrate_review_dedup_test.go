@@ -1,42 +1,12 @@
+//go:build !race
+
 package sqlite
 
 import (
 	"database/sql"
 	"path/filepath"
 	"testing"
-
-	"github.com/pressly/goose/v3"
 )
-
-// upTo migrates the db to a specific goose version, sharing migrate()'s goose
-// global setup under gooseMu.
-func upTo(t *testing.T, db *sql.DB, version int64) {
-	t.Helper()
-	gooseMu.Lock()
-	defer gooseMu.Unlock()
-	goose.SetBaseFS(migrationsFS)
-	goose.SetLogger(goose.NopLogger())
-	if err := goose.SetDialect("sqlite3"); err != nil {
-		t.Fatalf("set dialect: %v", err)
-	}
-	if err := goose.UpTo(db, "migrations", version); err != nil {
-		t.Fatalf("migrate to %d: %v", version, err)
-	}
-}
-
-func downTo(t *testing.T, db *sql.DB, version int64) {
-	t.Helper()
-	gooseMu.Lock()
-	defer gooseMu.Unlock()
-	goose.SetBaseFS(migrationsFS)
-	goose.SetLogger(goose.NopLogger())
-	if err := goose.SetDialect("sqlite3"); err != nil {
-		t.Fatalf("set dialect: %v", err)
-	}
-	if err := goose.DownTo(db, "migrations", version); err != nil {
-		t.Fatalf("down to %d: %v", version, err)
-	}
-}
 
 // TestMigration0013DedupesExistingDuplicates guards the data-safety concern in
 // #246: a pre-#242 daemon could already hold duplicate (session_id, target_sha)

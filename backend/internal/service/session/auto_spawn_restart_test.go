@@ -251,7 +251,7 @@ func TestScheduledRunMakesNoAttemptsAfterRestartWhilePaused(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := func(ticks int) {
-		scheduler := automation.New(automation.Deps{Store: lab.store, Spawner: lab.daemon(), Clock: clock, NewID: newID})
+		scheduler := automation.New(automation.Deps{Store: lab.store, Spawner: automationSpawner{lab.daemon()}, Clock: clock, NewID: newID})
 		for tick := 0; tick < ticks; tick++ {
 			_ = scheduler.Tick(ctx, lab.now)
 			lab.now = lab.now.Add(15 * time.Second)

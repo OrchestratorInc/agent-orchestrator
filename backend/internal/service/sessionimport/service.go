@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -16,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/sync/errgroup"
 
@@ -302,7 +303,7 @@ func (s *Service) destinations(ctx context.Context) (*destinations, error) {
 			return nil, err
 		}
 		for _, repo := range repos {
-			addRoot(project.ID, filepath.Join(project.Path, filepath.FromSlash(repo.RelativePath)))
+			addRoot(project.ID, repo.SourcePathUnder(project.Path))
 		}
 	}
 	return d, nil
