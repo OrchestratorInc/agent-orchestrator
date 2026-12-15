@@ -3977,6 +3977,7 @@
 	"settings.cloudSkills.skip.elsewhere": "{{folder}} : un skill de ce nom a été ajouté dans le Cloud ou par un autre ordinateur. Supprimez-le ici pour envoyer celui-ci.",
 	"settings.cloudSkills.skip.folder": "{{folder}} : renommez le dossier avec des lettres, chiffres, espaces, points, tirets et tirets bas.",
 	"settings.cloudSkills.skip.unreadable": "{{folder}} : son SKILL.md ou ses fichiers sont illisibles. Sa copie Cloud est conservée.",
+	"settings.cloudSkills.skip.unreadableBecause": "{{folder}} : {{reason}}. Sa copie Cloud est conservée.",
 	"settings.cloudSkills.skip.full": "{{folder}} : vos skills Cloud sont pleins. Supprimez un skill pour faire de la place.",
 	"settings.cloudSkills.skip.refused": "{{folder}} : Orchestrator Cloud l'a refusé.",
 	"settings.sessionRetention.label": "Supprimer les sessions archivées",

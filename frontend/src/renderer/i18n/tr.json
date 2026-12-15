@@ -2705,6 +2705,7 @@
 	"settings.cloudSkills.skip.elsewhere": "{{folder}}: Bu adda bir beceri Cloud'da veya başka bir bilgisayardan eklendi. Bunu yüklemek için onu burada kaldır.",
 	"settings.cloudSkills.skip.folder": "{{folder}}: Klasörü harf, rakam, boşluk, nokta, tire ve alt çizgi kullanarak yeniden adlandır.",
 	"settings.cloudSkills.skip.unreadable": "{{folder}}: SKILL.md veya dosyaları okunamadı. Cloud kopyası korunur.",
+	"settings.cloudSkills.skip.unreadableBecause": "{{folder}}: {{reason}}. Cloud kopyası korunur.",
 	"settings.cloudSkills.skip.full": "{{folder}}: Cloud becerilerin dolu. Yer açmak için bir beceriyi kaldır.",
 	"settings.cloudSkills.skip.refused": "{{folder}}: Orchestrator Cloud kabul etmedi.",
 	"settings.sessionRetention.label": "Arşivlenmiş oturumları sil",

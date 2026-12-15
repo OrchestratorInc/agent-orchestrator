@@ -3977,6 +3977,7 @@
 	"settings.cloudSkills.skip.elsewhere": "{{folder}}: se añadió una skill con este nombre en Cloud o desde otro equipo. Quítala aquí para subir esta.",
 	"settings.cloudSkills.skip.folder": "{{folder}}: cambia el nombre de la carpeta a letras, dígitos, espacios, puntos, guiones y guiones bajos.",
 	"settings.cloudSkills.skip.unreadable": "{{folder}}: no se pudo leer su SKILL.md o sus archivos. Se conserva su copia en Cloud.",
+	"settings.cloudSkills.skip.unreadableBecause": "{{folder}}: {{reason}}. Se conserva su copia en Cloud.",
 	"settings.cloudSkills.skip.full": "{{folder}}: tus skills de Cloud están llenas. Quita una skill para hacer sitio.",
 	"settings.cloudSkills.skip.refused": "{{folder}}: Orchestrator Cloud no la aceptó.",
 	"settings.sessionRetention.label": "Eliminar sesiones archivadas",
