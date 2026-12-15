@@ -76,7 +76,7 @@ import { cn } from "../lib/utils";
 import type { ProjectKind } from "../types/workspace";
 import { CreateProjectAgentSheet, type CreateProjectSetup } from "./CreateProjectAgentSheet";
 import { RemoteDirectoryPicker } from "./RemoteDirectoryPicker";
-import { GitHubSetupPanel, WithGitHubState } from "./FirstRunSteps";
+import { FirstRunGitHubStep, type GitHubState, GitHubSetupPanel, WithGitHubState } from "./FirstRunSteps";
 import { GitHubIcon } from "./GitHubIcon";
 import CloneRepositoryDialog, { type CloneRepositoryDetails, type CloneRepositorySelection } from "./CloneRepositoryDialog";
 import { PathRow } from "./PathRow";
@@ -128,6 +128,10 @@ type GitHubRepositoryAvailability = { state: "idle" | "checking" | "available" |
 
 type CreateProjectFlowMode = ProjectKind | "choose";
 type ProjectSource = "clone" | "local" | "workspace";
+type GitHubAsk = { source: ProjectSource; remoteUrl: string };
+
+let githubAskSkipped = false;
+
 
 /** Where the new project should live: on this machine or in AO Cloud. */
 type ProjectOffering = "local" | "cloud";
@@ -228,6 +232,7 @@ export function CreateProjectFlow({
 	const [remoteBrowse, setRemoteBrowse] = useState<RemoteBrowseRequest | null>(null);
 	const folderPickerOpen = activeView === "folder";
 	const [childTransitioning, setChildTransitioning] = useState(false);
+	const [githubAsk, setGitHubAsk] = useState<GitHubAsk | null>(null);
 	const [selectedKind, setSelectedKind] = useState<ProjectKind>(mode === "workspace" ? "workspace" : "single_repo");
 	const [selectedPath, setSelectedPath] = useState<string | null>(null);
 	const [validationScan, setValidationScan] = useState<ImportFolderScan | null>(null);
@@ -338,7 +343,11 @@ export function CreateProjectFlow({
 		transitionToChild(open);
 	};
 
-	const selectSource = async (source: ProjectSource, remoteUrl = "") => {
+	const selectSource = async (source: ProjectSource, remoteUrl = "", githubChecked = false) => {
+		if (!githubChecked && !hostId && !firstRunClone && !githubAskSkipped && source !== "workspace") {
+			setGitHubAsk({ source, remoteUrl });
+			return;
+		}
 		if (preparedClone.current() && !(await abandonPreparedClone())) return;
 		const presetPath = pendingDropPath;
 		setPendingDropPath(null);
@@ -850,6 +859,16 @@ export function CreateProjectFlow({
 					error,
 					label,
 				})}
+			{githubAsk ? (
+				<GitHubAskDialog
+					onContinue={(skipped) => {
+						if (skipped) githubAskSkipped = true;
+						setGitHubAsk(null);
+						void selectSource(githubAsk.source, githubAsk.remoteUrl, true);
+					}}
+					onClose={() => setGitHubAsk(null)}
+				/>
+			) : null}
 			{!isCreating && !isInitializing ? <CreateProjectFlowBackdrop open={!settingsOpen && (modePickerOpen || cloneDialogOpen || folderDialogOpen || selectedPath !== null || childTransitioning || projectImportOpen || remoteBrowse !== null)} /> : null}
 			{hasModePicker && embedded && !modePickerOpen && !cloneDialogOpen && selectedPath === null && (
 				<div className="flex w-full flex-col items-center gap-3">
@@ -2751,4 +2770,26 @@ function ImportRepositoryAvatar({ owner, url }: { owner: string; url: string }) 
 
 function displayImportPath(value: string) {
 	return value.replace(/^\/Users\/[^/]+/, "~");
+}
+
+/** Asks for the GitHub CLI when a project is added and it is missing or signed out; continues straight on otherwise. */
+function GitHubAskDialog({ onContinue, onClose }: { onContinue: (skipped: boolean) => void; onClose: () => void }) {
+	return <WithGitHubState>{(gh) => <GitHubAskContent gh={gh} onContinue={onContinue} onClose={onClose} />}</WithGitHubState>;
+}
+
+function GitHubAskContent({ gh, onContinue, onClose }: { gh: GitHubState; onContinue: (skipped: boolean) => void; onClose: () => void }) {
+	const ask = gh.known && gh.needsSetup;
+	const continueRef = useRef(onContinue);
+	continueRef.current = onContinue;
+	const settled = gh.known && !gh.needsSetup;
+	useEffect(() => {
+		if (settled) continueRef.current(false);
+	}, [settled]);
+	return (
+		<Dialog open={ask} onOpenChange={(open) => !open && onClose()}>
+			<DialogContent showCloseButton={false} className="gap-0 overflow-hidden p-0" data-testid="add-project-github-ask">
+				<FirstRunGitHubStep onDone={() => onContinue(false)} onSkip={() => onContinue(true)} onBack={onClose} onClose={onClose} />
+			</DialogContent>
+		</Dialog>
+	);
 }

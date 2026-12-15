@@ -13,13 +13,14 @@ import { resetTileCopyBucketForTest } from "../lib/cloud-tile-bucket";
 
 // Import preparation assumes GitHub is ready. The setup panel's real auth and
 // terminal lifecycle are covered in the board empty states integration suite.
+const githubMocks = vi.hoisted(() => ({ signedIn: true }));
 vi.mock("../hooks/useSystemRequirementsGate", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../hooks/useSystemRequirementsGate")>()),
 	useSystemRequirementsGate: () => ({
 		query: { isSuccess: true, isError: false },
 		requirements: [{ id: "gh", satisfied: true }],
 	}),
-	useGitHubAuthRequirement: () => ({ isSuccess: true, isError: false, data: { satisfied: true } }),
+	useGitHubAuthRequirement: () => ({ isSuccess: true, isError: false, data: { satisfied: githubMocks.signedIn }, refetch: vi.fn() }),
 }));
 
 const bridgeMocks = vi.hoisted(() => ({
@@ -478,7 +479,28 @@ beforeEach(() => {
 	githubDaemonMocks.saveGitHubPAT.mockReset().mockResolvedValue(undefined);
 	cloudMocks.signIn.mockReset();
 	window.localStorage.clear();
+	githubMocks.signedIn = true;
 	useUiStore.setState({ globalToast: null, globalToasts: [], projectCreationPending: false, autoStartOrchestratorProjectIds: new Set() });
+});
+
+describe("GitHub CLI when adding a project", () => {
+	it("asks to sign in before a local folder is picked, and skipping is remembered", async () => {
+		githubMocks.signedIn = false;
+		bridgeMocks.chooseDirectory.mockResolvedValue(null);
+		const props = { ...noop, mode: "choose" as const };
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
+		const flow = (signal: ComponentProps<typeof CreateProjectFlow>["sourceSignal"]) => <QueryClientProvider client={client}><CreateProjectFlow {...props} sourceSignal={signal} /></QueryClientProvider>;
+		const { rerender } = render(flow(null));
+		rerender(flow({ source: "local", nonce: 1 }));
+		expect(await screen.findByTestId("add-project-github-ask")).toHaveTextContent("Sign in to GitHub");
+		expect(bridgeMocks.chooseDirectory).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("button", { name: "Continue without it" }));
+		await waitFor(() => expect(bridgeMocks.chooseDirectory).toHaveBeenCalledOnce());
+		expect(screen.queryByTestId("add-project-github-ask")).not.toBeInTheDocument();
+		rerender(flow({ source: "local", nonce: 2 }));
+		await waitFor(() => expect(bridgeMocks.chooseDirectory).toHaveBeenCalledTimes(2));
+		expect(screen.queryByTestId("add-project-github-ask")).not.toBeInTheDocument();
+	});
 });
 
 describe("first run project actions", () => {

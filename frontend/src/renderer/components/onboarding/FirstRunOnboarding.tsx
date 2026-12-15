@@ -72,7 +72,6 @@ import { useUiStore } from "../../stores/ui-store";
 import { STANDALONE_PROJECT_KIND } from "../../types/workspace";
 import { AgentAvatar } from "../AgentAvatar";
 import { CloudLocalSignInDialog } from "../CloudLocalSignInDialog";
-import { GitHubIcon } from "../GitHubIcon";
 import { FocusScope } from "@radix-ui/react-focus-scope";
 import { countBy, sessionImportPreviewQuery, useImportableAgents, useImportOfferShown, type ImportCandidate } from "../../lib/session-import";
 import { FolderImport } from "../SessionImportDialog";
@@ -83,13 +82,12 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, settingsDialogBodyClass, settingsDialogContentClass, settingsDialogHeaderClass } from "../ui/dialog";
 import { CloseButton } from "../ui/close-button";
 import { useRestoreFocusOnClose } from "../../hooks/useRestoreFocusOnClose";
-import { GitHubLoginActions, GitHubLoginTerminal, useGitHubLogin } from "../GitHubOnboardingNotice";
 import { dragStyle } from "../PageTopbar";
 import { HarnessAuthTerminalPanel } from "../settings/harness/HarnessAuthTerminalPanel";
 import { Button, type ButtonProps } from "../ui/button";
 import { Pressable } from "../ui/pressable";
 import { landAfterSetup } from "./FirstTaskFunnel";
-import { agentRowState, closeLoginWorkflow, InstallDocsLink, InstallProblem, InstallProgress, useAgentInstalls, useGhInstall, useLoginLifetime, useOnboardingLogin, useVerifyWhileSigningIn, verifyAgentSignIn, type AgentRowState } from "./ToolInstalls";
+import { agentRowState, closeLoginWorkflow, InstallDocsLink, InstallProblem, InstallProgress, useAgentInstalls, useLoginLifetime, useOnboardingLogin, useVerifyWhileSigningIn, verifyAgentSignIn, type AgentRowState } from "./ToolInstalls";
 import { PreviewStage, type PreviewCard, type ScenePage } from "./OnboardingPreviews";
 import { SchematicPhoneScreen, SchematicScene } from "./OnboardingSchematic";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
@@ -129,7 +127,6 @@ const TOOLS_VIEW_WAIT_MS = 3_000;
 // Always listed so a machine with no agents still has something to install.
 const SUGGESTED_AGENTS = ["claude-code", "codex"];
 // Where to get the GitHub CLI when it can't be installed from here.
-const GITHUB_CLI_URL = "https://cli.github.com/";
 // --duration-normal and --ease-out, for motion's JS-driven transitions.
 const FADE = { duration: MOTION_S.normal, ease: EASE_OUT } as const;
 /** The copy column's width beside the stage. */
@@ -466,7 +463,7 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 	// A harness still being checked doesn't count as not ready (as in useAgentInventoryTelemetry).
 	const readinessSettled = agentReadiness.data?.agents.every((agent) => agent.installation.freshness !== "checking" && agent.authentication.freshness !== "checking");
 	// The agents' own checks too, not only a cached answer still being checked.
-	const toolsSettled = !toolsGate.checking && !ghAuth.isPending && readinessSettled === true;
+	const toolsSettled = !toolsGate.checking && readinessSettled === true;
 	const settled = (candidate: Step) =>
 		candidate === "signin" ? cloud.status !== "loading" : candidate === "tools" ? toolsSettled : true;
 	const [opening, setOpening] = useState(true);
@@ -495,12 +492,9 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 	// leaving, since Back leaves a page without finishing it.
 	// Unknown (not sent) until the check answers, rather than a false 0.
 	const readyAgentCount = readinessSettled ? agentReadiness.data?.agents.filter((agent) => agent.effectiveReadiness === "ready").length : undefined;
-	const ghInstalled = toolsGate.requirements.find((requirement) => requirement.id === "gh")?.satisfied;
 	const toolsMissing = (): string | undefined => {
 		const agents = agentReadiness.data?.agents;
 		const missing: OnboardingMissing[] = [];
-		if (ghInstalled === false) missing.push("gh");
-		if (ghInstalled === true && ghAuth.data?.satisfied === false) missing.push("gh_auth");
 		if (agents && !agents.some((agent) => agent.installation.state === "installed")) missing.push("agent");
 		else if (agents && readyAgents === 0) missing.push("agent_auth");
 		return missing.join(",") || undefined;
@@ -1175,8 +1169,6 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 	const [workflow, setWorkflow] = login;
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const gate = useSystemRequirementsGate();
-	const ghAuth = useGitHubAuthRequirement();
 	const readiness = useAgentReadinessQuery();
 	const authPlans = useAgentAuthPlans();
 	const startAuth = useStartAgentAuth();
@@ -1195,19 +1187,7 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 	// (a login's terminal ended, or the person asked to check again), make the
 	// daemon verify sign-in first, as Settings > Harness does, then read again.
 	const verify = useCallback((agentIds: string[]) => verifyAgentSignIn(queryClient, agentIds, refresh), [queryClient, refresh]);
-	const ghInstall = useGhInstall(() => {
-		void queryClient.invalidateQueries({ queryKey: systemRequirementsQueryKey });
-		void ghAuth.refetch();
-	});
 	const agentInstalls = useAgentInstalls((agentId) => void refresh([agentId]));
-	// Signing the CLI in once it's installed: actions on the row, terminal under it.
-	const ghLogin = useGitHubLogin();
-
-	const gh = gate.requirements.find((requirement) => requirement.id === "gh");
-	const ghInstalled = gh?.satisfied === true;
-	const ghSignedIn = ghAuth.data?.satisfied === true;
-	const ghChecking = gate.checking || ghAuth.isPending;
-	const ghView = ghInstall.view;
 
 	const { agents, more, anyReady } = useToolAgents();
 	const defaultAgent = useDefaultAgent(chosenAgent);
@@ -1378,7 +1358,6 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 			await Promise.all([
 				verifyAgentSignIn(queryClient, awaitingSignIn, () => refresh(refreshIds)),
 				queryClient.invalidateQueries({ queryKey: systemRequirementsQueryKey }),
-				ghAuth.refetch(),
 			]);
 		} finally {
 			setChecking(false);
@@ -1401,34 +1380,10 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 			// The Tools and Harnesses groups say what this page is for.
 			titleHidden
 		>
-			{ghChecking || readiness.isPending ? (
+			{readiness.isPending ? (
 				<Waiting>{t("firstRun.toolsChecking")}</Waiting>
 			) : (
 				<div className="flex flex-col gap-5">
-					{/* GitHub first; it stays optional (agents still work locally without it). */}
-					<RowGroup title={t("firstRun.toolsGithubHeading")} hint={t("firstRun.toolsGithubHint")}>
-						<ul className={ROW_LIST}>
-							<CheckRow
-								icon={<GitHubIcon className="size-icon-md text-muted-foreground" />}
-								label={t("firstRun.githubTitle")}
-								trailing={ghView.busy ? <InstallProgress compact job={ghView.job} label={t("firstRun.githubTitle")} />
-									: !ghInstalled && ghView.job?.status === "unsupported" ? null
-									: !ghInstalled ? (
-										<Button size="sm" variant="secondary" onClick={() => void ghInstall.start()}>
-											{ghView.ended ? t("startup.installTryAgain") : t("firstRun.install")}
-										</Button>
-									)
-									: ghSignedIn ? <RowState>{t("firstRun.signedIn")}</RowState>
-									: <GitHubLoginActions login={ghLogin} />}
-								// Installing shows as a short bar on the row; a failed install says why.
-								below={ghView.ended && !ghInstalled ? <InstallProblem view={ghView} docsUrl={GITHUB_CLI_URL} docsLabel={t("firstRun.ghDocs")} />
-									// Installed but signed out: the `gh auth login` terminal Sign in
-									// with GitHub opens, in the card.
-									: ghInstalled && !ghSignedIn && (ghLogin.terminal || ghLogin.startError) ? <GitHubLoginTerminal login={ghLogin} />
-									: undefined}
-							/>
-						</ul>
-					</RowGroup>
 					<RowGroup
 						title={t("firstRun.toolsAgentsHeading")}
 						hint={t("firstRun.agentsBodyNone")}

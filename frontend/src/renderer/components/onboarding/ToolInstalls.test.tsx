@@ -20,9 +20,8 @@ vi.mock("../../hooks/useAgentAuth", async (importOriginal) => ({
 	probeAgentAuth: auth.probe,
 }));
 
-import { setAnalyticsOptedOut } from "../../lib/analytics-opt-out";
-import { resetOnboardingTelemetryForTests, startOnboardingAction } from "../../lib/onboarding-telemetry";
-import { agentRowState, InstallProblem, InstallProgress, useAgentInstalls, useGhInstall, closeLoginWorkflow, LOGIN_LIFETIME_MS, LOGIN_VERIFY_MS, useLoginLifetime, useOnboardingLogin, useVerifyWhileSigningIn, verifyAgentSignIn } from "./ToolInstalls";
+import { resetOnboardingTelemetryForTests } from "../../lib/onboarding-telemetry";
+import { agentRowState, InstallProblem, InstallProgress, useAgentInstalls, closeLoginWorkflow, LOGIN_LIFETIME_MS, LOGIN_VERIFY_MS, useLoginLifetime, useOnboardingLogin, useVerifyWhileSigningIn, verifyAgentSignIn } from "./ToolInstalls";
 
 const plan = (agentId: string, automatic = true) => ({
 	agentId,
@@ -37,19 +36,6 @@ const plan = (agentId: string, automatic = true) => ({
 function wrap(children: ReactNode) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-}
-
-function GhHarness({ onInstalled = () => undefined }: { onInstalled?: () => void }) {
-	const gh = useGhInstall(onInstalled);
-	return (
-		<div>
-			<button type="button" onClick={() => void gh.start()}>install gh</button>
-			<span data-testid="busy">{String(gh.view.busy)}</span>
-			<span data-testid="ended">{String(gh.view.ended)}</span>
-			{gh.view.busy ? <InstallProgress job={gh.view.job} label="GitHub CLI" /> : null}
-			{gh.view.ended ? <InstallProblem view={gh.view} /> : null}
-		</div>
-	);
 }
 
 function AgentHarness({ agentId, onInstalled = () => undefined }: { agentId: string; onInstalled?: (id: string) => void }) {
@@ -72,121 +58,6 @@ beforeEach(() => {
 	api.POST.mockReset();
 	// Attempts the funnel holds open between tests would change what a mount resumes.
 	resetOnboardingTelemetryForTests();
-});
-
-describe("useGhInstall", () => {
-	it("is busy from the click, before the daemon answers", async () => {
-		let answer: (value: unknown) => void = () => undefined;
-		api.POST.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
-		render(wrap(<GhHarness />));
-		await userEvent.click(screen.getByRole("button", { name: "install gh" }));
-		expect(screen.getByTestId("busy")).toHaveTextContent("true");
-		expect(screen.getByRole("progressbar", { name: "GitHub CLI" })).toBeInTheDocument();
-		await act(async () => answer({ data: { target: "gh", status: "succeeded" } }));
-		expect(screen.getByTestId("busy")).toHaveTextContent("false");
-	});
-
-	it("says why when the install can't run here, with the command to run by hand", async () => {
-		api.POST.mockResolvedValue({ data: { target: "gh", status: "unsupported", error: "Homebrew is not installed.", command: "brew install gh" } });
-		render(wrap(<GhHarness />));
-		await userEvent.click(screen.getByRole("button", { name: "install gh" }));
-		expect(await screen.findByRole("alert")).toHaveTextContent("Homebrew is not installed.");
-		expect(screen.getByText("brew install gh")).toBeInTheDocument();
-		expect(screen.getByTestId("ended")).toHaveTextContent("true");
-	});
-
-	it("shows the command up front where it can't be installed from here", async () => {
-		// The daemon's answer on Linux, where installing gh needs sudo.
-		api.GET.mockResolvedValue({ data: { target: "gh", status: "unsupported", command: "sudo apt-get install -y gh", error: "AO cannot ask for your administrator password. Run the command below in a terminal." } });
-		render(wrap(<GhHarness />));
-		expect(await screen.findByRole("alert")).toHaveTextContent("administrator password");
-		expect(screen.getByText("sudo apt-get install -y gh")).toBeInTheDocument();
-		expect(api.POST).not.toHaveBeenCalled();
-	});
-
-	it("shows the request's own error when the install can't start", async () => {
-		api.POST.mockResolvedValue({ error: { message: "daemon unavailable" } });
-		render(wrap(<GhHarness />));
-		await userEvent.click(screen.getByRole("button", { name: "install gh" }));
-		expect(await screen.findByRole("alert")).toHaveTextContent("daemon unavailable");
-	});
-
-	it("ignores a mount lookup that answers after a new install started", async () => {
-		let answerLookup: (value: unknown) => void = () => undefined;
-		api.GET.mockReturnValueOnce(new Promise((resolve) => { answerLookup = resolve; }));
-		api.POST.mockResolvedValue({ data: { target: "gh", status: "installing", command: "brew install gh" } });
-		render(wrap(<GhHarness />));
-		await userEvent.click(screen.getByRole("button", { name: "install gh" }));
-		expect(screen.getByTestId("busy")).toHaveTextContent("true");
-		// An older job's failure, from before this install, arrives late.
-		await act(async () => answerLookup({ data: { target: "gh", status: "failed", error: "An earlier install failed." } }));
-		expect(screen.getByTestId("busy")).toHaveTextContent("true");
-		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-	});
-
-	it("follows an install started before the page was left, back to its end", async () => {
-		// Started on an earlier visit to the page (Back unmounted it).
-		startOnboardingAction("gh_install", { target: "gh", step: "tools" });
-		api.GET.mockResolvedValue({ data: { target: "gh", status: "failed", error: "brew failed." } });
-		render(wrap(<GhHarness />));
-		expect(await screen.findByRole("alert")).toHaveTextContent("brew failed.");
-		expect(screen.getByTestId("ended")).toHaveTextContent("true");
-		expect(api.POST).not.toHaveBeenCalled();
-	});
-
-	it("follows an install started before the page was left with analytics off", async () => {
-		setAnalyticsOptedOut(true);
-		try {
-			const onInstalled = vi.fn();
-			startOnboardingAction("gh_install", { target: "gh", step: "tools" });
-			api.GET.mockResolvedValue({ data: { target: "gh", status: "succeeded" } });
-			render(wrap(<GhHarness onInstalled={onInstalled} />));
-			await waitFor(() => expect(onInstalled).toHaveBeenCalledOnce());
-			expect(api.POST).not.toHaveBeenCalled();
-		} finally {
-			setAnalyticsOptedOut(false);
-		}
-	});
-
-	it("follows a running install to the end", async () => {
-		const onInstalled = vi.fn();
-		api.POST.mockResolvedValue({ data: { target: "gh", status: "installing", command: "brew install gh", progress: { phase: "downloading", percent: 40 } } });
-		api.GET.mockResolvedValue({ data: { target: "gh", status: "succeeded" } });
-		render(wrap(<GhHarness onInstalled={onInstalled} />));
-		await userEvent.click(screen.getByRole("button", { name: "install gh" }));
-		expect(await screen.findByRole("progressbar", { name: "GitHub CLI" })).toHaveAttribute("aria-valuenow", "40");
-		await waitFor(() => expect(onInstalled).toHaveBeenCalledOnce(), { timeout: 3000 });
-		expect(screen.getByTestId("busy")).toHaveTextContent("false");
-	});
-});
-
-describe("useGhInstall polling", () => {
-	afterEach(() => vi.useRealTimers());
-
-	it("starts one install however fast the clicks come", async () => {
-		api.POST.mockReturnValue(new Promise(() => undefined));
-		render(wrap(<GhHarness />));
-		const button = screen.getByRole("button", { name: "install gh" });
-		await act(async () => {
-			button.click();
-			button.click();
-		});
-		expect(api.POST).toHaveBeenCalledOnce();
-	});
-
-	it("rides out a failed poll and stops waiting once the daemon stays gone", async () => {
-		vi.useFakeTimers({ shouldAdvanceTime: true });
-		api.POST.mockResolvedValue({ data: { target: "gh", status: "installing", command: "brew install gh" } });
-		render(wrap(<GhHarness />));
-		await act(async () => screen.getByRole("button", { name: "install gh" }).click());
-		// The mount's own check answered; every poll from here on is refused.
-		api.GET.mockRejectedValue(new TypeError("Failed to fetch"));
-		await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
-		expect(screen.getByTestId("busy")).toHaveTextContent("true");
-		await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
-		expect(screen.getByTestId("busy")).toHaveTextContent("false");
-		expect(screen.getByRole("alert")).toHaveTextContent("The install didn't finish.");
-	});
 });
 
 describe("useAgentInstalls", () => {
