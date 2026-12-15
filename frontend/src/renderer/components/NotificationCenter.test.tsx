@@ -363,6 +363,16 @@ describe("NotificationCenter", () => {
 		expect(screen.getByRole("dialog", { name: "Notifications" })).toBeInTheDocument();
 	});
 
+	it("keeps the footer bell highlighted while its panel is open", async () => {
+		renderNotificationCenter(undefined, "footer");
+		const trigger = screen.getByRole("button", { name: /unread notifications/ });
+		expect(trigger).not.toHaveAttribute("data-active");
+
+		await clickOpen();
+
+		expect(trigger).toHaveAttribute("data-active", "true");
+	});
+
 	it("opens once on click without a hover/focus remount and dismisses outside", async () => {
 		renderNotificationCenter();
 		const trigger = screen.getByRole("button", { name: /unread notifications/ });

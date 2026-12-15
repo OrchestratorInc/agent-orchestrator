@@ -868,6 +868,7 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 		<Button
 			aria-label={label}
 			className={cn("relative", className)}
+			data-active={open || undefined}
 			data-telemetry-id={placement === "topbar" ? "topbar.notifications" : "sidebar.notifications"}
 			size={size}
 			style={style}
