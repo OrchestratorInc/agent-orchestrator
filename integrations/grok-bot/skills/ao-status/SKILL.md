@@ -10,7 +10,7 @@ description: >-
 Follow the ao-rules skill. Read-only. It keeps its own seen lists in `/workspace/ao-bot/` on the box. Run on every host in the **AO hosts** note, in parallel. If memory has no **AO hosts** note, run ao-setup first.
 
 ## 1. Sessions
-`session_list` with `active` true (follow `nextCursor`). Say `active` as running, `waiting_input` and `blocked` as waiting on you, `idle` as idle, `exited` as stopped.
+`session_list` with `active` true (follow `nextCursor`). Say `active` as running (unless ao-answer finds it waiting), `waiting_input` and `blocked` as waiting on you, `idle` as idle, `exited` as stopped.
 
 For what's waiting on the user, run ao-answer "Find what's waiting". Group by host, then by project.
 

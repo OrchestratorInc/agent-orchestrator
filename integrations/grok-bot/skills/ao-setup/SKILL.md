@@ -62,7 +62,7 @@ f(){ export R='<url from webhook_register>' T='<token>' U='<routine URL>' K="$RO
 ```
 `{"ok":true}` means it is set. An expired token: call `webhook_register` again. `NO_KEY`: check the routine's id; still missing, skip live events and say so. Any other error: relay it.
 3. Save "Live events: on" in memory. It covers sessions this bot starts or takes over (`session_claim`, only when the user asks), on Cloud and the ticked computers. Sessions the user starts themselves send no events here: the **AO waiting check** routine (step 6) finds what they wait on, so offer it too.
-4. To turn live events off later: `webhook_set` with an empty `url`, then save "Live events: off".
+4. To turn live events off later, delete the **AO events to chat** routine and save "Live events: off".
 
 ## 6. Mode and routines
 1. Save **Mode: default** in memory (ao-rules "Decisions"). Say in one line that away mode exists: "Say 'I'm away till 6' and I'll collect what needs you into one summary."

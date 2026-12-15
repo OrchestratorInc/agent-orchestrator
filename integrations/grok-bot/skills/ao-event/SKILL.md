@@ -34,6 +34,6 @@ Orchestrator posts one JSON event: `id`, `type`, `title`, `body`, `sessionId`, `
 - Anything else (only a turn failed): offer to send it "try again" with `session_send`; send it only on a yes.
 
 ## A question or approval
-Run ao-answer for that one session on that host: "Find what's waiting" for `sessionId` only, then "Show it" and "Answer". With a `requestId`, show that request. Add each item you show to `/workspace/ao-bot/shown.txt`, so the waiting check routine doesn't show it again. Nothing pending: it was answered already; send nothing.
+Run ao-answer for that one session on that host: "Find what's waiting" for `sessionId` only, then "Show it" and "Answer". With a `requestId`, show that request. Add each item you show to `/workspace/ao-bot/shown.txt`, so the waiting check routine doesn't show it again. Nothing found: it was answered already; send nothing.
 
 In away mode, collect it as ao-answer "Away mode" says.

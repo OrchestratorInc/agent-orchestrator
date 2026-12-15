@@ -15,7 +15,7 @@ The bot uses the **Orchestrator connector** (Orchestrator Cloud's MCP server at 
 | `ao-event` | Handles one event from the webhook: questions, PR news, finished, failed or stopped agents |
 | `ao-proof` | Checks that a session's PR shows proof of what was asked, and asks the agent once for what's missing |
 | `ao-watch` | Watches a session and its PRs and messages you on a change |
-| `ao-checkup` | Stuck sessions, long waits, failed starts, agents that need a sign-in |
+| `ao-checkup` | Long turns, long waits, failed starts, agents that need a sign-in |
 | `ao-usage` | Tokens, estimated cost and limits per coding-agent login |
 | `ao-report` | One project's briefing as an HTML page |
 | `ao-handoff` | Moves a session's work from a computer to Orchestrator Cloud |
