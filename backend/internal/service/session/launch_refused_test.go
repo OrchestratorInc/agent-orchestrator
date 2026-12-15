@@ -17,8 +17,8 @@ import (
 // release). A LaunchRefusedError's fixed message reaches the user instead, on
 // resume and on spawn, without the path or banner the log keeps.
 func TestLaunchRefusedReachesUserOnResumeAndSpawn(t *testing.T) {
-	const message = "This Hermes release is newer than the Hermes versions Orchestrator's terminal view has been checked against (v0.21, v0.22, v0.23). Use Chat for this session, or install a v0.23 release to use the terminal."
-	refused := fmt.Errorf("hermes: /home/u/.local/bin/hermes: version banner %q: %w", "Hermes Agent v0.24.0", &ports.LaunchRefusedError{Message: message})
+	const message = "This Hermes release is not qualified for terminal use. Use Chat for this session."
+	refused := fmt.Errorf("hermes: /home/u/.local/bin/hermes: version banner %q: %w", "Hermes Agent v1.1.0", &ports.LaunchRefusedError{Message: message})
 
 	resume := fmt.Errorf("resume agent mer-1: %w", &sessionmanager.RelaunchError{Step: "launch command", Err: fmt.Errorf("restore command: %w", refused)})
 	spawn := fmt.Errorf("spawn mer-1: launch command: %w", fmt.Errorf("%w: %w", sessionmanager.ErrSpawnLaunchCommand, refused))

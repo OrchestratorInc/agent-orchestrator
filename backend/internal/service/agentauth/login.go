@@ -2,8 +2,6 @@ package agentauth
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -14,13 +12,15 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/terminalui"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
@@ -177,6 +177,21 @@ type loginOperation struct {
 	// is never handed it to recover, so its panel cannot show, finish or
 	// cancel another account's sign-in.
 	account bool
+	// accountSignedIn, on a guided account login, is the check that the
+	// account folder holds a sign-in; it stands in for the harness's own auth
+	// probe, which reads the computer's login. plan is the plan the hidden
+	// terminal started with, so a restart opens the same folder.
+	accountSignedIn func(context.Context) bool
+	plan            Plan
+}
+
+// signedIn is the sign-in check of op: its account folder's, or the
+// harness's own login with any AO-saved key held back.
+func (s *Service) signedIn(ctx context.Context, op *loginOperation) bool {
+	if op.accountSignedIn != nil {
+		return op.accountSignedIn(ctx)
+	}
+	return s.probeOwnSignIn(ctx, op.snapshot.AgentID)
 }
 
 // StartLogin runs a fixed native login or saves a reviewed provider key.
@@ -207,6 +222,11 @@ type LoginOptions struct {
 	// Only the CLI's own sign-in methods take it, and a success leaves the
 	// computer's own login and AO's saved keys as they were.
 	AccountEnv map[string]string
+	// AccountArgs and AccountSignedIn are the account folder's command-line
+	// arguments and sign-in check, which a guided account login runs with
+	// and finishes on.
+	AccountArgs     []string
+	AccountSignedIn func(context.Context) bool
 }
 
 func (o LoginOptions) sharesDevice() bool { return o.Device != nil && *o.Device }
@@ -224,17 +244,23 @@ func AccountLoginMethod(agentID, method string) bool {
 	if _, ok := directKeyWriter(agentID); ok {
 		return false
 	}
+	// A guided method adds an account only where it runs, and only for a
+	// harness that can point it at the account's folder and see it land there.
+	if plan := planByAgentID[agentID]; plan.guidedMethods[method] != nil {
+		return plan.guidedSupported() && plan.accountFolders
+	}
 	args, _, err := loginArgs(agentID, method)
 	return err == nil && len(args) > 0
 }
 
-// StartAccountLogin runs the CLI's own sign-in for method in an account folder
-// whose environment is env. The renderer follows it like any UI login.
-func (s *Service) StartAccountLogin(ctx context.Context, agentID, method, secret string, env map[string]string) (LoginSnapshot, error) {
-	if len(env) == 0 {
+// StartAccountLogin runs the CLI's own sign-in for method in the account
+// folder the account catalog describes. The renderer follows it like any UI
+// login.
+func (s *Service) StartAccountLogin(ctx context.Context, agentID, method, secret string, folder ports.AgentAccountFolder) (LoginSnapshot, error) {
+	if len(folder.Env) == 0 {
 		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_ACCOUNT_INVALID", "An account login needs its account folder.", nil)
 	}
-	return s.StartLoginWithOptions(ctx, agentID, method, secret, LoginOptions{AccountEnv: env})
+	return s.StartLoginWithOptions(ctx, agentID, method, secret, LoginOptions{AccountEnv: folder.Env, AccountArgs: folder.Args, AccountSignedIn: folder.SignedIn})
 }
 
 // StartLoginWithOptions is StartLogin with a model and device setting for
@@ -271,10 +297,10 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		return s.startNativeLogin(ctx, agentID)
 	}
 	if steps, ok := planByAgentID[agentID].guidedMethods[method]; ok && planByAgentID[agentID].guidedSupported() {
-		if secret != "" || model != "" || opts.sharesDevice() || account {
+		if secret != "" || model != "" || opts.sharesDevice() {
 			return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_SECRET_INVALID", "This sign-in method does not accept a credential or setting.", nil)
 		}
-		return s.startHiddenLogin(ctx, agentID, method, steps)
+		return s.startHiddenLogin(ctx, agentID, method, steps, opts)
 	}
 	args, needsSecret, err := loginArgs(agentID, method)
 	if err != nil {
@@ -360,33 +386,8 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		overrides[key] = value
 	}
 	cmd.Env = providerkeys.EnvList(append(os.Environ(), "NO_COLOR=1", "TERM=dumb"), overrides)
-	if agentID == "opencode-v2" {
-		dataHome, err := opencodev2.DataHome(ctx)
-		if err != nil {
-			cancel()
-			return LoginSnapshot{}, apierr.Unavailable("AGENT_AUTH_DATA_HOME_UNAVAILABLE", "OpenCode 2's credential home is unavailable.")
-		}
-		cmd.Env = append(cmd.Env, "XDG_DATA_HOME="+dataHome)
-	}
 	if needsSecret {
-		if agentID == "opencode-v2" {
-			credential, _ := json.Marshal([]struct {
-				ID            string `json:"id"`
-				IntegrationID string `json:"integrationID"`
-				Label         string `json:"label"`
-				Active        bool   `json:"active"`
-				Value         struct {
-					Type string `json:"type"`
-					Key  string `json:"key"`
-				} `json:"value"`
-			}{{ID: uuid.NewString(), IntegrationID: strings.TrimSuffix(method, "_key"), Label: "AO", Active: true, Value: struct {
-				Type string `json:"type"`
-				Key  string `json:"key"`
-			}{Type: "key", Key: secret}}})
-			cmd.Stdin = strings.NewReader(string(credential) + "\n")
-		} else {
-			cmd.Stdin = strings.NewReader(secret + "\n")
-		}
+		cmd.Stdin = strings.NewReader(secret + "\n")
 		cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	} else {
 		if agentID == "claude-code" {
@@ -496,16 +497,28 @@ type guidedAuthTerminal interface {
 }
 
 func (s *Service) startNativeLogin(ctx context.Context, agentID string) (LoginSnapshot, error) {
-	return s.startHiddenLogin(ctx, agentID, "native", nil)
+	return s.startHiddenLogin(ctx, agentID, "native", nil, LoginOptions{})
 }
 
 // startHiddenLogin runs the plan's native command in a hidden terminal. The
 // "native" method lets the user answer the CLI's own prompts from the panel;
 // a guided method walks the CLI's menu with its reviewed steps instead.
-func (s *Service) startHiddenLogin(ctx context.Context, agentID, method string, steps []guidedStep) (LoginSnapshot, error) {
+func (s *Service) startHiddenLogin(ctx context.Context, agentID, method string, steps []guidedStep, opts LoginOptions) (LoginSnapshot, error) {
 	plan, ok := planByAgentID[agentID]
 	if !ok || len(plan.command) == 0 || plan.LaunchMode != LaunchTerminal {
 		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_METHOD_UNSUPPORTED", "This harness has no native login command.", nil)
+	}
+	// An account login runs the CLI in the account's folder and finishes when
+	// its sign-in lands there.
+	accountEnv := opts.AccountEnv
+	var accountSignedIn func(context.Context) bool
+	if accountEnv != nil {
+		if !plan.accountFolders || opts.AccountSignedIn == nil {
+			return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_ACCOUNT_INVALID", "An account login needs its account folder.", nil)
+		}
+		accountSignedIn = opts.AccountSignedIn
+		plan.command = append(append([]string(nil), plan.command...), opts.AccountArgs...)
+		plan.accountEnv = accountEnv
 	}
 	terminal, ok := s.terminals.(guidedAuthTerminal)
 	if !ok {
@@ -546,7 +559,10 @@ func (s *Service) startHiddenLogin(ctx context.Context, agentID, method string, 
 		// Only a guided method finishes while the CLI runs. Plain native
 		// sign-in runs until the user leaves the CLI, so an existing sign-in
 		// cannot close it before its menu is used (to switch accounts, say).
-		keepsRunning: len(steps) > 0 && plan.signInKeepsRunning && plan.guidedSupported(),
+		keepsRunning:    len(steps) > 0 && plan.signInKeepsRunning && plan.guidedSupported(),
+		account:         accountEnv != nil,
+		accountSignedIn: accountSignedIn,
+		plan:            plan,
 	}
 	if method == "native" {
 		op.snapshot.NativePrompt = "waiting"
@@ -600,7 +616,7 @@ func (s *Service) watchNativeLogin(ctx context.Context, terminal guidedAuthTermi
 			// exited before every reviewed step was sent, or after a failed
 			// key send, fails without probing: an earlier sign-in (a Google
 			// account in the Keychain, say) is not the one the user chose.
-			found := len(op.guidedSteps) == 0 && !op.guidedStuck && s.probeOwnSignIn(ctx, op.snapshot.AgentID)
+			found := len(op.guidedSteps) == 0 && !op.guidedStuck && s.signedIn(ctx, op)
 			s.mu.Lock()
 			if op.snapshot.Status == "running" {
 				op.snapshot.Status = "failed"
@@ -677,6 +693,18 @@ func (s *Service) observeHiddenLogin(ctx context.Context, terminal guidedAuthTer
 		s.advanceGuidedLogin(ctx, terminal, op, output)
 		plan := planByAgentID[op.snapshot.AgentID]
 		plain := terminalui.PlainTerminalText(output)
+		for _, text := range plan.unsupportedScreens {
+			if strings.Contains(plain, text) {
+				// No reviewed step answers this screen: fail now so the
+				// panel offers a retry instead of waiting for the deadline.
+				s.mu.Lock()
+				if op.snapshot.Status == "running" {
+					op.snapshot.Status = "failed"
+				}
+				s.mu.Unlock()
+				return true
+			}
+		}
 		rejections := 0
 		if plan.codeRejected != "" {
 			rejections = strings.Count(plain, plan.codeRejected)
@@ -740,7 +768,7 @@ func (s *Service) observeHiddenLogin(ctx context.Context, terminal guidedAuthTer
 		return false
 	}
 	op.polls++
-	if op.polls%signInPollTicks != 0 || !s.signInConfirmedWhileRunning(ctx, op.snapshot.AgentID) {
+	if op.polls%signInPollTicks != 0 || !s.signInConfirmedWhileRunning(ctx, op) {
 		return false
 	}
 	s.mu.Lock()
@@ -848,9 +876,14 @@ func (s *Service) restartWhenSignedOut(ctx context.Context, terminal guidedAuthT
 		return false
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	state := s.nativeSignInState(probeCtx, op.snapshot.AgentID)
+	var signedIn bool
+	if op.accountSignedIn != nil {
+		signedIn = op.accountSignedIn(probeCtx)
+	} else {
+		signedIn = nativeSignInFound(s.nativeSignInState(probeCtx, op.snapshot.AgentID))
+	}
 	cancel()
-	if nativeSignInFound(state) {
+	if signedIn {
 		op.restartAt = time.Now().Add(restartCheckDelay)
 		return false
 	}
@@ -861,8 +894,8 @@ func (s *Service) restartWhenSignedOut(ctx context.Context, terminal guidedAuthT
 	cancelCleanup()
 	var apiError *apierr.Error
 	if err == nil || (errors.As(err, &apiError) && apiError.Kind == apierr.KindNotFound) {
-		plan := planByAgentID[op.snapshot.AgentID]
-		plan.hiddenTerminal = true
+		// The plan the login started with: an account login restarts in its folder.
+		plan := op.plan
 		var result StartResult
 		if result, err = s.startReserved(ctx, plan); err == nil {
 			s.mu.Lock()
@@ -891,8 +924,13 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 
 // signInConfirmedWhileRunning probes a CLI that stays open after signing in.
 // The cheap probe runs first; only once it passes does the full check run,
-// which withholds AO's saved key so the key cannot satisfy it.
-func (s *Service) signInConfirmedWhileRunning(ctx context.Context, agentID string) bool {
+// which withholds AO's saved key so the key cannot satisfy it. An account
+// login checks its account folder instead.
+func (s *Service) signInConfirmedWhileRunning(ctx context.Context, op *loginOperation) bool {
+	if op.accountSignedIn != nil {
+		return op.accountSignedIn(ctx)
+	}
+	agentID := op.snapshot.AgentID
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	state := s.nativeSignInState(probeCtx, agentID)
 	cancel()
@@ -1346,9 +1384,7 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 	if agentID == "opencode" || agentID == "opencode-v2" {
 		switch method {
 		case "anthropic_key", "openai_key", "openrouter_key":
-			if agentID == "opencode-v2" {
-				return []string{"auth", "import", "--standalone"}, true, nil
-			}
+			// Saved by saveLoginKey, not a native command.
 			return nil, true, nil
 		}
 	}
@@ -1422,6 +1458,14 @@ func (s *Service) saveLoginKey(ctx context.Context, plan Plan, method, secret, m
 	agentID := plan.AgentID
 	if method == catalogKeyMethod {
 		return true, s.saveCatalogKey(ctx, plan, opts.Provider, secret)
+	}
+	if agentID == "opencode-v2" && !strings.HasPrefix(method, "env_") {
+		// loginArgs admits only OpenCode 2's fixed provider key methods here.
+		harness, err := s.keyHarness(plan)
+		if err != nil {
+			return true, err
+		}
+		return true, saveOpenCodeV2ProviderKey(ctx, harness, strings.TrimSuffix(method, "_key"), secret)
 	}
 	if writer, ok := directKeyWriter(agentID); ok && !strings.HasPrefix(method, "env_") {
 		if err := writer(ctx, method, secret); err != nil {

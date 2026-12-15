@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -34,6 +35,16 @@ func TestProjectEnvMergeAndRedaction(t *testing.T) {
 	}
 	if !errors.Is(redacted, sentinel) {
 		t.Fatalf("redacted error = %v lost its sentinel", redacted)
+	}
+}
+
+// Spawn telemetry treats any FailureCause it finds as real, so a redacted
+// error must not grow the method when the original never had one.
+func TestRedactErrorAddsNoFailureCauseWhenOriginalHadNone(t *testing.T) {
+	redacted := RedactError(errors.New("failed with long-secret"), map[string]string{"TOKEN": "long-secret"})
+	var adapter interface{ FailureCause() string }
+	if errors.As(redacted, &adapter) {
+		t.Fatalf("redacted error %v has FailureCause %q, want none", redacted, adapter.FailureCause())
 	}
 }
 
@@ -180,5 +191,26 @@ func TestLaunchBinaryUnwrapsProviderEnvWrapper(t *testing.T) {
 		if got, ok := launchBinary(tc.argv); !ok || got != tc.want {
 			t.Fatalf("launchBinary(%q) = %q, %v; want %q", tc.argv, got, ok, tc.want)
 		}
+	}
+}
+
+func TestWrapCommandKeepsEnvPrefixInFront(t *testing.T) {
+	wrapper := []string{"ao", "agent-process", "supervise", "--"}
+	for _, tc := range []struct {
+		name string
+		argv []string
+		want []string
+	}{
+		{"plain command", []string{"codex", "--model=x"}, []string{"ao", "agent-process", "supervise", "--", "codex", "--model=x"}},
+		{"env prefix", []string{"env", "A=1", "B={\"k\":\"v w\"}", "opencode", "--prompt=x"}, []string{"env", "A=1", "B={\"k\":\"v w\"}", "ao", "agent-process", "supervise", "--", "opencode", "--prompt=x"}},
+		{"absolute env", []string{"/usr/bin/env", "A=1", "opencode"}, []string{"/usr/bin/env", "A=1", "ao", "agent-process", "supervise", "--", "opencode"}},
+		{"env without command", []string{"env", "A=1"}, []string{"ao", "agent-process", "supervise", "--", "env", "A=1"}},
+		{"empty", nil, []string{"ao", "agent-process", "supervise", "--"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := WrapCommand(wrapper, tc.argv); !slices.Equal(got, tc.want) {
+				t.Fatalf("WrapCommand = %#v, want %#v", got, tc.want)
+			}
+		})
 	}
 }

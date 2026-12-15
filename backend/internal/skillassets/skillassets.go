@@ -16,11 +16,12 @@
 package skillassets
 
 import (
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"embed"
 )
@@ -58,12 +59,40 @@ func Materialize(destDir string) error {
 	return materialize(SkillName, destDir)
 }
 
+const (
+	managedMarkerFile = ".ao-managed"
+	managedSentinel   = "agent-orchestrator: managed using-ao skill"
+)
+
+// InstallManaged writes the using-ao skill into skillsDir, an agent's skills
+// folder, and returns the skill's path. It replaces only a copy that an earlier
+// InstallManaged wrote there.
+func InstallManaged(skillsDir string) (string, error) {
+	skillDir := filepath.Join(skillsDir, SkillName)
+	marker := filepath.Join(skillDir, managedMarkerFile)
+	if info, err := os.Lstat(skillDir); err == nil {
+		owned, _ := os.ReadFile(marker)
+		if !info.IsDir() || !strings.Contains(string(owned), managedSentinel) {
+			return "", errors.Errorf("%s exists and Orchestrator did not install it; move it, then run this again", skillDir)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", errors.Errorf("stat skill dir: %w", err)
+	}
+	if err := Materialize(skillDir); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(marker, []byte(managedSentinel+"\n"), 0o600); err != nil {
+		return "", errors.Errorf("write skill marker: %w", err)
+	}
+	return skillDir, nil
+}
+
 func materialize(name, destDir string) error {
 	if strings.TrimSpace(destDir) == "" {
-		return fmt.Errorf("skillassets.Materialize: destDir is required")
+		return errors.Errorf("skillassets.Materialize: destDir is required")
 	}
 	if err := os.RemoveAll(destDir); err != nil {
-		return fmt.Errorf("clear skill dir %q: %w", destDir, err)
+		return errors.Errorf("clear skill dir %q: %w", destDir, err)
 	}
 	// embed.FS always uses forward-slash paths rooted at the skill name; strip
 	// that prefix and map each entry onto destDir with the platform separator.
@@ -82,10 +111,10 @@ func materialize(name, destDir string) error {
 		}
 		b, err := files.ReadFile(p)
 		if err != nil {
-			return fmt.Errorf("read embedded %q: %w", p, err)
+			return errors.Errorf("read embedded %q: %w", p, err)
 		}
 		if err := os.WriteFile(target, b, 0o600); err != nil {
-			return fmt.Errorf("write %q: %w", target, err)
+			return errors.Errorf("write %q: %w", target, err)
 		}
 		return nil
 	})

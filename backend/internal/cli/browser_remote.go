@@ -41,8 +41,23 @@ type remoteBrowserConfig struct {
 // environment names a remote browser incompletely and the command must fail
 // rather than silently fall back to the desktop bridge.
 func remoteBrowserForward(getenv func(string) string, args []string) (*remoteBrowserConfig, []string, error) {
-	if len(args) == 0 || args[0] != "browser" {
+	lead := 0
+	for lead < len(args) && (args[lead] == "--json" || strings.HasPrefix(args[lead], "--json=")) {
+		lead++
+	}
+	if len(args) == lead || args[lead] != "browser" {
 		return nil, nil, nil
+	}
+	args = append(append([]string{"browser"}, args[:lead]...), args[lead+1:]...)
+	// The remote service has no batch command: AO runs the batch itself and
+	// forwards each step on its own.
+	for _, arg := range args[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			if arg == "batch" {
+				return nil, nil, nil
+			}
+			break
+		}
 	}
 	baseURL := strings.TrimSpace(getenv(envAgentBrowserURL))
 	if baseURL == "" {
@@ -102,7 +117,7 @@ func runRemoteBrowserCommand(ctx context.Context, deps Deps, cfg remoteBrowserCo
 	req.Header.Set("Authorization", "Bearer "+cfg.token)
 	resp, err := remoteBrowserHTTPClient(deps.HTTPClient).Do(req)
 	if err != nil {
-		return fmt.Errorf("remote browser service at %s is unreachable: %w", cfg.baseURL, err)
+		return remoteBrowserUnreachableError{baseURL: cfg.baseURL, err: err}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusUnauthorized {
@@ -134,9 +149,6 @@ func relayRemoteBrowserResponse(deps Deps, out remoteBrowserResponse) error {
 		}
 	}
 	if out.Error != "" {
-		if _, err := fmt.Fprintln(deps.Err, out.Error); err != nil {
-			return err
-		}
 		return errors.New(out.Error)
 	}
 	return nil
@@ -175,6 +187,19 @@ func runGatedRemoteBrowserCommand(ctx context.Context, deps Deps, args []string,
 	}
 	return relayRemoteBrowserResponse(deps, out)
 }
+
+// remoteBrowserUnreachableError means the remote browser service never
+// answered, so callers can tell it from an error the service returned.
+type remoteBrowserUnreachableError struct {
+	baseURL string
+	err     error
+}
+
+func (e remoteBrowserUnreachableError) Error() string {
+	return fmt.Sprintf("remote browser service at %s is unreachable: %v", e.baseURL, e.err)
+}
+
+func (e remoteBrowserUnreachableError) Unwrap() error { return e.err }
 
 // remoteBrowserUploadArgs inlines local files named by the command, mirroring
 // the agent-browser service client contract: an absolute path that exists is

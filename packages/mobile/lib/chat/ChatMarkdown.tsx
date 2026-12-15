@@ -1,6 +1,6 @@
 import { UITextView as Text } from "@bsky.app/react-native-uitextview";
 import * as Clipboard from "expo-clipboard";
-import { createContext, Fragment, isValidElement, lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, Fragment, isValidElement, lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Image, Platform, Pressable, ScrollView, StyleSheet, View, type StyleProp, type TextStyle } from "react-native";
 import { AppSymbol } from "../AppSymbol";
 import { rowDividerWidth } from "../divider";
@@ -22,6 +22,7 @@ import type { ChatExcerpt } from "./types";
 import { sessionLink } from "./automationMessages";
 import { chatFileReference, isBareFileReference } from "./fileLinks";
 import { useFilesNavigation } from "../files/navigation";
+import { sameJson } from "../keepUnchanged";
 
 // The diagram renderer (a WebView and the engine's loader) loads on the first
 // Mermaid fence, so text without one never pulls it in.
@@ -115,7 +116,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 	const selectionColor = textSelectionColors(t).selectionColor;
 	// While a reply streams, an unfinished `**bold` reads as bold rather than as asterisks.
 	const shown = streaming ? repairStreamingInline(text) : text;
-	const blocks = parseBlocks(shown, { relativeImages: Boolean(resolveImage) });
+	const blocks = useStableBlocks(parseBlocks(shown, { relativeImages: Boolean(resolveImage), cache: !streaming }));
 	const openFiles = Boolean(useFilesNavigation());
 	const selectCode = useResponseSelection(selectionSource, onAddSelection);
 	if (continuousSelection) {
@@ -246,12 +247,29 @@ function containsLink(nodes: ReactNode[]): boolean {
 		&& (node.type === MarkdownLink || (Array.isArray(node.props.children) && containsLink(node.props.children))));
 }
 
+/**
+ * The space between blocks is a short blank line, not a full line of prose, so
+ * paragraphs sit as close as they do on the desktop; a heading takes more.
+ *
+ * Each block ends with its own "\n" in its own style, and the gap is a single
+ * empty line in the gap's style. Android applies a line height to every line of
+ * the paragraph it touches, and a paragraph owns the "\n" that ends it: a gap
+ * that also styled that "\n" put two line heights on the block above it, and
+ * which one won followed span order. React Native can only keep that order for
+ * 255 spans, so in a long reply the opening paragraphs measured at the gap's
+ * height but drew at their own, and the reply's end was cut off.
+ */
+function blockGap(block: { kind: string }, index: number, styles: ReturnType<typeof makeStyles>) {
+	return index > 0 ? <Text style={block.kind === "heading" ? styles.headingGap : styles.proseGap}>{"\n"}</Text> : null;
+}
+
 function SelectableProseGroup({ blocks, selectionColor, styles }: { blocks: Array<Extract<MarkdownBlock, { kind: "paragraph" | "heading" }>>; selectionColor: string; styles: ReturnType<typeof makeStyles> }) {
 	const openFiles = Boolean(useFilesNavigation());
 	return <Text selectable uiTextView selectionColor={selectionColor} style={styles.body}>
-		{blocks.map((block, index) => <Text key={index} style={block.kind === "heading" ? headingStyle(block.level, styles) : styles.body}>
-			{index > 0 ? <Text style={block.kind === "heading" ? styles.headingGap : styles.proseGap}>{"\n\n"}</Text> : null}{inline(block.text, styles, true, undefined, openFiles)}
-		</Text>)}
+		{blocks.map((block, index) => <Fragment key={index}>
+			{blockGap(block, index, styles)}
+			<Text style={block.kind === "heading" ? headingStyle(block.level, styles) : styles.body}>{inline(block.text, styles, true, undefined, openFiles)}{index < blocks.length - 1 ? "\n" : ""}</Text>
+		</Fragment>)}
 	</Text>;
 }
 
@@ -268,31 +286,57 @@ function useResponseSelection(source: Omit<ChatExcerpt, "text"> | undefined, onS
 }
 
 /** One native text surface for selecting across a run of response blocks. */
-export function SelectableResponseText({ blocks, source, onSelect }: { blocks: TextRunBlock[]; source?: Omit<ChatExcerpt, "text">; onSelect?: (text: string) => void }) {
+export const SelectableResponseText = memo(function SelectableResponseText({ blocks, source, onSelect }: { blocks: TextRunBlock[]; source?: Omit<ChatExcerpt, "text">; onSelect?: (text: string) => void }) {
 	const t = useTheme();
 	const select = useResponseSelection(source, onSelect);
 	const onLayout = useAndroidResponseSelection(select ?? null);
 	const styles = useThemedStyles(makeStyles);
 	const openFiles = Boolean(useFilesNavigation());
 	const selectionColor = textSelectionColors(t).selectionColor;
-	const text = (value: string) => inline(value, styles, true, undefined, openFiles);
-	// The space between blocks is a short blank line, not a full line of prose,
-	// so paragraphs sit as close as they do on the desktop; a heading takes more.
-	const gap = (block: TextRunBlock, index: number) => index > 0 ? <Text style={block.kind === "heading" ? styles.headingGap : styles.proseGap}>{"\n\n"}</Text> : null;
 	const quoted = blocks.length === 1 && blocks[0].kind === "quote";
 	return <Text selectable uiTextView selectionColor={selectionColor} style={quoted ? styles.quoteText : styles.body} onLayout={onLayout} addToChatEnabled={Boolean(select)} onAddToChat={(event) => select?.(event.nativeEvent.text)}>
-		{blocks.map((block, index) => {
-			if (block.kind === "heading") return <Fragment key={index}>{gap(block, index)}<Text style={headingStyle(block.level, styles)}>{text(block.text)}</Text></Fragment>;
-			if (block.kind === "paragraph") return <Fragment key={index}>{gap(block, index)}<Text>{text(block.text)}</Text></Fragment>;
-			if (block.kind === "quote") return <Fragment key={index}>{gap(block, index)}<Text style={styles.quoteText}>{text(block.text)}</Text></Fragment>;
-			if (block.kind === "list") return <Fragment key={index}>{gap(block, index)}{block.items.map((item, itemIndex) => <Text key={itemIndex} style={item.checked ? styles.taskDone : undefined}>
-				{itemIndex > 0 ? "\n" : ""}{"\u2003".repeat(item.depth)}<Text style={styles.inlineMarker}>{listMarkerText(item)}</Text>{text(item.text)}
-			</Text>)}</Fragment>;
-			if (block.kind === "code") return <Fragment key={index}>{gap(block, index)}<Text style={styles.selectionCode}>{block.language ? `${block.language}\n` : ""}{block.text}</Text></Fragment>;
-			if (block.kind === "image") return <Fragment key={index}>{gap(block, index)}<Text style={styles.imageCaption}>{text(block.alt || block.url)}</Text></Fragment>;
-			return <Fragment key={index}>{gap(block, index)}<Text>────────</Text></Fragment>;
-		})}
+		{blocks.map((block, index) => <ResponseTextBlock key={index} block={block} index={index} last={index === blocks.length - 1} styles={styles} openFiles={openFiles} />)}
 	</Text>;
+}, (before, after) => before.source === after.source && before.onSelect === after.onSelect && sameItems(before.blocks, after.blocks));
+
+/**
+ * One block of a response's text surface. Memoized on the block, which keeps its
+ * identity while its text does (useStableBlocks): a streaming reply re-renders
+ * only the block that grew, not every span of every paragraph above it, each
+ * time the paced text moves on.
+ */
+const ResponseTextBlock = memo(function ResponseTextBlock({ block, index, last, styles, openFiles }: { block: TextRunBlock; index: number; last: boolean; styles: ReturnType<typeof makeStyles>; openFiles: boolean }) {
+	const text = (value: string) => inline(value, styles, true, undefined, openFiles);
+	const gap = blockGap(block, index, styles);
+	const end = last ? "" : "\n";
+	if (block.kind === "heading") return <>{gap}<Text style={headingStyle(block.level, styles)}>{text(block.text)}{end}</Text></>;
+	if (block.kind === "paragraph") return <>{gap}<Text>{text(block.text)}{end}</Text></>;
+	if (block.kind === "quote") return <>{gap}<Text style={styles.quoteText}>{text(block.text)}{end}</Text></>;
+	if (block.kind === "list") return <>{gap}{block.items.map((item, itemIndex) => <Text key={itemIndex} style={item.checked ? styles.taskDone : undefined}>
+		{itemIndex > 0 ? "\n" : ""}{"\u2003".repeat(item.depth)}<Text style={styles.inlineMarker}>{listMarkerText(item)}</Text>{text(item.text)}{itemIndex === block.items.length - 1 ? end : ""}
+	</Text>)}</>;
+	if (block.kind === "code") return <>{gap}<Text style={styles.selectionCode}>{block.language ? `${block.language}\n` : ""}{block.text}{end}</Text></>;
+	if (block.kind === "image") return <>{gap}<Text style={styles.imageCaption}>{text(block.alt || block.url)}{end}</Text></>;
+	return <>{gap}<Text>────────{end}</Text></>;
+});
+
+function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
+	return a.length === b.length && a.every((item, index) => item === b[index]);
+}
+
+/**
+ * The parsed blocks, each one that has not changed since the last parse kept as
+ * the object it was then. A streaming reply is parsed whole at every paced
+ * step; without this every block came back new and every memo below missed.
+ */
+function useStableBlocks(blocks: MarkdownBlock[]): MarkdownBlock[] {
+	const previous = useRef<MarkdownBlock[]>([]);
+	const stable = blocks.map((block, index) => {
+		const before = previous.current[index];
+		return before && sameJson(before, block) ? before : block;
+	});
+	previous.current = stable;
+	return stable;
 }
 
 function SelectableInlineText({ value, selectionColor, style, styles, codeStyle }: { value: string; selectionColor: string; style: StyleProp<TextStyle>; styles: ReturnType<typeof makeStyles>; codeStyle?: StyleProp<TextStyle> }) {
@@ -306,13 +350,13 @@ function SelectableInlineText({ value, selectionColor, style, styles, codeStyle 
 
 let preferredCodeWrap = false;
 
-function MarkdownImage({ alt, url, selectionColor, showCaption = true, resolve }: { alt: string; url: string; selectionColor: string; showCaption?: boolean; resolve?: (url: string) => MarkdownImageSource | undefined }) {
+const MarkdownImage = memo(function MarkdownImage({ alt, url, selectionColor, showCaption = true, resolve }: { alt: string; url: string; selectionColor: string; showCaption?: boolean; resolve?: (url: string) => MarkdownImageSource | undefined }) {
 	const styles = useThemedStyles(makeStyles);
 	const [failed, setFailed] = useState(false);
 	const source = resolve ? resolve(url) : { uri: url };
 	if (failed || !source) return <Text selectable uiTextView selectionColor={selectionColor} style={styles.imageFallback}>Image unavailable: {alt || url}</Text>;
 	return <View style={styles.imageCard}><Image accessibilityLabel={alt || "Conversation image"} accessibilityIgnoresInvertColors source={source.headers ? imageSourceForPlatform(source) : source} resizeMode="contain" onError={() => setFailed(true)} style={styles.image} />{alt && showCaption ? <Text selectable uiTextView selectionColor={selectionColor} style={styles.imageCaption}>{alt}</Text> : null}</View>;
-}
+});
 
 // React Native has no grid layout, so a column's width is estimated from its
 // longest cell and every row uses that width; that keeps columns aligned.
@@ -329,7 +373,7 @@ function tableColumnWidth(cells: string[]): number {
 	return Math.min(TABLE_COLUMN_MAX, Math.max(TABLE_COLUMN_MIN, Math.ceil(chars * TABLE_CHAR_WIDTH) + space.sm * 2));
 }
 
-function MarkdownTable({ headers, align, rows, selectionColor, nestedScroll }: { headers: string[]; align: TableAlign[]; rows: string[][]; selectionColor: string; nestedScroll: boolean }) {
+const MarkdownTable = memo(function MarkdownTable({ headers, align, rows, selectionColor, nestedScroll }: { headers: string[]; align: TableAlign[]; rows: string[][]; selectionColor: string; nestedScroll: boolean }) {
 	const styles = useThemedStyles(makeStyles);
 	const widths = headers.map((header, column) => tableColumnWidth([header, ...rows.map((row) => row[column] ?? "")]));
 	const row = (cells: string[], header: boolean) => headers.map((_, column) => <View key={column} style={[styles.tableCell, column === 0 && styles.tableFirstCell, { width: widths[column], flexGrow: widths[column] }]}>
@@ -341,12 +385,12 @@ function MarkdownTable({ headers, align, rows, selectionColor, nestedScroll }: {
 			{rows.map((cells, index) => <View key={index} style={styles.tableRow}>{row(cells, false)}</View>)}
 		</View>
 	</ScrollView>;
-}
+});
 
 /** How long Copy shows its checkmark before it turns back. */
 const COPIED_MS = 1_400;
 
-function CodeBlock({ text, language, streaming, nestedScroll = false, onAddSelection }: { text: string; language?: string; streaming?: boolean; nestedScroll?: boolean; onAddSelection?: (text: string) => void }) {
+const CodeBlock = memo(function CodeBlock({ text, language, streaming, nestedScroll = false, onAddSelection }: { text: string; language?: string; streaming?: boolean; nestedScroll?: boolean; onAddSelection?: (text: string) => void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("icon");
@@ -394,7 +438,7 @@ function CodeBlock({ text, language, streaming, nestedScroll = false, onAddSelec
 			</ScrollView>
 		</View>
 	);
-}
+});
 
 function MarkdownLink({ url, label, style }: { url: string; label: string; style: StyleProp<TextStyle> }) {
 	const provided = useContext(OpenChatLink);

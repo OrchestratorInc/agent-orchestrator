@@ -3,8 +3,6 @@ package codexappserver
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -18,6 +16,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -83,7 +82,7 @@ func (f *AccountFactory) Open(ctx context.Context, account ports.CodexAccountCon
 	}
 	bin, err := f.resolve(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("resolve Codex binary: %w", err)
+		return nil, errors.Errorf("resolve Codex binary: %w", err)
 	}
 	args := []string{"app-server"}
 	if account.Managed {
@@ -91,7 +90,7 @@ func (f *AccountFactory) Open(ctx context.Context, account ports.CodexAccountCon
 	}
 	proc, err := f.spawn(ctx, bin, account.Home, envSlice(map[string]string{"CODEX_HOME": account.Home}), args)
 	if err != nil {
-		return nil, fmt.Errorf("launch Codex account client: %w", err)
+		return nil, errors.Errorf("launch Codex account client: %w", err)
 	}
 	client := &accountClient{proc: proc, log: f.log, events: make(chan ports.CodexAccountEvent, 16), done: make(chan struct{})}
 	client.conn = newConn(proc.stdin, proc.stdout, f.log, func(context.Context, serverRequest) (any, error) {
@@ -273,7 +272,17 @@ var _ ports.CodexAccountClient = (*accountClient)(nil)
 func (c *accountClient) Read(ctx context.Context, refreshToken bool) (ports.CodexAccountObservation, error) {
 	refresh := refreshToken
 	params := codexproto.GetAccountParams{RefreshToken: &refresh}
-	var response codexproto.GetAccountResponse
+	// The workspace fields are newer than the generated protocol types.
+	var response struct {
+		RequiresOpenaiAuth bool `json:"requiresOpenaiAuth"`
+		Account            *struct {
+			codexproto.Account
+			WorkspaceName *string `json:"workspaceName"`
+		} `json:"account"`
+		WorkspaceRouting *struct {
+			ChatgptAccountID string `json:"chatgptAccountId"`
+		} `json:"workspaceRouting"`
+	}
 	if err := c.conn.request(ctx, codexproto.MethodAccountRead, params, &response); err != nil {
 		if isRevokedOAuthTokenError(err) {
 			return ports.CodexAccountObservation{}, ports.ErrCodexOAuthTokenRevoked
@@ -294,7 +303,23 @@ func (c *accountClient) Read(ctx context.Context, refreshToken bool) (ports.Code
 	case codexproto.AccountTypeApiKey:
 		method = domain.CodexAuthMethodAPIKey
 	}
-	return ports.CodexAccountObservation{Authentication: domain.AgentAuthenticationAuthorized, Method: method, Email: safeCodexAccountEmail(response.Account.Email)}, nil
+	out := ports.CodexAccountObservation{Authentication: domain.AgentAuthenticationAuthorized, Method: method, Email: safeCodexAccountEmail(response.Account.Email)}
+	if method == domain.CodexAuthMethodChatGPT {
+		if response.WorkspaceRouting != nil {
+			out.WorkspaceID = safeCodexText(response.WorkspaceRouting.ChatgptAccountID)
+		}
+		if response.Account.WorkspaceName != nil {
+			out.WorkspaceName = safeCodexText(*response.Account.WorkspaceName)
+		}
+	}
+	return out, nil
+}
+
+func safeCodexText(value string) string {
+	if safe := safeCodexAccountEmail(&value); safe != nil {
+		return *safe
+	}
+	return ""
 }
 
 // Logout asks Codex to own the complete sign-out operation, including OAuth

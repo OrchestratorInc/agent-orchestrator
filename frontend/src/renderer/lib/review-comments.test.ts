@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { noPRDetails } from "./pr-display";
@@ -230,6 +231,56 @@ describe("buildReviewBlocks", () => {
 		});
 
 		expect(block.comments).toEqual([expect.objectContaining({ kind: "comment", author: "maya", body: "Update the docs too.", delivered: false })]);
+	});
+
+	describe("a review bot's walkthrough", () => {
+		const walkthrough = { id: "w1", author: "coderabbitai[bot]", isBot: true, url: `${PR_URL}#issuecomment-9`, createdAt: "2026-06-16T10:30:00Z", body: "## Walkthrough" };
+		const botThread = (id: string, resolved: boolean) => thread(id, "coderabbitai", "Rename this.", { resolved });
+		const walkthroughOf = (block: ReturnType<typeof blockFor>) => block.comments.find((comment) => comment.key === "comment:w1")!;
+
+		it("moves to Resolved once every thread the bot started is resolved", () => {
+			const block = blockFor({ provider: summary({ conversation: [walkthrough], threads: [botThread("t1", true), botThread("t2", true)] }) });
+
+			expect(walkthroughOf(block)).toMatchObject({ kind: "comment", resolved: true });
+			expect(reviewCommentIsOpen(walkthroughOf(block))).toBe(false);
+			expect(block).toMatchObject({ openCount: 0, resolvedCount: 3 });
+		});
+
+		it("stays open while one of the bot's threads is unresolved", () => {
+			const block = blockFor({ provider: summary({ conversation: [walkthrough], threads: [botThread("t1", true), botThread("t2", false)] }) });
+
+			expect(walkthroughOf(block).resolved).toBe(false);
+			expect(block.openCount).toBe(2);
+		});
+
+		it("is not held open by a person's or another bot's unresolved thread", () => {
+			const block = blockFor({
+				provider: summary({
+					conversation: [walkthrough],
+					threads: [botThread("t1", true), thread("t2", "maya", "Why?"), thread("t3", "copilot-pull-request-reviewer", "Nit.")],
+				}),
+			});
+
+			expect(walkthroughOf(block).resolved).toBe(true);
+		});
+
+		it("reads the summary's unresolved links before the PR's threads are loaded", () => {
+			const unresolved = { reviewerId: "coderabbitai[bot]", isBot: true, links: [{ autoInjectReview: false, url: `${PR_URL}#discussion_r1`, body: "Rename this." }] };
+			const reviews = [{ reviewerId: "coderabbitai[bot]", isBot: true, verdict: "commented", submittedAt: "2026-06-16T10:20:00Z", autoInjectReview: false }];
+			const loading = blockFor({ provider: summary({ conversation: [walkthrough], review: { decision: "none", hasUnresolvedHumanComments: false, unresolvedBy: [unresolved], reviews } as unknown as SessionPRSummary["review"] }) });
+			const addressed = blockFor({ provider: summary({ conversation: [walkthrough], review: { decision: "none", hasUnresolvedHumanComments: false, unresolvedBy: [], resolvedBy: [unresolved], reviews } as unknown as SessionPRSummary["review"] }) });
+
+			expect(walkthroughOf(loading).resolved).toBe(false);
+			expect(walkthroughOf(addressed).resolved).toBe(true);
+		});
+
+		it("leaves a person's top-level comment open", () => {
+			const note = { id: "c1", author: "maya", isBot: false, url: `${PR_URL}#issuecomment-1`, createdAt: "2026-06-16T11:00:00Z", body: "Update the docs too." };
+			const block = blockFor({ provider: summary({ conversation: [note], threads: [] }) });
+
+			expect(block.comments[0]).toMatchObject({ kind: "comment", resolved: false });
+			expect(block.openCount).toBe(1);
+		});
 	});
 
 	it("orders the newest review first, its summary before its inline comments down the files", () => {

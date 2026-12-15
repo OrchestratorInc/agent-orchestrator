@@ -1,8 +1,10 @@
-import { Copy, FolderOpen, Globe, SquareTerminal, X } from "@/components/app-icons";
+import { Copy, ExternalLink, FolderOpen, Globe, SquareTerminal, X } from "@/components/app-icons";
 import { useContext } from "react";
 import { useTranslation } from "react-i18next";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
 import type { FilesSource } from "../hooks/useSessionWorkspaceFiles";
+import { filePathBasename } from "../../shared/local-file";
+import { openLocalFileInDefaultApp } from "../lib/open-default-app";
 import type { SessionFileTabState } from "../lib/session-file-tabs";
 import { useUiStore } from "../stores/ui-store";
 import { fileManagerName, terminalName } from "./ArtifactActionsMenu";
@@ -15,7 +17,7 @@ import { Pressable } from "./ui/pressable";
 import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
 
 function basename(path: string): string {
-	return path.split("/").pop() || path;
+	return filePathBasename(path);
 }
 
 export function SessionFileTabs({
@@ -132,15 +134,18 @@ export function useFileTabMenuEntries(file: FileTabMenuTarget | undefined): Menu
 	const openArtifacts = useOpenSessionArtifacts();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const artifact = file?.source?.kind === "artifact";
-	const copyRelative: MenuEntry[] = file
+	const memory = file?.source?.kind === "memory";
+	const local = file?.source?.kind === "local";
+	const copyRelative: MenuEntry[] = file && !local
 		? [{ kind: "item", id: "copy-relative-path", icon: <Copy aria-hidden="true" />, label: t("tabMenu.copyRelativePath"), onSelect: () => copyToClipboard(file.path) }]
 		: [];
-	const pathEntries = useChatPathMenuEntries(file && !artifact ? file.path : undefined, {
+	const pathEntries = useChatPathMenuEntries(file && !artifact && !memory ? file.path : undefined, {
 		scope: file ? { sessionId: file.sessionId, remote: file.remote } : undefined,
 		showUnavailable: true,
 		afterCopy: copyRelative,
 	});
 	if (!file) return [];
+	if (memory) return copyRelative;
 	const { path, source, sessionId, remote } = file;
 	if (artifact) {
 		const showIn = (targetId: "file-manager" | "terminal", name: string) => {
@@ -150,6 +155,7 @@ export function useFileTabMenuEntries(file: FileTabMenuTarget | undefined): Menu
 			});
 		};
 		return [
+			{ kind: "item", id: "open-in-default-app", disabled: remote || !window.ao?.localFile, icon: <ExternalLink aria-hidden="true" />, label: t("chat.path.openDefaultApp"), onSelect: () => { void openLocalFileInDefaultApp({ sessionId, path, root: "artifact" }); } },
 			{ kind: "item", id: "show-in-file-manager", disabled: remote, icon: <FolderOpen aria-hidden="true" />, label: t("artifacts.showIn", { name: fileManagerName() }), onSelect: () => showIn("file-manager", fileManagerName()) },
 			{ kind: "item", id: "show-in-terminal", disabled: remote, icon: <SquareTerminal aria-hidden="true" />, label: t("artifacts.showIn", { name: terminalName() }), onSelect: () => showIn("terminal", terminalName()) },
 			{ kind: "separator", id: "artifact-sep" },

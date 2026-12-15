@@ -59,6 +59,7 @@ import { useToast } from "../../lib/useToast";
 import { NotificationSwipeRow } from "../../lib/NotificationSwipeRow";
 import { MachineIdentity } from "../../lib/MachineIdentity";
 import { machineAppearance } from "../../lib/machineAppearance";
+import { canRestore } from "../../lib/sessionStatus";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundary";
 
@@ -463,6 +464,7 @@ function NotificationsContent() {
 		const session = sessionId ? host?.sessions.find((item) => item.id === sessionId) : undefined;
 		return {
 			terminated: Boolean(session?.isTerminated || session?.status === "terminated"),
+			restorable: session ? canRestore(session) : undefined,
 			// Without the board we cannot tell a terminated session from a live one,
 			// and guessing lands on a screen that cannot resolve it. A machine that
 			// pages its archive has answered once it reports the archive's size,
@@ -615,7 +617,7 @@ function NotificationsContent() {
 									: `${unavailableFeeds.map((feed) => feed.hostName).join(", ")} ${unavailableFeeds.length === 1 ? "is" : "are"} unavailable. Showing activity from the available machines.`}
 							</Text>
 						</View>
-					) : null
+					) : undefined
 				}
 				renderSectionHeader={({ section }) => (
 					section.title
@@ -639,7 +641,7 @@ function NotificationsContent() {
 						<View style={styles.footer}>
 							<ActivityIndicator color={t.accent} />
 						</View>
-					) : null
+					) : undefined
 				}
 				ListEmptyComponent={
 					loading ? (

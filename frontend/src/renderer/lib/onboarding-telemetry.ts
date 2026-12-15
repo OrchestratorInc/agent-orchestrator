@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { components } from "../../api/schema";
-import { onboardingFailureCause, type OnboardingFailureCause } from "../../shared/onboarding-failures";
+import { onboardingFailureCause, onboardingInstallMethod, type OnboardingFailureCause, type OnboardingInstallMethod } from "../../shared/onboarding-failures";
 import { onComposerSent } from "./guided-tour-signals";
 import type { OnboardingStep } from "./onboarding-steps";
 import type {
@@ -448,7 +448,7 @@ export function startOnboardingAction(
 export function finishOnboardingAction(
 	action: OnboardingAction,
 	outcome: OnboardingActionOutcome,
-	options: { target?: string; reason?: OnboardingFailureReason; failureCause?: OnboardingFailureCause; errorCode?: string; attempt?: number; onUnload?: boolean } = {},
+	options: { target?: string; reason?: OnboardingFailureReason; failureCause?: OnboardingFailureCause; installMethod?: OnboardingInstallMethod; errorCode?: string; attempt?: number; onUnload?: boolean } = {},
 ): boolean {
 	const key = actionKey(action, options.target);
 	const watched = errorWatch.get(key);
@@ -458,8 +458,7 @@ export function finishOnboardingAction(
 	// Once per attempt, and only for one started during onboarding: the same
 	// panels outside onboarding (the clone dialog's GitHub sign-in) send nothing.
 	if (errorWatch.delete(key) && outcome === "failed" && options.reason) {
-		if (options.failureCause) captureOnboardingFailureToSentry(action, options.reason, options.target, options.failureCause);
-		else captureOnboardingFailureToSentry(action, options.reason, options.target);
+		captureOnboardingFailureToSentry(action, options.reason, options.target, options.failureCause, options.installMethod);
 	}
 	if (!tracking() || !attempt) return false;
 	pending.delete(key);
@@ -471,6 +470,7 @@ export function finishOnboardingAction(
 		outcome,
 		reason: options.reason,
 		failure_cause: options.failureCause,
+		install_method: options.installMethod,
 		error_code: options.errorCode,
 		duration_ms: Date.now() - attempt.startedAt,
 	});
@@ -517,23 +517,28 @@ void _failureCausesMatch;
 
 /**
  * An install job's end state, as an action outcome. A failed job carries the
- * daemon's closed-list cause (none from a daemon too old to send one).
+ * daemon's closed-list cause (none from a daemon too old to send one). Every
+ * end state carries the method the daemon ran, so successes and failures can
+ * be compared per method (none for a system target such as gh on Windows).
  */
 export function installJobOutcome(
 	status: string | undefined,
 	failureCause?: string,
-): { outcome: OnboardingActionOutcome; reason?: OnboardingFailureReason; failureCause?: OnboardingFailureCause } | null {
+	method?: string,
+): { outcome: OnboardingActionOutcome; reason?: OnboardingFailureReason; failureCause?: OnboardingFailureCause; installMethod?: OnboardingInstallMethod } | null {
+	const installMethod = onboardingInstallMethod(method);
+	const withMethod = installMethod ? { installMethod } : {};
 	switch (status) {
 		case "succeeded":
-			return { outcome: "succeeded" };
+			return { outcome: "succeeded", ...withMethod };
 		case "failed": {
 			const cause = onboardingFailureCause(failureCause);
-			return { outcome: "failed", reason: "install_failed", ...(cause ? { failureCause: cause } : {}) };
+			return { outcome: "failed", reason: "install_failed", ...(cause ? { failureCause: cause } : {}), ...withMethod };
 		}
 		case "interrupted":
-			return { outcome: "failed", reason: "interrupted" };
+			return { outcome: "failed", reason: "interrupted", ...withMethod };
 		case "unsupported":
-			return { outcome: "failed", reason: "unsupported" };
+			return { outcome: "failed", reason: "unsupported", ...withMethod };
 		default:
 			return null;
 	}

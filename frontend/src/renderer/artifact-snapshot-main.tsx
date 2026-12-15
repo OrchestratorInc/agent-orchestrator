@@ -2,7 +2,8 @@
  * The page behind cached artifact previews. Main loads it in a hidden window,
  * hands it one artifact with `start`, polls `state`, and asks `encode` for the
  * WebP once the preview is complete. It draws the same ArtifactThumbnail a card
- * does, in a box the snapshot's size, and nothing else of the app.
+ * does, in a box the snapshot's size (16:9 or 5:4, with the page laid out as that
+ * card lays it out), and nothing else of the app.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
@@ -10,13 +11,15 @@ import { I18nextProvider } from "react-i18next";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 import { ArtifactThumbnail } from "./components/ArtifactThumbnail";
+import { TooltipProvider } from "./components/ui/tooltip";
 import { preloadMarkdownFonts } from "./hooks/useMarkdownFontsReady";
 import { appI18n } from "./i18n";
 import { refreshDaemonStatus } from "./lib/daemon-status";
 import { applyDocumentTheme, applyDocumentThemeStyle } from "./lib/theme";
 import { isThemeStyle, DEFAULT_THEME_STYLE } from "./lib/theme-palettes";
 import type { ArtifactRow } from "./lib/artifacts";
-import { ARTIFACT_SNAPSHOT_HEIGHT, ARTIFACT_SNAPSHOT_WIDTH, type ArtifactSnapshotJob } from "../shared/artifact-snapshot";
+import { isInlineArtifactUrl } from "../shared/agent-page-url";
+import { type ArtifactSnapshotJob, artifactSnapshotDimensions } from "../shared/artifact-snapshot";
 
 type State = "loading" | "ready" | "unavailable" | "error";
 
@@ -79,6 +82,7 @@ async function start(job: ArtifactSnapshotJob): Promise<void> {
 		hostId: job.hostId,
 	};
 	quietMs = /\.pdf$/i.test(job.path) ? QUIET_PDF_MS : QUIET_MS;
+	const { width, height, pageHeight } = artifactSnapshotDimensions(job);
 	const root = document.getElementById("root") as HTMLElement;
 	// Anything that changes the preview, or finishes loading into it, restarts the quiet period.
 	const observer = new MutationObserver(bump);
@@ -90,9 +94,12 @@ async function start(job: ArtifactSnapshotJob): Promise<void> {
 	reactRoot.render(
 		<I18nextProvider i18n={appI18n}>
 			<QueryClientProvider client={queryClient}>
-				<div className="relative overflow-hidden bg-[var(--solid-muted,var(--muted))]" style={{ width: ARTIFACT_SNAPSHOT_WIDTH, height: ARTIFACT_SNAPSHOT_HEIGHT }}>
-					<ArtifactThumbnail row={row} />
-				</div>
+				{/* A thumbnail is inert, but anything it draws may carry a tooltip. */}
+				<TooltipProvider>
+					<div className="relative overflow-hidden bg-[var(--solid-muted,var(--muted))]" style={{ width, height }}>
+						<ArtifactThumbnail pageHeight={pageHeight} row={row} />
+					</div>
+				</TooltipProvider>
 			</QueryClientProvider>
 		</I18nextProvider>,
 	);
@@ -116,7 +123,22 @@ async function encode(png: string, quality: number): Promise<string> {
 void preloadMarkdownFonts();
 // Loads and errors do not bubble, but they do capture; listen once for every artifact.
 for (const type of ["load", "loadeddata", "error"]) document.getElementById("root")?.addEventListener(type, bump, true);
+// A local page's frame here starts its document before it is given its size: the page reads a
+// 0 by 0 window, and one that sizes a canvas from it draws nothing. Loaded once more, now sized,
+// it draws as a card's live frame does; only that load counts.
+const resizedFrames = new WeakSet<Element>();
 document.getElementById("root")?.addEventListener("load", (event) => {
-	if (event.target instanceof HTMLIFrameElement) loadedFrames.add(event.target);
+	const frame = event.target;
+	if (!(frame instanceof HTMLIFrameElement)) return;
+	if (isInlineArtifactUrl(frame.src) && !resizedFrames.has(frame)) {
+		resizedFrames.add(frame);
+		bump();
+		// The size reaches the frame with a painted frame of this page; two later, it has it.
+		requestAnimationFrame(() => requestAnimationFrame(() => {
+			if (frame.isConnected) frame.src = frame.src;
+		}));
+		return;
+	}
+	loadedFrames.add(frame);
 }, true);
 (window as unknown as { __aoSnapshot: unknown }).__aoSnapshot = { start, state, encode, reset };

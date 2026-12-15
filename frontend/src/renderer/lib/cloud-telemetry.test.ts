@@ -20,13 +20,20 @@ import { createCloudSession } from "./cloud-session-create";
 import {
 	clearSignInSource,
 	instrumentCloudClient,
+	noteCheckoutSource,
 	noteCloudSession,
 	noteCloudSignInCompleted,
 	noteSignInSource,
+	noteUpgradeSource,
 	observeCloudSessions,
 	reportCloudOffering,
+	reportFreeCloudCardShown,
 	reportPlanRefusal,
+	reportProjectPlacementBackedOut,
+	reportProjectPlacementChosen,
+	reportProjectPlacementShown,
 	resetCloudTelemetryForTest,
+	takeUpgradeSource,
 } from "./cloud-telemetry";
 import { hashedTelemetryID } from "./telemetry";
 
@@ -240,6 +247,54 @@ describe("cloud funnel telemetry", () => {
 		expect(JSON.stringify(captured.at(-1))).not.toContain("secret-repo");
 	});
 
+	it("says where Plans was opened from only for a visit right after the note, once", () => {
+		expect(takeUpgradeSource(0)).toBe("settings");
+		noteUpgradeSource("free_cloud_used", 0);
+		expect(takeUpgradeSource(5_000)).toBe("free_cloud_used");
+		// Used up: the next visit is the Settings rail's.
+		expect(takeUpgradeSource(5_000)).toBe("settings");
+		noteUpgradeSource("artifact_limit", 0);
+		expect(takeUpgradeSource(11_000)).toBe("settings");
+	});
+
+	it("reports a trial started from the free-hour card, apart from one started on Plans", async () => {
+		const plans = [{ name: "starter", id: "price_1", trialDays: 7 }];
+		let summary = { enabled: true, exempt: false, plan: "free", entitled: false, plans } as Record<string, unknown>;
+		const client = instrumentCloudClient(fakeClient({ getBilling: vi.fn(async () => summary) } as unknown as Partial<CloudCpClient>));
+		await client.getBilling("org-1");
+		noteCheckoutSource("free_cloud_used");
+		await client.createBillingCheckout("org-1", "starter");
+		expect(captured.at(-1)).toMatchObject({ event: "ao.renderer.cloud_checkout_started", properties: { plan: "starter", trial: true, source: "free_cloud_used" } });
+		summary = { enabled: true, exempt: false, plan: "starter", entitled: true, subscriptionStatus: "trialing", plans: [] };
+		await client.getBilling("org-1");
+		expect(events()).toContain("ao.renderer.cloud_trial_started_from_free");
+		expect(captured.find((entry) => entry.event === "ao.renderer.cloud_checkout_completed")?.properties).toMatchObject({ trial: true, source: "free_cloud_used" });
+		expect(captured.find((entry) => entry.event === "ao.renderer.cloud_trial_started_from_free")?.properties).toMatchObject({ plan: "starter", interval: "month" });
+
+		// A Checkout from Plans is not from the free hour.
+		captured.length = 0;
+		summary = { enabled: true, exempt: false, plan: "free", entitled: false, plans } as Record<string, unknown>;
+		await client.createBillingCheckout("org-1", "starter");
+		expect(captured.at(-1)).toMatchObject({ event: "ao.renderer.cloud_checkout_started", properties: { source: "settings" } });
+		summary = { enabled: true, exempt: false, plan: "starter", entitled: true, subscriptionStatus: "trialing", plans: [] };
+		await client.getBilling("org-1");
+		expect(events()).not.toContain("ao.renderer.cloud_trial_started_from_free");
+	});
+
+	it("reports the free-hour card and the placement step with their variant and badge", () => {
+		reportFreeCloudCardShown({ reason: "paused", manager: false, moveHere: true });
+		const context = { variant: "benefit", badge: "free", signedIn: true } as const;
+		reportProjectPlacementShown(context);
+		reportProjectPlacementChosen(context, "cloud");
+		reportProjectPlacementBackedOut({ ...context, variant: "control", badge: "none" });
+		expect(captured).toEqual([
+			{ event: "ao.renderer.cloud_free_card_shown", properties: { reason: "paused", manager: false, move_here: true } },
+			{ event: "ao.renderer.project_placement_shown", properties: { variant: "benefit", badge: "free", signed_in: true } },
+			{ event: "ao.renderer.project_placement_chosen", properties: { variant: "benefit", badge: "free", signed_in: true, placement: "cloud" } },
+			{ event: "ao.renderer.project_placement_backed_out", properties: { variant: "control", badge: "none", signed_in: true } },
+		]);
+	});
+
 	it("splits plan refusals from limits", () => {
 		reportPlanRefusal("PLAN_REQUIRED", true);
 		reportPlanRefusal("WEEKLY_LIMIT_REACHED", false);
@@ -263,6 +318,51 @@ describe("cloud funnel telemetry", () => {
 		await client.getBilling("org-1");
 		expect(events()).toEqual(["ao.renderer.cloud_checkout_started", "ao.renderer.cloud_checkout_completed", "ao.billing.plan_changed"]);
 		expect(captured[1]?.properties).toMatchObject({ plan: "starter" });
+	});
+
+	it("reports a yearly checkout's interval and the trial of the yearly price", async () => {
+		const plans = [{ name: "starter", id: "price_1", trialDays: 7, yearly: { id: "price_1y", unitAmount: 20000, currency: "usd", interval: "year" } }];
+		const client = instrumentCloudClient(fakeClient({
+			getBilling: vi.fn(async () => ({ enabled: true, exempt: false, plan: "free", entitled: false, plans })),
+		} as unknown as Partial<CloudCpClient>));
+		await client.getBilling("org-1");
+		await client.createBillingCheckout("org-1", "starter", { interval: "year" });
+		expect(captured.at(-1)).toMatchObject({ event: "ao.renderer.cloud_checkout_started", properties: { plan: "starter", interval: "year", trial: false } });
+		await client.createBillingCheckout("org-1", "starter");
+		expect(captured.at(-1)).toMatchObject({ event: "ao.renderer.cloud_checkout_started", properties: { plan: "starter", interval: "month", trial: true } });
+	});
+
+	it("reports the completed checkout's billing period: the control plane's, else the Checkout's", async () => {
+		// Other billing events may follow a completion (a plan change), so read the completions alone.
+		const completions = () => captured.filter((entry) => entry.event === "ao.renderer.cloud_checkout_completed").map((entry) => entry.properties);
+		let summary = { enabled: true, exempt: false, plan: "free", entitled: false } as Record<string, unknown>;
+		const client = instrumentCloudClient(fakeClient({ getBilling: vi.fn(async () => summary) } as unknown as Partial<CloudCpClient>));
+		await client.getBilling("org-1");
+		await client.createBillingCheckout("org-1", "starter", { interval: "year" });
+		summary = { enabled: true, exempt: false, plan: "starter", entitled: true, subscriptionStatus: "active", billingInterval: "year" };
+		await client.getBilling("org-1");
+
+		// A control plane that does not report the period: the one the Checkout was opened for.
+		summary = { enabled: true, exempt: false, plan: "free", entitled: false };
+		await client.createBillingCheckout("org-1", "pro", { interval: "year" });
+		summary = { enabled: true, exempt: false, plan: "pro", entitled: true, subscriptionStatus: "active" };
+		await client.getBilling("org-1");
+
+		// The period the subscription ended up on wins (changed in Stripe after a monthly Checkout),
+		// and an unknown one is never sent.
+		await client.createBillingCheckout("org-1", "pro");
+		summary = { enabled: true, exempt: false, plan: "pro", entitled: true, subscriptionStatus: "active", billingInterval: "year" };
+		await client.getBilling("org-1");
+		await client.createBillingCheckout("org-1", "pro");
+		summary = { enabled: true, exempt: false, plan: "pro", entitled: true, subscriptionStatus: "active", billingInterval: "week" };
+		await client.getBilling("org-1");
+
+		expect(completions()).toMatchObject([
+			{ plan: "starter", interval: "year", trial: false },
+			{ plan: "pro", interval: "year" },
+			{ plan: "pro", interval: "year" },
+			{ plan: "pro", interval: "month" },
+		]);
 	});
 
 	it("tells a free trial apart from a paid checkout", async () => {

@@ -1,6 +1,6 @@
 package domain
 
-import "errors"
+import "github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 // ProviderSwitchMaxBootstrapChars is the hard upper bound for the text sent to
 // a target provider during a handoff.
@@ -29,6 +29,15 @@ type ProviderSwitchResult struct {
 	Warnings        []string
 }
 
+// ProviderSwitchState describes the active chat when a switch-and-send succeeds.
+// A duplicate delivery can report a different agent from the one in the request.
+type ProviderSwitchState struct {
+	Harness        AgentHarness `json:"harness"`
+	ConversationID string       `json:"conversationId"`
+	ActiveBranchID string       `json:"activeBranchId,omitempty"`
+	LatestSequence int64        `json:"latestSequence"`
+}
+
 // ProviderSwitchRequest is what a switch to another provider asks for.
 type ProviderSwitchRequest struct {
 	TargetHarness  AgentHarness
@@ -46,9 +55,21 @@ type ProviderSwitchRequest struct {
 	Ultracode         bool
 	AutoCompactWindow string
 	Force             bool
+	// QueueWhenBusy lets a switch sent with a message wait for the agent that is
+	// still working: the message queues, and the switch runs when its turn comes.
+	QueueWhenBusy bool
+	// ResumeTurnID names the usage-limited turn the user is resuming on the target.
+	// That turn failed, so the handoff note would leave its request out; naming it
+	// hands the request over, for the message sent with the switch to carry on with.
+	// It must still be the chat's latest turn. Empty hands over nothing extra.
+	ResumeTurnID string
 	// HandoffNote is the note the target provider starts with. The switch
 	// front door builds it; it is never accepted from a client.
 	HandoffNote string
+	// QueuedTurnID names the queued message this switch runs for. The switch is
+	// refused unless that message is still next in the queue. It is never
+	// accepted from a client.
+	QueuedTurnID string
 }
 
 // ChatProviderSwitch is an internal launch reservation. The source controller
@@ -61,6 +82,10 @@ type ChatProviderSwitch struct {
 	Bootstrap      string
 	// AutoCompactWindow is the auto-compaction the target starts with: Claude Code's window, or OpenCode's "off".
 	AutoCompactWindow string
+	// KeepQueue says the chat's queued messages are waiting on a failed turn's queue
+	// hold, not on the source agent's work, so the start carries them over to the
+	// target instead of settling them as work a stopped controller left behind.
+	KeepQueue bool
 }
 
 // ErrProviderAlreadyActive is the cause of a switch to the agent already running.

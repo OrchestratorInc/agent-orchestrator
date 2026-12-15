@@ -27,6 +27,7 @@ export type ReviewCommentActions = {
 	/**
 	 * Sends every open comment on a PR to the worker agent. `onSent` is called for
 	 * each comment once it is delivered, so a failure partway keeps the ones that landed.
+	 * Only those are marked sent: one a message had no room for stays unsent.
 	 */
 	onSendAll?: (block: ReviewPRBlock, comments: ReviewComment[], onSent: (comment: ReviewComment) => void) => Promise<void>;
 	/** Resolves an inline thread on the provider. */
@@ -175,9 +176,9 @@ function ReviewPRBlockView({
 	} : actions;
 	const listId = useId();
 	const queryClient = useQueryClient();
-	// The SCM observer reads a PR's threads only for PRs it follows; ask once for the rest.
+	// The SCM observer reads a PR's threads only for PRs it follows; ask for the rest.
 	const detailsFailed = usePRDetailsLoad(block.provider, sessionId, hostId, open);
-	// Resetting the one-shot read runs it again.
+	// Resetting the read runs it again, with its retries.
 	const retryDetails = () => {
 		if (block.provider) void queryClient.resetQueries({ queryKey: prDetailsLoadQueryKey(block.provider.url, hostId) });
 	};
@@ -226,7 +227,6 @@ function ReviewPRBlockView({
 		setSendAllError(false);
 		try {
 			await actions.onSendAll(block, batch, (comment) => markSent([comment.sentKey]));
-			markSent(keys);
 		} catch {
 			setSendAllError(true);
 		} finally {
@@ -264,8 +264,8 @@ function ReviewPRBlockView({
 					{/* Holds the chevron's place, so titles line up with the cards that open. */}
 					<span aria-hidden="true" className="size-icon-xs shrink-0" />
 					<span className="flex min-w-0 flex-1 flex-col gap-0.5">
-						<span className="break-words text-sm-md font-semibold leading-snug text-foreground">{block.title}</span>
-						<span className="text-micro tabular-nums text-passive">
+						<span className="break-words text-label font-semibold leading-snug text-foreground">{block.title}</span>
+						<span className="text-caption tabular-nums text-passive">
 							{meta}
 							{detailsFailed ? null : ` · ${t("inspector.review.noComments")}`}
 						</span>
@@ -286,14 +286,14 @@ function ReviewPRBlockView({
 				data-testid="review-pr-row"
 				onClick={() => setOpen((current) => !current)}
 			>
-				{open ? <ChevronDown aria-hidden="true" className="mt-0.5 size-icon-xs shrink-0 text-passive transition-colors group-hover:text-foreground" /> : <ChevronRight aria-hidden="true" className="mt-0.5 size-icon-xs shrink-0 text-passive transition-colors group-hover:text-foreground" />}
+				{open ? <ChevronDown aria-hidden="true" className="mt-[3.65px] size-icon-xs shrink-0 text-passive transition-colors group-hover:text-foreground" /> : <ChevronRight aria-hidden="true" className="mt-[3.65px] size-icon-xs shrink-0 text-passive transition-colors group-hover:text-foreground" />}
 				<span className="flex min-w-0 flex-1 flex-col gap-0.5">
-					<span className="break-words text-sm-md font-semibold leading-snug text-foreground">{block.title}</span>
-					<span className="text-micro tabular-nums text-passive transition-colors group-hover:text-muted-foreground">{meta}</span>
+					<span className="break-words text-label font-semibold leading-snug text-foreground">{block.title}</span>
+					<span className="text-caption tabular-nums text-passive transition-colors group-hover:text-muted-foreground">{meta}</span>
 				</span>
 				{/* Open, the tabs carry the counts; folded, the header says what is waiting. */}
 				{!open ? (
-					<span className={cn("mt-0.5 shrink-0 whitespace-nowrap text-2xs", openComments.length > 0 ? "font-medium text-status-in-review" : "text-passive")}>
+					<span className={cn("mt-0.5 shrink-0 whitespace-nowrap text-caption", openComments.length > 0 ? "font-medium text-status-in-review" : "text-passive")}>
 						{openComments.length > 0 ? t("inspector.review.openCount", { count: openComments.length }) : t("inspector.review.allResolved")}
 					</span>
 				) : null}
@@ -392,7 +392,7 @@ function ReviewersMenu({ actions, block }: { actions: ReviewCommentActions; bloc
 							<ReviewerAvatar reviewer={reviewer} />
 						</span>
 					))}
-					{block.reviewers.length > 4 ? <span className="pl-1 text-micro tabular-nums text-passive">+{block.reviewers.length - 4}</span> : null}
+					{block.reviewers.length > 4 ? <span className="pl-1 text-caption tabular-nums text-passive">+{block.reviewers.length - 4}</span> : null}
 				</Button>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="end" className="w-64">
@@ -410,7 +410,7 @@ function ReviewersMenu({ actions, block }: { actions: ReviewCommentActions; bloc
 						>
 							<ReviewerAvatar reviewer={reviewer} />
 							<span className="min-w-0 truncate">{reviewer.orchestrator ? t("inspector.review.orchestrator") : reviewer.id}</span>
-							<span className={cn("ml-auto inline-flex shrink-0 items-center gap-1.5 text-2xs font-medium", failed.has(rowKey) ? "text-error" : verdictTone[status])}>
+							<span className={cn("ml-auto inline-flex shrink-0 items-center gap-1.5 text-caption font-medium", failed.has(rowKey) ? "text-error" : verdictTone[status])}>
 								{failed.has(rowKey) ? t("inspector.rereviewRequestFailed") : (
 									<>
 										<span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
@@ -570,13 +570,13 @@ function ReviewCommentRow({
 	};
 
 	const where = comment.kind === "summary" && comment.verdict ? (
-		<span className={cn("inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-2xs font-medium", verdictTone[comment.verdict])}>
+		<span className={cn("inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-caption font-medium", verdictTone[comment.verdict])}>
 			<span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
 			{t(verdictKey[comment.verdict])}
 		</span>
 	) : location ? (
-		<span className="inline-flex min-w-0 max-w-full shrink-0 items-center gap-1 rounded-sm bg-muted/70 px-1.5 py-px text-2xs text-foreground/80" title={location}>
-			<FileCode2 aria-hidden="true" className="size-icon-2xs shrink-0" />
+		<span className="inline-flex min-w-0 max-w-full shrink-0 items-center gap-1 rounded-sm bg-muted/70 px-1.5 py-px text-caption text-foreground" title={location}>
+			<FileCode2 aria-hidden="true" className="size-icon-xs shrink-0" />
 			<span className="truncate">{expanded ? location : shortLocation}</span>
 		</span>
 	) : null;
@@ -615,8 +615,9 @@ function ReviewCommentRow({
 
 	return (
 		<div
-			className={cn("group/review-row relative min-w-0 select-none px-3 py-2 text-xs transition-colors", expanded ? "bg-interactive-hover/40" : "cursor-pointer hover:bg-interactive-hover/30")}
+			className={cn("group/review-row relative min-w-0 select-none px-3 py-2 text-xs transition-colors", expanded ? "bg-interactive-hover/40" : "hover:bg-interactive-hover/30")}
 			data-kind={comment.kind}
+			data-pointer-control={expanded ? undefined : ""}
 			data-testid="review-comment"
 			onClick={openFromRow}
 		>
@@ -630,19 +631,19 @@ function ReviewCommentRow({
 					{orchestrator ? <AgentAvatar className="size-4 shrink-0" decorative provider={comment.harness || "reviewer"} /> : <PRAvatar bot={comment.isBot} name={comment.author} size="sm" />}
 					{/* The agent logo says which agent reviewed; its name is on hover. */}
 					<span className="truncate font-medium text-foreground" title={orchestrator && comment.harness ? `${name} · ${agentLabel(comment.harness)}` : undefined}>{name}</span>
-					{!orchestrator && comment.isBot ? <span className="shrink-0 text-micro text-passive">{t("pr.comments.bot")}</span> : null}
-					{comment.resolved ? <span className="shrink-0 text-micro text-success">{t("pr.comments.resolvedTag")}</span> : null}
-					{comment.earlier ? <span className="shrink-0 text-micro text-passive">{t("inspector.review.earlier")}</span> : null}
-					{comment.requestedByAgent ? <span className="min-w-0 truncate text-micro text-passive">{t("inspector.review.requestedByAgent")}</span> : null}
+					{!orchestrator && comment.isBot ? <span className="shrink-0 text-caption text-passive">{t("pr.comments.bot")}</span> : null}
+					{comment.resolved ? <span className="shrink-0 text-caption text-success">{t("pr.comments.resolvedTag")}</span> : null}
+					{comment.earlier ? <span className="shrink-0 text-caption text-passive">{t("inspector.review.earlier")}</span> : null}
+					{comment.requestedByAgent ? <span className="min-w-0 truncate text-caption text-passive">{t("inspector.review.requestedByAgent")}</span> : null}
 				</Pressable>
 				{sent && !expanded ? (
-					<span aria-label={t("pr.comments.sentToAgent")} className="shrink-0 whitespace-nowrap text-micro text-passive" role="status">{t("pr.comments.sentToAgent")}</span>
+					<span aria-label={t("pr.comments.sentToAgent")} className="shrink-0 whitespace-nowrap text-caption text-passive" role="status">{t("pr.comments.sentToAgent")}</span>
 				) : null}
 				{/* The time holds the row's right edge; on hover or focus its actions take its place, so nothing moves. */}
 				<span className={cn("relative flex h-6 shrink-0 items-center justify-end gap-1", menu && "min-w-6")}>
 					{comment.at ? (
 						<span
-							className={cn("text-micro tabular-nums text-passive", menu && !expanded && (menuOpen ? "invisible" : "group-hover/review-row:invisible group-focus-within/review-row:invisible"))}
+							className={cn("text-caption tabular-nums text-passive", menu && !expanded && (menuOpen ? "invisible" : "group-hover/review-row:invisible group-focus-within/review-row:invisible"))}
 							title={comment.at}
 						>
 							{formatTimeCompact(comment.at)}
@@ -662,7 +663,7 @@ function ReviewCommentRow({
 							<span className="flex min-w-0 items-center gap-1.5">
 								<PRAvatar bot={replyItem.isBot} name={replyItem.author} size="sm" />
 								<span className="truncate font-medium text-foreground">{replyItem.author}</span>
-								{replyItem.createdAt ? <span className="text-micro tabular-nums text-passive">{formatTimeCompact(replyItem.createdAt)}</span> : null}
+								{replyItem.createdAt ? <span className="text-caption tabular-nums text-passive">{formatTimeCompact(replyItem.createdAt)}</span> : null}
 							</span>
 							<div className="min-w-0 cursor-text select-text"><PRMarkdown body={replyItem.body} /></div>
 						</div>
@@ -698,9 +699,9 @@ function ReviewCommentRow({
 							submitLabel={t("pr.comments.reply")}
 						/>
 					) : null}
-					{sendState === "error" ? <p className="m-0 text-2xs font-medium text-error" role="status">{t("pr.comments.sendFailed")}</p> : null}
-					{resolveState === "error" ? <p className="m-0 text-2xs font-medium text-error" role="status">{t("pr.comments.resolveFailed")}</p> : null}
-					{rerequestState === "error" ? <p className="m-0 text-2xs font-medium text-error" role="status">{t("inspector.rereviewRequestFailed")}</p> : null}
+					{sendState === "error" ? <p className="m-0 text-caption font-medium text-error" role="status">{t("pr.comments.sendFailed")}</p> : null}
+					{resolveState === "error" ? <p className="m-0 text-caption font-medium text-error" role="status">{t("pr.comments.resolveFailed")}</p> : null}
+					{rerequestState === "error" ? <p className="m-0 text-caption font-medium text-error" role="status">{t("inspector.rereviewRequestFailed")}</p> : null}
 				</div>
 			) : (
 				<div className="flex min-w-0 items-center gap-1.5 pt-0.5 pl-5.5 text-muted-foreground">
@@ -709,7 +710,7 @@ function ReviewCommentRow({
 				</div>
 			)}
 			{!expanded && (sendState === "error" || resolveState === "error" || rerequestState === "error") ? (
-				<p className="m-0 pt-1 pl-5.5 text-2xs font-medium text-error" role="status">
+				<p className="m-0 pt-1 pl-5.5 text-caption font-medium text-error" role="status">
 					{sendState === "error" ? t("pr.comments.sendFailed") : resolveState === "error" ? t("pr.comments.resolveFailed") : t("inspector.rereviewRequestFailed")}
 				</p>
 			) : null}

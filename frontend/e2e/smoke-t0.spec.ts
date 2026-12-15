@@ -171,6 +171,9 @@ test("renderer: board renders all status columns @T0 @BRD", async ({ page }) => 
 
 // #2483 BRD-012.
 test("renderer: route nav home to board to session detail and back @T0 @BRD", async ({ page }) => {
+	await page.addInitScript(() => {
+		window.localStorage.setItem("ao.openOrchestratorOnProjectClick", "false");
+	});
 	// home
 	await page.goto("/");
 	await expect(page.getByText("Jump back right in")).toBeVisible();

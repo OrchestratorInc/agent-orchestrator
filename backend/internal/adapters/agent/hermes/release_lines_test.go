@@ -1,32 +1,44 @@
 package hermes
 
 import (
-	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
+
+func testHermesVersion(majorOffset, minorOffset, patch int) string {
+	latest := qualifiedReleaseLines[len(qualifiedReleaseLines)-1]
+	minor := latest[1] + minorOffset
+	if majorOffset != 0 {
+		minor = minorOffset
+	}
+	return fmt.Sprintf("%d.%d.%d", latest[0]+majorOffset, minor, patch)
+}
 
 func TestNativeReleaseSupportClassifiesLines(t *testing.T) {
 	for line, want := range map[string]releaseSupport{
 		"Hermes Agent v0.21.6": releaseQualified,
-		"Hermes Agent v0.23.5 (2026.9.24) · stable · local a428f534": releaseQualified,
+		"Hermes Agent v" + testHermesVersion(0, 0, 5) + " (2026.9.24) · stable · local a428f534": releaseQualified,
+		"Hermes Agent v1.0.0":  releaseQualified,
+		"Hermes Agent v0.24.0": releaseUnsupported,
 		// The next minor lines on the qualified major: Chat runs them.
-		"Hermes Agent v0.24.0": releaseNewer,
-		"Hermes Agent v0.24.2+17.gabc1234 (2026.9.24) · upstream 9f1e": releaseNewer,
-		"Hermes Agent v0.31.0": releaseNewer,
+		"Hermes Agent v" + testHermesVersion(0, 1, 0):                                              releaseNewer,
+		"Hermes Agent v" + testHermesVersion(0, 1, 2) + "+17.gabc1234 (2026.9.24) · upstream 9f1e": releaseNewer,
+		"Hermes Agent v" + testHermesVersion(0, 8, 0):                                              releaseNewer,
 		// Older lines, a new major and anything that is not a release banner.
-		"Hermes Agent v0.20.9":           releaseUnsupported,
-		"Hermes Agent v1.0.0":            releaseUnsupported,
-		"Hermes Agent v0.24.0-rc1":       releaseUnsupported,
-		"Hermes Agent vunknown":          releaseUnsupported,
-		"Not Hermes Agent v0.24.0":       releaseUnsupported,
-		"Hermes Agent vgit.1a2b3c4":      releaseUnsupported,
-		"Hermes Agent v0.24.0-malicious": releaseUnsupported,
+		"Hermes Agent v0.20.9":                                       releaseUnsupported,
+		"Hermes Agent v" + testHermesVersion(1, 0, 0):                releaseUnsupported,
+		"Hermes Agent v" + testHermesVersion(0, 1, 0) + "-rc1":       releaseUnsupported,
+		"Hermes Agent vunknown":                                      releaseUnsupported,
+		"Not Hermes Agent v" + testHermesVersion(0, 1, 0):            releaseUnsupported,
+		"Hermes Agent vgit.1a2b3c4":                                  releaseUnsupported,
+		"Hermes Agent v" + testHermesVersion(0, 1, 0) + "-malicious": releaseUnsupported,
 	} {
 		if got := nativeReleaseSupport(line); got != want {
 			t.Errorf("nativeReleaseSupport(%q) = %v, want %v", line, got, want)
@@ -41,19 +53,21 @@ func TestNativeReleaseSupportClassifiesLines(t *testing.T) {
 // whose detection reads the screen, still refuses it with a way forward.
 func TestNewerReleaseLineRunsChatButNotTerminal(t *testing.T) {
 	binary := fakeNativeBinary(t)
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'Hermes Agent v0.24.0 (2026.12.1) · stable · local 1a2b3c4d'\n"), 0o755); err != nil {
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'Hermes Agent v"+testHermesVersion(0, 1, 0)+" (2026.12.1) · stable · local 1a2b3c4d'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	version := testHermesVersion(0, 1, 0)
+	latest := qualifiedReleaseLines[len(qualifiedReleaseLines)-1]
 	path, err := New().ResolveBinary(t.Context())
 	if err != nil || path != binary {
-		t.Fatalf("ResolveBinary = %q, %v; want the v0.24 launcher %q", path, err, binary)
+		t.Fatalf("ResolveBinary = %q, %v; want the newer-minor launcher %q", path, err, binary)
 	}
 	_, err = New().GetLaunchCommand(t.Context(), ports.LaunchConfig{DataDir: t.TempDir(), SessionID: "ao-1", WorkspacePath: "/workspace"})
 	if err == nil {
 		t.Fatal("terminal launched a release line whose chrome AO has not checked")
 	}
 	// The log keeps the launcher and its banner; the user gets fixed text.
-	for _, want := range []string{binary, `"Hermes Agent v0.24.0`} {
+	for _, want := range []string{binary, `"Hermes Agent v` + version} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("terminal refusal %q does not mention %q", err, want)
 		}
@@ -62,13 +76,38 @@ func TestNewerReleaseLineRunsChatButNotTerminal(t *testing.T) {
 	if !errors.As(err, &refused) {
 		t.Fatalf("terminal refusal %v is not a LaunchRefusedError", err)
 	}
-	for _, want := range []string{"newer than the Hermes versions", "v0.21, v0.22, v0.23", "Use Chat for this session", "install a v0.23 release"} {
+	for _, want := range []string{"newer than the Hermes versions", qualifiedLinesText(), "Use Chat for this session", fmt.Sprintf("install a v%d.%d release", latest[0], latest[1])} {
 		if !strings.Contains(refused.Message, want) {
 			t.Errorf("user message %q does not mention %q", refused.Message, want)
 		}
 	}
-	if strings.Contains(refused.Message, binary) || strings.Contains(refused.Message, "v0.24.0") {
+	if strings.Contains(refused.Message, binary) || strings.Contains(refused.Message, "v"+version) {
 		t.Errorf("user message %q carries the path or command output", refused.Message)
+	}
+}
+
+func TestNewerReleaseLineRefusesTerminalRestore(t *testing.T) {
+	binary := fakeNativeBinary(t)
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'Hermes Agent v"+testHermesVersion(0, 1, 0)+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data, home := t.TempDir(), t.TempDir()
+	dir := sessionDir(data, "ao-1")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{"native-home": home, "native-title": "ao-ao-1-abc"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeNativeState(t, home, "20261020_native", "ao-ao-1-abc")
+	cmd, ok, err := New().GetRestoreCommand(t.Context(), ports.RestoreConfig{
+		DataDir: data, Session: ports.SessionRef{ID: "ao-1", WorkspacePath: "/workspace"},
+	})
+	var refused *ports.LaunchRefusedError
+	if ok || len(cmd) != 0 || !errors.As(err, &refused) {
+		t.Fatalf("restore cmd=%v, ok=%v, err=%v; want typed terminal refusal", cmd, ok, err)
 	}
 }
 
@@ -76,7 +115,7 @@ func TestNewerReleaseLineRunsChatButNotTerminal(t *testing.T) {
 // sessions onto it, whichever comes first in the search order.
 func TestQualifiedLauncherWinsOverNewerLine(t *testing.T) {
 	newer := fakeNativeBinary(t)
-	if err := os.WriteFile(newer, []byte("#!/bin/sh\necho 'Hermes Agent v0.24.0'\n"), 0o755); err != nil {
+	if err := os.WriteFile(newer, []byte("#!/bin/sh\necho 'Hermes Agent v"+testHermesVersion(0, 1, 0)+"'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	home := filepath.Dir(filepath.Dir(filepath.Dir(newer)))
@@ -84,7 +123,7 @@ func TestQualifiedLauncherWinsOverNewerLine(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(qualified), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(qualified, []byte("#!/bin/sh\necho 'Hermes Agent v0.23.5'\n"), 0o755); err != nil {
+	if err := os.WriteFile(qualified, []byte("#!/bin/sh\necho 'Hermes Agent v"+testHermesVersion(0, 0, 5)+"'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if path, err := New().ResolveBinary(t.Context()); err != nil || path != qualified {
@@ -98,7 +137,7 @@ func TestQualifiedLauncherWinsOverNewerLine(t *testing.T) {
 // A new major is not assumed compatible: it stays present but unverified.
 func TestNewMajorStaysUnverified(t *testing.T) {
 	binary := fakeNativeBinary(t)
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'Hermes Agent v1.0.0'\n"), 0o755); err != nil {
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'Hermes Agent v"+testHermesVersion(1, 0, 0)+"'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if path, err := New().ResolveBinary(t.Context()); path != "" || !errors.Is(err, ports.ErrAgentBinaryIdentityUnknown) {
@@ -107,15 +146,14 @@ func TestNewMajorStaysUnverified(t *testing.T) {
 }
 
 func TestHomebrewKegOnNewerLine(t *testing.T) {
-	launcher := writeHomebrewKeg(t, "hermes-agent", "0.24.0", "0.24.0", "Hermes Agent vunknown (2026.12.1)")
+	launcher := writeHomebrewKeg(t, "hermes-agent", testHermesVersion(0, 1, 0), testHermesVersion(0, 1, 0), "Hermes Agent vunknown (2026.12.1)")
 	support, reason, _ := probeNativeVersion(t.Context(), launcher)
 	if support != releaseNewer || !strings.Contains(reason, "newer than the qualified ones") {
-		t.Fatalf("Homebrew 0.24.0 keg: support=%v reason=%q; want releaseNewer", support, reason)
+		t.Fatalf("Homebrew "+testHermesVersion(0, 1, 0)+" keg: support=%v reason=%q; want releaseNewer", support, reason)
 	}
 }
 
-// A clean checkout tagged both v0.20.9 and v0.24.0 at HEAD is on the newer
-// line: the older, unsupported tag sorts first and must not hide it.
+// An unsupported older tag must not hide a newer-minor tag at the same HEAD.
 func TestSourceCheckoutPrefersNewerTagOverUnsupported(t *testing.T) {
 	root := t.TempDir()
 	git := func(args ...string) string {
@@ -131,7 +169,7 @@ func TestSourceCheckoutPrefersNewerTagOverUnsupported(t *testing.T) {
 	git("init", "-q", "-b", "main")
 	git("commit", "-q", "--allow-empty", "-m", "release")
 	git("tag", "v0.20.9")
-	git("tag", "v0.24.0")
+	git("tag", "v"+testHermesVersion(0, 1, 0))
 	launcher := filepath.Join(root, ".hermes", "bin", "hermes")
 	if err := os.MkdirAll(filepath.Dir(launcher), 0o700); err != nil {
 		t.Fatal(err)
@@ -141,8 +179,8 @@ func TestSourceCheckoutPrefersNewerTagOverUnsupported(t *testing.T) {
 	}
 	head := git("rev-parse", "HEAD")
 	banner := "Hermes Agent vgit." + head[:7] + " (2026.12.1) · stable · local " + head[:12]
-	if got := SourceReleaseTag(t.Context(), launcher, banner); got != "v0.24.0" {
-		t.Fatalf("SourceReleaseTag = %q, want v0.24.0", got)
+	if got := SourceReleaseTag(t.Context(), launcher, banner); got != "v"+testHermesVersion(0, 1, 0) {
+		t.Fatalf("SourceReleaseTag = %q, want v"+testHermesVersion(0, 1, 0), got)
 	}
 	if got := sourceCheckoutSupport(t.Context(), launcher, banner); got != releaseNewer {
 		t.Fatalf("sourceCheckoutSupport = %v, want releaseNewer", got)
@@ -164,7 +202,7 @@ func TestNewerReleaseLineProbeIsRemembered(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(launcher), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\necho probe >> '" + count + "'\necho 'Hermes Agent v0.24.0'\n"
+	script := "#!/bin/sh\necho probe >> '" + count + "'\necho 'Hermes Agent v" + testHermesVersion(0, 1, 0) + "'\n"
 	if err := os.WriteFile(launcher, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +231,7 @@ func TestCheckTerminalLaunch(t *testing.T) {
 	if err := New().CheckTerminalLaunch(t.Context()); err != nil {
 		t.Fatalf("qualified launcher: %v", err)
 	}
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'Hermes Agent v0.24.0'\n"), 0o755); err != nil {
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'Hermes Agent v"+testHermesVersion(0, 1, 0)+"'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	var refused *ports.LaunchRefusedError
@@ -228,7 +266,7 @@ func writeSecondLauncher(t *testing.T, first, script string) string {
 // terminal must not tell the user to install the release they may have.
 func TestUnreadableLauncherIsNotPassedOverForNewerLine(t *testing.T) {
 	newer := fakeNativeBinary(t)
-	if err := os.WriteFile(newer, []byte("#!/bin/sh\necho 'Hermes Agent v0.24.0'\n"), 0o755); err != nil {
+	if err := os.WriteFile(newer, []byte("#!/bin/sh\necho 'Hermes Agent v"+testHermesVersion(0, 1, 0)+"'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeSecondLauncher(t, newer, "#!/bin/sh\necho 'Traceback (most recent call last):' >&2\nexit 1\n")
@@ -244,7 +282,7 @@ func TestUnreadableLauncherIsNotPassedOverForNewerLine(t *testing.T) {
 // install, so it does not hold Chat back from a newer-line one.
 func TestUnsupportedOlderLineDoesNotHideNewerLine(t *testing.T) {
 	newer := fakeNativeBinary(t)
-	if err := os.WriteFile(newer, []byte("#!/bin/sh\necho 'Hermes Agent v0.24.0'\n"), 0o755); err != nil {
+	if err := os.WriteFile(newer, []byte("#!/bin/sh\necho 'Hermes Agent v"+testHermesVersion(0, 1, 0)+"'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeSecondLauncher(t, newer, "#!/bin/sh\necho 'Hermes Agent v0.20.9'\n")

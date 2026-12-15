@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atTail, followsAfterRest, openingRow, RESUME_SLOP, TAIL_SLOP } from "./timelineScroll";
+import { atTail, beforeOlderRowsMounted, followsAfterRest, nearsOlderHistory, OLDER_LANDING_STALE_MS, openingRow, releaseAfterLanding, RESUME_SLOP, TAIL_SLOP, visibleContentAnchor } from "./timelineScroll";
 
 const metrics = (offset: number) => ({ contentOffset: { x: 0, y: offset }, contentSize: { width: 390, height: 3000 }, layoutMeasurement: { width: 390, height: 800 } });
 
@@ -27,6 +27,93 @@ describe("atTail", () => {
 	});
 });
 
+describe("nearsOlderHistory", () => {
+	// Earlier history loads a few screens before the person reaches the top, so
+	// scrolling up keeps going without a button to press or a wait at the top.
+	it("loads earlier history within four screens of the top", () => {
+		expect(nearsOlderHistory(0, 800)).toBe(true);
+		expect(nearsOlderHistory(3199, 800)).toBe(true);
+		expect(nearsOlderHistory(3200, 800)).toBe(false);
+		expect(nearsOlderHistory(8000, 800)).toBe(false);
+	});
+
+	// iOS's clear header starts the list at a negative offset.
+	it("counts an offset above zero's top as near", () => {
+		expect(nearsOlderHistory(-100, 800)).toBe(true);
+	});
+
+	it("waits for the list to measure", () => {
+		expect(nearsOlderHistory(0, 0)).toBe(false);
+	});
+});
+
+// A release held while a page landed is asked again once the stale window
+// ends, from where the list now is.
+describe("releaseAfterLanding", () => {
+	// It already counted the page's rows: still at the top, so it loads the next page.
+	it("keeps a release that reported the rows where it was", () => {
+		expect(releaseAfterLanding({ height: 57_330, offset: 40 }, 57_330)).toBe(40);
+	});
+	// From before the rows mounted: the list held its place a page below.
+	it("moves a release from before the rows mounted down by what they added", () => {
+		expect(releaseAfterLanding({ height: 12_566, offset: 40 }, 57_330)).toBe(40 + 44_764);
+	});
+	it("does not move a release up when the content shrank", () => {
+		expect(releaseAfterLanding({ height: 12_566, offset: 40 }, 12_000)).toBe(40);
+	});
+});
+
+describe("beforeOlderRowsMounted", () => {
+	const landing = { heights: [12_566, 12_549], offset: 900, at: 1_000 };
+	const viewport = 800;
+	// An event after the rows mounted: the list held its place below them.
+	const mounted = { height: 57_330, offset: 900 + 44_000 };
+
+	// Right after a page lands, an event sent before its rows mounted still
+	// reads the old offset near the top; asking on it chained page after page.
+	it("holds an event that still reports the height from before the page landed", () => {
+		expect(beforeOlderRowsMounted(landing, { height: 12_566, offset: 600 }, viewport, 1_040)).toBe(true);
+	});
+
+	// Android sizes in whole pixels and reports in points: two reports of the
+	// same content can differ by a fraction of a point.
+	it("holds an event whose height differs from before only by rounding", () => {
+		expect(beforeOlderRowsMounted(landing, { height: 12_566.4, offset: 600 }, viewport, 1_040)).toBe(true);
+		expect(beforeOlderRowsMounted(landing, { height: 12_565.2, offset: 600 }, viewport, 1_040)).toBe(true);
+	});
+
+	// The content can resize between the last scroll event and the landing, and
+	// rows still measuring resize it after: a stale event may report any of
+	// those sizes, but its offset is from before the list held its place.
+	it("holds an event whose offset has not moved below the page that landed", () => {
+		expect(beforeOlderRowsMounted(landing, { height: 12_549, offset: 0 }, viewport, 1_040)).toBe(true);
+		expect(beforeOlderRowsMounted(landing, { height: 12_611, offset: 0 }, viewport, 1_040)).toBe(true);
+		expect(beforeOlderRowsMounted(landing, { height: 12_611, offset: 900 + viewport - 1 }, viewport, 1_040)).toBe(true);
+	});
+
+	// A fast fling moves the old offset far up before the rows mount; the height
+	// still tells.
+	it("holds an event far above the old offset that reports the old height", () => {
+		expect(beforeOlderRowsMounted({ ...landing, offset: 3_000 }, { height: 12_566, offset: 0 }, viewport, 1_040)).toBe(true);
+	});
+
+	it("passes the first event that reports the page's rows", () => {
+		expect(beforeOlderRowsMounted(landing, mounted, viewport, 1_040)).toBe(false);
+		// Estimated rows can leave the height where it was: the offset tells.
+		expect(beforeOlderRowsMounted(landing, { height: 12_566, offset: 900 + 44_000 }, viewport, 1_040)).toBe(true);
+		expect(beforeOlderRowsMounted(landing, { height: 12_500, offset: 900 + 44_000 }, viewport, 1_040)).toBe(false);
+	});
+
+	// Should the rows not move the list, the person's own scrolling decides again.
+	it("stops holding after a moment", () => {
+		expect(beforeOlderRowsMounted(landing, { height: 12_566, offset: 600 }, viewport, 1_000 + OLDER_LANDING_STALE_MS)).toBe(false);
+	});
+
+	it("passes every event while no page has landed", () => {
+		expect(beforeOlderRowsMounted(undefined, { height: 12_566, offset: 600 }, viewport, 1_040)).toBe(false);
+	});
+});
+
 describe("followsAfterRest", () => {
 	// Android's still momentum after letting go at the end: output moved the end,
 	// not the reader, so it keeps following.
@@ -45,6 +132,25 @@ describe("followsAfterRest", () => {
 		expect(followsAfterRest({ offset: 0, atEnd: false }, 1000, false)).toBe(false);
 		expect(followsAfterRest(undefined, 2200, true)).toBe(true);
 		expect(followsAfterRest(undefined, 2200, false)).toBe(false);
+	});
+});
+
+describe("visibleContentAnchor", () => {
+	// iOS anchored to the list's spacer for rows not drawn yet when a follow
+	// landed in it. Drawing those rows recycled the spacer and moved the offset
+	// back by the spacer's height: a long chat opened part way up its transcript.
+	it("holds nothing in place on iOS while the list follows the newest message", () => {
+		expect(visibleContentAnchor("ios", true)).toBeUndefined();
+	});
+	it("holds what the person reads in place when they have scrolled up", () => {
+		expect(visibleContentAnchor("ios", false)).toEqual({ minIndexForVisible: 0 });
+	});
+	it("keeps Android's anchor either way", () => {
+		expect(visibleContentAnchor("android", true)).toEqual({ minIndexForVisible: 0 });
+		expect(visibleContentAnchor("android", false)).toEqual({ minIndexForVisible: 0 });
+	});
+	it("returns the same anchor each time, so the list's props stay put", () => {
+		expect(visibleContentAnchor("ios", false)).toBe(visibleContentAnchor("android", true));
 	});
 });
 

@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // The storage roots under GEMINI_HOME where the ACP server and the terminal
@@ -15,17 +17,26 @@ const (
 	CLIStorageDir = "antigravity-cli"
 )
 
+// GeminiHomeEnv names agy's folder in a launch's environment. agy itself
+// reads its folder only from its flag, so AO passes this variable as that flag
+// (GeminiDirFlag, or `agy acp --gemini-dir`).
+const GeminiHomeEnv = "GEMINI_HOME"
+
+// FileTokenEnv makes agy keep its sign-in in a file of its folder instead of
+// the OS keyring, so each folder can hold a sign-in of its own.
+const FileTokenEnv = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" //nolint:gosec // a variable name, not a credential
+
 // GeminiHome resolves Antigravity's storage directory (~/.gemini or $GEMINI_HOME).
 func GeminiHome(env map[string]string) (string, error) {
-	if dir := strings.TrimSpace(env["GEMINI_HOME"]); dir != "" {
+	if dir := strings.TrimSpace(env[GeminiHomeEnv]); dir != "" {
 		return dir, nil
 	}
-	if dir := strings.TrimSpace(os.Getenv("GEMINI_HOME")); dir != "" {
+	if dir := strings.TrimSpace(os.Getenv(GeminiHomeEnv)); dir != "" {
 		return dir, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("resolve user home directory: %w", err)
+		return "", errors.Errorf("resolve user home directory: %w", err)
 	}
 	return filepath.Join(home, ".gemini"), nil
 }
@@ -60,36 +71,36 @@ func validConversationID(id string) bool {
 
 func bridgeConversation(srcDir, dstDir, conversationID string) error {
 	if !validConversationID(conversationID) {
-		return fmt.Errorf("invalid Antigravity conversation id %q", conversationID)
+		return errors.Errorf("invalid Antigravity conversation id %q", conversationID)
 	}
 	// The caller must invoke this only after the source process is stopped. Copy
 	// SQLite's database and sidecars together; hardlinks would let later writes
 	// from one interface silently mutate the other interface's database.
 	srcDB := filepath.Join(srcDir, "conversations", conversationID+".db")
 	if _, err := os.Stat(srcDB); err != nil {
-		return fmt.Errorf("find source conversation database %s: %w", conversationID, err)
+		return errors.Errorf("find source conversation database %s: %w", conversationID, err)
 	}
 	for _, suffix := range []string{".db", ".db-wal", ".db-shm", ".meta"} {
 		src := filepath.Join(srcDir, "conversations", conversationID+suffix)
 		dst := filepath.Join(dstDir, "conversations", conversationID+suffix)
 		if err := copyIfPresent(src, dst); err != nil {
-			return fmt.Errorf("bridge conversation file %s: %w", filepath.Base(src), err)
+			return errors.Errorf("bridge conversation file %s: %w", filepath.Base(src), err)
 		}
 	}
 	srcBrain := filepath.Join(srcDir, "brain", conversationID)
 	dstBrain := filepath.Join(dstDir, "brain", conversationID)
 	if info, err := os.Stat(srcBrain); err == nil && info.IsDir() {
 		if err := syncBrainDir(srcBrain, dstBrain); err != nil {
-			return fmt.Errorf("bridge conversation brain %s: %w", conversationID, err)
+			return errors.Errorf("bridge conversation brain %s: %w", conversationID, err)
 		}
 	} else if os.IsNotExist(err) {
 		if err := removeBrainDir(dstBrain); err != nil {
-			return fmt.Errorf("clean destination conversation brain %s: %w", conversationID, err)
+			return errors.Errorf("clean destination conversation brain %s: %w", conversationID, err)
 		}
 	} else if err != nil {
-		return fmt.Errorf("inspect conversation brain %s: %w", conversationID, err)
+		return errors.Errorf("inspect conversation brain %s: %w", conversationID, err)
 	} else {
-		return fmt.Errorf("source conversation brain %s is not a directory", conversationID)
+		return errors.Errorf("source conversation brain %s is not a directory", conversationID)
 	}
 
 	return nil
@@ -108,7 +119,7 @@ func copyIfPresent(src, dst string) error {
 		return err
 	}
 	if !srcInfo.Mode().IsRegular() {
-		return fmt.Errorf("source is not a regular file")
+		return errors.Errorf("source is not a regular file")
 	}
 
 	return copyFile(src, dst)

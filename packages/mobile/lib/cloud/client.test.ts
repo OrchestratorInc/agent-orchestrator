@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { collectPages, createCloudClient } from "./client";
+import { collectPages, createCloudClient, requestOrgId, uploadTimeoutMs } from "./client";
 import { CloudAuthError, CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
 
 type Call = { url: string; init: RequestInit };
@@ -43,6 +43,86 @@ describe("cloud client", () => {
 		expect((calls[0].init.headers as Record<string, string>).Authorization).toBe("Bearer access");
 		expect(calls[0].init.method).toBe("GET");
 		expect(calls[0].init.body).toBeUndefined();
+	});
+
+	it("reads what was shared with the person on the desktop's routes", async () => {
+		const { client, calls } = harness(() => ok({ shared: [], sessions: [] }));
+		await client.listSharedProjects();
+		await client.listSharedProjectSessions("org b", "p/1");
+		await client.listSessionParticipants("org-b", ["s1", "s 2"]);
+		expect(calls.map((call) => call.url)).toEqual([
+			"https://api.example.test/api/cloud/v1/shared/projects",
+			"https://api.example.test/api/cloud/v1/orgs/org%20b/shared/projects/p%2F1/sessions",
+			"https://api.example.test/api/cloud/v1/orgs/org-b/session-participants?sessionId=s1&sessionId=s%202",
+		]);
+	});
+
+	it("shares a session of the person's own on the desktop's routes", async () => {
+		const { client, calls } = harness(() => ok({ entries: [], links: [], candidates: [], entry: {}, link: { id: "l1" } }));
+		await client.getShareAccess("o1", "p 1", "s1");
+		await client.getShareAccess("o1", "p1", undefined);
+		await client.listShareCandidates("o1", "ann b");
+		await client.createShareGrants("o1", "p1", { sessionId: "s1", subjects: [{ email: "ann@example.com" }, { teamId: "t1" }], role: "editor", modeCap: "standard" });
+		await client.updateShareEntry("o1", "p1", "g/1", { role: "viewer", modeCap: "read-only" });
+		await client.createShareLink("o1", "p1", { sessionId: "s1", role: "viewer", accessScope: "anyone", interaction: "view", modeCap: "read-only", expiresInHours: 168 });
+		await client.listShareLinks("o1", "p1");
+		expect(calls.map((call) => `${call.init.method} ${call.url}`)).toEqual([
+			"GET https://api.example.test/api/cloud/v1/orgs/o1/projects/p%201/shares/access?sessionId=s1",
+			"GET https://api.example.test/api/cloud/v1/orgs/o1/projects/p1/shares/access",
+			"GET https://api.example.test/api/cloud/v1/orgs/o1/share-candidates?q=ann%20b",
+			"POST https://api.example.test/api/cloud/v1/orgs/o1/projects/p1/shares/direct",
+			"PATCH https://api.example.test/api/cloud/v1/orgs/o1/projects/p1/shares/access/g%2F1",
+			"POST https://api.example.test/api/cloud/v1/orgs/o1/projects/p1/shares",
+			"GET https://api.example.test/api/cloud/v1/orgs/o1/projects/p1/shares",
+		]);
+		expect(JSON.parse(String(calls[3]!.init.body))).toEqual({ sessionId: "s1", subjects: [{ email: "ann@example.com" }, { teamId: "t1" }], role: "editor", modeCap: "standard" });
+	});
+
+	// A plain revoke, or an older control plane, answers 204; removing who joined says how many grants that changed.
+	it("turns a link off, removing who joined only when asked", async () => {
+		const { client, calls } = harness((call) => (call.init.body ? ok({ removedGrants: 3 }) : new Response(null, { status: 204 })));
+		await expect(client.revokeShareLink("o1", "p1", "l1")).resolves.toEqual({});
+		await expect(client.revokeShareLink("o1", "p1", "l2", true)).resolves.toEqual({ removedGrants: 3 });
+		await expect(client.revokeShareGrant("o1", "p1", "g1")).resolves.toBeUndefined();
+		expect(calls.map((call) => `${call.init.method} ${call.url} ${call.init.body ?? ""}`.trim())).toEqual([
+			"POST https://api.example.test/api/cloud/v1/orgs/o1/projects/p1/shares/l1/revoke",
+			"POST https://api.example.test/api/cloud/v1/orgs/o1/projects/p1/shares/l2/revoke {\"removeJoined\":true}",
+			"POST https://api.example.test/api/cloud/v1/orgs/o1/projects/p1/shares/grants/g1/revoke",
+		]);
+	});
+
+	it("drives a shared session's composer lease, settings and merge requests on the desktop's routes", async () => {
+		const { client, calls } = harness(() => ok({ composer: { holder: null, epoch: 1, waitlist: [], expiresInMs: 0 }, granted: true }));
+		await client.acquireComposer("o", "s");
+		await client.renewComposer("o", "s", 3, true);
+		await client.releaseComposer("o", "s", 3);
+		await client.requestComposerTurn("o", "s");
+		await client.leaveComposerQueue("o", "s");
+		await client.takeOverComposer("o", "s");
+		await client.publishComposerDraft("o", "s", 3, "fix", 2);
+		await client.setSessionChatSettings("o", "s", { model: "m", mode: "read-only" });
+		await client.requestPullRequestMerge("o", "s", 7, "https://github.com/a/b/pull/7");
+		await client.listProjectMergeRequests("o", "p");
+		await client.redeemShareLink({ code: "c" });
+		const base = "https://api.example.test/api/cloud/v1";
+		expect(calls.map((call) => [call.init.method, call.url.replace(base, ""), call.init.body === undefined ? undefined : JSON.parse(String(call.init.body))])).toEqual([
+			["POST", "/orgs/o/sessions/s/composer/acquire", undefined],
+			["POST", "/orgs/o/sessions/s/composer/renew", { epoch: 3, typing: true }],
+			["POST", "/orgs/o/sessions/s/composer/release", { epoch: 3 }],
+			["POST", "/orgs/o/sessions/s/composer/queue", undefined],
+			["DELETE", "/orgs/o/sessions/s/composer/queue", undefined],
+			["POST", "/orgs/o/sessions/s/composer/takeover", undefined],
+			["POST", "/orgs/o/sessions/s/composer/draft", { epoch: 3, text: "fix", cursor: 2 }],
+			["PUT", "/orgs/o/sessions/s/chat-settings", { model: "m", mode: "read-only" }],
+			["POST", "/orgs/o/sessions/s/pull-requests/7/merge-requests", { prUrl: "https://github.com/a/b/pull/7" }],
+			["GET", "/orgs/o/projects/p/merge-requests", undefined],
+			["POST", "/share-links/redeem", { code: "c" }],
+		]);
+	});
+
+	it("names the organization a request was for, so another's refusal is told apart", () => {
+		expect(requestOrgId("https://api.example.test/api/cloud/v1/orgs/org%20b/sessions/s")).toBe("org b");
+		expect(requestOrgId("https://api.example.test/api/cloud/v1/share-links/redeem")).toBeUndefined();
 	});
 
 	it("puts an Idempotency-Key on creates and sends only the given fields", async () => {
@@ -98,6 +178,26 @@ describe("cloud client", () => {
 		expect(calls.map((call) => (call.init.headers as Record<string, string>)["Idempotency-Key"])).toEqual(["msg-1", "msg-1"]);
 	});
 
+	// As the desktop since #10161: Google's token exchange needs agy's client
+	// secret, which only the control plane holds, so it finishes the sign-in.
+	it("asks the control plane to finish agy's Google sign-in and returns the sign-in to save", async () => {
+		const { client, calls } = harness(() => ok({ credentialType: "google_oauth", secret: "{\"token\":{}}" }));
+		const redirectUri = "http://127.0.0.1:51234/oauth-callback";
+		await expect(client.exchangeAgyGoogleSignIn({ code: "the-code", codeVerifier: "v1", redirectUri })).resolves.toBe("{\"token\":{}}");
+		expect(calls[0].url).toBe("https://api.example.test/api/cloud/v1/me/providers/agy/google-sign-in");
+		expect(calls[0].init.method).toBe("POST");
+		expect(JSON.parse(String(calls[0].init.body))).toEqual({ code: "the-code", codeVerifier: "v1", redirectUri });
+	});
+
+	it("refuses an agy sign-in answer with no sign-in in it, and ends with the sign-in", async () => {
+		const { client } = harness(() => ok({ credentialType: "google_oauth", secret: "" }));
+		const input = { code: "c", codeVerifier: "v", redirectUri: "http://127.0.0.1:1/oauth-callback" };
+		await expect(client.exchangeAgyGoogleSignIn(input)).rejects.toMatchObject({ code: "AGY_SIGNIN_EXCHANGE_FAILED" });
+		const cancelled = new AbortController();
+		cancelled.abort();
+		await expect(client.exchangeAgyGoogleSignIn(input, cancelled.signal)).rejects.toMatchObject({ name: "AbortError" });
+	});
+
 	it("surfaces the control plane's error envelope", async () => {
 		const { client } = harness(() => ok({ error: "Unprocessable Entity", code: "agent_provider_required", message: "Connect codex first.", requestId: "req-9" }, 422));
 		const error = await client.createSession("o", { projectId: "p", kind: "worker", harness: "codex", displayName: "x", prompt: "" }).catch((cause: unknown) => cause);
@@ -132,11 +232,11 @@ describe("cloud client", () => {
 		const plan = harness(() => ok({ code: "PLAN_REQUIRED", message: "Choose a plan to use AO Cloud." }, 402));
 		const error = await plan.client.createSession("o", { projectId: "p", kind: "worker", harness: "codex", displayName: "x", prompt: "x" }).catch((cause: unknown) => cause);
 		expect(error).toMatchObject({ status: 402, code: "PLAN_REQUIRED" });
-		expect(plan.onPlanRefused).toHaveBeenCalledExactlyOnceWith(error);
+		expect(plan.onPlanRefused).toHaveBeenCalledExactlyOnceWith(error, "https://api.example.test/api/cloud/v1/orgs/o/sessions");
 
 		const slots = harness(() => ok({ code: "WORKER_SLOTS_FULL", message: "All your plan's running sessions are in use." }, 409));
 		const stream = await slots.client.openEventStream("o", "s", { after: 0, signal: new AbortController().signal }).catch((cause: unknown) => cause);
-		expect(slots.onPlanRefused).toHaveBeenCalledExactlyOnceWith(stream);
+		expect(slots.onPlanRefused).toHaveBeenCalledExactlyOnceWith(stream, expect.stringContaining("/orgs/o/sessions/s/events?"));
 
 		const conflict = harness(() => ok({ code: "conflict", message: "Already archived." }, 409));
 		await conflict.client.resumeSession("o", "s").catch(() => undefined);
@@ -198,5 +298,109 @@ describe("cloud client", () => {
 			b: { items: [3], page: { hasMore: false } },
 		};
 		await expect(collectPages(async (cursor) => pages[cursor ?? "first"])).resolves.toEqual([1, 2, 3]);
+	});
+});
+
+// The answer's body is read inside the deadline too: a server that sends
+// headers and then stalls must not leave a stream open or an upload waiting.
+describe("cloud client deadlines", () => {
+	const stalled = (status: number) => ({ ok: status < 400, status, headers: new Headers(), text: () => new Promise<string>(() => {}) }) as unknown as Response;
+
+	it("gives up on an event stream whose refusal never finishes, as that refusal", async () => {
+		vi.useFakeTimers();
+		try {
+			const { client } = harness(() => stalled(503));
+			let error: unknown = "pending";
+			void client.openEventStream("o", "s", { after: 0, signal: new AbortController().signal }).catch((cause: unknown) => { error = cause; });
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(error).toBeInstanceOf(CloudError);
+			expect(error).toMatchObject({ status: 503 });
+			expect(cloudErrorMessage(error)).toMatch(/failed \(503\)/);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	// The headers already say 401: a body that stalls is only missing detail,
+	// and the person is still told their sign-in ended.
+	it("keeps a 401 an auth error when its body never finishes", async () => {
+		vi.useFakeTimers();
+		try {
+			const { client } = harness(() => stalled(401));
+			const outcomes: unknown[] = [];
+			void client.getMe().catch((cause: unknown) => { outcomes.push(cause); });
+			void client.openEventStream("o", "s", { after: 0, signal: new AbortController().signal }).catch((cause: unknown) => { outcomes.push(cause); });
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(outcomes).toHaveLength(2);
+			for (const error of outcomes) expect(error).toBeInstanceOf(CloudAuthError);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	// Any refusal's status is in its headers: a body that stalls loses only
+	// its detail, not what the refusal was.
+	it("keeps a refusal's status and retry-after when its body never finishes", async () => {
+		vi.useFakeTimers();
+		try {
+			const forbidden = harness(() => stalled(403));
+			const limited = harness(() => ({ ...stalled(429), headers: new Headers({ "retry-after": "30" }) }) as unknown as Response);
+			const outcomes: unknown[] = [];
+			void forbidden.client.listProjects("o").catch((cause: unknown) => { outcomes[0] = cause; });
+			void limited.client.uploadAttachment("o", "s", { name: "a.txt", contentType: "text/plain", bytes: new Uint8Array(1), sha256: "x" } as never).catch((cause: unknown) => { outcomes[1] = cause; });
+			await vi.advanceTimersByTimeAsync(5 * 60_000);
+			expect(outcomes[0]).toMatchObject({ status: 403 });
+			expect(forbidden.onForbidden).toHaveBeenCalledOnce();
+			expect(outcomes[1]).toMatchObject({ status: 429, retryAfterMs: 30_000 });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("still hands back an accepted stream without reading it", async () => {
+		const body = new ReadableStream();
+		const { client } = harness(() => new Response(body, { status: 200 }));
+		const stream = await client.openEventStream("o", "s", { after: 0, signal: new AbortController().signal });
+		expect(stream.body).toBe(body);
+	});
+
+	// A 25 MB file over weak LTE takes minutes: the limit grows with the file,
+	// up to the daemon's 11 minutes, rather than failing it at two.
+	it("gives a large upload as long as a slow link needs", async () => {
+		expect(uploadTimeoutMs(1_000)).toBe(120_000);
+		expect(uploadTimeoutMs(25_000_000)).toBe(560_000);
+		expect(uploadTimeoutMs(500_000_000)).toBe(660_000);
+		vi.useFakeTimers();
+		try {
+			const { client } = harness(() => stalled(200));
+			let error: unknown = "pending";
+			void client.uploadAttachment("o", "s", { name: "big.zip", bytes: new Uint8Array(25_000_000), sha256: "x", contentType: "application/zip" }).catch((cause: unknown) => { error = cause; });
+			await vi.advanceTimersByTimeAsync(121_000);
+			expect(error).toBe("pending");
+			await vi.advanceTimersByTimeAsync(440_000);
+			expect(error).toBeInstanceOf(CloudError);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("gives up on an upload whose answer never finishes", async () => {
+		vi.useFakeTimers();
+		try {
+			const { client } = harness(() => stalled(200));
+			let error: unknown = "pending";
+			void client.uploadAttachment("o", "s", { name: "a.txt", bytes: new Uint8Array([1]), sha256: "x", contentType: "text/plain" }).catch((cause: unknown) => { error = cause; });
+			await vi.advanceTimersByTimeAsync(120_000);
+			expect(error).toBeInstanceOf(CloudError);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("reads an upload's attachment and a refusal's message", async () => {
+		const accepted = harness(() => ok({ attachment: { id: "att1", name: "a.txt" } }, 201));
+		await expect(accepted.client.uploadAttachment("o", "s", { name: "a.txt", bytes: new Uint8Array([1]), sha256: "x", contentType: "text/plain" })).resolves.toMatchObject({ id: "att1" });
+		const refused = harness(() => ok({ code: "too_large", message: "That file is too large." }, 413));
+		await expect(refused.client.uploadAttachment("o", "s", { name: "a.txt", bytes: new Uint8Array([1]), sha256: "x", contentType: "text/plain" })).rejects.toMatchObject({ status: 413, message: "That file is too large." });
 	});
 });

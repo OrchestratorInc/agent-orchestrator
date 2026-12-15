@@ -46,7 +46,9 @@ describe("remote conversation tail", () => {
 		expect(remoteConversationFloor(undone)).toBe(1);
 		// A second undo from another client allocates no sequence, so its tail is empty.
 		const tail = page(undone.turns.slice(2), [], { latestSequence: 3, oldestSequence: 2 });
-		expect(mergeRemoteConversationTail(undone, tail, 1)?.items.map((item) => item.id)).toEqual(["m1"]);
+		expect(mergeRemoteConversationTail(undone, tail, 1)).toBeUndefined();
+		const reported = page([{ ...undone.turns[1], rolledBack: true }], [], { latestSequence: 3, oldestSequence: 2 });
+		expect(mergeRemoteConversationTail(undone, reported, 1)).toBeUndefined();
 	});
 
 	it("replaces the rows above the floor and keeps the rows below it", () => {
@@ -59,15 +61,26 @@ describe("remote conversation tail", () => {
 		expect(merged).toMatchObject({ oldestSequence: 1, hasMoreBefore: true, latestSequence: 7 });
 	});
 
-	it("refuses a tail when a turn changed, history was taken back, the branch moved or rows are missing", () => {
-		const settled = page([turn("t2", "completed")], [message("m2", "t2", 4)]);
-		expect(mergeRemoteConversationTail(prior, settled, 3)).toBeUndefined();
-		const started = page([turn("t2", "running"), turn("t3", "queued")], [message("m2", "t2", 4)]);
-		expect(mergeRemoteConversationTail(prior, started, 3)).toBeUndefined();
-		const undone = page([turn("t2", "running", { rolledBack: true })], []);
+	it("merges a tail when a turn above the floor settles or a new turn starts", () => {
+		const settled = page([turn("t2", "completed")], [message("m2", "t2", 4), tool("a2", "t2", 5, "completed"), message("r2", "t2", 6, "done")], { controller: { state: "ready" }, oldestSequence: 4 });
+		const mergedSettled = mergeRemoteConversationTail(prior, settled, 3)!;
+		expect(mergedSettled.controller.state).toBe("ready");
+		expect(mergedSettled.turns.map((entry) => `${entry.id}:${entry.state}`)).toEqual(["t1:completed", "t2:completed"]);
+		expect(mergedSettled.items.find((item) => item.id === "r2")).toMatchObject({ text: "done" });
+
+		const started = page([turn("t2", "completed"), turn("t3", "queued")], [message("m2", "t2", 4), message("r2", "t2", 6, "done"), message("m3", "t3", 7)], { oldestSequence: 4 });
+		const mergedStarted = mergeRemoteConversationTail(prior, started, 3)!;
+		expect(mergedStarted.turns.map((entry) => `${entry.id}:${entry.state}`)).toEqual(["t1:completed", "t2:completed", "t3:queued"]);
+		expect(mergedStarted.items.map((item) => item.id)).toEqual(["m1", "a1", "r1", "m2", "r2", "m3"]);
+	});
+
+	it("refuses a tail when history was taken back, a kept turn changed, the branch moved or rows are missing", () => {
+		const keptChanged = page([turn("t1", "failed"), turn("t2", "running")], [message("m2", "t2", 4), message("r2", "t2", 6)]);
+		expect(mergeRemoteConversationTail(prior, keptChanged, 3)).toBeUndefined();
+		const undone = page([turn("t2", "running", { rolledBack: true })], [], { latestSequence: 6 });
 		expect(mergeRemoteConversationTail(prior, undone, 3)).toBeUndefined();
-		expect(mergeRemoteConversationTail(prior, page([turn("t2", "running")], [], { activeBranchId: "b2" }), 3)).toBeUndefined();
-		expect(mergeRemoteConversationTail(prior, page([turn("t2", "running")], [], { hasMoreBefore: true }), 3)).toBeUndefined();
+		expect(mergeRemoteConversationTail(prior, page([turn("t2", "running")], [], { activeBranchId: "b2", latestSequence: 6 }), 3)).toBeUndefined();
+		expect(mergeRemoteConversationTail(prior, page([turn("t2", "running")], [], { hasMoreBefore: true, latestSequence: 6 }), 3)).toBeUndefined();
 	});
 
 	it("refuses a tail that brings a new copy of a list kept across turns", () => {
@@ -125,7 +138,7 @@ describe("refreshRemoteConversation", () => {
 		getMock.mockResolvedValueOnce(wire({ afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 4), wireMessage("r2", "t2", 6, "more")] }));
 		await refreshRemoteConversation(client, "s1", "box");
 		expect(getMock).toHaveBeenCalledOnce();
-		expect(getMock.mock.calls[0][1].params.query).toEqual({ afterSequence: 3, limit: 30, outputLimit: 512 });
+		expect(getMock.mock.calls[0][1].params.query).toEqual({ afterSequence: 3, limit: 30, outputLimit: 512, settledThrough: 4, settledDigest: "1-2c1758eba2aef93a" });
 		const live = client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!;
 		expect(live.pages).toHaveLength(2);
 		expect(live.pages[0].items.map((item) => item.id)).toEqual(["m1", "a1", "r1", "m2", "r2"]);
@@ -133,7 +146,7 @@ describe("refreshRemoteConversation", () => {
 
 	it("reads the whole live page when the tail cannot be merged", async () => {
 		getMock
-			.mockResolvedValueOnce(wire({ afterSequence: 3, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }))
+			.mockResolvedValueOnce(wire({ afterSequence: 3, hasMoreBefore: true, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }))
 			.mockResolvedValueOnce(wire({ oldestSequence: 4, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }));
 		await refreshRemoteConversation(client, "s1", "box");
 		expect(getMock).toHaveBeenCalledTimes(2);
@@ -266,5 +279,17 @@ describe("refreshRemoteConversation", () => {
 		getMock.mockResolvedValueOnce(wire({ oldestSequence: 4, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }));
 		await refreshRemoteConversation(client, "s1", "box");
 		expect(getMock).toHaveBeenCalledOnce();
+	});
+
+	it("skips applying a fallback page if the cached branch changed while the read was in flight", async () => {
+		const branchB = page([turn("t9", "completed")], [message("mb", "t9", 1)], { activeBranchId: "b2" });
+		getMock
+			.mockResolvedValueOnce(wire({ afterSequence: 3, hasMoreBefore: true, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }))
+			.mockImplementationOnce(async () => {
+				client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [branchB], pageParams: [undefined] });
+				return wire({ activeBranchId: "b1", oldestSequence: 1, latestSequence: 6, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] });
+			});
+		await refreshRemoteConversation(client, "s1", "box");
+		expect(client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!.pages[0].activeBranchId).toBe("b2");
 	});
 });

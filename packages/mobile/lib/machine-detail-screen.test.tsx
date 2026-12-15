@@ -14,16 +14,20 @@ const fixtures = vi.hoisted(() => ({
 	configForHost: vi.fn((_id: string): unknown => null),
 	ping: vi.fn(async (_config: unknown) => {}),
 	phoneOffline: false,
+	routeId: "a",
+	routeKey: undefined as string | undefined,
 	forget: vi.fn(),
 	alert: vi.fn(),
 	push: vi.fn(),
 	back: vi.fn(),
+	setParams: vi.fn(),
+	followHostId: vi.fn((held: { id: string }, _stored: readonly { id: string }[]): string | null => held.id),
 	setSheetOptions: vi.fn(),
 	setPageOptions: vi.fn(),
 	focused: { current: true },
 	copy: vi.fn(async () => true),
 	platform: { OS: "android", Version: 34 },
-	hostStates: [] as { hostId: string; connection: "closed" | "connecting" | "open"; loading: boolean; config: ServerConfig | null }[],
+	hostStates: [] as { hostId: string; reach: { phase: "unknown" | "connecting" | "connected" | "offline"; attempting: boolean }; connection: "closed" | "connecting" | "open"; loading: boolean; config: ServerConfig | null }[],
 	haptics: { select: vi.fn(), error: vi.fn(), warning: vi.fn(), success: vi.fn() },
 	theme: { accent: "accent", bgBase: "base", bgElevated: "card", green: "green", red: "red", textPrimary: "ink", textSecondary: "gray", textTertiary: "dim" },
 }));
@@ -39,7 +43,7 @@ vi.mock("./headerPill", async () => {
 vi.mock("expo-router", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
-	const router = { push: fixtures.push, back: fixtures.back, canGoBack: () => true, replace: vi.fn() };
+	const router = { push: fixtures.push, back: fixtures.back, canGoBack: () => true, replace: vi.fn(), setParams: fixtures.setParams };
 	const navigation = { setOptions: fixtures.setPageOptions, getParent: () => ({ setOptions: fixtures.setSheetOptions }), isFocused: () => fixtures.focused.current };
 	return {
 		Stack: {
@@ -47,7 +51,7 @@ vi.mock("expo-router", async () => {
 			Toolbar: Object.assign(host("StackToolbar"), { Button: host("StackToolbarButton") }),
 		},
 		useFocusEffect: (effect: () => void) => React.useEffect(effect, [effect]),
-		useLocalSearchParams: () => ({ id: "a" }),
+		useLocalSearchParams: () => ({ id: fixtures.routeId, key: fixtures.routeKey }),
 		useNavigation: () => navigation,
 		useRouter: () => router,
 	};
@@ -75,7 +79,7 @@ vi.mock("expo-clipboard", () => ({ setStringAsync: fixtures.copy }));
 vi.mock("./Toast", () => ({ ToastHost: "ToastHost" }));
 vi.mock("./api", () => ({ ApiError: class ApiError extends Error {}, pingServer: fixtures.ping }));
 vi.mock("./environmentActions", () => ({ forgetEnvironmentMachine: fixtures.forget }));
-vi.mock("./hosts", () => ({ activeHost: fixtures.activeHost, loadHosts: fixtures.loadHosts }));
+vi.mock("./hosts", () => ({ activeHost: fixtures.activeHost, followHostId: fixtures.followHostId, loadHosts: fixtures.loadHosts }));
 vi.mock("./store", () => ({
 	useApp: () => ({
 		hostStates: fixtures.hostStates,
@@ -119,9 +123,13 @@ let renderer: ReactTestRenderer | undefined;
 
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-	for (const mock of [fixtures.loadHosts, fixtures.activeHost, fixtures.switchHost, fixtures.reloadConfig, fixtures.reloadHostMetadata, fixtures.refresh, fixtures.refreshHost, fixtures.configForHost, fixtures.ping, fixtures.forget, fixtures.alert, fixtures.push, fixtures.back, fixtures.setSheetOptions, fixtures.setPageOptions, fixtures.copy, ...Object.values(fixtures.haptics)]) mock.mockReset();
+	for (const mock of [fixtures.loadHosts, fixtures.activeHost, fixtures.switchHost, fixtures.reloadConfig, fixtures.reloadHostMetadata, fixtures.refresh, fixtures.refreshHost, fixtures.configForHost, fixtures.ping, fixtures.forget, fixtures.alert, fixtures.push, fixtures.back, fixtures.setParams, fixtures.setSheetOptions, fixtures.setPageOptions, fixtures.copy, ...Object.values(fixtures.haptics)]) mock.mockReset();
 	fixtures.focused.current = true;
 	fixtures.phoneOffline = false;
+	fixtures.routeId = "a";
+	fixtures.routeKey = undefined;
+	fixtures.followHostId.mockReset();
+	fixtures.followHostId.mockImplementation((held: { id: string }) => held.id);
 	fixtures.platform.Version = 34;
 	fixtures.loadHosts.mockResolvedValue([a, b]);
 	fixtures.activeHost.mockResolvedValue(b);
@@ -132,7 +140,7 @@ beforeEach(() => {
 	fixtures.configForHost.mockReturnValue(null);
 	fixtures.ping.mockResolvedValue(undefined);
 	fixtures.reloadHostMetadata.mockResolvedValue(undefined);
-	fixtures.hostStates = [{ hostId: "a", connection: "open", loading: false, config: onTailscale }];
+	fixtures.hostStates = [{ hostId: "a", reach: { phase: "connected" as const, attempting: false }, connection: "open", loading: false, config: onTailscale }];
 	takeEnvironmentNotice();
 	const error = console.error;
 	vi.spyOn(console, "error").mockImplementation((...args) => {
@@ -295,6 +303,82 @@ describe("a machine's page on iOS", () => {
 		expect(fixtures.alert).toHaveBeenLastCalledWith("Couldn't forget machine", "This machine's saved connection couldn't be removed. Try again.");
 		expect(fixtures.back).not.toHaveBeenCalled();
 		expect(takeEnvironmentNotice()).toBeUndefined();
+	});
+
+	// Settings opens a machine with no id yet (carried over from the
+	// single-server config) at a stand-in address; its editor opens there too.
+	it("opens a machine that has no id yet, and edits it at the same address", async () => {
+		fixtures.routeId = "unidentified";
+		fixtures.loadHosts.mockResolvedValue([{ ...a, id: "" }, b]);
+		await open();
+		expect(renderer!.root.findByType("StackScreen" as never).props.options).toEqual({ title: "Studio Mac" });
+		act(() => renderer!.root.findByType("StackToolbarButton" as never).props.onPress());
+		expect(fixtures.push).toHaveBeenCalledWith({ pathname: "/settings/machine/[id]/edit", params: { id: "unidentified" } });
+	});
+
+	// It connects while its page is open and adopts an id (adoptHostIdentity).
+	// Holding the empty one, Forget removed nothing yet said it had, Edit found
+	// no machine, and the status went missing. The page follows it instead.
+	it("follows a machine with no id to the id it adopts while the page is open", async () => {
+		fixtures.routeId = "unidentified";
+		fixtures.loadHosts.mockResolvedValue([{ ...a, id: "" }, b]);
+		fixtures.activeHost.mockResolvedValue({ ...a, id: "" });
+		fixtures.hostStates = [{ hostId: "", reach: { phase: "connecting" as const, attempting: false }, connection: "connecting", loading: true, config: null }];
+		await open();
+		expect(byTestID("environment-forget-")).toBeTruthy();
+
+		fixtures.loadHosts.mockResolvedValue([a, b]);
+		fixtures.activeHost.mockResolvedValue(a);
+		fixtures.followHostId.mockImplementation((held: { id: string }) => held.id === "" ? "a" : held.id);
+		fixtures.hostStates = [{ hostId: "a", reach: { phase: "connected" as const, attempting: false }, connection: "open", loading: false, config: onTailscale }];
+		await act(async () => renderer!.update(<MachineDetailScreen />));
+
+		expect(fixtures.setParams).toHaveBeenCalledWith({ id: "a" });
+		act(() => renderer!.root.findByType("StackToolbarButton" as never).props.onPress());
+		expect(fixtures.push).toHaveBeenCalledWith({ pathname: "/settings/machine/[id]/edit", params: { id: "a" } });
+		fixtures.forget.mockResolvedValue({ remaining: [b], nextDefault: b, wasDefault: true, notice: "Studio Mac forgotten. Dev is now the default." });
+		act(() => byTestID("environment-forget-a").props.onPress());
+		const buttons = fixtures.alert.mock.calls.at(-1)![2];
+		await act(async () => buttons.find((button: { text: string }) => button.text === "Forget").onPress());
+		expect(fixtures.forget).toHaveBeenCalledWith(a, "a");
+	});
+
+	// Two reads overlap (a return to the page and a machine adopting its id):
+	// the older one, reading the list from before the adoption, must not
+	// replace the machine the newer one found with "Machine not found".
+	it("keeps the machine when an older read lands after a newer one", async () => {
+		fixtures.routeId = "unidentified";
+		fixtures.loadHosts.mockResolvedValue([{ ...a, id: "" }, b]);
+		fixtures.hostStates = [{ hostId: "", reach: { phase: "connecting" as const, attempting: false }, connection: "connecting", loading: true, config: null }];
+		await open();
+
+		let finishOlder!: (hosts: Host[]) => void;
+		fixtures.loadHosts.mockReturnValueOnce(new Promise((resolve) => { finishOlder = resolve; }));
+		fixtures.hostStates = [{ hostId: "", reach: { phase: "connected" as const, attempting: false }, connection: "open", loading: false, config: null }, { hostId: "b", reach: { phase: "offline" as const, attempting: false }, connection: "closed", loading: false, config: null }];
+		await act(async () => renderer!.update(<MachineDetailScreen />));
+
+		fixtures.loadHosts.mockResolvedValue([a, b]);
+		fixtures.followHostId.mockImplementation((held: { id: string }) => held.id === "" ? "a" : held.id);
+		fixtures.hostStates = [{ hostId: "a", reach: { phase: "connected" as const, attempting: false }, connection: "open", loading: false, config: onTailscale }];
+		await act(async () => renderer!.update(<MachineDetailScreen />));
+		expect(byTestID("environment-forget-a")).toBeTruthy();
+
+		await act(async () => finishOlder([{ ...a, id: "" }, b]));
+		expect(renderer!.root.findAllByType("EmptyState" as never)).toHaveLength(0);
+		expect(byTestID("environment-forget-a")).toBeTruthy();
+	});
+
+	// Settings was open while the machine adopted an id, so it opened the page
+	// at the stand-in route: the key it sent finds the machine at its new id.
+	it("finds a machine opened by its key after it adopted an id", async () => {
+		fixtures.routeId = "unidentified";
+		fixtures.routeKey = "key-a";
+		fixtures.loadHosts.mockResolvedValue([{ ...a, unidentifiedKey: "key-a" }, b]);
+		fixtures.followHostId.mockImplementation((held: { id: string; unidentifiedKey?: string }) =>
+			held.id !== "" ? held.id : held.unidentifiedKey === "key-a" ? "a" : null);
+		await open();
+		expect(renderer!.root.findAllByType("EmptyState" as never)).toHaveLength(0);
+		expect(byTestID("environment-forget-a")).toBeTruthy();
 	});
 
 	it("says so when the machine is no longer paired", async () => {

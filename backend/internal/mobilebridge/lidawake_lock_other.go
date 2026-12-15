@@ -4,7 +4,8 @@ package mobilebridge
 
 import (
 	"context"
-	"errors"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 func lockWakeSetup(context.Context, string) (func(), error) {

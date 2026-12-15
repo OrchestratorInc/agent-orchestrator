@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { ChatLinkProvider, useChatLinkWorkspaces } from "./ChatMarkdown";
+import { BotEraLook, BubbleReplies, ChatBotIdentity } from "./ChatTimelineItems";
 import { usePlainReferences } from "./WorkerUpdates";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { chatFixtureEmpty } from "../../lib/chat-fixture";
@@ -263,7 +264,7 @@ describe("orchestrator worker updates", () => {
 		expect(screen.queryByText("Terminated an agent")).not.toBeInTheDocument();
 	});
 
-	it("shows the termination of a worker that has already answered", async () => {
+	it("shows the kill of a worker that has already answered once, as its call", async () => {
 		const terminated = { ...spawnRecord("proj-288", "t3", 52), id: "ao-action:session.terminated:proj-288", summary: "Terminated an agent", detail: { action: "session.terminated", operationId: "proj-288:generation:0", targetSessionId: "proj-288" } };
 		renderOrchestrator([
 			automation("t1", 1, "Check usage."), spawnRecord(), startedReply,
@@ -273,7 +274,40 @@ describe("orchestrator worker updates", () => {
 		], vi.fn(), worker({ status: "terminated", isTerminated: true }));
 		expect(screen.queryByTestId("spawned-agent")).not.toBeInTheDocument();
 		await userEvent.click(screen.getAllByRole("button", { name: /^Worked for/ }).at(-1)!);
-		expect(await screen.findByRole("button", { name: /Terminated an agent/ })).toBeInTheDocument();
+		expect(await screen.findByText("Terminated")).toBeInTheDocument();
+		// The daemon's record of the same kill would only repeat the call.
+		expect(screen.queryByText("Terminated an agent")).not.toBeInTheDocument();
+	});
+
+	it("drops the record of a kill when a steer splits the turn between them", async () => {
+		const steer: ConversationActivity = {
+			kind: "activity", id: "steer-1", turnId: "t1", sequence: 11, revision: 0, activityKind: "system", status: "completed",
+			summary: "Steer", createdAt: at(1), detail: { event: "steer", text: "Also tidy up." },
+		};
+		const terminated: ConversationActivity = {
+			kind: "activity", id: "ao-action:session.terminated:proj-300", turnId: "t1", sequence: 12, revision: 0, activityKind: "ao_action",
+			status: "completed", summary: "Terminated an agent", createdAt: at(1),
+			detail: { action: "session.terminated", operationId: "proj-300:generation:0", targetSessionId: "proj-300" },
+		};
+		renderOrchestrator([automation("t1", 1, "Stop the audit."), command("t1", 1, "ao session kill proj-300"), steer, terminated, { ...reply("t1", 1, "Stopped it."), sequence: 13 }]);
+		for (const row of screen.getAllByRole("button", { name: /^Worked for/ })) await userEvent.click(row);
+		expect(await screen.findByText("Terminated")).toBeInTheDocument();
+		expect(screen.queryByText("Terminated an agent")).not.toBeInTheDocument();
+	});
+
+	it("shows a termination no call in the turn made as a bare row, with only its session link", async () => {
+		const terminated: ConversationActivity = {
+			kind: "activity", id: "ao-action:session.terminated:proj-300", turnId: "t1", sequence: 12, revision: 0, activityKind: "ao_action",
+			status: "completed", summary: "Terminated an agent", createdAt: at(1),
+			detail: { action: "session.terminated", operationId: "proj-300:generation:0", targetSessionId: "proj-300", displayName: "Audit usage", harness: "claude-code", href: "ao://sessions/proj/proj-300" },
+		};
+		renderOrchestrator([automation("t1", 1, "Stop the audit."), command("t1", 1, "ao session ls"), terminated, { ...reply("t1", 1, "Stopped it."), sequence: 13 }]);
+		await userEvent.click(screen.getByRole("button", { name: /^Worked for/ }));
+		await userEvent.click(await screen.findByRole("button", { name: /^Ran 1 tool call/ }));
+		const row = await screen.findByRole("button", { name: /^Terminated an agent,/ });
+		expect(row).not.toHaveAttribute("aria-expanded");
+		expect(screen.queryByText("claude-code")).not.toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "Open session" })).toBeInTheDocument();
 	});
 
 	it("keeps a termination of a worker this chat did not spawn, and a failed one", () => {
@@ -359,6 +393,16 @@ describe("orchestrator worker updates", () => {
 		expect(screen.queryByTestId("orchestrator-reply")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: /^Worked for/ })).toBeInTheDocument();
 		expect(screen.getByText("#7054").closest("[data-chat-message-role]")).toHaveAttribute("data-chat-message-role", "assistant");
+	});
+
+	it("opens a subagent's report in an ordinary chat", async () => {
+		renderOrchestrator([
+			report("t1", 1, "[done] [Review](ao://sessions/proj/proj-9)\nTwo bugs."),
+			reply("t1", 2, "Fixed both."),
+		], vi.fn(), [], "worker");
+
+		await userEvent.click(screen.getByRole("button", { name: "1 Agent Report" }));
+		expect(screen.getByTestId("worker-update")).toHaveTextContent("Two bugs");
 	});
 
 	it("keeps an answer that asks the user something as the full reply", () => {
@@ -650,7 +694,14 @@ describe("background turns in the orchestrator chat", () => {
 		expect(screen.queryByTestId("spawned-agent")).not.toBeInTheDocument();
 		expect(screen.queryByText("Spawned an agent")).not.toBeInTheDocument();
 		await userEvent.click(screen.getAllByRole("button", { name: /^Worked for/ })[0]!);
-		expect(await screen.findByText("Spawned an agent")).toBeInTheDocument();
+		// The same row it had under the reply, not the record's name, harness and status.
+		const row = await screen.findByTestId("spawned-agent");
+		expect(within(row).getByRole("link", { name: /Fix CI/ })).toBeInTheDocument();
+		expect(within(row).getByText("Terminated")).toBeInTheDocument();
+		expect(row.tagName).toBe("DIV");
+		expect(row.querySelector("svg.icon-corner-down-right")).not.toBeNull();
+		expect(screen.queryByText("Spawned an agent")).not.toBeInTheDocument();
+		expect(screen.queryByRole("link", { name: "Open session" })).not.toBeInTheDocument();
 	});
 
 	it("keeps an ended worker's row while its turn is still the last", () => {
@@ -1377,9 +1428,169 @@ describe("messages an outside tool relayed", () => {
 		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok BotStop that.");
 	});
 
+	it("keeps the image on a steer it sent", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 0, "List the open PRs."), origin: "human" },
+			{
+				kind: "activity", id: "t1-steer", turnId: "t1", sequence: 12, revision: 0, activityKind: "system", status: "completed", summary: "Look at this.", createdAt: at(1),
+				detail: { event: "steer", text: "Look at this.", origin: "human", senderDisplayName: "Grok Bot", content: [{ type: "image", mimeType: "image/png", data: "eA==" }] },
+			},
+			reply("t1", 2, "Looked."),
+		]);
+
+		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok BotLook at this.");
+		expect(screen.getByAltText("Steered attachment 1")).toBeInTheDocument();
+	});
+
+	it("names the sender of a steered command that has no text prefix", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 0, "List the open PRs."), origin: "human" },
+			{
+				kind: "activity", id: "t1-steer", turnId: "t1", sequence: 12, revision: 0, activityKind: "system", status: "completed", summary: "/compact", createdAt: at(1),
+				detail: { event: "steer", text: "/compact", origin: "automation", senderDisplayName: "Grok Bot" },
+			},
+			reply("t1", 2, "Compacted."),
+		]);
+
+		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok Bot/compact");
+	});
+
+	it("names an agent ao send noted by its harness id, with that agent's logo", () => {
+		renderOrchestrator([automation("t1", 1, "[via codex on Air] Ship it."), reply("t1", 2, "Shipped.")]);
+
+		const message = screen.getByTestId("agent-message");
+		expect(message).toHaveTextContent("Codex on AirShip it.");
+		expect(message.querySelector("img")).not.toBeNull();
+	});
+
+	it("reads the sender name AO stored, with or without the prefix", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 1, "[via ao send on mac-pro] Ship it."), senderDisplayName: "claude-code on mac-pro" },
+			reply("t1", 2, "Shipped."),
+			{ ...automation("t2", 3, "/compact"), origin: "human", senderDisplayName: "ao send on mac-pro" },
+			reply("t2", 4, "Compacted."),
+		]);
+
+		const [named, slash] = screen.getAllByTestId("agent-message");
+		expect(named).toHaveTextContent("Claude Code on mac-proShip it.");
+		expect(slash).toHaveTextContent("Terminal on mac-pro/compact");
+		expect(slash!.querySelector("img")).toBeNull();
+	});
+
+	it("leaves a named AO Cloud automation to its own row", () => {
+		renderOrchestrator([{ ...automation("t1", 1, ask), senderLabel: "Orchestrator", senderDisplayName: "Orchestrator" }, reply("t1", 2, "Ok.")], vi.fn(), [], "worker");
+
+		expect(screen.queryByTestId("agent-message")).not.toBeInTheDocument();
+	});
+
 	it("keeps a message an AO session sent as that session's, whatever its text says", () => {
 		renderOrchestrator([{ ...automation("t1", 1, `[via Grok Bot] ${ask}`), senderSessionId: "proj-404" }, reply("t1", 2, "Ok.")], vi.fn(), [], "worker");
 
 		expect(screen.queryByTestId("agent-message")).not.toBeInTheDocument();
+	});
+});
+
+describe("the V1 → V2 marker", () => {
+	const marker: ConversationActivity = {
+		kind: "activity", id: "ao-orchestrator-v2", sequence: 10, revision: 0, activityKind: "system",
+		status: "completed", summary: "V1 → V2", createdAt: at(5), detail: { event: "orchestrator.v2" },
+	};
+	const items = (): ConversationItem[] => [
+		{ ...automation("t1", 1, "Check usage."), sequence: 1 }, { ...reply("t1", 1, "Usage is fine."), sequence: 3 },
+		marker,
+		{ ...automation("t2", 6, "What next?"), sequence: 11 }, { ...reply("t2", 6, "Shipping the fix."), sequence: 12 },
+	];
+	const renderBotChat = (chat: ConversationItem[]) => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		return render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<ChatBotIdentity.Provider value={{ name: "Juno", face: <span data-testid="bot-face" /> }}>
+						<BubbleReplies.Provider value>
+							<ChatWorkspace snapshot={snapshot(chat, "completed")} sessionRole="orchestrator" />
+						</BubbleReplies.Provider>
+					</ChatBotIdentity.Provider>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+	};
+
+	it("draws the move to Orchestrator V2 as one switch line between the V1 history and what follows", () => {
+		renderOrchestrator(items());
+		const line = screen.getByRole("separator", { name: "Switched to bot" });
+		expect(screen.getAllByRole("separator", { name: /^Switched to/ })).toHaveLength(1);
+		expect(screen.queryByText("V1 → V2")).not.toBeInTheDocument();
+		expect(screen.getByText("Usage is fine.").compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(line.compareDocumentPosition(screen.getByText("Shipping the fix.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it("names the bot, and keeps the bubbles of a bot's chat below the line", () => {
+		renderBotChat(items());
+		const line = screen.getByRole("separator", { name: "Switched to Juno" });
+		expect(within(line).getByTestId("bot-face")).toBeInTheDocument();
+		// The words on the line are the bot's name alone: no "bot", no dot.
+		expect(line).toHaveTextContent(/^Switched to Juno$/);
+		// Above the line the V1 reply keeps its look; below it the reply is a bubble.
+		expect(screen.getByText("Usage is fine.").closest(".chat-bubble")).toBeNull();
+		expect(screen.getByText("Shipping the fix.").closest(".chat-bubble")).not.toBeNull();
+	});
+
+	it("keeps the bot's chat as it was once Orchestrator V2 is off, with a line where it switched back", () => {
+		const back: ConversationActivity = { ...marker, id: "ao-orchestrator-v1", sequence: 20, summary: "V2 → V1", createdAt: at(8), detail: { event: "orchestrator.v1" } };
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<ChatBotIdentity.Provider value={{ name: "Juno", face: <span data-testid="bot-face" /> }}>
+						<BotEraLook.Provider value={{ face: <span data-testid="era-face" />, bubbles: true }}>
+							<ChatWorkspace
+								snapshot={snapshot([...items(), back, { ...automation("t3", 9, "And now?"), sequence: 21 }, { ...reply("t3", 9, "Back to normal."), sequence: 22 }], "completed")}
+								sessionRole="orchestrator"
+							/>
+						</BotEraLook.Provider>
+					</ChatBotIdentity.Provider>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		const toBot = screen.getByRole("separator", { name: "Switched to Juno" });
+		const toOrchestrator = screen.getByRole("separator", { name: "Switched back to Orchestrator" });
+		// Only the stretch between the two lines is the bot's: bubbles there, the orchestrator's look around it.
+		expect(screen.getByText("Usage is fine.").closest(".chat-bubble")).toBeNull();
+		expect(screen.getByText("Shipping the fix.").closest(".chat-bubble")).not.toBeNull();
+		expect(screen.getByText("Back to normal.").closest(".chat-bubble")).toBeNull();
+		expect(toBot.compareDocumentPosition(screen.getByText("Shipping the fix.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.getByText("Shipping the fix.").compareDocumentPosition(toOrchestrator) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(toOrchestrator.compareDocumentPosition(screen.getByText("Back to normal.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it("keeps the V1 look on a turn drawn above the line whose reply came after it", () => {
+		renderBotChat([
+			{ ...automation("t1", 1, "Check usage."), sequence: 1 },
+			marker,
+			{ ...reply("t1", 1, "Usage is fine."), sequence: 11 },
+			{ ...automation("t2", 6, "What next?"), sequence: 12 }, { ...reply("t2", 6, "Shipping the fix."), sequence: 13 },
+		]);
+		const line = screen.getByRole("separator", { name: "Switched to Juno" });
+		expect(screen.getByText("Usage is fine.").compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.getByText("Usage is fine.").closest(".chat-bubble")).toBeNull();
+		expect(screen.getByText("Shipping the fix.").closest(".chat-bubble")).not.toBeNull();
+	});
+
+	it("opens the bot's name on a line only seconds old, once, and not on one stamped ahead of this clock", async () => {
+		const withLine = (line: ConversationActivity) => items().map((item) => (item === marker ? line : item));
+		const reveal = () => screen.getByText("Switched to Juno").closest(".grid");
+		const fresh = { ...marker, id: "v2-fresh", createdAt: new Date(Date.now() - 1000).toISOString() };
+		const first = renderBotChat(withLine(fresh));
+		expect(reveal()).toHaveClass("grid-cols-[0fr]");
+		await waitFor(() => expect(reveal()).toHaveClass("grid-cols-[1fr]"));
+		first.unmount();
+		// Mounted again, as a windowed chat does on scrolling back, it stays open.
+		const again = renderBotChat(withLine(fresh));
+		expect(reveal()).toHaveClass("grid-cols-[1fr]");
+		again.unmount();
+		renderBotChat(withLine({ ...marker, id: "v2-ahead", createdAt: new Date(Date.now() + 60_000).toISOString() }));
+		expect(reveal()).toHaveClass("grid-cols-[1fr]");
 	});
 });

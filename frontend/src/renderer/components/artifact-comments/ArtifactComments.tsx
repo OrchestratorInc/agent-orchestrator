@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { MessageSquare } from "@/components/app-icons";
-import { cn } from "../../lib/utils";
 import { SharedArtifactFrame } from "../SharedArtifactFrame";
 import { mediaPlayback } from "../../lib/media-playback";
-import { Button } from "../ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { PanelMessage } from "../WorkspaceDiffView";
+import { ArtifactCommentsCountButton } from "./ArtifactCommentsCountButton";
 import { ArtifactCommentsMedia } from "./ArtifactCommentsMedia";
 import { ArtifactCommentsPanel, ArtifactCommentsReadOnlyList } from "./ArtifactCommentsPanel";
 import {
@@ -23,8 +20,9 @@ import {
 import type { ArtifactCommentsSendTarget } from "./SendThreadToAgentDialog";
 import { useArtifactComments } from "./useArtifactComments";
 import { useCommentBridge } from "./useCommentBridge";
+import { ARTIFACT_COMMENT_POPOVER_CLASS } from "./artifact-comment-popover";
 
-const POPOVER_CLASS = "absolute top-2 right-2 z-overlay max-h-[calc(100%-1rem)] max-w-[calc(100%-1rem)] rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) transition-[top] duration-150 ease-out motion-reduce:transition-none animate-popover-in";
+const POPOVER_CLASS = `absolute top-2 right-2 z-overlay max-h-[calc(100%-1rem)] max-w-[calc(100%-1rem)] transition-[top] duration-normal ease-out motion-reduce:transition-none ${ARTIFACT_COMMENT_POPOVER_CLASS}`;
 
 /**
  * How a published file takes comments: on elements of a Markdown or HTML
@@ -60,31 +58,14 @@ export function ArtifactCommentsButton({ onToggle, open, slug }: { onToggle: () 
 	const { openCount } = useArtifactComments(slug);
 	const label = openCount > 0 ? t("artifactComments.buttonCount", { n: openCount }) : t("artifactComments.button");
 	return (
-		<Tooltip>
-			<TooltipTrigger asChild>
-				<Button
-					aria-label={label}
-					aria-pressed={open}
-					className={cn("relative", open && "bg-(--color-accent-weak) text-foreground")}
-					onClick={onToggle}
-					size="icon-sm"
-					type="button"
-					variant="quiet"
-				>
-					<MessageSquare aria-hidden="true" className="size-icon-sm" />
-					{openCount > 0 ? (
-						<span
-							aria-hidden="true"
-							className="pointer-events-none absolute -top-0.5 -right-0.5 min-w-3.5 rounded-full bg-logo-accent px-1 text-center text-[10px] leading-3.5 font-medium text-logo-accent-foreground tabular-nums"
-							data-testid="artifact-comments-count"
-						>
-							{openCount}
-						</span>
-					) : null}
-				</Button>
-			</TooltipTrigger>
-			<TooltipContent side="bottom">{t("artifactComments.button")}</TooltipContent>
-		</Tooltip>
+		<ArtifactCommentsCountButton
+			count={openCount}
+			countTestId="artifact-comments-count"
+			label={label}
+			onToggle={onToggle}
+			pressed={open}
+			tooltip={t("artifactComments.button")}
+		/>
 	);
 }
 
