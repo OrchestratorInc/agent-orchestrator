@@ -59,4 +59,7 @@ Run on 2026-12-15 against staging Orchestrator Cloud (release d97dedc0) with a r
 
 | Flow | Result |
 |---|---|
-| Not run yet | |
+| Install the 17 skills over the 18 | All 17 saved; the bot had no `ao-cleanup` to remove |
+| `ao-setup` with a new connector | Came up signed in, because Grok reused the sign-in of a connector at the same URL, so no Connect card. Found the computer and 3 Cloud projects and saved the hosts note |
+| Start a Cloud worker and relay its reply | Started by the connector's key (owner "www.cursor.com (MCP sign-in)"); replied "ready" 46 s later; the bot relayed it |
+| End that session | Refused: "This key is operate, and DELETE /orgs/{orgId}/sessions/{sessionId} needs manage". The bot told the user to end it in Orchestrator; the session kept running |
