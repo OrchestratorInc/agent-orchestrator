@@ -12,8 +12,9 @@ import { OPEN_BROWSER_OVERLAY_SELECTOR } from "../lib/dom-selectors";
 import { aoBridge } from "../lib/bridge";
 import { INSPECTOR_SWEEP_START } from "../lib/inspector-width";
 
+type BrowserTabsState = import("../../main/browser-view-host").BrowserTabsState;
 type Listener = (state: BrowserNavState) => void;
-type TabsListener = (state: import("../../main/browser-view-host").BrowserTabsState) => void;
+type TabsListener = (state: BrowserTabsState) => void;
 type DevToolsListener = (state: import("../../main/browser-view-host").BrowserDevToolsState) => void;
 type ActivityListener = (state: import("../../main/browser-view-host").BrowserAgentActivityState) => void;
 type ProfileListener = (state: import("../../shared/browser-profiles").BrowserProfileViewState) => void;
@@ -67,7 +68,7 @@ function setupBridge() {
 		setBounds: vi.fn(),
 		onBoundsApplied: vi.fn(() => () => undefined),
 		setOverlayOpen: vi.fn(),
-		navigate: vi.fn(async ({ viewId }: { viewId: string }) => bridge.stateFor(viewId)),
+		navigate: vi.fn(async ({ viewId }: { viewId: string; url: string; preview?: boolean }) => bridge.stateFor(viewId)),
 		clear: vi.fn(async (viewId: string) => bridge.stateFor(viewId)),
 		goBack: vi.fn(async (viewId: string) => bridge.stateFor(viewId)),
 		goForward: vi.fn(async (viewId: string) => bridge.stateFor(viewId)),
@@ -101,6 +102,11 @@ function setupBridge() {
 					active: true,
 				},
 			],
+		})),
+		detachAgentTabs: vi.fn(async (viewId: string) => ({
+			viewId,
+			activeTabId: "t1",
+			tabs: [{ id: "t1", url: "", title: "", active: true }],
 		})),
 		muteTab: vi.fn(async ({ viewId, tabId, muted }: { viewId: string; tabId: string; muted: boolean }) => ({
 			viewId,
@@ -2530,7 +2536,6 @@ describe("useBrowserView", () => {
 		expect(result.current.viewId).toBe("42:sess-1");
 		expect(result.current.navState.url).toBe(liveUrl);
 
-		// Restoring keeps the preserved page instead of re-navigating an already-consumed revision.
 		rerender({ sessionEnded: false });
 		await waitFor(() => expect(result.current.navState.url).toBe(liveUrl));
 		expect(bridge.navigate).toHaveBeenCalledTimes(1);
@@ -2564,7 +2569,7 @@ describe("useBrowserView", () => {
 		await waitFor(() => expect(bridge.navigate).toHaveBeenCalledTimes(2));
 	});
 
-	it("stops polling remote agent browsers once a session ends", async () => {
+	it("stops polling remote agent browsers and detaches existing remote agent tabs once a session ends", async () => {
 		const bridge = setupBridge();
 		const agentBrowserUrl = vi.spyOn(aoBridge.remotes, "agentBrowserUrl").mockResolvedValue("");
 		renderHook(() => useBrowserView({
@@ -2576,7 +2581,151 @@ describe("useBrowserView", () => {
 			sessionEnded: true,
 		}));
 		await waitFor(() => expect(bridge.ensure).toHaveBeenCalledWith("remote:box-a:ao-1", false));
+		await waitFor(() => expect(bridge.detachAgentTabs).toHaveBeenCalledWith("42:remote:box-a:ao-1"));
 		expect(agentBrowserUrl).not.toHaveBeenCalled();
+	});
+
+	it("preserves manual navigation after a local artifact when the native target survives termination, and replays only when recreated", async () => {
+		const bridge = setupBridge();
+		const artifactUrl = "http://127.0.0.1:3001/api/v1/sessions/sess-1/artifacts/report.html";
+		const manualUrl = "https://example.com/";
+		let currentUrl = "";
+		let instanceId = 1;
+		bridge.ensure.mockImplementation(async (sessionId: string) => ({
+			viewId: `42:${sessionId}`,
+			instanceId,
+			url: currentUrl,
+			title: "",
+			canGoBack: false,
+			canGoForward: false,
+			isLoading: false,
+		}));
+		bridge.navigate.mockImplementation(async ({ viewId, url }) => {
+			currentUrl = url;
+			return { ...bridge.stateFor(viewId), url };
+		});
+
+		const { rerender, result } = renderHook(
+			({ sessionEnded }) =>
+				useBrowserView({
+					sessionId: "sess-1",
+					active: true,
+					poppedOut: false,
+					previewUnavailable: false,
+					sessionEnded,
+					previewUrl: artifactUrl,
+					previewRevision: 1,
+				}),
+			{ initialProps: { sessionEnded: false } },
+		);
+		await waitFor(() => expect(bridge.navigate).toHaveBeenCalledWith({ viewId: "42:sess-1", url: artifactUrl, preview: true }));
+
+		await act(async () => {
+			await result.current.navigate(manualUrl);
+		});
+		bridge.navigate.mockClear();
+
+		rerender({ sessionEnded: true });
+		await waitFor(() => expect(bridge.ensure).toHaveBeenCalledTimes(2));
+		expect(bridge.setAnnotationMode).toHaveBeenCalledWith({ viewId: "42:sess-1", enabled: false });
+		expect(bridge.navigate).not.toHaveBeenCalled();
+
+		rerender({ sessionEnded: false });
+		await waitFor(() => expect(result.current.navState.url).toBe(manualUrl));
+		expect(bridge.navigate).not.toHaveBeenCalled();
+
+		instanceId = 2;
+		currentUrl = "";
+		rerender({ sessionEnded: true });
+		await waitFor(() => expect(bridge.navigate).toHaveBeenCalledWith({ viewId: "42:sess-1", url: artifactUrl, preview: true }));
+	});
+
+	it("preserves recently closed tabs when a retained browser's active tab is blank on session end", async () => {
+		const bridge = setupBridge();
+		bridge.ensure.mockImplementation(async (sessionId: string) => ({
+			viewId: `42:${sessionId}`,
+			instanceId: 7,
+			url: "",
+			title: "",
+			canGoBack: false,
+			canGoForward: false,
+			isLoading: false,
+		}));
+
+		const { rerender, result } = renderHook(
+			({ sessionEnded }) =>
+				useBrowserView({
+					sessionId: "sess-1",
+					active: true,
+					poppedOut: false,
+					previewUnavailable: sessionEnded,
+					sessionEnded,
+				}),
+			{ initialProps: { sessionEnded: false } },
+		);
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
+
+		act(() => {
+			bridge.emitTabs({
+				viewId: "42:sess-1",
+				activeTabId: "t1",
+				tabs: [{ id: "t1", url: "", title: "", active: true }],
+				change: {
+					kind: "closed",
+					tabId: "t2",
+					tab: { id: "t2", url: "https://example.com/", title: "Example", active: false },
+				},
+			});
+		});
+		expect(result.current.closedTabs).toHaveLength(1);
+
+		rerender({ sessionEnded: true });
+		await waitFor(() => expect(bridge.ensure).toHaveBeenCalledTimes(2));
+		expect(result.current.closedTabs).toHaveLength(1);
+		expect(result.current.closedTabs[0]?.url).toBe("https://example.com/");
+	});
+
+	it("ignores stale navigateFromAddress continuations when switching sessions while getTabs is in flight", async () => {
+		const bridge = setupBridge();
+		let resolveTabs: ((value: BrowserTabsState) => void) | undefined;
+		bridge.getTabs.mockImplementation((viewId: string) => {
+			if (viewId === "42:sess-a") {
+				return new Promise<BrowserTabsState>((resolve) => {
+					resolveTabs = resolve;
+				});
+			}
+			return Promise.resolve({
+				viewId,
+				activeTabId: "t1",
+				tabs: [{ id: "t1", url: "https://b.example.com/", title: "B", active: true }],
+			});
+		});
+
+		const { rerender, result } = renderHook(
+			({ sessionId, sessionEnded }) =>
+				useBrowserView({
+					sessionId,
+					active: true,
+					poppedOut: false,
+					previewUnavailable: sessionEnded,
+					sessionEnded,
+				}),
+			{ initialProps: { sessionId: "sess-a", sessionEnded: true } },
+		);
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-a"));
+
+		const pendingNav = result.current.navigateFromAddress?.("https://a-only.example.com/");
+		rerender({ sessionId: "sess-b", sessionEnded: false });
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-b"));
+
+		resolveTabs?.({
+			viewId: "42:sess-a",
+			activeTabId: "t1",
+			tabs: [{ id: "t1", url: "", title: "", active: true }],
+		});
+		await pendingNav;
+		expect(bridge.navigate).not.toHaveBeenCalled();
+		expect(bridge.openTab).not.toHaveBeenCalled();
 	});
 
 	it("hides the native view while an element outside the slot is fullscreen, and restores it on exit", async () => {

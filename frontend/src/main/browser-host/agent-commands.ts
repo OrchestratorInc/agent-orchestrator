@@ -79,7 +79,8 @@ export type AgentCommandContext = {
   sessionTeardowns: Map<string, number>;
   viewIdsBySessionId: Map<string, string>;
   getSession: (viewId: string) => BrowserSessionEntry | undefined;
-  destroy: (viewId: string) => void;
+  destroySession: (viewId: string, closeRuntime?: boolean) => void;
+  teardownRetainedSession: (session: BrowserSessionEntry) => void;
   resolveProjectTemporary: (sessionId: string) => Promise<void>;
   agentProfileResult: (sessionId: string) => Record<string, unknown>;
   ensureSessionReady: (
@@ -135,7 +136,8 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     sessionTeardowns,
     viewIdsBySessionId,
     getSession,
-    destroy,
+    destroySession,
+    teardownRetainedSession,
     resolveProjectTemporary,
     agentProfileResult,
     ensureSessionReady,
@@ -162,18 +164,27 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     throw browserError("INVALID_ARGUMENT", "sessionId is required");
   if (action === "__destroy-session") {
     sessionTeardowns.set(sessionId, (sessionTeardowns.get(sessionId) ?? 0) + 1);
-    await options.agentBrowserRuntime?.closeSession(sessionId);
     const viewId = viewIdsBySessionId.get(sessionId);
     const session = viewId ? getSession(viewId) : undefined;
-    if (viewId && session?.visible && session.tabs.size > 0) {
-      if (session.agentIdleTimer) {
-        clearTimeout(session.agentIdleTimer);
-        session.agentIdleTimer = undefined;
+    const retain = Boolean(
+      viewId &&
+      session?.visible &&
+      session.profileId !== null &&
+      [...session.tabs.values()].some((entry) => entry.agentTab === undefined),
+    );
+    const closeRuntime = options.agentBrowserRuntime?.closeSession(sessionId);
+    if (retain && session) {
+      teardownRetainedSession(session);
+      await closeRuntime;
+      if (getSession(viewId!) === session) {
+        session.nativeActiveTabId = undefined;
+        session.snapshotDeltaBaseline = undefined;
       }
       return { destroyed: false };
     }
-    if (viewId) destroy(viewId);
+    if (viewId) destroySession(viewId, false);
     else options.credentialFiller?.forget(sessionId);
+    await closeRuntime;
     return { destroyed: Boolean(viewId) };
   }
   if (action === "profile") {

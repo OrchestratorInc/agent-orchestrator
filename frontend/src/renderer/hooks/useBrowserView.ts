@@ -197,7 +197,7 @@ const closedTabsBySession = new Map<string, ClosedBrowserTab[]>();
 // outlives a session switch, so switching back can show it in the same frame
 // instead of waiting for `ensure` to answer: the panel is transparent over a
 // live page, so that wait painted the bare window (black) for 100-150 ms.
-type CachedNativeView = { viewId: string; navState: BrowserNavState; tabsState: BrowserTabsState };
+type CachedNativeView = { viewId: string; instanceId?: number; navState: BrowserNavState; tabsState: BrowserTabsState };
 const nativeViewBySession = new Map<string, CachedNativeView>();
 
 export function resetNativeViewCacheForTest(): void {
@@ -379,6 +379,7 @@ export function useBrowserView({
 	const [stateSessionId, setStateSessionId] = useState(sessionId);
 	const slotNodeRef = useRef<HTMLDivElement | null>(null);
 	const viewIdRef = useRef("");
+	const viewInstanceIdRef = useRef<number | undefined>(undefined);
 	const annotationModeRef = useRef(false);
 	const activeRef = useRef(active);
 	const poppedOutRef = useRef(poppedOut);
@@ -567,7 +568,12 @@ export function useBrowserView({
 		// The view this run owns, so its cleanup never hides or clears the next
 		// session's view, which the switch below may already have shown.
 		let ownViewId = cached?.viewId ?? "";
-		if (cached) viewIdRef.current = cached.viewId;
+		if (cached) {
+			viewIdRef.current = cached.viewId;
+			viewInstanceIdRef.current = cached.instanceId;
+		} else {
+			viewInstanceIdRef.current = undefined;
+		}
 		setStateSessionId(sessionId);
 		setLifecycleSync({ sessionId, sessionEnded: lifecycleRef.current.sessionEnded });
 		setViewId(cached?.viewId ?? "");
@@ -624,10 +630,21 @@ export function useBrowserView({
 				}
 				return;
 			}
+			const recreatedWhileAway =
+				cached?.instanceId !== undefined &&
+				state.instanceId !== undefined &&
+				state.instanceId !== cached.instanceId;
 			viewIdRef.current = state.viewId;
+			viewInstanceIdRef.current = state.instanceId;
 			ownViewId = state.viewId;
 			setViewId(state.viewId);
 			setNavState(state);
+			if (recreatedWhileAway) {
+				consumedPreviewTriggers.delete(sessionId);
+				previewTriggerRef.current = null;
+				closedTabsBySession.delete(sessionId);
+				setClosedTabs([]);
+			}
 			void window.ao?.browser
 				.getProfile(state.viewId)
 				.then((profile) => {
@@ -689,10 +706,16 @@ export function useBrowserView({
 		prevLifecycleRef.current = { sessionId, sessionEnded: endedNow };
 		if (prev.sessionId !== sessionId || prev.sessionEnded === endedNow) return;
 		if (!endedNow) {
+			const prevTrigger = previewTriggerRef.current ?? consumedPreviewTriggers.get(sessionId) ?? null;
+			if (prevTrigger) {
+				const carried = { ...prevTrigger, sessionEnded: false };
+				previewTriggerRef.current = carried;
+				consumedPreviewTriggers.set(sessionId, carried);
+			}
 			setLifecycleSync({ sessionId, sessionEnded: false });
 			return;
 		}
-		if (annotationModeRef.current && viewIdRef.current) {
+		if (viewIdRef.current) {
 			void window.ao?.browser.setAnnotationMode({
 				viewId: viewIdRef.current,
 				enabled: false,
@@ -704,27 +727,44 @@ export function useBrowserView({
 			return;
 		}
 		let cancelled = false;
-		void window.ao?.browser.ensure(sessionId, false).then((state) => {
+		const prevViewId = viewIdRef.current;
+		const prevInstanceId = viewInstanceIdRef.current;
+		void window.ao?.browser.ensure(sessionId, false).then(async (state) => {
 			if (cancelled || lifecycleRef.current.sessionId !== sessionId) return;
 			viewIdRef.current = state.viewId;
+			viewInstanceIdRef.current = state.instanceId;
 			setViewId(state.viewId);
 			setNavState(state);
-			if (!state.url) {
+			const tabs =
+				(await window.ao?.browser.detachAgentTabs?.(state.viewId).catch(() => undefined)) ??
+				(await window.ao?.browser.getTabs(state.viewId).catch(() => undefined));
+			if (cancelled || lifecycleRef.current.sessionId !== sessionId) return;
+			if (tabs && viewIdRef.current === tabs.viewId) setTabsState(tabs);
+			const targetRecreated =
+				prevInstanceId !== undefined && state.instanceId !== undefined
+					? state.instanceId !== prevInstanceId
+					: Boolean(prevViewId && state.viewId !== prevViewId) ||
+						!(
+							state.url ||
+							(tabs && (tabs.tabs.length > 1 || tabs.tabs.some((tab) => !isBlankTabUrl(tab.url))))
+						);
+			if (targetRecreated) {
 				consumedPreviewTriggers.delete(sessionId);
 				previewTriggerRef.current = null;
 				closedTabsBySession.delete(sessionId);
 				setClosedTabs([]);
+			} else {
+				const prevTrigger = previewTriggerRef.current ?? consumedPreviewTriggers.get(sessionId) ?? null;
+				if (prevTrigger) {
+					const carried = { ...prevTrigger, sessionEnded: true };
+					previewTriggerRef.current = carried;
+					consumedPreviewTriggers.set(sessionId, carried);
+				}
 			}
 			void window.ao?.browser
 				.getProfile(state.viewId)
 				.then((profile) => {
 					if (!cancelled && viewIdRef.current === profile.viewId) setProfileState(profile);
-				})
-				.catch(() => undefined);
-			void window.ao?.browser
-				.getTabs(state.viewId)
-				.then((tabs) => {
-					if (!cancelled && viewIdRef.current === tabs.viewId) setTabsState(tabs);
 				})
 				.catch(() => undefined);
 			void window.ao?.browser
@@ -771,7 +811,7 @@ export function useBrowserView({
 
 	useEffect(() => {
 		if (!hasNativeBrowser || stateSessionId !== sessionId || !viewId) return;
-		nativeViewBySession.set(sessionId, { viewId, navState, tabsState });
+		nativeViewBySession.set(sessionId, { viewId, instanceId: viewInstanceIdRef.current, navState, tabsState });
 	}, [hasNativeBrowser, navState, sessionId, stateSessionId, tabsState, viewId]);
 
 	useEffect(() => {
@@ -1301,16 +1341,29 @@ export function useBrowserView({
 			if (!hasNativeBrowser) return navigate(url);
 			const id = viewIdRef.current;
 			if (sessionEnded) {
-				const tabs = id ? (await window.ao!.browser.getTabs(id).catch(() => null))?.tabs : undefined;
-				if (tabs?.find((tab) => tab.active)?.remote) return openTab(url);
+				if (!id) return navigate(url);
+				const expectedActiveTabId = tabsStateRef.current.activeTabId;
+				const tabs = (await window.ao!.browser.getTabs(id).catch(() => null))?.tabs;
+				if (viewIdRef.current !== id) return;
+				if (expectedActiveTabId && tabsStateRef.current.activeTabId !== expectedActiveTabId) return;
+				const activeTab = tabs?.find((tab) => tab.active);
+				if (expectedActiveTabId && activeTab && activeTab.id !== expectedActiveTabId) return;
+				if (activeTab?.remote) return openTab(url);
 				return navigate(url);
 			}
 			if (!cloudSession || !hostLoopbackUrl(url)) return navigate(url);
-			const tabs = id ? (await window.ao!.browser.getTabs(id).catch(() => null))?.tabs : undefined;
-			if (tabs?.find((tab) => tab.active)?.remote) return navigate(url);
+			if (!id) return navigate(url);
+			const expectedActiveTabId = tabsStateRef.current.activeTabId;
+			const tabs = (await window.ao!.browser.getTabs(id).catch(() => null))?.tabs;
+			if (viewIdRef.current !== id) return;
+			if (expectedActiveTabId && tabsStateRef.current.activeTabId !== expectedActiveTabId) return;
+			const activeTab = tabs?.find((tab) => tab.active);
+			if (expectedActiveTabId && activeTab && activeTab.id !== expectedActiveTabId) return;
+			if (activeTab?.remote) return navigate(url);
 			const agentTab = tabs?.find((tab) => tab.remote);
 			if (agentTab) {
 				await selectTab(agentTab.id);
+				if (viewIdRef.current !== id) return;
 				return navigate(url);
 			}
 			showTabNotice(appI18n.t("browser.localhostOnThisComputer"));
@@ -1347,7 +1400,16 @@ export function useBrowserView({
 			: cloudAgentBrowser
 				? () => aoBridge.cloudCp.agentBrowserUrl(cloudAgentBrowser.baseUrl, cloudAgentBrowser.orgId, cloudAgentBrowser.sessionId)
 				: undefined;
-		if (!hasNativeBrowser || !agentBrowserUrl || !viewId || viewIdRef.current !== viewId || sessionEnded) return;
+		if (!hasNativeBrowser || !agentBrowserUrl || !viewId || viewIdRef.current !== viewId) return;
+		if (sessionEnded) {
+			void window.ao?.browser
+				.detachAgentTabs?.(viewId)
+				.then((tabs) => {
+					if (tabs && viewIdRef.current === tabs.viewId) setTabsState(tabs);
+				})
+				.catch(() => undefined);
+			return;
+		}
 		let cancelled = false;
 		let retry = 0;
 		// ponytail: polls every 15 s at most while nothing shows; main could

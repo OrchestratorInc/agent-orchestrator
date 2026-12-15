@@ -40,6 +40,7 @@ export type BrowserRect = Pick<Rectangle, "x" | "y" | "width" | "height">;
 
 export type BrowserNavState = {
   viewId: string;
+  instanceId?: number;
   url: string;
   title: string;
   canGoBack: boolean;
@@ -566,6 +567,7 @@ export type BrowserEntry = {
 export type BrowserSessionEntry = {
   sessionId: string;
   viewId: string;
+  instanceId: number;
   hostId?: string;
   previewTabId?: string;
   profileId: BrowserProfileId | null;
