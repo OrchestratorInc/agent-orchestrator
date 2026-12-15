@@ -102,6 +102,126 @@ function armPressGuard(document: Document, expectFocus: string): void {
 	pressGuard = guard;
 }
 
+// A trusted release (a drag's drop, a click's up) lands on whatever is under
+// the pointer then, and page script can replace the approved target in place
+// after any check. The guard checks each release, and for a click each press,
+// as it is dispatched. It looks at the topmost element under the pointer, which
+// is what the browser delivers to (an overlay over the target counts as
+// missing it). For a drag that is all: pointer capture can pin its release to
+// the dragged element. A click (presses) must also start at the approved
+// element, press, release, and the click itself, so the page cannot capture
+// the pointer to another element and have that one clicked. An event that
+// misses is cancelled, along with the clicks that would follow it, and once
+// one has missed, every later one is cancelled too.
+//
+// In any other document of the tab (outside), any such event missed it: an
+// event that reaches the approved frame never reaches another one. The
+// approved frame's guard also records whether a release reached it at all,
+// so a release that went to a frame without a guard is still noticed.
+//
+// The executor arms and disarms a guard while it holds the tab's debugger,
+// and only the gesture that armed one (its token) can disarm it. A guard that
+// outlives its time stops listening, so a later event is not checked; it
+// records a miss, so the gesture still fails. What keeps late events out is
+// the executor, which sends nothing after its own shorter window.
+//
+// It judges only input the browser delivers: trusted events, including those
+// it derives (a label's click on its control). A page's own el.click() or
+// dispatchEvent is neither the approved input nor something the guard could
+// keep the page from sending at any other time, so it is let through.
+type ReleaseGuard = { token: string; stop: () => void; mismatch: boolean; released: boolean };
+// Tests stand in for the browser here: jsdom marks no event trusted.
+export const inputEvents = { trusted: (event: Event) => event.isTrusted };
+let releaseGuard: ReleaseGuard | undefined;
+// The topmost element at (x, y), followed into open shadow roots, where
+// snapshot refs can live: the document's own hit test stops at the host.
+// Anything inside skip (a drag's source, which drag UIs often keep under the
+// pointer) is looked through.
+function hitAt(document: Document, x: number, y: number, skip?: Element): Element | null {
+	const topmost = (root: Document | ShadowRoot) =>
+		skip ? ((root.elementsFromPoint?.(x, y) ?? []).find((element) => !within(skip, element)) ?? null) : (root.elementFromPoint?.(x, y) ?? null);
+	let hit = topmost(document);
+	for (let root = hit?.shadowRoot; hit && root; root = hit.shadowRoot) {
+		const inner = topmost(root);
+		if (!inner || inner === hit) break;
+		hit = inner;
+	}
+	return hit;
+}
+// Whether an element is the target or inside it, counting an element inside a
+// shadow root as inside its host (contains() stops at shadow boundaries).
+function within(target: Element, element: Element | null): boolean {
+	for (let node = element; node; ) {
+		if (target.contains(node)) return true;
+		const root = node.getRootNode();
+		node = "host" in root ? (root as ShadowRoot).host : null;
+	}
+	return false;
+}
+// Longer than the executor's own window for a guarded gesture.
+const RELEASE_GUARD_TTL_MS = 10_000;
+const RELEASE_EVENTS = ["pointerup", "mouseup", "drop"];
+const PRESS_EVENTS = ["pointerdown", "mousedown"];
+const AFTER_RELEASE_EVENTS = ["click", "auxclick", "dblclick"];
+function armReleaseGuard(document: Document, target: Element | null, presses: boolean, source?: Element): string {
+	releaseGuard?.stop();
+	const token = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
+	const view = document.defaultView;
+	const checked = presses ? [...RELEASE_EVENTS, ...PRESS_EVENTS, ...AFTER_RELEASE_EVENTS] : RELEASE_EVENTS;
+	const types = [...new Set([...checked, ...AFTER_RELEASE_EVENTS])];
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const guard: ReleaseGuard = {
+		token,
+		mismatch: false,
+		released: false,
+		stop: () => {
+			if (timer) clearTimeout(timer);
+			timer = undefined;
+			for (const type of types) view?.removeEventListener(type, check, true);
+		},
+	};
+	function check(event: Event) {
+		if (!inputEvents.trusted(event)) return;
+		if (checked.includes(event.type)) {
+			if (!guard.mismatch && target) {
+				const { clientX, clientY } = event as MouseEvent;
+				// Where the event starts, through shadow roots it was retargeted out of.
+				const origin = event.composedPath()[0] ?? event.target;
+				// A label's click activates its control with a click of its own,
+				// which starts at the control and carries no pointer position.
+				const control = event.type === "click" && target.tagName === "LABEL" ? (target as HTMLLabelElement).control : null;
+				if (control && origin instanceof Element && within(control, origin)) return;
+				// A control's labels stand in for it: a hidden checkbox is pressed
+				// through the styled label over it.
+				const labels = "labels" in target ? [...((target as HTMLInputElement).labels ?? [])] : [];
+				const approved = (element: Element | null) => within(target, element) || labels.some((label) => within(label, element));
+				const reached = !presses || (origin instanceof Element && approved(origin));
+				if (reached && approved(hitAt(document, clientX, clientY, source))) {
+					if (RELEASE_EVENTS.includes(event.type)) guard.released = true;
+					return;
+				}
+			}
+			guard.mismatch = true;
+		} else if (!guard.mismatch) {
+			return;
+		}
+		event.preventDefault();
+		event.stopImmediatePropagation();
+	}
+	if (view) {
+		for (const type of types) view.addEventListener(type, check, true);
+		timer = setTimeout(() => {
+			guard.mismatch = true;
+			guard.stop();
+		}, RELEASE_GUARD_TTL_MS);
+	} else {
+		// Nothing can be guarded here.
+		guard.mismatch = true;
+	}
+	releaseGuard = guard;
+	return token;
+}
+
 export function handleContentRequest(document: Document, registry: RefRegistry, request: ContentRequest): unknown | Promise<unknown> {
 	const element = () => registry.resolve(String(request.ref ?? ""));
 	switch (request.op) {
@@ -153,6 +273,40 @@ export function handleContentRequest(document: Document, registry: RefRegistry, 
 			}
 			armPressGuard(document, String(request.expectFocus ?? ""));
 			return { armed: true };
+		case "arm-release": {
+			if (request.outside === true) return { token: armReleaseGuard(document, null, request.presses === true) };
+			if (request.expectDocument !== documentId(document)) {
+				throw new BridgeError(
+					"BROWSER_TARGET_CHANGED",
+					"The page changed while the action waited for approval, so it no longer acts on what the user approved. Take a new snapshot and try again.",
+				);
+			}
+			let target: Element;
+			try {
+				target = element();
+			} catch {
+				throw new BridgeError("BROWSER_TARGET_CHANGED", "The element the user approved is no longer on the page. Take a new snapshot and try again.");
+			}
+			// A drag's source, if it is still on the page.
+			let source: Element | undefined;
+			try {
+				source = typeof request.source === "string" ? registry.resolve(request.source) : undefined;
+			} catch {
+				source = undefined;
+			}
+			return { token: armReleaseGuard(document, target, request.presses === true, source) };
+		}
+		case "disarm-release": {
+			// No guard at all: this is a new document, most likely one the release
+			// itself navigated to. Another gesture's guard means this one's was
+			// replaced while it ran, so it was not guarded throughout.
+			if (!releaseGuard) return { mismatch: false, gone: true };
+			if (releaseGuard.token !== request.token) return { mismatch: true };
+			const { mismatch, released } = releaseGuard;
+			releaseGuard.stop();
+			releaseGuard = undefined;
+			return { mismatch, released };
+		}
 		case "disarm-press": {
 			const mismatch = pressGuard?.mismatch ?? false;
 			pressGuard?.stop();

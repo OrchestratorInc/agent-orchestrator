@@ -7,12 +7,13 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 func TestVersionMoveJournalSurvivesSQLiteReopen(t *testing.T) {
 	ctx := context.Background()
 	path := t.TempDir()
-	s, err := sqlite.Open(path)
+	s, err := sqlitetest.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +72,7 @@ func TestVersionMoveJournalSurvivesSQLiteReopen(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err = sqlite.Open(path)
+	s, err = sqlite.OpenPreMigrated(path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -49,11 +49,23 @@ const mergeabilityStates = new Set<SessionPRSummary["mergeability"]["state"]>([
 export const prNounKeys: Record<PRNoun, PluralMessageKey> = {
 	check: "pr.noun.check",
 	comment: "pr.noun.comment",
+	commit: "pr.noun.commit",
 	file: "pr.noun.file",
 	line: "pr.noun.line",
 	reason: "pr.noun.reason",
 	reviewer: "pr.noun.reviewer",
 };
+
+/**
+ * The PR's own commit count as the provider reports it, once its details have
+ * been read. Before then `commitCount` is the summary's 0 default, so it is
+ * left out rather than shown as "0 commits". The count is the PR's, not the
+ * local branch's, which can count commits the PR doesn't contain.
+ */
+export function prCommitCount(pr: Pick<SessionPRSummary, "commitCount" | "detailsObservedAt">): number | undefined {
+	if (!pr.detailsObservedAt) return undefined;
+	return Number.isFinite(pr.commitCount) && pr.commitCount > 0 ? pr.commitCount : undefined;
+}
 
 export function comparePRDisplaySummaries(a: SessionPRSummary, b: SessionPRSummary): number {
 	return prStateRank[a.state] - prStateRank[b.state] || a.number - b.number;
@@ -114,6 +126,18 @@ export function prDisplayKey(pr: { url: string; number: number }): string {
 	return canonicalKey(pr.url, pr.number);
 }
 
+/**
+ * Whether two URLs name the same pull request: equal, or equal once normalized
+ * the way the display list keys them (issues/N → pull/N, no query or fragment).
+ * A number alone is not an identity: two repos can share one.
+ */
+export function samePRUrl(a: string | undefined, b: string | undefined): boolean {
+	if (!a || !b) return false;
+	if (a === b) return true;
+	const canonical = canonicalURL(a);
+	return canonical !== undefined && canonical !== "" && canonical === canonicalURL(b);
+}
+
 function canonicalURL(rawUrl: string): string | undefined {
 	return prURL({ url: rawUrl, htmlUrl: rawUrl, mergeability: { prUrl: rawUrl } } as SessionPRSummary);
 }
@@ -150,17 +174,23 @@ export function sessionPRDisplaySummaries(
 /**
  * The open PR the worktree's checked-out branch belongs to, which is where new
  * commits and pushes land. A session can list PRs from other branches, so it is
- * matched by the pushed branch name, then by the tip commit. The first open PR
- * stands in only while the daemon has not reported the branch.
+ * matched by the observed branch name when available, reserving the tip commit
+ * fallback for when branch identity is unavailable. The first open PR stands in
+ * only while the daemon has not reported the branch.
  */
 export function sessionBranchPR(session: WorkspaceSession, prs: SessionPRSummary[]): SessionPRSummary | undefined {
 	const open = prs.filter((pr) => pr.state === "open" || pr.state === "draft");
 	const state = session.branchState;
 	if (!state) return open[0];
 	// remoteBranch names the remote first: "origin/feat/x".
-	const pushed = state.remoteBranch?.slice(state.remoteBranch.indexOf("/") + 1);
-	return (pushed ? open.find((pr) => pr.sourceBranch === pushed) : undefined)
-		?? (state.head ? open.find((pr) => pr.headSha === state.head) : undefined);
+	const branchName = state.branch || (state.remoteBranch ? state.remoteBranch.slice(state.remoteBranch.indexOf("/") + 1) : undefined);
+	if (branchName) {
+		// A placeholder summary from sessionPRFactToSummary has an empty headSha and
+		// takes sourceBranch from session.branch, so it must not be name-matched: until
+		// provider details load it could attach another branch's open PR to this checkout.
+		return open.find((pr) => pr.headSha !== "" && pr.sourceBranch === branchName);
+	}
+	return state.head ? open.find((pr) => pr.headSha === state.head) : undefined;
 }
 
 // The view-only PR fields (labels, requested reviewers, commits) for a summary
@@ -170,6 +200,28 @@ export function sessionBranchPR(session: WorkspaceSession, prs: SessionPRSummary
 export function noPRDetails(): Pick<SessionPRSummary, "labels" | "requestedReviewers" | "commits" | "commitCount"> {
 	return { labels: [], requestedReviewers: [], commits: [], commitCount: 0 };
 }
+
+/**
+ * Where a PR's details stand when none are stored: still on their way
+ * ("pending"), a read that failed ("unavailable"), or never coming here
+ * ("unsupported"). Only the local daemon reads details, and only from GitHub,
+ * so an AO Cloud session's PR, or another provider's, never gets them. Views
+ * show a loading shape only while pending. Undefined once details are stored.
+ */
+export type PRDetailsStatus = "pending" | "unavailable" | "unsupported";
+
+export function prDetailsStatus(pr: SessionPRSummary, options: { cloud: boolean; failed?: boolean }): PRDetailsStatus | undefined {
+	if (pr.detailsObservedAt) return undefined;
+	if (options.failed) return "unavailable";
+	return pr.provider === "github" && !options.cloud ? "pending" : "unsupported";
+}
+
+/** The sentence a view shows for details that aren't there, keyed by prDetailsStatus. */
+export const prDetailsStatusMessage = {
+	pending: "pr.description.pending",
+	unavailable: "pr.description.unavailable",
+	unsupported: "pr.description.unsupported",
+} as const satisfies Record<PRDetailsStatus, string>;
 
 function sessionPRFactToSummary(session: WorkspaceSession, pr: PullRequestFacts): SessionPRSummary {
 	return {
@@ -418,7 +470,9 @@ function mergeReadinessRows(pr: SessionPRSummary, options: { noChecks?: boolean 
 	} else if (pr.ci.state === "pending") {
 		rows.push(withChecks(cardStatus("ci", "pr.card.checksPending", "neutral", undefined, [], undefined, true)));
 	} else {
-		rows.push(cardStatus("ci", options.noChecks && pr.ci.state === "unknown" ? "pr.tab.noChecks" : "pr.card.checksUnknown", "passive"));
+		// An undecided state can still have checks listed (an older daemon called
+		// an all-skipped head unknown); keep them reachable from the row.
+		rows.push(withChecks(cardStatus("ci", options.noChecks && pr.ci.state === "unknown" ? "pr.tab.noChecks" : "pr.card.checksUnknown", "passive")));
 	}
 	rows.push(reviewReadinessRow(pr));
 	return rows;
@@ -581,7 +635,8 @@ export function prReviewers(pr: SessionPRSummary): PRReviewer[] {
 		const status = verdict ?? reviewers.get(review.reviewerId)?.status ?? "commented";
 		reviewers.set(review.reviewerId, { login: review.reviewerId, bot: review.isBot, status });
 	}
-	for (const { login } of pr.requestedReviewers ?? []) reviewers.set(login, { login, status: "pending" });
+	// A re-request marks them pending again but keeps who they are: a bot stays a bot.
+	for (const { login } of pr.requestedReviewers ?? []) reviewers.set(login, { login, bot: reviewers.get(login)?.bot, status: "pending" });
 	return [...reviewers.values()].sort((a, b) => Number(a.status === "pending") - Number(b.status === "pending"));
 }
 
@@ -633,6 +688,15 @@ export const PR_NO_CHECKS_SETTLE_MS = 2 * 60_000;
 export function prHasNoChecks(pr: SessionPRSummary, now = Date.now()): boolean {
 	const settlesAt = noChecksSettlesAt(pr);
 	return settlesAt !== undefined && now >= settlesAt;
+}
+
+/**
+ * Whether a PR's loaded details list no checks yet and it changed too recently
+ * to say nothing checks it: just opened or pushed to, its checks are starting.
+ */
+export function prAwaitingChecks(pr: SessionPRSummary, now = Date.now()): boolean {
+	const settlesAt = noChecksSettlesAt(pr);
+	return settlesAt !== undefined && now < settlesAt;
 }
 
 /** When a PR with an empty rollup counts as having no checks, if it has one. See usePRNoChecksClock. */
@@ -1112,8 +1176,8 @@ function prURL(pr: SessionPRSummary): string | undefined {
 			url.hash = "";
 			return url.toString();
 		}
-		// GitLab: /owner/repo/-/merge_requests/N
-		const glMatch = url.pathname.match(/^(\/[^/]+\/[^/]+)\/-\/merge_requests\/(\d+)(?:\/.*)?$/);
+		// GitLab: /group/repo/-/merge_requests/N, with any number of nested subgroups
+		const glMatch = url.pathname.match(/^(\/(?:[^/]+\/)+[^/]+)\/-\/merge_requests\/(\d+)(?:\/.*)?$/);
 		if (glMatch) {
 			url.pathname = `${glMatch[1]}/-/merge_requests/${glMatch[2]}`;
 			url.search = "";
@@ -1235,4 +1299,124 @@ export function prRepositoryLabels(prs: ReadonlyArray<{ url?: string; htmlUrl?: 
 export function prsSpanRepositories(prs: ReadonlyArray<{ url?: string; htmlUrl?: string; repo?: string }>): boolean {
 	const repositories = new Set(prs.map((pr) => (pr.repo || prRepositoryFromUrl(pr.htmlUrl || pr.url) || "").toLowerCase()).filter(Boolean));
 	return repositories.size > 1;
+}
+
+const CONVENTIONAL_TITLE = /^(?:feat|fix|chore|docs|refactor|perf|test|build|ci|style|revert)(?:\([^)]+\))?!?:\s+(\S.*)$/i;
+
+/**
+ * A PR title for a narrow row: a conventional-commit prefix ("feat(pr): …")
+ * comes off and the rest starts with a capital, so the row starts with what the
+ * PR does. Mobile's prRowTitle does the same.
+ */
+export function prDisplayTitle(title: string): string {
+	const trimmed = title.trim();
+	const rest = CONVENTIONAL_TITLE.exec(trimmed)?.[1];
+	return rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : trimmed;
+}
+
+/**
+ * A PR's one-line status. `checks` is set when it is a count of checks, so a
+ * narrow row can show a glyph and "2/32" with `label` as its full wording.
+ */
+export type PRQuickStatus = {
+	label: string;
+	className: string;
+	dotClassName?: string;
+	checks?: { state: "failed" | "running" | "passed"; count: number; total: number; breakdown: PRChecksBreakdown };
+	/** Checks are expected and none has been reported yet: a PR just opened or pushed to. */
+	starting?: boolean;
+};
+
+/**
+ * Every listed check by where it stands, the way GitHub colours them: queued and
+ * unread checks wait with the running ones, cancelled ones sit with the skipped.
+ */
+export type PRChecksBreakdown = { passed: number; failed: number; running: number; skipped: number };
+
+export function prChecksBreakdown(checks: readonly Pick<SessionPRSummary["ci"]["checks"][number], "status">[]): PRChecksBreakdown {
+	const breakdown: PRChecksBreakdown = { passed: 0, failed: 0, running: 0, skipped: 0 };
+	for (const check of checks) {
+		if (check.status === "passed") breakdown.passed++;
+		else if (check.status === "failed") breakdown.failed++;
+		else if (check.status === "skipped" || check.status === "cancelled") breakdown.skipped++;
+		else breakdown.running++;
+	}
+	return breakdown;
+}
+
+/** The breakdown in words, worst first, for the hover and screen readers: "1 failing · 4 running · 7 passed". */
+export function prChecksBreakdownLabel(breakdown: PRChecksBreakdown): string {
+	return (["failed", "running", "passed", "skipped"] as const)
+		.filter((state) => breakdown[state] > 0)
+		.map((state) => appI18n.t(`pr.checks.count.${state}`, { count: breakdown[state] }))
+		.join(" · ");
+}
+
+/**
+ * A PR's one-line status, as Quick Details and the sidebar's PR tabs show it:
+ * its state once it is no longer open, else the first thing it needs (a
+ * conflict, failing checks, requested changes), else where it stands. A status
+ * that asks for attention or says it can land also gets a dot colour.
+ *
+ * Given its checks, it says how many: "2 failing · 5 running", "12/40 checks
+ * passed". Skipped and cancelled checks never count, so a run whose only red
+ * marks are cancellations reads as passed, in green, and one where every check
+ * was cancelled reads as cancelled rather than failing.
+ */
+export function prQuickStatus(
+	pr: Pick<PullRequestFacts, "state"> & Partial<Pick<PullRequestFacts, "mergeability" | "ci" | "review">>,
+	checks?: readonly Pick<SessionPRSummary["ci"]["checks"][number], "status">[],
+	/** The CI state the checks were listed with, which says whether they are this run's. */
+	checksCi?: SessionPRSummary["ci"]["state"],
+	/**
+	 * The PR's details have loaded and its checks are still to come (see
+	 * prAwaitingChecks). Left out, a PR with none reported reads as plain
+	 * "Open", since nothing may check it at all.
+	 */
+	awaitingChecks = false,
+): PRQuickStatus {
+	const listed = checks ?? [];
+	const counted = listed.filter((check) => check.status !== "skipped" && check.status !== "cancelled");
+	const total = counted.length;
+	const failed = counted.filter((check) => check.status === "failed").length;
+	const passed = counted.filter((check) => check.status === "passed").length;
+	const waiting = total - failed - passed;
+	const cancelled = listed.some((check) => check.status === "cancelled");
+	// The provider calls a run with a cancelled check failing; the checks that
+	// actually ran say whether it is still going or passed.
+	const ci = pr.ci === "failing" && cancelled && failed === 0
+		? (total === 0 ? "cancelled" : waiting > 0 ? "pending" : "passing")
+		: pr.ci;
+	if (pr.state === "merged") return { label: appI18n.t("pr.tab.state.merged"), className: "text-status-merged" };
+	if (pr.state === "closed") return { label: appI18n.t("pr.tab.state.closed"), className: "text-error" };
+	if (pr.state === "draft") return { label: appI18n.t("pr.tab.state.draft"), className: "text-passive" };
+	if (pr.mergeability === "conflicting") return { label: appI18n.t("pr.card.mergeConflict"), className: "text-error", dotClassName: "bg-error" };
+	if (ci === "cancelled") return { label: appI18n.t("pr.card.checksCancelled"), className: "text-muted-foreground" };
+	// A failed check fails the run even while others still go, as GitHub's merge
+	// box says "1 failing, 5 pending" for a run it still calls pending. Only when
+	// the checks were listed with that pending run too: just after a push the
+	// facts can say pending while the listed checks are still the last commit's.
+	const failedThisRun = ci === "pending" && failed > 0 && (checksCi === undefined || checksCi === "pending");
+	if (ci === "failing" || failedThisRun) {
+		if (failed === 0) return { label: appI18n.t("pr.card.checksFailing"), className: "text-error", dotClassName: "bg-error" };
+		const breakdown = prChecksBreakdown(listed);
+		const failing = appI18n.t("pr.checks.count.failed", { count: failed });
+		const label = breakdown.running > 0 ? `${failing} · ${appI18n.t("pr.checks.count.running", { count: breakdown.running })}` : failing;
+		return { label, className: "text-error", dotClassName: "bg-error", checks: { state: "failed", count: failed, total, breakdown } };
+	}
+	if (pr.review === "changes_requested") return { label: appI18n.t("pr.review.changesRequested"), className: "text-warning", dotClassName: "bg-warning" };
+	if (ci === "pending") {
+		if (total === 0 || failed > 0) return { label: appI18n.t("pr.card.checksPending"), className: "text-muted-foreground" };
+		return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-muted-foreground", checks: { state: "running", count: passed, total, breakdown: prChecksBreakdown(listed) } };
+	}
+	if (pr.mergeability === "mergeable") return { label: appI18n.t("pr.card.readyToMerge"), className: "text-success", dotClassName: "bg-success" };
+	if (ci === "passing" && total > 0 && passed === total) {
+		return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-success", checks: { state: "passed", count: passed, total, breakdown: prChecksBreakdown(listed) } };
+	}
+	// Just opened or pushed to: the provider has not listed a check yet. Saying so
+	// beats a bare "Open", which reads as if nothing were happening.
+	if (awaitingChecks && (ci ?? "unknown") === "unknown" && listed.length === 0) {
+		return { label: appI18n.t("pr.card.checksStarting"), className: "text-muted-foreground", starting: true };
+	}
+	return { label: appI18n.t("pr.tab.state.open"), className: "text-passive" };
 }

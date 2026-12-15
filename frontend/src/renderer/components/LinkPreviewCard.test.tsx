@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppBrowserLinkContext, AppLink } from "./AppLink";
-import { forgetSettledFavicons, LinkPreviewCard } from "./LinkPreviewCard";
+import { forgetSettledFavicons, LinkFavicon, LinkPreviewCard } from "./LinkPreviewCard";
 import { aoBridge } from "../lib/bridge";
 
 const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
@@ -205,6 +205,41 @@ describe("AppLink link preview", () => {
 			rerender(<LinkPreviewCard url={url} preview={{ ...faviconPreview, faviconUrl: "https://other.example/favicon.svg" }} />);
 			expect(favicon()).toHaveAttribute("src", "https://other.example/favicon.svg");
 			expect(favicon()).toHaveAttribute("crossorigin", "anonymous");
+		});
+
+		describe("after the shimmer times out", () => {
+			beforeEach(() => {
+				vi.useFakeTimers();
+				vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+			});
+			afterEach(() => vi.useRealTimers());
+			const shimmering = (container: HTMLElement) => container.querySelector(".link-favicon-shimmer") !== null;
+
+			it("still shows a site icon whose address arrives late", () => {
+				const { container, rerender } = render(<LinkFavicon pending />);
+				expect(shimmering(container)).toBe(true);
+				act(() => vi.advanceTimersByTime(4_000));
+				expect(shimmering(container)).toBe(false);
+				// A slow site answered after the lookup stopped shimmering.
+				rerender(<LinkFavicon pending faviconUrl="https://slow.example/favicon.ico" />);
+				const icon = container.querySelector("img")!;
+				expect(icon).toHaveAttribute("src", "https://slow.example/favicon.ico");
+				fireEvent.load(icon);
+				expect(icon).not.toHaveClass("hidden");
+				expect(container.querySelector("svg")).toBeNull();
+			});
+
+			it("keeps loading a slow icon and swaps it in for the still globe", () => {
+				const { container } = render(<LinkFavicon faviconUrl="https://slow-image.example/favicon.ico" />);
+				act(() => vi.advanceTimersByTime(4_000));
+				expect(shimmering(container)).toBe(false);
+				expect(container.querySelector("svg")).not.toBeNull();
+				const icon = container.querySelector("img")!;
+				expect(icon).toHaveClass("hidden");
+				fireEvent.load(icon);
+				expect(icon).not.toHaveClass("hidden");
+				expect(container.querySelector("svg")).toBeNull();
+			});
 		});
 	});
 

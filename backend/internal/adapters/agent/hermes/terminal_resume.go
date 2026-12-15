@@ -3,11 +3,11 @@ package hermes
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // PrepareNativeTerminalResume materializes the terminal's resume identity for a
@@ -48,7 +48,7 @@ func (p *Plugin) PrepareNativeTerminalResume(ctx context.Context, dataDir, aoSes
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("hermes: native state database unavailable: %w", err)
+		return false, errors.Errorf("hermes: native state database unavailable: %w", err)
 	}
 	title = strings.TrimSpace(title)
 	if title == "" {
@@ -64,7 +64,7 @@ func (p *Plugin) PrepareNativeTerminalResume(ctx context.Context, dataDir, aoSes
 	if err := db.QueryRowContext(ctx,
 		"SELECT id FROM sessions WHERE title=? ORDER BY started_at LIMIT 1", title,
 	).Scan(&byTitle); err != nil {
-		return false, fmt.Errorf("hermes: native state database unavailable: %w", err)
+		return false, errors.Errorf("hermes: native state database unavailable: %w", err)
 	}
 	if byTitle != id {
 		return false, nil

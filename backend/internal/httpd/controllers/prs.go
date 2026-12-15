@@ -2,7 +2,6 @@ package controllers
 
 import (
 	"encoding/base64"
-	"errors"
 	"io"
 	"net/http"
 	"regexp"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
@@ -30,6 +30,7 @@ func (c *PRsController) Register(r chi.Router) {
 	r.Post("/prs/{id}/state", c.changeState)
 	r.Post("/prs/{id}/comments", c.postComment)
 	r.Get("/prs/{id}/attachment-access", c.attachmentAccess)
+	r.Get("/prs/{id}/merge-access", c.mergeAccess)
 	r.Get("/prs/{id}/stack", c.stack)
 	r.Post("/prs/{id}/stack", c.addToStack)
 	r.Post("/prs/{id}/stack/merge", c.mergeStack)
@@ -207,7 +208,7 @@ func (c *PRsController) merge(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_ACTION", "Merge method must be squash, merge, or rebase", nil)
 		return
 	}
-	res, err := c.Svc.Merge(r.Context(), prsvc.MergeRequest{PRID: prID, PRURL: in.PRURL, ExpectedHeadSHA: in.ExpectedHeadSHA, Method: in.Method, AllowNoChecks: in.AllowNoChecks})
+	res, err := c.Svc.Merge(r.Context(), prsvc.MergeRequest{PRID: prID, PRURL: in.PRURL, ExpectedHeadSHA: in.ExpectedHeadSHA, Method: in.Method, AllowNoChecks: in.AllowNoChecks, Admin: in.Admin})
 	if err != nil {
 		writePRError(w, r, err)
 		return
@@ -376,6 +377,29 @@ var maxPRAttachmentDataChars = base64.StdEncoding.EncodedLen(prsvc.MaxAttachment
 // maxPRCommentBodyBytes bounds a comment's body: all of its files, base64,
 // plus headroom for the text, URL, and JSON envelope.
 var maxPRCommentBodyBytes = int64(base64.StdEncoding.EncodedLen(prsvc.MaxCommentAttachmentsBytes)) + (1 << 20)
+
+func (c *PRsController) mergeAccess(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/prs/{id}/merge-access")
+		return
+	}
+	prID := chi.URLParam(r, "id")
+	if !prIDPattern.MatchString(prID) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_PR", "Invalid PR number", nil)
+		return
+	}
+	prURL := strings.TrimSpace(r.URL.Query().Get("prUrl"))
+	if prURL == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_PR", "PR URL is required", nil)
+		return
+	}
+	res, err := c.Svc.MergeAccess(r.Context(), prID, prURL)
+	if err != nil {
+		writePRError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, PRMergeAccessResponse{CanMergeAsAdmin: res.CanMergeAsAdmin})
+}
 
 func (c *PRsController) attachmentAccess(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {

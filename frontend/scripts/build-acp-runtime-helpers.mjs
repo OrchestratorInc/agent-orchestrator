@@ -6,7 +6,33 @@ const BIN_BUILD_TOOLS = ["corepack", "npm", "npx"];
 const BUILD_ONLY_CONTENT = ["include", "lib", "node_modules", "share", "CHANGELOG.md", "README.md"];
 
 export function runtimeSourceFiles() {
-	return ["package.json", "package-lock.json"];
+	return ["package.json", "package-lock.json", "claude-host.mjs"];
+}
+
+export function patchClaudeSharedHost(adapterPath) {
+	const source = readFileSync(adapterPath, "utf8");
+	const start = `export function runAcp(logger) {
+    const input = nodeToWebWritable(process.stdout);
+    const output = nodeToWebReadable(process.stdin);
+    const stream = ndJsonStream(input, output);`;
+	const init = "agent = new ClaudeAcpAgent(new ClientConnection(connection.client), logger);";
+	const env = "...userProvidedOptions?.env,";
+	const abort = "const abortController = userProvidedOptions?.abortController || new AbortController();";
+	if (![start, init, env, abort].every(marker => source.split(marker).length === 2)) {
+		throw new Error("The Claude ACP adapter changed. Check the shared host integration.");
+	}
+	const patched = source
+		.replace(start, `export function runAcp(logger, transport) {
+    const stream = transport ?? ndJsonStream(nodeToWebWritable(process.stdout), nodeToWebReadable(process.stdin));`)
+		.replace(init, init + "\n    agent.aoTransport = transport;")
+		.replace(env, env + "\n            ...this.aoTransport?.env,")
+		.replace(abort, abort + `
+        if (this.aoTransport) {
+            const { signal } = this.aoTransport;
+            signal.throwIfAborted();
+            signal.addEventListener("abort", () => abortController.abort(), { once: true, signal: abortController.signal });
+        }`);
+	writeFileSync(adapterPath, patched);
 }
 
 export function createWorkDirectory(outputRoot) {
@@ -608,6 +634,84 @@ export function patchClaudeBackgroundTasks(adapterPath) {
 		aoBackgroundOutputFor, aoBackgroundOutputPath, aoReadBackgroundOutput,
 	].map(String).join("\n");
 	writeFileSync(adapterPath, `${helpers}\n${source.replace(marker, registration + marker)}`);
+	return true;
+}
+
+async function aoWatchMcpSignIn(client, sessionId, session, query, server) {
+	const deadline = Date.now() + 600000;
+	const report = servers => client.extNotification("_ao/session/mcp_servers", {
+		sessionId,
+		mcp_servers: servers.map(({ name, status, error, failureReason }) => ({ name, status, error, failureReason })),
+	}).catch(() => {});
+	const others = statuses => statuses.filter(item => item.name !== server);
+	const waiting = statuses => ["needs-auth", "pending"].includes(statuses.find(item => item.name === server)?.status);
+	const live = () => !session.queryClosed && session.query === query;
+	let statuses;
+	try {
+		statuses = await query.mcpServerStatus();
+	} catch {
+		return;
+	}
+	if (!waiting(statuses)) {
+		await report(statuses);
+		return;
+	}
+	await report([...others(statuses), { name: server, status: "pending" }]);
+	let error = "The sign-in timed out. Start again.";
+	while (Date.now() < deadline && live()) {
+		await new Promise(resolve => setTimeout(resolve, 1000));
+		try {
+			statuses = await query.mcpServerStatus();
+		} catch {
+			error = "Could not check the sign-in. Start again.";
+			break;
+		}
+		if (waiting(statuses)) continue;
+		await report(statuses);
+		return;
+	}
+	if (!live()) return;
+	await report([...others(statuses), { name: server, status: "needs-auth", error, failureReason: "signInFailed" }]);
+}
+
+export function patchClaudeMcpServers(adapterPath) {
+	const source = readFileSync(adapterPath, "utf8");
+	const method = '"_ao/session/mcp_sign_in"';
+	if (source.includes(method)) return false;
+	const marker = ".onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params))";
+	if (!source.includes(marker)) {
+		throw new Error("claude-agent-acp no longer matches AO's MCP server patch");
+	}
+	const registration = `.onRequest(${method}, { parse: params => params }, async (ctx) => {
+            const id = ctx.params?.sessionId;
+            const server = ctx.params?.server;
+            const session = typeof id === "string" && Object.hasOwn(agent.sessions, id) ? agent.sessions[id] : undefined;
+            if (!session || session.queryClosed) throw RequestError.invalidParams(undefined, "Live Claude session unavailable.");
+            if (typeof server !== "string" || !server) throw RequestError.invalidParams(undefined, "Name the server to sign in to.");
+            const query = session.query;
+            const login = await query.mcpAuthenticate(server);
+            void aoWatchMcpSignIn(agent.client, id, session, query, server);
+            if (!login.requiresUserAction || !login.authUrl) return { authorizationUrl: "" };
+            return { authorizationUrl: login.authUrl };
+        })
+        .onRequest("_ao/session/mcp_toggle", { parse: params => params }, async (ctx) => {
+            const id = ctx.params?.sessionId;
+            const server = ctx.params?.server;
+            const enabled = ctx.params?.enabled;
+            const session = typeof id === "string" && Object.hasOwn(agent.sessions, id) ? agent.sessions[id] : undefined;
+            if (!session || session.queryClosed) throw RequestError.invalidParams(undefined, "Live Claude session unavailable.");
+            if (typeof server !== "string" || !server || typeof enabled !== "boolean") throw RequestError.invalidParams(undefined, "Name the server and whether to turn it on.");
+            await session.query.toggleMcpServer(server, enabled);
+            let statuses;
+            try { statuses = await session.query.mcpServerStatus(); } catch { return {}; }
+            await agent.client.extNotification("_ao/session/mcp_servers", {
+                sessionId: id,
+                mcp_servers: statuses.map(({ name, status, error }) => ({ name, status, error })),
+            }).catch(() => {});
+            return {};
+        })
+        `;
+	writeFileSync(adapterPath, `${aoWatchMcpSignIn}\n${source.replace(marker, registration + marker)}`);
 	return true;
 }
 

@@ -1,14 +1,47 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { ApprovalDecision, PendingApproval } from "../../lib/approvals";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { offersSiteRule } from "../../lib/approval-site-rule";
+import { ApprovalAllowButton, allowSiteLabel, siteHost } from "./ApprovalAllowButton";
+import { nextFoldWidth } from "./approval-fold";
 
 /** "1:05" until the request is denied for lack of an answer. */
 export function approvalTimeLeft(expiresAt: string, now: number): string {
 	const seconds = Math.max(0, Math.ceil((Date.parse(expiresAt) - now) / 1000));
 	return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+/**
+ * Whether the action row has to fold "Always allow on <site>" into the Allow
+ * menu to stay on one line. It folds only when the full row would wrap, and
+ * unfolds once the row is comfortably wider than it needed (nextFoldWidth), so
+ * a resize never flickers or loops.
+ */
+function useFoldedRow(enabled: boolean) {
+	const ref = useRef<HTMLDivElement>(null);
+	const [needed, setNeeded] = useState<number | null>(null);
+	useLayoutEffect(() => {
+		const row = ref.current;
+		if (!row || !enabled) return;
+		const check = () => {
+			const items = Array.from(row.children) as HTMLElement[];
+			const next = nextFoldWidth({
+				needed,
+				rowWidth: row.getBoundingClientRect().width,
+				wrapped: items.length > 1 && items.some((item) => item.offsetTop !== items[0]!.offsetTop),
+				itemWidths: items.map((item) => item.getBoundingClientRect().width),
+				gap: parseFloat(getComputedStyle(row).columnGap) || 0,
+			});
+			if (next !== needed) setNeeded(next);
+		};
+		check();
+		const observer = new ResizeObserver(check);
+		observer.observe(row);
+		return () => observer.disconnect();
+	}, [enabled, needed]);
+	return { ref, folded: enabled && needed !== null };
 }
 
 export function useNow(intervalMs = 1000): number {
@@ -51,6 +84,7 @@ export function ApprovalPrompt({
 	const { t } = useTranslation();
 	const now = useNow();
 	const ref = useRef<HTMLDivElement>(null);
+	const row = useFoldedRow(offersSiteRule(request));
 	const categoryKey = `approvals.category.${request.category}` as const;
 	const category = t(categoryKey as "approvals.category.payment", { defaultValue: request.category });
 	const label = request.kind === "credential-use" ? t("approvals.credentialLabel") : t("approvals.label");
@@ -140,23 +174,19 @@ export function ApprovalPrompt({
 						{more > 0 ? <span className="text-caption text-passive">{t("approvals.more", { count: more })}</span> : null}
 					</div>
 				) : null}
-				<div className="flex flex-wrap justify-end gap-1.5">
+				<div ref={row.ref} className="flex min-w-0 flex-1 flex-wrap justify-end gap-1.5">
 					<Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => onDecide("deny")}>
 						{t("approvals.deny")}
 						<kbd className="rounded-full bg-foreground/10 px-1.5 py-0.5 font-sans text-caption leading-none text-muted-foreground">
 							Esc
 						</kbd>
 					</Button>
-					{/* "script" is the catch-all (eval, unknown commands, unreadable
-					    targets): the daemon refuses a site rule for it. */}
-					{offersSiteRule(request) ? (
+					{offersSiteRule(request) && !row.folded ? (
 						<Button type="button" variant="ghost" size="sm" disabled={busy} data-approval-allow="" onClick={() => onDecide("allow-site")}>
-							{t("approvals.allowSite", { site: request.site })}
+							{allowSiteLabel(t, request.category, siteHost(request.site))}
 						</Button>
 					) : null}
-					<Button type="button" variant="accent" size="sm" disabled={busy} data-approval-allow="" onClick={() => onDecide("allow-once")}>
-						{t("approvals.allowOnce")}
-					</Button>
+					<ApprovalAllowButton request={request} onDecide={onDecide} busy={busy} siteRuleInMenu={row.folded} />
 				</div>
 			</div>
 		</div>

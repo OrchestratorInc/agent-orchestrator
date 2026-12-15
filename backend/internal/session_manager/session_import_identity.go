@@ -2,12 +2,11 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"maps"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -56,7 +55,7 @@ func (m *Manager) prepareImportedNativeSession(ctx context.Context, rec domain.S
 		if errors.As(err, &refused) {
 			// The adapter wrote why, e.g. the CLI changed between import and
 			// first open; the user can act on it.
-			return rec, fmt.Errorf("%w: %w", importNotice(refused.Message), err)
+			return rec, errors.Errorf("%w: %w", importNotice(refused.Message), err)
 		}
 		if err != nil {
 			return rec, err
@@ -90,7 +89,7 @@ func (m *Manager) prepareImportedNativeSession(ctx context.Context, rec domain.S
 	// refuse launch if the matching displayed archive cannot be committed.
 	if (rec.Harness == domain.HarnessKilocode || rec.Harness == domain.HarnessCodewhale) && !rec.Metadata.ImportSource.Adopted && m.importArchive != nil {
 		if err := m.importArchive.RefreshArchive(ctx, rec); err != nil {
-			return rec, fmt.Errorf("refresh prepared native history: %w", err)
+			return rec, errors.Errorf("refresh prepared native history: %w", err)
 		}
 	}
 	return rec, nil

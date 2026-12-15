@@ -6,6 +6,8 @@ import type { Host } from "./hosts";
 const fixtures = vi.hoisted(() => ({
 	platform: { OS: "ios" },
 	findHost: vi.fn<(id: string) => Promise<Host | null>>(async () => null),
+	loadHosts: vi.fn<() => Promise<Host[]>>(async () => []),
+	routeKey: undefined as string | undefined,
 	activeHost: vi.fn<() => Promise<Host | null>>(async () => null),
 	save: vi.fn(async (): Promise<{ routeChanged: boolean; appearanceError?: Error }> => ({ routeChanged: false })),
 	reloadConfig: vi.fn(async () => {}),
@@ -20,6 +22,8 @@ const fixtures = vi.hoisted(() => ({
 	dispatch: vi.fn(),
 	announce: vi.fn(),
 	preventRemove: { prevent: false, callback: undefined as undefined | ((event: { data: { action: unknown } }) => void) },
+	letGo: vi.fn(),
+	order: [] as string[],
 	hostStates: [] as { hostId: string; connection: "closed" | "connecting" | "open"; loading: boolean; config: ServerConfig | null }[],
 	haptics: { success: vi.fn(), warning: vi.fn(), select: vi.fn() },
 	theme: { accent: "accent", bgBase: "base", bgElevated: "card", green: "green", highlight: "caret", red: "red", textPrimary: "ink", textSecondary: "gray", textTertiary: "dim" },
@@ -39,15 +43,16 @@ vi.mock("expo-router", async () => {
 	const navigation = { setOptions: fixtures.setPageOptions, getParent: () => ({ setOptions: fixtures.setSheetOptions }), dispatch: fixtures.dispatch };
 	return {
 		Stack: { Toolbar: Object.assign(host("StackToolbar"), { Button: host("StackToolbarButton"), View: host("StackToolbarView") }) },
-		useLocalSearchParams: () => ({ id: fixtures.routeId }),
+		useLocalSearchParams: () => ({ id: fixtures.routeId, key: fixtures.routeKey }),
 		useNavigation: () => navigation,
 		useRouter: () => router,
 	};
 });
-vi.mock("expo-router/build/react-navigation/core", () => ({
+vi.mock("expo-router/react-navigation", () => ({
 	usePreventRemove: (prevent: boolean, callback: (event: { data: { action: unknown } }) => void) => {
 		fixtures.preventRemove.prevent = prevent;
 		fixtures.preventRemove.callback = callback;
+		return fixtures.letGo;
 	},
 }));
 vi.mock("react-native", () => ({
@@ -64,7 +69,14 @@ vi.mock("@expo/ui/swift-ui/modifiers", async () => {
 	return doubles.modifierDouble(doubles.swiftUIModifierNames);
 });
 vi.mock("./environmentActions", () => ({ saveEnvironmentMachine: fixtures.save }));
-vi.mock("./hosts", () => ({ activeHost: fixtures.activeHost, findHost: fixtures.findHost }));
+vi.mock("./hosts", () => ({
+	activeHost: fixtures.activeHost,
+	findHost: fixtures.findHost,
+	loadHosts: fixtures.loadHosts,
+	// The machine a stand-in route's key names, as lib/hosts resolves it.
+	followHostId: (held: { id: string; unidentifiedKey?: string }, stored: readonly Host[]) =>
+		held.id !== "" ? held.id : stored.find((host) => host.unidentifiedKey === held.unidentifiedKey)?.id ?? null,
+}));
 vi.mock("./store", () => ({
 	useApp: () => ({
 		hostStates: fixtures.hostStates,
@@ -103,11 +115,18 @@ let renderer: ReactTestRenderer | undefined;
 
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	vi.stubGlobal("requestAnimationFrame", (callback: () => void) => { callback(); return 0; });
+	fixtures.order.length = 0;
+	fixtures.letGo.mockReset();
+	fixtures.letGo.mockImplementation(() => fixtures.order.push("let go"));
 	fixtures.platform.OS = "ios";
 	for (const mock of [fixtures.findHost, fixtures.activeHost, fixtures.save, fixtures.reloadConfig, fixtures.reloadHostMetadata, fixtures.alert, fixtures.back, fixtures.replace, fixtures.setSheetOptions, fixtures.setPageOptions, fixtures.dispatch, fixtures.announce]) mock.mockReset();
+	fixtures.dispatch.mockImplementation(() => fixtures.order.push("leave"));
 	fixtures.findHost.mockResolvedValue(a);
 	fixtures.canGoBack = true;
 	fixtures.routeId = "a";
+	fixtures.routeKey = undefined;
+	fixtures.loadHosts.mockReset();
 	fixtures.activeHost.mockResolvedValue(a);
 	// Counted per test: a save that fails in one must not count in the next.
 	for (const fn of Object.values(fixtures.haptics)) fn.mockClear();
@@ -185,7 +204,20 @@ describe("editing a machine", () => {
 		const action = { type: "GO_BACK" };
 		act(() => fixtures.preventRemove.callback?.({ data: { action } }));
 		expect(fixtures.dispatch).toHaveBeenCalledWith(action);
+		// React Navigation 8 holds a re-dispatched removal again: let go first.
+		expect(fixtures.order).toEqual(["let go", "leave"]);
 		expect(fixtures.alert).not.toHaveBeenCalled();
+	});
+
+	// Opened at the stand-in route after the machine adopted an id: the key
+	// the route carries finds it at the id it has now.
+	it("edits a machine opened by its key after it adopted an id", async () => {
+		fixtures.routeId = "unidentified";
+		fixtures.routeKey = "key-a";
+		fixtures.findHost.mockResolvedValue(null);
+		fixtures.loadHosts.mockResolvedValue([{ ...a, unidentifiedKey: "key-a" }]);
+		await open();
+		expect(renderer!.root.findAllByType("EmptyState" as never)).toHaveLength(0);
 	});
 
 	// Settings opens a machine with no id yet (carried over from the
@@ -286,8 +318,13 @@ describe("leaving with unsaved changes", () => {
 		expect(title).toBe("Discard changes?");
 		buttons.find((button: { text: string }) => button.text === "Keep editing").onPress?.();
 		expect(fixtures.dispatch).not.toHaveBeenCalled();
-		buttons.find((button: { text: string; style: string }) => button.text === "Discard" && button.style === "destructive").onPress();
+		expect(fixtures.letGo).not.toHaveBeenCalled();
+		expect(fixtures.preventRemove.prevent).toBe(true);
+		await act(async () => buttons.find((button: { text: string; style: string }) => button.text === "Discard" && button.style === "destructive").onPress());
+		expect(fixtures.preventRemove.prevent).toBe(false);
 		expect(fixtures.dispatch).toHaveBeenCalledWith(action);
+		// Otherwise React Navigation 8 holds the re-dispatch and asks again.
+		expect(fixtures.order).toEqual(["let go", "leave"]);
 	});
 
 	it("lets Settings swipe back again when the page closes mid-edit", async () => {

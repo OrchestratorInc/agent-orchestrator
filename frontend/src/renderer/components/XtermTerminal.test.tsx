@@ -9,11 +9,13 @@ import { useUiStore } from "../stores/ui-store";
 import { contrastRatio, mixColor } from "../lib/theme-color";
 import { safeTerminalFind } from "./TerminalSearch";
 import { XtermTerminal } from "./XtermTerminal";
+import { terminalUrlRegex } from "../lib/terminal-web-link";
 
 const state = vi.hoisted(() => ({
 	fit: vi.fn(),
 	lifecycle: [] as string[],
 	linkHandler: null as null | ((event: MouseEvent, uri: string) => void),
+	linkUrlRegex: undefined as RegExp | undefined,
 	queueViewportSyncOnOpen: false,
 	sessionLinkProvider: null as null | {
 		provideLinks: (
@@ -310,8 +312,9 @@ vi.mock("@xterm/addon-unicode11", () => ({
 
 vi.mock("@xterm/addon-web-links", () => ({
 	WebLinksAddon: class FakeWebLinksAddon {
-		constructor(handler?: (event: MouseEvent, uri: string) => void) {
+		constructor(handler?: (event: MouseEvent, uri: string) => void, options?: { urlRegex?: RegExp }) {
 			state.linkHandler = handler ?? null;
+			state.linkUrlRegex = options?.urlRegex;
 		}
 	},
 }));
@@ -538,6 +541,77 @@ describe("XtermTerminal", () => {
 			expect(state.lastTerminal!.scrollToBottom).toHaveBeenCalled();
 			expect(state.lastTerminal!.refresh).not.toHaveBeenCalled();
 		} finally {
+			vi.useRealTimers();
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("skips the quiet fit window only while the box provably has not moved since the last settled fit", async () => {
+		vi.useFakeTimers();
+		vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+			window.setTimeout(() => callback(performance.now()), 0),
+		);
+		vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
+		const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+		const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+		try {
+			let terminal: AttachableTerminal | undefined;
+			const onReady = (ready: AttachableTerminal) => { terminal = ready; };
+			const view = render(<XtermTerminal theme="dark" onReady={onReady} />);
+			const xterm = state.lastTerminal!;
+			xterm.dimensions = { css: { cell: { width: 8, height: 16 } } };
+			state.fit.mockReturnValue({ cols: xterm.cols, rows: xterm.rows });
+
+			// The first activation (before attach) waits for a settled fit.
+			const first = terminal!.prepareForActivation();
+			await act(async () => {
+				vi.advanceTimersByTime(1_300);
+				vi.runAllTimers();
+				await first;
+			});
+
+			// The reveal after the replay: same box, cells and grid, still on screen.
+			let revealed = false;
+			void terminal!.prepareForActivation().then(() => { revealed = true; });
+			await act(async () => {
+				vi.advanceTimersByTime(10);
+				await Promise.resolve();
+			});
+			expect(revealed).toBe(true);
+
+			// A box that moved since the last settled fit waits again.
+			width.mockReturnValue(900);
+			let moved = false;
+			void terminal!.prepareForActivation().then(() => { moved = true; });
+			await act(async () => {
+				vi.advanceTimersByTime(10);
+				await Promise.resolve();
+			});
+			expect(moved).toBe(false);
+			await act(async () => {
+				vi.advanceTimersByTime(200);
+				await Promise.resolve();
+			});
+			expect(moved).toBe(true);
+
+			// A parked terminal coming back waits for its slot to settle again.
+			view.rerender(<XtermTerminal theme="dark" isVisible={false} onReady={onReady} />);
+			view.rerender(<XtermTerminal theme="dark" onReady={onReady} />);
+			let reactivated = false;
+			void terminal!.prepareForActivation().then(() => { reactivated = true; });
+			await act(async () => {
+				vi.advanceTimersByTime(10);
+				await Promise.resolve();
+			});
+			expect(reactivated).toBe(false);
+			await act(async () => {
+				vi.advanceTimersByTime(200);
+				await Promise.resolve();
+			});
+			expect(reactivated).toBe(true);
+		} finally {
+			width.mockRestore();
+			height.mockRestore();
 			vi.useRealTimers();
 			vi.unstubAllGlobals();
 		}
@@ -2929,6 +3003,7 @@ describe("XtermTerminal", () => {
 		// A left-click on an http(s) link is reported to the parent (which shows it
 		// in the AO Browser panel); it must NOT spawn a system-browser window.
 		expect(state.linkHandler).toBeTypeOf("function");
+		expect(state.linkUrlRegex).toBe(terminalUrlRegex);
 		state.linkHandler!({} as MouseEvent, "https://example.com");
 
 		expect(onLinkOpen).toHaveBeenCalledWith("https://example.com");

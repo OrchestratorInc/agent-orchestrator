@@ -50,6 +50,13 @@ func TestDefaultLaunchEnvFollowsNewTaskAccount(t *testing.T) {
 	if _, err := svc.DefaultLaunchEnv(ctx, domain.HarnessClaudeCode); !errors.Is(err, ports.ErrAgentAccountDefaultUnusable) {
 		t.Fatalf("unusable accounts error = %v", err)
 	}
+	if env, err := svc.DefaultAccountEnv(ctx, domain.HarnessClaudeCode); err != nil || env["CLAUDE_CONFIG_DIR"] != "/accounts/max" {
+		t.Fatalf("signed-out default home = %q, error = %v; want /accounts/max", env["CLAUDE_CONFIG_DIR"], err)
+	}
+	provider.unshared = true
+	if _, err := svc.DefaultAccountEnv(ctx, domain.HarnessClaudeCode); !errors.Is(err, ports.ErrAgentAccountUnshared) {
+		t.Fatalf("default env without sharing the computer's settings: err = %v", err)
+	}
 }
 
 func TestDefaultLaunchEnvLeavesComputerLoginUnchanged(t *testing.T) {

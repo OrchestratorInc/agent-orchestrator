@@ -1,3 +1,4 @@
+import { LocalSessionApprovals } from "../approvals/LocalSessionApprovals";
 import { deliverableArtifacts } from "../../../shared/artifacts/deliverables";
 import { XtermJsWebView, type XtermWebViewHandle } from "@fressh/react-native-xtermjs-webview";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
@@ -896,6 +897,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		<View style={[styles.screen, rootPad > 0 && { paddingBottom: rootPad }]}>
 			{headerItems}
 			<TerminalNotice notice={notice} onDismiss={clearNotice} />
+			{shellOnly ? null : <LocalSessionApprovals sessionId={sessionId} />}
 			{interfaceTransitionNotice ? (
 				// Not a transient notice: it waits for the user to acknowledge it, and
 				// it can carry a recovery action, so it is a row on both platforms.

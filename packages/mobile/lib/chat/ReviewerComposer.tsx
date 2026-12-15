@@ -1,22 +1,21 @@
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
-import Animated, { useAnimatedStyle } from "react-native-reanimated";
-import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import { ActivityIndicator, Pressable, Text, TextInput, View, type TextInputInstance } from "react-native";
+import Animated from "react-native-reanimated";
 import { AppSymbol } from "../AppSymbol";
 import { haptics } from "../haptics";
 import { usePressFeedback } from "../pressFeedback";
-import { KEYBOARD_DOCK_GAP } from "../session/keyboardInset";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { textSelectionColors } from "../textSelection";
 import { iconSize, stateOpacity, touchTarget } from "../tokens";
 import { DictationField } from "../voice/DictationField";
 import { MicKey } from "../voice/MicKey";
 import { useVoiceInput } from "../voice/useVoiceInput";
-import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
+import { ChatAttachmentMenu, ComposerMenuAnchor } from "./ChatAttachmentMenu";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerGlass } from "./composer-glass";
+import { useComposerDockRise } from "./composerDock";
 import { HardwareReturn } from "./HardwareReturn";
 import { useKeyboardSendRefocus } from "./useKeyboardSendRefocus";
 import { COMPOSER_FIELD_HEIGHT, COMPOSER_RADIUS, composerStyleRules } from "./composerStyles";
@@ -53,11 +52,10 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 	const clearAttachments = useCallback(() => updateComposerAttachments(attachmentKey, () => ({ items: [] })), [attachmentKey]);
 	const dismissAttachmentNotice = useCallback(() => updateComposerAttachments(attachmentKey, (current) => current.notice ? { items: current.items } : current), [attachmentKey]);
 	const [submitting, setSubmitting] = useState(false);
-	const inputRef = useRef<TextInput>(null);
+	const inputRef = useRef<TextInputInstance>(null);
 	// See ChatComposer: a hardware-keyboard send gives the field its focus back.
 	const keyboardSend = useKeyboardSendRefocus(inputRef, submitting);
 	const [error, setError] = useState("");
-	const keyboard = useReanimatedKeyboardAnimation();
 	const voice = useVoiceInput({ onTranscript: useCallback((spoken: string) => setText((old) => old ? `${old} ${spoken}` : spoken), []) });
 	const listening = voice.state === "starting" || voice.state === "recording" || voice.state === "transcribing";
 	useEffect(() => {
@@ -127,16 +125,15 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 
 	// Same dock and pill as the session composer (ChatComposer), minus the turn
 	// settings and queue rows a reviewer has no use for. The dock holds its resting
-	// inset and rides the keyboard's progress to close the difference, exactly as
-	// the session composer does, so the two sit in the same place.
-	const dockRise = useAnimatedStyle(() => ({
-		transform: [{ translateY: (restingInset - KEYBOARD_DOCK_GAP) * (dockRiseOverride ?? keyboard.progress.value) }],
-	}));
+	// inset and rides the keyboard to close the difference on the chat
+	// composer's own ride (see composerDock), so the two sit in the same place.
+	const dockRise = useComposerDockRise(restingInset, dockRiseOverride);
 	const sendDisabled = stopped || submitting || (!text.trim() && !attachments.length);
 	return <Animated.View style={[styles.dock, { paddingBottom: restingInset }, dockRise]}>
 		{error || attachmentNotice || voice.error ? <Text accessibilityRole="alert" style={styles.error}>{error || attachmentNotice || voice.error}</Text> : null}
 		<View style={[styles.composer, stopped && inactive]}>
 			<ComposerGlass radius={COMPOSER_RADIUS} />
+			<ComposerMenuAnchor>
 			{/* What goes with the reply, inside the pill over the field, as in ChatComposer. */}
 			<ComposerAttachmentTray items={trayItems} onRemove={(id) => removeComposerAttachment(attachmentKey, id)} />
 			<View style={styles.composerRow}>
@@ -171,6 +168,7 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 				    view's own fill, so a reused stop view left the send arrow blank. */}
 				{busy ? <Pressable key="stop" accessibilityRole="button" accessibilityLabel="Stop reviewer" android_ripple={stopFeedback.android_ripple} onPress={() => { haptics.tap(); void onInterrupt().catch((cause) => setError(cause instanceof Error ? cause.message : "Could not stop the reviewer.")); }} style={({ pressed }) => [styles.stop, pressed && stopFeedback.pressed]}><AppSymbol name="stop" size={iconSize.xs} color={t.textPrimary} /></Pressable> : <Pressable key="send" accessibilityRole="button" accessibilityLabel="Send reply" accessibilityState={{ disabled: sendDisabled, busy: submitting }} disabled={sendDisabled} android_ripple={sendFeedback.android_ripple} onPress={() => void submit()} style={({ pressed }) => [styles.send, pressed && sendFeedback.pressed, sendDisabled && inactive]}>{submitting ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.md} color={t.onAccent} />}</Pressable>}
 			</View>
+			</ComposerMenuAnchor>
 		</View>
 	</Animated.View>;
 }

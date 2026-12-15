@@ -1,3 +1,4 @@
+import { EXPERIMENT_IDS } from "../experiments/registry";
 import { type ActiveStorage, reserveDailyActive } from "./dailyActive";
 import { MOBILE_ALLOWLIST, MOBILE_EVENTS, type MobileEventName } from "./events";
 import { safeDaemonVersion } from "./context";
@@ -64,6 +65,8 @@ export type MobileTelemetryOptions = {
 	disabledEvents?: readonly string[];
 	/** The phone's existing persisted installation ID, when primed. */
 	phoneInstallId?: () => string | null;
+	/** The version this install first ran (firstAppVersion.ts), when known. */
+	firstAppVersion?: () => string | null;
 	awaitIdentityMigration?: boolean;
 	/**
 	 * Returns false to drop an event that has hit the per-name rate cap. Sync so
@@ -71,6 +74,11 @@ export type MobileTelemetryOptions = {
 	 * persisted limiter. Omitted in tests that are not exercising the cap.
 	 */
 	allow?: (event: string) => boolean;
+	/**
+	 * The ids of the experiments running now (Settings › Experimental). Each
+	 * registered one rides on every event as `experiment_<id>: true`.
+	 */
+	experiments?: () => readonly string[];
 	/** Called when the opt-out flips, so the runtime can persist it. */
 	onOptOutChange?: (optedOut: boolean) => void;
 	/**
@@ -159,9 +167,15 @@ export function createMobileTelemetry(
 		// event is only dropped when the name is genuinely over its window.
 		if (!allow(event)) return false;
 		const phoneInstallId = options.phoneInstallId?.();
+		const firstAppVersion = options.firstAppVersion?.();
+		const experiments = Object.fromEntries((options.experiments?.() ?? [])
+			.filter((id) => EXPERIMENT_IDS.includes(id))
+			.map((id) => [`experiment_${id}`, true]));
 		client.capture(event, {
 			...sanitizeMobileProperties(event, properties),
 			...(phoneInstallId ? { install_id: phoneInstallId } : {}),
+			...(firstAppVersion ? { first_app_version: firstAppVersion } : {}),
+			...experiments,
 			...(pairedInstallId ? { paired_install_id: pairedInstallId } : {}),
 			...(lifetimeSessions !== null ? { lifetime_sessions: lifetimeSessions } : {}),
 			...(pairedDaemonVersion !== null ? { paired_daemon_version: pairedDaemonVersion } : {}),
