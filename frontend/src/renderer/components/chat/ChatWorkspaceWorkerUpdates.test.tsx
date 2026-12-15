@@ -11,6 +11,8 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
+import { daemonTurnIds } from "./background-turns";
+import { botChatItems } from "../../lib/bot-chat";
 import { ChatLinkProvider, useChatLinkWorkspaces } from "./ChatMarkdown";
 import { BotEraLook, BubbleReplies, ChatBotIdentity } from "./ChatTimelineItems";
 import { usePlainReferences } from "./WorkerUpdates";
@@ -1685,6 +1687,29 @@ describe("Orchestrator V2 chat", () => {
 		], bubbles);
 		expect(screen.getByText("Seconds fix is up for review.")).toBeInTheDocument();
 		expect(screen.queryByText(/The seconds fix is ready for review/)).not.toBeInTheDocument();
+	});
+
+	it("hides a wake's reply in the orchestrator page's chat, which drops AO's prompts before grouping", () => {
+		const turn = "t8";
+		const all: ConversationItem[] = [
+			...items,
+			automation(turn, 8, "Why you woke: Green preview finished. Your watch was waiting for this.\nWake key: wk_8"),
+			{ kind: "activity", id: "t8-told", turnId: turn, sequence: 82, revision: 0, activityKind: "system", status: "completed", summary: "Green preview is ready.", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Green preview is ready. Add more colors?" } }, createdAt: at(8) },
+			{ ...reply(turn, 8, "The green preview is ready to compare with the current blue."), sequence: 83 },
+		];
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<BubbleReplies.Provider value>
+						<ChatWorkspace snapshot={snapshot(botChatItems(all))} wakeTurnIds={daemonTurnIds(all)} sessionRole="orchestrator" orchestratorV2 />
+					</BubbleReplies.Provider>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		expect(screen.getByText("Green preview is ready. Add more colors?")).toBeInTheDocument();
+		expect(screen.queryByText(/ready to compare with the current blue/)).not.toBeInTheDocument();
 	});
 
 	it("keeps today's view in V1", () => {
