@@ -257,6 +257,10 @@ type sessionDestroyer interface {
 	DestroySession(ctx context.Context, sessionID domain.SessionID) error
 }
 
+type forceSessionDestroyer interface {
+	ForceDestroySession(ctx context.Context, sessionID domain.SessionID) error
+}
+
 // Lifecycle tears down a session's browser state in every runtime and forgets
 // its target. It implements the session manager's browser lifecycle hook.
 type Lifecycle struct {
@@ -268,15 +272,27 @@ type Lifecycle struct {
 
 // DestroySession releases the session in every runtime that may hold it.
 func (l Lifecycle) DestroySession(ctx context.Context, sessionID domain.SessionID) error {
-	var errs []error
-	if l.Panel != nil {
-		errs = append(errs, l.Panel.DestroySession(ctx, sessionID))
-	}
-	if l.Chrome != nil {
-		errs = append(errs, l.Chrome.DestroySession(ctx, sessionID))
-	}
-	if l.Lender != nil {
-		errs = append(errs, l.Lender.DestroySession(ctx, sessionID))
+	return l.destroy(ctx, sessionID, false)
+}
+
+// ForceDestroySession tears down the session in every runtime without retaining visible panel views.
+func (l Lifecycle) ForceDestroySession(ctx context.Context, sessionID domain.SessionID) error {
+	return l.destroy(ctx, sessionID, true)
+}
+
+func (l Lifecycle) destroy(ctx context.Context, sessionID domain.SessionID, force bool) error {
+	errs := make([]error, 0, 4)
+	for _, destroyer := range []sessionDestroyer{l.Panel, l.Chrome, l.Lender} {
+		if destroyer == nil {
+			continue
+		}
+		if force {
+			if forced, ok := destroyer.(forceSessionDestroyer); ok {
+				errs = append(errs, forced.ForceDestroySession(ctx, sessionID))
+				continue
+			}
+		}
+		errs = append(errs, destroyer.DestroySession(ctx, sessionID))
 	}
 	errs = append(errs, l.Targets.Delete(sessionID))
 	return errors.Join(errs...)
