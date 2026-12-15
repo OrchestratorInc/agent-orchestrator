@@ -5,6 +5,11 @@ import { useTranslation } from "react-i18next";
 import { Plug, Settings2 } from "@/components/app-icons";
 import { cn } from "@/lib/utils";
 import { connectorsApi, sessionConnectorsQueryKey, type SessionConnector } from "../../hooks/useConnectors";
+import { GitHubIcon } from "../GitHubIcon";
+import { ConnectorIcon } from "../settings/ConnectorIcon";
+import { connectorPresets } from "../settings/connectorCatalog";
+import { connectorIconPaths } from "../settings/connectorIcons";
+import { ProviderMark } from "./ProviderMark";
 import { ConnectorSignInDialog } from "../settings/ConnectorSignInDialog";
 import type { ReadyConnector } from "../../stores/connector-restart-store";
 import { useUiStore } from "../../stores/ui-store";
@@ -39,6 +44,28 @@ const stateKeys = {
 const canSignInOwn = (server: McpServer) => server.status === "needs-auth" && server.failureReason !== "signInElsewhere";
 
 const ORCHESTRATOR_SERVERS: ReadonlySet<string> = new Set(["ao"]);
+
+const connectorNames = new Map<string, string>([
+	...connectorPresets.map(({ id, name }) => [id, name] as const),
+	["github", "GitHub"],
+	["nba", "NBA"],
+	["claude docs", "Claude Docs"],
+]);
+
+function serverDisplayName(raw: string) {
+	const name = raw.replace(/^(?:claude\.ai\s+|plugin:[^:]+:)/i, "").trim() || raw;
+	const known = connectorNames.get(name.toLowerCase());
+	if (known) return known;
+	if (name !== name.toLowerCase()) return name;
+	return name.replace(/[-_]+/g, " ").replace(/(^|\s)\p{Ll}/gu, (start) => start.toUpperCase()).trim() || name;
+}
+
+function ChatConnectorIcon({ name }: { name: string }) {
+	const id = name.trim().toLowerCase();
+	if (id === "github") return <GitHubIcon className="size-icon-sm shrink-0" />;
+	if (id === "claude docs") return <ProviderMark provider="claude" className="size-icon-sm" />;
+	return <ConnectorIcon presetId={Object.hasOwn(connectorIconPaths, id) ? id : undefined} name={name} className="size-icon-sm" />;
+}
 
 function GroupLabel({ text, count }: { text: string; count: number }) {
 	return (
@@ -150,8 +177,9 @@ export function ChatConnectorsMenu({ quickDetailsContainer, sessionId, hostId, a
 							{own.length > 0 ? <GroupLabel text={fromOrchestrator} count={rows.length} /> : null}
 							<div role="list" aria-label={own.length > 0 ? fromOrchestrator : label} className="flex flex-col">
 								{rows.map(({ connector, report, state }) => (
-									<div key={connector.key} role="listitem" className="flex items-start justify-between gap-3 px-2 py-1.5">
-										<span className="min-w-0">
+									<div key={connector.key} role="listitem" className="flex items-center gap-2 px-2 py-1.5">
+										<ChatConnectorIcon name={connector.name} />
+										<span className="min-w-0 flex-1" title={connector.name}>
 											<span className="block truncate text-foreground">{connector.name}</span>
 											<span className="block truncate text-muted-foreground">
 												{connector.transport === "stdio"
@@ -188,37 +216,41 @@ export function ChatConnectorsMenu({ quickDetailsContainer, sessionId, hostId, a
 							{rows.length > 0 ? <DropdownMenuSeparator /> : null}
 							<GroupLabel text={fromAgent} count={own.length} />
 							<div role="list" aria-label={fromAgent} className="flex flex-col">
-								{own.map((server) => (
-									<div key={server.name} role="listitem" className="flex items-start gap-3 px-2 py-1.5">
-										<span className="min-w-0 flex-1 truncate text-foreground">{server.name}</span>
-										{ownSignIn && canSignInOwn(server) ? (
-											<Button
-												type="button"
-												variant="secondary"
-												size="xs"
-												className="shrink-0"
-												aria-label={t("chat.connectors.signIn", { name: server.name })}
-												onClick={() => {
-													setOpen(false);
-													setSigningIn({ key: server.name, name: server.name, own: true });
-												}}
-											>
-												{t("settings.connectors.signIn")}
-											</Button>
-										) : (
-											<RowStateLabel state={connectorRowState({ enabled: server.status !== "disabled", status: server.status === "needs-auth" ? "needs_signin" : "connected" }, server)} error={server.error} />
-										)}
-										{ownToggle ? (
-											<Switch
-												className="mt-0.5 shrink-0"
-												aria-label={t("chat.connectors.toggle", { name: server.name })}
-												checked={server.status !== "disabled"}
-												disabled={toggling.has(server.name)}
-												onCheckedChange={(enabled) => toggleOwn(server.name, enabled)}
-											/>
-										) : null}
-									</div>
-								))}
+								{own.map((server) => {
+									const name = serverDisplayName(server.name);
+									return (
+										<div key={server.name} role="listitem" className="flex items-center gap-2 px-2 py-1.5">
+											<ChatConnectorIcon name={name} />
+											<span className="min-w-0 flex-1 truncate text-foreground" title={server.name}>{name}</span>
+											{ownSignIn && canSignInOwn(server) ? (
+												<Button
+													type="button"
+													variant="secondary"
+													size="xs"
+													className="shrink-0"
+													aria-label={t("chat.connectors.signIn", { name })}
+													onClick={() => {
+														setOpen(false);
+														setSigningIn({ key: server.name, name, own: true });
+													}}
+												>
+													{t("settings.connectors.signIn")}
+												</Button>
+											) : (
+												<RowStateLabel state={connectorRowState({ enabled: server.status !== "disabled", status: server.status === "needs-auth" ? "needs_signin" : "connected" }, server)} error={server.error} />
+											)}
+											{ownToggle ? (
+												<Switch
+													className="shrink-0"
+													aria-label={t("chat.connectors.toggle", { name })}
+													checked={server.status !== "disabled"}
+													disabled={toggling.has(server.name)}
+													onCheckedChange={(enabled) => toggleOwn(server.name, enabled)}
+												/>
+											) : null}
+										</div>
+									);
+								})}
 							</div>
 						</>
 					) : null}

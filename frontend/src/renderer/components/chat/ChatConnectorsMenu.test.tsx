@@ -65,7 +65,7 @@ describe("ChatConnectorsMenu", () => {
 		const chip = await screen.findByRole("button", { name: "2 connectors in this chat" });
 		await userEvent.setup().click(chip);
 		expect(within(screen.getByRole("list", { name: "From Orchestrator" })).getByRole("listitem")).toHaveTextContent("Sentry");
-		expect(within(screen.getByRole("list", { name: "From Claude Code's own settings" })).getByRole("listitem")).toHaveTextContent("githubLoaded");
+		expect(within(screen.getByRole("list", { name: "From Claude Code's own settings" })).getByRole("listitem")).toHaveTextContent("GitHubLoaded");
 	});
 
 	it("lists each connector with its calls and its state, and opens Settings", async () => {
@@ -102,7 +102,9 @@ describe("ChatConnectorsMenu", () => {
 		const ours = within(screen.getByRole("list", { name: "From Orchestrator" })).getAllByRole("listitem");
 		expect(ours.map((row) => row.textContent)).toEqual(["Linear4 calls · create_issueLoaded", "SentryNo calls yetNeeds sign-in"]);
 		const own = within(screen.getByRole("list", { name: "From Claude Code's own settings" })).getAllByRole("listitem");
-		expect(own.map((row) => row.textContent)).toEqual(["githubLoaded", "claude.ai NotionNeeds sign-in", "plugin:docs:docsFailed"]);
+		expect(own[0]).toHaveTextContent("GitHubLoaded");
+		expect(own[1]).toHaveTextContent("NotionNeeds sign-in");
+		expect(own[2]).toHaveTextContent("DocsFailed");
 		expect(screen.getByText("Failed")).toHaveAttribute("title", "spawn docs ENOENT");
 		expect(screen.getByText("From Orchestrator").parentElement).toHaveTextContent("From Orchestrator2");
 		expect(screen.getByText("From Claude Code's own settings").parentElement).toHaveTextContent("From Claude Code's own settings3");
@@ -114,7 +116,7 @@ describe("ChatConnectorsMenu", () => {
 		renderMenu([{ name: "ao", status: "ready" }, { name: "github", status: "starting" }]);
 		await user.click(await screen.findByRole("button", { name: "1 connector in this chat" }));
 		expect(screen.queryByText("From Orchestrator")).not.toBeInTheDocument();
-		expect(within(screen.getByRole("list", { name: "From Claude Code's own settings" })).getByRole("listitem")).toHaveTextContent("githubStarting");
+		expect(within(screen.getByRole("list", { name: "From Claude Code's own settings" })).getByRole("listitem")).toHaveTextContent("GitHubStarting");
 	});
 
 	it("signs in to a connector from the chat, on the machine that runs the chat", async () => {
@@ -163,16 +165,18 @@ describe("ChatConnectorsMenu", () => {
 		);
 		const view = render(menu("needs-auth", false));
 		await user.click(await screen.findByRole("button", { name: "2 connectors in this chat" }));
-		expect(screen.queryByRole("button", { name: "Sign in to tracker" })).not.toBeInTheDocument();
-		expect(within(screen.getByRole("list", { name: "From Codex's own settings" })).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["trackerNeeds sign-in", "notesFailed"]);
+		expect(screen.queryByRole("button", { name: "Sign in to Tracker" })).not.toBeInTheDocument();
+		const rows = within(screen.getByRole("list", { name: "From Codex's own settings" })).getAllByRole("listitem");
+		expect(rows[0]).toHaveTextContent("TrackerNeeds sign-in");
+		expect(rows[1]).toHaveTextContent("NotesFailed");
 		await user.keyboard("{Escape}");
 		expect(screen.getByRole("button", { name: "2 connectors in this chat" }).querySelector("svg")).not.toHaveClass("text-warning");
 		view.rerender(menu("needs-auth", true));
 		expect(screen.getByRole("button", { name: "2 connectors in this chat" }).querySelector("svg")).toHaveClass("text-warning");
 		await user.click(screen.getByRole("button", { name: "2 connectors in this chat" }));
-		expect(screen.queryByRole("button", { name: "Sign in to notes" })).not.toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Sign in to tracker" }));
-		expect(await screen.findByRole("heading", { name: "Sign in to tracker" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Sign in to Notes" })).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Sign in to Tracker" }));
+		expect(await screen.findByRole("heading", { name: "Sign in to Tracker" })).toBeInTheDocument();
 		await vi.waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation/mcp/sign-in", { params: { path: { sessionId: "mer-1" } }, body: { server: "tracker" } }));
 		await vi.waitFor(() => expect(open).toHaveBeenCalledWith("https://tracker.example/authorize"));
 		const address = await screen.findByLabelText("Page did not load after you approved? Paste its address.");
@@ -208,7 +212,7 @@ describe("ChatConnectorsMenu", () => {
 		);
 		const view = render(menu({ name: "tracker", status: "needs-auth" }));
 		await user.click(await screen.findByRole("button", { name: "1 connector in this chat" }));
-		await user.click(screen.getByRole("button", { name: "Sign in to tracker" }));
+		await user.click(screen.getByRole("button", { name: "Sign in to Tracker" }));
 		expect(await screen.findByLabelText("Page did not load after you approved? Paste its address.")).toBeInTheDocument();
 		view.rerender(menu({ name: "tracker", status: "failed", error: "token exchange failed" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("token exchange failed");
@@ -235,9 +239,9 @@ describe("ChatConnectorsMenu", () => {
 			</QueryClientProvider>,
 		);
 		await user.click(await screen.findByRole("button", { name: "2 connectors in this chat" }));
-		expect(screen.getByRole("switch", { name: "Use notes in this project" })).not.toBeChecked();
+		expect(screen.getByRole("switch", { name: "Use Notes in this project" })).not.toBeChecked();
 		expect(screen.getByText("Off")).toBeInTheDocument();
-		await user.click(screen.getByRole("switch", { name: "Use tracker in this project" }));
+		await user.click(screen.getByRole("switch", { name: "Use Tracker in this project" }));
 		expect(post).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation/mcp/enabled", { params: { path: { sessionId: "mer-1" } }, body: { server: "tracker", enabled: false } });
 	});
 
@@ -254,7 +258,7 @@ describe("ChatConnectorsMenu", () => {
 		expect(trigger.querySelector("svg")).not.toHaveClass("text-warning");
 		await user.click(trigger);
 		expect(screen.getByText("Needs sign-in")).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Sign in to claude.ai Slack" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Sign in to Slack" })).not.toBeInTheDocument();
 	});
 
 	it("finishes a sign-in to one of Codex's own servers from a pasted address", async () => {
@@ -270,7 +274,7 @@ describe("ChatConnectorsMenu", () => {
 			</QueryClientProvider>,
 		);
 		await user.click(await screen.findByRole("button", { name: "1 connector in this chat" }));
-		await user.click(screen.getByRole("button", { name: "Sign in to tracker" }));
+		await user.click(screen.getByRole("button", { name: "Sign in to Tracker" }));
 		await user.type(await screen.findByLabelText("Page did not load after you approved? Paste its address."), "http://127.0.0.1:52136/callback?code=c1");
 		await user.click(screen.getByRole("button", { name: "Finish" }));
 		await vi.waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation/mcp/sign-in/finish", {
