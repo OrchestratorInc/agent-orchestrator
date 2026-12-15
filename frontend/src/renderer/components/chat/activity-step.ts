@@ -2047,6 +2047,7 @@ function readHeredoc(text: string, start: number) {
 function logicalLines(command: string, keepQuotedNewlines = false): string[] {
 	const lines: string[] = [];
 	let line = "";
+	let continuation = "";
 	let quote: string | undefined;
 	let heredocs: Heredoc[] = [];
 	let nextHeredoc = 0;
@@ -2057,13 +2058,20 @@ function logicalLines(command: string, keepQuotedNewlines = false): string[] {
 			if (candidate === heredoc.delimiter) nextHeredoc += 1;
 			continue;
 		}
-		const scanned = scanLine(part, quote);
+		let scanned = scanLine(part, continuation ? undefined : quote);
+		if (scanned.continued) {
+			continuation += scanned.text;
+			continue;
+		}
+		if (continuation) {
+			scanned = scanLine(continuation + part, quote);
+			continuation = "";
+		}
 		quote = scanned.quote;
 		heredocs = scanned.heredocs;
 		nextHeredoc = 0;
 		const text = scanned.text.trimEnd();
 		if (quote) line += `${scanned.text}${keepQuotedNewlines ? "\n" : " "}`;
-		else if (text.endsWith("\\")) line += `${text.slice(0, -1)} `;
 		else if (/(?:&&|\|)$/.test(text)) line += `${text} `;
 		else {
 			line += text;
@@ -2071,6 +2079,7 @@ function logicalLines(command: string, keepQuotedNewlines = false): string[] {
 			line = "";
 		}
 	}
+	line += continuation;
 	if (line.trim()) lines.push(line);
 	return lines;
 }
@@ -2088,6 +2097,7 @@ function scanLine(text: string, open: string | undefined) {
 		if (quote === "'") {
 			if (char === "'") quote = undefined;
 		} else if (char === "\\") {
+			if (!quote && i === text.length - 1) return { text: text.slice(0, i), quote, heredocs, continued: true };
 			i += 1;
 		} else if (quote === '"' || quote === "$'") {
 			if (char === quote.at(-1)) quote = undefined;
