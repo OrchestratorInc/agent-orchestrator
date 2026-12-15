@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -30,7 +31,7 @@ func TestGetLaunchCommandBuildsCrossPlatformArgv(t *testing.T) {
 
 	want := []string{
 		"cline",
-		"--yolo",
+		"--auto-approve", "true",
 		"-s", "be careful",
 	}
 	if !reflect.DeepEqual(cmd, want) {
@@ -57,7 +58,7 @@ func TestGetLaunchCommandOmitsJSONForPromptlessInteractiveLaunch(t *testing.T) {
 
 	want := []string{
 		"cline",
-		"--yolo",
+		"--auto-approve", "true",
 		"-s", "coordinate the project",
 	}
 	if !reflect.DeepEqual(cmd, want) {
@@ -93,7 +94,7 @@ func TestGetLaunchCommandMapsApprovalModes(t *testing.T) {
 		{
 			name:       "bypass-permissions",
 			permission: ports.PermissionModeBypassPermissions,
-			want:       []string{"--yolo"},
+			want:       []string{"--auto-approve", "true"},
 		},
 		{
 			name:        "empty",
@@ -893,4 +894,9 @@ func containsSubsequence(values []string, needle []string) bool {
 	}
 
 	return false
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/cline")
 }

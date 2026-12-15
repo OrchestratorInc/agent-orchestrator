@@ -27,6 +27,8 @@ import { secondaryForeground } from "./swiftUIStyles";
 import { useTheme } from "./ThemeProvider";
 import { space } from "./tokens";
 import { useNativeTextInput } from "./useNativeTextInput";
+import { useTrackedField } from "./formFocus";
+import { keyboardClearance } from "./keyboardClearance";
 
 export type { FormPasswordFieldProps, FormTextFieldProps, FormTextFieldRowProps, FormToggleProps } from "./formFields.types";
 
@@ -38,8 +40,9 @@ export type { FormPasswordFieldProps, FormTextFieldProps, FormTextFieldRowProps,
  * named theme carries into native settings pages. Actions take the accent.
  */
 export function formModifiers(t: Theme): ModifierConfig[] {
-	return [scrollContentBackground("hidden"), background(t.bgBase), tint(t.accent), scrollDismissesKeyboard("interactively")];
+	return [scrollContentBackground("hidden"), background(t.bgBase), tint(t.accent), scrollDismissesKeyboard("interactively"), keyboardClearance()];
 }
+
 
 /** A form section's rows on the theme's card surface. */
 export function sectionModifiers(t: Theme): ModifierConfig[] {
@@ -101,10 +104,13 @@ type TextContentType = Parameters<typeof textContentType>[0];
 
 /** The bare input, without its row: a fixed `width` frames it to that size. */
 function InlineTextField(props: FormTextFieldProps & { textContentType?: TextContentType }) {
+	// Joins the form's focus tracking when it has one (see useFormFocus).
+	const tracked = useTrackedField(props.testID ?? props.label);
 	const t = useTheme();
 	const text = useNativeState(props.value);
 	const change = useNativeTextInput(props.value, text, props.onChangeText);
-	const modifiers = inputModifiers(t, props, props.textContentType);
+	// Locked while the form submits, so it can't be focused again before the form closes.
+	const modifiers = inputModifiers(t, tracked?.locked ? { ...props, editable: false } : props, props.textContentType);
 	if (typeof props.width === "number") modifiers.push(frame({ width: props.width }));
 	return (
 		<TextField
@@ -114,6 +120,8 @@ function InlineTextField(props: FormTextFieldProps & { textContentType?: TextCon
 			maxLength={props.maxLength}
 			testID={props.testID}
 			onTextChange={(next) => change(next)}
+			ref={tracked?.ref}
+			onFocusChange={tracked?.onFocusChange}
 			modifiers={modifiers}
 		/>
 	);
@@ -148,15 +156,19 @@ export function FormTextFieldRow({ label, fields }: FormTextFieldRowProps) {
 export function FormPasswordField(props: FormPasswordFieldProps) {
 	const t = useTheme();
 	const [visible, setVisible] = useState(false);
+	// Joins the form's focus tracking as the text fields do (see useFormFocus).
+	const tracked = useTrackedField(props.testID ?? props.label);
 	const text = useNativeState(props.value);
 	const change = useNativeTextInput(props.value, text, props.onChangeText);
-	const field = { ...props, autoCapitalize: "none", autoCorrect: false } as const;
+	const field = { ...props, autoCapitalize: "none", autoCorrect: false, ...(tracked?.locked ? { editable: false } : null) } as const;
 	const shared = {
 		text,
 		placeholder: props.placeholder,
 		autoFocus: props.autoFocus,
 		testID: props.testID,
 		onTextChange: (next: string) => change(next),
+		ref: tracked?.ref,
+		onFocusChange: tracked?.onFocusChange,
 		modifiers: inputModifiers(t, field, "password"),
 	};
 	return (

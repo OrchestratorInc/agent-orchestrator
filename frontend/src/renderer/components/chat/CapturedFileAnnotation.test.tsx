@@ -20,7 +20,7 @@ describe("captured file annotation preview", () => {
 		toggle.focus();
 		await user.keyboard("{Enter}");
 		expect(preview.textContent).toContain("line 9");
-		expect(preview).toHaveClass("overflow-auto");
+		expect(preview).not.toHaveClass("line-clamp-6");
 		expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
 		await user.click(screen.getByRole("button", { name: "Show less" }));
 		expect(preview.textContent).not.toContain("line 9");

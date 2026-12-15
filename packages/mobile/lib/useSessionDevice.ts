@@ -1,0 +1,34 @@
+import { useEffect, useState } from "react";
+import { getDeviceSupport, getSessionDevice, type SessionDeviceLease } from "./api";
+import type { ServerConfig } from "./config";
+import { deviceSupportOn, rememberLease, rememberedLease, startSessionDevicePoll } from "./sessionDevicePoll";
+import { useForeground } from "./useForeground";
+
+/**
+ * Whether a session holds a device, polled so an agent's `ao device open`
+ * shows up: only while device support is on and the app is in front (see
+ * startSessionDevicePoll). Reopening a session shows the device it last held
+ * at once, while the first read confirms it.
+ */
+export function useSessionDevice(config: ServerConfig | null | undefined, sessionId: string): SessionDeviceLease | null {
+	const key = config && sessionId ? `${config.hostId ?? `${config.host}:${config.httpPort}`}\n${sessionId}` : "";
+	const [lease, setLease] = useState<SessionDeviceLease | null>(() => (key ? rememberedLease<SessionDeviceLease>(key) : null));
+	const foreground = useForeground();
+	useEffect(() => {
+		setLease(key ? rememberedLease<SessionDeviceLease>(key) : null);
+		if (!config || !key || !foreground) return;
+		const controller = new AbortController();
+		const stop = startSessionDevicePoll(
+			{
+				supportOn: () => getDeviceSupport(config, { signal: controller.signal }).then(deviceSupportOn),
+				lease: () => getSessionDevice(config, sessionId, { signal: controller.signal }),
+			},
+			(next) => {
+				rememberLease(key, next);
+				setLease(next);
+			},
+		);
+		return () => { controller.abort(); stop(); };
+	}, [config, foreground, key, sessionId]);
+	return lease;
+}

@@ -14,10 +14,12 @@ vi.mock("./components/DaemonStartupLoader", () => ({
 }));
 
 import { AppPendingFallback } from "./router";
+import { useUiStore } from "./stores/ui-store";
 
 describe("AppPendingFallback", () => {
 	beforeEach(() => {
 		routerState.hasResolvedLocation = false;
+		useUiStore.setState({ firstRunLaunch: false });
 	});
 
 	it("shows startup branding during the initial route load", () => {
@@ -32,5 +34,14 @@ describe("AppPendingFallback", () => {
 		render(<AppPendingFallback />);
 
 		expect(screen.queryByText("startup screen")).not.toBeInTheDocument();
+	});
+
+	it("shows only the onboarding's background on a first run", () => {
+		useUiStore.setState({ firstRunLaunch: true });
+
+		const { container } = render(<AppPendingFallback />);
+
+		expect(screen.queryByText("startup screen")).not.toBeInTheDocument();
+		expect(container.querySelector(".first-run-onboarding")).toBeInTheDocument();
 	});
 });

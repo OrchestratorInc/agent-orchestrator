@@ -5,9 +5,7 @@
  * signed-in user's own list has it active, so a record for another account
  * or for a link unpublished elsewhere is ignored.
  */
-import { promises as fs } from "node:fs";
-import path from "node:path";
-import { type CloudShareLink, artifactShareUrl } from "../shared/cloud-share";
+import { type CloudShareAccess, type CloudShareLink, artifactShareUrl, isPrivateShare } from "../shared/cloud-share";
 
 /**
  * The record key of one file by its control plane, session and path. A file
@@ -30,141 +28,138 @@ export function artifactRecordKey(baseUrl: string, sessionId: string, artifactId
 /** One file's record: the link it was published to, and what it held then. */
 interface ShareLinkRecord {
 	shareId: string;
-	/** The file's fingerprint when it was published; see scanShareFile. */
+	/** The file's fingerprint when it was published; see shareFileFingerprint (a cloud file's SHA-256). */
 	fingerprint?: string;
 	url?: string;
-	/** Kinds of credential the published copy looked like it held. */
-	secretFindings?: string[];
+	/** Who the link opens for, as last known; the daemon serves it with the URL. */
+	access?: CloudShareAccess;
+	/**
+	 * For an HTML page published with the files it uses: each file's path in
+	 * the session's artifacts and its fingerprint then, "" for one the page
+	 * used that was missing. A change to any shows the page changed.
+	 */
+	pageFiles?: Record<string, string>;
+}
+
+/** One record as list returns it: its key, and the link it holds while that link is active. */
+export interface ShareLinkRecordEntry {
+	key: string;
+	url?: string;
+	access?: CloudShareAccess;
 }
 
 export interface ShareLinkRecordStore {
 	get(key: string): Promise<string | undefined>;
+	/** Every record, for the files no daemon reads the records for: a remote host's. */
+	list(): Promise<ShareLinkRecordEntry[]>;
 	/** The fingerprint the file had when it was last published, if recorded. */
 	publishedFingerprint(key: string): Promise<string | undefined>;
-	/** Kinds of credential the copy last published looked like it held, if recorded. */
-	publishedSecretFindings(key: string): Promise<string[] | undefined>;
-	set(key: string, shareId: string, fingerprint?: string, url?: string, secretFindings?: string[]): Promise<void>;
+	/** The files a published page used and their fingerprints then; see ShareLinkRecord.pageFiles. */
+	publishedPageFiles(key: string): Promise<Record<string, string> | undefined>;
+	set(key: string, shareId: string, fingerprint?: string, url?: string, access?: CloudShareAccess, pageFiles?: Record<string, string>): Promise<void>;
+	/** Records who a link opens for now, on every record of it. */
+	setAccess(shareId: string, access: CloudShareAccess): Promise<void>;
 	/** Moves the record at `from` to `to`, unless `to` already has one. */
 	adopt(to: string, from: string): Promise<void>;
 	/** Drops every record of a link, after it is unpublished. */
 	forgetShare(shareId: string): Promise<void>;
-	syncLinks(baseUrl: string, shares: CloudShareLink[]): Promise<void>;
+	/**
+	 * The current write generation. Taken before a link list is requested and
+	 * passed to syncLinks, so a list that was in flight while a link was
+	 * published, changed or unpublished does not undo that write.
+	 */
+	generation(): Promise<number>;
+	/**
+	 * Brings records up to date with a link list. With `since`, a link written
+	 * here after that generation is left as written: the list predates it.
+	 */
+	syncLinks(baseUrl: string, shares: CloudShareLink[], since?: number): Promise<void>;
 }
 
-/**
- * A ShareLinkRecordStore kept as a private JSON file. A record written
- * before fingerprints were kept is the link's ID alone.
- */
-export class ShareLinkRecords implements ShareLinkRecordStore {
-	private records: Record<string, string | ShareLinkRecord> | undefined;
-	private writing: Promise<void> = Promise.resolve();
+/** A request to the local daemon's API; resolves to the parsed JSON body, undefined for none. */
+export type DaemonRequest = (method: string, apiPath: string, body?: unknown) => Promise<unknown>;
 
-	constructor(private readonly file: string) {}
+interface DaemonShareLinks {
+	records: Record<string, ShareLinkRecord>;
+	generation: number;
+}
+
+/** The share-link records the daemon keeps; a failed read reads as none. */
+export class DaemonShareLinkRecords implements ShareLinkRecordStore {
+	constructor(private readonly request: DaemonRequest) {}
+
+	private async load(): Promise<DaemonShareLinks> {
+		try {
+			const body = (await this.request("GET", "/api/v1/share-links")) as Partial<DaemonShareLinks> | undefined;
+			return { records: body?.records ?? {}, generation: body?.generation ?? 0 };
+		} catch {
+			return { records: {}, generation: 0 };
+		}
+	}
+
+	private async write(method: string, apiPath: string, body?: unknown): Promise<void> {
+		try {
+			await this.request(method, apiPath, body);
+		} catch (error) {
+			console.warn("AO: unable to record a share link", error);
+		}
+	}
+
+	async generation(): Promise<number> {
+		return (await this.load()).generation;
+	}
 
 	async get(key: string): Promise<string | undefined> {
-		return asRecord((await this.load())[key])?.shareId;
+		return (await this.load()).records[key]?.shareId;
+	}
+
+	async list(): Promise<ShareLinkRecordEntry[]> {
+		return Object.entries((await this.load()).records).map(([key, record]) => ({
+			key,
+			...(record.url ? { url: record.url } : {}),
+			...(record.access ? { access: record.access } : {}),
+		}));
 	}
 
 	async publishedFingerprint(key: string): Promise<string | undefined> {
-		return asRecord((await this.load())[key])?.fingerprint;
+		return (await this.load()).records[key]?.fingerprint;
 	}
 
-	async publishedSecretFindings(key: string): Promise<string[] | undefined> {
-		return asRecord((await this.load())[key])?.secretFindings;
+	async publishedPageFiles(key: string): Promise<Record<string, string> | undefined> {
+		return (await this.load()).records[key]?.pageFiles;
 	}
 
-	async set(key: string, shareId: string, fingerprint?: string, url?: string, secretFindings?: string[]): Promise<void> {
-		const records = await this.load();
-		records[key] = encodeRecord({ shareId, fingerprint, url, secretFindings });
-		await this.save();
+	async set(key: string, shareId: string, fingerprint?: string, url?: string, access?: CloudShareAccess, pageFiles?: Record<string, string>): Promise<void> {
+		const record = {
+			shareId,
+			...(fingerprint ? { fingerprint } : {}),
+			...(url ? { url } : {}),
+			...(access ? { access } : {}),
+			...(pageFiles && Object.keys(pageFiles).length > 0 ? { pageFiles } : {}),
+		};
+		await this.write("PUT", "/api/v1/share-links", { key, record });
+	}
+
+	async setAccess(shareId: string, access: CloudShareAccess): Promise<void> {
+		await this.write("POST", "/api/v1/share-links/access", { shareId, access });
 	}
 
 	async adopt(to: string, from: string): Promise<void> {
-		const records = await this.load();
-		if (to === from || records[to] !== undefined || records[from] === undefined) return;
-		records[to] = records[from];
-		delete records[from];
-		await this.save();
-	}
-
-	async syncLinks(baseUrl: string, shares: CloudShareLink[]): Promise<void> {
-		const byId = new Map(shares.map((share) => [share.id, share]));
-		const records = await this.load();
-		let changed = false;
-		for (const [key, value] of Object.entries(records)) {
-			const record = asRecord(value);
-			if (!record || recordBaseUrl(key) !== baseUrl) continue;
-			const share = byId.get(record.shareId);
-			const url = share && !share.revokedAt ? artifactShareUrl(share) : undefined;
-			if (record.url === url) continue;
-			records[key] = encodeRecord({ ...record, url });
-			changed = true;
-		}
-		if (changed) await this.save();
+		if (to === from) return;
+		await this.write("POST", "/api/v1/share-links/adopt", { to, from });
 	}
 
 	async forgetShare(shareId: string): Promise<void> {
-		const records = await this.load();
-		let changed = false;
-		for (const [key, record] of Object.entries(records)) {
-			if (asRecord(record)?.shareId === shareId) {
-				delete records[key];
-				changed = true;
-			}
-		}
-		if (changed) await this.save();
+		await this.write("DELETE", `/api/v1/share-links/${encodeURIComponent(shareId)}`);
 	}
 
-	private async load(): Promise<Record<string, string | ShareLinkRecord>> {
-		if (this.records) return this.records;
-		try {
-			const parsed: unknown = JSON.parse(await fs.readFile(this.file, "utf8"));
-			this.records = isRecordMap(parsed) ? parsed : {};
-		} catch {
-			this.records = {};
-		}
-		return this.records;
-	}
-
-	// Writes are serialized and atomic: a crash leaves the old file or the new.
-	private save(): Promise<void> {
-		const snapshot = JSON.stringify(this.records ?? {});
-		this.writing = this.writing.then(async () => {
-			await fs.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
-			const temporary = `${this.file}.${process.pid}.tmp`;
-			await fs.writeFile(temporary, snapshot, { mode: 0o600 });
-			await fs.rename(temporary, this.file);
-		}).catch(() => undefined);
-		return this.writing;
+	async syncLinks(baseUrl: string, shares: CloudShareLink[], since?: number): Promise<void> {
+		const links = shares.filter((share) => !share.revokedAt).map((share) => ({ shareId: share.id, url: artifactShareUrl(share), access: shareAccess(share) }));
+		await this.write("POST", "/api/v1/share-links/sync", { baseUrl, links, since: since ?? Number.MAX_SAFE_INTEGER });
 	}
 }
 
-function encodeRecord({ shareId, fingerprint, url, secretFindings }: ShareLinkRecord): string | ShareLinkRecord {
-	const findings = secretFindings?.length ? secretFindings : undefined;
-	if (!fingerprint && !url && !findings) return shareId;
-	return { shareId, ...(fingerprint ? { fingerprint } : {}), ...(url ? { url } : {}), ...(findings ? { secretFindings: findings } : {}) };
-}
-
-function recordBaseUrl(key: string): string | undefined {
-	try {
-		const parts: unknown = JSON.parse(key);
-		return Array.isArray(parts) && typeof parts[0] === "string" ? parts[0] : undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-function asRecord(value: string | ShareLinkRecord | undefined): ShareLinkRecord | undefined {
-	return typeof value === "string" ? { shareId: value } : value;
-}
-
-function isRecordMap(value: unknown): value is Record<string, string | ShareLinkRecord> {
-	return typeof value === "object" && value !== null && !Array.isArray(value) &&
-		Object.values(value).every((record) => typeof record === "string" || (
-			typeof record === "object" && record !== null && typeof (record as ShareLinkRecord).shareId === "string" &&
-			((record as ShareLinkRecord).fingerprint === undefined || typeof (record as ShareLinkRecord).fingerprint === "string") &&
-			((record as ShareLinkRecord).url === undefined || typeof (record as ShareLinkRecord).url === "string") &&
-			((record as ShareLinkRecord).secretFindings === undefined || (Array.isArray((record as ShareLinkRecord).secretFindings) &&
-				(record as ShareLinkRecord).secretFindings!.every((kind) => typeof kind === "string")))
-		));
+/** Who a link opens for; a control plane that predates private links names none, and those are public. */
+export function shareAccess(share: Pick<CloudShareLink, "access">): CloudShareAccess {
+	return isPrivateShare(share) ? "restricted" : "anyone";
 }
