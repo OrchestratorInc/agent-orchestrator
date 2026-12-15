@@ -94,6 +94,18 @@ describe("previewCommentMessages", () => {
 		expect(parseBrowserAnnotationMessage(message)?.pageUrl).toBe("http://localhost:3000/checkout?step=2");
 	});
 
+	it("numbers comments as their markers are when the page's source moved between them", () => {
+		const key = "host|moved";
+		const preview = (sourceUrl: string) => (page: string) => agentPageURL(page, { url: "http://10.0.0.5:3000/", source: "url", sourceUrl });
+		const first = addPreviewComment(key, context("http://10.0.0.5:3000/checkout"), "one", preview("http://localhost:3000/"));
+		const second = addPreviewComment(key, context("http://10.0.0.5:3000/checkout"), "two", preview("http://127.0.0.1:3000/"));
+		const comments = previewComments(key);
+		expect(previewCommentMarks(comments, "http://10.0.0.5:3000/checkout").map((mark) => [mark.body, mark.number])).toEqual([["one", 1], ["two", 2]]);
+		const { messages } = previewCommentMessages(comments);
+		expect(messages.map(({ message, comments: sent }) => [sent, parseBrowserAnnotationMessage(message)!.items.map((item) => item.number)])).toEqual([[[first], [1]], [[second], [2]]]);
+		expect(previewCommentSummary(comments)).toBe("http://localhost:3000/checkout\n1. Button · “Save”: one\n\nhttp://127.0.0.1:3000/checkout\n2. Button · “Save”: two");
+	});
+
 	it("keeps a comment that cannot fit whole instead of cutting it", () => {
 		const key = "host|toolong";
 		const page = `http://app/?q=${"界".repeat(600)}`;
