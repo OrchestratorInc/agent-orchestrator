@@ -63,7 +63,7 @@ export function localAddress(raw: string | undefined): boolean {
 
 export function cloudUnavailableReason(
 	connector: Pick<Connector, "key" | "transport" | "url" | "command" | "projectId" | "auth" | "signedIn"> &
-		Partial<Pick<Connector, "projectIds" | "excludedProjectIds">>,
+		Partial<Pick<Connector, "projectIds" | "excludedProjectIds" | "envKeys">>,
 	cloud?: readonly CloudCpConnector[],
 ): CloudUnavailableReason | undefined {
 	const sent = cloud?.find((one) => one.key === connector.key);
@@ -71,7 +71,8 @@ export function cloudUnavailableReason(
 	if (connector.projectId || connector.projectIds?.length || connector.excludedProjectIds?.length) return "project_scoped";
 	if (connector.transport === "stdio") {
 		const runner = (connector.command ?? "").split(/[\\/]/).pop() ?? "";
-		return SANDBOX_RUNNERS.has(runner) ? undefined : "local_command";
+		if (!SANDBOX_RUNNERS.has(runner)) return "local_command";
+		return connector.envKeys?.length ? "command_values" : undefined;
 	}
 	if (localAddress(connector.url)) return "local_address";
 	return connector.auth === "oauth" && !connector.signedIn ? "signin_missing" : undefined;

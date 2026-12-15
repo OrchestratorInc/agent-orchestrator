@@ -67,6 +67,11 @@ func (s *Service) CloudExport(ctx context.Context) ([]CloudConnector, error) {
 			continue
 		}
 		one.Args, one.Env, one.Headers = slices.Clone(rec.Args), maps.Clone(rec.Env), maps.Clone(rec.Headers)
+		// A command runs in the session's sandbox, where its environment would be readable, so Cloud does not run
+		// one with environment values (command_values). Only the names go, for the reason shown.
+		for name := range one.Env {
+			one.Env[name] = ""
+		}
 		if rec.Transport == TransportHTTP && rec.Auth == AuthOAuth {
 			token, source, err := s.cloudToken(ctx, rec.ID)
 			if err != nil || token == nil || token.AccessToken == "" || !s.sameExportTarget(*rec, source) {

@@ -25,6 +25,13 @@ describe("cloud connector availability", () => {
 		expect(cloudUnavailableReason({ ...base, auth: "oauth", signedIn: false }, [{ key: "linear", name: "Linear", transport: "http", available: true }])).toBeUndefined();
 	});
 
+	it("does not offer a command with environment values, which the sandbox could read", () => {
+		const base = { key: "files", transport: "stdio" as const, url: undefined, command: "/usr/local/bin/npx", projectId: undefined, auth: "none" as const, signedIn: false };
+		expect(cloudUnavailableReason({ ...base, envKeys: ["TOKEN"] })).toBe("command_values");
+		expect(cloudUnavailableReason({ ...base, envKeys: [] })).toBeUndefined();
+		expect(cloudUnavailableReason({ ...base, command: "uvx", envKeys: ["TOKEN"] })).toBe("local_command");
+	});
+
 	it("refreshes every chat's session connectors when sending changes", async () => {
 		const client = new QueryClient();
 		const key = cloudSessionConnectorsQueryKey("https://cp.example.test", "user-a", "org-1", "session-1");

@@ -388,7 +388,8 @@ func TestCloudExportSendsValuesOnlyForConnectorsCloudCanUse(t *testing.T) {
 	if docs := byKey["docs"]; docs.Headers["Authorization"] != "Bearer h1" || docs.URL != "https://docs.example.com/mcp?key=k1" {
 		t.Fatalf("docs = %+v", docs)
 	}
-	if files := byKey["files"]; files.Env["TOKEN"] != "e1" || len(files.Args) != 2 {
+	// A command's environment would be readable in the sandbox, so only its names go.
+	if files := byKey["files"]; len(files.Env) != 1 || files.Env["TOKEN"] != "" || len(files.Args) != 2 {
 		t.Fatalf("files = %+v", files)
 	}
 	for _, key := range []string{"scoped", "several", "excluding"} {
