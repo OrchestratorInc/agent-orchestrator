@@ -164,6 +164,7 @@ func jsonRPCString(raw, field string) string {
 	return StripErrorWrapper(value)
 }
 
+// StripErrorWrapper removes leading transport error prefixes from a refusal string.
 func StripErrorWrapper(text string) string {
 	text = strings.TrimSpace(text)
 	for {

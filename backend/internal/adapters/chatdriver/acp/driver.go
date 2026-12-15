@@ -1569,6 +1569,7 @@ func isACPPromptStalled(err error) bool {
 	return stalled
 }
 
+// RequestErrorUsageLimit returns the quota refusal sentence from an ACP request error.
 func RequestErrorUsageLimit(err error) string {
 	var requestErr *acpsdk.RequestError
 	if !errors.As(err, &requestErr) || requestErr.Code == -32000 || requestErr.Code == -32800 {

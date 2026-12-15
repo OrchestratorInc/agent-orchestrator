@@ -243,6 +243,7 @@ func (l AgentAccountLimits) HandoffHeadroom(p AgentAccountProvider, model string
 	return 100 - fullest, true
 }
 
+// AutoResumeResetFor returns the unambiguous future reset time for model's saturated meters.
 func (l AgentAccountLimits) AutoResumeResetFor(p AgentAccountProvider, model string, now time.Time) *time.Time {
 	if l.Incomplete || (l.ExtraUsage != nil && l.ExtraUsage.Enabled) {
 		return nil
