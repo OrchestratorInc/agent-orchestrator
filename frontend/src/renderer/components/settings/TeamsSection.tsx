@@ -764,9 +764,12 @@ function MemberRow({ member, manage, lastOwner, left, reinviting, onReinvite, on
 		role === "owner" ? t("teams.ownerNeedsWorkspace") : t("teams.lastOwnerStays");
 	const name = member.name || member.email || t("teams.invitedPerson");
 	const leftSomething = manage && (left?.length ?? 0) > 0;
-	const description = leftSomething ? leftText(t, left!) : member.invited
+	const detail = member.invited
 		? t("teams.addedByEmail")
 		: member.name && member.email ? member.email : undefined;
+	const description = leftSomething
+		? <>{detail ? <span className="block">{detail}</span> : null}<span className="block">{leftText(t, left!)}</span></>
+		: detail;
 	return (
 		<SettingsRow
 			leading={<PersonAvatar name={member.name} email={member.email} invited={member.invited} />}

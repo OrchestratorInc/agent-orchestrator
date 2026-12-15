@@ -410,6 +410,7 @@ describe("TeamsSection", () => {
 		renderSection();
 		await userEvent.click(await screen.findByText("Platform"));
 		expect(await screen.findByText("Left storefront and 1 more")).toBeInTheDocument();
+		expect(screen.getByText("Ben@Acme.co")).toBeInTheDocument();
 		expect(screen.getAllByRole("button", { name: /^Reinvite / })).toHaveLength(1);
 		await userEvent.click(screen.getByRole("button", { name: "Reinvite Ben Ortiz" }));
 		await waitFor(() => expect(mocks.calls.find((call) => call[0] === "reinviteTeamMember")).toEqual(["reinviteTeamMember", "org-north", "t-platform", "m-ben"]));
