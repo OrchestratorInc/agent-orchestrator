@@ -742,6 +742,7 @@ paths:
   /api/cloud/v1/me/agent-accounts/limits:
     get:
       operationId: listAgentAccountLimits
+      x-ao-key-level: read
       tags: [Providers]
       description: >-
         The latest reading of each of the authenticated user's subscription
@@ -1528,6 +1529,7 @@ paths:
           enum: [claude-code, codex, cursor, opencode, agy]
     get:
       operationId: listUserAgentModels
+      x-ao-key-level: read
       tags: [Providers]
       description: >-
         The models and reasoning efforts a new Cloud task for this agent runs
@@ -3416,6 +3418,7 @@ paths:
           $ref: "#/components/responses/Error"
     patch:
       operationId: updateSession
+      x-ao-key-level: operate
       tags: [Sessions]
       description: >-
         Renames the session: the title every viewer sees. Anyone who may write
@@ -4673,6 +4676,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     post:
       operationId: triggerSessionReviews
+      x-ao-key-level: operate
       tags: [Reviews]
       responses:
         "200":
@@ -4695,6 +4699,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     post:
       operationId: cancelSessionReviews
+      x-ao-key-level: operate
       tags: [Reviews]
       responses:
         "200":
