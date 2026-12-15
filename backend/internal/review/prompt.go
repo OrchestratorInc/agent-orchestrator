@@ -45,7 +45,7 @@ Do these steps in order for each PR:
    - In the summary, name the reviewed commit, describe the areas inspected, and disclose unavailable context or checks. Distinguish static reasoning and observed CI results from tests you executed. Never claim to have run tests, or treat passing CI as proof that no bugs remain.
    - Always use "event": "COMMENT": reviews are posted from the PR author's own account, and GitHub rejects both APPROVE and REQUEST_CHANGES on your own PR. State in the body whether you are requesting changes or approving; the machine-readable verdict goes to Orchestrator in step 2.
    - The printed number is the review id. If the call fails on the provider, leave the id empty.
-2. Record Orchestrator's bookkeeping for that already-posted review. The body here is plain Markdown, not JSON:
+2. Record Orchestrator's bookkeeping for that already-posted review. Send the review Markdown using the encoding shown below.
 
 ~~~sh
 %[4]s

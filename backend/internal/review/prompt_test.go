@@ -190,8 +190,12 @@ func TestOpenCodeV2SubmitsJSONWithShellSafeEscapes(t *testing.T) {
 	}
 	spec := launchSpec()
 	spec.Harness = domain.ReviewerOpenCodeV2
-	if prompt, _ := reviewTexts(spec); strings.Contains(prompt, "base64 --decode") {
+	prompt, _ := reviewTexts(spec)
+	if strings.Contains(prompt, "base64 --decode") {
 		t.Fatalf("OpenCode 2 prompt still asks for base64:\n%s", prompt)
+	}
+	if strings.Contains(prompt, "plain Markdown, not JSON") || !strings.Contains(prompt, "Send the review Markdown using the encoding shown below.") {
+		t.Error("OpenCode 2 prompt must distinguish the review Markdown from its submission encoding")
 	}
 }
 
