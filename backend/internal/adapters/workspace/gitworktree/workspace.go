@@ -853,14 +853,14 @@ func (w *Workspace) preflightSubmodules(ctx context.Context, path string) error 
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
-		return fmt.Errorf("gitworktree: inspect submodules in %q: %w", path, err)
+		return errors.Errorf("gitworktree: inspect submodules in %q: %w", path, err)
 	}
 	dirty, err := w.isDirtyWithSubmodules(ctx, path)
 	if err != nil {
 		return err
 	}
 	if dirty {
-		return fmt.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty)
+		return errors.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty)
 	}
 	return nil
 }
@@ -902,7 +902,7 @@ func (w *Workspace) populatedSubmodules(ctx context.Context, movedPath string) (
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
-			return nil, fmt.Errorf("gitworktree: inspect %q: %w", gitmodules, err)
+			return nil, errors.Errorf("gitworktree: inspect %q: %w", gitmodules, err)
 		}
 		paths, err := w.submodulePaths(ctx, gitmodules)
 		if err != nil {
@@ -911,11 +911,11 @@ func (w *Workspace) populatedSubmodules(ctx context.Context, movedPath string) (
 		for _, subPath := range paths {
 			worktree := filepath.Join(current.abs, filepath.FromSlash(subPath))
 			if rel, err := filepath.Rel(movedPath, worktree); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				return nil, fmt.Errorf("gitworktree: submodule path %q escapes worktree %q", subPath, movedPath)
+				return nil, errors.Errorf("gitworktree: submodule path %q escapes worktree %q", subPath, movedPath)
 			}
 			gitdir, populated, err := submoduleGitdir(worktree)
 			if err != nil {
-				return nil, fmt.Errorf("gitworktree: resolve submodule %q in %q: %w", subPath, current.abs, err)
+				return nil, errors.Errorf("gitworktree: resolve submodule %q in %q: %w", subPath, current.abs, err)
 			}
 			if !populated {
 				continue
@@ -945,7 +945,7 @@ func (w *Workspace) submodulePaths(ctx context.Context, gitmodules string) ([]st
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("gitworktree: read submodule paths in %q: %w", gitmodules, err)
+		return nil, errors.Errorf("gitworktree: read submodule paths in %q: %w", gitmodules, err)
 	}
 	var paths []string
 	for _, record := range strings.Split(string(out), "\x00") {
@@ -954,7 +954,7 @@ func (w *Workspace) submodulePaths(ctx context.Context, gitmodules string) ([]st
 		}
 		_, value, ok := strings.Cut(record, "\n")
 		if !ok {
-			return nil, fmt.Errorf("gitworktree: malformed submodule path entry in %q", gitmodules)
+			return nil, errors.Errorf("gitworktree: malformed submodule path entry in %q", gitmodules)
 		}
 		paths = append(paths, value)
 	}
@@ -981,7 +981,7 @@ func submoduleGitdir(worktree string) (string, bool, error) {
 	}
 	target, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: ")
 	if !ok {
-		return "", false, fmt.Errorf("malformed .git file")
+		return "", false, errors.New("malformed .git file")
 	}
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(worktree, target)
@@ -995,7 +995,7 @@ func submoduleGitdir(worktree string) (string, bool, error) {
 func (w *Workspace) isDirtyIgnoringSubmodules(ctx context.Context, path string) (bool, error) {
 	out, err := w.run(ctx, w.binary, "-C", path, "status", "--porcelain", "--ignore-submodules=all")
 	if err != nil {
-		return false, fmt.Errorf("gitworktree: status %q: %w", path, err)
+		return false, errors.Errorf("gitworktree: status %q: %w", path, err)
 	}
 	if strings.TrimSpace(string(out)) != "" {
 		return true, nil
@@ -1005,7 +1005,7 @@ func (w *Workspace) isDirtyIgnoringSubmodules(ctx context.Context, path string) 
 	// superproject index with HEAD without recursing into submodule worktrees.
 	staged, err := w.run(ctx, w.binary, "-C", path, "diff-index", "--cached", "--name-only", "--ignore-submodules=none", "HEAD", "--")
 	if err != nil {
-		return false, fmt.Errorf("gitworktree: staged diff %q: %w", path, err)
+		return false, errors.Errorf("gitworktree: staged diff %q: %w", path, err)
 	}
 	return strings.TrimSpace(string(staged)) != "", nil
 }
