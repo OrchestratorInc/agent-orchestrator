@@ -320,13 +320,13 @@ func (s *Service) resolveTurnUsageLimitReset(ctx context.Context, source domain.
 	if !ok {
 		return nil
 	}
-	conversation, err := s.store.ConversationForSession(ctx, source.HandledBySessionID)
-	if err != nil {
-		return err
-	}
 	readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	_, limits, err := accounts.SessionLimits(readCtx, source.HandledBySessionID, record.Harness, true)
 	cancel()
+	if err != nil {
+		return err
+	}
+	conversation, err := s.store.ConversationForSession(ctx, source.HandledBySessionID)
 	if err != nil {
 		return err
 	}
