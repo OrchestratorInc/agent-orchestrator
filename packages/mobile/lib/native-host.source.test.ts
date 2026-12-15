@@ -1,13 +1,14 @@
 // @vitest-environment node
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@expo/ui", () => ({ Host: "Host" }));
 
 import { InlineHost, ScreenHost } from "./native-host";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const wrappers = new Set(["lib/native-host.tsx", "lib/native-host.android.tsx"]);
 
 // Full-page SwiftUI Forms and Lists, which lay their content out inside the screen's safe area.
