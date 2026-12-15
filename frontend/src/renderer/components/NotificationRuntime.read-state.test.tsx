@@ -8,6 +8,8 @@ const { setBadge, show, inbox } = vi.hoisted(() => ({
 	inbox: { unreadCount: 36 },
 }));
 
+// Reporting attention to daemons is covered by desktop-attention-reporter.test.ts.
+vi.mock("../hooks/useDesktopAttentionReporter", () => ({ useDesktopAttentionReporter: () => undefined }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn(), useParams: () => ({}) }));
 vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => vi.fn() }));
 vi.mock("../hooks/useCloudNotifications", () => ({
@@ -33,6 +35,7 @@ vi.mock("../lib/bridge", () => ({
 	aoBridge: {
 		daemon: { onStatus: () => () => {} },
 		notifications: { setBadge, show, onClick: () => () => {} },
+		remotes: { list: async () => [], onLendChanged: () => () => undefined },
 	},
 }));
 

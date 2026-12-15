@@ -36,6 +36,13 @@ type Sender interface {
 	GetReceipts(ctx context.Context, ids []string) (map[string]Receipt, error)
 }
 
+// Attention reports whether the person is at a desktop app connected to this
+// daemon that shows a notification of the given kind
+// (domain.NotificationType.Kind). Satisfied by *attention.Tracker.
+type Attention interface {
+	Showing(kind string) bool
+}
+
 // androidChannelID is the single high-importance channel the client registers so
 // needs-input notifications actually buzz.
 const androidChannelID = "default"
@@ -76,6 +83,10 @@ type Dispatcher struct {
 	hostID  string
 	log     *slog.Logger
 	clock   func() time.Time
+	// attention, when set, holds back a push while the person is at a desktop
+	// that already shows them the notification.
+	attention Attention
+
 	// telemetry emits ao.notifications.sent (channel mobile_push) and holds
 	// out pushes for a held-out install. Nil sends and holds out nothing.
 	telemetry *notifytelemetry.Recorder
@@ -90,6 +101,13 @@ func NewDispatcher(sub Subscriber, devices DeviceStore, sender Sender, hostID st
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	return &Dispatcher{sub: sub, devices: devices, sender: sender, hostID: hostID, log: log, clock: time.Now}
+}
+
+// WithAttention makes the dispatcher skip a push while a desktop the person is
+// using shows it. It returns d so it can be chained onto NewDispatcher.
+func (d *Dispatcher) WithAttention(a Attention) *Dispatcher {
+	d.attention = a
+	return d
 }
 
 // SetTelemetry sets the ao.notifications.sent recorder. Call before Run.
@@ -128,6 +146,14 @@ func (d *Dispatcher) Run(ctx context.Context) {
 func (d *Dispatcher) dispatch(ctx context.Context, rec domain.NotificationRecord) {
 	// Without a host ID the phone cannot safely route a session-scoped push.
 	if d.hostID == "" {
+		return
+	}
+	// The person is at a desktop that shows this notification already; a phone
+	// buzzing beside them would only repeat it. One the desktop does not show
+	// (its notifications are off, or this kind or machine is muted there) still
+	// reaches the phone, which keeps its own settings.
+	if d.attention != nil && d.attention.Showing(rec.Type.Kind()) {
+		d.log.Debug("push held back: a desktop is in use", "notification", rec.ID, "type", rec.Type)
 		return
 	}
 	devices := d.devices.List()

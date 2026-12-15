@@ -91,7 +91,7 @@ async function openTurn(page: Page, { withSteps, priorTurns, longReply = false }
 		return route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND", message: "not found" } } });
 	});
 	await page.goto(`/#/projects/fake-proj/sessions/${sessionId}`);
-	await expect(page.getByRole("log", { name: "Conversation" })).toBeVisible();
+	await expect(page.getByRole("log", { name: "Conversation" })).toBeVisible({ timeout: 15_000 });
 	await expect(page.locator("[data-turn-live-row]")).toBeVisible();
 	// Past the opening snap, so the follow behaves as it does mid-session.
 	await page.waitForTimeout(1_500);

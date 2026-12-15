@@ -12,6 +12,7 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -295,4 +296,10 @@ func TestLaunchPreloadsTheCurrentModelsIntoPiACP(t *testing.T) {
 	if _, set := launch.Env["BUN_OPTIONS"]; set {
 		t.Fatalf("BUN_OPTIONS = %q, want none", launch.Env["BUN_OPTIONS"])
 	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	cfg := buildConfig(nil, func(context.Context) (string, error) { return "", os.ErrNotExist }, nil)
+	err := cfg.InstallCheck(t.Context())
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/piacp")
 }

@@ -162,6 +162,7 @@ import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import { agentReadinessQueryKey } from "../hooks/useAgentReadinessQuery";
 import { providerConnectionsQueryKey } from "../hooks/useProviderConnections";
+import { cloudCustomModelsQueryKey, CUSTOM_MODEL_SESSIONS_FEATURE } from "../hooks/useCloudCustomModels";
 import { cacheAgentModels, clearCachedAgentModels } from "../lib/agent-model-cache";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
@@ -3379,7 +3380,7 @@ describe("TaskComposer Cloud model catalog", () => {
 			{ id: "gpt-5.6-sol", displayName: "GPT-5.6 Sol", default: true, efforts: ["low", "high"] },
 		], "0.130.0"));
 		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
-		await screen.findByText("This project's model, configured-model, isn't available to your Codex account on Orchestrator Cloud, so its tasks use the default. Change it in Project settings.");
+		await screen.findByText("This project's model, configured-model, isn't available to your Codex account in the cloud, so its tasks use the default. Change it in Project settings.");
 		const picker = screen.getByRole("button", { name: "Model" });
 		expect(picker).not.toHaveTextContent("configured-model");
 		await userEvent.click(picker);
@@ -3402,7 +3403,7 @@ describe("TaskComposer Cloud model catalog", () => {
 			{ id: "gpt-5.6-sol", displayName: "GPT-5.6 Sol", default: true, efforts: ["low", "high"] },
 		], "0.130.0"));
 		const view = render(<Wrap queryClient={queryClient}><Notice /></Wrap>);
-		await waitFor(() => expect(screen.getByTestId("notice")).toHaveTextContent("isn't available to your Codex account on Orchestrator Cloud"));
+		await waitFor(() => expect(screen.getByTestId("notice")).toHaveTextContent("isn't available to your Codex account in the cloud"));
 		// Reading the list again cannot make the model available.
 		expect(screen.getByTestId("notice")).toHaveAttribute("data-retries", "false");
 		view.unmount();
@@ -3423,7 +3424,7 @@ describe("TaskComposer Cloud model catalog", () => {
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Chosen" }));
 		// The account's own list arrives and lacks it: an explicit pick stays, with a clear warning.
 		await act(() => queryClient.invalidateQueries({ queryKey: ["cloud-agent-models"] }));
-		expect(await screen.findByText("chosen isn't available to your Codex account on Orchestrator Cloud, so it won't run. Pick another model.")).toBeInTheDocument();
+		expect(await screen.findByText("chosen isn't available to your Codex account in the cloud, so it won't run. Pick another model.")).toBeInTheDocument();
 		// Cloud refuses it, so the task cannot be sent on it; another model can.
 		fireEvent.change(task(), { target: { value: "Run on the chosen model" } });
 		expect(startTask()).toBeDisabled();
@@ -4810,6 +4811,58 @@ it.each([
 		expect(h.cloudCreateSession).not.toHaveBeenCalled();
 		await userEvent.click(screen.getByRole("button", { name: "Connect Codex" }));
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global" });
+	});
+
+it("starts a Cloud task on the agent's saved endpoint without a login of its own", async () => {
+		const queryClient = cloudFixture("claude-code", {}, []);
+		queryClient.setQueryData([...cloudCustomModelsQueryKey, h.cloudBaseUrl, h.cloudUserId, h.cloudOrgId], {
+			connections: [{
+				id: "endpoint-1", name: "claude-code", baseUrl: "https://api.moonshot.ai/anthropic", protocol: "anthropic", authStyle: "auto", hasApiKey: true,
+				listStatus: "unsupported", models: [], manualModels: [{ id: "kimi-k3", displayName: "kimi-k3", check: "ok" }], defaultModelId: "kimi-k3",
+				harnesses: ["opencode", "claude-code"], capabilities: { responses: null },
+				createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z",
+			}],
+		});
+		h.cloudOfferingLoaded = true;
+		h.cloudDefaultProvider = "freestyle";
+		h.cloudFeatures = [CUSTOM_MODEL_SESSIONS_FEATURE];
+		function Notice() {
+			task = useTaskLaunch({ projectId: "cloud-1" });
+			return <>{task.agent.value}{task.modelWarning}</>;
+		}
+		render(<Wrap queryClient={queryClient}><Notice /></Wrap>);
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		expect(screen.queryByText(/isn't connected to Orchestrator Cloud/)).not.toBeInTheDocument();
+		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-endpoint" }); });
+		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ harness: "claude-code", modelConnectionId: "endpoint-1" });
+	});
+
+it("opens a Codex endpoint task on the endpoint's default model, and a replay keeps the endpoint it ran on", async () => {
+		const queryClient = cloudFixture("codex", {}, []);
+		queryClient.setQueryData([...cloudCustomModelsQueryKey, h.cloudBaseUrl, h.cloudUserId, h.cloudOrgId], {
+			connections: [{
+				id: "endpoint-2", name: "codex", baseUrl: "https://gateway.example/v1", protocol: "openai", authStyle: "auto", hasApiKey: true,
+				listStatus: "ok", models: [], defaultModelId: "private-model",
+				manualModels: [{ id: "custom-coder", displayName: "custom-coder", check: "ok" }, { id: "private-model", displayName: "private-model", check: "ok" }],
+				harnesses: ["opencode", "codex"], capabilities: { responses: true },
+				createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z",
+			}],
+		});
+		h.cloudOfferingLoaded = true;
+		h.cloudDefaultProvider = "freestyle";
+		h.cloudFeatures = [CUSTOM_MODEL_SESSIONS_FEATURE];
+		function Notice() {
+			task = useTaskLaunch({ projectId: "cloud-1" });
+			return <>{task.agent.value}{task.modelWarning}</>;
+		}
+		render(<Wrap queryClient={queryClient}><Notice /></Wrap>);
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		expect(task.launchSnapshot()).toMatchObject({ agent: "codex", model: "private-model", modelConnectionId: "endpoint-2" });
+		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-endpoint-2" }); });
+		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ harness: "codex", model: "private-model", modelConnectionId: "endpoint-2" });
+		// A retry of a send that ran on no endpoint repeats it exactly.
+		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-plain", replay: { agent: "codex", model: "gpt-5.4" } }); });
+		expect(h.cloudCreateSession.mock.calls[1][1]).not.toHaveProperty("modelConnectionId");
 	});
 
 it("creates a Coder project's session only on send too, through the same create", async () => {

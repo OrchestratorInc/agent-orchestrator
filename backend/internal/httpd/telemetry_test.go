@@ -23,7 +23,7 @@ func (f telemetryRoundTripper) Do(req *http.Request) (*http.Response, error) {
 
 func TestCLIInvokedRouteEmitsTelemetryForUserCommands(t *testing.T) {
 	sink := &captureSink{}
-	r := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
+	r := NewRouterWithControl(config.Config{DataDir: t.TempDir(), Telemetry: config.TelemetryConfig{Events: true}}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
 
 	postInvoked := func(command, commandPath string) {
 		t.Helper()
@@ -82,7 +82,7 @@ func TestCLIInvokedRouteEmitsTelemetryForUserCommands(t *testing.T) {
 
 func TestCLIInvokedRouteDropsRoutineInternalSuccessTelemetry(t *testing.T) {
 	sink := &captureSink{}
-	r := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
+	r := NewRouterWithControl(config.Config{DataDir: t.TempDir(), Telemetry: config.TelemetryConfig{Events: true}}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
 
 	for _, body := range []string{
 		`{"command":"status","commandPath":"ao status","actorType":"user"}`,
@@ -114,7 +114,7 @@ func TestCLIInvokedRouteDropsRoutineInternalSuccessTelemetry(t *testing.T) {
 
 func TestCLIInvokedRouteDropsUnknownLegacyCommandPaths(t *testing.T) {
 	sink := &captureSink{}
-	r := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
+	r := NewRouterWithControl(config.Config{DataDir: t.TempDir(), Telemetry: config.TelemetryConfig{Events: true}}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
 
 	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/internal/telemetry/cli-invoked", strings.NewReader(`{"command":"surprise","commandPath":"ao surprise"}`))
 	req.Host = "127.0.0.1:3001"
@@ -131,7 +131,7 @@ func TestCLIInvokedRouteDropsUnknownLegacyCommandPaths(t *testing.T) {
 
 func TestCLIInvokedRouteSeparatesAgentAndSystemInvocationsFromActiveUsers(t *testing.T) {
 	sink := &captureSink{}
-	r := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
+	r := NewRouterWithControl(config.Config{DataDir: t.TempDir(), Telemetry: config.TelemetryConfig{Events: true}}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
 
 	postInvoked := func(body string) {
 		t.Helper()
@@ -172,7 +172,7 @@ func TestCLIInvokedRouteSeparatesAgentAndSystemInvocationsFromActiveUsers(t *tes
 
 func TestCLIInvokedRouteDedupeIncludesActorType(t *testing.T) {
 	sink := &captureSink{}
-	r := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
+	r := NewRouterWithControl(config.Config{DataDir: t.TempDir(), Telemetry: config.TelemetryConfig{Events: true}}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
 
 	postInvoked := func(body string) {
 		t.Helper()
@@ -206,7 +206,7 @@ func TestCLIInvokedRouteDedupeIncludesActorType(t *testing.T) {
 
 func TestCLIInvokedRouteRequiresLoopback(t *testing.T) {
 	sink := &captureSink{}
-	r := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
+	r := NewRouterWithControl(config.Config{DataDir: t.TempDir(), Telemetry: config.TelemetryConfig{Events: true}}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
 
 	req := httptest.NewRequest(http.MethodPost, "http://evil.example/internal/telemetry/cli-invoked", strings.NewReader(`{"command":"status","commandPath":"ao status"}`))
 	req.Host = "evil.example"
@@ -224,7 +224,7 @@ func TestCLIInvokedRouteRequiresLoopback(t *testing.T) {
 func TestCLIUsageErrorRouteEmitsTelemetry(t *testing.T) {
 	sink := &captureSink{}
 	r := chi.NewRouter()
-	mountTelemetry(r, config.Config{DataDir: t.TempDir()}, sink, nil)
+	mountTelemetry(r, config.Config{DataDir: t.TempDir(), Telemetry: config.TelemetryConfig{Events: true}}, sink, nil)
 
 	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/internal/telemetry/cli-usage-error", strings.NewReader(`{"command":"status","commandPath":"ao status","error":"too many args"}`))
 	rec := httptest.NewRecorder()
@@ -285,7 +285,7 @@ func TestCLIUsageErrorRouteHashesInvalidCommandsBeforeRemoteExport(t *testing.T)
 	}
 
 	r := chi.NewRouter()
-	mountTelemetry(r, config.Config{DataDir: t.TempDir()}, sink, nil)
+	mountTelemetry(r, config.Config{DataDir: t.TempDir(), Telemetry: config.TelemetryConfig{Events: true}}, sink, nil)
 
 	const rawCommand = "Review https://example.com/private; ping @security"
 	req := httptest.NewRequest(
@@ -325,7 +325,7 @@ func TestCLIUsageErrorRouteHashesInvalidCommandsBeforeRemoteExport(t *testing.T)
 func TestCLIInvokedRoutePersistsDailyReservationsAcrossRouterRestart(t *testing.T) {
 	dataDir := t.TempDir()
 	sink := &captureSink{}
-	cfg := config.Config{DataDir: dataDir}
+	cfg := config.Config{DataDir: dataDir, Telemetry: config.TelemetryConfig{Events: true}}
 
 	postInvoked := func(r http.Handler, command, commandPath string) {
 		t.Helper()
@@ -363,7 +363,7 @@ func TestCLIInvokedRoutePersistsDailyReservationsAcrossRouterRestart(t *testing.
 
 func TestRecoverTelemetryEmitsPanicEvent(t *testing.T) {
 	sink := &captureSink{}
-	r := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
+	r := NewRouterWithControl(config.Config{Telemetry: config.TelemetryConfig{Events: true}}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
 	r.Get("/panic", func(http.ResponseWriter, *http.Request) {
 		panic("boom")
 	})
@@ -420,7 +420,7 @@ func TestRecoverTelemetryEmitsPanicEvent(t *testing.T) {
 func TestCLIActiveCarriesSessionStateCounts(t *testing.T) {
 	sink := &captureSink{}
 	r := chi.NewRouter()
-	mountTelemetry(r, config.Config{DataDir: t.TempDir()}, sink, func(context.Context) map[string]any {
+	mountTelemetry(r, config.Config{DataDir: t.TempDir(), Telemetry: config.TelemetryConfig{Events: true}}, sink, func(context.Context) map[string]any {
 		return map[string]any{"sessions_needs_input": 2, "workers_live": 3}
 	})
 	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/internal/telemetry/cli-invoked", strings.NewReader(`{"command":"spawn","commandPath":"ao spawn"}`))

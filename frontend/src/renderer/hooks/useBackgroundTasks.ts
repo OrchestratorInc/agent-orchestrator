@@ -1,10 +1,10 @@
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
-import { apiClient } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
-import { sessionUiKey } from "../lib/hosts";
+import { getEventsConnectionState, subscribeEventsConnection } from "../lib/events-connection";
+import { isLocal, sessionUiKey } from "../lib/hosts";
 import { markApiError } from "../lib/reported-errors";
 
 export type BackgroundTaskReading = components["schemas"]["BackgroundTasksResponse"];
@@ -20,39 +20,17 @@ function isTaskReading(data: BackgroundTaskReading | undefined): data is Backgro
 const missingTaskRoute = new AoError("BACKGROUND_TASKS_UNSUPPORTED", "This host does not report background tasks");
 markApiError(missingTaskRoute);
 
-const selectReadings = (data: components["schemas"]["ListBackgroundTasksResponse"]) =>
-	new Map(data.sessions.map((reading) => [reading.sessionId, reading]));
-
-/** One batch query for the local board, independent of Diagnostics. */
-export function useBackgroundTaskReadings(enabled: boolean, projectId?: string) {
-	return useQuery({
-		queryKey: [...backgroundTasksQueryRoot, "all", projectId ?? null],
-		enabled,
-		queryFn: async ({ signal }) => {
-			const { data, error } = await apiClient.GET("/api/v1/sessions/background-tasks", {
-				params: { query: projectId ? { projectId } : {} }, signal,
-			});
-			if (error) throw error;
-			if (!data || !Array.isArray(data.sessions) || !data.sessions.every(isTaskReading)) {
-				throw new Error("Invalid background task inventory response");
-			}
-			// observedAt changes on every sample and the board does not use it.
-			// Dropping it lets structural sharing keep unchanged readings, so the
-			// board does not re-render on every poll.
-			return { ...data, sessions: data.sessions.map(({ observedAt: _observedAt, ...reading }) => reading) };
-		},
-		select: selectReadings,
-		refetchInterval: 5_000,
-		staleTime: 1_000,
-		retry: false,
-	});
-}
+/** The daemon leaves a finished task out of readings this long after it ended. */
+const finishedTaskShownMs = 30_000;
 
 /**
  * Only attached providers are inspected; this read never wakes an agent.
- * `fast` reads every 2 s, for the side panel's Background tasks tab.
+ * Over the local event stream, a provider that reports changes is read again
+ * only on a change and when a finished task leaves the list, and a chat with
+ * no readable provider is read again when its session changes.
  */
 export function useBackgroundTasks(sessionId: string, enabled: boolean, fast = false, hostId?: string) {
+	const connection = useSyncExternalStore(subscribeEventsConnection, getEventsConnectionState, getEventsConnectionState);
 	return useQuery({
 		queryKey: [...backgroundTasksQueryRoot, sessionUiKey(sessionId, hostId)],
 		enabled,
@@ -65,7 +43,17 @@ export function useBackgroundTasks(sessionId: string, enabled: boolean, fast = f
 			if (!isTaskReading(data)) throw new Error("Invalid background task response");
 			return data;
 		},
-		refetchInterval: (query) => query.state.error === missingTaskRoute ? 60_000 : fast ? 2_000 : 5_000,
+		refetchInterval: (query) => {
+			if (query.state.error === missingTaskRoute) return 60_000;
+			const reading = query.state.data;
+			if (connection === "connected" && (!hostId || isLocal(hostId)) && !query.state.error
+				&& (reading?.watching || reading?.availability === "unavailable")) {
+				const leaves = reading.tasks.flatMap((task) => task.state === "running" || task.state === "paused" || !task.endedAt
+					? [] : [Date.parse(task.endedAt) + finishedTaskShownMs]);
+				return leaves.length ? Math.max(1_000, Math.min(...leaves) - Date.now()) : false;
+			}
+			return fast ? 2_000 : 5_000;
+		},
 		staleTime: 1_000,
 		retry: false,
 	});

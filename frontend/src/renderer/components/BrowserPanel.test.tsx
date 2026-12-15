@@ -372,6 +372,14 @@ describe("BrowserPanel", () => {
 		};
 	});
 
+	it("offers Maximize only where the page has somewhere to put the browser", () => {
+		const view = render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+		expect(screen.getByRole("button", { name: "Maximize" })).toBeInTheDocument();
+		view.rerender(<TooltipProvider><BrowserPanel active poppedOut={false} session={session} /></TooltipProvider>);
+		expect(screen.getByRole("textbox", { name: /browser url/i })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Maximize" })).not.toBeInTheDocument();
+	});
+
 	it("navigates to the entered URL on submit", async () => {
 		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
 		const input = screen.getByRole("textbox", { name: /browser url/i });
@@ -787,6 +795,15 @@ describe("BrowserPanel", () => {
 		externalUrl.mockRestore();
 		openExternal.mockRestore();
 		writeText.mockRestore();
+	});
+
+	it("labels a remote session's tab that this Mac's browser serves", async () => {
+		const list = vi.spyOn(window.ao!.remotes, "list").mockResolvedValue([
+			{ hostId: "h_workbox", label: "Build VM", url: "https://vm.example", lend: { browser: true, state: "connected" } },
+		]);
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={{ ...session, hostId: "h_workbox" }} />);
+		expect(await screen.findByText("Runs on this Mac · used by Build VM")).toBeInTheDocument();
+		list.mockRestore();
 	});
 
 	it("keeps a remote session's localhost page in the Browser and copies its address as shown", async () => {
@@ -1595,15 +1612,21 @@ describe("BrowserPanel", () => {
 		expect(screen.getByRole("menuitem", { name: "Open DevTools" })).not.toHaveAttribute("data-disabled");
 	});
 
-	it("marks blank native panels as opaque and loaded panels as live", () => {
+	it("marks blank or inactive native panels as opaque and active loaded panels as live", () => {
 		const { rerender } = render(
 			<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />,
 		);
 		expect(screen.getByTestId("browser-panel")).toHaveAttribute("data-browser-native-page", "empty");
+		expect(document.documentElement).not.toHaveAttribute("data-browser-native-live");
 
 		hookState.navState = { ...hookState.navState, url: "http://localhost:3000/" };
 		rerender(<TooltipProvider><BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} /></TooltipProvider>);
 		expect(screen.getByTestId("browser-panel")).toHaveAttribute("data-browser-native-page", "live");
+		expect(document.documentElement).toHaveAttribute("data-browser-native-live");
+
+		rerender(<TooltipProvider><BrowserPanel active={false} onTogglePopOut={() => undefined} poppedOut={false} session={session} /></TooltipProvider>);
+		expect(screen.getByTestId("browser-panel")).toHaveAttribute("data-browser-native-page", "empty");
+		expect(document.documentElement).not.toHaveAttribute("data-browser-native-live");
 	});
 
 	it("swallows a failed tab selection from the tab strip", async () => {

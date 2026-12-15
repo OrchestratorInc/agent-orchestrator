@@ -6,12 +6,13 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Older pre-release receipts lack prefix metadata. Recover it only from the
@@ -90,7 +91,7 @@ func verifyKimiRuntimeHistory(ctx context.Context, root *os.Root, proof kimiImpo
 	}
 	sum := sha256.New()
 	if _, err := io.CopyN(sum, kimiRuntimeReader{ctx, wire}, proof.WireBytes); err != nil {
-		return "", fmt.Errorf("kimi: missing imported journal prefix: %w", err)
+		return "", errors.Errorf("kimi: missing imported journal prefix: %w", err)
 	}
 	if hex.EncodeToString(sum.Sum(nil)) != proof.WireHash {
 		return "", fail

@@ -12,17 +12,23 @@ import (
 //
 // Registration is the whole capability gate — a harness with no driver here cannot
 // run chat mode — so the shipped set is a release decision, not an implementation
-// detail. Codex uses its native app-server; Claude, Cursor, OpenCode, Droid,
-// Kimi, Kimchi, Pi, OMP, Qwen, and Agy (through Google's Antigravity ACP server)
-// use the reusable ACP transport; Unreal Agent is
-// embedded behind the persistent host. Every remaining
-// harness is deliberately TUI-only.
+// detail. Codex uses its native app-server; Auggie, Claude, Cline,
+// Cursor, Goose, Kilo Code, Kiro, OpenCode, Droid, Kimi, Kimchi, Pi, Qwen,
+// Vibe, OMP, and Agy (through Google's Antigravity ACP server) use the reusable
+// ACP transport; Unreal Agent is embedded behind the persistent host. Every
+// remaining harness is deliberately TUI-only.
 func TestShippedChatDrivers(t *testing.T) {
 	r := Build(nil, nil)
 
 	for _, harness := range []domain.AgentHarness{
 		domain.HarnessCodex,
 		domain.HarnessClaudeCode,
+		domain.HarnessAuggie,
+		domain.HarnessCline,
+		domain.HarnessGoose,
+		domain.HarnessKilocode,
+		domain.HarnessKiro,
+		domain.HarnessVibe,
 		domain.HarnessOpenCode,
 		domain.HarnessOpenCodeV2,
 		domain.HarnessDroid,
@@ -51,6 +57,7 @@ func TestShippedChatDrivers(t *testing.T) {
 	// typed answer rather than quietly producing a terminal session.
 	for _, harness := range []domain.AgentHarness{
 		domain.HarnessAider,
+		domain.HarnessPrimeAgent,
 		domain.HarnessMiniMaxCode,
 		"definitely-not-an-agent",
 	} {

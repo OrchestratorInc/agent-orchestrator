@@ -16,6 +16,8 @@ const { daemon, navigate, cloud, uploadCloudTranscript } = vi.hoisted(() => ({
 	daemon: {
 		posts: {} as Record<string, PostReply>, repo: "", preview: {} as Reply, transcript: {} as Reply, targets: {} as Reply, agents: [] as unknown[],
 		localProjects: [] as { id: string }[], postCalls: [] as { path: string; body: unknown }[], defaultBranch: "main",
+		// GitHub's current name and id for a renamed origin (canonicalRepo, canonicalRepoId).
+		canonical: {} as Record<string, unknown>,
 	},
 	uploadCloudTranscript: vi.fn(),
 	navigate: vi.fn(),
@@ -42,7 +44,7 @@ vi.mock("../lib/host-clients", () => ({
 					? daemon.transcript
 					: path === "/api/v1/sessions/move/targets"
 						? daemon.targets
-						: { data: { project: { id: "app", name: "app", defaultBranch: daemon.defaultBranch, repo: daemon.repo } } }),
+						: { data: { project: { id: "app", name: "app", defaultBranch: daemon.defaultBranch, repo: daemon.repo, ...daemon.canonical } } }),
 		POST: vi.fn(async (path: string, init?: { body?: unknown }) => {
 			daemon.postCalls.push({ path, body: init?.body });
 			const reply = daemon.posts[path];
@@ -119,6 +121,7 @@ beforeEach(() => {
 	cloud.userId = "user-1";
 	cloud.connections = [{ provider: "claude-code", label: "default", validationState: "valid" }];
 	daemon.defaultBranch = "main";
+	daemon.canonical = {};
 	useUnsettledMoveStore.getState().set(":app-1", undefined);
 	cloud.features = ["session.branch"];
 	cloud.projects = [{ id: "cloud-proj", displayName: "app", repositoryUrl: "https://github.com/Acme/App" }];
@@ -134,15 +137,31 @@ it("shows what moves, then opens the Cloud session and closes on success", async
 	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
 	renderDialog();
 	const user = userEvent.setup();
-	expect(await screen.findByText("feat/x")).toBeTruthy();
-	expect(screen.getByText("A login.go")).toBeTruthy();
-	expect(screen.getByText("2")).toBeTruthy();
-	expect(screen.getByText(/pushed to GitHub as one commit on feat\/x\. .* its worktree is removed, ignored files included\./)).toBeTruthy();
-	await user.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
+	expect((await screen.findByTestId("move-summary")).textContent).toBe("This session moves to your app Cloud project with a summary of its conversation. It's archived on this computer.");
+	expect(screen.getByText("2 uncommitted files are committed and pushed with it.")).toBeTruthy();
+	// Nothing stays here, so the worktree goes, ignored files with it.
+	expect(screen.getByText("Its worktree here is then removed, ignored files included.")).toBeTruthy();
+	// No branch or size details anywhere.
+	expect(screen.queryByText("feat/x")).toBeNull();
+	expect(screen.getByRole("heading", { name: "Move this session to the cloud" })).toBeTruthy();
+	// The picture is the sidebar's Projects list: a Cloud entry for the project
+	// opens in, and the session moves from under the project to under it.
+	const picture = screen.getByTestId("move-illustration");
+	expect(picture.getAttribute("aria-hidden")).toBe("true");
+	expect(picture.textContent).toContain("Fix login");
+	expect(picture.textContent).toContain("app");
+	await waitFor(() => {
+		const entry = picture.querySelector("[data-move-cloud-project]");
+		expect(entry?.querySelector("[data-cloud-mark]")).toBeTruthy();
+		const session = picture.querySelector(".sidebar-tree-item");
+		expect(entry && session && entry.compareDocumentPosition(session) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	}, { timeout: 3000 });
+	expect(picture.querySelectorAll("[data-cloud-mark]")).toHaveLength(1);
+	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
 	expect(cloud.createSession).toHaveBeenCalledWith("org-1", expect.objectContaining({ projectId: "cloud-proj", branch: "feat/x" }), expect.anything());
 	expect(useUiStore.getState().moveSessionTarget).toBeNull();
-	expect(useUiStore.getState().globalToast?.title).toBe("Moved to Orchestrator Cloud");
+	expect(useUiStore.getState().globalToast?.title).toBe("Moved to cloud");
 });
 
 it("keeps the session here and offers a retry when the push fails", async () => {
@@ -153,7 +172,7 @@ it("keeps the session here and offers a retry when the push fails", async () => 
 	};
 	renderDialog();
 	const user = userEvent.setup();
-	await user.click(await screen.findByRole("button", { name: "Move to Orchestrator Cloud" }));
+	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
 	expect(await screen.findByText("Origin's branch has commits this machine does not.")).toBeTruthy();
 	expect(screen.getByText("The session continues here, unchanged.")).toBeTruthy();
 	expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
@@ -166,7 +185,7 @@ it("keeps the agent here stopped while Cloud does not answer, and Try again fini
 	cloud.createSession.mockRejectedValueOnce(unreachable).mockRejectedValueOnce(unreachable).mockResolvedValueOnce({ session: { id: "cloud-9" } });
 	renderDialog();
 	const user = userEvent.setup();
-	await user.click(await screen.findByRole("button", { name: "Move to Orchestrator Cloud" }));
+	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
 	expect(await screen.findByText(/Orchestrator Cloud did not answer, so the session may already be starting there/)).toBeTruthy();
 	// The push already happened, so the session is not as it was.
 	expect(await screen.findByText("The uncommitted files are now commit abc1234 on feat/x, here and on GitHub.")).toBeTruthy();
@@ -192,11 +211,11 @@ it.each([
 	["the agent is not connected in AO Cloud", () => { cloud.connections = []; }, "Claude Code isn't connected in Orchestrator Cloud. Connect it in Settings, then move."],
 	["the session is on the Cloud project's default branch", () => { cloud.projects = [{ id: "cloud-proj", displayName: "app", repositoryUrl: "https://github.com/Acme/App", defaultBranch: "feat/x" }]; }, "feat/x is the Cloud project's default branch. Only a session on its own branch can move."],
 	["the repository's default branch is unknown", () => { daemon.repo = "git@github.com:acme/other.git"; daemon.defaultBranch = "auto"; cloud.connections = [...cloud.connections, savedGitHubToken]; }, "Orchestrator can't tell the repository's default branch, so it can't create the Cloud project. Set the project's default branch in its settings, then move."],
-])("explains and disables Move when %s", async (_, setup, message) => {
+])("explains, and offers no Move, when %s", async (_, setup, message) => {
 	setup();
 	renderDialog();
 	expect(await screen.findByText(message)).toBeTruthy();
-	await waitFor(() => expect(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }).hasAttribute("disabled")).toBe(true));
+	await waitFor(() => expect(screen.queryByRole("button", { name: "Move to cloud" })).toBeNull());
 });
 
 it("creates the Cloud project on the default branch origin names when the project only knows \"auto\"", async () => {
@@ -209,7 +228,7 @@ it("creates the Cloud project on the default branch origin names when the projec
 	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
 	renderDialog();
 	const user = userEvent.setup();
-	await user.click(await screen.findByRole("button", { name: "Move to Orchestrator Cloud" }));
+	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-new", "cloud-9"));
 	expect(cloud.createProject.mock.calls[0][1]).toMatchObject({ defaultBranch: "trunk" });
 });
@@ -223,7 +242,7 @@ it("does not say the session is unchanged when this computer's Orchestrator does
 	};
 	renderDialog();
 	const user = userEvent.setup();
-	await user.click(await screen.findByRole("button", { name: "Move to Orchestrator Cloud" }));
+	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
 	expect(await screen.findByText(/did not answer, so the outcome is unknown\. Check the session before trying again\./)).toBeTruthy();
 	expect(screen.queryByText("The session continues here, unchanged.")).toBeNull();
 	expect(screen.queryByText("The agent here is still stopped. Resume it from the session menu.")).toBeNull();
@@ -236,7 +255,7 @@ it("says the outcome is unknown for a failure that is not a move error", async (
 	daemon.posts = { ...moveReplies, "/api/v1/sessions/{sessionId}/move/export": { data: {} } };
 	renderDialog();
 	const user = userEvent.setup();
-	await user.click(await screen.findByRole("button", { name: "Move to Orchestrator Cloud" }));
+	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
 	expect(await screen.findByText("The outcome is unknown. Check the session before trying again.")).toBeTruthy();
 	expect(screen.queryByText("The session continues here, unchanged.")).toBeNull();
 });
@@ -247,15 +266,15 @@ it("finishes a move whose Cloud create went unanswered after the dialog was clos
 	cloud.createSession.mockRejectedValueOnce(unreachable).mockRejectedValueOnce(unreachable).mockResolvedValueOnce({ session: { id: "cloud-9" } });
 	const first = renderDialog();
 	const user = userEvent.setup();
-	await user.click(await screen.findByRole("button", { name: "Move to Orchestrator Cloud" }));
+	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
 	expect(await screen.findByText(/Orchestrator Cloud did not answer/)).toBeTruthy();
 	await user.click(screen.getByRole("button", { name: "Cancel" }));
 	first.unmount();
 	daemon.postCalls = [];
 
 	renderDialog();
-	expect(await screen.findByText("An earlier move may already have started this session in Orchestrator Cloud. Moving finishes that move.")).toBeTruthy();
-	await user.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
+	expect(await screen.findByText("An earlier move may already have started this session in the cloud. Moving finishes that move.")).toBeTruthy();
+	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
 	const [a, , c] = cloud.createSession.mock.calls;
 	// The same idempotency key and body, so Cloud returns the session it may have made.
@@ -276,8 +295,10 @@ it("refuses to move without a plan before any step runs, and offers to choose on
 	cloud.billing = billingSummary({ subscriptionStatus: "canceled" });
 	renderDialog();
 	const user = userEvent.setup();
-	expect(await screen.findByText("Moving to Orchestrator Cloud needs a plan. Choose one, then move the session. It stays here, unchanged.")).toBeTruthy();
-	expect(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }).hasAttribute("disabled")).toBe(true);
+	expect(await screen.findByText("Moving to the cloud needs a plan. Choose one, then move the session. It stays here, unchanged.")).toBeTruthy();
+	expect(screen.queryByRole("button", { name: "Move to cloud" })).toBeNull();
+	// No picture of a move that can't happen.
+	expect(screen.queryByTestId("move-illustration")).toBeNull();
 	await user.click(screen.getByRole("button", { name: "Choose a plan" }));
 	expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
 	expect(useUiStore.getState().moveSessionTarget).toBeNull();
@@ -300,9 +321,9 @@ it.each([
 	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
 	renderDialog();
 	const user = userEvent.setup();
-	expect(await screen.findByText("feat/x")).toBeTruthy();
+	expect(await screen.findByTestId("move-summary")).toBeTruthy();
 	expect(screen.queryByText(/needs a plan/)).toBeNull();
-	await user.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
+	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
 });
 
@@ -314,30 +335,37 @@ it("says a plan is needed and resumes the agent when Cloud refuses the session m
 	cloud.createSession.mockRejectedValue(new CloudCpError("Choose a plan to use AO Cloud.", { status: 402, code: "PLAN_REQUIRED" }));
 	renderDialog();
 	const user = userEvent.setup();
-	expect(await screen.findByText("feat/x")).toBeTruthy();
-	await user.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
-	expect(await screen.findByText("Moving to Orchestrator Cloud needs a plan.")).toBeTruthy();
+	expect(await screen.findByTestId("move-summary")).toBeTruthy();
+	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
+	expect(await screen.findByText("Moving to the cloud needs a plan.")).toBeTruthy();
 	expect(screen.getByText("The agent here is running again.")).toBeTruthy();
 	expect(daemon.postCalls.map((call) => call.path)).toContain("/api/v1/sessions/{sessionId}/resume-agent");
 	expect(daemon.postCalls.map((call) => call.path)).not.toContain("/api/v1/sessions/{sessionId}/move/complete");
+	// Both ways out: a plan, or another try.
+	expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
 	await user.click(screen.getByRole("button", { name: "Choose a plan" }));
 	expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
 });
 
-it("says the plan's sessions are full when Cloud refuses the session for its slots", async () => {
+it("says the plan's sessions are full when Cloud refuses the session for its slots, and keeps Try again", async () => {
 	daemon.posts = { ...moveReplies, "/api/v1/sessions/{sessionId}/resume-agent": { data: {} } };
+	cloud.selfServeBilling = true;
+	cloud.billing = billingSummary({ plan: "pro", entitled: true, subscriptionStatus: "active" });
 	cloud.createSession.mockRejectedValue(new CloudCpError("All worker slots are in use.", { status: 409, code: "WORKER_SLOTS_FULL" }));
 	renderDialog();
 	const user = userEvent.setup();
-	expect(await screen.findByText("feat/x")).toBeTruthy();
-	await user.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
-	expect(await screen.findByText("Your plan's Orchestrator Cloud sessions are all in use. End one, or choose a bigger plan, then try again.")).toBeTruthy();
+	expect(await screen.findByTestId("move-summary")).toBeTruthy();
+	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
+	expect(await screen.findByText("Your plan's cloud sessions are all in use. End one, or choose a bigger plan, then try again.")).toBeTruthy();
 	expect(daemon.postCalls.map((call) => call.path)).toContain("/api/v1/sessions/{sessionId}/resume-agent");
+	// A slot can free up, so Try again stays beside a bigger plan.
+	expect(screen.getByRole("button", { name: "Choose a plan" })).toBeTruthy();
+	expect(screen.getByRole("button", { name: "Try again" }).hasAttribute("disabled")).toBe(false);
 });
 
 it("says the move uses the organization's Cloud project for the repository", async () => {
 	renderDialog();
-	expect(await screen.findByText("Use your Cloud project for acme/app")).toBeTruthy();
+	expect((await screen.findByTestId("move-summary")).textContent).toContain("to your app Cloud project");
 	expect(cloud.listGitHubInstallations).not.toHaveBeenCalled();
 });
 
@@ -350,8 +378,8 @@ it("connects a repository the GitHub App grants to Cloud through the App, with n
 	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
 	renderDialog();
 	const user = userEvent.setup();
-	expect(await screen.findByText("New Cloud project for your existing repository")).toBeTruthy();
-	await user.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
+	expect((await screen.findByTestId("move-summary")).textContent).toContain("to a new ");
+	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-app", "cloud-9"));
 	expect(cloud.createGitHubProject).toHaveBeenCalledWith("org-1", { githubRepositoryId: "77", displayName: "app" }, { idempotencyKey: expect.stringMatching(/-github-project$/) });
 	expect(cloud.createProject).not.toHaveBeenCalled();
@@ -368,10 +396,32 @@ it("moves into the organization's existing Cloud project when Cloud says it has 
 	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
 	renderDialog();
 	const user = userEvent.setup();
-	expect(await screen.findByText("New Cloud project for your existing repository")).toBeTruthy();
-	await user.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
+	expect((await screen.findByTestId("move-summary")).textContent).toContain("to a new ");
+	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-unlisted", "cloud-9"));
 	expect(cloud.createSession.mock.calls[0][1]).toMatchObject({ projectId: "cloud-unlisted" });
+});
+
+it("moves a session whose origin still has the repository's old name through the App, into its Cloud project under either name", async () => {
+	daemon.posts = moveReplies;
+	// The repository moved from old-owner to acme; the checkout's origin still has the old name.
+	daemon.repo = "git@github.com:old-owner/other.git";
+	daemon.canonical = { canonicalRepo: "acme/other", canonicalRepoId: 77 };
+	cloud.installations = [appInstallation];
+	cloud.appRepos = [grantedOther];
+	cloud.createGitHubProject.mockRejectedValue(new CloudCpError("You already have a project for this repository in this workspace.", { status: 409, code: "project_repository_exists" }));
+	// Cloud's project still has the old URL, past the first page the dialog read.
+	cloud.listProjects.mockImplementation(async (_org: string, query?: { cursor?: string }) =>
+		query?.cursor === "p2"
+			? { items: [{ id: "cloud-unlisted", repositoryUrl: "https://github.com/old-owner/other" }], page: { hasMore: false } }
+			: { items: [{ id: "cloud-else", repositoryUrl: "https://github.com/acme/else" }], page: { hasMore: true, nextCursor: "p2" } });
+	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
+	renderDialog();
+	const user = userEvent.setup();
+	expect((await screen.findByTestId("move-summary")).textContent).toContain("to a new ");
+	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
+	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-unlisted", "cloud-9"));
+	expect(cloud.createGitHubProject).toHaveBeenCalledWith("org-1", { githubRepositoryId: "77", displayName: "app" }, expect.anything());
 });
 
 it("asks to install the GitHub App on a repository it does not reach, and moves nothing", async () => {
@@ -382,7 +432,7 @@ it("asks to install the GitHub App on a repository it does not reach, and moves 
 	renderDialog();
 	const user = userEvent.setup();
 	expect(await screen.findByText("Orchestrator's GitHub App can't reach acme/other yet. Install the App on acme/other, then move the session. No new repository is created.")).toBeTruthy();
-	expect(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }).hasAttribute("disabled")).toBe(true);
+	expect(screen.queryByRole("button", { name: "Move to cloud" })).toBeNull();
 	await user.click(screen.getByRole("button", { name: "Install the App on acme/other" }));
 	await waitFor(() => expect(cloud.startGitHubInstallation).toHaveBeenCalledWith("org-1", expect.anything()));
 	expect(await screen.findByText("Waiting for GitHub…")).toBeTruthy();
@@ -396,7 +446,7 @@ it("asks to connect GitHub when the organization has not connected it", async ()
 	renderDialog();
 	expect(await screen.findByText("Orchestrator Cloud isn't connected to GitHub yet. Connect GitHub so Orchestrator Cloud can reach acme/other. No new repository is created.")).toBeTruthy();
 	expect(screen.getByRole("button", { name: "Connect GitHub" })).toBeTruthy();
-	expect(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }).hasAttribute("disabled")).toBe(true);
+	expect(screen.queryByRole("button", { name: "Move to cloud" })).toBeNull();
 });
 
 it("says what to do when Cloud reaches the repository neither through the App nor a token", async () => {
@@ -406,7 +456,7 @@ it("says what to do when Cloud reaches the repository neither through the App no
 	cloud.createProject.mockRejectedValue(new CloudCpError("No GitHub personal access token found. Please add one first.", { status: 422, code: "token_missing" }));
 	renderDialog();
 	const user = userEvent.setup();
-	await user.click(await screen.findByRole("button", { name: "Move to Orchestrator Cloud" }));
+	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
 	expect(await screen.findByText("Connect acme/other to Orchestrator Cloud")).toBeTruthy();
 	expect(await screen.findByText("Orchestrator Cloud can't reach this repository on GitHub. Install the Orchestrator GitHub App on it, then try again.")).toBeTruthy();
 	expect(screen.getByText("The session continues here, unchanged.")).toBeTruthy();
@@ -421,8 +471,8 @@ it("creates the Cloud project from the repository URL for someone with a GitHub 
 	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
 	renderDialog();
 	const user = userEvent.setup();
-	expect(await screen.findByText("New Cloud project for your existing repository")).toBeTruthy();
-	await user.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
+	expect((await screen.findByTestId("move-summary")).textContent).toContain("to a new ");
+	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-new", "cloud-9"));
 	expect(cloud.createProject).toHaveBeenCalledWith(
 		"org-1",
@@ -441,8 +491,8 @@ it("moves the conversation when Orchestrator Cloud can resume it", async () => {
 	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
 	renderDialog();
 	const user = userEvent.setup();
-	expect(await screen.findByText("Full transcript, 2 KB")).toBeTruthy();
-	await user.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
+	expect((await screen.findByTestId("move-summary")).textContent).toContain("and its full conversation move to");
+	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
 	const [baseUrl, orgId, importId, harness, agentSessionId] = uploadCloudTranscript.mock.calls[0];
 	expect([baseUrl, orgId, harness, agentSessionId]).toEqual(["http://cp.test", "org-1", "claude-code", "aid-1"]);
@@ -450,11 +500,13 @@ it("moves the conversation when Orchestrator Cloud can resume it", async () => {
 	expect(useUiStore.getState().globalToast?.body).toBeFalsy();
 });
 
-it("counts the subagents that move with the conversation", async () => {
+it("says the full conversation moves when it has subagents", async () => {
 	cloud.features = ["session.branch", "session.transcriptImport"];
 	daemon.preview = { data: { branch: "feat/x", changes: [], transcript: { bytes: 2048, subagents: 2 } } };
 	renderDialog();
-	expect(await screen.findByText("Full transcript with 2 subagents, 2 KB")).toBeTruthy();
+	expect((await screen.findByTestId("move-summary")).textContent).toContain("and its full conversation move to");
+	// Nothing to push and nothing withheld: the only note is that the worktree goes.
+	expect(screen.getByTestId("move-notes").textContent).toBe("Its worktree here is then removed, ignored files included.");
 });
 
 it("keeps the dialog open and says why when the conversation could not upload", async () => {
@@ -465,9 +517,9 @@ it("keeps the dialog open and says why when the conversation could not upload", 
 	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
 	renderDialog();
 	const user = userEvent.setup();
-	await user.click(await screen.findByRole("button", { name: "Move to Orchestrator Cloud" }));
+	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
 	expect(await screen.findByText(
-		"The conversation did not move to Orchestrator Cloud (Too many uploaded conversations are waiting to be resumed. Finish or cancel a move, or wait a day.). The session there starts from a summary note; the full conversation stays on this computer.",
+		"The conversation did not move to the cloud (Too many uploaded conversations are waiting to be resumed. Finish or cancel a move, or wait a day.). The session there starts from a summary note; the full conversation stays on this computer.",
 	)).toBeTruthy();
 	expect(cloud.createSession.mock.calls[0][1]).not.toHaveProperty("transcriptImportId");
 	expect(navigate).not.toHaveBeenCalled();
@@ -483,13 +535,14 @@ it("warns before the move when the sidecar folder is over Cloud's upload limit",
 });
 
 it.each([
-	["an agent Cloud cannot resume", { bytes: 0, unavailable: "unsupported" }, "Summary note"],
-	["a conversation over Cloud's upload limit", { bytes: 70 << 20, unavailable: "too_large" }, "Summary note: the conversation is over Orchestrator Cloud's upload limit"],
-])("shows a summary note for %s", async (_, transcript, text) => {
+	["an agent Cloud cannot resume", { bytes: 0, unavailable: "unsupported" }, null],
+	["a conversation over Cloud's upload limit", { bytes: 70 << 20, unavailable: "too_large" }, "The full conversation is over Orchestrator Cloud's upload limit."],
+])("says a summary of the conversation moves for %s", async (_, transcript, note) => {
 	cloud.features = ["session.branch", "session.transcriptImport"];
 	daemon.preview = { data: { branch: "feat/x", changes: [], transcript } };
 	renderDialog();
-	expect(await screen.findByText(text)).toBeTruthy();
+	expect((await screen.findByTestId("move-summary")).textContent).toContain("with a summary of its conversation");
+	if (note) expect(screen.getByText(note)).toBeTruthy();
 });
 
 it("does not show the last preview while it reloads on reopen", async () => {
@@ -503,14 +556,14 @@ it("does not show the last preview while it reloads on reopen", async () => {
 	);
 	useUiStore.setState({ moveSessionTarget: session, globalToast: null });
 	const view = render(ui());
-	expect(await screen.findByText("A login.go")).toBeTruthy();
+	expect(await screen.findByText("2 uncommitted files are committed and pushed with it.")).toBeTruthy();
 	useUiStore.setState({ moveSessionTarget: null });
-	await waitFor(() => expect(screen.queryByText("A login.go")).toBeNull());
+	await waitFor(() => expect(screen.queryByText("2 uncommitted files are committed and pushed with it.")).toBeNull());
 	daemon.preview = new Promise<Reply>(() => {}) as unknown as Reply;
 	useUiStore.setState({ moveSessionTarget: session });
 	view.rerender(ui());
 	expect(await screen.findByText("Checking what moves")).toBeTruthy();
-	expect(screen.queryByText("A login.go")).toBeNull();
+	expect(screen.queryByText("2 uncommitted files are committed and pushed with it.")).toBeNull();
 });
 
 it("keeps recording the move on this computer when that last step fails", async () => {
@@ -519,51 +572,41 @@ it("keeps recording the move on this computer when that last step fails", async 
 	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
 	renderDialog();
 	const user = userEvent.setup();
-	await user.click(await screen.findByRole("button", { name: "Move to Orchestrator Cloud" }));
+	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
 	expect(await screen.findByText(/Orchestrator keeps trying/)).toBeTruthy();
 	expect(useUnfinishedMoveStore.getState().moves).toEqual([
 		expect.objectContaining({ kind: "complete", sessionId: "app-1", orgId: "org-1", cloudSessionId: "cloud-9" }),
 	]);
 });
 
-it("lists every uncommitted file, marks the untracked ones, and says the whole conversation is uploaded", async () => {
+it("counts the uncommitted files and names the untracked ones to check for secrets", async () => {
 	cloud.features = ["session.branch", "session.transcriptImport"];
 	const changes = Array.from({ length: 7 }, (_, n) => ({ path: `src/file-${n}.go`, status: "modified" }));
 	changes.push({ path: ".env.local", status: "added", untracked: true } as never);
 	daemon.preview = { data: { branch: "feat/x", changes, transcript: { bytes: 2048 } } };
 	renderDialog();
-	expect(await screen.findByText("M src/file-6.go")).toBeTruthy();
-	expect(screen.getByText(".env.local", { exact: false }).closest("li")?.textContent).toBe("?? .env.local");
-	expect(screen.getByTitle("Untracked")).toBeTruthy();
-	expect(screen.getByText("?? marks untracked files. They are committed and pushed too, so check them for secrets.")).toBeTruthy();
-	expect(screen.getByText(/The whole conversation is uploaded to Orchestrator Cloud, including everything the agent read or printed/)).toBeTruthy();
-	expect(screen.queryByText(/more$/)).toBeNull();
+	expect(await screen.findByText("8 uncommitted files are committed and pushed with it.")).toBeTruthy();
+	expect(screen.getByText("1 of them is untracked. Check it for secrets:")).toBeTruthy();
+	expect(screen.getByLabelText("Untracked").textContent).toBe(".env.local");
+	expect(screen.queryByText("src/file-6.go", { exact: false })).toBeNull();
+	expect(screen.getByTestId("move-summary").textContent).toContain("and its full conversation move to");
 });
 
-it("says which secret environment files stay on this computer and won't move", async () => {
+it("says secret environment files stay on this computer", async () => {
 	daemon.preview = { data: { branch: "feat/x", changes: [{ path: "README.md", status: "modified" }], withheld: [".env", "config/.env.local"] } };
 	renderDialog();
-	expect(await screen.findByText(/Secret environment files such as \.env are never pushed\. These stay on this computer/)).toBeTruthy();
-	const list = screen.getByRole("list", { name: "Stays on this computer" });
-	expect(Array.from(list.querySelectorAll("li")).map((li) => li.textContent)).toEqual([".env", "config/.env.local"]);
-	// They are not among the files the move pushes.
-	expect(screen.getByRole("list", { name: "Uncommitted files" }).textContent).not.toContain(".env");
-	// The archive keeps a worktree that holds them, so the dialog must not say it is removed.
-	expect(screen.getByText(/The session is then archived here\. Its worktree stays on this computer, with these files and any ignored files\./)).toBeTruthy();
-	expect(screen.queryByText(/worktree is removed/)).toBeNull();
+	expect(await screen.findByText("2 secret files, such as .env, stay on this computer.")).toBeTruthy();
+	expect(screen.getByText("1 uncommitted file is committed and pushed with it.")).toBeTruthy();
+	// The archive keeps the worktree that holds them, so it must not say the worktree is removed.
+	expect(screen.queryByText(/worktree here is then removed/)).toBeNull();
 });
 
-it("says the worktree stays when only secret environment files are left uncommitted", async () => {
+it("names the one secret environment file that stays, with nothing else to push", async () => {
 	daemon.preview = { data: { branch: "feat/x", changes: [], withheld: [".env"] } };
 	renderDialog();
-	expect(await screen.findByText("feat/x is pushed to GitHub. The session is then archived here. Its worktree stays on this computer, with these files and any ignored files.")).toBeTruthy();
-	expect(screen.queryByText(/worktree is removed/)).toBeNull();
-});
-
-it("says the worktree is removed when nothing stays on this computer", async () => {
-	daemon.preview = { data: { branch: "feat/x", changes: [{ path: "README.md", status: "modified" }] } };
-	renderDialog();
-	expect(await screen.findByText(/The session is then archived here and its worktree is removed, ignored files included\./)).toBeTruthy();
+	expect(await screen.findByText(".env stays on this computer. Secret environment files are never pushed.")).toBeTruthy();
+	expect(screen.queryByText(/uncommitted file/)).toBeNull();
+	expect(screen.queryByText(/worktree here is then removed/)).toBeNull();
 });
 
 it("saves the move before Cloud's create, so a relaunch finishes it under the same id", async () => {
@@ -572,7 +615,7 @@ it("saves the move before Cloud's create, so a relaunch finishes it under the sa
 	cloud.createSession.mockImplementationOnce(() => new Promise(() => {})).mockResolvedValueOnce({ session: { id: "cloud-9" } });
 	const first = renderDialog();
 	const user = userEvent.setup();
-	await user.click(await screen.findByRole("button", { name: "Move to Orchestrator Cloud" }));
+	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
 	await waitFor(() => expect(cloud.createSession).toHaveBeenCalledTimes(1));
 	const saved = useUnsettledMoveStore.getState().moves[":app-1"];
 	expect(saved).toMatchObject({ orgId: "org-1", request: cloud.createSession.mock.calls[0][1] });
@@ -580,8 +623,8 @@ it("saves the move before Cloud's create, so a relaunch finishes it under the sa
 	daemon.postCalls = [];
 
 	renderDialog();
-	expect(await screen.findByText("An earlier move may already have started this session in Orchestrator Cloud. Moving finishes that move.")).toBeTruthy();
-	await user.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
+	expect(await screen.findByText("An earlier move may already have started this session in the cloud. Moving finishes that move.")).toBeTruthy();
+	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
 	const [a, b] = cloud.createSession.mock.calls;
 	expect(b).toEqual(a);
@@ -603,14 +646,14 @@ it("does not take up another organization's saved move while the organization lo
 	cloud.orgId = "org-1";
 	dialog.again();
 	const user = userEvent.setup();
-	await user.click(await screen.findByRole("button", { name: "Move to Orchestrator Cloud" }));
+	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
 	const [orgId, request, options] = cloud.createSession.mock.calls[0];
 	expect(orgId).toBe("org-1");
 	expect(request).toMatchObject({ projectId: "cloud-proj", branch: "feat/x" });
 	expect(options.idempotencyKey).not.toBe("k-other");
 	expect(options.idempotencyKey).not.toBe("m-other");
-	expect(screen.queryByText("An earlier move may already have started this session in Orchestrator Cloud. Moving finishes that move.")).toBeNull();
+	expect(screen.queryByText("An earlier move may already have started this session in the cloud. Moving finishes that move.")).toBeNull();
 });
 
 it("moves under the id of a move this computer recorded as pushed", async () => {
@@ -618,7 +661,7 @@ it("moves under the id of a move this computer recorded as pushed", async () => 
 	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
 	renderDialog({ ...session, moveStarted: "m-recorded" } as WorkspaceSession);
 	const user = userEvent.setup();
-	await user.click(await screen.findByRole("button", { name: "Move to Orchestrator Cloud" }));
+	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
 	expect(daemon.postCalls.find((call) => call.path === "/api/v1/sessions/{sessionId}/move/export")?.body).toMatchObject({ moveId: "m-recorded" });
 	// The recorded move left no saved create, so any it sent was refused: the
@@ -745,7 +788,7 @@ describe("moving a Cloud session to this computer", () => {
 		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
 		expect(await screen.findByText("Orchestrator needs a repository with at least one commit.")).toBeTruthy();
 		expect(screen.getByText("Clone acme/app into ~/ao/projects")).toBeTruthy();
-		expect(screen.getByText("Nothing moved. The session stays in Orchestrator Cloud as it was.")).toBeTruthy();
+		expect(screen.getByText("Nothing moved. The session stays in the cloud as it was.")).toBeTruthy();
 		expect(cloud.exportSessionMove).not.toHaveBeenCalled();
 	});
 
@@ -755,8 +798,8 @@ describe("moving a Cloud session to this computer", () => {
 		const user = userEvent.setup();
 		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
 		expect(await screen.findByText("feat/login here has commits that Orchestrator Cloud's does not. Push them first.")).toBeTruthy();
-		expect(screen.getByText("The uncommitted files are now commit 3f2a91c on feat/login, in Orchestrator Cloud and on GitHub.")).toBeTruthy();
-		expect(screen.getByText("The session continues in Orchestrator Cloud and its agent is running again.")).toBeTruthy();
+		expect(screen.getByText("The uncommitted files are now commit 3f2a91c on feat/login, in the cloud and on GitHub.")).toBeTruthy();
+		expect(screen.getByText("The session continues in the cloud and its agent is running again.")).toBeTruthy();
 		expect(cloud.restartSessionAgent).toHaveBeenCalledWith("org-1", "cloud-1");
 		expect(cloud.deleteSession).not.toHaveBeenCalled();
 	});
@@ -769,9 +812,9 @@ describe("moving a Cloud session to this computer", () => {
 		const user = userEvent.setup();
 		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
 		expect(await screen.findByText("feat/login here has commits that Orchestrator Cloud's does not. Push them first.")).toBeTruthy();
-		expect(screen.getByText("The session continues in Orchestrator Cloud, and its Chat takes messages again.")).toBeTruthy();
-		expect(screen.queryByText("The session continues in Orchestrator Cloud and its agent is running again.")).toBeNull();
-		expect(screen.queryByText("The session stays in Orchestrator Cloud, but its agent is stopped. Restart it from the session.")).toBeNull();
+		expect(screen.getByText("The session continues in the cloud, and its Chat takes messages again.")).toBeTruthy();
+		expect(screen.queryByText("The session continues in the cloud and its agent is running again.")).toBeNull();
+		expect(screen.queryByText("The session stays in the cloud, but its agent is stopped. Restart it from the session.")).toBeNull();
 		expect(cloud.restartSessionAgent).toHaveBeenCalledWith("org-1", "cloud-1");
 	});
 
@@ -912,7 +955,7 @@ describe("moving a Cloud session to this computer", () => {
 	it("says plainly that the session's Cloud worker is too old to move, before and on export", async () => {
 		cloud.previewSessionMove.mockRejectedValue(new CloudCpError("worker too old (CP text)", { status: 409, code: "MOVE_WORKER_TOO_OLD" }));
 		const first = renderHere();
-		expect(await screen.findByText("This session's Orchestrator Cloud worker is too old to move it. Restart the session to update it, then move it.")).toBeTruthy();
+		expect(await screen.findByText("This session's cloud worker is too old to move it. Restart the session to update it, then move it.")).toBeTruthy();
 		first.unmount();
 
 		cloud.previewSessionMove.mockResolvedValue({ branch: "feat/login", changes: [] });
@@ -920,7 +963,7 @@ describe("moving a Cloud session to this computer", () => {
 		renderHere();
 		const user = userEvent.setup();
 		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
-		expect(await screen.findByText("This session's Orchestrator Cloud worker is too old to move it. Restart the session to update it, then move it.")).toBeTruthy();
+		expect(await screen.findByText("This session's cloud worker is too old to move it. Restart the session to update it, then move it.")).toBeTruthy();
 		expect(screen.queryByText("worker too old (CP text)")).toBeNull();
 	});
 
@@ -946,11 +989,11 @@ describe("moving a Cloud session to this computer", () => {
 		const user = userEvent.setup();
 		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
 		expect(await screen.findByText(
-			"Messages are still queued for this session in Orchestrator Cloud. Let them run or remove them, then move it.",
+			"Messages are still queued for this session in the cloud. Let them run or remove them, then move it.",
 		)).toBeTruthy();
 		expect(screen.queryByText("turns queued (CP text)")).toBeNull();
 		// Refused before anything stopped: the session is as it was, and no restart is asked.
-		expect(screen.getByText("Nothing moved. The session stays in Orchestrator Cloud as it was.")).toBeTruthy();
+		expect(screen.getByText("Nothing moved. The session stays in the cloud as it was.")).toBeTruthy();
 		expect(cloud.restartSessionAgent).not.toHaveBeenCalled();
 		expect(daemon.postCalls.filter((call) => call.path === "/api/v1/sessions/move/import")).toHaveLength(0);
 		expect(cloud.deleteSession).not.toHaveBeenCalled();
@@ -966,7 +1009,7 @@ describe("moving a Cloud session to this computer", () => {
 		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
 		expect(await screen.findByText("A switch is in progress for this session. Try again when it finishes.")).toBeTruthy();
 		expect(screen.queryByText("switch in progress (CP text)")).toBeNull();
-		expect(screen.getByText("Nothing moved. The session stays in Orchestrator Cloud as it was.")).toBeTruthy();
+		expect(screen.getByText("Nothing moved. The session stays in the cloud as it was.")).toBeTruthy();
 		expect(cloud.restartSessionAgent).not.toHaveBeenCalled();
 		expect(daemon.postCalls.filter((call) => call.path === "/api/v1/sessions/move/import")).toHaveLength(0);
 		await user.click(screen.getByRole("button", { name: "Try again" }));
@@ -985,7 +1028,7 @@ describe("moving a Cloud session to this computer", () => {
 		)).toBeTruthy();
 		expect(screen.queryByText("move in progress (CP text)")).toBeNull();
 		// Not the line that says to restart it from the session now.
-		expect(screen.queryByText("The session stays in Orchestrator Cloud, but its agent is stopped. Restart it from the session.")).toBeNull();
+		expect(screen.queryByText("The session stays in the cloud, but its agent is stopped. Restart it from the session.")).toBeNull();
 		expect(cloud.deleteSession).not.toHaveBeenCalled();
 		// Asked again, Cloud answers with the move that holds the session.
 		cloud.exportSessionMove.mockResolvedValueOnce({ ...(await cloud.exportSessionMove.getMockImplementation()?.()), moveId: "exp-1" });
@@ -1057,19 +1100,17 @@ describe("moving a Cloud session to this computer", () => {
 	});
 });
 
-it("offers to sign in when signed out of Orchestrator Cloud", async () => {
+it("offers to sign in when signed out of Orchestrator Cloud, from the footer and without a Move", async () => {
 	cloud.signedIn = false;
 	renderDialog();
 	expect(await screen.findByText("Sign in to Orchestrator Cloud to move this session.")).toBeTruthy();
-	expect(screen.getByRole("button", { name: "Sign in to Orchestrator Cloud" })).toBeTruthy();
-	expect(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }).hasAttribute("disabled")).toBe(true);
+	expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
+	expect(screen.queryByRole("button", { name: "Move to cloud" })).toBeNull();
 });
-
-
 
 it("offers no sign-in to someone signed in whose organization could not be read", async () => {
 	cloud.orgId = null;
 	renderDialog();
 	expect(await screen.findByText("Orchestrator Cloud didn't answer. Try again in a moment.")).toBeTruthy();
-	expect(screen.queryByRole("button", { name: "Sign in to Orchestrator Cloud" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
 });

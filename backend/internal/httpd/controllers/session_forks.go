@@ -22,7 +22,8 @@ type SessionForkService interface {
 
 // SessionForksController serves the session fork routes.
 type SessionForksController struct {
-	Svc SessionForkService
+	Svc    SessionForkService
+	HostID string
 }
 
 // Register mounts the fork routes.
@@ -76,7 +77,7 @@ func (c *SessionForksController) fork(w http.ResponseWriter, r *http.Request) {
 		writeForkError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusCreated, ForkSessionResponse{SessionID: rec.ID, DisplayName: rec.DisplayName})
+	envelope.WriteJSON(w, http.StatusCreated, ForkSessionResponse{SessionID: rec.ID, URL: sessionLinkURL(c.HostID, rec.ProjectID, rec.ID), DisplayName: rec.DisplayName})
 }
 
 func writeForkError(w http.ResponseWriter, r *http.Request, err error) {

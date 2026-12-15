@@ -26,7 +26,7 @@ ao automation create --project <id> --name <name> --prompt <text> (--rrule <rule
 
 | Flag | Meaning | Default / Required |
 |---|---|---|
-| `--project string` | Project id that owns the automation | Required |
+| `-p, --project string` | Project id that owns the automation | Required |
 | `--name string` | Display name | Required |
 | `--prompt string` | Session task prompt | Required |
 | `--rrule string` | RFC 5545 recurrence rule | One of `--rrule`, `--cron`, `--when-called` |
@@ -74,7 +74,7 @@ ao automation list [flags]
 
 | Flag | Meaning | Default / Required |
 |---|---|---|
-| `--project string` | Filter by project id | - |
+| `-p, --project string` | Filter by project id | - |
 | `--enabled bool` | Filter by enabled state when present | - |
 | `--json` | Print JSON | - |
 

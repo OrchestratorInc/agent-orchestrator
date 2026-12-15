@@ -110,7 +110,7 @@ export function ApprovalModeMenuRow({
 				onOpen();
 			}}
 		>
-			{look.icon === false ? null : <ShieldCheck aria-hidden="true" className="size-icon-base shrink-0" />}
+			{look.icon === false ? null : <ShieldCheck aria-hidden="true" className="size-icon-md shrink-0" />}
 			{/* The label keeps its width and the mode gives way first; a label longer
 			    than the whole space (some translations) ellipsizes instead of
 			    pushing the mode and chevron out of the menu. */}
@@ -124,7 +124,7 @@ export function ApprovalModeMenuRow({
 					</span>
 				) : null}
 			</span>
-			<ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-passive" />
+			<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
 		</DropdownMenuItem>
 	);
 }
@@ -157,7 +157,7 @@ export function ApprovalModeMenuItems({
 					onBack();
 				}}
 			>
-				<ChevronRight aria-hidden="true" className="size-3.5 rotate-180 text-passive" />
+				<ChevronRight aria-hidden="true" className="size-icon-sm rotate-180 text-passive" />
 				{label}
 			</DropdownMenuItem>
 			{look.settings ? <DropdownMenuSeparator /> : <div className="my-1 h-px bg-border" role="separator" />}

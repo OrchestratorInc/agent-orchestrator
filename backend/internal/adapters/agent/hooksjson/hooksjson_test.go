@@ -1,11 +1,14 @@
 package hooksjson
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 func TestReconcileHookMovesCommandToDeclaredMatcher(t *testing.T) {
@@ -199,4 +202,9 @@ func assertUnknownUserHookFields(t *testing.T, hooksPath string) {
 	if !reflect.DeepEqual(userHook, want) {
 		t.Fatalf("user hook fields changed\nwant: %#v\n got: %#v", want, userHook)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (Manager{Label: "stack-test"}).Install(context.Background(), "")
+	errorstest.RequireOriginStack(t, err, "adapters/agent/hooksjson")
 }

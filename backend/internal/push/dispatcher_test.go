@@ -729,6 +729,81 @@ func TestMessageForBrowserApproval(t *testing.T) {
 	}
 }
 
+type fakeAttention struct {
+	mu       sync.Mutex
+	attended bool
+	muted    string // a kind the desktop does not show
+}
+
+func (f *fakeAttention) Showing(kind string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.attended && kind != f.muted
+}
+
+func (f *fakeAttention) set(attended bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.attended = attended
+}
+
+// While the person is at a desktop, it shows the notification already, so the
+// phone stays quiet. Once they leave, the next notification buzzes it again.
+func TestDispatcherHoldsBackPushWhileDesktopAttended(t *testing.T) {
+	sub := &fakeSubscriber{ch: make(chan domain.NotificationEvent)}
+	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{{Token: "ExponentPushToken[a]"}}}
+	sender := newFakeSender([]Ticket{{Status: "ok"}})
+	desk := &fakeAttention{attended: true}
+	d := NewDispatcher(sub, store, sender, "h_machine_a", nil).WithAttention(desk)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go d.Run(ctx)
+
+	// An unbuffered channel: the second send returns only after the loop has
+	// finished dispatching the first.
+	sub.ch <- created(domain.NotificationRecord{ID: "ntf_1", Type: domain.NotificationNeedsInput, Title: "t", Body: "b"})
+	sub.ch <- domain.NotificationEvent{Kind: domain.NotificationResolved}
+	sender.mu.Lock()
+	sent := sender.sent
+	sender.mu.Unlock()
+	if sent {
+		t.Fatal("pushed while a desktop was attended")
+	}
+
+	desk.set(false)
+	sub.ch <- created(domain.NotificationRecord{ID: "ntf_2", Type: domain.NotificationNeedsInput, Title: "t", Body: "b"})
+	sender.waitSent(t)
+	sender.mu.Lock()
+	defer sender.mu.Unlock()
+	if len(sender.gotMsgs) != 1 || sender.gotMsgs[0].Data["notificationId"] != "ntf_2" {
+		t.Fatalf("messages = %+v, want only ntf_2", sender.gotMsgs)
+	}
+}
+
+// A kind muted on the desktop is not shown there, so the phone still gets it
+// while the person is at the desktop.
+func TestDispatcherPushesWhatTheAttendedDesktopDoesNotShow(t *testing.T) {
+	sub := &fakeSubscriber{ch: make(chan domain.NotificationEvent)}
+	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{{Token: "ExponentPushToken[a]"}}}
+	sender := newFakeSender([]Ticket{{Status: "ok"}})
+	desk := &fakeAttention{attended: true, muted: domain.NotificationKindPRMerged}
+	d := NewDispatcher(sub, store, sender, "h_machine_a", nil).WithAttention(desk)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go d.Run(ctx)
+
+	sub.ch <- created(domain.NotificationRecord{ID: "ntf_shown", Type: domain.NotificationNeedsInput, Title: "t", Body: "b"})
+	sub.ch <- created(domain.NotificationRecord{ID: "ntf_muted", Type: domain.NotificationPRMerged, Title: "t", Body: "b"})
+	sender.waitSent(t)
+	sender.mu.Lock()
+	defer sender.mu.Unlock()
+	if len(sender.gotMsgs) != 1 || sender.gotMsgs[0].Data["notificationId"] != "ntf_muted" {
+		t.Fatalf("messages = %+v, want only ntf_muted", sender.gotMsgs)
+	}
+}
+
 type telemetrySink struct {
 	mu     sync.Mutex
 	events []ports.TelemetryEvent
@@ -775,5 +850,19 @@ func TestDispatchErrorOnlyBatchEmitsNoSent(t *testing.T) {
 	d.dispatch(context.Background(), domain.NotificationRecord{ID: "ntf_1", Type: domain.NotificationPRMerged})
 	if len(sink.events) != 0 {
 		t.Fatalf("an error-only batch sent %+v", sink.events)
+	}
+}
+
+// A push held back for an attended desktop was never sent, so it is not
+// counted as a mobile push.
+func TestDispatchHeldBackForDesktopEmitsNoTelemetry(t *testing.T) {
+	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{{Token: "ExponentPushToken[a]"}}}
+	sender := newFakeSender([]Ticket{{Status: "ok", ID: "t1"}})
+	d := NewDispatcher(&fakeSubscriber{}, store, sender, "h", nil).WithAttention(&fakeAttention{attended: true})
+	sink := &telemetrySink{}
+	d.SetTelemetry(notifytelemetry.New(sink, 0, true))
+	d.dispatch(context.Background(), domain.NotificationRecord{ID: "ntf_1", Type: domain.NotificationNeedsInput, Title: "t"})
+	if sender.sent || len(sink.events) != 0 {
+		t.Fatalf("sent = %v, events = %+v; want neither for a held-back push", sender.sent, sink.events)
 	}
 }

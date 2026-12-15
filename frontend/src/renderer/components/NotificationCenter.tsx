@@ -32,6 +32,7 @@ import {
 } from "../hooks/useNotificationsQuery";
 import { useAppMenuAction, useAppMenuAvailable } from "../hooks/useAppMenuCommand";
 import { useRemoteComputerUseAlerts } from "../hooks/useRemoteComputerUseAlerts";
+import { useDesktopAttentionReporter } from "../hooks/useDesktopAttentionReporter";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { useSwipeToDismiss } from "../hooks/useSwipeToDismiss";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
@@ -243,6 +244,8 @@ export function NotificationRuntime() {
 	const queryClient = useQueryClient();
 	// Another computer's agent starting to use this one raises its own OS notification.
 	useRemoteComputerUseAlerts();
+	// While the person is using this desktop, its daemons hold back phone pushes.
+	useDesktopAttentionReporter();
 	const { openPrimary } = useNotificationTargetNavigation();
 	const navigateToSession = useNavigateToSession();
 	const unreadQuery = useNotificationsQuery("unread");
@@ -837,9 +840,9 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 							variant="quiet"
 						>
 							{unreadCount > 0 ? (
-								<BellRing className="size-icon-base fill-current text-foreground" aria-hidden="true" />
+								<BellRing className="size-icon-md fill-current text-foreground" aria-hidden="true" />
 							) : (
-								<Bell className="size-icon-base" aria-hidden="true" />
+								<Bell className="size-icon-md" aria-hidden="true" />
 							)}
 							{unreadCount > 0 ? (
 								<span className="pointer-events-none absolute right-px top-px grid h-3 min-w-3 place-items-center rounded-full bg-accent-strong px-0.5 font-mono text-glyph-xs font-semibold leading-none text-accent-foreground shadow-sm ring-1 ring-background">
@@ -859,7 +862,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 			>
 				<div className="flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-3">
 					<div className="flex min-w-0 items-center gap-2">
-						<Bell className="size-icon-md shrink-0 text-muted-foreground" aria-hidden="true" />
+						<Bell className="size-icon-sm shrink-0 text-muted-foreground" aria-hidden="true" />
 						<h2 className="truncate text-control font-medium text-foreground">{t("notify.title")}</h2>
 						{!isEmpty ? (
 							<span aria-hidden="true" className="rounded-sm bg-interactive-active px-1.5 py-0.5 font-mono text-caption leading-none tabular-nums text-muted-foreground">
@@ -1042,7 +1045,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 								aria-live="polite"
 								className="flex items-center justify-center gap-2 border-t border-border bg-surface px-3 py-3 text-caption text-muted-foreground"
 							>
-								<LoaderCircle className="size-icon-md animate-spin" aria-hidden="true" />
+								<LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />
 								{t("notify.loadingEarlier")}
 							</div>
 						) : null}
@@ -1079,7 +1082,7 @@ function NotificationEmpty({ icon: Icon, message }: { icon: typeof Bell; message
 	return (
 		<div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
 			<div className="grid size-control-xl place-items-center rounded-lg bg-surface text-muted-foreground">
-				<Icon className={cn("size-icon-base", Icon === LoaderCircle && "animate-spin")} aria-hidden="true" />
+				<Icon className={cn("size-icon-md", Icon === LoaderCircle && "animate-spin")} aria-hidden="true" />
 			</div>
 			<p className="text-control text-muted-foreground">{message}</p>
 		</div>
@@ -1148,9 +1151,7 @@ const NotificationItem = memo(function NotificationItem({
 				className={cn(
 					"group grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 pl-3.5 pr-3 py-3 text-left transition-none hover:bg-interactive-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
 					highlighted && "bg-interactive-hover",
-					canOpenSession
-						? "cursor-pointer active:bg-interactive-active"
-						: "cursor-default",
+					canOpenSession && "active:bg-interactive-active",
 				)}
 				onClick={openRow}
 				onKeyDown={(event) => {
@@ -1170,7 +1171,7 @@ const NotificationItem = memo(function NotificationItem({
 						notificationIconClass(notification.type),
 					)}
 				>
-					<Icon className="size-icon-base" aria-hidden="true" />
+					<Icon className="size-icon-md" aria-hidden="true" />
 				</div>
 				<div className="min-w-0">
 					<div className="flex min-h-5 items-start">
@@ -1196,7 +1197,7 @@ const NotificationItem = memo(function NotificationItem({
 										target="_blank"
 									>
 										{titleLink.label}
-										<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" strokeWidth={2} />
+										<ArrowUpRight aria-hidden="true" className="size-icon-xs shrink-0" strokeWidth={2} />
 									</AppLink>
 									{titleLink.after}
 								</>
@@ -1337,9 +1338,7 @@ const CloudNotificationItem = memo(function CloudNotificationItem({
 				className={cn(
 					"group grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 pl-3.5 pr-3 py-3 text-left transition-none hover:bg-interactive-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
 					highlighted && "bg-interactive-hover",
-					canOpenSession
-						? "cursor-pointer active:bg-interactive-active"
-						: "cursor-default",
+					canOpenSession && "active:bg-interactive-active",
 				)}
 				onClick={openRow}
 				onKeyDown={(event) => {
@@ -1359,7 +1358,7 @@ const CloudNotificationItem = memo(function CloudNotificationItem({
 						notificationIconClass(notification.type),
 					)}
 				>
-					<Icon className="size-icon-base" aria-hidden="true" />
+					<Icon className="size-icon-md" aria-hidden="true" />
 				</div>
 				<div className="min-w-0">
 					<div className="flex min-h-5 items-start gap-1.5">

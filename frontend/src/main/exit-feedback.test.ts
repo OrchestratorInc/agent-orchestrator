@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	EXIT_FEEDBACK_BACKSTOP_MS,
@@ -307,6 +308,13 @@ describe("createExitFeedbackSender", () => {
 		properties: { token: KEY, distinct_id: "ins_1", version: "no_project", answer: "just_looking", has_text: false, seconds_open: 3 },
 		timestamp: "2026-11-27T12:00:00.000Z",
 		...overrides,
+	});
+
+	it("makes no network call without an injected project key", () => {
+		const fetch = vi.fn();
+		const sender = createExitFeedbackSender({ host: "https://ph.test", projectKey: "", fetch });
+		expect(sender.send(event())).toBe(false);
+		expect(fetch).not.toHaveBeenCalled();
 	});
 
 	it("accepts only the three exit feedback events for this project", () => {

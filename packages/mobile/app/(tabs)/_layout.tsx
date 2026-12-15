@@ -1,5 +1,5 @@
 import { usePathname, useRouter } from "expo-router";
-import { NativeTabs } from "expo-router/unstable-native-tabs";
+import { NativeTabs } from "expo-router/native-tabs";
 import { useMemo, useRef } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { BoardTabBar } from "../../lib/BoardTabBar";
