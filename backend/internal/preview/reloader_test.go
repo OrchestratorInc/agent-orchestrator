@@ -154,7 +154,9 @@ func TestReloaderIgnoresChangesThePageDoesNotShow(t *testing.T) {
 			save(t, root, "site/notes.md", "new")
 		},
 		"session ended": func(t *testing.T, reloader *Reloader, _ *fakePreviews, root string) {
-			reloader.StopSession("ao-1")
+			if err := reloader.StopSession(context.Background(), "ao-1"); err != nil {
+				t.Fatal(err)
+			}
 			save(t, root, "site/index.html", "second")
 		},
 		"panel moved to a website": func(t *testing.T, _ *Reloader, previews *fakePreviews, root string) {

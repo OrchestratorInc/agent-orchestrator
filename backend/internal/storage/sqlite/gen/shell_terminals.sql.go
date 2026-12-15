@@ -60,23 +60,22 @@ func (q *Queries) DeleteShellTerminalsFromPreviousAppRuns(ctx context.Context, a
 
 const insertShellTerminal = `-- name: InsertShellTerminal :one
 INSERT INTO shell_terminals (
-    handle_id, project_id, session_id, working_dir, title, app_run_id, created_at, transient, preview_capability_verifier, command_owner, title_explicit
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    handle_id, project_id, session_id, working_dir, title, app_run_id, created_at, transient, command_owner, title_explicit
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING handle_id, project_id, working_dir, title, app_run_id, created_at, session_id, transient, preview_capability_verifier, command_owner, title_explicit, app_title, ended_at, last_agent_harness, agent_conversation_id
 `
 
 type InsertShellTerminalParams struct {
-	HandleID                  string
-	ProjectID                 *domain.ProjectID
-	SessionID                 sql.NullString
-	WorkingDir                string
-	Title                     string
-	AppRunID                  string
-	CreatedAt                 time.Time
-	Transient                 bool
-	PreviewCapabilityVerifier string
-	CommandOwner              string
-	TitleExplicit             bool
+	HandleID      string
+	ProjectID     *domain.ProjectID
+	SessionID     sql.NullString
+	WorkingDir    string
+	Title         string
+	AppRunID      string
+	CreatedAt     time.Time
+	Transient     bool
+	CommandOwner  string
+	TitleExplicit bool
 }
 
 func (q *Queries) InsertShellTerminal(ctx context.Context, arg InsertShellTerminalParams) (ShellTerminal, error) {
@@ -89,7 +88,6 @@ func (q *Queries) InsertShellTerminal(ctx context.Context, arg InsertShellTermin
 		arg.AppRunID,
 		arg.CreatedAt,
 		arg.Transient,
-		arg.PreviewCapabilityVerifier,
 		arg.CommandOwner,
 		arg.TitleExplicit,
 	)

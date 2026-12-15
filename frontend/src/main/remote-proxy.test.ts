@@ -204,7 +204,7 @@ describe("startRemoteProxy", () => {
 			"content-type": "text/html", "content-security-policy": `${appPolicy}, ${sandbox}`, "x-ao-preview-api-sandbox": "1",
 		} }));
 		proxy = await startRemoteProxy({ label: "box", url: `http://127.0.0.1:${port}`, password: "pw" });
-		const preview = new URL(proxy.previewUrl("ao-1", "http://localhost:5173/"));
+		const preview = new URL(proxy.previewUrl("ao-1", "http://ao-preview.mfxs2mi.localhost:3001/"));
 		const headers = await new Promise<IncomingMessage["headers"]>((resolve, reject) => {
 			previewRequest(preview, { path: "/", method: "GET" }, (res) => { res.resume(); resolve(res.headers); }).on("error", reject).end();
 		});
@@ -214,10 +214,10 @@ describe("startRemoteProxy", () => {
 		expect(legacy.headers.get("content-security-policy")).toBe(`${appPolicy}, ${sandbox}`);
 	});
 
-	it("serves authenticated artifact files and sibling assets without replacing an app preview", async () => {
+	it("serves authenticated artifact files and sibling assets without replacing a file preview", async () => {
 		const { port, seen } = await startUpstream(() => ({ status: 200, body: "artifact", headers: { "set-cookie": "secret=1" } }));
 		proxy = await startRemoteProxy({ label: "box", url: `http://127.0.0.1:${port}/ao`, password: "pw" });
-		const app = proxy.previewUrl("ao-1", "http://localhost:5173/");
+		const app = proxy.previewUrl("ao-1", "http://ao-preview.mfxs2mi.localhost:3001/");
 		const source = `http://ao-preview-artifact.mfxs2mi.localhost:${port}/docs/report.md?raw=true`;
 		const raw = proxy.previewUrl("ao-1", source);
 		const html = proxy.previewUrl("ao-1", source.replace("report.md?raw=true", "index.html"));
@@ -252,8 +252,8 @@ describe("startRemoteProxy", () => {
 			"/ao/api/v1/sessions/ao-1/preview/files/docs/chart.png?raw=true&artifactVersion=3&source=artifact",
 		]);
 		expect(seen.every((entry) => entry.auth === "Bearer pw" && !entry.appAuth)).toBe(true);
-		// Clearing Browser's app preview does not invalidate raw artifact reads.
-		expect(proxy.previewUrl("ao-1", "http://localhost:5173/")).toBe(app);
+		// Clearing Browser's file preview does not invalidate raw artifact reads.
+		expect(proxy.previewUrl("ao-1", "http://ao-preview.mfxs2mi.localhost:3001/")).toBe(app);
 		proxy.previewUrl("ao-1", "");
 		expect(await request(raw)).toBe(200);
 	});
@@ -292,23 +292,23 @@ describe("startRemoteProxy", () => {
 		expect(seen.every((entry) => entry.auth === "Bearer pw")).toBe(true);
 	});
 
-	it("keeps an app preview's origin across restarts with the same preview port", async () => {
+	it("keeps a file preview's origin across restarts with the same preview port", async () => {
 		// Port contention permits a different origin; isolate stable-port URL mapping.
 		vi.spyOn(agentViewer, "listenOnStablePort").mockResolvedValue(44000);
 		const { port } = await startUpstream(() => ({ status: 200, body: "{}" }));
 		const entry = { label: "box", url: `http://127.0.0.1:${port}/ao`, password: "pw" };
 		proxy = await startRemoteProxy(entry);
-		const first = new URL(proxy.previewUrl("ao-1", "http://localhost:5173/"));
+		const first = new URL(proxy.previewUrl("ao-1", "http://ao-preview.mfxs2mi.localhost:3001/"));
 		// A restarted dev server comes back on another port: same origin, so cookies and storage survive.
-		expect(new URL(proxy.previewUrl("ao-1", "http://localhost:5174/")).origin).toBe(first.origin);
-		expect(new URL(proxy.previewUrl("ao-2", "http://localhost:5173/")).hostname).not.toBe(first.hostname);
+		expect(new URL(proxy.previewUrl("ao-1", "http://ao-preview.mfxs2mi.localhost:3001/")).origin).toBe(first.origin);
+		expect(new URL(proxy.previewUrl("ao-2", "http://ao-preview.mfxs2mq.localhost:3001/")).hostname).not.toBe(first.hostname);
 		await proxy.close();
 		proxy = await startRemoteProxy(entry);
-		expect(new URL(proxy.previewUrl("ao-1", "http://localhost:5173/")).origin).toBe(first.origin);
+		expect(new URL(proxy.previewUrl("ao-1", "http://ao-preview.mfxs2mi.localhost:3001/")).origin).toBe(first.origin);
 		await proxy.close();
 		// Without the host's password the origin cannot be guessed.
 		proxy = await startRemoteProxy({ ...entry, password: "other" });
-		expect(new URL(proxy.previewUrl("ao-1", "http://localhost:5173/")).hostname).not.toBe(first.hostname);
+		expect(new URL(proxy.previewUrl("ao-1", "http://ao-preview.mfxs2mi.localhost:3001/")).hostname).not.toBe(first.hostname);
 	});
 
 	it("scopes a stable static preview origin to one session and serves root assets", async () => {
@@ -322,8 +322,6 @@ describe("startRemoteProxy", () => {
 		expect(proxy.resolvePreviewUrl("ao-1", new URL("/design?x=1#note", preview).href)).toBe(`http://ao-preview.mfxs2mi.localhost:${port}/design?x=1#note`);
 		expect(proxy.resolvePreviewUrl("ao-2", preview)).toBe("");
 		expect(proxy.resolvePreviewUrl("ao-1", "https://example.com/design")).toBe("https://example.com/design");
-		const shorthand = proxy.previewUrl("ao-3", "localhost:5173/");
-		expect(proxy.resolvePreviewUrl("ao-3", new URL("/details", shorthand).href)).toBe("http://localhost:5173/details");
 		expect(proxy.previewUrl("ao-1", source)).toBe(preview);
 		expect(new URL(preview).hostname).not.toBe(new URL(proxy.base).hostname);
 		expect(preview).not.toContain(new URL(proxy.base).pathname.slice(1));
@@ -346,18 +344,14 @@ describe("startRemoteProxy", () => {
 		expect(attemptedAPI.body).toBe("preview file");
 		expect(seen.at(-1)?.url).toBe("/api/v1/sessions/ao-1/preview/files/dist/api/v1/projects");
 		expect(() => proxy!.previewUrl("ao-2", source)).toThrow(/unsupported|preview/i);
-		expect(new URL(proxy.previewUrl("ao-2", "http://127.0.0.2:5173/")).hostname).toMatch(/^ao-preview-[0-9a-f]{32}\.localhost$/);
-		expect(new URL(proxy.previewUrl("ao-2", "http://[::ffff:127.0.0.1]:5173/")).hostname).toMatch(/^ao-preview-[0-9a-f]{32}\.localhost$/);
-		expect(new URL(proxy.previewUrl("ao-2", "http://localhost.:5173/")).hostname).toMatch(/^ao-preview-[0-9a-f]{32}\.localhost$/);
-		expect(proxy.previewUrl("ao-2", "https://localhost:8443/")).toBe("https://localhost:8443/");
-		expect(proxy.previewUrl("ao-2", "http://app.localhost:5173/")).toBe("http://app.localhost:5173/");
-		const changed = proxy.previewUrl("ao-1", `http://localhost:5173/`);
-		expect(changed).not.toBe(preview);
+		for (const [opened, address] of [["localhost:5173", "http://localhost:5173/"], ["http://127.0.0.2:5173/a?b#c", "http://127.0.0.2:5173/a?b#c"], ["http://[::1]:5173/", "http://[::1]:5173/"], ["https://localhost:8443/", "https://localhost:8443/"], ["http://app.localhost:5173/", "http://app.localhost:5173/"]]) {
+			expect(proxy.previewUrl("ao-2", opened!)).toBe(address);
+		}
+		expect(proxy.previewUrl("ao-1", "http://localhost:5173/")).toBe("http://localhost:5173/");
 		expect(proxy.resolvePreviewUrl("ao-1", preview)).toBe("");
 		expect((await request(preview)).status).toBe(404);
 		expect(proxy.previewUrl("ao-1", "https://example.com/")).toBe("https://example.com/");
-		expect((await request(changed)).status).toBe(404);
-		const clearing = proxy.previewUrl("ao-1", "http://localhost:5173/");
+		const clearing = proxy.previewUrl("ao-1", "http://ao-preview.mfxs2mi.localhost:3001/");
 		expect(proxy.previewUrl("ao-1", "")).toBe("");
 		expect((await request(clearing)).status).toBe(404);
 	});
@@ -383,36 +377,10 @@ describe("startRemoteProxy", () => {
 		]);
 	});
 
-	it("relays app Authorization and same-origin intent only on preview requests", async () => {
-		const { port, seen } = await startUpstream(() => ({ status: 200, body: "ok" }));
-		proxy = await startRemoteProxy({ label: "workbox", url: `http://127.0.0.1:${port}`, password: "host-password" });
-		const preview = new URL(proxy.previewUrl("ao-1", "http://localhost:5173/"));
-		const post = (origin?: string, authorization?: string) => new Promise<number>((resolve, reject) => {
-			const req = previewRequest(preview, {
-				path: "/submit", method: "POST",
-				headers: {
-					...(origin ? { Origin: origin } : {}), ...(authorization ? { Authorization: authorization } : {}),
-					"X-AO-Preview-App-Authorization": "forged", "X-AO-Preview-App-Origin": "forged",
-				},
-			}, (res) => { res.resume(); res.on("end", () => resolve(res.statusCode ?? 0)); });
-			req.on("error", reject);
-			req.end("data");
-		});
-		expect(await post(preview.origin, "Basic app-token")).toBe(200);
-		expect(seen.at(-1)).toMatchObject({
-			url: "/api/v1/sessions/ao-1/preview/app/submit", auth: "Bearer host-password", origin: undefined,
-			appAuth: "Basic app-token", appOrigin: preview.origin, body: "data",
-		});
-		expect(await post()).toBe(200);
-		expect(seen.at(-1)).toMatchObject({ appAuth: undefined, appOrigin: undefined });
-		expect(await post("http://evil.example")).toBe(403);
-		expect(seen).toHaveLength(2);
-	});
-
 	it("does not log preview paths or query secrets on connection failure", async () => {
 		const { port } = await startUpstream(() => ({ status: 200, body: '{"hostId":"wrong","apiVersion":1}' }));
 		proxy = await startRemoteProxy({ hostId: "expected", label: "workbox", url: `http://127.0.0.1:${port}`, password: "pw" });
-		const preview = new URL(proxy.previewUrl("ao-1", "http://localhost:5173/reset/path-secret?code=query-secret"));
+		const preview = new URL(proxy.previewUrl("ao-1", "http://ao-preview.mfxs2mi.localhost:3001/reset/path-secret?code=query-secret"));
 		const status = await new Promise<number>((resolve, reject) => {
 			const req = previewRequest(preview, { path: preview.pathname + preview.search }, (res) => {
 				res.resume();
@@ -422,30 +390,8 @@ describe("startRemoteProxy", () => {
 			req.end();
 		});
 		expect(status).toBe(502);
-		expect(warned.join("\n")).toContain("preview/app");
+		expect(warned.join("\n")).toContain("preview/static");
 		expect(warned.join("\n")).not.toMatch(/path-secret|query-secret/);
-	});
-
-	it("shows managed-server guidance only for AO's own preview conflict", async () => {
-		let managed = false;
-		const { port } = await startUpstream(() => ({
-			status: 409, body: managed ? '{"code":"PREVIEW_MANAGED_REQUIRED"}' : "app conflict",
-			headers: managed ? { "x-ao-preview-managed-required": "1" } : undefined,
-		}));
-		proxy = await startRemoteProxy({ label: "workbox", url: `http://127.0.0.1:${port}`, password: "pw" });
-		const preview = new URL(proxy.previewUrl("ao-1", "http://localhost:5173/"));
-		const request = () => new Promise<string>((resolve, reject) => {
-			const req = previewRequest(preview, { path: "/" }, (res) => {
-				let body = "";
-				res.on("data", (chunk) => { body += chunk.toString(); });
-				res.on("end", () => resolve(body));
-			});
-			req.on("error", reject);
-			req.end();
-		});
-		expect(await request()).toBe("app conflict");
-		managed = true;
-		expect(await request()).toContain("ao preview start");
 	});
 
 	it("serves its own preview origin locally and sends that hostname's other ports to the host", async () => {
@@ -455,71 +401,13 @@ describe("startRemoteProxy", () => {
 			return { status: 404, body: "" };
 		});
 		proxy = await startRemoteProxy({ label: "workbox", url: `http://127.0.0.1:${port}`, password: "pw" });
-		const preview = new URL(proxy.previewUrl("ao-1", "http://localhost:5173/"));
+		const preview = new URL(proxy.previewUrl("ao-1", "http://ao-preview.mfxs2mi.localhost:3001/"));
 		const local = await proxy.openLoopbackTunnel(Number(preview.port), preview.hostname);
 		local.destroy();
 		await expect(proxy.openLoopbackTunnel(3001, preview.hostname)).rejects.toThrow();
 		expect(tunnels).toEqual(["/api/v1/loopback-tunnel?port=3001"]);
 	});
 
-	it("sends an unmanaged preview to its own address on a host with the tunnel", async () => {
-		let tunnel: { status: number; headers?: Record<string, string> } = { status: 502, headers: { "x-ao-loopback-refused": "1" } };
-		const { port } = await startUpstream((req) => req.url?.startsWith("/api/v1/loopback-tunnel")
-			? { body: "", ...tunnel }
-			: { status: 409, body: "", headers: { "x-ao-preview-managed-required": "1" } });
-		proxy = await startRemoteProxy({ label: "workbox", url: `http://127.0.0.1:${port}`, password: "pw" });
-		const preview = new URL(proxy.previewUrl("ao-1", "http://localhost:5173/app?tab=1"));
-		const request = () => new Promise<IncomingMessage>((resolve, reject) => {
-			const req = previewRequest(preview, { path: "/app?tab=1" }, (res) => { res.resume(); resolve(res); });
-			req.on("error", reject);
-			req.end();
-		});
-		expect(await proxy.loopbackReach()).toBe(true);
-		const redirected = await request();
-		expect([redirected.statusCode, redirected.headers.location]).toEqual([302, "http://localhost:5173/app?tab=1"]);
-		const outside = new URL(proxy.externalUrl(preview.href));
-		const outsideStatus = await new Promise((resolve) => httpRequest({ hostname: "127.0.0.1", port: outside.port, path: "/app", headers: { Host: outside.host } }, (res) => { res.resume(); resolve(res.statusCode); }).end());
-		expect(outsideStatus).toBe(409);
-		tunnel = { status: 404 };
-		expect(await proxy.loopbackReach()).toBe(false);
-		expect((await request()).statusCode).toBe(409);
-	});
-
-	it("forwards a managed preview websocket on its preview-only origin", async () => {
-		upstream = createServer((_request, response) => response.end("ok"));
-		let upgradePath = "";
-		let upgradeAuth = "";
-		let upgradeAppAuth = "";
-		let upgradeAppOrigin = "";
-		upstream.on("upgrade", (request, socket) => {
-			upgradePath = request.url ?? "";
-			upgradeAuth = String(request.headers.authorization ?? "");
-			upgradeAppAuth = String(request.headers["x-ao-preview-app-authorization"] ?? "");
-			upgradeAppOrigin = String(request.headers["x-ao-preview-app-origin"] ?? "");
-			socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
-			socket.end();
-		});
-		await new Promise<void>((resolve) => upstream?.listen(0, "127.0.0.1", resolve));
-		const port = (upstream.address() as AddressInfo).port;
-		proxy = await startRemoteProxy({ label: "workbox", url: `http://127.0.0.1:${port}`, password: "pw" });
-		const preview = new URL(proxy.previewUrl("ao-1", "http://localhost:5173/"));
-		const socket = tlsConnect({ host: "127.0.0.1", port: Number(preview.port), ...trustPreview(preview) });
-		const reply = await new Promise<string>((resolve, reject) => {
-			let data = "";
-			socket.on("error", reject);
-			socket.on("data", (chunk) => {
-				data += chunk.toString();
-				if (data.includes("\r\n\r\n")) resolve(data);
-			});
-			socket.on("secureConnect", () => socket.write(`GET /socket HTTP/1.1\r\nHost: ${preview.host}\r\nOrigin: ${preview.origin}\r\nAuthorization: Basic app-token\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGVzdA==\r\nSec-WebSocket-Version: 13\r\n\r\n`));
-		});
-		socket.destroy();
-		expect(reply).toContain("101 Switching Protocols");
-		expect(upgradePath).toBe("/api/v1/sessions/ao-1/preview/app/socket");
-		expect(upgradeAuth).toBe("Bearer pw");
-		expect(upgradeAppAuth).toBe("Basic app-token");
-		expect(upgradeAppOrigin).toBe(preview.origin);
-	});
 	it("serves a session's agent browser on its own origin through the daemon's agent-browser route", async () => {
 		const { port, seen } = await startUpstream(() => ({ status: 200, body: "ok" }));
 		proxy = await startRemoteProxy({ label: "workbox", url: `http://127.0.0.1:${port}`, password: "host-password" });
@@ -527,10 +415,10 @@ describe("startRemoteProxy", () => {
 		expect(agent.hostname).toMatch(/^ao-preview-[0-9a-f]{32}\.localhost$/);
 		expect(`${agent.pathname}${agent.search}`).toBe("/v/cdp?embed=1&sq=70&ss=1");
 		expect(proxy.isAgentBrowserUrl(agent.href)).toBe(true);
-		expect(proxy.isAgentBrowserUrl(proxy.previewUrl("ao-1", "http://localhost:5173/v/cdp"))).toBe(false);
+		expect(proxy.isAgentBrowserUrl(proxy.previewUrl("ao-1", "http://ao-preview.mfxs2mi.localhost:3001/v/cdp"))).toBe(false);
 		expect(seen.at(-1)).toMatchObject({ url: "/api/v1/sessions/ao-1/agent-browser/stats", auth: "Bearer host-password" });
 		// Never the app's origin, and the same one again for the same session.
-		expect(agent.origin).not.toBe(new URL(proxy.previewUrl("ao-1", "http://localhost:5173/")).origin);
+		expect(agent.origin).not.toBe(new URL(proxy.previewUrl("ao-1", "http://ao-preview.mfxs2mi.localhost:3001/")).origin);
 		expect(new URL(await proxy.agentBrowserUrl("ao-1")).origin).toBe(agent.origin);
 		const send = (method: string, path: string, origin?: string) => new Promise<number>((resolve, reject) => {
 			const req = previewRequest(agent, { path, method, headers: origin ? { Origin: origin } : {} }, (res) => { res.resume(); res.on("end", () => resolve(res.statusCode ?? 0)); });
@@ -546,7 +434,7 @@ describe("startRemoteProxy", () => {
 		expect(seen).toHaveLength(count);
 	});
 
-	it("opens an app preview outside AO over plain http, but never the agent viewer", async () => {
+	it("opens a file preview outside AO over plain http, but never the agent viewer", async () => {
 		const { port, seen } = await startUpstream(() => ({ status: 200, body: "ok" }));
 		proxy = await startRemoteProxy({ label: "workbox", url: `http://127.0.0.1:${port}`, password: "pw" });
 		const plainPort = Number(new URL(proxy.base).port);
@@ -559,13 +447,13 @@ describe("startRemoteProxy", () => {
 			req.on("error", reject);
 			req.end();
 		});
-		const preview = new URL(proxy.previewUrl("ao-1", "http://localhost:5173/"));
+		const preview = new URL(proxy.previewUrl("ao-1", "http://ao-preview.mfxs2mi.localhost:3001/"));
 		// Same host, path, query and hash, on the plain server: no certificate for the system browser to refuse.
 		const external = proxy.externalUrl(`${preview.origin}/dash?x=1#top`);
 		expect(external).toBe(`http://${preview.hostname}:${plainPort}/dash?x=1#top`);
 		expect(proxy.externalUrl(external)).toBe(external);
 		expect(await get(external)).toBe(200);
-		expect(seen.at(-1)).toMatchObject({ url: "/api/v1/sessions/ao-1/preview/app/dash?x=1", auth: "Bearer pw" });
+		expect(seen.at(-1)).toMatchObject({ url: "/api/v1/sessions/ao-1/preview/files/dash?x=1", auth: "Bearer pw" });
 		expect(proxy.externalUrl("https://github.com/x")).toBe("https://github.com/x");
 		// The agent viewer is the Browser panel's alone, whatever port its Host names.
 		const agent = await proxy.agentBrowserUrl("ao-1");
@@ -1235,10 +1123,10 @@ describe("startRemoteProxy over HTTP/2", () => {
 		return { port: (h2upstream.address() as AddressInfo).port, seen, sessions };
 	}
 
-	it("serves an app preview to the browser over HTTP/2", async () => {
+	it("serves a file preview to the browser over HTTP/2", async () => {
 		const { port, seen } = await startUpstream(() => ({ status: 200, body: "module" }));
 		proxy = await startRemoteProxy({ label: "workbox", url: `http://127.0.0.1:${port}`, password: "pw" });
-		const preview = new URL(proxy.previewUrl("ao-1", "http://localhost:5173/src/main.ts"));
+		const preview = new URL(proxy.previewUrl("ao-1", "http://ao-preview.mfxs2mi.localhost:3001/src/main.ts"));
 		expect(preview.protocol).toBe("https:");
 		const client = http2Connect(`https://127.0.0.1:${preview.port}`, trustPreview(preview));
 		const get = (path: string) => new Promise<string>((resolve, reject) => {
@@ -1254,13 +1142,13 @@ describe("startRemoteProxy over HTTP/2", () => {
 		expect(client.alpnProtocol).toBe("h2");
 		expect(bodies.every((body) => body === "module")).toBe(true);
 		expect(seen).toHaveLength(20);
-		expect(seen.every((entry) => entry.auth === "Bearer pw" && entry.url.startsWith("/api/v1/sessions/ao-1/preview/app/src/m"))).toBe(true);
+		expect(seen.every((entry) => entry.auth === "Bearer pw" && entry.url.startsWith("/api/v1/sessions/ao-1/preview/files/src/m"))).toBe(true);
 	});
 
 	it("reads a request target starting with two slashes as a path, not a host", async () => {
 		const { port, seen } = await startUpstream(() => ({ status: 200, body: "ok" }));
 		proxy = await startRemoteProxy({ label: "workbox", url: `http://127.0.0.1:${port}`, password: "pw" });
-		const preview = new URL(proxy.previewUrl("ao-1", "http://localhost:5173/"));
+		const preview = new URL(proxy.previewUrl("ao-1", "http://ao-preview.mfxs2mi.localhost:3001/"));
 		const client = http2Connect(`https://127.0.0.1:${preview.port}`, trustPreview(preview));
 		const status = (path: string) => new Promise<number>((resolve, reject) => {
 			const stream = client.request({ ":path": path, ":authority": preview.host });
@@ -1271,7 +1159,7 @@ describe("startRemoteProxy over HTTP/2", () => {
 		expect(await status("//")).toBe(200);
 		expect(await status("//:x")).toBe(200);
 		client.close();
-		expect(seen.map((entry) => entry.url)).toEqual(["/api/v1/sessions/ao-1/preview/app/", "/api/v1/sessions/ao-1/preview/app/:x"]);
+		expect(seen.map((entry) => entry.url)).toEqual(["/api/v1/sessions/ao-1/preview/files/", "/api/v1/sessions/ao-1/preview/files/:x"]);
 		// An upgrade it cannot serve is dropped, not thrown on.
 		const artifact = new URL(proxy.previewUrl("ao-1", `http://ao-preview-artifact.mfxs2mi.localhost:${port}/index.html`));
 		const socket = netConnect(Number(new URL(proxy.base).port), "127.0.0.1");
@@ -1609,7 +1497,7 @@ describe("startRemoteProxy when the upstream fails", () => {
 
 	// The browser panel's side of a preview: an HTTP/2 connection to the proxy.
 	function previewBrowser(active: ActiveProxy) {
-		const preview = new URL(active.previewUrl("ao-1", "http://localhost:5173/"));
+		const preview = new URL(active.previewUrl("ao-1", "http://ao-preview.mfxs2mi.localhost:3001/"));
 		const browser = http2Connect(`https://127.0.0.1:${preview.port}`, trustPreview(preview));
 		browser.on("error", () => undefined);
 		cleanups.push(() => browser.destroy());
@@ -1945,7 +1833,7 @@ describe("startRemoteProxy when the upstream fails", () => {
 			});
 		});
 		proxy = await startRemoteProxy(daemonEntry(`http://127.0.0.1:${port}`));
-		const items = `${proxy.base}/api/v1/sessions/ao-1/preview/app/api/items`;
+		const items = `${proxy.base}/api/v1/sessions/ao-1/preview/files/api/items`;
 		expect((await fetch(items, { method: "DELETE", headers: { "content-type": "application/json" }, body: '{"ids":["a"]}' })).status).toBe(200);
 		expect((await fetch(items, { method: "DELETE" })).status).toBe(200);
 		expect((await fetch(items)).status).toBe(200);
@@ -2052,7 +1940,7 @@ describe("startRemoteProxy when the upstream fails", () => {
 		let hung = 0;
 		const port = await startH2Daemon((req, res) => {
 			// A dev server that never answers; the daemon sets no deadline on it.
-			if (req.url.includes("/preview/app/")) return void hung++;
+			if (req.url.includes("/preview/files/")) return void hung++;
 			res.end("{}");
 		});
 		proxy = await startRemoteProxy(daemonEntry(`http://127.0.0.1:${port}`));

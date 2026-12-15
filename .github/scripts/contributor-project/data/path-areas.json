@@ -108,7 +108,6 @@
   {"glob": "backend/internal/browserstream/*", "area": "browser-preview"},
   {"glob": "backend/internal/service/browser/*", "area": "browser-preview"},
   {"glob": "backend/internal/preview/*", "area": "browser-preview"},
-  {"glob": "backend/internal/previewserver/*", "area": "browser-preview"},
   {"glob": "backend/internal/renderpage/*", "area": "browser-preview"},
   {"glob": "backend/internal/daemon/preview_wiring*", "area": "browser-preview"},
   {"glob": "backend/internal/daemon/render_check*", "area": "browser-preview"},

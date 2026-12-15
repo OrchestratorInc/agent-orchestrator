@@ -103,13 +103,14 @@ func (r *Reloader) Loaded(rec domain.SessionRecord, previewURL, asset string, do
 }
 
 // StopSession ends the watch on a session's page.
-func (r *Reloader) StopSession(id domain.SessionID) {
+func (r *Reloader) StopSession(_ context.Context, id domain.SessionID) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if page := r.pages[id]; page != nil {
 		_ = page.watcher.Close()
 		delete(r.pages, id)
 	}
+	return nil
 }
 
 // Wait returns once every watch has ended after ctx is cancelled.
