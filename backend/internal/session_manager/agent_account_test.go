@@ -263,20 +263,24 @@ func TestAccountTransitionCancelledBehindAWakeDoesNotFenceTheChat(t *testing.T) 
 	}
 }
 
-func TestAccountTransitionDoesNotFailBehindAWakeThatOutlastsTheWait(t *testing.T) {
-	manager, _, _, chat, _, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+func TestAccountTransitionFailsBeforeStoppingWhenTheWakeOutlastsTheWait(t *testing.T) {
+	manager, store, _, chat, accounts, log := newAccountTransitionManager(t, domain.SessionModeChat)
 	manager.killResumeWait = 50 * time.Millisecond
 	if err := manager.beginAgentResume(context.Background(), "session-1"); err != nil {
 		t.Fatal(err)
 	}
 	defer manager.endAgentResume("session-1")
-	if _, err := manager.StartAccountTransition(context.Background(), "session-1", "acct-b", domain.SessionInterfaceTransitionDrain); err != nil {
-		t.Fatal(err)
+	if _, err := manager.StartAccountTransition(context.Background(), "session-1", "acct-b", domain.SessionInterfaceTransitionDrain); !errors.Is(err, ErrResumeInProgress) {
+		t.Fatalf("err = %v, want ErrResumeInProgress", err)
 	}
-	select {
-	case <-chat.armed:
-	default:
-		t.Fatal("the move did not fence the chat after the wait")
+	if len(chat.armed) != 0 || len(*log) != 0 {
+		t.Fatalf("armed = %d, controllers = %v, want the source untouched", len(chat.armed), *log)
+	}
+	if _, active, _ := store.GetActiveSessionInterfaceTransition(context.Background(), "session-1"); active {
+		t.Fatal("the refused move still claims the session")
+	}
+	if accounts.boundTo("session-1") != "device-claude" {
+		t.Fatal("the refused move changed the binding")
 	}
 }
 
