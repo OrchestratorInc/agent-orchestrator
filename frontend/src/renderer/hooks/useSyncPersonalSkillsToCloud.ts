@@ -116,7 +116,9 @@ export function useSyncPersonalSkillsToCloud() {
 					upload: (folder, device, bundle, sha256, uploadSignal) => uploadCloudPersonalSkill(baseUrl, folder, device, bundle, sha256, uploadSignal),
 				}, signal);
 			} finally {
-				void queryClient.invalidateQueries({ queryKey: [...cloudSkillLibraryQueryKey, baseUrl, userId] });
+				const libraryKey = [...cloudSkillLibraryQueryKey, baseUrl, userId];
+				await queryClient.cancelQueries({ queryKey: libraryKey });
+				void queryClient.invalidateQueries({ queryKey: libraryKey });
 			}
 		},
 	});
