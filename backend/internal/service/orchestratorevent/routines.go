@@ -112,7 +112,8 @@ func (h *HealthLoop) recordMissed(ctx context.Context, d dueRoutine, projectID d
 func (h *HealthLoop) fingerprint(ctx context.Context, projectID domain.ProjectID, t *tickState) (string, error) {
 	var parts []string
 	for _, rec := range t.sessions {
-		if rec.ProjectID != projectID || rec.Kind != domain.KindWorker {
+		// A routine's own hidden workers are left out, or each run would count as a change for the next.
+		if rec.ProjectID != projectID || rec.Kind != domain.KindWorker || rec.RequestedOutput == domain.RequestedOutputRoutine {
 			continue
 		}
 		latest, ok, err := h.store.GetLatestReportBySession(ctx, rec.ID)

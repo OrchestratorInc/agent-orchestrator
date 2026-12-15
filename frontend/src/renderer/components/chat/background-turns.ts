@@ -2,6 +2,8 @@ import { isSteer, isUserQueuePrompt, type ConversationItem } from "../../types/c
 import { automationOf } from "./AutomationMessage";
 import { finalReply, isTaskTitleUpdate, isWorkerLead, needsYouNow, relayedVia, renamedTitle, workerUpdatesOf, type WorkerUpdate, type WorkerUpdateIndex } from "./WorkerUpdates";
 
+const asksUser = (reply: string) => /[?？][*_)\]"'”’`」』）】》〉»›]*$/.test(reply);
+
 export type TurnStanding = "yours" | "replaced" | "failed" | "up" | "background";
 
 type Outcome = { state: string; usageLimit?: unknown; failureCode?: string };
@@ -25,21 +27,23 @@ export function turnStanding(items: readonly ConversationItem[], outcome: Outcom
 	if (lead.kind !== "message" || !isWorkerLead(lead) || (isTaskTitleUpdate(lead) && !renamedTitle(items))) return "yours";
 	if (items.some((item) => item !== lead && item.kind === "message" && item.role === "user" && !isWorkerLead(item))) return "up";
 	if (turnUpdates(items, carried).some((update) => needsYouNow(index, update))) return "up";
-	const asks = /[?？][*_)\]"'”’`」』）】》〉»›]*$/.test(finalReply(items));
-	if (asks) return "up";
+	if (asksUser(finalReply(items))) return "up";
 	if (state === "failed") return accountFailure(outcome) ? "background" : "failed";
 	return settled ? "background" : "up";
 }
 
 /**
- * A turn AO opened for an orchestrator rather than the user: a report batch, a
- * worker's message, a wake such as a due follow-up or routine, or the task-naming
- * prompt. Orchestrator V2 keeps these out of the chat. One that needs the user (an
- * approval or a question) still counts as theirs.
+ * A turn AO opened for an orchestrator rather than the user, that Orchestrator V2
+ * keeps out of the chat: a report batch, a worker's message, a wake such as a due
+ * follow-up or routine, or the task-naming prompt. One still shows when it needs
+ * the user: an approval or question, a reply that asks something, a worker that
+ * needs them, or a turn that failed on their account (sign-in or a usage limit).
  */
-export function isWakeTurn(items: readonly ConversationItem[]): boolean {
+export function isWakeTurn(items: readonly ConversationItem[], outcome: Outcome | undefined, index: WorkerUpdateIndex | null, carried: ReadonlyMap<string, readonly WorkerUpdate[]>): boolean {
 	const lead = items[0];
 	if (lead?.kind !== "message" || lead.role !== "user" || items.some(isYours)) return false;
-	if (isWorkerLead(lead)) return true;
-	return lead.origin === "automation" && !lead.authoredByUser && !lead.continuation && automationOf(lead) === null;
+	if (!isWorkerLead(lead) && (lead.origin !== "automation" || lead.authoredByUser || lead.continuation || automationOf(lead) !== null)) return false;
+	if (outcome && accountFailure(outcome)) return false;
+	if (turnUpdates(items, carried).some((update) => needsYouNow(index, update))) return false;
+	return !asksUser(finalReply(items));
 }

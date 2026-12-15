@@ -5387,7 +5387,7 @@ export function Timeline({
 				? { ...group, liveStartupLabel: pendingTurnLabel }
 				: group));
 		if (!workerUpdates) return groups;
-		const shown = hideWakeTurns ? groups.filter((group) => !isWakeTurn(group.items)) : groups;
+		const shown = hideWakeTurns ? groups.filter((group) => !isWakeTurn(group.items, group.outcome, workerUpdateIndex, batchedReports.under)) : groups;
 		const placed = batchedReports.moved.size > 0 ? shown.filter((group) => !group.turnId || !batchedReports.moved.has(group.turnId)) : shown;
 		// A worker this chat spawned is drawn by its spawn tree row and then by its reports,
 		// so the daemon's records of it would only repeat them: its termination while the row
@@ -7782,8 +7782,11 @@ const TurnGroup = memo(function TurnGroup({
 		const updates = item ? workerUpdatesOf(item) : [];
 		// Any chat draws its subagents' results as that line.
 		if (!item || (!workerUpdates && !updates[0]?.state)) return renderRun(run);
-		// Orchestrator V2 shows no worker traffic: no worker rows and no reports lines.
-		if (hideWakeTurns && updates.length > 0) return [];
+		// Orchestrator V2 shows worker traffic only where a worker needs the user.
+		if (hideWakeTurns && updates.length > 0) {
+			const needed = updates.filter((update) => needsYouNow(updateIndex, update));
+			return needed.length > 0 ? reportsLine(run.key, needed) : [];
+		}
 		// A direct send or steer is one row; a batch of reports is one line that opens to them.
 		if (updates.length > 0 && updates[0]?.state === undefined) {
 			const rows = <WorkerUpdateRows key={run.key} updates={updates} />;
@@ -7796,7 +7799,7 @@ const TurnGroup = memo(function TurnGroup({
 		const namedTitle = isTaskTitleUpdate(item) ? renamedTitle(group.items) : undefined;
 		if (namedTitle) return <TaskNamedLine key={run.key} title={namedTitle} />;
 		// Reports delivered with a human message or steer draw only where a worker still needs the user.
-		const waiting = !hideWakeTurns && (item.kind === "message" ? item.role === "user" : isSteer(item))
+		const waiting = (item.kind === "message" ? item.role === "user" : isSteer(item))
 			? [...piggybackedUpdates(item), ...(batched?.under.get(item.id) ?? [])].filter((update) => needsYouNow(updateIndex, update))
 			: [];
 		if (waiting.length === 0) return renderRun(run);

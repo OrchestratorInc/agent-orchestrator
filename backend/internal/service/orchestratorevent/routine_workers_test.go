@@ -4,18 +4,24 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 type fakeRoutineWorkers struct {
-	f       *flow
-	started []domain.SessionID
-	stopped []domain.SessionID
-	removed []domain.SessionID
+	f        *flow
+	started  []domain.SessionID
+	stopped  []domain.SessionID
+	removed  []domain.SessionID
+	startErr error
 }
 
 func (w *fakeRoutineWorkers) Start(ctx context.Context, projectID domain.ProjectID, orchestratorID domain.SessionID, r domain.OrchestratorRoutine, _ domain.RoutineDue) (domain.SessionID, error) {
+	if w.startErr != nil {
+		return "", w.startErr
+	}
 	rec, err := w.f.store.CreateSession(ctx, domain.SessionRecord{
 		ProjectID: projectID, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
 		ParentSessionID: orchestratorID, RequestedOutput: domain.RequestedOutputRoutine, DisplayName: "Routine: " + r.Name,
@@ -228,5 +234,46 @@ func TestNextRunReplacesAWorkerThatFailedToStart(t *testing.T) {
 	f.at(h, 14, 9, 15)
 	if len(workers.started) != 2 || len(workers.stopped) != 1 || workers.stopped[0] != failed {
 		t.Fatalf("started %v, stopped %v; want the failed worker stopped and a new one started", workers.started, workers.stopped)
+	}
+}
+
+func TestOnlyIfChangedIgnoresTheRoutinesOwnWorker(t *testing.T) {
+	f := newFlow(t)
+	f.addWorkerRoutine("rt_brief", "Morning brief")
+	f.editConfig(func(c *domain.ProjectConfig) { c.Routines[0].OnlyIfChanged = nil })
+	h, workers := f.workerRoutineLoop()
+	f.at(h, 14, 9, 0)
+	f.reportAs(workers.started[0], domain.ReportDone, "nothing new overnight")
+	f.runDue()
+	f.at(h, 15, 9, 0)
+	if len(workers.started) != 1 {
+		t.Fatalf("started %v, want no second worker when only the routine's own worker reported", workers.started)
+	}
+	if run := f.routineRun("rt_brief"); run.LastResult != domain.RoutineRunSkippedUnchanged {
+		t.Fatalf("run = %+v, want skipped_unchanged", run)
+	}
+}
+
+func TestUnpauseWakeGoesOutWhenARoutineWorkerCannotStart(t *testing.T) {
+	f := newFlow(t)
+	f.addWorkerRoutine("rt_brief", "Morning brief")
+	h, workers := f.workerRoutineLoop()
+	worker := f.session(domain.KindWorker)
+	f.setPaused(true)
+	f.at(h, 14, 8, 59)
+	f.report(worker, domain.ReportNeedsInput, "which region?")
+	f.at(h, 14, 9, 0)
+	workers.startErr = errors.New("project folder missing")
+	f.setPaused(false)
+	_ = h.Tick(f.ctx)
+	f.runDue()
+	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "While paused:") || !strings.Contains(f.delivery.sent[0].message, "which region?") {
+		t.Fatalf("submissions = %+v, want the unpause wake with the held report", f.delivery.sent)
+	}
+	workers.startErr = nil
+	f.now = f.now.Add(time.Minute)
+	f.tick(h)
+	if len(workers.started) != 1 {
+		t.Fatalf("started %v, want the routine worker on the next tick", workers.started)
 	}
 }

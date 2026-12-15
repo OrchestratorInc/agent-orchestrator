@@ -239,6 +239,8 @@ WHERE delivery_state = 'pending' AND filter_reason = sqlc.arg(filter_reason)
 ORDER BY project_id, created_at, id;
 
 -- name: ListReportIDsByProjectSince :many
-SELECT id FROM reports
-WHERE project_id = ? AND created_at > ?
-ORDER BY created_at, id;
+-- A routine's own hidden workers are left out: their results are not a change in the project.
+SELECT r.id FROM reports r
+WHERE r.project_id = ? AND r.created_at > ?
+  AND r.session_id NOT IN (SELECT s.id FROM sessions s WHERE s.requested_output = 'routine')
+ORDER BY r.created_at, r.id;

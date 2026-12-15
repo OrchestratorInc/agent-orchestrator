@@ -1622,6 +1622,30 @@ describe("Orchestrator V2 chat", () => {
 		}
 	});
 
+	it("still shows a wake turn that needs the user", () => {
+		const needing: ConversationItem[] = [
+			report("t4", 4, "[done] [Audit usage](ao://sessions/proj/proj-288)\nmerged"), reply("t4", 4, "Merged. Should I start the release now?"),
+			report("t5", 5, "[needs_input] [Checkout](ao://sessions/proj/proj-290)\nwhich region?"), reply("t5", 5, "Checkout is waiting on a region."),
+			automation("t6", 6, "Your follow-up fu_2 is due: check the deploy"), reply("t6", 6, "Looked at the deploy."),
+			automation("t7", 7, "Your follow-up fu_3 is due: nothing to say"), reply("t7", 7, "Nothing new."),
+		];
+		const value = snapshot(needing);
+		value.turns = value.turns.map((turn) => turn.id === "t6" ? { ...turn, state: "failed", failureCode: "auth_required", error: "Sign in again" } : turn);
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<ChatWorkspace snapshot={value} sessionRole="orchestrator" orchestratorV2 />
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		expect(screen.getByText("Merged. Should I start the release now?")).toBeInTheDocument();
+		expect(screen.getByText("Checkout is waiting on a region.")).toBeInTheDocument();
+		expect(screen.getByText("Looked at the deploy.")).toBeInTheDocument();
+		expect(screen.queryByText("Nothing new.")).not.toBeInTheDocument();
+	});
+
 	it("keeps today's view in V1", () => {
 		renderInMode("v1");
 		expect(screen.getByText("All quiet so far.")).toBeInTheDocument();

@@ -1090,9 +1090,10 @@ func (q *Queries) ListPendingReportsOfDoneProjects(ctx context.Context) ([]Repor
 }
 
 const listReportIDsByProjectSince = `-- name: ListReportIDsByProjectSince :many
-SELECT id FROM reports
-WHERE project_id = ? AND created_at > ?
-ORDER BY created_at, id
+SELECT r.id FROM reports r
+WHERE r.project_id = ? AND r.created_at > ?
+  AND r.session_id NOT IN (SELECT s.id FROM sessions s WHERE s.requested_output = 'routine')
+ORDER BY r.created_at, r.id
 `
 
 type ListReportIDsByProjectSinceParams struct {
@@ -1100,6 +1101,7 @@ type ListReportIDsByProjectSinceParams struct {
 	CreatedAt time.Time
 }
 
+// A routine's own hidden workers are left out: their results are not a change in the project.
 func (q *Queries) ListReportIDsByProjectSince(ctx context.Context, arg ListReportIDsByProjectSinceParams) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listReportIDsByProjectSince, arg.ProjectID, arg.CreatedAt)
 	if err != nil {

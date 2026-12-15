@@ -120,20 +120,20 @@ func (h *HealthLoop) unpauseProject(ctx context.Context, project domain.ProjectR
 			payload.Routines = append(payload.Routines, d.due)
 		}
 	}
+	// A routine worker that cannot start retries on the next tick; it must not hold back the unpause wake.
+	var workerErr error
 	if len(workers) > 0 {
-		if err := h.startRoutineWorkers(ctx, projectID, workers, t); err != nil {
-			return err
-		}
+		workerErr = h.startRoutineWorkers(ctx, projectID, workers, t)
 	}
 	if payload.Empty() {
 		delete(h.wasPaused, projectID)
-		return nil
+		return workerErr
 	}
 	if err := h.handle(ctx, domain.UnpausedEvent(projectID, payload, t.now)); err != nil {
-		return err
+		return errors.Join(err, workerErr)
 	}
 	delete(h.wasPaused, projectID)
-	var errs []error
+	errs := []error{workerErr}
 	for _, w := range payload.Watches {
 		if _, err := h.store.FireOrchestratorFollowUp(ctx, w.FollowUpID, w.ReportID, t.now); err != nil {
 			errs = append(errs, err)
