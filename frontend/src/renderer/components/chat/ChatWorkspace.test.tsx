@@ -1732,6 +1732,40 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("Two PRs are in review.").closest("[data-bubble-part]")).toHaveClass("chat-bubble");
 	});
 
+	it("shows no worker card for a routine's hidden worker in a bubbles chat", () => {
+		const turnId = "turn-routine";
+		const at = "2026-08-11T10:01:00Z";
+		const spawned = (id: string, displayName: string, sequence: number) => ({
+			kind: "activity" as const, id: `ao-action:session.spawned:${id}`, turnId, sequence, revision: 0,
+			activityKind: "ao_action" as const, status: "completed" as const, summary: "Spawned an agent", createdAt: at,
+			detail: { action: "session.spawned", displayName, harness: "claude-code", href: `ao://sessions/proj/${id}`, targetSessionId: id },
+		});
+		render(
+			<LiveWorkingMarkOverride.Provider value={<i data-testid="face" />}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace
+						sessionRole="orchestrator"
+						snapshot={{
+							...chatFixtureEmpty,
+							latestSequence: 4,
+							turns: [{ id: turnId, state: "completed", requestedAt: at, startedAt: at, completedAt: "2026-08-11T10:01:09Z" }],
+							items: [
+								{ kind: "message", id: "ask", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Go", streaming: false, createdAt: at },
+								spawned("proj-15", "Routine: Change digest", 2),
+								spawned("proj-16", "Fix login", 3),
+								{ kind: "message", id: "reply", turnId, sequence: 4, revision: 0, role: "assistant", origin: "provider", text: "Nothing needs your attention.", streaming: false, createdAt: at },
+							],
+						}}
+					/>
+				</BubbleReplies.Provider>
+			</LiveWorkingMarkOverride.Provider>,
+		);
+		const cards = screen.getAllByTestId("spawned-agent");
+		expect(cards).toHaveLength(1);
+		expect(cards[0]).toHaveTextContent("Fix login");
+		expect(screen.queryByText("Routine: Change digest")).toBeNull();
+	});
+
 	it("draws a bubbles chat's failed or stopped turn as a bubble of the bot's, with no rows", () => {
 		const turnId = "turn-ended";
 		const snapshot = (turn: Partial<ConversationSnapshot["turns"][number]>): ConversationSnapshot => ({

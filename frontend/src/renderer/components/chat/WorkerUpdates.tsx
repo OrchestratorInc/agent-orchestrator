@@ -898,6 +898,15 @@ export function spawnedWorker(item: ConversationItem): SpawnedWorker | undefined
 	return { sessionId, displayName, harness, href: href && isSessionLink(href) ? href : undefined, createdAt: item.createdAt };
 }
 
+/**
+ * A worker a routine runs in. It is hidden: the session list never has it and its
+ * link opens nothing, so a bot's chat shows no card for it; the bot says what it found.
+ * The daemon marks it only by its name (`"Routine: " + the routine's name`).
+ */
+export function isRoutineWorker(spawn: SpawnedWorker): boolean {
+	return spawn.displayName?.startsWith("Routine: ") ?? false;
+}
+
 /** The worker a termination the daemon recorded ended. */
 export function terminatedBy(item: ConversationItem): string | undefined {
 	return completedActionTarget(item, "session.terminated");

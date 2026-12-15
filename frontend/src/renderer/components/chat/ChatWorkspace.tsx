@@ -219,6 +219,7 @@ import {
 	SpawnedAgentsBubble,
 	spawnedBy,
 	spawnedSessionIds,
+	isRoutineWorker,
 	spawnedWorker,
 	type SpawnedWorker,
 	TaskNamedLine,
@@ -7891,7 +7892,7 @@ const TurnGroup = memo(function TurnGroup({
 	const spawnTree = waitingWorkers.length === 0 || bubbleReplies ? null : <SpawnedAgents key="spawned" spawns={waitingWorkers} />;
 	// In a bubbles chat a worker's card sits where the bot started it, so what the bot
 	// says afterwards reads below the card. One with no record of when goes last.
-	let cardsLeft = bubbleReplies ? waitingWorkers : [];
+	let cardsLeft = bubbleReplies ? waitingWorkers.filter((spawn) => !isRoutineWorker(spawn)) : [];
 	const spawnCards = (spawns: readonly SpawnedWorker[]) => <SpawnedAgentsBubble key={`spawned:${spawns[0]!.sessionId}`} spawns={spawns} />;
 	const cardsBefore = (run: TimelineRun): ReactNode[] => {
 		const at = group.items.findIndex((item) => item.id === run.items[0]?.id);
