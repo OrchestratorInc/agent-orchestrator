@@ -11,19 +11,22 @@ import { useApp } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { fontScaleCap, iconSize, radius, space, touchTarget, type } from "../tokens";
-import { mediaDetails, photoBox, type MediaRef } from "./mediaModel";
+import { mediaDetails, photoBox, rememberedMediaSize, rememberMediaSize, type MediaRef } from "./mediaModel";
 import { useRenderSource } from "./RenderFrame";
 
-/** A video card is never wider than this, so it stays a card on a tablet. */
+/** A video row is never wider than this, so it stays a row and not a banner on a tablet. */
 const VIDEO_CARD_MAX_WIDTH = 480;
+/** The row's 16:9 thumbnail: a still from the video is not available, so it marks the row as one. */
+const VIDEO_THUMB = { width: 96, height: 54 };
 // The card's picture is dark whatever the app's theme, as a player's is.
 const ON_VIDEO = { backdrop: "#0B0B0C", glyph: "#FFFFFF", button: "rgba(255,255,255,0.18)" };
 
 /**
  * A photo or video an agent posted with `media_post` / `ao media`, in the
  * thread. A photo draws in place, in a box held before it loads, and opens
- * full screen on tap. A video is a card that opens the player on its own page:
- * nothing loads until it is opened, and a thread of demos holds no players.
+ * full screen on tap. A video is one short row that opens the player on its
+ * own page: nothing loads until it is opened, and a thread of demos holds no
+ * players or tall empty frames.
  */
 export const ChatMedia = memo(function ChatMedia({ media, rowWidth }: { media: MediaRef; rowWidth: number }) {
 	const styles = useThemedStyles(makeStyles);
@@ -41,11 +44,14 @@ function PhotoMedia({ media, rowWidth }: { media: MediaRef; rowWidth: number }) 
 	const { uri, headers, available } = useRenderSource(media.path, attempt);
 	const [failedUri, setFailedUri] = useState<string>();
 	const [viewerOpen, setViewerOpen] = useState(false);
+	// The daemon reads a photo's size; an SVG's comes from the image once it loads.
+	const sized = Boolean(media.width && media.height);
+	const [measured, setMeasured] = useState(() => sized ? undefined : rememberedMediaSize(media.id));
 	if (!available || !uri) return <MediaFallback media={media} />;
 	// A failure belongs to the address that failed, so a reconnect to another one loads afresh.
 	if (failedUri === uri) return <MediaFallback media={media} onRetry={() => { setFailedUri(undefined); setAttempt((value) => value + 1); }} />;
 	const source = { uri, headers };
-	const box = photoBox(media, rowWidth);
+	const box = photoBox(sized ? media : measured ?? media, rowWidth);
 	const picture = <Image
 		accessibilityIgnoresInvertColors
 		source={source}
@@ -54,6 +60,9 @@ function PhotoMedia({ media, rowWidth }: { media: MediaRef; rowWidth: number }) 
 		cachePolicy="memory-disk"
 		recyclingKey={uri}
 		onError={() => setFailedUri(uri)}
+		onLoad={sized ? undefined : (event) => {
+			if (rememberMediaSize(media.id, event.source)) setMeasured(rememberedMediaSize(media.id));
+		}}
 		style={StyleSheet.absoluteFill}
 	/>;
 	// The viewer draws with the platform's image view, which has no SVG: an SVG
@@ -95,13 +104,13 @@ function VideoCard({ media, rowWidth }: { media: MediaRef; rowWidth: number }) {
 		android_ripple={feedback.android_ripple}
 		style={({ pressed }) => [styles.videoCard, { width }, pressed && feedback.pressed]}
 	>
-		<View style={[styles.videoPicture, { height: Math.round((width * 9) / 16) }]}>
+		<View style={styles.videoThumb}>
 			<View style={styles.playButton}>
 				{/* Nudged right: a play triangle's weight sits left of its box. */}
-				<Feather name="play" size={iconSize.xl} color={ON_VIDEO.glyph} style={styles.playGlyph} />
+				<Feather name="play" size={iconSize.sm} color={ON_VIDEO.glyph} style={styles.playGlyph} />
 			</View>
 		</View>
-		<View style={styles.videoFooter}>
+		<View style={styles.videoText}>
 			<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.body} style={styles.videoTitle}>{media.title}</Text>
 			<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.body} style={styles.videoDetails}>{details}</Text>
 		</View>
@@ -133,11 +142,11 @@ function MediaFallback({ media, onRetry }: { media: MediaRef; onRetry?: () => vo
 const makeStyles = (t: Theme) => StyleSheet.create({
 	figure: { alignSelf: "flex-start", marginVertical: space.xs, maxWidth: "100%" },
 	photo: { overflow: "hidden", borderRadius: radius.md, borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderSubtle, backgroundColor: t.bgSubtle },
-	videoCard: { overflow: "hidden", borderRadius: radius.md, borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderSubtle, backgroundColor: t.bgElevated },
-	videoPicture: { alignItems: "center", justifyContent: "center", backgroundColor: ON_VIDEO.backdrop },
-	playButton: { width: 56, height: 56, borderRadius: 28, alignItems: "center", justifyContent: "center", backgroundColor: ON_VIDEO.button },
-	playGlyph: { marginLeft: 3 },
-	videoFooter: { paddingHorizontal: space.md, paddingVertical: space.sm, gap: space.hair },
+	videoCard: { flexDirection: "row", alignItems: "center", gap: space.md, padding: space.sm, overflow: "hidden", borderRadius: radius.md, borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderSubtle, backgroundColor: t.bgElevated },
+	videoThumb: { ...VIDEO_THUMB, alignItems: "center", justifyContent: "center", borderRadius: radius.sm, borderCurve: "continuous", backgroundColor: ON_VIDEO.backdrop },
+	playButton: { width: iconSize.xxl, height: iconSize.xxl, borderRadius: iconSize.xxl / 2, alignItems: "center", justifyContent: "center", backgroundColor: ON_VIDEO.button },
+	playGlyph: { marginLeft: 2 },
+	videoText: { flex: 1, minWidth: 0, gap: space.hair },
 	videoTitle: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
 	videoDetails: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight },
 	caption: { fontFamily: "DMSans_400Regular", marginTop: space.xs, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },

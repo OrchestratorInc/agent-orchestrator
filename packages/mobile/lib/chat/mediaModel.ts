@@ -57,13 +57,19 @@ function isPixelSize(value: unknown): value is number {
 	return typeof value === "number" && Number.isInteger(value) && value > 0;
 }
 
+/** A loaded image's reported size: an SVG's may be fractional. */
+function isDrawnSize(value: unknown): value is number {
+	return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
 /** The tallest a photo is drawn in the thread; the viewer shows it whole. */
 export const PHOTO_MAX_HEIGHT = 320;
 
 /**
  * The box a photo is drawn in, set before it loads so it arrives in the space
  * it already holds: its own size, narrowed to the row and to the height cap.
- * A photo of unknown size gets a 4:3 box the width of the row.
+ * A photo of unknown size gets a 4:3 box the width of the row until it loads
+ * and its own size is known (see rememberMediaSize).
  */
 export function photoBox(media: Pick<MediaRef, "width" | "height">, rowWidth: number): { width: number; height: number } {
 	const { width, height } = media;
@@ -74,6 +80,31 @@ export function photoBox(media: Pick<MediaRef, "width" | "height">, rowWidth: nu
 	const scale = Math.min(1, rowWidth / width, PHOTO_MAX_HEIGHT / height);
 	// Kept at least a point each way: a very tall, thin photo still has a box to tap.
 	return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+}
+
+type PixelSize = { width: number; height: number };
+const MAX_REMEMBERED_SIZES = 200;
+const rememberedSizes = new Map<string, PixelSize>();
+
+/**
+ * The size a photo the daemon could not measure, an SVG most often, turned
+ * out to have once it loaded. Kept by media id, which names the same bytes for
+ * good, so a row drawn again starts in its own shape instead of the 4:3 box.
+ */
+export function rememberedMediaSize(mediaId: string): PixelSize | undefined {
+	return rememberedSizes.get(mediaId);
+}
+
+/** Keeps a loaded photo's size; returns false when the size is unusable or already known. */
+export function rememberMediaSize(mediaId: string, size: { width?: number; height?: number }): boolean {
+	const { width, height } = size;
+	if (!isDrawnSize(width) || !isDrawnSize(height)) return false;
+	const known = rememberedSizes.get(mediaId);
+	if (known && known.width === width && known.height === height) return false;
+	rememberedSizes.delete(mediaId);
+	rememberedSizes.set(mediaId, { width, height });
+	if (rememberedSizes.size > MAX_REMEMBERED_SIZES) rememberedSizes.delete(rememberedSizes.keys().next().value!);
+	return true;
 }
 
 /** "Video · MP4 · 12.4 MB": what the card says under the title. */
