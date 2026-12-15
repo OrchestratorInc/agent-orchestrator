@@ -28,6 +28,10 @@ func TestParse(t *testing.T) {
 		{"Claude individual spend", "You've hit your individual spend limit · run /usage-credits to ask your admin for a higher limit", "", true},
 		{"Claude no quota", "The Claude account has no available quota.", "", true},
 		{"Agy model quota exhausted", "You have exhausted your quota on this model.", "", true},
+		{"Agy capacity exhausted", "You have exhausted your capacity on this model. Your quota will reset after 4h.", "", true},
+		{"Agy 5-hour limit", "5-hour usage limit reached", "", true},
+		{"Agy 5-hour third-party limit", "5-hour third-party usage limit reached", "", true},
+		{"Agy weekly quota limit", "You've reached your weekly quota limit. Resets Dec 20, 3:22 AM.", "", true},
 		{"Agy prepaid wallet empty", "Your organization's prepaid balance is insufficient. Contact your administrator to add funds.", "", true},
 		{"quoted Agy quota", "The tool says You have exhausted your quota on this model.", "", false},
 		{"no timezone", "You've hit your session limit · resets 10:20pm", "", true},
@@ -139,6 +143,9 @@ func TestSentenceReadsTheRefusalOutOfAWorkerFailure(t *testing.T) {
 		{"Codex without words", "Usage limit exceeded", "Usage limit exceeded", ""},
 		{"Cursor or opencode", "usage limit reached", "usage limit reached", ""},
 		{"agy", `ACP prompt: {"message":"You have exhausted your quota on this model."}`, "You have exhausted your quota on this model.", ""},
+		{"agy in data error", `ACP session/prompt: {"code":-32603,"message":"Internal error","data":{"error":"rpc error: code = ResourceExhausted desc = You have exhausted your quota on this model."}}`, "You have exhausted your quota on this model.", ""},
+		{"agy unwrapped grpc", "rpc error: code = ResourceExhausted desc = You have exhausted your quota on this model.", "You have exhausted your quota on this model.", ""},
+		{"agy 5-hour limit", `ACP session/prompt: {"code":-32603,"message":"5-hour third-party usage limit reached"}`, "5-hour third-party usage limit reached", ""},
 		{"absolute reset", "Usage limit reached. Resets at 2026-10-15T12:00:00Z", "Usage limit reached. Resets at 2026-10-15T12:00:00Z", "2026-10-15T12:00:00Z"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

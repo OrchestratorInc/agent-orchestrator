@@ -17,7 +17,7 @@ func (f usageLimitAccountReaderFunc) SessionLimits(ctx context.Context, id domai
 }
 
 func TestUsageLimitAccountDeadlineRefreshAcrossProviders(t *testing.T) {
-	for _, provider := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
+	for _, provider := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessAgy} {
 		t.Run(string(provider), func(t *testing.T) {
 			h := newHarnessForHarness(t, provider)
 			ctx := context.Background()

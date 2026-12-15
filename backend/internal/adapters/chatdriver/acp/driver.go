@@ -22,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
 )
 
 const handshakeTimeout = ports.ChatStartHandshakeLimit
@@ -1568,7 +1569,62 @@ func isACPPromptStalled(err error) bool {
 	return stalled
 }
 
+func RequestErrorUsageLimit(err error) string {
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) || requestErr.Code == -32000 || requestErr.Code == -32800 {
+		return ""
+	}
+	candidates := []string{requestErr.Message}
+	appendRequestErrorData(&candidates, requestErr.Data, true)
+	for _, candidate := range candidates {
+		sentence := usagelimit.StripErrorWrapper(candidate)
+		if sentence == "" {
+			continue
+		}
+		if _, ok := usagelimit.Parse(sentence, nil); ok {
+			return sentence
+		}
+	}
+	return ""
+}
+
+func appendRequestErrorData(out *[]string, data any, allowProviderData bool) {
+	if data == nil {
+		return
+	}
+	switch v := data.(type) {
+	case string:
+		*out = append(*out, v)
+	case map[string]any:
+		for _, key := range []string{"details", "error", "message"} {
+			if s, ok := v[key].(string); ok {
+				*out = append(*out, s)
+			}
+		}
+		if allowProviderData {
+			if provider, ok := v["providerData"]; ok {
+				appendRequestErrorData(out, provider, false)
+			}
+		}
+	default:
+		raw, err := json.Marshal(data)
+		if err != nil {
+			return
+		}
+		var decoded any
+		if json.Unmarshal(raw, &decoded) == nil {
+			switch decoded.(type) {
+			case string, map[string]any:
+				appendRequestErrorData(out, decoded, allowProviderData)
+			}
+		}
+	}
+}
+
 func isACPUsageLimit(err error) bool {
+	if RequestErrorUsageLimit(err) != "" {
+		return true
+	}
 	var requestErr *acpsdk.RequestError
 	if !errors.As(err, &requestErr) || requestErr.Code != -32603 {
 		return false

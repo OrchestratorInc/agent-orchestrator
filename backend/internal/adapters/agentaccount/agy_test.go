@@ -105,6 +105,9 @@ func TestAgyLimitsParsing(t *testing.T) {
 		w.UsedPercent != 0 || w.ResetsAt != nil {
 		t.Fatalf("window[3] = %+v, want nil ResetsAt for epoch zero", w)
 	}
+	if limits.AutoResumeResetsAt == nil || limits.AutoResumeResetsAt.Format(time.RFC3339) != "2026-11-30T17:00:00Z" {
+		t.Fatalf("AutoResumeResetsAt = %v, want 2026-11-30T17:00:00Z", limits.AutoResumeResetsAt)
+	}
 }
 
 func TestAgyLimitsIncompleteAndSingleGroup(t *testing.T) {

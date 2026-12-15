@@ -605,6 +605,7 @@ func (d agyUsageData) limits(now time.Time) domain.AgentAccountLimits {
 		})
 		out.Windows = append(out.Windows, groupWindows...)
 	}
+	out.AutoResumeResetsAt = out.AutoResumeResetFor(domain.AgentAccountProviderAgy, "", now)
 	return out
 }
 

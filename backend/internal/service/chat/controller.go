@@ -264,7 +264,10 @@ type Controller struct {
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
 	// queuedSwitch asks for the switch the message at the head of the queue waits
 	// for. It returns at once; the switch drains the queue again when it is done.
-	queuedSwitch func(domain.SessionID)
+	queuedSwitch             func(domain.SessionID)
+	onUsageLimitResetMissing func(context.Context, string, string)
+	bgCtx                    context.Context
+	bgWG                     sync.WaitGroup
 
 	// sendMu serializes command dispatch so only one operation mutates the
 	// provider conversation at a time.
@@ -3864,6 +3867,12 @@ func (c *Controller) project(flushInterval time.Duration) {
 	// Detached from any request context: this outlives the call that started the
 	// controller, and must keep persisting until the provider stream ends.
 	ctx := context.WithoutCancel(context.Background())
+	bgCtx, cancelBg := context.WithCancel(ctx)
+	c.bgCtx = bgCtx
+	defer func() {
+		cancelBg()
+		c.bgWG.Wait()
+	}()
 	acknowledger, persistent := c.conv.(ports.ChatProviderEventAcknowledger)
 
 	if !pumpProviderEvents(c.conv.Events(), c.flushRequests, flushInterval, func(unit []ports.ChatEvent) bool {
@@ -4732,6 +4741,14 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		releaseQueue := settledTurnState(event) == domain.TurnStateCompleted ||
 			errors.Is(event.Err, ports.ErrChatPromptStalled)
 		_ = c.drainLocked(ctx, releaseQueue) // drain logs failures.
+		if settledTurnState(event) == domain.TurnStateFailed && event.UsageLimitResetsAt.IsZero() && event.Err != nil && c.onUsageLimitResetMissing != nil {
+			if limit := domain.ParseConversationUsageLimit(event.Err.Error(), &now); limit != nil && limit.ResetsAt == nil {
+				providerTurnID := event.ProviderTurnID
+				c.bgWG.Go(func() {
+					c.onUsageLimitResetMissing(c.bgCtx, c.conversation.ID, providerTurnID)
+				})
+			}
+		}
 	case ports.ChatEventProviderState:
 		c.reportProviderState(ctx, event.ThreadState, now)
 	case ports.ChatEventApprovalRequested:
