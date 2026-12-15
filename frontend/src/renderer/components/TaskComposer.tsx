@@ -1732,7 +1732,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			onClick: () => openGlobalSettings("compute", { preserveProject: true }),
 		} : errorAction === "top-up" ? {
 			label: t("settings.credits.topUp"),
-			onClick: () => void router.navigate({ to: "/usage", search: { view: "aoCloud" } }),
+			onClick: () => void router.navigate({ to: "/usage", search: { view: "aoCloud" }, state: { usageRequest: Date.now() } }),
 		} : errorAction === "choose-branch" ? {
 			label: t("newTask.chooseNewBranch", { defaultValue: "Choose new branch" }),
 			input: {

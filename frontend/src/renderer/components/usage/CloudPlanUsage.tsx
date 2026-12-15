@@ -38,6 +38,7 @@ import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { CreditsSection } from "../settings/CreditsSection";
 import { Button } from "../ui/button";
+import { UsageSkeleton } from "./UsageSkeleton";
 import { ConfirmDialog } from "../ConfirmDialog";
 
 const DISMISSED_STORAGE_KEY = "ao.cloudPlanUsage.dismissed";
@@ -52,7 +53,20 @@ export function CloudPlanUsage({ now, className }: { now: Date; className?: stri
 	const [pollUntil, setPollUntil] = useState(0);
 	const billing = useCloudBilling({ refreshMs: 60_000, pollUntil });
 	const summary = billing.data;
-	if (!billing.offering.selfServeBilling || !summary || !plansApply(summary)) return null;
+	const { t } = useTranslation();
+	if (!billing.offering.selfServeBilling) return null;
+	if (!summary) {
+		if (billing.isError) {
+			return (
+				<div role="alert" className={cn("flex items-center justify-center gap-2 py-16", className)}>
+					<p className="text-xs text-destructive">{t("settings.billing.loadFailed")}</p>
+					<Button type="button" variant="quiet" size="sm" onClick={() => void billing.refetch()}>{t("settings.billing.retry")}</Button>
+				</div>
+			);
+		}
+		return billing.isLoading ? <UsageSkeleton view="limits" /> : null;
+	}
+	if (!plansApply(summary)) return null;
 	return (
 		<PlanUsage
 			summary={summary}

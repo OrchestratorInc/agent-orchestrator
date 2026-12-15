@@ -1,7 +1,13 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useRouterState } from "@tanstack/react-router";
 import { UsageView, type UsageScope, type UsageTab } from "../components/usage/UsageView";
 
 type UsageSearch = { scope?: UsageScope; view?: UsageTab };
+
+declare module "@tanstack/history" {
+	interface HistoryState {
+		usageRequest?: number;
+	}
+}
 
 export const Route = createFileRoute("/_shell/usage")({
 	validateSearch: (search: Record<string, unknown>): UsageSearch => ({
@@ -13,6 +19,7 @@ export const Route = createFileRoute("/_shell/usage")({
 
 function UsageRoute() {
 	const { scope, view } = Route.useSearch();
-	// Keyed by the requested view: a link to another view while Usage is open reopens it there.
-	return <UsageView key={`${scope ?? ""}:${view ?? ""}`} initialScope={scope} initialView={view} />;
+	const entry = useRouterState({ select: (state) => state.location.state.__TSR_key });
+	// Keyed by the requested view and history entry: each link to a view, even the one open, reopens it there.
+	return <UsageView key={scope || view ? `${scope ?? ""}:${view ?? ""}:${entry ?? ""}` : ""} initialScope={scope} initialView={view} />;
 }

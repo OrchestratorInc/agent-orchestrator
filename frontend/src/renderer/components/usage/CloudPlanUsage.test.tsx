@@ -9,6 +9,8 @@ import { CloudPlanUsage } from "./CloudPlanUsage";
 const mocks = vi.hoisted(() => ({
 	summary: undefined as CloudCpBillingSummary | undefined,
 	selfServe: true,
+	billingFailed: false,
+	refetchBilling: vi.fn(),
 	canManage: true,
 	days: [] as Array<{ date: string; sessionHours: number }>,
 	dailyEnabled: [] as boolean[],
@@ -22,6 +24,9 @@ vi.mock("../../hooks/useCloudBilling", () => ({
 	cloudBillingQueryKey: ["cloud-billing"],
 	useCloudBilling: () => ({
 		data: mocks.summary,
+		isError: mocks.billingFailed,
+		isLoading: false,
+		refetch: mocks.refetchBilling,
 		orgId: "org-1",
 		offering: { selfServeBilling: mocks.selfServe, canManageBilling: mocks.canManage },
 	}),
@@ -72,6 +77,7 @@ describe("CloudPlanUsage", () => {
 		window.localStorage.clear();
 		mocks.summary = summary();
 		mocks.selfServe = true;
+		mocks.billingFailed = false;
 		mocks.canManage = true;
 		mocks.days = [16, 24, 20, 30, 25, 20, 8].map((sessionHours, index) => ({
 			date: new Date(Date.UTC(2026, 10, 28 + index)).toISOString().slice(0, 10),
@@ -205,5 +211,15 @@ describe("CloudPlanUsage", () => {
 		mocks.selfServe = false;
 		const { container } = renderUsage();
 		expect(container).toBeEmptyDOMElement();
+	});
+
+	it("says the plan and credits failed to load, and retries", async () => {
+		mocks.summary = undefined;
+		mocks.billingFailed = true;
+		const user = userEvent.setup();
+		renderUsage();
+		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load billing.");
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		expect(mocks.refetchBilling).toHaveBeenCalled();
 	});
 });
