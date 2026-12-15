@@ -46,29 +46,32 @@ function PhotoMedia({ media, rowWidth }: { media: MediaRef; rowWidth: number }) 
 	if (failedUri === uri) return <MediaFallback media={media} onRetry={() => { setFailedUri(undefined); setAttempt((value) => value + 1); }} />;
 	const source = { uri, headers };
 	const box = photoBox(media, rowWidth);
-	// The viewer draws with the platform's image view, which has no SVG.
-	const viewable = media.mimeType !== "image/svg+xml";
+	const picture = <Image
+		accessibilityIgnoresInvertColors
+		source={source}
+		contentFit="contain"
+		// A media id names its bytes for good, so the copy on disk never goes stale.
+		cachePolicy="memory-disk"
+		recyclingKey={uri}
+		onError={() => setFailedUri(uri)}
+		style={StyleSheet.absoluteFill}
+	/>;
+	// The viewer draws with the platform's image view, which has no SVG: an SVG
+	// is a picture only, not a disabled button a screen reader calls dimmed.
+	if (media.mimeType === "image/svg+xml") {
+		return <View accessible accessibilityRole="image" accessibilityLabel={media.title} style={[styles.photo, box]}>{picture}</View>;
+	}
 	return <>
 		<Pressable
-			disabled={!viewable}
-			accessibilityRole={viewable ? "imagebutton" : "image"}
-			accessibilityLabel={viewable ? `Open ${media.title}` : media.title}
+			accessibilityRole="imagebutton"
+			accessibilityLabel={`Open ${media.title}`}
 			onPress={() => setViewerOpen(true)}
 			android_ripple={feedback.android_ripple}
 			style={({ pressed }) => [styles.photo, box, pressed && feedback.pressed]}
 		>
-			<Image
-				accessibilityIgnoresInvertColors
-				source={source}
-				contentFit="contain"
-				// A media id names its bytes for good, so the copy on disk never goes stale.
-				cachePolicy="memory-disk"
-				recyclingKey={uri}
-				onError={() => setFailedUri(uri)}
-				style={StyleSheet.absoluteFill}
-			/>
+			{picture}
 		</Pressable>
-		{viewable ? <ImageViewer visible={viewerOpen} name={media.title} source={source} onClose={() => setViewerOpen(false)} /> : null}
+		<ImageViewer visible={viewerOpen} name={media.title} source={source} onClose={() => setViewerOpen(false)} />
 	</>;
 }
 
