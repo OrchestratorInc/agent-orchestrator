@@ -99,6 +99,7 @@ func TestNewTelemetrySink_MissingRemoteCredentialsDisablesRemoteUsage(t *testing
 }
 
 func TestNewTelemetrySink_FanoutIncludesPostHogWhenConfigured(t *testing.T) {
+	t.Setenv("AO_TELEMETRY_REMOTE", "posthog")
 	dataDir := t.TempDir()
 	store, err := sqlitetest.Open(dataDir)
 	if err != nil {

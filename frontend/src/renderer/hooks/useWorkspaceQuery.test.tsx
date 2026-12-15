@@ -52,8 +52,8 @@ vi.mock("./useCloudOrg", () => ({
 	useCloudOrg: () => ({ org: cloudState.org, isLoading: false, error: undefined, ready: cloudState.ready }),
 }));
 
-import { CloudCpError } from "../lib/cloud-cp";
-import { SHARED_ARTIFACT_RETRY_MS, UNKNOWN_CLOUD_PROJECT_REFETCH_DEBOUNCE_MS, cloudProjectsQueryKey, cloudSessionsQueryKey, refetchCloudProjectsForUnknownSessions, refreshCloudSessionLifecycle, toCloudWorkspace, sharedCloudWorkspacesQueryKey, useCloudSessionQuery, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, useWorkspaceSession, useWorkspaceTraySessions, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
+import { SHARED_ARTIFACT_RETRY_MS, UNKNOWN_CLOUD_PROJECT_REFETCH_DEBOUNCE_MS, cloudProjectsQueryKey, cloudSessionsQueryKey, refetchCloudProjectsForUnknownSessions, refreshCloudSessionLifecycle, seedCreatedFreestyleSession, toCloudWorkspace, sharedCloudWorkspacesQueryKey, useCloudSessionQuery, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, useWorkspaceSession, useWorkspaceTraySessions, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { forgetSharedSessions, sessionWasSharedWithYou } from "../lib/shared-session-memory";
 
 it("preserves the existing local and remote workspace cache keys", () => {
@@ -125,6 +125,24 @@ describe("cloud sessions shared with this person", () => {
 		expect(sessions.find((session) => session.id === "no-files")?.artifactFiles).toBeUndefined();
 		expect(listSessionArtifactsMock).toHaveBeenCalledTimes(1);
 		expect(listSessionArtifactsMock).toHaveBeenCalledWith("org-owner", "with-files", expect.anything());
+	});
+
+	it("marks the sessions shared on their own, which can be left one at a time", async () => {
+		listSharedProjectsMock.mockResolvedValue({ shared: [{ grant: { role: "viewer" }, project: sharedProject, sessionId: "alone" }] });
+		listSharedProjectSessionsMock.mockResolvedValue({ sessions: [sharedSession("alone")] });
+		const { result, unmount } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+		await waitFor(() => expect(result.current.data).toBeDefined());
+		expect(result.current.data![0]!.sessions[0]?.cloud?.sharedOnItsOwn).toBe(true);
+		unmount();
+
+		// Shared as a whole too: the session is left with its project.
+		listSharedProjectsMock.mockResolvedValue({ shared: [
+			{ grant: { role: "viewer" }, project: sharedProject },
+			{ grant: { role: "viewer" }, project: sharedProject, sessionId: "alone" },
+		] });
+		const whole = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+		await waitFor(() => expect(whole.result.current.data).toBeDefined());
+		expect(whole.result.current.data![0]!.sessions[0]?.cloud?.sharedOnItsOwn).toBeUndefined();
 	});
 
 	it("remembers each session it listed as shared, for this account only", async () => {
@@ -301,6 +319,7 @@ describe("useWorkspaceQuery", () => {
 							displayName: "fix-bug",
 							issueId: "github:acme/project-one#42",
 							harness: "claude-code",
+							roleAgent: "codex",
 							reviewerHarness: "agy",
 							branch: "qa/modal-worker",
 							status: "mergeable",
@@ -351,6 +370,7 @@ describe("useWorkspaceQuery", () => {
 			title: "fix-bug",
 			issueId: "github:acme/project-one#42",
 			provider: "claude-code",
+			roleAgent: "codex",
 			reviewerHarness: "agy",
 			branch: "qa/modal-worker",
 			status: "mergeable",
@@ -366,6 +386,7 @@ describe("useWorkspaceQuery", () => {
 			id: "sess-2",
 			title: "sess-2",
 			provider: "codex",
+			roleAgent: undefined,
 			reviewerHarness: undefined,
 			status: "unknown",
 			branch: undefined,
@@ -775,6 +796,7 @@ describe("useWorkspaceQuery", () => {
 			name: "cloud-app",
 			kind: "cloud",
 			path: "",
+			repo: "https://github.com/acme/cloud-app",
 			sessions: [],
 		});
 		expect(result.current.data?.[2]).toMatchObject({ id: "__standalone__", name: "Sessions" });
@@ -879,6 +901,56 @@ describe("useWorkspaceQuery", () => {
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
 		expect(listProjectsMock).not.toHaveBeenCalled();
+	});
+
+	it("redraws a component only for the fields it reads, not for every refetch", async () => {
+		respondWith({
+			projects: { data: { projects: [{ id: "p1", name: "Project", path: "/tmp/project" }] } },
+			sessions: { data: { sessions: [{ id: "s1", projectId: "p1", harness: "codex", status: "working", updatedAt: "2026-01-01T00:00:00Z" }] } },
+		});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
+		const shared = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+		);
+		let dataRenders = 0;
+		const dataReader = renderHook(() => {
+			dataRenders += 1;
+			return useWorkspaceQuery().data;
+		}, { wrapper: shared });
+		const fetchingSeen: boolean[] = [];
+		renderHook(() => {
+			const fetching = useWorkspaceQuery().isFetching;
+			fetchingSeen.push(fetching);
+			return fetching;
+		}, { wrapper: shared });
+		await waitFor(() => expect(dataReader.result.current).toHaveLength(1));
+		await waitFor(() => expect(fetchingSeen.at(-1)).toBe(false));
+		const settledRenders = dataRenders;
+
+		// Hold the refetch open: observers are notified on a later timer, so a
+		// response that settles in microtasks could end before isFetching is drawn.
+		let release!: () => void;
+		const held = new Promise<void>((resolve) => { release = resolve; });
+		const respond = getMock.getMockImplementation()!;
+		getMock.mockImplementation(async (url: string, ...rest: unknown[]) => {
+			if (url === "/api/v1/sessions") await held;
+			return respond(url, ...rest);
+		});
+		let refetch!: Promise<void>;
+		act(() => {
+			refetch = queryClient.refetchQueries({ queryKey: workspaceQueryKey });
+		});
+		// A reader of isFetching still sees the refetch start and end.
+		await waitFor(() => expect(fetchingSeen.at(-1)).toBe(true));
+		await act(async () => {
+			release();
+			await refetch;
+		});
+		await waitFor(() => expect(fetchingSeen.at(-1)).toBe(false));
+
+		expect(getMock.mock.calls.filter(([url]) => url === "/api/v1/sessions")).toHaveLength(2);
+		// Same lists back: the data reader is not drawn again.
+		expect(dataRenders).toBe(settledRenders);
 	});
 
 	it("selects only attention-worthy worker sessions for the always-mounted tray", async () => {
@@ -1188,6 +1260,37 @@ describe("refreshCloudSessionLifecycle", () => {
 	});
 });
 
+describe("seedCreatedFreestyleSession", () => {
+	const created = (sandboxProvider: string) => ({ id: "s-new", projectId: "p1", sandboxProvider }) as unknown as CloudCpSession;
+	const listKey = [...cloudSessionsQueryKey, "https://cp", "org-1"];
+	const lookupKey = ["cloud-session", "https://cp", "org-1", "s-new"];
+
+	it.each(["freestyle", "boat"])("seeds a %s session's lookup but never an unloaded list", (provider) => {
+		const queryClient = new QueryClient();
+		seedCreatedFreestyleSession(queryClient, "https://cp", "org-1", created(provider));
+		expect(queryClient.getQueryData(listKey)).toBeUndefined();
+		expect(queryClient.getQueryData(lookupKey)).toMatchObject({ id: "s-new" });
+	});
+
+	it("adds the session to a loaded list once and keeps a lookup already read", () => {
+		const queryClient = new QueryClient();
+		const other = { id: "s-old", projectId: "p1" } as unknown as CloudCpSession;
+		const read = { ...created("boat"), displayName: "read" } as CloudCpSession;
+		queryClient.setQueryData(listKey, [other]);
+		queryClient.setQueryData(lookupKey, read);
+		seedCreatedFreestyleSession(queryClient, "https://cp", "org-1", created("boat"));
+		seedCreatedFreestyleSession(queryClient, "https://cp", "org-1", created("boat"));
+		expect((queryClient.getQueryData(listKey) as CloudCpSession[]).map((s) => s.id)).toEqual(["s-old", "s-new"]);
+		expect(queryClient.getQueryData(lookupKey)).toBe(read);
+	});
+
+	it("leaves a Coder session to the list's next read", () => {
+		const queryClient = new QueryClient();
+		seedCreatedFreestyleSession(queryClient, "https://cp", "org-1", created("coder"));
+		expect(queryClient.getQueryData(lookupKey)).toBeUndefined();
+	});
+});
+
 describe("toCloudWorkspace", () => {
 	const project = (config: Record<string, unknown>) => ({
 		id: "p-1", orgId: "org-1", displayName: "Platform", repositoryUrl: "https://github.com/acme/api", defaultBranch: "main",
@@ -1207,5 +1310,10 @@ describe("toCloudWorkspace", () => {
 		const workspace = toCloudWorkspace(project({ repos: [{ url: "https://github.com/acme/web" }] }) as never, [], "org-1");
 		expect(workspace.cloudLayout).toBeUndefined();
 		expect(workspace.workspaceRepos).toBeUndefined();
+	});
+
+	it("keeps the main repository for the project's avatar, except on a standalone agent", () => {
+		expect(toCloudWorkspace(project({}) as never, [], "org-1").repo).toBe("https://github.com/acme/api");
+		expect(toCloudWorkspace({ ...project({}), repositoryUrl: "", standaloneAgent: true } as never, [], "org-1").repo).toBeUndefined();
 	});
 });

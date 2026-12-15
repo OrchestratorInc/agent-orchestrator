@@ -2,12 +2,12 @@ package github
 
 import (
 	"context"
-	"errors"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 

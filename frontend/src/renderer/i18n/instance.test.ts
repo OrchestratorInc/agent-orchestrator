@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { APP_LOCALES, coerceLocale, DEFAULT_LOCALE } from "./locales";
 import { createAppI18n as createBaseAppI18n, createLazyAppI18n, loadLocaleCatalog, type TranslationCatalogs } from "./instance";
@@ -11,6 +12,7 @@ import {
 	koMessages,
 	ptBRMessages,
 	ruMessages,
+	trMessages,
 	zhCNMessages,
 } from "./all-messages";
 
@@ -24,6 +26,7 @@ const allCatalogs = {
 	de: deMessages,
 	"pt-BR": ptBRMessages,
 	ru: ruMessages,
+	tr: trMessages,
 } as const;
 
 function emptyCatalogs(): TranslationCatalogs {
@@ -41,6 +44,7 @@ describe("coerceLocale", () => {
 		expect(coerceLocale("de")).toBe("de");
 		expect(coerceLocale("pt-BR")).toBe("pt-BR");
 		expect(coerceLocale("ru")).toBe("ru");
+		expect(coerceLocale("tr")).toBe("tr");
 	});
 
 	it("defaults unknown values to en", () => {
@@ -70,6 +74,42 @@ describe("app i18next instance", () => {
 		}
 	});
 
+	it("names Settings agent setup and account management by user task in every locale", () => {
+		const agentLabels = {
+			en: "Agents",
+			"zh-CN": "智能体",
+			ja: "エージェント",
+			ko: "에이전트",
+			es: "Agentes",
+			fr: "Agents",
+			de: "Agenten",
+			"pt-BR": "Agentes",
+			ru: "Агенты",
+			tr: "Ajanlar",
+		} as const;
+		for (const locale of APP_LOCALES) {
+			const catalog = allCatalogs[locale] as unknown as Record<string, string>;
+			expect(catalog["settings.harness"], locale).toBe(agentLabels[locale]);
+			expect(catalog["settings.agents"], locale).toBe(catalog["settings.codexAccounts.title"]);
+			expect(catalog["settings.cloudAgents.connect"], locale).not.toContain("Harness");
+			expect(catalog["settings.cloudAgents.description"], locale).not.toContain("Harness");
+			for (const key of ["settings.harness.viewLabel", "agentSelector.manageCloud"]) {
+				expect(catalog[key], `${locale}: ${key}`).not.toMatch(/harness|ハーネス|하네스/i);
+			}
+		}
+		expect(enMessages["settings.agents"]).toBe("Accounts");
+		expect(enMessages["settings.harness.viewLabel"]).toBe("Agent logins");
+		expect(enMessages["agentSelector.manageCloud"]).toBe("Manage agent connections…");
+		expect(enMessages["newTask.openHarnessSettings"]).toBe("Open Agents settings");
+		expect(enMessages["createProject.openHarnessSettings"]).toBe("Go to Agents settings");
+		const turkish = allCatalogs.tr as unknown as Record<string, string>;
+		const chinese = allCatalogs["zh-CN"] as unknown as Record<string, string>;
+		for (const key of ["settings.harness.viewLabel", "agentSelector.manage", "agentSelector.manageCloud", "newTask.openHarnessSettings", "createProject.openHarnessSettings", "usage.limits.emptyBody", "usage.limits.openSettings", "artifacts.noAgent.action", "inspector.resumeAuthRequired", "newTask.agentNotInstalled"]) {
+			expect(turkish[key], `tr: ${key}`).toMatch(/ajan/i);
+			expect(chinese[key], `zh-CN: ${key}`).toContain("智能体");
+		}
+	});
+
 	it("uses English by default and Chinese when selected", () => {
 		expect(createAppI18n().t("settings.general")).toBe("General");
 		expect(createAppI18n("zh-CN").t("settings.general")).toBe("通用");
@@ -87,6 +127,7 @@ describe("app i18next instance", () => {
 			de: "settings.language.de",
 			"pt-BR": "settings.language.ptBR",
 			ru: "settings.language.ru",
+			tr: "settings.language.tr",
 		} as const;
 		const expected = {
 			en: "English",
@@ -98,6 +139,7 @@ describe("app i18next instance", () => {
 			de: "Deutsch",
 			"pt-BR": "Português (Brasil)",
 			ru: "Русский",
+			tr: "Türkçe",
 		} as const;
 		for (const locale of APP_LOCALES) {
 			expect(createAppI18n(locale).t(labels[locale])).toBe(expected[locale]);
@@ -157,6 +199,19 @@ describe("app i18next instance", () => {
 		]);
 	});
 
+	it("localizes Cloud project setup and settings copy that only had inline English defaults", () => {
+		const german = createAppI18n("de");
+		// The call sites pass an English defaultValue, which must not win over the catalog.
+		expect(german.t("settings.cloudProject.agentStartsIn", { defaultValue: "Agent starts in" })).toBe("Agent startet in");
+		expect(german.t("cloudRepos.problemLimit", { defaultValue: "A project can have at most {{count}} additional repositories.", count: 5 }))
+			.toBe("Ein Projekt kann höchstens 5 zusätzliche Repositorys haben.");
+		const japanese = createAppI18n("ja");
+		expect(japanese.t("coder.template.label", { defaultValue: "Template" })).toBe("テンプレート");
+		expect(japanese.t("cloudRepos.remove", { defaultValue: "Remove {{name}}", name: "acme/web" })).toBe("acme/web を削除");
+		const russian = createAppI18n("ru");
+		expect(russian.t("cloudRepos.problemLimit", { count: 21 })).toBe("У проекта может быть не больше 21 дополнительных репозиториев.");
+	});
+
 	it("provides Chinese copy for the remaining audited shell surfaces", () => {
 		const chinese = createAppI18n("zh-CN");
 		expect(chinese.t("terminal.loadingOutput")).toBe("正在加载最新输出…");
@@ -201,6 +256,43 @@ describe("app i18next instance", () => {
 				expect(key in catalog, `${locale} is missing ${key}`).toBe(true);
 				expect(String(catalog[key as keyof typeof catalog] ?? "").length, `${locale}.${key} empty`).toBeGreaterThan(
 					0,
+				);
+			}
+		}
+	});
+
+	it("provides 15 distinct, full-stop-free chat and orchestrator welcome headings and the audit chip in every locale", () => {
+		const chatKeys = ["chat.welcome.heading", ...Array.from({ length: 14 }, (_, i) => `chat.welcome.heading.${i + 2}`)];
+		const orchestratorKeys = [
+			"chat.welcome.orchestratorHeading",
+			...Array.from({ length: 14 }, (_, i) => `chat.welcome.orchestratorHeading.${i + 2}`),
+		];
+		const enCatalog = allCatalogs.en as unknown as Record<string, string>;
+		const enChatSet = new Set(chatKeys.map((key) => enCatalog[key]));
+		const enOrchestratorSet = new Set(orchestratorKeys.map((key) => enCatalog[key]));
+		for (const locale of APP_LOCALES) {
+			const catalog = allCatalogs[locale] as unknown as Record<string, string>;
+			const chatHeadings = chatKeys.map((key) => catalog[key]);
+			const orchestratorHeadings = orchestratorKeys.map((key) => catalog[key]);
+			expect(new Set(chatHeadings).size, `${locale} duplicate chat welcome headings`).toBe(15);
+			expect(new Set(orchestratorHeadings).size, `${locale} duplicate orchestrator welcome headings`).toBe(15);
+			for (const heading of [...chatHeadings, ...orchestratorHeadings]) {
+				expect(heading, `${locale} empty heading`).toBeTruthy();
+				expect(heading, `${locale} trailing full stop: ${heading}`).not.toMatch(/[.。]$/);
+			}
+			for (const heading of orchestratorHeadings) {
+				expect(chatHeadings, `${locale} overlapping chat/orchestrator heading: ${heading}`).not.toContain(heading);
+			}
+			if (locale !== "en") {
+				for (const heading of chatHeadings) {
+					expect(enChatSet.has(heading), `${locale} untranslated chat heading: ${heading}`).toBe(false);
+				}
+				for (const heading of orchestratorHeadings) {
+					expect(enOrchestratorSet.has(heading), `${locale} untranslated orchestrator heading: ${heading}`).toBe(false);
+				}
+				expect(catalog["chat.welcome.chip.audit"], `${locale} audit chip`).not.toBe(enCatalog["chat.welcome.chip.audit"]);
+				expect(catalog["chat.welcome.orchestratorPrompt.audit"], `${locale} audit prompt`).not.toBe(
+					enCatalog["chat.welcome.orchestratorPrompt.audit"],
 				);
 			}
 		}
@@ -265,6 +357,20 @@ describe("app i18next instance", () => {
 });
 
 describe("lazy locale catalogs", () => {
+	it("loads Turkish on demand with the exact English key set and Turkish plural forms", async () => {
+		expect(Object.keys(trMessages).sort()).toEqual(Object.keys(enMessages).sort());
+		const instance = createLazyAppI18n();
+		expect(instance.getResource("tr", "translation", "settings.general")).toBeUndefined();
+		await instance.changeLanguage("tr");
+		expect(instance.language).toBe("tr");
+		expect(instance.t("settings.general")).toBe("Genel");
+		expect(instance.t("settings.language.tr")).toBe("Türkçe");
+		for (const count of [0, 1, 2, 21]) {
+			expect(instance.t("firstRun.importFound", { count, agents: "Codex" }))
+				.toBe(`Bu bilgisayarda Codex ile yapılmış ${count} sohbet bulundu.`);
+		}
+	});
+
 	it("loads a locale's catalog when the app instance changes language", async () => {
 		const instance = createLazyAppI18n();
 		expect(instance.getResource("ja", "translation", "settings.general")).toBeUndefined();

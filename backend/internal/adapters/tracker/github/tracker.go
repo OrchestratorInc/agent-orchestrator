@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/tracker/httpkit"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -170,7 +170,7 @@ func (t *Tracker) Get(ctx context.Context, id domain.TrackerID) (domain.Issue, e
 	}
 	var raw ghIssue
 	if err := json.Unmarshal(resp, &raw); err != nil {
-		return domain.Issue{}, fmt.Errorf("github tracker: decode issue: %w", err)
+		return domain.Issue{}, errors.Errorf("github tracker: decode issue: %w", err)
 	}
 	return issueFromGH(owner, repo, raw), nil
 }
@@ -249,7 +249,7 @@ func mapStateFromGitHub(state, reason string, labels []string) domain.Normalized
 // ListFilter.Limit, when set, caps the total accumulated issue count.
 func (t *Tracker) List(ctx context.Context, repo domain.TrackerRepo, filter domain.ListFilter) ([]domain.Issue, error) {
 	if repo.Provider != domain.TrackerProviderGitHub {
-		return nil, fmt.Errorf("%w: provider=%q", ErrWrongProvider, repo.Provider)
+		return nil, errors.Errorf("%w: provider=%q", ErrWrongProvider, repo.Provider)
 	}
 	owner, repoName, err := parseGitHubRepo(repo.Native)
 	if err != nil {
@@ -280,7 +280,7 @@ func (t *Tracker) List(ctx context.Context, repo domain.TrackerRepo, filter doma
 	}
 	for page := 0; path != ""; page++ {
 		if page >= maxListPages {
-			return nil, fmt.Errorf("github tracker: list pagination exceeded %d pages", maxListPages)
+			return nil, errors.Errorf("github tracker: list pagination exceeded %d pages", maxListPages)
 		}
 		t.listCacheMu.Lock()
 		cached, hasCached := t.listCache[path]
@@ -312,12 +312,12 @@ func (t *Tracker) List(ctx context.Context, repo domain.TrackerRepo, filter doma
 				return nil, err
 			}
 			if notModified {
-				return nil, fmt.Errorf("github tracker: unexpected 304 for uncached list")
+				return nil, errors.Errorf("github tracker: unexpected 304 for uncached list")
 			}
 		}
 		var raw []ghIssue
 		if err := json.Unmarshal(resp, &raw); err != nil {
-			return nil, fmt.Errorf("github tracker: decode list: %w", err)
+			return nil, errors.Errorf("github tracker: decode list: %w", err)
 		}
 		pageIssues := make([]domain.Issue, 0, len(raw))
 		for _, r := range raw {
@@ -387,13 +387,13 @@ func (t *Tracker) roundTrip(ctx context.Context, method, path string, body any, 
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return nil, "", "", false, fmt.Errorf("github tracker: encode body: %w", err)
+			return nil, "", "", false, errors.Errorf("github tracker: encode body: %w", err)
 		}
 		rdr = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, t.baseURL+path, rdr)
 	if err != nil {
-		return nil, "", "", false, fmt.Errorf("github tracker: build request: %w", err)
+		return nil, "", "", false, errors.Errorf("github tracker: build request: %w", err)
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -412,7 +412,7 @@ func (t *Tracker) roundTrip(ctx context.Context, method, path string, body any, 
 
 	resp, err := t.http.Do(req)
 	if err != nil {
-		return nil, "", "", false, fmt.Errorf("github tracker: %s %s: %w", method, path, err)
+		return nil, "", "", false, errors.Errorf("github tracker: %s %s: %w", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	etag := resp.Header.Get("ETag")
@@ -422,7 +422,7 @@ func (t *Tracker) roundTrip(ctx context.Context, method, path string, body any, 
 	}
 	respBody, readErr := io.ReadAll(resp.Body)
 	if readErr != nil {
-		return nil, "", "", false, fmt.Errorf("github tracker: read response body: %w", readErr)
+		return nil, "", "", false, errors.Errorf("github tracker: read response body: %w", readErr)
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return respBody, etag, nextPath, false, nil
@@ -434,13 +434,13 @@ func classifyError(resp *http.Response, body []byte) error {
 	msg := httpkit.Message(body)
 	switch resp.StatusCode {
 	case http.StatusNotFound:
-		return fmt.Errorf("%w: %s", ErrNotFound, msg)
+		return errors.Errorf("%w: %s", ErrNotFound, msg)
 	case http.StatusTooManyRequests:
 		return httpkit.BuildRateLimitError(resp, msg, ErrRateLimited)
 	case http.StatusUnauthorized:
 		// 401 is unambiguously an auth failure. GitHub never uses 401 for
 		// rate limiting; that's always 403 or 429.
-		return fmt.Errorf("%w: %s", ErrAuthFailed, msg)
+		return errors.Errorf("%w: %s", ErrAuthFailed, msg)
 	case http.StatusForbidden:
 		// GitHub returns 403 for primary rate-limit exhaustion, for
 		// secondary/abuse limits, and for genuine auth/permission failures.
@@ -452,9 +452,9 @@ func classifyError(resp *http.Response, body []byte) error {
 		if isRateLimited(resp, msg) {
 			return httpkit.BuildRateLimitError(resp, msg, ErrRateLimited)
 		}
-		return fmt.Errorf("%w: %s", ErrAuthFailed, msg)
+		return errors.Errorf("%w: %s", ErrAuthFailed, msg)
 	}
-	return fmt.Errorf("github tracker: %d %s", resp.StatusCode, msg)
+	return errors.Errorf("github tracker: %d %s", resp.StatusCode, msg)
 }
 
 func isRateLimited(resp *http.Response, msg string) bool {
@@ -480,7 +480,7 @@ func (t *Tracker) parseID(id domain.TrackerID) (owner, repo string, number int, 
 	// input. Empty Provider is treated the same way — it would round-trip
 	// to an Issue whose ID can't be re-routed.
 	if id.Provider != domain.TrackerProviderGitHub {
-		return "", "", 0, fmt.Errorf("%w: provider=%q", ErrWrongProvider, id.Provider)
+		return "", "", 0, errors.Errorf("%w: provider=%q", ErrWrongProvider, id.Provider)
 	}
 	return parseGitHubID(id.Native)
 }
@@ -491,7 +491,7 @@ func (t *Tracker) parseID(id domain.TrackerID) (owner, repo string, number int, 
 func parseGitHubID(native string) (owner, repo string, number int, err error) {
 	hash := strings.IndexByte(native, '#')
 	if hash < 0 {
-		return "", "", 0, fmt.Errorf("%w: missing #issue", ErrBadID)
+		return "", "", 0, errors.Errorf("%w: missing #issue", ErrBadID)
 	}
 	repoPart := native[:hash]
 	numPart := native[hash+1:]
@@ -501,7 +501,7 @@ func parseGitHubID(native string) (owner, repo string, number int, err error) {
 	}
 	n, parseErr := strconv.Atoi(numPart)
 	if parseErr != nil || n <= 0 {
-		return "", "", 0, fmt.Errorf("%w: bad issue number %q", ErrBadID, numPart)
+		return "", "", 0, errors.Errorf("%w: bad issue number %q", ErrBadID, numPart)
 	}
 	return owner, repo, n, nil
 }
@@ -511,22 +511,22 @@ func parseGitHubID(native string) (owner, repo string, number int, err error) {
 // "owner/.github" is a real GitHub convention for repo-level config repos.
 func parseGitHubRepo(native string) (owner, repo string, err error) {
 	if native == "" {
-		return "", "", fmt.Errorf("%w: empty repo", ErrBadID)
+		return "", "", errors.Errorf("%w: empty repo", ErrBadID)
 	}
 	slash := strings.IndexByte(native, '/')
 	if slash < 0 {
-		return "", "", fmt.Errorf("%w: missing owner/repo separator", ErrBadID)
+		return "", "", errors.Errorf("%w: missing owner/repo separator", ErrBadID)
 	}
 	owner = native[:slash]
 	repo = native[slash+1:]
 	if owner == "" || repo == "" {
-		return "", "", fmt.Errorf("%w: empty owner or repo segment", ErrBadID)
+		return "", "", errors.Errorf("%w: empty owner or repo segment", ErrBadID)
 	}
 	if strings.ContainsAny(owner, "/# \t\n\r") {
-		return "", "", fmt.Errorf("%w: invalid owner segment %q", ErrBadID, owner)
+		return "", "", errors.Errorf("%w: invalid owner segment %q", ErrBadID, owner)
 	}
 	if strings.ContainsAny(repo, "/# \t\n\r") {
-		return "", "", fmt.Errorf("%w: invalid repo segment %q", ErrBadID, repo)
+		return "", "", errors.Errorf("%w: invalid repo segment %q", ErrBadID, repo)
 	}
 	return owner, repo, nil
 }

@@ -161,11 +161,35 @@ func TestLifecycleDestroysBothRuntimesAndForgetsTarget(t *testing.T) {
 	}
 	panel := &destroyRecorder{}
 	chrome := &destroyRecorder{err: errors.New("chrome gone")}
-	err = Lifecycle{Panel: panel, Chrome: chrome, Targets: store}.DestroySession(context.Background(), "s1")
-	if err == nil || len(panel.destroyed) != 1 || len(chrome.destroyed) != 1 {
-		t.Fatalf("err=%v panel=%v chrome=%v", err, panel.destroyed, chrome.destroyed)
+	lender := &destroyRecorder{}
+	err = Lifecycle{Panel: panel, Chrome: chrome, Lender: lender, Targets: store}.DestroySession(context.Background(), "s1")
+	if err == nil || len(panel.destroyed) != 1 || len(chrome.destroyed) != 1 || len(lender.destroyed) != 1 {
+		t.Fatalf("err=%v panel=%v chrome=%v lender=%v", err, panel.destroyed, chrome.destroyed, lender.destroyed)
 	}
 	if store.Get("s1") != TargetPanel {
 		t.Fatal("destroyed session kept its target")
+	}
+}
+
+func TestServiceReportsChromeAsTheProfileInChromeMode(t *testing.T) {
+	service, panel, chrome, _, token := chromeService(t)
+	ctx := context.Background()
+
+	if _, _, err := service.Execute(ctx, "s1", token, "profile", nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(panel.actions) != 1 || panel.actions[0] != "profile" {
+		t.Fatalf("panel actions = %v", panel.actions)
+	}
+	if _, _, err := service.Execute(ctx, "s1", token, "target", map[string]interface{}{"target": "chrome"}); err != nil {
+		t.Fatal(err)
+	}
+	result, _, err := service.Execute(ctx, "s1", token, "profile", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := result.Value.(map[string]interface{})
+	if value["profileName"] != "your Chrome" || value["persistent"] != true || len(chrome.actions) != 0 {
+		t.Fatalf("chrome profile = %#v chrome actions = %v", value, chrome.actions)
 	}
 }

@@ -4,7 +4,6 @@ package gemini
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -27,6 +27,9 @@ type Plugin struct {
 
 // New returns a Gemini CLI adapter.
 func New() *Plugin { return &Plugin{} }
+
+// InterruptKey uses Ctrl+C to cancel work without closing Gemini.
+func (*Plugin) InterruptKey() string { return "\x03" }
 
 var _ ports.Agent = (*Plugin)(nil)
 var _ adapters.Adapter = (*Plugin)(nil)
@@ -78,7 +81,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 
 func (p *Plugin) command(ctx context.Context, mode ports.PermissionMode, cfg ports.AgentConfig, allow, deny []string) ([]string, error) {
 	if len(allow) != 0 || len(deny) != 0 {
-		return nil, fmt.Errorf("gemini: tool restrictions require a native policy and are not supported by this adapter")
+		return nil, errors.Errorf("gemini: tool restrictions require a native policy and are not supported by this adapter")
 	}
 	bin, err := p.ResolveBinary(ctx)
 	if err != nil {

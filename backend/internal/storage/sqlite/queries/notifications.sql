@@ -5,7 +5,7 @@ INSERT INTO notifications (
 RETURNING *;
 
 -- name: GetNotificationBySourceKey :one
-SELECT * FROM notifications WHERE source_key = ? LIMIT 1;
+SELECT * FROM notifications WHERE source_key = ? AND source_key <> '' LIMIT 1;
 
 -- name: ListUnreadNotificationsPage :many
 SELECT *
@@ -21,14 +21,15 @@ ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_limit);
 
 -- Unresolved is the still-actionable set: the underlying issue has not gone
--- away yet. Terminal facts (pr_merged, pr_closed_unmerged) describe something
+-- away yet (an agent waiting on input or an approval, a PR waiting on a
+-- merge). Terminal facts (pr_merged, pr_closed_unmerged) describe something
 -- that already happened, so they are unseen-only and never listed here.
 -- name: ListUnresolvedNotificationsPage :many
 SELECT *
 FROM notifications
 WHERE resolved_at IS NULL
   AND dismissed_at IS NULL
-  AND type IN ('needs_input', 'ready_to_merge')
+  AND type IN ('needs_input', 'ready_to_merge', 'browser_approval')
   AND (
     CAST(sqlc.arg(before_id) AS TEXT) = ''
     OR created_at < sqlc.arg(before_created_at)
@@ -60,7 +61,7 @@ SELECT COUNT(*)
 FROM notifications
 WHERE resolved_at IS NULL
   AND dismissed_at IS NULL
-  AND type IN ('needs_input', 'ready_to_merge');
+  AND type IN ('needs_input', 'ready_to_merge', 'browser_approval');
 
 -- name: MarkNotificationRead :one
 UPDATE notifications
@@ -120,32 +121,52 @@ FROM notifications
 WHERE type = 'ready_to_merge'
   AND resolved_at IS NULL;
 
--- Restart reconciliation: a resolution transition observed while the daemon was
--- down never reaches lifecycle, so open rows are re-checked against the durable
--- session/PR facts on startup.
--- name: ResolveStaleNeedsInputNotifications :many
+-- name: ListAnsweredNeedsInputSessions :many
+-- Sessions with an open needs-input notification that nothing waits on. A chat's
+-- notification also stands for its subagents.
+WITH RECURSIVE waiting(id) AS (
+    SELECT id FROM sessions
+    WHERE is_terminated = FALSE AND activity_state IN ('waiting_input', 'blocked')
+    UNION
+    SELECT child.parent_session_id FROM sessions child
+    JOIN waiting ON waiting.id = child.id
+    WHERE child.kind = 'subagent' AND child.parent_session_id IS NOT NULL
+)
+SELECT DISTINCT n.session_id FROM notifications n
+WHERE n.type = 'needs_input' AND n.resolved_at IS NULL
+  AND n.session_id NOT IN (SELECT id FROM waiting);
+
+-- A browser approval resolves on its own: one session can hold several, each
+-- keyed by its approval id.
+-- name: ResolveNotificationBySourceKey :many
 UPDATE notifications
 SET resolved_at = sqlc.arg(resolved_at)
-WHERE type = 'needs_input'
+WHERE source_key = sqlc.arg(source_key)
   AND resolved_at IS NULL
   AND dismissed_at IS NULL
-  AND session_id IN (
-    SELECT id FROM sessions
-    WHERE is_terminated = TRUE
-       OR activity_state NOT IN ('waiting_input', 'blocked')
-  )
 RETURNING *;
 
--- name: DeleteStaleDismissedNeedsInputNotifications :execrows
+-- name: DeleteDismissedNotificationBySourceKey :execrows
 DELETE FROM notifications
-WHERE type = 'needs_input'
+WHERE source_key = sqlc.arg(source_key)
   AND resolved_at IS NULL
-  AND dismissed_at IS NOT NULL
-  AND session_id IN (
-    SELECT id FROM sessions
-    WHERE is_terminated = TRUE
-       OR activity_state NOT IN ('waiting_input', 'blocked')
-  );
+  AND dismissed_at IS NOT NULL;
+
+-- Pending approvals live in the daemon's memory, so none survives a restart:
+-- startup closes every approval row still open.
+-- name: ResolveOpenBrowserApprovalNotifications :many
+UPDATE notifications
+SET resolved_at = sqlc.arg(resolved_at)
+WHERE type = 'browser_approval'
+  AND resolved_at IS NULL
+  AND dismissed_at IS NULL
+RETURNING *;
+
+-- name: DeleteOpenDismissedBrowserApprovalNotifications :execrows
+DELETE FROM notifications
+WHERE type = 'browser_approval'
+  AND resolved_at IS NULL
+  AND dismissed_at IS NOT NULL;
 
 -- name: GetOpenNotificationByDedupe :one
 SELECT *

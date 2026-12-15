@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { isBrowserArtifactPath } from "../../shared/editor-handoff";
 import { fileMediaKind } from "./file-media";

@@ -55,9 +55,9 @@ func TestInterfaceTransitionNativeHistoryStartGetsSettleWaitOnTopOfStep(t *testi
 	}
 }
 
-// A target with nothing to replay keeps the ordinary step budget: only the
+// A target with nothing to replay keeps the ordinary Chat startup budget: only the
 // native-history import has a settle wait to make room for.
-func TestInterfaceTransitionFreshChatStartKeepsStepBudget(t *testing.T) {
+func TestInterfaceTransitionFreshChatStartKeepsChatStartupBudget(t *testing.T) {
 	manager, store, runtime, chat, _ := newTransitionManager(t, domain.SessionModeTUI)
 	useFastInterfaceTransitionTimings(manager)
 	// An untouched native session proves there is nothing to import, so the
@@ -78,7 +78,7 @@ func TestInterfaceTransitionFreshChatStartKeepsStepBudget(t *testing.T) {
 	if len(recording.budgets) != 1 || recording.modes[0] == ports.ChatHistoryRequired {
 		t.Fatalf("chat starts = %v (history modes %v), want one fresh start", recording.budgets, recording.modes)
 	}
-	if got := recording.budgets[0]; got <= 0 || got > interfaceTransitionStepLimit {
-		t.Fatalf("fresh target start budget = %v, want the step budget %v", got, interfaceTransitionStepLimit)
+	if got := recording.budgets[0]; got < ports.ChatStartLimit-5*time.Second || got > ports.ChatStartLimit {
+		t.Fatalf("fresh target start budget = %v, want the Chat startup budget %v", got, ports.ChatStartLimit)
 	}
 }

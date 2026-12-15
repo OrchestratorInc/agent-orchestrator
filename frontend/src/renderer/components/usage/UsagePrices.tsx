@@ -5,7 +5,7 @@ import { useRestoreFocusOnClose } from "../../hooks/useRestoreFocusOnClose";
 import { useSaveUsagePrices, useUsagePrices, type UsagePriceOverride } from "../../hooks/useUsageReport";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
-import { CloseButton } from "../ui/close-button";
+
 import {
 	Dialog,
 	DialogClose,
@@ -118,10 +118,7 @@ export function UsagePricesDialog({
 				className={cn(settingsDialogContentClass, "w-[min(880px,calc(100vw-24px))]")}
 				onCloseAutoFocus={restoreFocusOnClose}
 			>
-				<DialogClose asChild>
-					<CloseButton floating disabled={busy} aria-label={t("common.close")} />
-				</DialogClose>
-				<div className={cn(settingsDialogHeaderClass, "border-b-0 pr-12")}>
+				<div className={cn(settingsDialogHeaderClass, "border-b-0")}>
 					<DialogTitle className="settings-dialog-title text-base">{t("usage.prices.title")}</DialogTitle>
 					<DialogDescription className="text-control leading-5 text-settings-muted">{t("usage.prices.description")}</DialogDescription>
 				</div>
