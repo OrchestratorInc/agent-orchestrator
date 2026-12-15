@@ -485,10 +485,11 @@ func removeMovedConversation(dir string) error {
 }
 
 type receiveReceipt struct {
-	Prompt    string
-	SessionID domain.SessionID
-	Resumed   bool
-	Completed map[string]string
+	Prompt     string
+	ChatPrompt string `json:",omitempty"`
+	SessionID  domain.SessionID
+	Resumed    bool
+	Completed  map[string]string
 }
 
 // ReceiveEffect records a warning or success so a retry skips completed work.
@@ -526,7 +527,10 @@ func (m *Manager) ConfirmReceive(ctx context.Context, t domain.SessionTransfer, 
 		if resumed && rec.Harness == domain.HarnessClaudeCode && (receipt.Prompt == "" || !m.confirmClaudeResume(ctx, rec, receipt.Prompt)) {
 			return false, nil, ErrTransferUnconfirmed
 		}
-		receipt = receiveReceipt{SessionID: rec.ID, Resumed: resumed, Completed: make(map[string]string)}
+		receipt.SessionID, receipt.Resumed, receipt.Prompt = rec.ID, resumed, ""
+		if !resumed {
+			receipt.ChatPrompt = ""
+		}
 		if err := writeFileAtomic(path, receipt); err != nil {
 			return false, nil, err
 		}
@@ -535,6 +539,15 @@ func (m *Manager) ConfirmReceive(ctx context.Context, t domain.SessionTransfer, 
 	}
 	if receipt.Completed == nil {
 		receipt.Completed = make(map[string]string)
+	}
+	if receipt.ChatPrompt != "" {
+		effects = append(effects, ReceiveEffect{Key: "move-note", Apply: func(bool) string {
+			if err := m.SendWithClientMessageID(ctx, rec.ID, receipt.ChatPrompt, "transfer:"+t.TransferID); err != nil {
+				return fmt.Sprintf("Could not deliver the move note: %v", err)
+			}
+			receipt.ChatPrompt = ""
+			return ""
+		}})
 	}
 	var warnings []string
 	for _, effect := range effects {
@@ -877,7 +890,13 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return domain.SessionRecord{}, err
 		}
-		if err := writeFileAtomic(path, receiveReceipt{Prompt: prompt}); err != nil {
+		receipt := receiveReceipt{Prompt: prompt}
+		if t.Native != nil && t.Harness == domain.HarnessCodex && t.Mode == domain.SessionModeChat {
+			// A launch prompt becomes a checkpoint before Codex can include it in Chat history.
+			receipt = receiveReceipt{ChatPrompt: prompt}
+			prompt = ""
+		}
+		if err := writeFileAtomic(path, receipt); err != nil {
 			return domain.SessionRecord{}, err
 		}
 	}
