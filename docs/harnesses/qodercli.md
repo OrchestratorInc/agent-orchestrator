@@ -91,16 +91,15 @@ daemon environment:
 
 ## Restore
 
-The native session id is captured from hooks, with the UUID AO pinned at launch
-as the fallback:
+AO resumes the native session UUID captured by a hook:
 
 ```bash
 qodercli --resume <session-uuid> --settings <path>
 ```
 
-Only a real UUID is resumed: a non-UUID argument would be read as an index into
-Qoder CLI's recent-session list and attach the pane to an unrelated
-conversation. AO also never moves a running session between binaries — a
+Without a captured UUID, AO follows its fresh-launch path. A forced fresh launch
+gets a new native UUID, as does a fresh launch whose initial UUID is already in
+use. AO also never moves a running session between binaries — a
 mid-session upgrade cannot be proven through this CLI's surface, so terminal
 version refresh is not claimed.
 

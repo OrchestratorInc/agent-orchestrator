@@ -25,6 +25,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -63,6 +64,7 @@ var _ ports.Agent = (*Plugin)(nil)
 var _ ports.AgentAuthChecker = (*Plugin)(nil)
 var _ ports.AgentBinaryResolver = (*Plugin)(nil)
 var _ ports.AgentBinaryResolutionInvalidator = (*Plugin)(nil)
+var _ ports.AgentFreshNativeSessionIDProvider = (*Plugin)(nil)
 var _ ports.AgentTerminalVersionRefresher = (*Plugin)(nil)
 
 // Manifest returns the adapter's static self-description.
@@ -116,9 +118,8 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 //	         [--model <m>] [--append-system-prompt-file <f> | --append-system-prompt <t>]
 //	         --settings <path> [-i <task>]
 //
-// --session-id pins the native UUID so GetRestoreCommand can rebuild
-// `qodercli --resume <uuid>` later. AO's "default" permission mode emits no
-// flag, leaving the starting mode to the user's own Qoder CLI config.
+// Hooks capture the native UUID pinned by --session-id for restore. AO's
+// "default" permission mode leaves the choice to the user's Qoder CLI config.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -129,7 +130,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		return nil, err
 	}
 
-	nativeID, err := launchSessionUUID(cfg)
+	nativeID, err := p.freshLaunchNativeSessionID(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -174,10 +175,8 @@ func (p *Plugin) GetPromptDeliveryStrategy(ctx context.Context, _ ports.LaunchCo
 }
 
 // GetRestoreCommand rebuilds the argv that continues an existing Qoder CLI
-// session: `qodercli [flags] --settings <path> --resume <id>`. It prefers the
-// hook-captured native session id and falls back to the deterministic UUID AO
-// pinned at launch. ok is false when neither is usable, so the caller starts a
-// fresh conversation instead.
+// session: `qodercli [flags] --settings <path> --resume <id>`. ok is false
+// when hooks did not capture a usable native session id.
 //
 // --session-id is never combined with --resume: Qoder CLI rejects that pairing
 // unless --fork-session is also passed.
@@ -186,14 +185,11 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, err
 	}
 
-	agentSessionID := strings.TrimSpace(cfg.Session.Metadata[ports.MetadataKeyAgentSessionID])
-	if !isUUID(agentSessionID) && cfg.Session.ID != "" {
-		agentSessionID = SessionUUID(cfg.Session.ID)
-	}
+	agentSessionID, parseErr := uuid.Parse(strings.TrimSpace(cfg.Session.Metadata[ports.MetadataKeyAgentSessionID]))
 	// A non-UUID resume argument is read as an index into the recent-session
 	// list ("--resume 1" means the most recent session), which would attach this
 	// pane to an unrelated conversation. Only ever resume a real UUID.
-	if !isUUID(agentSessionID) {
+	if parseErr != nil {
 		return nil, false, nil
 	}
 
@@ -214,7 +210,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if err != nil {
 		return nil, false, err
 	}
-	cmd = append(cmd, "--settings", settings, "--resume", agentSessionID)
+	cmd = append(cmd, "--settings", settings, "--resume", agentSessionID.String())
 
 	// cfg.Prompt is deliberately not put on the resume command line: the TUI
 	// resolves --resume asynchronously, so a command-line turn can be submitted
@@ -238,33 +234,81 @@ func (p *Plugin) SessionInfo(ctx context.Context, session ports.SessionRef) (por
 // surface, so a mid-session upgrade could not be proven to have happened.
 func (p *Plugin) SupportsTerminalVersionRefresh() bool { return false }
 
-// launchSessionUUID resolves the native UUID a fresh launch pins: the id AO
-// supplied when it reserved one, otherwise the deterministic id derived from the
-// AO session.
-func launchSessionUUID(cfg ports.LaunchConfig) (string, error) {
-	if native := strings.TrimSpace(cfg.NativeSessionID); native != "" {
-		parsed, err := uuid.Parse(native)
+func (p *Plugin) NewNativeSessionID() string { return uuid.NewString() }
+
+func (p *Plugin) freshLaunchNativeSessionID(ctx context.Context, cfg ports.LaunchConfig) (string, error) {
+	nativeID := strings.TrimSpace(cfg.NativeSessionID)
+	explicit := nativeID != ""
+	if explicit {
+		parsed, err := uuid.Parse(nativeID)
 		if err != nil {
 			return "", fmt.Errorf("qodercli: invalid native session id: %w", err)
 		}
-		return parsed.String(), nil
+		nativeID = parsed.String()
+	} else if cfg.SessionID != "" {
+		nativeID = SessionUUID(cfg.SessionID)
+	} else {
+		return "", nil
 	}
-	if cfg.SessionID != "" {
-		return SessionUUID(cfg.SessionID), nil
+
+	inUse, err := nativeSessionIDInUse(ctx, cfg, nativeID)
+	if err != nil {
+		return "", err
 	}
-	return "", nil
+	if !inUse {
+		return nativeID, nil
+	}
+	if explicit {
+		return "", fmt.Errorf("qodercli: native session id %s is already in use", nativeID)
+	}
+	return p.NewNativeSessionID(), nil
 }
 
-// SessionUUID maps an AO session id onto the native Qoder CLI session UUID used
-// by --session-id and --resume.
+// SessionUUID maps an AO session id onto its initial native Qoder CLI UUID.
 func SessionUUID(aoSessionID string) string {
 	return uuid.NewSHA1(qodercliSessionNamespace, []byte(aoSessionID)).String()
 }
 
-func isUUID(value string) bool {
-	trimmed := strings.TrimSpace(value)
-	_, err := uuid.Parse(trimmed)
-	return err == nil && trimmed != ""
+func nativeSessionIDInUse(ctx context.Context, cfg ports.LaunchConfig, id string) (bool, error) {
+	configDir, configured := cfg.Env["QODER_CONFIG_DIR"]
+	if !configured {
+		configDir = os.Getenv("QODER_CONFIG_DIR")
+	}
+	if configDir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return false, fmt.Errorf("qodercli: resolve user config directory: %w", err)
+		}
+		configDir = filepath.Join(home, ".qoder")
+	} else if !filepath.IsAbs(configDir) {
+		configDir = filepath.Join(cfg.WorkspacePath, configDir)
+	}
+
+	projectsDir := filepath.Join(configDir, "projects")
+	projects, err := os.ReadDir(projectsDir)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("qodercli: inspect native session directory: %w", err)
+	}
+	for _, project := range projects {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if !project.IsDir() {
+			continue
+		}
+		sessionPath := filepath.Join(projectsDir, project.Name(), id)
+		for _, path := range []string{sessionPath + ".jsonl", sessionPath} {
+			if _, err := os.Lstat(path); err == nil {
+				return true, nil
+			} else if !os.IsNotExist(err) {
+				return false, fmt.Errorf("qodercli: inspect native session id %s: %w", id, err)
+			}
+		}
+	}
+	return false, nil
 }
 
 // appendPermissionFlag maps AO's permission modes onto Qoder CLI's

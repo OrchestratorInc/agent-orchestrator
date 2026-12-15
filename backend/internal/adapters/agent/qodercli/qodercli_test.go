@@ -9,14 +9,20 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-func newTestPlugin() *Plugin { return &Plugin{resolvedBinary: "/opt/qodercli"} }
+func newTestPlugin(t *testing.T) *Plugin {
+	t.Helper()
+	t.Setenv("QODER_CONFIG_DIR", t.TempDir())
+	return &Plugin{resolvedBinary: "/opt/qodercli"}
+}
 
 func TestLaunchCommand(t *testing.T) {
-	p := newTestPlugin()
+	p := newTestPlugin(t)
 	dataDir := t.TempDir()
 	workspace := t.TempDir()
 
@@ -47,7 +53,7 @@ func TestLaunchCommand(t *testing.T) {
 }
 
 func TestLaunchCommandDefaultEmitsNoPermissionFlag(t *testing.T) {
-	cmd, err := newTestPlugin().GetLaunchCommand(context.Background(), ports.LaunchConfig{
+	cmd, err := newTestPlugin(t).GetLaunchCommand(context.Background(), ports.LaunchConfig{
 		SessionID: "s1",
 		DataDir:   t.TempDir(),
 	})
@@ -61,7 +67,7 @@ func TestLaunchCommandDefaultEmitsNoPermissionFlag(t *testing.T) {
 
 func TestLaunchUsesReservedNativeSessionID(t *testing.T) {
 	reserved := "8f14e45f-6b3c-4a1e-9d1f-2a7c9b4d5e60"
-	cmd, err := newTestPlugin().GetLaunchCommand(context.Background(), ports.LaunchConfig{
+	cmd, err := newTestPlugin(t).GetLaunchCommand(context.Background(), ports.LaunchConfig{
 		SessionID:       "s1",
 		NativeSessionID: reserved,
 		DataDir:         t.TempDir(),
@@ -74,8 +80,39 @@ func TestLaunchUsesReservedNativeSessionID(t *testing.T) {
 	}
 }
 
+func TestFreshLaunchAvoidsExistingNativeSessionID(t *testing.T) {
+	p := newTestPlugin(t)
+	cfg := ports.LaunchConfig{SessionID: "ao-reused", DataDir: t.TempDir()}
+	profile := t.TempDir()
+	cfg.Env = map[string]string{"QODER_CONFIG_DIR": profile}
+	previousID := SessionUUID(cfg.SessionID)
+	project := filepath.Join(profile, "projects", "prior-workspace")
+	if err := os.MkdirAll(project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, previousID+".jsonl"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd, err := p.GetLaunchCommand(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cmd) < 3 || cmd[1] != "--session-id" || cmd[2] == previousID {
+		t.Fatalf("expected a fresh session id, got %v", cmd)
+	}
+	if id, err := uuid.Parse(cmd[2]); err != nil || id.Version() != 4 {
+		t.Fatalf("fresh session id = %q, want a random UUID", cmd[2])
+	}
+
+	cfg.NativeSessionID = previousID
+	if _, err := p.GetLaunchCommand(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "already in use") {
+		t.Fatalf("launch with a used reserved id returned %v", err)
+	}
+}
+
 func TestLaunchRejectsMalformedReservedNativeSessionID(t *testing.T) {
-	_, err := newTestPlugin().GetLaunchCommand(context.Background(), ports.LaunchConfig{
+	_, err := newTestPlugin(t).GetLaunchCommand(context.Background(), ports.LaunchConfig{
 		SessionID:       "s1",
 		NativeSessionID: "not-a-uuid",
 	})
@@ -85,7 +122,7 @@ func TestLaunchRejectsMalformedReservedNativeSessionID(t *testing.T) {
 }
 
 func TestToolFlagsAreOnePerRule(t *testing.T) {
-	cmd, err := newTestPlugin().GetLaunchCommand(context.Background(), ports.LaunchConfig{
+	cmd, err := newTestPlugin(t).GetLaunchCommand(context.Background(), ports.LaunchConfig{
 		SessionID:       "s1",
 		DataDir:         t.TempDir(),
 		AllowedTools:    []string{"Read", "Grep"},
@@ -105,7 +142,7 @@ func TestSystemPromptFilePreferredOverInline(t *testing.T) {
 	if err := os.WriteFile(promptFile, []byte("role"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd, err := newTestPlugin().GetLaunchCommand(context.Background(), ports.LaunchConfig{
+	cmd, err := newTestPlugin(t).GetLaunchCommand(context.Background(), ports.LaunchConfig{
 		SessionID:        "s1",
 		DataDir:          t.TempDir(),
 		SystemPrompt:     "inline role",
@@ -123,7 +160,7 @@ func TestSystemPromptFilePreferredOverInline(t *testing.T) {
 }
 
 func TestRestoreCommandResumesExactNativeID(t *testing.T) {
-	p := newTestPlugin()
+	p := newTestPlugin(t)
 	nativeID := SessionUUID("ao-session-9")
 	cmd, ok, err := p.GetRestoreCommand(context.Background(), ports.RestoreConfig{
 		DataDir: t.TempDir(),
@@ -146,37 +183,18 @@ func TestRestoreCommandResumesExactNativeID(t *testing.T) {
 	}
 }
 
-func TestRestoreFallsBackToDerivedUUID(t *testing.T) {
-	cmd, ok, err := newTestPlugin().GetRestoreCommand(context.Background(), ports.RestoreConfig{
-		DataDir: t.TempDir(),
-		Session: ports.SessionRef{ID: "ao-session-2", WorkspacePath: t.TempDir()},
-	})
-	if err != nil || !ok {
-		t.Fatalf("ok = %v, err = %v", ok, err)
-	}
-	if !containsPair(cmd, "--resume", SessionUUID("ao-session-2")) {
-		t.Fatalf("restore did not fall back to the derived id: %#v", cmd)
-	}
-}
-
-func TestRestoreFallsBackWhenMetadataIsNotUUID(t *testing.T) {
-	cmd, ok, err := newTestPlugin().GetRestoreCommand(context.Background(), ports.RestoreConfig{
-		Session: ports.SessionRef{
-			ID:       "ao-session-3",
-			Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "1"},
-		},
-	})
-	if err != nil || !ok || !containsPair(cmd, "--resume", SessionUUID("ao-session-3")) {
-		t.Fatalf("restore should use derived UUID, got %v, %v, %v", cmd, ok, err)
-	}
-}
-
-func TestRestoreRefusesNonUUIDWithoutSessionID(t *testing.T) {
-	cmd, ok, err := newTestPlugin().GetRestoreCommand(context.Background(), ports.RestoreConfig{
-		Session: ports.SessionRef{Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "1"}},
-	})
-	if err != nil || ok || len(cmd) != 0 {
-		t.Fatalf("restore without a usable ID = %v, %v, %v", cmd, ok, err)
+func TestRestoreRequiresCapturedUUID(t *testing.T) {
+	p := newTestPlugin(t)
+	for _, captured := range []string{"", "1"} {
+		cmd, ok, err := p.GetRestoreCommand(t.Context(), ports.RestoreConfig{
+			Session: ports.SessionRef{
+				ID:       "ao-session-2",
+				Metadata: map[string]string{ports.MetadataKeyAgentSessionID: captured},
+			},
+		})
+		if err != nil || ok || len(cmd) != 0 {
+			t.Errorf("restore with captured ID %q = %v, %v, %v", captured, cmd, ok, err)
+		}
 	}
 }
 
@@ -263,7 +281,7 @@ func TestSessionUUIDIsStableAndDistinct(t *testing.T) {
 	if SessionUUID("abc") == SessionUUID("abd") {
 		t.Fatal("distinct sessions must not share a native id")
 	}
-	if !isUUID(first) {
+	if _, err := uuid.Parse(first); err != nil {
 		t.Fatal("derived id must be a UUID")
 	}
 }
@@ -277,7 +295,7 @@ func TestActivityMarksElicitationFormAsWaitingForInput(t *testing.T) {
 }
 
 func TestRestoreIsNotVersionRefreshCapable(t *testing.T) {
-	if newTestPlugin().SupportsTerminalVersionRefresh() {
+	if newTestPlugin(t).SupportsTerminalVersionRefresh() {
 		t.Fatal("qodercli must not claim unattended terminal version refresh")
 	}
 }
