@@ -14,7 +14,7 @@ import { fontScaleCap, iconSize, radius, space, touchTarget, type } from "../tok
 import { mediaDetails, photoBox, rememberedMediaSize, rememberMediaSize, type MediaRef } from "./mediaModel";
 import { useRenderSource } from "./RenderFrame";
 
-/** A video row is never wider than this, so it stays a row and not a banner on a tablet. */
+/** A video row is as wide as its title needs, and never wider than this, so it stays a row and not a banner on a tablet. */
 const VIDEO_CARD_MAX_WIDTH = 480;
 /** The row's 16:9 thumbnail: a still from the video is not available, so it marks the row as one. */
 const VIDEO_THUMB = { width: 96, height: 54 };
@@ -91,7 +91,7 @@ function VideoCard({ media, rowWidth }: { media: MediaRef; rowWidth: number }) {
 	const { currentHostId } = useApp();
 	const { available } = useRenderSource(media.path);
 	if (!available) return <MediaFallback media={media} />;
-	const width = Math.min(Math.floor(rowWidth), VIDEO_CARD_MAX_WIDTH);
+	const maxWidth = Math.min(Math.floor(rowWidth), VIDEO_CARD_MAX_WIDTH);
 	const details = mediaDetails(media);
 	return <Pressable
 		accessibilityRole="button"
@@ -102,7 +102,7 @@ function VideoCard({ media, rowWidth }: { media: MediaRef; rowWidth: number }) {
 			router.push({ pathname: "/media", params: { path: media.path, title: media.title, details, hostId: currentHostId ?? undefined } });
 		}}
 		android_ripple={feedback.android_ripple}
-		style={({ pressed }) => [styles.videoCard, { width }, pressed && feedback.pressed]}
+		style={({ pressed }) => [styles.videoCard, { maxWidth }, pressed && feedback.pressed]}
 	>
 		<View style={styles.videoThumb}>
 			<View style={styles.playButton}>
@@ -142,11 +142,11 @@ function MediaFallback({ media, onRetry }: { media: MediaRef; onRetry?: () => vo
 const makeStyles = (t: Theme) => StyleSheet.create({
 	figure: { alignSelf: "flex-start", marginVertical: space.xs, maxWidth: "100%" },
 	photo: { overflow: "hidden", borderRadius: radius.md, borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderSubtle, backgroundColor: t.bgSubtle },
-	videoCard: { flexDirection: "row", alignItems: "center", gap: space.md, padding: space.sm, overflow: "hidden", borderRadius: radius.md, borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderSubtle, backgroundColor: t.bgElevated },
+	videoCard: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: space.md, padding: space.xs, paddingRight: space.lg, overflow: "hidden", borderRadius: radius.md, borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderSubtle, backgroundColor: t.bgElevated },
 	videoThumb: { ...VIDEO_THUMB, alignItems: "center", justifyContent: "center", borderRadius: radius.sm, borderCurve: "continuous", backgroundColor: ON_VIDEO.backdrop },
 	playButton: { width: iconSize.xxl, height: iconSize.xxl, borderRadius: iconSize.xxl / 2, alignItems: "center", justifyContent: "center", backgroundColor: ON_VIDEO.button },
 	playGlyph: { marginLeft: 2 },
-	videoText: { flex: 1, minWidth: 0, gap: space.hair },
+	videoText: { flexShrink: 1, minWidth: 0, gap: space.hair },
 	videoTitle: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
 	videoDetails: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight },
 	caption: { fontFamily: "DMSans_400Regular", marginTop: space.xs, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
