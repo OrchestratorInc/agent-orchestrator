@@ -885,6 +885,7 @@ func (w *Workspace) populatedSubmodules(ctx context.Context, movedPath string) (
 	type dir struct {
 		abs     string
 		display string
+		gitdir  string
 	}
 	queue := []dir{{abs: movedPath}}
 	seen := make(map[string]struct{})
@@ -897,16 +898,34 @@ func (w *Workspace) populatedSubmodules(ctx context.Context, movedPath string) (
 			continue
 		}
 		seen[clean] = struct{}{}
+		var paths []string
+		seenPaths := make(map[string]struct{})
 		gitmodules := filepath.Join(current.abs, ".gitmodules")
 		if _, err := os.Stat(gitmodules); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
+			if !errors.Is(err, os.ErrNotExist) {
+				return nil, errors.Errorf("gitworktree: inspect %q: %w", gitmodules, err)
 			}
-			return nil, errors.Errorf("gitworktree: inspect %q: %w", gitmodules, err)
+		} else {
+			declared, err := w.submodulePaths(ctx, gitmodules)
+			if err != nil {
+				return nil, err
+			}
+			for _, p := range declared {
+				if _, ok := seenPaths[p]; !ok {
+					seenPaths[p] = struct{}{}
+					paths = append(paths, p)
+				}
+			}
 		}
-		paths, err := w.submodulePaths(ctx, gitmodules)
+		gitlinks, err := w.gitlinkPaths(ctx, current.abs, current.gitdir)
 		if err != nil {
 			return nil, err
+		}
+		for _, p := range gitlinks {
+			if _, ok := seenPaths[p]; !ok {
+				seenPaths[p] = struct{}{}
+				paths = append(paths, p)
+			}
 		}
 		for _, subPath := range paths {
 			worktree := filepath.Join(current.abs, filepath.FromSlash(subPath))
@@ -930,10 +949,36 @@ func (w *Workspace) populatedSubmodules(ctx context.Context, movedPath string) (
 				path:        subPath,
 				gitdir:      gitdir,
 			})
-			queue = append(queue, dir{abs: worktree, display: display})
+			queue = append(queue, dir{abs: worktree, display: display, gitdir: gitdir})
 		}
 	}
 	return submodules, nil
+}
+
+// gitlinkPaths lists mode 160000 gitlink paths in one repo's index using
+// NUL-delimited output so undeclared/embedded gitlinks are also discovered.
+func (w *Workspace) gitlinkPaths(ctx context.Context, worktree, gitdir string) ([]string, error) {
+	var out []byte
+	var err error
+	if gitdir == "" {
+		out, err = w.run(ctx, w.binary, "-C", worktree, "ls-files", "--stage", "-z")
+	} else {
+		out, err = w.run(ctx, w.binary, "--git-dir", gitdir, "--work-tree", worktree, "ls-files", "--stage", "-z")
+	}
+	if err != nil {
+		return nil, errors.Errorf("gitworktree: list gitlinks in %q: %w", worktree, err)
+	}
+	var paths []string
+	for _, record := range strings.Split(string(out), "\x00") {
+		if !strings.HasPrefix(record, "160000 ") {
+			continue
+		}
+		_, subPath, ok := strings.Cut(record, "\t")
+		if ok && subPath != "" {
+			paths = append(paths, subPath)
+		}
+	}
+	return paths, nil
 }
 
 // submodulePaths reads the submodule paths declared in one .gitmodules file.
@@ -1029,6 +1074,24 @@ func (w *Workspace) submodulesDirty(ctx context.Context, movedPath string, submo
 			return false, false
 		}
 		if strings.TrimSpace(string(out)) != "" {
+			return true, true
+		}
+
+		// Pruning deletes .git/worktrees/<id>/modules/<name> along with the
+		// submodule's object store, local branches, and stashes. Refuse when
+		// any commit is not reachable from a remote or when a stash exists.
+		unpushed, err := w.run(ctx, w.binary, "--git-dir", sm.gitdir, "--work-tree", worktree, "rev-list", "--all", "--not", "--remotes")
+		if err != nil {
+			return false, false
+		}
+		if strings.TrimSpace(string(unpushed)) != "" {
+			return true, true
+		}
+		stashes, err := w.run(ctx, w.binary, "--git-dir", sm.gitdir, "--work-tree", worktree, "for-each-ref", "refs/stash")
+		if err != nil {
+			return false, false
+		}
+		if strings.TrimSpace(string(stashes)) != "" {
 			return true, true
 		}
 
