@@ -2,11 +2,10 @@ package conpty
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/procmem"
 )
@@ -34,14 +33,14 @@ func (r *Runtime) RunningWorkloadCommands(ctx context.Context, handle ports.Runt
 	}
 	sess, err := r.resolveWithEvidence(ctx, handle.ID)
 	if err != nil {
-		return 0, fmt.Errorf("conpty: resolve runtime %q: %w", handle.ID, err)
+		return 0, errors.Errorf("conpty: resolve runtime %q: %w", handle.ID, err)
 	}
 	if sess == nil || sess.pid <= 0 || sess.launchID != ref.LaunchID {
 		return 0, errors.New("conpty: exact supervisor is not running")
 	}
 	processes, err := r.processTable(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("conpty: read process table: %w", err)
+		return 0, errors.Errorf("conpty: read process table: %w", err)
 	}
 	return countWorkloadCommands(processes, sess.pid)
 }

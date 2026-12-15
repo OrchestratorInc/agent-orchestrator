@@ -1,10 +1,11 @@
 import { cloudCpFetch } from "./cloud-cp/renderer-client";
 
 // The desktop proxy strips host tokens from these responses; they stay in the main process.
-export type AccountRemoteHost = { hostId: string; label: string; url: string };
+export type AccountRemoteHost = { hostId: string; label: string; url: string; cloudSessions?: boolean };
 
 /** AO Cloud refused a host sync, with the HTTP status it answered. */
 export class AccountHostSyncError extends Error {
+	readonly code: string = "ACCOUNT_HOST_SYNC_ERROR";
 	constructor(message: string, readonly status: number) {
 		super(message);
 	}
@@ -45,6 +46,10 @@ export async function saveAccountRemoteHost(baseUrl: string, host: Omit<AccountR
 	await request(baseUrl, "PUT", `/${encodeURIComponent(host.hostId)}`, {
 		label: host.label, url: host.url, token: host.token, hostKey: host.hostKey || undefined,
 	}, null);
+}
+
+export async function setAccountHostCloudSessions(baseUrl: string, hostId: string, on: boolean): Promise<void> {
+	await request(baseUrl, "PUT", `/${encodeURIComponent(hostId)}/cloud-sessions`, { on }, null);
 }
 
 export async function deleteAccountRemoteHost(baseUrl: string, hostId: string): Promise<void> {

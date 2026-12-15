@@ -3,10 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -15,7 +14,7 @@ func (s *Store) RecordSessionCreatedBy(ctx context.Context, id domain.SessionID,
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.RecordSessionCreatedBy(ctx, gen.RecordSessionCreatedByParams{SessionID: string(id), CreatedBy: string(createdBy)}); err != nil {
-		return fmt.Errorf("record created_by for session %s: %w", id, err)
+		return errors.Errorf("record created_by for session %s: %w", id, err)
 	}
 	return nil
 }
@@ -25,7 +24,7 @@ func (s *Store) IncrementSessionWaitingInputCount(ctx context.Context, id domain
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.IncrementSessionWaitingInputCount(ctx, string(id)); err != nil {
-		return fmt.Errorf("count waiting input for session %s: %w", id, err)
+		return errors.Errorf("count waiting input for session %s: %w", id, err)
 	}
 	return nil
 }
@@ -38,7 +37,7 @@ func (s *Store) GetSessionTelemetry(ctx context.Context, id domain.SessionID) (d
 		return domain.SessionTelemetryFacts{}, nil
 	}
 	if err != nil {
-		return domain.SessionTelemetryFacts{}, fmt.Errorf("get telemetry facts for session %s: %w", id, err)
+		return domain.SessionTelemetryFacts{}, errors.Errorf("get telemetry facts for session %s: %w", id, err)
 	}
 	return domain.SessionTelemetryFacts{CreatedBy: domain.SessionCreator(row.CreatedBy), WaitingInputCount: row.WaitingInputCount}, nil
 }
@@ -55,7 +54,7 @@ func (s *Store) ClaimSessionEndTelemetry(ctx context.Context, id domain.SessionI
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("claim end telemetry for session %s: %w", id, err)
+		return false, errors.Errorf("claim end telemetry for session %s: %w", id, err)
 	}
 	return true, nil
 }

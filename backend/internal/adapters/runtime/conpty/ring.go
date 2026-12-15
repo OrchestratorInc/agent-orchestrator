@@ -9,42 +9,45 @@ import (
 // MaxOutputLines is the rolling line-buffer cap, matching MAX_OUTPUT_LINES in pty-host.ts.
 const MaxOutputLines = 1000
 
-// Full-screen TUIs repaint with cursor moves and carriage returns, so their
-// output never reaches a newline and piles up in the partial line. Past
-// partialTrimBytes everything before the latest full-screen clear is dropped:
-// replay paints the same screen without it. maxPartialBytes is the hard cap for
-// programs that never clear; it keeps the newest half, cut at an escape so
-// replay does not start inside a sequence. Modes negotiated in the dropped
-// part are re-sent by modeTracker.Restore on attach.
-const (
-	partialTrimBytes = 64 << 10
-	maxPartialBytes  = 4 << 20
-)
+// MaxOutputBytes caps the bytes a Ring keeps, whatever its line cap.
+const MaxOutputBytes = 1 << 20
 
-// screenClears end everything drawn before them: erase display and full reset.
+// partialKeepCap is the largest partialLine buffer kept for reuse after a newline.
+const partialKeepCap = 64 << 10
+
+const partialTrimBytes = partialKeepCap
+
 var screenClears = [][]byte{[]byte("\x1b[2J"), []byte("\x1bc")}
 
 // Ring is a bounded rolling buffer of terminal output lines, ANSI codes preserved.
 // It mirrors the appendOutput state machine from pty-host.ts.
 // Concurrent Append and Snapshot/Tail calls are safe.
 type Ring struct {
-	mu    sync.Mutex
-	lines []string // each entry is "line\n" (or bare text on FlushPartial)
-	// partial is the in-progress line. It grows by append, so a stream with no
-	// newline costs O(bytes) instead of re-copying the whole line per chunk.
-	partial []byte
-	// lastClear is the offset in partial of the newest screen clear, or -1.
-	lastClear int
+	mu          sync.Mutex
+	lines       []string // each entry is "line\n" (or bare text on FlushPartial)
+	size        int
+	maxLines    int
+	partialLine []byte // appended in place; only its last MaxOutputBytes count
+	lastClear   int
 }
 
 // NewRing returns an empty Ring.
 func NewRing() *Ring {
-	return &Ring{lastClear: -1}
+	return NewRingOfLines(MaxOutputLines)
 }
 
-// Append mirrors appendOutput from pty-host.ts: prepend the current partial
-// line, split on newlines, store completed lines with "\n" re-appended, keep
-// the remainder as the new partial line, then trim to MaxOutputLines.
+// NewRingOfLines returns an empty Ring that keeps up to maxLines lines, or
+// MaxOutputLines when maxLines is not positive.
+func NewRingOfLines(maxLines int) *Ring {
+	if maxLines <= 0 {
+		maxLines = MaxOutputLines
+	}
+	return &Ring{maxLines: maxLines}
+}
+
+// Append mirrors appendOutput from pty-host.ts: prepend the current partialLine,
+// split on newlines, store completed lines with "\n" re-appended, keep the last
+// element as the new partialLine, then trim to the line cap and MaxOutputBytes.
 func (r *Ring) Append(raw []byte) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -54,45 +57,74 @@ func (r *Ring) Append(raw []byte) {
 		if i < 0 {
 			break
 		}
-		r.lines = append(r.lines, string(r.partial)+string(raw[:i+1]))
-		r.partial, r.lastClear = r.partial[:0], -1
+		r.pushLocked(raw[:i+1])
 		raw = raw[i+1:]
 	}
-	if len(raw) > 0 {
-		// Rescan a few bytes before the new data so a clear split across
-		// chunks is still found.
-		from := max(0, len(r.partial)-3)
-		r.partial = append(r.partial, raw...)
-		for _, clear := range screenClears {
-			if j := bytes.LastIndex(r.partial[from:], clear); j >= 0 && from+j > r.lastClear {
-				r.lastClear = from + j
-			}
-		}
-		r.trimPartial()
+	r.appendPartialLocked(raw)
+	r.trimLocked()
+}
+
+func (r *Ring) appendPartialLocked(raw []byte) {
+	if len(raw) == 0 {
+		return
 	}
-	if len(r.lines) > MaxOutputLines {
-		// ponytail: slice off the head; ceiling: O(n) copy on every trim cycle.
-		// Upgrade path: circular buffer if trim rate is very high.
-		r.lines = r.lines[len(r.lines)-MaxOutputLines:]
+	from := max(0, len(r.partialLine)-3)
+	r.partialLine = append(r.partialLine, raw...)
+	for _, clear := range screenClears {
+		if at := bytes.LastIndex(r.partialLine[from:], clear); at >= 0 {
+			// Offset plus one, so the zero value means no clear.
+			r.lastClear = max(r.lastClear, from+at+1)
+		}
+	}
+	if len(r.partialLine) > partialTrimBytes && r.lastClear > 1 {
+		r.partialLine = append(r.partialLine[:0], r.partialLine[r.lastClear-1:]...)
+		r.lastClear = 1
 	}
 }
 
-func (r *Ring) trimPartial() {
-	if len(r.partial) > partialTrimBytes && r.lastClear > 0 {
-		r.partial = append(r.partial[:0], r.partial[r.lastClear:]...)
+// pushLocked stores partialLine, ended by end, as a completed line.
+func (r *Ring) pushLocked(end []byte) {
+	partial := r.partialLocked()
+	var line strings.Builder
+	line.Grow(len(partial) + len(end))
+	line.Write(partial)
+	line.Write(end)
+	r.lines = append(r.lines, line.String())
+	r.size += line.Len()
+	r.lastClear = 0
+	if cap(r.partialLine) > partialKeepCap {
+		r.partialLine = nil
+	} else {
+		r.partialLine = r.partialLine[:0]
+	}
+}
+
+// partialLocked returns the part of partialLine the ring keeps.
+func (r *Ring) partialLocked() []byte {
+	if len(r.partialLine) > MaxOutputBytes {
+		return r.partialLine[len(r.partialLine)-MaxOutputBytes:]
+	}
+	return r.partialLine
+}
+
+func (r *Ring) trimLocked() {
+	// Compact only once the dropped head is as long as the kept part, so appends stay linear.
+	if len(r.partialLine) >= 2*MaxOutputBytes {
 		r.lastClear = 0
+		r.partialLine = append(r.partialLine[:0], r.partialLocked()...)
 	}
-	if len(r.partial) <= maxPartialBytes {
-		return
+	partial := len(r.partialLocked())
+	drop := 0
+	for drop < len(r.lines) && (len(r.lines)-drop > r.maxLines || r.size+partial > MaxOutputBytes) {
+		r.size -= len(r.lines[drop])
+		drop++
 	}
-	cut := len(r.partial) - maxPartialBytes/2
-	if esc := bytes.IndexByte(r.partial[cut:], 0x1b); esc >= 0 {
-		cut += esc
-	}
-	r.partial = append(r.partial[:0], r.partial[cut:]...)
-	r.lastClear = -1
-	for _, clear := range screenClears {
-		r.lastClear = max(r.lastClear, bytes.LastIndex(r.partial, clear))
+	if drop > 0 {
+		// Let the dropped strings be collected; the backing array outlives the slice head.
+		clear(r.lines[:drop])
+		// ponytail: slice off the head; ceiling: O(n) copy on every trim cycle.
+		// Upgrade path: circular buffer if trim rate is very high.
+		r.lines = r.lines[drop:]
 	}
 }
 
@@ -102,44 +134,41 @@ func (r *Ring) FlushPartial() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if len(r.partial) == 0 {
+	if len(r.partialLine) == 0 {
 		return
 	}
-	r.lines = append(r.lines, string(r.partial))
-	r.partial, r.lastClear = r.partial[:0], -1
+	r.pushLocked(nil)
+	r.trimLocked()
 }
 
 // Snapshot returns all stored lines concatenated as raw bytes for scrollback replay.
-// The in-progress partial line is NOT included (matches TS outputBuffer.join("")).
+// The in-progress partialLine is NOT included (matches TS outputBuffer.join("")).
 func (r *Ring) Snapshot() []byte {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	return []byte(strings.Join(r.lines, ""))
+	return r.joinLocked(nil)
 }
 
 // Replay returns the complete terminal byte stream retained for a newly
 // attached viewer, including the current non-newline-terminated fragment.
 // Full-screen TUIs commonly repaint with cursor-control sequences and carriage
-// returns instead of newlines, so excluding the partial line can otherwise replay an
+// returns instead of newlines, so excluding partialLine can otherwise replay an
 // empty screen even though the process has already drawn its UI.
 func (r *Ring) Replay() []byte {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	out := make([]byte, 0, r.linesBytes()+len(r.partial))
+	return r.joinLocked(r.partialLocked())
+}
+
+// joinLocked returns the stored lines followed by tail, in one allocation.
+func (r *Ring) joinLocked(tail []byte) []byte {
+	out := make([]byte, 0, r.size+len(tail))
 	for _, line := range r.lines {
 		out = append(out, line...)
 	}
-	return append(out, r.partial...)
-}
-
-func (r *Ring) linesBytes() int {
-	n := 0
-	for _, line := range r.lines {
-		n += len(line)
-	}
-	return n
+	return append(out, tail...)
 }
 
 // Tail returns the last n stored lines joined as a string.

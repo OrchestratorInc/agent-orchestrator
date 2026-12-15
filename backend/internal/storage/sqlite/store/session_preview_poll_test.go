@@ -10,7 +10,7 @@ import (
 
 // The preview poller runs every 250 ms, so its query returns only live
 // workers, with the five fields the poller reads.
-func TestListPreviewPollSessionsReadsLiveWorkersOnly(t *testing.T) {
+func TestListPreviewSessionsReadsLiveWorkersOnly(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)
 	seedProject(t, s, "mer")
@@ -32,16 +32,16 @@ func TestListPreviewPollSessionsReadsLiveWorkersOnly(t *testing.T) {
 		t.Fatalf("set preview = %v, %v", ok, err)
 	}
 
-	got, err := s.ListPreviewPollSessions(ctx)
+	got, err := s.ListPreviewSessions(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 1 || got[0].ID != worker.ID {
 		t.Fatalf("sessions = %+v, want only live worker %s", got, worker.ID)
 	}
-	meta := got[0].Metadata
-	if got[0].Kind != domain.KindWorker || meta.WorkspacePath != "/ws/worker" || meta.PreviewURL != previewURL || meta.PreviewRevision != worker.Metadata.PreviewRevision+1 {
+	row := got[0]
+	if got[0].Kind != domain.KindWorker || row.WorkspacePath != "/ws/worker" || row.PreviewURL != previewURL || row.PreviewRevision != worker.Metadata.PreviewRevision+1 {
 		t.Fatalf("worker = kind %q, workspace %q, preview %q rev %d; want worker, /ws/worker, %q rev %d",
-			got[0].Kind, meta.WorkspacePath, meta.PreviewURL, meta.PreviewRevision, previewURL, worker.Metadata.PreviewRevision+1)
+			got[0].Kind, row.WorkspacePath, row.PreviewURL, row.PreviewRevision, previewURL, worker.Metadata.PreviewRevision+1)
 	}
 }

@@ -411,14 +411,34 @@ describe("Linux package maintainer", () => {
 		const deb = makers.find((maker) => maker.name === "@electron-forge/maker-deb");
 		expect(deb?.config?.options?.maintainer).toBe(appPackage.author);
 	});
+
+	// package.json "description" becomes the Linux .desktop Comment= and the
+	// deb/rpm package description, which app menus show to users (#7834).
+	it("keeps the Linux menu description and category user-facing", () => {
+		expect(appPackage.description).toBeTruthy();
+		expect(appPackage.description).not.toMatch(/electron|typescript|frontend|rewrite/i);
+
+		const makers = config.makers as Array<{
+			name?: string;
+			config?: { options?: { categories?: string[] } };
+		}>;
+		for (const name of ["@electron-forge/maker-deb", "@electron-forge/maker-rpm"]) {
+			const maker = makers.find((candidate) => candidate.name === name);
+			expect(maker?.config?.options?.categories).toEqual(["Development"]);
+		}
+	});
 });
 
 describe("packaged authentication callback registration", () => {
-	it("declares ao-app in the macOS bundle and Linux package metadata", () => {
+	it("declares ao-app and ao in the macOS bundle and Linux package metadata", () => {
 		expect(config.packagerConfig?.protocols).toEqual([
 			{
 				name: "Orchestrator authentication callback",
 				schemes: ["ao-app"],
+			},
+			{
+				name: "Orchestrator session link",
+				schemes: ["ao"],
 			},
 		]);
 
@@ -433,6 +453,7 @@ describe("packaged authentication callback registration", () => {
 			const maker = makers.find((candidate) => candidate.name === name);
 			expect(maker?.config?.options?.mimeType).toEqual([
 				"x-scheme-handler/ao-app",
+				"x-scheme-handler/ao",
 			]);
 		}
 	});

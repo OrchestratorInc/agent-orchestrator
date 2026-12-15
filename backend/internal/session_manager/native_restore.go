@@ -2,12 +2,11 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 )
@@ -39,7 +38,7 @@ func (m *Manager) initializeNativeRestore(parent context.Context, original domai
 			}
 			output, err := rendered.GetStyledOutput(ctx, handle, 200)
 			if err != nil {
-				return fmt.Errorf("native restore terminal: %w", err)
+				return errors.Errorf("native restore terminal: %w", err)
 			}
 			ready, err := check(ctx, launchID, output)
 			if err != nil {
@@ -78,7 +77,7 @@ func (m *Manager) initializeNativeRestore(parent context.Context, original domai
 		return err
 	}
 	if outcome != sessionguard.Sent {
-		return fmt.Errorf("native resume input suppressed: %v", outcome)
+		return errors.Errorf("native resume input suppressed: %v", outcome)
 	}
 	if err := poll(plan.Restored); err != nil {
 		return err
@@ -123,7 +122,7 @@ func (m *Manager) rollbackNativeInitialization(ctx context.Context, original dom
 	}
 	destroyErr := m.runtime.Destroy(ctx, handle)
 	if destroyErr != nil {
-		destroyErr = fmt.Errorf("native restore cleanup: %w", destroyErr)
+		destroyErr = errors.Errorf("native restore cleanup: %w", destroyErr)
 	}
 	var rollbackErr error
 	if original.IsTerminated {
@@ -132,9 +131,58 @@ func (m *Manager) rollbackNativeInitialization(ctx context.Context, original dom
 		rollbackErr = m.recordAgentExited(ctx, rec)
 	}
 	if rollbackErr != nil {
-		rollbackErr = fmt.Errorf("native restore quarantine: %w", rollbackErr)
+		rollbackErr = errors.Errorf("native restore quarantine: %w", rollbackErr)
 	}
 	return errors.Join(destroyErr, rollbackErr)
+}
+
+// The handle remains unpublished and ordinary input remains fenced throughout
+// this proof. A failed witness destroys only this replacement runtime.
+func (m *Manager) verifyNativeRestore(ctx context.Context, verifier ports.NativeRestoreVerifier, cfg ports.RestoreConfig, generation string, handle ports.RuntimeHandle) error {
+	reader, ok := m.runtime.(ports.StyledTerminalOutputReader)
+	if !ok {
+		return errors.New("native restore requires a current rendered terminal")
+	}
+	wait := m.nativeRestoreProofWait
+	if wait <= 0 {
+		wait = 60 * time.Second
+	}
+	proofCtx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	for {
+		output, err := reader.GetStyledOutput(proofCtx, handle, 32)
+		if err != nil {
+			// A failed read of the replacement's screen is not evidence against
+			// it: retry like an unready composer until the proof deadline, and
+			// report the last read failure if the deadline ends the proof.
+			if proofCtx.Err() != nil {
+				return errors.Join(proofCtx.Err(), err)
+			}
+			if sleepErr := sleepContext(proofCtx, 250*time.Millisecond); sleepErr != nil {
+				return errors.Join(sleepErr, err)
+			}
+			continue
+		}
+		ready, err := verifier.VerifyNativeRestore(proofCtx, cfg, generation, output)
+		if err != nil {
+			return err
+		}
+		if ready {
+			// A receipt and retained viewport survive the child. Publish identity
+			// only while the exact replacement generation is still observable.
+			alive, err := m.exactLaunchAlive(proofCtx, handle, domain.SessionID(cfg.Session.ID), generation)
+			if err != nil {
+				return errors.Errorf("native restore process verification: %w", err)
+			}
+			if !alive {
+				return errors.New("native restore process exited before identity publication")
+			}
+			return nil
+		}
+		if err := sleepContext(proofCtx, 250*time.Millisecond); err != nil {
+			return err
+		}
+	}
 }
 
 // exactLaunchAlive reports whether the exact AO supervisor for launchID, and
@@ -172,7 +220,7 @@ func (m *Manager) waitForExactLaunch(ctx context.Context, handle ports.RuntimeHa
 		}
 		lastErr = nil
 		if probe.Liveness == ports.FencedUnknown {
-			lastErr = fmt.Errorf("launch ownership probe is unknown: %s", probe.Reason)
+			lastErr = errors.Errorf("launch ownership probe is unknown: %s", probe.Reason)
 		}
 		select {
 		case <-ctx.Done():

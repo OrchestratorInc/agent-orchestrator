@@ -17,7 +17,7 @@ describe("reviewer conversation parity", () => {
 	});
 
 	it("stages reviewer attachments against the worker session", () => {
-		expect(source).toContain('useMobileConversation(hostMatches ? config : null, hostMatches ? machine : "", workerSessionId, { reviewId, eventSessionId: workerSessionId }');
+		expect(source).toContain('useMobileConversation(hostMatches ? config : null, hostMatches ? machine : "", workerSessionId, { reviewId, eventSessionId: workerSessionId, waitForConnection }');
 		expect(source).not.toContain("sessionId || reviewId");
 		expect(source).toContain("attachmentsEnabled={Boolean(workerSessionId)}");
 		expect(source).toContain("const workerSessionId = sessionId.trim()");
@@ -39,6 +39,6 @@ describe("reviewer conversation parity", () => {
 		expect(source).toContain("restingInset={chatKeyboard.restingInset}");
 		expect(source).not.toContain("keyboardVerticalOffset={88}");
 		// The session's chat lays out under a clear bar; the reviewer's below its bar.
-		expect(readFileSync(new URL("./ChatSessionScreen.tsx", import.meta.url), "utf8")).toContain("const chatKeyboard = useChatKeyboard({ underHeader: CLEAR_HEADER });");
+		expect(readFileSync(new URL("./ChatSessionScreen.tsx", import.meta.url), "utf8")).toContain("const chatKeyboard = useChatKeyboard({ underHeader: CLEAR_HEADER, floating: true });");
 	});
 });

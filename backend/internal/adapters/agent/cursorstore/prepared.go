@@ -3,10 +3,11 @@ package cursorstore
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const preparationFile = ".ao-import.json"
