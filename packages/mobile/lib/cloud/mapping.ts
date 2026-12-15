@@ -113,7 +113,12 @@ export function cloudOrchestratorLink(session: CloudSession, projectName: string
 }
 
 export function cloudProjectInfo(project: CloudProject): ProjectInfo {
-	return { id: project.id, name: project.displayName, kind: project.standalone || !project.repositoryUrl ? "scratch" : "single_repo" };
+	return {
+		id: project.id,
+		name: project.displayName,
+		kind: project.standalone || !project.repositoryUrl ? "scratch" : "single_repo",
+		...(project.repositoryUrl ? { repo: project.repositoryUrl } : {}),
+	};
 }
 
 export type CloudEnvironment = {

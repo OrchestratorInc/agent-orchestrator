@@ -2,7 +2,7 @@
 // desktop's ProviderSwitchMarker reads it. Pure, so it is unit-testable.
 import { agentLabel } from "../../../product-ui/src/agents";
 import { effortLabel } from "../modelEffort";
-import { menuModelName } from "../spawnModel";
+import { menuModelName, newestClaudeFamilyModel } from "../spawnModel";
 import type { ActivityDetail } from "./types";
 
 export type ProviderSwitchSide = {
@@ -39,8 +39,8 @@ export function switchSideName(side: ProviderSwitchSide, models: readonly { id: 
 	if (!side.model) return agentLabel(side.harness);
 	const id = side.model.replace(/\[.*$/, "");
 	const label = models.find((entry) => entry.id === id)?.label
-		// Claude Code's "opus" is the newest model of that family.
-		?? (side.harness === "claude-code" ? models.find((entry) => entry.id.includes(`-${id}-`))?.label : undefined);
+		// Claude Code's "haiku" is the newest model of that family.
+		?? (side.harness === "claude-code" ? newestClaudeFamilyModel(models, id)?.label : undefined);
 	return menuModelName(label ?? id).replace(/\s*\b1M\b/g, "");
 }
 

@@ -2,7 +2,6 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import type { SessionProvisionStep } from "../../types/workspace";
-import { ErrorIdNote } from "../ErrorIdNote";
 import { Button } from "../ui/button";
 
 type StepStatus = SessionProvisionStep["status"] | "failed";
@@ -44,7 +43,6 @@ export function SessionStartup({
 	steps,
 	error,
 	errorDetail,
-	errorId,
 	agentName,
 	onRetry,
 	onOpenProjectSettings,
@@ -57,8 +55,6 @@ export function SessionStartup({
 	error?: string;
 	/** What the failed step printed (git's output for a failed checkout), shown as is under the error. */
 	errorDetail?: string;
-	/** The failed start's error ID, shown under its reason. */
-	errorId?: string;
 	agentName: string;
 	branch?: string;
 	namingBranch?: boolean;
@@ -114,7 +110,6 @@ export function SessionStartup({
 					) : null}
 					{error ? <p className="text-xs leading-snug text-muted-foreground">{error}</p> : null}
 					{errorDetail ? <StartupErrorDetail detail={errorDetail} /> : null}
-					<ErrorIdNote errorId={errorId} />
 					{onRetry || (defaultBranchUnresolved && onOpenProjectSettings) ? (
 						<div className="flex flex-wrap items-center gap-2">
 							{defaultBranchUnresolved && onOpenProjectSettings ? (

@@ -3,14 +3,13 @@ package session
 import (
 	"cmp"
 	"context"
-	"errors"
-	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
@@ -68,7 +67,7 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, wo
 		s.emitArtifactsRegistered(source, paths, known, files)
 	}
 	if err != nil {
-		return ArtifactRegistration{}, fmt.Errorf("list artifacts of %s: %w", id, err)
+		return ArtifactRegistration{}, errors.Errorf("list artifacts of %s: %w", id, err)
 	}
 	result := ArtifactRegistration{Registered: paths, OtherRootFiles: []string{}}
 	for _, file := range files {

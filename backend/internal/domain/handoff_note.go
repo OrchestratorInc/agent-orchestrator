@@ -56,6 +56,9 @@ type HandoffNoteInput struct {
 	Artifacts   []SessionArtifactFile
 	Turns       []HandoffTurn
 	Terminal    bool
+	// UnfinishedRequest is the request that hit the source agent's usage limit and
+	// went unanswered, so no turn holds it. See handoffnote.Input.
+	UnfinishedRequest string
 	// HistoryFiles point at the agent's own record for an agent whose answers
 	// AO did not record, because it reports no turns through hooks.
 	HistoryFiles []HandoffHistoryFile
@@ -154,7 +157,8 @@ func BuildHandoffNote(in HandoffNoteInput) string {
 		SessionTitle: in.SessionTitle, Project: in.Project, WorkspacePath: in.WorkspacePath, Branch: in.Branch,
 		At: in.At, OriginalTask: in.OriginalTask, ChangedFiles: in.ChangedFiles,
 		ArtifactDir: in.ArtifactDir, Artifacts: artifacts, Turns: turns, Terminal: in.Terminal,
-		HistoryFiles: history, Fork: fork, TerminalOutput: in.TerminalOutput, Inherited: in.Inherited,
+		UnfinishedRequest: in.UnfinishedRequest,
+		HistoryFiles:      history, Fork: fork, TerminalOutput: in.TerminalOutput, Inherited: in.Inherited,
 		FullHistory: fullHistory, MaxChars: handoffNoteMaxChars,
 		MovedFrom: in.MovedFrom, MovedWIP: in.MovedWIP, MovedWIPCommit: in.MovedWIPCommit, MovedWIPSHA: in.MovedWIPSHA, HomeDir: in.HomeDir, MaxBytes: in.MaxBytes,
 	})

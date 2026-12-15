@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
-
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // stableExecutable is the ao AO-owned commands run instead of this process's
@@ -18,8 +16,7 @@ var stableExecutable atomic.Pointer[string]
 
 // Executable returns the ao that sessions, hooks and terminals should run:
 // the link UseStableExecutable keeps, or else this process's executable.
-func Executable() (_ string, err error) {
-	defer func() { err = atPlace(errid.AgentlaunchExecutableResolveCauses, err) }()
+func Executable() (string, error) {
 	if link := stableExecutable.Load(); link != nil {
 		return *link, nil
 	}
@@ -31,8 +28,7 @@ func Executable() (_ string, err error) {
 // points that link at the current mount. Every start moves it, so sessions
 // started before a restart keep reaching the running app's ao. Anywhere else
 // Executable returns this process's own path.
-func UseStableExecutable(dataDir string, getenv func(string) string) (err error) {
-	defer func() { err = atPlace(errid.AgentlaunchStableExecutableSetupCauses, err) }()
+func UseStableExecutable(dataDir string, getenv func(string) string) error {
 	if getenv("AO_APPIMAGE") == "" {
 		stableExecutable.Store(nil)
 		return nil

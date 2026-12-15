@@ -90,7 +90,7 @@ describe("reviewer control integration", () => {
 	});
 
 	it("only offers open review comments with words to the worker", () => {
-		expect(comments).toContain("onSend={commentCanSend(comment) ? () => void sendOne(comment) : undefined}");
+		expect(comments).toContain("onSend={!readOnly && commentCanSend(comment) ? () => void sendOne(comment) : undefined}");
 		expect(comments).toContain('...(onSend && !sent ? [{ id: "send", label: "Send to agent"');
 	});
 

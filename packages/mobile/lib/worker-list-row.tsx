@@ -1,5 +1,5 @@
 import { useRouter } from "expo-router";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, BackHandler, Keyboard, StyleSheet, Text, TextInput, View } from "react-native";
 import type { DashboardSession } from "./api";
 import { canRestore } from "./sessionStatus";
@@ -28,8 +28,12 @@ import { useOpenPage } from "./pageNavigation";
 import { iconSize, space, type } from "./tokens";
 import { userFacingError } from "./connectionError";
 import { reviewRouteForPR } from "./reviewView";
+import { peopleViewer, useSessionPeople } from "./cloud/peopleStore";
+import { SessionPeopleStack } from "./cloud/SessionPeopleStack";
 import { isCloudHost } from "./cloud/mapping";
 import { MachineAvatar } from "./MachineIdentity";
+import { AppSymbol } from "./AppSymbol";
+import { sharedAccessLabel } from "./cloud/shared";
 import type { MachineAppearance } from "./machineAppearance";
 
 export const WorkerListRow = memo(
@@ -177,9 +181,15 @@ export const WorkerListRow = memo(
 	const openSession = useCallback(() => {
 		router.push({
 			pathname: "/session/[id]",
-			params: { id: session.id, projectId: session.projectId, hostId: sessionHostId(session) ?? hostId },
+			// One shared from another organization opens in that organization.
+			params: { id: session.id, projectId: session.projectId, hostId: sessionHostId(session) ?? hostId, ...(session.cloudShare ? { orgId: session.cloudShare.orgId } : {}) },
 		});
 	}, [router, session, hostId]);
+	const shared = Boolean(session.cloudShare);
+	// What a shared session lets this person do, as the desktop's access tag
+	// says it: "Can watch", "Can write", "· via {team}". Nothing on an ended
+	// one, which the desktop doesn't tag either.
+	const access = session.cloudShare && session.isTerminated !== true ? session.cloudShare : undefined;
 
 	const cloudRow = isCloudHost(sessionHostId(session) ?? hostId);
 	// The PR page reads the worker's own host: its machine's daemon, or Orchestrator Cloud.
@@ -196,6 +206,7 @@ export const WorkerListRow = memo(
 		stopped: !terminated && (session.status === "exited" || session.status === "errored"),
 		hasPr: Boolean(reviewRoute),
 		cloud: cloudRow,
+		shared,
 	});
 
 	const runAction = useCallback((id: WorkerActionId) => {
@@ -226,7 +237,8 @@ export const WorkerListRow = memo(
 			sessionId={rowKey ?? session.id}
 			enabled={!isRenaming}
 			activeSwipeId={activeSwipeId}
-			rightActions={renderRightActions()}
+			rightActions={shared ? null : renderRightActions()}
+			swipeable={!shared}
 			shellStyle={styles.shell}
 			foregroundStyle={styles.foreground}
 			rowStyle={styles.row}
@@ -277,6 +289,8 @@ export const WorkerListRow = memo(
 					harness={session.harness}
 					machine={machine}
 					unreachable={unreachable}
+					access={access}
+					peopleSessionId={cloudRow ? session.id : undefined}
 					styles={styles}
 					t={t}
 				/>
@@ -303,14 +317,65 @@ export const WorkerListRow = memo(
 		prev.onDelete === next.onDelete && prev.onResume === next.onResume && prev.onRestore === next.onRestore,
 );
 
+/** What a screen reader says for a worker's row, as the board says it. */
+export function workerRowLabel(t: Theme, session: DashboardSession, projectName?: string, machine?: { name: string }, unreachable?: boolean): string {
+	const row = workerRowPresentation(t, session, projectName);
+	return workerRowAccessibilityLabel({
+		title: row.title,
+		project: row.project,
+		indicator: workerRowIndicator(session),
+		displayStatus: session.displayStatus,
+		statusLabel: statusVisual(t, session.status).label,
+		pr: workerRowPullRequest(session, () => undefined),
+		machine: machine?.name,
+		updated: relativeTime(eventAtOf(session)),
+		unreachable: unreachable ?? false,
+	});
+}
+
+/**
+ * A worker's row as the board draws it, with nothing to swipe, rename or press:
+ * for lists that pick a worker rather than open one.
+ */
+export function WorkerRowBody({ session, projectName, machine, unreachable, trailing, showAge = true }: {
+	session: DashboardSession;
+	projectName?: string;
+	machine?: { name: string; appearance: MachineAppearance };
+	unreachable?: boolean;
+	trailing?: ReactNode;
+	showAge?: boolean;
+}) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	const row = workerRowPresentation(t, session, projectName);
+	const pr = workerRowPullRequest(session, () => undefined);
+	return (
+		<WorkerRowContents
+			row={row}
+			indicator={workerRowIndicator(session)}
+			pr={pr}
+			updated={showAge ? relativeTime(eventAtOf(session)) : ""}
+			trailing={trailing}
+			harness={session.harness}
+			machine={machine}
+			unreachable={unreachable}
+			styles={styles}
+			t={t}
+		/>
+	);
+}
+
 function WorkerRowContents({
 	row,
 	indicator,
 	pr,
 	updated,
+	trailing,
 	harness,
 	machine,
 	unreachable = false,
+	access,
+	peopleSessionId,
 	isRenaming = false,
 	renameTitle = "",
 	renameSaving = false,
@@ -324,9 +389,14 @@ function WorkerRowContents({
 	indicator: WorkerRowIndicator;
 	pr: WorkerRowPullRequest | null;
 	updated: string;
+	/** Takes the age's place at the title line's end, as a picked row's check. */
+	trailing?: ReactNode;
 	harness: DashboardSession["harness"];
 	machine?: { name: string; appearance: MachineAppearance };
 	unreachable?: boolean;
+	access?: { role?: "viewer" | "editor"; via?: string };
+	/** A Cloud session's id: someone else in it shows as circles, as on the desktop's board. */
+	peopleSessionId?: string;
 	isRenaming?: boolean;
 	renameTitle?: string;
 	renameSaving?: boolean;
@@ -381,7 +451,8 @@ function WorkerRowContents({
 								{row.title}
 							</Text>
 							{/* When it last changed, quiet at the line's end, as a mail list dates its rows. */}
-							{updated ? <Text testID="worker-updated" style={styles.updated} numberOfLines={1}>{updated}</Text> : null}
+							{trailing !== undefined ? <View style={styles.trailing}>{trailing}</View>
+							: updated ? <Text testID="worker-updated" style={styles.updated} numberOfLines={1}>{updated}</Text> : null}
 						</View>
 					)}
 				</View>
@@ -392,10 +463,13 @@ function WorkerRowContents({
 				<Text style={[styles.meta, styles.project]} numberOfLines={1}>{row.project}</Text>
 				{/* The pull request right after its project: number, glyph and colour. */}
 				{pr ? <PullRequestPill pr={pr} t={t} styles={styles} /> : null}
+				{access ? <SharedAccessTag access={access} t={t} styles={styles} /> : null}
+				{peopleSessionId ? <RowPeople sessionId={peopleSessionId} styles={styles} /> : null}
 				{/* The machine, its glyph leading, at the line's far end, as the age
 				    ends the title's line. */}
 				{machine ? (
-					<View testID="worker-machine-identity" accessibilityLabel={`Machine ${machine.name}`} style={styles.machineChip}>
+					// On a shared row it is always Cloud, a word: the access tag gives way instead.
+					<View testID="worker-machine-identity" accessibilityLabel={`Machine ${machine.name}`} style={[styles.machineChip, access && styles.machineChipWhole]}>
 						<MachineAvatar testID="machine-identity-symbol" appearance={machine.appearance} size={14} color={t.textTertiary} />
 						<Text testID="machine-identity-name" style={[styles.meta, styles.shrink]} numberOfLines={1}>{machine.name}</Text>
 					</View>
@@ -444,6 +518,37 @@ function WorkerMarkerIcon({ marker, t }: { marker: WorkerRowMarker; t: Theme }) 
 /** `#1253`, or `#1253 +1` for a worker with more than one; null with none. */
 export function pullRequestLabel(session: DashboardSession): string | null {
 	return workerRowPullRequest(session)?.label ?? null;
+}
+
+/**
+ * Who else is in a shared Cloud session, as circles: whoever is writing to its
+ * agent wears the ring, with no name beside it to crowd the line.
+ */
+function RowPeople({ sessionId, styles }: { sessionId: string; styles: ReturnType<typeof makeStyles> }) {
+	const participants = useSessionPeople(sessionId);
+	const me = peopleViewer();
+	if (!participants?.length) return null;
+	return (
+		<View style={styles.people}>
+			<SessionPeopleStack people={participants} me={me} size={16} />
+		</View>
+	);
+}
+
+/**
+ * On a session someone shared with this person, what they can do in it, as
+ * its symbol alone: an eye to watch, a pencil to write. The words ("Can watch
+ * · via Platform") are its accessibility label. Nothing until the role is
+ * read, rather than a guess.
+ */
+function SharedAccessTag({ access, t, styles }: { access: { role?: "viewer" | "editor"; via?: string }; t: Theme; styles: ReturnType<typeof makeStyles> }) {
+	const label = sharedAccessLabel(access);
+	if (!label) return null;
+	return (
+		<View testID="worker-access-tag" accessible accessibilityLabel={label} style={[styles.pill, styles.accessTag]}>
+			<AppSymbol name={access.role === "viewer" ? "canWatch" : "canWrite"} size={12} color={t.textTertiary} />
+		</View>
+	);
 }
 
 /**
@@ -499,6 +604,7 @@ const makeStyles = (t: Theme) =>
 		titleEditor: { minHeight: 22, flexDirection: "row", alignItems: "center", gap: space.xs },
 		renameInput: { fontFamily: "DMSans_500Medium", flex: 1, minWidth: 0, minHeight: 22, paddingHorizontal: space.none, paddingVertical: space.none, borderWidth: 0, backgroundColor: "transparent", color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15, includeFontPadding: false, textAlignVertical: "center" },
 		titleLine: { flexDirection: "row", alignItems: "baseline", gap: space.sm },
+		trailing: { flexShrink: 0, marginLeft: "auto", alignSelf: "center" },
 		updated: { fontFamily: "DMSans_400Regular", flexShrink: 0, marginLeft: "auto", color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontVariant: ["tabular-nums"] },
 		title: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15 },
 		subtitle: { flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0, overflow: "hidden" },
@@ -507,9 +613,13 @@ const makeStyles = (t: Theme) =>
 		// weighs shrinking by flexShrink times width, so the machine's far larger
 		// weight empties it before the project gives up much. The pill never shrinks.
 		machineChip: { flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1000, minWidth: 0, marginLeft: "auto", paddingLeft: space.sm },
+		machineChipWhole: { flexShrink: 0 },
 		project: { flexShrink: 1, minWidth: 0 },
 		shrink: { flexShrink: 1 },
 		pill: { flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0, height: 20, paddingHorizontal: 7, borderRadius: 10 },
+		// Quiet, as the desktop's muted pill; a square of its height around the symbol.
+		accessTag: { backgroundColor: t.bgElevated, width: 20, paddingHorizontal: 0, justifyContent: "center" },
+		people: { flexDirection: "row", alignItems: "center", flexShrink: 0 },
 		pillText: { fontFamily: "DMSans_500Medium", fontSize: 12, lineHeight: 15, fontWeight: "500", fontVariant: ["tabular-nums"] },
 		// A row whose machine can't be reached shows the last thing heard, so it
 		// must not read as live: the spinner and status stay, at a lower voice.

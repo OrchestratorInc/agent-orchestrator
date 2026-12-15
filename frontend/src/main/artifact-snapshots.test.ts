@@ -1,3 +1,4 @@
+// @vitest-environment node
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -143,7 +144,10 @@ describe("artifact snapshot store", () => {
 		// Each request reads the disk cache before it joins the queue: let both
 		// reads settle and both requests join before the first render ends, so
 		// the queue holds both when it picks the next one.
-		const reads = vi.spyOn(fs, "readFile");
+		// Neither is cached: the reads miss at once and in call order, so the two
+		// requests join in the order they were made (two real reads can finish
+		// the other way round under load, which made this flaky).
+		const reads = vi.spyOn(fs, "readFile").mockRejectedValue(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
 		const older = store.request(job({ path: "older.html" }));
 		const newest = store.request(job({ path: "newest.html" }));
 		await Promise.allSettled(reads.mock.results.map((result) => result.value));

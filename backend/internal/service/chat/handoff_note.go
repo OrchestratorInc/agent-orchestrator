@@ -5,13 +5,13 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -35,7 +35,7 @@ func (s *Service) SessionTurns(ctx context.Context, id domain.SessionID) ([]doma
 	case s.reader != nil:
 		rows, readErr := s.reader.LoadConversationSnapshot(ctx, conversation.ID)
 		if readErr != nil {
-			return nil, fmt.Errorf("load conversation %s turns: %w", conversation.ID, readErr)
+			return nil, errors.Errorf("load conversation %s turns: %w", conversation.ID, readErr)
 		}
 		turns = chatHandoffTurns(rows.Turns, rows.Messages, rows.Activities)
 	}
@@ -54,7 +54,8 @@ func (s *Service) SessionTurns(ctx context.Context, id domain.SessionID) ([]doma
 //
 // A turn that ended before the agent finished it (interrupted or failed) is kept
 // and marked unfinished, with or without a response: it is often the very
-// request the next agent is asked to continue. A recovered turn's outcome is
+// request the next agent is asked to continue. A failed turn's error follows
+// its response, so a request the provider rejected reads as failed. A recovered turn's outcome is
 // unknown, so it is marked unfinished only when it has no response. Queued, running,
 // and withdrawn turns are left out, as are queued messages Stop swept to
 // interrupted before they reached the provider (see continuationRelevantTurn).
@@ -93,6 +94,8 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 	type exchange struct {
 		user, assistant *domain.ConversationMessage
 		state           domain.TurnState
+		// failure is a failed turn's error, if it recorded one, shown after its response.
+		failure string
 	}
 	exchanges := make(map[string]*exchange, len(turns))
 	for _, turn := range turns {
@@ -102,6 +105,9 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 		switch turn.State {
 		case domain.TurnStateCompleted, domain.TurnStateInterrupted, domain.TurnStateFailed, domain.TurnStateRecovered:
 			exchanges[turn.ID] = &exchange{state: turn.State}
+			if turn.State == domain.TurnStateFailed {
+				exchanges[turn.ID].failure = strings.TrimSpace(turn.ErrorMessage)
+			}
 		}
 	}
 	for index := range messages {
@@ -134,6 +140,9 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 		var response string
 		if pair.assistant != nil {
 			response = pair.assistant.Text
+		}
+		if pair.failure != "" {
+			response = strings.TrimSpace(response + "\n\n(turn failed: " + pair.failure + ")")
 		}
 		unfinished := pair.state == domain.TurnStateInterrupted || pair.state == domain.TurnStateFailed ||
 			(pair.state == domain.TurnStateRecovered && pair.assistant == nil)
@@ -189,11 +198,11 @@ func (s *Service) ForkHandoffNote(ctx context.Context, source domain.SessionReco
 	switch {
 	case errors.Is(err, domain.ErrNoConversation):
 	case err != nil:
-		return "", fmt.Errorf("read conversation of %s: %w", source.ID, err)
+		return "", errors.Errorf("read conversation of %s: %w", source.ID, err)
 	default:
 		branch, err := s.store.ConversationBranch(ctx, conversation.ID, conversation.ActiveBranchID)
 		if err != nil {
-			return "", fmt.Errorf("read conversation branch of %s: %w", source.ID, err)
+			return "", errors.Errorf("read conversation branch of %s: %w", source.ID, err)
 		}
 		input.Inherited = branch.HandoffNote
 	}

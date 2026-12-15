@@ -6,13 +6,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Request kinds. KindSavedLogin is the credential vault's first use of a
@@ -182,17 +182,17 @@ type Gate struct {
 // Open loads (or starts) the gate state in dir.
 func Open(dir string) (*Gate, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("approval dir: %w", err)
+		return nil, errors.Errorf("approval dir: %w", err)
 	}
 	g := &Gate{dir: dir, now: time.Now, waiting: map[string]*waiting{}, subs: map[int]chan Event{}}
 	raw, err := os.ReadFile(g.policyPath())
 	switch {
 	case err == nil:
 		if err := json.Unmarshal(raw, &g.policy); err != nil {
-			return nil, fmt.Errorf("approval policy: %w", err)
+			return nil, errors.Errorf("approval policy: %w", err)
 		}
 	case !errors.Is(err, os.ErrNotExist):
-		return nil, fmt.Errorf("approval policy: %w", err)
+		return nil, errors.Errorf("approval policy: %w", err)
 	}
 	return g, nil
 }
@@ -371,7 +371,7 @@ func (g *Gate) defaultModeLocked() Mode {
 // SetDefaultMode changes and persists the default mode.
 func (g *Gate) SetDefaultMode(mode Mode) error {
 	if !ValidMode(mode) {
-		return fmt.Errorf("mode must be off, risky, or every-submit")
+		return errors.Errorf("mode must be off, risky, or every-submit")
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -381,7 +381,7 @@ func (g *Gate) SetDefaultMode(mode Mode) error {
 // SetSessionMode changes and persists a session's mode.
 func (g *Gate) SetSessionMode(sessionID string, mode Mode) error {
 	if !ValidMode(mode) {
-		return fmt.Errorf("mode must be off, risky, or every-submit")
+		return errors.Errorf("mode must be off, risky, or every-submit")
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -508,13 +508,13 @@ func (g *Gate) audit(req Request, id string, at, decidedAt time.Time, decision D
 	}
 	raw, err := json.Marshal(entry)
 	if err != nil {
-		return fmt.Errorf("approval audit: %w", err)
+		return errors.Errorf("approval audit: %w", err)
 	}
 	g.auditMu.Lock()
 	defer g.auditMu.Unlock()
 	f, err := os.OpenFile(g.auditPath(), os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
-		return fmt.Errorf("approval audit: %w", err)
+		return errors.Errorf("approval audit: %w", err)
 	}
 	// Start from a whole-record boundary: a write that failed part way, here
 	// or before a restart, must not glue its prefix onto this record. If the
@@ -522,7 +522,7 @@ func (g *Gate) audit(req Request, id string, at, decidedAt time.Time, decision D
 	boundary, err := auditBoundary(f)
 	if err != nil {
 		_ = f.Close()
-		return fmt.Errorf("approval audit: %w", err)
+		return errors.Errorf("approval audit: %w", err)
 	}
 	write := g.writeAudit
 	if write == nil {
@@ -533,10 +533,10 @@ func (g *Gate) audit(req Request, id string, at, decidedAt time.Time, decision D
 		// it if this cannot.
 		_ = f.Truncate(boundary)
 		_ = f.Close()
-		return fmt.Errorf("approval audit: %w", err)
+		return errors.Errorf("approval audit: %w", err)
 	}
 	if err := f.Close(); err != nil {
-		return fmt.Errorf("approval audit: %w", err)
+		return errors.Errorf("approval audit: %w", err)
 	}
 	return nil
 }
