@@ -56,6 +56,12 @@ import type { CloudCpCreditLedger,
 	CloudCpCreateGitHubRepositoryRequest,
 	CloudCpCreateGitHubRepositoryResponse,
 	CloudCpCreateStandaloneProjectRequest,
+	CloudCpCreateOrchestratorRequest,
+	CloudCpSetOrchestratorIdentityRequest,
+	CloudCpProjectRepository,
+	CloudCpProjectRepositoryChange,
+	CloudCpEnsureChatRequest,
+	CloudCpEnsureChatResult,
 	CloudCpCreateStandaloneAgentRequest,
 	CloudCpProjectListQuery,
 	CloudCpStandaloneAgentResponse,
@@ -73,6 +79,7 @@ import type { CloudCpCreditLedger,
 	CloudCpDataRetention,
 	CloudCpDataRetentionChange,
 	CloudCpPutDataRetentionRequest,
+	CloudCpPutDefaultInterfaceRequest,
 	CloudCpOrgMembersResponse,
 	CloudCpBillingInterval,
 	CloudCpBillingLinkResponse,
@@ -169,6 +176,7 @@ import type { CloudCpCreditLedger,
 	CloudCpRetrySessionStartupResponse,
 	CloudCpSessionResponse,
 	CloudCpSessionPinResponse,
+	CloudCpSessionAgentUsageLimitResponse,
 	CloudCpArtifactAccessResponse,
 	CloudCpRenderAccessResponse,
 	CloudCpArtifactVersion,
@@ -369,6 +377,10 @@ export interface CloudCpClient {
 	renameSession(orgId: string, sessionId: string, displayName: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionResponse>;
 	/** Pin or unpin a session in the caller's own sidebar. */
 	setSessionPinned(orgId: string, sessionId: string, pinned: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionPinResponse>;
+	/** Stop or turn back on the run of a turn its agent's usage limit holds, at the reset. */
+	setSessionAgentUsageLimitAutoResume(orgId: string, sessionId: string, turnId: string, enabled: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionAgentUsageLimitResponse>;
+	/** Run a turn its agent's usage limit holds again now, ahead of the queue. */
+	resumeSessionAgentUsageLimit(orgId: string, sessionId: string, turnId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionAgentUsageLimitResponse>;
 	createSessionArtifactAccess(
 		orgId: string,
 		sessionId: string,
@@ -565,6 +577,12 @@ export interface CloudCpClient {
 	 * `dryRun` nothing changes; both modes count the sessions the period deletes.
 	 */
 	putDataRetention(body: CloudCpPutDataRetentionRequest, options?: CloudCpRequestOptions): Promise<CloudCpDataRetentionChange>;
+	/**
+	 * Records the user's current default worker session interface, which the
+	 * workers their orchestrators spawn start in. An older control plane
+	 * answers 404 or 405.
+	 */
+	putDefaultInterface(body: CloudCpPutDefaultInterfaceRequest, options?: CloudCpRequestOptions): Promise<CloudCpPutDefaultInterfaceRequest>;
 	/** Saves the org's bring-your-own-Coder connection. Omit the token to keep the stored one. */
 	putOrgCoderConfig(
 		orgId: string,
@@ -979,6 +997,18 @@ export interface CloudCpClient {
 		body: CloudCpCreateStandaloneProjectRequest,
 		options?: CloudCpMutationOptions,
 	): Promise<CloudCpProjectResponse>;
+	/** An Orchestrator V2 orchestrator: a project with no repository yet, the caller's own (POST /orgs/{orgId}/orchestrators). */
+	createOrchestrator(orgId: string, body: CloudCpCreateOrchestratorRequest, options?: CloudCpMutationOptions): Promise<CloudCpProjectResponse>;
+	/** PATCH /orgs/{orgId}/projects/{projectId}/bot: the orchestrator's name, look, objective and setup state. */
+	setOrchestratorIdentity(orgId: string, projectId: string, body: CloudCpSetOrchestratorIdentityRequest, options?: CloudCpRequestOptions): Promise<CloudCpProjectResponse>;
+	/** GET /orgs/{orgId}/projects/{projectId}/repos: every repository, its main one first. */
+	listProjectRepositories(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<{ repositories: CloudCpProjectRepository[] }>;
+	/** POST /orgs/{orgId}/projects/{projectId}/repos: adds one repository the organization grants. */
+	addProjectRepository(orgId: string, projectId: string, githubRepositoryId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectRepositoryChange>;
+	/** DELETE /orgs/{orgId}/projects/{projectId}/repos/{name}: removes one repository by folder name. */
+	removeProjectRepository(orgId: string, projectId: string, name: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectRepositoryChange>;
+	/** POST /orgs/{orgId}/projects/{projectId}/orchestrator/ensure-chat: brings the orchestrator to Chat. */
+	ensureChatOrchestrator(orgId: string, projectId: string, body?: CloudCpEnsureChatRequest, options?: CloudCpRequestOptions): Promise<CloudCpEnsureChatResult>;
 	/** A standalone agent: its own project and its one worker session (POST /orgs/{orgId}/standalone-agents). */
 	createStandaloneAgent(
 		orgId: string,
@@ -1382,6 +1412,10 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PATCH", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}`, { body: { displayName }, signal: o?.signal }),
 		setSessionPinned: (orgId, sessionId, pinned, o) =>
 			requestJson(pinned ? "POST" : "DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pin`, { signal: o?.signal }),
+		setSessionAgentUsageLimitAutoResume: (orgId, sessionId, turnId, enabled, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-usage-limit/auto-resume`, { body: { turnId, enabled }, signal: o?.signal }),
+		resumeSessionAgentUsageLimit: (orgId, sessionId, turnId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-usage-limit/resume`, { body: { turnId }, signal: o?.signal }),
 		createSessionArtifactAccess: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/artifacts/access`, { signal: o?.signal }),
 		createSessionRenderAccess: (orgId, sessionId, renderId, o) =>
@@ -1522,6 +1556,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PUT", `/orgs/${seg(orgId)}/sandbox-provider`, { body: { defaultProvider: "byo", computeConnectionId }, signal: o?.signal, resourceForbidden: true }),
 		getDataRetention: (o) => requestJson("GET", "/me/data-retention", { signal: o?.signal }),
 		putDataRetention: (body, o) => requestJson("PUT", "/me/data-retention", { body, signal: o?.signal }),
+		putDefaultInterface: (body, o) => requestJson("PUT", "/me/default-interface", { body, signal: o?.signal }),
 		putOrgCoderConfig: (orgId, body, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/coder-config`, { body, signal: o?.signal }),
 		deleteOrgCoderConfig: (orgId, o) =>
@@ -1977,5 +2012,21 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				signal: o?.signal,
 				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
 			}),
+		createOrchestrator: (orgId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/orchestrators`, {
+				body,
+				signal: o?.signal,
+				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+			}),
+		setOrchestratorIdentity: (orgId, projectId, body, o) =>
+			requestJson("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/identity`, { body, signal: o?.signal }),
+		listProjectRepositories: (orgId, projectId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/repos`, { signal: o?.signal }),
+		addProjectRepository: (orgId, projectId, githubRepositoryId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/repos`, { body: { githubRepositoryId }, signal: o?.signal }),
+		removeProjectRepository: (orgId, projectId, name, o) =>
+			requestJson("DELETE", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/repos/${seg(name)}`, { signal: o?.signal }),
+		ensureChatOrchestrator: (orgId, projectId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/orchestrator/ensure-chat`, { body: body ?? {}, signal: o?.signal }),
 	};
 }

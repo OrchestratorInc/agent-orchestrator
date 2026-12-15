@@ -323,7 +323,21 @@ func (g *Guard) coordinationUnderMutation(
 // decision or waiting at the prompt — because an automated paste+Enter there
 // either answers a dialog or submits text the user never saw.
 func (g *Guard) Nudge(ctx context.Context, id domain.SessionID, msg string) (Outcome, error) {
+	if ports.ParkedFromContext(ctx) {
+		return g.send(ctx, id, msg, g.refuseParkedNudge)
+	}
 	return g.send(ctx, id, msg, g.refuseNudge)
+}
+
+// refuseParkedNudge lets a parked write reach a Chat session that is waiting
+// on the user: it only joins the queue, so it cannot answer a question or a
+// permission request, and goes with the user's next message. A terminal
+// session has no queue, so it keeps the ordinary refusal.
+func (g *Guard) refuseParkedNudge(rec domain.SessionRecord) (Outcome, bool) {
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		return SuppressedUnknown, false
+	}
+	return g.refuseNudge(rec)
 }
 
 // NudgeUrgent writes an AO-initiated message that must reach the agent even

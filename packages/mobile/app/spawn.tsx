@@ -1,5 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useIsFocused, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { usePreventRemove } from "expo-router/react-navigation";
+import { leaveThroughHold } from "../lib/navigationHold";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
@@ -461,10 +463,14 @@ function SpawnPage() {
 	// A started request can't be called back, so the page holds while it runs.
 	// A ref, not state, so the success path can let go and replace the page in
 	// the same tick.
+	// React Navigation holds a re-dispatched removal again, so let go first.
 	const holding = useRef(false);
-	useEffect(() => navigation.addListener("beforeRemove", (event) => {
-		if (holding.current) event.preventDefault();
-	}), [navigation]);
+	const [leaving, setLeaving] = useState(false);
+	const letGo = usePreventRemove(busy && !leaving, ({ data }) => {
+		if (holding.current) return;
+		setLeaving(true);
+		leaveThroughHold(letGo, () => navigation.dispatch(data.action));
+	});
 
 	// Seed from this machine's routed project, the project last worked in on it,
 	// or the selected machine's active project. A project id is never carried
