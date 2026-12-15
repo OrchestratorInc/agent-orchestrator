@@ -505,7 +505,6 @@ paths:
   /api/cloud/v1/me/agent-accounts/token-usage:
     get:
       operationId: listAgentAccountTokenUsage
-      x-ao-key-level: read
       tags: [Providers]
       description: >-
         The model tokens each of the authenticated user's coding-agent
