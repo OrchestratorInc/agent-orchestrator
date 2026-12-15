@@ -38,8 +38,7 @@ Call `session_wait` for the orchestrator, again after each `timedOut`, for up to
 - `session_wait` shows `waiting_input` or `blocked`: the orchestrator asks something. Run ao-answer for it, show what it finds, and never send the message again.
 - The orchestrator asks the user something back in its reply: show it as a card if it gives clear options, and send the pick as a new "Send".
 - Not found after 5 minutes: tell the user the orchestrator is still on it, and offer "I'll message you when it replies." On yes, create a routine every 5 minutes that runs this step once. When it finds the turn, it reports it and deletes itself. A question it finds goes through ao-answer, once per request (kept in `/workspace/ao-bot/shown.txt` as ao-answer does). The routine ends when it finds your turn or the user says stop.
-- An error that says the message was sent and only the wait failed: never send it again. Tell the user it was delivered, and read the reply later with `session_read`.
-- Any other send error (a timeout, a lost connection, a server error): the message may have arrived. Never send it again. Look for it after the boundary with `session_read`, and tell the user whether it is there.
+- A send error that doesn't say the message was sent (a timeout, a lost connection, a server error): the message may have arrived. Never send it again. Look for it after the boundary with `session_read`, and tell the user whether it is there.
 
 ## 5. After
 If the orchestrator started workers, list them in one line (ao-status "Sessions" for that project). Don't watch them unless the user asks. Their questions reach the user through ao-answer.

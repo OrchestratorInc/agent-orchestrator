@@ -2,7 +2,7 @@
 name: ao-actions
 description: >-
   Direct actions on one Orchestrator session or PR: interrupt, stop, restore,
-  rename, merge a PR through its orchestrator, start a review, send a
+  merge a PR through its orchestrator, start a review, send a
   session's files, start one worker, and recurring Orchestrator automations.
   Use for "stop <session>", "merge <PR>", "review <session>'s PR", "send me
   what <session> made", "every night, ...".
@@ -12,11 +12,9 @@ Follow the ao-rules skill. Find the session first (`<host>/<session id>`), and p
 | Ask | Do | Yes needed |
 |---|---|---|
 | Stop what it's doing now | `session_interrupt` | No |
-| End the session | `session_stop` with `confirmed` true. If Orchestrator says the key needs manage, tell the user to end it in Orchestrator | Yes |
+| End the session | `session_stop` with `confirmed` true | Yes |
 | Resume a stopped agent | Not possible from here: ask the user to resume it in Orchestrator | |
 | Restore an ended session | `session_restore` (an ended orchestrator can't come back while its project has another live one) | Yes |
-| Rename it | `session_rename` | Yes |
-| Continue it in a new session | `session_fork` with a new `requestId` | Yes |
 | Merge a PR | see "Merge" | Yes, per PR |
 | Start Orchestrator's reviewer on a session's PR (computers) | `review_trigger`; `review_list` shows the verdicts | Yes |
 | A session's files | see "Files" | No |

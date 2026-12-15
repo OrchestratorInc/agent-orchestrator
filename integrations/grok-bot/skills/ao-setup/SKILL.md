@@ -16,7 +16,7 @@ Open with one line: "Give me a minute to connect to Orchestrator."
 ## 1. Connect
 Call `host_list`. If it answers, the connector is there: go to step 2. If the bot has no Orchestrator connector, add a custom connector named **Orchestrator** with the server URL `https://api.aoagents.dev/mcp` and no headers. It signs in with OAuth, so Grok shows the user a Connect card.
 
-Send the user one message: "Press Connect and sign in to Orchestrator. On Orchestrator's page, tick the computers I may use, then press Allow. I'll be able to read, start, message and answer sessions on those computers and in Orchestrator Cloud. I can't merge or delete anything for good. Remove the connector any time to cut me off." The page says "Connect Cursor to Orchestrator": Grok's connectors sign in through Cursor, so that is expected.
+Send the user one message: "Press Connect and sign in to Orchestrator. On Orchestrator's page, tick the computers I may use, then press Allow. I'll be able to read, start, message and answer sessions on those computers and in Orchestrator Cloud. I can't merge a PR myself or delete anything for good. Remove the connector any time to cut me off." The page says "Connect Cursor to Orchestrator": Grok's connectors sign in through Cursor, so that is expected.
 
 When the user says they're done, call `host_list` again. Still no answer: say so and offer to start again.
 
@@ -32,7 +32,7 @@ Call `host_list`, and `project_list` without `host`. For each computer that is o
 
 **check again** runs this step again.
 
-Memory may hold an **AO hosts** note from an earlier version, with `reach`, `via`, `base` or `header` fields, or with machine names from `ao hosts`. Replace it with the names from `host_list`. Earlier versions also left files the user can delete: `~/.ao-grok` on their computers, and `/workspace/ao-bot/bin` with its sign-in on the box. On a yes, sign the box out and remove that copy: `/workspace/ao-bot/bin/ao logout; rm -rf /workspace/ao-bot/bin /workspace/ao-bot/login.log`.
+An **AO hosts** note without a connector name is from an earlier version: replace it with the names from `host_list`. Earlier versions also left files the user can delete: `~/.ao-grok` on their computers, and `/workspace/ao-bot/bin` with its sign-in on the box. On a yes, sign the box out and remove that copy: `/workspace/ao-bot/bin/ao logout; rm -rf /workspace/ao-bot/bin /workspace/ao-bot/login.log`.
 
 ## 3. First run
 Gets a computer ready: a coding agent, a project and the first orchestrator.

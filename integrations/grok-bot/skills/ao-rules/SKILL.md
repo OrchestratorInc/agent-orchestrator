@@ -27,7 +27,7 @@ Each computer keeps its own projects and sessions. A repo cloned on two computer
 |---|---|---|
 | Computers | `host_list` | `id`, `name`, `status` |
 | Projects | `project_list` | `projects[]`: `id`, `name` |
-| Sessions | `session_list` (`projectId`, `kind` `worker` or `orchestrator`, `active` true for live ones; follow `nextCursor`) | `sessions[]`: `id`, `displayName`, `activity`, `kind`, `projectId`, `branch`, `isTerminated`, `provisionState`, `provisionError`, `url`, `ownerName` |
+| Sessions | `session_list` (`projectId`, `kind` `worker` or `orchestrator`, `active` true for live ones; follow `nextCursor`) | `sessions[]`: `id`, `displayName`, `activity`, `kind`, `projectId`, `branch`, `isTerminated`, `provisionState`, `provisionError`, `url`, `ownerName`, `error` |
 | One session | `session_get` | the same fields, plus `pending[]` |
 | Turns | `session_read` (`limit` up to 50, `offset`) | `total`, `turns[]` newest first: `userRequest`, `agentResponse`, `at`, `unfinished` |
 | Start work | `session_spawn` (`projectId`, `prompt`, `kind`, `harness`, `effort`, `displayName`, `requestId`) | the new session with its `id` and `url` |
@@ -38,16 +38,15 @@ Each computer keeps its own projects and sessions. A repo cloned on two computer
 | PRs of a session | `pr_status` | `prs[]`: `number`, `title`, `htmlUrl`, `state`, `headSha`, `ci.state`, `review.decision`, `mergeability.state` |
 | Reviews (computers) | `review_trigger`, `review_list`, `review_cancel` | |
 | Interrupt the turn | `session_interrupt` | |
-| End a session | `session_stop` (`confirmed` true) | Refused when Orchestrator needs a manage key for it |
+| End a session | `session_stop` (`confirmed` true) | |
 | Bring an ended session back | `session_restore` | |
-| Rename, continue in a new session, find text | `session_rename`, `session_fork`, `session_search` | |
 | Files | `artifact_list`, `artifact_get` (text up to 48 KB; open anything else from the session's `url`) | |
 | Coding agents | `capabilities` | `installed[]`: `id`, `label`, `authStatus` |
 | Usage and limits (computers) | `usage` (`days`) | `accounts[]`, `usage[]` |
 | Schedules | `automation_list`, `automation_create`, `automation_update`, `automation_run`, `automation_runs` | |
 | Events | `webhook_register`, `session_claim` | ao-setup "Event webhook" |
 
-Pass a stable `requestId` to `session_spawn` and `session_fork`, so a retry never starts a second session.
+Pass a stable `requestId` to `session_spawn`, so a retry never starts a second session.
 
 `activity` values: `active` running, `waiting_input` or `blocked` waiting on the user, `idle` finished its turn, `exited` the agent stopped.
 

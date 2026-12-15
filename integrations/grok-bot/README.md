@@ -2,7 +2,7 @@
 
 Skills that let a Grok Bot run Orchestrator from chat: see what every session is doing, answer agents' questions, talk to each project's orchestrator, act on sessions and PRs, get events the moment they happen, and update itself.
 
-The bot uses the **Orchestrator connector** (Orchestrator Cloud's MCP server at `https://api.aoagents.dev/mcp`). When the user connects it, they sign in on Orchestrator's own page and tick the computers the bot may use. The connector gets an operate-level Orchestrator Cloud key for those computers and Cloud: it can read, start, message and answer sessions, but not merge or delete them for good. Nothing is installed on the user's computers or on the bot's box: each computer only needs Orchestrator with remote access on.
+The bot uses the **Orchestrator connector** (Orchestrator Cloud's MCP server at `https://api.aoagents.dev/mcp`). When the user connects it, they sign in on Orchestrator's own page and tick the computers the bot may use. The connector gets an operate-level Orchestrator Cloud key for those computers and Cloud: it can read, start, message and answer sessions, but not merge a PR itself or delete anything for good. Nothing is installed on the user's computers or on the bot's box: each computer only needs Orchestrator with remote access on.
 
 | Skill | What it does |
 |---|---|
@@ -11,11 +11,11 @@ The bot uses the **Orchestrator connector** (Orchestrator Cloud's MCP server at 
 | `ao-status` | What's running, waiting, ready to merge; the daily digest |
 | `ao-orchestrator` | Sends your request to a project's orchestrator and relays its reply |
 | `ao-answer` | Shows waiting questions and approvals as cards and sends your pick back |
-| `ao-actions` | Interrupt, restore, rename, merge through the orchestrator, review, files, one worker, automations |
+| `ao-actions` | Interrupt, restore, merge through the orchestrator, review, files, one worker, automations |
 | `ao-event` | Handles one event from the webhook: questions, PR news, finished, failed or stopped agents |
 | `ao-proof` | Checks that a session's PR shows proof of what was asked, and asks the agent once for what's missing |
 | `ao-watch` | Watches a session and its PRs and messages you on a change |
-| `ao-checkup` | Long waits, failed starts, agents that need a sign-in |
+| `ao-checkup` | Stuck sessions, long waits, failed starts, agents that need a sign-in |
 | `ao-usage` | Tokens, estimated cost and limits per coding-agent login |
 | `ao-report` | One project's briefing as an HTML page |
 | `ao-handoff` | Moves a session's work from a computer to Orchestrator Cloud |
@@ -26,7 +26,7 @@ The bot uses the **Orchestrator connector** (Orchestrator Cloud's MCP server at 
 
 ## Needs
 
-- An Orchestrator Cloud whose connector has the tools in `ao-rules`. Production has only 13 of them today (no `pending_respond`, `pr_status`, `session_interrupt`, automations, `capabilities` or `usage`); staging has all 33.
+- An Orchestrator Cloud whose connector has the tools in `ao-rules`. Staging has them; production doesn't yet.
 - Remote access on each computer the bot should reach, signed in to the same account.
 - For events: the Grok Bot routine webhook (setup connects it).
 
@@ -44,14 +44,9 @@ After changing any skill, run `python3 make-manifest.py <version>` to rewrite `m
 
 **Not published yet.** `manifest.json` still lists the earlier 7-skill version, and its paths point at `published/`, which holds that version's exact files. Installed bots keep their working skills, and a bot behind that version still updates to it. Publish this version only after production Orchestrator Cloud has the connector tools above: in its own PR, run `python3 make-manifest.py <version>` and delete `published/`.
 
-### Moving the published 7-skill version
+### The published 7-skill version
 
-The 7-skill version (2026.12.05.1, in `published/`) doesn't use the connector or a key. It runs shell commands on the user's own computer through the Grok Bot desktop app and calls that computer's Orchestrator API on loopback, which acts as the user with no limit. For a remote computer it sends the remote-access password from `~/.ao-grok/<name>.header`. Its own files can't move to an operate key: publishing this version is the move. What that takes:
-
-1. Production Cloud has the connector tools above.
-2. Publish this version (`make-manifest.py`, delete `published/`), then republish the template, which also needs the owner's yes.
-3. An installed bot updates with its 7-skill `ao-update`, which replaces all 7 skills and adds the new ones. Then this version's `ao-update` "After an update" sees the old **AO hosts** note (`via`, `base`, `header`) and runs ao-setup "Connect": the user presses Connect, ticks computers and presses Allow.
-4. The old access stays until the user removes it: the `~/.ao-grok` folder with password files on each computer (ao-setup names it), the computer's remote-access password (change it in Orchestrator to make old copies useless), and the Grok Bot desktop app's access to the computer, which this version no longer uses.
+The 7-skill version (2026.12.05.1, in `published/`) doesn't use the connector or a key. It runs shell commands on the user's own computer through the Grok Bot desktop app and calls that computer's Orchestrator API on loopback, which acts as the user with no limit; for a remote computer it sends the remote-access password from `~/.ao-grok/<name>.header`. Its files can't move to an operate key: publishing this version moves it. Its `ao-update` installs this version, and then "After an update" finds the old **AO hosts** note and runs ao-setup "Connect". The old access stays until the user removes it: `~/.ao-grok` on each computer (ao-setup names it), the computer's remote-access password (change it in Orchestrator), and the Grok Bot desktop app's access to the computer.
 
 ## Tested
 
