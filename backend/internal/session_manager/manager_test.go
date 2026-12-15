@@ -8005,7 +8005,7 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 		"Register and attach only the entry file",
 		"Leave supporting files unregistered unless separately requested",
 		"does not authorize publishing it",
-		"`ao session get mer-7` lists its public link",
+		"it makes a private link only the user can open, and only the user makes a link public",
 		// A feedback round revises the artifact it already made.
 		"A later round on the same thread or topic is a revision, not a new deliverable",
 		"to retitle it, rename it with `mv` to an unused name",

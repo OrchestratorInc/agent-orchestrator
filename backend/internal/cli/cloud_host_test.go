@@ -44,6 +44,7 @@ type cloudFake struct {
 	reject401 int
 	forward   bool
 	requests  []cloudFakeRequest
+	extra     func(w http.ResponseWriter, r *http.Request, path string, body map[string]any) bool
 }
 
 func newCloudFake(t *testing.T) *cloudFake {
@@ -123,6 +124,9 @@ func (f *cloudFake) cloud(w http.ResponseWriter, r *http.Request) {
 	req := cloudFakeRequest{method: r.Method, path: path, key: r.Header.Get("Idempotency-Key")}
 	_ = json.NewDecoder(r.Body).Decode(&req.body)
 	f.requests = append(f.requests, req)
+	if f.extra != nil && f.extra(w, r, path, req.body) {
+		return
+	}
 	write := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 	orgPath, inOrg := strings.CutPrefix(path, "/orgs/org_team")
 	parts := strings.Split(strings.Trim(orgPath, "/"), "/")
