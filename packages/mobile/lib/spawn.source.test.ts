@@ -32,7 +32,7 @@ describe("spawn page", () => {
 	// A started spawn can't be called back. The page holds until the request
 	// settles, then becomes the session's conversation in place.
 	it("holds the page while a spawn runs and replaces it only while it is on top", () => {
-		expect(spawn).toContain("if (holding.current) event.preventDefault();");
+		expect(spawn).toContain("const letGo = usePreventRemove(busy && !leaving, ({ data }) => {\n\t\tif (holding.current) return;\n\t\tsetLeaving(true);\n\t\tleaveThroughHold(letGo, () => navigation.dispatch(data.action));\n\t});");
 		expect(spawn).toContain("if (!busy) return;\n\t\tnavigation.setOptions({ gestureEnabled: false });\n\t\treturn () => navigation.setOptions({ gestureEnabled: true });\n\t}, [busy, navigation]);");
 		const success = spawn.slice(spawn.indexOf("const session = await spawn("), spawn.indexOf("} catch (e) {", spawn.indexOf("const session = await spawn(")));
 		// Covered mid-request, the page still lets go once the request settles:

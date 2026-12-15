@@ -1,7 +1,7 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { BotRepoCheck, BotRepoPlan, BotRepoSetupInput, BotRepoSetupProgress, BotRepoSetupResult } from "../../hooks/useBots";
+import type { RepoCheck as BotRepoCheck, RepoPlan as BotRepoPlan, RepoSetupInput as BotRepoSetupInput, RepoSetupProgress as BotRepoSetupProgress, RepoSetupResult as BotRepoSetupResult } from "../../hooks/useRepoSetup";
 
 const { plans, apply, openExternal, state } = vi.hoisted(() => ({
 	plans: vi.fn(),
@@ -10,12 +10,12 @@ const { plans, apply, openExternal, state } = vi.hoisted(() => ({
 	state: { plan: undefined as BotRepoPlan | undefined },
 }));
 
-vi.mock("../../hooks/useBots", () => ({
-	useBotRepoPlan: (input: BotRepoSetupInput, enabled: boolean) => {
+vi.mock("../../hooks/useRepoSetup", () => ({
+	useRepoPlan: (input: BotRepoSetupInput, enabled: boolean) => {
 		plans(input, enabled);
 		return { data: enabled ? state.plan : undefined, isError: false, error: null, isFetching: false };
 	},
-	applyBotRepoSetup: apply,
+	applyRepoSetup: apply,
 }));
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@tanstack/react-query")>()),

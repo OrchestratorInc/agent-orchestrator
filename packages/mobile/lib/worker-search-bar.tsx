@@ -1,6 +1,6 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BackHandler, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { BackHandler, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { AppSymbol } from "./AppSymbol";
 import { textSelectionColors } from "./textSelection";
 import type { Theme } from "./theme";
@@ -22,7 +22,7 @@ export const SEARCH_KEYBOARD_RETRY_MS = [200, 800] as const;
 export function useWorkerSearch() {
 	const [query, setQuery] = useState("");
 	const [open, setOpen] = useState(false);
-	const field = useRef<TextInput>(null);
+	const field = useRef<TextInputInstance>(null);
 	const raising = useRef<ReturnType<typeof setTimeout>[]>([]);
 	const stopRaising = useCallback(() => {
 		raising.current.forEach(clearTimeout);

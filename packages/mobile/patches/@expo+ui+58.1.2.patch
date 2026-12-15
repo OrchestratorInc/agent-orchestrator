@@ -1,8 +1,8 @@
 diff --git a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/ExpoUIModule.kt b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/ExpoUIModule.kt
-index f7f0d1b..9e83aae 100644
+index 78865ea..630df92 100644
 --- a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/ExpoUIModule.kt
 +++ b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/ExpoUIModule.kt
-@@ -10,6 +10,8 @@ import androidx.compose.ui.graphics.toArgb
+@@ -11,6 +11,8 @@ import androidx.compose.ui.graphics.toArgb
  import expo.modules.kotlin.exception.Exceptions
  import expo.modules.kotlin.modules.Module
  import expo.modules.kotlin.modules.ModuleDefinition
@@ -11,7 +11,7 @@ index f7f0d1b..9e83aae 100644
  import expo.modules.ui.colors.MaterialColorsOptions
  import expo.modules.ui.colors.isDynamicColorSupported
  import expo.modules.ui.colors.isSystemInDarkTheme
-@@ -162,6 +164,10 @@ class ExpoUIModule : Module() {
+@@ -171,6 +173,10 @@ class ExpoUIModule : Module() {
        return@Constant isDynamicColorSupported
      }
  
@@ -23,10 +23,10 @@ index f7f0d1b..9e83aae 100644
        val context = appContext.currentActivity
          ?: appContext.reactContext
 diff --git a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/HostView.kt b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/HostView.kt
-index 5b3e528..9368a9e 100644
+index e8a3c29..bbe14cd 100644
 --- a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/HostView.kt
 +++ b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/HostView.kt
-@@ -4,7 +4,10 @@
+@@ -4,7 +4,10 @@ package expo.modules.ui
  
  import android.annotation.SuppressLint
  import android.content.Context
@@ -37,7 +37,7 @@ index 5b3e528..9368a9e 100644
  import androidx.compose.foundation.isSystemInDarkTheme
  import androidx.compose.foundation.layout.WindowInsets
  import androidx.compose.foundation.layout.displayCutout
-@@ -50,6 +53,10 @@
+@@ -51,6 +54,10 @@ import expo.modules.kotlin.views.ComposableScope
  import expo.modules.kotlin.views.ComposeProps
  import expo.modules.kotlin.views.ExpoComposeView
  import expo.modules.kotlin.views.OptimizedComposeProps
@@ -47,9 +47,9 @@ index 5b3e528..9368a9e 100644
 +import expo.modules.ui.colors.withAppColors
  import expo.modules.ui.colors.isDynamicColorSupported
  import expo.modules.ui.colors.seedColorScheme
- 
-@@ -125,6 +132,110 @@
-     }
+ import expo.modules.ui.colors.withOverrides
+@@ -180,6 +187,110 @@ internal class HostView(context: Context, appContext: AppContext) :
+     return handled
    }
  
 +  /**
@@ -159,26 +159,24 @@ index 5b3e528..9368a9e 100644
    @Composable
    override fun ComposableScope.Content() {
      val context = LocalContext.current
-@@ -137,9 +248,17 @@
-     val seededScheme = remember(seedArgb, isDark) {
-       seedArgb?.let { seedColorScheme(it, isDark) }
-     }
--    val colorScheme = seededScheme
-+    val baseScheme = seededScheme
+@@ -196,7 +307,15 @@ internal class HostView(context: Context, appContext: AppContext) :
+     val baseColorScheme = seededScheme
        ?: props.colorScheme.value?.toColorScheme(context)
        ?: ExpoColorScheme.defaultColorScheme(context, isSystemInDarkTheme())
+-    val colorScheme = baseColorScheme.withOverrides(props.colorOverrides.value.orEmpty())
++    val overriddenScheme = baseColorScheme.withOverrides(props.colorOverrides.value.orEmpty())
 +    // The app's palette, type and shapes, when it has set them for this scheme.
 +    // A seed colour is the call site's own choice and wins.
 +    val appTheme = AppTheme.options.value?.takeIf { it.dark == isDark && seededScheme == null }
-+    val colorScheme = remember(baseScheme, appTheme) {
-+      appTheme?.let { baseScheme.withAppColors(it.colors) } ?: baseScheme
++    val colorScheme = remember(overriddenScheme, appTheme) {
++      appTheme?.let { overriddenScheme.withAppColors(it.colors) } ?: overriddenScheme
 +    }
 +    val typography = remember(appTheme?.fonts) { appTheme?.fonts?.let { appTypography(it, context) } }
 +    val shapes = remember(appTheme?.extraSmallCorner) { appShapes(appTheme?.extraSmallCorner) }
      val layoutDirection = props.layoutDirection.value.toLayoutDirection()
  
      // Material3's `MaterialTheme` does not provide `LocalContentColor` — only `Surface` does — so
-@@ -149,7 +268,7 @@
+@@ -206,7 +325,7 @@ internal class HostView(context: Context, appContext: AppContext) :
        LocalLayoutDirection provides layoutDirection,
        LocalContentColor provides colorScheme.onSurface
      ) {
@@ -187,26 +185,52 @@ index 5b3e528..9368a9e 100644
          MaybeMatchContentsLayout {
            Children(this@Content)
          }
+diff --git a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/ModifierRegistry.kt b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/ModifierRegistry.kt
+index 06f0d59..341bfbb 100644
+--- a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/ModifierRegistry.kt
++++ b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/ModifierRegistry.kt
+@@ -259,7 +259,8 @@ internal data class AnimateContentSizeParams(
+ 
+ @OptimizedRecord
+ internal data class WeightParams(
+-  @Field val weight: Float = 1f
++  @Field val weight: Float = 1f,
++  @Field val fill: Boolean = true
+ ) : Record
+ 
+ @OptimizedRecord
+@@ -687,9 +688,9 @@ object ModifierRegistry {
+       when {
+         scope?.rowScope != null || scope?.columnScope != null ->
+           scope?.rowScope?.run {
+-            weight?.let { Modifier.weight(it) }
++            weight?.let { Modifier.weight(it, params.fill) }
+           } ?: scope?.columnScope?.run {
+-            weight?.let { Modifier.weight(it) }
++            weight?.let { Modifier.weight(it, params.fill) }
+           } ?: Modifier
+         scope?.boxScope != null -> Modifier
+         LocalUniversalStackAxis.current == UniversalStackAxis.Horizontal ||
 diff --git a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/TextView.kt b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/TextView.kt
-index 66905c6..def53f2 100644
+index 098fa6a..fd608b9 100644
 --- a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/TextView.kt
 +++ b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/TextView.kt
-@@ -3,6 +3,7 @@ package expo.modules.ui
+@@ -2,6 +2,7 @@ package expo.modules.ui
+ 
  import android.content.Context
  import android.graphics.Color
- import android.graphics.Typeface
 +import androidx.compose.material3.LocalTextStyle
  import androidx.compose.material3.MaterialTheme
  import androidx.compose.material3.Text
  import androidx.compose.runtime.Composable
-@@ -298,7 +299,10 @@ fun FunctionalComposableScope.TextContent(props: TextProps) {
+@@ -317,7 +318,10 @@ fun FunctionalComposableScope.TextContent(props: TextProps) {
        fontSize = props.fontSize?.sp ?: androidx.compose.ui.unit.TextUnit.Unspecified,
        fontWeight = props.fontWeight?.toComposeFontWeight(),
        fontStyle = props.fontStyle?.toComposeFontStyle(),
--      fontFamily = appContext.reactContext?.let { resolveFontFamily(props.fontFamily, it) },
+-      fontFamily = appContext.reactContext?.let { resolveFontFamily(props.fontFamily, it, fontWeight, fontStyle) },
 +      // Without a family of its own, a Text takes the theme's from the slot it
 +      // sits in (a list item's headline, a menu item), as Material's Text does.
-+      fontFamily = appContext.reactContext?.let { resolveFontFamily(props.fontFamily, it) }
++      fontFamily = appContext.reactContext?.let { resolveFontFamily(props.fontFamily, it, fontWeight, fontStyle) }
 +        ?: LocalTextStyle.current.fontFamily.takeIf { props.typography == null },
        textDecoration = props.textDecoration?.toComposeTextDecoration(),
        letterSpacing = props.letterSpacing?.sp ?: androidx.compose.ui.unit.TextUnit.Unspecified,
@@ -341,10 +365,10 @@ index 0000000..c37c190
 +  return Shapes().copy(extraSmall = RoundedCornerShape(corner.dp))
 +}
 diff --git a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/menu/DropdownMenu.kt b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/menu/DropdownMenu.kt
-index fe05cb3..5f69512 100644
+index 292a3a8..42a5329 100644
 --- a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/menu/DropdownMenu.kt
 +++ b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/menu/DropdownMenu.kt
-@@ -1,10 +1,38 @@
+@@ -1,11 +1,39 @@
  package expo.modules.ui.menu
  
 +import android.app.Activity
@@ -359,12 +383,13 @@ index fe05cb3..5f69512 100644
 +import androidx.compose.animation.fadeOut
 +import androidx.compose.animation.scaleIn
  import androidx.compose.foundation.layout.Box
--import androidx.compose.material3.DropdownMenu
 +import androidx.compose.foundation.layout.Column
 +import androidx.compose.foundation.layout.IntrinsicSize
 +import androidx.compose.foundation.layout.padding
 +import androidx.compose.foundation.layout.width
 +import androidx.compose.foundation.rememberScrollState
+ import androidx.compose.foundation.shape.RoundedCornerShape
+-import androidx.compose.material3.DropdownMenu
 +import androidx.compose.foundation.verticalScroll
  import androidx.compose.material3.MenuDefaults
 +import androidx.compose.material3.Surface
@@ -384,7 +409,7 @@ index fe05cb3..5f69512 100644
  import androidx.compose.ui.window.PopupProperties
  import expo.modules.kotlin.views.FunctionalComposableScope
  import expo.modules.ui.UIComposableScope
-@@ -13,33 +41,129 @@ import expo.modules.ui.composeOrNull
+@@ -14,34 +42,129 @@ import expo.modules.ui.composeOrNull
  import expo.modules.ui.findChildSlotView
  import expo.modules.ui.isSlotView
  
@@ -476,6 +501,7 @@ index fe05cb3..5f69512 100644
  
 -    DropdownMenu(
 -      containerColor = props.color?.composeOrNull ?: MenuDefaults.containerColor,
+-      shape = props.cornerRadius?.let { RoundedCornerShape(it.dp) } ?: MenuDefaults.shape,
 -      shadowElevation = props.shadowElevation?.dp ?: MenuDefaults.ShadowElevation,
 -      expanded = props.expanded,
 -      onDismissRequest = onDismissRequest,
@@ -508,7 +534,7 @@ index fe05cb3..5f69512 100644
 +          exit = fadeOut(tween(durationMillis = 75))
 +        ) {
 +          Surface(
-+            shape = MenuDefaults.shape,
++            shape = props.cornerRadius?.let { RoundedCornerShape(it.dp) } ?: MenuDefaults.shape,
 +            color = props.color?.composeOrNull ?: MenuDefaults.containerColor,
 +            tonalElevation = MenuDefaults.TonalElevation,
 +            shadowElevation = props.shadowElevation?.dp ?: MenuDefaults.ShadowElevation
@@ -530,54 +556,11 @@ index fe05cb3..5f69512 100644
            }
          }
        }
-diff --git a/node_modules/@expo/ui/src/jetpack-compose/Host/index.tsx b/node_modules/@expo/ui/src/jetpack-compose/Host/index.tsx
-index c38eb76..2cc8471 100644
---- a/node_modules/@expo/ui/src/jetpack-compose/Host/index.tsx
-+++ b/node_modules/@expo/ui/src/jetpack-compose/Host/index.tsx
-@@ -111,6 +111,12 @@ export function Host(props: HostProps) {
-       <TextInputHostProvider hostRef={hostRef}>
-         <HostNativeView
-           {...restProps}
-+          // The keyboard's inset only clamps a host measured against the viewport.
-+          // Read by every other host, it recomposed and remeasured each one on
-+          // every frame of the keyboard's animation, on the UI thread that drives it.
-+          ignoreSafeAreaKeyboardInsets={
-+            restProps.ignoreSafeAreaKeyboardInsets ?? !restProps.useViewportSizeMeasurement
-+          }
-           modifiers={modifiers}
-           matchContentsVertical={
-             typeof matchContents === 'object' ? matchContents.vertical : matchContents
-diff --git a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/ModifierRegistry.kt b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/ModifierRegistry.kt
-index 8683000..a55c672 100644
---- a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/ModifierRegistry.kt
-+++ b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/ModifierRegistry.kt
-@@ -244,7 +244,8 @@ internal data class AnimateContentSizeParams(
- 
- @OptimizedRecord
- internal data class WeightParams(
--  @Field val weight: Float = 1f
-+  @Field val weight: Float = 1f,
-+  @Field val fill: Boolean = true
- ) : Record
- 
- @OptimizedRecord
-@@ -646,9 +647,9 @@ object ModifierRegistry {
-     register("weight") { map, scope, _, _ ->
-       val params = recordFromMap<WeightParams>(map)
-       scope?.rowScope?.run {
--        Modifier.weight(params.weight)
-+        Modifier.weight(params.weight, params.fill)
-       } ?: scope?.columnScope?.run {
--        Modifier.weight(params.weight)
-+        Modifier.weight(params.weight, params.fill)
-       } ?: Modifier
-     }
- 
 diff --git a/node_modules/@expo/ui/build/jetpack-compose/modifiers/index.d.ts b/node_modules/@expo/ui/build/jetpack-compose/modifiers/index.d.ts
-index 7c6245d..81cf10c 100644
+index 2381c8e..004f794 100644
 --- a/node_modules/@expo/ui/build/jetpack-compose/modifiers/index.d.ts
 +++ b/node_modules/@expo/ui/build/jetpack-compose/modifiers/index.d.ts
-@@ -218,7 +218,9 @@ export declare const animateContentSize: (dampingRatio?: number, stiffness?: num
+@@ -228,7 +228,9 @@ export declare const animateContentSize: (dampingRatio?: number, stiffness?: num
   * Only works when used inside Row or Column.
   * @param weight - Weight value (relative to siblings).
   */
@@ -588,29 +571,26 @@ index 7c6245d..81cf10c 100644
  /**
   * Aligns the view within its container.
   */
-diff --git a/node_modules/@expo/ui/src/jetpack-compose/modifiers/index.ts b/node_modules/@expo/ui/src/jetpack-compose/modifiers/index.ts
-index 8484690..6bc9a3d 100644
---- a/node_modules/@expo/ui/src/jetpack-compose/modifiers/index.ts
-+++ b/node_modules/@expo/ui/src/jetpack-compose/modifiers/index.ts
-@@ -303,8 +303,12 @@ export const animateContentSize = (dampingRatio?: number, stiffness?: number) =>
-  * Sets the weight for flexible sizing in Row or Column.
-  * Only works when used inside Row or Column.
-  * @param weight - Weight value (relative to siblings).
-+ * @param options.fill - Whether the view fills the width (or height) its weight
-+ * gives it. With `false` it takes at most that space and keeps its own size
-+ * when smaller, as Compose's `Modifier.weight(weight, fill = false)` does.
-  */
--export const weight = (weight: number) => createModifier('weight', { weight });
-+export const weight = (weight: number, options?: { fill?: boolean }) =>
-+  createModifier('weight', { weight, ...options });
+diff --git a/node_modules/@expo/ui/ios/ExpoUIModule.swift b/node_modules/@expo/ui/ios/ExpoUIModule.swift
+index 265f318..69fefa9 100644
+--- a/node_modules/@expo/ui/ios/ExpoUIModule.swift
++++ b/node_modules/@expo/ui/ios/ExpoUIModule.swift
+@@ -9,6 +9,10 @@ public final class ExpoUIModule: Module {
  
- /**
-  * Aligns the view within its container.
+     View(RNHostView.self)
+ 
++    OnCreate {
++      KeyboardVisibility.shared.start()
++    }
++
+     OnDestroy {
+       // Clear all registered content origins when the module is destroyed
+       ContentOriginRegistry.clearAll()
 diff --git a/node_modules/@expo/ui/ios/Modifiers/ViewModifierRegistry.swift b/node_modules/@expo/ui/ios/Modifiers/ViewModifierRegistry.swift
-index 343c07e..63befbc 100644
+index af2dac8..6904476 100644
 --- a/node_modules/@expo/ui/ios/Modifiers/ViewModifierRegistry.swift
 +++ b/node_modules/@expo/ui/ios/Modifiers/ViewModifierRegistry.swift
-@@ -882,6 +882,62 @@ internal struct FixedSizeModifier: ViewModifier, Record {
+@@ -886,6 +886,62 @@ internal struct FixedSizeModifier: ViewModifier, Record {
    }
  }
  
@@ -673,7 +653,7 @@ index 343c07e..63befbc 100644
  internal struct IgnoreSafeAreaModifier: ViewModifier, Record {
    @Field var regions: SafeAreaRegionOptions?
    @Field var edges: EdgeOptions?
-@@ -2188,6 +2244,10 @@ extension ViewModifierRegistry {
+@@ -2221,6 +2277,10 @@ extension ViewModifierRegistry {
        return try FixedSizeModifier(from: params, appContext: appContext)
      }
  
@@ -684,18 +664,64 @@ index 343c07e..63befbc 100644
      register("ignoreSafeArea") { params, appContext, _ in
        return try IgnoreSafeAreaModifier(from: params, appContext: appContext)
      }
-diff --git a/node_modules/@expo/ui/ios/ExpoUIModule.swift b/node_modules/@expo/ui/ios/ExpoUIModule.swift
-index 1f16b30..b3d9dce 100644
---- a/node_modules/@expo/ui/ios/ExpoUIModule.swift
-+++ b/node_modules/@expo/ui/ios/ExpoUIModule.swift
-@@ -9,6 +9,10 @@ public final class ExpoUIModule: Module {
+diff --git a/node_modules/@expo/ui/src/jetpack-compose/Host/index.tsx b/node_modules/@expo/ui/src/jetpack-compose/Host/index.tsx
+index 0a57a12..c81a3bc 100644
+--- a/node_modules/@expo/ui/src/jetpack-compose/Host/index.tsx
++++ b/node_modules/@expo/ui/src/jetpack-compose/Host/index.tsx
+@@ -161,6 +161,12 @@ export function Host(props: HostProps) {
+       <TextInputHostProvider hostRef={hostRef}>
+         <HostNativeView
+           {...restProps}
++          // The keyboard's inset only clamps a host measured against the viewport.
++          // Read by every other host, it recomposed and remeasured each one on
++          // every frame of the keyboard's animation, on the UI thread that drives it.
++          ignoreSafeAreaKeyboardInsets={
++            restProps.ignoreSafeAreaKeyboardInsets ?? !restProps.useViewportSizeMeasurement
++          }
+           style={fit.style ? [fit.style, restProps.style] : restProps.style}
+           modifiers={modifiers}
+           matchContentsVertical={
+diff --git a/node_modules/@expo/ui/src/jetpack-compose/modifiers/index.ts b/node_modules/@expo/ui/src/jetpack-compose/modifiers/index.ts
+index dfae852..ac44af5 100644
+--- a/node_modules/@expo/ui/src/jetpack-compose/modifiers/index.ts
++++ b/node_modules/@expo/ui/src/jetpack-compose/modifiers/index.ts
+@@ -313,8 +313,12 @@ export const animateContentSize = (dampingRatio?: number, stiffness?: number) =>
+  * Sets the weight for flexible sizing in Row or Column.
+  * Only works when used inside Row or Column.
+  * @param weight - Weight value (relative to siblings).
++ * @param options.fill - Whether the view fills the width (or height) its weight
++ * gives it. With `false` it takes at most that space and keeps its own size
++ * when smaller, as Compose's `Modifier.weight(weight, fill = false)` does.
+  */
+-export const weight = (weight: number) => createModifier('weight', { weight });
++export const weight = (weight: number, options?: { fill?: boolean }) =>
++  createModifier('weight', { weight, ...options });
  
-     View(RNHostView.self)
- 
-+    OnCreate {
-+      KeyboardVisibility.shared.start()
-+    }
-+
-     OnDestroy {
-       // Clear all registered content origins when the module is destroyed
-       ContentOriginRegistry.clearAll()
+ /**
+  * Aligns the view within its container.
+diff --git a/node_modules/@expo/ui/build/jetpack-compose/Host/index.js b/node_modules/@expo/ui/build/jetpack-compose/Host/index.js
+--- a/node_modules/@expo/ui/build/jetpack-compose/Host/index.js
++++ b/node_modules/@expo/ui/build/jetpack-compose/Host/index.js
+@@ -45,6 +45,7 @@
+             hostRef: hostRef,
+             children: /*#__PURE__*/ _jsx(HostNativeView, {
+                 ...restProps,
++                ignoreSafeAreaKeyboardInsets: restProps.ignoreSafeAreaKeyboardInsets ?? !restProps.useViewportSizeMeasurement,
+                 style: fit.style ? [
+                     fit.style,
+                     restProps.style
+diff --git a/node_modules/@expo/ui/build/jetpack-compose/modifiers/index.js b/node_modules/@expo/ui/build/jetpack-compose/modifiers/index.js
+--- a/node_modules/@expo/ui/build/jetpack-compose/modifiers/index.js
++++ b/node_modules/@expo/ui/build/jetpack-compose/modifiers/index.js
+@@ -215,8 +215,9 @@
+  * Sets the weight for flexible sizing in Row or Column.
+  * Only works when used inside Row or Column.
+  * @param weight - Weight value (relative to siblings).
+- */ export const weight = (weight)=>createModifier('weight', {
+-        weight
++ */ export const weight = (weight, options)=>createModifier('weight', {
++        weight,
++        ...options
+     });
+ /**
+  * Aligns the view within its container.

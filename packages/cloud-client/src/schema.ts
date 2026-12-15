@@ -1192,6 +1192,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/orchestrators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Create an Orchestrator V2 orchestrator: a project with no repository yet (standalone, its repositoryUrl a placeholder), private to the caller (privateOrchestrator) and with its look and name already set (identity). Only its owner lists it, is a member of it and starts sessions in it; anyone else reaches it only through a share. Repositories are added afterwards with POST .../repos. No session starts here: the orchestrator starts on POST .../orchestrator/ensure-chat. Offered when offering.features lists orchestrators. A name another of the caller's private orchestrators has, ignoring case, is refused with 409 and error code orchestrator_name_taken; other people's private orchestrators reserve nothing. name, color and objective set the identity; config may not carry identity (nor source, layout, repos or the legacy coder.extraRepos, in any case), so there is one source for it and the project starts with no repository (422 validation_error otherwise). Its creator is its owner, so config may set Setup, Cleanup and rules without an organization admin. orchestratorId keeps the permanent id of an orchestrator that already has one, such as a local orchestrator moving to Cloud; without it the orchestrator gets a new one. */
+        post: operations["createOrchestrator"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/identity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Change how Orchestrator V2 shows the project's orchestrator: its name, look, objective and whether its first-open setup is done. Omitted or null fields are kept; an empty name goes back to the project's name. The objective is added to the orchestrator's instructions, so only the owner of a private orchestrator or an organization owner or admin may change it (403 admin_required). A name another orchestrator the caller can see has, ignoring case, is refused with 409 and error code orchestrator_name_taken: among the organization's shared projects for a shared one, among its owner's private ones for a private one. Fields this version does not know, stored in config.identity by a newer client, are kept. A stored config that cannot be read refuses the change with 409 project_config_unreadable and is left as it is. An edit is a use in Orchestrator V2, so the orchestrator gets its permanent orchestratorId if it has none. Not offered for a standalone agent (404). */
+        patch: operations["setOrchestratorIdentity"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description Every repository the project's sessions check out, its main one first, as one list. Empty for a project with no repository. */
+        get: operations["listProjectRepositories"];
+        put?: never;
+        /** @description Add one repository the organization's GitHub App grants. The first repository a project without one gains becomes its main repository (the project is laid out as a workspace from then on); later ones are additional repositories. Every repository must be granted through the same GitHub App installation as the main one (422 repository_installation_mismatch). Repositories decide what every session checks out, so only the owner of a private orchestrator or an organization owner or admin may add one (403 admin_required). A repository already in the project is refused with 409 repository_already_added; one past the limit with 422 validation_error; one the organization does not grant with 404. Sessions already running keep their checkouts. */
+        post: operations["addProjectRepository"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                /** @description The repository's folder name, as listed. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Remove one repository. Removing the main repository makes the next one main, on the branch its entry pinned; removing the last leaves a private orchestrator with no repository, as a new orchestrator starts, while a shared project keeps at least one (422 project_needs_repository). A repository a Setup or Cleanup step runs in is not removed, nor the main one while it has main-repository steps and others remain (422 validation_error naming the step): change Setup first. Same permission as adding one. Sessions already running keep their checkouts. */
+        delete: operations["removeProjectRepository"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/orchestrator/ensure-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Bring the project's orchestrator to Chat, as Orchestrator V2 does when it opens a project: start one in Chat when none runs, switch a terminal one to Chat through its interface transition, or answer the one already in Chat. Asking again while a switch runs joins it (switching). harness and model choose the agent only when a new orchestrator starts and the project names none (config.orchestrator). An agent with no Chat interface answers failed with reasonCode chat_unsupported. Not offered for a standalone agent (404). */
+        post: operations["ensureChatOrchestrator"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/projects/scratch": {
         parameters: {
             query?: never;
@@ -4725,6 +4827,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/hosts/{hostId}/cloud-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Turns on or off whether the account's own Cloud sessions may start
+         *     work on this machine with `ao spawn --host`. Off until turned on. Only
+         *     the account that lists the machine changes it; service keys cannot.
+         *      */
+        put: operations["setRemoteHostCloudSessions"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/push-devices/{installId}": {
         parameters: {
             query?: never;
@@ -4900,6 +5025,8 @@ export interface components {
             token: string;
             /** Format: date-time */
             updatedAt: string;
+            /** @description Whether the account's own Cloud sessions may start work on this machine (`ao spawn --host`); absent means false. */
+            cloudSessions?: boolean;
         };
         RemoteHostList: {
             hosts: components["schemas"]["RemoteHost"][];
@@ -6092,10 +6219,11 @@ export interface components {
             sandboxDocker?: components["schemas"]["ProjectSandboxDocker"];
             agentsCanUseSudo?: components["schemas"]["ProjectAgentsCanUseSudo"];
             trackerIntake?: components["schemas"]["ProjectTrackerIntake"];
-            /** @description "standalone" for a project created without a repository; "scratch" for one whose repository AO created. */
+            /** @description "standalone" for a project created without a repository; "scratch" for one whose repository AO created; "orchestrator" for one created with POST .../orchestrators. */
             source?: string;
             layout?: components["schemas"]["ProjectLayout"];
             defaultComputeConnectionId?: components["schemas"]["ProjectDefaultComputeConnectionId"];
+            identity?: components["schemas"]["OrchestratorIdentity"];
         } & {
             [key: string]: unknown;
         };
@@ -6607,6 +6735,8 @@ export interface components {
             config?: components["schemas"]["ProjectSettingsConfigPatch"];
         };
         CreateStandaloneProjectInput: {
+            /** @description The permanent id of the orchestrator this project is, kept when an orchestrator moves to Cloud (see OrchestratorId). Optional. */
+            orchestratorId?: components["schemas"]["OrchestratorId"];
             displayName: string;
             config?: components["schemas"]["ProjectConfig"];
         };
@@ -6626,6 +6756,84 @@ export interface components {
             /** @description False for an additional repository that could not be cloned. */
             present: boolean;
         };
+        /**
+         * Format: uuid
+         * @description An orchestrator's permanent id: set the first time the project is used in Orchestrator V2 (ensure-chat, an identity edit, or an orchestrator made in V2) and never changed after. It is the same id a local orchestrator has, kept when the orchestrator moves to Cloud. Unique in the organization; another project's id is refused with 409 orchestrator_id_taken.
+         */
+        OrchestratorId: string;
+        /** @description Who the project's orchestrator is in Orchestrator V2. name is the project's displayName until one is set (nameSet); color is a look token, "colour" or "colour.character". */
+        OrchestratorIdentityView: {
+            orchestratorId?: components["schemas"]["OrchestratorId"];
+            name: string;
+            color: string;
+            objective?: string;
+            /** @description Whether its first-open setup (look and name) is done. */
+            setUp: boolean;
+            nameSet: boolean;
+        };
+        /** @description The stored part of OrchestratorIdentityView (config.identity). Written with PATCH .../identity, and at creation from POST .../orchestrators' name, color and objective; never through a project's config on create or a settings PATCH. Fields a newer client stores are kept by older servers' saves. Limits shared with local orchestrators: name up to 64 characters with no control characters or '@' and no leading or trailing spaces; color "colour" or "colour.character", up to 32 characters; objective up to 16 KB. */
+        OrchestratorIdentity: {
+            name?: string;
+            color?: string;
+            objective?: string;
+            setUp?: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description name, color and objective are trimmed, then held to OrchestratorIdentity's limits (name must not be empty); a value that breaks them is refused with 422 validation_error. */
+        CreateOrchestratorInput: {
+            name: string;
+            color: string;
+            objective?: string;
+            orchestratorId?: components["schemas"]["OrchestratorId"];
+            /** @description Other project settings, as a repository project's create takes them (agents, rules, Setup). The orchestrator's identity is name, color and objective above only, and it starts with no repository: a config carrying identity, source, layout, repos or the legacy coder.extraRepos is refused with 422 validation_error. Add repositories with POST .../repos. */
+            config?: components["schemas"]["ProjectConfig"] & unknown;
+        };
+        /** @description Omitted or null fields keep their stored value. Name, color and objective are trimmed, then held to OrchestratorIdentity's limits; a value that breaks them is refused with 422 validation_error. */
+        SetOrchestratorIdentityInput: {
+            name?: string | null;
+            color?: string | null;
+            objective?: string | null;
+            setUp?: boolean | null;
+        };
+        ProjectRepositoryEntry: {
+            /** @description The folder it is checked out in, unique in the project. */
+            name: string;
+            /** Format: uri */
+            url: string;
+            /** @description GitHub owner/name. */
+            fullName?: string;
+            githubRepositoryId?: string;
+            /** @description The repository the project's GitHub access goes through. */
+            main: boolean;
+        };
+        ProjectRepositoryList: {
+            repositories: components["schemas"]["ProjectRepositoryEntry"][];
+        };
+        ProjectRepositoryChange: {
+            project: components["schemas"]["Project"];
+            repositories: components["schemas"]["ProjectRepositoryEntry"][];
+        };
+        AddProjectRepositoryInput: {
+            /** @description A repository the organization's GitHub App grants (GET .../github/repositories). */
+            githubRepositoryId: string;
+        };
+        EnsureChatOrchestratorInput: {
+            harness?: string;
+            model?: string;
+        };
+        EnsureChatOrchestratorResult: {
+            /**
+             * @description ready: session is the orchestrator, in Chat. switching: its interface transition (transitionId) is under way; ask again. waiting: it is starting; ask again. failed: see reason.
+             * @enum {string}
+             */
+            state: "ready" | "switching" | "waiting" | "failed";
+            session?: components["schemas"]["Session"];
+            /** Format: uuid */
+            transitionId?: string;
+            reason?: string;
+            reasonCode?: string;
+        };
         ProjectResponse: {
             project: components["schemas"]["Project"];
         };
@@ -6644,6 +6852,9 @@ export interface components {
             standalone?: boolean;
             /** @description True for a standalone agent's project: its owner's one worker session, with no orchestrator. Only its owner lists it. */
             standaloneAgent?: boolean;
+            /** @description True for an orchestrator created with POST .../orchestrators: its owner's own, listed and worked in only by them. Absent otherwise. */
+            privateOrchestrator?: boolean;
+            identity?: components["schemas"]["OrchestratorIdentityView"];
             /** @description Whether the caller may change what this project's agents may do in the sandbox (config.sandboxDocker, config.agentsCanUseSudo): the project's creator or an organization owner or admin. Set on the project GET and the settings PATCH responses; absent from older servers and other responses. A settings PATCH that changes either from anyone else is refused whole with 403 and error code sandbox_settings_forbidden. */
             canEditSandbox?: boolean;
             config: components["schemas"]["ProjectConfig"];
@@ -6653,6 +6864,8 @@ export interface components {
             updatedAt: string;
         };
         CreateProjectInput: {
+            /** @description The permanent id of the orchestrator this project is, kept when an orchestrator moves to Cloud (see OrchestratorId). Optional. */
+            orchestratorId?: components["schemas"]["OrchestratorId"];
             displayName: string;
             /** Format: uri */
             repositoryUrl: string;
@@ -6913,6 +7126,8 @@ export interface components {
             page: components["schemas"]["PageInfo"];
         };
         CreateGitHubProjectInput: {
+            /** @description The permanent id of the orchestrator this project is, kept when an orchestrator moves to Cloud (see OrchestratorId). Optional. */
+            orchestratorId?: components["schemas"]["OrchestratorId"];
             githubRepositoryId: string;
             displayName?: string;
             config?: {
@@ -7268,6 +7483,8 @@ export interface components {
             deniedCommands?: string[];
             /** Format: uuid */
             sandboxProviderConnectionId?: string;
+            /** @description Starts the worker on one of the session creator's linked machines instead, by id or name (`ao spawn --host`), in that machine's project for this project's repository. Refused with 403 HOST_REFUSED, naming the rule, unless the session was started by its creator (not by an automation, a bot or a service key) in a project shared with no one else, the machine's cloudSessions is on, every service key that has messaged the session can itself start sessions on the machine, and the machine has exactly one project for the repository; 503 HOST_OFFLINE when the machine is offline. The created session is the machine's: it carries id, displayName, status, kind, harness, projectId and branch. */
+            host?: string;
             /** @description Git branch for the worker. A branch that already exists on the remote is continued from its commits; omitted, the control plane names a new branch. A name that breaks git's branch rules or reads as another ref, the project's default branch, the session prefix, and an additional repository's base branch are refused with 422 invalid_branch; a branch a live session of the project already works on is refused with 409 branch_in_use. The error's details carry the reason and, for branch_in_use, the session id. */
             branch?: string;
             /** @description Coding-agent model the worker runs (harness-native id, or with modelConnectionId one of the connection's models). One the account cannot run is refused with MODEL_UNAVAILABLE. Given without modelConnectionId, the worker runs it on the harness's own login and inherits no connection. With neither field, the worker takes the first of: the project's worker model, on the harness's own login; the orchestrator's custom model connection (customModel) with the orchestrator's model, when the connection still exists, the worker's harness is in its harnesses and the model is still in its models or manualModels; the orchestrator's current model, when the worker runs on the orchestrator's harness and the orchestrator runs on that harness's own login; the orchestrator's creator's custom default for the worker's harness (setCustomModelHarnessDefault); the harness default. */
@@ -13277,6 +13494,172 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    createOrchestrator: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Reusing a key with the same command returns the original result.
+                 *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
+                 *      */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOrchestratorInput"];
+            };
+        };
+        responses: {
+            /** @description Orchestrator project created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setOrchestratorIdentity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetOrchestratorIdentityInput"];
+            };
+        };
+        responses: {
+            /** @description The project with its orchestrator's identity. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectRepositories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project's repositories. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepositoryList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    addProjectRepository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddProjectRepositoryInput"];
+            };
+        };
+        responses: {
+            /** @description The project and its repositories after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepositoryChange"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    removeProjectRepository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                /** @description The repository's folder name, as listed. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project and its repositories after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepositoryChange"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    ensureChatOrchestrator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["EnsureChatOrchestratorInput"];
+            };
+        };
+        responses: {
+            /** @description Where the orchestrator is. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnsureChatOrchestratorResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     createGitHubScratchProject: {
         parameters: {
             query?: never;
@@ -18706,6 +19089,24 @@ export interface operations {
             409: components["responses"]["Error"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["Error"];
+            /** @description With host, the machine could not be reached (HOST_UNREACHABLE) or refused the session. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description With host, HOST_OFFLINE. The machine is offline; nothing was started. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     deleteWorkerChild: {
@@ -19676,6 +20077,37 @@ export interface operations {
                 content?: never;
             };
             400: components["responses"]["BadRequest"];
+            default: components["responses"]["Error"];
+        };
+    };
+    setRemoteHostCloudSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    on: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description `not_found`: the account does not list this machine. */
+            404: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

@@ -49,6 +49,7 @@ type Aggregator = {
 		layout: { x: number; y: number; width: number; height: number };
 	}): boolean;
 	notifyCellUnmounted(cellKey: string): void;
+	notifyListContentLayout(args: { layout: { width: number; height: number }; orientation: { horizontal: boolean; rtl: boolean } }): void;
 	notifyPrepended(count: number): void;
 	awaitsPrependedLayout(): boolean;
 	awaitsPrependedMount(): boolean;
@@ -299,6 +300,18 @@ describe("ListMetricsAggregator estimates", () => {
 		expect(metrics.getCellMetricsApprox(8, props)).toEqual({ index: 8, offset: 400, length: 50, isMounted: false });
 	});
 
+	it("forgets which cells are mounted when the list turns, as React Native forgets their metrics", () => {
+		const data = items(6);
+		const metrics = new ListMetricsAggregator();
+		for (let index = 0; index < 4; index++) layOut(metrics, data, index, index * 10, 10);
+		const props = listProps(data);
+		// Reads, and keeps, the places of the mounted cells.
+		expect(metrics.getCellMetricsApprox(5, props).offset).toBe(50);
+		// The content's size can tell the turn before any cell lays out again.
+		metrics.notifyListContentLayout({ layout: { width: 60, height: 10 }, orientation: { horizontal: true, rtl: false } });
+		expect(metrics.getCellMetricsApprox(5, props)).toEqual({ index: 5, length: 0, offset: 0, isMounted: false });
+	});
+
 	it("takes exact layout from getItemLayout for a cell measured and unmounted since", () => {
 		const data = items(10);
 		const getItemLayout = (_: unknown, index: number) => ({ index, length: 40, offset: index * 40 });
@@ -420,6 +433,16 @@ describe("ListMetricsAggregator rows put in above", () => {
 		layOut(metrics, [...items(2, "p"), ...data], 7, 70, 10);
 		expect(metrics._cellMetrics.get("k9")).toMatchObject({ index: 9, offset: 90 });
 		expect(metrics.takeShiftDistance()).toBe(0);
+	});
+});
+
+describe("VirtualizedList rows put in above", () => {
+	// React Native 0.88 sets the count to 1 instead. `componentDidUpdate` tells
+	// a second page put in while the first still settles by the count rising.
+	it("counts each insert, so a second one during a wait is noticed", () => {
+		const source = readFileSync(nodeRequire.resolve("@react-native/virtualized-lists/Lists/VirtualizedList"), "utf8");
+		expect(source).toContain("prevState.pendingScrollUpdateCount + 1");
+		expect(source).toContain("this.state.pendingScrollUpdateCount > prevState.pendingScrollUpdateCount");
 	});
 });
 
