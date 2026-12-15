@@ -4667,9 +4667,11 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 /* An agent's reply bubble sits a step darker than the user's, so the two sides
-   of a bubble chat read apart. */
+   of a bubble chat read apart. It is mixed from the page it sits on, so it
+   shows in every theme: a fill taken from the theme's popover colour lands on
+   the page colour in some of them. */
 .chat-reply-bubble {
-	background: color-mix(in oklch, var(--color-bg-elevated) 80%, black);
+	background: color-mix(in srgb, var(--foreground) 7%, var(--background));
 }
 
 :root[data-theme="light"] .chat-reply-bubble {
@@ -4690,12 +4692,12 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 /* A worker the bot started, as a card in the reply column: the reply bubble's fill, every corner round. */
 .chat-agent-card {
 	border-radius: 16px;
-	background: color-mix(in oklch, var(--color-bg-elevated) 80%, black);
+	background: color-mix(in srgb, var(--foreground) 7%, var(--background));
 	transition: background var(--duration-fast) var(--ease-out);
 }
 
 .chat-agent-card:hover {
-	background: color-mix(in oklch, var(--color-bg-elevated) 92%, black);
+	background: color-mix(in srgb, var(--foreground) 11%, var(--background));
 }
 
 .chat-agent-card-tile {
