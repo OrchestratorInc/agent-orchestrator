@@ -4173,6 +4173,9 @@ describe("agent browser runtime", () => {
 		const tabs = (await invoke("browser:getTabs", nav.viewId)) as BrowserTabsState;
 		expect(tabs.tabs[0]?.url).toBe("https://github.com/OrchestratorInc/agent-orchestrator/pull/11369");
 		expect((await invoke("browser:ensure", "sess-1")) as BrowserNavState).toMatchObject({ instanceId: nav.instanceId });
+
+		await expect(host.execute("sess-1", "__destroy-session", { force: true })).resolves.toEqual({ destroyed: true });
+		expect(views[0]!.webContents.close).toHaveBeenCalledTimes(1);
 	});
 
 	it("tears down a visible Temporary profile on __destroy-session and gives subsequent browsing a fresh partition", async () => {

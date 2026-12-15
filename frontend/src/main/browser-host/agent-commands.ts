@@ -167,6 +167,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     const viewId = viewIdsBySessionId.get(sessionId);
     const session = viewId ? getSession(viewId) : undefined;
     const retain = Boolean(
+      args.force !== true &&
       viewId &&
       session?.visible &&
       session.profileId !== null &&

@@ -338,6 +338,14 @@ func (b *Broker) DestroySession(ctx context.Context, sessionID domain.SessionID)
 	return err
 }
 
+func (b *Broker) ForceDestroySession(ctx context.Context, sessionID domain.SessionID) error {
+	_, err := b.Execute(ctx, sessionID, "__destroy-session", map[string]any{"force": true})
+	if errors.Is(err, ErrUnavailable) {
+		return nil
+	}
+	return err
+}
+
 // Serve accepts Electron runtime connections until ctx is cancelled. A new
 // valid runtime replaces an older connection and fails its in-flight commands;
 // this makes renderer reload/restart recovery deterministic.

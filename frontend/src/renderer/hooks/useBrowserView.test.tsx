@@ -2777,6 +2777,22 @@ describe("useBrowserView", () => {
 		await waitFor(() => expect(result.current.viewId).toBe("42:sess-a"));
 		await waitFor(() => expect(result.current.navState.url).toBe(manualUrl));
 		expect(bridge.navigate).not.toHaveBeenCalled();
+
+		rerender({ sessionId: "sess-b", sessionEnded: false, previewUrl: undefined });
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-b"));
+
+		urlsBySession.set("sess-a", "");
+		bridge.ensure.mockImplementation(async (sessionId: string) => ({
+			viewId: `42:${sessionId}`,
+			instanceId: sessionId === "sess-a" ? 3 : 2,
+			url: urlsBySession.get(sessionId) ?? "",
+			title: "",
+			canGoBack: false,
+			canGoForward: false,
+			isLoading: false,
+		}));
+		rerender({ sessionId: "sess-a", sessionEnded: false, previewUrl: artifactUrl });
+		await waitFor(() => expect(bridge.navigate).toHaveBeenCalledWith({ viewId: "42:sess-a", url: artifactUrl, preview: true }));
 	});
 
 	it("preserves recently closed tabs when a retained browser's active tab is blank on session end", async () => {

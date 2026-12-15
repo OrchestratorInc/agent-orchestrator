@@ -367,6 +367,7 @@ export function useBrowserView({
 	}));
 	const prevLifecycleRef = useRef({ sessionId, sessionEnded: Boolean(sessionEnded) });
 	const [viewId, setViewId] = useState("");
+	const [viewInstanceId, setViewInstanceId] = useState<number | undefined>(undefined);
 	const [navState, setNavState] = useState<BrowserNavState>(EMPTY_NAV_STATE);
 	const [annotationMode, setAnnotationModeState] = useState(false);
 	const [annotationState, setAnnotationState] = useState({ count: 0, screenshotCount: 0, hasDraft: false });
@@ -593,6 +594,7 @@ export function useBrowserView({
 		setStateSessionId(sessionId);
 		setLifecycleSync({ sessionId, sessionEnded: lifecycleRef.current.sessionEnded });
 		setViewId(cached?.viewId ?? "");
+		setViewInstanceId(cached?.instanceId);
 		setNavState(cached?.navState ?? EMPTY_NAV_STATE);
 		setTabsState(cached?.tabsState ?? EMPTY_TABS_STATE);
 		// Tab ids (`t1`, `t2`, ...) restart per session, so a stale order from the
@@ -672,14 +674,15 @@ export function useBrowserView({
 			viewIdRef.current = activeState.viewId;
 			viewInstanceIdRef.current = activeState.instanceId;
 			ownViewId = activeState.viewId;
-			setViewId(activeState.viewId);
-			setNavState(activeState);
 			if (recreatedWhileAway) {
 				consumedPreviewTriggers.delete(sessionId);
 				previewTriggerRef.current = null;
 				closedTabsBySession.delete(sessionId);
 				setClosedTabs([]);
 			}
+			setViewId(activeState.viewId);
+			setViewInstanceId(activeState.instanceId);
+			setNavState(activeState);
 			if (initialProfile && viewIdRef.current === initialProfile.viewId) {
 				setProfileState(initialProfile);
 			} else {
@@ -785,6 +788,7 @@ export function useBrowserView({
 				viewIdRef.current = fresh.viewId;
 				viewInstanceIdRef.current = fresh.instanceId;
 				setViewId(fresh.viewId);
+				setViewInstanceId(fresh.instanceId);
 				setNavState(fresh);
 				const freshTabs = await window.ao?.browser.getTabs(fresh.viewId).catch(() => undefined);
 				if (cancelled || lifecycleRef.current.sessionId !== sessionId) return;
@@ -808,6 +812,7 @@ export function useBrowserView({
 			viewIdRef.current = state.viewId;
 			viewInstanceIdRef.current = state.instanceId;
 			setViewId(state.viewId);
+			setViewInstanceId(state.instanceId);
 			setNavState(state);
 			if (initialProfile && viewIdRef.current === initialProfile.viewId) setProfileState(initialProfile);
 			const tabs =
@@ -1595,7 +1600,7 @@ export function useBrowserView({
 			void clear();
 		}
 		return undefined;
-	}, [clear, hasNativeBrowser, lifecycleSync.sessionEnded, lifecycleSync.sessionId, origin?.hostId, origin?.sessionId, origin?.proxyBase, previewRevision, previewUnavailable, previewUrl, sessionEnded, sessionId, showPreview, viewId]);
+	}, [clear, hasNativeBrowser, lifecycleSync.sessionEnded, lifecycleSync.sessionId, origin?.hostId, origin?.sessionId, origin?.proxyBase, previewRevision, previewUnavailable, previewUrl, sessionEnded, sessionId, showPreview, viewId, viewInstanceId]);
 
 	const destroy = useCallback(() => {
 		const id = viewIdRef.current;
@@ -1607,7 +1612,9 @@ export function useBrowserView({
 		sendHiddenBounds(id);
 		window.ao?.browser.destroy(id);
 		viewIdRef.current = "";
+		viewInstanceIdRef.current = undefined;
 		setViewId("");
+		setViewInstanceId(undefined);
 		setNavState(EMPTY_NAV_STATE);
 		setTabsState(EMPTY_TABS_STATE);
 		setFindState(EMPTY_FIND_STATE);

@@ -423,6 +423,33 @@ func TestDeleteSessionRemovesPersistedBackgroundTasks(t *testing.T) {
 	}
 }
 
+type fakeForceBrowserLifecycle struct {
+	forced []domain.SessionID
+}
+
+func (f *fakeForceBrowserLifecycle) DestroySession(_ context.Context, _ domain.SessionID) error {
+	return nil
+}
+
+func (f *fakeForceBrowserLifecycle) ForceDestroySession(_ context.Context, id domain.SessionID) error {
+	f.forced = append(f.forced, id)
+	return nil
+}
+
+func TestDeleteSessionDestroysRetainedBrowser(t *testing.T) {
+	m, st, _, _ := newManager()
+	browser := &fakeForceBrowserLifecycle{}
+	m.browser = browser
+	seedTerminal(st, "mer-1", domain.SessionMetadata{})
+
+	if err := m.DeleteSession(ctx, "mer-1", false); err != nil {
+		t.Fatal(err)
+	}
+	if len(browser.forced) != 1 || browser.forced[0] != "mer-1" {
+		t.Fatalf("forced browser destroys = %v, want [mer-1]", browser.forced)
+	}
+}
+
 func TestDeleteImportedKimiSessionCleansPrivateCredentialLinks(t *testing.T) {
 	m, st, _, _ := newManager()
 	agent := &cleaningAgent{}
