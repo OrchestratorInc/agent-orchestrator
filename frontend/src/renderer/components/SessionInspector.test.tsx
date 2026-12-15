@@ -6290,6 +6290,71 @@ describe("SessionInspector summary reviews", () => {
     expect(noPrEl.closest("[data-auto-review-decision]")).toHaveAttribute("data-auto-review-decision", "no_pr");
   });
 
+  it("invalidates reviews and updates autoReviewDecision immediately when toggling Auto-review, and falls back to reason for unknown codes", async () => {
+    const evaluatedAt = new Date(Date.now() - 10_000).toISOString();
+    let enabled = false;
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        return {
+          data: {
+            reviewerHandleId: "",
+            reviews: [],
+            runs: [],
+            activeReviewers: [],
+            autoReviewDecision: enabled
+              ? { code: "not_idle", reason: "backend fallback", isError: false, evaluatedAt }
+              : { code: "disabled", reason: "Auto-review is off", isError: false, evaluatedAt },
+          },
+        };
+      }
+      return { data: {} };
+    });
+    putMock.mockImplementation(async (path: string, init?: { body?: { enabled?: boolean } }) => {
+      if (path === "/api/v1/sessions/{sessionId}/auto-review") {
+        enabled = Boolean(init?.body?.enabled);
+      }
+      return { data: {} };
+    });
+
+    const user = userEvent.setup();
+    const session = { ...sessionWithProvider([], "codex"), autoReviewEnabled: false };
+    const { rerender, queryClient } = renderWithQuery(<SessionInspector session={session} />);
+    await openReviewsSection();
+
+    expect(document.querySelector("[data-auto-review-decision]")).toBeNull();
+
+    await user.click(screen.getByRole("switch", { name: "Auto-review" }));
+    rerender(<SessionInspector session={{ ...session, autoReviewEnabled: true }} />);
+
+    await waitFor(() => {
+      const el = screen.getByText("Waiting for worker to become idle");
+      expect(el.closest("[data-auto-review-decision]")).toHaveAttribute("data-auto-review-decision", "not_idle");
+    });
+
+    // Unknown decision codes fall back to the backend's reason string.
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        return {
+          data: {
+            reviewerHandleId: "",
+            reviews: [],
+            runs: [],
+            activeReviewers: [],
+            autoReviewDecision: {
+              code: "future_policy_code",
+              reason: "Custom backend reason",
+              isError: false,
+              evaluatedAt,
+            },
+          },
+        };
+      }
+      return { data: {} };
+    });
+    await queryClient.invalidateQueries({ queryKey: ["session-reviews"] });
+    expect(await screen.findByText("Custom backend reason")).toBeInTheDocument();
+  });
+
   it("keeps an explicit reviewer visible and lets it return to the resolved default", async () => {
     mockCommonGets([], "reviewer-pane", [
       reviewState(3, "needs_review", "sha-1"),
