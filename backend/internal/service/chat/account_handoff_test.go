@@ -961,3 +961,46 @@ func TestAccountHandoffAgyFallbackResolvesResetFromAccountLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestAccountHandoffAgyFallbackRetriesTransientResetLookup(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessAgy)
+	ctx := context.Background()
+	hh.accounts.target = ""
+	var failLookup atomic.Bool
+	failLookup.Store(true)
+	reset := hh.now().Add(2 * time.Hour)
+	hh.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+		if failLookup.Load() {
+			return "", domain.AgentAccountLimits{}, context.DeadlineExceeded
+		}
+		return handoffSource, domain.AgentAccountLimits{
+			FetchedAt: hh.now(),
+			Windows: []domain.AgentAccountLimitWindow{
+				{ID: "gemini-weekly", UsedPercent: 100, Scope: "Gemini", ResetsAt: &reset},
+			},
+			AutoResumeResetsAt: &reset,
+		}, nil
+	}))
+	source := failUsageLimitedTurn(t, hh.harness, "You have exhausted your quota on this model.")
+	if err := hh.svc.HandoffUsageLimitedTurns(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("first tick err = %v, want context.DeadlineExceeded", err)
+	}
+	stored, err := hh.st.TurnByID(ctx, source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.UsageLimit == nil || stored.UsageLimit.AutoResume || stored.UsageLimit.ResetsAt != nil {
+		t.Fatalf("after transient failure usageLimit = %+v, want unarmed unknown reset", stored.UsageLimit)
+	}
+	failLookup.Store(false)
+	hh.advance(time.Minute)
+	hh.tick(t)
+
+	stored, err = hh.st.TurnByID(ctx, source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.UsageLimit == nil || !stored.UsageLimit.AutoResume || stored.UsageLimit.ResetsAt == nil || !stored.UsageLimit.ResetsAt.Equal(reset) {
+		t.Fatalf("after retry usageLimit = %+v, want auto-resume armed at %s", stored.UsageLimit, reset)
+	}
+}

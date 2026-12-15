@@ -224,6 +224,9 @@ type AgentAccountLimits struct {
 
 // HandoffHeadroom reports the room left in the meters a request for model draws on.
 func (l AgentAccountLimits) HandoffHeadroom(p AgentAccountProvider, model string) (float64, bool) {
+	if p == AgentAccountProviderAgy && l.Incomplete {
+		return 0, false
+	}
 	model = normalizeLimitScope(model)
 	fullest, relevant := 0.0, false
 	meters := append([]AgentAccountLimitWindow{}, l.Windows...)

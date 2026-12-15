@@ -42,6 +42,7 @@ func TestHandoffHeadroomSelectsRequestBucket(t *testing.T) {
 		{"agy claude model matches the Claude and GPT group", agy, AgentAccountProviderAgy, "claude-opus-5-5-high", true, 99},
 		{"agy gpt model matches the Claude and GPT group", agy, AgentAccountProviderAgy, "gpt-oss-120b", true, 99},
 		{"agy unknown model counts every group", agy, AgentAccountProviderAgy, "", false, 0},
+		{"agy incomplete reading verifies nothing", AgentAccountLimits{Incomplete: true, Windows: []AgentAccountLimitWindow{{ID: "3p-5h", UsedPercent: 0, Scope: "Claude and GPT"}}}, AgentAccountProviderAgy, "claude-opus-5-5-high", false, 0},
 		{"a nearly full account still has room", AgentAccountLimits{Windows: []AgentAccountLimitWindow{{UsedPercent: 98}}}, AgentAccountProviderCodex, "", true, 2},
 		{"a full account has no room", AgentAccountLimits{Windows: []AgentAccountLimitWindow{{UsedPercent: 100}}}, AgentAccountProviderCodex, "", false, 0},
 		{"no meter verifies nothing", AgentAccountLimits{}, AgentAccountProviderClaude, "claude-opus-5", false, 0},

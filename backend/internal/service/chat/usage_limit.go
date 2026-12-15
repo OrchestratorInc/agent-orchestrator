@@ -302,39 +302,45 @@ func usageLimitResetAt(limits domain.AgentAccountLimits, provider domain.AgentAc
 	return limits.AutoResumeResetsAt
 }
 
-func (s *Service) resolveTurnUsageLimitReset(ctx context.Context, source domain.ConversationTurn) {
+func (s *Service) resolveTurnUsageLimitReset(ctx context.Context, source domain.ConversationTurn) error {
 	s.mu.RLock()
 	accounts := s.usageLimitAccounts
 	s.mu.RUnlock()
 	if accounts == nil {
-		return
+		return nil
 	}
 	record, found, err := s.sessions.GetSession(ctx, source.HandledBySessionID)
-	if err != nil || !found {
-		return
+	if err != nil {
+		return err
+	}
+	if !found {
+		return nil
 	}
 	provider, ok := domain.AgentAccountProviderFor(record.Harness)
 	if !ok {
-		return
+		return nil
 	}
-	model, ok := s.sessionModel(ctx, source.HandledBySessionID)
-	if !ok {
-		return
+	conversation, err := s.store.ConversationForSession(ctx, source.HandledBySessionID)
+	if err != nil {
+		return err
 	}
 	readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	_, limits, err := accounts.SessionLimits(readCtx, source.HandledBySessionID, record.Harness, true)
 	cancel()
 	if err != nil {
-		return
+		return err
 	}
 	now := s.now()
-	reset := usageLimitResetAt(limits, provider, model, now)
+	reset := usageLimitResetAt(limits, provider, conversation.Settings.Model, now)
 	if reset == nil || !reset.After(now) {
-		return
+		return nil
 	}
 	if resetStore, ok := s.store.(usageLimitResetStore); ok {
-		_, _ = resetStore.SetTurnUsageLimitReset(ctx, source.ConversationID, source.ID, *reset)
+		if _, err := resetStore.SetTurnUsageLimitReset(ctx, source.ConversationID, source.ID, *reset); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func (s *Service) backfillUsageLimitReset(ctx context.Context, conversationID, providerTurnID string) {
@@ -357,7 +363,7 @@ func (s *Service) backfillUsageLimitReset(ctx context.Context, conversationID, p
 	if err != nil || turn.UsageLimit == nil || turn.UsageLimit.ResetsAt != nil {
 		return
 	}
-	s.resolveTurnUsageLimitReset(ctx, turn)
+	_ = s.resolveTurnUsageLimitReset(ctx, turn)
 }
 
 func validateUsageLimitSource(ctx context.Context, turns Store, store usageLimitStore, source domain.ConversationTurn, sessionID domain.SessionID) error {
