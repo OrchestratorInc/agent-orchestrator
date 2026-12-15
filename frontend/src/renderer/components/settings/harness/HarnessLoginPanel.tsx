@@ -7,6 +7,7 @@ import { checkProviderKey, providerKeyName, removeProviderKey, type ProviderKey 
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { apiErrorCode } from "../../../lib/api-client";
 import { disposeAgentLogin, retainAgentLoginDisposal, runAgentLoginTask } from "../../../lib/agent-login-lifecycle";
+import { AoError } from "../../../../../../packages/shared/telemetry/ao-error";
 import { aoBridge } from "../../../lib/bridge";
 import { LOCAL_HOST } from "../../../lib/hosts";
 import { Button } from "../../ui/button";
@@ -28,6 +29,15 @@ const NATIVE_STALL_MS = 12_000;
 const REMOTE_PROMPT_MS = 60_000;
 const REMOTE_PROMPT_RETRY_MS = 5_000;
 const REMOTE_CANCEL_TIMEOUT_MS = 10_000;
+
+const loginOperationGone = (err: unknown) => apiErrorCode(err) === "AGENT_AUTH_OPERATION_NOT_FOUND" || (err instanceof Error && "status" in err && ((err as Error & { status?: number }).status === 404 || (err as Error & { status?: number }).status === 410));
+
+function settleWithin<T>(request: Promise<T>, ms: number, message: string): Promise<T> {
+	return new Promise<T>((resolve, reject) => {
+		const limit = setTimeout(() => reject(new AoError("AGENT_AUTH_REQUEST_TIMEOUT", message)), ms);
+		request.then(resolve, reject).finally(() => clearTimeout(limit));
+	});
+}
 // Crush providers whose stored sign-in Crush itself removes when a key is
 // saved for them (backend crushSignInFields).
 const CRUSH_SIGN_IN_PROVIDERS = new Set(["openai", "xai", "anthropic"]);
@@ -208,7 +218,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 				if (next.status !== "running") return;
 			} catch (err) {
 				if (!active) return;
-				if (apiErrorCode(err) === "AGENT_AUTH_OPERATION_NOT_FOUND" || (err instanceof Error && "status" in err && ((err as Error & { status?: number }).status === 404 || (err as Error & { status?: number }).status === 410))) {
+				if (loginOperationGone(err)) {
 					updateOperation({ ...operation, status: "timed_out", loginUrl: undefined, deviceCode: undefined, acceptsCode: false });
 					setError("");
 					return;
@@ -415,25 +425,25 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		let active = true;
 		let timer: ReturnType<typeof setTimeout>;
 		const retry = () => { if (active) timer = setTimeout(() => void expire(), REMOTE_PROMPT_RETRY_MS); };
-		const cancelWithin = () => new Promise<void>((resolve, reject) => {
-			const limit = setTimeout(() => reject(new Error(t("settings.harness.authFailed"))), REMOTE_CANCEL_TIMEOUT_MS);
-			cancelAgentUILogin(agentId, id, hostId).then(resolve, reject).finally(() => clearTimeout(limit));
-		});
 		const expire = async () => {
 			if (!active || operationRef.current?.id !== id || operationRef.current.status !== "running") return;
 			if (pending.current) return retry();
 			pending.current = true;
 			setBusy(true);
 			try {
-				await runAgentLoginTask(agentId, hostId, cancelWithin);
-				const settled = await getAgentUILogin(agentId, id, hostId).catch(() => undefined);
-				if (!mounted.current || operationRef.current?.id !== id || operationRef.current.status !== "running") return;
+				await runAgentLoginTask(agentId, hostId, () => settleWithin(cancelAgentUILogin(agentId, id, hostId), REMOTE_CANCEL_TIMEOUT_MS, t("settings.harness.authFailed")));
+				const settled = await settleWithin(getAgentUILogin(agentId, id, hostId), REMOTE_CANCEL_TIMEOUT_MS, t("settings.harness.authFailed")).catch((err: unknown) => {
+					if (loginOperationGone(err)) return undefined;
+					throw err;
+				});
+				const current = operationRef.current;
+				if (!mounted.current || current?.id !== id || (current.status !== "running" && current.status !== "cancelled")) return;
 				if (settled?.status === "succeeded") {
 					updateOperation(settled);
 					return;
 				}
 				setPromptMissing(id);
-				updateOperation({ ...operationRef.current, status: "failed", loginUrl: undefined, deviceCode: undefined, acceptsCode: false });
+				updateOperation({ ...current, status: "failed", loginUrl: undefined, deviceCode: undefined, acceptsCode: false });
 			} catch (err) {
 				if (mounted.current) setError(err instanceof Error ? err.message : t("settings.harness.authFailed"));
 				retry();
