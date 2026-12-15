@@ -1429,6 +1429,32 @@ function AutoInjectReviewPolicyControl({ session, hostId }: { session: Workspace
 	);
 }
 
+function PRSettingsHint({ session, hostId }: { session: WorkspaceSession; hostId?: string }) {
+	const { t } = useTranslation();
+	const seen = useUiStore((state) => state.prSettingsHintSeen);
+	const markSeen = useUiStore((state) => state.markPrSettingsHintSeen);
+	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
+	if (seen) return null;
+	return (
+		<div className="my-1 rounded-md bg-muted px-3 pt-2 pb-1" data-testid="pr-settings-hint" role="note">
+			<p className="text-xs leading-normal text-muted-foreground">{t("inspector.prSettingsHint")}</p>
+			<div className="-ms-2 mt-1 flex items-center gap-1">
+				<Button
+					size="sm"
+					type="button"
+					variant="quiet"
+					onClick={() => openProjectSettings(session.workspaceId, session.cloud ? { cloudOrgId: session.cloud.orgId } : { hostId })}
+				>
+					{t("inspector.prSettingsHintSettings")}
+				</Button>
+				<Button size="sm" type="button" variant="quiet" onClick={markSeen}>
+					{t("inspector.prSettingsHintDismiss")}
+				</Button>
+			</div>
+		</div>
+	);
+}
+
 function updateSessionAutoInjectCI(
 	workspaces: WorkspaceSummary[] | undefined,
 	sessionId: string,
@@ -1589,6 +1615,7 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 			{interruptAction}
 			<AutoInjectCIPolicyControl hostId={hostId} session={session} />
 			<AutoInjectReviewPolicyControl hostId={hostId} session={session} />
+			<PRSettingsHint hostId={hostId} session={session} />
 			{session.kind === "orchestrator" ? null : canTerminateNow ? (
 				terminateAction
 			) : ownMergePolicy ? (
