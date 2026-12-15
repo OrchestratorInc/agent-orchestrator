@@ -341,6 +341,22 @@ func (m *Manager) resumeDeferredInterfaceRecoveryLocked(id domain.SessionID) {
 	}()
 }
 
+func (m *Manager) waitForResumeToEnd(ctx context.Context, id domain.SessionID) {
+	deadline := time.Now().Add(m.killResumeWaitLimit())
+	for ctx.Err() == nil && time.Now().Before(deadline) {
+		m.agentOpMu.Lock()
+		resuming := m.agentOperations[id] == agentOperationResume
+		m.agentOpMu.Unlock()
+		if !resuming {
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
 func (m *Manager) beginAgentResume(ctx context.Context, id domain.SessionID) error {
 	waitCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()

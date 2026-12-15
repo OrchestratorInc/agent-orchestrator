@@ -174,6 +174,59 @@ func TestAccountTransitionResumesTheSameChatConversationOnTheNewAccount(t *testi
 	}
 }
 
+func TestAccountTransitionFencesTheChatAWakeIsStarting(t *testing.T) {
+	manager, store, _, chat, accounts, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+	if err := manager.beginAgentResume(context.Background(), "session-1"); err != nil {
+		t.Fatal(err)
+	}
+	accepted := make(chan error, 1)
+	var transition domain.SessionInterfaceTransition
+	go func() {
+		var err error
+		transition, err = manager.StartAccountTransition(context.Background(), "session-1", "acct-b", domain.SessionInterfaceTransitionDrain)
+		accepted <- err
+	}()
+	select {
+	case policy := <-chat.armed:
+		t.Fatalf("armed %s before the wake's controller existed", policy)
+	case err := <-accepted:
+		t.Fatalf("move accepted before the wake's controller existed: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	manager.endAgentResume("session-1")
+	if err := <-accepted; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-chat.armed:
+	default:
+		t.Fatal("the move never fenced the woken chat")
+	}
+	if settled := awaitTransition(t, store, transition.ID); settled.Phase != domain.SessionInterfaceTransitionCompleted {
+		t.Fatalf("phase = %s, error = %s %s", settled.Phase, settled.ErrorCode, settled.ErrorDetail)
+	}
+	if accounts.boundTo("session-1") != "acct-b" {
+		t.Fatal("binding did not move to acct-b")
+	}
+}
+
+func TestAccountTransitionDoesNotFailBehindAWakeThatOutlastsTheWait(t *testing.T) {
+	manager, _, _, chat, _, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+	manager.killResumeWait = 50 * time.Millisecond
+	if err := manager.beginAgentResume(context.Background(), "session-1"); err != nil {
+		t.Fatal(err)
+	}
+	defer manager.endAgentResume("session-1")
+	if _, err := manager.StartAccountTransition(context.Background(), "session-1", "acct-b", domain.SessionInterfaceTransitionDrain); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-chat.armed:
+	default:
+		t.Fatal("the move did not fence the chat after the wait")
+	}
+}
+
 // A chat that was never messaged has no native conversation to name, yet its
 // session row still holds the reserved provider handle. The move must resume
 // (replacing that unpersisted provider) rather than start fresh, which blanked
