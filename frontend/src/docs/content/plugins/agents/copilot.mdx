@@ -1,0 +1,42 @@
+---
+title: GitHub Copilot
+description: Install the GitHub Copilot CLI, sign in with your GitHub account or a token, and run it in Chat or Terminal UI.
+---
+
+Orchestrator runs the GitHub Copilot CLI (`copilot`) as a worker in both Chat and Terminal UI, and as a PR reviewer. Install it from **Settings → Agents**, sign in with your GitHub account, and choose **GitHub Copilot** when you start a session.
+
+This is the standalone Copilot CLI from the `@github/copilot` package, not the `gh copilot` extension.
+
+```bash
+ao agent ls --refresh
+ao spawn --project my-app --name copilot-task --agent copilot --mode chat
+```
+
+## Install
+
+**Settings → Agents → GitHub Copilot → Install** uses:
+
+| Platform | Install methods |
+| --- | --- |
+| macOS | Homebrew cask `copilot-cli`, or `npm install -g @github/copilot` |
+| Windows | winget `GitHub.Copilot`, or `npm install -g @github/copilot` |
+| Linux | `npm install -g @github/copilot` |
+
+## Sign in
+
+**Settings → Agents → GitHub Copilot → Login** offers:
+
+- **GitHub account in browser**: finish signing in on GitHub.com.
+- **Device code**: approve the sign-in with a one-time code.
+- **GitHub token**: a fine-grained token with the Copilot Requests permission. Copilot keeps it in its own credential store.
+- **Other native sign-in**: for GitHub Enterprise and Microsoft Entra accounts, which stay in Copilot's own account picker.
+
+From a terminal, run `copilot` and use `/login`. Copilot also reads `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN` from the environment.
+
+## What works
+
+- **Terminal UI**, with resume and model selection.
+- **Chat**, through Copilot's ACP mode (`copilot --acp`). Chat needs Copilot CLI 1.0.93 or newer. The model is chosen in the session, and custom agents in `.github/agents` appear as an agent option.
+- **PR reviews**: Copilot is a reviewer harness.
+
+You need a GitHub Copilot plan on the account you sign in with. See the [agent catalog](/plugins/agents) for how it compares with the other agents.

@@ -1,0 +1,37 @@
+---
+title: Goose
+description: Install Goose, configure its model provider or give it an API key, and run it in Chat or Terminal UI.
+---
+
+Orchestrator runs Goose as a worker in both Chat and Terminal UI. Install it from **Settings → Agents**, configure a model provider with `goose configure` or a saved API key, and choose **Goose** when you start a session.
+
+```bash
+ao agent ls --refresh
+ao spawn --project my-app --name goose-task --agent goose --mode chat
+```
+
+## Install
+
+**Settings → Agents → Goose → Install** runs Goose's official installer:
+
+- **macOS and Linux**: `download_cli.sh` from the Goose stable release.
+- **Windows**: `download_cli.ps1`, with Goose's own setup step skipped so you can configure it afterwards.
+
+Orchestrator checks that the `goose` it finds is the Goose coding agent, so another program with the same name is not used by mistake.
+
+## Sign in
+
+Goose uses the model provider you configure in it. **Settings → Agents → Goose** offers:
+
+- **Native sign-in**: runs `goose configure`, Goose's own provider setup. Goose stores the credentials.
+- **API keys**: an Anthropic, OpenAI, Gemini, OpenRouter or DeepSeek key. Orchestrator passes it to Goose sessions as the matching environment variable, such as `ANTHROPIC_API_KEY`.
+
+Orchestrator reads Goose's own `config.yaml` and `secrets.yaml` first.
+
+## What works
+
+- **Terminal UI**, with resume and model selection. Permissions map to Goose's `GOOSE_MODE`.
+- **Chat**, through Goose's ACP mode (`goose acp`). The model comes from what Goose offers for the session, and a Chat must restart to change mode. Chat needs a provider set in Goose.
+- Goose is not a reviewer harness, so it cannot be picked for PR reviews.
+
+See the [agent catalog](/plugins/agents) for how Goose compares with the other agents.

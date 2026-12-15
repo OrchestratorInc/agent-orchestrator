@@ -1,0 +1,37 @@
+---
+title: Amp
+description: Install Amp, sign in with amp login or an Amp API key, and run it in Terminal UI or bridged Chat.
+---
+
+Orchestrator runs Amp as a worker in Terminal UI and in Chat, and as a PR reviewer. Install it from **Settings → Agents**, sign in with `amp login` or an Amp API key, and choose **Amp** when you start a session.
+
+```bash
+ao agent ls --refresh
+ao spawn --project my-app --name amp-task --agent amp --mode tui
+```
+
+## Install
+
+**Settings → Agents → Amp → Install** uses:
+
+| Platform | Install methods |
+| --- | --- |
+| macOS | Homebrew `ampcode/tap/ampcode`, `npm install -g @ampcode/cli`, or Amp's install script |
+| Windows and Linux | `npm install -g @ampcode/cli`, or Amp's install script |
+
+## Sign in
+
+**Settings → Agents → Amp** offers:
+
+- **Native sign-in**: runs `amp login`, which finishes in your browser.
+- **Amp API key**: Orchestrator passes it to Amp sessions as `AMP_API_KEY`.
+
+Orchestrator reads Amp's own saved sign-in first, then `AMP_API_KEY`.
+
+## What works
+
+- **Terminal UI**, with resume (`amp threads continue`). Amp has no model picker; Orchestrator offers Amp's modes instead: low, medium, high and ultra.
+- **Chat**, through Orchestrator's headless bridge: one Amp run per turn. Bridged Chats have no interactive approvals, so they need bypass permissions. They also don't get Orchestrator's own tools or the project's connectors; only MCP servers configured in Amp are available.
+- **PR reviews**: Amp is a reviewer harness.
+
+See the [agent catalog](/plugins/agents#chat-versus-terminal-ui) for how bridged Chat differs from native Chat.

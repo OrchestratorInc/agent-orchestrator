@@ -1,0 +1,35 @@
+---
+title: Droid
+description: Install Factory's Droid CLI, sign in with /login or a Factory API key, and run it in Chat or Terminal UI.
+---
+
+Orchestrator runs Factory's Droid CLI as a worker in both Chat and Terminal UI, and as a PR reviewer. Install it from **Settings → Agents**, sign in with Droid's `/login` or a Factory API key, and choose **Droid** when you start a session.
+
+```bash
+ao agent ls --refresh
+ao spawn --project my-app --name droid-task --agent droid --mode chat
+```
+
+## Install
+
+**Settings → Agents → Droid → Install** uses:
+
+| Platform | Install methods |
+| --- | --- |
+| macOS | Homebrew cask `droid`, `npm install -g droid`, or Factory's install script |
+| Windows and Linux | `npm install -g droid`, or Factory's install script |
+
+## Sign in
+
+**Settings → Agents → Droid** offers:
+
+- **Login**: opens Droid in a terminal and types `/login`. Choose **Open login** when Droid has started, and finish in your browser.
+- **Factory API key**: Orchestrator passes it to Droid sessions as `FACTORY_API_KEY`. It is used when Droid has no saved sign-in in `~/.factory/settings.json`.
+
+## What works
+
+- **Terminal UI**, with resume. Orchestrator sets the model and autonomy level through a settings file it passes to Droid, and installs Droid hooks in `.factory/hooks.json` so it can follow the session.
+- **Chat**, through Droid's ACP mode (`droid exec --output-format acp-daemon`). Bypass permissions uses Droid's `--skip-permissions-unsafe`.
+- **PR reviews**: Droid is a reviewer harness.
+
+See the [agent catalog](/plugins/agents) for how Droid compares with the other agents.

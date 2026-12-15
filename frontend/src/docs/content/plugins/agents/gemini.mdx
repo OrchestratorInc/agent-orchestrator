@@ -1,0 +1,39 @@
+---
+title: Gemini CLI
+description: Install Gemini CLI, sign in with a Google AI Studio key or Gemini's own sign-in, and run it in Chat or Terminal UI.
+---
+
+Orchestrator runs Google's Gemini CLI as a worker in both Chat and Terminal UI. Install it from **Settings → Agents**, sign in with a Google AI Studio API key or Gemini's own sign-in, and choose **Gemini CLI** when you start a session.
+
+```bash
+ao agent ls --refresh
+ao spawn --project my-app --name gemini-task --agent gemini --mode chat
+```
+
+## Install
+
+**Settings → Agents → Gemini CLI → Install** runs:
+
+```bash
+npm install -g @google/gemini-cli@latest
+```
+
+Orchestrator needs Gemini CLI 0.60.0 or newer.
+
+## Sign in
+
+**Settings → Agents → Gemini CLI → Login** offers two methods:
+
+- **Google AI Studio API key.** Orchestrator saves the key and passes it to Gemini sessions as `GEMINI_API_KEY`.
+- **Other native sign-in.** Orchestrator opens Gemini and its `/auth` picker, where you choose a Google account or another method.
+
+From a terminal, run `gemini` and type `/auth`, then run `ao agent ls --refresh`.
+
+## What works
+
+- **Terminal UI**, with resume and model selection.
+- **Chat**, through Gemini's own ACP mode (`gemini --acp`).
+- **Permissions**: auto mode maps to Gemini's `auto_edit` approval mode, and bypass permissions maps to `yolo`. Per-tool allow and deny lists are not supported.
+- Gemini CLI is not a reviewer harness, so it cannot be picked for PR reviews.
+
+See the [agent catalog](/plugins/agents) for how Gemini CLI compares with the other agents.
