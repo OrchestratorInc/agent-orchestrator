@@ -15,7 +15,7 @@ With live events on (ao-setup "Event webhook"), questions, finished turns and st
 2. `session_read` with `limit` 1: keep `total` and the newest turn's `at`.
 3. `pr_status`: per PR, `#<number> ci=<ci.state> review=<review.decision>`.
 
-The state is `ended` when `isTerminated`, `stalled` when `activity` is `active` and the newest turn's `at` is over an hour old, and the `activity` otherwise, plus `turns` (the `total`) and the sorted PR lines. Compare it with `/workspace/ao-bot/watch-<name>.json` on the box. No file: this is the first check. A tool error: the host can't be reached; change nothing.
+The state is `ended` when `isTerminated`, `stalled` when, on a computer, `activity` is `active` and the newest turn's `at` is over an hour old (Cloud's `session_read` lists only finished turns), and the `activity` otherwise, plus `turns` (the `total`) and the sorted PR lines. Compare it with `/workspace/ao-bot/watch-<name>.json` on the box. No file: this is the first check. A tool error: the host can't be reached; change nothing.
 
 Once you sent what changed, or there was nothing to send, write the new state to that file. If sending failed, leave the file: the next check reports the same change again.
 

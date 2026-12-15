@@ -11,8 +11,10 @@ Follow the ao-rules skill. Read-only. Run on every host, in parallel.
 
 ## 1. Sessions
 `session_list` with `active` true (follow `nextCursor`). Count:
-- **Waiting over a day**: `waiting_input` or `blocked`, and the newest turn's `at` (`session_read` with `limit` 1) is over 24 hours old.
-- **Stuck**: `active`, and the newest turn's `at` is over an hour old.
+- **Waiting over a day** (computers): `waiting_input` or `blocked`, and the newest turn's `at` (`session_read` with `limit` 1) is over 24 hours old.
+- **Stuck** (computers): `active`, and the newest turn's `at` is over an hour old.
+
+On Cloud, `session_read` lists only finished turns, so these two checks can't tell there.
 - **Failed setup**: `provisionState` `failed`; `provisionError` says why.
 - **Failed start**: an `error` on the session.
 - **Exited**: `activity` `exited`.

@@ -10,14 +10,14 @@ description: >-
 Follow the ao-rules skill. Its "Decisions" section says who may answer. Answers go straight to the worker, not through the orchestrator: the user's pick must arrive exactly as given.
 
 ## 1. Find what's waiting
-On every host, in parallel: `session_list` with `active` true (follow `nextCursor`). For each session whose `activity` is `waiting_input` or `blocked`, call `pending_list` with its `sessionId`. Each entry in `pending` is one item:
+On every host, in parallel: `session_list` with `active` true (follow `nextCursor`). For each session whose `activity` is `waiting_input` or `blocked`, call `pending_list` with its `sessionId`. On Cloud, do it for every `active` session too: a Cloud approval doesn't change `activity` in `session_list`. Each entry in `pending` is one item:
 
 | `activityKind` | What it is |
 |---|---|
 | `approval` | Permission to run a command or change files. `summary` and `detail.input` say what; `detail.decisions` are the options `[{id, kind, label}]` |
 | `user_input` | A question, on a computer. `detail.message` asks it; `detail.schema.properties` are the fields, with choices in `enum` or `oneOf` |
 
-A waiting session with nothing in `pending` is a **reply** item: the agent asked in plain text, a subagent of it asks, or a Cloud session asks a question. Read its last turn (`session_read` with `limit` 1) and use the end of `agentResponse`.
+A waiting session with nothing in `pending` is a **reply** item: the agent asked in plain text, a subagent of it asks, or a Cloud session asks a question. Read its last turn (`session_read` with `limit` 1) and use the end of `agentResponse`. An `idle` session whose last turn is from the last 24 hours and ends with a question is a **reply** item too.
 
 In the **AO waiting check** routine: keep what you already showed in `/workspace/ao-bot/shown.txt`, one line per item (`<host> <session> <requestId>`, or `<host> <session> reply <at>` with the turn's `at`), and message only about new items. Send nothing when nothing new is waiting.
 
@@ -30,7 +30,7 @@ Per session, one short briefing first: `<host>/<session>` and its name, what it 
 ## 3. Answer
 Only with the user's pick for that request, on the host that owns the session:
 - **Approval**: `pending_respond` with `sessionId`, `requestId`, `decisionId` (the picked decision's `id`) and `confirmed` true.
-- **Question**: `pending_respond` with `sessionId`, `requestId`, `action` `accept`, `confirmed` true, and `content` mapping each field name to the pick. For a picked option use its `oneOf` `const` (or the `enum` value), not the title. For a typed "Other" answer, put the text under the "Other" field and leave its question out. The user says no or skip: `action` `decline` and no `content`.
+- **Question**: `pending_respond` with `sessionId`, `requestId`, `action` `accept`, `confirmed` true, and `content` mapping each field name to the pick. For a picked option use its `oneOf` `const` (or the `enum` value), not the title. For a typed "Other" answer, put the text under the "Other" field and leave its question out. The user says no or skip: `action` `decline`, `confirmed` true and no `content`.
 - **reply**: send the answer as a message (ao-rules "Messages to agents") with `session_send`.
 
 Confirm in one line. "Request is not pending" means it was already answered or closed: say so. Then run step 1 for that session again, and deal with anything still open.

@@ -44,7 +44,7 @@ Each computer keeps its own projects and sessions. A repo cloned on two computer
 | Coding agents | `capabilities` | `installed[]`: `id`, `label`, `authStatus` |
 | Usage and limits (computers) | `usage` (`days`) | `accounts[]`, `usage[]` |
 | Schedules | `automation_list`, `automation_create`, `automation_update`, `automation_run`, `automation_runs` | |
-| Events | `webhook_register`, `session_claim` | ao-setup "Event webhook" |
+| Events | `webhook_register`, `webhook_set`, `session_claim` | ao-setup "Event webhook" |
 
 Pass a stable `requestId` to `session_spawn`, so a retry never starts a second session.
 
