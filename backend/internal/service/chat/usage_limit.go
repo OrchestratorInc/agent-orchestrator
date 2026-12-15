@@ -325,7 +325,7 @@ func (c *Controller) retryUsageLimitTurn(ctx context.Context, turnID string) (do
 	if source.UsageLimit.ResetsAt.After(c.now()) {
 		return domain.ConversationTurn{}, domain.ErrConversationAutoResumeNotDue
 	}
-	return c.retryTurnLocked(ctx, turnID, true)
+	return c.retryTurnLocked(ctx, turnID, true, LimitResolvedAutoResumed)
 }
 
 func (c *Controller) usageLimitEventContinuation(ctx context.Context, source domain.ConversationTurn) (domain.RetryPrompt, error) {
