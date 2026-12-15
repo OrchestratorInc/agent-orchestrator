@@ -3,6 +3,7 @@ package autohandacp
 import (
 	"context"
 	"fmt"
+	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -20,8 +21,12 @@ const minimumAutohandVersion = "0.9.8"
 var versionPattern = regexp.MustCompile(`\b(\d+)\.(\d+)\.(\d+)\b`)
 
 func versionProbe(ctx context.Context, bin string) error {
-	output, err := aoprocess.CommandContext(ctx, bin, "--version").CombinedOutput()
+	output, err := aoprocess.CommandContext(ctx, bin, "--version").Output()
 	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
+			return errors.Errorf("read Autohand version: %w (%s)", err, strings.TrimSpace(string(exitErr.Stderr)))
+		}
 		return errors.Errorf("read Autohand version: %w", err)
 	}
 	return validateVersionOutput(string(output))

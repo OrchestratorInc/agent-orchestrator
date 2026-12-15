@@ -48,8 +48,7 @@ func newDriver(plugin nativeacp.Plugin, probe nativeacp.VersionProbe, log *slog.
 		// Ask mode raises every gated action over ACP. AO answers them itself
 		// only in its auto modes; default and accept-edits keep the user's
 		// approval flow (accept-edits allows a file change once).
-		PermissionPolicy: acpdriver.StandardPermissionPolicy(
-			ports.PermissionModeAuto, ports.PermissionModeBypassPermissions),
+		PermissionPolicy: permissionPolicy(),
 	}, log)
 }
 
@@ -99,4 +98,9 @@ func sessionPreamble(cfg acpdriver.LaunchConfig) []acpsdk.ContentBlock {
 		return nil
 	}
 	return []acpsdk.ContentBlock{acpdriver.PlainStandingInstructionsBlock(standing)}
+}
+
+func permissionPolicy() acpdriver.PermissionPolicy {
+	return acpdriver.StandardPermissionPolicy(
+		ports.PermissionModeAuto, ports.PermissionModeBypassPermissions)
 }

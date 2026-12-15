@@ -485,7 +485,7 @@ func resolveModelChoice(harness domain.AgentHarness, choices []ports.ChatConfigO
 		// ("autohandai/fantail"), while `autohand --acp` lists the configured
 		// provider's own ids ("fantail"). An id that already has a slash, such
 		// as OpenRouter's "anthropic/claude-sonnet-5", matched exactly above.
-		if _, model, found := strings.Cut(requested, "/"); found && model != "" {
+		if model, found := strings.CutPrefix(requested, "autohandai/"); found && model != "" {
 			return resolveLegacyModelChoice(choices, model)
 		}
 		return "", false

@@ -7822,7 +7822,7 @@ func TestAutohandProviderPrefixedModelResolvesToTheListedId(t *testing.T) {
 			t.Fatalf("resolveModelChoice(%q) = %q, %v; want %q", requested, got, ok, want)
 		}
 	}
-	for _, requested := range []string{"autohandai/missing", "missing"} {
+	for _, requested := range []string{"autohandai/missing", "openrouter/fantail", "missing"} {
 		if got, ok := resolveModelChoice(domain.HarnessAutohand, choices, requested); ok {
 			t.Fatalf("resolveModelChoice(%q) = %q, want no match", requested, got)
 		}

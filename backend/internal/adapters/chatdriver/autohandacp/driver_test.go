@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	acpsdk "github.com/coder/acp-go-sdk"
+
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -68,5 +70,48 @@ func TestSessionPreambleCarriesStandingInstructions(t *testing.T) {
 	got := sessionPreamble(acpdriver.LaunchConfig{SystemPrompt: "Report with ao."})
 	if len(got) != 1 || got[0].Text == nil || got[0].Text.Text == "" {
 		t.Fatalf("sessionPreamble = %+v, want one text block", got)
+	}
+}
+
+// Every AO mode routes permission requests through the driver's policy:
+// default parks all calls for the user, accept-edits allows edits once and
+// parks commands, and auto/bypass auto-allow.
+func TestPermissionPolicyHandlesAllAOModes(t *testing.T) {
+	policy := permissionPolicy()
+	edit, execute := acpsdk.ToolKindEdit, acpsdk.ToolKindExecute
+	opts := []acpsdk.PermissionOption{
+		{OptionId: "allow_once", Kind: acpsdk.PermissionOptionKindAllowOnce},
+		{OptionId: "reject_once", Kind: acpsdk.PermissionOptionKindRejectOnce},
+	}
+	req := func(kind *acpsdk.ToolKind) acpsdk.RequestPermissionRequest {
+		return acpsdk.RequestPermissionRequest{
+			ToolCall: acpsdk.ToolCallUpdate{Kind: kind},
+			Options:  opts,
+		}
+	}
+	tests := []struct {
+		name        string
+		mode        ports.PermissionMode
+		kind        *acpsdk.ToolKind
+		wantID      acpsdk.PermissionOptionId
+		wantHandled bool
+	}{
+		{"default parks edit", ports.PermissionModeDefault, &edit, "", false},
+		{"default parks execute", ports.PermissionModeDefault, &execute, "", false},
+		{"accept-edits allows edit once", ports.PermissionModeAcceptEdits, &edit, "allow_once", true},
+		{"accept-edits parks execute", ports.PermissionModeAcceptEdits, &execute, "", false},
+		{"auto allows execute once", ports.PermissionModeAuto, &execute, "allow_once", true},
+		{"bypass allows execute once", ports.PermissionModeBypassPermissions, &execute, "allow_once", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if gotMode := sessionMode(tt.mode); tt.mode != ports.PermissionModeBypassPermissions && gotMode != modeAsk {
+				t.Fatalf("sessionMode(%q) = %q, want %q", tt.mode, gotMode, modeAsk)
+			}
+			gotID, gotHandled := policy(tt.mode, req(tt.kind))
+			if gotID != tt.wantID || gotHandled != tt.wantHandled {
+				t.Fatalf("policy(%q) = (%q, %v), want (%q, %v)", tt.mode, gotID, gotHandled, tt.wantID, tt.wantHandled)
+			}
+		})
 	}
 }

@@ -31,7 +31,8 @@ tokens carry no expiry) and offers **Log in to Autohand** otherwise. Chat runs
 the CLI's built-in ACP server (`autohand --acp`, 0.9.8 or newer). The separate
 `@autohandai/autohand-acp` adapter is archived and is not used: it rejects
 durable tokens because it requires `auth.expiresAt`, and it lists only an
-OpenRouter model.
+OpenRouter model. On Autohand 0.9.14, set `ui.completionReportEnabled` to
+`false` in `~/.autohand/config.json` to avoid duplicate replies in Chat.
 
 Codex remains on its native app-server. Claude Code, Cursor, OpenCode, Droid,
 Kimi, Kimchi, Pi, OMP, and Qwen keep the bindings they already shipped.
