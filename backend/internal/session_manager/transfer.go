@@ -41,6 +41,8 @@ var (
 	ErrSpawnTransfer = errors.New("transfer")
 	// ErrTransferPending refuses to run a session whose move did not finish.
 	ErrTransferPending = errors.New("a move of this session to another computer did not finish")
+	// ErrTransferDestinationConflict identifies a pending move to a different host or project.
+	ErrTransferDestinationConflict = errors.Errorf("%w", ErrTransferPending)
 	// ErrTransferNotPending refuses to finish a move that is no longer pending.
 	ErrTransferNotPending = errors.New("this move was cancelled on the source computer, where the session still runs")
 	// ErrTransferUnconfirmed reports a receive whose session may still run here.
@@ -148,7 +150,7 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		return domain.SessionTransfer{}, err
 	} else if ok && state.Pending() {
 		if state.HostID != dest.HostID || state.ProjectID != dest.ProjectID {
-			return domain.SessionTransfer{}, errors.Errorf("%w: finish the move to %s first", ErrTransferPending, state.Label)
+			return domain.SessionTransfer{}, errors.Errorf("%w: finish the move to %s first", ErrTransferDestinationConflict, state.Label)
 		}
 		if t, ok, err := m.readTransferPayload(id, state.TransferID); err != nil || ok {
 			return t, err

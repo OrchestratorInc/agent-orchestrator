@@ -169,8 +169,8 @@ func TestPrepareTransferReservesTheSessionBeforeItStops(t *testing.T) {
 	}
 	other := toB
 	other.ProjectID = "web-2"
-	if _, err := m.PrepareTransfer(ctx, "mer-1", "trthird00", other, false); !errors.Is(err, ErrTransferPending) {
-		t.Fatalf("prepare to another project = %v, want ErrTransferPending", err)
+	if _, err := m.PrepareTransfer(ctx, transfer.Source.SessionID, "trthird00", other, false); !errors.Is(err, ErrTransferDestinationConflict) || !errors.Is(err, ErrTransferPending) {
+		t.Fatalf("prepare to another project = %v, want a pending destination conflict", err)
 	}
 }
 

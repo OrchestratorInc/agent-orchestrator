@@ -286,7 +286,7 @@ func transferError(err error) error {
 	case errors.Is(err, sessionmanager.ErrSessionMovedToHost), errors.Is(err, sessionmanager.ErrSessionMoved):
 		return apierr.Conflict("SESSION_MOVED", msg, nil)
 	case errors.Is(err, sessionmanager.ErrTransferPending):
-		return apierr.Conflict("TRANSFER_PENDING", msg, nil)
+		return withAPICause(apierr.Conflict("TRANSFER_PENDING", msg, nil), err)
 	case errors.Is(err, sessionmanager.ErrTransferNotPending):
 		return apierr.Conflict("TRANSFER_NOT_PENDING", msg, nil)
 	case errors.Is(err, sessionmanager.ErrClientRequestConflict):

@@ -23,11 +23,12 @@ import (
 
 // moveFixture is a session here and another computer's daemon.
 type moveFixture struct {
-	t        *testing.T
-	mu       sync.Mutex
-	calls    []string
-	activity domain.ActivityState
-	archive  string
+	t          *testing.T
+	mu         sync.Mutex
+	calls      []string
+	activity   domain.ActivityState
+	archive    string
+	prepareErr error
 
 	hostID   string // what the other computer answers as
 	signedIn bool
@@ -146,6 +147,9 @@ func (f *moveFixture) Get(context.Context, domain.SessionID) (domain.Session, er
 }
 
 func (f *moveFixture) PrepareTransfer(_ context.Context, id domain.SessionID, transferID, _ string, dest domain.SessionTransferDestination, _ bool) (domain.SessionTransfer, error) {
+	if f.prepareErr != nil {
+		return domain.SessionTransfer{}, transferError(f.prepareErr)
+	}
 	if f.live != nil {
 		f.note("move " + string(id))
 	} else {
@@ -244,7 +248,7 @@ type pendingMoveSource struct {
 
 func (s *pendingMoveSource) PrepareTransfer(ctx context.Context, id domain.SessionID, tid, label string, dest domain.SessionTransferDestination, stop bool) (domain.SessionTransfer, error) {
 	if s.pending != "" && s.pending != dest.ProjectID {
-		return domain.SessionTransfer{}, transferError(sessionmanager.ErrTransferPending)
+		return domain.SessionTransfer{}, transferError(sessionmanager.ErrTransferDestinationConflict)
 	}
 	s.pending = dest.ProjectID
 	return s.moveFixture.PrepareTransfer(ctx, id, tid, label, dest, stop)
@@ -268,6 +272,15 @@ func TestHostMoveConflictingRetryKeepsSourceStopped(t *testing.T) {
 	st := move("second")
 	if st.Code != "TRANSFER_PENDING" || st.SourceRunning || slices.Contains(f.calls, "cancel") || slices.Contains(f.calls, "resume") {
 		t.Fatalf("retry code = %s, source running = %v, calls = %q", st.Code, st.SourceRunning, f.calls)
+	}
+}
+
+func TestHostMoveRetriesRollbackAfterLocalPreparationFails(t *testing.T) {
+	f := newMoveFixture(t)
+	f.prepareErr = sessionmanager.ErrTransferPending
+	st := f.run(HostMoveRequest{})
+	if st.Code != "TRANSFER_PENDING" || !st.SourceRunning || !slices.Equal(f.calls, []string{"cancel", "resume"}) || f.receives != 0 {
+		t.Fatalf("code = %s, source running = %v, calls = %q, receives = %d", st.Code, st.SourceRunning, f.calls, f.receives)
 	}
 }
 
