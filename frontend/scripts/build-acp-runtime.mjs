@@ -19,10 +19,11 @@ import {
 	patchClaudeContextWindowProbe,
 	patchClaudeFoldedPromptSettlement,
 	patchClaudeHibernationCheck,
-	patchClaudeMcpSignIn,
+	patchClaudeMcpServers,
 	patchClaudeBackgroundTasks,
 	patchClaudeCompactionStatus,
 	patchClaudeRetryDetails,
+	patchClaudeSharedHost,
 	patchClaudeStaleIdleDebt,
 	patchClaudeSteerSettlement,
 	pruneNodeDistribution,
@@ -78,7 +79,7 @@ const claudeAdapter = join(
 	"dist",
 	"acp-agent.js",
 );
-if (existsSync(markerPath) && existsSync(expectedNode) && existsSync(expectedAdapter)) {
+if (existsSync(markerPath) && existsSync(expectedNode) && existsSync(expectedAdapter) && existsSync(join(outDir, "claude-host.mjs"))) {
 	const marker = JSON.parse(readFileSync(markerPath, "utf8"));
 	if (marker.signature === buildSignature) process.exit(0);
 }
@@ -95,12 +96,13 @@ patchClaudeRetryDetails(claudeAdapter);
 patchClaudeContextUsage(claudeAdapter);
 patchClaudeContextWindowProbe(claudeAdapter);
 patchClaudeHibernationCheck(claudeAdapter);
-patchClaudeMcpSignIn(claudeAdapter);
+patchClaudeMcpServers(claudeAdapter);
 patchClaudeBackgroundTasks(claudeAdapter);
 patchClaudeFoldedPromptSettlement(claudeAdapter);
 patchClaudeStaleIdleDebt(claudeAdapter);
 patchClaudeSteerSettlement(claudeAdapter);
 patchClaudeCompactionStatus(claudeAdapter);
+patchClaudeSharedHost(claudeAdapter);
 
 // The Claude Agent SDK declares platform-native Claude executables as optional
 // dependencies. --omit=optional excludes them; this removal is defense-in-depth.

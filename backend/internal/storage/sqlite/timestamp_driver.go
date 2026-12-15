@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
-	"fmt"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/timestamps"
 )
 
@@ -31,7 +31,7 @@ func (d timestampDriver) Open(name string) (driver.Conn, error) {
 		return timestampConn{conn}, nil
 	}
 	_ = c.Close()
-	return nil, fmt.Errorf("sqlite driver lacks required connection interfaces")
+	return nil, errors.Errorf("sqlite driver lacks required connection interfaces")
 }
 
 // Preserve modernc's context cancellation, transactions and pool validation.
@@ -63,7 +63,7 @@ func (c timestampConn) PrepareContext(ctx context.Context, q string) (driver.Stm
 		return timestampStmt{stmt}, nil
 	}
 	_ = s.Close()
-	return nil, fmt.Errorf("sqlite driver lacks required statement interfaces")
+	return nil, errors.Errorf("sqlite driver lacks required statement interfaces")
 }
 
 type sqliteStmt interface {
@@ -110,7 +110,7 @@ func timestampResult(r driver.Rows, err error) (driver.Rows, error) {
 		return out, nil
 	}
 	_ = r.Close()
-	return nil, fmt.Errorf("sqlite driver lacks required column metadata")
+	return nil, errors.Errorf("sqlite driver lacks required column metadata")
 }
 func (r timestampRows) Next(dest []driver.Value) error {
 	if err := r.sqliteRows.Next(dest); err != nil {

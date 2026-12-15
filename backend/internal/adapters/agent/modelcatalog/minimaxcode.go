@@ -1,8 +1,9 @@
 package modelcatalog
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -22,7 +23,7 @@ func parseMiniMaxModels(data []byte) ([]ports.AgentModelInfo, error) {
 		} `json:"providers"`
 	}
 	if err := json.Unmarshal(data, &snapshot); err != nil {
-		return nil, fmt.Errorf("MiniMax model list is not valid JSON")
+		return nil, errors.Errorf("MiniMax model list is not valid JSON")
 	}
 	models := []ports.AgentModelInfo{}
 	for _, p := range snapshot.Providers {

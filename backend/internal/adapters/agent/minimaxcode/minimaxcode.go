@@ -4,8 +4,6 @@ package minimaxcode
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -13,13 +11,13 @@ import (
 	"sync"
 	"time"
 
-	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 const adapterID = "minimax-code"
@@ -88,7 +86,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, err
 	}
 	if err := validateNativeHistory(ctx, profile, nativeID, cfg.Session.WorkspacePath); err != nil {
-		return nil, false, fmt.Errorf("MiniMax restore refused: %w", err)
+		return nil, false, errors.Errorf("MiniMax restore refused: %w", err)
 	}
 	if err := requireStandingTransport(profile); err != nil {
 		return nil, false, err
@@ -222,7 +220,7 @@ func (p *Plugin) ResolveBinary(ctx context.Context) (string, error) {
 			return "", err
 		}
 		if versionErr != nil {
-			return "", fmt.Errorf("MiniMax Code version probe failed: %w", versionErr)
+			return "", errors.Errorf("MiniMax Code version probe failed: %w", versionErr)
 		}
 		if !SupportsVersion(string(version)) {
 			// A confirmed mismatch stays unavailable until an explicit harness refresh.

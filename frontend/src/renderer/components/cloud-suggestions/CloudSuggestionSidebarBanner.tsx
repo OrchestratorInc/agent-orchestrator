@@ -28,7 +28,7 @@ function SidebarBanner({ suggestion, tabIndex }: { suggestion: CloudSuggestion; 
 			// A filled strip with no outline or shadow, like the update row below it.
 			className="flex w-full flex-col gap-1.5 rounded-lg bg-[var(--color-bg-secondary)] py-2 pr-2 pl-3"
 		>
-			<p className="text-[length:var(--font-size-base)] font-medium tracking-tight text-foreground">{copy.title}</p>
+			<p className="text-control font-medium tracking-tight text-foreground">{copy.title}</p>
 			<p className="text-xs leading-snug text-muted-foreground">{copy.reason}</p>
 			<div className="flex items-center justify-end gap-1">
 				{/* A filled surface, as the chat card's dismiss: muted text at rest would read as plain text. */}

@@ -280,6 +280,11 @@ func (s *Service) coldSwitchProvider(
 // new agent. The switch of a live chat reads the same hold through its source
 // controller; here there is none. Without a hold, queued messages are work the
 // stopped controller left, and the start settles them as before.
+//
+// Queued messages are still there only when the daemon died with the chat
+// behind the hold. An agent that exited while the daemon ran had its queue
+// failed when its controller stopped (SettleStoppedControllerTurns), so there
+// is nothing left to keep.
 func (s *Service) heldQueueMayStay(ctx context.Context, conversationID string) (bool, error) {
 	holds, ok := s.store.(queueHoldStore)
 	if !ok {
@@ -295,6 +300,13 @@ func (s *Service) heldQueueMayStay(ctx context.Context, conversationID string) (
 	held, err := holds.ConversationQueueHeld(ctx, conversationID, s.now())
 	if err != nil {
 		return false, errors.Errorf("check queue hold before provider switch: %w", err)
+	}
+	if !held {
+		// A failed latest turn holds the queue too, with no stored hold when an
+		// automation wrote its prompt (#9794).
+		if held, err = queueHeldByFailedTurn(ctx, s.store, conversationID); err != nil {
+			return false, errors.Errorf("check failed turn before provider switch: %w", err)
+		}
 	}
 	return held, nil
 }

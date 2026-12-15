@@ -55,6 +55,25 @@ func (c *Controller) queueHeld(ctx context.Context) (bool, error) {
 	return store.ConversationQueueHeld(ctx, c.conversation.ID, c.now())
 }
 
+type failedTurnQueueHoldStore interface {
+	ConversationQueueHeldByFailedTurn(context.Context, string) (bool, error)
+}
+
+// queueHeldByFailedTurn reports, for a provider switch, whether the latest
+// settled turn failed. Only a completed turn releases queued work (see the
+// ChatEventTurnCompleted drain), so a failed turn holds the queue whoever
+// authored its prompt, while the stored hold queueHeld reads is only written when
+// a usage limit fails the user's own prompt. A limit on an automated one (a
+// review nudge) therefore left the switch refused while the desktop picker,
+// which applies this rule (queueHeldByFailure), offered it (#9794).
+func queueHeldByFailedTurn(ctx context.Context, store any, conversationID string) (bool, error) {
+	holds, ok := store.(failedTurnQueueHoldStore)
+	if !ok {
+		return false, nil
+	}
+	return holds.ConversationQueueHeldByFailedTurn(ctx, conversationID)
+}
+
 func releaseHeldQueue(ctx context.Context, store Store, conversationID string) error {
 	holds, ok := store.(queueHoldStore)
 	if !ok {

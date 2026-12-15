@@ -5,14 +5,13 @@ package conpty
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	goruntime "runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/conpty/ptyregistry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/procmem"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionid"
@@ -132,33 +131,33 @@ func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.Ru
 	// Keep runtime handles identical to session IDs: the registry and restore
 	// path use the handle as an exact key.
 	if !sessionid.Valid(id) {
-		return ports.RuntimeHandle{}, conptyCreateFailure(fmt.Errorf("conpty: invalid session id %q: must contain only letters, digits, underscores, hyphens, and internal dots", id))
+		return ports.RuntimeHandle{}, conptyCreateFailure(errors.Errorf("conpty: invalid session id %q: must contain only letters, digits, underscores, hyphens, and internal dots", id))
 	}
 	if cfg.WorkspacePath == "" {
-		return ports.RuntimeHandle{}, conptyCreateFailure(fmt.Errorf("conpty: workspace path required"))
+		return ports.RuntimeHandle{}, conptyCreateFailure(errors.Errorf("conpty: workspace path required"))
 	}
 	if len(cfg.Argv) == 0 {
-		return ports.RuntimeHandle{}, conptyCreateFailure(fmt.Errorf("conpty: argv required"))
+		return ports.RuntimeHandle{}, conptyCreateFailure(errors.Errorf("conpty: argv required"))
 	}
 
 	r.mu.Lock()
 	if _, dup := r.sessions[id]; dup {
 		r.mu.Unlock()
-		return ports.RuntimeHandle{}, conptyCreateFailure(fmt.Errorf("conpty: session %q already exists; destroy before re-creating", id))
+		return ports.RuntimeHandle{}, conptyCreateFailure(errors.Errorf("conpty: session %q already exists; destroy before re-creating", id))
 	}
 	r.mu.Unlock()
 	existing, resolveErr := r.resolveWithEvidence(ctx, id)
 	if resolveErr != nil {
-		return ports.RuntimeHandle{}, conptyCreateFailure(fmt.Errorf("conpty: inspect existing ownership for %q: %w", id, resolveErr))
+		return ports.RuntimeHandle{}, conptyCreateFailure(errors.Errorf("conpty: inspect existing ownership for %q: %w", id, resolveErr))
 	}
 	if existing != nil {
-		return ports.RuntimeHandle{}, conptyCreateFailure(fmt.Errorf("conpty: session %q already exists; destroy before re-creating", id))
+		return ports.RuntimeHandle{}, conptyCreateFailure(errors.Errorf("conpty: session %q already exists; destroy before re-creating", id))
 	}
 
 	r.mu.Lock()
 	if _, dup := r.sessions[id]; dup {
 		r.mu.Unlock()
-		return ports.RuntimeHandle{}, conptyCreateFailure(fmt.Errorf("conpty: session %q already exists; destroy before re-creating", id))
+		return ports.RuntimeHandle{}, conptyCreateFailure(errors.Errorf("conpty: session %q already exists; destroy before re-creating", id))
 	}
 	// Reserve both the in-memory slot and the restart registry before spawning.
 	// If the daemon crashes after the child starts but before its PID/address
@@ -176,18 +175,18 @@ func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.Ru
 		r.mu.Lock()
 		delete(r.sessions, id)
 		r.mu.Unlock()
-		return ports.RuntimeHandle{}, conptyCreateFailure(fmt.Errorf("conpty: reserve pty-host ownership for %q: %w", id, err))
+		return ports.RuntimeHandle{}, conptyCreateFailure(errors.Errorf("conpty: reserve pty-host ownership for %q: %w", id, err))
 	}
 
 	addr, pid, err := r.spawner(ctx, id, cfg.WorkspacePath, cfg.Argv, cfg.Env,
 		HostOptions{StartOnAttach: cfg.StartOnAttach, LazySurface: cfg.LazyStyledOutput, Cols: cfg.InitialCols, Rows: cfg.InitialRows, ReplayFile: cfg.ReplayFile, OutputLines: cfg.OutputLines})
 	spawnedBy := time.Now()
 	if err != nil {
-		cause := fmt.Errorf("conpty: spawn pty-host for %q: %w", id, err)
+		cause := errors.Errorf("conpty: spawn pty-host for %q: %w", id, err)
 		handle := ports.RuntimeHandle{ID: id}
 		if addr == "" && pid == 0 {
 			if unregisterErr := r.unregisterHost(ctx, id); unregisterErr != nil {
-				cause = errors.Join(cause, fmt.Errorf("remove unused pty-host reservation for %q: %w", id, unregisterErr))
+				cause = errors.Join(cause, errors.Errorf("remove unused pty-host reservation for %q: %w", id, unregisterErr))
 				// Keep the current-owner reservation in memory when durable
 				// cleanup fails. A later Destroy can safely retry unregistering
 				// it without spawning or killing any process.
@@ -212,7 +211,7 @@ func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.Ru
 				LaunchID: sess.launchID, RegisteredAt: time.Now().UTC().Format(time.RFC3339),
 			})
 			if registryErr != nil {
-				cause = errors.Join(cause, fmt.Errorf("retain unresolved pty-host ownership for %q: %w", id, registryErr))
+				cause = errors.Join(cause, errors.Errorf("retain unresolved pty-host ownership for %q: %w", id, registryErr))
 			}
 			return ports.RuntimeHandle{}, conptyPartialCreateFailure(cause, handle, ports.RuntimeCleanupFailed)
 		}
@@ -254,7 +253,7 @@ func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.Ru
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 		cleanupErr := r.Destroy(cleanupCtx, handle)
 		cancel()
-		cause := fmt.Errorf("conpty: register pty-host for %q: %w", id, err)
+		cause := errors.Errorf("conpty: register pty-host for %q: %w", id, err)
 		if cleanupErr != nil {
 			return ports.RuntimeHandle{}, conptyPartialCreateFailure(errors.Join(cause, cleanupErr), handle, ports.RuntimeCleanupFailed)
 		}
@@ -271,13 +270,13 @@ func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.Ru
 func (r *Runtime) Destroy(ctx context.Context, handle ports.RuntimeHandle) error {
 	sess, err := r.resolveWithEvidence(ctx, handle.ID)
 	if err != nil {
-		return errors.Join(ports.ErrRuntimeProbeInconclusive, fmt.Errorf("conpty: resolve runtime %q for destroy: %w", handle.ID, err))
+		return errors.Join(ports.ErrRuntimeProbeInconclusive, errors.Errorf("conpty: resolve runtime %q for destroy: %w", handle.ID, err))
 	}
 	if sess == nil {
 		return nil // complete registry evidence proves the runtime is already gone
 	}
 	if sess.addr == unresolvedHostAddress && !sess.currentOwner {
-		return fmt.Errorf("conpty: recovered unresolved ownership for %q cannot be safely killed by PID alone: %w", handle.ID, ports.ErrRuntimeProbeInconclusive)
+		return errors.Errorf("conpty: recovered unresolved ownership for %q cannot be safely killed by PID alone: %w", handle.ID, ports.ErrRuntimeProbeInconclusive)
 	}
 
 	// Ask a READY host to shut down gracefully (triggers shutdown() in Serve).
@@ -296,9 +295,9 @@ func (r *Runtime) Destroy(ctx context.Context, handle ports.RuntimeHandle) error
 	if !exited {
 		process, findErr := r.processFinder(sess.pid)
 		if findErr != nil {
-			forceErr = fmt.Errorf("find pty-host pid %d: %w", sess.pid, findErr)
+			forceErr = errors.Errorf("find pty-host pid %d: %w", sess.pid, findErr)
 		} else if err := process.Kill(); err != nil {
-			forceErr = fmt.Errorf("force-kill pty-host pid %d: %w", sess.pid, err)
+			forceErr = errors.Errorf("force-kill pty-host pid %d: %w", sess.pid, err)
 		}
 		exited, waitErr = r.waitForPIDExit(ctx, sess.pid)
 		if waitErr != nil {
@@ -306,11 +305,11 @@ func (r *Runtime) Destroy(ctx context.Context, handle ports.RuntimeHandle) error
 		}
 	}
 	if !exited {
-		return errors.Join(gracefulErr, forceErr, fmt.Errorf("conpty: pty-host pid %d is still alive after teardown", sess.pid))
+		return errors.Join(gracefulErr, forceErr, errors.Errorf("conpty: pty-host pid %d is still alive after teardown", sess.pid))
 	}
 
 	if err := r.unregisterHost(ctx, handle.ID); err != nil {
-		return fmt.Errorf("conpty: unregister destroyed session %q: %w", handle.ID, err)
+		return errors.Errorf("conpty: unregister destroyed session %q: %w", handle.ID, err)
 	}
 
 	r.mu.Lock()
@@ -375,7 +374,7 @@ func (r *Runtime) IsAlive(ctx context.Context, handle ports.RuntimeHandle) (bool
 	}
 	if sess.addr == unresolvedHostAddress {
 		if sess.pid <= 0 || r.pidIsAlive(sess.pid) {
-			return false, fmt.Errorf("conpty: pty-host pid %d started without a READY address: %w", sess.pid, ports.ErrRuntimeProbeInconclusive)
+			return false, errors.Errorf("conpty: pty-host pid %d started without a READY address: %w", sess.pid, ports.ErrRuntimeProbeInconclusive)
 		}
 		return false, nil
 	}
@@ -394,7 +393,7 @@ func (r *Runtime) IsChildAlive(ctx context.Context, handle ports.RuntimeHandle) 
 	}
 	if sess.addr == unresolvedHostAddress {
 		if sess.pid <= 0 || r.pidIsAlive(sess.pid) {
-			return false, fmt.Errorf("conpty: child status unavailable for unresolved pty-host pid %d: %w", sess.pid, ports.ErrRuntimeProbeInconclusive)
+			return false, errors.Errorf("conpty: child status unavailable for unresolved pty-host pid %d: %w", sess.pid, ports.ErrRuntimeProbeInconclusive)
 		}
 		return false, nil
 	}
@@ -403,7 +402,7 @@ func (r *Runtime) IsChildAlive(ctx context.Context, handle ports.RuntimeHandle) 
 		return false, err
 	}
 	if !status.Alive && status.ExitCode == nil {
-		return false, fmt.Errorf("conpty: child status lacks exit evidence: %w", ports.ErrRuntimeProbeInconclusive)
+		return false, errors.Errorf("conpty: child status lacks exit evidence: %w", ports.ErrRuntimeProbeInconclusive)
 	}
 	return status.Alive, nil
 }
@@ -461,7 +460,7 @@ func (r *Runtime) ProbeFencedRuntime(ctx context.Context, ref ports.FencedRuntim
 func (r *Runtime) IsSupervisedProcessAlive(ctx context.Context, handle ports.RuntimeHandle, ref ports.SupervisedProcessRef) (bool, error) {
 	sess, err := r.resolveWithEvidence(ctx, handle.ID)
 	if err != nil {
-		return false, fmt.Errorf("conpty: resolve supervised runtime %q: %w", handle.ID, err)
+		return false, errors.Errorf("conpty: resolve supervised runtime %q: %w", handle.ID, err)
 	}
 	if sess == nil {
 		return false, nil
@@ -496,7 +495,7 @@ func (r *Runtime) IsExactSupervisedProcessAlive(ctx context.Context, handle port
 func (r *Runtime) ProcessRootPIDs(ctx context.Context, handle ports.RuntimeHandle) ([]int, error) {
 	sess, err := r.resolveWithEvidence(ctx, handle.ID)
 	if err != nil {
-		return nil, fmt.Errorf("conpty: resolve runtime %q: %w", handle.ID, err)
+		return nil, errors.Errorf("conpty: resolve runtime %q: %w", handle.ID, err)
 	}
 	if sess == nil || sess.pid <= 0 {
 		return nil, nil
@@ -510,13 +509,13 @@ func (r *Runtime) ProcessRootPIDs(ctx context.Context, handle ports.RuntimeHandl
 func (r *Runtime) BoundedProcessRoots(ctx context.Context, handle ports.RuntimeHandle) ([]ports.ProcessRoot, error) {
 	sess, err := r.resolveWithEvidence(ctx, handle.ID)
 	if err != nil {
-		return nil, fmt.Errorf("conpty: resolve runtime %q: %w", handle.ID, err)
+		return nil, errors.Errorf("conpty: resolve runtime %q: %w", handle.ID, err)
 	}
 	if sess == nil || sess.pid <= 0 {
 		return nil, nil
 	}
 	if sess.startedBy.IsZero() {
-		return nil, fmt.Errorf("conpty: no start bound for pty-host %d of %q", sess.pid, handle.ID)
+		return nil, errors.Errorf("conpty: no start bound for pty-host %d of %q", sess.pid, handle.ID)
 	}
 	return []ports.ProcessRoot{{PID: sess.pid, StartedBy: sess.startedBy}}, nil
 }
@@ -533,7 +532,7 @@ func (r *Runtime) ServerPID(ctx context.Context) (int, bool) {
 func (r *Runtime) HasSupervisedProcessRecord(ctx context.Context, handle ports.RuntimeHandle) (bool, error) {
 	sess, err := r.resolveWithEvidence(ctx, handle.ID)
 	if err != nil {
-		return false, fmt.Errorf("conpty: resolve supervised runtime %q: %w", handle.ID, err)
+		return false, errors.Errorf("conpty: resolve supervised runtime %q: %w", handle.ID, err)
 	}
 	return sess != nil && strings.TrimSpace(sess.launchID) != "", nil
 }
@@ -542,10 +541,10 @@ func (r *Runtime) HasSupervisedProcessRecord(ctx context.Context, handle ports.R
 func (r *Runtime) SendMessage(ctx context.Context, handle ports.RuntimeHandle, message string) error {
 	sess, err := r.resolveWithEvidence(ctx, handle.ID)
 	if err != nil {
-		return fmt.Errorf("conpty: resolve runtime %q for message: %w", handle.ID, err)
+		return errors.Errorf("conpty: resolve runtime %q for message: %w", handle.ID, err)
 	}
 	if sess == nil {
-		return fmt.Errorf("conpty: session %q not found", handle.ID)
+		return errors.Errorf("conpty: session %q not found", handle.ID)
 	}
 	return clientSendMessage(sess.addr, message)
 }
@@ -554,10 +553,10 @@ func (r *Runtime) SendMessage(ctx context.Context, handle ports.RuntimeHandle, m
 func (r *Runtime) Interrupt(ctx context.Context, handle ports.RuntimeHandle) error {
 	sess, err := r.resolveWithEvidence(ctx, handle.ID)
 	if err != nil {
-		return fmt.Errorf("conpty: resolve runtime %q for interrupt: %w", handle.ID, err)
+		return errors.Errorf("conpty: resolve runtime %q for interrupt: %w", handle.ID, err)
 	}
 	if sess == nil {
-		return fmt.Errorf("conpty: session %q not found", handle.ID)
+		return errors.Errorf("conpty: session %q not found", handle.ID)
 	}
 	return clientSendInput(sess.addr, "\x03")
 }
@@ -567,10 +566,10 @@ func (r *Runtime) Interrupt(ctx context.Context, handle ports.RuntimeHandle) err
 func (r *Runtime) SendInput(ctx context.Context, handle ports.RuntimeHandle, input string) error {
 	sess, err := r.resolveWithEvidence(ctx, handle.ID)
 	if err != nil {
-		return fmt.Errorf("conpty: resolve runtime %q for input: %w", handle.ID, err)
+		return errors.Errorf("conpty: resolve runtime %q for input: %w", handle.ID, err)
 	}
 	if sess == nil {
-		return fmt.Errorf("conpty: session %q not found", handle.ID)
+		return errors.Errorf("conpty: session %q not found", handle.ID)
 	}
 	return clientSendInput(sess.addr, input)
 }
@@ -578,14 +577,14 @@ func (r *Runtime) SendInput(ctx context.Context, handle ports.RuntimeHandle, inp
 // GetOutput returns the last lines lines from the pty-host ring buffer.
 func (r *Runtime) GetOutput(ctx context.Context, handle ports.RuntimeHandle, lines int) (string, error) {
 	if lines <= 0 {
-		return "", fmt.Errorf("conpty: lines must be > 0")
+		return "", errors.Errorf("conpty: lines must be > 0")
 	}
 	sess, err := r.resolveWithEvidence(ctx, handle.ID)
 	if err != nil {
-		return "", fmt.Errorf("conpty: resolve runtime %q for output: %w", handle.ID, err)
+		return "", errors.Errorf("conpty: resolve runtime %q for output: %w", handle.ID, err)
 	}
 	if sess == nil {
-		return "", fmt.Errorf("conpty: session %q not found", handle.ID)
+		return "", errors.Errorf("conpty: session %q not found", handle.ID)
 	}
 	return clientGetOutput(ctx, sess.addr, lines)
 }
@@ -595,21 +594,21 @@ func (r *Runtime) GetOutput(ctx context.Context, handle ports.RuntimeHandle, lin
 // across daemon restarts and never substitutes the raw scrollback ring.
 func (r *Runtime) GetStyledOutput(ctx context.Context, handle ports.RuntimeHandle, lines int) (string, error) {
 	if lines <= 0 {
-		return "", fmt.Errorf("conpty: lines must be > 0")
+		return "", errors.Errorf("conpty: lines must be > 0")
 	}
 	sess, err := r.resolveWithEvidence(ctx, handle.ID)
 	if err != nil {
-		return "", fmt.Errorf("conpty: resolve runtime %q for styled output: %w", handle.ID, err)
+		return "", errors.Errorf("conpty: resolve runtime %q for styled output: %w", handle.ID, err)
 	}
 	if sess == nil {
-		return "", fmt.Errorf("conpty: session %q not found", handle.ID)
+		return "", errors.Errorf("conpty: session %q not found", handle.ID)
 	}
 	protocolVersion, err := r.resolveHostProtocol(ctx, sess)
 	if err != nil {
 		return "", err
 	}
 	if protocolVersion < conPTYStyledOutputProtocolVersion {
-		return "", fmt.Errorf("conpty: pty-host protocol version %d: %w",
+		return "", errors.Errorf("conpty: pty-host protocol version %d: %w",
 			protocolVersion, ports.ErrStyledTerminalOutputUnavailable)
 	}
 	return clientGetStyledOutput(ctx, sess.addr, lines)
@@ -631,7 +630,7 @@ func (r *Runtime) resolveHostProtocol(ctx context.Context, sess *hostSession) (i
 
 	status, hostAlive, err := clientStatusContext(ctx, sess.addr)
 	if err != nil {
-		return 0, fmt.Errorf("conpty: negotiate pty-host protocol: %w", err)
+		return 0, errors.Errorf("conpty: negotiate pty-host protocol: %w", err)
 	}
 	if !hostAlive {
 		return 0, errors.New("conpty: negotiate pty-host protocol: host is not reachable")
@@ -723,21 +722,21 @@ func (r *Runtime) WatchTerminalForeground(ctx context.Context, handle ports.Runt
 	// ConPTY has no process groups, so its host would hold the watch open
 	// without ever sending a reading.
 	if goruntime.GOOS == "windows" {
-		return fmt.Errorf("conpty: no foreground process group on windows: %w", ports.ErrTerminalForegroundUnavailable)
+		return errors.Errorf("conpty: no foreground process group on windows: %w", ports.ErrTerminalForegroundUnavailable)
 	}
 	sess, err := r.resolveWithEvidence(ctx, handle.ID)
 	if err != nil {
-		return fmt.Errorf("conpty: resolve runtime %q for foreground: %w", handle.ID, err)
+		return errors.Errorf("conpty: resolve runtime %q for foreground: %w", handle.ID, err)
 	}
 	if sess == nil {
-		return fmt.Errorf("conpty: session %q not found: %w", handle.ID, ports.ErrTerminalForegroundUnavailable)
+		return errors.Errorf("conpty: session %q not found: %w", handle.ID, ports.ErrTerminalForegroundUnavailable)
 	}
 	protocolVersion, err := r.resolveHostProtocol(ctx, sess)
 	if err != nil {
 		return err
 	}
 	if protocolVersion < conPTYForegroundProtocolVersion {
-		return fmt.Errorf("conpty: pty-host protocol version %d: %w", protocolVersion, ports.ErrTerminalForegroundUnavailable)
+		return errors.Errorf("conpty: pty-host protocol version %d: %w", protocolVersion, ports.ErrTerminalForegroundUnavailable)
 	}
 	return clientWatchForeground(ctx, sess.addr, func(state ForegroundPayload) {
 		fn(ports.TerminalForeground{PGID: state.PGID, Argv: state.Argv, Busy: state.Busy, EchoOnly: state.EchoOnly})
@@ -750,17 +749,17 @@ var _ ports.TerminalTitleWatcher = (*Runtime)(nil)
 func (r *Runtime) WatchTerminalTitle(ctx context.Context, handle ports.RuntimeHandle, fn func(string)) error {
 	sess, err := r.resolveWithEvidence(ctx, handle.ID)
 	if err != nil {
-		return fmt.Errorf("conpty: resolve runtime %q for title: %w", handle.ID, err)
+		return errors.Errorf("conpty: resolve runtime %q for title: %w", handle.ID, err)
 	}
 	if sess == nil {
-		return fmt.Errorf("conpty: session %q not found: %w", handle.ID, ports.ErrTerminalTitleUnavailable)
+		return errors.Errorf("conpty: session %q not found: %w", handle.ID, ports.ErrTerminalTitleUnavailable)
 	}
 	protocolVersion, err := r.resolveHostProtocol(ctx, sess)
 	if err != nil {
 		return err
 	}
 	if protocolVersion < conPTYTitleProtocolVersion {
-		return fmt.Errorf("conpty: pty-host protocol version %d: %w", protocolVersion, ports.ErrTerminalTitleUnavailable)
+		return errors.Errorf("conpty: pty-host protocol version %d: %w", protocolVersion, ports.ErrTerminalTitleUnavailable)
 	}
 	return clientWatchTitle(ctx, sess.addr, func(state TitlePayload) { fn(state.Title) })
 }

@@ -21,7 +21,7 @@ import {
 	patchClaudeContextWindowProbe,
 	patchClaudeFoldedPromptSettlement,
 	patchClaudeHibernationCheck,
-	patchClaudeMcpSignIn,
+	patchClaudeMcpServers,
 	patchClaudeBackgroundTasks,
 	patchClaudeCompactionStatus,
 	patchClaudeRetryDetails,
@@ -54,6 +54,7 @@ describe("runtimeSourceFiles", () => {
 		expect(runtimeSourceFiles()).toEqual([
 			"package.json",
 			"package-lock.json",
+			"claude-host.mjs",
 		]);
 	});
 });
@@ -135,11 +136,13 @@ describe("patchClaudeBackgroundTasks", () => {
 		const handlers = new Map();
 		const connection = { onRequest(method, _parser, handler) { handlers.set(method, handler); return connection; } };
 		const session = {};
+		const notifications = [];
+		const client = { async extNotification(method, params) { notifications.push({ method, params }); } };
 		const dispatch = new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", `${readFileSync(path, "utf8")}\nreturn dispatch;`)(
-			connection, { sessions: { native: session } }, "goal", p => p,
+			connection, { client, sessions: { native: session } }, "goal", p => p,
 			{ invalidParams: () => new Error("invalid session"), methodNotFound: () => new Error("unavailable"), internalError: (data, message) => Object.assign(new Error(message), { code: -32603, data }) },
 		);
-		return { emit: message => dispatch(session, message), read: () => handlers.get("_ao/session/background_tasks")({ params: { sessionId: "native" } }), session, handlers };
+		return { emit: message => dispatch(session, message), read: (watch = false) => handlers.get("_ao/session/background_tasks")({ params: { sessionId: "native", watch } }), session, handlers, notifications };
 	}
 
 	it("reports an unacknowledged live stop and keeps retry available", async () => {
@@ -220,9 +223,22 @@ describe("patchClaudeBackgroundTasks", () => {
 		} finally { vi.useRealTimers(); }
 	});
 
+	it("notifies a watching client about membership and completion without sending task contents", () => {
+		const h = harness();
+		expect(h.read(true)).toEqual({ watching: true, ready: false });
+		const method = "_ao/session/background_tasks_changed";
+		h.emit({ subtype: "task_started", task_id: "foreground" });
+		expect(h.notifications).toEqual([]);
+		h.emit({ subtype: "background_tasks_changed", tasks: [{ task_id: "job", task_type: "local_bash" }] });
+		h.emit({ subtype: "task_updated", task_id: "job", patch: { status: "failed" } });
+		h.emit({ subtype: "task_notification", task_id: "job", status: "failed" });
+		expect(h.notifications).toEqual(Array(2).fill({ method, params: { sessionId: "native" } }));
+		expect(h.read().tasks).toMatchObject([{ id: "job", state: "failed" }]);
+	});
+
 	it("counts only the complete native background set, not foreground starts", () => {
 		const h = harness();
-		expect(h.read).toThrow("unavailable");
+		expect(h.read()).toEqual({ watching: false, ready: false });
 		h.emit({ subtype: "task_started", task_id: "foreground", task_type: "local_bash" });
 		h.emit({ subtype: "background_tasks_changed", tasks: [{ task_id: "server", task_type: "local_bash", description: "Dev server" }] });
 		expect(h.read().tasks).toMatchObject([{ id: "server", kind: "shell", description: "Dev server", state: "running" }]);
@@ -230,7 +246,7 @@ describe("patchClaudeBackgroundTasks", () => {
 		expect(h.read().tasks).toHaveLength(1);
 		// A missed completion bookend cannot wedge the count.
 		h.emit({ subtype: "background_tasks_changed", tasks: [] });
-		expect(h.read()).toEqual({ tasks: [] });
+		expect(h.read()).toEqual({ watching: false, tasks: [] });
 	});
 
 	it("keeps completion once, expires history, and rejects an older run", () => {
@@ -532,15 +548,15 @@ describe("patchClaudeBackgroundTasks output", () => {
 	});
 });
 
-describe("patchClaudeMcpSignIn", () => {
+describe("patchClaudeMcpServers", () => {
 	const marker = "connection.onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params));";
 
 	it("returns Claude's sign-in page and reports the servers once it connects", async () => {
 		vi.useFakeTimers();
 		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
 		writeFileSync(adapterPath, marker);
-		expect(patchClaudeMcpSignIn(adapterPath)).toBe(true);
-		expect(patchClaudeMcpSignIn(adapterPath)).toBe(false);
+		expect(patchClaudeMcpServers(adapterPath)).toBe(true);
+		expect(patchClaudeMcpServers(adapterPath)).toBe(false);
 		const handlers = new Map();
 		const connection = { onRequest: (method, parser, handler) => {
 			handlers.set(method, (ctx) => handler({ params: parser.parse(ctx.params) }));
@@ -592,10 +608,42 @@ describe("patchClaudeMcpSignIn", () => {
 		vi.useRealTimers();
 	});
 
+	it("turns a server off through Claude and reports the servers it now has", async () => {
+		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(adapterPath, marker);
+		patchClaudeMcpServers(adapterPath);
+		const handlers = new Map();
+		const connection = { onRequest: (method, parser, handler) => {
+			handlers.set(method, (ctx) => handler({ params: parser.parse(ctx.params) }));
+			return connection;
+		} };
+		const query = {
+			toggleMcpServer: vi.fn(async () => {}),
+			mcpServerStatus: vi.fn(async () => [{ name: "tracker", status: "disabled", scope: "user" }]),
+		};
+		const notifications = [];
+		const agent = {
+			sessions: { native: { query } },
+			client: { extNotification: async (method, params) => { notifications.push({ method, params }); } },
+		};
+		new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", readFileSync(adapterPath, "utf8"))(
+			connection, agent, "goal", params => params, { invalidParams: (_, message) => new Error(message) },
+		);
+		const toggle = handlers.get("_ao/session/mcp_toggle");
+		await expect(toggle({ params: { sessionId: "native", server: "tracker", enabled: false } })).resolves.toEqual({});
+		expect(query.toggleMcpServer).toHaveBeenCalledWith("tracker", false);
+		expect(notifications).toEqual([{ method: "_ao/session/mcp_servers", params: { sessionId: "native", mcp_servers: [{ name: "tracker", status: "disabled" }] } }]);
+		query.mcpServerStatus.mockRejectedValueOnce(new Error("status unavailable"));
+		await expect(toggle({ params: { sessionId: "native", server: "tracker", enabled: true } })).resolves.toEqual({});
+		expect(notifications).toHaveLength(1);
+		await expect(toggle({ params: { sessionId: "native", server: "tracker", enabled: "no" } })).rejects.toThrow("Name the server");
+		await expect(toggle({ params: { sessionId: "missing", server: "tracker", enabled: true } })).rejects.toThrow("Live Claude session unavailable.");
+	});
+
 	it("fails packaging if the pinned extension registration changes", () => {
 		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
 		writeFileSync(adapterPath, "connection.connect(stream);");
-		expect(() => patchClaudeMcpSignIn(adapterPath)).toThrow("MCP sign-in patch");
+		expect(() => patchClaudeMcpServers(adapterPath)).toThrow("MCP server patch");
 	});
 });
 

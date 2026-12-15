@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -264,7 +265,8 @@ func TestKimiUnreportedChildEndRechecksTheScreen(t *testing.T) {
 	store := &turnRecordingStore{fakeStore: newFakeStore()}
 	store.sessions["s-1"] = domain.SessionRecord{ID: "s-1", Harness: domain.HarnessKimi, Mode: domain.SessionModeTUI,
 		Metadata: domain.SessionMetadata{RuntimeLaunchID: "launch", AgentSessionID: "kimi-1", AgentSessionIDLaunchID: "launch"}}
-	manager := New(store, nil)
+	events := &fakeAgentEvents{}
+	manager := New(store, nil, WithAgentEvents(events))
 	manager.clock = func() time.Time { return now }
 	hook := func(signal ports.ActivitySignal) {
 		t.Helper()
@@ -305,6 +307,9 @@ func TestKimiUnreportedChildEndRechecksTheScreen(t *testing.T) {
 	now = start.Add(time.Minute)
 	hook(ports.ActivitySignal{Event: "user-prompt-submit", State: domain.ActivityActive, TurnUserRequest: "map the importer"})
 	hook(ports.ActivitySignal{Event: "stop", State: domain.ActivityIdle, FinalAssistantMessage: "importer mapped"})
+	if got := strings.Join(events.ends, ","); got != "s-1:true,s-1:false" {
+		t.Fatalf("webhook turn ends = %q, want the failed turn then the finished one", got)
+	}
 	want := []string{
 		"request:kimi:kimi-1:map the importer", "response:",
 		"request:kimi:kimi-1:map the importer", "response:importer mapped",
