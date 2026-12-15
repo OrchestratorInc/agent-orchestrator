@@ -37,8 +37,6 @@ const reviewerReadinessDeadlineReserve = 5 * time.Second
 // timeout. Past the budget the wait finishes in the background.
 var reviewerInlineReadinessBudget = 10 * time.Second
 
-// reviewerAliveRetryBudget bounds how long a background delivery keeps
-// retrying a liveness probe that errored after the reviewer showed ready.
 const (
 	reviewerAliveRetryBudget   = 30 * time.Second
 	reviewerAliveRetryInterval = time.Second
