@@ -552,3 +552,65 @@ func TestReviewCommandRestoreKeepsReviewerLocalProviderWhenHostFileExists(t *tes
 		t.Fatalf("auth.json after host drop = %s", raw)
 	}
 }
+
+func TestReviewCommandKeepsProvenanceWhenInheritedModelsUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission checks do not apply to root")
+	}
+	host := piHost(t, map[string]string{"models.json": `{"providers":{}}`})
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "models.json")
+	_ = os.Remove(filepath.Join(host, "models.json"))
+	if err := os.Chmod(dst, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err == nil {
+		t.Fatal("expected unreadable inherited copy to surface an error")
+	}
+	if err := os.Chmod(dst, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dst); !os.IsNotExist(err) {
+		t.Fatalf("stale inherited models.json survived: %v", err)
+	}
+}
+
+func TestReviewCommandDoesNotReplaceUnreadableReviewerSettings(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission checks do not apply to root")
+	}
+	host := piHost(t, map[string]string{"settings.json": `{"defaultModel":"m"}`})
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "settings.json")
+	if err := os.WriteFile(dst, []byte(`{"theme":"dark"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dst, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(host, "settings.json"), []byte(`{"defaultModel":"n"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err == nil {
+		t.Fatal("expected unreadable reviewer settings to surface an error")
+	}
+	if err := os.Chmod(dst, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(dst); string(got) != `{"theme":"dark"}` {
+		t.Fatalf("reviewer settings replaced: %s", got)
+	}
+}

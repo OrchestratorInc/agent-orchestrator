@@ -248,7 +248,7 @@ func seedHostConfig(ctx context.Context, configRoot, hostDir string) (err error)
 		return nil
 	}
 	for _, dir := range []string{piDir, dstDir} {
-		if err := ensureRealDir(dir); err != nil {
+		if err := ensureRealDir(ctx, dir); err != nil {
 			return err
 		}
 	}
@@ -278,7 +278,7 @@ func seedHostConfig(ctx context.Context, configRoot, hostDir string) (err error)
 			err = mErr
 		}
 	}()
-	providers, err := syncAuth(filepath.Join(hostDir, "auth.json"), filepath.Join(dstDir, "auth.json"), prev.Providers)
+	providers, err := syncAuth(ctx, filepath.Join(hostDir, "auth.json"), filepath.Join(dstDir, "auth.json"), prev.Providers)
 	if err != nil {
 		return err
 	}
@@ -288,7 +288,11 @@ func seedHostConfig(ctx context.Context, configRoot, hostDir string) (err error)
 		data, err := os.ReadFile(filepath.Join(hostDir, name)) //nolint:gosec // fixed filenames under the host Pi config dir
 		if errors.Is(err, os.ErrNotExist) {
 			if want, ok := prev.Files[name]; ok {
-				if cur, readErr := os.ReadFile(dst); readErr == nil && contentHash(cur) == want { //nolint:gosec // AO-owned reviewer home
+				cur, readErr := os.ReadFile(dst) //nolint:gosec // AO-owned reviewer home
+				if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+					return readErr
+				}
+				if readErr == nil && contentHash(cur) == want {
 					if rmErr := os.Remove(dst); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 						return rmErr
 					}
@@ -305,7 +309,7 @@ func seedHostConfig(ctx context.Context, configRoot, hostDir string) (err error)
 		}
 		next.Files[name] = contentHash(data)
 	}
-	defaults, err := syncDefaultModel(hostDir, dstDir, prev.Defaults)
+	defaults, err := syncDefaultModel(ctx, hostDir, dstDir, prev.Defaults)
 	if err != nil {
 		return err
 	}
@@ -315,7 +319,10 @@ func seedHostConfig(ctx context.Context, configRoot, hostDir string) (err error)
 
 // ensureRealDir creates path and refuses a symlink or non-directory, so a
 // linked .pi or agent component cannot redirect writes to the host profile.
-func ensureRealDir(path string) error {
+func ensureRealDir(ctx context.Context, path string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(path, 0o700); err != nil {
 		return err
 	}
@@ -333,7 +340,10 @@ func ensureRealDir(path string) error {
 // host settings.json. Keys seeded earlier but no longer provided (including
 // when the host file is missing or malformed) are removed; other reviewer
 // settings are kept. It returns the keys now inherited with their values.
-func syncDefaultModel(hostDir, dstDir string, prevSeeded map[string]string) (map[string]string, error) {
+func syncDefaultModel(ctx context.Context, hostDir, dstDir string, prevSeeded map[string]string) (map[string]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	host := map[string]any{}
 	raw, err := os.ReadFile(filepath.Join(hostDir, "settings.json")) //nolint:gosec // fixed filename under the host Pi config dir
 	switch {
@@ -347,7 +357,11 @@ func syncDefaultModel(hostDir, dstDir string, prevSeeded map[string]string) (map
 	}
 	dstPath := filepath.Join(dstDir, "settings.json")
 	dst := map[string]any{}
-	if existing, err := os.ReadFile(dstPath); err == nil { //nolint:gosec // AO-owned reviewer home
+	existing, err := os.ReadFile(dstPath) //nolint:gosec // AO-owned reviewer home
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if err == nil {
 		_ = json.Unmarshal(existing, &dst)
 	}
 	if dst == nil {
@@ -384,12 +398,12 @@ func syncDefaultModel(hostDir, dstDir string, prevSeeded map[string]string) (map
 // kept, and a previously inherited provider is dropped only when the host no
 // longer has it and the reviewer's entry is still the inherited one. It returns
 // the inherited providers with content hashes.
-func syncAuth(hostPath, dstPath string, prev map[string]string) (map[string]string, error) {
-	host, err := readAuthEntries(hostPath)
+func syncAuth(ctx context.Context, hostPath, dstPath string, prev map[string]string) (map[string]string, error) {
+	host, err := readAuthEntries(ctx, hostPath)
 	if err != nil {
 		return nil, err
 	}
-	local, err := readAuthEntries(dstPath)
+	local, err := readAuthEntries(ctx, dstPath)
 	if err != nil {
 		return nil, err
 	}
@@ -418,7 +432,10 @@ func syncAuth(hostPath, dstPath string, prev map[string]string) (map[string]stri
 
 // readAuthEntries returns the provider entries of an auth.json; a missing or
 // unparsable file yields none.
-func readAuthEntries(path string) (map[string]json.RawMessage, error) {
+func readAuthEntries(ctx context.Context, path string) (map[string]json.RawMessage, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	raw, err := os.ReadFile(path) //nolint:gosec // fixed auth.json under the host or reviewer Pi dir
 	if errors.Is(err, os.ErrNotExist) {
 		return map[string]json.RawMessage{}, nil
