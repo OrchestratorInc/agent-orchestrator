@@ -580,9 +580,6 @@ func TestUpdateAdvisoryKeepsExecutableWithoutReleaseChecks(t *testing.T) {
 	}
 }
 
-// A page request that timed out waiting for an update check reached Sentry
-// with only the HTTP handler's frames (AO-DAEMON-CF): the bare context error
-// carried no stack. It now records where the wait gave up.
 func TestUpdateAdvisoryTimeoutRecordsWhereTheWaitGaveUp(t *testing.T) {
 	s := newTestService("darwin", "npm")
 	s.jobs[TargetCodex] = &Job{Target: TargetCodex, Status: StatusSucceeded, Method: "npm"}

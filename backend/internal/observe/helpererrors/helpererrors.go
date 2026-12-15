@@ -64,8 +64,7 @@ type Record struct {
 	Process   string `json:"process"`
 	Kind      string `json:"kind"`
 	ErrorType string `json:"error_type"`
-	// ExitCode is the exit code of the child process the helper ran, when
-	// that exit is why it stopped. -1 means the child was ended by a signal.
+	// ExitCode is the helper's child exit code, -1 for a signal.
 	ExitCode *int      `json:"exit_code,omitempty"`
 	Frames   []Frame   `json:"frames"`
 	At       time.Time `json:"at"`

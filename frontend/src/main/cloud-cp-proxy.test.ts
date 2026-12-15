@@ -275,3 +275,37 @@ describe("public control-plane reads", () => {
 		expect(fetchImpl).not.toHaveBeenCalled();
 	});
 });
+
+function undiciFailure(message: string, code: string): TypeError {
+	const error = new TypeError(message, { cause: { code } });
+	error.stack = `TypeError: ${message}\n    at node:internal/deps/undici/undici:13510:13\n    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)`;
+	return error;
+}
+
+function expectRethrownFromProxy(thrown: unknown, original: Error): void {
+	expect(thrown).toMatchObject({ name: original.name, message: original.message, cause: original });
+	expect((thrown as Error).stack).toContain("cloud-cp-proxy");
+}
+
+describe("network failures keep the proxy frame that made the request", () => {
+	const init = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/me", method: "GET" };
+
+	it("when fetch rejects", async () => {
+		const original = undiciFailure("fetch failed", "EADDRNOTAVAIL");
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: (async () => { throw original; }) as typeof fetch });
+		expectRethrownFromProxy(await proxy.request(init).catch((error: unknown) => error), original);
+	});
+
+	it("when the response body fails mid-read", async () => {
+		const original = undiciFailure("terminated", "UND_ERR_SOCKET");
+		const response = { status: 200, headers: new Headers(), text: async () => { throw original; } } as unknown as Response;
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: (async () => response) as typeof fetch });
+		expectRethrownFromProxy(await proxy.request(init).catch((error: unknown) => error), original);
+	});
+
+	it("leaves an error that already names app code as it is", async () => {
+		const own = new TypeError("fetch failed");
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: (async () => { throw own; }) as typeof fetch });
+		expect(await proxy.request(init).catch((error: unknown) => error)).toBe(own);
+	});
+});

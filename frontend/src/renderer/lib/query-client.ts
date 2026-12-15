@@ -1,20 +1,12 @@
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 import { patchMutationObserverForActivity } from "./mutation-observer-activity-fix";
 import { captureRendererException } from "./telemetry";
-import { SAFE_QUERY_KEY } from "../../shared/sentry-config";
-
-// The key's first part names the query ("session", "github-status"); a
-// failure TanStack Query raises itself, such as a missing queryFn, has no
-// other sign of which query failed.
-function queryKeyRoot(queryKey: readonly unknown[]): { query_key: string } | object {
-	const root = queryKey[0];
-	return typeof root === "string" && SAFE_QUERY_KEY.test(root) ? { query_key: root } : {};
-}
+import { queryKeyHash } from "../../shared/sentry-config";
 
 patchMutationObserverForActivity();
 
 export const queryClient = new QueryClient({
-	queryCache: new QueryCache({ onError: (error, query) => { void captureRendererException(error, { operation: "query", ...queryKeyRoot(query.queryKey) }); } }),
+	queryCache: new QueryCache({ onError: (error, { queryKey: [root] }) => { void captureRendererException(error, { operation: "query", ...(typeof root === "string" ? { query_key_hash: queryKeyHash(root) } : {}) }); } }),
 	mutationCache: new MutationCache({ onError: (error) => { void captureRendererException(error, { operation: "mutation" }); } }),
 	defaultOptions: {
 		queries: {

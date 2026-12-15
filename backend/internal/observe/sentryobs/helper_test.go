@@ -70,8 +70,6 @@ func TestCaptureHelperRecordRespectsConsentAndValidation(t *testing.T) {
 	}
 }
 
-// The exit code a helper recorded reaches Sentry as a tag, so a helper exit
-// says how its child process ended.
 func TestCaptureHelperRecordTagsTheExitCode(t *testing.T) {
 	transport := &recordingTransport{events: make(chan *sentry.Event, 1)}
 	if err := Init(Config{DSN: "https://public@example.com/1", InstallID: "ins_sampled_5", Release: "2.0.0", Environment: "stable", Transport: transport}); err != nil {

@@ -891,8 +891,10 @@ func Run(ctx context.Context, cfg Config) error {
 	// goroutine after the provider exits. Reap the job before that final wait.
 	closeProviderTree()
 	waitErr := wait()
-	// The provider's output ends when it exits. Its exit status, not the end
-	// of its output, is why the host stopped: nil for a clean exit.
+	if errors.Is(waitErr, exec.ErrWaitDelay) && child.ProcessState != nil && child.ProcessState.Success() {
+		waitErr = nil
+	}
+	// The provider's output ends when it exits, so report its exit status instead.
 	if errors.Is(runErr, io.EOF) {
 		runErr = waitErr
 	}

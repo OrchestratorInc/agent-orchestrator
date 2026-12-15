@@ -121,8 +121,7 @@ func TestWriteErrorNamesTheErrorTypeLikeTheDaemon(t *testing.T) {
 	}
 }
 
-// TestExitingChildHelper is a child process for the exit-code test: it exits
-// at once with AO_HELPERERRORS_EXIT_CODE.
+// TestExitingChildHelper is the child process for the exit-code test.
 func TestExitingChildHelper(t *testing.T) {
 	if code := os.Getenv("AO_HELPERERRORS_EXIT_CODE"); code != "" {
 		n, _ := strconv.Atoi(code)
@@ -130,8 +129,6 @@ func TestExitingChildHelper(t *testing.T) {
 	}
 }
 
-// A helper that stopped because the process it runs exited said only
-// "exec_exit". The record now keeps the exit code, a number and never text.
 func TestWriteErrorKeepsTheChildExitCode(t *testing.T) {
 	child := exec.Command(os.Args[0], "-test.run=^TestExitingChildHelper$")
 	child.Env = append(os.Environ(), "AO_HELPERERRORS_EXIT_CODE=7")
