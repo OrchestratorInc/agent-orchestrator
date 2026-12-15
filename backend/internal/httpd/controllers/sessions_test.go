@@ -3016,7 +3016,7 @@ func TestSessionsAPI_PreviewFileServesPreparedSessionAttachmentsOnly(t *testing.
 
 type recordedPreviewPages struct{ loaded []string }
 
-func (p *recordedPreviewPages) Loaded(_ domain.SessionID, previewURL, _, asset string, document bool) {
+func (p *recordedPreviewPages) Loaded(_ domain.SessionRecord, previewURL, asset string, document bool) {
 	p.loaded = append(p.loaded, fmt.Sprintf("%s %s %t", previewURL, asset, document))
 }
 

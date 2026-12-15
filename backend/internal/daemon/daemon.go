@@ -1761,7 +1761,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if sessions, err := store.ListAllSessions(ctx); err != nil {
 		log.Error("restore previews: list sessions", "err", err)
 	} else {
-		previewPages.Restore("http://"+srv.Addr().String(), sessions)
+		previewPages.Restore(ctx, "http://"+srv.Addr().String(), sessions)
 	}
 	_ = os.Unsetenv(browserruntime.RuntimeAddressEnv)
 	if ln, addr, err := browserruntime.Listen(cfg.RunFilePath); err != nil {

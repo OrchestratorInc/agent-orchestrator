@@ -197,7 +197,7 @@ type ManagedPreviewServer interface {
 
 // PreviewPageWatcher reloads a session's open file preview when a file its page loaded changes.
 type PreviewPageWatcher interface {
-	Loaded(id domain.SessionID, previewURL, root, asset string, document bool)
+	Loaded(rec domain.SessionRecord, previewURL, asset string, document bool)
 }
 
 // SessionCapabilityValidator verifies the daemon-issued token injected only
@@ -853,7 +853,7 @@ func (c *SessionsController) serveWorkspacePreviewFile(w http.ResponseWriter, r 
 	document := r.Header.Get("Sec-Fetch-Dest") == "document"
 	if c.PreviewPages != nil && (document || r.Header.Get("Sec-Fetch-Site") == "same-origin") {
 		if previewURL, err := previewFileURL(r, rec.ID, asset); err == nil {
-			c.PreviewPages.Loaded(rec.ID, previewURL, rec.Metadata.WorkspacePath, asset, document)
+			c.PreviewPages.Loaded(rec, previewURL, asset, document)
 			// Back would otherwise show the cached page without asking for it, leaving it unwatched.
 			w.Header().Set("Cache-Control", previewPageCacheControl)
 		}
