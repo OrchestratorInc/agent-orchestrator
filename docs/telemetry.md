@@ -1776,10 +1776,10 @@ GitHub CLI is signed in and `ao_cloud_user_id` when signed in to AO Cloud.
 
 ### Steps
 
-The funnel to read is the pages and then the app: `tools` →
-`work_defaults` → `sign_in` → `tour_project` → `tour_orchestrator` →
-`first_task`. `work_defaults` was added after the others, so its `step_index`
-(10) is out of flow order, and `sign_in` (2) moved to the last page when the
+The funnel to read is the pages and then the app: `tools` → `sign_in` →
+`tour_project` → `tour_orchestrator` → `first_task`. `work_defaults` (10) is
+not sent since its page was removed: the default agent is picked on `tools`,
+and review and auto-fix start on. `sign_in` (2) moved to the last page when the
 welcome page was removed, so it is out of flow order too. The `tour_*`
 names are from the guided tour that used to cover those steps, but the steps
 now complete on different signals (below), so they do not read the same across
@@ -1795,8 +1795,8 @@ so `step_index` is an order, not a dense funnel:
   same dialog after onboarding (a tool removed months later) sends nothing.
 - `github_auth` shows inside Your tools, or in the clone dialog opened while
   the first project is being added, only while the GitHub CLI needs
-  installing or signing in. It has
-  no `already_done` skip when Your tools itself is skipped. The clone dialog
+  installing or signing in. Your tools is always shown, so it is never
+  passed over as `already_done`. The clone dialog
   outside onboarding sends nothing.
 - `import_chats` is not reachable today.
 
@@ -1815,13 +1815,13 @@ Every step is identified by `step` and its position in the flow,
 | 7 | `tour_orchestrator` | Any chat is showing, not only the orchestrator's; adding a project lands on its orchestrator's, so this usually completes at once |
 | 8 | `first_task` | The first message is sent from a chat while the funnel is on this step |
 | 9 | `finish` | The guided tour's closing note. Not sent since the tour was removed |
-| 10 | `work_defaults` | What new projects start with: the agent their orchestrator and workers run on, and how agents finish their work: review every PR, fix failing checks and merge conflicts, fix review comments, archive chats on merge, work on assigned issues |
+| 10 | `work_defaults` | Not sent since the page was removed. It was what new projects start with: the agent their orchestrator and workers run on, and how agents finish their work: review every PR, fix failing checks and merge conflicts, fix review comments, archive chats on merge, work on assigned issues |
 | 11 | `intro_chat` | The chat-first onboarding test's chat, shown on Home in place of Add Project for installs in the `chat` variant (below). Completed when a project is added while it is open, abandoned when the window closes with it open |
 
 | Event | When it is sent | Onboarding-specific properties |
 | --- | --- | --- |
 | `ao.onboarding.step_viewed` | A step is shown | `step`, `step_index`, `run_kind`, `missing` (dependencies, tools), `agents_ready` (tools), `chats_found_bucket` (import_chats) |
-| `ao.onboarding.step_completed` | A step is done: Continue on a page, the app reaching the next step, the tool signed in | `step`, `step_index`, `run_kind`, `time_on_step_ms`; `story_points_seen` and `story_completed` (welcome, older runs only); `agents_ready` and `gh_ready` (tools); `archive_on_merge`, `auto_review`, `assigned_issues`, `fix_checks` and `fix_review_comments` (work_defaults, booleans); `orchestrator_agent` and `worker_agent` (work_defaults, agent registry ids only; the same agent for both); `project_source` and `entry` (tour_project) |
+| `ao.onboarding.step_completed` | A step is done: Continue on a page, the app reaching the next step, the tool signed in | `step`, `step_index`, `run_kind`, `time_on_step_ms`; `story_points_seen` and `story_completed` (welcome, older runs only); `agents_ready` and `gh_ready` (tools); `orchestrator_agent` and `worker_agent` (tools, agent registry ids only; the same agent for both; work_defaults on older runs); `archive_on_merge`, `auto_review`, `assigned_issues`, `fix_checks` and `fix_review_comments` (work_defaults, booleans, older runs only); `project_source` and `entry` (tour_project) |
 | `ao.onboarding.step_skipped` | A step is passed over: automatically because there was nothing to do, by the person (Skip on Sign in, Skip setup, Skip on the import step), or, in versions with the tour, by closing it | `step`, `step_index`, `run_kind`, `reason`, `time_on_step_ms` |
 | `ao.onboarding.step_abandoned` | The window closes while the step is showing. Sent at once with `sendBeacon` | `step`, `step_index`, `run_kind`, `time_on_step_ms` |
 | `ao.onboarding.back_clicked` | Back is clicked | `step`, `step_index`, `to_step`, `run_kind` |
@@ -1843,7 +1843,7 @@ was known. Its `time_on_step_ms` runs from when it opened.
 | `ao.onboarding.started` | Onboarding opens for the first time on this installation, or a replay starts | `step`, `step_index`, `run_kind` |
 | `ao.onboarding.resumed` | Onboarding opens on a later launch after the app was quit mid-flow | `step`, `step_index`, `run_kind`, `away_ms`, `away_bucket`, `launch_count` |
 | `ao.onboarding.abandoned` | The window closes mid-flow. At most once per launch. Sent at once with `sendBeacon` | `step` (the page showing), `step_index`, `run_kind`, `duration_ms`, `duration_bucket`, `launch_count` |
-| `ao.onboarding.completed` | Onboarding ends. Once per run | `step` (the last page shown: `sign_in`, `tools` or `work_defaults`; `welcome` on older runs), `step_index`, `run_kind`, `outcome`, `duration_ms`, `duration_bucket`, `launch_count`, `resumed`, `back_count`, `auto_skipped_count` |
+| `ao.onboarding.completed` | Onboarding ends. Once per run | `step` (the last page shown: `sign_in` or `tools`; `work_defaults` or `welcome` on older runs), `step_index`, `run_kind`, `outcome`, `duration_ms`, `duration_bucket`, `launch_count`, `resumed`, `back_count`, `auto_skipped_count` |
 | `ao.onboarding.activated` | The first chat message delivered after a first run finished, within 7 days. Once per installation | `milestone`, `time_since_completed_ms`, `time_bucket`, `during_tour` |
 
 PostHog sends its queue from its own `pagehide` handler before the app's run,

@@ -1,11 +1,11 @@
 import type { components } from "../../api/schema";
 import type { ProjectAgentDefaults } from "./agent-select-options";
 
-// What each project added from here starts with, chosen once during
-// onboarding: its orchestrator and worker agents (the agents page, applied
+// What each project added from here starts with, saved once during
+// onboarding: its orchestrator and worker agents (picked on Your tools, applied
 // where new projects pick their agents, loadProjectAgentDefaults) and how
-// agents finish their work (the last page, written into each project's config
-// as it is added, createProjectConfig). They are ordinary project settings
+// agents finish their work (INITIAL_PROJECT_DEFAULTS, written into each
+// project's config as it is added, createProjectConfig). They are ordinary project settings
 // from then on: agents and review in the project's settings, archive-on-merge
 // and the auto-fix switches per chat, issue intake on the Add Project sheet and
 // in project settings. Nothing changes for projects added before.
@@ -33,7 +33,7 @@ export type ProjectDefaults = {
 	workerAgent?: string;
 };
 
-/** What onboarding's page shows before the person changes anything. */
+/** What new projects start with once onboarding finishes. */
 export const INITIAL_PROJECT_DEFAULTS: ProjectDefaults = { archiveOnMerge: true, review: true, assignedIssues: false, fixChecks: true, fixReviewComments: true };
 
 const agentId = (value: unknown) => (typeof value === "string" && value ? value : undefined);
@@ -60,7 +60,7 @@ export function readProjectDefaults(): ProjectDefaults | null {
 	}
 }
 
-/** Saves some of the choices, keeping the rest (each onboarding page saves its own). */
+/** Saves some of the choices, keeping the rest. */
 export function saveProjectDefaults(defaults: Partial<ProjectDefaults>): void {
 	try {
 		window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...(readProjectDefaults() ?? INITIAL_PROJECT_DEFAULTS), ...defaults }));
