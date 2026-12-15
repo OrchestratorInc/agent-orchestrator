@@ -256,17 +256,8 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 }
 
 // InspectSession returns the most recent diagnostic auto-review decision for a
-// session. Fresh decisions recorded within sweepInterval are returned directly
-// without hitting the store; stale or missing decisions re-derive policy state.
+// session, re-deriving policy state whenever the session fingerprint changes.
 func (c *Coordinator) InspectSession(ctx context.Context, id domain.SessionID) (Decision, bool, error) {
-	c.mu.RLock()
-	rec, hasRec := c.decisions[id]
-	if hasRec && !rec.decision.EvaluatedAt.IsZero() && c.clock().Sub(rec.decision.EvaluatedAt) <= c.sweepInterval {
-		c.mu.RUnlock()
-		return rec.decision, true, nil
-	}
-	c.mu.RUnlock()
-
 	for attempt := 0; attempt < 3; attempt++ {
 		c.mu.RLock()
 		beforeGen := c.decisions[id].generation
