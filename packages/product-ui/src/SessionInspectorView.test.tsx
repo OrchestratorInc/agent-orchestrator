@@ -264,6 +264,11 @@ describe("SessionInspectorShellView", () => {
     expect(screen.queryByTestId("inspector-close-tab-summary")).not.toBeInTheDocument();
     expect(screen.getByTestId("inspector-close-tab-files")).toBeInTheDocument();
     expect(screen.getByText("summary slot")).toBeInTheDocument();
+    // Every tab is the same width, whatever its label.
+    for (const id of ["summary", "files"]) {
+      expect(screen.getByTestId(`inspector-tab-${id}`)).toHaveClass("w-shell-tab-min");
+      expect(screen.getByTestId(`inspector-tab-${id}`)).not.toHaveClass("max-w-shell-tab-max");
+    }
 
     // The host wraps +, and clicking it changes nothing in the shell itself.
     const addTab = screen.getByTestId("inspector-add-tab");

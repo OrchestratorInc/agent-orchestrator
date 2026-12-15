@@ -608,7 +608,7 @@ describe("send keys", () => {
  it("does not steal selection when the same composer becomes enabled", () => {
   const view=render(<ChatComposer onSend={vi.fn()} autoFocusKey="same-session" disabled />);
   const field=screen.getByLabelText("Message the agent");
-  const host=document.createElement("diffs-container");const root=host.attachShadow({mode:"open"});root.textContent="selected file text";document.body.append(host);
+  const host=document.createElement("diffs-container");const root=host.shadowRoot??host.attachShadow({mode:"open"});root.textContent="selected file text";document.body.append(host);
   Object.assign(root,{getSelection:()=>({anchorNode:root.firstChild,anchorOffset:0,focusNode:root.firstChild,focusOffset:8})});
   view.rerender(<ChatComposer onSend={vi.fn()} autoFocusKey="same-session" />);
   expect(document.activeElement).not.toBe(field);host.remove();
@@ -616,7 +616,7 @@ describe("send keys", () => {
 
  it.each(["focus", "visibilitychange"])("preserves a native shadow selection on passive %s", event => {
   const {field} = renderComposer({autoFocusKey:"session-1"});field.blur();
-  const host=document.createElement("diffs-container");const root=host.attachShadow({mode:"open"});
+  const host=document.createElement("diffs-container");const root=host.shadowRoot??host.attachShadow({mode:"open"});
   root.textContent="selected file text";document.body.append(host);
   Object.assign(root,{getSelection:()=>({isCollapsed:true,anchorNode:root.firstChild,anchorOffset:0,focusNode:root.firstChild,focusOffset:8})});
   act(()=>{if(event==="focus")window.dispatchEvent(new Event(event));else document.dispatchEvent(new Event(event));});
@@ -1179,6 +1179,9 @@ describe("send keys", () => {
 		["CHAT_SIDE_UNSUPPORTED", "side chats support Codex, Claude Code, and OpenCode"],
 		["CHAT_SIDE_UNAVAILABLE", "side chats are unavailable"],
 		["CHAT_OPEN_ELSEWHERE", "open in another process", "This chat is open in another Claude Code session, such as a terminal or an IDE. Quit it there, then send your message again."],
+		// A rollback the agent has not settled refuses the send with the way out.
+		["CHAT_ROLLBACK_UNCONFIRMED", "the agent may have discarded this turn, but AO could not confirm it; roll back the same turn again to finish"],
+		["CHAT_ROLLBACK_DIVERGED", "the agent's history no longer matches this chat; roll back to an earlier turn to bring them back in line"],
 	])("unlocks a definitively rejected first send (%s) and gives the edited send a new identity", async (code, message, shown = message) => {
 		const sessionId = `composer-first-send-refused-${code}`;
 		const onSend = vi.fn()
@@ -2501,6 +2504,21 @@ describe("slash commands", () => {
 		expect(screen.getByText("Loading skills…")).toBeInTheDocument();
 		await userEvent.keyboard("{Escape}");
 		expect(screen.queryByText("Loading skills…")).toBeNull();
+	});
+
+	it("closes the skills failure note with Escape and keeps the key from stopping the turn", async () => {
+		const { field } = renderComposer({ skills: [], skillsFailed: true });
+		await typeInComposer(field, "/zzzz");
+		expect(screen.getByText("Couldn't load this session's skills.")).toBeInTheDocument();
+		const reachedPage = vi.fn();
+		document.addEventListener("keydown", reachedPage);
+		try {
+			await userEvent.keyboard("{Escape}");
+		} finally {
+			document.removeEventListener("keydown", reachedPage);
+		}
+		expect(screen.queryByText("Couldn't load this session's skills.")).toBeNull();
+		expect(reachedPage).not.toHaveBeenCalled();
 	});
 
 	it("says the files are loading on the first @, and closes with Escape", async () => {

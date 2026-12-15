@@ -26,6 +26,7 @@ type SettingsService interface {
 	SetCommitAttribution(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetSessionRetentionDays(ctx context.Context, days int) (settingssvc.Snapshot, error)
 	SetAccountHandoff(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
+	SetArchiveOnMerge(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	ChatHarnesses(candidates []domain.AgentHarness) []domain.AgentHarness
 	Offering() settingssvc.Offering
 }
@@ -39,6 +40,17 @@ type SettingsController struct {
 	Svc SettingsService
 	// ClaudeInChrome reports the Claude in Chrome page; nil answers 501.
 	ClaudeInChrome ClaudeInChromeStatusSource
+	// DataDir holds this computer's id for Cloud skills.
+	DataDir string
+	// Orchestrators marks each orchestrator's conversation when Orchestrator
+	// V2 is turned off; nil leaves the conversations unmarked.
+	Orchestrators OrchestratorModeMarker
+}
+
+// OrchestratorModeMarker marks, in each project's orchestrator conversation,
+// where it went back from Orchestrator V2 to V1.
+type OrchestratorModeMarker interface {
+	MarkOrchestratorsV1(ctx context.Context)
 }
 
 // Register mounts the settings routes.
@@ -47,8 +59,10 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Patch("/settings/session-interface", c.setSessionInterface)
 	r.Patch("/settings/chat-hibernation", c.setChatHibernation)
 	r.Patch("/settings/skill-sharing", c.setSkillSharing)
+	c.registerSharedSkills(r)
 	r.Patch("/settings/canvas", c.setCanvas)
 	r.Patch("/settings/bots-experience", c.setBotsExperience)
+	r.Patch("/settings/orchestrator-mode", c.setOrchestratorMode)
 	r.Patch("/settings/version-refresh", c.setVersionRefresh)
 	r.Patch("/settings/computer-use", c.setComputerUse)
 	r.Get("/settings/claude-in-chrome", c.getClaudeInChrome)
@@ -56,6 +70,7 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Patch("/settings/commit-attribution", c.setCommitAttribution)
 	r.Patch("/settings/session-retention", c.setSessionRetention)
 	r.Patch("/settings/account-handoff", c.setAccountHandoff)
+	r.Patch("/settings/archive-on-merge", c.setArchiveOnMerge)
 	r.Patch("/settings/harness-defaults/{agent}", c.setHarnessDefault)
 }
 
@@ -197,6 +212,45 @@ func (c *SettingsController) setBotsExperience(w http.ResponseWriter, r *http.Re
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+// OrchestratorModeSettings switches the Orchestrator mode. It is separate
+// from SettingsService so services that predate V2 need not implement it.
+type OrchestratorModeSettings interface {
+	SetOrchestratorMode(ctx context.Context, mode domain.OrchestratorMode) (settingssvc.Snapshot, error)
+}
+
+// setOrchestratorMode switches which interface the app shows. Nothing in the
+// daemon reads it; going back to V1 marks the orchestrators' conversations.
+func (c *SettingsController) setOrchestratorMode(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(OrchestratorModeSettings)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/orchestrator-mode")
+		return
+	}
+	var req UpdateOrchestratorModeRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	snapshot, err := svc.SetOrchestratorMode(r.Context(), req.Mode)
+	if errors.Is(err, settingssvc.ErrInvalidOrchestratorMode) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"ORCHESTRATOR_MODE_INVALID", "mode must be v1 or v2", nil)
+		return
+	}
+	if errors.Is(err, settingssvc.ErrOrchestratorModeUnsupported) {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/orchestrator-mode")
+		return
+	}
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	if c.Orchestrators != nil && req.Mode == domain.OrchestratorModeV1 {
+		// The mode is saved; the markers are written even if the client has gone.
+		c.Orchestrators.MarkOrchestratorsV1(context.WithoutCancel(r.Context()))
 	}
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
 }
@@ -375,6 +429,28 @@ func (c *SettingsController) setAccountHandoff(w http.ResponseWriter, r *http.Re
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
 }
 
+func (c *SettingsController) setArchiveOnMerge(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/archive-on-merge")
+		return
+	}
+	var req UpdateArchiveOnMergeRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if req.Enabled == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"ARCHIVE_ON_MERGE_INVALID", "enabled must be true or false", nil)
+		return
+	}
+	snapshot, err := c.Svc.SetArchiveOnMerge(r.Context(), *req.Enabled)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
 func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsResponse {
 	// Reported so the client can warn that choosing chat narrows which agents are
 	// available, instead of letting the user discover it at spawn time.
@@ -398,9 +474,11 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		SkillSharing:           snapshot.SkillSharing,
 		Canvas:                 snapshot.Canvas,
 		BotsExperience:         snapshot.BotsExperience,
+		OrchestratorMode:       snapshot.OrchestratorMode.WithDefault(),
 		SessionRetentionDays:   snapshot.SessionRetentionDays,
 		CloudEnabled:           offering.CloudEnabled(),
 		AccountHandoff:         snapshot.AccountHandoff,
+		ArchiveOnMerge:         snapshot.ArchiveOnMerge,
 		CloudControlPlaneURL:   offering.CloudControlPlaneURL,
 		TrackerIntakeEnabled:   offering.TrackerIntakeEnabled,
 	}

@@ -12,7 +12,7 @@ import { agentLabel } from "../../lib/agent-options";
 import { useImportedAgentBlock } from "../../lib/session-import";
 import { useQuietReveal } from "../../lib/quiet-reveal";
 import { useIndependentSideChats } from "./IndependentSideChats";
-import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
+import { useAttachSelectionToSide } from "./sideChatSelection";
 import { type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
 /**
  * The central surface for a chat-mode session.
@@ -70,6 +70,7 @@ import type { TerminalTarget } from "../../types/terminal";
 import { STANDALONE_WORKSPACE_ID, sessionIsActive, workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { ComposerErrorNotice, switchEffort, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
+import { uiUsage } from "../../lib/ui-usage-telemetry";
 import { SessionBackgroundTasks } from "../BackgroundTasks";
 import { useConnectorRestartStore, type ReadyConnector } from "../../stores/connector-restart-store";
 import { ChatConnectorsMenu } from "./ChatConnectorsMenu";
@@ -162,10 +163,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	hideComposer,
 }: {
 	/**
-	 * Keeps only the timeline items this returns true for, such as a bot's chat
-	 * hiding its workers' reports. Absent shows every item.
+	 * Keeps only the timeline items this returns, such as a bot's chat hiding
+	 * its workers' reports. Absent shows every item.
 	 */
-	itemFilter?: (item: ConversationItem) => boolean;
+	itemFilter?: (items: ConversationItem[]) => ConversationItem[];
 	/** The empty chat's heading, in place of the usual one (a bot's first page). */
 	welcomeHeading?: string;
 	/** Shown above the empty chat's heading, such as a bot's mascot. */
@@ -728,67 +729,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: reportSubagents, models },
 		[models, onRevealSubagents, reportSubagents, subagentContainer],
 	);
-	// A pending action owns its destination; an unanswered creation owns only its
-	// request identity. Reselecting text must not turn a lost reply into a new fork.
-	const selectionSideScope = useMemo(() => ({ active: true,
-		processing: new Map<string, Promise<void>>(),
-		receipts: new Map<string, { creationKey: string; excerpt: ChatDraftExcerptReference }>(),
-	}), [uiSessionId, snapshot?.conversationId]);
-	const selectionSideScopeRef = useRef(selectionSideScope);
-	selectionSideScopeRef.current = selectionSideScope;
-	const selectionSideChatsRef = useRef(sideChats);
-	selectionSideChatsRef.current = sideChats;
-	useEffect(() => {
-		selectionSideScope.active = true;
-		return () => {
-			selectionSideScope.active = false;
-			selectionSideScope.processing.clear(); selectionSideScope.receipts.clear();
-		};
-	}, [selectionSideScope]);
-	const attachToSide = async (excerpt: ChatDraftExcerptReference) => {
-		const current = () => selectionSideScope.active && selectionSideScopeRef.current === selectionSideScope;
-		if (!current()) throw new Error("Side chat is no longer active.");
-		const identity = JSON.stringify([uiSessionId, excerpt.conversationId, excerpt.messageId, excerpt.revision, excerpt.text, excerpt.snapshot?.sourceRange, excerpt.snapshot?.renderedRange]);
-		const pending = selectionSideScope.processing.get(identity);
-		if (pending) return pending;
-		const destination = selectionSideChatsRef.current;
-		const destinationId = destination.activeId;
-		// Reserve before any UI update or synchronous failure can trigger activation.
-		const action = Promise.resolve().then(async () => {
-			if (!current()) throw new Error("Side chat is no longer active.");
-			openSideInspector();
-			if (destinationId) {
-				if (!selectionSideChatsRef.current.sides.some(side => side.id === destinationId)) throw new Error("Side chat is no longer active.");
-				await destination.addReference(destinationId, excerpt);
-				destination.show(destinationId);
-			} else {
-				let receipt = selectionSideScope.receipts.get(identity);
-				if (!receipt) {
-					receipt = { creationKey: crypto.randomUUID(), excerpt: { ...excerpt } };
-					selectionSideScope.receipts.set(identity, receipt);
-				}
-				try {
-					await destination.create(receipt.excerpt, false, receipt.creationKey, {
-						isCurrent: current,
-						shouldActivate: () => current() && selectionSideChatsRef.current.activeId === destinationId,
-					});
-				} catch (error) {
-					// A confirmed close is terminal, not an unanswered creation. Do not retry
-					// automatically; the next deliberate Add may allocate a fresh request.
-					if (apiErrorCode(error) === "CHAT_SIDE_CLOSED") selectionSideScope.receipts.delete(identity);
-					throw error;
-				}
-				if (!current()) throw new Error("Side chat is no longer active.");
-				selectionSideScope.receipts.delete(identity);
-			}
-		});
-		selectionSideScope.processing.set(identity, action);
-		try {
-			await action;
-		} finally {
-			selectionSideScope.processing.delete(identity);
-		}
-	};
+	const attachToSide = useAttachSelectionToSide(uiSessionId, snapshot?.conversationId, sideChats, openSideInspector);
 
 	const openLinkInBrowser = useSessionBrowserLink(session, onOpenLinkInBrowser, paths, onOpenFile);
 	const openSessionLink = useSessionLinkNavigation(hostId);
@@ -823,7 +764,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			? unavailableConversationSnapshot(session)
 			: undefined);
 	const shownSnapshot = useMemo(
-		() => (itemFilter && renderSnapshot ? { ...renderSnapshot, items: renderSnapshot.items.filter(itemFilter) } : renderSnapshot),
+		() => (itemFilter && renderSnapshot ? { ...renderSnapshot, items: itemFilter(renderSnapshot.items) } : renderSnapshot),
 		[itemFilter, renderSnapshot],
 	);
 	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";
@@ -1020,6 +961,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// fade): they played when it was on screen.
 	const surfaceRef = useRef<HTMLDivElement>(null);
 	useQuietReveal(surfaceRef);
+	const switchNoticeShown = Boolean(switchError) && !interfaceSwitch?.errorNotice && chatInFront;
+	useEffect(() => {
+		if (switchNoticeShown) uiUsage.errorShown("composer_send_failed", "inline", "composer", AGENT_SWITCH_FAILED);
+	}, [switchNoticeShown, switchError]);
 	const composerNotice = useMemo(
 		() => (
 			<>
@@ -1281,7 +1226,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onCompact={commands.compact}
 				compacting={commands.compacting}
 				compactUnavailable={commands.compactUnavailable}
-				onRollback={commands.rollback}
+				// An agent that cannot discard history gets no undo control, rather
+				// than one that always fails.
+				onRollback={can(renderSnapshot, "rollback") ? commands.rollback : undefined}
 				onPreviewRollback={commands.previewRollback}
 				rollbackPending={commands.rollbackPending}
 				rollbackError={commands.rollbackError}

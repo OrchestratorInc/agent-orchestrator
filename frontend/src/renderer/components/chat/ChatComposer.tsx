@@ -60,10 +60,11 @@ import {
 	type ReactNode,
 	type Ref,
 } from "react";
-import { ArrowUp, AtSign, CornerUpRight, Loader2, Mic, Paperclip, Play, Plus, Square } from "@/components/app-icons";
+import { ArrowUp, AtSign, Check, CornerUpRight, Loader2, Mic, Paperclip, Play, Plus, Square } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { isMacPlatform } from "../../lib/platform";
 import { useDictation } from "./useDictation";
+import { useComposerDraftSignal } from "./useComposerDraftSignal";
 import { DictationMeter } from "./DictationMeter";
 import { OptionMenu, OptionMenuContent, OptionMenuLabel, OptionMenuTrigger } from "../ui/option-menu";
 import { ComposerMenuRow } from "./TurnSettingsBar";
@@ -185,7 +186,7 @@ const DEFINITIVE_SEND_REJECTIONS = new Set<string>(SEND_REJECTION_CODES);
 const SEND_CONCEAL_MS = 3000;
 const MAX_NATIVE_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_NATIVE_IMAGES_BYTES = 25 * 1024 * 1024;
-const PASTED_TEXT_ATTACHMENT_CHARS = 5000;
+export const PASTED_TEXT_ATTACHMENT_CHARS = 5000;
 
 // The artifact list and Browse all load on demand (the + menu starts loading
 // them as it opens), so a chat that never picks an artifact never loads them.
@@ -206,9 +207,9 @@ function isPlainPasteShortcut(event: KeyboardEvent<HTMLDivElement>): boolean {
 	return isV && event.shiftKey && (event.metaKey || event.ctrlKey);
 }
 
-function pastedTextFileName(text: string, taken: string[]): string {
+export function pastedTextFileName(text: string, taken: string[]): string {
 	const firstLine = text.split("\n").find((line) => line.trim()) ?? "";
-	const base = firstLine.replace(/[\\/\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60).trim() || "pasted-text";
+	const base = firstLine.replace(/[\\/\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60).replace(/[\uD800-\uDBFF]$/, "").trim() || "pasted-text";
 	for (let index = 1; ; index++) {
 		const name = index === 1 ? `${base}.txt` : `${base} ${index}.txt`;
 		if (!taken.includes(name)) return name;
@@ -268,7 +269,7 @@ type HeldSubmit = {
 const STEER_NEXT_AFTER_SEND_MS = 1000;
 
 /** The idle composer teaches its two shortcuts: `/` opens skills, `@` adds context. */
-const DEFAULT_CHAT_PLACEHOLDER = "Ask anything, / for skills, @ for context";
+export const DEFAULT_CHAT_PLACEHOLDER = "Ask anything, / for skills, @ for context";
 
 /** How long a discarded unsent message can be brought back. */
 const UNSENT_UNDO_MS = 5000;
@@ -368,6 +369,7 @@ export const ChatComposer = memo(function ChatComposer({
 	elicitation,
 	skills = [],
 	skillsLoading = false,
+	skillsFailed = false,
 	filePathsLoading = false,
 	filePaths = [],
 	filePathsTruncated,
@@ -405,6 +407,7 @@ export const ChatComposer = memo(function ChatComposer({
 	onCompact,
 	compacting,
 	compactUnavailable,
+	compactDescription,
 	compactBlocked,
 	autoFocusKey,
 	autoFocus = true,
@@ -511,6 +514,8 @@ export const ChatComposer = memo(function ChatComposer({
 	 * belong to the editor.
 	 */
 	skillsLoading?: boolean;
+	/** The agent's skills could not be read; the `/` menu says so instead of looking empty. */
+	skillsFailed?: boolean;
 	filePathsLoading?: boolean;
 	/** Worktree-relative paths offered for `@`. Empty leaves `@` ordinary. */
 	filePaths?: string[];
@@ -610,6 +615,8 @@ export const ChatComposer = memo(function ChatComposer({
 	compacting?: boolean;
 	/** A typed provider refusal from the last compaction attempt. */
 	compactUnavailable?: string;
+	/** The /compact command's description, when compacting is not the agent's own compaction. */
+	compactDescription?: string;
 	/** A running turn must be stopped before its history can be compacted. */
 	compactBlocked?: boolean;
 	/** Changes when the owning chat surface should reclaim composer focus. */
@@ -1065,7 +1072,7 @@ export const ChatComposer = memo(function ChatComposer({
 			...(offersCompact ? [{
 				name: "compact",
 				displayName: "compact",
-				description: "Summarize earlier history to reclaim context",
+				description: compactDescription ?? "Summarize earlier history to reclaim context",
 				source: "AO",
 			}] : []),
 			...(offersModelCommand ? [{
@@ -1077,7 +1084,7 @@ export const ChatComposer = memo(function ChatComposer({
 		];
 		if (own.length === 0) return skills;
 		return [...own, ...skills.filter((skill) => !own.some((command) => command.name === skill.name))];
-	}, [compactUnavailable, offersModelCommand, onCompact, skills]);
+	}, [compactDescription, compactUnavailable, offersModelCommand, onCompact, skills]);
 	// The tree lists Orchestrator's own commands on its top level and the rest under Skills.
 	const ownCommandNames = useMemo(() => new Set(slashCommands.filter((skill) => skill.source === "AO").map((skill) => skill.name)), [slashCommands]);
 
@@ -1288,7 +1295,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const menuOpen = suggestions.length > 0;
 	// Drawn even with nothing to pick while the skills are on their way, so `/` is
 	// never answered with silence. Keyboard handling still follows `menuOpen`.
-	const skillsNote = skillsLoading && trigger?.kind === "skill" && trigger.key !== dismissedKey;
+	const skillsNote = (skillsLoading || skillsFailed) && trigger?.kind === "skill" && trigger.key !== dismissedKey;
 	const filesNote = filePathsLoading && trigger?.kind === "file" && trigger.key !== dismissedKey;
 	const menuShown = menuOpen || skillsNote || filesNote;
 	const markSlashPick = useTelemetrySurface("slash_menu", Boolean(menuShown && trigger?.kind === "skill"), { choice: true });
@@ -1355,6 +1362,8 @@ export const ChatComposer = memo(function ChatComposer({
 	useEffect(() => {
 		onDraftEmptyChange?.(!hasDraft);
 	}, [hasDraft, onDraftEmptyChange]);
+	// A remote session's queue lives on its own host's daemon, not this one.
+	useComposerDraftSignal(remoteHost ? undefined : draftSessionId, hasDraft);
 	const savingQueuedEdit = Boolean(editingQueuedTurnId);
 	const acceptedMutationWaiting = Boolean(
 		composerMutation.accepted &&
@@ -2998,8 +3007,8 @@ export const ChatComposer = memo(function ChatComposer({
 				return;
 			}
 		}
-		// The "Loading skills…" note closes the same way a menu does.
-		if (event.key === "Escape" && liveTrigger && ((skillsLoading && liveTrigger.kind === "skill") || (filePathsLoading && liveTrigger.kind === "file")) && liveTrigger.key !== dismissedKeyRef.current) {
+		// The skills note closes the same way a menu does.
+		if (event.key === "Escape" && liveTrigger && (((skillsLoading || skillsFailed) && liveTrigger.kind === "skill") || (filePathsLoading && liveTrigger.kind === "file")) && liveTrigger.key !== dismissedKeyRef.current) {
 			event.preventDefault();
 			event.stopPropagation();
 			dismissedKeyRef.current = liveTrigger.key;
@@ -3361,7 +3370,7 @@ export const ChatComposer = memo(function ChatComposer({
 						items={suggestions}
 						highlighted={activeIndex}
 						onPick={pick}
-						loadingNote={skillsNote ? "Loading skills…" : filesNote ? "Loading files…" : undefined}
+						loadingNote={skillsNote ? (skillsLoading ? "Loading skills…" : "Couldn't load this session's skills.") : filesNote ? "Loading files…" : undefined}
 					/>
 				) : null}
 				{artifactPicker && trigger?.kind === "file" && trigger.key !== dismissedKey ? (
@@ -3641,7 +3650,7 @@ export const ChatComposer = memo(function ChatComposer({
 											alignOffset={addMenuBox?.shift}
 											avoidCollisions={false}
 											style={addMenuBox ? { width: addMenuBox.width } : undefined}
-											className="chat-settings-menu max-w-none text-label!"
+											className="max-w-none text-label!"
 											onCloseAutoFocus={(event) => {
 												if (!mentionFromAddMenu.current) return;
 												mentionFromAddMenu.current = false;
@@ -3733,46 +3742,62 @@ export const ChatComposer = memo(function ChatComposer({
 							</Button>
 						) : null}
 						{canDictate ? (
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<span className="inline-flex">
-										<Button
-											type="button"
-											variant={dictating ? "primary" : "quiet"}
-											size="none"
-											shape="pill"
-											disabled={!dictating && (controlsDisabled || typingLocked)}
-											// Keep focus in the editor, where the words appear.
-											onMouseDown={(event) => event.preventDefault()}
-											onClick={() => {
-												editor.current?.focus();
-												dictation.toggle();
-											}}
-											data-shortcut-target="dictate"
-											data-telemetry-id="composer.dictation"
-											aria-label={dictating ? "Stop dictation" : "Dictate"}
-											aria-pressed={dictating}
-											className={cn(
-												"mr-1 h-7 overflow-hidden p-0 transition-[width,background-color,color] duration-moderate ease-out motion-reduce:transition-none",
-												dictating ? "w-[96px] justify-between pl-2.5 pr-1" : "w-7",
-											)}
-										>
+							<span
+								// Keep focus in the editor, where the words appear.
+								onMouseDown={(event) => {
+									event.preventDefault();
+									event.stopPropagation();
+								}}
+								className={cn(
+									"mr-1 inline-flex h-7 shrink-0 items-center overflow-hidden rounded-full ring-1 ring-inset transition-[width,box-shadow] duration-moderate ease-out motion-reduce:transition-none",
+									dictating ? "w-24 justify-between pl-2.5 pr-0.5 text-foreground ring-border-strong" : "w-7 ring-transparent",
+								)}
+							>
+								{dictating ? <DictationMeter listening={dictation.phase === "listening"} /> : null}
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<span className="inline-flex">
 											{dictating ? (
-												<>
-													<DictationMeter listening={dictation.phase === "listening"} />
-													{/* The whole pill stops dictation; the square shows where. */}
-													<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-current/10">
-														<span className="size-2 rounded-(--radius-swatch) bg-current" />
-													</span>
-												</>
+												<Button
+													type="button"
+													variant="secondary"
+													size="icon-xs"
+													shape="pill"
+													onMouseDown={(event) => event.preventDefault()}
+													onClick={() => {
+														editor.current?.focus();
+														dictation.toggle();
+													}}
+													data-shortcut-target="dictate"
+													data-telemetry-id="composer.dictation"
+													aria-label="Stop dictation"
+												>
+													<Check aria-hidden="true" className="size-icon-xs" />
+												</Button>
 											) : (
-												<Mic aria-hidden="true" className="size-icon-sm" />
+												<Button
+													type="button"
+													variant="quiet"
+													size="icon-sm"
+													shape="pill"
+													disabled={controlsDisabled || typingLocked}
+													onMouseDown={(event) => event.preventDefault()}
+													onClick={() => {
+														editor.current?.focus();
+														dictation.toggle();
+													}}
+													data-shortcut-target="dictate"
+													data-telemetry-id="composer.dictation"
+													aria-label="Dictate"
+												>
+													<Mic aria-hidden="true" className="size-icon-sm" />
+												</Button>
 											)}
-										</Button>
-									</span>
-								</TooltipTrigger>
-								<TooltipContent side="bottom" shortcut="dictate">{dictating ? "Stop dictation" : "Dictate"}</TooltipContent>
-							</Tooltip>
+										</span>
+									</TooltipTrigger>
+									<TooltipContent side="bottom" shortcut="dictate">{dictating ? "Stop dictation" : "Dictate"}</TooltipContent>
+								</Tooltip>
+							</span>
 						) : null}
 						<Tooltip>
 							<TooltipTrigger asChild>

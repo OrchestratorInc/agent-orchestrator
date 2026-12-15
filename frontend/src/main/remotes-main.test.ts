@@ -143,7 +143,7 @@ describe("registerRemotesIpc", () => {
 		]);
 	});
 
-	it.each(["remotes:add", "remotes:update", "remotes:connect", "remotes:linkAccountHost", "remotes:previewUrl", "remotes:resolvePreviewUrl", "remotes:externalUrl", "remotes:hostUpdate", "remotes:startHostUpdate"])("rejects direct self access through %s before credentials or proxies", async (channel) => {
+	it.each(["remotes:add", "remotes:update", "remotes:connect", "remotes:linkAccountHost", "remotes:previewUrl", "remotes:previewUrls", "remotes:resolvePreviewUrl", "remotes:externalUrl", "remotes:hostUpdate", "remotes:startHostUpdate"])("rejects direct self access through %s before credentials or proxies", async (channel) => {
 		const file = await tempFile();
 		const original = await readFile(file, "utf8");
 		const probe = vi.fn(async () => "online" as const);
@@ -153,6 +153,7 @@ describe("registerRemotesIpc", () => {
 		const args = channel === "remotes:add" ? [{ label: "self", url: "https://self.example", password: "new" }]
 			: channel === "remotes:update" ? ["http://192.0.2.1:1", { password: "new" }]
 			: channel.includes("Preview") || channel === "remotes:previewUrl" ? ["h_workbox", "s_1", "http://localhost:3000"]
+			: channel === "remotes:previewUrls" ? ["h_workbox", [{ sessionId: "s_1", sourceUrl: "http://localhost:3000" }]]
 			: channel === "remotes:externalUrl" ? ["h_workbox", "https://ao-preview-0123456789abcdef0123456789abcdef.localhost:41000/"]
 			: ["http://192.0.2.1:1"];
 		await expect(ipc.invoke(channel, ...args)).rejects.toThrow(/itself/);
@@ -342,8 +343,29 @@ describe("registerRemotesIpc", () => {
 		await expect(ipc.invoke("remotes:list")).rejects.toThrow(/Sign in to Orchestrator Cloud/);
 		await expect(ipc.invoke("remotes:connect", "http://192.0.2.1:1")).rejects.toThrow(/Sign in to Orchestrator Cloud/);
 		await expect(ipc.invoke("remotes:previewUrl", "h_workbox", "s_1", "http://localhost:3000")).rejects.toThrow(/Sign in to Orchestrator Cloud/);
+		await expect(ipc.invoke("remotes:previewUrls", "h_workbox", [{ sessionId: "s_1", sourceUrl: "http://localhost:3000" }])).rejects.toThrow(/Sign in to Orchestrator Cloud/);
 		await expect(ipc.invoke("remotes:externalUrl", "h_workbox", "https://example.com/")).rejects.toThrow(/Sign in to Orchestrator Cloud/);
-		expect(requireAccount).toHaveBeenCalledTimes(4);
+		expect(requireAccount).toHaveBeenCalledTimes(5);
+	});
+
+	// A remote session list used to ask for each artifact's address separately.
+	it("maps a list of preview addresses in one call with one account check, in order", async () => {
+		const file = await tempFile();
+		const registry = new RemoteRegistry(async () => { throw new Error("unused"); });
+		const previewUrl = vi.spyOn(registry, "previewUrl").mockImplementation((_hostId, sessionId, sourceUrl) => `http://127.0.0.1:41000/${sessionId}?u=${encodeURIComponent(sourceUrl)}`);
+		const requireAccount = vi.fn(signedIn);
+		const ipc = fakeIpc();
+		registerRemotes(ipc.ipcMain, { file, registry, requireAccount, localIdentity: async () => "h_self" });
+		const requests = [
+			{ sessionId: "s_1", sourceUrl: "http://localhost:3000/a.html" },
+			{ sessionId: "s_2", sourceUrl: "http://localhost:3000/b.png" },
+			{ sessionId: "s_1", sourceUrl: "http://localhost:3000/c.md" },
+		];
+		await expect(ipc.invoke("remotes:previewUrls", "h_workbox", requests)).resolves.toEqual(requests.map(({ sessionId, sourceUrl }) => `http://127.0.0.1:41000/${sessionId}?u=${encodeURIComponent(sourceUrl)}`));
+		expect(previewUrl).toHaveBeenCalledTimes(3);
+		expect(requireAccount).toHaveBeenCalledTimes(2);
+		await expect(ipc.invoke("remotes:previewUrls", "h_workbox", [{ sessionId: "s_1" }])).rejects.toThrow(/session and a source URL/);
+		await expect(ipc.invoke("remotes:previewUrls", "h_workbox", "not a list")).rejects.toThrow(/must be a list/);
 	});
 
 	it("saves the observed host ID and authenticates only after the identity probe", async () => {
@@ -1035,6 +1057,29 @@ describe("registerRemotesIpc", () => {
 			expect(puts.map((call) => call.url)).toEqual(["http://127.0.0.1:3001/api/v1/computer-use/remote/devices/d_on"]);
 			expect(JSON.parse(String(puts[0]?.init.body))).toEqual({ on: false });
 		});
+	});
+
+	it("gives the local daemon the saved credential to move a session there, and returns only what the daemon says", async () => {
+		const calls: Array<{ url: string; init: RequestInit }> = [];
+		const ipc = fakeIpc();
+		registerRemotes(ipc.ipcMain, {
+			file: await tempFile(),
+			requireAccount: signedIn,
+			registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
+			identity: async () => "h_workbox",
+			localDaemonBase: () => "http://127.0.0.1:3001",
+			daemonFetch: (async (url: string | URL | Request, init?: RequestInit) => {
+				calls.push({ url: String(url), init: init ?? {} });
+				return Response.json({ move: { state: "moving", step: "prepare" } }, { status: 202 });
+			}) as typeof fetch,
+		});
+		const result = await ipc.invoke("remotes:startMove", "h_workbox", "web-3", { projectId: "web", stopTurn: true });
+		expect(calls).toHaveLength(1);
+		expect(calls[0].url).toBe("http://127.0.0.1:3001/api/v1/sessions/web-3/move");
+		expect(JSON.parse(String(calls[0].init.body))).toEqual({ destination: { hostId: "h_workbox", label: "workbox", url: "http://192.0.2.1:1", token: "old" }, projectId: "web", stopTurn: true });
+		expect(result).toEqual({ ok: true, status: 202, body: { move: { state: "moving", step: "prepare" } } });
+		await expect(ipc.invoke("remotes:startMove", "h_unknown", "web-3", { projectId: "web" })).rejects.toThrow(/not one of your remote hosts/);
+		expect(calls).toHaveLength(1);
 	});
 
 	describe("a carried-over computer-use target", () => {
