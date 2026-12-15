@@ -39,7 +39,7 @@ var reviewerInlineReadinessBudget = 10 * time.Second
 
 // reviewerAliveRetryBudget bounds how long a background delivery keeps
 // retrying a liveness probe that errored after the reviewer showed ready.
-var (
+const (
 	reviewerAliveRetryBudget   = 30 * time.Second
 	reviewerAliveRetryInterval = time.Second
 )
@@ -200,6 +200,9 @@ type agentLauncher struct {
 	// never typed (empty means every run of the launch). Set once by the
 	// engine.
 	deliveryFailed func(ctx context.Context, workerID domain.SessionID, launchID string, runIDs []string, err error)
+
+	aliveRetryBudget   time.Duration
+	aliveRetryInterval time.Duration
 }
 
 // deliveryFailureReporter lets the engine fail the runs whose task a
@@ -263,7 +266,8 @@ func WithRunFilePath(path string) LauncherOption {
 
 // NewLauncher builds the production reviewer launcher.
 func NewLauncher(reviewers ports.ReviewerResolver, rt reviewerRuntime, dataDir string, opts ...LauncherOption) Launcher {
-	l := &agentLauncher{reviewers: reviewers, runtime: rt, dataDir: dataDir, executable: agentlaunch.Executable}
+	l := &agentLauncher{reviewers: reviewers, runtime: rt, dataDir: dataDir, executable: agentlaunch.Executable,
+		aliveRetryBudget: reviewerAliveRetryBudget, aliveRetryInterval: reviewerAliveRetryInterval}
 	for _, opt := range opts {
 		opt(l)
 	}
@@ -804,13 +808,13 @@ func (l *agentLauncher) deliverWhenReady(ctx context.Context, delivery *pendingD
 }
 
 func (l *agentLauncher) aliveAfterReady(ctx context.Context, handleID, launchID string) (bool, error) {
-	deadline := time.Now().Add(reviewerAliveRetryBudget)
+	deadline := time.Now().Add(l.aliveRetryBudget)
 	for {
 		alive, err := l.Alive(ctx, handleID, launchID)
-		if err == nil || !time.Now().Add(reviewerAliveRetryInterval).Before(deadline) {
+		if err == nil || !time.Now().Add(l.aliveRetryInterval).Before(deadline) {
 			return alive, err
 		}
-		if err := sleepContext(ctx, reviewerAliveRetryInterval); err != nil {
+		if err := sleepContext(ctx, l.aliveRetryInterval); err != nil {
 			return false, err
 		}
 	}

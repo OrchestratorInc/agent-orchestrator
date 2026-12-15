@@ -1707,10 +1707,10 @@ func (f *flakyAliveRuntime) IsUnsupervisedReviewerAlive(ctx context.Context, han
 }
 
 func TestLauncherRetriesInconclusiveLivenessBeforeBackgroundDelivery(t *testing.T) {
-	setReviewerAliveRetry(t, time.Millisecond, time.Second)
 	rt := &flakyAliveRuntime{lateReadyRuntime: &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true, unsupervisedAlive: true}}}
 	rt.aliveErrs.Store(2)
 	l := newTestLauncher(t, requireReadyReviewer(time.Minute), rt)
+	setReviewerAliveRetry(l, time.Millisecond, time.Second)
 	spec := launchSpec()
 	spec.LaunchID = "launch-1"
 	ctx, cancel := context.WithTimeout(context.Background(), reviewerReadinessDeadlineReserve)
@@ -1729,10 +1729,10 @@ func TestLauncherRetriesInconclusiveLivenessBeforeBackgroundDelivery(t *testing.
 }
 
 func TestLauncherReportsTaskWhenLivenessStaysInconclusive(t *testing.T) {
-	setReviewerAliveRetry(t, time.Millisecond, 20*time.Millisecond)
 	rt := &flakyAliveRuntime{lateReadyRuntime: &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true, unsupervisedAlive: true}}}
 	rt.aliveErrs.Store(1 << 30)
 	l := newTestLauncher(t, requireReadyReviewer(time.Minute), rt)
+	setReviewerAliveRetry(l, time.Millisecond, 20*time.Millisecond)
 	failures := make(chan []string, 1)
 	l.(*agentLauncher).OnDeliveryFailure(func(_ context.Context, _ domain.SessionID, _ string, runIDs []string, _ error) {
 		failures <- runIDs
@@ -1758,11 +1758,8 @@ func TestLauncherReportsTaskWhenLivenessStaysInconclusive(t *testing.T) {
 	}
 }
 
-func setReviewerAliveRetry(t *testing.T, interval, budget time.Duration) {
-	t.Helper()
-	prevInterval, prevBudget := reviewerAliveRetryInterval, reviewerAliveRetryBudget
-	reviewerAliveRetryInterval, reviewerAliveRetryBudget = interval, budget
-	t.Cleanup(func() { reviewerAliveRetryInterval, reviewerAliveRetryBudget = prevInterval, prevBudget })
+func setReviewerAliveRetry(l Launcher, interval, budget time.Duration) {
+	l.(*agentLauncher).aliveRetryInterval, l.(*agentLauncher).aliveRetryBudget = interval, budget
 }
 
 func requireReadyReviewer(timeout time.Duration) *fakeReviewerWithLaunchSpec {
