@@ -3887,6 +3887,7 @@
 	"settings.cloudSkills.skip.elsewhere": "{{folder}}：Cloud 或另一台电脑已添加同名技能。在这里删除它即可上传这个。",
 	"settings.cloudSkills.skip.folder": "{{folder}}：请将文件夹重命名为字母、数字、空格、点、短横线和下划线。",
 	"settings.cloudSkills.skip.unreadable": "{{folder}}：无法读取其 SKILL.md 或文件。Cloud 副本会保留。",
+	"settings.cloudSkills.skip.unreadableBecause": "{{folder}}：{{reason}}。Cloud 副本会保留。",
 	"settings.cloudSkills.skip.full": "{{folder}}：你的 Cloud 技能空间已满。删除一个技能以腾出空间。",
 	"settings.cloudSkills.skip.refused": "{{folder}}：Orchestrator Cloud 未接受。",
 	"settings.sessionRetention.label": "删除已归档会话",

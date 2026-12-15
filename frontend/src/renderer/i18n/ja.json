@@ -3827,6 +3827,7 @@
 	"settings.cloudSkills.skip.elsewhere": "{{folder}}：同じ名前のスキルが Cloud または別のコンピューターで追加されています。ここで削除するとこちらをアップロードできます。",
 	"settings.cloudSkills.skip.folder": "{{folder}}：フォルダー名を英数字、スペース、ドット、ハイフン、アンダースコアに変更してください。",
 	"settings.cloudSkills.skip.unreadable": "{{folder}}：SKILL.md またはファイルを読み取れませんでした。Cloud のコピーは保持されます。",
+	"settings.cloudSkills.skip.unreadableBecause": "{{folder}}：{{reason}}。Cloud のコピーは保持されます。",
 	"settings.cloudSkills.skip.full": "{{folder}}：Cloud のスキルがいっぱいです。スキルを削除して空きを作ってください。",
 	"settings.cloudSkills.skip.refused": "{{folder}}：Orchestrator Cloud が受け付けませんでした。",
 	"settings.sessionRetention.label": "アーカイブしたセッションを削除",

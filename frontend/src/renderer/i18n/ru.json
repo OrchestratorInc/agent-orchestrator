@@ -2683,6 +2683,7 @@
 	"settings.cloudSkills.skip.elsewhere": "{{folder}}: навык с таким именем добавлен в Cloud или с другого компьютера. Удалите его здесь, чтобы загрузить этот.",
 	"settings.cloudSkills.skip.folder": "{{folder}}: переименуйте папку, используя буквы, цифры, пробелы, точки, дефисы и подчёркивания.",
 	"settings.cloudSkills.skip.unreadable": "{{folder}}: не удалось прочитать SKILL.md или файлы. Копия в Cloud сохранена.",
+	"settings.cloudSkills.skip.unreadableBecause": "{{folder}}: {{reason}}. Копия в Cloud сохранена.",
 	"settings.cloudSkills.skip.full": "{{folder}}: место для навыков в Cloud закончилось. Удалите навык, чтобы освободить место.",
 	"settings.cloudSkills.skip.refused": "{{folder}}: Orchestrator Cloud его не принял.",
 	"settings.sessionRetention.label": "Удалять архивные сессии",

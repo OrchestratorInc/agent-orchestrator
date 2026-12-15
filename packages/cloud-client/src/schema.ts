@@ -2151,7 +2151,7 @@ export interface paths {
         put?: never;
         /** @description Publishes one of this session's committed artifact files as a share link, as finalizeArtifactShare publishes a local file: the same link limit (409 artifact_share_limit_reached), one link per file, and shareId to point an existing link at the file's current version. The link serves a copy of the file, so it outlives the session's file; unpublishing deletes only the copy. 404 when the caller is not a member of the organization or the session holds no file at path; 409 artifact_share_source_changed when the session's file is no longer the sha256 the caller was shown (inspect it again); 415 artifact_share_type_unsupported for a video the control plane does not serve, 413 artifact_share_video_too_large for one over its size limit, as for a local file (createArtifactShareUpload).
          *     An HTML page's files go with it when files lists them: the images and other files the page refers to by relative path, which the caller finds in the page and the session's artifact list. Each listed file's current committed version is copied beside the page, and the link then serves exactly those files at their paths. A listed file the session no longer holds, a video the control plane does not serve and one over its size limit are left out and named in pageFiles; the page is still published. Without files, an active link keeps the files it has. A control plane that predates files answers 400 invalid_request to a request that lists them.
-         *     Only a person publishes: the route accepts only a signed-in account session, the bearer token of every user route. Worker, sandbox and host credentials get 401, so a cloud session's agent cannot publish its own files. Only the person who created the session shares its files, under their own link limit: another member of the organization, who may read them, gets 403 artifact_share_not_owner, as does anyone for a session with no creator on record; a guest of a shared project gets 404. */
+         *     The route accepts only a signed-in account session, the bearer token of every user route; worker, sandbox and host credentials get 401. A cloud session's agent publishes its own files with shareWorkerArtifact, as the person who created the session. Only the person who created the session shares its files, under their own link limit: another member of the organization, who may read them, gets 403 artifact_share_not_owner, as does anyone for a session with no creator on record; a guest of a shared project gets 404. */
         post: operations["shareSessionArtifact"];
         delete?: never;
         options?: never;
@@ -4121,6 +4121,85 @@ export interface paths {
          *      */
         post: operations["publishWorkerRender"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/artifacts/share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Publishes a committed file of the worker's own session as a private
+         *     share link of the person who created the session, which is what ao
+         *     artifact share calls. It is the link that person gets from
+         *     shareSessionArtifact: it counts against their link limit, and sharing
+         *     the file again updates the link they already have for it, from any
+         *     client. The link opens only for that person until they make it public
+         *     or share it, in the app; once they have, sharing the file again is
+         *     refused with 409 artifact_share_user_shared and the link keeps what it
+         *     serves. files lists an HTML page's
+         *     files, as shareSessionArtifact's files do, except that each file's
+         *     sha256 is its current committed version in the session: the caller
+         *     finds them in the page and the session's committed files. A listed
+         *     file the session does not hold is named in pageFiles.missing. Without
+         *     files, an active link keeps the files it has. 404 for a file not yet
+         *     synced; 403 artifact_share_not_owner for a session with no creator on
+         *     record. Registered only while share links are on. Requires
+         *     `worker:connect`.
+         *      */
+        post: operations["shareWorkerArtifact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/artifacts/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Lists the active share links of the worker's own session's files, of
+         *     the person who created the session, with who each is shared with:
+         *     what ao artifact shares prints. Links of the person's other files are
+         *     never listed. Registered only while share links are on. Requires
+         *     `worker:connect`.
+         *      */
+        get: operations["listWorkerArtifactShares"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/artifacts/shares/{shareId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shareId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Unpublishes a link of the worker's own session's files, as
+         *     deleteArtifactShare does for its owner: what ao artifact unshare
+         *     calls. 404 for a link that is not one of the session's files' active
+         *     links. Requires `worker:connect`.
+         *      */
+        delete: operations["unpublishWorkerArtifactShare"];
         options?: never;
         head?: never;
         patch?: never;
@@ -8680,6 +8759,8 @@ export interface components {
             access?: components["schemas"]["ArtifactShareAccess"];
             /** @description Emails to share the link with as it is published, as addArtifactShareGrants does. */
             emails?: string[];
+            /** @description Publish only while the link stays private: when the link it would update is public or shared with anyone, the route answers 409 artifact_share_user_shared and publishes nothing. It needs access restricted and no emails (400 invalid_request otherwise). */
+            privateOnly?: boolean;
             /** @description Every file the link serves beside its own from now on, each from completeArtifactShareFileUpload under this upload, at most one per path; an empty list leaves it none. Absent, an active link keeps the files it has and a new or restored one has none. A private link's page that has files, opened at contentUrl with its view token in the query, is redirected to /~vt/<token>/ under the same host, so the files it refers to by relative path carry the token. */
             files?: {
                 /** @description From completeArtifactShareFileUpload; opaque. */
@@ -8720,6 +8801,8 @@ export interface components {
             access?: components["schemas"]["ArtifactShareAccess"];
             /** @description Emails to share the link with as it is published, as addArtifactShareGrants does. */
             emails?: string[];
+            /** @description Publish only while the link stays private: when the link it would update is public or shared with anyone, the route answers 409 artifact_share_user_shared and publishes nothing. It needs access restricted and no emails (400 invalid_request otherwise). */
+            privateOnly?: boolean;
             /** @description The files the HTML page at path uses, to serve beside it. An empty list leaves the link no files; absent, an active link keeps the files it has. */
             files?: components["schemas"]["SessionArtifactShareFile"][];
         };
@@ -8970,6 +9053,23 @@ export interface components {
         };
         WorkerArtifactRegistrationInput: {
             paths: string[];
+        };
+        WorkerArtifactShareInput: {
+            path: string;
+            files?: {
+                /** @description Where the page's link serves the file, relative to the page. */
+                path: string;
+                /** @description The file's path in the session's artifacts. */
+                artifactPath: string;
+            }[];
+        };
+        WorkerArtifactShareList: {
+            shares: {
+                /** @description The session's file the link serves. */
+                path: string;
+                share: components["schemas"]["ArtifactShare"];
+                grants: components["schemas"]["ArtifactShareGrantList"];
+            }[];
         };
         WorkerArtifactRegistrationResult: {
             /** @description Every file the session has registered. */
@@ -18840,6 +18940,88 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["WorkerRenderResult"];
                 };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            default: components["responses"]["Error"];
+        };
+    };
+    shareWorkerArtifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerArtifactShareInput"];
+            };
+        };
+        responses: {
+            /** @description The link already served this file, or was updated with it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactSharePublishResult"];
+                };
+            };
+            /** @description A new link serves the file. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactSharePublishResult"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listWorkerArtifactShares: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's links. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerArtifactShareList"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            default: components["responses"]["Error"];
+        };
+    };
+    unpublishWorkerArtifactShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shareId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link was revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: components["responses"]["WorkerUnauthorized"];
             403: components["responses"]["WorkerScopeRequired"];
