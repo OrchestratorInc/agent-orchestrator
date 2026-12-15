@@ -97,9 +97,6 @@ type pendingNudge struct {
 	threadID string
 	// fb carries the nudge's latency facts to ao.pr_feedback.delivered.
 	fb feedbackFacts
-	// discussion marks a conversation comment or comment-only review, which
-	// no later PR change may bring back once a needs-input hold drops it.
-	discussion bool
 }
 
 // ApplyPRObservation reacts to a fetched PR observation after the PR service has
@@ -224,8 +221,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	}
 
 	// The CI and review nudges are built even while the session needs input, so
-	// a held one can later report how long it waited; holdForInput below keeps
-	// them from being sent. While the session needs input a read failure is
+	// a held one can later report how long it waited; the session flush and its
+	// guard keep them from being sent. While the session needs input a read failure is
 	// ignored, as it was when nothing was built.
 	buildErr := func() error {
 		reviews, err := m.store.ListPRReviews(ctx, o.URL)
@@ -389,11 +386,11 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		m.fb.pruneHolds(o.URL, nudges, keep)
 	}
 	if needsInput {
-		m.setHeldFeedback(o.URL, discussionHeld || m.discussionDue(ctx, o.URL, nudges))
-		nudges = m.holdForInput(ctx, o.URL, nudges, string(rec.Activity.State))
-	} else {
-		m.setHeldFeedback(o.URL, discussionHeld)
+		m.recordInputHolds(ctx, o.URL, nudges, string(rec.Activity.State))
 	}
+	// A review held for AO's running review pass is not queued, so the observer
+	// must run this again once the pass records its review.
+	m.setHeldFeedback(o.URL, discussionHeld)
 	// The definitively-cleared re-arm (#4528) runs above the dead-session gate,
 	// not here, so an exited/restored session still drops its stale "conflicting"
 	// signature; rearmErr is surfaced at the end of this function alongside the
@@ -403,22 +400,10 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	if err != nil {
 		return err
 	}
-	for _, n := range nudges {
-		outcome, err := m.sendOnce(ctx, id, o.URL, n.key, n.sig, n.msg, n.maxAttempts, n.urgent, n.fb)
-		if err != nil {
-			return err
-		}
-		// Discussion feedback that did not reach the worker stays held, so the
-		// observer runs this again on an unchanged PR; the retry budget ends it.
-		if n.discussion && outcome == sendOnceSuppressed {
-			m.setHeldFeedback(o.URL, true)
-		}
-	}
-	// After the review-feedback nudges above, so a "review done" notice
-	// follows the inline comments of the review it reports. A failure is left
-	// to the notice sweep rather than replaying this observation.
-	if err := m.DeliverReviewDoneNotices(ctx, id); err != nil {
-		slog.Default().WarnContext(ctx, "lifecycle: deliver review done notices", "session", id, "err", err)
+	// The session's flush sends these with its other PRs' feedback and any
+	// "review done" notice, which goes after the comments it reports on.
+	if err := m.queueFeedback(ctx, id, o.URL, ident, nudges); err != nil {
+		return err
 	}
 	// Surface deferred policy/parent-stack read errors only after independent
 	// nudges have been sent, so one failed lookup cannot hide another reaction.

@@ -2692,6 +2692,7 @@ type BackgroundTasksResponse struct {
 	SessionID            domain.SessionID         `json:"sessionId"`
 	ControllerGeneration string                   `json:"controllerGeneration"`
 	Availability         string                   `json:"availability" enum:"ready,partial,unavailable"`
+	Watching             bool                     `json:"watching,omitempty"`
 	ObservedAt           *time.Time               `json:"observedAt,omitempty"`
 	Tasks                []BackgroundTaskResponse `json:"tasks"`
 }
@@ -5351,6 +5352,12 @@ type SideSettingsRequest struct {
 // SideDraftRequest saves a launch-scoped side draft.
 type SideDraftRequest struct {
 	ContentJSON string `json:"contentJson"`
+}
+
+// ComposerDraftRequest reports whether a chat composer holds unsent text, so PR
+// feedback waits to go with the user's message. Repeat it while the text stays.
+type ComposerDraftRequest struct {
+	HasDraft *bool `json:"hasDraft" nullable:"false"`
 }
 
 // SideDraftResponse returns a launch-scoped side draft.

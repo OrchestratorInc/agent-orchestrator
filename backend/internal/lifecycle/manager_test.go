@@ -267,9 +267,17 @@ func (f *fakeStore) UpdatePRLastNudgeSignature(_ context.Context, prURL, payload
 }
 
 type fakeMessenger struct {
+	mu   sync.Mutex
 	msgs []string
 	ids  []domain.SessionID
 	err  error
+}
+
+// sent is msgs, read under the lock a delayed flush writes it with.
+func (f *fakeMessenger) sent() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.msgs)
 }
 
 type fakeCompletionTerminator struct {
@@ -299,6 +307,8 @@ func (s *telemetrySink) Emit(_ context.Context, ev ports.TelemetryEvent) {
 func (*telemetrySink) Close(context.Context) error { return nil }
 
 func (f *fakeMessenger) Send(_ context.Context, id domain.SessionID, msg string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.err != nil {
 		return f.err
 	}
@@ -2539,8 +2549,8 @@ func TestPRObservation_PRAuthorRepliesAreNotInjected(t *testing.T) {
 			t.Fatalf("missing %q from nudges:\n%s", want, all)
 		}
 	}
-	if len(msg.msgs) != 5 {
-		t.Fatalf("want 5 per-comment nudges, got %d:\n%s", len(msg.msgs), all)
+	if len(msg.msgs) != 1 || len(batchItems(msg.msgs)) != 5 {
+		t.Fatalf("want 5 comments in one paste, got %d sends:\n%s", len(msg.msgs), all)
 	}
 }
 
@@ -2637,8 +2647,8 @@ func TestPRObservation_AutoInjectReviewRequiresSessionAndFeedbackPolicy(t *testi
 		if err := m.ApplyPRObservation(ctx, rec.ID, ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}); err != nil {
 			t.Fatal(err)
 		}
-		if len(msg.msgs) != 2 {
-			t.Fatalf("messages = %d (%v), want comment and review nudges", len(msg.msgs), msg.msgs)
+		if len(msg.msgs) != 1 || len(batchItems(msg.msgs)) != 2 {
+			t.Fatalf("messages = %d (%v), want the comment and the review in one paste", len(msg.msgs), msg.msgs)
 		}
 	})
 
@@ -2711,22 +2721,23 @@ func TestPRObservation_CIFailingAndReviewBothNudge(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	// Both actionable items fire — neither is suppressed by the other — in queue
-	// order (CI first, then review).
-	if len(msg.msgs) != 2 {
-		t.Fatalf("want CI and review nudges, got %d: %v", len(msg.msgs), msg.msgs)
+	// Both actionable items fire, neither suppressed by the other, in one
+	// paste in queue order (CI first, then review).
+	items := batchItems(msg.msgs)
+	if len(msg.msgs) != 1 || len(items) != 2 {
+		t.Fatalf("want CI and review in one paste, got %d sends: %v", len(msg.msgs), msg.msgs)
 	}
-	if !strings.Contains(msg.msgs[0], "boom") {
-		t.Fatalf("first nudge should carry the CI failure, got %q", msg.msgs[0])
+	if !strings.Contains(items[0], "boom") {
+		t.Fatalf("first item should carry the CI failure, got %q", items[0])
 	}
-	if !strings.Contains(msg.msgs[1], "fix this") {
-		t.Fatalf("second nudge should carry the review feedback, got %q", msg.msgs[1])
+	if !strings.Contains(items[1], "fix this") {
+		t.Fatalf("second item should carry the review feedback, got %q", items[1])
 	}
 	// Re-observing the identical state re-nudges nothing: per-item dedup is intact.
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
+	if len(msg.msgs) != 1 {
 		t.Fatalf("re-observation should not re-nudge, got %d: %v", len(msg.msgs), msg.msgs)
 	}
 }
@@ -2754,14 +2765,15 @@ func TestPRObservation_MergeConflictReadErrorStillSendsCIAndReview(t *testing.T)
 	}
 	// CI and review still fired despite the merge-conflict lookup failing; the
 	// merge-conflict nudge itself is skipped this cycle.
-	if len(msg.msgs) != 2 {
-		t.Fatalf("want CI and review nudges sent, got %d: %v", len(msg.msgs), msg.msgs)
+	items := batchItems(msg.msgs)
+	if len(msg.msgs) != 1 || len(items) != 2 {
+		t.Fatalf("want CI and review sent in one paste, got %d sends: %v", len(msg.msgs), msg.msgs)
 	}
-	if !strings.Contains(msg.msgs[0], "boom") {
-		t.Fatalf("first nudge should carry the CI failure, got %q", msg.msgs[0])
+	if !strings.Contains(items[0], "boom") {
+		t.Fatalf("first item should carry the CI failure, got %q", items[0])
 	}
-	if !strings.Contains(msg.msgs[1], "fix this") {
-		t.Fatalf("second nudge should carry the review feedback, got %q", msg.msgs[1])
+	if !strings.Contains(items[1], "fix this") {
+		t.Fatalf("second item should carry the review feedback, got %q", items[1])
 	}
 	for _, sent := range msg.msgs {
 		if strings.Contains(sent, "merge conflicts") {
@@ -2775,11 +2787,11 @@ func TestPRObservation_MergeConflictReadErrorStillSendsCIAndReview(t *testing.T)
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 3 {
+	if len(msg.msgs) != 2 {
 		t.Fatalf("want merge-conflict nudge on recovery with CI/review deduped, got %d: %v", len(msg.msgs), msg.msgs)
 	}
-	if !strings.Contains(msg.msgs[2], "merge conflicts") {
-		t.Fatalf("third nudge should be the merge-conflict nudge, got %q", msg.msgs[2])
+	if !strings.Contains(msg.msgs[1], "merge conflicts") {
+		t.Fatalf("second send should be the merge-conflict nudge alone, got %q", msg.msgs[1])
 	}
 }
 
@@ -2867,18 +2879,19 @@ func TestPRObservation_ReviewNudgesCarryProviderTime(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
+	msgs := batchItems(msg.msgs)
+	if len(msgs) != 2 {
 		t.Fatalf("want comment and review nudges, got %v", msg.msgs)
 	}
 	// The time ends the first line, where older chat clients do not look; the
 	// comment heading keeps the shape they parse.
-	if first := strings.SplitN(msg.msgs[0], "\n", 2)[0]; !strings.HasSuffix(first, " Newest comment posted at 2026-11-16T02:24:42Z.") {
+	if first := strings.SplitN(msgs[0], "\n", 2)[0]; !strings.HasSuffix(first, " Newest comment posted at 2026-11-16T02:24:42Z.") {
 		t.Fatalf("comment nudge first line missing UTC posted time: %q", first)
 	}
-	if !strings.Contains(msg.msgs[0], "\n1. telemetry.ts:12 (@alice):\nfix this") {
-		t.Fatalf("comment heading changed shape:\n%s", msg.msgs[0])
+	if !strings.Contains(msgs[0], "\n1. telemetry.ts:12 (@alice):\nfix this") {
+		t.Fatalf("comment heading changed shape:\n%s", msgs[0])
 	}
-	if first := strings.SplitN(msg.msgs[1], "\n", 2)[0]; first != "A changes-requested review from @bob is on your PR. Submitted at 2026-11-16T07:54:41Z." {
+	if first := strings.SplitN(msgs[1], "\n", 2)[0]; first != "A changes-requested review from @bob is on your PR. Submitted at 2026-11-16T07:54:41Z." {
 		t.Fatalf("review nudge first line missing submitted time: %q", first)
 	}
 }
@@ -2936,35 +2949,37 @@ func TestPRObservation_DiscussionFeedback(t *testing.T) {
 		return New(st, msg), st, msg
 	}
 	o := ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewNone}
+	// A terminal session gets its due items joined in one paste; count items.
+	sent := func(f *fakeMessenger) []string { return feedbackItems(f.msgs) }
 
 	m, st, msg := setup(true)
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
-		t.Fatalf("want the owner's comment-only review and bob's comment, got %d:\n%s", len(msg.msgs), strings.Join(msg.msgs, "\n---\n"))
+	if len(sent(msg)) != 2 {
+		t.Fatalf("want the owner's comment-only review and bob's comment, got %d:\n%s", len(sent(msg)), strings.Join(sent(msg), "\n---\n"))
 	}
 	for i, want := range []string{"A review comment from @owner is on your PR.", "A comment from @bob is on your PR."} {
-		if !strings.HasPrefix(msg.msgs[i], want) || !strings.Contains(msg.msgs[i], "or reply on the PR if you disagree") {
-			t.Fatalf("message %d = %q, want prefix %q and the reply instruction", i, msg.msgs[i], want)
+		if !strings.HasPrefix(sent(msg)[i], want) || !strings.Contains(sent(msg)[i], "or reply on the PR if you disagree") {
+			t.Fatalf("message %d = %q, want prefix %q and the reply instruction", i, sent(msg)[i], want)
 		}
 	}
-	if !strings.Contains(msg.msgs[1], "https://github.com/o/r/pull/1#issuecomment-1") {
-		t.Fatalf("comment message lacks its URL:\n%s", msg.msgs[1])
+	if !strings.Contains(sent(msg)[1], "https://github.com/o/r/pull/1#issuecomment-1") {
+		t.Fatalf("comment message lacks its URL:\n%s", sent(msg)[1])
 	}
 
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
-		t.Fatalf("an unchanged comment was sent again: %d messages", len(msg.msgs))
+	if len(sent(msg)) != 2 {
+		t.Fatalf("an unchanged comment was sent again: %d messages", len(sent(msg)))
 	}
 	st.details["pr1"].Conversation[0].Body = "please also handle nil and empty"
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 3 || !strings.Contains(msg.msgs[2], "nil and empty") {
-		t.Fatalf("an edited comment was not sent once more: %v", msg.msgs)
+	if len(sent(msg)) != 3 || !strings.Contains(sent(msg)[2], "nil and empty") {
+		t.Fatalf("an edited comment was not sent once more: %v", sent(msg))
 	}
 	// Delivered revisions do not use up the retry budget of later ones.
 	for i, body := range []string{"rev 3", "rev 4", "rev 5"} {
@@ -2972,8 +2987,8 @@ func TestPRObservation_DiscussionFeedback(t *testing.T) {
 		if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 			t.Fatal(err)
 		}
-		if len(msg.msgs) != 4+i || !strings.Contains(msg.msgs[3+i], body) {
-			t.Fatalf("revision %q was not sent: %v", body, msg.msgs)
+		if len(sent(msg)) != 4+i || !strings.Contains(sent(msg)[3+i], body) {
+			t.Fatalf("revision %q was not sent: %v", body, sent(msg))
 		}
 	}
 
@@ -2993,8 +3008,8 @@ func TestPRObservation_DiscussionFeedback(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 || !strings.HasPrefix(msg.msgs[0], "A review comment from @alice") || strings.Contains(strings.Join(msg.msgs, ""), "findings") {
-		t.Fatalf("want alice's review and bob's comment during a pass, not the author's: %v", msg.msgs)
+	if len(sent(msg)) != 2 || !strings.HasPrefix(sent(msg)[0], "A review comment from @alice") || strings.Contains(strings.Join(sent(msg), ""), "findings") {
+		t.Fatalf("want alice's review and bob's comment during a pass, not the author's: %v", sent(msg))
 	}
 	if !m.HasHeldFeedback("pr1") {
 		t.Fatal("the author's review held for the pass was not reported held")
@@ -3005,15 +3020,15 @@ func TestPRObservation_DiscussionFeedback(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 3 || !strings.HasPrefix(msg.msgs[2], "A review comment from @owner") || strings.Contains(msg.msgs[2], "findings") {
-		t.Fatalf("after the pass want only the owner's review added: %v", msg.msgs)
+	if len(sent(msg)) != 3 || !strings.HasPrefix(sent(msg)[2], "A review comment from @owner") || strings.Contains(sent(msg)[2], "findings") {
+		t.Fatalf("after the pass want only the owner's review added: %v", sent(msg))
 	}
 	if m.HasHeldFeedback("pr1") {
 		t.Fatal("feedback still held after the pass recorded its review")
 	}
 
-	// A session waiting on input holds the feedback and reports it held until
-	// a later run sends it.
+	// A session waiting on input gets nothing; its queued feedback goes once
+	// it can take it.
 	m, st, msg = setup(true)
 	rec := st.sessions["mer-1"]
 	rec.Activity.State = domain.ActivityWaitingInput
@@ -3021,28 +3036,20 @@ func TestPRObservation_DiscussionFeedback(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 0 || !m.HasHeldFeedback("pr1") {
-		t.Fatalf("needs-input run sent %v, held = %v; want nothing sent and the feedback held", msg.msgs, m.HasHeldFeedback("pr1"))
+	if len(sent(msg)) != 0 {
+		t.Fatalf("needs-input run sent %v, want nothing", sent(msg))
 	}
 	rec.Activity.State = domain.ActivityActive
 	st.sessions["mer-1"] = rec
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 || m.HasHeldFeedback("pr1") {
-		t.Fatalf("resumed run sent %d, held = %v; want both sent and nothing held", len(msg.msgs), m.HasHeldFeedback("pr1"))
-	}
-	rec.Activity.State = domain.ActivityWaitingInput
-	st.sessions["mer-1"] = rec
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
-		t.Fatal(err)
-	}
-	if m.HasHeldFeedback("pr1") {
-		t.Fatal("feedback already sent was reported held")
+	if len(sent(msg)) != 2 {
+		t.Fatalf("resumed run sent %v, want both", sent(msg))
 	}
 
 	// A send the guard suppresses, because the session started waiting on input
-	// after this run read it, stays held for the next run.
+	// after this run read it, goes on a later run.
 	m, st, msg = setup(true)
 	st.onDetails = func() {
 		r := st.sessions["mer-1"]
@@ -3052,8 +3059,8 @@ func TestPRObservation_DiscussionFeedback(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 0 || !m.HasHeldFeedback("pr1") {
-		t.Fatalf("suppressed run sent %v, held = %v; want nothing sent and the feedback held", msg.msgs, m.HasHeldFeedback("pr1"))
+	if len(sent(msg)) != 0 {
+		t.Fatalf("suppressed run sent %v, want nothing", sent(msg))
 	}
 	st.onDetails = nil
 	rec = st.sessions["mer-1"]
@@ -3062,8 +3069,8 @@ func TestPRObservation_DiscussionFeedback(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 || m.HasHeldFeedback("pr1") {
-		t.Fatalf("retry sent %d, held = %v; want both sent and nothing held", len(msg.msgs), m.HasHeldFeedback("pr1"))
+	if len(sent(msg)) != 2 {
+		t.Fatalf("retry sent %v, want both", sent(msg))
 	}
 
 	// A failed conversation read still sends the rest and reports the error.
@@ -3072,17 +3079,31 @@ func TestPRObservation_DiscussionFeedback(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err == nil || !strings.Contains(err.Error(), "details unavailable") {
 		t.Fatalf("err = %v, want the deferred details error", err)
 	}
-	if len(msg.msgs) != 1 || !strings.HasPrefix(msg.msgs[0], "A review comment from @owner") {
-		t.Fatalf("a failed details read held back the review: %v", msg.msgs)
+	if len(sent(msg)) != 1 || !strings.HasPrefix(sent(msg)[0], "A review comment from @owner") {
+		t.Fatalf("a failed details read held back the review: %v", sent(msg))
 	}
 
 	m, _, msg = setup(false)
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 0 {
-		t.Fatalf("automatic review feedback is off, got %v", msg.msgs)
+	if len(sent(msg)) != 0 {
+		t.Fatalf("automatic review feedback is off, got %v", sent(msg))
 	}
+}
+
+// feedbackItems splits terminal pastes back into their feedback items.
+func feedbackItems(msgs []string) []string {
+	var out []string
+	for _, m := range msgs {
+		header, rest, ok := strings.Cut(m, "\n\n")
+		if !ok || !strings.Contains(header, " updates on ") {
+			out = append(out, m)
+			continue
+		}
+		out = append(out, strings.Split(rest, "\n\n---\n\n")...)
+	}
+	return out
 }
 
 func TestPRObservation_ReviewNudgesOmitUnknownProviderTime(t *testing.T) {
@@ -3094,14 +3115,15 @@ func TestPRObservation_ReviewNudgesOmitUnknownProviderTime(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
+	msgs := batchItems(msg.msgs)
+	if len(msgs) != 2 {
 		t.Fatalf("want comment and review nudges, got %v", msg.msgs)
 	}
-	if strings.Contains(msg.msgs[0], "posted at") {
-		t.Fatalf("comment nudge invented a posted time:\n%s", msg.msgs[0])
+	if strings.Contains(msgs[0], "posted at") {
+		t.Fatalf("comment nudge invented a posted time:\n%s", msgs[0])
 	}
-	if strings.Contains(msg.msgs[1], "Submitted at") {
-		t.Fatalf("review nudge invented a submitted time:\n%s", msg.msgs[1])
+	if strings.Contains(msgs[1], "Submitted at") {
+		t.Fatalf("review nudge invented a submitted time:\n%s", msgs[1])
 	}
 }
 
@@ -3364,15 +3386,15 @@ func TestPRObservation_ReArmLeavesOtherDedupEntriesIntact(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
-		t.Fatalf("want a CI and a merge-conflict nudge, got %d: %v", len(msg.msgs), msg.msgs)
+	if len(msg.msgs) != 1 || len(batchItems(msg.msgs)) != 2 {
+		t.Fatalf("want a CI and a merge-conflict nudge in one paste, got %d: %v", len(msg.msgs), msg.msgs)
 	}
 
 	o.Mergeability = domain.MergeMergeable
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
+	if len(msg.msgs) != 1 {
 		t.Fatalf("re-arming the conflict must not replay the unchanged CI nudge, got %d: %v", len(msg.msgs), msg.msgs)
 	}
 }
@@ -6085,8 +6107,8 @@ func TestPRObservation_ReviewCommentNudgesDedupPerComment(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != len(comments) {
-		t.Fatalf("first poll sent %d nudges, want one per comment (%d)", len(msg.msgs), len(comments))
+	if len(msg.msgs) != 1 || len(batchItems(msg.msgs)) != len(comments) {
+		t.Fatalf("first poll sent %d pastes, want every comment (%d) in one", len(msg.msgs), len(comments))
 	}
 	for _, c := range comments {
 		if !slices.ContainsFunc(msg.msgs, func(m string) bool { return strings.Contains(m, "finding "+c.ID) }) {

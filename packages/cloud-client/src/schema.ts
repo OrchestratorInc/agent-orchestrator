@@ -20,6 +20,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/default-interface": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Records the caller's current default worker session interface, the desktop's "Default session interface" setting. A worker an orchestrator of the caller's spawns (ao spawn) starts in it, so a change applies to later spawns of orchestrators created before it. A harness without a Chat controller starts in tui either way. The desktop sends it when the setting changes and when it connects. */
+        put: operations["putDefaultInterface"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/data-retention": {
         parameters: {
             query?: never;
@@ -8198,6 +8215,9 @@ export interface components {
         };
         /** @enum {string} */
         SessionInterfaceMode: "tui" | "chat";
+        PutDefaultInterfaceInput: {
+            interfaceMode: components["schemas"]["SessionInterfaceMode"];
+        };
         /** @enum {string} */
         SessionInterfaceTransitionPolicy: "drain" | "interrupt";
         /** @enum {string} */
@@ -8299,6 +8319,13 @@ export interface components {
             interfaceMode: components["schemas"]["SessionInterfaceMode"];
             activityState: components["schemas"]["SessionActivityState"];
             status: components["schemas"]["SessionStatus"];
+            /**
+             * @description Board lane the control plane derived for the session with the shared Kanban reducer the local daemon runs, so a cloud session sits in the lane a local one with the same facts would. Clients place the session here instead of mapping `status`. Absent from older control planes and from responses that do not read the session's pull requests; a client then places the session by `status`.
+             * @enum {string}
+             */
+            kanbanColumn?: "building" | "validating" | "needs_review" | "ready" | "archive";
+            /** @description Phrase shown on the session's card inside `kanbanColumn`, such as "Fixing CI failures" or "Needs human review", ready to render as-is. Sent together with `kanbanColumn`. */
+            displayStatus?: string;
             capabilities?: components["schemas"]["AgentCapability"][];
             runtimeConnected: boolean;
             runtimeState?: string;
@@ -10964,6 +10991,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CurrentAccount"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putDefaultInterface: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutDefaultInterfaceInput"];
+            };
+        };
+        responses: {
+            /** @description The recorded default. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PutDefaultInterfaceInput"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description validation_error. interfaceMode is not tui or chat. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             default: components["responses"]["Error"];
@@ -14238,7 +14308,7 @@ export interface operations {
     deleteSession: {
         parameters: {
             query?: {
-                /** @description Also delete the session's artifact files. A restored session comes back without them. */
+                /** @description Also delete the session's artifact files. A restored session comes back without them. A service key needs manage for this; operate ends the session only. */
                 deleteArtifacts?: boolean;
                 /** @description Deletes the session only as the copy a move to an AO daemon left: the move/export with this moveId. Refused (409 MOVE_COPY_IN_USE) when the session was restarted or has activity after that export. */
                 moveId?: string;

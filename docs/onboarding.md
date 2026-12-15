@@ -1,6 +1,6 @@
 # Chat-first onboarding
 
-After first-run setup (Welcome, Sign in, Your tools, the defaults page), a new
+After first-run setup (Your tools, then Sign in), a new
 desktop install lands on one of two things:
 
 - `chat`: a short chat on Home, drawn with the app's own chat. Before
