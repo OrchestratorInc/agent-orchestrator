@@ -3915,6 +3915,7 @@
 	"settings.cloudSkills.skip.unreadableBecause": "{{folder}}: {{reason}}. Se conserva su copia en Cloud.",
 	"settings.cloudSkills.skip.full": "{{folder}}: tus skills de Cloud están llenas. Quita una skill para hacer sitio.",
 	"settings.cloudSkills.skip.refused": "{{folder}}: Orchestrator Cloud no la aceptó.",
+	"settings.cloudSkills.skip.refusedBecause": "{{folder}}: Orchestrator Cloud no la aceptó. {{reason}}",
 	"settings.sessionRetention.label": "Eliminar sesiones archivadas",
 	"settings.sessionRetention.description": "Las sesiones archivadas cuyo worktree está limpio se eliminan para siempre pasado este tiempo. Se conservan las ramas, las pull requests y los totales de uso. Sus artefactos se conservan, solo para ver, en la página Artefactos.",
 	"settings.sessionRetention.never": "Nunca",

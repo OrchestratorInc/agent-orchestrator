@@ -3915,6 +3915,7 @@
 	"settings.cloudSkills.skip.unreadableBecause": "{{folder}} : {{reason}}. Sa copie Cloud est conservée.",
 	"settings.cloudSkills.skip.full": "{{folder}} : vos skills Cloud sont pleins. Supprimez un skill pour faire de la place.",
 	"settings.cloudSkills.skip.refused": "{{folder}} : Orchestrator Cloud l'a refusé.",
+	"settings.cloudSkills.skip.refusedBecause": "{{folder}} : Orchestrator Cloud l'a refusé. {{reason}}",
 	"settings.sessionRetention.label": "Supprimer les sessions archivées",
 	"settings.sessionRetention.description": "Les sessions archivées dont le worktree est nettoyé sont supprimées pour de bon après ce délai. Les branches, les pull requests et les totaux d’utilisation sont conservés. Leurs artefacts sont conservés, en lecture seule, sur la page Artefacts.",
 	"settings.sessionRetention.never": "Jamais",

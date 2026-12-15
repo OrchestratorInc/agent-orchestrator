@@ -4,15 +4,13 @@ import { useTranslation } from "react-i18next";
 import { Trash2 } from "@/components/app-icons";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
-import { cloudSkillSyncQueryKey, useSyncPersonalSkillsToCloud, type SkillSyncSkip } from "../../hooks/useSyncPersonalSkillsToCloud";
+import { cloudSkillLibraryQueryKey, cloudSkillSyncQueryKey, useSyncPersonalSkillsToCloud, type SkillSyncSkip } from "../../hooks/useSyncPersonalSkillsToCloud";
 import { apiClient } from "../../lib/api-client";
 import type { CloudCpClient, CloudCpPersonalSkill } from "../../lib/cloud-cp";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./SettingsRow";
-
-export const cloudSkillLibraryQueryKey = ["cloud-skill-library"] as const;
 
 /**
  * Turns Cloud skills off: removes the skills this computer uploaded, then
@@ -143,7 +141,9 @@ function SkippedList({ skipped }: { skipped: SkillSyncSkip[] }) {
 				<span key={skip.folder}>
 					{skip.reason === "unreadable" && skip.message
 						? t("settings.cloudSkills.skip.unreadableBecause", { folder: skip.folder, reason: skip.message })
-						: t(`settings.cloudSkills.skip.${skip.reason}`, { folder: skip.folder })}
+						: skip.reason === "refused" && skip.message
+							? t("settings.cloudSkills.skip.refusedBecause", { folder: skip.folder, reason: skip.message })
+							: t(`settings.cloudSkills.skip.${skip.reason}`, { folder: skip.folder })}
 				</span>
 			))}
 		</span>

@@ -2683,6 +2683,7 @@
 	"settings.cloudSkills.skip.unreadableBecause": "{{folder}}: {{reason}}. Копия в Cloud сохранена.",
 	"settings.cloudSkills.skip.full": "{{folder}}: место для навыков в Cloud закончилось. Удалите навык, чтобы освободить место.",
 	"settings.cloudSkills.skip.refused": "{{folder}}: Orchestrator Cloud его не принял.",
+	"settings.cloudSkills.skip.refusedBecause": "{{folder}}: Orchestrator Cloud его не принял. {{reason}}",
 	"settings.sessionRetention.label": "Удалять архивные сессии",
 	"settings.sessionRetention.description": "Архивные сессии с очищенным worktree удаляются безвозвратно по истечении этого срока. Ветки, pull request и итоги использования сохраняются. Их артефакты сохраняются на странице «Артефакты» только для просмотра.",
 	"settings.sessionRetention.never": "Никогда",

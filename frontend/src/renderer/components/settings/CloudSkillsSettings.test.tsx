@@ -16,6 +16,7 @@ vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: mocks.cl
 vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: mocks.org }) }));
 vi.mock("../../hooks/useSyncPersonalSkillsToCloud", () => ({
 	cloudSkillSyncQueryKey: ["cloud-skills-sync"],
+	cloudSkillLibraryQueryKey: ["cloud-skill-library"],
 	useSyncPersonalSkillsToCloud: () => ({ data: { enabled: true, device: "a".repeat(32), skipped: [{ folder: "_x", reason: "folder" }] } }),
 }));
 vi.mock("../../lib/api-client", () => ({ apiClient: { GET: (...args: unknown[]) => mocks.get(...args) } }));

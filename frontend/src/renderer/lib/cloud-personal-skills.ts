@@ -14,10 +14,11 @@ export class CloudSkillUploadError extends Error {
 
 function refusal(body: Uint8Array, status: number): CloudSkillUploadError {
 	try {
-		const parsed = JSON.parse(new TextDecoder().decode(body)) as { code?: unknown; message?: unknown };
+		const parsed = JSON.parse(new TextDecoder().decode(body)) as { code?: unknown; message?: unknown; details?: { reason?: unknown } };
 		const code = typeof parsed.code === "string" ? parsed.code : "";
 		const message = typeof parsed.message === "string" && parsed.message !== "" ? parsed.message : `The skill upload failed (${status}).`;
-		return new CloudSkillUploadError(status, code, message);
+		const reason = typeof parsed.details?.reason === "string" && parsed.details.reason !== "" ? parsed.details.reason : "";
+		return new CloudSkillUploadError(status, code, reason ? `${message} ${reason}` : message);
 	} catch {
 		return new CloudSkillUploadError(status, "", `The skill upload failed (${status}).`);
 	}

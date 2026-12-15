@@ -3827,6 +3827,7 @@
 	"settings.cloudSkills.skip.unreadableBecause": "{{folder}}：{{reason}}。Cloud のコピーは保持されます。",
 	"settings.cloudSkills.skip.full": "{{folder}}：Cloud のスキルがいっぱいです。スキルを削除して空きを作ってください。",
 	"settings.cloudSkills.skip.refused": "{{folder}}：Orchestrator Cloud が受け付けませんでした。",
+	"settings.cloudSkills.skip.refusedBecause": "{{folder}}：Orchestrator Cloud が受け付けませんでした。{{reason}}",
 	"settings.sessionRetention.label": "アーカイブしたセッションを削除",
 	"settings.sessionRetention.description": "worktree がクリーンアップ済みのアーカイブ済みセッションを、この期間の後に完全に削除します。ブランチ、プルリクエスト、使用量の合計は残ります。アーティファクトは閲覧専用でアーティファクトページに残ります。",
 	"settings.sessionRetention.never": "削除しない",
