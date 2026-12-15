@@ -50,7 +50,10 @@ export function cardDialog(card: LendCard, locale: AppLocale): { options: Messag
 		case "confirm":
 			return yesNo(
 				t("cloudLend.confirmTitle", { session }),
-				t(card.reason === "submit" ? "cloudLend.confirmSubmit" : "cloudLend.confirmBlob", { step, why: clip(card.why) }),
+				t(
+					card.reason === "submit" ? "cloudLend.confirmSubmit" : card.reason === "button" ? "cloudLend.confirmButton" : "cloudLend.confirmBlob",
+					{ step, why: clip(card.why), label: clip(card.label ?? "", 80) },
+				),
 			);
 	}
 }

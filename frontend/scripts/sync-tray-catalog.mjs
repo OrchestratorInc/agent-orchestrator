@@ -42,6 +42,7 @@ const KEYS = [
 	"cloudLend.budgetDetail",
 	"cloudLend.confirmTitle",
 	"cloudLend.confirmSubmit",
+	"cloudLend.confirmButton",
 	"cloudLend.confirmBlob",
 	"cloudLend.inUse",
 	"cloudLend.stop",

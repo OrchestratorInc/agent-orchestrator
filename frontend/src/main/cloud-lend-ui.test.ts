@@ -26,6 +26,14 @@ describe("cloud lend cards", () => {
 		expect(options.buttons).toEqual(["Erlauben", "Ablehnen"]);
 	});
 
+	it("names the button a confirmed click presses", () => {
+		const { options, answer } = cardDialog({ kind: "confirm", session, why: "Send the build log.", step: "Click “Send”", app: "Mail", reason: "button", label: "Send" }, "en");
+		expect(options.detail).toContain("It clicks “Send”, which may send, buy or delete something.");
+		expect(options.detail).toContain("Click “Send” in Mail");
+		expect(options.defaultId).toBe(1);
+		expect(answer(0)).toBe(true);
+	});
+
 	it("an aborted card answers Deny", async () => {
 		const controller = new AbortController();
 		const show = vi.fn(async () => {

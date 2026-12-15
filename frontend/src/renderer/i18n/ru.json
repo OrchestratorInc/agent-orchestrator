@@ -3830,6 +3830,7 @@
 	"cloudLend.budgetDetail": "Разрешить ещё {{budget}}?",
 	"cloudLend.confirmTitle": "Подтвердите этот шаг от «{{session}}»",
 	"cloudLend.confirmSubmit": "Он что-то отправляет.\n{{step}}\nПричина: {{why}}",
+	"cloudLend.confirmButton": "Он нажимает «{{label}}», что может что-то отправить, купить или удалить.\n{{step}}\nПричина: {{why}}",
 	"cloudLend.confirmBlob": "Он вводит текст, похожий на ключ или пароль.\n{{step}}\nПричина: {{why}}",
 	"cloudLend.inUse": "Используется «{{session}}» (экран)",
 	"cloudLend.stop": "Запретить облачным сеансам использовать этот компьютер",

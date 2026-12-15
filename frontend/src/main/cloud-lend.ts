@@ -4,6 +4,10 @@
 // Everything that decides whether a step runs lives here, on the lending
 // computer: the row, the grant, its apps and budget, and the confirmations.
 // AO Cloud and the sandbox can't switch any of it on or widen it.
+import {
+	batchSteps, CLICK_TOOLS, consequentialLabel, type ElementInfo, isSecretField, LEND_TOOLS, parseElements, planCall,
+	readsIn, ScopeRefusal, type Snapshot, TEXT_TOOLS, tokenSnapshot, windowIdOf, type WindowRef,
+} from "./cloud-lend-scope";
 
 export type LendRows = { screen: boolean; browser: boolean };
 
@@ -14,9 +18,9 @@ export type LendCard =
 	| { kind: "grant"; session: SessionRef; task: string; why: string; step: string; app: string; sensitive: boolean }
 	| { kind: "add-app"; session: SessionRef; why: string; step: string; app: string; sensitive: boolean }
 	| { kind: "budget"; session: SessionRef; used: number }
-	| { kind: "confirm"; session: SessionRef; why: string; step: string; app: string; reason: ConfirmReason };
+	| { kind: "confirm"; session: SessionRef; why: string; step: string; app: string; reason: ConfirmReason; label?: string };
 
-export type ConfirmReason = "submit" | "blob";
+export type ConfirmReason = "submit" | "button" | "blob";
 
 export type SessionRef = { id: string; title: string };
 
@@ -77,6 +81,11 @@ const MAX_IMAGE_BASE64 = Math.ceil((10 * 1024 * 1024) / 3) * 4;
 const MAX_SEEN_CALLS = 500;
 /** Out-of-scope attempts in one grant before it pauses (a tripwire). */
 const OUT_OF_SCOPE_TRIPWIRE = 3;
+/** Window reads remembered per session, to place element tokens and indexes. */
+const KEEP_SNAPSHOTS = 64;
+const KEEP_SNAPSHOT_SESSIONS = 20;
+/** The launch_app arguments a lent screen takes: an app, never a file, URL or command line. */
+const LAUNCH_KEYS = new Set(["bundle_id", "name", "app", "activate", "background", "timeout_ms"]);
 
 /**
  * Apps never in a grant by default: password managers, mail, account and
@@ -133,19 +142,34 @@ function windowsOf(result: unknown): Record<string, unknown>[] {
 	return Array.isArray(windows) ? windows.filter((item): item is Record<string, unknown> => !!item && typeof item === "object") : [];
 }
 
-/** A window's app: its bundle ID when the driver gives one, else its name. */
-export function windowApp(window: Record<string, unknown>): string | undefined {
-	for (const key of ["bundle_id", "bundleId", "app_bundle_id", "app_name", "appName", "app", "owner_name", "ownerName"]) {
-		const value = window[key];
-		if (typeof value === "string" && value.trim()) return value.trim();
-	}
-	return undefined;
+const APP_KEYS = ["bundle_id", "bundleId", "app_bundle_id", "app_name", "appName", "app", "owner_name", "ownerName"];
+
+/** Every name a window's app goes by (bundle ID, then display name), so a grant for either covers it. */
+function windowAppNames(window: Record<string, unknown>): string[] {
+	return APP_KEYS.map((key) => window[key])
+		.filter((value): value is string => typeof value === "string" && !!value.trim())
+		.map((value) => value.trim());
 }
 
-function appMatches(granted: string[], app: string): boolean {
-	const wanted = app.toLowerCase();
-	return granted.some((entry) => entry.toLowerCase() === wanted);
+/** A window's app: its bundle ID when the driver gives one, else its name. */
+export function windowApp(window: Record<string, unknown>): string | undefined {
+	return windowAppNames(window)[0];
 }
+
+function appMatches(granted: string[], app: string | string[]): boolean {
+	const wanted = (Array.isArray(app) ? app : [app]).map((name) => name.toLowerCase());
+	return granted.some((entry) => wanted.includes(entry.toLowerCase()));
+}
+
+/** What a step acts on, resolved on this computer. */
+type Resolved = {
+	/** The app, as shown to the person and kept in the grant. */
+	app?: string;
+	/** Every name of that app, so a grant for its bundle ID or its name covers it. */
+	names: string[];
+	/** The label of a button the step clicks that sends, pays or deletes something. */
+	button?: string;
+};
 
 /** Keys and text that commit something (send, submit): always confirmed. */
 export function commitsSomething(tool: string, args: Record<string, unknown>): boolean {
@@ -153,21 +177,15 @@ export function commitsSomething(tool: string, args: Record<string, unknown>): b
 		const keys = [args.key, ...(Array.isArray(args.keys) ? args.keys : [])]
 			.filter((key): key is string => typeof key === "string")
 			.map((key) => key.toLowerCase());
-		return keys.some((key) => COMMIT_KEYS.has(key));
+		// A chord such as cmd+return commits too.
+		return keys.some((key) => key.split("+").some((part) => COMMIT_KEYS.has(part.trim())));
 	}
 	if (tool === "type_text" || tool === "set_value") {
 		const text = typeof args.text === "string" ? args.text : typeof args.value === "string" ? args.value : "";
 		return /[\r\n]/.test(text);
 	}
-	if (tool === "run_steps" && Array.isArray(args.steps)) {
-		return args.steps.some((raw) => {
-			if (!raw || typeof raw !== "object") return false;
-			const step = raw as Record<string, unknown>;
-			if (typeof step.tool === "string") return commitsSomething(step.tool, (step.args as Record<string, unknown>) ?? {});
-			return Object.entries(step).some(([name, value]) =>
-				value && typeof value === "object" && commitsSomething(name, value as Record<string, unknown>));
-		});
-	}
+	// Steps are read as the tool they run as: {"tool": "return"} presses Return.
+	if (tool === "run_steps") return batchSteps(args).some((step) => commitsSomething(step.tool, step.args));
 	return false;
 }
 
@@ -180,14 +198,7 @@ export function looksLikeBlob(tool: string, args: Record<string, unknown>): bool
 		}
 	};
 	collect(tool, args);
-	if (tool === "run_steps" && Array.isArray(args.steps)) {
-		for (const raw of args.steps) {
-			if (!raw || typeof raw !== "object") continue;
-			const step = raw as Record<string, unknown>;
-			if (typeof step.tool === "string") collect(step.tool, (step.args as Record<string, unknown>) ?? {});
-			for (const [name, value] of Object.entries(step)) if (value && typeof value === "object") collect(name, value as Record<string, unknown>);
-		}
-	}
+	if (tool === "run_steps") for (const step of batchSteps(args)) collect(step.tool, step.args);
 	return texts.some((text) => {
 		for (const word of text.split(/\s+/)) {
 			if (word.length < 32) continue;
@@ -201,11 +212,11 @@ export function looksLikeBlob(tool: string, args: Record<string, unknown>): bool
 	});
 }
 
-function describeStep(tool: string, args: Record<string, unknown>): string {
+function describeStep(tool: string, args: Record<string, unknown>, button?: string): string {
 	switch (tool) {
 		case "type_text": return `Type ${JSON.stringify(String(args.text ?? "").slice(0, 80))}`;
 		case "press_key": return `Press ${String(args.key ?? "a key")}`;
-		case "click": return "Click";
+		case "click": return button ? `Click “${button}”` : "Click";
 		case "launch_app": return `Open ${namedApp(args) ?? "an app"}`;
 		case "bring_to_front": return "Bring a window to the front";
 		case "get_window_state": return "Look at a window";
@@ -220,6 +231,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 	const newId = () => deps.newId?.() ?? crypto.randomUUID();
 	const grants = new Map<string, LendGrant>();
 	const strikes = new Map<string, number>();
+	const snapshots = new Map<string, Map<string, Snapshot>>();
 	const seen: string[] = [];
 	const running = new Map<string, Running>();
 	const sessions = new Map<string, SessionRef>();
@@ -304,14 +316,95 @@ export function startCloudLend(deps: CloudLendDeps) {
 		return answer;
 	};
 
-	/** The app a step acts in, resolved on this computer, never taken from AO Cloud. */
-	const appOf = async (call: Call, args: Record<string, unknown>, signal: AbortSignal): Promise<string | undefined> => {
-		if (call.tool === "launch_app") return namedApp(args);
-		const pid = args.pid;
-		if (pid === undefined) return undefined;
-		const listed = await deps.computerUse("call", "cloud", { tool: "list_windows", arguments: {}, sessionId: `cloud-${call.session.id}` }, signal);
-		const window = windowsOf(listed).find((item) => String(item.pid) === String(pid));
-		return window ? windowApp(window) : undefined;
+	/** The window reads a session took, newest last, to place its element tokens and indexes. */
+	const snapshotsOf = (sessionId: string) => {
+		let known = snapshots.get(sessionId);
+		if (!known) {
+			known = new Map();
+			snapshots.set(sessionId, known);
+			for (const oldest of [...snapshots.keys()].slice(0, Math.max(0, snapshots.size - KEEP_SNAPSHOT_SESSIONS))) snapshots.delete(oldest);
+		}
+		return known;
+	};
+
+	/** Remembers the window reads in a step's result: which window each snapshot is, and its elements. */
+	const rememberReads = (sessionId: string, raw: unknown) => {
+		const known = snapshotsOf(sessionId);
+		for (const read of readsIn((raw as { result?: unknown })?.result)) {
+			const pid = windowIdOf(read.pid) as string;
+			const windowId = windowIdOf(read.window_id) as string;
+			let elements = parseElements(read);
+			if (elements && typeof read.tree_markdown !== "string" && !Array.isArray(read.elements)) {
+				// A diff only names what changed: lay it over the window's last read.
+				const last = [...known.values()].reverse().find((item) => item.pid === pid && item.windowId === windowId);
+				elements = new Map([...(last?.elements ?? []), ...elements]);
+			}
+			known.delete(read.snapshot_id as string);
+			known.set(read.snapshot_id as string, { pid, windowId, elements });
+			for (const oldest of [...known.keys()].slice(0, Math.max(0, known.size - KEEP_SNAPSHOTS))) known.delete(oldest);
+		}
+	};
+
+	/** The element an action points at, from the read its token or index came from. */
+	const elementOf = (known: Map<string, Snapshot>, token: string | undefined, index: number | undefined, window: WindowRef | undefined): ElementInfo | undefined => {
+		if (token) {
+			const snapshot = tokenSnapshot(token);
+			return snapshot ? known.get(snapshot)?.elements?.get(Number(token.split(":")[1])) : undefined;
+		}
+		if (index === undefined || !window) return undefined;
+		const last = [...known.values()].reverse().find((item) =>
+			(!window.pid || item.pid === window.pid) && (!window.windowId || item.windowId === window.windowId));
+		return last?.elements?.get(index);
+	};
+
+	/**
+	 * What a step acts on, resolved on this computer, never taken from AO
+	 * Cloud: every window it names in any form, the one app they're all in,
+	 * and the elements it types into or clicks.
+	 */
+	const resolveCall = async (call: Call, args: Record<string, unknown>, signal: AbortSignal): Promise<Resolved> => {
+		if (call.tool === "launch_app") {
+			const extra = Object.keys(args).filter((key) => !LAUNCH_KEYS.has(key));
+			if (extra.length) throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `launch_app on a lent screen opens an app by bundle_id or name only, not ${extra.join(", ")}.`);
+			const app = namedApp(args);
+			if (!app) throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", "Name the app to open with bundle_id or name.");
+			return { app, names: [app] };
+		}
+		const plan = planCall(call.tool, args);
+		if (call.tool === "list_windows") return { names: [] };
+		const known = snapshotsOf(call.session.id);
+		const refs = [...plan.windows];
+		for (const snapshot of plan.tokens) {
+			const read = known.get(snapshot);
+			if (!read) throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `Element tokens from ${snapshot} aren't from a window this session read here; read the window again with get_window_state.`);
+			refs.push({ pid: read.pid, windowId: read.windowId });
+		}
+		const listed = windowsOf(await deps.computerUse("call", "cloud", { tool: "list_windows", arguments: {}, sessionId: `cloud-${call.session.id}` }, signal));
+		let app: string | undefined;
+		let names: string[] = [];
+		for (const ref of refs) {
+			const window = listed.find((item) => (ref.windowId ? windowIdOf(item.window_id) === ref.windowId : windowIdOf(item.pid) === ref.pid));
+			if (!window || (ref.pid && windowIdOf(window.pid) !== ref.pid)) {
+				throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", "No open window has that pid and window_id; list the windows again.");
+			}
+			const windowNames = windowAppNames(window);
+			if (!windowNames.length) throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", "This computer can't tell which app that window belongs to.");
+			if (app && !appMatches(names, windowNames)) {
+				throw new ScopeRefusal("LOCAL_OUT_OF_SCOPE", `One step acts in one app; this one names windows in ${app} and ${windowNames[0]}.`);
+			}
+			app ??= windowNames[0];
+			names = [...new Set([...names, ...windowNames])];
+		}
+		let button: string | undefined;
+		for (const action of plan.actions) {
+			const element = elementOf(known, action.token, action.index, action.window);
+			if (!element) continue;
+			if (TEXT_TOOLS.has(action.tool) && isSecretField(element)) {
+				throw new ScopeRefusal("LOCAL_SECRET_FIELD", "That field takes a password, PIN or one-time code. Cloud sessions never type into one; ask the person to type it themselves.");
+			}
+			if (CLICK_TOOLS.has(action.tool)) button ??= consequentialLabel(element);
+		}
+		return { app, names, button };
 	};
 
 	const outOfScope = (grant: LendGrant, message: string): never => {
@@ -327,8 +420,9 @@ export function startCloudLend(deps: CloudLendDeps) {
 	};
 
 	/** Finds or asks for the grant this step runs under, and checks it covers the step. */
-	const admit = async (call: Call, args: Record<string, unknown>, app: string | undefined, signal: AbortSignal): Promise<LendGrant> => {
-		const step = describeStep(call.tool, args);
+	const admit = async (call: Call, args: Record<string, unknown>, resolved: Resolved, signal: AbortSignal): Promise<LendGrant> => {
+		const { app, names, button } = resolved;
+		const step = describeStep(call.tool, args, button);
 		let grant = sessionGrant(call.session.id);
 		if (!grant) {
 			if (!app && call.tool !== "list_windows") {
@@ -336,7 +430,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 			}
 			const choice = await waitForPerson(call, signal, () => deps.ask({
 				kind: "grant", session: call.session, task: call.task ?? "", why: call.why, step,
-				app: app ?? "", sensitive: !!app && isSensitiveApp(app),
+				app: app ?? "", sensitive: names.some(isSensitiveApp),
 			}, signal));
 			if (choice === "deny") throw new LendRefusal("denied", "LOCAL_GRANT_DENIED", "The person didn't allow this step on their computer.");
 			grant = {
@@ -348,10 +442,10 @@ export function startCloudLend(deps: CloudLendDeps) {
 			};
 			grants.set(grant.grantId, grant);
 			reportGrant(grant);
-		} else if (app && !appMatches(grant.scope.apps, app)) {
+		} else if (app && !appMatches(grant.scope.apps, names)) {
 			if (grant.once) outOfScope(grant, `This step is in ${app}, outside what the person allowed.`);
 			const allowed = await waitForPerson(call, signal, () => deps.confirm({
-				kind: "add-app", session: call.session, why: call.why, step, app, sensitive: isSensitiveApp(app),
+				kind: "add-app", session: call.session, why: call.why, step, app, sensitive: names.some(isSensitiveApp),
 			}, signal));
 			if (!allowed) outOfScope(grant, `The person didn't allow ${app} for this session.`);
 			if (!live(grant)) throw new LendRefusal("failed", "LOCAL_STOPPED", "The grant ended while the person was asked.");
@@ -366,9 +460,11 @@ export function startCloudLend(deps: CloudLendDeps) {
 			}
 			grant.stepBudget += STEP_BUDGET;
 		}
-		const reason: ConfirmReason | undefined = commitsSomething(call.tool, args) ? "submit" : looksLikeBlob(call.tool, args) ? "blob" : undefined;
+		const reason: ConfirmReason | undefined = commitsSomething(call.tool, args) ? "submit" : button ? "button" : looksLikeBlob(call.tool, args) ? "blob" : undefined;
 		if (reason) {
-			const allowed = await waitForPerson(call, signal, () => deps.confirm({ kind: "confirm", session: call.session, why: call.why, step, app: app ?? "", reason }, signal));
+			const allowed = await waitForPerson(call, signal, () => deps.confirm({
+				kind: "confirm", session: call.session, why: call.why, step, app: app ?? "", reason, ...(button ? { label: button } : {}),
+			}, signal));
 			if (!allowed) throw new LendRefusal("denied", "LOCAL_CONFIRMATION_DENIED", "The person didn't confirm this step.");
 		}
 		return grant;
@@ -394,7 +490,7 @@ export function startCloudLend(deps: CloudLendDeps) {
 			result: { ...answer.result, windows: windowsOf(answer).flatMap((window) => {
 				const app = windowApp(window);
 				if (!app) return [];
-				if (appMatches(grant.scope.apps, app)) return [window];
+				if (appMatches(grant.scope.apps, windowAppNames(window))) return [window];
 				return [{ pid: window.pid, window_id: window.window_id, app_name: app }];
 			}) },
 		};
@@ -417,14 +513,13 @@ export function startCloudLend(deps: CloudLendDeps) {
 			if (call.capability !== "screen") throw new LendRefusal("failed", "LOCAL_ROW_OFF", `${deps.name()} lends only its screen.`);
 			if (!deps.rows().screen) throw new LendRefusal("failed", "LOCAL_ROW_OFF", `${deps.name()} isn't lending its screen to Cloud sessions.`);
 			if (call.tool === "tools") {
-				const tools = await Promise.race([deps.computerUse("tools", "cloud", undefined, signal), aborted]);
+				const offered = await Promise.race([deps.computerUse("tools", "cloud", undefined, signal), aborted]);
+				const tools = Array.isArray(offered) ? offered.filter((tool) => LEND_TOOLS.has(String((tool as { name?: unknown })?.name))) : [];
 				return { callId: call.callId, status: "ok", ranOn: { deviceId: "", name: deps.name() }, result: { tools } };
 			}
-			app = await Promise.race([appOf(call, args, signal), aborted]);
-			if (args.pid !== undefined && !app) {
-				throw new LendRefusal("denied", "LOCAL_OUT_OF_SCOPE", "No open window has that pid; list the windows again.");
-			}
-			const grant = await Promise.race([oneAtATime(call.session.id, () => admit(call, args, app, signal)), aborted]);
+			const resolved = await Promise.race([resolveCall(call, args, signal), aborted]);
+			app = resolved.app;
+			const grant = await Promise.race([oneAtATime(call.session.id, () => admit(call, args, resolved, signal)), aborted]);
 			grant.stepsUsed += 1;
 			if (grant.once) grant.state = "ended";
 			reportGrant(grant);
@@ -432,10 +527,13 @@ export function startCloudLend(deps: CloudLendDeps) {
 				deps.computerUse("call", "cloud", { tool: call.tool, arguments: args, sessionId: `cloud-${call.session.id}` }, signal),
 				aborted,
 			]);
+			rememberReads(call.session.id, raw);
 			return toResult(call, app, call.tool === "list_windows" ? filterWindows(raw, grant) : raw);
 		} catch (error) {
 			const refusal = error instanceof LendRefusal
 				? error
+				: error instanceof ScopeRefusal
+				? new LendRefusal("denied", error.code, error.message)
 				: new LendRefusal("failed", (error as { code?: string })?.code || "LOCAL_STEP_FAILED", (error as Error)?.message || "The step failed.");
 			return {
 				callId: call.callId, status: refusal.status,

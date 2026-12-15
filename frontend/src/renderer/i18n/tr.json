@@ -3795,6 +3795,7 @@
 	"cloudLend.budgetDetail": "{{budget}} adım daha izin verilsin mi?",
 	"cloudLend.confirmTitle": "“{{session}}” oturumunun bu adımını onayla",
 	"cloudLend.confirmSubmit": "Bir şey gönderiyor veya iletiyor.\n{{step}}\nNeden: {{why}}",
+	"cloudLend.confirmButton": "“{{label}}” öğesine tıklıyor; bu bir şey gönderebilir, satın alabilir veya silebilir.\n{{step}}\nNeden: {{why}}",
 	"cloudLend.confirmBlob": "Anahtar veya parola gibi görünen bir metin yazıyor.\n{{step}}\nNeden: {{why}}",
 	"cloudLend.inUse": "“{{session}}” tarafından kullanılıyor (ekran)",
 	"cloudLend.stop": "Cloud oturumlarının bu bilgisayarı kullanmasını durdur",

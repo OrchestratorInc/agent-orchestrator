@@ -3226,6 +3226,7 @@
 	"cloudLend.budgetDetail": "さらに {{budget}} ステップ許可しますか？",
 	"cloudLend.confirmTitle": "「{{session}}」のこのステップを確認",
 	"cloudLend.confirmSubmit": "何かを送信または提出します。\n{{step}}\n理由: {{why}}",
+	"cloudLend.confirmButton": "「{{label}}」をクリックします。何かを送信、購入、または削除する可能性があります。\n{{step}}\n理由: {{why}}",
 	"cloudLend.confirmBlob": "キーやパスワードのようなテキストを入力します。\n{{step}}\n理由: {{why}}",
 	"cloudLend.inUse": "「{{session}}」が使用中（画面）",
 	"cloudLend.stop": "Cloud セッションによるこのコンピュータの使用を停止",

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
+import { isSecretField, parseElements, planCall } from "./cloud-lend-scope";
 import {
 	commitsSomething, looksLikeBlob, startCloudLend, STEP_BUDGET,
 	type CloudLendDeps, type GrantChoice, type LendCard, type LendRows, type LendSocket,
@@ -274,6 +275,10 @@ describe("step classification", () => {
 		expect(commitsSomething("type_text", { text: "hello\n" })).toBe(true);
 		expect(commitsSomething("run_steps", { steps: [{ click: {} }, { press_key: { key: "enter" } }] })).toBe(true);
 		expect(commitsSomething("run_steps", { steps: [{ tool: "type_text", args: { text: "hi" } }] })).toBe(false);
+		// Steps are read as the tool they run as, and a chord with Return commits.
+		expect(commitsSomething("run_steps", { steps: [{ tool: "return" }] })).toBe(true);
+		expect(commitsSomething("run_steps", { steps: [{ key: { key: "Enter" } }] })).toBe(true);
+		expect(commitsSomething("hotkey", { keys: ["cmd+return"] })).toBe(true);
 	});
 
 	it("knows a blob from prose", () => {
@@ -281,5 +286,115 @@ describe("step classification", () => {
 		expect(looksLikeBlob("type_text", { text: ["gh", "p_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join("") })).toBe(true);
 		expect(looksLikeBlob("type_text", { text: "Please review the release notes before Friday's meeting." })).toBe(false);
 		expect(looksLikeBlob("type_text", { text: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" })).toBe(false);
+	});
+});
+
+describe("window scope", () => {
+	// A Simulator read whose tree has a password field and a Send button.
+	const READ = { tool: "get_window_state", images: [], result: {
+		pid: 7, window_id: 1, snapshot_id: "s5",
+		tree_markdown: '- [1] AXWindow "iPhone 16"\n  - [2] AXSecureTextField "Password"\n  - [3] AXButton "Send"\n  - [4] AXTextField "Search"',
+	} };
+	const withReads = (harness: ReturnType<typeof setup>) => {
+		const run = harness.deps.computerUse;
+		harness.deps.computerUse = vi.fn(async (route, host, body, signal) =>
+			(body as { tool?: string })?.tool === "get_window_state" ? READ : run(route, host, body, signal));
+		return harness;
+	};
+	const ran = (calls: Array<{ body: unknown }>, tool: string) => calls.filter((call) => (call.body as { tool?: string })?.tool === tool);
+
+	it("checks a window named as target, not only as pid", async () => {
+		const { open, step, cards, calls } = setup({ confirm: false });
+		const socket = await open();
+		await step(socket, "c1", "click", { pid: 7, window_id: 1 });
+		const mail = await step(socket, "c2", "click", { target: { kind: "window", pid: 9, window_id: 2 }, x: 1, y: 1 });
+		expect(cards.at(-1)).toMatchObject({ kind: "add-app", app: "Mail" });
+		expect(mail).toMatchObject({ status: "denied", error: { code: "LOCAL_OUT_OF_SCOPE" } });
+		expect(ran(calls, "click")).toHaveLength(1);
+	});
+
+	it("refuses a pid and window_id from different apps, or a target that disagrees", async () => {
+		const { open, step, calls } = setup();
+		const socket = await open();
+		await step(socket, "c1", "click", { pid: 7, window_id: 1 });
+		const mixed = await step(socket, "c2", "click", { pid: 7, window_id: 2 });
+		expect(mixed).toMatchObject({ status: "denied", error: { code: "LOCAL_OUT_OF_SCOPE" } });
+		const disagree = await step(socket, "c3", "click", { pid: 7, window_id: 1, target: { kind: "window", pid: 9, window_id: 2 } });
+		expect(disagree.error).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
+		expect(ran(calls, "click")).toHaveLength(1);
+	});
+
+	it("needs every step to name its window, even under a grant", async () => {
+		const { open, step, calls } = setup();
+		const socket = await open();
+		await step(socket, "c1", "click", { pid: 7 });
+		const unnamed = await step(socket, "c2", "press_key", { key: "a" });
+		expect(unnamed).toMatchObject({ status: "denied", error: { code: "LOCAL_OUT_OF_SCOPE" } });
+		const byName = await step(socket, "c3", "run_steps", { app: "Mail", steps: [{ click: { x: 1, y: 1 } }] });
+		expect(byName.error).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
+		expect(ran(calls, "press_key")).toHaveLength(0);
+		expect(ran(calls, "run_steps")).toHaveLength(0);
+	});
+
+	it("reads every window a batch names: its steps' and its observe read", async () => {
+		const { open, step, calls } = setup();
+		const socket = await open();
+		await step(socket, "c1", "click", { pid: 7, window_id: 1 });
+		const twoApps = await step(socket, "c2", "run_steps", { pid: 7, window_id: 1, steps: [{ click: { x: 1, y: 1 } }, { click: { pid: 9, window_id: 2, x: 1, y: 1 } }] });
+		expect(twoApps.error).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
+		const observe = await step(socket, "c3", "run_steps", { pid: 7, window_id: 1, observe: { pid: 9, window_id: 2 }, steps: [{ click: { x: 1, y: 1 } }] });
+		expect(observe.error).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
+		expect(ran(calls, "run_steps")).toHaveLength(0);
+	});
+
+	it("offers only the lent tools, and refuses the others", async () => {
+		const harness = setup();
+		harness.deps.computerUse = vi.fn(async (route) => (route === "tools" ? [{ name: "click" }, { name: "get_desktop_state" }, { name: "screenshot" }] : { result: {} }));
+		const socket = await harness.open();
+		expect((await harness.step(socket, "c0", "tools")).result).toEqual({ tools: [{ name: "click" }] });
+		await harness.step(socket, "c1", "click", { pid: 7 });
+		for (const tool of ["screenshot", "get_desktop_state"]) {
+			const refused = await harness.step(socket, tool, tool);
+			expect(refused).toMatchObject({ status: "denied", error: { code: "LOCAL_OUT_OF_SCOPE" } });
+		}
+		const step = await harness.step(socket, "c2", "run_steps", { pid: 7, window_id: 1, steps: [{ get_desktop_state: {} }] });
+		expect(step.error).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
+		const launch = await harness.step(socket, "c3", "launch_app", { name: "Safari", urls: ["https://example.com"] });
+		expect(launch.error).toMatchObject({ code: "LOCAL_OUT_OF_SCOPE" });
+	});
+
+	it("places element tokens by the read they came from", async () => {
+		const harness = withReads(setup());
+		const socket = await harness.open();
+		const unknown = await harness.step(socket, "c1", "click", { element_token: "s9:3" });
+		expect(unknown).toMatchObject({ status: "denied", error: { code: "LOCAL_OUT_OF_SCOPE" } });
+		await harness.step(socket, "c2", "get_window_state", { pid: 7, window_id: 1 });
+		const known = await harness.step(socket, "c3", "click", { element_token: "s5:4" });
+		expect(known).toMatchObject({ status: "ok", ranOn: { app: "Simulator" } });
+	});
+
+	it("never types into a password field, and confirms a Send button", async () => {
+		const harness = withReads(setup({ confirm: false }));
+		const socket = await harness.open();
+		await harness.step(socket, "c1", "get_window_state", { pid: 7, window_id: 1 });
+		const secret = await harness.step(socket, "c2", "type_text", { element_token: "s5:2", text: "hunter2" });
+		expect(secret).toMatchObject({ status: "denied", error: { code: "LOCAL_SECRET_FIELD" } });
+		const byIndex = await harness.step(socket, "c3", "run_steps", { pid: 7, window_id: 1, steps: [{ set_value: { element_index: 2, value: "x" } }] });
+		expect(byIndex.error).toMatchObject({ code: "LOCAL_SECRET_FIELD" });
+		const send = await harness.step(socket, "c4", "click", { element_token: "s5:3" });
+		expect(harness.cards.at(-1)).toMatchObject({ kind: "confirm", reason: "button", label: "Send", step: "Click “Send”" });
+		expect(send.error).toMatchObject({ code: "LOCAL_CONFIRMATION_DENIED" });
+		const search = await harness.step(socket, "c5", "type_text", { element_token: "s5:4", text: "weather" });
+		expect(search).toMatchObject({ status: "ok" });
+		expect(ran(harness.calls, "type_text")).toHaveLength(1);
+	});
+
+	it("reads both tree forms and spots secret fields", () => {
+		expect(parseElements({ elements: [{ element_index: 2, role: "AXButton", label: "Clear" }] })?.get(2)).toEqual({ role: "AXButton", label: "Clear" });
+		expect(parseElements({ tree_markdown: "    - [12] AXButton (7) [id=Seven actions=[press]]" })?.get(12)).toEqual({ role: "AXButton", label: "7 Seven" });
+		expect(isSecretField({ role: "AXSecureTextField", label: "" })).toBe(true);
+		expect(isSecretField({ role: "AXTextField", label: "Verification code" })).toBe(true);
+		expect(isSecretField({ role: "AXTextField", label: "Pinned notes" })).toBe(false);
+		expect(() => planCall("click", { scope: "desktop", x: 1, y: 1 })).toThrow(/whole screen/);
 	});
 });

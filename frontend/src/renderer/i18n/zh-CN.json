@@ -3275,6 +3275,7 @@
 	"cloudLend.budgetDetail": "再允许 {{budget}} 步吗？",
 	"cloudLend.confirmTitle": "确认“{{session}}”的这一步",
 	"cloudLend.confirmSubmit": "它会发送或提交内容。\n{{step}}\n原因：{{why}}",
+	"cloudLend.confirmButton": "它会点击“{{label}}”，这可能会发送、购买或删除内容。\n{{step}}\n原因：{{why}}",
 	"cloudLend.confirmBlob": "它会输入看起来像密钥或密码的文本。\n{{step}}\n原因：{{why}}",
 	"cloudLend.inUse": "正被“{{session}}”使用（屏幕）",
 	"cloudLend.stop": "停止 Cloud 会话使用这台电脑",

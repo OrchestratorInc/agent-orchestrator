@@ -103,7 +103,13 @@ adds no new party.
   - A grant covers **named apps** (screen tier, by bundle ID). Later it will
     cover named sites (browser tier, a per-grant domain allowlist). An action
     in another app's window, or one that would bring another app to the front,
-    fails with `LOCAL_OUT_OF_SCOPE`.
+    fails with `LOCAL_OUT_OF_SCOPE`. The computer checks every window a step
+    names, in every form the driver takes: `pid` and `window_id`, a window
+    `target`, a batch's default window and its closing read, and element
+    tokens (placed by the read they came from). A step that names no window,
+    picks one by app name or title, or acts on the whole screen is refused,
+    as is any tool outside the lent set (windows, launching an app by name,
+    reading and acting in one window).
   - Password managers, banking and payment sites, email and account-security
     settings, System Settings (privacy, security, users), and Terminal or
     other shells are never in a grant by default. Adding one shows a warning.

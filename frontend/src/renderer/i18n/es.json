@@ -3296,6 +3296,7 @@
 	"cloudLend.budgetDetail": "¿Permitir {{budget}} más?",
 	"cloudLend.confirmTitle": "Confirma este paso de «{{session}}»",
 	"cloudLend.confirmSubmit": "Envía o publica algo.\n{{step}}\nMotivo: {{why}}",
+	"cloudLend.confirmButton": "Hace clic en «{{label}}», que puede enviar, comprar o eliminar algo.\n{{step}}\nMotivo: {{why}}",
 	"cloudLend.confirmBlob": "Escribe un texto que parece una clave o contraseña.\n{{step}}\nMotivo: {{why}}",
 	"cloudLend.inUse": "En uso por «{{session}}» (pantalla)",
 	"cloudLend.stop": "Detener el uso de este equipo por sesiones en la nube",
