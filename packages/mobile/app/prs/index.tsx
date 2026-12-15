@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, RefreshControl, SectionList, StyleSheet, View, type ViewToken } from "react-native";
+import { Platform, RefreshControl, SectionList, StyleSheet, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import type { Theme } from "../../lib/theme";
 import { groupedRowPosition } from "../../lib/groupedRow";
@@ -163,7 +163,7 @@ function PRList() {
 	const [summaryReach, setSummaryReach] = useState(SUMMARY_LOOKAHEAD);
 	const rowIndex = useRef(new Map<string, number>());
 	rowIndex.current = new Map(shownRows.map((item, index) => [prRowKey(item), index]));
-	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<PRRow>[] }) => {
+	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: Array<{ item?: unknown } | null | undefined> }) => {
 		let last = -1;
 		for (const token of viewableItems) {
 			// A section header's token carries the section, not a row.
@@ -282,7 +282,7 @@ function PRList() {
 					<View style={styles.footer}>
 						<Spinner color={t.accent} accessibilityLabel="Loading past pull requests" />
 					</View>
-				) : null}
+				) :undefined}
 				ListEmptyComponent={
 					(loading && prs.length === 0) || (archivedLoading && filtered.length === 0) ? (
 						<View style={styles.center}>
@@ -303,7 +303,7 @@ function PRList() {
 								message={filter === "open" ? "No open PRs right now." : "Nothing here yet."}
 							/>
 						)
-					) : null
+					) : undefined
 				}
 			/>
 

@@ -1567,6 +1567,11 @@ func (f platformListFails) ListPlatform(ctx context.Context, platform ports.Devi
 	return out, nil
 }
 
+func (f platformListFails) ListReport(ctx context.Context) ([]ports.DeviceInfo, map[ports.DevicePlatform]string, error) {
+	all, err := f.List(ctx)
+	return all, map[ports.DevicePlatform]string{f.failing: "simctl list failed"}, err
+}
+
 // A simulator missing from a list whose iOS half failed may still exist:
 // its lease is kept, not dropped as deleted.
 func TestOpenKeepsALeaseWhenItsPlatformFailedToList(t *testing.T) {
@@ -2213,7 +2218,7 @@ func TestADecisionReadKeepsItsListOnlyWhenNothingChangedMeanwhile(t *testing.T) 
 	newer := []ports.DeviceInfo{{ID: "newer", Platform: ports.DevicePlatformIOS}}
 	during(func() {
 		svc.mu.Lock()
-		svc.keepListLocked(newer)
+		svc.keepListLocked(newer, nil)
 		svc.mu.Unlock()
 	})
 	svc.mu.Lock()

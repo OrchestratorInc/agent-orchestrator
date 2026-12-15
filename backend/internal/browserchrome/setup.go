@@ -2,14 +2,14 @@ package browserchrome
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Browser is one Chrome channel AO can register its native host with.
@@ -127,11 +127,11 @@ func (i Installer) Setup() (Status, error) {
 		return i.Status(), err
 	}
 	if err := writeFileAtomic(i.Paths.HostManifestCopy(), manifest, 0o600); err != nil {
-		return i.Status(), fmt.Errorf("write host manifest: %w", err)
+		return i.Status(), errors.Errorf("write host manifest: %w", err)
 	}
 	if reg := i.reg(); reg != nil {
 		if err := reg.Register(HostName, i.Paths.HostManifestCopy()); err != nil {
-			return i.Status(), fmt.Errorf("register native host: %w", err)
+			return i.Status(), errors.Errorf("register native host: %w", err)
 		}
 		return i.Status(), nil
 	}
@@ -141,7 +141,7 @@ func (i Installer) Setup() (Status, error) {
 		}
 		// The single file AO writes outside ~/.ao (see package doc).
 		if err := writeFileAtomic(browser.ManifestPath(), manifest, 0o600); err != nil {
-			return i.Status(), fmt.Errorf("register native host with %s: %w", browser.Name, err)
+			return i.Status(), errors.Errorf("register native host with %s: %w", browser.Name, err)
 		}
 	}
 	return i.Status(), nil
@@ -262,17 +262,17 @@ func (i Installer) manifestJSON() ([]byte, error) {
 
 func (i Installer) install() error {
 	if err := os.MkdirAll(i.Paths.Root, 0o700); err != nil {
-		return fmt.Errorf("create Chrome mode directory: %w", err)
+		return errors.Errorf("create Chrome mode directory: %w", err)
 	}
 	if err := writeFileAtomic(i.HostPath(), []byte(i.wrapperScript()), 0o700); err != nil {
-		return fmt.Errorf("write host wrapper: %w", err)
+		return errors.Errorf("write host wrapper: %w", err)
 	}
 	if !i.extensionBundled() {
 		// Registration still works; the status reports the missing bundle.
 		return nil
 	}
 	if err := replaceDir(i.ExtensionSource, i.Paths.Extension()); err != nil {
-		return fmt.Errorf("install extension: %w", err)
+		return errors.Errorf("install extension: %w", err)
 	}
 	return nil
 }

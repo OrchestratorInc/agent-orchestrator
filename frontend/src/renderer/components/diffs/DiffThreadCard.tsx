@@ -117,7 +117,7 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 						</span>
 					) : null}
 					<span className="min-w-0 flex-1 truncate text-muted-foreground">{threadExcerpt(first?.body ?? "")}</span>
-					{thread.comments.length > 1 ? <span className="shrink-0 rounded-full bg-foreground/10 px-1.5 text-micro font-medium text-muted-foreground">{thread.comments.length}</span> : null}
+					{thread.comments.length > 1 ? <span className="shrink-0 rounded-full bg-foreground/10 px-1.5 text-caption font-medium text-muted-foreground">{thread.comments.length}</span> : null}
 					<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 				</Pressable>
 			) : (
@@ -131,7 +131,7 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 					<div className="flex min-w-0 items-center gap-2">
 						<PRAvatar bot={first?.isBot} name={author} size="md" />
 						<span className="min-w-0 truncate font-semibold text-foreground">{author}</span>
-						{first?.isBot ? <span className="shrink-0 rounded-sm border border-border px-1 text-micro font-medium text-muted-foreground">{t("pr.comments.bot")}</span> : null}
+						{first?.isBot ? <span className="shrink-0 rounded-sm border border-border px-1 text-caption font-medium text-muted-foreground">{t("pr.comments.bot")}</span> : null}
 						{first?.createdAt ? <span className="shrink-0 text-muted-foreground" title={first.createdAt}>{formatTimeCompact(first.createdAt)}</span> : null}
 						{resolved ? <span className="shrink-0 font-medium text-success">{t("files.threadResolved")}</span> : null}
 						<span className="ml-auto" />
@@ -155,7 +155,7 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 							</DropdownMenuContent>
 						</DropdownMenu>
 					</div>
-					<div className="ml-7 mt-0.5 min-w-0 text-foreground/90">
+					<div className="ml-7 mt-0.5 min-w-0 text-foreground">
 						<PRCommentBody body={first?.body ?? ""} />
 					</div>
 					{thread.comments.slice(1).map((reply) => (
@@ -165,7 +165,7 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 								<span className="truncate font-semibold text-foreground">{reply.author}</span>
 								{reply.createdAt ? <span className="shrink-0 text-muted-foreground">{formatTimeCompact(reply.createdAt)}</span> : null}
 							</span>
-							<div className="ml-5.5 min-w-0 text-foreground/90"><PRCommentBody body={reply.body} /></div>
+							<div className="ml-5.5 min-w-0 text-foreground"><PRCommentBody body={reply.body} /></div>
 						</div>
 					))}
 					{draft !== undefined && canWrite && !resolved ? (
@@ -184,7 +184,7 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 							/>
 						</div>
 					) : null}
-					{error ? <p className="ml-7 mt-1 text-2xs font-medium text-error" role="status">{error}</p> : null}
+					{error ? <p className="ml-7 mt-1 text-caption font-medium text-error" role="status">{error}</p> : null}
 					{resolved ? <div className="h-1" /> : (
 						<div className="mt-1 flex min-w-0 flex-wrap items-center justify-end gap-x-1 gap-y-1">
 							{canWrite && draft === undefined ? (

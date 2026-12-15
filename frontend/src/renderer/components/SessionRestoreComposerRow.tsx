@@ -102,7 +102,7 @@ export function SessionRestoreComposerRow({
 		<>
 			<section aria-label={t("shell.restoreSession")} className="chat-composer-tasks">
 				<div className="flex h-8 min-w-0 items-center gap-2">
-					<Archive aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+					<Archive aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 					{restoreError ? (
 						<span role="alert" className="min-w-0 flex-1 truncate text-xs text-destructive" title={restoreError}>
 							{restoreError}
@@ -121,7 +121,7 @@ export function SessionRestoreComposerRow({
 						disabled={isRestoring}
 						onClick={() => restore.mutate()}
 					>
-						<RotateCcw className={cn("size-3 shrink-0", isRestoring && "animate-spin")} aria-hidden="true" />
+						<RotateCcw className={cn("size-icon-xs shrink-0", isRestoring && "animate-spin")} aria-hidden="true" />
 						{label}
 					</Button>
 				</div>

@@ -2,6 +2,19 @@
 import { wasCapturedBeforeRenderer } from "../../shared/renderer-error-handlers";
 const apiErrors = new WeakSet<object>();
 const capturedErrors = new WeakSet<object>();
+const expectedTimeouts = new WeakSet<object>();
+
+/** A deadline a caller set on purpose and shows to the user: neither a failed request nor a crash. */
+export function markExpectedTimeout(reason: unknown): void {
+	if (reason !== null && typeof reason === "object") {
+		expectedTimeouts.add(reason);
+		apiErrors.add(reason);
+	}
+}
+
+export function isExpectedTimeout(error: unknown): boolean {
+	return error !== null && typeof error === "object" && expectedTimeouts.has(error);
+}
 
 export function markApiError(error: unknown): void {
 	if (error !== null && (typeof error === "object" || typeof error === "function")) apiErrors.add(error);

@@ -122,7 +122,7 @@ function TeamsSkeleton() {
 		<div className="settings-grouped-rows flex w-full flex-col" aria-busy="true">
 			{[0, 1, 2].map((row) => (
 				<div key={row} className="settings-row-bar flex items-center gap-3">
-					<Skeleton className="size-7 rounded-[7px]" />
+					<Skeleton className="size-7 rounded-md" />
 					<Skeleton className="h-3 w-48 rounded" />
 				</div>
 			))}
@@ -159,7 +159,7 @@ function TeamsList({ orgId, manage, titleHidden, focusTeamId, onOpen }: {
 	}, [focusTeamId, loading]);
 	const newTeamButton = (
 		<Button type="button" variant="primary" size="sm" className="gap-1.5" onClick={() => setCreating(true)} data-teams-new="">
-			<Plus className="size-3.5" aria-hidden="true" />
+			<Plus className="size-icon-sm" aria-hidden="true" />
 			{t("teams.newTeam")}
 		</Button>
 	);
@@ -204,8 +204,8 @@ function TeamsList({ orgId, manage, titleHidden, focusTeamId, onOpen }: {
 		return (
 			<>
 				<div className="flex flex-col items-center gap-2 py-16 text-center" data-teams-empty="">
-					<span className="grid size-10 place-items-center rounded-[9px] bg-foreground/[0.11] text-foreground/80">
-						<Users className="size-4.5" aria-hidden="true" />
+					<span className="grid size-10 place-items-center rounded-lg bg-foreground/[0.11] text-foreground">
+						<Users className="size-icon-lg" aria-hidden="true" />
 					</span>
 					<h3 className="mt-2 text-heading-sm font-semibold text-foreground">{t("teams.emptyTitle")}</h3>
 					<p className="mb-3 text-control text-muted-foreground">{t("teams.emptyBody")}</p>
@@ -244,7 +244,7 @@ function TeamListRow({ team, subtitle, onOpen }: { team: CloudCpTeam; subtitle: 
 				<span className="block truncate text-control leading-4 text-settings-muted">{subtitle}</span>
 			</span>
 			{team.yourRole ? <span className="shrink-0 text-control text-settings-muted">{team.yourRole === "owner" ? t("teams.roleOwner") : t("teams.roleMember")}</span> : null}
-			<ChevronRight className="size-icon-md shrink-0 text-passive" aria-hidden="true" />
+			<ChevronRight className="size-icon-sm shrink-0 text-passive" aria-hidden="true" />
 		</Pressable>
 	);
 }
@@ -452,7 +452,7 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 			type="button"
 			variant="quiet"
 			size="none"
-			className="-ml-1 h-6 gap-1 self-start px-1 text-control [&_svg]:size-3.5"
+			className="-ml-1 h-6 gap-1 self-start px-1 text-control [&_svg]:size-icon-sm"
 			onClick={onBack}
 			data-team-back=""
 		>
@@ -511,7 +511,7 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 						team.external && !manage ? (
 							data.team.yourRole ? (
 								<Button type="button" variant="secondary" size="sm" className="gap-1.5" onClick={() => setConfirming({ kind: "leave" })} data-team-leave="">
-									<LogOut className="size-3.5" aria-hidden="true" />
+									<LogOut className="size-icon-sm" aria-hidden="true" />
 									{t("teams.leave")}
 								</Button>
 							) : null
@@ -519,7 +519,7 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 							<DropdownMenu modal={false}>
 								<DropdownMenuTrigger asChild>
 									<Button type="button" variant="ghost" size="sm" aria-label={t("teams.moreActions")} data-team-actions="">
-										<MoreHorizontal className="size-4" aria-hidden="true" />
+										<MoreHorizontal className="size-icon-md" aria-hidden="true" />
 									</Button>
 								</DropdownMenuTrigger>
 								<DropdownMenuContent align="end" className="w-48">
@@ -581,7 +581,7 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 							className="flex-1"
 						/>
 						<Button type="button" variant="secondary" className="gap-1.5" disabled={adding.length === 0 || add.isPending} onClick={() => add.mutate(adding)}>
-							<UserPlus className="size-3.5" aria-hidden="true" />
+							<UserPlus className="size-icon-sm" aria-hidden="true" />
 							{t("teams.add")}
 						</Button>
 					</div>
@@ -612,8 +612,8 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 					<SettingsRow
 						key={`${entry.projectId}:${entry.scope}:${entry.sessionId ?? ""}`}
 						leading={entry.scope === "session"
-							? <MessageSquare className="size-4 text-muted-foreground" aria-hidden="true" />
-							: <Folder className="size-4 text-muted-foreground" aria-hidden="true" />}
+							? <MessageSquare className="size-icon-md text-muted-foreground" aria-hidden="true" />
+							: <Folder className="size-icon-md text-muted-foreground" aria-hidden="true" />}
 						label={entry.scope === "session" ? entry.sessionName || entry.projectName : entry.projectName}
 						description={entry.scope === "session"
 							? t("teams.shareOfSession", { project: entry.projectName, name: entry.sharedByName || t("teams.someone") })
@@ -750,7 +750,7 @@ function MemberRow({ member, manage, lastOwner, onRole, onRemove }: {
 					<DropdownMenu modal={false}>
 						<DropdownMenuTrigger asChild>
 							<Button type="button" variant="quiet" size="icon-sm" aria-label={t("teams.memberActions", { name })} data-member-actions="">
-								<MoreHorizontal className="size-4" aria-hidden="true" />
+								<MoreHorizontal className="size-icon-md" aria-hidden="true" />
 							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end" className="w-44">

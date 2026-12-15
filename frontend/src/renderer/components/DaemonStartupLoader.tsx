@@ -61,7 +61,7 @@ export function DaemonStartupLoader() {
 			role="status"
 		>
 			<div className="grid h-28 w-32 -translate-y-[3vh] place-items-center" aria-hidden="true">
-				<AOMascot className="ao-startup-logo size-24" />
+				<AOMascot className="size-24" />
 			</div>
 			{requirementsBlocked ? (
 				<InstallDependencyDialog

@@ -58,6 +58,16 @@ describe("session presentation", () => {
 			}))).toBe("working");
 		});
 
+		it("shows the fixing_ci state while an active agent is fixing CI failures", () => {
+			expect(getSessionRowIndicator(sessionWith({
+				status: "working",
+				scmStatus: "ci_failed",
+				kanbanColumn: "validating",
+				displayStatus: "Fixing CI failures",
+				activity: { state: "active", lastActivityAt: "2026-01-01T00:00:00Z" },
+			}))).toBe("fixing_ci");
+		});
+
 		it("shows the PR icon once the agent is idle", () => {
 			expect(getSessionRowIndicator(sessionWith({
 				...mergeable,

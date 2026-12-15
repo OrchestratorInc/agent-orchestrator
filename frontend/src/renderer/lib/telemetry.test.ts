@@ -325,13 +325,11 @@ describe("telemetry sanitizers", () => {
 		expect(config.disable_scroll_properties).toBe(true);
 	});
 
-	it("autocaptures masked clicks and configures replay safely while defaulting it off", () => {
+	it("does not autocapture clicks and configures replay safely while defaulting it off", () => {
 		const config = buildPostHogConfig("ins_stable-install-id");
 
-		expect(config.autocapture).toEqual({
-			dom_event_allowlist: ["click", "submit", "change"],
-			capture_copied_text: false,
-		});
+		expect(config.autocapture).toBe(false);
+		expect(config.rageclick).toBe(false);
 		expect(config.mask_all_text).toBe(true);
 		expect(config.mask_all_element_attributes).toBe(true);
 
@@ -632,6 +630,67 @@ describe("telemetry sanitizers", () => {
 
 		expect(props).toEqual({ channel: "renderer" });
 		expect(await sanitizeRendererProperties("ao.app.active", { channel: "cli" })).toEqual({});
+	});
+
+	it("keeps only boolean project-click preference on app lifecycle and click-target events", async () => {
+		expect(
+			await sanitizeRendererProperties("ao.app.active", {
+				channel: "renderer",
+				project_click_opens_orchestrator: false,
+				project_id: "secret",
+			}),
+		).toEqual({ channel: "renderer", project_click_opens_orchestrator: false });
+		expect(
+			await sanitizeRendererProperties("ao.app.active", {
+				channel: "renderer",
+				project_click_opens_orchestrator: "false",
+			}),
+		).toEqual({ channel: "renderer" });
+		expect(
+			await sanitizeRendererProperties("ao.app.loaded", {
+				project_click_opens_orchestrator: true,
+				project_id: "secret",
+			}),
+		).toEqual({ project_click_opens_orchestrator: true });
+		expect(
+			await sanitizeRendererProperties("ao.app.loaded", {
+				project_click_opens_orchestrator: "true",
+			}),
+		).toEqual({});
+		expect(
+			await sanitizeRendererProperties("ao.projects.click_target_changed", {
+				opens_orchestrator: false,
+				source: "notice_modal",
+				project_id: "secret",
+			}),
+		).toEqual({ opens_orchestrator: false, source: "notice_modal" });
+		expect(
+			await sanitizeRendererProperties("ao.projects.click_target_changed", {
+				opens_orchestrator: true,
+				source: "settings",
+			}),
+		).toEqual({ opens_orchestrator: true, source: "settings" });
+		expect(
+			await sanitizeRendererProperties("ao.projects.click_target_changed", {
+				opens_orchestrator: "yes",
+				source: "cmdk",
+			}),
+		).toEqual({ source: "cmdk" });
+		expect(
+			await sanitizeRendererProperties("ao.projects.click_target_changed", {
+				opens_orchestrator: true,
+				source: "other",
+			}),
+		).toEqual({ opens_orchestrator: true });
+	});
+
+	it("keeps only the boolean and known source of an archive-on-merge change", async () => {
+		expect(
+			await sanitizeRendererProperties("ao.sessions.archive_on_merge_changed", { enabled: false, source: "notice_modal", project_id: "secret" }),
+		).toEqual({ enabled: false, source: "notice_modal" });
+		expect(await sanitizeRendererProperties("ao.sessions.archive_on_merge_changed", { enabled: "true", source: "cmdk" })).toEqual({});
+		expect(await sanitizeRendererProperties("ao.app.active", { channel: "renderer", archive_on_merge: true })).toEqual({ channel: "renderer", archive_on_merge: true });
+		expect(await sanitizeRendererProperties("ao.app.active", { channel: "renderer", archive_on_merge: "true" })).toEqual({ channel: "renderer" });
 	});
 
 	it("keeps only bounded session-state fallback diagnostics", async () => {
