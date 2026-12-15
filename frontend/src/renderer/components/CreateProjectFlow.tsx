@@ -128,7 +128,7 @@ type GitHubRepositoryAvailability = { state: "idle" | "checking" | "available" |
 
 type CreateProjectFlowMode = ProjectKind | "choose";
 type ProjectSource = "clone" | "local" | "workspace";
-type GitHubAsk = { source: ProjectSource; remoteUrl: string };
+type GitHubCheck = { path: string; status: "ask" | "done" };
 
 let githubAskSkipped = false;
 
@@ -232,7 +232,7 @@ export function CreateProjectFlow({
 	const [remoteBrowse, setRemoteBrowse] = useState<RemoteBrowseRequest | null>(null);
 	const folderPickerOpen = activeView === "folder";
 	const [childTransitioning, setChildTransitioning] = useState(false);
-	const [githubAsk, setGitHubAsk] = useState<GitHubAsk | null>(null);
+	const [githubCheck, setGitHubCheck] = useState<GitHubCheck | null>(null);
 	const [selectedKind, setSelectedKind] = useState<ProjectKind>(mode === "workspace" ? "workspace" : "single_repo");
 	const [selectedPath, setSelectedPath] = useState<string | null>(null);
 	const [validationScan, setValidationScan] = useState<ImportFolderScan | null>(null);
@@ -343,11 +343,7 @@ export function CreateProjectFlow({
 		transitionToChild(open);
 	};
 
-	const selectSource = async (source: ProjectSource, remoteUrl = "", githubChecked = false) => {
-		if (!githubChecked && !hostId && !firstRunClone && !githubAskSkipped && source !== "workspace") {
-			setGitHubAsk({ source, remoteUrl });
-			return;
-		}
+	const selectSource = async (source: ProjectSource, remoteUrl = "") => {
 		if (preparedClone.current() && !(await abandonPreparedClone())) return;
 		const presetPath = pendingDropPath;
 		setPendingDropPath(null);
@@ -651,16 +647,30 @@ export function CreateProjectFlow({
 		}
 	};
 
+	const githubWaiting = selectedPath !== null && !hostId && !githubAskSkipped && !(githubCheck?.path === selectedPath && githubCheck.status === "done");
+	const cloneRemoteUrl = cloneSelection?.remoteUrl;
+	useEffect(() => {
+		if (selectedPath === null || hostId || githubAskSkipped || githubCheck?.path === selectedPath) return;
+		const path = selectedPath;
+		let cancelled = false;
+		void projectRemote(path, cloneRemoteUrl).then((remote) => {
+			if (!cancelled) setGitHubCheck({ path, status: isGitHubRemote(remote) ? "ask" : "done" });
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [selectedPath, hostId, cloneRemoteUrl]);
+
 	useEffect(() => {
 		if (selectedPath === null) {
 			autoCreatedPath.current = null;
 			return;
 		}
-		if (sheetNeeded || settingsLoading || isCreating || isInitializing) return;
+		if (sheetNeeded || settingsLoading || isCreating || isInitializing || githubWaiting) return;
 		if (autoCreatedPath.current === selectedPath) return;
 		autoCreatedPath.current = selectedPath;
 		void createProject({});
-	}, [selectedPath, sheetNeeded, settingsLoading, isCreating, isInitializing]);
+	}, [selectedPath, sheetNeeded, settingsLoading, isCreating, isInitializing, githubWaiting]);
 
 	const prepareClone = async (next: CloneRepositorySelection) => {
 		if (hostId && !connected) {
@@ -859,14 +869,13 @@ export function CreateProjectFlow({
 					error,
 					label,
 				})}
-			{githubAsk ? (
+			{githubCheck?.status === "ask" && githubCheck.path === selectedPath ? (
 				<GitHubAskDialog
 					onContinue={(skipped) => {
 						if (skipped) githubAskSkipped = true;
-						setGitHubAsk(null);
-						void selectSource(githubAsk.source, githubAsk.remoteUrl, true);
+						setGitHubCheck({ path: githubCheck.path, status: "done" });
 					}}
-					onClose={() => setGitHubAsk(null)}
+					onClose={() => setGitHubCheck({ path: githubCheck.path, status: "done" })}
 				/>
 			) : null}
 			{!isCreating && !isInitializing ? <CreateProjectFlowBackdrop open={!settingsOpen && (modePickerOpen || cloneDialogOpen || folderDialogOpen || selectedPath !== null || childTransitioning || projectImportOpen || remoteBrowse !== null)} /> : null}
@@ -2772,7 +2781,26 @@ function displayImportPath(value: string) {
 	return value.replace(/^\/Users\/[^/]+/, "~");
 }
 
-/** Asks for the GitHub CLI when a project is added and it is missing or signed out; continues straight on otherwise. */
+async function projectRemote(path: string, cloneRemoteUrl?: string): Promise<string> {
+	if (cloneRemoteUrl) return cloneRemoteUrl;
+	try {
+		const scan = await aoBridge.app.scanImportFolder({ path, mode: "project" });
+		return scan.repos[0]?.remote ?? "";
+	} catch {
+		return "";
+	}
+}
+
+function isGitHubRemote(remote: string): boolean {
+	const webUrl = repositoryWebUrl(remote);
+	try {
+		return webUrl !== null && new URL(webUrl).hostname === "github.com";
+	} catch {
+		return false;
+	}
+}
+
+/** Asks for the GitHub CLI when a GitHub project is added and it is missing or signed out; continues straight on otherwise. */
 function GitHubAskDialog({ onContinue, onClose }: { onContinue: (skipped: boolean) => void; onClose: () => void }) {
 	return <WithGitHubState>{(gh) => <GitHubAskContent gh={gh} onContinue={onContinue} onClose={onClose} />}</WithGitHubState>;
 }

@@ -484,24 +484,43 @@ beforeEach(() => {
 });
 
 describe("GitHub CLI when adding a project", () => {
-	it("asks to sign in before a local folder is picked, and skipping is remembered", async () => {
+	const addFolder = async (nonce: number, rerender: (ui: ReactNode) => void, flow: (nonce: number | null) => ReactNode) => {
+		rerender(flow(nonce));
+		await waitFor(() => expect(bridgeMocks.chooseDirectory).toHaveBeenCalledTimes(nonce));
+	};
+	const setup = (onCreateProject: (input: CreateProjectInput) => Promise<undefined>) => {
 		githubMocks.signedIn = false;
-		bridgeMocks.chooseDirectory.mockResolvedValue(null);
-		const props = { ...noop, mode: "choose" as const };
+		settingsMocks.trackerIntakeEnabled = false;
+		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/proj");
+		apiMocks.POST.mockImplementation(async () => ({ data: projectValidation("/repo/proj") }));
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
-		const flow = (signal: ComponentProps<typeof CreateProjectFlow>["sourceSignal"]) => <QueryClientProvider client={client}><CreateProjectFlow {...props} sourceSignal={signal} /></QueryClientProvider>;
-		const { rerender } = render(flow(null));
-		rerender(flow({ source: "local", nonce: 1 }));
-		expect(await screen.findByTestId("add-project-github-ask")).toHaveTextContent("Sign in to GitHub");
-		expect(bridgeMocks.chooseDirectory).not.toHaveBeenCalled();
-		fireEvent.click(screen.getByRole("button", { name: "Continue without it" }));
-		await waitFor(() => expect(bridgeMocks.chooseDirectory).toHaveBeenCalledOnce());
+		const flow = (nonce: number | null) => <QueryClientProvider client={client}><CreateProjectFlow {...noop} onCreateProject={onCreateProject} mode="choose" sourceSignal={nonce === null ? null : { source: "local", nonce }} /></QueryClientProvider>;
+		return { flow, ...render(flow(null)) };
+	};
+
+	it("does not ask for a project that is not on GitHub", async () => {
+		bridgeMocks.scanImportFolder.mockImplementation(async ({ path }: { path: string }) => ({ ...okScan(path), repos: [{ ...okScan(path).repos[0], remote: "git@gitlab.com:example/proj.git" }] }));
+		const onCreateProject = vi.fn(async () => undefined);
+		const { flow, rerender } = setup(onCreateProject);
+		await addFolder(1, rerender, flow);
+		await waitFor(() => expect(onCreateProject).toHaveBeenCalledOnce());
 		expect(screen.queryByTestId("add-project-github-ask")).not.toBeInTheDocument();
-		rerender(flow({ source: "local", nonce: 2 }));
-		await waitFor(() => expect(bridgeMocks.chooseDirectory).toHaveBeenCalledTimes(2));
+	});
+
+	it("asks once a GitHub project is picked, and skipping is remembered", async () => {
+		const onCreateProject = vi.fn(async () => undefined);
+		const { flow, rerender } = setup(onCreateProject);
+		await addFolder(1, rerender, flow);
+		expect(await screen.findByTestId("add-project-github-ask")).toHaveTextContent("Sign in to GitHub");
+		expect(onCreateProject).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("button", { name: "Continue without it" }));
+		await waitFor(() => expect(onCreateProject).toHaveBeenCalledOnce());
+		await addFolder(2, rerender, flow);
+		await waitFor(() => expect(onCreateProject).toHaveBeenCalledTimes(2));
 		expect(screen.queryByTestId("add-project-github-ask")).not.toBeInTheDocument();
 	});
 });
+
 
 describe("first run project actions", () => {
 	it("keeps the first run modal behind the native picker and after cancellation", async () => {
