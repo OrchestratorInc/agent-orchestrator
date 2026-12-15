@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 )
 
@@ -157,12 +158,13 @@ func EnsureWorkspaceGitignore(dir string, names ...string) error {
 	return nil
 }
 
+// RequireWorkspaceFileIgnored checks that Git will skip the file during staging.
 func RequireWorkspaceFileIgnored(ctx context.Context, path string) error {
 	dir := filepath.Dir(path)
 	if _, _, ok := gitRepository(dir); !ok {
 		return nil
 	}
-	cmd := exec.CommandContext(ctx, "git", "check-ignore", "--quiet", "--", filepath.Base(path)) //nolint:gosec // checks one AO-managed filename
+	cmd := process.CommandContext(ctx, "git", "check-ignore", "--quiet", "--", filepath.Base(path))
 	cmd.Dir = dir
 	if output, err := cmd.CombinedOutput(); err != nil {
 		var exitErr *exec.ExitError
