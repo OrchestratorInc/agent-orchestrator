@@ -41,7 +41,8 @@ found by walking up from the working directory to the repository root;
   is set, and even then apply only when the user asked for it.
 - To change the setup, edit the file, run `ao validate --offline`, then
   `ao plan --markdown > plan.md` and put `plan.md` in the pull request body
-  (`ao pr-create --body-file plan.md` or `gh pr create --body-file plan.md`).
+  (`gh pr create --body-file plan.md`; in an AO Cloud session,
+  `ao pr-create --body-file plan.md`).
   The plan id (`pln_...`) in it is what a person or CI applies.
 - Keep `x-` keys: they are the file's notes for tools and people, and `ao adopt`
   and `ao export --merge` keep them.
