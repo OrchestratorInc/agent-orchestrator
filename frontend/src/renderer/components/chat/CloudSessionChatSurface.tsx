@@ -2601,6 +2601,10 @@ export function CloudSessionChatSurface({
 	// A connected worker reporting agent_start_failed is a live VM whose turn queue is held, not a dead controller.
 	const agentStartBlocked = workspaceFailure?.code === "agent_start_failed" && session.runtimeConnected === true;
 	const chatInFront = !workspaceFileActive && !workspaceActiveTabKey && !reviewerTarget && !reviewerChatSelected && !shellTarget;
+	// The hold and retry state as of the latest render: a send that finishes later
+	// reads it here, not from the render that started it.
+	const retryGate = useRef({ sessionId: session.id, blocked: false, busy: false });
+	retryGate.current = { sessionId: session.id, blocked: agentStartBlocked, busy: retryStart.isPending || startRequestInFlight };
 	const startStopped = startFailed && !rerunning && !agentStartBlocked;
 	// Opening a mention lands on its message. With nothing cached for the
 	// session yet, the message shows from the notification's own text (at its
@@ -3629,7 +3633,8 @@ export function CloudSessionChatSurface({
 				const deliver = () => {
 					if (!pendingSwitch) {
 						return sendMessage().then((sent) => {
-							if (agentStartBlocked && !retryStart.isPending) retryStart.mutate(retryTarget);
+							const gate = retryGate.current;
+							if (gate.sessionId === retryTarget.sessionId && gate.blocked && !gate.busy) retryStart.mutate(retryTarget);
 							return sent;
 						});
 					}
