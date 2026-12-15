@@ -231,4 +231,4 @@ Bot-side things a new version may change. Do each after every update, then save 
 | A routine named **AO events to chat** exists and its prompt isn't `AO events to chat. Follow ao-event.` | Replace its prompt with that text (UpdateRoutine). The webhook URL and key stay, so nothing is pasted again |
 | The **Orchestrator Bot updates** routine's prompt differs from "Weekly update run" | Replace it. Keep its schedule and whether it is on or paused |
 | Memory has no "Orchestrator Bot updates" note and the routine exists | On means auto, paused means off. Don't ask; say once that "notify" exists |
-| The **AO hosts** note has `via`, `base` or `header` fields | Run ao-setup "Install", "Connect" and "Find machines", then replace the note with the names from `ao hosts` |
+| The **AO hosts** note has `via`, `base` or `header` fields, or no connector name | Run ao-setup "Connect" and "Find computers", then replace the note with the names from `host_list` |
