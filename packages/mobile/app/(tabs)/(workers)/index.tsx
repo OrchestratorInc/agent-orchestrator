@@ -1,7 +1,7 @@
 import { useFocusEffect, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { ActivityIndicator, FlatList, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ViewInstance } from "react-native";
 import { useLargeTitle } from "../../../lib/largeTitle";
 import { useTabBarFrost } from "../../../lib/frost";
 import { boardTitle } from "../../../lib/board-tabs";
@@ -34,6 +34,7 @@ import { idleFleet } from "../../../lib/workers-idle-copy";
 import { WorkersIdleState } from "../../../lib/workers-idle-state";
 import { hostedProjectKey } from "../../../lib/hostedRows";
 import { workerFilterMenu } from "../../../lib/worker-filter-menu";
+import { useWorkerSearch, WorkerSearchField } from "../../../lib/worker-search-bar";
 import { classifyLink, EMPTY_LINK_TRACKER } from "../../../lib/linkHealth";
 import { WorkerMachineState } from "../../../lib/worker-machine-state";
 import { useRefreshActions } from "../../../lib/useRefreshActions";
@@ -194,16 +195,27 @@ export default function FleetScreen() {
 		setWorkerEnvironmentId(environmentId);
 		setWorkerProjectId((projectId) => workerProjectForEnvironment(allProjects, environmentId, projectId));
 	}, [allProjects]);
-	// The header's filter is the projects alone; machines are the chip row's. One
-	// project leaves nothing for it to narrow the board to.
-	const filterable = allProjects.length > 1;
-	const filterMenu = useMemo(() => filterable ? workerFilterMenu({
+	const search = useWorkerSearch();
+	const openSearch = search.start;
+	const searchOpen = search.open;
+	// Search scrolls to the field once it has laid out; under iOS's glass bar the list's top is above 0.
+	const revealSearch = useCallback(() => {
+		const top = Platform.OS === "ios" && SYSTEM_GLASS_HEADER ? -headerOverlap : 0;
+		listRef.current?.scrollToOffset({ offset: top, animated: true });
+	}, [headerOverlap]);
+	const startSearch = useCallback(() => {
+		if (searchOpen) revealSearch();
+		openSearch();
+	}, [openSearch, searchOpen, revealSearch]);
+	const endSearch = search.end;
+	const filterMenu = useMemo(() => workerFilterMenu({
 		selectedEnvironmentId: workerEnvironmentId,
 		projects: allProjects,
 		selectedProjectId: workerProjectId,
 		onSelectProject: setWorkerProjectId,
+		onSearch: startSearch,
 		badgeColor: t.accent,
-	}) : null, [filterable, allProjects, t.accent, workerEnvironmentId, workerProjectId]);
+	}), [allProjects, t.accent, workerEnvironmentId, workerProjectId, startSearch]);
 
 	useEffect(() => {
 		if (
@@ -241,6 +253,9 @@ export default function FleetScreen() {
 	// Unpaired only once the stored config has been read: until then an empty
 	// store means "still finding the machine", and the board shows its spinner.
 	const unpaired = configResolved && !configured && hostStates.length === 0 && !cloud && !cloudPending;
+	useEffect(() => {
+		if (unpaired) endSearch();
+	}, [unpaired, endSearch]);
 	const resolving = !configured && hostStates.length === 0 && !cloud && (!configResolved || cloudPending);
 	// Which empty state the board shows when it has no rows; only the idle one
 	// offers its own way to start a task (New agent).
@@ -304,7 +319,7 @@ export default function FleetScreen() {
 	// Where the strip ends in the list's content, measured.
 	const [stripEnd, setStripEnd] = useState(0);
 	const [pastStrip, setPastStrip] = useState(false);
-	const stripRef = useRef<View>(null);
+	const stripRef = useRef<ViewInstance>(null);
 	const measureStrip = useCallback((event: LayoutChangeEvent) => {
 		const end = Math.round(event.nativeEvent.layout.y + event.nativeEvent.layout.height);
 		setStripEnd((previous) => (previous === end ? previous : end));
@@ -351,6 +366,7 @@ export default function FleetScreen() {
 		<>
 			{largeTitle.header}
 			{largeTitle.accessory}
+			<WorkerSearchField search={search} onShown={revealSearch} />
 			<AccountExpiredBanner />
 			{showsEnvironmentFilter(environments) ? (
 				<WorkerEnvironmentFilter
@@ -387,6 +403,7 @@ export default function FleetScreen() {
 				// board's rows measured.
 				rowWidths={rowWidths}
 				sessions={projectSessions}
+				query={search.query}
 				extraProjects={sharedProjects}
 				archiveSources={archiveSources}
 				archiveFooter
@@ -441,6 +458,8 @@ export default function FleetScreen() {
 								</View>
 							}
 						/>
+					) : search.query.trim() ? (
+						<EmptyState icon="search" title="No workers found" message={`No workers match “${search.query.trim()}”.`} />
 					) : emptyView === "project" ? (
 						<EmptyState
 							icon="folder"

@@ -39,7 +39,7 @@ export function UsageLimitNotice({
 	hint,
 	className,
 }: UsageLimitNoticeProps) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const [now, setNow] = useState(Date.now);
 	const parsedReset = usageLimit.resetsAt ? Date.parse(usageLimit.resetsAt) : NaN;
 	const resetAt = Number.isFinite(parsedReset) ? parsedReset : undefined;
@@ -48,6 +48,8 @@ export function UsageLimitNotice({
 	const scheduled = usageLimit.autoResume;
 	const showResume = onResume && resetAt === undefined && !scheduled;
 	const showAutoResume = onAutoResumeChange && (scheduled || (resetAt !== undefined && !ready));
+	const resetTime = resetAt === undefined || ready ? null : new Intl.DateTimeFormat(i18n.language,
+		resetAt - now < 86_400_000 ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" }).format(resetAt);
 
 	useEffect(() => {
 		if (resetAt === undefined || ready) return;
@@ -72,8 +74,10 @@ export function UsageLimitNotice({
 			{scheduled ? null : hint}
 			{scheduled ? (
 				<span role="status" className="text-pretty text-xs text-muted-foreground">
-					{t(ready ? "chat.usageLimit.waiting" : "chat.usageLimit.scheduled")}
+					{ready ? t("chat.usageLimit.waiting") : resetTime ? t("chat.usageLimit.scheduledAt", { time: resetTime }) : t("chat.usageLimit.scheduled")}
 				</span>
+			) : showAutoResume && resetTime ? (
+				<span className="text-pretty text-xs text-muted-foreground">{t("chat.usageLimit.resetsAt", { time: resetTime })}</span>
 			) : null}
 			{showResume ? (
 				<Button

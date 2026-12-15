@@ -93,11 +93,13 @@ type roleOverride struct {
 
 // trackerIntakeConfig mirrors domain.TrackerIntakeConfig.
 type trackerIntakeConfig struct {
-	Enabled  bool   `json:"enabled,omitempty"`
-	Provider string `json:"provider,omitempty"`
-	Repo     string `json:"repo,omitempty"`
-	Assignee string `json:"assignee,omitempty"`
-	Label    string `json:"label,omitempty"`
+	MoveHostID    string `json:"moveHostId,omitempty"`
+	MoveProjectID string `json:"moveProjectId,omitempty"`
+	Enabled       bool   `json:"enabled,omitempty"`
+	Provider      string `json:"provider,omitempty"`
+	Repo          string `json:"repo,omitempty"`
+	Assignee      string `json:"assignee,omitempty"`
+	Label         string `json:"label,omitempty"`
 }
 
 // reviewerConfig mirrors domain.ReviewerConfig.
@@ -132,6 +134,8 @@ type projectConfig struct {
 	AgentRulesFile        string               `json:"agentRulesFile,omitempty"`
 	OrchestratorRules     string               `json:"orchestratorRules,omitempty"`
 	OrchestratorRulesFile string               `json:"orchestratorRulesFile,omitempty"`
+	ReviewerRules         string               `json:"reviewerRules,omitempty"`
+	ReviewerRulesFile     string               `json:"reviewerRulesFile,omitempty"`
 	AgentConfig           agentConfig          `json:"agentConfig,omitempty"`
 	Worker                roleOverride         `json:"worker,omitempty"`
 	Orchestrator          roleOverride         `json:"orchestrator,omitempty"`
@@ -149,6 +153,18 @@ type projectConfig struct {
 	Reviewers        []reviewerConfig `json:"reviewers,omitempty"`
 	// Attribution must round-trip too, so a CLI edit keeps a project's opt-out.
 	Attribution *attributionConfig `json:"attribution,omitempty"`
+	// Identity round-trips for completeness; the daemon keeps the stored
+	// orchestrator identity on a config write either way.
+	Identity *orchestratorIdentity `json:"identity,omitempty"`
+}
+
+// orchestratorIdentity mirrors domain.OrchestratorIdentity.
+type orchestratorIdentity struct {
+	Name      string `json:"name,omitempty"`
+	Color     string `json:"color,omitempty"`
+	Objective string `json:"objective,omitempty"`
+	SetUp     bool   `json:"setUp,omitempty"`
+	V2Marked  bool   `json:"v2Marked,omitempty"`
 }
 
 // setConfigRequest mirrors the daemon's SetConfigInput body for
@@ -169,6 +185,8 @@ type projectSetConfigOptions struct {
 	agentRulesFile        string
 	orchestratorRules     string
 	orchestratorRulesFile string
+	reviewerRules         string
+	reviewerRulesFile     string
 	env                   []string
 	symlink               []string
 	postCreate            []string
@@ -213,6 +231,8 @@ func newProjectCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newProjectAddCommand(ctx))
 	cmd.AddCommand(newProjectSetConfigCommand(ctx))
 	cmd.AddCommand(newProjectRemoveCommand(ctx))
+	cmd.AddCommand(newProjectRepoCommand(ctx))
+	cmd.AddCommand(newProjectMoveCommand(ctx))
 	return cmd
 }
 
@@ -237,7 +257,7 @@ func newProjectListCommand(ctx *commandContext) *cobra.Command {
 			return writeProjectList(cmd, res.Projects)
 		},
 	}
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output projects as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -267,7 +287,7 @@ func newProjectGetCommand(ctx *commandContext) *cobra.Command {
 			return writeProjectDetails(cmd, res)
 		},
 	}
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output project as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -313,7 +333,7 @@ func newProjectAddCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.postJSON(cmd.Context(), "projects", req, &res); err != nil {
 				return err
 			}
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "registered project %s at %s\n", res.Project.ID, res.Project.Path); err != nil {
+			if err := ctx.printResult(cmd.OutOrStdout(), res, fmt.Sprintf("registered project %s at %s", res.Project.ID, res.Project.Path)); err != nil {
 				return err
 			}
 			// "auto" in the reply means local Git metadata names no default
@@ -334,7 +354,7 @@ func newProjectAddCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.orchestratorAgent, "orchestrator-agent", "", "Default orchestrator session agent (default: the most preferred installed agent)")
 	f.StringVar(&opts.defaultBranch, "default-branch", "", "Base branch for new worktrees; needed when the repository has no remote")
 	f.BoolVar(&opts.asWorkspace, "as-workspace", false, "Register a parent folder as a workspace project (root-as-repo plus direct child repos)")
-	return cmd
+	return markJSON(cmd)
 }
 
 func newProjectSetConfigCommand(ctx *commandContext) *cobra.Command {
@@ -391,6 +411,8 @@ func newProjectSetConfigCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.agentRulesFile, "agent-rules-file", "", "Repo-relative file containing worker standing instructions")
 	f.StringVar(&opts.orchestratorRules, "orchestrator-rules", "", "Project-specific standing instructions for orchestrator sessions")
 	f.StringVar(&opts.orchestratorRulesFile, "orchestrator-rules-file", "", "Repo-relative file containing orchestrator standing instructions")
+	f.StringVar(&opts.reviewerRules, "reviewer-rules", "", "Project-specific standing instructions for native reviewers")
+	f.StringVar(&opts.reviewerRulesFile, "reviewer-rules-file", "", "Repo-relative file containing reviewer standing instructions, read from the default branch")
 	f.StringArrayVar(&opts.env, "env", nil, "Env var KEY=VALUE forwarded into sessions (repeatable)")
 	f.StringArrayVar(&opts.symlink, "symlink", nil, "Repo-relative path to symlink into workspaces (repeatable)")
 	f.StringArrayVar(&opts.postCreate, "post-create", nil, "Command to run after workspace creation (repeatable)")
@@ -402,7 +424,7 @@ func newProjectSetConfigCommand(ctx *commandContext) *cobra.Command {
 	f.StringArrayVar(&opts.reviewers, "reviewer", nil, "Reviewer harness that reviews worker PRs (repeatable; e.g. claude-code)")
 	f.StringVar(&opts.configJSON, "config-json", "", "Full config as a JSON object (overrides field flags)")
 	f.BoolVar(&opts.clear, "clear", false, "Clear all config")
-	f.BoolVar(&opts.json, "json", false, "Output the updated project as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -410,7 +432,7 @@ func newProjectSetConfigCommand(ctx *commandContext) *cobra.Command {
 var projectConfigFlags = []string{
 	"canonical-repo-url", "default-branch", "session-prefix", "model", "permission",
 	"worker-agent", "orchestrator-agent", "agent-rules", "agent-rules-file",
-	"orchestrator-rules", "orchestrator-rules-file", "env", "symlink", "post-create",
+	"orchestrator-rules", "orchestrator-rules-file", "reviewer-rules", "reviewer-rules-file", "env", "symlink", "post-create",
 	"pre-remove", "tracker-intake", "tracker-repo", "tracker-assignee", "tracker-label", "reviewer",
 }
 
@@ -458,6 +480,8 @@ func buildProjectConfig(opts projectSetConfigOptions, changed func(name string) 
 	setIfChanged("agent-rules-file", &cfg.AgentRulesFile, opts.agentRulesFile)
 	setIfChanged("orchestrator-rules", &cfg.OrchestratorRules, opts.orchestratorRules)
 	setIfChanged("orchestrator-rules-file", &cfg.OrchestratorRulesFile, opts.orchestratorRulesFile)
+	setIfChanged("reviewer-rules", &cfg.ReviewerRules, opts.reviewerRules)
+	setIfChanged("reviewer-rules-file", &cfg.ReviewerRulesFile, opts.reviewerRulesFile)
 	setIfChanged("tracker-repo", &cfg.TrackerIntake.Repo, opts.trackerRepo)
 	setIfChanged("tracker-assignee", &cfg.TrackerIntake.Assignee, opts.trackerAssignee)
 	setIfChanged("tracker-label", &cfg.TrackerIntake.Label, opts.trackerLabel)
@@ -553,6 +577,9 @@ func newProjectRemoveCommand(ctx *commandContext) *cobra.Command {
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := strings.TrimSpace(args[0])
+			if opts.json && !opts.yes {
+				return usageError{errors.New("usage: --json needs --yes")}
+			}
 			if !opts.yes {
 				confirmed, err := confirmProjectRemoval(cmd, id)
 				if err != nil {
@@ -582,7 +609,7 @@ func newProjectRemoveCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Skip confirmation prompt")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output removal result as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 

@@ -536,6 +536,37 @@ describe("SettingsDialog", () => {
 		expect(useUiStore.getState().settingsModal).toBeNull();
 	});
 
+	it("lets a populated Models filter take Escape before the rail search and before closing Settings", async () => {
+		useUiStore.getState().openGlobalSettings("general");
+		renderSettingsDialog();
+		await screen.findByTestId("global-settings-section");
+		const rail = screen.getByRole("combobox", { name: "Search settings" });
+		await userEvent.type(rail, "copy");
+		const filter = document.createElement("input");
+		filter.setAttribute("data-settings-escape-filter", "");
+		filter.value = "model";
+		document.body.append(filter);
+		filter.focus();
+		try {
+			await userEvent.keyboard("{Escape}");
+			// Settings left both the rail query and itself alone: the filter owns this press.
+			expect(rail).toHaveValue("copy");
+			expect(useUiStore.getState().settingsModal).not.toBeNull();
+			filter.value = "";
+			filter.dataset.escapeCleared = "true";
+			fireEvent.keyDown(filter, { key: "Escape", repeat: true });
+			expect(rail).toHaveValue("copy");
+			expect(useUiStore.getState().settingsModal).not.toBeNull();
+			delete filter.dataset.escapeCleared;
+			await userEvent.keyboard("{Escape}");
+			expect(rail).toHaveValue("");
+			await userEvent.keyboard("{Escape}");
+			expect(useUiStore.getState().settingsModal).toBeNull();
+		} finally {
+			filter.remove();
+		}
+	});
+
 	it("shows Remote hosts without Developer mode even while the connection switch is off", async () => {
 		useUiStore.setState({ developerMode: false, remoteHosts: false });
 		useUiStore.getState().openGlobalSettings("remoteHosts");

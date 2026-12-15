@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { BackHandler, Platform, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { BackHandler, Platform, Pressable, StyleSheet, TextInput, View, type TextInputInstance } from "react-native";
 import { KeyboardController, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { Easing, interpolate, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue, withDelay, withTiming, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -176,7 +176,7 @@ export function ComposerEditor({
 		sentText.current = next.sent;
 		if (next.take && liveText !== text) setText(liveText);
 	}, [liveText]); // eslint-disable-line react-hooks/exhaustive-deps -- only when the composer's draft moves
-	const inputRef = useRef<TextInput>(null);
+	const inputRef = useRef<TextInputInstance>(null);
 	// Only a draft that takes the keyboard over opens with the caret placed: a
 	// tap into it puts the caret where it lands.
 	const placedCaret = useRef(!typing);
