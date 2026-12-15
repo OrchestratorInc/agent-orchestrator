@@ -1322,7 +1322,6 @@
 	"daemon.title.unreachable": "Orchestrator arka plan hizmetine erişilemiyor",
 	"deepLink.sessionNotFound": "Oturum bulunamadı",
 	"deepLink.sessionHostUnavailable": "Bu oturum yüklenemedi. Oturumun bulunduğu bilgisayara erişilemiyor. Yeniden bağlandığında tekrar deneyin.",
-	"deepLink.sessionTerminated": "{{sessionId}} oturumu sonlandırıldı",
 	"editor.open": "Aç",
 	"editor.opening": "Açılıyor…",
 	"editor.preparingWorkspace": "Çalışma alanı hazırlanıyor…",

@@ -35,7 +35,11 @@ function findCloudSession(
 	queryClient: QueryClient,
 	sessionId: string,
 ): { orgId: string; workerEpoch: number; kind: "orchestrator" | "worker" } | undefined {
-	for (const [key, sessions] of queryClient.getQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey })) {
+	const lookups = queryClient.getQueriesData<CloudCpSession>({ queryKey: ["cloud-session"] });
+	for (const [key, sessions] of [
+		...queryClient.getQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey }),
+		...lookups.map(([key, session]) => [key, session && [session]] as const),
+	]) {
 		const session = sessions?.find((entry) => entry.id === sessionId);
 		if (session) {
 			const orgId = key[2];
@@ -74,6 +78,7 @@ export function useRestoreSession(): (sessionId: string, hostId?: string) => Pro
 					// The session flips to reviving on the next fetch; refresh the cloud
 					// listing (and the merged board) so the UI reflects it immediately.
 					await queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
+					await queryClient.invalidateQueries({ queryKey: ["cloud-session"] });
 					await queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
 					// Restore re-provisions a fresh sandbox under the same session id but
 					// a NEW worker epoch, so the old terminal is dead. Bump the reset nonce

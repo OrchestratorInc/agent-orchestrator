@@ -1250,6 +1250,7 @@ function setupTabHost(
 		agentIdleReleaseMs?: number;
 		openInUserBrowser?: (url: string) => Promise<{ name: string; chrome: boolean }>;
 		routeBrowserPartition?: (partition: string, hostId: string) => Promise<void>;
+		openSessionLink?: (url: string) => void;
 		/** Flip `destroyed` to model the BaseWindow closing under the host. */
 		window?: { destroyed: boolean };
 	},
@@ -1524,6 +1525,7 @@ function setupTabHost(
 		isProjectBrowserTemporary: overrides?.isProjectBrowserTemporary,
 		openInUserBrowser: overrides?.openInUserBrowser,
 		routeBrowserPartition: overrides?.routeBrowserPartition,
+		openSessionLink: overrides?.openSessionLink,
 		// Real hosts show a never-shown agent tab for 300 ms before parking it.
 		agentTabPrimeMs: overrides?.agentTabPrimeMs ?? 0,
 		agentIdleReleaseMs: overrides?.agentIdleReleaseMs,
@@ -4860,6 +4862,32 @@ describe("agent browser runtime", () => {
 		}
 		expect(usage().slice(before)).toEqual(expected);
 		expect(JSON.stringify(usage())).not.toContain("private.example");
+	});
+
+	it("hands a session link a page opens to the app, but not one the agent's command opens", async () => {
+		const openSessionLink = vi.fn();
+		const { host, invoke, runtime, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { openSessionLink });
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await invoke("browser:navigate", { viewId, url: "https://orchestrator.inc/open/session/proj-1/sess-2" });
+		const willNavigate = views.find((view) => view.listeners.has("will-navigate"))!.listeners.get("will-navigate") as (event: { preventDefault(): void }, url: string) => void;
+		const open = (url: string) => {
+			const preventDefault = vi.fn();
+			willNavigate({ preventDefault }, url);
+			expect(preventDefault).toHaveBeenCalled();
+		};
+
+		open("ao-app://sessions/proj-1/sess-2");
+		expect(openSessionLink.mock.calls).toEqual([["ao-app://sessions/proj-1/sess-2"]]);
+
+		open("ao-app://callback?code=1");
+		const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
+		const original = runAction.getMockImplementation()! as (...args: unknown[]) => Promise<unknown>;
+		runAction.mockImplementation(async (...call: unknown[]) => {
+			if (call[1] === "snapshot") open("ao-app://sessions/proj-1/sess-3");
+			return original(...call);
+		});
+		await host.execute("sess-1", "snapshot");
+		expect(openSessionLink).toHaveBeenCalledTimes(1);
 	});
 
 	it("keeps the panel's address bar on the person's tab while the agent's new tab loads behind it", async () => {

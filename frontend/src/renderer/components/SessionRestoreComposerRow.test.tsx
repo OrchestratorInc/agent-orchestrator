@@ -6,9 +6,15 @@ import { useContentExpiredSessionsStore } from "../stores/content-expired-sessio
 import type { WorkspaceSession } from "../types/workspace";
 import { SessionRestoreComposerRow, useSessionRestoreInFlight } from "./SessionRestoreComposerRow";
 
-const { navigateMock, postMock } = vi.hoisted(() => ({
+const { cloudRestoreMock, navigateMock, postMock } = vi.hoisted(() => ({
+	cloudRestoreMock: vi.fn(),
 	navigateMock: vi.fn(),
 	postMock: vi.fn(),
+}));
+
+vi.mock("../hooks/useCloudCp", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../hooks/useCloudCp")>()),
+	createRendererCloudCpClient: () => ({ restoreSession: cloudRestoreMock }),
 }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -120,6 +126,26 @@ describe("SessionRestoreComposerRow", () => {
 		await waitFor(() => expect(screen.getByTestId("composer")).toHaveTextContent("Restoring session"));
 		finishRestore({ data: { sessionId: "sess-1" }, error: undefined });
 		await waitFor(() => expect(screen.getByTestId("composer")).toHaveTextContent("Send a message to restore this session"));
+	});
+
+	it("restores a Cloud session the sessions list does not have through the control plane", async () => {
+		cloudRestoreMock.mockResolvedValue({});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const lookupKey = ["cloud-session", "https://cp", "org-1", "sess-1"];
+		queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cp" });
+		queryClient.setQueryData(["cloud-sessions", "https://cp", "org-1"], []);
+		queryClient.setQueryData(lookupKey, { id: "sess-1", kind: "worker", workerEpoch: 3, isTerminated: true });
+		render(
+			<QueryClientProvider client={queryClient}>
+				<SessionRestoreComposerRow session={{ ...baseSession, isTerminated: true, status: "terminated", cloud: { orgId: "org-1" } }} />
+			</QueryClientProvider>,
+		);
+
+		await userEvent.click(screen.getByRole("button", { name: "Restore session" }));
+
+		await waitFor(() => expect(cloudRestoreMock).toHaveBeenCalledWith("org-1", "sess-1"));
+		await waitFor(() => expect(queryClient.getQueryState(lookupKey)?.isInvalidated).toBe(true));
+		expect(postMock).not.toHaveBeenCalled();
 	});
 
 	it.each<[string, WorkspaceSession]>([
