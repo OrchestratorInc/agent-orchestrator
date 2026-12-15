@@ -88,10 +88,16 @@ func (e usageError) Unwrap() error { return e.err }
 const exitDataDirLocked = 75
 
 const (
-	exitNeedsInput = 3
-	exitTimedOut   = 4
-	exitRefused    = 5
+	exitNeedsInput     = 3
+	exitTimedOut       = 4
+	exitRefused        = 5
+	exitPendingChanges = 6
 )
+
+// quietExitError exits non-zero without a message: the command already printed its result.
+type quietExitError struct{ code int }
+
+func (e quietExitError) Error() string { return fmt.Sprintf("exit status %d", e.code) }
 
 type exitError struct {
 	code int
@@ -108,10 +114,10 @@ const exitSchemaNewer = 65
 
 // ExitCode maps a CLI error to a process exit code. One table holds for every
 // command: 0 done, 1 failed, 2 wrong usage, 3 a person must act, 4 still going
-// when the wait ended, 5 refused by the caller's grant or agent token, 10 not
-// set up (`ao setup`), 75 another AO process owns the data dir, 65 a newer AO
-// already migrated the database. A new command uses this table, and a new
-// number needs a new meaning.
+// when the wait ended, 5 refused by the caller's grant or agent token, 6 `ao
+// plan` found changes to apply, 10 not set up (`ao setup`), 75 another AO
+// process owns the data dir, 65 a newer AO already migrated the database. A
+// new command uses this table, and a new number needs a new meaning.
 func ExitCode(err error) int {
 	if err == nil {
 		return 0
@@ -123,6 +129,10 @@ func ExitCode(err error) int {
 	var ee exitError
 	if errors.As(err, &ee) {
 		return ee.code
+	}
+	var qe quietExitError
+	if errors.As(err, &qe) {
+		return qe.code
 	}
 	if refusedByGrant(err) {
 		return exitRefused
@@ -310,6 +320,7 @@ func (d Deps) withDefaults() Deps {
 var hostCommands = map[string]bool{
 	"task": true, "session": true, "subagent": true, "project": true, "send": true, "orchestrator": true,
 	"pr": true, "review": true, "automation": true, "search": true, "artifact": true, "call": true, "actions": true,
+	"spawn": true,
 }
 
 // NewRootCommand builds a testable root command.
@@ -355,7 +366,7 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 			if ctx.dryRun && ctx.onCloud() {
 				return usageError{errors.New("--dry-run is not available on Orchestrator Cloud")}
 			}
-			if cmd.Flags().Changed("org") && !ctx.onCloud() {
+			if cmd.Flags().Changed("org") && !ctx.onCloud() && cmd.Annotations[cloudOnlyAnnotation] != "true" {
 				return usageError{errors.New("--org applies only with --host cloud")}
 			}
 			if ctx.host != "" {
@@ -386,6 +397,13 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	root.AddCommand(newLoginCommand(ctx))
 	root.AddCommand(newLogoutCommand(ctx))
 	root.AddCommand(newHostsCommand(ctx))
+	root.AddCommand(newImagesCommand(ctx))
+	root.AddCommand(newValidateCommand(ctx))
+	root.AddCommand(newSchemaCommand(ctx))
+	root.AddCommand(newPlanCommand(ctx))
+	root.AddCommand(newApplyCommand(ctx))
+	root.AddCommand(newExportCommand(ctx))
+	root.AddCommand(newAdoptCommand(ctx))
 	root.AddCommand(newRemoteCommand(ctx))
 	root.AddCommand(newRemoteHostAliasCommand(ctx))
 	root.AddCommand(newDoctorCommand(ctx))
@@ -451,16 +469,18 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 type commandContext struct {
 	deps Deps
 	// host is --host: the account machine this command's daemon calls go to.
-	host        string
-	hostMu      sync.Mutex
-	hostID      string
-	dryRun      bool
-	dry         *dryRunResult
-	cloud       *cloudAccount
-	org         string
-	fromSession string
-	json        bool
-	jsonTargets []*bool
+	host   string
+	hostMu sync.Mutex
+	hostID string
+	dryRun bool
+	dry    *dryRunResult
+	cloud  *cloudAccount
+	// pendingCloud reuses a session this command already refreshed, once.
+	pendingCloud *cloudAccount
+	org          string
+	fromSession  string
+	json         bool
+	jsonTargets  []*bool
 	// browserResultObserver, when set, receives each successful browser
 	// command's structured result; `ao browser batch` uses it to judge steps.
 	browserResultObserver func(action string, result map[string]any)

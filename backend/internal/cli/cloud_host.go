@@ -46,6 +46,7 @@ var (
 
 type cloudAccount struct {
 	root, token, orgID string
+	features           []string
 }
 
 func (c *commandContext) onCloud() bool {
@@ -81,7 +82,7 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 		return nil, err
 	}
 	if c.cloud != nil {
-		account.orgID = c.cloud.orgID
+		account.orgID, account.features = c.cloud.orgID, c.cloud.features
 		c.cloud = account
 		return account, nil
 	}
@@ -117,6 +118,7 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 		return nil, fmt.Errorf("no Orchestrator Cloud organization matches --org %q; your organizations:%s", c.org, list.String())
 	}
 	account.orgID = orgs[pick].ID
+	account.features = orgs[pick].Offering.Features
 	c.cloud = account
 	return account, nil
 }
@@ -131,6 +133,10 @@ func (c *commandContext) cloudCredentials(ctx context.Context) (*cloudAccount, e
 			return nil, err
 		}
 		return &cloudAccount{root: root, token: key}, nil
+	}
+	if pending := c.pendingCloud; pending != nil {
+		c.pendingCloud = nil
+		return pending, nil
 	}
 	login, session, err := c.accountSession(ctx)
 	if err != nil {
@@ -161,7 +167,8 @@ type cloudOrg struct {
 	Slug        string `json:"slug"`
 	DisplayName string `json:"displayName"`
 	Offering    struct {
-		Kind string `json:"kind"`
+		Kind     string   `json:"kind"`
+		Features []string `json:"features"`
 	} `json:"offering"`
 }
 
@@ -199,7 +206,7 @@ func cloudFailure(err error) error {
 	var refused *cloudError
 	if errors.As(err, &refused) {
 		message := cmp.Or(refused.message, fmt.Sprintf("Orchestrator Cloud answered HTTP %d", refused.status))
-		return apiResponseError{StatusCode: refused.status, ErrorBody: apiError{Message: message, Code: refused.code}}
+		return apiResponseError{StatusCode: refused.status, ErrorBody: apiError{Message: message, Code: refused.code, Details: refused.details}}
 	}
 	var unreachable *url.Error
 	if errors.As(err, &unreachable) {
@@ -241,6 +248,8 @@ func (c *commandContext) sendToCloud(ctx context.Context, method, path string, p
 		out = struct{}{}
 	case method == http.MethodPost && session && len(parts) == 4 && parts[2] == "conversation" && parts[3] == "messages":
 		out, err = c.cloudMessage(ctx, parts[1], payload)
+	case method == http.MethodPost && route == "sessions":
+		out, err = c.cloudSpawnFromDaemonRequest(ctx, payload)
 	case method == http.MethodPost && route == "orchestrators/delegate":
 		out, err = c.cloudDelegate(ctx, payload)
 	case method == http.MethodPost && route == "orchestrators":

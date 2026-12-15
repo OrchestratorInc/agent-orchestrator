@@ -9,7 +9,16 @@ this machine.
 ```
 ao login [--no-qr]
 ao logout
-ao hosts
+ao hosts [--kind linked|cloud]
+ao hosts create NAME --image IMAGE [--size S] [--desktop] [--max-sessions N] [--sleep-after 15m] [--deep-sleep-after 24h|never] [--shared EMAILS|org] [--project P]
+ao hosts set NAME [the same flags]
+ao hosts sleep NAME [--deep] [--force]
+ao hosts wake NAME [--wait]
+ao hosts rebuild NAME [--wait]
+ao hosts rm NAME --force
+ao images
+ao images logs NAME[@VERSION] [--size S]
+ao images build NAME [--size S]
 ao <task|session|project|send|orchestrator|pr|review|automation|search|artifact> ... --host NAME
 ao <session|send|task|project|artifact> ... --host cloud [--org ORG]
 ao remote [--show-password]
@@ -26,8 +35,10 @@ ao remote devices revoke <ID> | --all
 |---|---|
 | `login` | Print a sign-in link and a QR code, and wait up to 5 minutes for the user to sign in from any device. Then `hosts` and `--host` work. It does not add this machine to the account; `remote on` does. |
 | `logout` | Forget this machine's sign-in. The machine stays on the account. |
-| `hosts` | List the account's machines with `online` or `offline`. Needs `login` first. |
-| `--host NAME` | Run the command on one of the account's machines, by name or ID from `hosts`. |
+| `hosts` | List the account's machines with `online` or `offline`, and the organization's cloud computers with their state (`awake`, `asleep`, `deep_sleep`, ...), owner, image and sessions. Needs `login` first; with only `AO_API_KEY` it lists cloud computers. |
+| `hosts create`, `set`, `sleep`, `wake`, `rebuild`, `rm` | Make and run cloud computers: VMs that keep their disk and sleep when idle. A computer an orchestrator file manages is changed through the file (`ao plan`); `set` on it shows as drift. `sleep` refuses while sessions run unless `--force`. `rm` needs `--force` and refuses a computer a file manages. |
+| `images` | List the images cloud computers run; `images logs` shows what a build printed. Images are declared in `orchestrator.yaml` ([oac.md](oac.md)). |
+| `--host NAME` | Run the command on one of the account's machines, by name or ID from `hosts`. For `ao spawn`, a cloud computer's name works too; a name both a machine and a cloud computer use is refused (`HOST_AMBIGUOUS`): pass the ID. |
 | `--host cloud` | Run the command on Orchestrator Cloud with the `login` sign-in: session `ls`, `get` (with `--transcript`), `history` and `wait`; `send` without `--steer`; task `start` (`--project` required, no `--base`), `status` and `wait`; project `ls` and `get`; artifact `ls` and `get`. Other actions fail with "not available on Orchestrator Cloud yet". `artifact add` runs only on this machine, with any `--host` it fails with "AO_SESSION_ID is required". `--org` picks the organization by ID, slug or name; the default is the one the desktop uses. |
 | `remote` | Show whether remote access is on, this machine's host ID and addresses, and whether the address is fixed. `--show-password` also prints the pairing password. |
 | `remote on` | Serve this machine through a Cloudflare tunnel and add it to the account with a fixed `https://h-….useao.dev` address. Signs in first when needed, like `login`. `--lan` also opens it on the local network; `--lan-only` opens only the local network and needs no account. `--label` names the machine on the user's devices. Prints a one-time pairing code. Safe to run again. |

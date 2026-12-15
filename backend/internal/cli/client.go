@@ -41,9 +41,10 @@ const maxRawResponseBytes = 64 << 20
 // apiError is the subset of the daemon's JSON error envelope the CLI surfaces.
 // RequestID is surfaced so a failed command can be correlated with daemon logs.
 type apiError struct {
-	Message   string `json:"message"`
-	Code      string `json:"code"`
-	RequestID string `json:"requestId"`
+	Message   string          `json:"message"`
+	Code      string          `json:"code"`
+	RequestID string          `json:"requestId"`
+	Details   json.RawMessage `json:"details,omitempty"`
 }
 
 type apiResponseError struct {
@@ -96,6 +97,19 @@ var apiErrorHints = map[string]string{ // #nosec G101 -- daemon error codes, not
 	"GRANT_REFUSED":         "see what this caller may run with `ao whoami`",
 	"SERVICE_KEY_FORBIDDEN": "see what this caller may run with `ao whoami`",
 	"AGENT_TOKEN_INVALID":   "ask for a new AO_TOKEN, or unset it to act as yourself",
+	"PLAN_STALE":            "make a new plan with `ao plan`, review it, then apply its id",
+	"PLAN_FILE_MISMATCH":    "the file is not the one planned; run `ao plan` on this file and apply that plan",
+	"PLAN_NOT_APPLICABLE":   "make a new plan with `ao plan`",
+	"APPLY_IN_PROGRESS":     "wait for the running apply to finish, then run `ao plan` again",
+	"ORG_ADMIN_REQUIRED":    "ask an organization owner or admin to apply, or use a manage API key an admin made",
+	"OAC_DISABLED":          "orchestrator as code is not offered to this organization yet",
+	"COMPUTERS_DISABLED":    "cloud computers are not offered to this organization yet",
+	"COMPUTER_BUSY":         "add --force to pause the sessions running on it first",
+	"COMPUTER_PROTECTED":    "add --force to delete it",
+	"MANAGED_BY_FILE":       "remove it from its orchestrator file and apply with --prune --allow-destroy",
+	"COMPUTER_NOT_FOUND":    "list computers with `ao hosts --kind cloud`",
+	"COMPUTER_FORBIDDEN":    "only its owner (or a listed member of a shared computer) may do that",
+	"COMPUTER_FULL":         "wait for a session on it to finish, or raise max_sessions",
 }
 
 func (e apiResponseError) errorHint() string { return apiErrorHints[e.ErrorBody.Code] }
