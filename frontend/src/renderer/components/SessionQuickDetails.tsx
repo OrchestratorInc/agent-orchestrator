@@ -8,6 +8,7 @@ import {
 	ChevronDown,
 	ChevronRight,
 	ChevronsUpDown,
+	Clock,
 	CircleCheck,
 	CircleX,
 	Cloud,
@@ -119,6 +120,8 @@ export type SessionQuickDetailsProps = {
 	botSessions?: WorkspaceSession[];
 	/** Opens one of the bot's sessions from its row. */
 	onOpenSession?: (sessionId: string) => void;
+	/** A bot's routines, one line each: its name, then when it runs. A row opens Summary, which says the rest. */
+	botRoutines?: readonly { id: string; name: string; scheduleText: string }[];
 };
 
 /**
@@ -212,6 +215,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	heading,
 	botSessions,
 	onOpenSession,
+	botRoutines,
 }: SessionQuickDetailsProps) {
 	const { t } = useTranslation();
 	const copyToClipboard = useCopyToClipboard();
@@ -601,6 +605,31 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					testId="quick-details-link-summary"
 				/>}
 			</div>
+			{botRoutines?.length ? (
+				<>
+					<div className="mx-2 my-1.5 border-t border-border" />
+					<div className="flex flex-col gap-0.5" data-testid="quick-details-routines">
+						<QuickRow
+							arrow
+							icon={<Clock aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />}
+							label={t("projectBots.routines.title")}
+							muted
+							onClick={() => jumpTo("summary")}
+							testId="quick-details-link-routines"
+						/>
+						{botRoutines.map((routine) => (
+							<QuickRow
+								icon={<span aria-hidden="true" className="size-icon-sm shrink-0" />}
+								key={routine.id}
+								label={routine.name}
+								meta={routine.scheduleText}
+								onClick={() => jumpTo("summary")}
+								testId="quick-details-bot-routine"
+							/>
+						))}
+					</div>
+				</>
+			) : null}
 			{botSessions ? artifactsSection : null}
 		</div>
 	);

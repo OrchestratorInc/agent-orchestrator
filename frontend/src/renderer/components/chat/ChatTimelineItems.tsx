@@ -5065,6 +5065,9 @@ function ReauthRow({ activity }: { activity: ConversationActivity }) {
  * back needs to see that this arrived mid-turn, since it explains why the agent
  * changed course without a new exchange starting.
  */
+/** How recent a steered message must be, when its row first draws, to count as just sent. */
+const STEER_RECEIPT_FRESH_MS = 5000;
+
 export function SteerMessage({
 	activity,
 	sessionId,
@@ -5077,6 +5080,10 @@ export function SteerMessage({
 	onSelectAnnotation?: (annotation: { text: string; messageId?: string; revision?: number }) => void;
 }) {
 	const [expanded, setExpanded] = useState(false);
+	// A bubbles chat sends every message straight in, so "Steered" marks nothing there:
+	// a message just sent shows Delivered and Read like any other, and one from history shows neither.
+	const bubbleChat = useContext(BubbleReplies);
+	const [justSent] = useState(() => Date.now() - Date.parse(activity.createdAt) < STEER_RECEIPT_FRESH_MS);
 	const annotations = steerAnnotations(activity.detail?.content);
 	const rawText = withoutAnnotationPlaceholder(activity.detail?.text ?? activity.summary, annotations.length);
 	// Artifact comments steered with the text are drawn as their own line, above it.
@@ -5142,7 +5149,7 @@ export function SteerMessage({
 		</>
 	);
 	return (
-		<div className={cn("flex flex-col gap-1", automationSteer ? "items-stretch" : "items-end")} data-chat-focus-id={activity.id}>
+		<div className={cn("relative flex flex-col gap-1", automationSteer ? "items-stretch" : "items-end")} data-chat-focus-id={activity.id}>
 			{carried ? <ArtifactCommentsLine batch={carried.batch} createdAt={activity.createdAt} /> : null}
 			{automationSteer ? (
 				<AutomationMessageFrame
@@ -5196,12 +5203,16 @@ export function SteerMessage({
 					) : null}
 				</>
 			)}
+			{bubbleChat && !automationSteer && !activity.detail?.deliveredBeforeDelete ? (
+				justSent ? <MessageReceipt read /> : null
+			) : (
 			<span className="flex items-center gap-1 text-xs text-muted-foreground">
 				<CornerDownRight aria-hidden="true" className="size-icon-xs" />
 				{activity.detail?.deliveredBeforeDelete
 					? "Steered: the agent took it before your delete could stop it"
 					: "Steered"}
 			</span>
+			)}
 		</div>
 	);
 }
