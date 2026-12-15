@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
 )
 
@@ -13,6 +14,16 @@ import (
 type previewExitSessions interface {
 	Get(ctx context.Context, id domain.SessionID) (domain.Session, error)
 	SetPreview(ctx context.Context, id domain.SessionID, previewURL string) (domain.Session, error)
+}
+
+type previewLifecycle struct {
+	servers *previewserver.Manager
+	pages   *preview.Reloader
+}
+
+func (p previewLifecycle) StopSession(ctx context.Context, id domain.SessionID) error {
+	p.pages.StopSession(id)
+	return p.servers.StopSession(ctx, id)
 }
 
 // wireManagedPreviewExit registers the OnExit callback that clears a session's

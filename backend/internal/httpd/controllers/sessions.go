@@ -191,6 +191,11 @@ type ManagedPreviewServer interface {
 	Status(sessionID domain.SessionID) previewserver.Status
 }
 
+// PreviewPageWatcher reloads a session's open file preview when a file its page loaded changes.
+type PreviewPageWatcher interface {
+	Loaded(id domain.SessionID, previewURL, root, asset string, document bool)
+}
+
 // SessionCapabilityValidator verifies the daemon-issued token injected only
 // into the owning worker session.
 type SessionCapabilityValidator interface {
@@ -225,6 +230,7 @@ type SessionsController struct {
 	Usage                    UsageHookRecorder
 	Attachments              *attachmentstore.Store
 	PreviewServer            ManagedPreviewServer
+	PreviewPages             PreviewPageWatcher
 	Capabilities             SessionCapabilityValidator
 	ShellPreviewCapabilities ShellPreviewCapabilityValidator
 	// AgentBrowser is the host's agent browser and its credential
@@ -818,7 +824,21 @@ func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
-	c.serveRootedPreviewFile(w, r, rec.Metadata.WorkspacePath, assetPath)
+	c.serveWorkspacePreviewFile(w, r, rec, assetPath)
+}
+
+const previewPageCacheControl = "no-store, no-transform"
+
+func (c *SessionsController) serveWorkspacePreviewFile(w http.ResponseWriter, r *http.Request, rec domain.SessionRecord, asset string) {
+	document := r.Header.Get("Sec-Fetch-Dest") == "document"
+	if c.PreviewPages != nil && (document || r.Header.Get("Sec-Fetch-Site") == "same-origin") {
+		if previewURL, err := previewFileURL(r, rec.ID, asset); err == nil {
+			c.PreviewPages.Loaded(rec.ID, previewURL, rec.Metadata.WorkspacePath, asset, document)
+			// Back would otherwise show the cached page without asking for it, leaving it unwatched.
+			w.Header().Set("Cache-Control", previewPageCacheControl)
+		}
+	}
+	c.serveRootedPreviewFile(w, r, rec.Metadata.WorkspacePath, asset)
 }
 
 // previewGzipWriters reuses compressors: each holds about 800 KB of state, and
@@ -1173,7 +1193,7 @@ func (c *SessionsController) PreviewOrigin(w http.ResponseWriter, r *http.Reques
 		c.serveRootedPreviewFile(w, r, rec.Metadata.ArtifactDir, asset)
 	default:
 		asset := previewOriginAssetPath(entry.Path, r.URL.Path)
-		c.serveRootedPreviewFile(w, r, rec.Metadata.WorkspacePath, asset)
+		c.serveWorkspacePreviewFile(w, r, rec, asset)
 	}
 	return true
 }
@@ -1299,7 +1319,9 @@ func serveOpenedPreviewFile(w http.ResponseWriter, r *http.Request, file *os.Fil
 		if contentType != "" {
 			w.Header().Set("Content-Type", contentType)
 		}
-		w.Header().Set("Cache-Control", cacheControl)
+		if w.Header().Get("Cache-Control") == "" {
+			w.Header().Set("Cache-Control", cacheControl)
+		}
 		http.ServeContent(w, r, info.Name(), info.ModTime(), file)
 		return
 	}
@@ -1315,7 +1337,9 @@ func serveOpenedPreviewFile(w http.ResponseWriter, r *http.Request, file *os.Fil
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-transform")
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "no-transform")
+	}
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(rendered) //nolint:gosec // G705: legacy documents are sandboxed; isolated previews have no daemon API authority
 	}
