@@ -96,8 +96,8 @@ export function PRDescriptionBody({ cloud, detailsFailed, narrow = false, pr }: 
 	}
 
 	return (
-		<div data-testid="pr-description">
-			{none ? <EmptyState className="py-6" scene="prDescription" size="panel" title={empty} /> : empty ? <p className="m-0 text-sm text-passive">{empty}</p> : (
+		<div className={none ? "flex flex-1 flex-col" : undefined} data-testid="pr-description">
+			{none ? <EmptyState className="flex-1 justify-center py-6" scene="prDescription" size="panel" title={empty} /> : empty ? <p className="m-0 text-sm text-passive">{empty}</p> : (
 				<div className={narrow ? narrowReadingClass : readingClass}>
 					{/* Provider content: react-markdown never renders raw HTML. */}
 					<ReactMarkdown components={components} remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>

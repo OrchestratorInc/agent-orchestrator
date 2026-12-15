@@ -337,7 +337,7 @@ export function BackgroundTaskPanel({ sessionId, hostId, tab, isVisible, onBack,
 							shown.logOutsideWorkspace ? (
 								<p className="px-3 py-2.5 text-xs text-muted-foreground">{t("backgroundTasks.output.outsideWorkspace")}</p>
 							) : (
-								<EmptyState className="px-3 py-8" scene="taskOutput" size="panel" title={t("backgroundTasks.output.empty")} />
+								<EmptyState className="flex-1 justify-center px-3 py-8" scene="taskOutput" size="panel" title={t("backgroundTasks.output.empty")} />
 							)
 						) : (
 							<TailedOutput key={task.id} label={t("backgroundTasks.output.label")} text={shown.output} truncated={Boolean(shown.truncated)} />

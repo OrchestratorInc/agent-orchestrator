@@ -570,13 +570,13 @@ function DevicePicker({
 	// The same page header as the guide one step away: Back, the platform, a hint.
 	return (
 		<DevicePage back={{ label: t("device.back"), onClick: onBack }} description={t("device.pickHint")} fill title={t(name)}>
-			<div className="flex flex-col gap-3">
+			<div className={cn("flex flex-col gap-3", devices.length === 0 && platform === "ios" && !status.error ? "flex-1" : null)}>
 				{error ? <p className="text-xs text-destructive">{error}</p> : null}
 				{/* Devices that could not be listed are not an empty machine: say why. */}
 				{status.error ? <p className="text-xs text-destructive [overflow-wrap:anywhere]">{shortHomePaths(status.error)}</p> : null}
 				{devices.length === 0 ? (
 					status.error ? null : platform === "ios" ? (
-						<EmptyState className="py-6" scene="iosSimulators" size="panel" title={t("device.noIosDevices")} description={t("device.noIosDevicesHint")} />
+						<EmptyState className="flex-1 justify-center py-6" scene="iosSimulators" size="panel" title={t("device.noIosDevices")} description={t("device.noIosDevicesHint")} />
 					) : <PanelMessage compact>{t("device.noAndroidDevices")}</PanelMessage>
 				) : (
 					<ul className="shrink-0 divide-y divide-border overflow-hidden rounded-md bg-settings-row">
