@@ -2044,6 +2044,8 @@ export function CloudSessionChatSurface({
 	useEffect(() => () => retryAbort.current?.abort(), []);
 	// A resume or workspace retry of this session already in flight, from any view: Retry waits for it.
 	const startRequestInFlight = useCloudSessionStartRequestInFlight(cloud?.orgId, session.id);
+	// Counts failed retries, so a dismissed notice returns for a new failure.
+	const [retryFailures, setRetryFailures] = useState(0);
 	const retryStart = useMutation({
 		mutationFn: ({ orgId, sessionId }: { orgId: string; sessionId: string }) => {
 			retryAbort.current?.abort();
@@ -2051,6 +2053,7 @@ export function CloudSessionChatSurface({
 			retryAbort.current = abort;
 			return requestWorkspaceRetry(client, orgId, sessionId, abort.signal);
 		},
+		onError: () => setRetryFailures((count) => count + 1),
 		onSuccess: () => {
 			setRetriedFailureAt(workspaceFailure?.at);
 			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
@@ -2745,7 +2748,7 @@ export function CloudSessionChatSurface({
 		if (opening && chatHasHumanMessage && openingSettled && cloud?.orgId) forgetCloudOpening(queryClient, cloud.orgId, session.id);
 	}, [chatHasHumanMessage, cloud?.orgId, opening, openingSettled, queryClient, session.id]);
 	const heldQueueNotice = agentStartBlocked && openingSettled && !rerunning ? workspaceFailure : undefined;
-	const heldQueueKey = heldQueueNotice ? `${session.id}:${heldQueueNotice.at ?? heldQueueNotice.message}` : undefined;
+	const heldQueueKey = heldQueueNotice ? `${session.id}:${heldQueueNotice.at ?? heldQueueNotice.message}:${retryFailures}` : undefined;
 	const [dismissedHeldQueueKey, setDismissedHeldQueueKey] = useState<string>();
 	const showHeldQueueNotice = Boolean(heldQueueNotice && heldQueueKey !== dismissedHeldQueueKey);
 	const chatSession = useMemo<WorkspaceSession>(() => {
