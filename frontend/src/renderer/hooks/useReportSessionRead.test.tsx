@@ -1,9 +1,10 @@
 import { act, renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MainViewVisibleContext } from "../lib/main-view-visibility";
 import type { WorkspaceSession } from "../types/workspace";
 import { useReportSessionRead } from "./useReportSessionRead";
 
-// The bridge answers attention asynchronously, as Electron's IPC does.
 const settle = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
 const { localPost, remotePost, bridge } = vi.hoisted(() => {
@@ -102,5 +103,37 @@ describe("useReportSessionRead", () => {
 		Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
 		act(() => { document.dispatchEvent(new Event("visibilitychange")); });
 		expect(localPost).toHaveBeenCalledTimes(1);
+	});
+
+	it("waits while Settings or a starting chat covers the session", async () => {
+		let shown = false;
+		const wrapper = ({ children }: { children: ReactNode }) => <MainViewVisibleContext.Provider value={shown}>{children}</MainViewVisibleContext.Provider>;
+		const { rerender } = renderHook(() => useReportSessionRead(unread()), { wrapper });
+		await settle();
+		expect(localPost).not.toHaveBeenCalled();
+		shown = true;
+		rerender();
+		expect(localPost).toHaveBeenCalledTimes(1);
+	});
+
+	it("tries a failed report again when the person comes back", async () => {
+		localPost
+			.mockResolvedValueOnce({ error: { message: "busy" }, response: new Response(null, { status: 503 }) } as never)
+			.mockRejectedValueOnce(new Error("offline"));
+		renderHook(() => useReportSessionRead(unread()));
+		await settle();
+		expect(localPost).toHaveBeenCalledTimes(1);
+		act(() => bridge.set(false));
+		act(() => bridge.set(true));
+		await settle();
+		expect(localPost).toHaveBeenCalledTimes(2);
+		act(() => bridge.set(false));
+		act(() => bridge.set(true));
+		await settle();
+		expect(localPost).toHaveBeenCalledTimes(3);
+		act(() => bridge.set(false));
+		act(() => bridge.set(true));
+		await settle();
+		expect(localPost).toHaveBeenCalledTimes(3);
 	});
 });

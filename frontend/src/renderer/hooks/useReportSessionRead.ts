@@ -3,9 +3,11 @@ import { apiClient } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import { clientForHost } from "../lib/host-clients";
 import type { HostId } from "../lib/hosts";
+import { useMainViewVisible } from "../lib/main-view-visibility";
 import type { WorkspaceSession } from "../types/workspace";
 
 function useSeen(): boolean {
+	const mainViewVisible = useMainViewVisible();
 	const [attended, setAttended] = useState(false);
 	const [visible, setVisible] = useState(() => document.visibilityState === "visible");
 	useEffect(() => {
@@ -20,15 +22,10 @@ function useSeen(): boolean {
 			document.removeEventListener("visibilitychange", onVisibility);
 		};
 	}, []);
-	return attended && visible;
+	return attended && visible && mainViewVisible;
 }
 
-/**
- * Tells the session's machine that its latest reply was read here, while the
- * person is at this desktop with the session open. The phone shows workers
- * with an unread reply; reading one on the desktop clears it there. Each reply
- * is sent once; a failed send is not retried until a newer reply arrives.
- */
+// Marks the shown reply read on its machine, which clears it on the phone.
 export function useReportSessionRead(session: WorkspaceSession | undefined, hostId?: string): void {
 	const seen = useSeen();
 	const sent = useRef<string | null>(null);
@@ -39,11 +36,12 @@ export function useReportSessionRead(session: WorkspaceSession | undefined, host
 		const key = `${hostId ?? ""}\n${id}\n${replyAt}`;
 		if (sent.current === key) return;
 		sent.current = key;
+		const retryLater = () => { if (sent.current === key) sent.current = null; };
 		try {
 			const client = hostId ? clientForHost(hostId as HostId) : apiClient;
 			void client
 				.POST("/api/v1/sessions/{sessionId}/read", { params: { path: { sessionId: id } }, body: { upTo: replyAt } })
-				.catch(() => undefined);
+				.then((result) => { if (result.error) retryLater(); }, retryLater);
 		} catch {
 			// A remote machine that is not connected has nothing to tell.
 		}
