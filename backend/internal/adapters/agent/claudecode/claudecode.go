@@ -408,6 +408,12 @@ func claudeInChromeSwitch(env map[string]string) string {
 	return os.Getenv(claudeInChromeEnv)
 }
 
+// ClaudeInChromeEnvValue is the CLAUDE_CODE_ENABLE_CFC value a launch on goos
+// reads from env, and whether env sets one.
+func ClaudeInChromeEnvValue(env map[string]string, goos string) (string, bool) {
+	return claudeInChromeEnvValue(env, goos)
+}
+
 // claudeInChromeEnvValue is the CLAUDE_CODE_ENABLE_CFC value env sets and
 // whether it sets one. Windows names are case-insensitive and the process
 // environment keeps the entry whose name sorts last.
