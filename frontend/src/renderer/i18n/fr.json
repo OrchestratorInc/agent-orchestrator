@@ -752,7 +752,6 @@
 	"firstRun.githubTitle": "GitHub CLI",
 	"firstRun.install": "Installer",
 	"firstRun.agentsBodyNone": "Installez au moins un harness et connectez-vous pour continuer.",
-	"firstRun.defaultAgentDetail": "Les nouveaux projets utilisent votre agent par défaut. Chaque projet peut le changer plus tard.",
 	"firstRun.defaultAgent": "Agent par défaut",
 	"firstRun.toolsGithubHeading": "Outils",
 	"firstRun.toolsGithubHint": "Permet aux agents de pousser des branches et d’ouvrir des pull requests en votre nom.",

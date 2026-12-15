@@ -706,7 +706,6 @@
 	"firstRun.githubTitle": "GitHub CLI",
 	"firstRun.install": "Yükle",
 	"firstRun.agentsBodyNone": "Devam etmek için en az bir harness yükleyin ve oturum açın.",
-	"firstRun.defaultAgentDetail": "Yeni projeler varsayılan ajanınla çalışır. Her proje bunu daha sonra değiştirebilir.",
 	"firstRun.defaultAgent": "Varsayılan ajan",
 	"firstRun.toolsGithubHeading": "Araçlar",
 	"firstRun.toolsGithubHint": "Ajanların sizin adınıza dal göndermesini ve pull request açmasını sağlar.",

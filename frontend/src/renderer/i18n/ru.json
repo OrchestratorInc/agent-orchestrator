@@ -724,7 +724,6 @@
 	"firstRun.githubTitle": "GitHub CLI",
 	"firstRun.install": "Установить",
 	"firstRun.agentsBodyNone": "Чтобы продолжить, установите хотя бы одного агента и войдите в него.",
-	"firstRun.defaultAgentDetail": "Новые проекты работают на агенте по умолчанию. В каждом проекте это можно изменить позже.",
 	"firstRun.defaultAgent": "Агент по умолчанию",
 	"firstRun.toolsGithubHeading": "Инструменты",
 	"firstRun.toolsGithubHint": "Позволяет агентам от вашего имени отправлять ветки и открывать pull request.",

@@ -1459,22 +1459,20 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 							<ul className={cn(ROW_LIST, "shrink-0")}>{[...listed, ...rest].map(agentRow)}</ul>
 						</MoreHarnessesDialog>
 					</RowGroup>
-					{defaultAgent.agent ? (
-						<ul className={ROW_LIST}>
+					<ul className={ROW_LIST}>
+						{defaultAgent.agent ? (
 							<CheckRow
 								icon={<Code2 className="size-icon-sm text-muted-foreground" />}
 								label={<span id="onboarding-default-agent">{t("firstRun.defaultAgent")}</span>}
-								detail={t("firstRun.defaultAgentDetail")}
-								wrap
 								trailing={<AgentPicker value={defaultAgent.agent} options={defaultAgent.ranked} labelFor={defaultAgent.labelFor} labelledBy="onboarding-default-agent" onChange={onChooseAgent} />}
 							/>
-						</ul>
-					) : null}
-					{/* Projects an import adds start on the default agent, so it is saved first. */}
-					<ImportChatsRow onImport={() => {
-						saveDefaultAgent();
-						onImport();
-					}} />
+						) : null}
+						{/* Projects an import adds start on the default agent, so it is saved first. */}
+						<ImportChatsRow onImport={() => {
+							saveDefaultAgent();
+							onImport();
+						}} />
+					</ul>
 				</div>
 			)}
 			{workflow ? (
@@ -1614,30 +1612,28 @@ export function ImportChatsRow({ onImport }: { onImport: () => void }) {
 	const summary = found ? `${t("sessionImport.chats", { count: chats.length })} · ${who}` : t("firstRun.importAnyAgent");
 	const marks = found ? agents.slice(0, MAX_IMPORT_MARKS) : ["claude-code", "codex"];
 	return (
-		<ul className={ROW_LIST} data-testid="onboarding-import-chats">
-			<li>
-				{/* The same shape as the Tools page's "N more harnesses" row: the
-				    agents' marks, one line, the whole row opens the picker. */}
-				<Pressable
-					className="flex w-full items-center gap-3 px-4 py-3 text-start transition-colors duration-fast hover:bg-muted/60 focus-visible:bg-muted/60"
-					aria-haspopup="dialog"
-					onClick={onImport}
-				>
-					<span className="flex shrink-0 items-center gap-1" aria-hidden="true">
-						{marks.map((id) => (
-							<AgentAvatar key={id} provider={id} className="size-icon-md" decorative />
-						))}
-					</span>
-					<span className="min-w-0 flex-1">
-						<span className="block truncate text-sm text-foreground">{t("sessionImport.offerTitle")}</span>
-						<span className="block truncate text-xs text-muted-foreground">{summary}</span>
-					</span>
-					<span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-						{t("sessionImport.importShort")}
-						<ChevronRight className="size-icon-sm" aria-hidden="true" />
-					</span>
-				</Pressable>
-			</li>
-		</ul>
+		<li className="[&+&]:border-t [&+&]:border-border" data-testid="onboarding-import-chats">
+			{/* The same shape as the Tools page's "N more harnesses" row: the
+			    agents' marks, one line, the whole row opens the picker. */}
+			<Pressable
+				className="flex w-full items-center gap-3 px-4 py-3 text-start transition-colors duration-fast hover:bg-muted/60 focus-visible:bg-muted/60"
+				aria-haspopup="dialog"
+				onClick={onImport}
+			>
+				<span className="flex shrink-0 items-center gap-1" aria-hidden="true">
+					{marks.map((id) => (
+						<AgentAvatar key={id} provider={id} className="size-icon-md" decorative />
+					))}
+				</span>
+				<span className="min-w-0 flex-1">
+					<span className="block truncate text-sm text-foreground">{t("sessionImport.offerTitle")}</span>
+					<span className="block truncate text-xs text-muted-foreground">{summary}</span>
+				</span>
+				<span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+					{t("sessionImport.importShort")}
+					<ChevronRight className="size-icon-sm" aria-hidden="true" />
+				</span>
+			</Pressable>
+		</li>
 	);
 }
