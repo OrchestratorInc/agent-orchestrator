@@ -8226,9 +8226,9 @@ func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
 		"Write deliverables that are not part of a pull request to `" + dir + "`, never into the git workspace, even temporarily or under `docs/` or `notes/`. " +
 		"Keep the finished deliverable and its dependencies there. Only a session with a registered deliverable may also store a diagnostic needed for a failure attachment. " +
 		"Other working material goes in the system temp directory unless the user asked for it: frames and partial renders, drafts, downloaded inputs, caches, build output, logs, and the scripts that generate the deliverable.\n\n" +
-		"Do not register plans, status notes or test evidence unless the user requests them as deliverables. " +
+		"Do not register plans, status notes or test evidence unless the user explicitly requests them as deliverables. " +
 		"Prefer one consolidated file for user review. Keep routine summaries, final answers, and validation results in chat." + inThread + "\n\n" +
-		"Run `ao artifact add <path>` once per finished user-facing deliverable. Register and attach only the entry file. For cloud HTML, embed assets so the downloaded file works offline. For hosted pages with supporting files, preserve relative links and leave them unregistered unless separately requested. " +
+		"Run `ao artifact add <path>` once per finished deliverable the user explicitly requests. Register and attach only the entry file. For cloud HTML, embed assets so the downloaded file works offline. For hosted pages with supporting files, preserve relative links and leave them unregistered unless separately requested. " +
 		"Only registered files appear once you register a deliverable, and neither `ao report --artifact` nor a kept render registers one. " +
 		"A later round on the same thread or topic is a revision, not a new deliverable, even when it covers a new detail. Edit or overwrite the existing file, and to retitle it, rename it with `mv` to an unused name. " +
 		comparisons + reviewVisuals + " Details: the `commands/artifact.md` guide.\n\n" +

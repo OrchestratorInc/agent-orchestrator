@@ -19,7 +19,7 @@ listed as one artifact.
 
 ## What belongs in the artifact directory
 
-- A finished deliverable the user asked for or will open directly: a document,
+- A finished deliverable the user explicitly requests: a document,
   page, dashboard, image, video, dataset, or export.
 - Files a deliverable needs to work, such as images a page links to. Keep the
   relative links between them intact. Register and attach only the entry file

@@ -7996,7 +7996,7 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 		t.Fatalf("system prompt missing artifact dir %q:\n%s", wantDir, sp)
 	}
 	for _, want := range []string{
-		"Do not register plans, status notes or test evidence",
+		"Do not register plans, status notes or test evidence unless the user explicitly requests them as deliverables",
 		"Other working material goes in the system temp directory unless the user asked for it",
 		"the scripts that generate the deliverable",
 		"Register and attach only the entry file",
@@ -8057,8 +8057,10 @@ func TestSystemPrompt_OrchestratorGetsArtifactGuidance(t *testing.T) {
 		wantDir := filepath.ToSlash(filepath.Join(m.dataDir, "artifacts", "mer-orchestrator-2"))
 		for _, want := range []string{
 			"## Session Artifacts", wantDir, "Run `ao artifact add <path>`",
-			"When the only deliverables are finished files the user will open or keep outside a PR or MR, spawn the worker with `--output artifact`. Otherwise omit the flag. For a PR or MR plus a separate file, have the ordinary worker register the file separately.",
-			"register evidence only when the user explicitly requests it as a deliverable",
+			"When the only deliverables are finished files the user explicitly requests outside a PR or MR, spawn the worker with `--output artifact`. Otherwise omit the flag. For a PR or MR plus a separate file, have the ordinary worker register the file separately.",
+			"register only the entry file of each finished deliverable the user explicitly requests",
+			"Do not ask them to register supporting files, intermediate outputs, evidence or notes for other agents unless the user explicitly requests them as separate deliverables",
+			"pass the path directly to that worker if it can access the directory",
 			"Link the worker's original deliverable when it exists locally",
 			"name the cloud session and file",
 		} {

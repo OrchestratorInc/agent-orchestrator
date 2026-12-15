@@ -317,7 +317,7 @@ func TestEmbeddedReportGuidanceDistinguishesDeliverablesFromDiagnostics(t *testi
 	guidance := strings.Join(strings.Fields(string(body)), " ")
 	for _, want := range []string{
 		"working material, not deliverables",
-		"Register evidence only when the user requests it as a deliverable",
+		"Register evidence only when the user explicitly requests it as a deliverable",
 		"needed to explain an actionable failure and the session already has a registered deliverable",
 		"attach it with `--artifact` without registering it",
 		"not external publishing authorization",

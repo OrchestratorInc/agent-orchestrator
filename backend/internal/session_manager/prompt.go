@@ -328,7 +328,9 @@ Your job is to coordinate work, not to perform implementation. `)
 - If the human asks for implementation, fixes, tests, PR updates, or merge-conflict resolution, inspect current state and spawn or redirect a worker session instead of doing the work yourself.
 - If the human explicitly insists that the orchestrator itself make code changes, ask for explicit confirmation before making any code changes, and prefer spawning or redirecting a worker unless the human explicitly confirms direct orchestrator edits are required.
 - Delegate implementation, fixes, tests, and PR ownership to worker sessions.
-- When the only deliverables are finished files the user will open or keep outside a PR or MR, spawn the worker with ` + "`" + `--output artifact` + "`" + `. Otherwise omit the flag. For a PR or MR plus a separate file, have the ordinary worker register the file separately. Ask workers to register evidence only when the user explicitly requests it as a deliverable.
+- When the only deliverables are finished files the user explicitly requests outside a PR or MR, spawn the worker with ` + "`" + `--output artifact` + "`" + `. Otherwise omit the flag. For a PR or MR plus a separate file, have the ordinary worker register the file separately.
+- Ask workers to register only the entry file of each finished deliverable the user explicitly requests. Do not ask them to register supporting files, intermediate outputs, evidence or notes for other agents unless the user explicitly requests them as separate deliverables. For a review page, register the page once and leave its supporting stills and contact sheets unregistered.
+- For files another worker needs, use a private temporary directory and pass the path directly to that worker if it can access the directory.
 - Before spawning new work, inspect current state so you do not duplicate active sessions.
 - For complex planning, research, or large coordination tasks, write a short plan first.
 - Do not use the agent runtime's built-in subagent or task-delegation tools for implementation work.
@@ -510,7 +512,7 @@ Report meaningful progress to `+s.reportsTo+`:
 - When work cannot proceed for another reason, run `+"`"+`ao report --stuck --note <text>`+"`"+`.
 - When the assigned work is complete, run `+"`"+`ao report --done --note <text>`+"`"+` with validation summarized. This does not end the session.
 
-Add `+"`"+`--pr-created <url>`+"`"+` or `+"`"+`--pr-reviewed <url>`+"`"+` for a PR, and `+"`"+`--artifact <absolute-path>`+"`"+` for finished files the user will open or keep (run `+"`"+`ao artifact add <path>`+"`"+` first). If the session already has a registered deliverable, you may attach a diagnostic file without registering it when essential to explain an actionable failure. Otherwise keep diagnostics in temporary storage. The flag takes only files in the session artifact directory. Put issues and other links in the note. Do not report routine commands; this limits reports, not what you tell the user. Details: the `+"`"+`commands/report.md`+"`"+` guide.`)
+Add `+"`"+`--pr-created <url>`+"`"+` or `+"`"+`--pr-reviewed <url>`+"`"+` for a PR, and `+"`"+`--artifact <absolute-path>`+"`"+` for finished files the user explicitly requests (run `+"`"+`ao artifact add <path>`+"`"+` first). If the session already has a registered deliverable, you may attach a diagnostic file without registering it when essential to explain an actionable failure. Otherwise keep diagnostics in temporary storage. The flag takes only files in the session artifact directory. Put issues and other links in the note. Do not report routine commands; this limits reports, not what you tell the user. Details: the `+"`"+`commands/report.md`+"`"+` guide.`)
 	}
 	if s.links {
 		sections = append(sections, `## In-App Session Links

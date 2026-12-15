@@ -27,7 +27,7 @@ Use reports for meaningful transitions, decisions, blockers, required input,
 outputs, and terminal judgment. Do not file a report for routine commands. Outputs do not
 imply completion, and `--done` does not terminate the session.
 
-Attach a finished user-facing deliverable as soon as it is ready:
+Attach each finished deliverable the user explicitly requests as soon as it is ready:
 use `--artifact <absolute-path>` on the report for the milestone that produced it,
 one flag per deliverable, not its supporting files. Examples include a requested
 document, a rendered dashboard, or another output the user
@@ -42,7 +42,7 @@ page in the thread, use `ao render`.
 
 Routine test logs, command output, scratch notes, and intermediate diagnostics
 are working material, not deliverables. Register evidence only when the
-user requests it as a deliverable. Otherwise, leave diagnostics unattached
+user explicitly requests it as a deliverable. Otherwise, leave diagnostics unattached
 unless a file is needed to explain an actionable failure and the session
 already has a registered deliverable. In that case, place just that file in
 the session artifact directory and attach it with `--artifact` without
