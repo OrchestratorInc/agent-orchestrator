@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
@@ -11,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 const (
@@ -120,7 +122,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		}
 	}
 
-	prompt, err := kiroInlinePrompt(cfg.SystemPrompt, cfg.SystemPromptFile)
+	prompt, err := kiroInlinePrompt(ctx, cfg.SystemPrompt, cfg.SystemPromptFile)
 	if err != nil {
 		return errors.Errorf("kiro.GetAgentHooks: %w", err)
 	}
@@ -165,7 +167,7 @@ func PrepareACPAgent(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
 			systemPrompt = ""
 		}
 	}
-	prompt, err := kiroInlinePrompt(systemPrompt, promptFile)
+	prompt, err := kiroInlinePrompt(ctx, systemPrompt, promptFile)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return errors.Errorf("kiro: prepare ACP agent: %w", err)
 	}
@@ -288,10 +290,11 @@ func readKiroHooks(hooksPath string) (topLevel, rawHooks map[string]json.RawMess
 	return topLevel, rawHooks, nil
 }
 
-// Kiro's V3 engine rejects absolute prompt URIs and confines relative paths
-// to the workspace. Load AO's saved instructions here for callers that only
-// have the file, and pass text to Kiro on both engines.
-func kiroInlinePrompt(prompt, promptFile string) (string, error) {
+// Kiro's V3 engine rejects absolute prompt URIs and confines relative paths to the workspace.
+func kiroInlinePrompt(ctx context.Context, prompt, promptFile string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if strings.TrimSpace(prompt) == "" {
 		if path := strings.TrimSpace(promptFile); path != "" {
 			data, err := os.ReadFile(path) //nolint:gosec // AO-owned system prompt from the workspace hook config
@@ -308,15 +311,41 @@ func kiroInlinePrompt(prompt, promptFile string) (string, error) {
 }
 
 func installKiroAgent(ctx context.Context, path string, topLevel, rawHooks map[string]json.RawMessage, prompt string, cfg ports.AgentConfig) error {
-	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(path), kiroAgentFileName); err != nil {
+	dir := filepath.Dir(path)
+	if err := hookutil.EnsureWorkspaceGitignore(dir, kiroAgentFileName); err != nil {
 		return errors.Errorf("gitignore: %w", err)
 	}
-	if strings.TrimSpace(prompt) != "" {
-		if err := hookutil.RequireWorkspaceFileIgnored(ctx, path); err != nil {
-			return err
+	if strings.TrimSpace(prompt) != "" && isGitWorktree(dir) {
+		cmd := process.CommandContext(ctx, "git", "check-ignore", "--quiet", "--", kiroAgentFileName)
+		cmd.Dir = dir
+		if output, err := cmd.CombinedOutput(); err != nil {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+				return errors.Errorf("%s must be untracked and ignored by Git before writing standing instructions", path)
+			}
+			return errors.Errorf("check Git exclusion for %s: %w: %s", path, err, strings.TrimSpace(string(output)))
 		}
 	}
 	return writeKiroHooks(path, topLevel, rawHooks, prompt, cfg)
+}
+
+func isGitWorktree(dir string) bool {
+	for current := filepath.Clean(dir); ; current = filepath.Dir(current) {
+		if info, err := os.Lstat(filepath.Join(current, ".git")); err == nil {
+			if info.IsDir() {
+				return true
+			}
+			data, err := os.ReadFile(filepath.Join(current, ".git"))
+			if err != nil {
+				return false
+			}
+			text, found := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
+			return found && strings.TrimSpace(text) != ""
+		}
+		if filepath.Dir(current) == current {
+			return false
+		}
+	}
 }
 
 // writeKiroHooks folds rawHooks back into topLevel and writes the file. An

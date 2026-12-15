@@ -5,17 +5,14 @@ package hookutil
 
 import (
 	"bytes"
-	"context"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 )
 
@@ -154,24 +151,6 @@ func EnsureWorkspaceGitignore(dir string, names ...string) error {
 	}
 	if err := AtomicWriteFile(path, []byte(b.String()), 0o600); err != nil {
 		return errors.Errorf("write %s: %w", path, err)
-	}
-	return nil
-}
-
-// RequireWorkspaceFileIgnored checks that Git will skip the file during staging.
-func RequireWorkspaceFileIgnored(ctx context.Context, path string) error {
-	dir := filepath.Dir(path)
-	if _, _, ok := gitRepository(dir); !ok {
-		return nil
-	}
-	cmd := process.CommandContext(ctx, "git", "check-ignore", "--quiet", "--", filepath.Base(path))
-	cmd.Dir = dir
-	if output, err := cmd.CombinedOutput(); err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-			return errors.Errorf("%s must be untracked and ignored by Git before writing standing instructions", path)
-		}
-		return errors.Errorf("check Git exclusion for %s: %w: %s", path, err, strings.TrimSpace(string(output)))
 	}
 	return nil
 }
@@ -368,7 +347,11 @@ func excludeFromGit(dir string, names []string) error {
 // aoOwnedPath reports whether a workspace path can only be AO's: it passes
 // through AO's using-ao skill or names an AO marker or AO-prefixed file.
 func aoOwnedPath(rel string) bool {
-	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+	slash := filepath.ToSlash(rel)
+	if slash == ".kiro/agents/ao.json" {
+		return true
+	}
+	for _, part := range strings.Split(slash, "/") {
 		lower := strings.ToLower(part)
 		if lower == "using-ao" || strings.Contains(lower, "ao-managed") ||
 			strings.HasPrefix(strings.TrimPrefix(lower, "."), "ao-") || strings.HasPrefix(strings.TrimPrefix(lower, "."), "ao_") {

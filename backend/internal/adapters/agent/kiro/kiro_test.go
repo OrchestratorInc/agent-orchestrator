@@ -640,14 +640,17 @@ func TestGetAgentHooksWritesStandingInstructionsOnlyToIgnoredProfiles(t *testing
 		tracked, allowed bool
 	}{
 		{name: "ignored by project", ignore: "/ao.json\n", allowed: true},
-		{name: "visible to Git", ignore: "/other.json\n"},
+		{name: "excluded via repository fallback", ignore: "/other.json\n", allowed: true},
+		{name: "visible to Git", ignore: "!/ao.json\n"},
 		{name: "tracked despite ignore", ignore: "/ao.json\n", tracked: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+			t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 			workspace := t.TempDir()
-			runGit := func(args ...string) []byte {
+			runGit := func(ctx context.Context, args ...string) []byte {
 				t.Helper()
-				cmd := exec.CommandContext(t.Context(), git, args...)
+				cmd := exec.CommandContext(ctx, git, args...)
 				cmd.Dir = workspace
 				output, err := cmd.CombinedOutput()
 				if err != nil {
@@ -655,7 +658,7 @@ func TestGetAgentHooksWritesStandingInstructionsOnlyToIgnoredProfiles(t *testing
 				}
 				return output
 			}
-			runGit("init", "--quiet")
+			runGit(t.Context(), "init", "--quiet")
 			profile := kiroAgentPath(workspace)
 			if err := os.MkdirAll(filepath.Dir(profile), 0o700); err != nil {
 				t.Fatal(err)
@@ -668,7 +671,7 @@ func TestGetAgentHooksWritesStandingInstructionsOnlyToIgnoredProfiles(t *testing
 				t.Fatal(err)
 			}
 			if test.tracked {
-				runGit("add", "--force", "--", ".kiro/agents/ao.json")
+				runGit(t.Context(), "add", "--force", "--", ".kiro/agents/ao.json")
 			}
 			err := New().GetAgentHooks(t.Context(), ports.WorkspaceHookConfig{
 				WorkspacePath: workspace, SystemPrompt: "fixture standing instructions",
@@ -685,7 +688,7 @@ func TestGetAgentHooksWritesStandingInstructionsOnlyToIgnoredProfiles(t *testing
 				t.Fatal(err)
 			}
 			if test.allowed {
-				if status := runGit("status", "--porcelain", "--untracked-files=all", "--", ".kiro/agents/ao.json"); len(status) != 0 {
+				if status := runGit(t.Context(), "status", "--porcelain", "--untracked-files=all", "--", ".kiro/agents/ao.json"); len(status) != 0 {
 					t.Fatalf("prepared profile appears in Git status: %s", status)
 				}
 			} else if string(data) != original {
@@ -914,7 +917,6 @@ func TestGetRestoreCommandReappliesSystemPromptAgent(t *testing.T) {
 	plugin := &Plugin{resolvedBinary: "kiro-cli"}
 	workspace := t.TempDir()
 	promptFile := kiroPromptFile(t, "restore AO rules")
-	// Simulate a workspace last prepared by an AO build that wrote absolute URIs.
 	path := kiroAgentPath(workspace)
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		t.Fatal(err)
@@ -932,7 +934,7 @@ func TestGetRestoreCommandReappliesSystemPromptAgent(t *testing.T) {
 		Config:           ports.AgentConfig{Model: "project-model"},
 		DataDir:          t.TempDir(),
 		SessionID:        "sess-1",
-		SystemPrompt:     "  ", // A file-only restore has no inline prompt.
+		SystemPrompt:     "  ",
 		SystemPromptFile: promptFile,
 		WorkspacePath:    workspace,
 	}); err != nil {
