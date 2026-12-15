@@ -60,11 +60,16 @@ func deepseekLocalAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, 
 		return ports.AgentAuthStatusUnknown, false, err
 	}
 	status, ok, err := deepseekStoredAuthStatus(ctx)
-	if err == nil && ok && status.HasCredential() {
+	// An account grant is only Configured; a DEEPSEEK_API_KEY in the
+	// environment is the stronger evidence, so it is checked before settling.
+	if err == nil && ok && status == ports.AgentAuthStatusAuthorized {
 		return status, true, nil
 	}
 	if authprobe.CredentialEnvironment(ctx, domain.AgentAccountMethodAPIKey, deepseekCredentialKey) != "" {
 		return ports.AgentAuthStatusAuthorized, true, nil
+	}
+	if err == nil && ok && status.HasCredential() {
+		return status, true, nil
 	}
 	return status, ok, err
 }

@@ -489,3 +489,21 @@ func TestErrorOriginStack(t *testing.T) {
 	}
 	errorstest.RequireOriginStack(t, err, "adapters/agent/deepseekharness")
 }
+
+func TestAuthStatusEnvironmentKeyOutranksAccountGrant(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".credentials.yaml")
+	store := "version: 1\nrecords:\n  deepseek-account-platform/default:\n    kind: grant\n    payload:\n      version: 1\n      token: tok-account\n      issuer: https://platform.deepseek.com\n"
+	if err := os.WriteFile(path, []byte(store), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(credentialsPathEnv, path)
+	t.Setenv(deepseekCredentialKey, "")
+	p := &Plugin{resolvedBinary: "dsh"}
+	if status, err := p.AuthStatus(context.Background()); err != nil || status != ports.AgentAuthStatusConfigured {
+		t.Fatalf("grant only: status = %q, err = %v, want configured", status, err)
+	}
+	t.Setenv(deepseekCredentialKey, "sk-env")
+	if status, err := p.AuthStatus(context.Background()); err != nil || status != ports.AgentAuthStatusAuthorized {
+		t.Fatalf("grant and env key: status = %q, err = %v, want authorized", status, err)
+	}
+}
