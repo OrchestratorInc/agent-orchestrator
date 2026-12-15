@@ -2643,6 +2643,7 @@
 	"settings.cloudSkills.skip.elsewhere": "{{folder}}: a skill of this name was added in Cloud or by another computer. Remove it here to upload this one.",
 	"settings.cloudSkills.skip.folder": "{{folder}}: rename the folder to letters, digits, spaces, dots, dashes and underscores.",
 	"settings.cloudSkills.skip.unreadable": "{{folder}}: its SKILL.md or files could not be read. Its Cloud copy is kept.",
+	"settings.cloudSkills.skip.unreadableBecause": "{{folder}}: {{reason}}. Its Cloud copy is kept.",
 	"settings.cloudSkills.skip.full": "{{folder}}: your Cloud skills are full. Remove a skill to make room.",
 	"settings.cloudSkills.skip.refused": "{{folder}}: Orchestrator Cloud did not take it.",
 	"settings.sessionRetention.label": "Delete archived sessions",

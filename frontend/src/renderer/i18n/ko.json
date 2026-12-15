@@ -3827,6 +3827,7 @@
 	"settings.cloudSkills.skip.elsewhere": "{{folder}}: 같은 이름의 스킬이 Cloud나 다른 컴퓨터에서 추가되었습니다. 여기서 삭제하면 이 스킬을 업로드할 수 있습니다.",
 	"settings.cloudSkills.skip.folder": "{{folder}}: 폴더 이름을 영문자, 숫자, 공백, 점, 대시, 밑줄로 바꾸세요.",
 	"settings.cloudSkills.skip.unreadable": "{{folder}}: SKILL.md나 파일을 읽을 수 없습니다. Cloud 사본은 유지됩니다.",
+	"settings.cloudSkills.skip.unreadableBecause": "{{folder}}: {{reason}}. Cloud 사본은 유지됩니다.",
 	"settings.cloudSkills.skip.full": "{{folder}}: Cloud 스킬 공간이 가득 찼습니다. 스킬을 삭제해 공간을 확보하세요.",
 	"settings.cloudSkills.skip.refused": "{{folder}}: Orchestrator Cloud가 받지 않았습니다.",
 	"settings.sessionRetention.label": "보관한 세션 삭제",

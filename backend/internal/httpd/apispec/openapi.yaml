@@ -12724,6 +12724,55 @@ paths:
         with
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/artifact-snapshots/{snapshotId}/share-record:
+    post:
+      operationId: recordArtifactSnapshotShare
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: The snapshot's ID, from prepareArtifactSnapshot.
+        in: path
+        name: snapshotId
+        required: true
+        schema:
+          description: The snapshot's ID, from prepareArtifactSnapshot.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordSnapshotShareRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Record that a snapshot was published as a share link, as the desktop
+        records its own publish
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/artifact-snapshots/{snapshotId}/uploads:
     post:
       operationId: uploadArtifactSnapshot
@@ -23063,6 +23112,162 @@ paths:
       summary: Choose whether idle open sessions move to newly installed harness releases
       tags:
       - settings
+  /api/v1/share-links:
+    get:
+      operationId: listShareLinkRecords
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShareLinksResponse'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List which share link each artifact file was published to
+      tags:
+      - sessions
+    put:
+      operationId: setShareLinkRecord
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetShareLinkRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Record the share link one artifact file was published to
+      tags:
+      - sessions
+  /api/v1/share-links/{shareId}:
+    delete:
+      operationId: forgetShareLinkRecords
+      parameters:
+      - description: The share link's ID.
+        in: path
+        name: shareId
+        required: true
+        schema:
+          description: The share link's ID.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Drop every record of a share link after it is unpublished
+      tags:
+      - sessions
+  /api/v1/share-links/access:
+    post:
+      operationId: setShareLinkRecordAccess
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShareLinkAccessRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Record who a share link opens for now
+      tags:
+      - sessions
+  /api/v1/share-links/adopt:
+    post:
+      operationId: adoptShareLinkRecord
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdoptShareLinkRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Move a file's share link record to another key, unless that key has
+        one
+      tags:
+      - sessions
+  /api/v1/share-links/sync:
+    post:
+      operationId: syncShareLinkRecords
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SyncShareLinksRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Bring share link records up to date with the person's list of links
+      tags:
+      - sessions
   /api/v1/shell-terminals:
     get:
       operationId: listShellTerminals
@@ -24403,6 +24608,16 @@ components:
           $ref: '#/components/schemas/WorkspaceRepoSetup'
       required:
       - path
+      type: object
+    AdoptShareLinkRequest:
+      properties:
+        from:
+          type: string
+        to:
+          type: string
+      required:
+      - to
+      - from
       type: object
     AgentAccountActivity:
       properties:
@@ -35359,6 +35574,32 @@ components:
         releasedKey:
           type: string
       type: object
+    RecordSnapshotShareRequest:
+      properties:
+        access:
+          enum:
+          - anyone
+          - restricted
+          type: string
+        artifactId:
+          description: The artifact's ID, so the record follows the file through a
+            rename.
+          type: string
+        baseUrl:
+          description: The control plane the link is on.
+          type: string
+        pageFiles:
+          description: 'The link serves the page''s files: record each file''s version.'
+          type: boolean
+        shareId:
+          type: string
+        url:
+          type: string
+      required:
+      - baseUrl
+      - shareId
+      - url
+      type: object
     RegisterArtifactsRequest:
       properties:
         paths:
@@ -38542,6 +38783,18 @@ components:
           - autohand
           type: string
       type: object
+    SetShareLinkRequest:
+      properties:
+        from:
+          type: string
+        key:
+          type: string
+        record:
+          $ref: '#/components/schemas/ShareLinkRecord'
+      required:
+      - key
+      - record
+      type: object
     SetTurnAutoResumeRequest:
       properties:
         enabled:
@@ -38665,6 +38918,77 @@ components:
       - cloudEnabled
       - cloudControlPlaneUrl
       - trackerIntakeEnabled
+      type: object
+    ShareLinkAccessRequest:
+      properties:
+        access:
+          enum:
+          - anyone
+          - restricted
+          type: string
+        shareId:
+          type: string
+      required:
+      - shareId
+      - access
+      type: object
+    ShareLinkRecord:
+      properties:
+        access:
+          description: Who the link opens for, as last known.
+          enum:
+          - anyone
+          - restricted
+          type: string
+        fingerprint:
+          description: 'The file''s version when published: a local file''s "<size>:<modification
+            time in ms>", a cloud file''s SHA-256.'
+          type: string
+        pageFiles:
+          additionalProperties:
+            type: string
+          description: For an HTML page, each file it used and its version then; empty
+            for one that was missing.
+          type: object
+        shareId:
+          type: string
+        url:
+          description: The link's address while it is active.
+          type: string
+      required:
+      - shareId
+      type: object
+    ShareLinkState:
+      properties:
+        access:
+          enum:
+          - anyone
+          - restricted
+          type: string
+        shareId:
+          type: string
+        url:
+          type: string
+      required:
+      - shareId
+      - url
+      type: object
+    ShareLinksResponse:
+      properties:
+        generation:
+          minimum: 0
+          type: integer
+        records:
+          additionalProperties:
+            $ref: '#/components/schemas/ShareLinkRecord'
+          description: Keyed by the JSON array [control plane URL, session, path]
+            or [control plane URL, session, "", artifact ID].
+          type:
+          - object
+          - "null"
+      required:
+      - records
+      - generation
       type: object
     ShellTerminalEnvelope:
       properties:
@@ -39724,6 +40048,26 @@ components:
           type: string
       required:
       - path
+      type: object
+    SyncShareLinksRequest:
+      properties:
+        baseUrl:
+          type: string
+        links:
+          description: The person's active links; a recorded link not listed is no
+            longer active.
+          items:
+            $ref: '#/components/schemas/ShareLinkState'
+          type: array
+        since:
+          description: 'The generation read before the list was requested: a link
+            written after it is left as written.'
+          minimum: 0
+          type: integer
+      required:
+      - baseUrl
+      - links
+      - since
       type: object
     SystemMemoryResponse:
       properties:
