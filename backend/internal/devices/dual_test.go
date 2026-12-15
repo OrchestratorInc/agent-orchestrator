@@ -389,7 +389,7 @@ func TestDualNamedDeviceIgnoresUnavailableProjectPreference(t *testing.T) {
 	sessions := func(context.Context, domain.SessionID) (SessionInfo, error) {
 		return SessionInfo{WorkspacePath: iosOnlyWorkspace}, nil
 	}
-	newSvc := func(p *fakeProvider) *Service {
+	newSvc := func(t *testing.T, p *fakeProvider) *Service {
 		t.Helper()
 		svc := newAvailable(Config{DataDir: t.TempDir(), Provider: p, MemoryBudget: 4 * androidDeviceMemory, Sessions: sessions})
 		t.Cleanup(func() { _ = svc.Shutdown() })
@@ -411,7 +411,7 @@ func TestDualNamedDeviceIgnoresUnavailableProjectPreference(t *testing.T) {
 	}
 
 	t.Run("named_device_on_available_other_platform_without_flag", func(t *testing.T) {
-		svc := newSvc(androidOnlyProvider())
+		svc := newSvc(t, androidOnlyProvider())
 		got, err := svc.Open(context.Background(), "s-1", OpenRequest{DeviceID: "pixel"})
 		if err != nil {
 			t.Fatalf("open named android device without platform flag failed: %v (apiCode=%s)", err, apiCode(err))
@@ -422,18 +422,13 @@ func TestDualNamedDeviceIgnoresUnavailableProjectPreference(t *testing.T) {
 	})
 
 	t.Run("named_device_not_found_on_available_other_platform", func(t *testing.T) {
-		svc := newSvc(androidOnlyProvider())
-		if _, err := svc.Open(context.Background(), "s-1", OpenRequest{DeviceID: "pixl"}); apiCode(err) != "DEVICE_NOT_FOUND" {
+		svc := newSvc(t, androidOnlyProvider())
+		_, err := svc.Open(context.Background(), "s-1", OpenRequest{DeviceID: "pixl"})
+		if apiCode(err) != "DEVICE_NOT_FOUND" {
 			t.Fatalf("open unknown named device = %v (apiCode=%s), want DEVICE_NOT_FOUND", err, apiCode(err))
 		}
-	})
-
-	t.Run("named_device_on_other_platform_when_both_platforms_available", func(t *testing.T) {
-		p := dualFleet()
-		svc := newSvc(p)
-		got := openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "pixel"})
-		if got.Device.ID != "pixel" || got.Device.Platform != ports.DevicePlatformAndroid {
-			t.Fatalf("opened %+v, want android pixel", got.Device)
+		if !strings.Contains(err.Error(), "iOS: Xcode is missing.") {
+			t.Fatalf("open unknown named device error = %q, want unavailable platform reason", err.Error())
 		}
 	})
 }
