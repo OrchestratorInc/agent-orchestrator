@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { botChatItems } from "../../lib/bot-chat";
+import { sessionReadKey, useSessionReadStore } from "../../stores/session-read-store";
 import type { BotChatStyle } from "../../stores/ui-store";
 import type { SideChatsState } from "../../lib/side-chats";
 import type { WorkspaceSession } from "../../types/workspace";
@@ -41,6 +42,12 @@ export type BotChatReaderProps = {
 export function BotChatReader({ style, bot, hostId, home, timelineStart, setupActive, hideStartup, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
+	const markRead = useSessionReadStore((state) => state.markRead);
+	useEffect(() => {
+		if (!bot.orchestrator) return;
+		const updated = Date.parse(home.updatedAt);
+		if (Number.isFinite(updated)) markRead(sessionReadKey(home), updated);
+	}, [bot.orchestrator, home, markRead]);
 	// What a bot's chat changes in a session chat, local or Cloud alike.
 	const chat = {
 		itemFilter: botChatItems,

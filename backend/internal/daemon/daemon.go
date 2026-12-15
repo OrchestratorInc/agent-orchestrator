@@ -1572,6 +1572,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Awake:              awakeSvc,
 		Projects:           projectSvc,
 		ArtifactVersions:   lcStack.ArtifactVersions,
+		ShareLinks:         sessionSvc.ShareLinks(),
 		HostID:             hostIdentity.HostID,
 		Endpoints:          bs,
 		HostUpdate:         hostupdate.New(cfg.Telemetry.AppVersion, cfg.DataDir, browserBroker),
