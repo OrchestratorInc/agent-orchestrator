@@ -14,7 +14,7 @@ import {
 } from "../hooks/useReviewerConversation";
 import { sessionReviewsQueryKey } from "./session-reviews";
 import { sessionUsageQueryRoot } from "../hooks/useSessionUsageSummaries";
-import { backgroundTasksQueryRoot } from "../hooks/useBackgroundTasks";
+import { backgroundTasksQueryRoot, type BackgroundTaskReading } from "../hooks/useBackgroundTasks";
 import { editorHandoffQueryKey, editorHandoffQueryRoot } from "../hooks/useEditorHandoff";
 import { shellTerminalsQueryKey, shellTerminalsQueryKeyForHost } from "../hooks/useShellTerminals";
 import { baseUrlForHost, connectedHosts, subscribeConnectedHosts } from "./host-clients";
@@ -92,6 +92,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 			const pendingConversationSessions = new Set<string>();
 			const pendingTurnSettingsSessions = new Set<string>();
+			const pendingTaskSessions = new Set<string>();
 			const pendingReviewerConversations = new Set<string>();
 			const pendingReviewSessions = new Set<string>();
 			const pendingInterfaceTransitionSessions = new Set<string>();
@@ -396,7 +397,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					if (backgroundMembershipInvalidationPending) {
 						invalidate(backgroundTasksQueryRoot);
 						backgroundMembershipInvalidationPending = false;
+					} else {
+						for (const id of pendingTaskSessions) invalidate([...backgroundTasksQueryRoot, id]);
 					}
+					pendingTaskSessions.clear();
 					if (shellTerminalsInvalidationPending) {
 						invalidate(shellTerminalsQueryKey);
 						shellTerminalsInvalidationPending = false;
@@ -549,6 +553,11 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 								  })
 								: undefined;
 						if (typeof decoded.sessionId === "string" && decoded.sessionId) prSummarySessions.push(decoded.sessionId);
+						// Tasks of a chat with no readable provider are read again when its session changes.
+						if (decoded.type === "session_updated" && typeof decoded.sessionId === "string" && decoded.sessionId
+							&& queryClient.getQueryData<BackgroundTaskReading>([...backgroundTasksQueryRoot, decoded.sessionId])?.availability === "unavailable") {
+							pendingTaskSessions.add(decoded.sessionId);
+						}
 						// A PR moved between sessions changes both of their summaries.
 						for (const sessionId of [payload?.fromSession, payload?.toSession]) {
 							if (typeof sessionId === "string" && sessionId) prSummarySessions.push(sessionId);
@@ -751,6 +760,15 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					for (const type of CDC_EVENT_TYPES) {
 						source.addEventListener(type, delivered);
 					}
+					source.addEventListener("background_tasks_changed", (event) => {
+						if (disposed || source !== connectedSource) return;
+						sawFrame();
+						let id: unknown;
+						try { id = JSON.parse((event as MessageEvent).data); } catch { return; }
+						if (typeof id !== "string" || !id) return;
+						pendingTaskSessions.add(id);
+						scheduleFlush();
+					});
 					source.addEventListener("cursor", sawFrame);
 					source.addEventListener("heartbeat", () => {
 						if (source !== connectedSource) return;

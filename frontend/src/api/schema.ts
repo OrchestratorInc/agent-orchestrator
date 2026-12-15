@@ -9011,6 +9011,7 @@ export interface components {
             observedAt?: null | string;
             sessionId: string;
             tasks: components["schemas"]["BackgroundTaskResponse"][];
+            watching?: boolean;
         };
         BotEnvelope: {
             bot: components["schemas"]["BotResponse"];

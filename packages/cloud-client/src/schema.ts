@@ -14349,7 +14349,7 @@ export interface operations {
     deleteSession: {
         parameters: {
             query?: {
-                /** @description Also delete the session's artifact files. A restored session comes back without them. */
+                /** @description Also delete the session's artifact files. A restored session comes back without them. A service key needs manage for this; operate ends the session only. */
                 deleteArtifacts?: boolean;
                 /** @description Deletes the session only as the copy a move to an AO daemon left: the move/export with this moveId. Refused (409 MOVE_COPY_IN_USE) when the session was restarted or has activity after that export. */
                 moveId?: string;
