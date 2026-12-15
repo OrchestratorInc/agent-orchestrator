@@ -3,6 +3,7 @@ import { useCallback, useState, type ReactNode } from "react";
 import { ActionSheetIOS, Alert, Modal, Platform, Pressable, Share, StyleSheet, Text, View } from "react-native";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { artifactMenuActions, looksBinary, type ArtifactMenuAction, type SessionArtifact } from "./artifacts";
+import { ArtifactSaveBusyError, canSaveArtifacts, saveArtifactToDevice } from "./artifactSave";
 import { userFacingError } from "./connectionError";
 import { haptics } from "./haptics";
 import { Feather, type FeatherIconName } from "./icons";
@@ -10,13 +11,16 @@ import { useApp } from "./store";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { space, type } from "./tokens";
+import { useToast } from "./useToast";
 
 const LABELS: Record<ArtifactMenuAction, string> = {
 	open: "Open",
 	"share-link": "Share link",
 	"copy-link": "Copy link",
+	publish: "Publish",
 	ask: "Ask the agent",
 	copy: "Copy contents",
+	download: "Download",
 	history: "Version history",
 	delete: "Delete artifact",
 };
@@ -25,8 +29,10 @@ const GLYPHS: Record<ArtifactMenuAction, FeatherIconName> = {
 	open: "eye",
 	"share-link": "share",
 	"copy-link": "link",
+	publish: "globe",
 	ask: "message-square-plus",
 	copy: "copy",
+	download: "download",
 	history: "clock",
 	delete: "trash-2",
 };
@@ -36,17 +42,25 @@ const AFTER_CLOSE_MS = 180;
 
 type OpenMenu = { artifact: SessionArtifact; actions: ArtifactMenuAction[]; run: (action: ArtifactMenuAction) => void };
 
+/** An action's words; a published file's link is managed rather than published. */
+function actionLabel(action: ArtifactMenuAction, artifact: SessionArtifact): string {
+	return action === "publish" && artifact.shareUrl ? "Manage link" : LABELS[action];
+}
+
 /**
- * Open, the public link, Copy, History and Delete for one session's artifacts, shared by the gallery's
+ * Open, the public link, Publish, Copy, Download, History and Delete for one session's artifacts, shared by the gallery's
  * long-press menu and the viewer's header menu. iOS shows a native action
  * sheet. Android shows `menu`, an in-app list like the worker row's options:
  * an Android alert holds at most three buttons. A published file's menu shows
  * its link under the name. Callers render `menu`.
  * `onDeleted` runs once the daemon or Orchestrator Cloud has removed the file.
+ * Download reports through `toast`, which callers show with a `ToastHost`.
  */
 export function useArtifactActions(sessionId: string, backend: ArtifactsBackend | null, onDeleted?: (artifact: SessionArtifact) => void) {
 	const { refresh } = useApp();
 	const [open, setOpen] = useState<OpenMenu | null>(null);
+	const toast = useToast();
+	const { show: showToast, hide: hideToast } = toast;
 
 	const copy = useCallback(async (artifact: SessionArtifact) => {
 		if (!backend) return;
@@ -60,6 +74,31 @@ export function useArtifactActions(sessionId: string, backend: ArtifactsBackend 
 			Alert.alert("Couldn't copy the artifact", userFacingError(cause));
 		}
 	}, [backend, sessionId]);
+
+	// As the desktop's Download: the file comes to the phone, then the system's save screen
+	// (Save to Files on iOS, Save as on Android) puts a copy where the person picks.
+	const download = useCallback(async (artifact: SessionArtifact) => {
+		if (!backend) return;
+		try {
+			const result = await saveArtifactToDevice(backend, sessionId, artifact, {
+				onSlowDownload: () => showToast(`Downloading ${artifact.name}…`),
+			});
+			if (result === "saved") {
+				haptics.success();
+				showToast(`Saved ${artifact.name}.`, { tone: "success" });
+			} else {
+				hideToast();
+			}
+		} catch (cause) {
+			hideToast();
+			if (cause instanceof ArtifactSaveBusyError) {
+				showToast(cause.message);
+				return;
+			}
+			haptics.error();
+			Alert.alert("Couldn't download the artifact", userFacingError(cause, "The file couldn't be saved."));
+		}
+	}, [backend, hideToast, sessionId, showToast]);
 
 	const copyLink = useCallback(async (url: string) => {
 		try {
@@ -103,18 +142,26 @@ export function useArtifactActions(sessionId: string, backend: ArtifactsBackend 
 		]);
 	}, [backend, onDeleted, refresh, sessionId]);
 
-	/** Opens the menu for `artifact`; Open runs `onOpen`, Ask the agent `onAsk`, Version history `onHistory`. */
-	const openMenu = useCallback((artifact: SessionArtifact, { inViewer = false, onOpen, onAsk, onHistory }: { inViewer?: boolean; onOpen?: () => void; onAsk?: () => void; onHistory?: () => void } = {}) => {
-		// On Cloud only the session's creator may delete its files.
-		const actions = artifactMenuActions(artifact, { inViewer }).filter((action) => action !== "delete" || backend?.canChange !== false);
+	/** Opens the menu for `artifact`; Open runs `onOpen`, Publish `onPublish`, Ask the agent `onAsk`, Version history `onHistory`. */
+	const openMenu = useCallback((artifact: SessionArtifact, { inViewer = false, onOpen, onPublish, onAsk, onHistory }: { inViewer?: boolean; onOpen?: () => void; onPublish?: () => void; onAsk?: () => void; onHistory?: () => void } = {}) => {
+		// On Cloud only the session's creator may delete its files or take a copy, as on the desktop.
+		// A build without the save module offers no Download, nor does a gallery restored
+		// before its machine's connection is back (no backend to download through yet).
+		const actions = artifactMenuActions(artifact, { inViewer, canPublish: Boolean(onPublish) }).filter((action) => {
+			if (action === "delete") return backend?.canChange !== false;
+			if (action === "download") return backend != null && backend.canChange !== false && canSaveArtifacts();
+			return true;
+		});
 		if (!actions.length) return;
 		haptics.select();
 		const run = (action: ArtifactMenuAction) => {
 			if (action === "open") onOpen?.();
 			else if (action === "share-link") { if (artifact.shareUrl) shareLink(artifact, artifact.shareUrl); }
 			else if (action === "copy-link") { if (artifact.shareUrl) void copyLink(artifact.shareUrl); }
+			else if (action === "publish") onPublish?.();
 			else if (action === "ask") onAsk?.();
 			else if (action === "copy") void copy(artifact);
+			else if (action === "download") void download(artifact);
 			else if (action === "history") onHistory?.();
 			else confirmDelete(artifact);
 		};
@@ -124,7 +171,7 @@ export function useArtifactActions(sessionId: string, backend: ArtifactsBackend 
 				{
 					title: artifact.name,
 					message: artifact.shareUrl,
-					options: [...actions.map((action) => LABELS[action]), "Cancel"],
+					options: [...actions.map((action) => actionLabel(action, artifact)), "Cancel"],
 					cancelButtonIndex: actions.length,
 					destructiveButtonIndex: destructiveButtonIndex >= 0 ? destructiveButtonIndex : undefined,
 				},
@@ -136,12 +183,12 @@ export function useArtifactActions(sessionId: string, backend: ArtifactsBackend 
 			return;
 		}
 		setOpen({ artifact, actions, run });
-	}, [confirmDelete, copy, copyLink, shareLink]);
+	}, [backend, confirmDelete, copy, copyLink, download, shareLink]);
 
 	const close = useCallback(() => setOpen(null), []);
 	const menu: ReactNode = open ? <ArtifactActionModal menu={open} onClose={close} /> : null;
 
-	return { copy, confirmDelete, openMenu, menu };
+	return { copy, confirmDelete, openMenu, menu, toast };
 }
 
 /** Android's artifact menu, styled like the worker row's options. */
@@ -167,13 +214,13 @@ function ArtifactActionModal({ menu, onClose }: { menu: OpenMenu; onClose(): voi
 								<Pressable
 									key={action}
 									accessibilityRole="button"
-									accessibilityLabel={LABELS[action]}
+									accessibilityLabel={actionLabel(action, menu.artifact)}
 									onPress={() => choose(action)}
 									android_ripple={{ color: destructive ? t.tintRed : t.accentTint }}
 									style={({ pressed }) => [styles.row, pressed && styles.pressed]}
 								>
 									<Feather name={GLYPHS[action]} size={18} color={destructive ? t.red : t.textSecondary} />
-									<Text style={[styles.rowText, destructive && styles.destructive]}>{LABELS[action]}</Text>
+									<Text style={[styles.rowText, destructive && styles.destructive]}>{actionLabel(action, menu.artifact)}</Text>
 								</Pressable>
 							);
 						})}

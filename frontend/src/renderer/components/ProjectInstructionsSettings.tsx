@@ -1,0 +1,221 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import type { components } from "../../api/schema";
+import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
+import { apiClient } from "../lib/api-client";
+import { apiErrorException } from "../lib/api-error-exception";
+import type { ProjectSettingsSaveState } from "./ProjectSettingsForm";
+import { SettingsSaveFooter } from "./settings/SettingsSaveFooter";
+import { Button } from "./ui/button";
+
+type Project = components["schemas"]["Project"];
+
+type InstructionsDraft = {
+	agentRules: string;
+	orchestratorRules: string;
+};
+
+function draftFromProject(project: Project): InstructionsDraft {
+	return {
+		agentRules: project.config?.agentRules ?? "",
+		orchestratorRules: project.config?.orchestratorRules ?? "",
+	};
+}
+
+function normalizeDraft(values: InstructionsDraft): InstructionsDraft {
+	return {
+		agentRules: values.agentRules.trim() === "" ? "" : values.agentRules,
+		orchestratorRules: values.orchestratorRules.trim() === "" ? "" : values.orchestratorRules,
+	};
+}
+
+function draftsEqual(a: InstructionsDraft, b: InstructionsDraft): boolean {
+	return a.agentRules === b.agentRules && a.orchestratorRules === b.orchestratorRules;
+}
+
+/**
+ * A local project's standing instructions: text added to every worker's prompt
+ * (agentRules) and to the orchestrator's prompt (orchestratorRules).
+ */
+export function ProjectInstructionsSettings({ projectId, onSaveState }: {
+	projectId: string;
+	onSaveState?: (state: ProjectSettingsSaveState) => void;
+}) {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const query = useQuery({
+		queryKey: ["project", projectId],
+		queryFn: async () => {
+			const { data, error } = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
+			if (error) throw apiErrorException(error);
+			if (data?.status !== "ok") throw new AoError("PROJECT_INSTRUCTIONS_UNAVAILABLE", t("settings.project.degraded"));
+			return data.project as Project;
+		},
+	});
+	if (query.isLoading && !query.data) return <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.project.loading")}</p>;
+	if (!query.data) {
+		return <div className="flex flex-col items-start gap-3 px-(--settings-row-inset)">
+			<p role="alert" className="text-sm text-error">{query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")}</p>
+			<Button type="button" variant="quiet" size="sm" onClick={() => void query.refetch()}>{t("settings.project.retry")}</Button>
+		</div>;
+	}
+	const project = query.data;
+	const refreshError = query.isError ? (query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")) : undefined;
+	const save = async (values: InstructionsDraft, baseline: InstructionsDraft) => {
+		const normalized = normalizeDraft(values);
+		const normalizedBaseline = normalizeDraft(baseline);
+		const body: components["schemas"]["SetProjectInstructionsInput"] = {};
+		if (normalized.agentRules !== normalizedBaseline.agentRules) {
+			body.agentRules = normalized.agentRules;
+		}
+		if (normalized.orchestratorRules !== normalizedBaseline.orchestratorRules) {
+			body.orchestratorRules = normalized.orchestratorRules;
+		}
+		if (body.agentRules === undefined && body.orchestratorRules === undefined) {
+			return normalizedBaseline;
+		}
+		const { data, error } = await apiClient.PATCH("/api/v1/projects/{id}/instructions", {
+			params: { path: { id: project.id } },
+			body,
+		});
+		if (error) throw apiErrorException(error);
+		const nextProject: Project = data?.project ?? {
+			...project,
+			config: {
+				...project.config,
+				...(body.agentRules !== undefined ? { agentRules: body.agentRules || undefined } : {}),
+				...(body.orchestratorRules !== undefined ? { orchestratorRules: body.orchestratorRules || undefined } : {}),
+			},
+		};
+		queryClient.setQueryData(["project", projectId], nextProject);
+		return draftFromProject(nextProject);
+	};
+	return <InstructionsEditor
+		key={projectId}
+		initial={draftFromProject(project)}
+		persist={save}
+		refreshError={refreshError}
+		onRetryRefresh={() => void query.refetch()}
+		onSaveState={onSaveState}
+		onSaved={() => {
+			void queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+			void queryClient.invalidateQueries({ queryKey: ["project-config", projectId] });
+			void queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
+		}}
+	/>;
+}
+
+function Field({ label, htmlFor, hint, children }: { label: string; htmlFor: string; hint?: ReactNode; children: ReactNode }) {
+	return <div className="space-y-2">
+		<label className="block text-sm font-medium text-settings-label" htmlFor={htmlFor}>{label}</label>
+		{children}
+		{hint ? <div className="text-pretty text-xs leading-4 text-settings-muted">{hint}</div> : null}
+	</div>;
+}
+
+function InstructionsEditor({ initial, persist, refreshError, onRetryRefresh, onSaveState, onSaved }: {
+	initial: InstructionsDraft;
+	persist: (values: InstructionsDraft, baseline: InstructionsDraft) => Promise<InstructionsDraft>;
+	refreshError?: string;
+	onRetryRefresh: () => void;
+	onSaveState?: (state: ProjectSettingsSaveState) => void;
+	onSaved: () => void;
+}) {
+	const { t } = useTranslation();
+	const [draft, setDraft] = useState<InstructionsDraft>(initial);
+	const [saved, setSaved] = useState<InstructionsDraft>(initial);
+	const [savedAt, setSavedAt] = useState(false);
+	const upstream = useRef<InstructionsDraft>(initial);
+
+	const dirty = !draftsEqual(normalizeDraft(draft), normalizeDraft(saved));
+
+	const mutation = useMutation({
+		mutationFn: ({ values, baseline }: { values: InstructionsDraft; baseline: InstructionsDraft }) => persist(values, baseline),
+		onSuccess: (nextSaved, { values: submitted }) => {
+			upstream.current = nextSaved;
+			setSaved(nextSaved);
+			setDraft((current) => ({
+				agentRules: current.agentRules === submitted.agentRules ? nextSaved.agentRules : current.agentRules,
+				orchestratorRules: current.orchestratorRules === submitted.orchestratorRules ? nextSaved.orchestratorRules : current.orchestratorRules,
+			}));
+			setSavedAt(true);
+			onSaved();
+		},
+	});
+
+	// Sync fresher server data once the form is clean, without consuming deferred updates while editing.
+	useEffect(() => {
+		if (dirty || mutation.isPending) return;
+		if (draftsEqual(upstream.current, initial)) return;
+		upstream.current = initial;
+		setSaved(initial);
+		setDraft(initial);
+	}, [dirty, initial, mutation.isPending]);
+
+	useEffect(() => {
+		onSaveState?.({
+			phase: mutation.isPending ? "saving" : mutation.isError ? "failed" : savedAt && !dirty ? "saved" : "idle",
+			dirty,
+			requestPending: mutation.isPending,
+			error: mutation.error instanceof Error ? mutation.error.message : undefined,
+		});
+	}, [dirty, mutation.error, mutation.isError, mutation.isPending, onSaveState, savedAt]);
+
+	useEffect(() => () => onSaveState?.({ phase: "idle" }), [onSaveState]);
+
+	const update = <K extends keyof InstructionsDraft>(key: K, value: InstructionsDraft[K]) => {
+		setDraft((current) => ({ ...current, [key]: value }));
+		setSavedAt(false);
+		if (mutation.isError) mutation.reset();
+	};
+
+	const submit = () => {
+		if (mutation.isPending || !dirty) return;
+		mutation.mutate({ values: draft, baseline: saved });
+	};
+
+	return <form id="project-settings-form" className="flex min-h-full shrink-0 flex-col gap-6" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+		{refreshError ? (
+			<div className="flex items-center justify-between gap-3 rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-xs text-error" role="alert">
+				<span>{refreshError}</span>
+				<Button type="button" variant="quiet" size="sm" onClick={onRetryRefresh}>{t("settings.project.retry")}</Button>
+			</div>
+		) : null}
+		<Field
+			htmlFor="projectAgentRules"
+			label={t("settings.project.workerInstructions")}
+			hint={<p>{t("settings.project.workerInstructionsHint")}</p>}
+		>
+			<textarea
+				id="projectAgentRules"
+				className="settings-field-control min-h-40 w-full px-4 py-3 text-sm"
+				disabled={mutation.isPending}
+				placeholder={t("settings.project.workerInstructionsPlaceholder")}
+				value={draft.agentRules}
+				onChange={(event) => update("agentRules", event.target.value)}
+			/>
+		</Field>
+		<Field
+			htmlFor="projectOrchestratorRules"
+			label={t("settings.project.orchestratorInstructions")}
+			hint={<p>{t("settings.project.orchestratorInstructionsHint")}</p>}
+		>
+			<textarea
+				id="projectOrchestratorRules"
+				className="settings-field-control min-h-40 w-full px-4 py-3 text-sm"
+				disabled={mutation.isPending}
+				placeholder={t("settings.project.orchestratorInstructionsPlaceholder")}
+				value={draft.orchestratorRules}
+				onChange={(event) => update("orchestratorRules", event.target.value)}
+			/>
+		</Field>
+		<div className="flex-1" />
+		<SettingsSaveFooter
+			dirty={dirty}
+			disabled={mutation.isPending}
+			error={mutation.isError ? mutation.error instanceof Error ? mutation.error.message : t("settings.project.saveFailed") : undefined}
+		/>
+	</form>;
+}

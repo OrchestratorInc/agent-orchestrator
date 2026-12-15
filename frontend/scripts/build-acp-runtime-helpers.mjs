@@ -6,7 +6,33 @@ const BIN_BUILD_TOOLS = ["corepack", "npm", "npx"];
 const BUILD_ONLY_CONTENT = ["include", "lib", "node_modules", "share", "CHANGELOG.md", "README.md"];
 
 export function runtimeSourceFiles() {
-	return ["package.json", "package-lock.json"];
+	return ["package.json", "package-lock.json", "claude-host.mjs"];
+}
+
+export function patchClaudeSharedHost(adapterPath) {
+	const source = readFileSync(adapterPath, "utf8");
+	const start = `export function runAcp(logger) {
+    const input = nodeToWebWritable(process.stdout);
+    const output = nodeToWebReadable(process.stdin);
+    const stream = ndJsonStream(input, output);`;
+	const init = "agent = new ClaudeAcpAgent(new ClientConnection(connection.client), logger);";
+	const env = "...userProvidedOptions?.env,";
+	const abort = "const abortController = userProvidedOptions?.abortController || new AbortController();";
+	if (![start, init, env, abort].every(marker => source.split(marker).length === 2)) {
+		throw new Error("The Claude ACP adapter changed. Check the shared host integration.");
+	}
+	const patched = source
+		.replace(start, `export function runAcp(logger, transport) {
+    const stream = transport ?? ndJsonStream(nodeToWebWritable(process.stdout), nodeToWebReadable(process.stdin));`)
+		.replace(init, init + "\n    agent.aoTransport = transport;")
+		.replace(env, env + "\n            ...this.aoTransport?.env,")
+		.replace(abort, abort + `
+        if (this.aoTransport) {
+            const { signal } = this.aoTransport;
+            signal.throwIfAborted();
+            signal.addEventListener("abort", () => abortController.abort(), { once: true, signal: abortController.signal });
+        }`);
+	writeFileSync(adapterPath, patched);
 }
 
 export function createWorkDirectory(outputRoot) {
@@ -360,6 +386,7 @@ function aoObserveBackgroundTasks(session, message) {
 			recent.delete(record.id);
 		}
 		session.aoBackgroundReady = true;
+		session.aoBackgroundChanged?.();
 	} else if (message.subtype === "task_started") {
 		// A start may describe foreground work. Only a full background snapshot
 		// grants membership; starts can enrich or hide an already known task.
@@ -370,7 +397,7 @@ function aoObserveBackgroundTasks(session, message) {
 		}
 		if (record && (!message.run_id || !record.runId || record.runId === message.run_id)) {
 			record.ambient ||= message.ambient === true || message.skip_transcript === true;
-			if (record.ambient) live.delete(record.id);
+			if (record.ambient && live.delete(record.id)) session.aoBackgroundChanged?.();
 		}
 	} else {
 		const record = known.get(message.task_id);
@@ -381,6 +408,7 @@ function aoObserveBackgroundTasks(session, message) {
 			live.delete(record.id);
 			if (!record.ambient && !recent.has(record.id)) {
 				recent.set(record.id, { ...record, state: status === "killed" ? "stopped" : status, endedAt: new Date(now).toISOString() });
+				session.aoBackgroundChanged?.();
 			}
 		}
 	}
@@ -433,6 +461,7 @@ function aoObserveBackgroundLaunch(session, message) {
 	launches.delete(taskId);
 	launches.set(taskId, { ...launch, outputPath });
 	while (launches.size > 128) launches.delete(launches.keys().next().value);
+	if (session.aoBackgroundLive?.has(taskId) || session.aoBackgroundRecent?.has(taskId)) session.aoBackgroundChanged?.();
 }
 
 // Keeps the folder of a file Claude Code named for one of the session's tasks,
@@ -558,11 +587,15 @@ export function patchClaudeBackgroundTasks(adapterPath) {
             const id = ctx.params?.sessionId;
             const session = typeof id === "string" && Object.hasOwn(agent.sessions, id) ? agent.sessions[id] : undefined;
             if (!session || session.queryClosed) throw RequestError.invalidParams(undefined, "Live Claude session unavailable.");
+            const watching = ctx.params.watch === true;
+            if (watching) {
+                session.aoBackgroundChanged = () => agent.client.extNotification("_ao/session/background_tasks_changed", { sessionId: id }).catch(() => {});
+            }
             // Until a native level arrives, absence of events does not prove empty.
-            if (!session.aoBackgroundReady) throw RequestError.methodNotFound("Background task snapshot unavailable.");
+            if (!session.aoBackgroundReady) return { watching, ready: false };
             aoObserveBackgroundTasks(session, { subtype: "prune" });
             const tasks = [...session.aoBackgroundLive.values(), ...session.aoBackgroundRecent.values()];
-            return { tasks: tasks.map(({ id, runId, kind, description, state, startedAt, endedAt }) => ({
+            return { watching, tasks: tasks.map(({ id, runId, kind, description, state, startedAt, endedAt }) => ({
                 id, runId, kind, description, command: session.aoBackgroundLaunches?.get(id)?.command, state, startedAt, endedAt, stoppable: state === "running",
             })) };
         })
@@ -648,13 +681,13 @@ async function aoWatchMcpSignIn(client, sessionId, session, query, server) {
 	await report([...others(statuses), { name: server, status: "needs-auth", error, failureReason: "signInFailed" }]);
 }
 
-export function patchClaudeMcpSignIn(adapterPath) {
+export function patchClaudeMcpServers(adapterPath) {
 	const source = readFileSync(adapterPath, "utf8");
 	const method = '"_ao/session/mcp_sign_in"';
 	if (source.includes(method)) return false;
 	const marker = ".onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params))";
 	if (!source.includes(marker)) {
-		throw new Error("claude-agent-acp no longer matches AO's MCP sign-in patch");
+		throw new Error("claude-agent-acp no longer matches AO's MCP server patch");
 	}
 	const registration = `.onRequest(${method}, { parse: params => params }, async (ctx) => {
             const id = ctx.params?.sessionId;
@@ -667,6 +700,22 @@ export function patchClaudeMcpSignIn(adapterPath) {
             void aoWatchMcpSignIn(agent.client, id, session, query, server);
             if (!login.requiresUserAction || !login.authUrl) return { authorizationUrl: "" };
             return { authorizationUrl: login.authUrl };
+        })
+        .onRequest("_ao/session/mcp_toggle", { parse: params => params }, async (ctx) => {
+            const id = ctx.params?.sessionId;
+            const server = ctx.params?.server;
+            const enabled = ctx.params?.enabled;
+            const session = typeof id === "string" && Object.hasOwn(agent.sessions, id) ? agent.sessions[id] : undefined;
+            if (!session || session.queryClosed) throw RequestError.invalidParams(undefined, "Live Claude session unavailable.");
+            if (typeof server !== "string" || !server || typeof enabled !== "boolean") throw RequestError.invalidParams(undefined, "Name the server and whether to turn it on.");
+            await session.query.toggleMcpServer(server, enabled);
+            let statuses;
+            try { statuses = await session.query.mcpServerStatus(); } catch { return {}; }
+            await agent.client.extNotification("_ao/session/mcp_servers", {
+                sessionId: id,
+                mcp_servers: statuses.map(({ name, status, error }) => ({ name, status, error })),
+            }).catch(() => {});
+            return {};
         })
         `;
 	writeFileSync(adapterPath, `${aoWatchMcpSignIn}\n${source.replace(marker, registration + marker)}`);

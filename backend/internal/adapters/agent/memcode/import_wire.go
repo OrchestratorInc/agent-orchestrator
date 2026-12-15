@@ -2,7 +2,8 @@ package memcode
 
 import (
 	"encoding/json"
-	"errors"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Keep the decoding shape aligned with Memcode d7eb359 internal/wire/wire.go.

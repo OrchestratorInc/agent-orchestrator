@@ -2,13 +2,13 @@ package gemini
 
 import (
 	"context"
-	"fmt"
 	"regexp"
 	"strconv"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -41,10 +41,10 @@ func checkVersion(ctx context.Context, binary string) error {
 		return string(out), err
 	})
 	if err != nil {
-		return fmt.Errorf("gemini: check CLI version: %w", err)
+		return errors.Errorf("gemini: check CLI version: %w", err)
 	}
 	if !supportedVersion(output) {
-		return fmt.Errorf("gemini: CLI 0.60.0 or newer is required")
+		return errors.Errorf("gemini: CLI 0.60.0 or newer is required")
 	}
 	return nil
 }

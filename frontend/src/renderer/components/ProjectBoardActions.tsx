@@ -47,7 +47,7 @@ export function ProjectBoardActions({ actions, placement, quiet = false, cloud =
 						variant={orchestratorVariant}
 					>
 						<OrchestratorReplyIcon
-							className="size-icon-md"
+							className="size-icon-sm"
 							reply={orchestratorReply}
 							surface={orchestratorVariant === "primary" ? "filled" : "topbar"}
 						/>
@@ -64,6 +64,7 @@ export function ProjectBoardActions({ actions, placement, quiet = false, cloud =
 				<span className="inline-flex" style={style}>
 					<Button type="button" size="sm"
 						data-telemetry-id="topbar.new_task"
+						data-ao-target="new-chat"
 						aria-label={t("shell.newTask")}
 						data-priority={header ? "primary" : undefined}
 						disabled={isProjectRestarting || isProvisioning}
@@ -74,7 +75,7 @@ export function ProjectBoardActions({ actions, placement, quiet = false, cloud =
 						// The header's one filled action is New task.
 						variant={header ? "primary" : quiet || cloud ? "quiet" : "secondary"}
 					>
-						<Plus className="size-icon-md" aria-hidden="true" />
+						<Plus className="size-icon-sm" aria-hidden="true" />
 						<span data-compact-label={header ? "" : undefined}>{t(header ? "newTask.task" : "shell.newTask")}</span>
 					</Button>
 				</span>

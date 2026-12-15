@@ -70,6 +70,18 @@ func (q *Queries) ClearReviewChatController(ctx context.Context, arg ClearReview
 	return result.RowsAffected()
 }
 
+const clearReviewRunNotice = `-- name: ClearReviewRunNotice :execrows
+UPDATE review_run SET worker_notice = '' WHERE id = ? AND worker_notice = 'pending'
+`
+
+func (q *Queries) ClearReviewRunNotice(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, clearReviewRunNotice, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const clearReviewerHandle = `-- name: ClearReviewerHandle :exec
 UPDATE review SET reviewer_handle_id = '', updated_at = CURRENT_TIMESTAMP WHERE session_id = ?
 `

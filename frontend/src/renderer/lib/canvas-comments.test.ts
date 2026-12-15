@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { formatArtifactCommentsWithMessage, parseArtifactCommentMessage } from "../../shared/artifact-comment-batch";
 import { CANVAS_COMMENTS_PATH, canvasCommentTile, describeElement, formatCanvasCommentsWithMessage, readPickedElement, splitCanvasComments } from "./canvas-comments";
