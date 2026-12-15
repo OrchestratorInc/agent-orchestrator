@@ -46,10 +46,11 @@ export function addPreviewComment(
 	return comment;
 }
 
-export function updatePreviewComment(key: string, id: string, body: string) {
+export function updatePreviewComment(key: string, id: string, body: string): boolean {
 	const current = previewComments(key);
-	if (!current.some((comment) => comment.id === id)) return;
+	if (!current.some((comment) => comment.id === id)) return false;
 	emit(key, current.map((comment) => comment.id === id ? { ...comment, body } : comment));
+	return true;
 }
 
 export function removePreviewComments(key: string, ids: readonly string[]) {
