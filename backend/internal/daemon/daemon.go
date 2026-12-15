@@ -825,6 +825,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if switcher, ok := wiredSessMgr.(chatsvc.TerminalProviderSwitcher); ok {
 		chatSvc.SetTerminalProviderSwitcher(switcher)
 	}
+	if augmenter, ok := wiredSessMgr.(chatsvc.TargetEnvPreparer); ok {
+		chatSvc.SetTargetEnvPreparer(augmenter)
+	}
 	if recorder, ok := wiredSessMgr.(chatsvc.AgentChoiceRecorder); ok {
 		chatSvc.SetAgentChoiceRecorder(recorder)
 	}
@@ -1593,6 +1596,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Awake:              awakeSvc,
 		Projects:           projectSvc,
 		ArtifactVersions:   lcStack.ArtifactVersions,
+		ShareLinks:         sessionSvc.ShareLinks(),
 		HostID:             hostIdentity.HostID,
 		Endpoints:          bs,
 		HostUpdate:         hostupdate.New(cfg.Telemetry.AppVersion, cfg.DataDir, browserBroker),
@@ -1656,6 +1660,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		ClaudeInChrome:     chromeStatus,
 		CDC:                store,
 		Events:             cdcPipe.Broadcaster,
+		TaskChanges:        chatSvc.SubscribeBackgroundTasks,
 		Activity:           hookActivity,
 		PRRefresh:          reviewRefresher,
 		CreatedPRs:         createdPRs,

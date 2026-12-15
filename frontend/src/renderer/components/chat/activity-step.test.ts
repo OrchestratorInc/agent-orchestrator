@@ -184,6 +184,18 @@ describe("describeCommandStep", () => {
 		expect(done('grep "# heading" notes.md')).toBe("Searched for # heading");
 	});
 
+	it("keeps a nonbreaking space inside a word, as the shell does", () => {
+		expect(done("cat src/one\u00a0two.txt")).toBe("Read one\u00a0two.txt");
+		expect(done(unwrapShellCommand("bash -c 'cat src/three\u00a0#four.txt'"))).toBe("Read three\u00a0#four.txt");
+		expect(done("cat src/three #four.txt")).toBe("Read three");
+		expect(done("cat src/one two.txt")).toBe("Read 2 files one, two.txt");
+		expect(done("cat src/one\\\u00a0two.txt src/my\\ file.txt")).toBe("Read 2 files one\u00a0two.txt, my file.txt");
+		expect(done("cat C:\\Users\\me\\a.txt")).toBe("Read a.txt");
+		expect(done("cat one\u00a0two.txt")).toBe("Read one\u00a0two.txt");
+		expect(done("cat src/one\\ #two.txt # note")).toBe("Read one #two.txt");
+		expect(done("cat one\u00a0#two.txt one\\ #three.txt")).toBe("Read 2 files one\u00a0#two.txt, one #three.txt");
+	});
+
 	it("reads `&>` as a redirect and `$(...)` as part of its word", () => {
 		expect(done("command -v gh &>/dev/null && gh pr list")).toBe("Listed pull requests");
 		expect(done("npm test &> out.log")).toBe("Ran tests");

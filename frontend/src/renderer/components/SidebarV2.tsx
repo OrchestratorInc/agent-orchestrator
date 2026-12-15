@@ -3142,7 +3142,14 @@ function OrchestratorListRow({
 	const botViewActive = useProjectBotViewActive(project, Boolean(v2Bot));
 	const openBotView = useOpenProjectBotView(project);
 	const open = () => v2Bot ? openBotView() : action.openOrchestrator();
-	const active = botViewActive || Boolean(orchestrator && orchestrator.id === activeSessionId);
+	const sessionOpen = Boolean(orchestrator && orchestrator.id === activeSessionId);
+	const active = botViewActive || sessionOpen;
+	const markRead = useSessionReadStore((state) => state.markRead);
+	useEffect(() => {
+		if (!sessionOpen || !orchestrator) return;
+		const updated = Date.parse(orchestrator.updatedAt);
+		if (Number.isFinite(updated)) markRead(sessionReadKey(orchestrator), updated);
+	}, [markRead, orchestrator, sessionOpen]);
 	const indicator = orchestrator ? getSessionRowIndicator(orchestrator) : null;
 	const busy = action.isSpawning || action.isProvisioning || action.isProjectRestarting;
 	// Added from "+": open (or start) it once, right away.

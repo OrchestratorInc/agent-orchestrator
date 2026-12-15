@@ -4754,9 +4754,6 @@ export function Timeline({
 	// The daemon refuses a retry while any turn is open, settled on screen or not.
 	const durableTurn = activeTurn(snapshot);
 	const [scrollbar, setScrollbar] = useState({
-		visible: false,
-		top: 0,
-		height: 40,
 		percent: 0,
 		/** Nothing below the viewport: there is no "latest" left to jump to. */
 		atEnd: true,
@@ -5470,7 +5467,8 @@ export function Timeline({
 	const groupCountRef = useRef(groups.length);
 	groupCountRef.current = groups.length;
 	const navigableGroups = useMemo(() => groups.filter(groupHasHumanPrompt), [groups]);
-	const previews = useMemo(() => navigableGroups.map(groupPreview), [navigableGroups]);
+	const hoveredGroup = hoveredMarker === null ? undefined : navigableGroups[hoveredMarker];
+	const preview = useMemo(() => hoveredGroup && groupPreview(hoveredGroup), [hoveredGroup]);
 	const virtualized = groups.length > CHAT_VIRTUALIZE_THRESHOLD;
 	const virtualItemKey = useCallback((index: number) => groups[index]!.key, [groups]);
 	const captureViewportResize = useCallback((instance: Virtualizer<HTMLDivElement, Element>) => {
@@ -5909,20 +5907,11 @@ export function Timeline({
 		if (!node || !track || notRendered(node)) return;
 
 		const maxScroll = Math.max(0, node.scrollHeight - node.clientHeight);
-		const visible = maxScroll > 1;
 		const trackHeight = track.clientHeight;
-		const height = visible
-			? Math.max(40, trackHeight * (node.clientHeight / node.scrollHeight))
-			: trackHeight;
-		const travel = Math.max(0, trackHeight - height);
 		const fraction = maxScroll > 0 ? Math.min(1, Math.max(0, node.scrollTop / maxScroll)) : 0;
 		if (contentMutations.current?.takeRecords().length) anchorGeometry.current = null;
 		let geometry = anchorGeometry.current;
 		if (virtualized || !geometry || geometry.height !== node.scrollHeight || geometry.width !== node.clientWidth) {
-			const viewportRect = node.getBoundingClientRect();
-			const anchors = Array.from(
-				scrollContent.current?.querySelectorAll<HTMLElement>("[data-chat-scroll-anchor]") ?? [],
-			);
 			const tops: number[] = [];
 			if (virtualized) {
 				groups.forEach((group, index) => {
@@ -5931,6 +5920,10 @@ export function Timeline({
 					tops.push(row.start);
 				});
 			} else {
+				const viewportRect = node.getBoundingClientRect();
+				const anchors = Array.from(
+					scrollContent.current?.querySelectorAll<HTMLElement>("[data-chat-scroll-anchor]") ?? [],
+				);
 				for (const anchor of anchors) {
 					const rect = anchor.getBoundingClientRect();
 					const top = rect.top - viewportRect.top + node.scrollTop;
@@ -5954,9 +5947,6 @@ export function Timeline({
 		}));
 		const atEnd = maxScroll - node.scrollTop <= 2;
 		const next = {
-			visible,
-			top: travel * fraction,
-			height,
 			percent: Math.round(fraction * 100),
 			atEnd,
 			markers,
@@ -5979,11 +5969,8 @@ export function Timeline({
 				});
 			if (
 				sameMarkers &&
-				current.visible === next.visible &&
 				current.atEnd === next.atEnd &&
 				current.current === next.current &&
-				Math.abs(current.top - next.top) < 0.5 &&
-				Math.abs(current.height - next.height) < 0.5 &&
 				current.percent === next.percent
 			) return current;
 			// The ticks keep their array while only the thumb moves, so they are not redrawn on every scroll frame.
@@ -7260,7 +7247,7 @@ export function Timeline({
 				{minimapEnabled &&
 				hoveredMarker !== null &&
 				scrollbar.markers[hoveredMarker] &&
-				previews[hoveredMarker] ? (
+				preview ? (
 					<div
 						role="tooltip"
 						className={cn(
@@ -7272,11 +7259,11 @@ export function Timeline({
 						}}
 					>
 						<strong className="line-clamp-1 text-sm font-medium leading-snug text-foreground">
-							{previews[hoveredMarker].title}
+							{preview.title}
 						</strong>
-						{previews[hoveredMarker].detail ? (
+						{preview.detail ? (
 							<p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-muted-foreground">
-								{previews[hoveredMarker].detail}
+								{preview.detail}
 							</p>
 						) : null}
 					</div>
