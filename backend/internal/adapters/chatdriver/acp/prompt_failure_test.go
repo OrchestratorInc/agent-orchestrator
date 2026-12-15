@@ -103,15 +103,27 @@ func TestACPCompletionDrainsQueuedCrossSessionSend(t *testing.T) {
 		if err != nil || queued.State != domain.TurnStateQueued || queued.ProviderTurnID != "" {
 			t.Fatalf("relay did not queue: state=%q provider turn=%q err=%v", queued.State, queued.ProviderTurnID, err)
 		}
-		failedTransitions := watchFailedQueuedTurn(t, dir, queued.ID)
+		db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "ao.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		if _, err := db.Exec(`CREATE TABLE failed_turn_states (id TEXT NOT NULL);
+			CREATE TRIGGER record_failed_turn AFTER UPDATE OF state ON conversation_turns
+			WHEN NEW.state = 'failed' AND OLD.state <> NEW.state BEGIN
+				INSERT INTO failed_turn_states VALUES (NEW.id);
+			END;`); err != nil {
+			t.Fatal(err)
+		}
 
 		close(finishFirst)
 		if event := forward(); event.Kind != ports.ChatEventAccountChanged {
 			t.Fatalf("before completion: got %q, want account recovery", event.Kind)
 		}
 		synctest.Wait()
-		if !conv.handleNotification("session/update", json.RawMessage(`{"sessionId":"`+conv.ProviderConversationID()+`","update":{"sessionUpdate":"async_task_spawned","asyncTaskId":"background","taskType":"command"}}`)) {
-			t.Fatal("background notification was not handled at the completion boundary")
+		conv.handleNotification(acpsdk.ClientMethodSessionUpdate, json.RawMessage(`{"sessionId":"`+conv.ProviderConversationID()+`","update":{"sessionUpdate":"async_task_spawned","asyncTaskId":"background","taskType":"command"}}`))
+		if task, ok := conv.backgroundObserved.Get("background"); !ok || task.State != "running" {
+			t.Fatalf("background task was not recorded at the completion boundary: %+v", task)
 		}
 		conv.mu.Lock()
 		active := conv.activeTurn
@@ -143,8 +155,12 @@ func TestACPCompletionDrainsQueuedCrossSessionSend(t *testing.T) {
 			request.Prompt[0].Text == nil || request.Prompt[0].Text.Text != "queued relay" {
 			t.Fatalf("provider received a different request: %+v", request)
 		}
-		if got := failedTransitions(); got != 0 {
-			t.Fatalf("relay entered failed state %d times", got)
+		var failedTransitions int
+		if err := db.QueryRow(`SELECT count(*) FROM failed_turn_states WHERE id = ?`, queued.ID).Scan(&failedTransitions); err != nil {
+			t.Fatal(err)
+		}
+		if failedTransitions != 0 {
+			t.Fatalf("relay entered failed state %d times", failedTransitions)
 		}
 	})
 }
@@ -185,29 +201,6 @@ type completionGateConversation struct {
 }
 
 func (c *completionGateConversation) Events() <-chan ports.ChatEvent { return c.forwarded }
-
-func watchFailedQueuedTurn(t *testing.T, dir, turnID string) func() int {
-	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "ao.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.Exec(`CREATE TABLE failed_turn_states (id TEXT NOT NULL);
-		CREATE TRIGGER record_failed_turn AFTER UPDATE OF state ON conversation_turns
-		WHEN NEW.state = 'failed' AND OLD.state <> NEW.state BEGIN
-			INSERT INTO failed_turn_states VALUES (NEW.id);
-		END;`); err != nil {
-		t.Fatal(err)
-	}
-	return func() int {
-		var count int
-		if err := db.QueryRow(`SELECT count(*) FROM failed_turn_states WHERE id = ?`, turnID).Scan(&count); err != nil {
-			t.Fatal(err)
-		}
-		return count
-	}
-}
 
 func TestControllerReadyReleasesActiveTurn(t *testing.T) {
 	conv := &conversation{
