@@ -20,7 +20,6 @@ import { Button } from "./ui/button";
 import { commandRowClassName } from "./ui/command";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
-/** PR links a row shows before "+N", open ones first. */
 const ROW_PR_LIMIT = 2;
 
 export type ArchiveRowActions = {
@@ -30,13 +29,6 @@ export type ArchiveRowActions = {
 	select: (session: WorkspaceSession) => void;
 };
 
-/**
- * One archived session, drawn as a Cmd+K row: agent, title, where it worked,
- * its PRs and when it last spoke. The selected row (the one the pointer or
- * arrow keys are on) shows Restore and Delete in the time's place, so only one
- * row at a time carries buttons. Memoized: moving the selection re-renders two
- * rows, and typing, polls and other rows' restores leave it alone.
- */
 export const ArchiveSessionRow = memo(function ArchiveSessionRow({
 	actions,
 	active,
@@ -56,24 +48,19 @@ export const ArchiveSessionRow = memo(function ArchiveSessionRow({
 	restoreError?: string;
 	restoring: boolean;
 	session: WorkspaceSession;
-	/** Names the project, when the list holds more than one project's sessions. */
 	showProject: boolean;
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	// The control plane refused its restore for data retention: say so instead of offering Restore.
 	const contentExpired = useSessionContentExpired(session.cloud ? session.id : undefined);
 	const branch = sessionBranchPresentation(session).branch;
 	const context = [showProject ? session.workspaceName : undefined, branch ? branchTopic(branch) : undefined].filter(Boolean).join(" · ");
-	// The PRs the session recorded, with any summary already cached; an archive
-	// of hundreds must not watch or fetch one per row.
+	// Cache only: an archive of hundreds must not watch or fetch one summary per row.
 	const prs = limitBoardPullRequests(sessionPRDisplaySummaries(session, cachedSessionPRSummaries(queryClient, session)), {
 		mergedLimit: ROW_PR_LIMIT,
 		totalLimit: ROW_PR_LIMIT,
 	});
 	const message = contentExpired ? t("restoreUnavailable.contentExpired") : restoreError;
-	// A session that moved (to Orchestrator Cloud, or a Cloud one to another
-	// computer) continues there; its note says where.
 	const restorable = !contentExpired && !session.movedTo && !session.cloud?.movedAway;
 	const hasActions = restorable || !session.cloud;
 	return (
@@ -90,8 +77,6 @@ export const ArchiveSessionRow = memo(function ArchiveSessionRow({
 				data-testid="session-archive-row"
 				id={id}
 				onClick={() => actions.open(session)}
-				// Tabbing onto one of its controls selects the row, so the keys and
-				// the highlight follow focus.
 				onFocus={() => actions.select(session)}
 				role="gridcell"
 			>
@@ -105,7 +90,7 @@ export const ArchiveSessionRow = memo(function ArchiveSessionRow({
 				{prs.hiddenCount > 0 ? (
 					<span className="shrink-0 text-caption tabular-nums text-muted-foreground">{t("pr.checks.more", { count: prs.hiddenCount })}</span>
 				) : null}
-				{/* As wide as the two buttons either way, so the row does not shift as it is selected. */}
+				{/* Fixed width, so the row does not shift as it is selected. */}
 				<span className="flex h-control-sm min-w-12 shrink-0 items-center justify-end">
 					{hasActions && (active || restoring) ? (
 						<>
@@ -143,7 +128,6 @@ export const ArchiveSessionRow = memo(function ArchiveSessionRow({
 						</span>
 					)}
 				</span>
-				{/* A second line, under the title, only for a row with something to say. */}
 				{session.movedTo ? (
 					<MovedToCloudNote className="basis-full pb-1 pl-6.5" session={session} />
 				) : session.cloud?.movedAway ? (

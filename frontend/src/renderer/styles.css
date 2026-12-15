@@ -412,11 +412,6 @@ html[data-diagnostics-overlay-open] #root {
 	filter: blur(var(--blur-overlay));
 }
 
-/* Cmd+K, the archive and the shortcuts list repaint under the pointer (the
- * selected row follows it). A backdrop filter on the scrim re-blurs the
- * whole window for each of those frames, which held the archive near 10 fps
- * while hovering; blurring the app surface once leaves it alone, since the
- * portalled dialog is outside it. */
 [data-slot="command-dialog-overlay"] {
 	-webkit-backdrop-filter: none;
 	backdrop-filter: none;

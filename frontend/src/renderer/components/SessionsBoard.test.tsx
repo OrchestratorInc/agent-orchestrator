@@ -1399,7 +1399,7 @@ describe("SessionsBoard", () => {
 		expect(notificationShowMock).not.toHaveBeenCalled();
 	});
 
-	it("keeps restore actions visible and disables siblings while one session is restoring", async () => {
+	it("keeps the restoring row's spinner and disables Restore on the row selected next", async () => {
 		let finishRestore: ((value: { data: Record<string, never> }) => void) | undefined;
 		postMock.mockReturnValueOnce(
 			new Promise((resolve) => {
@@ -1414,14 +1414,15 @@ describe("SessionsBoard", () => {
 
 		renderBoard("p1");
 
-		await expandArchive();
+		const archive = await expandArchive();
 		await userEvent.click(screen.getByRole("button", { name: "Restore dead worker" }));
+		await userEvent.click(within(archive).getByRole("combobox"));
+		await userEvent.keyboard("{ArrowDown}");
 
 		const restoringButton = screen.getByRole("button", { name: "Restore dead worker" });
 		const otherButton = screen.getByRole("button", { name: "Restore other worker" });
-		expect(restoringButton.querySelector("svg")).toHaveClass("animate-spin");
+		expect(restoringButton.querySelector("[data-spinning-icon]")).toHaveClass("animate-spin");
 		expect(otherButton).toBeDisabled();
-		expect(otherButton).not.toHaveClass("opacity-0");
 
 		await act(async () => {
 			finishRestore?.({ data: {} });

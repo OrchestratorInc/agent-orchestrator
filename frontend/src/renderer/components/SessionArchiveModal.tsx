@@ -59,9 +59,7 @@ const IDLE_LIMIT = 200;
  * goes on, so no single update mounts the whole archive.
  */
 const MAX_MOUNT_PER_MOVE = 96;
-/** How long the pointer rests on a row before its menu's data is read. */
 const MENU_PREFETCH_DELAY = 100;
-/** What Tab can reach inside a row: its own links and buttons. */
 const ROW_CONTROLS = "a[href], button:not(:disabled), input:not(:disabled), [tabindex]";
 
 /** Everything a search can match, lowercased once per session. */
@@ -139,7 +137,6 @@ export function SessionArchiveModal({
 	const [restoreUnavailableSession, setRestoreUnavailableSession] = useState<WorkspaceSession | undefined>();
 	const [deleteTarget, setDeleteTarget] = useState<WorkspaceSession | undefined>();
 	const [renameTarget, setRenameTarget] = useState<WorkspaceSession | undefined>();
-	// The list's one right-click menu, for the row it was opened on.
 	const [menuSession, setMenuSession] = useState<WorkspaceSession | undefined>();
 	const menuPrefetchRef = useRef<{ id?: string; timer?: ReturnType<typeof setTimeout> }>({});
 	const restoreGenerationRef = useRef(0);
@@ -268,9 +265,7 @@ export function SessionArchiveModal({
 		row.scrollIntoView({ block: "nearest", inline: "nearest" });
 	});
 
-	// A control that held focus can go away (its row was deleted or filtered out,
-	// or the selection, which carries the buttons, moved to another row); focus then falls to the page or the dialog itself, and typing would stop
-	// reaching the search. Hand it back to the field.
+	// A focused control can unmount with its row or when the selection moves; hand focus back to the search.
 	useEffect(() => {
 		if (!open || deleteTarget || renameTarget || restoreUnavailableSession) return;
 		const body = bodyRef.current;
@@ -425,15 +420,12 @@ export function SessionArchiveModal({
 		if (fromRow && plain && event.key.length === 1 && event.key !== " ") input?.focus();
 	};
 
-	/** The mounted row an event landed on, if any. */
 	const rowSessionAt = (target: EventTarget, list: HTMLElement) => {
 		if (!(target instanceof Element) || !list.contains(target)) return undefined;
 		const sessionId = target.closest<HTMLElement>("[data-archive-session]")?.dataset.archiveSession;
 		return sessionId ? shownRef.current.find((session) => session.id === sessionId) : undefined;
 	};
 
-	// The row menu opens on its final rows: its data is read when the pointer
-	// rests on a row, or at once on a press or focus.
 	const prefetchMenu = (session: WorkspaceSession | undefined) => {
 		if (session) prefetchEditorHandoffState(queryClient, session);
 	};
@@ -448,7 +440,6 @@ export function SessionArchiveModal({
 
 	const onListContextMenu = (event: MouseEvent<HTMLElement>) => {
 		const session = rowSessionAt(event.target, event.currentTarget);
-		// Only a row has a menu; the gaps between them have none.
 		if (!session) {
 			event.preventDefault();
 			return;

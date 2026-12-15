@@ -57,12 +57,7 @@ export function sessionScmSummaryQueryOptions(sessionId: string, hostId?: string
 
 type SessionScmSummaryData = { prs: SessionPRSummary[]; linkedPrs: SessionPRReference[] };
 
-/**
- * The session's PR summary if something already read it, without watching
- * or fetching: for a list of many archived sessions, where a live hook per row
- * (settings, a cloud event listener, a query observer) costs more than the
- * summaries, which no longer change.
- */
+/** Cache only, never watches or fetches: for lists too long for a live hook per row. */
 export function cachedSessionPRSummaries(
 	queryClient: QueryClient,
 	session: { id: string; hostId?: string; cloud?: { orgId?: string } },

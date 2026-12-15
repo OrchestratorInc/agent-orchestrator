@@ -55,9 +55,7 @@ function CommandDialog({
 }) {
 	const { className: bodyClassName, ...restCommandProps } = commandProps ?? {};
 	const nonModal = modal === false;
-	// The page behind is blurred as one surface (styles.css), not sampled through
-	// the scrim's backdrop filter: that re-blurs the whole window on every frame
-	// the palette repaints, such as each card or row the pointer lights.
+	// Blurs #root in styles.css: a backdrop filter would re-blur the window on every palette repaint.
 	useDocumentFlag("data-command-dialog-open", open === true);
 	// No open or close animation: the palette is a keyboard tool opened
 	// many times a day, and motion on a shortcut reads as delay.
@@ -177,7 +175,6 @@ function CommandGroup({ className, ...props }: React.ComponentProps<typeof Comma
 	return <CommandPrimitive.Group data-slot="command-group" className={cn("overflow-hidden", className)} {...props} />;
 }
 
-/** A palette row's look, shared by cmdk's item and a surface that runs its own list (the archive). */
 const commandRowClassName =
 	"group/command-item relative mx-[var(--size-command-item-inset)] flex min-h-control-md select-none items-center gap-2.5 rounded-md py-1 pr-2.5 pl-2.5 text-sm leading-body-md text-foreground outline-none data-[selected=true]:bg-[var(--color-bg-command-item-active)]";
 

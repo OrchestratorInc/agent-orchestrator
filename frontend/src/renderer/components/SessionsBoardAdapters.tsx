@@ -183,7 +183,6 @@ export function SessionPreviewCardAdapter({
 }
 
 
-/** The standalone sessions page's archived card. The archive modal lists rows instead (ArchiveSessionRow). */
 export function ArchivedSessionCardAdapter({
 	hideTerminatedStatus = false,
 	isRestoreDisabled,
