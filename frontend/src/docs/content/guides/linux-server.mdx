@@ -1,0 +1,103 @@
+---
+title: Run Orchestrator on a Linux server
+description: Install the ao CLI on a headless Linux machine, run the daemon with ao serve, and keep it running with ao service install.
+---
+
+Yes, Orchestrator runs on a Linux server without the desktop app: install the `ao` command with one line, then run the daemon with `ao serve`. To keep it running across logouts and reboots, run `ao service install`, which sets up a systemd user service that needs no `sudo`.
+
+If you want to drive the server from the desktop or mobile app instead, set it up as a [remote host](#use-it-from-the-desktop-and-mobile-apps).
+
+## What do I need?
+
+- Linux on x64 or arm64 with glibc, as new as Ubuntu 22.04 or Debian 12. musl-based systems such as Alpine are not supported.
+- Git, and the coding agent you want to run, installed on the server.
+- For GitHub projects, GitHub CLI (`gh`) signed in on the server. Orchestrator does not copy credentials from your laptop.
+
+## Install the ao command
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+The installer downloads the release for your CPU, checks its SHA-256, installs it under `~/.ao/host`, and writes one launcher, `~/.local/bin/ao`. It needs no `sudo` and writes nothing else outside `~/.ao`. Add `-s -- --nightly` for the newest nightly build, or set `AO_INSTALL_BIN_DIR` to put `ao` somewhere other than `~/.local/bin`. Run the same command again to upgrade.
+
+If `~/.local/bin` is not on your `PATH`, add it, or call `~/.local/bin/ao` directly.
+
+## Sign in to GitHub and your agent
+
+```bash
+gh auth login
+gh auth setup-git
+gh auth status
+```
+
+Install your coding agent and sign in with its own command, for example `codex login`, or run `claude` and use `/login`. An API key in the environment works too; see [Bring your own API keys](/guides/api-keys). Then check that Orchestrator sees it:
+
+```bash
+ao agent ls --refresh
+```
+
+## Start the daemon with ao serve
+
+```bash
+ao serve
+```
+
+`ao serve` starts the daemon in the background, waits until it is ready, and prints its URL. If a daemon already serves this data directory, it reports that one and exits without starting another. The daemon listens on loopback port `3001` by default; change it with `--port` or `AO_PORT`. Stop it with `ao stop`.
+
+Then, in a repository, get it ready and hand it a task:
+
+```bash
+cd ~/src/my-repo
+ao setup --json
+ao task start "Fix the flaky login test" --wait
+```
+
+See [Use Orchestrator from your coding agent](/agent-setup) for the full command flow, and [`ao serve`](/cli) for every flag.
+
+## Keep it running with ao service install
+
+```bash
+ao service install
+```
+
+This writes a systemd user unit, `~/.config/systemd/user/agent-orchestrator-serve.service`, starts it, and waits until the daemon is ready. The service runs `ao serve --foreground` with the `PATH`, `AO_DATA_DIR`, `AO_RUN_FILE`, `AO_PORT`, `DO_NOT_TRACK`, and `AO_TELEMETRY_*` values of the shell you run it from, and restarts the daemon if it crashes. Run `ao service install` again after changing them.
+
+A user service stops when you log out unless lingering is on. On a headless server, turn it on so the service runs from boot:
+
+```bash
+loginctl enable-linger "$USER"
+```
+
+Check on it with:
+
+```bash
+ao service status
+journalctl --user -u agent-orchestrator-serve
+```
+
+To remove it, run `ao service uninstall`.
+
+## Use it from the desktop and mobile apps
+
+To use the server from the Orchestrator desktop and mobile apps, set it up as a self-hosted remote host instead. One script installs the prerequisites, the latest stable release, a user service that keeps running after you log out, and a Cloudflare tunnel, so the server needs no inbound ports:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/bootstrap-self-hosted.sh | bash
+```
+
+It ends with a sign-in link and QR code. Sign in to your Orchestrator account there, then sign in to the same account on your laptop or phone, and the server appears under its hostname. Sessions stay on the server that started them. Manage and update the server in **Settings → Remote hosts**.
+
+This path is experimental. It targets Ubuntu 24.04 or Amazon Linux 2023 (other Linux with glibc 2.34 or newer and `apt-get` or `dnf` works too). The full setup, pairing, and security notes are in the [self-hosted remote hosts guide](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/docs/self-hosted-remote.md).
+
+## Usage analytics
+
+A release daemon started with `ao serve` shares usage analytics by default and prints a notice the first time. To turn them off, set `DO_NOT_TRACK=1` before `ao serve` or `ao service install`. See [Privacy and telemetry](/privacy).
+
+## Related
+
+<Cards>
+	<Card title="CLI reference" description="Every ao command, including serve and service." href="/cli" />
+	<Card title="Remote access" description="Reach Orchestrator from other devices." href="/configuration/remote-access" />
+	<Card title="Uninstall" description="Remove the service, the CLI, and its data." href="/uninstall" />
+</Cards>

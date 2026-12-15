@@ -1,0 +1,78 @@
+---
+title: Bring your own API keys
+description: Use your own provider API keys, accounts, or a custom endpoint with the coding agents Orchestrator runs.
+---
+
+Yes, Orchestrator always uses your own keys and accounts: it runs the coding agents installed on your computer, and each one signs in with your subscription or your own provider API key, billed to you. Add a key in **Settings → Agents**, choose the agent, and pick an API-key method under **Login**; Orchestrator then gives that key to every session of that agent.
+
+Orchestrator does not sell model usage for local sessions; your provider bills you directly.
+
+## How do I add an API key for an agent?
+
+1. Open **Settings → Agents** and select the agent.
+2. Choose **Login**. The sign-in methods are grouped into **Sign in** and **API keys**.
+3. Pick the key type, for example **Anthropic API key** or **OpenAI API key**, paste the key, and choose **Save and verify**.
+
+Which key types an agent offers depends on the agent. Some examples:
+
+| Agent | API-key methods |
+| --- | --- |
+| Claude Code | Anthropic API key |
+| Codex | OpenAI API key |
+| Gemini CLI | Google AI Studio API key |
+| Aider | OpenAI, Anthropic, OpenRouter, DeepSeek, Gemini, Groq, xAI, or Mistral key |
+| Goose | Anthropic, OpenAI, Gemini, OpenRouter, or DeepSeek key |
+| OpenCode, Crush | A provider picked from the agent's own catalog |
+| Amp | Amp API key |
+| Droid | Factory API key |
+| Cursor | Cursor API key |
+
+Each agent's page in the [agent catalog](/plugins/agents) lists its sign-in methods.
+
+## Where are my keys stored?
+
+It depends on the method, and the panel says which:
+
+- **Keys the agent stores itself.** For some methods Orchestrator hands the key to the agent's own login, so it works inside and outside Orchestrator. For example, Codex runs `codex login --with-api-key`, and OpenCode saves it in its own credential store.
+- **Keys Orchestrator passes to sessions.** For the others, the panel says "AO passes these keys to the agent sessions it starts". Orchestrator stores them in `~/.ao`, readable only by your user account, and sets them as environment variables, such as `ANTHROPIC_API_KEY`, for each session of that agent on this computer.
+
+A saved key is never shown again. To change it, save a new one; to stop using it, remove it in the same panel.
+
+**Share with other apps** (where offered) also writes the key to your user environment, so other programs you run can read it. Leave it off to keep the key inside Orchestrator.
+
+## Does a key replace my subscription?
+
+It can, so check which you want:
+
+- **Claude Code.** While an Anthropic API key is set, Claude Code can use it instead of your Claude subscription, billed per token to your API account.
+- To protect subscriptions, Orchestrator only gives `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `GEMINI_API_KEY` to Claude Code, Codex and Gemini CLI respectively when you saved the key from that agent's own panel. A key you saved for another agent does not switch them to API billing.
+
+## Can I use more than one Claude account or key?
+
+Yes. In **Settings → Agents → Claude Code**, the account tab lists your accounts. Choose **Add account**, then **Anthropic API key**, and give it a name such as "Work key". Sessions on that account are billed per token to your API account, not your Claude subscription.
+
+When a Chat session hits a subscription usage limit, Orchestrator can move it to another signed-in account with room. API-key accounts have no usage limit, so sessions never move to or from them.
+
+## Can I point an agent at my own endpoint or proxy?
+
+Yes, for Claude Code and Codex. In the agent's sign-in panel, under **API keys**, choose **Custom base URL**, then enter the **Base URL** and **API key**. Every session of that agent then uses the endpoint. Orchestrator sets `ANTHROPIC_BASE_URL` for Claude Code, and a custom model provider for Codex, and clears the agent's other sign-ins for those sessions so the endpoint's key is the one used.
+
+The endpoint and key are stored in Orchestrator's data folder on the computer that runs the sessions, readable only by its owner account.
+
+## What about keys already in my shell?
+
+They work. The desktop app reads your login shell's environment when it starts, even when you open it from the Finder or the Dock, and sessions inherit it. A key you save in Orchestrator for the same variable takes priority while it is saved.
+
+On a server without the desktop app, export the key before `ao serve` or `ao service install`. See [Run Orchestrator on a Linux server](/guides/linux-server).
+
+## Is this the same as an Orchestrator API key?
+
+No. The **API keys** section of Settings, when your organization has it, creates keys that let a script, CI job, or bot use Orchestrator Cloud as you. Scripts send them as `AO_API_KEY`. They are not model provider keys.
+
+## Related
+
+<Cards>
+	<Card title="Pricing and plans" description="What Orchestrator costs, and what your provider bills." href="/pricing" />
+	<Card title="Agent catalog" description="Every supported agent and how it signs in." href="/plugins/agents" />
+	<Card title="Privacy and telemetry" description="Keys and credentials are never sent in telemetry." href="/privacy" />
+</Cards>

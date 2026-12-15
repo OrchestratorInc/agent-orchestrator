@@ -1,0 +1,47 @@
+---
+title: Pricing and plans
+description: Orchestrator is free for local use. Paid plans are for Orchestrator Cloud.
+---
+
+Orchestrator is free for running agents on your own computer: the desktop app and the `ao` CLI are open source under Apache-2.0 and need no account. Paid plans (Starter at $20 a month and Pro at $40 a month, each with a 7-day free trial) are only for Orchestrator Cloud, where agents keep working after your computer sleeps.
+
+Your coding agents are billed separately, by their own provider. Orchestrator does not charge for model usage on your computer: each agent uses the subscription or API key you sign it in with. See [Bring your own API keys](/guides/api-keys).
+
+Prices as of December 2026. The current plans are on the [pricing section of orchestrator.inc](https://orchestrator.inc/#pricing).
+
+## What does each plan include?
+
+| | Free | Starter | Pro | Enterprise |
+| --- | --- | --- | --- | --- |
+| Price | $0 | $20 a month | $40 a month | Custom |
+| Free trial | Not needed | 7 days | 7 days | No |
+| Local agents on your computer | Unlimited | Unlimited | Unlimited | Unlimited |
+| Supported coding agents | All | All | All | All |
+| Orchestrator, workers and PR reviews | Yes | Yes | Yes | Yes |
+| Devices signed in at once | 2 | Unlimited (coming soon) | Unlimited (coming soon) | Unlimited (coming soon) |
+| Cloud agents at once | None | 15 | 50 | Unlimited |
+| Cloud projects | None | 5 | 20 | Unlimited |
+| Agents keep working while your computer sleeps | No | Yes | Yes | Yes |
+| Bring your own Coder deployment | No | No | Yes | Yes |
+| Priority support with an SLA | No | No | No | Yes |
+
+On Free, devices connect on the same network, or from anywhere with the HTTPS tunnel or Tailscale (iPhone over Tailscale is in nightly builds). A cloud relay for connecting devices, and collaboration and SSO for Enterprise teams, are coming soon.
+
+## Which plan do I need?
+
+- **Free** if your agents run on your own computer or your own server. There is no limit on local agents, and every supported coding agent works. Free stays free: no account is needed.
+- **Starter** if one developer wants agents to keep going after the laptop closes, with pull requests, CI fixes and reviews running in the cloud.
+- **Pro** for a larger fleet of cloud agents and projects, or to run them on your own Coder deployment.
+- **Enterprise** for teams that need unlimited cloud agents, no session-hour caps and priority support. Pricing is custom: choose **Talk to founder** on the pricing section.
+
+## Do I pay for the AI models through Orchestrator?
+
+No, not for local sessions. Agent usage is billed by the provider account or subscription each agent is signed in with, such as your Claude, ChatGPT, or API account. Chat shows usage data when the provider reports it.
+
+## Is there a free trial?
+
+Yes. Starter and Pro each start with a 7-day free trial. Free has no time limit.
+
+## Where do I upgrade?
+
+In the desktop app, open **Settings → Upgrade**, or start from the [pricing section](https://orchestrator.inc/#pricing). Plans apply to Orchestrator Cloud; see [Cloud](/guides/cloud) for how cloud sessions work.
