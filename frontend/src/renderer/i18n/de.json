@@ -1339,7 +1339,7 @@
 	"inspector.workingTree": "Arbeitsverzeichnis",
 	"inspector.workingTreeBranch": "Arbeitsverzeichnis: {{branch}}",
 	"inspector.ci.autoInject": "Automatically fix CI failures",
-	"inspector.prSettingsHint": "Agenten beheben fehlgeschlagene Checks und Review-Kommentare selbstständig. Schalte das hier für diesen Chat aus oder ändere das Code-Review für das ganze Projekt in seinen Einstellungen.",
+	"inspector.prSettingsHint": "Diese Schalter legen fest, ob Agents fehlschlagende Checks und Review-Kommentare in diesem Chat beheben. Code-Review für das ganze Projekt findest du in seinen Einstellungen.",
 	"inspector.prSettingsHintSettings": "Projekteinstellungen",
 	"inspector.prSettingsHintDismiss": "Verstanden",
 	"inspector.ci.autoInjectDescription": "Sendet CI-Fehler und Merge-Konflikte für die Pull Requests dieser Sitzung an den Worker-Agenten.",

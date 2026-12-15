@@ -1416,13 +1416,15 @@ function AutoInjectReviewPolicyControl({ session, hostId }: { session: Workspace
 	);
 }
 
-/** Once, on the first chat with a PR: these switches start on for every chat,
- * so say where they change, here for this chat or in the project's settings. */
 function PRSettingsHint({ session, hostId }: { session: WorkspaceSession; hostId?: string }) {
 	const { t } = useTranslation();
 	const seen = useUiStore((state) => state.prSettingsHintSeen);
 	const markSeen = useUiStore((state) => state.markPrSettingsHintSeen);
 	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
+	const settingsOpen = useUiStore((state) => state.settingsModal?.scope === "project" && state.settingsModal.projectId === session.workspaceId);
+	useEffect(() => {
+		if (settingsOpen && !seen) markSeen();
+	}, [settingsOpen, seen, markSeen]);
 	if (seen) return null;
 	return (
 		<div className="my-1 rounded-md bg-muted px-3 pt-2 pb-1" data-testid="pr-settings-hint" role="note">

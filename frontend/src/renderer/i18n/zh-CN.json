@@ -1339,7 +1339,7 @@
 	"inspector.workingTree": "工作区",
 	"inspector.workingTreeBranch": "工作区: {{branch}}",
 	"inspector.ci.autoInject": "Automatically fix CI failures",
-	"inspector.prSettingsHint": "智能体会自行修复失败的检查和评审意见。可在此为本对话关闭，或在项目设置中更改整个项目的代码评审。",
+	"inspector.prSettingsHint": "这些开关决定代理是否在此聊天中修复失败的检查和评审意见。整个项目的代码评审在项目设置中。",
 	"inspector.prSettingsHintSettings": "项目设置",
 	"inspector.prSettingsHintDismiss": "知道了",
 	"inspector.ci.autoInjectDescription": "将此会话的拉取请求 CI 失败和合并冲突发送给 worker 代理。",

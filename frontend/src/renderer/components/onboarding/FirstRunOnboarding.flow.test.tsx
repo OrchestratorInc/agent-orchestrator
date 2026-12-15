@@ -245,13 +245,11 @@ describe("FirstRunOnboarding flow", () => {
 		});
 		const view = renderOnboarding(client);
 		expect(await pageTitle()).toHaveTextContent("Your tools");
-		// One agent ready: it is the default.
 		const picker = () => screen.getByRole("combobox", { name: "Default agent" });
 		expect(picker()).toHaveTextContent("Codex");
 		focus.mockReturnValue(true);
 		fireEvent.focus(window);
 		fireEvent.focus(window);
-		// The agent stored from an earlier run is the default once it is ready.
 		await waitFor(() => expect(picker()).toHaveTextContent("OpenCode 2"));
 		expect(ensure).toHaveBeenCalledExactlyOnceWith("/api/v1/agents/readiness/ensure", {
 			body: { agentIds: ["opencode-v2"], purpose: "display" },

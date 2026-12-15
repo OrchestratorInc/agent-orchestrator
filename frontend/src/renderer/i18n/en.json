@@ -1335,7 +1335,7 @@
 	"inspector.workingTree": "Working tree",
 	"inspector.workingTreeBranch": "Working tree: {{branch}}",
 	"inspector.ci.autoInject": "Automatically fix CI failures",
-	"inspector.prSettingsHint": "Agents fix failing checks and review comments on their own. Turn that off here for this chat, or change code review for the whole project in its settings.",
+	"inspector.prSettingsHint": "These switches decide whether agents fix failing checks and review comments in this chat. Code review for the whole project is in its settings.",
 	"inspector.prSettingsHintSettings": "Project settings",
 	"inspector.prSettingsHintDismiss": "Got it",
 	"inspector.ci.autoInjectDescription": "Sends CI failures and merge conflicts to the worker for this session's PRs.",

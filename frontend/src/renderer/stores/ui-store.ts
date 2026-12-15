@@ -393,7 +393,6 @@ export type UiState = {
 	projectClickOrchestratorNoticeSeen: boolean;
 	/** The one-time notice introducing default archive-on-merge for worker sessions has been resolved. */
 	archiveOnMergeNoticeSeen: boolean;
-	/** The one-time note on a chat's first PR, saying where its PR settings change, has been dismissed. */
 	prSettingsHintSeen: boolean;
 	/** Typeset `$…$`, `$$…$$`, `\(…\)` and `\[…\]` in markdown. Default off: a lone `$` is also currency. */
 	renderMath: boolean;
@@ -1091,7 +1090,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 		try {
 			getLocalStorage()?.setItem(prSettingsHintSeenStorageKey, "true");
 		} catch {
-			// Persistence is best-effort; always mark seen in memory so the note can dismiss.
+			// Best-effort.
 		}
 		set({ prSettingsHintSeen: true });
 	},

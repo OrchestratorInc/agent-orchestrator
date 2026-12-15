@@ -40,6 +40,7 @@ import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { useCloudProjectsQuery, useSharedCloudWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { agentLabel, type AgentId } from "../../lib/agent-options";
 import { DEFAULT_AGENT_PRIORITY_RANK, defaultProjectAgents, preferredAgentList } from "../../lib/agent-select-options";
+import { toReviewerHarnessId } from "../../lib/reviewer-harnesses";
 import { readProjectDefaults, saveProjectDefaults } from "../../lib/project-defaults";
 import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machine-sim";
 import { aoBridge } from "../../lib/bridge";
@@ -538,7 +539,9 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 	const scene = (
 		<OnboardingScene
 			step={step}
-			pickerAgents={toolAgents.pickerAgents}
+			pickerAgents={defaultAgent.agent && !toolAgents.pickerAgents.some((agent) => agent.id === defaultAgent.agent)
+				? [...toolAgents.pickerAgents, { id: defaultAgent.agent, label: defaultAgent.labelFor(defaultAgent.agent) }]
+				: toolAgents.pickerAgents}
 			selectedAgentId={defaultAgent.agent ?? toolAgents.selectedId}
 			phoneShown={step === "signin"}
 			phoneDelay={0}
@@ -1208,7 +1211,7 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 
 	const { agents, more, anyReady } = useToolAgents();
 	const defaultAgent = useDefaultAgent(chosenAgent);
-	const saveDefaultAgent = () => saveProjectDefaults(defaultAgent.agent ? { orchestratorAgent: defaultAgent.agent, workerAgent: defaultAgent.agent } : {});
+	const saveDefaultAgent = () => saveProjectDefaults(defaultAgent.agent ? { orchestratorAgent: defaultAgent.agent, workerAgent: defaultAgent.agent, reviewerAgent: defaultAgent.reviewer } : {});
 	const [confirmingSkip, setConfirmingSkip] = useState(false);
 	// A harness's own installers (every method, diagnostics) live in Settings >
 	// Harness; onboarding steps aside while Settings is open and comes back here.
@@ -1543,7 +1546,10 @@ function readStoredDefaultAgent(): string | undefined {
 function useDefaultAgent(chosen: string | undefined) {
 	const { ranked, ranking, labelFor } = useReadyAgents();
 	const agent = chosen && ranked.includes(chosen) ? chosen : ranked.includes(ranking.workerAgent) ? ranking.workerAgent : ranked[0];
-	return { agent, ranked, labelFor };
+	const reviewers = ranked.filter((id) => toReviewerHarnessId(id) !== undefined);
+	const stored = readProjectDefaults()?.reviewerAgent;
+	const reviewer = stored && reviewers.includes(stored) ? stored : reviewers.includes(ranking.reviewerAgent) ? ranking.reviewerAgent : reviewers[0];
+	return { agent, reviewer, ranked, labelFor };
 }
 
 function AgentPicker({ value, options, labelFor, labelledBy, onChange }: {
@@ -1556,8 +1562,7 @@ function AgentPicker({ value, options, labelFor, labelledBy, onChange }: {
 	return (
 		<Select value={value} onValueChange={onChange}>
 			<SelectTrigger size="sm" aria-labelledby={labelledBy} className="min-w-40">
-				{/* Only the avatar and name: Radix would otherwise copy the whole
-				    menu row, checkmark included, into the trigger. */}
+				{/* Radix would otherwise copy the whole menu row into the trigger. */}
 				<SelectValue>
 					<span className="flex min-w-0 items-center gap-2">
 						<AgentAvatar provider={value} className="size-icon-md" decorative />
@@ -1602,7 +1607,6 @@ export function ImportChatsRow({ onImport }: { onImport: () => void }) {
 	// The agents with the most chats first, so the marks shown are the ones
 	// the person uses most.
 	const agents = [...countBy(chats.map((chat) => chat.harness))].sort((a, b) => b[1] - a[1]).map(([agent]) => agent);
-	// Always offered; the count and agents join once the scan finds chats.
 	const found = importable.length > 0 && preview.isSuccess && chats.length > 0;
 	useImportOfferShown("onboarding", found);
 	// "72 chats · Claude Code and Codex"; past two agents they are counted.
@@ -1613,8 +1617,6 @@ export function ImportChatsRow({ onImport }: { onImport: () => void }) {
 	const marks = found ? agents.slice(0, MAX_IMPORT_MARKS) : ["claude-code", "codex"];
 	return (
 		<li className="[&+&]:border-t [&+&]:border-border" data-testid="onboarding-import-chats">
-			{/* The same shape as the Tools page's "N more harnesses" row: the
-			    agents' marks, one line, the whole row opens the picker. */}
 			<Pressable
 				className="flex w-full items-center gap-3 px-4 py-3 text-start transition-colors duration-fast hover:bg-muted/60 focus-visible:bg-muted/60"
 				aria-haspopup="dialog"

@@ -1367,7 +1367,7 @@
 	"inspector.workingTree": "Árbol de trabajo",
 	"inspector.workingTreeBranch": "Árbol de trabajo: {{branch}}",
 	"inspector.ci.autoInject": "Automatically fix CI failures",
-	"inspector.prSettingsHint": "Los agentes corrigen por sí solos las comprobaciones fallidas y los comentarios de revisión. Desactívalo aquí para este chat o cambia la revisión de código de todo el proyecto en su configuración.",
+	"inspector.prSettingsHint": "Estos interruptores deciden si los agentes corrigen las comprobaciones fallidas y los comentarios de revisión en este chat. La revisión de código de todo el proyecto está en su configuración.",
 	"inspector.prSettingsHintSettings": "Ajustes del proyecto",
 	"inspector.prSettingsHintDismiss": "Entendido",
 	"inspector.ci.autoInjectDescription": "Envía los fallos de CI y los conflictos de fusión de los pull requests de esta sesión al agente de trabajo.",

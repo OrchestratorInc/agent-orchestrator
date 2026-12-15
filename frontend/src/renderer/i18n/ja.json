@@ -1339,7 +1339,7 @@
 	"inspector.workingTree": "ワーキングツリー",
 	"inspector.workingTreeBranch": "ワーキングツリー: {{branch}}",
 	"inspector.ci.autoInject": "Automatically fix CI failures",
-	"inspector.prSettingsHint": "エージェントは失敗したチェックとレビューコメントを自動で修正します。このチャットではここでオフにでき、プロジェクト全体のコードレビューはプロジェクト設定で変更できます。",
+	"inspector.prSettingsHint": "このチャットで、失敗したチェックとレビューコメントをエージェントが修正するかどうかをこれらのスイッチで決めます。プロジェクト全体のコードレビューはプロジェクトの設定にあります。",
 	"inspector.prSettingsHintSettings": "プロジェクト設定",
 	"inspector.prSettingsHintDismiss": "了解",
 	"inspector.ci.autoInjectDescription": "このセッションのプルリクエストの CI 失敗とマージコンフリクトをワーカーエージェントへ送信します。",

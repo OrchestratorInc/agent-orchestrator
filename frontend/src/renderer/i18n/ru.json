@@ -1383,7 +1383,7 @@
 	"inspector.workingTree": "Рабочее дерево",
 	"inspector.workingTreeBranch": "Рабочее дерево: {{branch}}",
 	"inspector.ci.autoInject": "Автоматически исправлять ошибки CI",
-	"inspector.prSettingsHint": "Агенты сами исправляют упавшие проверки и комментарии ревью. Отключите это здесь для этого чата или измените ревью кода для всего проекта в его настройках.",
+	"inspector.prSettingsHint": "Эти переключатели определяют, исправляют ли агенты упавшие проверки и комментарии ревью в этом чате. Ревью кода для всего проекта — в его настройках.",
 	"inspector.prSettingsHintSettings": "Настройки проекта",
 	"inspector.prSettingsHintDismiss": "Понятно",
 	"inspector.ci.autoInjectDescription": "Отправляет ошибки CI и конфликты слияния воркеру для PR этой сессии.",

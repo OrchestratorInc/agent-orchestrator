@@ -1367,7 +1367,7 @@
 	"inspector.workingTree": "Copie de travail",
 	"inspector.workingTreeBranch": "Copie de travail : {{branch}}",
 	"inspector.ci.autoInject": "Automatically fix CI failures",
-	"inspector.prSettingsHint": "Les agents corrigent seuls les vérifications en échec et les commentaires de revue. Désactivez-le ici pour ce chat, ou modifiez la revue de code de tout le projet dans ses réglages.",
+	"inspector.prSettingsHint": "Ces interrupteurs déterminent si les agents corrigent les vérifications en échec et les commentaires de revue dans ce chat. La revue de code de tout le projet se règle dans ses paramètres.",
 	"inspector.prSettingsHintSettings": "Paramètres du projet",
 	"inspector.prSettingsHintDismiss": "Compris",
 	"inspector.ci.autoInjectDescription": "Envoie les échecs CI et les conflits de fusion des pull requests de cette session à l’agent worker.",
