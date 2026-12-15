@@ -179,6 +179,7 @@
 	"chat.connectors.noCalls": "Sin llamadas aún",
 	"chat.connectors.loaded": "Cargado",
 	"chat.connectors.starting": "Iniciando",
+	"chat.connectors.connectedCount": "Conectados: {{count}}",
 	"chat.connectors.commandNotFound": "Comando no encontrado",
 	"chat.connectors.failed": "Falló",
 	"chat.connectors.added": "En este chat",

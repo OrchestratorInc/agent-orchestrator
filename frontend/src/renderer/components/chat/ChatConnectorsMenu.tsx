@@ -172,7 +172,7 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 		return row?.failureReason === "signInFailed" ? row.error : undefined;
 	};
 	const label = t("chat.connectors.chip", { count: total });
-	const summary = connected.length ? t("settings.connectors.status.connected") : t("devices.notConnected");
+	const summary = connected.length ? t("chat.connectors.connectedCount", { count: connected.length }) : t("devices.notConnected");
 	const sidebarLabel = [label, summary, ...connected.map(({ name }) => name), sidebarAttention && t("shell.activityAttention")].filter(Boolean).join(" · ");
 	const fromOrchestrator = t("chat.connectors.fromOrchestrator");
 	const fromAgent = t("chat.connectors.fromAgent", { agent: agentName });
@@ -190,17 +190,18 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 						className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=open]:bg-interactive-hover"
 					>
 						<span className="flex min-w-0 items-center gap-2">
-							{connected.length ? (
-								<span className="flex shrink-0 items-center gap-1.5" aria-hidden="true">
-									{connected.slice(0, 3).map(({ key, name }) => <ChatConnectorIcon key={key} name={name} />)}
-									{connected.length > 3 ? <span className="text-xs tabular-nums text-muted-foreground">+{connected.length - 3}</span> : null}
-								</span>
-							) : (
-								<Plug aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
-							)}
+							<span className="relative shrink-0" aria-hidden="true">
+								<Plug className="size-icon-sm text-muted-foreground group-hover:text-foreground" />
+								{sidebarAttention ? <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-caution ring-1 ring-background" /> : null}
+							</span>
 							<span className="truncate font-medium">{summary}</span>
 						</span>
-						{sidebarAttention ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warning" /> : null}
+						{connected.length > 0 ? (
+							<span className="flex shrink-0 items-center gap-2" aria-hidden="true">
+								{connected.slice(0, 3).map(({ key, name }) => <ChatConnectorIcon key={key} name={name} />)}
+								{connected.length > 3 ? <span className="text-xs tabular-nums text-muted-foreground">+{connected.length - 3}</span> : null}
+							</span>
+						) : null}
 					</Pressable>
 				</PopoverTrigger>,
 				quickDetailsContainer,

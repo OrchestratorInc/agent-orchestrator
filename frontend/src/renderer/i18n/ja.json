@@ -174,6 +174,7 @@
 	"chat.connectors.noCalls": "まだ呼び出しはありません",
 	"chat.connectors.loaded": "読み込み済み",
 	"chat.connectors.starting": "起動中",
+	"chat.connectors.connectedCount": "{{count}} 件接続中",
 	"chat.connectors.commandNotFound": "コマンドが見つかりません",
 	"chat.connectors.failed": "失敗",
 	"chat.connectors.added": "このチャットで有効",
