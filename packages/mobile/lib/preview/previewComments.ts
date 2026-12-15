@@ -90,10 +90,18 @@ function byPage(comments: readonly PreviewComment[], pageOfComment: (comment: Pr
 	return pages;
 }
 
+const viewedPage = (comment: PreviewComment) => pageOf(comment.context.url);
+// Grouped by both addresses so a message never repeats a marker's number.
+const sentPage = (comment: PreviewComment) => `${comment.pageURL}\n${viewedPage(comment)}`;
+
+function markerNumbers(comments: readonly PreviewComment[]): Map<PreviewComment, number> {
+	return new Map([...byPage(comments, viewedPage).values()].flatMap((onPage) => onPage.map((comment, index) => [comment, index + 1] as const)));
+}
+
 // Only the shown page's marks: a page must not receive comments made on another.
 export function previewCommentMarks(comments: readonly PreviewComment[], shownURL: string | undefined): AnnotateMark[] {
 	if (!shownURL) return [];
-	const onPage = byPage(comments, (comment) => pageOf(comment.context.url)).get(pageOf(shownURL)) ?? [];
+	const onPage = byPage(comments, viewedPage).get(pageOf(shownURL)) ?? [];
 	return onPage.map((comment, index) => ({
 		id: comment.id,
 		number: index + 1,
@@ -112,10 +120,11 @@ export function previewCommentLabel(context: BrowserAnnotationContext): string {
 
 // Numbered as the markers are; pages are named only when there is more than one.
 export function previewCommentSummary(comments: readonly PreviewComment[]): string {
-	const pages = [...byPage(comments, agentPage)].map(([url, onPage]) => ({ url, onPage, title: onPage.find((comment) => comment.context.title)?.context.title }));
+	const numbers = markerNumbers(comments);
+	const pages = [...byPage(comments, sentPage).values()].map((onPage) => ({ url: onPage[0].pageURL, onPage, title: onPage.find((comment) => comment.context.title)?.context.title }));
 	const shared = (title: string) => pages.filter((page) => page.title === title).length > 1;
 	return pages.map(({ url, onPage, title }) => {
-		const lines = onPage.map((comment, index) => `${index + 1}. ${previewCommentLabel(comment.context)}: ${comment.body}`);
+		const lines = onPage.map((comment) => `${numbers.get(comment)}. ${previewCommentLabel(comment.context)}: ${comment.body}`);
 		if (pages.length === 1) return lines.join("\n");
 		return [title && !shared(title) ? title : url, ...lines].join("\n");
 	}).join("\n\n");
@@ -158,8 +167,6 @@ export function agentPageURL(viewed: string, preview: PreviewPageSource | null |
 	}
 }
 
-const agentPage = (comment: PreviewComment) => comment.pageURL;
-
 export type PreviewCommentMessages = {
 	messages: Array<{ message: string; comments: PreviewComment[] }>;
 	tooLong: PreviewComment[];
@@ -168,9 +175,11 @@ export type PreviewCommentMessages = {
 // One page per message (the format names one), split so the length limit never cuts a comment.
 export function previewCommentMessages(comments: readonly PreviewComment[]): PreviewCommentMessages {
 	const tooLong: PreviewComment[] = [];
-	const messages = [...byPage(comments, agentPage)].flatMap(([url, onPage]) => {
+	const numbers = markerNumbers(comments);
+	const messages = [...byPage(comments, sentPage).values()].flatMap((onPage) => {
+		const url = onPage[0].pageURL;
 		const title = onPage.find((comment) => comment.context.title)?.context.title;
-		const numbered = onPage.map((comment, index) => ({ comment, number: index + 1, context: comment.context, body: comment.body }));
+		const numbered = onPage.map((comment) => ({ comment, number: numbers.get(comment)!, context: comment.context, body: comment.body }));
 		const payload = (batch: typeof numbered) => {
 			const session = createBrowserAnnotationSession(url, title);
 			session.annotations = batch.map(({ comment, number, context, body }): BrowserSavedAnnotation => ({
