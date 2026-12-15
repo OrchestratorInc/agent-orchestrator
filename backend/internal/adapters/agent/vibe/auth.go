@@ -95,7 +95,8 @@ func vibeLocalAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, erro
 	if fileErr != nil || fileOK {
 		return fileStatus, fileOK, fileErr
 	}
-	if vibeKeyringHasCredential(ctx, envVars, envFile) {
+	if method, ok := vibeKeyringCredentialMethod(ctx, envVars, envFile); ok {
+		ports.RecordAuthEvidence(ctx, domain.AgentAccountIdentity{SourceKind: domain.AgentCredentialSourceKeychain, Method: method})
 		return ports.AgentAuthStatusAuthorized, true, nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -104,24 +105,32 @@ func vibeLocalAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, erro
 	return ports.AgentAuthStatusUnknown, false, nil
 }
 
-// vibeKeyringHasCredential reports whether Vibe's OS keyring holds an API key
-// or its browser sign-in tokens. Only the Linux Secret Service is probed, by
-// attributes through SearchItems, which never reads a secret or unlocks a
-// collection, so passive readiness cannot raise an unlock prompt.
-func vibeKeyringHasCredential(ctx context.Context, envVars []string, envFile string) bool {
+// vibeKeyringCredentialMethod reports whether Vibe's OS keyring holds an API
+// key or its browser sign-in tokens, and which. Only the Linux Secret Service
+// is probed, by attributes through SearchItems, which never reads a secret or
+// unlocks a collection, so passive readiness cannot raise an unlock prompt.
+// All lookups share one timeout and stop once ctx is done.
+func vibeKeyringCredentialMethod(ctx context.Context, envVars []string, envFile string) (domain.AgentAccountMethod, bool) {
 	if vibeGOOS != "linux" {
-		return false
+		return "", false
 	}
+	ctx, cancel := context.WithTimeout(ctx, vibeKeyringTimeout)
+	defer cancel()
 	for _, envVar := range envVars {
+		if ctx.Err() != nil {
+			return "", false
+		}
 		if vibeKeyringFound(ctx, vibeKeyringService, envVar) {
-			return true
+			return domain.AgentAccountMethodAPIKey, true
 		}
 	}
 	switch strings.ToLower(vibeTokenStore(envFile)) {
 	case "", "keyring":
-		return vibeKeyringFound(ctx, vibeOIDCKeyringService, vibeOIDCKeyringEntry)
+		if ctx.Err() == nil && vibeKeyringFound(ctx, vibeOIDCKeyringService, vibeOIDCKeyringEntry) {
+			return domain.AgentAccountMethodAccount, true
+		}
 	}
-	return false
+	return "", false
 }
 
 // vibeTokenStore returns VIBE_TOKEN_STORE the way Vibe resolves it: a nonempty
@@ -134,13 +143,14 @@ func vibeTokenStore(envFile string) string {
 	if err != nil {
 		return ""
 	}
+	store := ""
 	for _, line := range strings.Split(string(data), "\n") {
 		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if ok && strings.TrimSpace(key) == "VIBE_TOKEN_STORE" {
-			return dotenvValue(value)
+			store = dotenvValue(value)
 		}
 	}
-	return ""
+	return store
 }
 
 func dotenvValue(raw string) string {
@@ -160,8 +170,6 @@ func dotenvValue(raw string) string {
 }
 
 func secretServiceItemExists(ctx context.Context, service, username string) bool {
-	ctx, cancel := context.WithTimeout(ctx, vibeKeyringTimeout)
-	defer cancel()
 	cmd := aoprocess.CommandContext(ctx, "busctl", "--user", "call", "org.freedesktop.secrets", "/org/freedesktop/secrets", "org.freedesktop.Secret.Service", "SearchItems", "a{ss}", "2", "service", service, "username", username) //nolint:gosec // fixed argv; values are package constants or config env var names.
 	out, err := cmd.Output()
 	return err == nil && searchItemsReplyHasItems(string(out))

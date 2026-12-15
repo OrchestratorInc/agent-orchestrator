@@ -14,6 +14,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -151,11 +152,12 @@ func TestVibeAuthStatusAuthorizedFromLinuxKeyring(t *testing.T) {
 		service string
 		account string
 		want    ports.AgentAuthStatus
+		method  domain.AgentAccountMethod
 	}{
-		{"api key slot", "linux", vibeKeyringService, vibeDefaultAPIKeyEnvVar, ports.AgentAuthStatusAuthorized},
-		{"browser sign-in slot", "linux", vibeOIDCKeyringService, vibeOIDCKeyringEntry, ports.AgentAuthStatusAuthorized},
-		{"empty keyring", "linux", "", "", ports.AgentAuthStatusUnknown},
-		{"not probed off linux", "darwin", vibeKeyringService, vibeDefaultAPIKeyEnvVar, ports.AgentAuthStatusUnknown},
+		{"api key slot", "linux", vibeKeyringService, vibeDefaultAPIKeyEnvVar, ports.AgentAuthStatusAuthorized, domain.AgentAccountMethodAPIKey},
+		{"browser sign-in slot", "linux", vibeOIDCKeyringService, vibeOIDCKeyringEntry, ports.AgentAuthStatusAuthorized, domain.AgentAccountMethodAccount},
+		{"empty keyring", "linux", "", "", ports.AgentAuthStatusUnknown, ""},
+		{"not probed off linux", "darwin", vibeKeyringService, vibeDefaultAPIKeyEnvVar, ports.AgentAuthStatusUnknown, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -163,12 +165,16 @@ func TestVibeAuthStatusAuthorizedFromLinuxKeyring(t *testing.T) {
 			vibeKeyringFound = func(_ context.Context, service, account string) bool {
 				return service == tt.service && account == tt.account
 			}
-			got, err := (&Plugin{resolvedBinary: "vibe"}).AuthStatus(context.Background())
+			ctx, evidence := ports.WithAuthEvidence(context.Background())
+			got, err := (&Plugin{resolvedBinary: "vibe"}).AuthStatus(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if got != tt.want {
 				t.Fatalf("AuthStatus = %q, want %q", got, tt.want)
+			}
+			if method := evidence.Identity().Method; method != tt.method {
+				t.Fatalf("evidence method = %q, want %q", method, tt.method)
 			}
 		})
 	}
@@ -195,7 +201,7 @@ func TestVibeAuthStatusIgnoresOIDCKeyringWhenTokenStoreIsNotKeyring(t *testing.T
 
 func TestVibeTokenStoreReadsEnvFileWhenProcessValueEmpty(t *testing.T) {
 	envFile := filepath.Join(t.TempDir(), ".env")
-	if err := os.WriteFile(envFile, []byte("VIBE_TOKEN_STORE=\"file\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(envFile, []byte("VIBE_TOKEN_STORE=keyring\nVIBE_TOKEN_STORE=\"file\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("VIBE_TOKEN_STORE", "")
