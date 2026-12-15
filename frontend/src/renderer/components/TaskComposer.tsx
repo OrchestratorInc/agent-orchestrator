@@ -255,6 +255,12 @@ function base64Bytes(data: string): number {
 	return Math.floor((data.length * 3) / 4) - padding;
 }
 
+declare module "@tanstack/history" {
+	interface HistoryState {
+		usageRequest?: number;
+	}
+}
+
 export function useTaskLaunch({ projectId, hostId }: {
 	projectId?: string;
 	hostId?: string;

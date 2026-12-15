@@ -3,12 +3,6 @@ import { UsageView, type UsageScope, type UsageTab } from "../components/usage/U
 
 type UsageSearch = { scope?: UsageScope; view?: UsageTab };
 
-declare module "@tanstack/history" {
-	interface HistoryState {
-		usageRequest?: number;
-	}
-}
-
 export const Route = createFileRoute("/_shell/usage")({
 	validateSearch: (search: Record<string, unknown>): UsageSearch => ({
 		scope: search.scope === "local" || search.scope === "cloud" ? search.scope : undefined,
