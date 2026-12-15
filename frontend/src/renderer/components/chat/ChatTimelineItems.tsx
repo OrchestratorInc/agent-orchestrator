@@ -1473,6 +1473,76 @@ export const BubbleLeadReply = createContext<string | undefined>(undefined);
 export const FirstNewMessage = createContext<string | undefined>(undefined);
 /** The user's messages that show the time above them (a chat drawn as bubbles). */
 export const TimeStampedMessages = createContext<ReadonlySet<string>>(new Set());
+/** The turns no agent has started on yet: queued, or running with no agent on them. */
+export const UnstartedTurns = createContext<ReadonlySet<string>>(new Set());
+
+/** How long "Delivered" shows at least. Short: a quick reply must not land before "Read" does. */
+const DELIVERED_MIN_MS = 300;
+/** How long "Read" takes to show and go (the chat-receipt-read animation). */
+const READ_SHOWN_MS = 3000;
+
+/**
+ * Under a message just sent in a chat drawn as bubbles: "Delivered" until the
+ * agent starts on it, then "Read", which goes after a moment.
+ */
+function MessageReceipt({ read }: { read: boolean }) {
+	const { t } = useTranslation();
+	const [phase, setPhase] = useState<"delivered" | "read" | "gone">("delivered");
+	const [settled, setSettled] = useState(false);
+	useEffect(() => {
+		const timer = window.setTimeout(() => setSettled(true), DELIVERED_MIN_MS);
+		return () => window.clearTimeout(timer);
+	}, []);
+	useEffect(() => {
+		if (phase === "delivered" && read && settled) setPhase("read");
+		if (phase !== "read") return;
+		const timer = window.setTimeout(() => setPhase("gone"), READ_SHOWN_MS);
+		return () => window.clearTimeout(timer);
+	}, [phase, read, settled]);
+	if (phase === "gone") return null;
+	return (
+		<span
+			key={phase}
+			className={cn("pointer-events-none absolute right-1 top-full pt-1 text-caption text-passive", phase === "read" ? "chat-receipt-read" : "chat-receipt-wait")}
+			data-message-delivered={phase === "delivered" ? "" : undefined}
+			data-message-read={phase === "read" ? "" : undefined}
+		>
+			{t(phase === "read" ? "chat.read" : "chat.delivered")}
+		</span>
+	);
+}
+
+/** How long a bot's typing bubble stays away between one task and the next. */
+const TYPING_DIP_MS = 450;
+/** A bubble that has only just come back does not dip again: quick steps in a row would make it flicker. */
+const TYPING_STEADY_MS = 1200;
+
+/**
+ * Whether a bot's typing bubble is there. It is away while the bot has nothing
+ * under way to show (`idle`), and steps away for a beat when one task ends and
+ * the next starts, as someone typing stops and starts again.
+ */
+function useTypingPresence(taskId: string | undefined, idle: boolean): boolean {
+	const [dipping, setDipping] = useState(false);
+	const lastTask = useRef(taskId);
+	const steadySince = useRef(Date.now());
+	useEffect(() => {
+		if (!taskId || taskId === lastTask.current) return;
+		const first = lastTask.current === undefined;
+		lastTask.current = taskId;
+		if (first || idle || Date.now() - steadySince.current < TYPING_STEADY_MS) return;
+		setDipping(true);
+		const timer = window.setTimeout(() => {
+			steadySince.current = Date.now();
+			setDipping(false);
+		}, TYPING_DIP_MS);
+		return () => window.clearTimeout(timer);
+	}, [idle, taskId]);
+	useEffect(() => {
+		if (!idle) steadySince.current = Date.now();
+	}, [idle]);
+	return !idle && !dipping;
+}
 
 
 /**
@@ -1732,9 +1802,12 @@ export function HumanMessage({
 	// In a chat drawn as bubbles the time, Edit and Copy sit beside the bubble, on its left, as the reply's Copy sits on its right.
 	const bubbleChat = useContext(BubbleReplies);
 	const timeStamped = useContext(TimeStampedMessages).has(message.id) && !queued;
-	// A message just sent says so for a moment, then the word goes.
+	// A message just sent says "Delivered", then "Read" once the agent starts on it.
 	const delivered = bubbleChat && animateIn && !queued && !editing;
-	const { t } = useTranslation();
+	const receipt = useRef(false);
+	if (delivered) receipt.current = true;
+	const unstarted = useContext(UnstartedTurns);
+	const read = Boolean(message.turnId) && !unstarted.has(message.turnId!);
 	const messageActions = (
 		<>
 			<MessageTimestamp createdAt={message.createdAt} />
@@ -1876,11 +1949,7 @@ export function HumanMessage({
 					) : null}
 				</>
 			)}
-			{delivered ? (
-				<span className="chat-delivered pointer-events-none absolute right-1 top-full pt-1 text-caption text-passive" data-message-delivered="">
-					{t("chat.delivered")}
-				</span>
-			) : null}
+			{receipt.current && !queued && !editing ? <MessageReceipt read={read} /> : null}
 			{editing || (besideBubble && !status && !(branchPoint && onActivateBranch)) ? null : (
 				<div className={actionRowClass}>
 					{status ? <div className="mr-1 flex items-center">{status}</div> : null}
@@ -2412,17 +2481,21 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// dots sit on the step icons' left edge and the label starts where theirs do: a
 	// step that moves up from here into its own row keeps both edges.
 	const rowClass = "-mx-1 flex h-7 select-none items-center gap-2 px-1 py-0";
+	// What a bot's typing bubble says in a bubbles chat. With nothing to say and nothing
+	// under way (its reply is being written above, or it waits on the reader), or while
+	// it only waits on something else, the bubble is away.
+	const said = startupLabel ?? (compacting ? t("chat.compaction.running") : undefined);
+	const phrase = said ? undefined : workingPhrase(step ? { kind: step.activityKind, icon: structuredStep?.icon, verb: structuredStep?.verb } : undefined, task);
+	const typing = useTypingPresence(said ? undefined : step?.id, !said && (phrase === undefined || phrase === "waiting"));
 	// A bot's bubbles chat says what it is doing in a bubble beside its face, and
 	// nothing else. A failed start and a provider retry keep the row that explains them.
 	if (bubbles && markOverride !== undefined && !failed && !(reconnect && !startupLabel)) {
-		const said = startupLabel ?? (compacting ? t("chat.compaction.running") : undefined);
 		return (
 			<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel)}>
-				<BotWorkingBubble
-					face={markOverride}
-					label={said}
-					phrase={said ? undefined : workingPhrase(step ? { kind: step.activityKind, icon: structuredStep?.icon, verb: structuredStep?.verb } : undefined, task)}
-				/>
+				{/* Away, it keeps its room: the chat under it does not jump as it leaves and returns. */}
+				<div aria-hidden={typing ? undefined : true} className="bot-typing-presence" data-away={typing ? undefined : ""}>
+					<BotWorkingBubble face={markOverride} label={said} phrase={phrase} />
+				</div>
 			</div>
 		);
 	}

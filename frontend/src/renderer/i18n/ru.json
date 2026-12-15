@@ -6581,6 +6581,7 @@
 	"bots.working.working": "Работаю над этим",
 	"chat.newMessages": "Новые сообщения",
 	"chat.delivered": "Доставлено",
+	"chat.read": "Прочитано",
 	"orchestratorView.pageTitle": "Чем займётся этот оркестратор?",
 	"bots.repos.trayAdd": "Репозиторий",
 	"bots.agent": "Агент",

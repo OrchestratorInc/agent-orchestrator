@@ -4712,21 +4712,32 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	background: color-mix(in oklch, var(--color-raised) 92%, black);
 }
 
-/* "Delivered" under a message just sent: it shows for a moment and goes, taking no room. */
-.chat-delivered {
-	opacity: 0;
-	animation: chat-delivered 2.4s ease-out 0.25s both;
+/* Under a message just sent, taking no room: "Delivered" comes in at once and
+   stays until the agent starts on it. */
+.chat-receipt-wait {
+	animation: chat-receipt-wait 120ms ease-out both;
 }
 
-@keyframes chat-delivered {
-	0% {
+@keyframes chat-receipt-wait {
+	from {
 		opacity: 0;
 		transform: translateY(-3px);
 	}
-	12%,
-	75% {
+}
+
+/* "Read" takes Delivered's place where it stands, holds, then goes. */
+.chat-receipt-read {
+	opacity: 0;
+	animation: chat-receipt-read 3s ease-out both;
+}
+
+@keyframes chat-receipt-read {
+	0% {
+		opacity: 0;
+	}
+	4%,
+	80% {
 		opacity: 1;
-		transform: none;
 	}
 	100% {
 		opacity: 0;
@@ -4744,6 +4755,20 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 		opacity: 0;
 		transform: scale(0.9);
 	}
+}
+
+/* The typing bubble steps away and comes back where it stands, keeping its room. */
+.bot-typing-presence {
+	transform-origin: 0 100%;
+	transition:
+		opacity 180ms var(--ease-out),
+		transform 180ms var(--ease-out);
+}
+
+.bot-typing-presence[data-away] {
+	opacity: 0;
+	transform: scale(0.9);
+	pointer-events: none;
 }
 
 /* The dots a bot shows while it has nothing to say yet: each lifts in turn. */
@@ -4778,10 +4803,17 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.chat-delivered,
+	.chat-receipt-wait,
+	.chat-receipt-read,
 	.bot-typing-enter,
 	.bot-typing-dot {
 		animation: none;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.bot-typing-presence {
+		transition: none;
 	}
 }
 

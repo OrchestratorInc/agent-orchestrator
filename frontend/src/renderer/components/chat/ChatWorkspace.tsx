@@ -195,6 +195,7 @@ import {
 	ChatHostId,
 	FirstNewMessage,
 	TimeStampedMessages,
+	UnstartedTurns,
 } from "./ChatTimelineItems";
 import { useFirstNewMessageId } from "./chatReadThrough";
 import { timeStampedMessageIds } from "./chatTimeStamps";
@@ -5680,6 +5681,8 @@ export function Timeline({
 	);
 	const firstNewMessageId = useFirstNewMessageId(bubbleReplies, snapshot.sessionId, snapshot.latestSequence, timelineItems);
 	const timeStamped = useMemo(() => (bubbleReplies ? timeStampedMessageIds(timelineItems) : NO_TIME_STAMPS), [bubbleReplies, timelineItems]);
+	// What "Read" under a sent message waits on: its turn leaving this set.
+	const unstartedTurns = useMemo(() => new Set(snapshot.turns.filter((entry) => entry.state === "queued" || entry.agentPending).map((entry) => entry.id)), [snapshot.turns]);
 	// On the orchestrator's own chat (V2 off) the bot's stretch keeps the bot's look.
 	const botEraLook = useContext(BotEraLook);
 	const botEraGroups = useMemo(
@@ -6950,6 +6953,7 @@ export function Timeline({
 		<LiveStepChoices.Provider value={liveStepChoices}>
 		<FirstNewMessage.Provider value={firstNewMessageId}>
 		<TimeStampedMessages.Provider value={timeStamped}>
+		<UnstartedTurns.Provider value={unstartedTurns}>
 		<div
 			ref={findSurface}
 			data-chat-find-surface=""
@@ -7287,6 +7291,7 @@ export function Timeline({
 				</Button>
 			) : null}
 		</div>
+		</UnstartedTurns.Provider>
 		</TimeStampedMessages.Provider>
 		</FirstNewMessage.Provider>
 		</LiveStepChoices.Provider>

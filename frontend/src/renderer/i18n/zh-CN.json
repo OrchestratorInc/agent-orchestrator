@@ -6260,6 +6260,7 @@
 	"bots.working.working": "正在处理",
 	"chat.newMessages": "新消息",
 	"chat.delivered": "已送达",
+	"chat.read": "已读",
 	"orchestratorView.pageTitle": "这个编排器要负责什么？",
 	"bots.repos.trayAdd": "仓库",
 	"bots.agent": "代理",
