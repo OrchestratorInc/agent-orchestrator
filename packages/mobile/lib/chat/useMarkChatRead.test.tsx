@@ -1,6 +1,6 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
-import { useMarkChatRead, type ChatReadRow } from "./useMarkChatRead";
+import { MARK_READ_RETRY_MS, useMarkChatRead, type ChatReadRow } from "./useMarkChatRead";
 
 function Probe({ viewing, row, markRead }: { viewing: boolean; row: ChatReadRow | undefined; markRead: (id: string, replyAt: string) => Promise<void> }) {
 	useMarkChatRead(viewing, row, markRead);
@@ -72,5 +72,39 @@ describe("useMarkChatRead", () => {
 		act(() => renderer.update(<Probe viewing row={row} markRead={markRead} />));
 		expect(markRead).toHaveBeenCalledTimes(2);
 		act(() => renderer.unmount());
+	});
+
+	it("tries a failed send again by itself while the chat stays on screen, a bounded number of times", async () => {
+		vi.useFakeTimers();
+		try {
+			const markRead = vi.fn(async () => { throw new Error("500"); });
+			const row = { id: "w1", unread: true, replyAt: "2026-12-15T10:00:00Z" };
+			const renderer = render({ viewing: true, row, markRead });
+			for (const delay of MARK_READ_RETRY_MS) {
+				await act(async () => { await vi.advanceTimersByTimeAsync(delay); });
+			}
+			expect(markRead).toHaveBeenCalledTimes(MARK_READ_RETRY_MS.length + 1);
+			await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+			expect(markRead).toHaveBeenCalledTimes(MARK_READ_RETRY_MS.length + 1);
+			act(() => renderer.unmount());
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("stops trying a failed send once the chat leaves the screen", async () => {
+		vi.useFakeTimers();
+		try {
+			const markRead = vi.fn(async () => { throw new Error("500"); });
+			const row = { id: "w1", unread: true, replyAt: "2026-12-15T10:00:00Z" };
+			const renderer = render({ viewing: true, row, markRead });
+			await act(async () => { await Promise.resolve(); });
+			act(() => renderer.update(<Probe viewing={false} row={row} markRead={markRead} />));
+			await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+			expect(markRead).toHaveBeenCalledTimes(1);
+			act(() => renderer.unmount());
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
