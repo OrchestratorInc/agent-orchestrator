@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -84,7 +85,7 @@ func decodeArgs(raw json.RawMessage, out any) error {
 		return nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
+		return errors.Errorf("invalid arguments: %w", err)
 	}
 	return nil
 }
@@ -125,7 +126,7 @@ func (s *server) callCanvasPutFrames(ctx context.Context, raw json.RawMessage) *
 		return mcpToolError(err)
 	}
 	if len(args.Frames) == 0 || len(args.Frames) > maxCanvasFramesPerCall {
-		return mcpToolError(fmt.Errorf("frames must list 1 to %d frames", maxCanvasFramesPerCall))
+		return mcpToolError(errors.Errorf("frames must list 1 to %d frames", maxCanvasFramesPerCall))
 	}
 	for i := range args.Frames {
 		html := args.Frames[i].HTML
@@ -133,7 +134,7 @@ func (s *server) callCanvasPutFrames(ctx context.Context, raw json.RawMessage) *
 			continue
 		}
 		if len(*html) > MaxRenderFileBytes {
-			return mcpToolError(fmt.Errorf("frames[%d].html is too long; the limit is %d bytes", i, MaxRenderFileBytes))
+			return mcpToolError(errors.Errorf("frames[%d].html is too long; the limit is %d bytes", i, MaxRenderFileBytes))
 		}
 		inlined, missing, err := InlineLocalImages(*html)
 		if err != nil {
@@ -143,7 +144,7 @@ func (s *server) callCanvasPutFrames(ctx context.Context, raw json.RawMessage) *
 			return mcpToolError(MissingImagesError(missing))
 		}
 		if len(inlined) > maxCanvasFrameBytes {
-			return mcpToolError(fmt.Errorf("frames[%d] is %d bytes with its local images inlined; a frame holds at most %d. Use smaller or compressed images", i, len(inlined), maxCanvasFrameBytes))
+			return mcpToolError(errors.Errorf("frames[%d] is %d bytes with its local images inlined; a frame holds at most %d. Use smaller or compressed images", i, len(inlined), maxCanvasFrameBytes))
 		}
 		args.Frames[i].HTML = &inlined
 	}
@@ -199,18 +200,18 @@ type CanvasEdit struct {
 func applyCanvasEdits(html string, edits []CanvasEdit) (string, error) {
 	for i, edit := range edits {
 		if edit.Find == "" {
-			return "", fmt.Errorf("edits[%d].find is empty", i)
+			return "", errors.Errorf("edits[%d].find is empty", i)
 		}
 		switch n := strings.Count(html, edit.Find); {
 		case n == 0:
-			return "", fmt.Errorf("edits[%d].find is not in the page; canvas_screenshot shows the page, and find must match its source exactly", i)
+			return "", errors.Errorf("edits[%d].find is not in the page; canvas_screenshot shows the page, and find must match its source exactly", i)
 		case n > 1 && !edit.All:
-			return "", fmt.Errorf("edits[%d].find matches %d places; add more of the surrounding text, or set all to change every one", i, n)
+			return "", errors.Errorf("edits[%d].find matches %d places; add more of the surrounding text, or set all to change every one", i, n)
 		default:
 			// The result's size is known before it is built, so an edit that
 			// multiplies the page is refused without allocating it.
 			if grown := len(html) + n*(len(edit.Replace)-len(edit.Find)); grown > maxCanvasFrameBytes {
-				return "", fmt.Errorf("edits[%d] makes the page %d bytes; a frame holds at most %d", i, grown, maxCanvasFrameBytes)
+				return "", errors.Errorf("edits[%d] makes the page %d bytes; a frame holds at most %d", i, grown, maxCanvasFrameBytes)
 			}
 		}
 		html = strings.ReplaceAll(html, edit.Find, edit.Replace)
@@ -242,7 +243,7 @@ func (s *server) callCanvasEditFrame(ctx context.Context, raw json.RawMessage) *
 		Revision *int   `json:"revision"`
 	}
 	if err := s.daemon.GetJSON(ctx, base+"/frames/"+url.PathEscape(args.ID)+"/source", &source); err != nil {
-		return mcpToolError(fmt.Errorf("no frame %q to edit (canvas_read lists them): %w", args.ID, err))
+		return mcpToolError(errors.Errorf("no frame %q to edit (canvas_read lists them): %w", args.ID, err))
 	}
 	html, err := applyCanvasEdits(source.HTML, args.Edits)
 	if err != nil {
@@ -256,7 +257,7 @@ func (s *server) callCanvasEditFrame(ctx context.Context, raw json.RawMessage) *
 		return mcpToolError(MissingImagesError(missing))
 	}
 	if len(html) > maxCanvasFrameBytes {
-		return mcpToolError(fmt.Errorf("the edited page is %d bytes; a frame holds at most %d", len(html), maxCanvasFrameBytes))
+		return mcpToolError(errors.Errorf("the edited page is %d bytes; a frame holds at most %d", len(html), maxCanvasFrameBytes))
 	}
 	var resp struct {
 		Canvas Canvas   `json:"canvas"`
@@ -373,7 +374,7 @@ func (s *server) callCanvasScreenshot(ctx context.Context, raw json.RawMessage) 
 	}
 	frame, ok := findCanvasFrame(doc, args.ID)
 	if !ok {
-		return mcpToolError(fmt.Errorf("no frame %q on the canvas; canvas_read lists them", args.ID))
+		return mcpToolError(errors.Errorf("no frame %q on the canvas; canvas_read lists them", args.ID))
 	}
 	var source struct {
 		HTML string `json:"html"`

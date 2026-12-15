@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	ActivityRow,
 	AdaptiveStreamPacingContext,
+	ApprovalCard,
 	AssistantMessage,
 	ChatHostId,
 	HumanMessage,
@@ -1213,5 +1214,37 @@ describe("markdownPreview", () => {
 		const head = `Ran it:\n\`\`\`\n${"x".repeat(223)}\n\`\`\`\n`;
 		expect(head).toHaveLength(240);
 		expect(markdownPreview(`${head}${"y".repeat(400)}`)).toBe(`${head}…`);
+	});
+});
+
+describe("ApprovalCard outside the composer", () => {
+	it("shows a plan exit's plan, not the request's title as a command", () => {
+		render(
+			<ApprovalCard
+				activity={{
+					kind: "activity",
+					id: "approval-plan",
+					turnId: "turn-1",
+					sequence: 1,
+					revision: 0,
+					activityKind: "approval",
+					status: "pending",
+					summary: "Ready to code?",
+					requestId: "plan-request",
+					decisions: [
+						{ id: "default", label: "Yes, and manually approve edits", kind: "allow_once" },
+						{ id: "plan", label: "No, keep planning", kind: "reject_once" },
+					],
+					detail: { toolKind: "switch_mode", input: { plan: "1. Update the approval card" } },
+					createdAt: "2026-08-08T00:00:00Z",
+				}}
+			/>,
+		);
+		expect(screen.getByText("Ready to code?")).toBeInTheDocument();
+		expect(screen.getByText("Plan")).toBeInTheDocument();
+		expect(screen.getByText("Update the approval card")).toBeInTheDocument();
+		expect(screen.queryByText("Command")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Copy plan" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /No, keep planning/ })).toBeInTheDocument();
 	});
 });

@@ -1009,9 +1009,8 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 
 	deps.ipcMain.handle("cloudShare:list", async (_event, value: unknown): Promise<CloudShareLinks> => {
 		const baseUrl = baseUrlArgument(value);
-		// A link published, changed or unpublished here while the list was in
-		// flight keeps what that write recorded: the list predates it.
-		const since = deps.records.generation();
+		// A write made while the list was in flight wins over the older list.
+		const since = await deps.records.generation();
 		const links = await listShareLinks(deps, baseUrl);
 		await deps.records.syncLinks(baseUrl, links.shares, since);
 		return links;

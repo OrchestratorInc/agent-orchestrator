@@ -3,9 +3,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { markTerminalHandleFresh } from "../lib/fresh-terminal-handles";
-import type { MuxConnectionState, TerminalMux } from "../lib/terminal-mux";
+import type { MuxConnectionState, TerminalMux, TerminalOpenedInfo } from "../lib/terminal-mux";
 import type { WorkspaceSession } from "../types/workspace";
-import { useTerminalSession, type AttachableTerminal } from "./useTerminalSession";
+import { useTerminalSession, type AttachableTerminal, type TerminalWriteSource } from "./useTerminalSession";
 import { workspaceQueryKey } from "./useWorkspaceQuery";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
 
@@ -36,7 +36,8 @@ type FakeMux = {
 	events: string[];
 	disposed: boolean;
 	emitData(id: string, text: string): void;
-	emitOpened(id: string): void;
+	emitOpened(id: string, info?: TerminalOpenedInfo): void;
+	emitReplayEnd(id: string): void;
 	emitExit(id: string): void;
 	emitError(id: string, message: string): void;
 	emitConnection(state: MuxConnectionState): void;
@@ -52,7 +53,8 @@ function subscribe<T>(map: Map<string, Set<T>>, id: string, listener: T): () => 
 function createFakeMux(): FakeMux {
 	const data = new Map<string, Set<(bytes: Uint8Array) => void>>();
 	const exit = new Map<string, Set<() => void>>();
-	const opened = new Map<string, Set<() => void>>();
+	const opened = new Map<string, Set<(info?: TerminalOpenedInfo) => void>>();
+	const replayEnd = new Map<string, Set<() => void>>();
 	const error = new Map<string, Set<(message: string) => void>>();
 	const connection = new Set<(state: MuxConnectionState) => void>();
 
@@ -74,6 +76,7 @@ function createFakeMux(): FakeMux {
 			onData: (id, listener) => subscribe(data, id, listener),
 			onExit: (id, listener) => subscribe(exit, id, listener),
 			onOpened: (id, listener) => subscribe(opened, id, listener),
+			onReplayEnd: (id, listener) => subscribe(replayEnd, id, listener),
 			onError: (id, listener) => subscribe(error, id, listener),
 			onConnectionChange: (listener) => {
 				connection.add(listener);
@@ -85,7 +88,8 @@ function createFakeMux(): FakeMux {
 			},
 		},
 		emitData: (id, text) => data.get(id)?.forEach((listener) => listener(new TextEncoder().encode(text))),
-		emitOpened: (id) => opened.get(id)?.forEach((listener) => listener()),
+		emitOpened: (id, info) => opened.get(id)?.forEach((listener) => listener(info)),
+		emitReplayEnd: (id) => replayEnd.get(id)?.forEach((listener) => listener()),
 		emitExit: (id) => exit.get(id)?.forEach((listener) => listener()),
 		emitError: (id, message) => error.get(id)?.forEach((listener) => listener(message)),
 		emitConnection: (state) => connection.forEach((listener) => listener(state)),
@@ -97,6 +101,8 @@ type FakeTerminal = AttachableTerminal & {
 	activeBufferType: "normal" | "alternate";
 	autoCompleteWrites: boolean;
 	lines: string[];
+	/** The write source of each entry in lines written through write(). */
+	sources: TerminalWriteSource[];
 	pendingWriteCallbacks: Array<() => void>;
 	latestOutputRequests: number;
 	typeKeys(data: string): void;
@@ -119,11 +125,13 @@ function createFakeTerminal(): FakeTerminal {
 		activeBufferType: "normal",
 		autoCompleteWrites: true,
 		lines: [],
+		sources: [],
 		pendingWriteCallbacks: [],
 		latestOutputRequests: 0,
 		// Mirrors xterm: the callback fires once the chunk has been parsed.
-		write: (bytes, done) => {
+		write: (bytes, done, source = "live") => {
 			terminal.lines.push(new TextDecoder().decode(bytes));
+			terminal.sources.push(source);
 			if (done) {
 				if (terminal.autoCompleteWrites) done();
 				else terminal.pendingWriteCallbacks.push(done);
@@ -732,6 +740,113 @@ describe("useTerminalSession", () => {
 			// 1500ms even though the worker never produced a quiet window.
 			expect(view.result.current.replaySettled).toBe(true);
 			expect(terminal.latestOutputRequests).toBe(1);
+		});
+
+		describe("with a replay boundary", () => {
+			const promised: TerminalOpenedInfo = { replayBoundary: true };
+
+			it("reveals at the boundary instead of waiting for a quiet window", () => {
+				const { view, terminal, muxes } = setup();
+				act(() => muxes[0].emitOpened("handle-1", promised));
+				act(() => muxes[0].emitData("handle-1", "line one\r\n"));
+				act(() => muxes[0].emitData("handle-1", "line two\r\n"));
+				// Past the old quiet window: still coalescing, nothing exposed.
+				act(() => void vi.advanceTimersByTime(100));
+				expect(terminal.lines).toEqual([]);
+				expect(view.result.current.replaySettled).toBe(false);
+
+				act(() => muxes[0].emitReplayEnd("handle-1"));
+				expect(terminal.lines).toEqual(["line one\r\nline two\r\n"]);
+				expect(terminal.sources).toEqual(["replay"]);
+				expect(view.result.current.replaySettled).toBe(true);
+				expect(terminal.latestOutputRequests).toBe(1);
+			});
+
+			it("reveals a busy pane once its history is parsed while live output keeps streaming", () => {
+				const { view, terminal, muxes } = setup();
+				terminal.autoCompleteWrites = false;
+				act(() => muxes[0].emitOpened("handle-1", promised));
+				act(() => muxes[0].emitData("handle-1", "history"));
+				act(() => muxes[0].emitReplayEnd("handle-1"));
+				// Live output arrives while xterm is still parsing the history.
+				act(() => muxes[0].emitData("handle-1", "live-1"));
+				expect(terminal.lines).toEqual(["history"]);
+				expect(view.result.current.replaySettled).toBe(false);
+
+				act(() => terminal.completeWrites());
+				// Revealed right after the history, before the live backlog drains.
+				expect(view.result.current.replaySettled).toBe(true);
+				expect(terminal.latestOutputRequests).toBe(1);
+				expect(terminal.lines).toEqual(["history", "live-1"]);
+				expect(terminal.sources).toEqual(["replay", "live"]);
+
+				act(() => terminal.completeWrites());
+				act(() => muxes[0].emitData("handle-1", "live-2"));
+				act(() => void vi.advanceTimersByTime(2_000));
+				expect(terminal.lines).toEqual(["history", "live-1", "live-2"]);
+				// No second jump to the bottom once revealed.
+				expect(terminal.latestOutputRequests).toBe(1);
+			});
+
+			it("settles an empty replay at the boundary without any timer", () => {
+				const { view, terminal, muxes } = setup();
+				act(() => muxes[0].emitOpened("handle-1", promised));
+				act(() => muxes[0].emitReplayEnd("handle-1"));
+				expect(view.result.current.replaySettled).toBe(true);
+				act(() => muxes[0].emitData("handle-1", "prompt$ "));
+				expect(terminal.lines).toEqual(["prompt$ "]);
+				expect(terminal.sources).toEqual(["live"]);
+			});
+
+			it("keeps history covered past the byte cap until the boundary arrives", () => {
+				const { view, terminal, muxes } = setup();
+				act(() => muxes[0].emitOpened("handle-1", promised));
+				const chunk = "x".repeat(64 * 1024);
+				for (let i = 0; i < 17; i += 1) {
+					act(() => muxes[0].emitData("handle-1", chunk));
+				}
+				act(() => void vi.advanceTimersByTime(5)); // bounded batches land
+				// The 17th chunk is history queued behind the cap flush.
+				act(() => void vi.advanceTimersByTime(300));
+				expect(view.result.current.replaySettled).toBe(false);
+				expect(terminal.sources.at(-1)).toBe("replay");
+
+				act(() => muxes[0].emitReplayEnd("handle-1"));
+				expect(view.result.current.replaySettled).toBe(true);
+				expect(terminal.lines.join("").length).toBe(17 * chunk.length);
+				for (const line of terminal.lines) {
+					expect(line.length).toBeLessThanOrEqual(256 * 1024);
+				}
+			});
+
+			it("ignores a boundary it was not promised and keeps the quiet windows", () => {
+				const { view, terminal, muxes } = setup();
+				act(() => muxes[0].emitOpened("handle-1"));
+				act(() => muxes[0].emitData("handle-1", "replay"));
+				act(() => muxes[0].emitReplayEnd("handle-1"));
+				expect(terminal.lines).toEqual([]);
+				act(() => void vi.advanceTimersByTime(60 + 180));
+				expect(view.result.current.replaySettled).toBe(true);
+			});
+
+			it("ignores the boundary of a daemon re-attach that sent no new opened", () => {
+				const { view, terminal, muxes } = setup();
+				act(() => muxes[0].emitOpened("handle-1", promised));
+				act(() => muxes[0].emitData("handle-1", "history"));
+				act(() => muxes[0].emitReplayEnd("handle-1"));
+				expect(view.result.current.replaySettled).toBe(true);
+				expect(terminal.latestOutputRequests).toBe(1);
+
+				// A daemon-side re-attach: its replay and boundary arrive as live output.
+				act(() => muxes[0].emitData("handle-1", "re-attach replay"));
+				act(() => muxes[0].emitReplayEnd("handle-1"));
+				act(() => muxes[0].emitData("handle-1", "live"));
+				act(() => void vi.advanceTimersByTime(2_000));
+				expect(terminal.lines).toEqual(["history", "re-attach replay", "live"]);
+				expect(terminal.sources).toEqual(["replay", "live", "live"]);
+				expect(view.result.current.replaySettled).toBe(true);
+				expect(terminal.latestOutputRequests).toBe(1);
+			});
 		});
 
 		it("lands buffered output and lifts the cover when the pane exits mid-replay", () => {

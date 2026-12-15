@@ -29,12 +29,14 @@ var routineInternalCLICommands = []string{
 	"ao project ls",
 	"ao project get",
 	"ao orchestrator ls",
+	"ao subagent ls",
 	"ao hooks",
 	"ao pty-host",
 	"ao browser-host",
 	"ao unreal-provider",
 	"ao codex-login",
 	"ao claude-login",
+	"ao opencode-v2-auth",
 }
 
 // CLIActorType infers the actor for legacy loopback CLI telemetry requests that
@@ -57,7 +59,7 @@ func CLIActorType(actorType, commandPath string) string {
 		return "user"
 	}
 	switch normalized {
-	case "ao hooks", "ao report", "ao artifact", "ao artifact add", "ao artifact ls", "ao artifact get", "ao cloud advise", "ao cloud suggest":
+	case "ao hooks", "ao report", "ao artifact", "ao artifact add", "ao artifact ls", "ao artifact get", "ao artifact share", "ao artifact unshare", "ao artifact shares", "ao cloud advise", "ao cloud suggest":
 		return "agent"
 	}
 	return "system"
@@ -200,8 +202,13 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao preview stop":                           {},
 	"ao project":                                {},
 	"ao project add":                            {},
+	"ao project move":                           {},
 	"ao project rm":                             {},
 	"ao project set-config":                     {},
+	"ao project repo":                           {},
+	"ao project repo add":                       {},
+	"ao project repo ls":                        {},
+	"ao project repo rm":                        {},
 	"ao hosts":                                  {},
 	"ao login":                                  {},
 	"ao logout":                                 {},
@@ -233,6 +240,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao search":               {},
 	"ao send":                 {},
 	"ao session":              {},
+	"ao session answer":       {},
 	"ao session claim-pr":     {},
 	"ao session cleanup":      {},
 	"ao session delete":       {},
@@ -240,6 +248,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao session fork":         {},
 	"ao session interrupt":    {},
 	"ao session kill":         {},
+	"ao session move":         {},
 	"ao session rename":       {},
 	"ao session resume-agent": {},
 	"ao session restore":      {},
@@ -258,12 +267,17 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao actions ls":           {},
 	"ao actions show":         {},
 	"ao call":                 {},
+	"ao computer":             {},
 	"ao token":                {},
 	"ao token create":         {},
 	"ao token ls":             {},
 	"ao token revoke":         {},
+	"ao update":               {},
 	"ao whoami":               {},
 	"ao stop":                 {},
+	"ao subagent":             {},
+	"ao subagent start":       {},
+	"ao subagent wait":        {},
 	"ao task":                 {},
 	"ao task start":           {},
 	"ao task status":          {},

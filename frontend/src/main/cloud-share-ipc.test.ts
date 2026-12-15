@@ -10,7 +10,8 @@ vi.mock("./cloud-auth", () => ({ getCloudAccessToken: vi.fn(async () => "token-1
 
 import { CLOUD_SHARE_PROGRESS_CHANNEL, MAX_LISTED_PAGE_FILE_SKIPS, MAX_SCANNED_PAGE } from "../shared/cloud-share";
 import { registerCloudShareIpc } from "./cloud-share-ipc";
-import { ShareLinkRecords, artifactRecordKey, shareRecordKey } from "./cloud-share-links";
+import { artifactRecordKey, shareRecordKey } from "./cloud-share-links";
+import { FileShareLinkRecords } from "./test-fixtures/share-link-records";
 
 // Built at runtime so the repository's secret scanner does not flag the fixture.
 const SHARE_ID = "0b6e7a3c-2f4d-4a51-9c8e-1d2f3a4b5c6d";
@@ -49,7 +50,7 @@ function setup(options: { token?: string | null; finalizeStatus?: number; finali
 	const bodies = new Map<string, unknown>();
 	// Every body a path was sent, in order: a batched page's requests repeat.
 	const posted = new Map<string, unknown[]>();
-	const records = new ShareLinkRecords(path.join(dataDir, "share-links.json"));
+	const records = new FileShareLinkRecords(path.join(dataDir, "share-links.json"));
 	const sent: unknown[] = [];
 	// The bytes storage received, every part of every upload.
 	const stored = { bytes: 0 };
@@ -266,8 +267,7 @@ describe("cloudShare IPC", () => {
 		await expect(invoke("cloudShare:inspect", file)).resolves.not.toHaveProperty("shareId");
 		await publish();
 		await expect(invoke("cloudShare:inspect", file)).resolves.toMatchObject({ shareId: SHARE_ID });
-		// The record survives a restart: a new store reads it back from disk.
-		const reopened = new ShareLinkRecords(path.join(dataDir, "share-links.json"));
+		const reopened = new FileShareLinkRecords(path.join(dataDir, "share-links.json"));
 		await expect(reopened.get(shareRecordKey("https://cp.test", "sess-1", "docs/report.html"))).resolves.toBe(SHARE_ID);
 		// Another control plane's record is a different file.
 		await expect(invoke("cloudShare:inspect", { ...file, baseUrl: "https://other.test" })).resolves.not.toHaveProperty("shareId");

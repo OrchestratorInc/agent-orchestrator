@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Archive, ArrowLeft, ChevronRight, CircleDot, Cloud, Code2, Eye, ListChecks, LoaderCircle, MessageSquare, Monitor, RefreshCw, Smartphone, type AppIcon } from "@/components/app-icons";
+import { ArrowLeft, ChevronRight, CircleDot, Cloud, Code2, Eye, ListChecks, LoaderCircle, MessageSquare, Monitor, RefreshCw, Smartphone, type AppIcon } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
 	createContext,
@@ -25,7 +25,9 @@ import {
 	cacheAgentReadiness,
 	ensureAgentReadiness,
 	useAgentReadinessQuery,
+	useEnsureAgentReadiness,
 } from "../../hooks/useAgentReadinessQuery";
+import { useWindowAttention } from "../../hooks/useWindowAttention";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { useCloudLocalAuth } from "../../hooks/useCloudLocalAuth";
 import {
@@ -96,7 +98,7 @@ import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 // Three pages: the tools a worker needs (GitHub CLI and a coding agent), the
 // defaults new projects start with (the agent they run on, review, auto-fix,
-// archive on merge, assigned issues), where the preview plays the
+// assigned issues), where the preview plays the
 // orchestrator chat starting its workers, and last the optional AO Cloud
 // account. Your tools and Log in are skipped when there is nothing to do on
 // them, the first page included; the defaults page always shows. Then the real app takes over with Add Project open: no tour, the
@@ -173,7 +175,11 @@ function storeStep(step: Step | null) {
  * Electron app marker's first-run flag), over the shell, until the user
  * finishes or skips it. Existing installs and installs with projects never
  * see it. */
-export function FirstRunOnboarding() {
+export function FirstRunOnboarding({ shellReady = true }: {
+	/** False while a first run's onboarding covers startup: Settings, drawn by
+	 * the shell, can't open yet, so the flow doesn't step aside for it. */
+	shellReady?: boolean;
+} = {}) {
 	const { daemonStatus } = useShell();
 	const workspaceQuery = useWorkspaceQuery();
 	// The workspace query reports only the local list as loaded. Cloud projects,
@@ -186,8 +192,12 @@ export function FirstRunOnboarding() {
 	const sharedWorkspaces = useSharedCloudWorkspacesQuery();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
-	const [status, setStatus] = useState<"loading" | "pending" | "seen">("loading");
-	const [open, setOpen] = useState(false);
+	// A first-run launch (read before the daemon started) opens on the first
+	// frame, before the daemon or the project list can answer.
+	const [launchOpened] = useState(() => useUiStore.getState().firstRunLaunch);
+	const endFirstRunLaunch = useUiStore((state) => state.endFirstRunLaunch);
+	const [status, setStatus] = useState<"loading" | "pending" | "seen">(launchOpened ? "pending" : "loading");
+	const [open, setOpen] = useState(launchOpened);
 	// Whether the person has moved through the flow (or resumed it past its
 	// start on a later launch), reported by the flow itself.
 	const [personMoved, setPersonMoved] = useState(false);
@@ -195,10 +205,15 @@ export function FirstRunOnboarding() {
 	// landing can tell whether it added any (null: never opened).
 	const projectsBeforeImport = useRef<number | null>(null);
 	const setOnboardingOpen = useUiStore((state) => state.setFirstRunOnboardingOpen);
+	const markArchiveOnMergeNoticeSeen = useUiStore((state) => state.markArchiveOnMergeNoticeSeen);
 	useEffect(() => {
 		setOnboardingOpen(open);
 		return () => setOnboardingOpen(false);
 	}, [open, setOnboardingOpen]);
+	// Once closed, the startup screen may show again while the daemon starts.
+	useEffect(() => {
+		if (!open) endFirstRunLaunch();
+	}, [open, endFirstRunLaunch]);
 	const projectCount = (workspaceQuery.data ?? []).filter((project) => project.kind !== STANDALONE_PROJECT_KIND).length;
 	const ready =
 		(usesPreviewWorkspaceData || daemonStatus.state === "ready") &&
@@ -208,6 +223,7 @@ export function FirstRunOnboarding() {
 		!sharedWorkspaces.isLoading;
 
 	useEffect(() => {
+		if (launchOpened) return;
 		let mounted = true;
 		void aoBridge.appState.getFirstRunProjectPrompt()
 			.then((next) => { if (mounted) setStatus(next); })
@@ -266,6 +282,35 @@ export function FirstRunOnboarding() {
 		setOpen(true);
 	}, [replayRequest]);
 
+	// Opened before the project list could be read: once it can be, projects
+	// already there (registered from a terminal before this first launch)
+	// close the flow, as the check above would have skipped it.
+	const launchChecked = useRef(!launchOpened);
+	useEffect(() => {
+		if (launchChecked.current || !ready) return;
+		launchChecked.current = true;
+		if (!open || runKind.current === "replay" || projectCount === 0) return;
+		supersedeOnboardingRun();
+		setOpen(false);
+		markSeen();
+	}, [open, projectCount, ready]);
+	// Opened before the daemon was up, the flow's checks were answered "not
+	// ready", and some (GitHub sign-in) are not asked again on their own: ask
+	// every one again once the daemon is ready.
+	const daemonReady = usesPreviewWorkspaceData || daemonStatus.state === "ready";
+	const checksAskedEarly = useRef(launchOpened);
+	useEffect(() => {
+		if (!checksAskedEarly.current || !daemonReady) return;
+		checksAskedEarly.current = false;
+		resetToolChecks();
+	}, [daemonReady]);
+	// A daemon that fails to start before that check steps the flow aside, so
+	// its failure shows. Still pending, the flow opens again once it is ready.
+	useEffect(() => {
+		if (launchChecked.current || !open || !daemonStatus.code) return;
+		setOpen(false);
+	}, [daemonStatus.code, open]);
+
 	// A project registered from outside the app while the first page is up
 	// (`ao setup` or `ao project add` in a terminal, often run by a coding
 	// agent) means setup already happened: close the flow instead of walking
@@ -282,6 +327,8 @@ export function FirstRunOnboarding() {
 	return (
 		<OnboardingFlow
 			runKind={runKind.current}
+			shellReady={shellReady}
+			daemonReady={daemonReady}
 			onPersonMoved={() => setPersonMoved(true)}
 			onImportOpen={() => {
 				projectsBeforeImport.current ??= projectCount;
@@ -290,6 +337,8 @@ export function FirstRunOnboarding() {
 				completeOnboardingRun(skipped ? "skipped_setup" : "finished");
 				setOpen(false);
 				markSeen();
+				// A new install starts with archive on merge; the change notice is for existing users.
+				markArchiveOnMergeNoticeSeen();
 				if (replaySimulated.current) {
 					replaySimulated.current = false;
 					setFreshMachineSim(false);
@@ -313,8 +362,11 @@ export function FirstRunOnboarding() {
 	);
 }
 
-function OnboardingFlow({ runKind, onFinish, onPersonMoved, onImportOpen }: {
+function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMoved, onImportOpen }: {
 	runKind: OnboardingRunKind;
+	shellReady: boolean;
+	/** On a first run the flow opens while the daemon is still starting; its checks can't answer until it is up. */
+	daemonReady: boolean;
 	onFinish: (options?: { skipped?: boolean }) => void;
 	onPersonMoved?: () => void;
 	/** The earlier-chats import is opening, from the defaults page. */
@@ -322,7 +374,8 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved, onImportOpen }: {
 }) {
 	const { t } = useTranslation();
 	// Settings open over the app (a harness's installers, from Your tools).
-	const settingsAside = useUiStore((state) => state.settingsModal?.scope === "global");
+	// Not before the shell can draw Settings, or the window would be blank until then.
+	const settingsAside = useUiStore((state) => state.settingsModal?.scope === "global") && shellReady;
 	const [step, setStepState] = useState<Step>(readStoredStep);
 	// A run resumed from storage was already under way on an earlier launch.
 	const resumed = useRef(hasStoredStep());
@@ -376,6 +429,13 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved, onImportOpen }: {
 	const toolsGate = useSystemRequirementsGate();
 	const ghAuth = useGitHubAuthRequirement();
 	const agentReadiness = useAgentReadinessQuery();
+	const attentive = useWindowAttention();
+	useEnsureAgentReadiness({
+		agentIds: ["opencode-v2"],
+		enabled: daemonReady && attentive && step !== "signin" && agentReadiness.data?.agents.some(
+			(agent) => agent.id === "opencode-v2" && agent.installation.state === "installed",
+		) === true,
+	});
 	const ghReady = toolsGate.requirements.find((requirement) => requirement.id === "gh")?.satisfied === true && ghAuth.data?.satisfied === true;
 	const agentReady = agentReadiness.data?.agents.some((agent) => agent.effectiveReadiness === "ready") ?? false;
 	const skips = (candidate: Step) =>
@@ -418,11 +478,13 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved, onImportOpen }: {
 	const settled = (candidate: Step) =>
 		candidate === "signin" ? cloud.status !== "loading" : candidate === "tools" ? toolsSettled : true;
 	const [opening, setOpening] = useState(true);
-	// A check that never answers doesn't hold the first page back for long.
+	// A check that never answers doesn't hold the first page back for long,
+	// counted from when the daemon can answer.
 	useEffect(() => {
+		if (!daemonReady) return;
 		const timer = window.setTimeout(() => setOpening(false), TOOLS_VIEW_WAIT_MS);
 		return () => window.clearTimeout(timer);
-	}, []);
+	}, [daemonReady]);
 	useEffect(() => {
 		if (!opening) return;
 		if (!settled(step)) return;
@@ -457,10 +519,10 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved, onImportOpen }: {
 	// behind that (a resumed run can open straight onto it), or TOOLS_VIEW_WAIT_MS.
 	const [toolsWaitOver, setToolsWaitOver] = useState(false);
 	useEffect(() => {
-		if (step !== "tools" || toolsWaitOver) return;
+		if (step !== "tools" || toolsWaitOver || !daemonReady) return;
 		const timer = window.setTimeout(() => setToolsWaitOver(true), TOOLS_VIEW_WAIT_MS);
 		return () => window.clearTimeout(timer);
-	}, [step, toolsWaitOver]);
+	}, [step, toolsWaitOver, daemonReady]);
 	useOnboardingStep("work_defaults", step === "defaults", { autoComplete: false });
 	useOnboardingStep("tools", step === "tools" && !opening, {
 		autoComplete: false,
@@ -492,7 +554,6 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved, onImportOpen }: {
 			return chosen ? {
 				orchestrator_agent: chosen.orchestratorAgent,
 				worker_agent: chosen.workerAgent,
-				archive_on_merge: chosen.archiveOnMerge,
 				auto_review: chosen.review,
 				assigned_issues: chosen.assignedIssues,
 				fix_checks: chosen.fixChecks,
@@ -1349,9 +1410,14 @@ function ToolsStep({ onNext, onSkip, login }: {
 		setChecking(true);
 		try {
 			// Installed harnesses still waiting on sign-in are verified afresh.
-			const awaitingSignIn = [...agents, ...more].filter((row) => row.state === "signin").map((row) => row.agent.id);
+			const rows = [...agents, ...more];
+			const awaitingSignIn = rows.filter((row) => row.state === "signin").map((row) => row.agent.id);
+			const refreshIds = rows
+				.filter(({ agent, state }) => !awaitingSignIn.length || state === "signin" ||
+					(agent.id === "opencode-v2" && agent.installation.state === "installed"))
+				.map(({ agent }) => agent.id);
 			await Promise.all([
-				awaitingSignIn.length ? verify(awaitingSignIn) : refresh(),
+				verifyAgentSignIn(queryClient, awaitingSignIn, () => refresh(refreshIds)),
 				queryClient.invalidateQueries({ queryKey: systemRequirementsQueryKey }),
 				ghAuth.refetch(),
 			]);
@@ -1627,7 +1693,7 @@ function WorkDefaultsStep({ onNext, onImport }: { onNext: () => void; onImport: 
 		save();
 		onNext();
 	};
-	const row = (id: string, key: "archiveOnMerge" | "review" | "fixChecks" | "fixReviewComments" | "assignedIssues", icon: ReactNode, label: string, detail: string) => (
+	const row = (id: string, key: "review" | "fixChecks" | "fixReviewComments" | "assignedIssues", icon: ReactNode, label: string, detail: string) => (
 		<CheckRow
 			key={id}
 			icon={icon}
@@ -1651,7 +1717,6 @@ function WorkDefaultsStep({ onNext, onImport }: { onNext: () => void; onImport: 
 				{row("onboarding-review", "review", <Eye className={iconClass} />, t("firstRun.defaultsReview"), t("firstRun.defaultsReviewDetail"))}
 				{row("onboarding-fix-checks", "fixChecks", <ListChecks className={iconClass} />, t("firstRun.defaultsFixChecks"), t("firstRun.defaultsFixChecksDetail"))}
 				{row("onboarding-fix-comments", "fixReviewComments", <MessageSquare className={iconClass} />, t("firstRun.defaultsFixComments"), t("firstRun.defaultsFixCommentsDetail"))}
-				{row("onboarding-archive-on-merge", "archiveOnMerge", <Archive className={iconClass} />, t("firstRun.defaultsArchive"), t("firstRun.defaultsArchiveDetail"))}
 				{intakeAvailable ? row("onboarding-assigned-issues", "assignedIssues", <CircleDot className={iconClass} />, t("firstRun.defaultsIssues"), t("firstRun.defaultsIssuesDetail")) : null}
 			</ul>
 			{/* The projects an import adds start with the choices above, so they

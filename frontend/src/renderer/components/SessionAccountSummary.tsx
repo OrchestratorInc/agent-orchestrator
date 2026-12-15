@@ -301,7 +301,7 @@ function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) 
 	// A window that has reset since the reading starts again from nothing, as in Usage → Cloud.
 	const windows = (reading?.windows ?? []).map((w) => ({
 		...w,
-		label: cloudWindowLabel(w, t),
+		label: cloudWindowLabel(w, session.provider, t),
 		usedPercent: w.resetsAt && Date.parse(w.resetsAt) <= Date.now() ? 0 : w.usedPercent,
 	}));
 	if (!shown || !choice) return null;

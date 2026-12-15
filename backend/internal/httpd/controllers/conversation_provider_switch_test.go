@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,12 +32,25 @@ func TestConversationFileReferenceErrorsHaveValidationEnvelopes(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
 		code string
-	}{{chatsvc.ErrFileReferenceInvalid, "CHAT_FILE_REFERENCE_INVALID"}, {chatsvc.ErrAnnotationLimit, "CHAT_ANNOTATION_LIMIT"}} {
+	}{{chatsvc.ErrFileReferenceInvalid, "CHAT_FILE_REFERENCE_INVALID"}} {
 		svc := &fakeConversationService{sendErr: fmt.Errorf("wrapped: %w", tc.err)}
 		rec := serveConversations(svc, httptest.NewRequest(http.MethodPost, "/sessions/p1-1/conversation/messages", bytes.NewBufferString(`{"text":"question"}`)))
 		if rec.Code != http.StatusBadRequest || !bytes.Contains(rec.Body.Bytes(), []byte(tc.code)) {
 			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 		}
+	}
+}
+
+func TestConversationSendAcceptsMoreThanEightAnnotations(t *testing.T) {
+	excerpts := make([]string, 12)
+	for i := range excerpts {
+		excerpts[i] = fmt.Sprintf(`{"conversationId":"c","messageId":"m-%d","revision":1,"text":"quote %d"}`, i, i)
+	}
+	svc := &fakeConversationService{}
+	rec := serveConversations(svc, httptest.NewRequest(http.MethodPost, "/sessions/p1-1/conversation/messages",
+		bytes.NewBufferString(`{"text":"compare","excerpts":[`+strings.Join(excerpts, ",")+`]}`)))
+	if rec.Code != http.StatusAccepted || len(svc.sent.Excerpts) != len(excerpts) {
+		t.Fatalf("status=%d excerpts=%d body=%s", rec.Code, len(svc.sent.Excerpts), rec.Body.String())
 	}
 }
 
