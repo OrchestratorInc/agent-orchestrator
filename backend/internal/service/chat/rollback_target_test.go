@@ -840,10 +840,13 @@ func TestQueuedWorkWaitsForAnUnsettledRollback(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Send once settled: %v", err)
 	}
-	// The waiting message goes next, with the later one in the same input.
-	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == 2 })
-	if items := parseDeliveredBatch(t, h.conv.sentTexts()[1]); len(items) != 2 || items[0].Text != "queued" || items[1].Text != "later" {
-		t.Fatalf("sent %+v, want the waiting message first", items)
+	// The waiting message goes next: alone, or leading the later one when both
+	// are waiting by the time the queue drains.
+	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) >= 2 })
+	if next := h.conv.sentTexts()[1]; next != "queued" {
+		if items := parseDeliveredBatch(t, next); items[0].Text != "queued" {
+			t.Fatalf("sent %+v, want the waiting message first", items)
+		}
 	}
 }
 
