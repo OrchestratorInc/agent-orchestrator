@@ -824,6 +824,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if switcher, ok := wiredSessMgr.(chatsvc.TerminalProviderSwitcher); ok {
 		chatSvc.SetTerminalProviderSwitcher(switcher)
 	}
+	if augmenter, ok := wiredSessMgr.(chatsvc.TargetEnvPreparer); ok {
+		chatSvc.SetTargetEnvPreparer(augmenter)
+	}
 	if recorder, ok := wiredSessMgr.(chatsvc.AgentChoiceRecorder); ok {
 		chatSvc.SetAgentChoiceRecorder(recorder)
 	}
@@ -833,6 +836,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// The mode-aware messenger, so a Chat original is told as a chat message.
 	sessionForkSvc := wireSessionFork(cfg.DataDir, store, sessionSvc, wiredSessMgr, chatSvc, chatDrivers, agentAccountSvc, lcStack.ArtifactVersions, lifecycleMessenger, log)
 	chatSvc.SetUsageLimitAccounts(agentAccountSvc)
+	chatSvc.SetTelemetryObserver(&chatLimitTelemetry{
+		sink: telemetrySink, sessions: store, grouping: lcStack.LCM.DeliveryTelemetry(),
+		readiness: agentSvc, accounts: agentAccountSvc, log: log, now: time.Now,
+	})
 	if mover, ok := wiredSessMgr.(chatsvc.AccountHandoffMover); ok {
 		chatSvc.SetAccountHandoff(settingsSvc.AccountHandoffEnabled, agentAccountSvc, mover)
 	}
@@ -1000,6 +1007,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			lcStack.LCM.ArchiveMergedWorkers(ctx, sessions)
 		}()
 	})
+	// PR feedback goes to an agent per session: PRs checked within this window
+	// go together, and Chat feedback parks in the queue for the user's message.
+	lcStack.LCM.SetBatchWindow(2 * time.Second)
+	lcStack.LCM.SetChatQueue(chatSvc)
+	chatSvc.SetDraftClearedHook(lcStack.LCM.KickFeedback)
 	// Lifecycle reactions deliberately do not hold Session Manager's input
 	// lease: they reach the agent through sessMgr.Send, which leases its own
 	// pane writes. Holding it here deadlocked every reaction to a hibernated
@@ -1570,6 +1582,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Awake:              awakeSvc,
 		Projects:           projectSvc,
 		ArtifactVersions:   lcStack.ArtifactVersions,
+		ShareLinks:         sessionSvc.ShareLinks(),
 		HostID:             hostIdentity.HostID,
 		Endpoints:          bs,
 		HostUpdate:         hostupdate.New(cfg.Telemetry.AppVersion, cfg.DataDir, browserBroker),
@@ -1631,6 +1644,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		ClaudeInChrome:     chromeStatus,
 		CDC:                store,
 		Events:             cdcPipe.Broadcaster,
+		TaskChanges:        chatSvc.SubscribeBackgroundTasks,
 		Activity:           hookActivity,
 		PRRefresh:          reviewRefresher,
 		CreatedPRs:         createdPRs,
@@ -2546,3 +2560,8 @@ func claudeModelGate(ctx context.Context, agentID string, catalog ports.AgentMod
 	}
 	return claudecodeagent.GateModelCatalog(ctx, binary, catalog)
 }
+
+// The composer draft route reaches the Chat service through this wrapper.
+var _ interface {
+	SetComposerDraft(domain.SessionID, bool)
+} = sessionConversationService{}

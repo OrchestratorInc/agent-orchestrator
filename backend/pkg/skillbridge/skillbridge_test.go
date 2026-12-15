@@ -750,7 +750,7 @@ func TestListWithUnreadableFailsWhenItCannotLookEverywhere(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "locked"), 0o700) })
 	skills, unreadable, err = ListWithUnreadable(context.Background(), []string{root})
-	if err != nil || len(skills) != 1 || unreadable["locked"] == nil {
+	if err != nil || len(skills) != 1 || unreadable["locked"] == nil || unreadable["locked"].Error() != "SKILL.md: permission denied" {
 		t.Fatalf("a locked folder: %v, %v, %v", skills, unreadable, err)
 	}
 	if err := os.Chmod(root, 0); err != nil {

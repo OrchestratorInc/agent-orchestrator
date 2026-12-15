@@ -31,8 +31,9 @@ const fake = vi.hoisted(() => {
 		downloadReads: 0,
 	};
 	const cloud = {
-		hosts: new Map<string, { label: string; url: string; token: string }>(),
+		hosts: new Map<string, { label: string; url: string; token: string; cloudSessions?: boolean }>(),
 		failPut: false,
+		failCloudSessions: false,
 		failDelete: false,
 		fixedAddresses: true,
 		full: false,
@@ -125,7 +126,7 @@ const fake = vi.hoisted(() => {
 	// The desktop sends AO Cloud calls through the main process (window.ao.cloudCp).
 	const cloudRequest = async ({ path, method, body }: { path: string; method: string; body?: string }) => {
 		const reply = (status: number, json?: unknown) => ({ status, headers: { "content-type": "application/json" }, body: json === undefined ? "" : JSON.stringify(json) });
-		const match = /^\/api\/cloud\/v1\/me\/hosts(?:\/([^/?]+))?/.exec(path);
+		const match = /^\/api\/cloud\/v1\/me\/hosts(?:\/([^/?]+))?(\/cloud-sessions)?/.exec(path);
 		if (!match) return reply(404);
 		const hostId = match[1] ? decodeURIComponent(match[1]) : "";
 		if (method === "GET") {
@@ -134,7 +135,14 @@ const fake = vi.hoisted(() => {
 				fixedAddresses: cloud.fixedAddresses,
 			});
 		}
-		log.push(`cloud ${method} ${hostId}`);
+		log.push(`cloud ${method} ${hostId}${match[2] ?? ""}`);
+		if (method === "PUT" && match[2]) {
+			const host = cloud.hosts.get(hostId);
+			if (!host) return reply(404);
+			if (cloud.failCloudSessions) return reply(503);
+			host.cloudSessions = (JSON.parse(body ?? "{}") as { on: boolean }).on;
+			return reply(204);
+		}
 		if (method === "PUT") {
 			const input = JSON.parse(body ?? "{}") as { label: string; url?: string; token: string; hostKey?: string };
 			// This AO Cloud lists no hostKeys, so it refuses the field, as an older one does.
@@ -180,6 +188,7 @@ import { TooltipProvider } from "../ui/tooltip";
 import { ThisComputerAccess } from "./ThisComputerAccess";
 
 const SWITCH = { name: "Allow access from your devices" };
+const CLOUD_SESSIONS = { name: "Let Cloud sessions start work here" };
 type CloudBridge = { cloudCp: { request: typeof fake.cloudRequest } };
 const cloudBridge = () => (window as unknown as { ao: CloudBridge }).ao.cloudCp;
 const originalCloudRequest = cloudBridge().request;
@@ -209,6 +218,7 @@ afterEach(() => {
 	Object.assign(fake.daemon, { enabled: false, password: "", noPublicTunnel: false, useTailscale: false, connector: true, tunnelHost: "", tunnelError: "", readsUntilTunnel: 0, passwordsIssued: 0, linked: false, downloadReads: 0 });
 	fake.cloud.hosts.clear();
 	fake.cloud.failPut = false;
+	fake.cloud.failCloudSessions = false;
 	fake.cloud.failDelete = false;
 	fake.cloud.fixedAddresses = true;
 	fake.cloud.full = false;
@@ -483,4 +493,44 @@ it("waits for the daemon's own cloudflared download, however long it takes", asy
 	expect(await screen.findByText("Reachable from anywhere as Dhruv’s Mac mini.")).toBeVisible();
 	expect(toggle).toHaveAttribute("aria-checked", "true");
 	expect(fake.daemon.tunnelHost).toBe(fake.FIXED);
+});
+
+it("lets Cloud sessions start work here once access is on, off until the owner turns it on", async () => {
+	Object.assign(fake.daemon, { enabled: true, password: "pw-1", tunnelHost: fake.FIXED, linked: true });
+	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN, cloudSessions: false });
+	renderAccess();
+	const cloudSessions = await screen.findByRole("switch", CLOUD_SESSIONS);
+	expect(cloudSessions).toHaveAttribute("aria-checked", "false");
+
+	fireEvent.click(cloudSessions);
+
+	await waitFor(() => expect(cloudSessions).toHaveAttribute("aria-checked", "true"));
+	expect(fake.cloud.hosts.get(fake.HOST_ID)?.cloudSessions).toBe(true);
+	expect(fake.log).toContain(`cloud PUT ${fake.HOST_ID}/cloud-sessions`);
+
+	fireEvent.click(await readySwitch());
+
+	await waitFor(() => expect(fake.cloud.hosts.size).toBe(0));
+	await waitFor(() => expect(screen.queryByRole("switch", CLOUD_SESSIONS)).toBeNull());
+});
+
+it("hides the Cloud sessions switch while access from your devices is off", async () => {
+	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN, cloudSessions: true });
+	renderAccess();
+	await waitFor(() => expect(screen.getByRole("switch", SWITCH)).toHaveAttribute("aria-checked", "false"));
+	expect(screen.queryByRole("switch", CLOUD_SESSIONS)).toBeNull();
+});
+
+it("says so and stays off when the Cloud sessions switch cannot be saved", async () => {
+	Object.assign(fake.daemon, { enabled: true, password: "pw-1", tunnelHost: fake.FIXED, linked: true });
+	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN, cloudSessions: false });
+	fake.cloud.failCloudSessions = true;
+	renderAccess();
+	const cloudSessions = await screen.findByRole("switch", CLOUD_SESSIONS);
+
+	fireEvent.click(cloudSessions);
+
+	expect(await screen.findByText("Could not change whether Cloud sessions can start work here.")).toBeVisible();
+	await waitFor(() => expect(cloudSessions).toHaveAttribute("aria-checked", "false"));
+	expect(fake.cloud.hosts.get(fake.HOST_ID)?.cloudSessions).toBe(false);
 });

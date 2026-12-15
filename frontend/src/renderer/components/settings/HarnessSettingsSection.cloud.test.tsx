@@ -499,6 +499,20 @@ describe("Cloud harness tab", () => {
 		expect(screen.getByText("Models for your default account.")).toBeInTheDocument();
 	});
 
+	it("clears the Cloud model filter on the first Escape and keeps focus", async () => {
+		providerConnections.value = [{ id: "cx-1", provider: "codex", label: "default", validationState: "valid" }];
+		listUserAgentModels.mockResolvedValue({ source: "worker", models: Array.from({ length: 12 }, (_, i) => ({ id: `model-${i}`, displayName: `Model ${i}` })) });
+		const { CloudHarnessModelsPanel } = await import("./harness/CloudHarnessModelsPanel");
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={client}><CloudHarnessModelsPanel agentId="codex" orgId="org-1" connected onOpenAccount={() => undefined} /></QueryClientProvider>);
+
+		const filter = await screen.findByRole("searchbox");
+		await userEvent.type(filter, "model-1");
+		await userEvent.keyboard("{Escape}");
+		expect(filter).toHaveValue("");
+		expect(filter).toHaveFocus();
+	});
+
 	it("leaves the caption out once the list is the account's own", async () => {
 		providerConnections.value = [{ id: "cx-1", provider: "codex", label: "default", validationState: "valid" }];
 		listUserAgentModels.mockResolvedValue({ source: "worker", models: [{ id: "gpt-5.5", displayName: "GPT-5.5", default: true }] });

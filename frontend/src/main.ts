@@ -1,5 +1,5 @@
 import { desktopPostHogEnabled } from "./main/posthog-policy";
-import { AoError } from "../../packages/shared/telemetry/ao-error";
+import { AoError, safeSentryCode } from "../../packages/shared/telemetry/ao-error";
 import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-artifact-link";
 import { openSharedArtifact, SHARED_ARTIFACT_VIEWER_ORIGINS } from "./main/shared-artifact-window";
 import { installDevRendererFraming } from "./main/dev-frame-ancestors";
@@ -223,7 +223,7 @@ import {
 } from "./main/session-deep-link";
 import { clearShareSnapshots } from "./main/cloud-share";
 import { registerCloudShareIpc } from "./main/cloud-share-ipc";
-import { ShareLinkRecords } from "./main/cloud-share-links";
+import { DaemonShareLinkRecords } from "./main/cloud-share-links";
 import { registerSessionShareUrlsIpc, SessionShareUrls } from "./main/session-share-urls";
 import { createCloudAgentProxy } from "./main/cloud-agent-proxy";
 import { createCloudDesktopProxy } from "./main/cloud-desktop-proxy";
@@ -4749,6 +4749,25 @@ registerCloudArtifactIpc({
 // Copies made for "Show in" pile up under ~/.ao/cloud-artifacts; drop stale ones.
 void pruneCloudArtifactFolders().catch((error) => console.warn("AO: unable to prune old cloud artifact copies", error));
 
+async function requestDaemonJson(method: string, apiPath: string, body?: unknown): Promise<unknown> {
+	if (daemonStatus.state !== "ready") throw new AoError("DAEMON_UNAVAILABLE", "The daemon is not ready.");
+	const response = await fetch(`http://127.0.0.1:${daemonStatus.port}${apiPath}`, {
+		method,
+		headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+		body: body === undefined ? undefined : JSON.stringify(body),
+		signal: AbortSignal.timeout(10_000),
+	});
+	if (!response.ok) {
+		const refused = (await response.json().catch(() => undefined)) as { code?: string; message?: string; requestId?: string } | undefined;
+		const answer = `The daemon answered ${response.status} to ${method} ${apiPath}`;
+		throw new AoError(
+			safeSentryCode(refused?.code) ?? "DAEMON_REQUEST_FAILED",
+			refused?.message ? `${answer}: ${refused.message} (request ${refused.requestId ?? "unknown"})` : `${answer}.`,
+		);
+	}
+	return response.status === 204 ? undefined : response.json();
+}
+
 // Share links: publishing reads the file and holds the token here, in the main
 // process; the renderer asks for it when the person presses Publish.
 const shareSnapshotDir = path.join(desktopDataDir, "tmp", "share-uploads");
@@ -4759,7 +4778,7 @@ registerCloudShareIpc({
 	snapshotDir: () => shareSnapshotDir,
 	getToken: () => getCloudAccessToken(cloudDataDir()),
 	fetch: (url, init) => net.fetch(url, init),
-	records: new ShareLinkRecords(path.join(desktopDataDir, "share-links.json")),
+	records: new DaemonShareLinkRecords(requestDaemonJson),
 	// A remote host's file is read through its loopback proxy, which adds the
 	// host's credential; Node's fetch sends no Origin, as the proxy requires.
 	hostApiBase: (hostId) => remoteRegistry.apiBase(hostId),

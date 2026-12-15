@@ -105,8 +105,11 @@ vi.mock("./BotRepoTray", () => ({ BotRepoTray: () => <span>tray</span> }));
 
 import { botChatItems } from "../../lib/bot-chat";
 import { resetBotSetupCache } from "../../lib/bot-setup";
+import { BotChatSurface } from "./BotChatSurface";
 import { BotChatView } from "./BotChatView";
+import { type BotOps, BotOpsProvider } from "./bot-ops";
 import { BotPanel } from "./BotPanel";
+import { useSessionReadStore } from "../../stores/session-read-store";
 import { useUiStore } from "../../stores/ui-store";
 
 const bot: Bot = {
@@ -344,6 +347,24 @@ describe("BotChatView", () => {
 		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
 		expect(screen.getByRole("alert")).toBeInTheDocument();
 		expect(surface).not.toHaveBeenCalled();
+	});
+
+	it("reads a project's orchestrator only once its chat shows", () => {
+		const updatedAt = "2026-11-02T00:00:00Z";
+		state.home = { id: "ao-1", updatedAt };
+		useSessionReadStore.setState({ baseline: 0, readAt: {} });
+		const page = (homeSessionId?: string) => (
+			<BotOpsProvider ops={{ sessions: { isLoading: false, failed: false } } as BotOps}>
+				<BotChatSurface bot={{ ...bot, orchestrator: true, homeSessionId }} noHome={<p>switching</p>} panelOpen={false} onPanelOpenChange={vi.fn()} />
+			</BotOpsProvider>
+		);
+		const { rerender } = render(page());
+		expect(screen.getByText("switching")).toBeInTheDocument();
+		expect(useSessionReadStore.getState().readAt).toEqual({});
+
+		rerender(page("ao-1"));
+		expect(screen.getByTestId("chat")).toHaveTextContent("ao-1");
+		expect(useSessionReadStore.getState().readAt).toEqual({ ":ao-1": Date.parse(updatedAt) });
 	});
 
 	it("has no settings button in the top bar", () => {
