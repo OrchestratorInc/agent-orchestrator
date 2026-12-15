@@ -2191,6 +2191,11 @@ export interface CloudCpDataRetention {
 	updatedAt: string | null;
 }
 
+/** PUT /me/default-interface: the user's current default worker session interface. */
+export interface CloudCpPutDefaultInterfaceRequest {
+	interfaceMode: CloudCpInterfaceMode;
+}
+
 /** PUT /me/data-retention. */
 export interface CloudCpPutDataRetentionRequest {
 	/** One of `options`, or null to follow the deployment's default again. */
