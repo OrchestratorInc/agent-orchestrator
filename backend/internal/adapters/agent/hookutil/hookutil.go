@@ -345,10 +345,11 @@ func excludeFromGit(dir string, names []string) error {
 }
 
 // aoOwnedPath reports whether a workspace path can only be AO's: it passes
-// through AO's using-ao skill or names an AO marker or AO-prefixed file.
+// through AO's using-ao skill, Kiro's AO agent profile, or an AO marker or
+// AO-prefixed file.
 func aoOwnedPath(rel string) bool {
 	slash := filepath.ToSlash(rel)
-	if slash == ".kiro/agents/ao.json" {
+	if slash == ".kiro/agents/ao.json" || strings.HasSuffix(slash, "/.kiro/agents/ao.json") {
 		return true
 	}
 	for _, part := range strings.Split(slash, "/") {

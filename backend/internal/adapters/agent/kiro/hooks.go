@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -318,6 +319,7 @@ func installKiroAgent(ctx context.Context, path string, topLevel, rawHooks map[s
 	if strings.TrimSpace(prompt) != "" && isGitWorktree(dir) {
 		cmd := process.CommandContext(ctx, "git", "check-ignore", "--quiet", "--", kiroAgentFileName)
 		cmd.Dir = dir
+		cmd.Env = workspaceGitEnv()
 		if output, err := cmd.CombinedOutput(); err != nil {
 			var exitErr *exec.ExitError
 			if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
@@ -346,6 +348,19 @@ func isGitWorktree(dir string) bool {
 			return false
 		}
 	}
+}
+
+func workspaceGitEnv() []string {
+	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		switch strings.ToUpper(name) {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+			"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+			"GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_NAMESPACE":
+			return true
+		}
+		return false
+	})
 }
 
 // writeKiroHooks folds rawHooks back into topLevel and writes the file. An

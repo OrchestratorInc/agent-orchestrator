@@ -284,3 +284,26 @@ func TestErrorOriginStack(t *testing.T) {
 	err := EnsureWorkspaceGitignore(dir)
 	errorstest.RequireOriginStack(t, err, "adapters/agent/hookutil")
 }
+
+func TestAOOwnedPathRecognizesKiroProfileAtAnyWorkspaceDepth(t *testing.T) {
+	for _, rel := range []string{
+		".kiro/agents/ao.json",
+		"sub/.kiro/agents/ao.json",
+		filepath.Join("nested", "workspace", ".kiro", "agents", "ao.json"),
+	} {
+		if !aoOwnedPath(rel) {
+			t.Errorf("aoOwnedPath(%q) = false, want true", rel)
+		}
+	}
+	for _, rel := range []string{
+		".kiro/agents/other.json",
+		"sub/.kiro/agents/other.json",
+		"sub/ao.json",
+		"sub/xkiro/agents/ao.json",
+		"sub/.kiro/agents/ao.json/extra",
+	} {
+		if aoOwnedPath(rel) {
+			t.Errorf("aoOwnedPath(%q) = true, want false", rel)
+		}
+	}
+}

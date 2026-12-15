@@ -638,11 +638,13 @@ func TestGetAgentHooksWritesStandingInstructionsOnlyToIgnoredProfiles(t *testing
 	for _, test := range []struct {
 		name, ignore     string
 		tracked, allowed bool
+		redirectGit      bool
 	}{
 		{name: "ignored by project", ignore: "/ao.json\n", allowed: true},
 		{name: "excluded via repository fallback", ignore: "/other.json\n", allowed: true},
 		{name: "visible to Git", ignore: "!/ao.json\n"},
 		{name: "tracked despite ignore", ignore: "/ao.json\n", tracked: true},
+		{name: "inherited repository location", ignore: "/ao.json\n", tracked: true, redirectGit: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
@@ -652,6 +654,7 @@ func TestGetAgentHooksWritesStandingInstructionsOnlyToIgnoredProfiles(t *testing
 				t.Helper()
 				cmd := exec.CommandContext(ctx, git, args...)
 				cmd.Dir = workspace
+				cmd.Env = workspaceGitEnv()
 				output, err := cmd.CombinedOutput()
 				if err != nil {
 					t.Fatalf("git %v: %v: %s", args, err, output)
@@ -672,6 +675,20 @@ func TestGetAgentHooksWritesStandingInstructionsOnlyToIgnoredProfiles(t *testing
 			}
 			if test.tracked {
 				runGit(t.Context(), "add", "--force", "--", ".kiro/agents/ao.json")
+			}
+			if test.redirectGit {
+				other := t.TempDir()
+				initOther := exec.CommandContext(t.Context(), git, "init", "--quiet")
+				initOther.Dir = other
+				initOther.Env = workspaceGitEnv()
+				if output, err := initOther.CombinedOutput(); err != nil {
+					t.Fatalf("git init other: %v: %s", err, output)
+				}
+				if err := os.WriteFile(filepath.Join(other, ".gitignore"), []byte("/ao.json\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+				t.Setenv("GIT_WORK_TREE", other)
 			}
 			err := New().GetAgentHooks(t.Context(), ports.WorkspaceHookConfig{
 				WorkspacePath: workspace, SystemPrompt: "fixture standing instructions",
