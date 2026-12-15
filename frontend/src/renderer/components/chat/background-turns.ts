@@ -30,3 +30,16 @@ export function turnStanding(items: readonly ConversationItem[], outcome: Outcom
 	if (state === "failed") return accountFailure(outcome) ? "background" : "failed";
 	return settled ? "background" : "up";
 }
+
+/**
+ * A turn AO opened for an orchestrator rather than the user: a report batch, a
+ * worker's message, a wake such as a due follow-up or routine, or the task-naming
+ * prompt. Orchestrator V2 keeps these out of the chat. One that needs the user (an
+ * approval or a question) still counts as theirs.
+ */
+export function isWakeTurn(items: readonly ConversationItem[]): boolean {
+	const lead = items[0];
+	if (lead?.kind !== "message" || lead.role !== "user" || items.some(isYours)) return false;
+	if (isWorkerLead(lead)) return true;
+	return lead.origin === "automation" && !lead.authoredByUser && !lead.continuation && automationOf(lead) === null;
+}

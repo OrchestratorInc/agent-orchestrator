@@ -1594,3 +1594,37 @@ describe("the V1 → V2 marker", () => {
 		expect(reveal()).toHaveClass("grid-cols-[1fr]");
 	});
 });
+
+describe("Orchestrator V2 chat", () => {
+	const human = (turnId: string, minute: number, text: string): ConversationMessage => ({ ...automation(turnId, minute, text), id: `${turnId}-ask`, origin: "human" });
+	const items: ConversationItem[] = [
+		human("t1", 1, "What is happening?"), reply("t1", 1, "All quiet so far."),
+		report("t2", 2, "[done] [Audit usage](ao://sessions/proj/proj-288)\nusage audit merged"), reply("t2", 2, "Noted the merge."),
+		automation("t3", 3, "Your follow-up fu_1 is due: check CI"), reply("t3", 3, "CI is green."),
+	];
+	function renderInMode(orchestratorMode: "v1" | "v2") {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<ChatWorkspace snapshot={snapshot(items)} sessionRole="orchestrator" orchestratorV2={orchestratorMode === "v2"} />
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+	}
+
+	it("shows only the user's turns: no reports, wakes or replies to them", () => {
+		renderInMode("v2");
+		expect(screen.getByText("All quiet so far.")).toBeInTheDocument();
+		for (const hidden of ["Noted the merge.", "usage audit merged", "Your follow-up fu_1 is due: check CI", "CI is green."]) {
+			expect(screen.queryByText(hidden)).not.toBeInTheDocument();
+		}
+	});
+
+	it("keeps today's view in V1", () => {
+		renderInMode("v1");
+		expect(screen.getByText("All quiet so far.")).toBeInTheDocument();
+		expect(screen.getByText("Your follow-up fu_1 is due: check CI")).toBeInTheDocument();
+	});
+});
