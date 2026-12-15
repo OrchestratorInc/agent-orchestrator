@@ -30,3 +30,15 @@ func SplitEnvAssignments(argv []string) (assignments, command []string, ok bool)
 	}
 	return argv[1:i], argv[i:], true
 }
+
+func SplitNestedEnvAssignments(argv []string) ([]string, []string, bool) {
+	var assignments []string
+	for {
+		prefix, command, ok := SplitEnvAssignments(argv)
+		assignments = append(assignments, prefix...)
+		if !ok || len(command) == len(argv) {
+			return assignments, command, ok
+		}
+		argv = command
+	}
+}

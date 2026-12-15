@@ -188,8 +188,8 @@ func TestLaunchBinaryUnwrapsProviderEnvWrapper(t *testing.T) {
 		{[]string{"sh", "-c", "exec \"$@\"", ProviderEnvMarker, "env", "A=b", "prime-agent"}, "prime-agent"},
 		{[]string{"sh", "-c", "echo not-a-wrapper"}, "sh"},
 	} {
-		if got, ok := launchBinary(tc.argv); !ok || got != tc.want {
-			t.Fatalf("launchBinary(%q) = %q, %v; want %q", tc.argv, got, ok, tc.want)
+		if got, ok := LaunchBinary(tc.argv); !ok || got != tc.want {
+			t.Fatalf("LaunchBinary(%q) = %q, %v; want %q", tc.argv, got, ok, tc.want)
 		}
 	}
 }

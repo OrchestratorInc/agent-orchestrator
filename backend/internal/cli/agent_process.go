@@ -128,7 +128,7 @@ func supervisedProcessCommand(ctx context.Context, argv []string) (*exec.Cmd, er
 	var assignments []string
 	if runtime.GOOS == "windows" {
 		var ok bool
-		assignments, argv, ok = agentlaunch.SplitEnvAssignments(argv)
+		assignments, argv, ok = agentlaunch.SplitNestedEnvAssignments(argv)
 		if !ok {
 			return nil, fmt.Errorf("agent command is required after env assignments")
 		}

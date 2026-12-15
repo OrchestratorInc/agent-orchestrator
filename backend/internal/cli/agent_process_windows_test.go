@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -18,7 +19,7 @@ func TestAgentProcessSuperviseAppliesEnvPrefixOnWindows(t *testing.T) {
 	}
 
 	cfg := setConfigEnv(t)
-	srv, _ := activityServer(t, http.StatusOK, `{"ok":true}`)
+	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
 	writeRunFileFor(t, cfg, srv)
 	t.Setenv("AO_AGENT_PROCESS_ENV_HELPER", "1")
 	// Reproduce a GUI-launched AO process whose PATH has no Unix env utility.
@@ -30,13 +31,22 @@ func TestAgentProcessSuperviseAppliesEnvPrefixOnWindows(t *testing.T) {
 
 	out, errOut, err := executeCLI(t, Deps{In: strings.NewReader("")},
 		"agent-process", "supervise", "--session", "ao-env-1", "--launch", "launch-env-1", "--",
-		"env", "AO_AGENT_PROCESS_TEST_VALUE=reproduced", exe, "-test.run=^TestAgentProcessSuperviseAppliesEnvPrefixOnWindows$",
+		"env", "AO_AGENT_PROCESS_TEST_VALUE=outer", "AO_AGENT_PROCESS_TEST_SECOND=left=right",
+		"env", "ao_agent_process_test_value=inner", exe, "-test.run=^TestAgentProcessSuperviseAppliesEnvPrefixOnWindows$",
 	)
 	if err != nil {
 		t.Fatalf("supervise failed: %v\nstderr=%s", err, errOut)
 	}
-	if out != "reproduced|" {
-		t.Fatalf("stdout = %q, want reproduced|; stderr=%s", out, errOut)
+	if out != "inner|left=right" {
+		t.Fatalf("stdout = %q, want inner|left=right; stderr=%s", out, errOut)
+	}
+	srv.Close()
+	var req setActivityAPIRequest
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+		t.Fatal(err)
+	}
+	if capture.path != "/api/v1/sessions/ao-env-1/activity" || req.State != "exited" || req.Event != "process-exited" || req.LaunchID != "launch-env-1" {
+		t.Fatalf("exit report to %q: %s", capture.path, capture.body)
 	}
 }
 

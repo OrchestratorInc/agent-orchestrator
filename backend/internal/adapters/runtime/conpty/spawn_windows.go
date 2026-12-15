@@ -64,7 +64,7 @@ func defaultSpawnHost(ctx context.Context, sessionID, cwd string, argv []string,
 	// OPENCODE_CONFIG) would otherwise fail with "env: executable file not
 	// found". The assignments are added to the pty-host environment below, which
 	// the ConPTY child inherits (host_conpty_windows.go passes os.Environ()).
-	envAssignments, command, ok := agentlaunch.SplitEnvAssignments(argv)
+	envAssignments, command, ok := agentlaunch.SplitNestedEnvAssignments(argv)
 	if ok {
 		argv = command
 	} else {
