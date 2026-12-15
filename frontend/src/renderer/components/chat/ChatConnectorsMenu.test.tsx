@@ -106,8 +106,8 @@ describe("ChatConnectorsMenu", () => {
 		expect(own[1]).toHaveTextContent("NotionNeeds sign-in");
 		expect(own[2]).toHaveTextContent("DocsCommand not found");
 		expect(screen.getByRole("button", { name: "Command not found" })).toHaveAttribute("title", "spawn docs ENOENT");
-		expect(screen.getByText("From Orchestrator").parentElement).toHaveTextContent("From Orchestrator2");
-		expect(screen.getByText("From Claude Code's own settings").parentElement).toHaveTextContent("From Claude Code's own settings3");
+		expect(screen.getByText("Orchestrator").parentElement).toHaveTextContent("Orchestrator2");
+		expect(screen.getByText("Claude Code").parentElement).toHaveTextContent("Claude Code3");
 	});
 
 	it("shows the agent's own servers in a chat with no connector from Orchestrator", async () => {
@@ -115,7 +115,8 @@ describe("ChatConnectorsMenu", () => {
 		const user = userEvent.setup();
 		renderMenu([{ name: "ao", status: "ready" }, { name: "github", status: "starting" }]);
 		await user.click(await screen.findByRole("button", { name: "1 connector in this chat" }));
-		expect(screen.queryByText("From Orchestrator")).not.toBeInTheDocument();
+		expect(screen.queryByText("Orchestrator")).not.toBeInTheDocument();
+		expect(screen.queryByText("Claude Code")).not.toBeInTheDocument();
 		expect(within(screen.getByRole("list", { name: "From Claude Code's own settings" })).getByRole("listitem")).toHaveTextContent("GitHubStarting");
 	});
 

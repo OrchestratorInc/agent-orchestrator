@@ -192,7 +192,7 @@ export function ChatConnectorsMenu({ quickDetailsContainer, sessionId, hostId, a
 				<div className="flex max-h-80 flex-col overflow-y-auto">
 					{rows.length > 0 ? (
 						<>
-							{own.length > 0 ? <GroupLabel text={fromOrchestrator} count={rows.length} /> : null}
+							{own.length > 0 ? <GroupLabel text={t("shell.orchestrator")} count={rows.length} /> : null}
 							<div role="list" aria-label={own.length > 0 ? fromOrchestrator : label} className="flex flex-col">
 								{rows.map(({ connector, report, state }) => (
 									<div key={connector.key} role="listitem" className="flex items-center gap-2 px-2 py-1.5">
@@ -231,8 +231,12 @@ export function ChatConnectorsMenu({ quickDetailsContainer, sessionId, hostId, a
 					) : null}
 					{own.length > 0 ? (
 						<>
-							{rows.length > 0 ? <DropdownMenuSeparator /> : null}
-							<GroupLabel text={fromAgent} count={own.length} />
+							{rows.length > 0 ? (
+								<>
+									<DropdownMenuSeparator />
+									<GroupLabel text={agentName} count={own.length} />
+								</>
+							) : null}
 							<div role="list" aria-label={fromAgent} className="flex flex-col">
 								{own.map((server) => {
 									const name = serverDisplayName(server.name);
