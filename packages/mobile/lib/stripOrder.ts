@@ -87,12 +87,14 @@ export function preloadStripOrder(): void {
 
 export function useStripOrderLoaded(): boolean {
 	const [, setVersion] = useState(0);
+	const rendered = loaded;
 	useEffect(() => {
 		const listener = () => setVersion((version) => version + 1);
 		listeners.add(listener);
 		void loadSaved();
+		if (loaded !== rendered) listener();
 		return () => { listeners.delete(listener); };
-	}, []);
+	}, [rendered]);
 	return loaded;
 }
 
