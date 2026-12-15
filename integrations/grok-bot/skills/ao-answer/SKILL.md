@@ -4,8 +4,8 @@ description: >-
   Find Orchestrator sessions that wait on the user, show each question or
   approval as tap-to-answer options, and send the user's pick back to that
   session, following ao-rules "Decisions". Use for "what's waiting on me",
-  "answer <session>", "approve it", the AO waiting check routine, and away
-  mode.
+  "answer <session>", "approve it", the AO waiting check routine, "I'm away
+  till 6", and any message from the user while memory says away mode is on.
 ---
 Follow the ao-rules skill. Its "Decisions" section says who may answer. Answers go straight to the worker, not through the orchestrator: the user's pick must arrive exactly as given.
 
