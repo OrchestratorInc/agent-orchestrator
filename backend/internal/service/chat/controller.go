@@ -2665,6 +2665,11 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 			preview = preview[:drainRun(preview)]
 			take = len(preview)
 		}
+		if cancelled, err := c.cancelDisabledReviewTurnsInPreview(ctx, preview); err != nil {
+			return err
+		} else if cancelled {
+			continue
+		}
 		if _, err := c.queuedBatchInput(ctx, preview, nil); err != nil {
 			if id, ok := invalidBatchTurn(err); ok {
 				if settleErr := c.store.SettleTurnByID(ctx, id, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
@@ -2698,6 +2703,125 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 		return err
 	}
 	return nil
+}
+
+type sessionAutoInjectStore interface {
+	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+}
+
+func isAutoInjectReviewClientMessage(clientMessageID string) bool {
+	return strings.HasPrefix(clientMessageID, "review-feedback:")
+}
+
+func reviewDoneRunID(clientMessageID string) (string, bool) {
+	const prefix = "review-done:"
+	if !strings.HasPrefix(clientMessageID, prefix) {
+		return "", false
+	}
+	value := strings.TrimPrefix(clientMessageID, prefix)
+	separator := strings.LastIndexByte(value, ':')
+	if separator <= 0 || separator == len(value)-1 {
+		return "", false
+	}
+	return value[:separator], true
+}
+
+func hasAutoInjectReviewTurn(batch []domain.QueuedTurn) bool {
+	for _, q := range batch {
+		if isAutoInjectReviewClientMessage(q.ClientMessageID) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Controller) autoInjectReviewDisabled(ctx context.Context, batch []domain.QueuedTurn) (bool, error) {
+	if !hasAutoInjectReviewTurn(batch) {
+		return false, nil
+	}
+	ps, ok := c.store.(sessionAutoInjectStore)
+	if !ok {
+		return false, nil
+	}
+	rec, found, err := ps.GetSession(ctx, c.sessionID)
+	if err != nil {
+		return false, err
+	}
+	return found && !rec.AutoInjectReview, nil
+}
+
+type reviewRunReader interface {
+	GetReviewRun(ctx context.Context, id string) (domain.ReviewRun, bool, error)
+}
+
+func (c *Controller) reviewDoneNoticeDisabled(ctx context.Context, q domain.QueuedTurn) (bool, error) {
+	runID, ok := reviewDoneRunID(q.ClientMessageID)
+	if !ok {
+		return false, nil
+	}
+	runs, ok := c.store.(reviewRunReader)
+	if !ok {
+		return false, nil
+	}
+	run, found, err := runs.GetReviewRun(ctx, runID)
+	if err != nil || !found {
+		return false, err
+	}
+	if run.WorkerNotice != domain.ReviewWorkerNoticePending ||
+		(run.Status == domain.ReviewRunCompleted && !run.AutoInjectReview) {
+		return true, nil
+	}
+	sessions, ok := c.store.(sessionAutoInjectStore)
+	if !ok {
+		return false, nil
+	}
+	worker, found, err := sessions.GetSession(ctx, run.SessionID)
+	if err != nil {
+		return false, err
+	}
+	return !found || !worker.AutoInjectReview, nil
+}
+
+func (c *Controller) cancelDisabledReviewTurnsInPreview(ctx context.Context, preview []domain.QueuedTurn) (bool, error) {
+	feedbackDisabled, err := c.autoInjectReviewDisabled(ctx, preview)
+	if err != nil {
+		return false, err
+	}
+	cancelled := false
+	for _, q := range preview {
+		disabled := feedbackDisabled && isAutoInjectReviewClientMessage(q.ClientMessageID)
+		if !disabled {
+			disabled, err = c.reviewDoneNoticeDisabled(ctx, q)
+			if err != nil {
+				return false, err
+			}
+		}
+		if !disabled {
+			continue
+		}
+		if err := c.store.CancelQueuedTurnByID(ctx, c.conversation.ID, q.TurnID, c.now()); err != nil {
+			return false, err
+		}
+		cancelled = true
+	}
+	return cancelled, nil
+}
+
+func (c *Controller) claimSteerBatch(ctx context.Context) ([]domain.QueuedTurn, error) {
+	for {
+		preview, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, 0)
+		if err != nil {
+			return nil, err
+		}
+		cancelled, err := c.cancelDisabledReviewTurnsInPreview(ctx, preview)
+		if err != nil {
+			return nil, err
+		}
+		if !cancelled {
+			break
+		}
+	}
+	return c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
 }
 
 // queuedClientIDs returns the client message ids of a claimed queued batch.

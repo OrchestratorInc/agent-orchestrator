@@ -1179,6 +1179,10 @@ func (s *Service) installStartedBranchController(
 		s.startConfigs[owner] = cfg
 	}
 	s.mu.Unlock()
+	if owner.Kind == domain.ConversationOwnerSession {
+		s.watchBackgroundTasks(replacement)
+		s.publishBackgroundTasksChanged(id)
+	}
 
 	go func() {
 		replacement.Wait()
@@ -1191,6 +1195,9 @@ func (s *Service) installStartedBranchController(
 			}
 		}
 		s.mu.Unlock()
+		if owner.Kind == domain.ConversationOwnerSession {
+			s.publishBackgroundTasksChanged(id)
+		}
 	}()
 	source.completeBranchHandoff()
 	if err := source.closeForBranchHandoff(ctx); err != nil {

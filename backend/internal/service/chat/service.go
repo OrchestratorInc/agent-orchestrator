@@ -145,6 +145,8 @@ type Service struct {
 
 	mu               sync.RWMutex
 	controllers      map[domain.SessionID]*Controller
+	taskMu           sync.Mutex
+	taskSubscribers  map[chan domain.SessionID]struct{}
 	ownerControllers map[domain.ConversationOwner]*Controller
 	startConfigs     map[domain.ConversationOwner]StartConfig
 	awakeInterrupted map[domain.ConversationOwner]domain.AwakeAgentTarget
@@ -160,6 +162,7 @@ type Service struct {
 	providerSwitches   sync.Map // domain.SessionID -> chan struct{}, one switch at a time
 	terminalSwitcher   TerminalProviderSwitcher
 	agentChoices       AgentChoiceRecorder
+	targetEnv          TargetEnvPreparer
 	botHomeSync        BotHomeSync
 }
 
@@ -1345,6 +1348,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// A live host kept the options it was launched with.
 	controller.nativeSuggestions = nativeSuggestions && !liveReconnect
 	if owner.Kind != domain.ConversationOwnerReview {
+		s.watchBackgroundTasks(controller)
 		controller.artifactDir = s.sessionArtifactDir(ctx, cfg.SessionID)
 		controller.workspaceDir = cfg.WorkspacePath
 		controller.dataDir = s.dataDir
@@ -1586,6 +1590,10 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	delete(s.awakeInterrupted, owner)
 	controller.start()
 	s.mu.Unlock()
+	if owner.Kind == domain.ConversationOwnerSession {
+		// A live reconnect can bring back tasks that kept running.
+		s.publishBackgroundTasksChanged(cfg.SessionID)
+	}
 
 	// Drop the registry entry when the provider stream ends, so a later command
 	// reports ErrNoController instead of writing into a dead controller.
@@ -1606,6 +1614,10 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			}
 		}
 		s.mu.Unlock()
+		if owner.Kind == domain.ConversationOwnerSession {
+			// The stopped controller's tasks can no longer be read.
+			s.publishBackgroundTasksChanged(cfg.SessionID)
+		}
 	}()
 
 	return controller, nil
