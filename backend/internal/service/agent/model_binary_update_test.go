@@ -478,3 +478,103 @@ func TestQuietSelfUpdateFailureIsReportedOnceRetriesAreSpent(t *testing.T) {
 		}
 	}
 }
+
+// savePausingCache pauses the next catalog save once armed. A failed update
+// saves after deciding whether to hide its error, so pausing there holds the
+// load between that decision and its completion.
+type savePausingCache struct {
+	*fakeModelCache
+	paused  chan struct{}
+	release chan struct{}
+}
+
+func (c *savePausingCache) UpsertAgentModelCatalog(ctx context.Context, record ports.CachedAgentModelCatalog) error {
+	if c.paused != nil {
+		paused := c.paused
+		c.paused = nil
+		close(paused)
+		<-c.release
+	}
+	return c.fakeModelCache.UpsertAgentModelCatalog(ctx, record)
+}
+
+// waitForJoinedRefresh blocks until an explicit refresh has joined the running
+// cursor load.
+func waitForJoinedRefresh(t *testing.T, svc *Service) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		svc.modelCallMu.Lock()
+		call := svc.modelCalls["cursor\x00"]
+		joined := false
+		if call != nil {
+			select {
+			case <-call.refresh:
+				joined = true
+			default:
+			}
+		}
+		svc.modelCallMu.Unlock()
+		if joined {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("refresh never joined the running update")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestRefreshJoiningAfterTheFailureWasHiddenStillReportsIt(t *testing.T) {
+	cache := &savePausingCache{fakeModelCache: &fakeModelCache{}}
+	discoverer := &binaryAwareDiscoverer{
+		fakeModelDiscoverer: successfulModelDiscoverer(),
+		binaryVersion:       "cursor-1",
+		configVersion:       "signed-in",
+	}
+	svc := newService([]agentregistry.HarnessAgent{harnessAgent("cursor", "Cursor", nil)}, cache, discoverer)
+	if _, err := svc.Models(context.Background(), "cursor", "", true); err != nil {
+		t.Fatal(err)
+	}
+
+	discoverer.binaryVersion = "cursor-2"
+	discoverer.err = errors.New("cursor model discovery timed out after 20s")
+	discoverer.catalog.Models = nil
+	paused := make(chan struct{})
+	cache.paused = paused
+	cache.release = make(chan struct{})
+	background := make(chan ports.AgentModelCatalog, 1)
+	go func() {
+		catalog, err := svc.RevalidateModels(context.Background(), "cursor", "")
+		if err != nil {
+			t.Error(err)
+		}
+		background <- catalog
+	}()
+	// The automatic update has hidden its failure and is saving it.
+	<-paused
+
+	type result struct {
+		catalog ports.AgentModelCatalog
+		err     error
+	}
+	refreshed := make(chan result, 1)
+	go func() {
+		catalog, err := svc.Models(context.Background(), "cursor", "", true)
+		refreshed <- result{catalog, err}
+	}()
+	waitForJoinedRefresh(t, svc)
+	close(cache.release)
+
+	// The automatic update itself stays quiet.
+	if quiet := <-background; quiet.RefreshError != "" || quiet.Warning != "" {
+		t.Fatalf("automatic update = %#v, want its failure hidden", quiet)
+	}
+	got := <-refreshed
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if len(got.catalog.Models) != 1 || got.catalog.RefreshError == "" {
+		t.Fatalf("catalog = %#v, want the late refresh to report the failure", got.catalog)
+	}
+}

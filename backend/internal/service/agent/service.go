@@ -74,6 +74,10 @@ type modelCatalogCall struct {
 	catalog    ports.AgentModelCatalog
 	err        error
 	generation int64
+	// quieted records, under modelCallMu, that the load stored a failure
+	// without its text. A refresh that joins afterwards would only receive
+	// that quiet result, so it runs its own refresh once this load finishes.
+	quieted bool
 }
 
 // Service owns normalized harness readiness and the unchanged model catalog.
@@ -868,16 +872,26 @@ func (s *Service) coalesceModelLoad(
 	key := agentID + "\x00" + projectID
 	s.modelCallMu.Lock()
 	if active := s.modelCalls[key]; active != nil {
+		rerun := false
 		if mode == modelLoadRefresh {
 			select {
 			case <-active.refresh:
 			default:
 				close(active.refresh)
 			}
+			// Read with the close, under the same lock as the load's quiet
+			// decision: either the load sees this refresh and reports its
+			// failure, or it already hid the failure and this refresh reruns.
+			rerun = active.quieted
 		}
 		s.modelCallMu.Unlock()
 		select {
 		case <-active.done:
+			if rerun {
+				// The finished load has left modelCalls, so this starts a new
+				// refresh with its own generation for cache writes.
+				return s.coalesceModelLoad(ctx, agentID, projectID, modelLoadRefresh)
+			}
 			return active.catalog, active.err
 		case <-ctx.Done():
 			return ports.AgentModelCatalog{}, ctx.Err()
@@ -924,18 +938,22 @@ func (s *Service) coalesceModelLoad(
 			mode = modelLoadRefresh
 		default:
 		}
-		// An explicit refresh can also join after the load has started: the
-		// load re-checks this once discovery returns, so the person who pressed
-		// Refresh is told why it failed.
-		refreshRequested := func() bool {
+		// An explicit refresh can also join after the load has started. The
+		// quiet decision is made after discovery returns, under modelCallMu: a
+		// refresh that joined first makes the load report its failure, and one
+		// that joins after it was hidden sees quieted and reruns.
+		allowQuiet := func() bool {
+			s.modelCallMu.Lock()
+			defer s.modelCallMu.Unlock()
 			select {
 			case <-call.refresh:
-				return true
-			default:
 				return false
+			default:
 			}
+			call.quieted = true
+			return true
 		}
-		call.catalog, call.err = s.loadModels(loadCtx, agentID, projectID, mode, call.generation, refreshRequested)
+		call.catalog, call.err = s.loadModels(loadCtx, agentID, projectID, mode, call.generation, allowQuiet)
 		s.modelCallMu.Lock()
 		delete(s.modelCalls, key)
 		close(call.done)
@@ -950,9 +968,10 @@ func (s *Service) coalesceModelLoad(
 	}
 }
 
-// refreshRequested reports whether an explicit refresh has joined this load,
-// including after it started; nil means none can.
-func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mode modelLoadMode, generation int64, refreshRequested func() bool) (ports.AgentModelCatalog, error) {
+// allowQuiet is asked, after discovery returns, whether a failure may be
+// stored without its text; it refuses once an explicit refresh has joined and
+// records the decision so a later joiner reruns. nil allows it.
+func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mode modelLoadMode, generation int64, allowQuiet func() bool) (ports.AgentModelCatalog, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.AgentModelCatalog{}, err
 	}
@@ -1089,7 +1108,7 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 			// Decided after Discover returns: a Refresh pressed while this
 			// automatic update was running must still see the failure.
 			if quietBackgroundFailure(mode, cached, binaryOnlyChange, warningCode, settledFailure) &&
-				(refreshRequested == nil || !refreshRequested()) {
+				(allowQuiet == nil || allowQuiet()) {
 				// Saved without text, the failure still counts against the retry
 				// budget (RefreshState "error") but the picker shows no error
 				// beside models that are still valid.
