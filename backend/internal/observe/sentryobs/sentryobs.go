@@ -239,6 +239,7 @@ var safeErrorCodes = map[string]struct{}{
 	"FOLLOW_UP_CANCEL_FAILED":                   {},
 	"FOLLOW_UP_CREATE_FAILED":                   {},
 	"FOLLOW_UP_LIST_FAILED":                     {},
+	"ROUTINE_LIST_FAILED":                       {},
 	"REVIEW_OPERATION_FAILED":                   {},
 	"CHAT_DELIVERY_FAILED":                      {},
 	"CONVERSATION_READ_FAILED":                  {},
