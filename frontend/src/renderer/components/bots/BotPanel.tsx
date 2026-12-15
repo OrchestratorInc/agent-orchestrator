@@ -162,19 +162,24 @@ function RoutinesSection() {
 				{routines.map((routine) => {
 					const lastKey = routine.lastResult ? LAST_RUN_KEYS[routine.lastResult] : undefined;
 					const last = lastKey ? t(lastKey, { time: routine.lastRunAt ? routineTimeText(routine.lastRunAt) : "" }) : undefined;
+					// The row says what runs and when. Only a run that went wrong joins it;
+					// the rest (what it does, its next run, where it runs, its last run) is on hover.
+					const wrong = routine.lastResult === "missed" || routine.lastResult === "failed";
+					const more = [
+						routine.instruction,
+						routine.nextRunAt ? t("projectBots.routines.next", { time: routineTimeText(routine.nextRunAt) }) : undefined,
+						routine.runAs === "worker" ? t("projectBots.routines.worker") : undefined,
+						wrong ? undefined : last,
+					].filter(Boolean).join("\n");
 					return (
-						<li key={routine.id} className="flex min-w-0 items-center gap-3 px-3 py-2.5" title={routine.instruction}>
-							<span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center self-start rounded-md bg-muted text-muted-foreground">
+						<li key={routine.id} className="flex min-w-0 items-center gap-3 px-3 py-2.5" title={more}>
+							<span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
 								<Clock className="size-icon-sm" />
 							</span>
 							<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 								<span className="truncate text-sm font-medium text-foreground">{routine.name}</span>
-								<span className="text-xs text-muted-foreground">
-									{routine.scheduleText}
-									{routine.nextRunAt ? ` · ${t("projectBots.routines.next", { time: routineTimeText(routine.nextRunAt) })}` : null}
-								</span>
-								{routine.runAs === "worker" ? <span className="text-xs text-muted-foreground">{t("projectBots.routines.worker")}</span> : null}
-								{last ? <span className={cn("text-xs", routine.lastResult === "missed" || routine.lastResult === "failed" ? "text-warning" : "text-muted-foreground")}>{last}</span> : null}
+								<span className="truncate text-xs text-muted-foreground">{routine.scheduleText}</span>
+								{wrong && last ? <span className="text-xs text-warning">{last}</span> : null}
 							</span>
 						</li>
 					);
