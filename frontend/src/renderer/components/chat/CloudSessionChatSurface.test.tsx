@@ -392,8 +392,6 @@ describe("CloudSessionChatSurface", () => {
 		expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch).toMatchObject({ cloudOrgId: "org-1", harnessView: "cloud" });
 	});
 
-	// "@" asks the worker for paths only, best match first, and typing on
-	// narrows a complete answer here instead of asking again.
 	describe("@ files", () => {
 		const result = (path: string) => ({ path, status: "unmodified", size: 1, binary: false, fileFingerprint: path });
 		async function renderReady() {
@@ -440,7 +438,6 @@ describe("CloudSessionChatSurface", () => {
 			const fetched = { paths: ["src/chat.ts", "src/ChatComposer.tsx"], truncated: false, query: "chat", complete: true, fetchedAt: 1_000 };
 			const once = narrowComposerFiles(fetched, "chatc", 30_000, 20_000);
 			expect(once).toEqual({ paths: ["src/ChatComposer.tsx"], truncated: false, query: "chatc", complete: true, fetchedAt: 1_000 });
-			// Narrowed 31 s after the worker answered "chat": asked again, however recently "chatc" was narrowed.
 			expect(narrowComposerFiles(once, "chatco", 30_000, 32_000)).toBeUndefined();
 		});
 
@@ -459,7 +456,6 @@ describe("CloudSessionChatSurface", () => {
 				now.mockRestore();
 			}
 			const modes = vi.mocked(client.searchWorkspaceReview).mock.calls.map(([, , query]) => query.mode ?? "");
-			// a: path refused, then general; b: general only; c: path asked again.
 			expect(modes).toEqual(["path", "", "", "path", ""]);
 		});
 
@@ -473,7 +469,6 @@ describe("CloudSessionChatSurface", () => {
 			await waitFor(() => expect(offered()).toEqual(["chat/file.ts"]));
 			typeFileQuery("chatc");
 			await waitFor(() => expect(offered()).toEqual(["chatc/file.ts"]));
-			// Path search was asked once; every later query goes to the general search.
 			expect(cloudMocks.searchWorkspaceReview.mock.calls.filter(([, , query]) => query.mode === "path")).toHaveLength(1);
 			expect(cloudMocks.searchWorkspaceReview).toHaveBeenLastCalledWith("org-1", session.id, { query: "chatc", limit: 100 }, expect.anything());
 		});

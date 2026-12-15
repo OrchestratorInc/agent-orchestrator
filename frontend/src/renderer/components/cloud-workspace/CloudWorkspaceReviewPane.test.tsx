@@ -116,7 +116,6 @@ describe("CloudWorkspaceReviewPane", () => {
 			return <QueryClientProvider client={queryClient}><TooltipProvider><CloudWorkspaceReviewPane annotation={annotation} baseUrl="https://cloud.test" client={client} data={summary} filter="" onBrowseAll={vi.fn()} orgId="org-1" ready sessionId={sessionId} split /></TooltipProvider></QueryClientProvider>;
 		}
 
-		// The shell keeps the pane mounted when it switches sessions.
 		it("never shows another session's kept diff", async () => {
 			const getWorkspaceReviewDiffs = vi.fn().mockResolvedValueOnce(answer("v1", "first")).mockReturnValueOnce(new Promise(() => undefined));
 			const client = { getWorkspaceReviewDiffs } as unknown as CloudCpClient;
@@ -129,8 +128,6 @@ describe("CloudWorkspaceReviewPane", () => {
 			expect(screen.getAllByText("Loading diff...").length).toBeGreaterThan(0);
 		});
 
-		// Each file's view parses what it is handed: the batch's whole patch made
-		// every file parse every other file's diff too.
 		it("hands each file only its own part of its batch's patch", async () => {
 			renderPane({ getWorkspaceReviewDiffs: vi.fn().mockResolvedValue(answer("v1", "new")) } as unknown as CloudCpClient, { data: twoFiles("v1"), ready: true });
 			expect(await screen.findByTestId("diff:src/App.tsx")).toHaveAttribute("data-patch", part("src/App.tsx", "new"));
@@ -149,7 +146,6 @@ describe("CloudWorkspaceReviewPane", () => {
 			rerender(pane(queryClient, client, twoFiles("v2")));
 			await waitFor(() => expect(getWorkspaceReviewDiffs).toHaveBeenCalledTimes(2));
 			expect(getWorkspaceReviewDiffs).toHaveBeenLastCalledWith("org-1", "session-1", expect.objectContaining({ workspaceVersion: "v2" }));
-			// The v1 diff, read at v1, stays while v2's is read.
 			expect(screen.getByTestId("diff:src/App.tsx")).toHaveAttribute("data-patch", part("src/App.tsx", "first"));
 			expect(screen.getByTestId("diff:src/App.tsx")).toHaveAttribute("data-version", "v1");
 			expect(screen.queryByText("Loading diff...")).not.toBeInTheDocument();
@@ -187,7 +183,6 @@ describe("CloudWorkspaceReviewPane", () => {
 			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 			const { rerender } = render(pane(queryClient, client, twoFiles("v1")));
 			await screen.findByTestId("diff:src/util.ts");
-			// The agent grows util.ts past the size diffed by default.
 			const grown = twoFiles("v2");
 			const util = { ...grown.files[1], size: 600 * 1024, fileFingerprint: "fp:grown" };
 			rerender(pane(queryClient, client, { ...grown, files: [grown.files[0], util], sections: { ...grown.sections, unstaged: [grown.files[0], util] } }));
@@ -197,8 +192,6 @@ describe("CloudWorkspaceReviewPane", () => {
 			expect(screen.getByRole("button", { name: "Load diff" })).toBeInTheDocument();
 		});
 
-		// A batch fenced by a version the agent has since changed answers 409
-		// stale, which is not retried: the summary is read again at once.
 		it("reads the summary again once when a batch is stale, and hides the error while it does", async () => {
 			const stale = new CloudCpError("The workspace changed.", { status: 409, code: "WORKSPACE_SNAPSHOT_STALE" });
 			const getWorkspaceReviewDiffs = vi.fn().mockRejectedValue(stale);
@@ -207,14 +200,12 @@ describe("CloudWorkspaceReviewPane", () => {
 			let answerSummary: (value: unknown) => void = () => undefined;
 			const getSummary = vi.fn(() => new Promise((resolve) => { answerSummary = resolve; }));
 			const invalidate = vi.spyOn(queryClient, "invalidateQueries").mockImplementation(async (filters) => {
-				// The summary's observer lives in the explorer; read it as it would.
 				if (JSON.stringify(filters?.queryKey) === JSON.stringify(summaryKey)) void queryClient.fetchQuery({ queryKey: summaryKey, queryFn: getSummary });
 			});
 			render(pane(queryClient, { getWorkspaceReviewDiffs } as unknown as CloudCpClient, twoFiles("v1")));
 			await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: summaryKey, exact: true }));
 			await waitFor(() => expect(getSummary).toHaveBeenCalledTimes(1));
 			expect(screen.queryByText("The workspace changed.")).not.toBeInTheDocument();
-			// The summary still names v1: the error shows, and v1 is not asked again.
 			answerSummary(twoFiles("v1"));
 			expect(await screen.findByText("The workspace changed.")).toBeInTheDocument();
 			expect(invalidate.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === JSON.stringify(summaryKey))).toHaveLength(1);

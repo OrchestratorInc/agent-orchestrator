@@ -91,7 +91,6 @@ describe("parseUnifiedDiff", () => {
 	});
 });
 
-// A Cloud review batch's patch, split per file (cloud-diff-patch).
 const modified = [
 	"diff --git a/src/a.ts b/src/a.ts",
 	"index 1111111..2222222 100644",
@@ -103,7 +102,6 @@ const modified = [
 	"+new a",
 	"",
 ].join("\n");
-// A hunk line that looks like a file header must stay in its file's part.
 const added = [
 	"diff --git a/src/b.ts b/src/b.ts",
 	"new file mode 100644",
@@ -157,7 +155,6 @@ describe("splitPatchByFile", () => {
 		expect(parts.get("logo.png")).toBe(binary);
 		expect(parts.has("fake")).toBe(false);
 		expect(parts.has("old name.ts\t")).toBe(false);
-		// Together the parts are the batch, each once.
 		expect([...new Set(parts.values())].join("")).toBe(batch);
 	});
 
@@ -181,7 +178,6 @@ describe("filePatch", () => {
 		const split = splitOf(answer);
 		for (const path of ["src/a.ts", "src/b.ts", "gone.ts"]) filePatch(answer, path);
 		expect(splitOf(answer)).toBe(split);
-		// Another answer (a new query's data) is split on its own.
 		expect(splitOf({ patch: batch })).not.toBe(split);
 	});
 
