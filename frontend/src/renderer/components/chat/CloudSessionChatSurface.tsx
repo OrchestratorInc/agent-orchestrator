@@ -2602,7 +2602,7 @@ export function CloudSessionChatSurface({
 	const chatInFront = !workspaceFileActive && !workspaceActiveTabKey && !reviewerTarget && !reviewerChatSelected && !shellTarget;
 	// Latest-render hold and retry state, read when a send finishes.
 	const retryGate = useRef({ sessionId: session.id, blocked: false, busy: false });
-	retryGate.current = { sessionId: session.id, blocked: agentStartBlocked, busy: retryStart.isPending || startRequestInFlight };
+	retryGate.current = { sessionId: session.id, blocked: agentStartBlocked, busy: retryStart.isPending || startRequestInFlight || rerunning };
 	const startStopped = startFailed && !rerunning && !agentStartBlocked;
 	// Opening a mention lands on its message. With nothing cached for the
 	// session yet, the message shows from the notification's own text (at its
