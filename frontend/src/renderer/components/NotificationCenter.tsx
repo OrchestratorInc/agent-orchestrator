@@ -1135,9 +1135,9 @@ function NotificationEmpty({ icon: Icon, message }: { icon: typeof Bell; message
 	);
 }
 
-/** Rounded and inset like a menu's rows, each on its own fill. */
+/** Rounded and inset like a menu's rows, each a step darker than the panel, and darker again on hover. */
 const NOTIFICATION_ROW_CLASS =
-	"group relative grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-(--radius-overlay-row) bg-interactive-hover px-2.5 py-2 text-left transition-none hover:bg-interactive-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60";
+	"group relative grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-(--radius-overlay-row) bg-interactive-hover px-2.5 py-2 text-left transition-none hover:bg-interactive-active dark:bg-black/15 dark:hover:bg-black/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60";
 
 /** The time and unread dot at the row's right edge. Hover swaps them for Clear, as the sidebar's rows do. */
 function NotificationRowTrailing({
