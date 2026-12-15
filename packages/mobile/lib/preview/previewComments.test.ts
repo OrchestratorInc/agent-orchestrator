@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH, parseBrowserAnnotationMessage, type BrowserAnnotationContext } from "../../../shared/browser/browser-annotations";
+import { MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH, parseBrowserAnnotationMessage, utf8Length, type BrowserAnnotationContext } from "../../../shared/browser/browser-annotations";
 import { addPreviewComment, agentPageURL, previewCommentLabel, previewCommentMessages, previewComments, removePreviewComments, removeSentPreviewComments, updatePreviewComment } from "./previewComments";
 
 function context(url: string, overrides: Partial<BrowserAnnotationContext> = {}): BrowserAnnotationContext {
@@ -56,11 +56,34 @@ describe("previewCommentMessages", () => {
 		expect(messages.length).toBeGreaterThan(1);
 		expect(messages.flatMap((message) => message.comments)).toEqual(comments);
 		const items = messages.flatMap((message) => {
-			expect(message.message.length).toBeLessThanOrEqual(MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH);
+			expect(utf8Length(message.message)).toBeLessThanOrEqual(MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH);
 			expect(message.message).not.toContain("[truncated]");
 			return parseBrowserAnnotationMessage(message.message)!.items;
 		});
 		expect(items.map((item) => item.number)).toEqual([1, 2, 3, 4]);
+	});
+
+	it("keeps every message within the daemon's byte limit for non-Latin text", () => {
+		const key = "host|bytes";
+		const comments = [1, 2, 3].map((n) => addPreviewComment(key, context("http://app/", { selector: `p.n${n}`, visibleText: "文".repeat(700) }), "评".repeat(450)));
+		const messages = previewCommentMessages(comments);
+		expect(messages.flatMap((message) => message.comments)).toEqual(comments);
+		for (const { message } of messages) {
+			expect(utf8Length(message)).toBeLessThanOrEqual(MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH);
+			expect(parseBrowserAnnotationMessage(message)!.items[0].comment).toBe("评".repeat(450));
+		}
+	});
+
+	it("keeps hash routes apart but groups a page's anchors", () => {
+		const key = "host|hash";
+		const settings = addPreviewComment(key, context("http://app/#/settings"), "a");
+		const profile = addPreviewComment(key, context("http://app/#/profile"), "b");
+		const anchor = addPreviewComment(key, context("http://app/#/settings"), "c");
+		const top = addPreviewComment(key, context("http://app/#top"), "d");
+		const plain = addPreviewComment(key, context("http://app/"), "e");
+		const messages = previewCommentMessages(previewComments(key));
+		expect(messages.map((message) => message.comments)).toEqual([[settings, anchor], [profile], [top, plain]]);
+		expect(parseBrowserAnnotationMessage(messages[1].message)?.pageUrl).toBe("http://app/#/profile");
 	});
 
 	it("names the page by the app's own address", () => {

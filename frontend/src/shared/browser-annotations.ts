@@ -1,4 +1,3 @@
-// The DOM-free types and the agent message format are shared with the mobile app.
 export * from "../../../packages/shared/browser/browser-annotations";
 import {
 	compactAnnotationText as compactText,

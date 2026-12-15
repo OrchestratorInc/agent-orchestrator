@@ -66,9 +66,10 @@ export function usePreviewComments(key: string): readonly PreviewComment[] {
 	);
 }
 
+// A hash route ("#/settings") is its own page; a plain anchor ("#reviews") is not.
 function pageOf(url: string): string {
 	const hash = url.indexOf("#");
-	return hash < 0 ? url : url.slice(0, hash);
+	return hash < 0 || /^#!?\//.test(url.slice(hash)) ? url : url.slice(0, hash);
 }
 
 function byPage(comments: readonly PreviewComment[]): Map<string, PreviewComment[]> {
@@ -137,15 +138,15 @@ export function previewCommentMessages(
 ): Array<{ message: string; comments: PreviewComment[] }> {
 	return [...byPage(comments)].flatMap(([url, onPage]) => {
 		const title = onPage.find((comment) => comment.context.title)?.context.title;
-		const numbered = onPage.map((comment, index) => ({ comment, number: index + 1 }));
+		const numbered = onPage.map((comment, index) => ({ comment, number: index + 1, context: comment.context, body: comment.body }));
 		const payload = (batch: typeof numbered) => {
 			const session = createBrowserAnnotationSession(pageURL(url), title);
-			session.annotations = batch.map(({ comment, number }): BrowserSavedAnnotation => ({
+			session.annotations = batch.map(({ comment, number, context, body }): BrowserSavedAnnotation => ({
 				id: comment.id,
 				number,
 				kind: "comment",
-				body: comment.body,
-				target: { context: comment.context },
+				body,
+				target: { context },
 				adjustments: [],
 				createdAt: comment.createdAt,
 				updatedAt: comment.createdAt,
@@ -156,11 +157,24 @@ export function previewCommentMessages(
 		for (const entry of numbered) {
 			const last = batches.at(-1);
 			if (last && browserAnnotationMessageFits(payload([...last, entry]))) last.push(entry);
-			else batches.push([entry]);
+			else batches.push([shrinkToFit(entry, (alone) => browserAnnotationMessageFits(payload([alone])))]);
 		}
 		return batches.map((batch) => ({
 			message: formatBrowserAnnotationMessage(payload(batch)),
 			comments: batch.map(({ comment }) => comment),
 		}));
 	});
+}
+
+// A comment too large to go alone gives up its element's text before its own words.
+function shrinkToFit<T extends { context: BrowserAnnotationContext; body: string }>(entry: T, fits: (entry: T) => boolean): T {
+	let next = entry;
+	for (const field of ["selectedText", "visibleText", "ariaLabel"] as const) {
+		while (!fits(next) && next.context[field]) {
+			const value = next.context[field]!;
+			next = { ...next, context: { ...next.context, [field]: value.length > 8 ? value.slice(0, Math.floor(value.length / 2)) : undefined } };
+		}
+	}
+	while (!fits(next) && next.body.length > 1) next = { ...next, body: next.body.slice(0, Math.floor(next.body.length * 0.9)) };
+	return next;
 }
