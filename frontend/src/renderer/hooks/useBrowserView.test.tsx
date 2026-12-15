@@ -2640,6 +2640,59 @@ describe("useBrowserView", () => {
 		await waitFor(() => expect(bridge.navigate).toHaveBeenCalledWith({ viewId: "42:sess-1", url: artifactUrl, preview: true }));
 	});
 
+	it("preserves manual navigation when switching back to an ended artifact session restored while viewing another session", async () => {
+		const bridge = setupBridge();
+		const artifactUrl = "http://127.0.0.1:3001/api/v1/sessions/sess-a/artifacts/report.html";
+		const manualUrl = "https://example.com/";
+		const urlsBySession = new Map<string, string>();
+		bridge.ensure.mockImplementation(async (sessionId: string) => ({
+			viewId: `42:${sessionId}`,
+			instanceId: sessionId === "sess-a" ? 1 : 2,
+			url: urlsBySession.get(sessionId) ?? "",
+			title: "",
+			canGoBack: false,
+			canGoForward: false,
+			isLoading: false,
+		}));
+		bridge.navigate.mockImplementation(async ({ viewId, url }) => {
+			const sessionId = viewId.replace(/^42:/, "");
+			urlsBySession.set(sessionId, url);
+			return { ...bridge.stateFor(viewId), url };
+		});
+
+		const { rerender, result } = renderHook(
+			({ sessionId, sessionEnded, previewUrl }) =>
+				useBrowserView({
+					sessionId,
+					active: true,
+					poppedOut: false,
+					previewUnavailable: false,
+					sessionEnded,
+					previewUrl,
+					previewRevision: previewUrl ? 1 : undefined,
+				}),
+			{ initialProps: { sessionId: "sess-a", sessionEnded: false, previewUrl: artifactUrl as string | undefined } },
+		);
+		await waitFor(() => expect(bridge.navigate).toHaveBeenCalledWith({ viewId: "42:sess-a", url: artifactUrl, preview: true }));
+
+		await act(async () => {
+			await result.current.navigate(manualUrl);
+		});
+		bridge.navigate.mockClear();
+
+		rerender({ sessionId: "sess-a", sessionEnded: true, previewUrl: artifactUrl });
+		await waitFor(() => expect(bridge.ensure).toHaveBeenCalledTimes(2));
+		expect(bridge.navigate).not.toHaveBeenCalled();
+
+		rerender({ sessionId: "sess-b", sessionEnded: false, previewUrl: undefined });
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-b"));
+
+		rerender({ sessionId: "sess-a", sessionEnded: false, previewUrl: artifactUrl });
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-a"));
+		await waitFor(() => expect(result.current.navState.url).toBe(manualUrl));
+		expect(bridge.navigate).not.toHaveBeenCalled();
+	});
+
 	it("preserves recently closed tabs when a retained browser's active tab is blank on session end", async () => {
 		const bridge = setupBridge();
 		bridge.ensure.mockImplementation(async (sessionId: string) => ({

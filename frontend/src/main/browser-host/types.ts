@@ -604,6 +604,7 @@ export type BrowserSessionEntry = {
   // may still open and close tabs; profileSwitching refuses only new work.
   profileReplacing: boolean;
   profileSwitchTargetId: BrowserProfileId | null;
+  pendingAgentTabDetach?: boolean;
   // The tab agent commands act on, apart from the tab the person has in front
   // (activeTabId): selecting or opening a tab in the panel never moves it.
   // Bound to the tab in front by the agent's first command; only the agent's

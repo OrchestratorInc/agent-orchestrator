@@ -563,7 +563,15 @@ export function useBrowserView({
 		// Preview revisions are scoped to a session. A native view survives session
 		// switches, so seed from the per-session consumed trigger to avoid
 		// reasserting previewUrl over manual navigation on switch-back.
-		previewTriggerRef.current = hasNativeBrowser ? (consumedPreviewTriggers.get(sessionId) ?? null) : null;
+		const consumedTrigger = hasNativeBrowser ? (consumedPreviewTriggers.get(sessionId) ?? null) : null;
+		const carriedTrigger =
+			consumedTrigger && !lifecycleRef.current.sessionEnded && consumedTrigger.sessionEnded
+				? { ...consumedTrigger, sessionEnded: false }
+				: consumedTrigger;
+		previewTriggerRef.current = carriedTrigger;
+		if (hasNativeBrowser && carriedTrigger && carriedTrigger !== consumedTrigger) {
+			consumedPreviewTriggers.set(sessionId, carriedTrigger);
+		}
 		const cached = hasNativeBrowser ? nativeViewBySession.get(sessionId) : undefined;
 		// The view this run owns, so its cleanup never hides or clears the next
 		// session's view, which the switch below may already have shown.

@@ -1741,7 +1741,11 @@ export function createBrowserViewHost(
       clearNetworkCapture(entry);
     }
     session.networkTabId = undefined;
-    detachAgentTabs(session);
+    if (session.profileSwitching || session.profileReplacing) {
+      session.pendingAgentTabDetach = true;
+    } else {
+      detachAgentTabs(session);
+    }
     if (session.agentIdleTimer) {
       clearTimeout(session.agentIdleTimer);
       session.agentIdleTimer = undefined;
@@ -3152,9 +3156,13 @@ export function createBrowserViewHost(
       didTearDown = true;
       session.profileId = normalizedRequestedProfileId;
       session.profilePartition = sessionBrowserPartition(normalizedRequestedProfileId, session.hostId);
+      const rebuildableTabs = (tabs: SavedBrowserTab[]): SavedBrowserTab[] =>
+        session.pendingAgentTabDetach
+          ? tabs.filter((tab) => tab.agentTab === undefined)
+          : tabs;
       await rebuildSessionTabs(
         session,
-        savedTabs,
+        rebuildableTabs(savedTabs),
         previousActiveTabId,
         previousNextTabNumber,
         assertCurrentSession,
@@ -3164,6 +3172,7 @@ export function createBrowserViewHost(
       pushProfileState(session);
       pushDevToolsState(session);
       if (session.tabs.size) pushNavState(options, activeEntry(session));
+      else shellContents(options).send("browser:navState", emptyNavState(session.viewId));
       if (normalizedRequestedProfileId === null)
         explicitTemporarySessionIds.add(session.sessionId);
       else explicitTemporarySessionIds.delete(session.sessionId);
@@ -3190,9 +3199,12 @@ export function createBrowserViewHost(
       session.profilePartition = previousPartition;
       if (sessionIsCurrent && didTearDown) {
         try {
+          const rollbackTabs = session.pendingAgentTabDetach
+            ? savedTabs.filter((tab) => tab.agentTab === undefined)
+            : savedTabs;
           await rebuildSessionTabs(
             session,
-            savedTabs,
+            rollbackTabs,
             previousActiveTabId,
             previousNextTabNumber,
             assertCurrentSession,
@@ -3202,6 +3214,7 @@ export function createBrowserViewHost(
           pushProfileState(session);
           pushDevToolsState(session);
           if (session.tabs.size) pushNavState(options, activeEntry(session));
+          else shellContents(options).send("browser:navState", emptyNavState(session.viewId));
         } catch (restoreError) {
           console.error("browser profile view rollback failed:", restoreError);
         }
@@ -3211,6 +3224,10 @@ export function createBrowserViewHost(
       session.profileSwitching = false;
       session.profileReplacing = false;
       session.profileSwitchTargetId = null;
+      if (entries.get(viewId) === session && session.pendingAgentTabDetach) {
+        session.pendingAgentTabDetach = false;
+        detachAgentTabs(session);
+      }
     }
   };
 

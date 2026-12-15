@@ -479,7 +479,10 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     const session = entries.get(viewId);
     if (!session || !isRendererOwned(event, viewId))
       return emptyTabsState(viewId);
-    if (session.profileSwitching) return listTabs(session);
+    if (session.profileSwitching) {
+      session.pendingAgentTabDetach = true;
+      return listTabs(session);
+    }
     return detachAgentTabs(session);
   });
   handle("browser:muteTab", (event, input: BrowserMuteTabInput) => {
