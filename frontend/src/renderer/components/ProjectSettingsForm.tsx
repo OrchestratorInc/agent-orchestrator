@@ -149,7 +149,8 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	const openProjectImport = useSessionImportStore((state) => state.openProjectImport);
 	const intake: TrackerIntakeConfig = config.trackerIntake ?? {};
 	const initialValues: ProjectSettingsDraft = {
-		displayName: project.name,
+		// Orchestrator V2 shows the orchestrator's own name, so that is the name edited here.
+		displayName: asOrchestrator ? project.identity?.name ?? project.name : project.name,
 		defaultBranch: config.defaultBranch ?? DEFAULT_BRANCH_AUTO,
 		sessionPrefix: config.sessionPrefix ?? "",
 		workerAgent: config.worker?.agent ?? "",
@@ -274,9 +275,15 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			const model = await applyOrchestratorSelection(activeOrchestrator, { agent: values.orchestratorAgent, model: values.orchestratorModel }, hostId);
 			next.orchestrator = { ...next.orchestrator, agentConfig: { ...next.orchestrator?.agentConfig, model } };
 		}
-		const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).PUT("/api/v1/projects/{id}", {
+		const client = hostId ? clientForHost(hostId) : apiClient;
+		// First, so a name another orchestrator has stops the save before anything else changes.
+		if (asOrchestrator && displayName !== baseline.displayName.trim()) {
+			const renamed = await client.PATCH("/api/v1/projects/{id}/identity", { params: { path: { id: projectId } }, body: { name: displayName } });
+			if (renamed.error) throw apiErrorException(renamed.error);
+		}
+		const { data, error } = await client.PUT("/api/v1/projects/{id}", {
 			params: { path: { id: projectId } },
-			body: { displayName, config: next },
+			body: { displayName: asOrchestrator ? project.name : displayName, config: next },
 		});
 		if (error) throw apiErrorException(error);
 		const stored = data?.project?.config?.orchestrator;

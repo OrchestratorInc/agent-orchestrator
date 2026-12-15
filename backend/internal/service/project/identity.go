@@ -83,7 +83,8 @@ func (m *Service) SetIdentity(ctx context.Context, id domain.ProjectID, in SetId
 	}
 	m.ensureOrchestratorID(ctx, row.ID)
 	row.Config.Identity = &identity
-	if in.Objective != nil {
+	// The name and objective are in orchestrator.yaml and the prompt, so the orchestrator restarts with them once idle.
+	if in.Name != nil || in.Objective != nil {
 		m.refreshProjectFiles(ctx, row)
 	}
 	return m.projectWithRepos(ctx, row)
