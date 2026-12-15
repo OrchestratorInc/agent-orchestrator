@@ -819,9 +819,7 @@ func TestDoctorJSONOutputIsDecodable(t *testing.T) {
 			}
 			return "", errors.New("missing")
 		},
-		DoctorResolveCodexBinary: func(context.Context) (string, error) {
-			return "", fmt.Errorf("codex: %w", ports.ErrAgentBinaryNotFound)
-		},
+		ResolveAgentBinary: doctorMissingAgentBinary,
 		CommandOutput: func(_ context.Context, name string, _ ...string) ([]byte, error) {
 			if name == "/bin/tmux" {
 				return []byte("tmux 3.3a\n"), nil
@@ -859,9 +857,7 @@ func TestDoctorTextOutputIsGrouped(t *testing.T) {
 			}
 			return "", errors.New("missing")
 		},
-		DoctorResolveCodexBinary: func(context.Context) (string, error) {
-			return "", fmt.Errorf("codex: %w", ports.ErrAgentBinaryNotFound)
-		},
+		ResolveAgentBinary: doctorMissingAgentBinary,
 		CommandOutput: func(_ context.Context, name string, _ ...string) ([]byte, error) {
 			if name == "/bin/tmux" {
 				return []byte("tmux 3.3a\n"), nil
@@ -930,6 +926,7 @@ func TestDoctorTextCollapsesNotInstalledAgents(t *testing.T) {
 				}
 				return "", errors.New("missing")
 			},
+			ResolveAgentBinary: doctorMissingAgentBinary,
 			CommandOutput: func(_ context.Context, name string, _ ...string) ([]byte, error) {
 				switch name {
 				case "/bin/tmux":
@@ -1214,6 +1211,10 @@ func TestDoctorIncludesAOBinaryCheck(t *testing.T) {
 	}
 }
 
+func doctorMissingAgentBinary(_ context.Context, name string) (string, error) {
+	return "", fmt.Errorf("%s: %w", name, ports.ErrAgentBinaryNotFound)
+}
+
 func doctorContext(t *testing.T, paths map[string]string, commandOutput func(context.Context, string, ...string) ([]byte, error)) *commandContext {
 	t.Helper()
 	t.Setenv("AO_TMUX_BINARY", "")
@@ -1227,11 +1228,10 @@ func doctorContext(t *testing.T, paths map[string]string, commandOutput func(con
 			}
 			return path, nil
 		},
-		// Resolve like a spawn; see checkCodexLaunchFlags.
-		DoctorResolveCodexBinary: func(context.Context) (string, error) {
-			path, ok := paths["codex"]
-			if !ok || path == "" {
-				return "", fmt.Errorf("codex: %w", ports.ErrAgentBinaryNotFound)
+		ResolveAgentBinary: func(ctx context.Context, name string) (string, error) {
+			path := paths[name]
+			if path == "" {
+				return doctorMissingAgentBinary(ctx, name)
 			}
 			return path, nil
 		},
@@ -1384,37 +1384,61 @@ func writeHooksLogLines(t *testing.T, dataDir string, lines ...string) {
 	}
 }
 
-// Regression #6443: use DoctorResolveCodexBinary, not deps.LookPath; see checkCodexLaunchFlags.
 func TestDoctorCodexLaunchFlagsProbesSpawnResolvedBinary(t *testing.T) {
-	setConfigEnv(t)
+	cfg := setConfigEnv(t)
 	dir := t.TempDir()
-	resolved := filepath.Join(dir, "codex.exe")
-	shim := filepath.Join(dir, "codex.cmd")
+	for _, name := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"} {
+		t.Setenv(name, dir)
+	}
+	pathDir := filepath.Join(dir, "npm")
+	t.Setenv("PATH", pathDir)
 
-	// LookPath still answers with the shim, as it does on a real Windows box.
-	// The canary must ignore it.
-	c := doctorContext(t, map[string]string{"git": "/bin/git", "codex": shim},
-		func(_ context.Context, name string, args ...string) ([]byte, error) {
-			if name == "/bin/git" {
-				return []byte("git version 2.43.0\n"), nil
+	managedRoot := filepath.Join(cfg.dataDir, "harnesses")
+	launcher := filepath.Join(managedRoot, "bin", "codex")
+	managed := launcher
+	fallback := filepath.Join(pathDir, "codex")
+	paths := []string{launcher, fallback}
+	if runtime.GOOS == "windows" {
+		managed = filepath.Join(managedRoot, "codex", "current", "node_modules", "@openai", "codex", "bin", "codex.exe")
+		fallback += ".exe"
+		paths = []string{launcher + ".cmd", managed, fallback}
+	}
+	for _, path := range paths {
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name, toggle, want string
+	}{
+		{"managed by default", "", managed},
+		{"disabled falls back", "off", fallback},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AO_MANAGED_HARNESS_INSTALLS", tc.toggle)
+			probed := false
+			c := doctorContext(t, map[string]string{"codex": fallback},
+				func(_ context.Context, name string, args ...string) ([]byte, error) {
+					if name == fallback && len(args) == 1 && args[0] == "--version" {
+						return []byte("codex-cli 0.159.2"), nil
+					}
+					probed = true
+					if name != tc.want {
+						t.Fatalf("canary probed %q, want %q", name, tc.want)
+					}
+					return nil, nil
+				})
+			c.deps.ResolveAgentBinary = DefaultDeps().ResolveAgentBinary
+
+			check := findDoctorCheck(t, c.runDoctor(context.Background()), "codex-launch-flags")
+			if !probed || check.Level != doctorPass || !strings.Contains(check.Message, "accepts") {
+				t.Fatalf("canary = %+v, probed = %t, want PASS after probing %q", check, probed, tc.want)
 			}
-			// The separate `codex` harness version check legitimately resolves
-			// through PATH; only the launch-flag canary is under test here.
-			if name == shim && len(args) == 1 && args[0] == "--version" {
-				return []byte("codex-cli 0.159.2\n"), nil
-			}
-			if name != resolved {
-				t.Fatalf("canary probed %q, want the spawn-resolved %q; deps.LookPath would reach the .cmd shim", name, resolved)
-			}
-			return []byte("ok\n"), nil
 		})
-	// doctorContext seeds the seam from paths["codex"] (the shim); point it at
-	// the spawn-resolved binary, which is what the seam must supply in prod.
-	c.deps.DoctorResolveCodexBinary = func(context.Context) (string, error) { return resolved, nil }
-
-	check := findDoctorCheck(t, c.runDoctor(context.Background()), "codex-launch-flags")
-	if check.Level != doctorPass || !strings.Contains(check.Message, "accepts") {
-		t.Fatalf("canary = %+v, want PASS accepts", check)
 	}
 }
 
@@ -1423,9 +1447,6 @@ func TestDoctorCodexLaunchFlagsSkippedMessage(t *testing.T) {
 	c := doctorContext(t, map[string]string{"git": "/bin/git"}, func(context.Context, string, ...string) ([]byte, error) {
 		return []byte("git version 2.43.0\n"), nil
 	})
-	c.deps.DoctorResolveCodexBinary = func(context.Context) (string, error) {
-		return "", fmt.Errorf("codex: %w", ports.ErrAgentBinaryNotFound)
-	}
 
 	check := findDoctorCheck(t, c.runDoctor(context.Background()), "codex-launch-flags")
 	if check.Level != doctorPass || !strings.Contains(check.Message, "codex binary not found") {
@@ -1438,7 +1459,7 @@ func TestDoctorCodexLaunchFlagsWarnsOnResolverError(t *testing.T) {
 	c := doctorContext(t, map[string]string{"git": "/bin/git"}, func(context.Context, string, ...string) ([]byte, error) {
 		return []byte("git version 2.43.0\n"), nil
 	})
-	c.deps.DoctorResolveCodexBinary = func(context.Context) (string, error) {
+	c.deps.ResolveAgentBinary = func(context.Context, string) (string, error) {
 		return "", errors.New("nvm scan failed: permission denied")
 	}
 
@@ -1452,7 +1473,7 @@ func TestDoctorCodexLaunchFlagsSkipsCanceledResolution(t *testing.T) {
 	for _, resolverErr := range []error{context.Canceled, fmt.Errorf("resolve codex: %w", context.Canceled)} {
 		t.Run(resolverErr.Error(), func(t *testing.T) {
 			c := &commandContext{deps: Deps{
-				DoctorResolveCodexBinary: func(context.Context) (string, error) {
+				ResolveAgentBinary: func(context.Context, string) (string, error) {
 					return "", resolverErr
 				},
 				CommandOutput: func(context.Context, string, ...string) ([]byte, error) {
@@ -1469,22 +1490,30 @@ func TestDoctorCodexLaunchFlagsSkipsCanceledResolution(t *testing.T) {
 	}
 }
 
-func TestDoctorCodexLaunchFlagsWarnsOnShimOnlyInstall(t *testing.T) {
+func TestDoctorCodexLaunchFlagsHandlesWindowsShims(t *testing.T) {
 	for _, ext := range []string{".cmd", ".bat", ".CMD", ".BAT"} {
 		t.Run(ext, func(t *testing.T) {
 			shim := filepath.Join(t.TempDir(), "codex"+ext)
 			c := &commandContext{deps: Deps{
-				DoctorResolveCodexBinary: func(context.Context) (string, error) {
+				ResolveAgentBinary: func(context.Context, string) (string, error) {
 					return shim, nil
 				},
 				CommandOutput: func(context.Context, string, ...string) ([]byte, error) {
-					t.Fatal("launch-flag probe must not execute a Windows shim")
+					if runtime.GOOS == "windows" {
+						t.Fatal("launch-flag probe must not execute a Windows shim")
+					}
 					return nil, nil
 				},
 			}}
 
 			check := c.checkCodexLaunchFlags(context.Background())
-			want := fmt.Sprintf("codex resolves to the shim %s; Windows runs it through cmd.exe, which corrupts AO's -c hook flags, so codex sessions will fail to start. Reinstall codex with npm so the native codex.exe is present.", shim)
+			if runtime.GOOS != "windows" {
+				if check.Level != doctorPass || !strings.Contains(check.Message, "accepts") {
+					t.Fatalf("canary = %+v, want regular probe outside Windows", check)
+				}
+				return
+			}
+			want := fmt.Sprintf("codex resolves to the shim %s. Windows runs it through cmd.exe, which can corrupt Orchestrator's -c hook flags, so Codex sessions may fail to start. Make a native codex.exe available to Orchestrator.", shim)
 			if check.Level != doctorWarn || check.Section != doctorSectionAgents || check.Name != "codex-launch-flags" || check.Message != want {
 				t.Fatalf("canary = %+v, want WARN codex-launch-flags in Agents with message %q", check, want)
 			}
