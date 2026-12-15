@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { botThreadReviewers, mergeReviewers, prConversationComments, prHasReviewActivity } from "./pr-review-comments";

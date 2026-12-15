@@ -20,6 +20,7 @@ const fake = vi.hoisted(() => ({
 	status: {
 		enabled: false,
 		noPublicTunnel: false,
+		useTailscale: false,
 		host: "192.168.1.42",
 		tailscaleHost: "",
 		port: 3011,
@@ -99,7 +100,10 @@ function renderContent() {
 
 beforeEach(() => {
 	listedHosts.clear();
-	Object.assign(fake.status, { enabled: false, noPublicTunnel: false, password: "", endpoints: [] });
+	Object.assign(fake.status, {
+		enabled: false, noPublicTunnel: false, useTailscale: false, password: "", endpoints: [],
+		securePairing: { enabled: false, available: false, active: false, host: "", port: 0, reason: "" },
+	});
 	vi.mocked(apiClient.POST).mockClear();
 	// Reset, not cleared: a rejection a test queued and never used must not
 	// reach the next test.
@@ -234,6 +238,31 @@ test("a LAN-only computer gets a new password without being listed", async () =>
 
 	await waitFor(() => expect(posted()).toEqual(["/api/v1/mobile/regenerate"]));
 	expect(linkThisComputer).not.toHaveBeenCalled();
+});
+
+const TAILNET = { enabled: true, available: true, active: true, host: "mac.tail1.ts.net", port: 443, reason: "" };
+
+test("with Use Tailscale on, turning Connect mobile back on refreshes the account's listing at the tailnet address", async () => {
+	fake.signedIn = true;
+	Object.assign(fake.status, { useTailscale: true, securePairing: TAILNET });
+	renderContent();
+	await userEvent.click(await screen.findByRole("button", { name: "Generate" }));
+
+	await waitFor(() => expect(linkThisComputer).toHaveBeenCalledWith("https://cp.example.test", "user_01JAO", "h_fixture", "pw-1", { ifListed: true, url: "https://mac.tail1.ts.net" }));
+	expect(posted()).not.toContain("/api/v1/mobile/remote-access");
+});
+
+test("with Use Tailscale on, a new password refreshes the account's listing at the tailnet address", async () => {
+	fake.signedIn = true;
+	Object.assign(fake.status, {
+		enabled: true, noPublicTunnel: true, useTailscale: true, password: "pw-1", securePairing: TAILNET,
+		endpoints: [{ kind: "lan", host: "192.168.1.42", port: 3011, secure: false }],
+	});
+	renderContent();
+	await userEvent.click(await screen.findByRole("button", { name: "Revoke all devices" }));
+
+	await waitFor(() => expect(linkThisComputer).toHaveBeenCalledWith("https://cp.example.test", "user_01JAO", "h_fixture", "pw-2", { ifListed: true, url: "https://mac.tail1.ts.net" }));
+	expect(posted()).toEqual(["/api/v1/mobile/regenerate"]);
 });
 
 test("a signed-out computer gets a new password without linking", async () => {

@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +28,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
@@ -83,6 +86,9 @@ type setActivityAPIRequest struct {
 	// PRMayHaveChanged reports a finished shell command that probably changed
 	// the session's PR (gh pr merge, git push), so the daemon re-reads it early.
 	PRMayHaveChanged bool `json:"prMayHaveChanged,omitempty"`
+	// CreatedPRs are the pull requests a finished shell command opened (`gh pr
+	// create`, `glab mr create`), so the daemon attaches them to the session.
+	CreatedPRs []string `json:"createdPRs,omitempty"`
 }
 
 type usageHookMetadata struct {
@@ -146,6 +152,79 @@ func hookCommandMayChangePR(payload []byte) bool {
 		} `json:"tool_input"`
 	}
 	return json.Unmarshal(normalizeHookPayload(payload), &p) == nil && domain.CommandMayChangePR(string(p.ToolInput.Command))
+}
+
+func hookIsInterrupt(payload []byte) bool {
+	var p struct {
+		IsInterrupt bool `json:"is_interrupt"`
+	}
+	return json.Unmarshal(normalizeHookPayload(payload), &p) == nil && p.IsInterrupt
+}
+
+// hookCreatedPRURLs returns the pull requests a post-tool-use payload's shell
+// command opened, read from the tool result the payload carries
+// (`tool_response`, or Cursor's `tool_output`). The event itself means the
+// tool call finished; a result that names a non-zero exit code yields none.
+func hookCreatedPRURLs(payload []byte) []string {
+	var p struct {
+		ToolInput struct {
+			Command json.RawMessage `json:"command"`
+		} `json:"tool_input"`
+		ToolResponse json.RawMessage `json:"tool_response"`
+		ToolOutput   json.RawMessage `json:"tool_output"`
+	}
+	if json.Unmarshal(normalizeHookPayload(payload), &p) != nil {
+		return nil
+	}
+	var command string
+	var argv []string
+	if json.Unmarshal(p.ToolInput.Command, &command) != nil && json.Unmarshal(p.ToolInput.Command, &argv) == nil {
+		command = strings.Join(argv, " ")
+	}
+	var output strings.Builder
+	for _, raw := range []json.RawMessage{p.ToolResponse, p.ToolOutput} {
+		var result any
+		if json.Unmarshal(raw, &result) != nil {
+			continue
+		}
+		// Some agents hand the result over as a JSON document in a string.
+		if text, ok := result.(string); ok && strings.HasPrefix(strings.TrimSpace(text), "{") {
+			var decoded any
+			if json.Unmarshal([]byte(text), &decoded) == nil {
+				result = decoded
+			}
+		}
+		if !collectHookToolOutput(result, &output) {
+			return nil
+		}
+	}
+	return domain.CreatedPRURLs(commanddetail.UnwrapShell(command), output.String())
+}
+
+// collectHookToolOutput appends every string in a tool result to out, one per
+// line, and reports false when the result names a non-zero exit code.
+func collectHookToolOutput(value any, out *strings.Builder) bool {
+	switch v := value.(type) {
+	case string:
+		out.WriteString(v)
+		out.WriteByte('\n')
+	case []any:
+		for _, item := range v {
+			if !collectHookToolOutput(item, out) {
+				return false
+			}
+		}
+	case map[string]any:
+		for _, key := range slices.Sorted(maps.Keys(v)) {
+			if code, ok := v[key].(float64); ok && code != 0 && (key == "exit_code" || key == "exitCode") {
+				return false
+			}
+			if !collectHookToolOutput(v[key], out) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // kimiApprovalID reuses the existing opaque correlation slot for permission
@@ -857,7 +936,43 @@ func newHooksCommand(ctx *commandContext) *cobra.Command {
 	}
 }
 
+// claudeHookDeadline bounds one `ao hooks claude-code` run. Claude Code kills
+// a hook at claudecode.HookTimeoutSeconds and, for PreToolUse, warns that the
+// hook didn't check the tool call. The generic CLI commandTimeout is longer,
+// so without this a slow daemon holds every tool call until that kill (#9637).
+// Reading stdin runs inside the deadline; the margin is for process start and
+// exit only.
+var claudeHookDeadline = time.Duration(claudecode.HookTimeoutSeconds)*time.Second - 5*time.Second
+
+// claudeToolHookDeadline bounds the hooks Claude Code runs synchronously
+// around every tool call. A slow daemon would otherwise hold each tool call for
+// both hooks' full deadline; a lost activity update costs far less.
+var claudeToolHookDeadline = 5 * time.Second
+
+// claudeHookDeadlineFor returns the deadline for one Claude Code hook event.
+func claudeHookDeadlineFor(event string) time.Duration {
+	switch event {
+	case "pre-tool-use", "post-tool-use", "post-tool-use-failure":
+		return min(claudeToolHookDeadline, claudeHookDeadline)
+	default:
+		return claudeHookDeadline
+	}
+}
+
+// activityBusyRetryDelay is the wait before resending an activity report the
+// daemon refused with ACTIVITY_PROJECTION_BUSY. minActivityAttemptBudget is
+// the time a resend needs left on the hook's deadline to be worth starting.
+const (
+	activityBusyRetryDelay   = time.Second
+	minActivityAttemptBudget = 2 * time.Second
+)
+
 func (c *commandContext) runHook(ctx context.Context, agent, event string) error {
+	if domain.AgentHarness(agent) == domain.HarnessClaudeCode {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, claudeHookDeadlineFor(event))
+		defer cancel()
+	}
 	observedAt := c.deps.Now()
 	if isAgyModernHookEvent(agent, event) {
 		// AGY requires every modern hook handler to return a JSON object, even
@@ -900,12 +1015,19 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	var payload []byte
 	if hookReadsStdin(agent, event) {
 		var err error
-		payload, err = io.ReadAll(c.deps.In)
+		payload, err = c.readHookPayload(ctx)
 		if err != nil {
 			// Surface read errors for parity with the daemon-error path, but keep
 			// the empty payload and exit 0: a failed hook must not break the
 			// agent. The deriver tolerates an empty payload.
 			c.reportHookFailure(agent, event, sessionID, fmt.Errorf("read stdin: %w", err))
+		}
+		select {
+		case <-ctx.Done():
+			// The hook deadline passed while reading stdin, already logged
+			// above: nothing can be delivered in time.
+			return nil
+		default:
 		}
 	}
 	if agent == string(domain.HarnessOpenInterpreter) && !openinterpreter.IsRootHook(payload) {
@@ -921,6 +1043,9 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	}
 
 	state, hasActivity := activitydispatch.Derive(agent, event, payload)
+	if agent == string(domain.HarnessAgy) && event == "stop" && !hasActivity {
+		return nil
+	}
 	agentSessionID := hookAgentSessionIDForHarness(agent, payload)
 	if agent == "memcode" && event == "session-start" {
 		agentSessionID = os.Getenv("MEMCODE_SESSION_ID")
@@ -939,7 +1064,11 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 			}
 		}
 	}
-	prMayHaveChanged := event == "post-tool-use" && hookCommandMayChangePR(payload)
+	prMayHaveChanged := (event == "post-tool-use" || (event == "post-tool-use-failure" && !hookIsInterrupt(payload))) && hookCommandMayChangePR(payload)
+	var createdPRs []string
+	if event == "post-tool-use" && prMayHaveChanged {
+		createdPRs = hookCreatedPRURLs(payload)
+	}
 	if !hasActivity && agentSessionID == "" && usage == nil && subagentID == "" && !prMayHaveChanged {
 		// Unknown agent, or an event carrying neither activity nor resumable
 		// session metadata: report nothing.
@@ -1011,6 +1140,7 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 		LaunchID:                     launchID,
 		Usage:                        usage,
 		PRMayHaveChanged:             prMayHaveChanged,
+		CreatedPRs:                   createdPRs,
 	}
 	if hasActivity {
 		req.State = string(state)
@@ -1070,8 +1200,15 @@ func hookSemanticAcceptanceFacts(event string, payload []byte) hookConversationS
 }
 
 func (c *commandContext) postActivityHook(ctx context.Context, path string, req setActivityAPIRequest) error {
+	// busy keeps the last ACTIVITY_PROJECTION_BUSY answer. The daemon can take
+	// seconds to give it, so a resend may still end on the hook deadline; the
+	// busy answer and its request id are then the failure worth logging.
+	var busy error
 	for attempt := 0; ; attempt++ {
 		err := c.postJSON(ctx, path, req, nil)
+		if err != nil && busy != nil && ctx.Err() != nil {
+			return fmt.Errorf("%w (resend cut off by the hook deadline)", busy)
+		}
 		var response apiResponseError
 		// Only this response guarantees the signal did not commit. Retrying
 		// transport errors or generic 503s could duplicate an applied Stop.
@@ -1079,11 +1216,17 @@ func (c *commandContext) postActivityHook(ctx context.Context, path string, req 
 			response.ErrorBody.Code != "ACTIVITY_PROJECTION_BUSY" {
 			return err
 		}
-		timer := time.NewTimer(time.Second)
+		// Keep the busy error, with its request id, instead of starting a
+		// resend the hook's deadline would cancel.
+		if deadline, ok := ctx.Deadline(); ok && deadline.Sub(c.deps.Now()) < activityBusyRetryDelay+minActivityAttemptBudget {
+			return err
+		}
+		busy = err
+		timer := time.NewTimer(activityBusyRetryDelay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return ctx.Err()
+			return fmt.Errorf("%w (resend cut off by the hook deadline)", busy)
 		case <-timer.C:
 		}
 	}
@@ -1148,9 +1291,16 @@ func (c *commandContext) runReviewHook(ctx context.Context, agent, event, review
 	var payload []byte
 	if hookReadsStdin(agent, event) {
 		var err error
-		payload, err = io.ReadAll(c.deps.In)
+		payload, err = c.readHookPayload(ctx)
 		if err != nil {
 			c.reportHookFailure(agent, event, reviewSessionID, fmt.Errorf("read stdin: %w", err))
+		}
+		select {
+		case <-ctx.Done():
+			// The hook deadline passed while reading stdin, already logged
+			// above: nothing can be delivered in time.
+			return nil
+		default:
 		}
 	}
 	if domain.AgentHarness(agent) == domain.HarnessClaudeCode && event == "permission-request" {
@@ -1183,6 +1333,39 @@ func (c *commandContext) runReviewHook(ctx context.Context, agent, event, review
 		c.reportHookFailure(agent, event, reviewSessionID, err)
 	}
 	return nil
+}
+
+// readHookPayload reads the hook's stdin to EOF. Under a hook deadline it stops
+// waiting when the deadline expires, so a stdin the agent never closes cannot
+// outlast it. The abandoned read ends when the hook process exits. It returns
+// ctx's error once ctx is done, even after a complete read, so a caller that
+// logs the error and then stops on ctx.Done never drops a hook silently.
+func (c *commandContext) readHookPayload(ctx context.Context) ([]byte, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		payload, err := io.ReadAll(c.deps.In)
+		if err == nil {
+			err = ctx.Err()
+		}
+		return payload, err
+	}
+	type result struct {
+		payload []byte
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		payload, err := io.ReadAll(c.deps.In)
+		done <- result{payload, err}
+	}()
+	select {
+	case r := <-done:
+		if r.err == nil {
+			r.err = ctx.Err()
+		}
+		return r.payload, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // Aider's notification callback is synchronous and inherits the interactive

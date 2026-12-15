@@ -172,6 +172,10 @@ export function temporaryBrowserPartition(): string {
   return `${TEMPORARY_BROWSER_PARTITION_PREFIX}${randomUUID()}`;
 }
 
+export function remoteBrowserSessionId(hostId: string, sessionId: string): string {
+  return `remote:${encodeURIComponent(hostId)}:${encodeURIComponent(sessionId)}`;
+}
+
 export function remoteHostOfBrowserSession(sessionId: string): string | undefined {
   const ref = sessionId.startsWith("remote:") ? sessionId.slice("remote:".length) : "";
   const separator = ref.indexOf(":");
@@ -386,6 +390,29 @@ export function bindAgentTarget(session: BrowserSessionEntry): void {
   // tab until it has a real one, so their next selection frees it.
   const front = session.tabs.get(session.activeTabId);
   session.agentTargetTabId = front && front.agentTab === undefined ? front.tabId : undefined;
+}
+
+/**
+ * The tab an agent command starting now will act on: its bound target if that
+ * tab still exists, otherwise the tab in front, as bindAgentTarget picks it.
+ */
+export function liveAgentTargetTab(session: BrowserSessionEntry): BrowserEntry | undefined {
+  const own = session.agentTargetTabId;
+  if (own && session.tabs.has(own)) return session.tabs.get(own);
+  const front = session.tabs.get(session.activeTabId);
+  return front && front.agentTab === undefined ? front : undefined;
+}
+
+/**
+ * Whether a running agent command acts on this tab: a native tab it targets,
+ * or a remote agent tab while the agent has no native target (it is working
+ * in its own remote browser).
+ */
+export function agentCommandOnTab(session: BrowserSessionEntry, entry: BrowserEntry): boolean {
+  if (session.agentBrowserCommands <= 0) return false;
+  if (entry.agentTab !== undefined)
+    return session.agentTargetTabId === undefined || session.agentTargetTabId === entry.tabId;
+  return session.agentTargetTabId === entry.tabId;
 }
 
 export function isBlankBrowserEntry(entry: BrowserEntry): boolean {

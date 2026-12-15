@@ -17,7 +17,10 @@
 
 import path from "node:path";
 import { isUnplayableShareVideo } from "../shared/cloud-share";
+import { pageFileReferences, servedPath } from "../../../packages/shared/artifacts/page-files";
 import { CloudShareError, resolveShareFile, type ResolvedShareFile } from "./cloud-share";
+
+export { pageFileReferences, servedPath, type PageReference } from "../../../packages/shared/artifacts/page-files";
 
 /** The most files a link serves beside its own (the control plane's limit). */
 export const MAX_PAGE_FILES = 200;
@@ -79,143 +82,9 @@ export interface PageFileSkip {
 	relativePath?: string;
 }
 
-/** A URL the page loads a file from, and whether an SVG <use> names it. */
-export interface PageReference {
-	url: string;
-	svgUse?: true;
-}
-
 /** Whether a file is shared as a page whose files go with it. */
 export function isSharePage(name: string): boolean {
 	return /\.html?$/i.test(name);
-}
-
-const ENTITIES: Record<string, string> = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">" };
-
-function decodeEntities(value: string): string {
-	return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, name: string) => {
-		if (name[0] === "#") {
-			const code = name[1] === "x" || name[1] === "X" ? Number.parseInt(name.slice(2), 16) : Number.parseInt(name.slice(1), 10);
-			return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
-		}
-		return ENTITIES[name.toLowerCase()] ?? whole;
-	});
-}
-
-const ATTRIBUTE = /([^\s"'<>/=]+)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
-
-function attributes(tag: string): Map<string, string> {
-	const found = new Map<string, string>();
-	for (const match of tag.matchAll(ATTRIBUTE)) {
-		const name = match[1].toLowerCase();
-		if (!found.has(name)) found.set(name, decodeEntities(match[3] ?? match[4] ?? match[5] ?? ""));
-	}
-	return found;
-}
-
-/** The URLs a srcset lists, without their width or density descriptors. */
-function srcsetURLs(value: string): string[] {
-	return value.split(",").map((candidate) => candidate.trim().split(/\s+/)[0]).filter(Boolean);
-}
-
-const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/gi;
-
-function cssURLs(css: string): string[] {
-	return [...css.matchAll(CSS_URL)].map((match) => match[1] ?? match[2] ?? match[3] ?? "").filter(Boolean);
-}
-
-/**
- * Every URL the page loads a file from by markup: images (src, srcset, an
- * <svg> <image> or <use>), a <video>'s poster, <audio>, <track>, icons, a
- * legacy background attribute, and url() in its style blocks and style
- * attributes. Scripts are not read, nor are URLs a script builds, nor what an
- * HTML comment holds.
- */
-export function pageFileReferences(html: string): PageReference[] {
-	const markup = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<script\b[\s\S]*?<\/script\s*>/gi, "");
-	const found: PageReference[] = [];
-	const push = (...urls: string[]) => found.push(...urls.map((url) => ({ url })));
-	for (const style of markup.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi)) push(...cssURLs(style[1]));
-	for (const match of markup.matchAll(/<([a-z][a-z0-9-]*)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi)) {
-		const tag = match[1].toLowerCase();
-		const attrs = attributes(match[2]);
-		const add = (name: string) => {
-			const value = attrs.get(name);
-			if (value) push(value);
-		};
-		switch (tag) {
-			case "img":
-			case "source":
-				add("src");
-				push(...srcsetURLs(attrs.get("srcset") ?? ""));
-				break;
-			case "video":
-				add("src");
-				add("poster");
-				break;
-			case "audio":
-			case "track":
-			case "input":
-				add("src");
-				break;
-			case "image":
-				add("href");
-				add("xlink:href");
-				break;
-			case "use":
-				for (const name of ["href", "xlink:href"]) {
-					const value = attrs.get(name);
-					if (value) found.push({ url: value, svgUse: true });
-				}
-				break;
-			case "link":
-				if (/\bicon\b/i.test(attrs.get("rel") ?? "")) add("href");
-				break;
-		}
-		add("background");
-		const style = attrs.get("style");
-		if (style) push(...cssURLs(style));
-	}
-	return found;
-}
-
-const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
-/** A base whose first segment marks the page's folder, to see what leaves it. */
-const PAGE_BASE = "https://page.invalid/p/";
-
-/**
- * Where the link serves a reference, relative to its root, as the browser asks
- * for it; why it cannot; or null for a reference that loads no file of the
- * page's (a fragment, an external or data URL).
- */
-export function servedPath(reference: string): { path: string } | { skip: PageFileSkipReason } | null {
-	const trimmed = reference.trim();
-	if (trimmed === "" || trimmed.startsWith("#") || SCHEME.test(trimmed) || trimmed.startsWith("//")) return null;
-	if (trimmed.startsWith("/") || trimmed.startsWith("\\")) return { skip: "outside" };
-	let resolved: URL;
-	try {
-		resolved = new URL(trimmed, PAGE_BASE);
-	} catch {
-		return { skip: "unservable" };
-	}
-	if (resolved.origin !== new URL(PAGE_BASE).origin || !resolved.pathname.startsWith("/p/")) return { skip: "outside" };
-	let segments: string[];
-	try {
-		segments = resolved.pathname.slice("/p/".length).split("/").map((segment) => decodeURIComponent(segment));
-	} catch {
-		return { skip: "unservable" };
-	}
-	const served = segments.join("/");
-	return validServedPath(served) ? { path: served } : { skip: "unservable" };
-}
-
-/** The control plane's rule for an included file's path (ValidArtifactShareFilePath). */
-function validServedPath(served: string): boolean {
-	if (served === "" || served === "raw" || Buffer.byteLength(served) > 1024) return false;
-	if ([...served].some((char) => char < " " || char === "\x7f" || char === "\\")) return false;
-	const segments = served.split("/");
-	if (segments[0] === "_ao" || segments[0].startsWith("~")) return false;
-	return segments.every((segment) => segment !== "" && segment !== "." && segment !== ".." && Buffer.byteLength(segment) <= 255);
 }
 
 /**

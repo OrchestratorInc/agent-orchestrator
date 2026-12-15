@@ -23,3 +23,28 @@ func TestSanitizeControlChars(t *testing.T) {
 		})
 	}
 }
+
+func TestCapSingleLine(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		max  int
+		want string
+	}{
+		{name: "short unchanged", in: "hello", max: 10, want: "hello"},
+		{name: "capped with ellipsis", in: "abcde", max: 3, want: "abc…"},
+		{name: "newline folded to space", in: "line1\nline2", max: 100, want: "line1 line2"},
+		{name: "crlf folded", in: "a\r\nb", max: 100, want: "a b"},
+		{name: "cr folded", in: "a\rb", max: 100, want: "a b"},
+		{name: "trimmed", in: "  hi  \n", max: 100, want: "hi"},
+		{name: "empty stays empty", in: "", max: 10, want: ""},
+		{name: "multiline capped", in: "line1\nline2\nline3", max: 7, want: "line1 l…"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := CapSingleLine(tt.in, tt.max); got != tt.want {
+				t.Fatalf("CapSingleLine(%q, %d) = %q, want %q", tt.in, tt.max, got, tt.want)
+			}
+		})
+	}
+}

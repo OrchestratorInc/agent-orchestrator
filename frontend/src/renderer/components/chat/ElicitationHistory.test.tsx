@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity } from "../../types/conversation";
+import { BubbleReplies } from "./ChatTimelineItems";
 import { ElicitationHistory } from "./ElicitationDock";
 
 function question(overrides: Partial<ConversationActivity> = {}): ConversationActivity {
@@ -30,6 +31,15 @@ function question(overrides: Partial<ConversationActivity> = {}): ConversationAc
 }
 
 describe("ElicitationHistory", () => {
+	it("keeps the line breaks in a question's text", () => {
+		const { container } = render(<ElicitationHistory activity={question({
+			detail: { inputMode: "url", message: "Pick one:\nA) keep\nB) delete", url: "https://example.com" },
+			inputResponse: { action: "accept" },
+		})} />);
+		const text = [...container.querySelectorAll(".whitespace-pre-wrap")].find((node) => node.textContent?.includes("A) keep"));
+		expect(text?.textContent).toContain("Pick one:\nA) keep\nB) delete");
+	});
+
 	it("retains the full prompt, selected option labels, and verbatim feedback", () => {
 		render(<ElicitationHistory activity={question()} />);
 		expect(screen.getByText("Which worktrees should I delete?")).toBeVisible();
@@ -65,8 +75,8 @@ describe("ElicitationHistory", () => {
 			} } },
 			inputResponse: { action: "accept", content: { question_0: "fix/login", question_1: "fix/settings" } },
 		})} />);
-		expect(screen.getByText("Which worktrees should I delete?").parentElement).toHaveTextContent("fix/login");
-		expect(screen.getByText("Which worktrees should I keep?").parentElement).toHaveTextContent("fix/settings");
+		expect(screen.getByText("Which worktrees should I delete?").closest("[data-history-question]")).toHaveTextContent("fix/login");
+		expect(screen.getByText("Which worktrees should I keep?").closest("[data-history-question]")).toHaveTextContent("fix/settings");
 	});
 
 	it("pairs each Antigravity answer with the prompt from its field title", () => {
@@ -77,7 +87,7 @@ describe("ElicitationHistory", () => {
 			} } },
 			inputResponse: { action: "accept", content: { q1: "2" } },
 		})} harness="agy" />);
-		expect(screen.getByText("Which color?").parentElement).toHaveTextContent("Blue");
+		expect(screen.getByText("Which color?").closest("[data-history-question]")).toHaveTextContent("Blue");
 		expect(screen.queryByText("The agent has a question.")).not.toBeInTheDocument();
 	});
 
@@ -133,5 +143,31 @@ describe("ElicitationHistory", () => {
 		expect(screen.getByText("Connect the account")).toBeVisible();
 		expect(screen.getByText("https://example.com/connect")).toBeVisible();
 		expect(screen.queryByText("Answer unavailable")).not.toBeInTheDocument();
+	});
+
+	it("draws the question as the bot's bubble and the answer as the user's in a bubbles chat", () => {
+		const { container } = render(
+			<BubbleReplies.Provider value>
+				<ElicitationHistory harness="claude-code" activity={question({
+					detail: { inputMode: "form", message: "How should I proceed?", schema: { properties: {
+						question_0: { type: "string", title: "Next step", oneOf: [{ const: "skip", title: "Skip the review for now" }, { const: "fix", title: "Fix origin" }] },
+					} } },
+					inputResponse: { action: "accept", content: { question_0: "skip" } },
+				})} />
+			</BubbleReplies.Provider>,
+		);
+		expect(container.querySelector("[data-history-question]")).toHaveClass("chat-reply-bubble");
+		expect(container.querySelector("[data-history-answer] .cursor-chat-human-message")).toHaveTextContent("Skip the review for now");
+		expect(screen.queryByText("Fix origin")).not.toBeInTheDocument();
+	});
+
+	it("says a skipped question was skipped under its bubble, not in the user's bubble", () => {
+		const { container } = render(
+			<BubbleReplies.Provider value>
+				<ElicitationHistory activity={question({ inputResponse: { action: "decline" } })} />
+			</BubbleReplies.Provider>,
+		);
+		expect(screen.getByText("Skipped")).toBeVisible();
+		expect(container.querySelector("[data-history-answer]")).toBeNull();
 	});
 });

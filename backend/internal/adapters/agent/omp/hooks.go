@@ -2,7 +2,6 @@ package omp
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -43,23 +43,23 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	path := ompExtensionPath(cfg.WorkspacePath)
 	if data, err := os.ReadFile(path); err == nil { //nolint:gosec // caller-owned workspace path
 		if !strings.Contains(string(data), ompExtensionSentinel) {
-			return fmt.Errorf("omp.GetAgentHooks: refusing to overwrite non-Orchestrator file at %s", path)
+			return errors.Errorf("omp.GetAgentHooks: refusing to overwrite non-Orchestrator file at %s", path)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("omp.GetAgentHooks: read managed extension: %w", err)
+		return errors.Errorf("omp.GetAgentHooks: read managed extension: %w", err)
 	}
 	if err := p.requireActivityContract(ctx); err != nil {
 		return err
 	}
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return fmt.Errorf("omp.GetAgentHooks: create extension dir: %w", err)
+		return errors.Errorf("omp.GetAgentHooks: create extension dir: %w", err)
 	}
 	if err := hookutil.AtomicWriteFile(path, []byte(ompActivityExtensionSource()), 0o600); err != nil {
-		return fmt.Errorf("omp.GetAgentHooks: write extension: %w", err)
+		return errors.Errorf("omp.GetAgentHooks: write extension: %w", err)
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(path), ompExtensionFileName); err != nil {
-		return fmt.Errorf("omp.GetAgentHooks: gitignore: %w", err)
+		return errors.Errorf("omp.GetAgentHooks: gitignore: %w", err)
 	}
 	return nil
 }
@@ -73,15 +73,15 @@ func (p *Plugin) requireActivityContract(ctx context.Context) error {
 	defer cancel()
 	out, err := aoprocess.CommandContext(probeCtx, binary, "--version").CombinedOutput() //nolint:gosec // binary is adapter-resolved, args are static.
 	if err != nil {
-		return fmt.Errorf("omp.GetAgentHooks: probe omp --version: %w", err)
+		return errors.Errorf("omp.GetAgentHooks: probe omp --version: %w", err)
 	}
 	version, ok := parseOMPVersion(string(out))
 	if !ok {
-		return fmt.Errorf("omp.GetAgentHooks: parse omp --version output %q", strings.TrimSpace(string(out)))
+		return errors.Errorf("omp.GetAgentHooks: parse omp --version output %q", strings.TrimSpace(string(out)))
 	}
 	minimum, _ := parseOMPVersion(minOMPActivityVersion)
 	if version.less(minimum) {
-		return fmt.Errorf("omp.GetAgentHooks: activity tracking requires OMP %s or newer (found %s)", minOMPActivityVersion, version)
+		return errors.Errorf("omp.GetAgentHooks: activity tracking requires OMP %s or newer (found %s)", minOMPActivityVersion, version)
 	}
 	return nil
 }

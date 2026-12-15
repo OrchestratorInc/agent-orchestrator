@@ -24,10 +24,9 @@ export type BoardHeaderItemsProps = {
 	unread: number;
 	notifications?: boolean;
 	/**
-	 * The tab's filter: a `Stack.Toolbar.Menu` element, memoised by the page. iOS
-	 * leads the bar with it, across from the actions. Android's top app bar has
-	 * no leading actions (an item there takes the title's place), so it heads the
-	 * trailing ones instead.
+	 * The tab's filter: a `Stack.Toolbar.Menu` element, memoised by the page. It
+	 * leads the bar on both platforms, across from the actions; on Android the
+	 * title, once it comes into the bar, follows it.
 	 */
 	filter?: ReactElement | null;
 	/**
@@ -63,11 +62,10 @@ export function BoardHeaderItems({ unread, notifications = true, filter = null, 
 	// Android's top app bar already tints them with the filter.
 	const ink = ios ? t.textPrimary : undefined;
 	const leading = useMemo(() => (
-		ios && filter ? <Stack.Toolbar placement="left">{filter}</Stack.Toolbar> : null
-	), [filter, ios]);
+		filter ? <Stack.Toolbar placement="left">{filter}</Stack.Toolbar> : null
+	), [filter]);
 	const trailing = useMemo(() => (
 		<Stack.Toolbar placement="right">
-			{!ios ? filter : null}
 			<Stack.Toolbar.Button icon={SETTINGS_ICON} tintColor={ink} hidesSharedBackground accessibilityLabel="Settings" onPress={() => router.navigate("/settings")} />
 			{notifications ? (
 				<Stack.Toolbar.Button icon={PULL_REQUESTS_ICON} iconRenderingMode="template" tintColor={ink} hidesSharedBackground accessibilityLabel="Pull Requests" onPress={() => router.navigate("/prs")} />

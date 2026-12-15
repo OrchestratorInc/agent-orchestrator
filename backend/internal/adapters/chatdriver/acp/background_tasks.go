@@ -3,12 +3,12 @@ package acp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -24,7 +24,56 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 	}
 	if c.backgroundTasks != nil {
 		tasks, err := c.backgroundTasks(ctx, c.conn, acpsdk.SessionId(id))
+		if err == nil && c.announcedSubagents != nil {
+			// Announced subagents are in no native inventory: their runs are
+			// only observed, so the merged reading is partial, even with none.
+			return append(tasks, c.announcedBackgroundTasks(time.Now())...), ports.ErrBackgroundTasksPartial
+		}
 		if !errors.Is(err, ports.ErrBackgroundTasksUnsupported) {
+			if err == nil && c.backgroundObserved.Store != nil {
+				for i := range tasks {
+					if tasks[i].ID == "" {
+						continue
+					}
+					runID := tasks[i].RunID
+					if runID == "" {
+						if observed, ok := c.backgroundObserved.Get(tasks[i].ID); ok && observed.RunID != "" {
+							runID = observed.RunID
+							tasks[i].RunID = runID
+						}
+					}
+					stored, ok := c.backgroundObserved.Store.GetStartedAt(c.backgroundObserved.SessionID, tasks[i].ID, runID)
+					if !ok && runID != "" {
+						if observed, okObs := c.backgroundObserved.Get(tasks[i].ID); okObs && observed.RunID != "" && observed.RunID != runID {
+							stored, ok = c.backgroundObserved.Store.GetStartedAt(c.backgroundObserved.SessionID, tasks[i].ID, observed.RunID)
+						}
+					}
+					if !ok && runID == "" {
+						// Neither the native read nor the observed event named a
+						// run. Reuse a stored start only when the task has exactly
+						// one stored run: with several, the provider may have
+						// reused the task ID and any choice could be an old
+						// run's start.
+						if sole, soleRun, okSole := c.backgroundObserved.Store.GetSoleStartedAt(c.backgroundObserved.SessionID, tasks[i].ID); okSole {
+							stored, ok, runID = sole, true, soleRun
+							tasks[i].RunID = runID
+						}
+					}
+					if ok && !stored.IsZero() {
+						if tasks[i].StartedAt == nil || stored.Before(*tasks[i].StartedAt) {
+							tasks[i].StartedAt = &stored
+						} else if tasks[i].StartedAt != nil && tasks[i].StartedAt.Before(stored) {
+							if err := c.backgroundObserved.Store.SetStartedAt(c.backgroundObserved.SessionID, tasks[i].ID, runID, *tasks[i].StartedAt); err != nil {
+								c.log.Error("persist native task start time failed", "sessionID", c.backgroundObserved.SessionID, "taskID", tasks[i].ID, "runID", runID, "error", err)
+							}
+						}
+					} else if tasks[i].StartedAt != nil && !tasks[i].StartedAt.IsZero() {
+						if err := c.backgroundObserved.Store.SetStartedAt(c.backgroundObserved.SessionID, tasks[i].ID, runID, *tasks[i].StartedAt); err != nil {
+							c.log.Error("persist native task start time failed", "sessionID", c.backgroundObserved.SessionID, "taskID", tasks[i].ID, "runID", runID, "error", err)
+						}
+					}
+				}
+			}
 			return tasks, err
 		}
 	}
@@ -92,7 +141,13 @@ func (c *conversation) observeBackgroundTool(tool *toolState) {
 		if referenced := c.backgroundTaskReference(input, now); referenced != "" {
 			switch state := stringField(output, "state", "status"); state {
 			case "completed", "failed", "stopped":
-				c.backgroundObserved.Finish(referenced, state, now)
+				// A replayed stop or status call settled the job at an earlier,
+				// unknown time, so drop it rather than list it as just finished.
+				if c.historyReplayActive() {
+					c.backgroundObserved.Remove(referenced)
+				} else {
+					c.backgroundObserved.Finish(referenced, state, now)
+				}
 			}
 		}
 		if toolTerminal(tool.status) {
@@ -134,7 +189,18 @@ func (c *conversation) observeBackgroundTool(tool *toolState) {
 	if kind == "shell" {
 		command = stringField(input, "command", "cmd")
 	}
-	c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: id, RunID: tool.id, Kind: kind, Description: description, Command: command, State: state, StartedAt: &now}, now)
+	// session/load delivers old tool calls again. A job that history shows as
+	// over ended at some earlier, unknown time: recording it now would list it
+	// as just finished, with no duration.
+	if state != "running" && state != "paused" && c.historyReplayActive() {
+		c.backgroundObserved.Remove(id)
+		return
+	}
+	var startPtr *time.Time
+	if !tool.startedAt.IsZero() {
+		startPtr = &tool.startedAt
+	}
+	c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: id, RunID: tool.id, Kind: kind, Description: description, Command: command, State: state, StartedAt: startPtr}, now)
 	if kind == "agent" {
 		if session := stringField(output, "sessionId", "sessionID", "session_id"); session != "" {
 			c.mu.Lock()
@@ -255,7 +321,11 @@ func (c *conversation) observeAsyncTaskNotification(raw json.RawMessage) bool {
 		if description == "" {
 			description = update.Name
 		}
-		c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: update.ID, RunID: update.ToolCallID, Kind: update.TaskType, Description: description, State: "running", StartedAt: &now}, now)
+		var startPtr *time.Time
+		if !c.historyReplayActive() {
+			startPtr = &now
+		}
+		c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: update.ID, RunID: update.ToolCallID, Kind: update.TaskType, Description: description, State: "running", StartedAt: startPtr}, now)
 	case "async_task_state_update":
 		switch update.State {
 		case "running", "paused", "completed", "failed", "stopped":

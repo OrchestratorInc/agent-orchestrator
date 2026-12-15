@@ -2,11 +2,11 @@
 // error type every service returns and the controllers render into the locked
 // APIError envelope with one errors.As. It is deliberately scoped to the HTTP
 // API tree — these services exist to serve the daemon's REST surface — and
-// imports only pkg/errid, which itself imports only the standard library, so
-// any layer may depend on it without an import cycle.
+// imports only the standard runtime package, so any layer may depend on it
+// without an import cycle.
 package apierr
 
-import "github.com/aoagents/agent-orchestrator/backend/pkg/errid"
+import "runtime"
 
 // Kind is a semantic failure category. It is not an HTTP status or word: the
 // envelope layer is the only place a Kind is translated into one.
@@ -45,10 +45,18 @@ type Error struct {
 	Message string
 	Details map[string]any
 	Cause   error
-	// OriginID is the error ID of the failure this error was mapped from. A
-	// mapper builds a fresh Error from the original's text, so the original's
-	// chain, and the ID on it, are gone; KeepID carries the ID across here.
-	OriginID errid.ID
+
+	// pcs is the stack of the code that built the error, for crash reports.
+	pcs []uintptr
+}
+
+// StackTrace returns where the error was built, in the form internal/errors
+// and the Sentry reporter read.
+func (e *Error) StackTrace() []uintptr {
+	if e == nil || len(e.pcs) == 0 {
+		return nil
+	}
+	return append([]uintptr(nil), e.pcs...)
 }
 
 func (e *Error) Error() string {
@@ -65,84 +73,85 @@ func (e *Error) Unwrap() error {
 	return e.Cause
 }
 
-// ErrorID returns the ID kept from the error this one was mapped from. It makes
-// an Error an ID carrier for errid.Of.
-func (e *Error) ErrorID() errid.ID {
-	if e == nil {
-		return ""
-	}
-	return e.OriginID
-}
-
-// KeepID carries original's error ID onto mapped, the API error a mapper built
-// from it. It returns mapped unchanged when original has no ID, when mapped is
-// not an *Error, or when mapped already answers errid.Of. The *Error is copied,
-// never changed in place: a mapper may return one that other code still holds.
-func KeepID(mapped, original error) error {
-	apiErr, ok := mapped.(*Error) //nolint:errorlint // only an Error the mapper returned directly: one deeper in a chain belongs to that chain
-	if !ok || apiErr == nil {
-		return mapped
-	}
-	if _, has := errid.Of(mapped); has {
-		return mapped
-	}
-	id, ok := errid.Of(original)
-	if !ok {
-		return mapped
-	}
-	clone := *apiErr
-	clone.OriginID = id
-	return &clone
-}
-
 // New builds an Error from its parts.
 func New(kind Kind, code, message string, details map[string]any) *Error {
-	return &Error{Kind: kind, Code: code, Message: message, Details: details}
+	return build(kind, code, message, details)
 }
 
 // Invalid is a 400-class error.
 func Invalid(code, message string, details map[string]any) *Error {
-	return New(KindInvalid, code, message, details)
+	return build(KindInvalid, code, message, details)
 }
 
 // NotFound is a 404-class error.
 func NotFound(code, message string) *Error {
-	return New(KindNotFound, code, message, nil)
+	return build(KindNotFound, code, message, nil)
 }
 
 // Conflict is a 409-class error.
 func Conflict(code, message string, details map[string]any) *Error {
-	return New(KindConflict, code, message, details)
+	return build(KindConflict, code, message, details)
 }
 
 // Forbidden is a 403-class ownership failure.
 func Forbidden(code, message string) *Error {
-	return New(KindForbidden, code, message, nil)
+	return build(KindForbidden, code, message, nil)
 }
 
 // TooManyRequests is a 429-class local concurrency limit.
 func TooManyRequests(code, message string) *Error {
-	return New(KindTooManyRequests, code, message, nil)
+	return build(KindTooManyRequests, code, message, nil)
 }
 
 // NotImplemented is a 501-class provider capability failure.
 func NotImplemented(code, message string) *Error {
-	return New(KindNotImplemented, code, message, nil)
+	return build(KindNotImplemented, code, message, nil)
 }
 
 // Unavailable is a 503-class transient local capability failure.
 func Unavailable(code, message string) *Error {
-	return New(KindUnavailable, code, message, nil)
+	return build(KindUnavailable, code, message, nil)
 }
 
 // Internal is a 500-class error.
 func Internal(code, message string) *Error {
-	return New(KindInternal, code, message, nil)
+	return build(KindInternal, code, message, nil)
 }
 
 // InternalCause keeps an unclassified cause behind a safe internal API error.
 func InternalCause(code, message string, cause error) *Error {
-	e := Internal(code, message)
+	e := build(KindInternal, code, message, nil)
 	e.Cause = cause
 	return e
+}
+
+// build must be called directly by an exported constructor, so the recorded
+// stack starts at that constructor's caller.
+func build(kind Kind, code, message string, details map[string]any) *Error {
+	return &Error{Kind: kind, Code: code, Message: message, Details: details, pcs: callerStack()}
+}
+
+// callerStack skips runtime.Callers, callerStack, build and the constructor.
+// Errors built during package initialization are sentinels, not failure
+// sites, so they stay stackless like internal/errors sentinels.
+func callerStack() []uintptr {
+	pcs := make([]uintptr, 32)
+	for {
+		n := runtime.Callers(4, pcs)
+		if n < len(pcs) {
+			pcs = pcs[:n]
+			break
+		}
+		pcs = make([]uintptr, len(pcs)*2)
+	}
+	frames := runtime.CallersFrames(pcs)
+	for {
+		frame, more := frames.Next()
+		if frame.Function == "runtime.doInit" || frame.Function == "runtime.doInit1" {
+			return nil
+		}
+		if !more {
+			return pcs
+		}
+	}
 }

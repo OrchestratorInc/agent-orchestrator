@@ -4,10 +4,14 @@ package browser
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -22,8 +26,16 @@ var actions = map[string]struct{}{
 	"network-status": {}, "network-list": {}, "network-stop": {}, "network-clear": {},
 	"console": {}, "errors": {}, "frame": {}, "dialog": {},
 	"devtools-open": {}, "devtools-close": {}, "target": {}, "profile": {},
-	"fill-secret": {}, "login": {},
+	"fill-secret": {}, "login": {}, "app-highlight": {},
 }
+
+// AppHighlightTargets are the parts of the desktop app `ao app highlight` can
+// outline. Named, not CSS selectors, so a redesign cannot break an agent's
+// prompt; each is a data-ao-target attribute in the renderer.
+var AppHighlightTargets = []string{"add-project", "new-session", "new-chat", "board", "settings-agents", "mobile-pair", "cloud-sign-in"}
+
+// AppHighlightNoteMax caps the note shown beside the outline, in characters.
+const AppHighlightNoteMax = 80
 
 type sessionReader interface {
 	Get(ctx context.Context, id domain.SessionID) (domain.Session, error)
@@ -32,6 +44,12 @@ type sessionReader interface {
 type runtime interface {
 	Status() browserruntime.Status
 	Execute(ctx context.Context, sessionID domain.SessionID, action string, args map[string]interface{}) (browserruntime.Result, error)
+}
+
+// Lender is the runtime a lending Mac serves while its browser row is on.
+type Lender interface {
+	runtime
+	Serving(kind string) (mac string, on bool)
 }
 
 // Service validates worker ownership and lifecycle state before dispatching to
@@ -52,6 +70,7 @@ type Service struct {
 	// so a stuck read (a hidden tab's capture) never delays the prompt.
 	describeTimeout time.Duration
 	remote          RemoteBrowser
+	lender          Lender
 	// approvalsErr is why the gate could not load. While set, actions that
 	// may need approval are refused rather than run unasked.
 	approvalsErr error
@@ -73,13 +92,31 @@ func (s *Service) UseChrome(chrome runtime, targets *TargetStore, log *slog.Logg
 	s.log = log
 }
 
+// UseLender runs this computer's browser steps on a lending Mac while its
+// browser row is on.
+func (s *Service) UseLender(l Lender) {
+	s.lender = l
+}
+
+func (s *Service) lent() (string, bool) {
+	if s.lender == nil {
+		return "", false
+	}
+	return s.lender.Serving("browser")
+}
+
 // Status returns transport state after validating the session owner.
 func (s *Service) Status(ctx context.Context, sessionID domain.SessionID, capability string) (browserruntime.Status, error) {
 	if err := s.authorize(ctx, sessionID, capability); err != nil {
 		return browserruntime.Status{}, err
 	}
 	target := s.targetFor(sessionID)
-	status := s.runtimeFor(target).Status()
+	var status browserruntime.Status
+	if _, on := s.lent(); on {
+		status = s.lender.Status()
+	} else {
+		status = s.runtimeFor(target).Status()
+	}
 	status.Target = target
 	return status, nil
 }
@@ -120,6 +157,26 @@ func (s *Service) Execute(
 	}
 	if action == "target" {
 		result, err := s.target(sessionID, args)
+		return result, action, err
+	}
+	if action == "app-highlight" {
+		if session.RequestedOutput != domain.RequestedOutputOnboarding {
+			return browserruntime.Result{}, action, apierr.Forbidden("APP_HIGHLIGHT_FORBIDDEN", "Only onboarding chat sessions can highlight the desktop app")
+		}
+		// Outlines part of the desktop app itself, never a page: always the
+		// desktop runtime, whichever browser the session drives, and nothing
+		// to approve since it only draws.
+		if err := validateAppHighlight(args); err != nil {
+			return browserruntime.Result{}, action, err
+		}
+		result, err := s.runtime.Execute(ctx, sessionID, action, args)
+		return result, action, err
+	}
+	if mac, on := s.lent(); on {
+		if _, ok := credentialActions[action]; ok {
+			return browserruntime.Result{}, action, browserruntime.CommandError{Code: "LEND_ACTION_REFUSED", Message: action + " can't run while " + mac + " lends its browser."}
+		}
+		result, err := s.lender.Execute(ctx, sessionID, action, args)
 		return result, action, err
 	}
 	target := s.targetFor(sessionID)
@@ -205,10 +262,11 @@ type sessionDestroyer interface {
 type Lifecycle struct {
 	Panel   sessionDestroyer
 	Chrome  sessionDestroyer
+	Lender  sessionDestroyer
 	Targets *TargetStore
 }
 
-// DestroySession releases the session in both runtimes.
+// DestroySession releases the session in every runtime that may hold it.
 func (l Lifecycle) DestroySession(ctx context.Context, sessionID domain.SessionID) error {
 	var errs []error
 	if l.Panel != nil {
@@ -216,6 +274,9 @@ func (l Lifecycle) DestroySession(ctx context.Context, sessionID domain.SessionI
 	}
 	if l.Chrome != nil {
 		errs = append(errs, l.Chrome.DestroySession(ctx, sessionID))
+	}
+	if l.Lender != nil {
+		errs = append(errs, l.Lender.DestroySession(ctx, sessionID))
 	}
 	errs = append(errs, l.Targets.Delete(sessionID))
 	return errors.Join(errs...)
@@ -242,4 +303,18 @@ func (s *Service) authorizedSession(ctx context.Context, sessionID domain.Sessio
 		return domain.Session{}, apierr.Forbidden("BROWSER_CAPABILITY_INVALID", "Browser capability is invalid")
 	}
 	return session, nil
+}
+
+func validateAppHighlight(args map[string]interface{}) error {
+	target, _ := args["target"].(string)
+	if !slices.Contains(AppHighlightTargets, target) {
+		return apierr.Invalid("INVALID_ARGUMENT", "target must be one of: "+strings.Join(AppHighlightTargets, ", "), nil)
+	}
+	if note, ok := args["note"]; ok {
+		text, isString := note.(string)
+		if !isString || utf8.RuneCountInString(text) > AppHighlightNoteMax {
+			return apierr.Invalid("INVALID_ARGUMENT", fmt.Sprintf("note must be text of at most %d characters", AppHighlightNoteMax), nil)
+		}
+	}
+	return nil
 }

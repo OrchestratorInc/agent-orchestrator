@@ -2,8 +2,9 @@ package usage
 
 import (
 	"context"
-	"errors"
 	"log/slog"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )

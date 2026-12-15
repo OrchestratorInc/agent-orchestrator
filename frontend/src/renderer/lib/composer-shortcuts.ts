@@ -12,6 +12,13 @@ export function openComposerModelPicker(scope: ParentNode = document): boolean {
 	if (!picker) return false;
 	// Radix menu triggers open on pointerdown or Enter, never on a synthetic click.
 	picker.dataset.shortcutOpened = "";
+	// Moving focus to the button leaves the page's text selection in the composer. A
+	// selectionchange still pending from typing then makes the editor take focus back,
+	// which closes the menu the moment it opens. Closing hands the caret back anyway.
+	const selection = window.getSelection();
+	const anchor = selection?.anchorNode;
+	const anchorElement = anchor instanceof Element ? anchor : anchor?.parentElement;
+	if (anchorElement?.closest('[aria-label="Message the agent"]')) selection!.removeAllRanges();
 	picker.focus();
 	picker.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
 	return true;

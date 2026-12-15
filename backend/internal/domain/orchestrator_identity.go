@@ -1,0 +1,101 @@
+package domain
+
+import (
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+)
+
+// Limits an orchestrator's identity shares with Cloud.
+const (
+	MaxOrchestratorNameLength      = 64
+	MaxOrchestratorObjectiveBytes  = 16 << 10
+	MaxOrchestratorColorLength     = 32
+	DefaultOrchestratorColor       = "blue"
+	orchestratorColorCharacterPart = `[a-z][a-z0-9-]*`
+)
+
+// OrchestratorDefaultColors are the colors orchestrators show before the user
+// picks one, handed out in this order so they start apart. They are the app's
+// palette names (frontend lib/bot-palette.ts), starting at the default.
+var OrchestratorDefaultColors = []string{"blue", "green", "violet", "amber", "teal", "pink", "orange", "red"}
+
+// ErrProjectConfigUnreadable refuses a config write over a stored config that
+// cannot be parsed, so the stored one is left as it is.
+var ErrProjectConfigUnreadable = errors.New("stored project config cannot be read")
+
+var orchestratorColorPattern = regexp.MustCompile(`^` + orchestratorColorCharacterPart + `(\.` + orchestratorColorCharacterPart + `)?$`)
+
+// OrchestratorIdentity is who a project's orchestrator is in Orchestrator V2:
+// its name, look and objective. V1 ignores it. Only the identity endpoint
+// writes it.
+type OrchestratorIdentity struct {
+	// Name is unique per host, ignoring case. Empty shows the project's name.
+	Name string `json:"name,omitempty"`
+	// Color is a look token, "colour" or "colour.character".
+	Color string `json:"color,omitempty"`
+	// Objective is what the orchestrator works toward.
+	Objective string `json:"objective,omitempty"`
+	// SetUp records that the user saved or skipped the first-open setup.
+	SetUp bool `json:"setUp,omitempty"`
+	// V2Marked records that the orchestrator's conversation has the "V1 → V2"
+	// marker of its current stay in V2, or needed none (it had no history).
+	// Going back to V1 clears it, so the next move to V2 is marked again.
+	V2Marked bool `json:"v2Marked,omitempty"`
+}
+
+// OrchestratorV2Event is the system activity event that marks where a
+// project's orchestrator conversation moved from Orchestrator V1 to V2.
+const OrchestratorV2Event = "orchestrator.v2"
+
+// OrchestratorV1Event is the system activity event that marks where a
+// project's orchestrator conversation went back from Orchestrator V2 to V1.
+const OrchestratorV1Event = "orchestrator.v1"
+
+// OrchestratorV2ProviderItemID prefixes the key of a conversation's "V1 → V2"
+// markers; see OrchestratorMarkerProviderItemID.
+const OrchestratorV2ProviderItemID = "ao-orchestrator-v2"
+
+// OrchestratorV1ProviderItemID prefixes the key of a conversation's "V2 → V1"
+// markers; see OrchestratorMarkerProviderItemID.
+const OrchestratorV1ProviderItemID = "ao-orchestrator-v1"
+
+// OrchestratorMarkerProviderItemID keys one switch marker by where in the
+// conversation it was written, so each switch has its own marker and a
+// repeated write of the same switch finds it already there.
+func OrchestratorMarkerProviderItemID(prefix string, latestSequence int64) string {
+	return prefix + "@" + strconv.FormatInt(latestSequence, 10)
+}
+
+// Validate checks the identity against the limits shared with Cloud.
+func (i OrchestratorIdentity) Validate() error {
+	if strings.TrimSpace(i.Name) != i.Name {
+		return errors.Errorf("orchestrator name must not start or end with spaces")
+	}
+	if utf8.RuneCountInString(i.Name) > MaxOrchestratorNameLength {
+		return errors.Errorf("orchestrator name must be %d characters or fewer", MaxOrchestratorNameLength)
+	}
+	for _, r := range i.Name {
+		if unicode.IsControl(r) || r == '@' {
+			return errors.Errorf("orchestrator name must not contain control characters or '@'")
+		}
+	}
+	if i.Color != "" && (len(i.Color) > MaxOrchestratorColorLength || !orchestratorColorPattern.MatchString(i.Color)) {
+		return errors.Errorf("orchestrator color %q must be \"colour\" or \"colour.character\", %d characters or fewer", i.Color, MaxOrchestratorColorLength)
+	}
+	if len(i.Objective) > MaxOrchestratorObjectiveBytes {
+		return errors.Errorf("orchestrator objective must be %d KB or less", MaxOrchestratorObjectiveBytes>>10)
+	}
+	return nil
+}
+
+// ProjectObjectivePath is where Orchestrator keeps a project's OBJECTIVE.md.
+// It lives under the data dir so it never dirties a repo checkout.
+func ProjectObjectivePath(dataDir string, id ProjectID) string {
+	return filepath.Join(dataDir, "project-files", string(id), ProjectObjectiveFileName)
+}

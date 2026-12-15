@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
 	claudeChoiceModel,
@@ -7,6 +8,7 @@ import {
 	foldClaudeAliasDefault,
 	mergeSameNamedModels,
 	offeredCatalogModels,
+	recordedModelName,
 	splitClaudeModels,
 	withoutLocalAvailability,
 } from "./agent-model-choices";
@@ -267,5 +269,33 @@ describe("offeredCatalogModels", () => {
 	it("offers the whole catalog when no configured provider has a model", () => {
 		expect(offeredCatalogModels({ ...pi, configuredProviders: [] }, undefined)).toHaveLength(3);
 		expect(offeredCatalogModels({ ...pi, configuredProviders: ["anthropic"] }, undefined)).toHaveLength(3);
+	});
+});
+
+describe("recordedModelName", () => {
+	// Claude Code's catalog as the daemon serves it: alphabetical, so each
+	// family's oldest model comes first, then the configured alias.
+	const claudeCatalog = [
+		model("Claude Fable 5", "claude-fable-5"),
+		model("Claude Fable 5.1", "claude-fable-5-1"),
+		model("Claude Fable 5.2", "claude-fable-5-2"),
+		model("Claude Haiku 4.5", "claude-haiku-4-5-20251001"),
+		model("Claude Haiku 5.5", "claude-haiku-5-5"),
+		model("Claude Opus 4.5", "claude-opus-4-5-20251101"),
+		model("Claude Opus 5.5", "claude-opus-5-5"),
+		model("Claude Sonnet 4.6", "claude-sonnet-4-6"),
+		model("Claude Sonnet 5.5", "claude-sonnet-5-5"),
+	];
+
+	it("names a Claude family alias by its family's newest model", () => {
+		expect(recordedModelName("claude-code", "fable", claudeCatalog)).toBe("Fable 5.2");
+		expect(recordedModelName("claude-code", "opus", claudeCatalog)).toBe("Opus 5.5");
+		expect(recordedModelName("claude-code", "opus[1m]", claudeCatalog)).toBe("Opus 5.5");
+		expect(recordedModelName("claude-code", "sonnet", claudeCatalog)).toBe("Sonnet 5.5");
+		expect(recordedModelName("claude-code", "haiku", claudeCatalog)).toBe("Haiku 5.5");
+	});
+
+	it("names a recorded id by its own catalog entry", () => {
+		expect(recordedModelName("claude-code", "claude-haiku-4-5-20251001", claudeCatalog)).toBe("Haiku 4.5");
 	});
 });

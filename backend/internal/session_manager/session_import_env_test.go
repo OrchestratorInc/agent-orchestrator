@@ -40,7 +40,7 @@ type importEnvAccounts struct {
 	calls int
 }
 
-func (a *importEnvAccounts) SessionLaunchEnv(context.Context, domain.SessionID) (map[string]string, error) {
+func (a *importEnvAccounts) SessionLaunchEnv(context.Context, domain.SessionID, domain.AgentHarness) (map[string]string, error) {
 	a.calls++
 	return map[string]string{"SYNTHETIC_WORKSPACE_ID": "selected-account", "SYNTHETIC_ACCOUNT_SECRET": "synthetic-account-secret-value"}, nil
 }

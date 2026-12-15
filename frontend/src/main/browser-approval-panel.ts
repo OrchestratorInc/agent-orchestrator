@@ -42,6 +42,13 @@ export type PanelApprovalDescription = {
 	 * rather than trust a benign verdict.
 	 */
 	partial?: true;
+	/**
+	 * The page was read and the element itself cannot be: its snapshot entry
+	 * has no role or name, or no element page scripts can reach matches it (a
+	 * closed shadow root). Never set when reading failed or the name matched
+	 * several controls; only this case may be remembered for a site.
+	 */
+	unreadable?: true;
 	/** For Enter: the id marked on the focused element, checked again at dispatch. */
 	focus?: string;
 	image?: string;
@@ -53,6 +60,7 @@ export async function describePanelApprovalTarget(input: PanelApprovalInput): Pr
 	let role = "";
 	let name = "";
 	let resolvedRef: string | undefined;
+	let listed = false;
 	let request: ApprovalDescribeRequest = { mode: "focused" };
 	if (input.action !== "press") {
 		const { refs } = await input.snapshot();
@@ -64,9 +72,12 @@ export async function describePanelApprovalTarget(input: PanelApprovalInput): Pr
 			const wanted = input.ref.replace(/^@/, "");
 			const hit = entries.find((entry) => entry.ref === wanted);
 			if (hit) ({ role, name } = hit);
+			listed = Boolean(hit);
 		}
 		if (!role && !name) {
-			return { target: { ...page, instruction: input.instruction }, untrustedExternalContent: true };
+			// A listed ref with neither role nor name is itself unreadable; an
+			// unlisted (stale) ref or an unmatched act is not.
+			return { target: { ...page, instruction: input.instruction }, ...(listed ? { unreadable: true as const } : {}), untrustedExternalContent: true };
 		}
 		// The DOM read finds the first visible control with this role and name;
 		// when several share them it could describe another control's form.
@@ -85,13 +96,17 @@ export async function describePanelApprovalTarget(input: PanelApprovalInput): Pr
 	let facts: ApprovalElementFacts | null = null;
 	let viewport = { width: 0, height: 0 };
 	let focus: string | undefined;
+	let read = false;
+	let matches: number | undefined;
 	try {
 		const evaluated = (await input.page.evaluate(approvalDescribeScript(request))) as
-			| { facts?: ApprovalElementFacts | null; viewport?: { width: number; height: number }; focus?: string }
+			| { facts?: ApprovalElementFacts | null; matches?: number; viewport?: { width: number; height: number }; focus?: string }
 			| undefined;
 		facts = evaluated?.facts ?? null;
 		viewport = evaluated?.viewport ?? viewport;
 		focus = evaluated?.focus;
+		matches = evaluated?.matches;
+		read = true;
 	} catch {
 		// A page that refuses scripts still has its accessibility role and name.
 	}
@@ -117,6 +132,10 @@ export async function describePanelApprovalTarget(input: PanelApprovalInput): Pr
 		...(resolvedRef ? { resolvedRef } : {}),
 		// A named element whose DOM could not be read has no form facts.
 		...(!facts && (role || name) ? { partial: true as const } : {}),
+		// The page ran the read and no reachable element matched the name the
+		// snapshot gave: the element itself is out of reach (a closed shadow root).
+		// Several matches are ambiguous, not unreadable, and stay a script.
+		...(!facts && read && request.mode === "match" && matches === 0 ? { unreadable: true as const } : {}),
 		...(focus ? { focus } : {}),
 		...(image ? { image } : {}),
 		untrustedExternalContent: true,

@@ -56,19 +56,6 @@ it("keeps the daemon error envelope and clears completed request timers", async 
 	expect(vi.getTimerCount()).toBe(0);
 });
 
-it("keeps the daemon's error ID, and only a valid one", async () => {
-	vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({ message: "could not create the worktree", code: "WORKSPACE_CREATE_FAILED", requestId: "req-1", errorId: "1418000121" }), { status: 409 }));
-	await expect(apiRequest(config, "/api/v1/sessions")).rejects.toMatchObject({ status: 409, code: "WORKSPACE_CREATE_FAILED", requestId: "req-1", errorId: "1418000121" });
-
-	// An older daemon sends none; a value that is not an ID is dropped.
-	for (const body of [{ message: "x", code: "X" }, { message: "x", code: "X", errorId: "not-an-id" }, { message: "x", code: "X", errorId: 1418000121 }]) {
-		vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify(body), { status: 409 }));
-		const failure = await apiRequest(config, "/api/v1/sessions").catch((error: unknown) => error);
-		expect(failure).toBeInstanceOf(ApiError);
-		expect((failure as ApiError).errorId).toBeUndefined();
-	}
-});
-
 it("does not fan out board requests after the sessions body is cancelled", async () => {
 	vi.mocked(fetch).mockImplementation(async (_url, init) => {
 		if (init?.signal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });

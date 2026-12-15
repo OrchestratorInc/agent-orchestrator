@@ -2,29 +2,32 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	sqlite "github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 func sampleBot(id, name string) domain.Bot {
 	now := time.Now().UTC().Truncate(time.Second)
 	return domain.Bot{
-		ID:        domain.BotID(id),
-		OwnerID:   domain.LocalBotOwnerID,
-		Name:      name,
-		Color:     "violet",
-		Objective: "Keep the API green",
+		ID:      domain.BotID(id),
+		OwnerID: domain.LocalBotOwnerID,
+		Name:    name,
+		Color:   "violet",
 		Settings: domain.BotSettings{
 			Worker:            domain.RoleOverride{Harness: domain.HarnessCodex},
 			Reviewers:         []domain.ReviewerConfig{{Harness: domain.ReviewerClaudeCode}},
 			AutoReview:        true,
-			Rules:             "Small PRs only.",
 			AskBeforeSessions: 3,
 		},
 		CreatedAt: now,
@@ -69,13 +72,13 @@ func TestBotInsertGetRoundTrip(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("get bot: ok=%v err=%v", ok, err)
 	}
-	if got.Name != bot.Name || got.Color != bot.Color || got.Objective != bot.Objective ||
+	if got.Name != bot.Name || got.Color != bot.Color ||
 		got.OwnerID != domain.LocalBotOwnerID || got.Runtime != domain.BotRuntimeLocal ||
 		got.HomeSessionID != "" || !got.CreatedAt.Equal(bot.CreatedAt) {
 		t.Fatalf("bot round-trip mismatch: %+v", got)
 	}
 	if got.Settings.Version != domain.BotSettingsVersion || got.Settings.Worker.Harness != domain.HarnessCodex ||
-		len(got.Settings.Reviewers) != 1 || !got.Settings.AutoReview || got.Settings.Rules != "Small PRs only." ||
+		len(got.Settings.Reviewers) != 1 || !got.Settings.AutoReview ||
 		got.Settings.AskBeforeSessions != 3 {
 		t.Fatalf("settings round-trip mismatch: %+v", got.Settings)
 	}
@@ -127,7 +130,6 @@ func TestBotListUpdateAndDelete(t *testing.T) {
 	}
 
 	updated := sampleBot("b-1", "Alpha Prime")
-	updated.Objective = ""
 	updated.UpdatedAt = updated.UpdatedAt.Add(time.Minute)
 	if ok, err := s.UpdateBot(ctx, updated); err != nil || !ok {
 		t.Fatalf("update: ok=%v err=%v", ok, err)
@@ -157,7 +159,7 @@ func TestBotListUpdateAndDelete(t *testing.T) {
 	}
 
 	live, err := s.ListBots(ctx, domain.LocalBotOwnerID)
-	if err != nil || len(live) != 1 || live[0].Name != "Alpha Prime" || live[0].Objective != "" {
+	if err != nil || len(live) != 1 || live[0].Name != "Alpha Prime" {
 		t.Fatalf("bots = %+v err=%v", live, err)
 	}
 	other, err := s.ListBots(ctx, "someone-else")
@@ -192,12 +194,6 @@ func TestBotRepoUniquenessPerBot(t *testing.T) {
 	}
 	if err := s.InsertBot(ctx, sampleBot("b-2", "Bot 2"), []domain.BotRepo{sampleBotRepo("r-2", "api", "/src/api")}); err != nil {
 		t.Fatalf("second bot on the same repo: %v", err)
-	}
-	if _, ok, err := s.GetBotRepoByName(ctx, "b-1", "api"); err != nil || !ok {
-		t.Fatalf("get repo by name: ok=%v err=%v", ok, err)
-	}
-	if _, ok, err := s.GetBotRepoByName(ctx, "b-1", "web"); err != nil || ok {
-		t.Fatalf("a repo the bot does not own must not resolve: ok=%v err=%v", ok, err)
 	}
 }
 
@@ -368,7 +364,7 @@ func TestBotChangesEmitCDC(t *testing.T) {
 	if err := s.InsertBot(ctx, bot, []domain.BotRepo{sampleBotRepo("r-1", "api", "/src/api")}); err != nil {
 		t.Fatal(err)
 	}
-	bot.Objective = "New focus"
+	bot.Color = "red"
 	if _, err := s.UpdateBot(ctx, bot); err != nil {
 		t.Fatal(err)
 	}
@@ -394,7 +390,7 @@ func TestBotChangesEmitCDC(t *testing.T) {
 	want := []cdc.EventType{
 		cdc.EventBotCreated, // bot row
 		cdc.EventBotUpdated, // repo inserted
-		cdc.EventBotUpdated, // objective
+		cdc.EventBotUpdated, // color
 		cdc.EventBotUpdated, // repo removed
 		cdc.EventBotUpdated, // repo added
 		cdc.EventBotDeleted, // bot and its repo
@@ -532,5 +528,87 @@ func TestBotInsertRefusesAHomeSession(t *testing.T) {
 	}
 	if _, found, err := s.GetBot(ctx, "b-2"); err != nil || found {
 		t.Fatalf("refused bot was stored: found=%v err=%v", found, err)
+	}
+}
+
+// Bots no longer have rules. A row an earlier build saved with rules in its
+// settings still reads, and the rules are dropped.
+func TestBotSettingsIgnoreRetiredRules(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	s := sqlitetest.MustOpenAt(t, dataDir)
+	if err := s.InsertBot(ctx, sampleBot("b-1", "Alpha"), nil); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite", "file:"+filepath.Join(dataDir, "ao.db"))
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	if _, err := raw.ExecContext(ctx, `UPDATE bots SET settings = json_set(settings, '$.rules', 'Small PRs only.') WHERE id = 'b-1'`); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := s.GetBot(ctx, "b-1")
+	if err != nil || !ok {
+		t.Fatalf("get bot with retired rules: ok=%v err=%v", ok, err)
+	}
+	if got.Settings.AskBeforeSessions != 3 || !got.Settings.AutoReview {
+		t.Fatalf("settings = %+v", got.Settings)
+	}
+	if _, err := s.UpdateBot(ctx, got); err != nil {
+		t.Fatal(err)
+	}
+	var settings string
+	if err := raw.QueryRowContext(ctx, `SELECT settings FROM bots WHERE id = 'b-1'`).Scan(&settings); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(settings, "rules") {
+		t.Fatalf("settings after a save = %s, want no rules", settings)
+	}
+}
+
+// A worker's repos are recorded at spawn and read back on restore. A repo
+// removed from the bot drops out, and another bot's repo is refused.
+func TestSessionBotReposRecordedAndDroppedWithTheirRepo(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if err := s.InsertBot(ctx, sampleBot("b-1", "Bot 1"), []domain.BotRepo{
+		sampleBotRepo("r-web", "web", "/src/web"), sampleBotRepo("r-api", "api", "/src/api"), sampleBotRepo("r-docs", "docs", "/src/docs"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertBot(ctx, sampleBot("b-2", "Bot 2"), []domain.BotRepo{sampleBotRepo("r-other", "other", "/src/other")}); err != nil {
+		t.Fatal(err)
+	}
+	worker, err := s.CreateSession(ctx, botSession("b-1", domain.KindWorker))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSessionBotRepos(ctx, worker.ID, []domain.BotRepoID{"r-web", "r-docs", "r-api"}); err != nil {
+		t.Fatalf("record repos: %v", err)
+	}
+	// In the order chosen, not by id or by when the repo was added.
+	if got, err := s.ListSessionBotRepoIDs(ctx, worker.ID); err != nil || !slices.Equal(got, []domain.BotRepoID{"r-web", "r-docs", "r-api"}) {
+		t.Fatalf("repos = %v, %v", got, err)
+	}
+	if err := s.SetSessionBotRepos(ctx, worker.ID, []domain.BotRepoID{"r-other"}); !errors.Is(err, domain.ErrBotRepoNotOwned) {
+		t.Fatalf("another bot's repo err = %v, want ErrBotRepoNotOwned", err)
+	}
+
+	repos, err := s.ListBotRepos(ctx, "b-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []domain.BotRepo
+	for _, repo := range repos {
+		if repo.ID != "r-api" {
+			kept = append(kept, repo)
+		}
+	}
+	if _, err := s.ReplaceBotRepos(ctx, "b-1", kept); err != nil {
+		t.Fatalf("remove api: %v", err)
+	}
+	if got, err := s.ListSessionBotRepoIDs(ctx, worker.ID); err != nil || !slices.Equal(got, []domain.BotRepoID{"r-web", "r-docs"}) {
+		t.Fatalf("repos after removing api = %v, %v", got, err)
 	}
 }

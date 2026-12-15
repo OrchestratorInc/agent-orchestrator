@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createServer, request as httpRequest, type ClientRequest, type IncomingMessage, type RequestOptions, type Server } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -7,6 +8,7 @@ import {
 	connect as http2Connect, constants as http2Constants, createSecureServer, createServer as createHttp2Server,
 	type Http2SecureServer, type Http2Server, type Http2ServerRequest, type Http2ServerResponse, type ServerHttp2Session,
 } from "node:http2";
+import { constants as zlibConstants, createGzip } from "node:zlib";
 import { WebSocket, WebSocketServer } from "ws";
 import * as agentViewer from "./agent-viewer";
 import { previewCertificate } from "./preview-certificate";
@@ -108,6 +110,31 @@ describe("startRemoteProxy", () => {
 		expect(response.status).toBe(status);
 		expect(response.headers.get("vary")).toBe(expected);
 		expect(response.headers.get("access-control-allow-origin")).toBe("app://renderer");
+	});
+
+	// The renderer's HTTP cache revalidates the session list through this proxy.
+	it("passes If-None-Match to the host and its 304 with the ETag back unchanged", async () => {
+		const tag = '"list-1"';
+		const headers: Record<string, string> = { etag: tag, "cache-control": "private, no-cache", "access-control-expose-headers": "ETag" };
+		const { port } = await startUpstream((req) => req.headers["if-none-match"] === tag
+			? { status: 304, body: "", headers }
+			: { status: 200, body: '{"sessions":[]}', headers });
+		proxy = await startRemoteProxy({ label: "box", url: `http://127.0.0.1:${port}`, password: "pw" });
+
+		const preflight = await fetch(`${proxy.base}/api/v1/sessions`, { method: "OPTIONS", headers: { "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "if-none-match" } });
+		expect(preflight.headers.get("access-control-allow-headers")).toContain("if-none-match");
+
+		const first = await fetch(`${proxy.base}/api/v1/sessions`);
+		expect(first.status).toBe(200);
+		expect(first.headers.get("etag")).toBe(tag);
+		expect(first.headers.get("access-control-expose-headers")).toBe("ETag");
+		expect(await first.text()).toBe('{"sessions":[]}');
+
+		const again = await fetch(`${proxy.base}/api/v1/sessions`, { headers: { "If-None-Match": tag } });
+		expect(again.status).toBe(304);
+		expect(again.headers.get("etag")).toBe(tag);
+		expect(again.headers.get("access-control-allow-origin")).toBe("app://renderer");
+		expect(await again.text()).toBe("");
 	});
 
 	it("allows only no-Origin GET/HEAD render documents through the control proxy", async () => {
@@ -333,6 +360,27 @@ describe("startRemoteProxy", () => {
 		const clearing = proxy.previewUrl("ao-1", "http://localhost:5173/");
 		expect(proxy.previewUrl("ao-1", "")).toBe("");
 		expect((await request(clearing)).status).toBe(404);
+	});
+
+	it("asks a LAN host to compress its change stream and nothing else", async () => {
+		const asked: string[] = [];
+		const { port } = await startUpstream((req) => {
+			asked.push(`${req.url} ${req.headers["x-ao-event-stream-compression"] ?? "-"}`);
+			return { status: 200, body: "{}" };
+		});
+		proxy = await startRemoteProxy({ label: "box", url: `http://127.0.0.1:${port}`, password: "pw" });
+		// The renderer's copy must not pass through.
+		const headers = { "x-ao-event-stream-compression": "1" };
+		for (const path of ["/api/v1/events?after=latest", "/api/v1/events", "/api/v1/events/x", "/api/v1/notifications/stream", "/api/v1/projects"]) {
+			await (await fetch(`${proxy.base}${path}`, { headers })).text();
+		}
+		expect(asked.filter((line) => !line.startsWith("/api/v1/identity"))).toEqual([
+			"/api/v1/events?after=latest 1",
+			"/api/v1/events 1",
+			"/api/v1/events/x -",
+			"/api/v1/notifications/stream -",
+			"/api/v1/projects -",
+		]);
 	});
 
 	it("relays app Authorization and same-origin intent only on preview requests", async () => {
@@ -1060,6 +1108,37 @@ describe("startRemoteProxy streams", () => {
 		expect(rest).toContain("data: second");
 	});
 
+	it("relays a compressed event stream as each frame is flushed, not on close", async () => {
+		const gzip = createGzip();
+		upstream = createServer((_req, res) => {
+			res.writeHead(200, { "content-type": "text/event-stream", "content-encoding": "gzip", vary: "Accept-Encoding" });
+			gzip.on("data", (chunk: Buffer) => res.write(chunk));
+			gzip.write("data: first\n\n");
+			gzip.flush(zlibConstants.Z_SYNC_FLUSH);
+			setTimeout(() => {
+				gzip.end("data: second\n\n");
+				gzip.once("end", () => res.end());
+			}, 500);
+		});
+		await new Promise<void>((resolve) => upstream?.listen(0, "127.0.0.1", resolve));
+		proxy = await startRemoteProxy({ label: "workbox", url: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`, password: "pw" });
+
+		const res = await fetch(`${proxy.base}/api/v1/events`);
+		expect(res.headers.get("content-encoding")).toBe("gzip");
+		const reader = res.body!.getReader();
+		const started = Date.now();
+		const first = new TextDecoder().decode((await reader.read()).value);
+		expect(first).toBe("data: first\n\n");
+		expect(Date.now() - started).toBeLessThan(300);
+		let rest = "";
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			rest += new TextDecoder().decode(value);
+		}
+		expect(rest).toBe("data: second\n\n");
+	});
+
 	it("tunnels a WebSocket upgrade with the credential injected", async () => {
 		const sawAuth: Array<string | undefined> = [];
 		const sawFetchSite: unknown[] = [];
@@ -1249,11 +1328,12 @@ describe("startRemoteProxy through an HTTPS host's tunnel", () => {
 	// HTTP/2 inside a WebSocket at /api/v1/tunnel, as the AO daemon does. With a
 	// prefix it sits behind a reverse proxy that serves it there, stripped; the
 	// tunnel still ends at the daemon itself.
-	async function startSecureUpstream(tunnel: boolean, prefix = ""): Promise<{ port: number; direct: string[]; tunneled: Seen[]; tunnels: number }> {
-		const state = { port: 0, direct: [] as string[], tunneled: [] as Seen[], tunnels: 0 };
+	async function startSecureUpstream(tunnel: boolean, prefix = ""): Promise<{ port: number; direct: string[]; tunneled: Seen[]; tunnels: number; compressedEvents: string[] }> {
+		const state = { port: 0, direct: [] as string[], tunneled: [] as Seen[], tunnels: 0, compressedEvents: [] as string[] };
 		const identity = JSON.stringify({ hostId: "h_workbox", apiVersion: 1 });
 		const inner = createHttp2Server((req, res) => {
 			state.tunneled.push({ url: req.url, auth: req.headers.authorization, expectedHost: undefined, origin: undefined, appAuth: undefined, appOrigin: undefined, body: req.httpVersion });
+			if (req.headers["x-ao-event-stream-compression"] === "1") state.compressedEvents.push(`tunnel ${req.url}`);
 			res.end(req.url === "/api/v1/identity" ? identity : JSON.stringify({ proto: req.httpVersion }));
 		});
 		const sockets = new WebSocketServer({ noServer: true });
@@ -1261,6 +1341,7 @@ describe("startRemoteProxy through an HTTPS host's tunnel", () => {
 		const unprefixed = (url = "") => (url.startsWith(`${prefix}/`) ? url.slice(prefix.length) : "");
 		secureUpstream = createSecureServer({ cert, key, allowHTTP1: true }, (req, res) => {
 			state.direct.push(`${req.httpVersion} ${req.url}`);
+			if (req.headers["x-ao-event-stream-compression"] === "1") state.compressedEvents.push(`direct ${req.url}`);
 			res.end(unprefixed(req.url) === "/api/v1/identity" ? identity : JSON.stringify({ proto: req.httpVersion }));
 		});
 		secureUpstream.on("upgrade", (req: IncomingMessage, socket, head) => {
@@ -1296,6 +1377,22 @@ describe("startRemoteProxy through an HTTPS host's tunnel", () => {
 		expect(body.proto).toBe("2.0");
 		expect(host.tunnels).toBe(0);
 		expect(host.direct.at(-1)).toBe("2.0 /api/v1/projects");
+	});
+
+	it("asks for a compressed change stream only inside the tunnel, past any intermediary", async () => {
+		const tunneled = await startSecureUpstream(true, "/ao");
+		proxy = await startRemoteProxy({ hostId: "h_workbox", label: "workbox", url: `https://127.0.0.1:${tunneled.port}/ao`, password: "pw" });
+		await (await fetch(`${proxy.base}/api/v1/events?after=latest`)).text();
+		await (await fetch(`${proxy.base}/api/v1/projects`)).text();
+		expect(tunneled.compressedEvents).toEqual(["tunnel /api/v1/events?after=latest"]);
+		await proxy.close();
+		await new Promise<void>((resolve) => secureUpstream?.close(() => resolve()));
+
+		const direct = await startSecureUpstream(false);
+		proxy = await startRemoteProxy({ hostId: "h_workbox", label: "workbox", url: `https://127.0.0.1:${direct.port}`, password: "pw" });
+		await (await fetch(`${proxy.base}/api/v1/events?after=latest`)).text();
+		expect(direct.direct.at(-1)).toBe("2.0 /api/v1/events?after=latest");
+		expect(direct.compressedEvents).toEqual([]);
 	});
 
 	it("keeps a host's path prefix to its reverse proxy and drops it inside the tunnel", async () => {
