@@ -36,6 +36,27 @@ func TestCanMergeAsAdminAsksGitHubForTheViewer(t *testing.T) {
 	}
 }
 
+func TestCanMergeAsAdminWithoutChecksAccess(t *testing.T) {
+	for _, allowed := range []bool{true, false} {
+		f := newFakeGH(t)
+		f.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, _ *http.Request) {
+			pr := map[string]any{"viewerCanMergeAsAdmin": allowed, "reviewDecision": "REVIEW_REQUIRED"}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{"repository": map[string]any{"pullRequest": pr}},
+				"errors": []any{map[string]any{
+					"type":    "FORBIDDEN",
+					"message": "Resource not accessible by personal access token",
+					"path":    []any{"repository", "pullRequest", "commits", "nodes", 0, "commit", "statusCheckRollup"},
+				}},
+			})
+		})
+		got, err := newProviderForTest(t, f).CanMergeAsAdmin(ctx(), queueTestRef())
+		if got != allowed || (allowed && err != nil) || (!allowed && !errors.Is(err, errGraphQL)) {
+			t.Fatalf("viewerCanMergeAsAdmin=%v: got %v, %v", allowed, got, err)
+		}
+	}
+}
+
 func TestCanMergeAsAdminReviewBypass(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

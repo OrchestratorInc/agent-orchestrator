@@ -29,16 +29,16 @@ func (p *Provider) CanMergeAsAdmin(ctx context.Context, ref ports.SCMPRRef) (boo
     }
   }
 }`, map[string]any{"owner": ref.Repo.Owner, "name": ref.Repo.Name, "number": ref.Number})
+	repo, _ := data["repository"].(map[string]any)
+	pr, _ := repo["pullRequest"].(map[string]any)
+	if pr["viewerCanMergeAsAdmin"] == true && (err == nil || errors.Is(err, errGraphQL)) {
+		return true, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	repo, _ := data["repository"].(map[string]any)
-	pr, _ := repo["pullRequest"].(map[string]any)
 	if pr == nil {
 		return false, errors.Errorf("%w: pull request %s#%d", ports.ErrSCMNotFound, repoFullName(ref.Repo), ref.Number)
-	}
-	if pr["viewerCanMergeAsAdmin"] == true {
-		return true, nil
 	}
 	if pr["viewerCanMergeAsAdmin"] != false || pr["reviewDecision"] != "REVIEW_REQUIRED" || statusRollup(pr)["state"] != "SUCCESS" {
 		return false, nil
