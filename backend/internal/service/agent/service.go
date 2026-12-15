@@ -880,22 +880,12 @@ func (s *Service) coalesceModelLoad(
 		s.modelCallMu.Unlock()
 		select {
 		case <-active.done:
-			// A refresh the load did not serve (no discovery, or a hidden failure) runs anew.
-			if mode == modelLoadRefresh && (!active.discovered || active.quieted) {
-				return s.coalesceModelLoad(ctx, agentID, projectID, modelLoadRefresh)
-			}
 			return active.catalog, active.err
 		case <-ctx.Done():
 			return ports.AgentModelCatalog{}, ctx.Err()
 		}
 	}
-	wallGeneration := time.Now().UTC().UnixNano()
-	if s.modelGeneration[key] < wallGeneration {
-		s.modelGeneration[key] = wallGeneration
-	} else {
-		s.modelGeneration[key]++
-	}
-	call := &modelCatalogCall{done: make(chan struct{}), refresh: make(chan struct{}), generation: s.modelGeneration[key]}
+	call := &modelCatalogCall{done: make(chan struct{}), refresh: make(chan struct{}), generation: s.nextModelGeneration(key)}
 	if mode == modelLoadRefresh {
 		close(call.refresh)
 	}
@@ -923,8 +913,6 @@ func (s *Service) coalesceModelLoad(
 			s.modelCallMu.Unlock()
 			return
 		}
-		loadCtx, cancel := context.WithTimeout(baseCtx, modelCatalogLoadBudget(agentID))
-		defer cancel()
 		select {
 		case <-call.refresh:
 			mode = modelLoadRefresh
@@ -943,11 +931,24 @@ func (s *Service) coalesceModelLoad(
 			return true
 		}
 		discovering := func() { call.discovered = true }
-		call.catalog, call.err = s.loadModels(loadCtx, agentID, projectID, mode, call.generation, allowQuiet, discovering)
-		s.modelCallMu.Lock()
-		delete(s.modelCalls, key)
-		close(call.done)
-		s.modelCallMu.Unlock()
+		for {
+			loadCtx, cancel := context.WithTimeout(baseCtx, modelCatalogLoadBudget(agentID))
+			call.catalog, call.err = s.loadModels(loadCtx, agentID, projectID, mode, call.generation, allowQuiet, discovering)
+			cancel()
+			s.modelCallMu.Lock()
+			// Serve a joined refresh this pass skipped here, independent of its waiter.
+			if mode != modelLoadRefresh && channelClosed(call.refresh) && (!call.discovered || call.quieted) {
+				mode = modelLoadRefresh
+				call.generation = s.nextModelGeneration(key)
+				call.discovered, call.quieted = false, false
+				s.modelCallMu.Unlock()
+				continue
+			}
+			delete(s.modelCalls, key)
+			close(call.done)
+			s.modelCallMu.Unlock()
+			return
+		}
 	}()
 
 	select {
@@ -955,6 +956,26 @@ func (s *Service) coalesceModelLoad(
 		return call.catalog, call.err
 	case <-ctx.Done():
 		return ports.AgentModelCatalog{}, ctx.Err()
+	}
+}
+
+// nextModelGeneration returns a new cache-write generation for key; hold modelCallMu.
+func (s *Service) nextModelGeneration(key string) int64 {
+	wallGeneration := time.Now().UTC().UnixNano()
+	if s.modelGeneration[key] < wallGeneration {
+		s.modelGeneration[key] = wallGeneration
+	} else {
+		s.modelGeneration[key]++
+	}
+	return s.modelGeneration[key]
+}
+
+func channelClosed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
 	}
 }
 

@@ -556,9 +556,9 @@ func TestRefreshJoiningAfterTheFailureWasHiddenStillReportsIt(t *testing.T) {
 	waitForJoinedRefresh(joinTimeout(t), t, svc)
 	close(cache.release)
 
-	// The automatic update itself stays quiet.
-	if quiet := <-background; quiet.RefreshError != "" || quiet.Warning != "" {
-		t.Fatalf("automatic update = %#v, want its failure hidden", quiet)
+	// The automatic caller shares the call, so it receives the refresh's result.
+	if shared := <-background; shared.RefreshError == "" {
+		t.Fatalf("automatic update = %#v, want the joined refresh's reported failure", shared)
 	}
 	got := <-refreshed
 	if got.err != nil {
@@ -635,8 +635,8 @@ func TestRefreshJoiningAnUpdateInRetryBackoffRunsDiscovery(t *testing.T) {
 	calls := discoverer.discoverCalls.Load()
 	close(cache.release)
 
-	if quiet := <-background; quiet.RefreshError != "" {
-		t.Fatalf("automatic update = %#v, want the backoff result unchanged", quiet)
+	if shared := <-background; shared.RefreshError == "" {
+		t.Fatalf("automatic update = %#v, want the joined refresh's reported failure", shared)
 	}
 	got := <-refreshed
 	if got.err != nil {
@@ -647,5 +647,60 @@ func TestRefreshJoiningAnUpdateInRetryBackoffRunsDiscovery(t *testing.T) {
 	}
 	if len(got.catalog.Models) != 1 || got.catalog.RefreshError == "" {
 		t.Fatalf("catalog = %#v, want the refresh to report the failure", got.catalog)
+	}
+}
+
+func TestJoinedRefreshRunsEvenAfterItsWaiterStops(t *testing.T) {
+	cache := &savePausingCache{fakeModelCache: &fakeModelCache{}}
+	discoverer := &binaryAwareDiscoverer{
+		fakeModelDiscoverer: successfulModelDiscoverer(),
+		binaryVersion:       "cursor-1",
+		configVersion:       "signed-in",
+	}
+	svc := newService([]agentregistry.HarnessAgent{harnessAgent("cursor", "Cursor", nil)}, cache, discoverer)
+	if _, err := svc.Models(context.Background(), "cursor", "", true); err != nil {
+		t.Fatal(err)
+	}
+
+	discoverer.binaryVersion = "cursor-2"
+	discoverer.err = errors.New("cursor model discovery timed out after 20s")
+	discoverer.catalog.Models = nil
+	paused := make(chan struct{})
+	cache.paused = paused
+	cache.release = make(chan struct{})
+	background := make(chan error, 1)
+	go func() {
+		_, err := svc.RevalidateModels(context.Background(), "cursor", "")
+		background <- err
+	}()
+	// The automatic update hid its failure and is saving it.
+	<-paused
+
+	// A Refresh joins, then its waiter stops (an HTTP deadline) before the
+	// automatic update finishes saving.
+	waiterCtx, stopWaiting := context.WithCancel(context.Background())
+	waiter := make(chan error, 1)
+	go func() {
+		_, err := svc.Models(waiterCtx, "cursor", "", true)
+		waiter <- err
+	}()
+	waitForJoinedRefresh(joinTimeout(t), t, svc)
+	stopWaiting()
+	if err := <-waiter; !errors.Is(err, context.Canceled) {
+		t.Fatalf("waiter error = %v, want it to stop waiting", err)
+	}
+	calls := discoverer.discoverCalls.Load()
+	close(cache.release)
+	if err := <-background; err != nil {
+		t.Fatal(err)
+	}
+
+	// The refresh still ran and saved its failure for pollers to read.
+	if discoverer.discoverCalls.Load() != calls+1 {
+		t.Fatalf("discovery calls = %d, want the joined refresh to run once", discoverer.discoverCalls.Load()-calls)
+	}
+	_, record := storedModelIDs(t, cache.fakeModelCache)
+	if record.RefreshError == "" {
+		t.Fatalf("stored record = %#v, want the refresh's failure saved", record)
 	}
 }
