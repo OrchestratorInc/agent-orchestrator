@@ -313,6 +313,11 @@ type WireSession = {
 	createdAt?: string;
 	updatedAt?: string;
 	lastEventAt?: string;
+	lastInteractionAt?: string | null;
+	lastUserMessageAt?: string | null;
+	replyAt?: string | null;
+	readAt?: string | null;
+	unread?: boolean;
 	previewUrl?: string;
 	isPinned?: boolean;
 	pinnedAt?: string | null;
@@ -405,6 +410,11 @@ function mapSession(s: WireSession): DashboardSession {
 		createdAt: s.createdAt ?? "",
 		lastActivityAt: activityLastAt(s.activity) ?? s.updatedAt ?? s.createdAt ?? "",
 		lastEventAt: s.lastEventAt || undefined,
+		lastInteractionAt: s.lastInteractionAt || null,
+		lastUserMessageAt: s.lastUserMessageAt || null,
+		replyAt: s.replyAt || null,
+		readAt: s.readAt || null,
+		...(typeof s.unread === "boolean" ? { unread: s.unread } : {}),
 		pr: prs[0] ?? null,
 		prs,
 		previewUrl: s.previewUrl ?? null,
