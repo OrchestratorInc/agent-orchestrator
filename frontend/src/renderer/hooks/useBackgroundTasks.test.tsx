@@ -87,6 +87,41 @@ describe("background task queries", () => {
 		}
 	});
 
+	it("counts the minute from the daemon's last sample, not from a read its copy answered", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		setEventsConnectionState("connected");
+		// Like the daemon: answers from one sample for 45 s and drops a task 30 s after it ended.
+		const ended = Date.now();
+		let sampled = ended;
+		getMock.mockImplementation(async () => {
+			if (Date.now() - sampled >= 45_000) sampled = Date.now();
+			const done = { id: "done", kind: "shell", state: "completed", endedAt: new Date(ended).toISOString() };
+			return { data: {
+				sessionId: "s", availability: "ready", watching: true, observedAt: new Date(sampled).toISOString(),
+				tasks: [{ id: "dev", kind: "shell", state: "running" }, ...(Date.now() - ended < 30_000 ? [done] : [])],
+			} };
+		});
+		function Consumer() {
+			return <span>{useBackgroundTasks("s", true).data ? "read" : "loading"}</span>;
+		}
+		const client = new QueryClient();
+		const view = render(<QueryClientProvider client={client}><Consumer /></QueryClientProvider>);
+		try {
+			await waitFor(() => expect(screen.getByText("read")).toBeVisible());
+			await vi.advanceTimersByTimeAsync(31_000);
+			expect(getMock).toHaveBeenCalledTimes(2);
+			expect(sampled).toBe(ended);
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(getMock).toHaveBeenCalledTimes(3);
+			expect(sampled).toBeGreaterThan(ended);
+		} finally {
+			view.unmount();
+			client.clear();
+			setEventsConnectionState("idle");
+			vi.useRealTimers();
+		}
+	});
+
 	it("rechecks a host that has no background task endpoint once a minute", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		getMock.mockResolvedValue({ error: { message: "not found" }, response: { status: 404 } });

@@ -52,7 +52,9 @@ export function useBackgroundTasks(sessionId: string, enabled: boolean, fast = f
 				&& (reading?.watching || reading?.availability === "unavailable")) {
 				const leaves = reading.tasks.flatMap((task) => task.state === "running" || task.state === "paused" || !task.endedAt
 					? [] : [Date.parse(task.endedAt) + finishedTaskShownMs]);
-				return Math.max(1_000, Math.min(safetyReadMs, ...leaves.map((at) => at - Date.now())));
+				// Counted from the daemon's sample: a read its copy answered must not postpone this one.
+				const sampledAt = reading.observedAt ? Date.parse(reading.observedAt) : query.state.dataUpdatedAt;
+				return Math.max(1_000, Math.min(sampledAt + safetyReadMs, ...leaves) - Date.now());
 			}
 			return fast ? 2_000 : 5_000;
 		},
