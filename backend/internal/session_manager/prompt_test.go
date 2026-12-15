@@ -244,7 +244,7 @@ func TestBuildSystemPrompt_WorkerRequiresDurableReports(t *testing.T) {
 		"with validation summarized. This does not end the session",
 		"When a decision or missing input blocks progress",
 		"`--artifact <absolute-path>` for finished files the user will open or keep",
-		"attach a diagnostic file without registering it",
+		"If the session already has a registered deliverable, you may attach a diagnostic file without registering it",
 		"takes only files in the session artifact directory",
 		"the `commands/report.md` guide",
 	} {

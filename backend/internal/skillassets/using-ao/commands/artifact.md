@@ -28,8 +28,8 @@ listed as one artifact.
 For cloud HTML, embed images, styles, scripts and other required assets in the
 HTML so the download works offline. Download saves only the selected file.
 
-A diagnostic file needed to explain an actionable failure may be attached
-without registration as described in [the report guide](report.md).
+Only sessions with a registered deliverable may store an unregistered
+diagnostic needed for a [failure attachment](report.md).
 Other working material goes in the system temp directory unless
 the user asked for it: frames and partial renders, drafts, downloaded inputs,
 caches, build output, logs, and the scripts that generate the deliverable. Do not

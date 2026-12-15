@@ -8058,7 +8058,9 @@ func TestSystemPrompt_OrchestratorGetsArtifactGuidance(t *testing.T) {
 		for _, want := range []string{
 			"## Session Artifacts", wantDir, "Run `ao artifact add <path>`",
 			"Use `--output artifact` only for a finished file the user will open or keep",
-			"Link the worker's original deliverable",
+			"register evidence only when the user explicitly requests it as a deliverable",
+			"Link the worker's original deliverable when it exists locally",
+			"name the cloud session and file",
 		} {
 			if !strings.Contains(sp, want) {
 				t.Fatalf("orchestrator prompt (chat=%v) missing %q:\n%s", chat, want, sp)

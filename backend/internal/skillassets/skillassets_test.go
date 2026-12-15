@@ -318,7 +318,7 @@ func TestEmbeddedReportGuidanceDistinguishesDeliverablesFromDiagnostics(t *testi
 	for _, want := range []string{
 		"working material, not deliverables",
 		"Register evidence only when the user requests it as a deliverable",
-		"needed to explain an actionable failure",
+		"needed to explain an actionable failure and the session already has a registered deliverable",
 		"attach it with `--artifact` without registering it",
 		"not external publishing authorization",
 		"In a chat session, an HTML file from the artifact directory that you attach with `--artifact` shows in the thread as a row naming it, not as the page itself",

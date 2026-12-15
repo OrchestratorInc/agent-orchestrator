@@ -8224,7 +8224,7 @@ func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
 	}
 	return "## Session Artifacts\n\n" +
 		"Write deliverables that are not part of a pull request to `" + dir + "`, never into the git workspace, even temporarily or under `docs/` or `notes/`. " +
-		"Keep the finished deliverable and its dependencies there. The only exception for working material is a diagnostic file needed for a failure attachment. " +
+		"Keep the finished deliverable and its dependencies there. Only a session with a registered deliverable may also store a diagnostic needed for a failure attachment. " +
 		"Other working material goes in the system temp directory unless the user asked for it: frames and partial renders, drafts, downloaded inputs, caches, build output, logs, and the scripts that generate the deliverable.\n\n" +
 		"Do not register plans, status notes or test evidence unless the user requests them as deliverables. " +
 		"Prefer one consolidated file for user review. Keep routine summaries, final answers, and validation results in chat." + inThread + "\n\n" +

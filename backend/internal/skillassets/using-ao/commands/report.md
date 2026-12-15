@@ -43,9 +43,11 @@ page in the thread, use `ao render`.
 Routine test logs, command output, scratch notes, and intermediate diagnostics
 are working material, not deliverables. Register evidence only when the
 user requests it as a deliverable. Otherwise, leave diagnostics unattached
-unless a file is needed to explain an actionable failure. In that case, place
-just that file in the session artifact directory and attach it with
-`--artifact` without registering it.
+unless a file is needed to explain an actionable failure and the session
+already has a registered deliverable. In that case, place just that file in
+the session artifact directory and attach it with `--artifact` without
+registering it. With no registered deliverable, keep diagnostics in temporary
+storage because the artifact list can otherwise show them by default.
 
 Saving a local artifact or attaching its reference to an Orchestrator report is not
 external publishing authorization. Publish externally only within the
