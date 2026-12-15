@@ -3341,7 +3341,7 @@ export function createBrowserViewHost(
         const stored = annotationSessionFor(entry);
         if (stored?.draft) {
           delete stored.draft;
-          pushAnnotationState(options, entry, stored);
+          if (entry === active) pushAnnotationState(options, entry, stored);
         }
         entry.annotationEnabled = false;
         if (input.theme) entry.annotationTheme = input.theme;
