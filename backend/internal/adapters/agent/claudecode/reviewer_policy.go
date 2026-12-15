@@ -106,6 +106,16 @@ func ReviewerReadCommandAllowed(command string) bool {
 	if !reviewerRTKReadCommand.MatchString(command) {
 		return false
 	}
+	if strings.HasPrefix(command, "rtk gh api ") {
+		// Keep the path under repos/<owner>/<repo>/: no dot-dot segment, plain or
+		// percent-encoded. (git ranges like a...b are not paths, so this is gh-only.)
+		path := strings.Fields(command)[3]
+		for _, seg := range strings.Split(path, "/") {
+			if seg == ".." || strings.Contains(strings.ToLower(seg), "%2e") {
+				return false
+			}
+		}
+	}
 	for _, tok := range strings.Fields(command) {
 		if strings.HasPrefix(tok, "-o") && !strings.HasPrefix(tok, "--") {
 			return false

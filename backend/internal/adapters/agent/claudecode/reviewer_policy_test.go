@@ -78,6 +78,10 @@ func TestReviewerReadCommandAllowed(t *testing.T) {
 		{"rtk git show --textconv abc", false},
 		{"rtk git show --text abc", false},
 		{"rtk git show --no-ext-diff --no-textconv abc", true},
+		{"rtk gh api repos/a/b/../../../user", false},
+		{"rtk gh api repos/a/b/../../../gists", false},
+		{"rtk gh api repos/a/b/%2e%2e/%2E%2e/user", false},
+		{"rtk gh api repos/a/b/compare/abc...def", true},
 		{"rtk rm -rf /", false},
 		{"rtk git diff\ntouch /tmp/x", false},
 	}
