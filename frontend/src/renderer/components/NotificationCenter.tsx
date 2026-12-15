@@ -900,6 +900,7 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 			<PopoverContent
 				{...PANEL_POSITION[placement]}
 				aria-label={t("notify.title")}
+				data-notifications-panel=""
 				data-telemetry-surface="notifications_panel"
 				className={cn("flex max-h-[calc(100dvh-5rem)] w-notification-width max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-(--radius-overlay) p-0 [&_button]:transition-none [&_a]:transition-none", placement === "footer" && "origin-bottom")}
 				sideOffset={6}
