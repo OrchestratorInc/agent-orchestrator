@@ -4,7 +4,7 @@ import { AccessibilityInfo, Alert, BackHandler, Platform, StyleSheet, Text, View
 import { isAppActive } from "../../lib/appStatePoll";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from "react-native-webview";
-import { getPreview, sendMessage } from "../../lib/api";
+import { ApiError, getPreview, sendMessage } from "../../lib/api";
 import { AppSymbol } from "../../lib/AppSymbol";
 import { authHeaders } from "../../lib/config";
 import { userFacingError } from "../../lib/connectionError";
@@ -78,6 +78,7 @@ function SessionPreviewContent() {
 	// back, and how far its load has come (1 once it is done).
 	const [webTitle, setWebTitle] = useState<string>();
 	const [webProgress, setWebProgress] = useState(1);
+	const [webPage, setWebPage] = useState<string>();
 	const webHistory = useRef(false);
 	const appURL = showingApp ? preview.url : undefined;
 	// The URL with the headers of the connection that answered it, kept as one
@@ -96,10 +97,12 @@ function SessionPreviewContent() {
 	useEffect(() => {
 		setWebTitle(undefined);
 		setWebProgress(1);
+		setWebPage(undefined);
 		webHistory.current = false;
 	}, [appURL]);
 	const onWebNavigation = useCallback((event: WebViewNavigation) => {
 		webHistory.current = event.canGoBack;
+		if (event.url) setWebPage(event.url);
 		// Android reports the address as the title until the page names itself.
 		setWebTitle(event.title && event.title !== event.url ? event.title : undefined);
 	}, []);
@@ -159,11 +162,12 @@ function SessionPreviewContent() {
 		accentForeground: t.onAccent,
 	}), [t]);
 	const showsSendButton = !composing && queuedComments.length > 0;
-	const marks = useMemo(() => previewCommentMarks(queuedComments), [queuedComments]);
+	const shownPage = webPage ?? appURL;
+	const marks = useMemo(() => previewCommentMarks(queuedComments, commentMode ? shownPage : undefined), [commentMode, queuedComments, shownPage]);
 	// Android may skip the before-content script on a page; installing again is a no-op.
 	const syncOverlay = useCallback(() => {
-		web.current?.injectJavaScript(overlayScript + annotateSyncScript({ enabled: commentMode, theme: overlayTheme, marks }));
-	}, [commentMode, marks, overlayScript, overlayTheme]);
+		web.current?.injectJavaScript(overlayScript + annotateSyncScript({ enabled: commentMode, theme: overlayTheme, marks }, shownPage));
+	}, [commentMode, marks, overlayScript, overlayTheme, shownPage]);
 	useEffect(syncOverlay, [syncOverlay]);
 	const toggleCommenting = useCallback(() => {
 		haptics.select();
@@ -191,7 +195,7 @@ function SessionPreviewContent() {
 				setComposing(message.open);
 				return;
 			case "add":
-				addPreviewComment(commentsKey, message.context, message.body);
+				addPreviewComment(commentsKey, message.context, message.body, (page) => agentPageURL(page, shownPreview.current));
 				haptics.success();
 				return;
 			case "update":
@@ -214,19 +218,38 @@ function SessionPreviewContent() {
 		setCommentBusy(true);
 		setCommenting(false);
 		setComposing(false);
+		let sent = 0;
 		try {
 			if (!target) throw new AoError("PREVIEW_COMMENT_OFFLINE", "Not connected to this machine.");
-			const page = shownPreview.current;
-			for (const { message, comments } of previewCommentMessages(pending, (viewed) => agentPageURL(viewed, page))) {
-				await sendMessage(target, sessionID, message, { userAuthored: true });
+			const { messages, tooLong } = previewCommentMessages(pending);
+			for (const { message, comments } of messages) {
+				try {
+					await sendMessage(target, sessionID, message, { userAuthored: true });
+				} catch (cause) {
+					// Written to the agent but not confirmed: sending it again would write it twice.
+					if (!(cause instanceof ApiError && cause.code === "SESSION_DELIVERY_UNCONFIRMED")) throw cause;
+					removeSentPreviewComments(commentsKey, comments);
+					haptics.error();
+					Alert.alert("Check the session", "Your comments reached the agent, but it didn't confirm it started on them. Look in the session before writing them again.");
+					return;
+				}
 				removeSentPreviewComments(commentsKey, comments);
+				sent += comments.length;
+			}
+			if (tooLong.length) {
+				haptics.error();
+				setCommenting(wasCommenting);
+				const one = tooLong.length === 1;
+				Alert.alert(one ? "A comment is too long to send" : `${tooLong.length} comments are too long to send`, `With this page's details, ${one ? "it goes" : "they go"} over the limit for one message. Shorten ${one ? "it" : "them"} and send again.`);
+				return;
 			}
 			haptics.success();
 			setCommentNotice("Sent. The agent's reply appears in the session.");
 		} catch (cause) {
 			haptics.error();
 			setCommenting(wasCommenting);
-			Alert.alert("Couldn't send the comments", userFacingError(cause, "Your comments are still here. Try again."));
+			if (sent) Alert.alert(`Sent ${sent} of ${pending.length} comments`, `${userFacingError(cause)}\n\nThe rest are still here.`);
+			else Alert.alert("Couldn't send the comments", userFacingError(cause, "Your comments are still here. Try again."));
 		} finally {
 			setCommentBusy(false);
 		}
@@ -236,7 +259,7 @@ function SessionPreviewContent() {
 		const pending = previewComments(commentsKey);
 		if (!pending.length || commentBusy) return;
 		const noun = pending.length === 1 ? "comment" : "comments";
-		const summary = previewCommentSummary(pending, (url) => agentPageURL(url, shownPreview.current));
+		const summary = previewCommentSummary(pending);
 		Alert.alert(`Send ${pending.length} ${noun} to the agent?`, summary, [
 			{ text: "Cancel", style: "cancel" },
 			{ text: "Discard", style: "destructive", onPress: () => removeSentPreviewComments(commentsKey, pending) },

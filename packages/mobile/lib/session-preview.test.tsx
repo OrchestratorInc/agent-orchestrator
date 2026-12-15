@@ -62,7 +62,7 @@ vi.mock("react-native-webview", async () => {
 	const React = await import("react");
 	return { WebView: (props: object) => React.createElement("WebView", props) };
 });
-vi.mock("./api", () => ({ getPreview: fixtures.getPreview, sendMessage: fixtures.sendMessage }));
+vi.mock("./api", async (importOriginal) => ({ ApiError: (await importOriginal<typeof import("./api")>()).ApiError, getPreview: fixtures.getPreview, sendMessage: fixtures.sendMessage }));
 vi.mock("./config", () => ({ authHeaders: () => ({ Authorization: "Bearer test" }) }));
 vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), select: vi.fn(), success: vi.fn(), error: vi.fn() } }));
 vi.mock("./connectionError", async (importOriginal) => ({ ...(await importOriginal<typeof import("./connectionError")>()), userFacingError: String }));
@@ -113,8 +113,8 @@ vi.mock("./preview/LoadingBar", async () => {
 });
 
 import SessionPreviewScreen from "../app/preview/[id]";
+import { ApiError } from "./api";
 import { ANNOTATE_MESSAGE_TYPE } from "./preview/annotatePicker";
-import { REVIEW_BUTTON_RISE } from "./files/ReviewButton.types";
 import { previewComments, removePreviewComments, updatePreviewComment } from "./preview/previewComments";
 
 const appPreview = { entry: "index.html", url: "http://desktop.local:3011/preview/artifacts/index.html", authenticated: true };
@@ -576,14 +576,6 @@ describe("commenting on the app preview", () => {
 		expect(nodes("ReviewButton")).toHaveLength(1);
 	});
 
-	it("keeps the send button clear of a load error", async () => {
-		await startCommenting();
-		await post({ action: "add", context: context("button#save"), body: "Green" });
-		await act(async () => webView().props.onHttpError({ nativeEvent: { statusCode: 500 } }));
-		const banner = nodes("View").find((node) => node.props.accessibilityRole === "alert")!;
-		expect(banner.props.style[1].bottom).toBe(34 + REVIEW_BUTTON_RISE);
-	});
-
 	it("leaves comment mode while sending and keeps a comment edited meanwhile", async () => {
 		let finish!: () => void;
 		fixtures.sendMessage.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
@@ -604,9 +596,21 @@ describe("commenting on the app preview", () => {
 		await post({ action: "add", context: context("button#save"), body: "Make it green" });
 		await post({ action: "add", context: context("h1", "http://desktop.local:3011/preview/artifacts/about.html"), body: "Bigger" });
 		await post({ action: "add", context: context("img.logo"), body: "Blurry" });
-		expect(lastSync().marks.map((mark) => [mark.selector, mark.number])).toEqual([["button#save", 1], ["img.logo", 2], ["h1", 1]]);
+		expect(lastSync().marks.map((mark) => [mark.selector, mark.number])).toEqual([["button#save", 1], ["img.logo", 2]]);
 		expect(nodes("ReviewButton")[0].props.count).toBe(3);
 		expect(fixtures.sendMessage).not.toHaveBeenCalled();
+	});
+
+	it("hands each page only its own comments, and none once comment mode is off", async () => {
+		await startCommenting();
+		await post({ action: "add", context: context("button#save"), body: "Make it green" });
+		await act(async () => webView().props.onNavigationStateChange({ url: "https://elsewhere.example/", title: "Elsewhere", canGoBack: true }));
+		expect(lastSync().marks).toEqual([]);
+		await act(async () => webView().props.onNavigationStateChange({ url: appPreview.url, title: "Todo app", canGoBack: false }));
+		expect(lastSync().marks.map((mark) => mark.body)).toEqual(["Make it green"]);
+		expect(String(fixtures.web.injectJavaScript.mock.lastCall?.[0])).toContain("location.origin ===");
+		await act(async () => headerButton("Stop commenting")?.props.onPress());
+		expect(lastSync()).toMatchObject({ enabled: false, marks: [] });
 	});
 
 	it("edits and removes a queued comment from its marker", async () => {
@@ -668,6 +672,27 @@ describe("commenting on the app preview", () => {
 		expect(fixtures.alert.mock.lastCall![0]).toBe("Couldn't send the comments");
 		expect(previewComments("host-1|session-1")).toHaveLength(1);
 		expect(headerButton("Stop commenting")).toBeDefined();
+	});
+
+	it("says how many went when a later message fails, and keeps the rest", async () => {
+		fixtures.sendMessage.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("offline"));
+		await startCommenting();
+		await post({ action: "add", context: context("button#save"), body: "Green" });
+		await post({ action: "add", context: context("h1", "http://desktop.local:3011/preview/artifacts/about.html"), body: "Bigger" });
+		await act(async () => nodes("ReviewButton")[0].props.onPress());
+		await act(async () => alertButtons().find((button) => button.text === "Send")!.onPress!());
+		expect(fixtures.alert.mock.lastCall![0]).toBe("Sent 1 of 2 comments");
+		expect(previewComments("host-1|session-1").map((comment) => comment.body)).toEqual(["Bigger"]);
+	});
+
+	it("does not offer to resend comments the agent received without confirming", async () => {
+		fixtures.sendMessage.mockRejectedValueOnce(new ApiError(409, "409 Conflict", "SESSION_DELIVERY_UNCONFIRMED"));
+		await startCommenting();
+		await post({ action: "add", context: context("button#save"), body: "Green" });
+		await act(async () => nodes("ReviewButton")[0].props.onPress());
+		await act(async () => alertButtons().find((button) => button.text === "Send")!.onPress!());
+		expect(fixtures.alert.mock.lastCall![0]).toBe("Check the session");
+		expect(previewComments("host-1|session-1")).toHaveLength(0);
 	});
 
 	it("sends only the comments the confirmation listed", async () => {

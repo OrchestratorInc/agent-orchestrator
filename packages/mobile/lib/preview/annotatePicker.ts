@@ -115,19 +115,15 @@ export function annotateOverlayScript(token: string): string {
 			computedStyle: computed
 		};
 	}
-	function frameAt(el, x, y) {
-		var frames = el.querySelectorAll("iframe, embed, object");
-		for (var i = frames.length - 1; i >= 0; i--) {
-			var r = frames[i].getBoundingClientRect();
-			if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return frames[i];
-		}
-		return null;
+	function hitAt(x, y) {
+		var sheet = shield && shield.sheet;
+		if (sheet) sheet.disabled = true;
+		try { return document.elementFromPoint(x, y); } finally { if (sheet) sheet.disabled = false; }
 	}
 	function targetAt(x, y) {
-		var el = document.elementFromPoint(x, y);
+		var el = hitAt(x, y);
 		if (!el || el === host) return null;
-		var frame = frameAt(el, x, y);
-		if (frame) return frame;
+		if (/^(IFRAME|EMBED|OBJECT)$/.test(el.tagName)) return el;
 		var picked = (el.closest && (el.closest("button, a, input, textarea, select, [role], img, svg, video, picture, canvas") || (el.closest(".markdown-body") ? el.closest("${MARKDOWN_TARGETS}") : null) || el.closest("[data-testid], [id], [class]"))) || el;
 		return picked === document.documentElement || picked === document.body ? null : picked;
 	}
@@ -164,6 +160,7 @@ export function annotateOverlayScript(token: string): string {
 		".marker{position:fixed;width:22px;height:22px;box-sizing:border-box;border:2px solid var(--bg);border-radius:50%;background:#74b98a;color:#101512;padding:0;display:flex;align-items:center;justify-content:center;font:600 11px/1 system-ui,-apple-system,sans-serif;font-variant-numeric:tabular-nums;pointer-events:auto;box-shadow:0 2px 8px rgba(0,0,0,.28);cursor:pointer}" +
 		".marker::after{content:'';position:absolute;inset:-11px}" +
 		".marker.orphan{background:var(--bg);color:var(--fg);border:1.5px dashed #74b98a}" +
+		".composer.over{border-color:#e5484d}" +
 		".composer{position:fixed;box-sizing:border-box;border:1px solid var(--border);border-radius:16px;background:var(--bg);color:var(--fg);box-shadow:0 8px 28px rgba(0,0,0,.32);pointer-events:auto;padding:var(--pad) 10px;transition:opacity .15s ease-out}" +
 		".row{display:flex;min-width:0;align-items:flex-start;gap:var(--gap)}" +
 		".note{display:block;box-sizing:border-box;min-width:0;flex:1;resize:none;border:0;background:transparent;color:var(--fg);caret-color:var(--fg);margin:0;padding:6px 0 0;height:" + CONTROL + "px;min-height:" + CONTROL + "px;font:400 16px/20px system-ui,-apple-system,sans-serif;outline:none;overflow-y:hidden;-webkit-appearance:none}" +
@@ -249,12 +246,12 @@ export function annotateOverlayScript(token: string): string {
 		});
 		placeComposer();
 	}
-	// Where a comment whose element is gone sits: in a row along the top of the view.
 	function orphanAnchor(index) {
 		return {
 			isConnected: false,
 			getBoundingClientRect: function () {
-				var d = shift(), left = GUTTER + index * 28 - d.x, top = visible().top + GUTTER - d.y;
+				var view = visible(), perRow = Math.max(1, Math.floor((view.width - GUTTER * 2 + 6) / 28));
+				var d = shift(), left = GUTTER + (index % perRow) * 28 - d.x, top = view.top + GUTTER + Math.floor(index / perRow) * 28 - d.y;
 				return { left: left, top: top, right: left + 22, bottom: top + 22, width: 22, height: 22 };
 			}
 		};
@@ -287,9 +284,11 @@ export function annotateOverlayScript(token: string): string {
 			"<button type='submit' class='add' aria-label='" + (mark ? "Save comment" : "Add comment") + "'>" + ARROW + "</button></div></form>";
 		var form = mount.querySelector("form"), note = form.querySelector(".note"), add = form.querySelector(".add");
 		note.value = mark ? mark.body : "";
+		var fits = function () { return utf8Length(note.value) <= ${MAX_BODY}; };
 		var sync = function () {
-			while (utf8Length(note.value) > ${MAX_BODY}) note.value = note.value.slice(0, -1);
-			add.disabled = !note.value.trim() && !mark;
+			form.classList.toggle("over", !fits());
+			note.setAttribute("aria-invalid", String(!fits()));
+			add.disabled = !fits() || (!note.value.trim() && !mark);
 			note.style.height = "0px";
 			note.style.height = Math.min(Math.max(note.scrollHeight, ${32}), 160) + "px";
 			placeComposer();
@@ -300,10 +299,10 @@ export function annotateOverlayScript(token: string): string {
 		note.addEventListener("input", sync);
 		note.addEventListener("keydown", function (event) {
 			event.stopPropagation();
-			if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); save(note.value); }
+			if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (fits()) save(note.value); }
 			else if (event.key === "Escape") { event.preventDefault(); closeComposer(); }
 		});
-		form.addEventListener("submit", function (event) { event.preventDefault(); save(note.value); });
+		form.addEventListener("submit", function (event) { event.preventDefault(); if (fits()) save(note.value); });
 		sync();
 		post("composing", { open: true });
 		note.focus();
@@ -397,8 +396,18 @@ export function annotateOverlayScript(token: string): string {
 true;`;
 }
 
-export function annotateSyncScript(state: AnnotateState): string {
-	return `window.__aoAnnotate && window.__aoAnnotate.sync(${JSON.stringify(state)}); true;`;
+// Marks go only to the document they were made on, checked when the script runs.
+export function annotateSyncScript(state: AnnotateState, shownURL?: string): string {
+	const call = (next: AnnotateState) => `window.__aoAnnotate && window.__aoAnnotate.sync(${JSON.stringify(next)}); true;`;
+	if (!state.marks.length) return call(state);
+	let shown: URL;
+	try {
+		shown = new URL(shownURL ?? "");
+	} catch {
+		return call({ ...state, marks: [] });
+	}
+	const same = [["origin", shown.origin], ["pathname", shown.pathname], ["search", shown.search]].map(([key, value]) => `location.${key} === ${JSON.stringify(value)}`).join(" && ");
+	return `if (${same}) ${call(state)}`;
 }
 
 export function parseAnnotateMessage(data: string, token: string): AnnotateAction | null {

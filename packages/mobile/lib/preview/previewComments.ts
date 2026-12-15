@@ -13,6 +13,7 @@ export type PreviewComment = {
 	id: string;
 	context: BrowserAnnotationContext;
 	body: string;
+	pageURL: string;
 	createdAt: string;
 };
 
@@ -31,9 +32,16 @@ export function previewComments(key: string): readonly PreviewComment[] {
 	return queues.get(key) ?? EMPTY;
 }
 
-export function addPreviewComment(key: string, context: BrowserAnnotationContext, body: string, now = new Date()): PreviewComment {
+// The agent's address for the page is fixed when the comment is made: the preview may move before it is sent.
+export function addPreviewComment(
+	key: string,
+	context: BrowserAnnotationContext,
+	body: string,
+	agentURL: (page: string) => string = (page) => page,
+	now = new Date(),
+): PreviewComment {
 	nextId += 1;
-	const comment: PreviewComment = { id: `preview-${now.getTime()}-${nextId}`, context, body, createdAt: now.toISOString() };
+	const comment: PreviewComment = { id: `preview-${now.getTime()}-${nextId}`, context, body, pageURL: agentURL(pageOf(context.url)), createdAt: now.toISOString() };
 	emit(key, [...previewComments(key), comment]);
 	return comment;
 }
@@ -71,10 +79,10 @@ function pageOf(url: string): string {
 	return hash < 0 || /^#!?\//.test(url.slice(hash)) ? url : url.slice(0, hash);
 }
 
-function byPage(comments: readonly PreviewComment[]): Map<string, PreviewComment[]> {
+function byPage(comments: readonly PreviewComment[], pageOfComment: (comment: PreviewComment) => string): Map<string, PreviewComment[]> {
 	const pages = new Map<string, PreviewComment[]>();
 	for (const comment of comments) {
-		const page = pageOf(comment.context.url);
+		const page = pageOfComment(comment);
 		const onPage = pages.get(page);
 		if (onPage) onPage.push(comment);
 		else pages.set(page, [comment]);
@@ -82,14 +90,17 @@ function byPage(comments: readonly PreviewComment[]): Map<string, PreviewComment
 	return pages;
 }
 
-export function previewCommentMarks(comments: readonly PreviewComment[]): AnnotateMark[] {
-	return [...byPage(comments).values()].flatMap((onPage) => onPage.map((comment, index) => ({
+// Only the shown page's marks: a page must not receive comments made on another.
+export function previewCommentMarks(comments: readonly PreviewComment[], shownURL: string | undefined): AnnotateMark[] {
+	if (!shownURL) return [];
+	const onPage = byPage(comments, (comment) => pageOf(comment.context.url)).get(pageOf(shownURL)) ?? [];
+	return onPage.map((comment, index) => ({
 		id: comment.id,
 		number: index + 1,
 		url: comment.context.url,
 		selector: comment.context.selector,
 		body: comment.body,
-	})));
+	}));
 }
 
 export function previewCommentLabel(context: BrowserAnnotationContext): string {
@@ -100,13 +111,13 @@ export function previewCommentLabel(context: BrowserAnnotationContext): string {
 }
 
 // Numbered as the markers are; pages are named only when there is more than one.
-export function previewCommentSummary(comments: readonly PreviewComment[], pageName: (url: string) => string = (url) => url): string {
-	const pages = [...byPage(comments)].map(([url, onPage]) => ({ url, onPage, title: onPage.find((comment) => comment.context.title)?.context.title }));
+export function previewCommentSummary(comments: readonly PreviewComment[]): string {
+	const pages = [...byPage(comments, agentPage)].map(([url, onPage]) => ({ url, onPage, title: onPage.find((comment) => comment.context.title)?.context.title }));
 	const shared = (title: string) => pages.filter((page) => page.title === title).length > 1;
 	return pages.map(({ url, onPage, title }) => {
 		const lines = onPage.map((comment, index) => `${index + 1}. ${previewCommentLabel(comment.context)}: ${comment.body}`);
 		if (pages.length === 1) return lines.join("\n");
-		return [title && !shared(title) ? title : pageName(url), ...lines].join("\n");
+		return [title && !shared(title) ? title : url, ...lines].join("\n");
 	}).join("\n\n");
 }
 
@@ -147,16 +158,21 @@ export function agentPageURL(viewed: string, preview: PreviewPageSource | null |
 	}
 }
 
+const agentPage = (comment: PreviewComment) => comment.pageURL;
+
+export type PreviewCommentMessages = {
+	messages: Array<{ message: string; comments: PreviewComment[] }>;
+	tooLong: PreviewComment[];
+};
+
 // One page per message (the format names one), split so the length limit never cuts a comment.
-export function previewCommentMessages(
-	comments: readonly PreviewComment[],
-	pageURL: (viewed: string) => string = (viewed) => viewed,
-): Array<{ message: string; comments: PreviewComment[] }> {
-	return [...byPage(comments)].flatMap(([url, onPage]) => {
+export function previewCommentMessages(comments: readonly PreviewComment[]): PreviewCommentMessages {
+	const tooLong: PreviewComment[] = [];
+	const messages = [...byPage(comments, agentPage)].flatMap(([url, onPage]) => {
 		const title = onPage.find((comment) => comment.context.title)?.context.title;
 		const numbered = onPage.map((comment, index) => ({ comment, number: index + 1, context: comment.context, body: comment.body }));
 		const payload = (batch: typeof numbered) => {
-			const session = createBrowserAnnotationSession(pageURL(url), title);
+			const session = createBrowserAnnotationSession(url, title);
 			session.annotations = batch.map(({ comment, number, context, body }): BrowserSavedAnnotation => ({
 				id: comment.id,
 				number,
@@ -172,18 +188,24 @@ export function previewCommentMessages(
 		const batches: Array<typeof numbered> = [];
 		for (const entry of numbered) {
 			const last = batches.at(-1);
-			if (last && browserAnnotationMessageFits(payload([...last, entry]))) last.push(entry);
-			else batches.push([shrinkToFit(entry, (alone) => browserAnnotationMessageFits(payload([alone])))]);
+			if (last && browserAnnotationMessageFits(payload([...last, entry]))) {
+				last.push(entry);
+				continue;
+			}
+			const alone = withoutElementText(entry, (candidate) => browserAnnotationMessageFits(payload([candidate])));
+			if (alone) batches.push([alone]);
+			else tooLong.push(entry.comment);
 		}
 		return batches.map((batch) => ({
 			message: formatBrowserAnnotationMessage(payload(batch)),
 			comments: batch.map(({ comment }) => comment),
 		}));
 	});
+	return { messages, tooLong };
 }
 
-// A comment too large to go alone gives up its element's text before its own words.
-function shrinkToFit<T extends { context: BrowserAnnotationContext; body: string }>(entry: T, fits: (entry: T) => boolean): T {
+// The element's text gives way so a comment can go alone; the comment itself is never cut.
+function withoutElementText<T extends { context: BrowserAnnotationContext }>(entry: T, fits: (entry: T) => boolean): T | null {
 	let next = entry;
 	for (const field of ["selectedText", "visibleText", "ariaLabel"] as const) {
 		while (!fits(next) && next.context[field]) {
@@ -191,6 +213,5 @@ function shrinkToFit<T extends { context: BrowserAnnotationContext; body: string
 			next = { ...next, context: { ...next.context, [field]: value.length > 8 ? value.slice(0, Math.floor(value.length / 2)) : undefined } };
 		}
 	}
-	while (!fits(next) && next.body.length > 1) next = { ...next, body: next.body.slice(0, Math.floor(next.body.length * 0.9)) };
-	return next;
+	return fits(next) ? next : null;
 }
