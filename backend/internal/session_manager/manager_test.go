@@ -8057,7 +8057,7 @@ func TestSystemPrompt_OrchestratorGetsArtifactGuidance(t *testing.T) {
 		wantDir := filepath.ToSlash(filepath.Join(m.dataDir, "artifacts", "mer-orchestrator-2"))
 		for _, want := range []string{
 			"## Session Artifacts", wantDir, "Run `ao artifact add <path>`",
-			"When delegating a finished file the user will open or keep outside a PR, spawn the worker with `--output artifact`. Otherwise omit the flag.",
+			"When the only deliverables are finished files the user will open or keep outside a PR or MR, spawn the worker with `--output artifact`. Otherwise omit the flag. For a PR or MR plus a separate file, have the ordinary worker register the file separately.",
 			"register evidence only when the user explicitly requests it as a deliverable",
 			"Link the worker's original deliverable when it exists locally",
 			"name the cloud session and file",
