@@ -14,7 +14,7 @@ import { useProviderConnections } from "../hooks/useProviderConnections";
 import { cloudProjectsQueryKey } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { cloudAgentInfos } from "../lib/cloud-agents";
-import { CloudCpError, type CloudCpProject } from "../lib/cloud-cp";
+import { CloudCpError, type CloudCpGitHubInstallation, type CloudCpProject } from "../lib/cloud-cp";
 import { describeCloudError } from "../lib/cloud-error-copy";
 import { CloudErrorDetails } from "./CloudErrorDetails";
 import { projectSandboxProvider, startsInPlace, type ResolvedCloudOffering } from "../lib/cloud-offering";
@@ -226,16 +226,13 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 	const appRepositorySyncFailed = activeInstallations.some(
 		(installation) => installation.syncStatus === "retry" || installation.syncStatus === "failed",
 	);
-	// Connections whose repositories wait on the person authorizing GitHub
-	// again: the control plane revoked them when the authorization ended, and
-	// the connect flow opens GitHub's authorization page instead of the install.
+	// Connections waiting on the person to authorize GitHub again (connect then opens GitHub's authorization page).
 	const installationsAwaitingAuthorization = activeInstallations.filter(
 		(installation) => installation.userAuthorizationRequired === true,
 	);
 	const authorizationRequired = installationsAwaitingAuthorization.length > 0;
 	const authorizationAccounts = installationsAwaitingAuthorization.map((installation) => installation.accountLogin).join(", ");
-	// A connection whose authorization returns gets its repositories back, so
-	// it counts as a change that refetches them.
+	// The flag clearing brings repositories back, so it refetches them too.
 	const readyInstallationKey = activeInstallations
 		.filter((installation) => installation.syncStatus === "ready")
 		.map((installation) => (installation.userAuthorizationRequired === true ? `${installation.id}!` : installation.id))
@@ -250,6 +247,10 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 	// GitHub is connected but grants no repositories yet: same next step as a
 	// fresh start, so show the same "Connect repository" card.
 	const noRepositoriesShared = appConnected && allActiveInstallationsReady && repositories.isSuccess && repositories.data.length === 0;
+	// Authorization is needed and there is nothing to pick from (no ready connection, or no repository):
+	// the connect card is then the only place to authorize, so screens show it.
+	const authorizationBlocksPicker =
+		authorizationRequired && (!appRepositoriesReady || (repositories.isSuccess && repositories.data.length === 0));
 
 	const connect = async () => {
 		if (busy) return;
@@ -267,17 +268,23 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 			const previousUpdatedAtByID = new Map(
 				installationsBeforeConnect.map((installation) => [installation.id, installation.updatedAt]),
 			);
-			// Connections waiting on the person's GitHub authorization: the control
-			// plane then opens GitHub's authorization page, and the flow is done once
-			// they authorized again. updatedAt alone would not tell: a background
-			// re-sync moves it too.
-			const awaitingAuthorization = new Set(
-				installationsBeforeConnect
-					.filter((installation) => installation.status === "active" && installation.userAuthorizationRequired === true)
-					.map((installation) => installation.id),
-			);
-			setAuthorizing(awaitingAuthorization.size > 0);
+			// When a connection waits on the person's authorization, connect opens GitHub's authorization page and
+			// the flow ends when that flag clears; updatedAt alone would not tell, as a background re-sync moves it.
+			const awaitingAuthorization = new Set<string>();
+			const noteAwaitingAuthorization = (installations: CloudCpGitHubInstallation[]) => {
+				for (const installation of installations) {
+					if (installation.status === "active" && installation.userAuthorizationRequired === true) {
+						awaitingAuthorization.add(installation.id);
+					}
+				}
+				setAuthorizing(awaitingAuthorization.size > 0);
+			};
+			noteAwaitingAuthorization(installationsBeforeConnect);
 			const { installationUrl } = await client.startGitHubInstallation(org.id, { signal: abort.signal });
+			if (awaitingAuthorization.size === 0) {
+				// A connection may have lost its authorization since the read above; connect then chose authorization.
+				noteAwaitingAuthorization((await client.listGitHubInstallations(org.id, { signal: abort.signal })).installations);
+			}
 			await aoBridge.app.openExternal(installationUrl);
 			// Poll for the installation the CP records once the user finishes in the
 			// browser. Bounded so a browser left open does not spin forever.
@@ -285,15 +292,6 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 			let connectedInstallation;
 			for (;;) {
 				await sleepWithAbort(2500, abort.signal);
-				const { installations } = await client.listGitHubInstallations(org.id, { signal: abort.signal });
-				connectedInstallation = installations.find(
-					(installation) =>
-						installation.status === "active" &&
-						(awaitingAuthorization.size > 0
-							? awaitingAuthorization.has(installation.id) && installation.userAuthorizationRequired !== true
-							: previousUpdatedAtByID.get(installation.id) !== installation.updatedAt),
-				);
-				if (connectedInstallation !== undefined) break;
 				if (Date.now() > deadline) {
 					setError(
 						t("createProject.githubConnectTimeout", {
@@ -302,6 +300,22 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 					);
 					return;
 				}
+				let installations: CloudCpGitHubInstallation[];
+				try {
+					({ installations } = await client.listGitHubInstallations(org.id, { signal: abort.signal }));
+				} catch (err) {
+					// A read that fails says nothing about the browser flow: keep waiting (a lapsed session still stops it).
+					if (abort.signal.aborted || (err instanceof CloudCpError && err.status === 401)) throw err;
+					continue;
+				}
+				connectedInstallation = installations.find(
+					(installation) =>
+						installation.status === "active" &&
+						(awaitingAuthorization.size > 0
+							? awaitingAuthorization.has(installation.id) && installation.userAuthorizationRequired !== true
+							: previousUpdatedAtByID.get(installation.id) !== installation.updatedAt),
+				);
+				if (connectedInstallation !== undefined) break;
 			}
 			// Always sync before reading repositories. A new installation's grants
 			// may still be syncing, and an existing installation that just gained
@@ -382,6 +396,8 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 		authorizationAccounts,
 		/** The running connect flow is GitHub's authorization page. */
 		authorizing,
+		/** Authorization is needed with nothing to pick from: show the connect card. */
+		authorizationBlocksPicker,
 		repositories,
 		busy,
 		error,
@@ -434,8 +450,11 @@ export function CloudGitHubConnectCard({ connection, disabled }: { connection: C
 	);
 }
 
-/** While GitHub is open in the browser, a way out; then the repositories' sync state and errors. */
-export function CloudGitHubConnectionStatus({ connection }: { connection: CloudGitHubAppConnection }) {
+/**
+ * While GitHub is open in the browser, a way out; then the repositories' sync state and errors. With `cardShown`,
+ * the connect card on the same screen already says what to do, so this keeps only Cancel and the errors.
+ */
+export function CloudGitHubConnectionStatus({ connection, cardShown = false }: { connection: CloudGitHubAppConnection; cardShown?: boolean }) {
 	const { t } = useTranslation();
 	const { appConnected, appRepositoriesReady, allActiveInstallationsReady, appRepositorySyncFailed, noRepositoriesShared, authorizationRequired, authorizationAccounts, authorizing, repositories, busy, error, errorDetail } = connection;
 	return (
@@ -443,11 +462,13 @@ export function CloudGitHubConnectionStatus({ connection }: { connection: CloudG
 			{busy ? (
 				<div className="flex items-center justify-between gap-3 text-label leading-5 text-muted-foreground">
 					<span>
-						{authorizing
-							? t("createProject.githubAuthorizeInBrowser", { defaultValue: "Authorize GitHub in the browser, then return here." })
-							: appConnected
-								? t("createProject.githubCompleteInBrowser", { defaultValue: "Install the app on your repositories in the browser, then return here." })
-								: null}
+						{cardShown
+							? null
+							: authorizing
+								? t("createProject.githubAuthorizeInBrowser", { defaultValue: "Authorize GitHub in the browser, then return here." })
+								: appConnected
+									? t("createProject.githubCompleteInBrowser", { defaultValue: "Install the app on your repositories in the browser, then return here." })
+									: null}
 					</span>
 					<Button
 						type="button"
@@ -461,9 +482,7 @@ export function CloudGitHubConnectionStatus({ connection }: { connection: CloudG
 				</div>
 			) : null}
 
-			{/* The picker shows the other connections' repositories: say why these
-			    are missing. With none at all, the connect card says it instead. */}
-			{authorizationRequired && !busy && !noRepositoriesShared ? (
+			{authorizationRequired && !busy && !cardShown && !noRepositoriesShared ? (
 				<p className="text-label leading-5 text-muted-foreground">
 					{t("createProject.authorizeGitHubHint", {
 						accounts: authorizationAccounts,

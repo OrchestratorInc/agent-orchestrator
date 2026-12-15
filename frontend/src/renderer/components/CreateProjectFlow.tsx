@@ -1484,6 +1484,7 @@ function CloudProjectCard({
 	const [selectedRepoId, setSelectedRepoId] = useState("");
 	const github = useCloudGitHubAppConnection(onAuthRequired);
 	const { appConnected, appRepositoriesReady, noRepositoriesShared, busy: githubOAuthBusy } = github;
+	const showGitHubConnectCard = !appConnected || noRepositoriesShared || github.authorizationBlocksPicker;
 	const githubAppRepos = github.repositories;
 	const connectGitHub = github.connect;
 	const selectedRepo = githubAppRepos.data?.find((repo) => repo.githubRepositoryId === selectedRepoId);
@@ -1660,7 +1661,7 @@ function CloudProjectCard({
 						{t("createProject.cloudMainRepository", { defaultValue: "Main repository" })}
 					</Label>
 
-					{!appConnected || noRepositoriesShared ? (
+					{showGitHubConnectCard ? (
 						<CloudGitHubConnectCard connection={github} disabled={isCreating} />
 					) : (
 						<SearchablePicker
@@ -1701,8 +1702,6 @@ function CloudProjectCard({
 								disabled={isCreating || githubOAuthBusy}
 								onClick={() => void connectGitHub()}
 							>
-								{/* A connection whose GitHub authorization ended needs the
-								    person to authorize again, not to reinstall the App. */}
 								{github.authorizationRequired
 									? t("createProject.authorizeGitHub", { defaultValue: "Authorize GitHub" })
 									: t("createProject.reconnectGitHub", { defaultValue: "Reconnect GitHub" })}
@@ -1710,7 +1709,7 @@ function CloudProjectCard({
 						) : null}
 					</div>
 
-					<CloudGitHubConnectionStatus connection={github} />
+					<CloudGitHubConnectionStatus connection={github} cardShown={showGitHubConnectCard} />
 
 					{/* More repositories every session clones beside the main one. */}
 					{selectedRepo !== undefined ? (
