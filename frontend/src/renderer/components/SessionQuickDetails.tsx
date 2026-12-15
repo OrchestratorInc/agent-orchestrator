@@ -99,7 +99,9 @@ const prIcons: Record<PRState, { icon: typeof GitPullRequest; className: string 
 };
 
 /** How many of a bot's sessions its card lists before Show more. */
-const BOT_SESSION_LIMIT = 5;
+const BOT_SESSION_LIMIT = 3;
+/** How many of a bot's routines its card lists before Show more. */
+const BOT_ROUTINE_LIMIT = 3;
 
 export type SessionQuickDetailsProps = {
 	session: WorkspaceSession;
@@ -225,6 +227,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const [prsExpanded, setPrsExpanded] = useState(false);
 	const [artifactsExpanded, setArtifactsExpanded] = useState(false);
 	const [sessionsExpanded, setSessionsExpanded] = useState(false);
+	const [routinesExpanded, setRoutinesExpanded] = useState(false);
 
 	const artifactsUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen));
 
@@ -617,7 +620,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							onClick={() => jumpTo("summary")}
 							testId="quick-details-link-routines"
 						/>
-						{botRoutines.map((routine) => (
+						{(routinesExpanded ? botRoutines : botRoutines.slice(0, BOT_ROUTINE_LIMIT)).map((routine) => (
 							<QuickRow
 								icon={<span aria-hidden="true" className="size-icon-sm shrink-0" />}
 								key={routine.id}
@@ -627,6 +630,18 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 								testId="quick-details-bot-routine"
 							/>
 						))}
+						{botRoutines.length > BOT_ROUTINE_LIMIT ? (
+							<button
+								aria-expanded={routinesExpanded}
+								className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+								data-testid="quick-details-routine-overflow-toggle"
+								onClick={() => setRoutinesExpanded((current) => !current)}
+								type="button"
+							>
+								<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform", routinesExpanded && "rotate-180")} />
+								<span className="truncate">{routinesExpanded ? t("shell.showLess") : t("shell.showMore")}</span>
+							</button>
+						) : null}
 					</div>
 				</>
 			) : null}

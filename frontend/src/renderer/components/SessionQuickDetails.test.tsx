@@ -576,10 +576,11 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(onOpenSession).toHaveBeenLastCalledWith("w2");
 	});
 
-	it("lists five of a bot's sessions until Show more is pressed", () => {
+	it("lists three of a bot's sessions and three of its routines until Show more is pressed", () => {
 		renderWithProviders(
 			<SessionQuickDetailsPanel
 				botSessions={Array.from({ length: 7 }, (_, index) => makeSession({ id: `w${index}`, title: `Session ${index}` }))}
+				botRoutines={Array.from({ length: 5 }, (_, index) => ({ id: `r${index}`, name: `Routine ${index}`, scheduleText: "Every day at 9:00 am" }))}
 				heading={{ icon: <span />, label: "Juno" }}
 				onOpenInspectorView={vi.fn()}
 				orchestrator
@@ -588,9 +589,13 @@ describe("SessionQuickDetailsPanel", () => {
 			/>,
 		);
 
-		expect(screen.getAllByTestId("quick-details-bot-session")).toHaveLength(5);
+		expect(screen.getAllByTestId("quick-details-bot-session")).toHaveLength(3);
 		fireEvent.click(screen.getByTestId("quick-details-session-overflow-toggle"));
 		expect(screen.getAllByTestId("quick-details-bot-session")).toHaveLength(7);
+
+		expect(screen.getAllByTestId("quick-details-bot-routine")).toHaveLength(3);
+		fireEvent.click(screen.getByTestId("quick-details-routine-overflow-toggle"));
+		expect(screen.getAllByTestId("quick-details-bot-routine")).toHaveLength(5);
 	});
 
 	it("leaves the sessions out while a bot has started none", () => {
