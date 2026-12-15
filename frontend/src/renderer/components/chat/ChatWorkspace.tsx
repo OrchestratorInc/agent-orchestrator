@@ -2147,7 +2147,6 @@ function ChatWorkspaceContent({
 				<TurnSettingsBar
 					agentSwitch={agentSwitch}
 					beforePicker={agentSwitch ? <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} compactNote={compactNote} /> : undefined}
-					afterPicker={connectorsMenu}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
 					modelsLoading={settingsLoading}
 					lastModel={lastModel}
@@ -2183,7 +2182,6 @@ function ChatWorkspaceContent({
 				/>
 			) : null,
 		[
-			connectorsMenu,
 			settingsReady,
 			settingsLocked,
 			settingsLoading,
@@ -2662,6 +2660,7 @@ function ChatWorkspaceContent({
 							onResume={newWorkDisabled ? undefined : onResumeAgent}
 							resuming={resumingAgent}
 						/>
+						{connectorsMenu}
 						{headerActions}
 					</>
 				}

@@ -119,7 +119,7 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentName, servers, ownS
 					<span className="tabular-nums">{total}</span>
 				</Button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="start" className={cn(CHAT_MENU_CLASS, "min-w-64 max-w-80")}>
+			<DropdownMenuContent align="end" className={cn(CHAT_MENU_CLASS, "min-w-64 max-w-80")}>
 				<div className="flex max-h-80 flex-col overflow-y-auto">
 					{rows.length > 0 ? (
 						<>
