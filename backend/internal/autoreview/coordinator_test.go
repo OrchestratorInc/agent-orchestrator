@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -568,16 +569,27 @@ func TestInspectSessionUsesCachedDecisionWithinSweepIntervalAndPrunesOnSweep(t *
 		t.Fatalf("missing_reviewer_harness = (%+v, %v, %v), want IsError=true", d, ok, err)
 	}
 
-	// Within sweepInterval, InspectSession returns the cached decision without querying the store.
+	// Within sweepInterval, unchanged state returns the cached decision without updating EvaluatedAt.
+	firstEvaluatedAt := d.EvaluatedAt
 	now = now.Add(10 * time.Second)
+	d, ok, err = coord.InspectSession(context.Background(), "s1")
+	if err != nil || !ok || d.Code != "missing_reviewer_harness" || !d.EvaluatedAt.Equal(firstEvaluatedAt) {
+		t.Fatalf("unchanged cached decision = (%+v, %v, %v), want cached missing_reviewer_harness at %v", d, ok, err, firstEvaluatedAt)
+	}
+
+	// Toggling AutoReviewEnabled within sweepInterval immediately updates the decision.
+	store.session.AutoReviewEnabled = false
+	d, ok, err = coord.InspectSession(context.Background(), "s1")
+	if err != nil || !ok || d.Code != "disabled" {
+		t.Fatalf("disabled after toggle = (%+v, %v, %v), want disabled", d, ok, err)
+	}
+	store.session.AutoReviewEnabled = true
 	store.project = domain.ProjectRecord{ID: "p1"}
 	store.session.Harness = domain.HarnessCodex
-	store.getErr = errors.New("store should not be called while decision is fresh")
 	d, ok, err = coord.InspectSession(context.Background(), "s1")
-	if err != nil || !ok || d.Code != "missing_reviewer_harness" {
-		t.Fatalf("fresh cached decision = (%+v, %v, %v), want cached missing_reviewer_harness", d, ok, err)
+	if err != nil || !ok || d.Code != "no_pr" {
+		t.Fatalf("re-enabled decision = (%+v, %v, %v), want no_pr", d, ok, err)
 	}
-	store.getErr = nil
 
 	// Sweep prunes terminated sessions from decisions even when auto-review is disabled.
 	store.session.IsTerminated = true
@@ -609,6 +621,48 @@ func TestInspectSessionUsesCachedDecisionWithinSweepIntervalAndPrunesOnSweep(t *
 	if existsAfterDelete {
 		t.Fatal("expected deleted session decision to be pruned")
 	}
+}
+
+func TestInspectSessionConcurrentWithSweep(t *testing.T) {
+	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
+	store := &fakeStore{
+		session: domain.SessionRecord{
+			ID:                "s1",
+			ProjectID:         "p1",
+			Kind:              domain.KindWorker,
+			Harness:           domain.HarnessCodex,
+			AutoReviewEnabled: true,
+			Activity:          domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-2 * time.Minute)},
+		},
+		project: domain.ProjectRecord{ID: "p1"},
+	}
+	coord := New(store, &fakeTrigger{}, Config{Clock: func() time.Time { return now }, IdleThreshold: time.Minute, SweepInterval: time.Minute})
+
+	const workers = 4
+	const iters = 25
+	var wg sync.WaitGroup
+	wg.Add(workers + 1)
+	go func() {
+		defer wg.Done()
+		for range iters {
+			if err := coord.Sweep(context.Background()); err != nil {
+				t.Errorf("sweep: %v", err)
+				return
+			}
+		}
+	}()
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for range iters {
+				if _, _, err := coord.InspectSession(context.Background(), "s1"); err != nil {
+					t.Errorf("inspect: %v", err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 type harnessSwitchingTrigger struct {
