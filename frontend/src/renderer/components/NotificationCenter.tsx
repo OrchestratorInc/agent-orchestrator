@@ -422,7 +422,7 @@ export function NotificationRuntime() {
 
 const PANEL_POSITION = {
 	topbar: { align: "end", side: "bottom" },
-	footer: { align: "start", side: "top" },
+	footer: { align: "end", collisionPadding: 8, side: "top" },
 	rail: { align: "end", side: "right" },
 } as const;
 
@@ -891,7 +891,7 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 							<TooltipTrigger asChild>
 								<PopoverTrigger asChild>{trigger}</PopoverTrigger>
 							</TooltipTrigger>
-							<TooltipContent side={placement === "rail" ? "right" : "top"}>{t("notify.title")}</TooltipContent>
+							{open ? null : <TooltipContent side={placement === "rail" ? "right" : "top"}>{t("notify.title")}</TooltipContent>}
 						</Tooltip>
 					)}
 				</span>
