@@ -28,6 +28,9 @@ var OrchestratorDefaultColors = []string{"blue", "green", "violet", "amber", "te
 // cannot be parsed, so the stored one is left as it is.
 var ErrProjectConfigUnreadable = errors.New("stored project config cannot be read")
 
+// ErrProjectConfigChanged refuses a config write made against an older read of the config.
+var ErrProjectConfigChanged = errors.New("project config changed since it was read")
+
 var orchestratorColorPattern = regexp.MustCompile(`^` + orchestratorColorCharacterPart + `(\.` + orchestratorColorCharacterPart + `)?$`)
 
 // OrchestratorIdentity is who a project's orchestrator is in Orchestrator V2:

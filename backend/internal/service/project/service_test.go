@@ -3051,3 +3051,27 @@ func TestManager_AddKeepsWhitespaceAtTheEndOfAFolderName(t *testing.T) {
 		t.Fatalf("project = %q at %q, want test at %q", proj.ID, proj.Path, repo)
 	}
 }
+
+func TestManager_SetConfigRefusesAWriteFromAnOlderRead(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	m := project.NewWithDeps(project.Deps{Store: store})
+	if err := store.UpsertProject(ctx, domain.ProjectRecord{
+		ID: "scratch", Path: filepath.Join(t.TempDir(), "scratch"), DisplayName: "Scratch", RegisteredAt: time.Now().UTC(), Kind: domain.ProjectKindScratch,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	read, err := m.Get(ctx, "scratch")
+	if err != nil || read.Project == nil || read.Project.ConfigRevision == "" {
+		t.Fatalf("get = %+v, %v; want a config revision", read, err)
+	}
+	if _, err := m.SetConfig(ctx, "scratch", project.SetConfigInput{Config: domain.ProjectConfig{Paused: true}, BaseRevision: read.Project.ConfigRevision}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.SetConfig(ctx, "scratch", project.SetConfigInput{Config: domain.ProjectConfig{AgentRules: "stale"}, BaseRevision: read.Project.ConfigRevision})
+	wantCode(t, err, "PROJECT_CONFIG_CHANGED")
+}

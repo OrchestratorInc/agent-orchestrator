@@ -68,6 +68,7 @@ type projectDetails struct {
 	DefaultBranch  string                 `json:"defaultBranch"`
 	Agent          string                 `json:"agent,omitempty"`
 	Config         *projectConfig         `json:"config,omitempty"`
+	ConfigRevision string                 `json:"configRevision,omitempty"`
 	WorkspaceRepos []workspaceRepoDetails `json:"workspaceRepos,omitempty"`
 	ResolveError   string                 `json:"resolveError,omitempty"`
 }
@@ -188,7 +189,8 @@ type orchestratorIdentity struct {
 // setConfigRequest mirrors the daemon's SetConfigInput body for
 // PUT /api/v1/projects/{id}/config.
 type setConfigRequest struct {
-	Config projectConfig `json:"config"`
+	Config       projectConfig `json:"config"`
+	BaseRevision string        `json:"baseRevision,omitempty"`
 }
 
 type projectSetConfigOptions struct {
@@ -553,36 +555,50 @@ func buildProjectConfig(opts projectSetConfigOptions, changed func(name string) 
 	return cfg, nil
 }
 
+// configEditAttempts bounds how often an edit is reapplied to a fresh read after another edit won.
+const configEditAttempts = 5
+
+// editProjectConfig reads a project's current config, applies edit, and saves
+// the whole config back only if nothing changed it in between, retrying on a fresh read.
+func (c *commandContext) editProjectConfig(ctx context.Context, id string, edit func(*projectConfig) error) (projectResult, error) {
+	for attempt := 1; ; attempt++ {
+		var res projectResult
+		cfg, revision, err := c.currentProjectConfigAt(ctx, id)
+		if err != nil {
+			return res, err
+		}
+		if err := edit(&cfg); err != nil {
+			return res, err
+		}
+		err = c.putJSON(ctx, "projects/"+url.PathEscape(id)+"/config", setConfigRequest{Config: cfg, BaseRevision: revision}, &res)
+		var apiErr apiResponseError
+		if attempt < configEditAttempts && errors.As(err, &apiErr) && apiErr.ErrorBody.Code == "PROJECT_CONFIG_CHANGED" {
+			continue
+		}
+		return res, err
+	}
+}
+
 // currentProjectConfig reads the project's saved config so set-config flags can
 // edit it in place. A degraded project reports no config, and merging into
 // nothing would wipe it, so it is refused.
-// editProjectConfig reads a project's current config, applies edit, and saves
-// the whole config back through the daemon's project config route.
-func (c *commandContext) editProjectConfig(ctx context.Context, id string, edit func(*projectConfig) error) (projectResult, error) {
-	var res projectResult
-	cfg, err := c.currentProjectConfig(ctx, id)
-	if err != nil {
-		return res, err
-	}
-	if err := edit(&cfg); err != nil {
-		return res, err
-	}
-	err = c.putJSON(ctx, "projects/"+url.PathEscape(id)+"/config", setConfigRequest{Config: cfg}, &res)
-	return res, err
+func (c *commandContext) currentProjectConfig(ctx context.Context, id string) (projectConfig, error) {
+	cfg, _, err := c.currentProjectConfigAt(ctx, id)
+	return cfg, err
 }
 
-func (c *commandContext) currentProjectConfig(ctx context.Context, id string) (projectConfig, error) {
+func (c *commandContext) currentProjectConfigAt(ctx context.Context, id string) (projectConfig, string, error) {
 	var res projectGetResult
 	if err := c.getJSON(ctx, "projects/"+url.PathEscape(id), &res); err != nil {
-		return projectConfig{}, err
+		return projectConfig{}, "", err
 	}
 	if res.Status == "degraded" {
-		return projectConfig{}, fmt.Errorf("project %s is degraded (%s); its config cannot be read, so use --config-json to replace it", id, res.Project.ResolveError)
+		return projectConfig{}, "", fmt.Errorf("project %s is degraded (%s); its config cannot be read, so use --config-json to replace it", id, res.Project.ResolveError)
 	}
 	if res.Project.Config == nil {
-		return projectConfig{}, nil
+		return projectConfig{}, res.Project.ConfigRevision, nil
 	}
-	return *res.Project.Config, nil
+	return *res.Project.Config, res.Project.ConfigRevision, nil
 }
 
 // reviewersForFlags turns repeated --reviewer harness values into the config

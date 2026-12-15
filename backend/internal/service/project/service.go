@@ -1003,7 +1003,10 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if err := in.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
-	updated, err := m.store.ReplaceProjectConfig(ctx, row.ID, in.Config)
+	updated, err := m.store.ReplaceProjectConfigAt(ctx, row.ID, in.BaseRevision, in.Config)
+	if errors.Is(err, domain.ErrProjectConfigChanged) {
+		return Project{}, apierr.Conflict("PROJECT_CONFIG_CHANGED", "The config changed since it was read; read it again and retry", nil)
+	}
 	if err != nil {
 		return Project{}, configWriteError(err, "PROJECT_CONFIG_UPDATE_FAILED", "Failed to update project config")
 	}
@@ -1129,6 +1132,7 @@ func (m *Service) projectFromRow(ctx context.Context, row domain.ProjectRecord) 
 		RootManaged:   row.RootManaged,
 	}
 	p.Config = projectConfigPtr(row.Config)
+	p.ConfigRevision = row.ConfigRevision
 	return p
 }
 
