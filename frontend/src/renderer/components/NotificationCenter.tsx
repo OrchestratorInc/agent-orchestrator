@@ -901,7 +901,7 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 				{...PANEL_POSITION[placement]}
 				aria-label={t("notify.title")}
 				data-telemetry-surface="notifications_panel"
-				className="flex max-h-[calc(100dvh-5rem)] w-notification-width max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg p-0 [&_button]:transition-none [&_a]:transition-none"
+				className={cn("flex max-h-[calc(100dvh-5rem)] w-notification-width max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg p-0 [&_button]:transition-none [&_a]:transition-none", placement === "footer" && "origin-bottom")}
 				sideOffset={6}
 			>
 				<div className="flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-3">
