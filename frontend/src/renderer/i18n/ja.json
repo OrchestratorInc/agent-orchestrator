@@ -238,8 +238,6 @@
 	"chat.accountSwitched": "{{email}} に切り替えました",
 	"chat.accountSwitchedDetail": "切り替えのため、エージェントはここで停止しました。続行を押してこのターンを再開するか、新しいメッセージを送ってください。",
 	"chat.orchestratorMessage.digestHeading": "不在中の出来事",
-	"chat.orchestratorMessage.more": "さらに表示",
-	"chat.orchestratorMessage.less": "表示を減らす",
 	"chat.accountHandoff": "使用上限に達しました。{{email}} に移動しました",
 	"chat.accountHandoffRetried": "プロンプトを再送信しました。",
 	"chat.accountHandoffNotRetried": "プロンプトは再送信されていません。必要なら送り直してください。",

@@ -1602,13 +1602,15 @@ describe("Orchestrator V2 chat", () => {
 		report("t2", 2, "[done] [Audit usage](ao://sessions/proj/proj-288)\nusage audit merged"), reply("t2", 2, "Noted the merge."),
 		automation("t3", 3, "Your follow-up fu_1 is due: check CI"), reply("t3", 3, "CI is green."),
 	];
-	function renderInMode(orchestratorMode: "v1" | "v2", list: ConversationItem[] = items) {
+	function renderInMode(orchestratorMode: "v1" | "v2", list: ConversationItem[] = items, bubbles = false) {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		queryClient.setQueryData(workspaceQueryKey, []);
 		render(
 			<QueryClientProvider client={queryClient}>
 				<TooltipProvider>
-					<ChatWorkspace snapshot={snapshot(list)} sessionRole="orchestrator" orchestratorV2={orchestratorMode === "v2"} />
+					<BubbleReplies.Provider value={bubbles}>
+						<ChatWorkspace snapshot={snapshot(list)} sessionRole="orchestrator" orchestratorV2={orchestratorMode === "v2"} />
+					</BubbleReplies.Provider>
 				</TooltipProvider>
 			</QueryClientProvider>,
 		);
@@ -1660,14 +1662,29 @@ describe("Orchestrator V2 chat", () => {
 			told("t6", 6, { kind: "digest", text: "While you were away", items: ["A merged the schema", "C started on the API"] }),
 		]);
 		expect(screen.getByText("B needs a database choice. I recommend Postgres.")).toBeInTheDocument();
-		expect(screen.queryByText(/The schema needs JSON columns/)).not.toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "Show more" }));
 		expect(screen.getByText(/The schema needs JSON columns/)).toBeInTheDocument();
+		for (const told of ["B needs a database choice. I recommend Postgres.", "While you were away"]) {
+			expect(screen.getByText(told).closest("[data-chat-message-role='assistant']")).not.toBeNull();
+		}
 		expect(screen.getByText("While you were away")).toBeInTheDocument();
 		expect(screen.getByText("A merged the schema")).toBeInTheDocument();
 		for (const hidden of ["Telling the user.", "CI is still green.", "Why you woke: B needs input.", "Why you woke: Timer 'check CI' fired."]) {
 			expect(screen.queryByText(hidden, { exact: false })).not.toBeInTheDocument();
 		}
+	});
+
+	it.each([false, true])("hides the reply of a wake turn that started a worker and ended in a digest (bubbles %s)", (bubbles) => {
+		const turn = "t9";
+		renderInMode("v2", [
+			...items,
+			automation(turn, 9, "Why you woke: Allow seconds finished. Your watch on Allow seconds was waiting for this.\nWake key: wk_9\n\nWhat's new:\n\n[Allow seconds](ao://sessions/proj/proj-8):\n- [done] Fixed run duration seconds bug.\n  pr_created: https://github.com/o/r/pull/28\n\nStatus:\n- [Allow seconds](ao://sessions/proj/proj-8): working; last report done 1m ago\nRepos: web\n\nFinish this wake by running `ao wake done --outcome <silent|digest|tell|act> --reason \"<short why>\"` with one outcome."),
+			{ kind: "activity", id: "t9-spawn-cmd", turnId: turn, sequence: 91, revision: 0, activityKind: "command", status: "completed", summary: "ao spawn --orchestrator proj --name 'Green preview'", detail: { command: "ao spawn --orchestrator proj --name 'Green preview'", output: "spawned session proj-9" }, createdAt: at(9) },
+			{ kind: "activity", id: "ao-action:session.spawned:proj-9", turnId: turn, sequence: 92, revision: 0, activityKind: "ao_action", status: "completed", summary: "Spawned an agent", detail: { action: "session.spawned", operationId: "proj-9", targetSessionId: "proj-9" }, createdAt: at(9) },
+			{ ...reply(turn, 9, "The seconds fix is ready for review in PR #28. Phone keypads have no colon key."), sequence: 93 },
+			{ kind: "activity", id: "t9-told", turnId: turn, sequence: 94, revision: 0, activityKind: "system", status: "completed", summary: "While you were away", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "digest", text: "While you were away", items: ["Seconds fix is up for review."] } }, createdAt: at(10) },
+		], bubbles);
+		expect(screen.getByText("Seconds fix is up for review.")).toBeInTheDocument();
+		expect(screen.queryByText(/The seconds fix is ready for review/)).not.toBeInTheDocument();
 	});
 
 	it("keeps today's view in V1", () => {

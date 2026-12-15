@@ -244,8 +244,6 @@
 	"chat.accountSwitched": "Passé à {{email}}",
 	"chat.accountSwitchedDetail": "L'agent s'est arrêté ici pour le changement. Appuyez sur Continuer pour reprendre ce tour, ou envoyez un nouveau message.",
 	"chat.orchestratorMessage.digestHeading": "Pendant votre absence",
-	"chat.orchestratorMessage.more": "Afficher plus",
-	"chat.orchestratorMessage.less": "Afficher moins",
 	"chat.accountHandoff": "Limite d'utilisation atteinte. Déplacé vers {{email}}",
 	"chat.accountHandoffRetried": "Invite renvoyée.",
 	"chat.accountHandoffNotRetried": "Invite non renvoyée. Renvoyez-la si besoin.",

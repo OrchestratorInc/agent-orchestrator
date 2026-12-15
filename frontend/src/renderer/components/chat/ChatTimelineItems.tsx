@@ -2667,7 +2667,7 @@ export const ActivityRow = memo(function ActivityRow({
 	else if (activity.detail?.event === "workspace.setup") content = <ProjectSetupRow activity={activity} />;
 	else if (activity.detail?.event === "account.switched") content = <AccountSwitchedRow accountId={activity.detail.accountId} />;
 	else if (activity.detail?.event === "account.limit_handoff") content = <AccountHandoffRow accountId={activity.detail.accountId} retry={activity.detail.retry} />;
-	else if (activity.detail?.event === "orchestrator_message" && activity.detail.orchestratorMessage) content = <OrchestratorMessageRow message={activity.detail.orchestratorMessage} />;
+	else if (activity.detail?.event === "orchestrator_message" && activity.detail.orchestratorMessage) content = <OrchestratorMessageRow activity={activity} message={activity.detail.orchestratorMessage} />;
 	else if (renderRef || mediaRef || artifactRef) content = (
 		<div className="min-w-0" data-chat-activity-id={activity.id}>
 			{renderRef ? <RenderFrame render={renderRef} /> : mediaRef ? <InlineMedia media={mediaRef} /> : <ReportedArtifactRow artifact={artifactRef!} />}
@@ -4910,30 +4910,17 @@ function AccountSwitchedRow({ accountId }: { accountId?: string }) {
 	return <TwoRowTimelineMarker message={t("chat.accountSwitched", { email: label(accountId) })} detail={t("chat.accountSwitchedDetail")} wrapDetail />;
 }
 
-/** Orchestrator V2: what the orchestrator chose to tell the user after a wake, or a digest of what happened while they were away. */
-function OrchestratorMessageRow({ message }: { message: OrchestratorMessageDetail }) {
+/** Orchestrator V2: a tell, or a digest of what happened while the user was away, drawn as one of the orchestrator's own replies. */
+function OrchestratorMessageRow({ activity, message }: { activity: ConversationActivity; message: OrchestratorMessageDetail }) {
 	const { t } = useTranslation();
-	const [open, setOpen] = useState(false);
-	if (message.kind === "digest") {
-		return (
-			<div className="flex min-w-0 flex-col gap-1" data-orchestrator-message="digest">
-				<span className="text-sm font-medium text-foreground">{t("chat.orchestratorMessage.digestHeading")}</span>
-				<ul className="flex list-disc flex-col gap-0.5 pl-5 text-sm text-foreground">
-					{(message.items ?? []).map((item, index) => <li key={index}><ChatMarkdown text={item} /></li>)}
-				</ul>
-			</div>
-		);
-	}
-	return (
-		<div className="flex min-w-0 flex-col gap-1" data-orchestrator-message="tell">
-			<ChatMarkdown text={open && message.detail ? `${message.text}\n\n${message.detail}` : message.text} />
-			{message.detail ? (
-				<Button variant="ghost" size="sm" className="self-start text-muted-foreground" onClick={() => setOpen((value) => !value)}>
-					{open ? t("chat.orchestratorMessage.less") : t("chat.orchestratorMessage.more")}
-				</Button>
-			) : null}
-		</div>
-	);
+	const text = message.kind === "digest"
+		? `**${t("chat.orchestratorMessage.digestHeading")}**\n\n${(message.items ?? []).map((item) => `- ${item}`).join("\n")}`
+		: [message.text, message.detail].filter(Boolean).join("\n\n");
+	const reply: ConversationMessage = {
+		kind: "message", id: activity.id, turnId: activity.turnId, sequence: activity.sequence, revision: activity.revision,
+		role: "assistant", origin: "provider", streaming: false, createdAt: activity.createdAt, text,
+	};
+	return <div data-orchestrator-message={message.kind}><AssistantMessage message={reply} showCopy /></div>;
 }
 
 function AccountHandoffRow({ accountId, retry }: { accountId?: string; retry?: "sent" | "skipped" }) {

@@ -238,8 +238,6 @@
 	"chat.accountSwitched": "已切换到 {{email}}",
 	"chat.accountSwitchedDetail": "智能体因切换在此停止。按“继续”恢复此轮，或发送一条新消息。",
 	"chat.orchestratorMessage.digestHeading": "你离开期间",
-	"chat.orchestratorMessage.more": "显示更多",
-	"chat.orchestratorMessage.less": "收起",
 	"chat.accountHandoff": "已达到用量上限。已移至 {{email}}",
 	"chat.accountHandoffRetried": "已重新发送提示。",
 	"chat.accountHandoffNotRetried": "未重新发送提示。如有需要，请重新发送。",
