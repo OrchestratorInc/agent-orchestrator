@@ -4,12 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -22,24 +19,6 @@ type previewAPIRequest struct {
 	Url string `json:"url"`
 }
 
-type previewServerStartRequest struct {
-	Configuration string `json:"configuration,omitempty"`
-}
-
-const previewCapabilityHeader = "X-AO-Preview-Capability"
-
-type previewServerStatusDTO struct {
-	SessionID     string    `json:"sessionId"`
-	State         string    `json:"state"`
-	Configuration string    `json:"configuration,omitempty"`
-	TargetKind    string    `json:"targetKind,omitempty"`
-	URL           string    `json:"url,omitempty"`
-	Port          int       `json:"port,omitempty"`
-	StartedAt     time.Time `json:"startedAt,omitempty"`
-	Error         string    `json:"error,omitempty"`
-	Logs          []string  `json:"logs"`
-}
-
 func newPreviewCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "preview [url]",
@@ -49,21 +28,20 @@ func newPreviewCommand(ctx *commandContext) *cobra.Command {
 			"back to this session's existing preview target when no entry point exists.\n" +
 			"A workspace-root-relative Markdown or HTML path opens through Orchestrator's\n" +
 			"isolated file preview. An absolute path in this session's artifact directory\n" +
-			"opens the same way. Use `ao preview start` for a configured dev server and\n" +
-			"`ao preview clear` to empty the panel.",
+			"opens the same way. Use `ao preview clear` to empty the panel.",
 		Example: `  ao preview
   ao preview README.md
   ao preview http://localhost:5173
-  ao preview start
-  ao preview start web
-  ao preview status
-  ao preview stop
   ao preview clear`,
 		Args: atMostOneArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var target string
 			if len(args) == 1 {
 				target = args[0]
+			}
+			switch target {
+			case "start", "status", "stop":
+				return usageError{fmt.Errorf("`ao preview %s` was removed: run the project's dev command, then `ao preview http://localhost:<port>`", target)}
 			}
 			if err := ctx.openPreview(cmd.Context(), target); err != nil || !ctx.json {
 				return err
@@ -83,57 +61,6 @@ func newPreviewCommand(ctx *commandContext) *cobra.Command {
 			return writeJSON(cmd.OutOrStdout(), map[string]bool{"cleared": true})
 		},
 	})
-	var startJSON bool
-	startCmd := &cobra.Command{
-		Use:   "start [configuration]",
-		Short: "Start a session-owned dev server from .ao/launch.json and open its preview",
-		Args:  atMostOneArg,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configuration := ""
-			if len(args) == 1 {
-				configuration = args[0]
-			}
-			status, err := ctx.startPreviewServer(cmd.Context(), configuration)
-			if err != nil {
-				return err
-			}
-			return writePreviewServerStatus(cmd.OutOrStdout(), status, startJSON)
-		},
-	}
-	ctx.bindJSON(startCmd, &startJSON)
-	cmd.AddCommand(startCmd)
-
-	var statusJSON bool
-	statusCmd := &cobra.Command{
-		Use:   "status",
-		Short: "Show this session's managed preview server status and recent logs",
-		Args:  noArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			status, err := ctx.previewServerStatus(cmd.Context())
-			if err != nil {
-				return err
-			}
-			return writePreviewServerStatus(cmd.OutOrStdout(), status, statusJSON)
-		},
-	}
-	ctx.bindJSON(statusCmd, &statusJSON)
-	cmd.AddCommand(statusCmd)
-
-	var stopJSON bool
-	stopCmd := &cobra.Command{
-		Use:   "stop",
-		Short: "Stop this session's managed preview server",
-		Args:  noArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			status, err := ctx.stopPreviewServer(cmd.Context())
-			if err != nil {
-				return err
-			}
-			return writePreviewServerStatus(cmd.OutOrStdout(), status, stopJSON)
-		},
-	}
-	ctx.bindJSON(stopCmd, &stopJSON)
-	cmd.AddCommand(stopCmd)
 	return cmd
 }
 
@@ -163,103 +90,4 @@ func sessionPreviewPath() (string, error) {
 	// PathEscape: session ids are already "-"/digit safe, but keep the URL
 	// well-formed regardless.
 	return "sessions/" + url.PathEscape(sessionID) + "/preview", nil
-}
-
-func previewServerPath() (string, error) {
-	path, err := sessionPreviewPath()
-	if err != nil {
-		return "", err
-	}
-	return path + "/server", nil
-}
-
-func (c *commandContext) startPreviewServer(
-	ctx context.Context,
-	configuration string,
-) (previewServerStatusDTO, error) {
-	path, err := previewServerPath()
-	if err != nil {
-		return previewServerStatusDTO{}, err
-	}
-	var out previewServerStatusDTO
-	headers, err := previewServerHeaders()
-	if err != nil {
-		return previewServerStatusDTO{}, err
-	}
-	err = c.doJSONPathWithHeaders(
-		ctx,
-		http.MethodPost,
-		"/api/v1/"+path,
-		previewServerStartRequest{Configuration: configuration},
-		&out,
-		headers,
-	)
-	return out, err
-}
-
-func (c *commandContext) previewServerStatus(ctx context.Context) (previewServerStatusDTO, error) {
-	path, err := previewServerPath()
-	if err != nil {
-		return previewServerStatusDTO{}, err
-	}
-	var out previewServerStatusDTO
-	headers, err := previewServerHeaders()
-	if err != nil {
-		return previewServerStatusDTO{}, err
-	}
-	err = c.doJSONPathWithHeaders(ctx, http.MethodGet, "/api/v1/"+path, nil, &out, headers)
-	return out, err
-}
-
-func (c *commandContext) stopPreviewServer(ctx context.Context) (previewServerStatusDTO, error) {
-	path, err := previewServerPath()
-	if err != nil {
-		return previewServerStatusDTO{}, err
-	}
-	var out previewServerStatusDTO
-	headers, err := previewServerHeaders()
-	if err != nil {
-		return previewServerStatusDTO{}, err
-	}
-	err = c.doJSONPathWithHeaders(ctx, http.MethodDelete, "/api/v1/"+path, nil, &out, headers)
-	return out, err
-}
-
-func previewServerHeaders() (map[string]string, error) {
-	capability := strings.TrimSpace(os.Getenv("AO_BROWSER_CAPABILITY"))
-	if capability != "" {
-		return map[string]string{browserCapabilityHeader: capability}, nil
-	}
-	capability = strings.TrimSpace(os.Getenv("AO_PREVIEW_CAPABILITY"))
-	if capability != "" {
-		return map[string]string{previewCapabilityHeader: capability}, nil
-	}
-	return nil, usageError{errors.New("ao preview server commands require AO_BROWSER_CAPABILITY or AO_PREVIEW_CAPABILITY")}
-}
-
-func writePreviewServerStatus(out io.Writer, status previewServerStatusDTO, jsonOutput bool) error {
-	if jsonOutput {
-		return writeJSON(out, status)
-	}
-	summary := status.State
-	if status.Configuration != "" {
-		summary += " " + status.Configuration
-	}
-	if status.URL != "" {
-		summary += " " + status.URL
-	}
-	if _, err := fmt.Fprintln(out, summary); err != nil {
-		return err
-	}
-	if status.Error != "" {
-		if _, err := fmt.Fprintln(out, "Error:", status.Error); err != nil {
-			return err
-		}
-	}
-	for _, line := range status.Logs {
-		if _, err := fmt.Fprintln(out, line); err != nil {
-			return err
-		}
-	}
-	return nil
 }

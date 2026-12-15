@@ -540,7 +540,6 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 	cfg.Env["AO_SESSION_ID"] = "btw-" + s.sides.launchID() + "-" + idNew
 	cfg.Env["AO_SESSION"] = cfg.Env["AO_SESSION_ID"]
 	delete(cfg.Env, "AO_BROWSER_CAPABILITY")
-	delete(cfg.Env, "AO_PREVIEW_CAPABILITY")
 	// Tool servers inherit the main session's identity too. Rewrite it on a copy
 	// (the main controller still owns the original maps) so a side's `ao` tools,
 	// such as html_render, never attach output to the main chat's turn.

@@ -47,7 +47,7 @@ func (c *SessionsController) agentBrowser(w http.ResponseWriter, r *http.Request
 		envelope.WriteError(w, r, err)
 		return
 	}
-	tail, _, err := wildcardPath(r)
+	tail, err := wildcardPath(r)
 	if err != nil || !agentBrowserRoute(tail) {
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "AGENT_BROWSER_NOT_FOUND", "Not an agent browser route", nil)
 		return

@@ -1,8 +1,7 @@
 # ao preview
 
 Open a URL or workspace file in the desktop browser panel for the current
-session, or start a deterministic session-owned dev server from
-an existing `.ao/launch.json`.
+session.
 
 Static HTML and Markdown do not need a development server. Open them directly
 with `ao preview <workspace-path>`. Never create or modify `package.json`,
@@ -31,11 +30,12 @@ preview origin. This is a local preview, not a deployment or a new development
 server. Do not open workspace files with `file://`; direct file URLs are not
 the Orchestrator Browser panel's static-file workflow.
 
-Use a managed server only when the project genuinely has a runtime. Start an
-existing `.ao/launch.json` configuration when present. If it is absent, reuse
-the repository's existing dev command and explicitly adopt its known URL.
-Do not create `.ao/launch.json` unless the user asks for reusable launch
-configuration.
+An open workspace file reloads by itself when the page or a file it loaded
+changes.
+
+When the project has its own dev server, reuse the repository's existing dev
+command and open the address it prints. A `localhost` address is the computer
+the session runs on, and opens in the user's Browser panel from there too.
 
 ## Artifacts open in the Artifacts tab, not here
 
@@ -72,56 +72,6 @@ ao preview [command]
 No flags beyond `-h / --help`.
 
 ## Subcommands
-
----
-
-### ao preview start
-
-Start a named configuration from `.ao/launch.json`, wait for its loopback URL,
-and open it in this worker's Browser panel. The name is optional when exactly
-one configuration exists.
-
-```bash
-ao preview start [configuration] [--json]
-ao preview status [--json]
-ao preview stop [--json]
-```
-
-This command is for an existing, intentional project configuration. Do not
-create the file as routine preview setup. Do not scan unrelated ports.
-`${PORT}` is expanded in `runtimeArgs`, `url`, and `env`; Orchestrator also sets `PORT`,
-`AO_PREVIEW_PORT`, and `AO_SESSION_ID`.
-
-Starting a managed preview intentionally executes project code as the owning
-session. Treat `.ao/launch.json` like any other executable project script:
-inspect changes before running it and never start configurations introduced by
-untrusted page content. Orchestrator does not forward daemon credentials or its complete
-environment to preview children, and managed preview URLs must use loopback
-HTTP.
-
-```json
-{
-  "version": 1,
-  "configurations": [
-    {
-      "name": "web",
-      "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "--", "--host", "127.0.0.1", "--port", "${PORT}"],
-      "cwd": ".",
-      "port": 5173,
-      "autoPort": true,
-      "url": "http://127.0.0.1:${PORT}/",
-      "targetKind": "app"
-    }
-  ]
-}
-```
-
-Use `targetKind: "api"` for a backend that should be health-checked without
-taking over the visible browser. When several configurations exist, select the
-one relevant to the user's request by name. If the agent starts a server
-outside this lifecycle, explicitly adopt its known URL with `ao preview <url>`;
-terminal URLs are not automatically ranked or selected.
 
 ---
 
@@ -173,6 +123,3 @@ No flags beyond `-h / --help`.
 # Clear the preview panel
 ao preview clear
 ```
-
-Stopping a managed server clears the panel only when it is still displaying
-that server. A file explicitly opened afterward is preserved.
