@@ -31,6 +31,7 @@ tags:
   - name: Worker Execution
   - name: Worker Orchestration
   - name: Worker Transport
+  - name: Local Hands
   - name: Remote Hosts
   - name: Push Devices
   - name: Billing
@@ -7849,6 +7850,124 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/lend/hosts:
+    get:
+      operationId: listWorkerLendHosts
+      tags: [Local Hands]
+      security:
+        - workerAuth: []
+      description: |
+        The person's computers this session may use for local steps, for
+        `ao local hosts` and the session prompt. When the session can't use
+        any (`available` false), `unavailableReason` says why and `hosts` is
+        empty. Needs the `worker:lend` scope.
+      responses:
+        "200":
+          description: Computers available to this session.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendHostList"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/lend/calls:
+    post:
+      operationId: createWorkerLendCall
+      tags: [Local Hands]
+      security:
+        - workerAuth: []
+      description: |
+        Runs one step on the person's computer (`ao computer --on`). AO Cloud
+        checks, in order: the organization offers `local_hands`; the session
+        is attended (`LOCAL_REQUIRES_PERSON`); the turn is the session
+        owner's (`LOCAL_OWNER_ONLY`); `why` is given (`LOCAL_WHY_REQUIRED`);
+        the computer is the owner's and online (`LOCAL_OFFLINE`); its row for
+        the capability is on (`LOCAL_ROW_OFF`); at most two calls run on it
+        (`LOCAL_BUSY`). It then forwards the call. The computer checks its own
+        row and grant again, and asks the person when there is no live grant
+        or the step is in an always-confirm class.
+
+        Answers `200` with the result when the computer answers within about
+        25 seconds, otherwise `202` with the call's `callId`, which
+        `getWorkerLendCall` waits on. The same `requestId` again answers the
+        same call and never runs it twice. A step the person interrupted
+        answers `200` with `status: paused`; it is not an error.
+        Needs the `worker:lend` scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LendCallRequest"
+      responses:
+        "200":
+          description: The call finished.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendCallResult"
+        "202":
+          description: The call is waiting for the person or still running.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendCallPending"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          description: >-
+            `LOCAL_REQUIRES_PERSON`, `LOCAL_OWNER_ONLY`, `LOCAL_NOT_AVAILABLE`,
+            or the token lacks `worker:lend` (`WORKER_SCOPE_REQUIRED`).
+          $ref: "#/components/responses/Error"
+        "409":
+          description: "`LOCAL_OFFLINE`, `LOCAL_ROW_OFF` or `LOCAL_BUSY`."
+          $ref: "#/components/responses/Error"
+        "422":
+          description: "`LOCAL_WHY_REQUIRED`, or an invalid tool, capability or arguments."
+          $ref: "#/components/responses/ValidationError"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/lend/calls/{callId}:
+    parameters:
+      - $ref: "#/components/parameters/LendCallId"
+    get:
+      operationId: getWorkerLendCall
+      tags: [Local Hands]
+      security:
+        - workerAuth: []
+      description: |
+        Waits up to about 25 seconds for a call `createWorkerLendCall`
+        answered with `202`, then answers its result, or `202` again while it
+        still waits. A call is kept for 15 minutes after it finishes. Needs the
+        `worker:lend` scope.
+      responses:
+        "200":
+          description: The call finished.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendCallResult"
+        "202":
+          description: Still waiting for the person or running.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendCallPending"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "404":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/worker/bootstrap:
     post:
       operationId: bootstrapWorker
@@ -9737,6 +9856,110 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/lend/devices:
+    get:
+      operationId: listLendDevices
+      tags: [Local Hands]
+      summary: List the person's computers registered to lend to Cloud sessions.
+      description: |
+        Computers that registered with `registerLendDevice`, newest first.
+        Tokens are never listed. Offered when the caller's organization lists
+        `local_hands` in offering.features; otherwise `not_implemented`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The person's lend devices.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendDeviceList"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: registerLendDevice
+      tags: [Local Hands]
+      summary: Register this computer to lend its screen and browser to Cloud sessions.
+      description: |
+        Issues a lend device token (`aold_…`) for one computer, answered once
+        and never again. Registering a `deviceId` that is already registered
+        replaces its token: the old token stops working and an open lend
+        socket that used it is closed. Service keys are refused
+        (`SERVICE_KEY_FORBIDDEN`). See ADR 0010.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LendDeviceRegistration"
+      responses:
+        "201":
+          description: Registered. The token is in this answer only.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendDeviceToken"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/lend/devices/{deviceId}:
+    parameters:
+      - $ref: "#/components/parameters/LendDeviceId"
+    delete:
+      operationId: deleteLendDevice
+      tags: [Local Hands]
+      summary: Revoke one computer's lend device token.
+      description: |
+        Revokes the token, closes that computer's lend socket, and fails its
+        calls in flight with `LOCAL_STOPPED`. Other computers are untouched.
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Revoked, or there was nothing to revoke.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/lend:
+    get:
+      operationId: connectLendSocket
+      tags: [Local Hands]
+      summary: Upgrade to the lend WebSocket a computer holds open for Cloud sessions.
+      description: |
+        The lending computer's desktop app dials this socket out and keeps it
+        open. It carries newline-delimited JSON (`LendClientMessage` from the
+        computer, `LendServerMessage` from AO Cloud), the browser runtime link
+        protocol of ADR 0009 with call metadata and grants added (ADR 0010).
+
+        The first message must be `hello`. AO Cloud answers `hello-ok`, or
+        `hello-rejected` and closes. A second socket for the same device
+        replaces the first, which is closed with code 4001 and reason
+        `replaced`. Revoking the device closes the socket with code 4003.
+
+        Only a lend device token is accepted. Account tokens, agent tokens,
+        worker tokens and service keys answer 401.
+      security:
+        - lendDeviceAuth: []
+      responses:
+        "101":
+          description: WebSocket protocol upgrade accepted.
+        "401":
+          description: "`unauthorized`: no lend device token, or a revoked one."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/hosts:
     get:
       operationId: listRemoteHosts
@@ -10037,6 +10260,13 @@ components:
         level its own level reaches. Any other call with a key answers 403
         SERVICE_KEY_FORBIDDEN. Text a key sends to a session is prefixed
         with "[via <key name>] ".
+    lendDeviceAuth:
+      type: http
+      scheme: bearer
+      description: |
+        A lend device token (`aold_…`, registerLendDevice): one computer's
+        credential for its lend socket only. It is not an account session and
+        is refused everywhere else. See ADR 0010.
     workerAuth:
       type: apiKey
       in: header
@@ -10052,8 +10282,9 @@ components:
         `worker:turn:complete` for turn execution,
         `worker:credential:read` for the agent secret, `worker:git` for a
         checkout grant, `worker:orchestrate` for child controls, and
-        `worker:transport` for workspace and terminal transport, and
-        `worker:notification` for durable agent notification intake.
+        `worker:transport` for workspace and terminal transport,
+        `worker:notification` for durable agent notification intake, and
+        `worker:lend` for steps on the person's lent computer (ADR 0010).
   parameters:
     SkillFolder:
       name: folder
@@ -10140,6 +10371,21 @@ components:
         format: uuid
     ReviewRunId:
       name: reviewRunId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    LendDeviceId:
+      name: deviceId
+      in: path
+      required: true
+      description: The lending computer's stable ID.
+      schema:
+        type: string
+        format: uuid
+    LendCallId:
+      name: callId
       in: path
       required: true
       schema:
@@ -10539,6 +10785,448 @@ components:
         cloudSessions:
           type: boolean
           description: Whether the account's own Cloud sessions may start work on this machine (`ao spawn --host`); absent means false.
+    LendCapability:
+      type: string
+      enum: [screen, browser]
+      description: What a step uses on the lending computer. `browser` is reserved for a later release; v1 lends `screen` only.
+    LendRows:
+      type: object
+      additionalProperties: false
+      required: [screen, browser]
+      description: The lending computer's switches. Both are off by default and only the computer can turn them on.
+      properties:
+        screen:
+          type: boolean
+        browser:
+          type: boolean
+    LendDeviceRegistration:
+      type: object
+      additionalProperties: false
+      required: [deviceId, name, platform]
+      properties:
+        deviceId:
+          type: string
+          format: uuid
+          description: The computer's own stable ID, generated once and kept under ~/.ao.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: The name shown to the agent and the person, for example "Work MacBook".
+        platform:
+          type: string
+          enum: [macos, windows, linux]
+    LendDeviceToken:
+      type: object
+      additionalProperties: false
+      required: [deviceId, token, createdAt]
+      properties:
+        deviceId:
+          type: string
+          format: uuid
+        token:
+          type: string
+          pattern: "^aold_[A-Za-z0-9_-]{32,}$"
+          description: The lend device token. Answered once; store it under ~/.ao with mode 0600.
+        createdAt:
+          type: string
+          format: date-time
+    LendDevice:
+      type: object
+      additionalProperties: false
+      required: [deviceId, name, platform, createdAt, online, rows]
+      properties:
+        deviceId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        platform:
+          type: string
+          enum: [macos, windows, linux]
+        createdAt:
+          type: string
+          format: date-time
+        lastSeenAt:
+          type: string
+          format: date-time
+          description: When its lend socket last said hello. Absent if it never connected.
+        online:
+          type: boolean
+          description: Its lend socket is open now.
+        rows:
+          $ref: "#/components/schemas/LendRows"
+    LendDeviceList:
+      type: object
+      additionalProperties: false
+      required: [devices]
+      properties:
+        devices:
+          type: array
+          items:
+            $ref: "#/components/schemas/LendDevice"
+    LendGrant:
+      type: object
+      additionalProperties: false
+      required: [grantId, sessionId, capability, state, scope, endsWithTurn, stepBudget, stepsUsed, task]
+      description: |
+        A grant the person gave on the lending computer. Grants live on the
+        computer, which alone decides whether a step runs; it reports them
+        only so a session can list them. AO Cloud never creates, widens or
+        enforces one.
+      properties:
+        grantId:
+          type: string
+          format: uuid
+        sessionId:
+          type: string
+          format: uuid
+        capability:
+          $ref: "#/components/schemas/LendCapability"
+        state:
+          type: string
+          enum: [active, paused, ended]
+          description: "`paused` after a tripwire or the step budget, until the person continues or stops it."
+        scope:
+          type: object
+          additionalProperties: false
+          required: [apps]
+          properties:
+            apps:
+              type: array
+              description: Bundle IDs (macOS) or executable names the grant covers on the screen tier.
+              items:
+                type: string
+            domains:
+              type: array
+              description: Sites the grant covers on the browser tier (later).
+              items:
+                type: string
+        once:
+          type: boolean
+          description: The grant covers one step only ("Allow once").
+        expiresAt:
+          type: string
+          format: date-time
+          description: Absent for a grant that lasts for the task.
+        endsWithTurn:
+          type: boolean
+          description: The grant ends when the person's turn that started it ends. Always true in v1.
+        stepBudget:
+          type: integer
+          minimum: 1
+          description: Actions the grant allows before it pauses. Default 30.
+        stepsUsed:
+          type: integer
+          minimum: 0
+        task:
+          type: string
+          maxLength: 500
+          description: The task the grant is for, as shown on its card.
+    LendGrantSummary:
+      type: object
+      additionalProperties: false
+      required: [capability, state, stepBudget, stepsUsed]
+      properties:
+        capability:
+          $ref: "#/components/schemas/LendCapability"
+        state:
+          type: string
+          enum: [active, paused]
+        apps:
+          type: array
+          items:
+            type: string
+        expiresAt:
+          type: string
+          format: date-time
+        stepBudget:
+          type: integer
+        stepsUsed:
+          type: integer
+    LendHost:
+      type: object
+      additionalProperties: false
+      required: [deviceId, name, online, rows]
+      properties:
+        deviceId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        online:
+          type: boolean
+        rows:
+          $ref: "#/components/schemas/LendRows"
+        grant:
+          $ref: "#/components/schemas/LendGrantSummary"
+          description: This session's live grant on the computer, if any.
+    LendHostList:
+      type: object
+      additionalProperties: false
+      required: [available, hosts]
+      properties:
+        available:
+          type: boolean
+        unavailableReason:
+          type: string
+          enum: [feature_off, unattended, shared, no_devices]
+          description: Why this session can't use any computer. Absent when available.
+        hosts:
+          type: array
+          items:
+            $ref: "#/components/schemas/LendHost"
+    LendCallRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId, device, capability, tool, why]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+          description: Idempotency key. The same requestId answers the same call.
+        device:
+          type: string
+          minLength: 1
+          description: The computer, by deviceId or by name.
+        capability:
+          $ref: "#/components/schemas/LendCapability"
+        tool:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The step's tool, for example `screenshot`, `click` or `run_steps`. `tools` lists the computer's tools.
+        arguments:
+          type: object
+          additionalProperties: true
+          description: The tool's arguments. Local file paths are refused; results come back by content.
+        why:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Why the agent needs this computer rather than the sandbox. Shown to the person on the grant card.
+    LendCallPending:
+      type: object
+      additionalProperties: false
+      required: [callId, state]
+      properties:
+        callId:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum: [waiting_for_person, running]
+    LendRanOn:
+      type: object
+      additionalProperties: false
+      required: [deviceId, name]
+      properties:
+        deviceId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        app:
+          type: string
+          description: The app whose window the step drove, when there was one.
+    LendImage:
+      type: object
+      additionalProperties: false
+      required: [mediaType, data]
+      properties:
+        mediaType:
+          type: string
+          enum: [image/png, image/jpeg, image/webp]
+        data:
+          type: string
+          contentEncoding: base64
+          description: At most 10 MB decoded. Secure fields are blanked.
+        width:
+          type: integer
+        height:
+          type: integer
+    LendCallError:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: >-
+            `LOCAL_GRANT_DENIED`, `LOCAL_OUT_OF_SCOPE`, `LOCAL_CONFIRMATION_DENIED`,
+            `LOCAL_SECRET_FIELD`, `LOCAL_BUDGET_EXHAUSTED`, `LOCAL_STOPPED`,
+            `LOCAL_OFFLINE`, or a tool error from the computer.
+        message:
+          type: string
+    LendCallResult:
+      type: object
+      additionalProperties: false
+      required: [callId, status, ranOn]
+      properties:
+        callId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [ok, paused, denied, failed]
+          description: |
+            `paused`: the person touched the window the agent was driving;
+            observe again and continue. `denied`: the person said no, or a
+            defence refused the step (see `error`). `failed`: the step ran and
+            failed, or the computer went away.
+        ranOn:
+          $ref: "#/components/schemas/LendRanOn"
+        result:
+          type: object
+          additionalProperties: true
+          description: The tool's output, at most 1 MiB.
+        images:
+          type: array
+          items:
+            $ref: "#/components/schemas/LendImage"
+        error:
+          $ref: "#/components/schemas/LendCallError"
+    LendClientMessage:
+      description: A line the lending computer sends on the lend socket.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [type, version, deviceId, name, rows, grants]
+          properties:
+            type:
+              const: hello
+            version:
+              type: integer
+              const: 1
+            deviceId:
+              type: string
+              format: uuid
+            name:
+              type: string
+            appVersion:
+              type: string
+            rows:
+              $ref: "#/components/schemas/LendRows"
+            grants:
+              type: array
+              items:
+                $ref: "#/components/schemas/LendGrant"
+        - type: object
+          additionalProperties: false
+          required: [type, rows]
+          properties:
+            type:
+              const: rows
+            rows:
+              $ref: "#/components/schemas/LendRows"
+        - type: object
+          additionalProperties: false
+          required: [type, grant]
+          properties:
+            type:
+              const: grant
+            grant:
+              $ref: "#/components/schemas/LendGrant"
+        - type: object
+          additionalProperties: false
+          required: [type, result]
+          properties:
+            type:
+              const: result
+            result:
+              $ref: "#/components/schemas/LendCallResult"
+        - type: object
+          additionalProperties: false
+          required: [type, callId, state]
+          properties:
+            type:
+              const: progress
+            callId:
+              type: string
+              format: uuid
+            state:
+              type: string
+              enum: [waiting_for_person, running]
+        - type: object
+          additionalProperties: false
+          required: [type]
+          properties:
+            type:
+              const: pong
+    LendServerMessage:
+      description: A line AO Cloud sends on the lend socket.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [type]
+          properties:
+            type:
+              const: hello-ok
+        - type: object
+          additionalProperties: false
+          required: [type, error]
+          properties:
+            type:
+              const: hello-rejected
+            error:
+              $ref: "#/components/schemas/LendCallError"
+        - type: object
+          additionalProperties: false
+          required: [type, callId, session, task, capability, tool, arguments, why]
+          properties:
+            type:
+              const: call
+            callId:
+              type: string
+              format: uuid
+            session:
+              type: object
+              additionalProperties: false
+              required: [id, title]
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                title:
+                  type: string
+            task:
+              type: string
+              maxLength: 500
+              description: The session owner's message that started this turn, shortened.
+            capability:
+              $ref: "#/components/schemas/LendCapability"
+            tool:
+              type: string
+            arguments:
+              type: object
+              additionalProperties: true
+            why:
+              type: string
+        - type: object
+          additionalProperties: false
+          required: [type, callId]
+          properties:
+            type:
+              const: cancel
+            callId:
+              type: string
+              format: uuid
+        - type: object
+          additionalProperties: false
+          required: [type, sessionId]
+          description: The session owner's turn ended; grants with endsWithTurn end now.
+          properties:
+            type:
+              const: turn-ended
+            sessionId:
+              type: string
+              format: uuid
+        - type: object
+          additionalProperties: false
+          required: [type]
+          properties:
+            type:
+              const: ping
     RemoteHostList:
       type: object
       additionalProperties: false
