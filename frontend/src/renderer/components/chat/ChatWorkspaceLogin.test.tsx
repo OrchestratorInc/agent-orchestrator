@@ -486,6 +486,11 @@ describe("ChatWorkspace refused login", () => {
 				emit({ type: "text", text: "hello there", run });
 			});
 
+			const meter = screen.getByRole("button", { name: "Stop dictation" }).parentElement?.previousElementSibling;
+			expect(meter).toBeInstanceOf(HTMLElement);
+			await userEvent.click(meter as HTMLElement);
+			expect(stop).not.toHaveBeenCalled();
+
 			await userEvent.click(screen.getByRole("button", { name: "Stop dictation" }));
 			expect(stop).toHaveBeenCalledTimes(1);
 

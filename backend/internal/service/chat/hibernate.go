@@ -206,6 +206,7 @@ func (s *Service) liveViewLeasesLocked(id domain.SessionID) map[string]time.Time
 // developer-mode setting; a version refresh stops a provider still running a
 // replaced harness release so its next start uses the installed one.
 type hibernateOptions struct {
+	idle           bool
 	versionRefresh bool
 	// forUpdate stops an idle provider so an installer can replace its
 	// executable; the session wakes on its next message or once the update ends.
@@ -253,7 +254,7 @@ func (o hibernateOptions) viewed(s *Service, id domain.SessionID) bool {
 // HibernateChat stops a quiescent provider without ending its AO session. A
 // false result means the final locked eligibility check found useful work.
 func (s *Service) HibernateChat(ctx context.Context, id domain.SessionID) (bool, error) {
-	return s.hibernateChat(ctx, id, hibernateOptions{minIdle: IdleBeforeHibernate})
+	return s.hibernateChat(ctx, id, hibernateOptions{idle: true})
 }
 
 // HibernateChatForVersionRefresh stops an idle provider that still runs a
@@ -321,13 +322,23 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 	}
 	// Skip the queue reads while the feature is off. Recheck before stopping the
 	// provider in case the setting changes during those reads.
-	if !opts.enabled(s, rec) || !opts.eligible(s, rec) || opts.viewed(s, id) {
+	if !opts.enabled(s, rec) || opts.viewed(s, id) {
 		gate.unlock()
 		return false, nil
 	}
 	controller, err := s.Controller(id)
 	if err != nil || controller.State() != ports.ChatControllerReady ||
 		!controller.Capabilities().Has(ports.ChatCapabilityResume) {
+		gate.unlock()
+		return false, nil
+	}
+	if opts.idle {
+		opts.minIdle = IdleBeforeHibernate
+		if provider, ok := controller.conv.(interface{ IdleTimeout() time.Duration }); ok && provider.IdleTimeout() > 0 {
+			opts.minIdle = provider.IdleTimeout()
+		}
+	}
+	if !opts.eligible(s, rec) {
 		gate.unlock()
 		return false, nil
 	}
@@ -820,6 +831,11 @@ func (s *Service) startBackgroundWake(id domain.SessionID) {
 		}()
 		ctx := context.Background()
 		if err := s.wakeHibernated(ctx, id); err != nil {
+			// Only daemon shutdown cancels a background wake.
+			if errors.Is(err, context.Canceled) {
+				s.log.Warn("chat session wake stopped by shutdown; queued messages kept for its next start", "session", id, "err", err)
+				return
+			}
 			if s.stoppedForUpdate(id) {
 				s.log.Warn("chat session could not wake during a harness update; queued messages kept for its resume", "session", id, "err", err)
 				return
@@ -841,7 +857,8 @@ func (s *Service) startBackgroundWake(id domain.SessionID) {
 		if version, switched := s.takeVersionSwitch(id); switched {
 			s.observeVersionSwitch(id, version, "succeeded")
 		}
-		if err := s.DrainQueued(ctx, id); err != nil {
+		// A woken session sends everything that waited as one turn.
+		if err := s.drainAll(ctx, id); err != nil {
 			s.log.Warn("chat session woke but could not deliver its queued messages", "session", id, "err", err)
 			captureChatFault(ctx, err, "", "chat_wake", "drain")
 			s.failQueuedTurns(ctx, id, fmt.Sprintf("could not deliver the message: %v", err))

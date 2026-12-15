@@ -112,12 +112,14 @@ type sessionDTO struct {
 }
 
 type sessionArtifactDTO struct {
-	Path      string    `json:"path"`
-	Name      string    `json:"name,omitempty"`
-	Kind      string    `json:"kind,omitempty"`
-	Size      int64     `json:"size,omitempty"`
-	UpdatedAt time.Time `json:"updatedAt,omitzero"`
-	ShareURL  string    `json:"shareUrl,omitempty"`
+	ID         string    `json:"id,omitempty"`
+	Path       string    `json:"path"`
+	Name       string    `json:"name,omitempty"`
+	Kind       string    `json:"kind,omitempty"`
+	Size       int64     `json:"size,omitempty"`
+	UpdatedAt  time.Time `json:"updatedAt,omitzero"`
+	ShareURL   string    `json:"shareUrl,omitempty"`
+	Registered bool      `json:"registered,omitempty"`
 }
 
 type branchStateDTO struct {
@@ -1665,7 +1667,7 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 	for _, artifact := range sess.ArtifactFiles {
 		line := "  " + artifact.Path
 		if artifact.ShareURL != "" {
-			line += " (public link: " + artifact.ShareURL + ")"
+			line += " (share link: " + artifact.ShareURL + ")"
 		}
 		if _, err := fmt.Fprintln(out, line); err != nil {
 			return err

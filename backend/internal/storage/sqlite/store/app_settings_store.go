@@ -43,11 +43,15 @@ type AppSettings struct {
 	Canvas bool
 	// BotsExperience shows the bot UI in the app. Off by default.
 	BotsExperience bool
+	// OrchestratorMode is which interface the app shows.
+	OrchestratorMode domain.OrchestratorMode
 	// SessionRetentionDays is how long an archived session is kept before the
 	// daemon deletes it; 0 keeps it.
 	SessionRetentionDays int
 	AccountHandoff       bool
-	UpdatedAt            time.Time
+	// ArchiveOnMerge archives a worker session once all its pull requests merge.
+	ArchiveOnMerge bool
+	UpdatedAt      time.Time
 }
 
 // GetAppSettings reads the preference row.
@@ -72,8 +76,10 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		SkillSharing:         row.SkillSharing,
 		Canvas:               row.Canvas,
 		BotsExperience:       row.BotsExperience,
+		OrchestratorMode:     domain.OrchestratorMode(row.OrchestratorMode).WithDefault(),
 		SessionRetentionDays: int(row.SessionRetentionDays),
 		AccountHandoff:       row.AccountHandoff,
+		ArchiveOnMerge:       row.ArchiveOnMerge,
 		UpdatedAt:            row.UpdatedAt,
 	}, nil
 }
@@ -149,6 +155,19 @@ func (s *Store) SetCommitAttribution(ctx context.Context, enabled bool, now time
 	return nil
 }
 
+// SetArchiveOnMerge persists whether worker sessions archive once their pull requests merge.
+func (s *Store) SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetArchiveOnMerge(ctx, gen.SetArchiveOnMergeParams{
+		ArchiveOnMerge: enabled,
+		UpdatedAt:      now,
+	}); err != nil {
+		return errors.Errorf("set archive on merge: %w", err)
+	}
+	return nil
+}
+
 // SetSkillSharing persists whether agents get the user's skills they miss.
 func (s *Store) SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error {
 	s.writeMu.Lock()
@@ -181,6 +200,19 @@ func (s *Store) SetBotsExperience(ctx context.Context, enabled bool, now time.Ti
 		UpdatedAt:      now,
 	}); err != nil {
 		return errors.Errorf("set bots experience: %w", err)
+	}
+	return nil
+}
+
+// SetOrchestratorMode persists which interface the app shows.
+func (s *Store) SetOrchestratorMode(ctx context.Context, mode domain.OrchestratorMode, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetOrchestratorMode(ctx, gen.SetOrchestratorModeParams{
+		OrchestratorMode: string(mode),
+		UpdatedAt:        now,
+	}); err != nil {
+		return errors.Errorf("set orchestrator mode: %w", err)
 	}
 	return nil
 }

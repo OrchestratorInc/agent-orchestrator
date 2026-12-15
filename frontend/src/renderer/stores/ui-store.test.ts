@@ -566,6 +566,27 @@ describe("bot chat style preference", () => {
 	});
 });
 
+describe("bot panel", () => {
+	beforeEach(() => {
+		useUiStore.setState({ botPanels: {} });
+	});
+
+	it("keeps each bot's panel open or closed apart, starting closed", () => {
+		expect(useUiStore.getState().botPanels.b1 ?? false).toBe(false);
+		useUiStore.getState().setBotPanelOpen("b1", true);
+		useUiStore.getState().setBotPanelOpen("b2", true);
+		useUiStore.getState().setBotPanelOpen("b2", false);
+		expect(useUiStore.getState().botPanels).toEqual({ b1: true, b2: false });
+	});
+
+	it("leaves the state alone when nothing changes, so no page redraws", () => {
+		useUiStore.getState().setBotPanelOpen("b1", true);
+		const before = useUiStore.getState().botPanels;
+		useUiStore.getState().setBotPanelOpen("b1", true);
+		expect(useUiStore.getState().botPanels).toBe(before);
+	});
+});
+
 describe("Cloud review persistence", () => {
 	beforeEach(() => {
 		useUiStore.setState({ inspectorSessions: {} });
@@ -698,11 +719,25 @@ describe("open orchestrator on project click", () => {
 		try {
 			expect(() => store.getState().setOpenOrchestratorOnProjectClick(false)).not.toThrow();
 			expect(() => store.getState().markProjectClickOrchestratorNoticeSeen()).not.toThrow();
+			expect(() => store.getState().markArchiveOnMergeNoticeSeen()).not.toThrow();
 			expect(store.getState().openOrchestratorOnProjectClick).toBe(false);
 			expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(true);
+			expect(store.getState().archiveOnMergeNoticeSeen).toBe(true);
 		} finally {
 			setItemSpy.mockRestore();
 		}
+	});
+
+	it("persists archive-on-merge notice acknowledgement across restarts", async () => {
+		let store = await bootStore();
+		expect(store.getState().archiveOnMergeNoticeSeen).toBe(false);
+
+		store.getState().markArchiveOnMergeNoticeSeen();
+		expect(window.localStorage.getItem("ao.archiveOnMergeNoticeSeen")).toBe("true");
+
+		vi.resetModules();
+		store = await bootStore();
+		expect(store.getState().archiveOnMergeNoticeSeen).toBe(true);
 	});
 });
 

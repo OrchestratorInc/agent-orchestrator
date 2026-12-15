@@ -47,6 +47,15 @@ var (
 	pageViewport = regexp.MustCompile(`(?i)<meta\s(?:[^>]*?\s)?name\s*=\s*(?:"viewport"|'viewport'|viewport[\s/>])`)
 )
 
+// ContentSecurityPolicy is the sandbox every served render runs in, wherever
+// it is served from (the daemon's render route, the AO Cloud control plane's).
+// Scripts run, but the page gets an opaque origin, so it is kept out of the
+// app's session and storage and cannot call the server that serves it. No
+// popups, no modals, no top navigation. No workers: a worker's requests carry
+// no frame, so the desktop app's guard that keeps agent pages off the local
+// network could not see them.
+const ContentSecurityPolicy = "sandbox allow-scripts allow-forms; worker-src 'none'"
+
 // maxFileNameChars caps a saved render's file name, in runes, before ".html".
 const maxFileNameChars = 120
 

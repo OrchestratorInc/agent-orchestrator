@@ -435,7 +435,7 @@ func (m *Manager) resumeSubagent(ctx context.Context, operation string, rec doma
 
 func (m *Manager) checkSubagentHealth(ctx context.Context, rec domain.SessionRecord) error {
 	if m.chat == nil {
-		return ports.ErrChatUnsupported
+		return errors.WithStack(ports.ErrChatUnsupported)
 	}
 	if m.chat.HasLiveChatController(rec.ID) {
 		return nil
