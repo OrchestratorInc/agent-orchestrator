@@ -62,7 +62,13 @@ class TunnelAgent extends Agent {
 		const [connection, far] = duplexPair();
 		connection.once("close", () => far.destroy());
 		far.once("close", () => connection.destroy());
-		this.open(Number(options.port), options.host ?? "localhost").then((tunnel) => join(far, tunnel), (error: Error) => connection.destroy(error));
+		this.open(Number(options.port), options.host ?? "localhost").then(
+			(tunnel) => {
+				if (far.destroyed) tunnel.destroy();
+				else join(far, tunnel);
+			},
+			(error: Error) => connection.destroy(error),
+		);
 		return connection;
 	}
 

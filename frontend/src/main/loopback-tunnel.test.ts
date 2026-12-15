@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { once } from "node:events";
 import * as http from "node:http";
 import * as http2 from "node:http2";
@@ -127,6 +127,25 @@ describe("loopback tunnels", () => {
 		expect((await load()).every(({ body }) => body === "ok")).toBe(true);
 		await load();
 		expect(app.connections()).toBe(48);
+	});
+
+	it("closes a tunnel that opens after its request was cancelled", async () => {
+		const tunnel = new Duplex({ read() {}, write(_chunk, _encoding, done) { done(); } });
+		let opened!: (stream: Duplex) => void;
+		let asked!: () => void;
+		const waiting = new Promise<void>((resolve) => { asked = resolve; });
+		const route = createLoopbackTunnels(() => { asked(); return new Promise((resolve) => { opened = resolve; }); });
+		const { session, state } = fakeSession();
+		await route(session, "h_box");
+		const client = browser(state.proxy?.proxyRules);
+		const request = client.request({ ":method": "GET", ":scheme": "http", ":authority": "localhost:5173", ":path": "/" });
+		request.on("error", () => undefined);
+		await waiting;
+		request.close(http2.constants.NGHTTP2_CANCEL);
+		await once(request, "close");
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		opened(tunnel);
+		await vi.waitFor(() => expect(tunnel.destroyed).toBe(true));
 	});
 
 	it("tries again on the next tab when a partition could not be routed", async () => {
