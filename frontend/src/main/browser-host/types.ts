@@ -486,8 +486,8 @@ export type BrowserEntry = {
   // Stops the keepalive screencast that keeps this tab drawing while the agent
   // works on it parked offscreen (keepAgentTabPainted).
   stopKeepalive?: () => void;
-  // Focus emulation is on (emulateAgentFocus); releaseAgentTab turns it off.
-  focusEmulated?: boolean;
+  // Current debugger attachment's focus enable, pending or acknowledged.
+  focusEmulation?: symbol;
   state: BrowserNavState;
   // Set on a tab that shows the agent's own browser: the agent browser tab it
   // shows, for life ("" until its viewer first reports).
