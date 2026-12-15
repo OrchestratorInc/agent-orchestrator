@@ -1,4 +1,4 @@
-import { PanelRight } from "@/components/app-icons";
+import { PanelRight, Pause, Play } from "@/components/app-icons";
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useBotLastMessage } from "../../hooks/useBotLastMessage";
@@ -9,12 +9,13 @@ import { inspectorMaxWidthCss } from "../../lib/inspector-width";
 import { noDragStyle, PageTopbar, PageTopbarTrailingAction } from "../PageTopbar";
 import { INSPECTOR_SPRING_EASING, INSPECTOR_SPRING_MS, SessionInspectorRail, inspectorSizing } from "../SessionInspectorRail";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { BotChatReader } from "./BotChatReader";
 import { useBotInspector } from "./BotInspector";
 import { BotMascot } from "./BotMascot";
 import { BotPanel } from "./BotPanel";
 import { BotSetup, BotSetupGreeting, BotSetupReady, BotSetupRecords } from "./BotSetup";
-import type { BotView } from "./bot-ops";
+import { type BotView, useOptionalBotOps } from "./bot-ops";
 
 // The bot panel uses a session panel's rail, but keeps a width of its own.
 // Narrower than a session panel's 500px by default.
@@ -52,6 +53,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 	onPanelOpenChange: (open: boolean) => void;
 }) {
 	const { t } = useTranslation();
+	const pause = useOptionalBotOps()?.pause;
 	const homeSessionId = bot.homeSessionId ?? "";
 	const homeQuery = useWorkspaceSession(homeSessionId, hostId, Boolean(homeSessionId));
 	const home = homeQuery.data;
@@ -166,6 +168,23 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 			<PageTopbarTrailingAction>
 				{inspector.enabled ? inspector.trigger : null}
 				{/* Hidden, with the composer, while the setup questions are open. */}
+				{setupActive || !pause ? null : (
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								variant="quiet"
+								size="icon-sm"
+								aria-label={t(pause.paused ? "orchestratorView.resume" : "orchestratorView.pause")}
+								aria-pressed={pause.paused}
+								disabled={pause.pending}
+								onClick={() => pause.set(!pause.paused)}
+							>
+								{pause.paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent side="bottom">{t(pause.paused ? "orchestratorView.resume" : "orchestratorView.pause")}</TooltipContent>
+					</Tooltip>
+				)}
 				{setupActive ? null : (
 					<Button
 						variant="quiet"

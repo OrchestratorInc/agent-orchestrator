@@ -5,6 +5,7 @@ import { sessionReadKey, useSessionReadStore } from "../../stores/session-read-s
 import type { BotChatStyle } from "../../stores/ui-store";
 import type { SideChatsState } from "../../lib/side-chats";
 import type { WorkspaceSession } from "../../types/workspace";
+import { ComposerHeld } from "../chat/ChatComposer";
 import { BubbleReplies, ChatBotIdentity, HideLiveStartup, LiveWorkingMarkOverride, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
 import { CloudSessionChatSurface } from "../chat/CloudSessionChatSurface";
 import { SessionChatSurface } from "../chat/SessionChatSurface";
@@ -74,6 +75,7 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 					<HideLiveStartup.Provider value={hideStartup}>
 						{/* Text here can be selected, but nothing is picked up and dragged: not a selection, a link or a worker's card. A row made to be dragged, such as a queued message, still is. */}
 						<div className="contents" data-testid="bot-chat-no-drag" onDragStart={keepInPlace}>
+						<ComposerHeld.Provider value={ops.pause?.paused ? t("orchestratorView.paused") : undefined}>
 						{home.cloud ? (
 							// An orchestrator in Orchestrator Cloud: the Cloud chat, changed the same way.
 							<CloudSessionChatSurface key={home.id} session={home} {...chat} />
@@ -89,6 +91,7 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 								onSideChatsChange={onSideChatsChange}
 							/>
 						)}
+						</ComposerHeld.Provider>
 						</div>
 					</HideLiveStartup.Provider>
 				</BubbleReplies.Provider>
