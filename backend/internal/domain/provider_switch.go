@@ -1,6 +1,6 @@
 package domain
 
-import "errors"
+import "github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 // ProviderSwitchMaxBootstrapChars is the hard upper bound for the text sent to
 // a target provider during a handoff.
@@ -55,6 +55,9 @@ type ProviderSwitchRequest struct {
 	Ultracode         bool
 	AutoCompactWindow string
 	Force             bool
+	// QueueWhenBusy lets a switch sent with a message wait for the agent that is
+	// still working: the message queues, and the switch runs when its turn comes.
+	QueueWhenBusy bool
 	// ResumeTurnID names the usage-limited turn the user is resuming on the target.
 	// That turn failed, so the handoff note would leave its request out; naming it
 	// hands the request over, for the message sent with the switch to carry on with.
@@ -63,6 +66,10 @@ type ProviderSwitchRequest struct {
 	// HandoffNote is the note the target provider starts with. The switch
 	// front door builds it; it is never accepted from a client.
 	HandoffNote string
+	// QueuedTurnID names the queued message this switch runs for. The switch is
+	// refused unless that message is still next in the queue. It is never
+	// accepted from a client.
+	QueuedTurnID string
 }
 
 // ChatProviderSwitch is an internal launch reservation. The source controller

@@ -106,3 +106,24 @@ func TestBotSettingsWithoutRetired(t *testing.T) {
 		t.Errorf("WithoutRetired of an unset role = %q, want it left unset", got.Role)
 	}
 }
+
+func TestBotSettingsObjective(t *testing.T) {
+	if got := (BotSettings{}).EffectiveObjective(); got != DefaultBotObjective {
+		t.Fatalf("empty objective = %q, want the default", got)
+	}
+	s := BotSettings{Objective: "  Ship v2  "}.Normalize()
+	if s.Objective != "Ship v2" || s.EffectiveObjective() != "Ship v2" {
+		t.Fatalf("normalized objective = %q", s.Objective)
+	}
+	if s := (BotSettings{Objective: DefaultBotObjective}).Normalize(); s.Objective != "" {
+		t.Fatalf("the default text is stored as %q, want empty", s.Objective)
+	}
+	if err := (BotSettings{Objective: strings.Repeat("x", MaxBotObjectiveLength+1)}).Validate(); !errors.Is(err, ErrInvalidBotSettings) {
+		t.Fatalf("too long objective err = %v", err)
+	}
+	for _, name := range []string{"OBJECTIVE.md", "objective.md", "REPOS.md"} {
+		if err := ValidateBotRepoName(name); !errors.Is(err, ErrInvalidBotRepo) {
+			t.Fatalf("repo name %q err = %v, want reserved", name, err)
+		}
+	}
+}

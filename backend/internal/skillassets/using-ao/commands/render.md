@@ -2,7 +2,9 @@
 
 Put an HTML page into the current **chat** session's thread, directly above
 your final reply. Reach for it when a chart, table, diagram, image collage, or
-mockup explains something better than prose would.
+mockup explains something better than prose would. For visual, layout, or
+styling options, render the concrete options directly in the thread instead of
+describing them in prose or asking text or multiple-choice questions.
 
 In a chat session, the `html_preview` and `html_render` tools do the same as
 `ao render --check` and `ao render`. They work without shell access to the

@@ -455,7 +455,7 @@ export function SessionArchiveModal({
 			>
 				<div className="contents" onKeyDown={onBodyKeyDown} ref={bodyRef}>
 					<CommandBar>
-						<Search className="size-icon-base shrink-0 text-muted-foreground" aria-hidden="true" />
+						<Search className="size-icon-md shrink-0 text-muted-foreground" aria-hidden="true" />
 						<input
 							aria-activedescendant={activeSession ? cellId(activeSession) : undefined}
 							aria-autocomplete="list"

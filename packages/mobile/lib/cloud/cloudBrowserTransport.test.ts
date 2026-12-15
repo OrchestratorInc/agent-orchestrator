@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BrowserStreamSupervisor, type SupervisorEvents } from "../browserStreamSupervisor";
 import type { BrowserViewState } from "../browserTransport";
 import { CloudBrowserTransport, cloudBrowserURL, jpegSize, parseViewerFrame } from "./cloudBrowserTransport";
 
@@ -58,15 +59,15 @@ describe("cloud browser transport", () => {
 		expect(handlers.onStatus).toHaveBeenLastCalledWith("open");
 	});
 
-	it("pings the host while open, so a still page doesn't look idle to proxies", async () => {
+	it("pings the host every 2 s while open, as its own viewer does, and stops when closed", async () => {
 		vi.useFakeTimers();
 		try {
 			const { transport, socket } = await connected();
 			const pings = () => socket.sent.filter((m) => (m as { t: string }).t === "ping").length;
 			expect(pings()).toBe(0);
-			vi.advanceTimersByTime(5_000);
+			vi.advanceTimersByTime(2_000);
 			expect(pings()).toBe(1);
-			vi.advanceTimersByTime(10_000);
+			vi.advanceTimersByTime(4_000);
 			expect(pings()).toBe(3);
 			transport.close();
 			vi.advanceTimersByTime(20_000);
@@ -74,6 +75,45 @@ describe("cloud browser transport", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it("never keeps a Cloud browser awake from the background: the socket closes and the pings stop", async () => {
+		vi.useFakeTimers();
+		try {
+			let appState: ((state: string) => void) | undefined;
+			let socket!: FakeSocket;
+			const transport = new CloudBrowserTransport({
+				baseUrl: "https://api.example.dev", orgId: "o", sessionId: "s", getToken: async () => "tok",
+				createSocket: (url, headers) => (socket = new FakeSocket(url, headers)),
+				subscribeAppState: (listener) => { appState = listener; return () => { appState = undefined; }; },
+			});
+			transport.connect({ onStatus: vi.fn(), onState: vi.fn(), onFrame: vi.fn() });
+			await vi.waitFor(() => expect(socket).toBeDefined());
+			socket.open();
+			appState?.("background");
+			expect(socket.closed).toBe(true);
+			const sent = socket.sent.length;
+			vi.advanceTimersByTime(60_000);
+			expect(socket.sent.length).toBe(sent);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("reports every message as alive, a heartbeat because the host answers pings", async () => {
+		const onAlive = vi.fn();
+		let socket!: FakeSocket;
+		const transport = new CloudBrowserTransport({
+			baseUrl: "https://api.example.dev", orgId: "o", sessionId: "s", getToken: async () => "tok",
+			createSocket: (url, headers) => (socket = new FakeSocket(url, headers)),
+		});
+		transport.connect({ onStatus: vi.fn(), onState: vi.fn(), onFrame: vi.fn(), onAlive });
+		await vi.waitFor(() => expect(socket).toBeDefined());
+		socket.open();
+		socket.message({ t: "pong", c: 1, s: 2 });
+		expect(onAlive).toHaveBeenLastCalledWith({ heartbeat: true });
+		socket.onmessage?.({ data: viewerFrame({ seq: 1 }) });
+		await vi.waitFor(() => expect(onAlive).toHaveBeenCalledTimes(2));
 	});
 
 	it("keeps the connection error when the socket fails before it opens, then closes", async () => {
@@ -280,4 +320,64 @@ describe("cloud browser transport", () => {
 		await vi.waitFor(() => expect(onStatus).toHaveBeenLastCalledWith("error", "Sign in to Orchestrator Cloud first."));
 		expect(createSocket).not.toHaveBeenCalled();
 	});
+});
+
+/** One AppState, heard by everyone who subscribed, in either order. */
+function appState(reverse: boolean) {
+	const listeners: Array<(state: string) => void> = [];
+	return {
+		subscribe: (listener: (state: string) => void) => {
+			listeners.push(listener);
+			return () => { listeners.splice(listeners.indexOf(listener), 1); };
+		},
+		emit: (state: string) => { for (const listener of reverse ? [...listeners].reverse() : [...listeners]) listener(state); },
+	};
+}
+
+function supervised(reverse: boolean) {
+	const app = appState(reverse);
+	const sockets: FakeSocket[] = [];
+	const events: SupervisorEvents = { onStatus: vi.fn(), onState: vi.fn(), onFrame: vi.fn(), onStale: vi.fn(), onDisabled: vi.fn() };
+	const supervisor = new BrowserStreamSupervisor({
+		create: () => new CloudBrowserTransport({
+			baseUrl: "https://api.example.dev", orgId: "o", sessionId: "s", getToken: async () => "tok",
+			createSocket: (url, headers) => { const socket = new FakeSocket(url, headers); sockets.push(socket); return socket as never; },
+			subscribeAppState: app.subscribe,
+		}),
+		subscribeAppState: app.subscribe,
+	}, events);
+	return { app, sockets, events, supervisor };
+}
+
+// The Cloud browser after an app switch (Home, or a system picker over the
+// app): the supervisor and this transport both hear the same AppState, and
+// the stream must come back by itself on return, not stop on "Couldn't
+// connect" until Check again (#8940's device review).
+describe("Cloud browser across an app switch, under the stream supervisor", () => {
+	beforeEach(() => vi.useFakeTimers());
+	afterEach(() => vi.useRealTimers());
+
+	for (const reverse of [false, true]) {
+		it(`closes in the background and reconnects by itself on return (${reverse ? "transport hears it first" : "supervisor hears it first"})`, async () => {
+			const s = supervised(reverse);
+			s.supervisor.start();
+			await vi.waitFor(() => expect(s.sockets).toHaveLength(1));
+			s.sockets[0].open();
+			expect(s.events.onStatus).toHaveBeenLastCalledWith("open", undefined);
+
+			s.app.emit("background");
+			expect(s.sockets[0].closed).toBe(true);
+			// Nothing dials while the app is away: no Cloud sandbox kept awake.
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(s.sockets).toHaveLength(1);
+
+			s.app.emit("active");
+			await vi.waitFor(() => expect(s.sockets).toHaveLength(2));
+			s.sockets[1].open();
+			expect(s.events.onStatus).toHaveBeenLastCalledWith("open", undefined);
+			// The person never saw the "Couldn't connect" state, only reconnecting.
+			expect(vi.mocked(s.events.onStatus).mock.calls.map(([status]) => status)).not.toContain("error");
+			s.supervisor.stop();
+		});
+	}
 });

@@ -178,7 +178,7 @@ export const MermaidBlock = memo(function MermaidBlock({
 						</div>
 					) : null}
 					{/* Always shown, like every box's copy. */}
-					<CopyButton compact size="icon-xs" text={code} label="Copy diagram source" className="[&_svg]:size-3.5" />
+					<CopyButton compact size="icon-xs" text={code} label="Copy diagram source" className="[&_svg]:size-icon-sm" />
 				</div> : null}
 			/>
 			{showingDiagram ? (
@@ -198,7 +198,7 @@ export const MermaidBlock = memo(function MermaidBlock({
 						// The theme already matches AO's: the diagram re-renders with
 						// mermaid's dark theme when AO is dark (see
 						// useDiagramTheme), so no CSS inversion is applied here.
-						className="mermaid-diagram mx-auto max-w-full [&>svg]:mx-auto [&>svg]:h-auto [&>svg]:max-w-full"
+						className="mx-auto max-w-full [&>svg]:mx-auto [&>svg]:h-auto [&>svg]:max-w-full"
 						dangerouslySetInnerHTML={{ __html: svg }}
 					/>
 				</div>

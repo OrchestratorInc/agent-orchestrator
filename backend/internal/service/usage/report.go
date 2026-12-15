@@ -45,11 +45,34 @@ func (r *ReportReader) Report(ctx context.Context, days, offset int, timeZone st
 	if r == nil || r.store == nil {
 		return domain.UsageReport{}, errors.Errorf("usage report store is unavailable")
 	}
+	report, periodOf, err := r.window(days, offset, timeZone)
+	if err != nil {
+		return domain.UsageReport{}, err
+	}
+	events, err := r.store.ListUsageReportEvents(ctx, report.Since, report.Until)
+	if err != nil {
+		return domain.UsageReport{}, err
+	}
+	if projectID != "" {
+		kept := events[:0]
+		for _, event := range events {
+			if event.ProjectID == projectID {
+				kept = append(kept, event)
+			}
+		}
+		events = kept
+	}
+	return r.build(report, periodOf, events), nil
+}
+
+// window is the report's empty shell for the last days, offset whole windows
+// back, in timeZone, with the function that names an instant's period.
+func (r *ReportReader) window(days, offset int, timeZone string) (domain.UsageReport, func(time.Time) string, error) {
 	if days < 1 || days > 90 {
-		return domain.UsageReport{}, apierr.Invalid("INVALID_USAGE_WINDOW", "days must be between 1 and 90", nil)
+		return domain.UsageReport{}, nil, apierr.Invalid("INVALID_USAGE_WINDOW", "days must be between 1 and 90", nil)
 	}
 	if offset < 0 {
-		return domain.UsageReport{}, apierr.Invalid("INVALID_USAGE_WINDOW", "offset must not be negative", nil)
+		return domain.UsageReport{}, nil, apierr.Invalid("INVALID_USAGE_WINDOW", "offset must not be negative", nil)
 	}
 	zone := strings.TrimSpace(timeZone)
 	if zone == "" {
@@ -57,7 +80,7 @@ func (r *ReportReader) Report(ctx context.Context, days, offset int, timeZone st
 	}
 	loc, err := time.LoadLocation(zone)
 	if err != nil {
-		return domain.UsageReport{}, apierr.Invalid("INVALID_TIME_ZONE", "Unknown time zone "+zone, nil)
+		return domain.UsageReport{}, nil, apierr.Invalid("INVALID_TIME_ZONE", "Unknown time zone "+zone, nil)
 	}
 	report := domain.UsageReport{Days: days, TimeZone: zone}
 	now := r.now().In(loc)
@@ -85,21 +108,11 @@ func (r *ReportReader) Report(ctx context.Context, days, offset int, timeZone st
 			report.Periods = append(report.Periods, periodOf(t))
 		}
 	}
+	return report, periodOf, nil
+}
 
-	events, err := r.store.ListUsageReportEvents(ctx, report.Since, report.Until)
-	if err != nil {
-		return domain.UsageReport{}, err
-	}
-	if projectID != "" {
-		kept := events[:0]
-		for _, event := range events {
-			if event.ProjectID == projectID {
-				kept = append(kept, event)
-			}
-		}
-		events = kept
-	}
-
+// build fills the report's rows and sessions from the window's events.
+func (r *ReportReader) build(report domain.UsageReport, periodOf func(time.Time) string, events []domain.UsageReportEvent) domain.UsageReport {
 	var snapshot *pricing.Snapshot
 	if r.pricing != nil {
 		snapshot = r.pricing.Snapshot()
@@ -124,7 +137,7 @@ func (r *ReportReader) Report(ctx context.Context, days, offset int, timeZone st
 			row = &domain.UsageReportRow{Period: key.period, Harness: key.harness, ModelID: key.model, Speed: key.speed}
 			rows[key] = row
 		}
-		row.Events++
+		row.Events += eventCount(event)
 		row.InputTokens += uncached - write
 		row.CacheReadTokens += cached
 		row.CacheWriteTokens += write
@@ -137,7 +150,7 @@ func (r *ReportReader) Report(ctx context.Context, days, offset int, timeZone st
 			}
 			sessions[event.SessionID] = session
 		}
-		session.Events++
+		session.Events += eventCount(event)
 		session.Tokens += cached + uncached + output
 		if event.CreatedAt.After(session.LastUsedAt) {
 			session.LastUsedAt = event.CreatedAt
@@ -149,7 +162,7 @@ func (r *ReportReader) Report(ctx context.Context, days, offset int, timeZone st
 		}
 		split := splits[priceKeyOf(event)]
 		total := *costs.EstimatedCostNanos
-		row.PricedEvents++
+		row.PricedEvents += eventCount(event)
 		if costs.InputCostNanos != nil && costs.CachedInputCostNanos != nil && costs.OutputCostNanos != nil {
 			input := *costs.InputCostNanos
 			writeCost := min(roundNanos(float64(input)*split.writeShare), input)
@@ -161,7 +174,7 @@ func (r *ReportReader) Report(ctx context.Context, days, offset int, timeZone st
 		row.CostNanos += total
 		row.PremiumNanos += roundNanos(float64(total) * split.premiumShare)
 		row.CacheSavingsNanos += roundNanos(float64(cached) * split.savingsPerCachedToken)
-		session.PricedEvents++
+		session.PricedEvents += eventCount(event)
 		session.CostNanos += total
 	}
 
@@ -193,7 +206,15 @@ func (r *ReportReader) Report(ctx context.Context, days, offset int, timeZone st
 		}
 		return a.SessionID < b.SessionID
 	})
-	return report, nil
+	return report
+}
+
+// eventCount is how many model responses an event stands for.
+func eventCount(event domain.UsageReportEvent) int64 {
+	if event.Requests > 0 {
+		return event.Requests
+	}
+	return 1
 }
 
 type priceKey struct {

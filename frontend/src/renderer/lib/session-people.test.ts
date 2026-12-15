@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { CloudCpSessionLive } from "./cloud-cp";
 import { orderSessionPeople, personInitials, sessionPeopleFromLive, someoneElseWorking, type SessionPerson } from "./session-people";

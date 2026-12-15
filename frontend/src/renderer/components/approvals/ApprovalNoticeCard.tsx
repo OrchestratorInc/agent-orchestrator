@@ -8,6 +8,7 @@ import { Checkbox } from "../ui/checkbox";
 import { approvalTimeLeft, useNow } from "./ApprovalPrompt";
 import { offersSiteRule } from "../../lib/approval-site-rule";
 import { ApprovalAllowButton, allowSiteLabel, siteHost } from "./ApprovalAllowButton";
+import { Pressable } from "../ui/pressable";
 
 
 /**
@@ -88,9 +89,9 @@ export function ApprovalNoticeCard({
 			    option and the buttons under it all share the card's one left edge. */}
 			<p id={`${id}-help`} className="flex h-4 min-w-0 items-center gap-1.5 text-caption leading-4 text-muted-foreground">
 				{provider ? (
-					<AgentAvatar className="size-3.5 shrink-0" decorative provider={provider} />
+					<AgentAvatar className="size-icon-sm shrink-0" decorative provider={provider} />
 				) : (
-					<CircleAlert className="size-3.5 shrink-0 text-status-needs-you" aria-hidden="true" />
+					<CircleAlert className="size-icon-sm shrink-0 text-status-needs-you" aria-hidden="true" />
 				)}
 				<span className="min-w-0 truncate">
 					<span className="font-medium text-status-needs-you">{what}</span>
@@ -102,14 +103,14 @@ export function ApprovalNoticeCard({
 				</span>
 			</p>
 			<p className="mt-1.5 line-clamp-2 min-w-0 break-words text-control leading-[18px] font-medium" data-testid="approval-action" title={request.action}>
-				<button
+				<Pressable
 					type="button"
-					className="rounded-sm underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60"
+					className="text-center rounded-sm underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60"
 					title={t("approvals.openSession")}
 					onClick={onOpenSession}
 				>
 					{sessionLabel}
-				</button>
+				</Pressable>
 				{": "}
 				{request.action}
 			</p>
