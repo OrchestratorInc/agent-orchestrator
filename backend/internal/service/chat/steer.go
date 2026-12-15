@@ -657,7 +657,7 @@ func (c *Controller) SteerOrSend(
 		// behind the running one, rather than a refusal: the caller asked to
 		// steer or send. Checked first, so no steer refusal is recorded for it.
 		if _, canSteer := c.steerer(); !canSteer {
-			turn, err := c.sendLocked(ctx, msg, true, nil, nil)
+			turn, err := c.sendLocked(ctx, msg, true, nil, nil, nil)
 			if err != nil {
 				return SteerOrSendResult{}, err
 			}
