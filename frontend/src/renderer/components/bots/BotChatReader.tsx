@@ -65,7 +65,7 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 	};
 	return (
 		// The bot's face stands in for the chat's loader ("Setting up session", "Thinking").
-		<LiveWorkingMarkOverride.Provider value={<BotMascot color={bot.color} size="sm" />}>
+		<LiveWorkingMarkOverride.Provider value={<BotMascot color={bot.color} className="size-6" />}>
 			{/* Named on the line where its orchestrator became a bot. */}
 			<ChatBotIdentity.Provider value={{ name: bot.name, face: <BotMascot color={bot.color} className="size-icon-md" /> }}>
 			{/* The bot's replies offer Copy only: no Roll back or Fork. */}
