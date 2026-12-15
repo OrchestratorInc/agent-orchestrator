@@ -148,3 +148,21 @@ it("reads again when the board reports a new reply, and shows it once that read 
 	await act(async () => { answer(); });
 	await vi.waitFor(() => expect(conversation.shownReplyAt).toBe("2026-12-15T10:05:00Z"));
 });
+
+it("never shows one conversation's reply as another's when the screen switches chats", async () => {
+	const seen: { sessionId: string; shownReplyAt?: string }[] = [];
+	function SwitchHarness({ sessionId, replyAt }: { sessionId: string; replyAt: string }) {
+		conversation = useMobileConversation(lan, "host.a", sessionId, { boardReplyAt: replyAt });
+		seen.push({ sessionId, shownReplyAt: conversation.shownReplyAt });
+		return null;
+	}
+	await act(async () => { renderer = create(<SwitchHarness sessionId="chat-a" replyAt="2026-12-15T10:00:00Z" />); });
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.shownReplyAt).toBe("2026-12-15T10:00:00Z");
+
+	fixture.request.mockReset().mockImplementation(() => new Promise(() => {}));
+	await act(async () => renderer!.update(<SwitchHarness sessionId="chat-b" replyAt="2026-12-15T09:00:00Z" />));
+	expect(seen.filter((render) => render.sessionId === "chat-b").map((render) => render.shownReplyAt)).toEqual(
+		seen.filter((render) => render.sessionId === "chat-b").map(() => undefined),
+	);
+});

@@ -320,12 +320,12 @@ export function useMobileConversation(
 	const [loading, setLoading] = useState(initialState.loading);
 	// The page loaded from the phone, and whether no live read has answered since.
 	const [savedShown, setSavedShown] = useState(false);
-	const [shownReplyAt, setShownReplyAtState] = useState<string>();
+	const [shownReply, setShownReplyState] = useState<{ key: string; replyAt: string }>();
 	const shownReplyAtRef = useRef<string | undefined>(undefined);
-	const setShownReplyAt = useCallback((value: string | undefined) => {
+	const setShownReplyAt = useCallback((key: string, value: string | undefined) => {
 		if (shownReplyAtRef.current === value) return;
 		shownReplyAtRef.current = value;
-		setShownReplyAtState(value);
+		setShownReplyState(value ? { key, replyAt: value } : undefined);
 	}, []);
 	const savedPage = useRef<ConversationPage | undefined>(undefined);
 	const [loadingOlder, setLoadingOlder] = useState(false);
@@ -493,7 +493,7 @@ export function useMobileConversation(
 				quietRetryTimer.current = null;
 				quietFailures.current = 0;
 				setSavedShown(false);
-				if (replyAtSent) setShownReplyAt(replyAtSent);
+				if (replyAtSent) setShownReplyAt(cacheKey, replyAtSent);
 				setUnavailable(undefined);
 				setError(undefined);
 				setErrorUnreachable(false);
@@ -622,7 +622,7 @@ export function useMobileConversation(
 		setLoading(cached.loading);
 		setUnavailable(undefined);
 		setSavedShown(false);
-		setShownReplyAt(undefined);
+		setShownReplyAt(cacheKey, undefined);
 		// Another chat's saved page is not this one's.
 		savedPage.current = undefined;
 		// Nothing in memory (the app was closed since): the page saved on the phone
@@ -1245,7 +1245,7 @@ export function useMobileConversation(
 		snapshot,
 		liveReplies,
 		saved: savedShown && pages[0] !== undefined && pages[0] === savedPage.current,
-		shownReplyAt,
+		shownReplyAt: shownReply?.key === cacheKey ? shownReply.replyAt : undefined,
 		loading,
 		loadingOlder,
 		olderError: olderFailure?.key === cacheKey && olderFailure.at === snapshot?.oldestSequence ? olderFailure.message : undefined,
