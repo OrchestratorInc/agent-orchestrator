@@ -37,6 +37,9 @@ export function daemonSentryDsn(override: string | undefined, version: string, i
 }
 
 export const SAFE_FUNCTION = /^[A-Za-z_$][A-Za-z0-9_$.:<>]*$/;
+// The root of a TanStack Query key, such as "session": a fixed name, never data.
+export const SAFE_QUERY_KEY = /^[A-Za-z][A-Za-z0-9_-]{0,47}$/;
+
 export const SAFE_APP_ASSET = /^assets\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}-[A-Za-z0-9_-]{8,16}\.(?:js|mjs)$/;
 
 // Stack text is writable by JavaScript. Only fixed names can cross the sender.

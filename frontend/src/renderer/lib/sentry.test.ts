@@ -219,3 +219,12 @@ it.each(["no_error_object", "no_stack", "no_app_frames"])("records frame loss: %
  captureExceptionToSentry(error, { unhandled: true });
  expect(capture.mock.calls.at(-1)?.[0].tags.frame_loss).toBe(reason);
 });
+
+// AO-ELECTRON-NA ("Missing queryFn") throws inside TanStack Query, so its
+// stack names no app code. The failing query's key root says which query it was.
+it("tags a query failure with a safe query key root and drops anything else", () => {
+ captureExceptionToSentry(new Error("Missing queryFn"), { operation: "query", queryKey: "session" });
+ expect(capture.mock.calls.at(-1)?.[0].tags.query_key).toBe("session");
+ captureExceptionToSentry(new Error("Missing queryFn"), { operation: "query", queryKey: "/Users/someone/private" });
+ expect(capture.mock.calls.at(-1)?.[0].tags.query_key).toBeUndefined();
+});

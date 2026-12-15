@@ -890,7 +890,12 @@ func Run(ctx context.Context, cfg Config) error {
 	// A surviving descendant can keep child.Wait blocked on the stderr-copy
 	// goroutine after the provider exits. Reap the job before that final wait.
 	closeProviderTree()
-	_ = wait()
+	waitErr := wait()
+	// The provider's output ends when it exits. Its exit status, not the end
+	// of its output, is why the host stopped: nil for a clean exit.
+	if errors.Is(runErr, io.EOF) {
+		runErr = waitErr
+	}
 	return errors.WithStack(runErr)
 }
 
