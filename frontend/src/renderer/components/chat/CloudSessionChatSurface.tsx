@@ -1887,7 +1887,6 @@ function modelsRetryDelay(failures: number, error: unknown): number {
 	return isWorkerOperationFailed(error) ? Math.min(2_000 * 2 ** failures, 15_000) : Math.min(1_000 * 2 ** failures, 30_000);
 }
 
-/** How long an "@" file list is reused, and narrowed as the user types on. */
 const COMPOSER_FILES_STALE_MS = 30_000;
 
 export function CloudSessionChatSurface({
@@ -3043,8 +3042,6 @@ export function CloudSessionChatSurface({
 					truncated: tree.truncated,
 				};
 			}
-			// Typing on narrows what an earlier keystroke's complete answer
-			// listed, still fresh, without asking the worker again.
 			for (let length = query.length - 1; length > 0; length--) {
 				const key = ["cloud-composer-files", cloud?.orgId ?? "", session.id, query.slice(0, length)];
 				const narrowed = narrowComposerFiles(queryClient.getQueryData<ComposerFileList>(key), query, COMPOSER_FILES_STALE_MS);

@@ -20,14 +20,12 @@ import { CloudDiffFile } from "./CloudDiffFile";
 import type { CloudFileOpenOptions } from "./CloudWorkspaceExplorer";
 
 const PATCH_BATCH_SIZE = 100;
-/** The worker's answer to a diff fenced by a workspace version the agent has since changed. */
 const SNAPSHOT_STALE_CODE = "WORKSPACE_SNAPSHOT_STALE";
 
 function isSnapshotStale(error: unknown): boolean {
 	return error instanceof CloudCpError && error.code === SNAPSHOT_STALE_CODE;
 }
 
-/** A file's diff as shown: its own part of its batch's patch, and the workspace version it was read at. */
 type ShownPatch = { patch: string; workspaceVersion: string };
 type WorkingScope = "unstaged" | "staged" | "untracked";
 const scopeOrder: WorkingScope[] = ["unstaged", "staged", "untracked"];
@@ -182,10 +180,6 @@ export function CloudWorkspaceReviewPane({
 		if (refMoved) invalidateCloudWorkspaceViews(queryClient, client, baseUrl, orgId, sessionId);
 	}, [baseUrl, client, orgId, queryClient, refMoved, sessionId]);
 	const openContext: CloudFileOpenOptions = viewing ? { source: target.source } : { commitSha: selectedCommit?.sha, scope };
-	// A batch fenced by a version the agent changed since is answered stale
-	// (409, not retried): read the summary again at once for the new version,
-	// whose batches then load, rather than showing the error until the next
-	// poll. Once per version, so a summary that still names it shows the error.
 	const summaryQueryKey = cloudWorkspaceReviewSummaryQueryOptions({ client, baseUrl, orgId, sessionId }).queryKey;
 	const summaryFetching = useIsFetching({ queryKey: summaryQueryKey, exact: true }) > 0;
 	const staleRetried = useRef(new Set<string>());
@@ -196,38 +190,23 @@ export function CloudWorkspaceReviewPane({
 		void queryClient.invalidateQueries({ queryKey: cloudWorkspaceReviewSummaryQueryOptions({ client, baseUrl, orgId, sessionId }).queryKey, exact: true });
 	}, [baseUrl, client, data.workspaceVersion, orgId, queryClient, sessionId, snapshotStale]);
 	const staleRecovering = snapshotStale && (summaryFetching || !staleRetried.current.has(data.workspaceVersion));
-	// Each file gets its own part of its batch's patch, split once per batch.
-	// A diff read for an earlier workspace version stays on screen while the
-	// new version's batch loads (every version change keys new batches),
-	// instead of every file going back to "Loading diff" each time the agent
-	// writes; it is replaced as soon as the new one arrives.
-	// Kept per session and repository too: the pane stays mounted when the
-	// shell switches sessions, and another session's diff must never show.
+	// Per session too: the pane stays mounted when the shell switches sessions.
 	const shownKey = JSON.stringify([baseUrl, orgId, sessionId, repository ?? "", selectionKey]);
-	// The diffs shown at the last commit; the next render's are derived from
-	// them without changing them (a render React discards changes nothing).
+	// Written after commit, so a render React discards changes nothing.
 	const committedPatches = useRef<{ key: string; byPath: ReadonlyMap<string, ShownPatch> }>({ key: shownKey, byPath: new Map() });
 	const patchByPath = useMemo(() => {
 		const shown = new Map(committedPatches.current.key === shownKey ? committedPatches.current.byPath : []);
 		diffQueries.forEach((query, index) => {
 			if (!query.data) {
-				// A batch that failed drops the diffs kept for its files, so they
-				// show its error rather than an earlier version's diff for good;
-				// a stale one keeps them while the summary is read again.
 				if (query.error && !(staleRecovering && isSnapshotStale(query.error))) for (const path of batches[index] ?? []) shown.delete(path);
 				return;
 			}
-			// The batch answers for all its paths: one it no longer includes
-			// (deferred now) drops the diff an earlier version showed.
 			for (const path of batches[index] ?? []) shown.delete(path);
 			for (const group of query.data.groups) for (const path of group.includedPaths) shown.set(path, { patch: filePatch(group, path), workspaceVersion: query.data.workspaceVersion });
 		});
-		// A file no longer requested (deferred now, or its Load diff reset by
-		// a new fingerprint) shows no kept diff, so its Load diff shows again.
 		const requestedPaths = new Set(batches.flat());
 		for (const path of shown.keys()) if (!requestedPaths.has(path)) shown.delete(path);
 		return shown;
-		// batches is derived from the same render as diffQueries, which changes whenever it does.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [diffQueries, shownKey, staleRecovering]);
 	useEffect(() => {
