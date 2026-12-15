@@ -1,4 +1,4 @@
-import { MAX_BROWSER_ANNOTATION_BODY_LENGTH, type BrowserAnnotationComputedStyle, type BrowserAnnotationContext } from "../../../shared/browser/browser-annotations";
+import { type BrowserAnnotationComputedStyle, type BrowserAnnotationContext } from "../../../shared/browser/browser-annotations";
 
 export const ANNOTATE_MESSAGE_TYPE = "ao-annotate";
 
@@ -7,7 +7,6 @@ const MAX_LABEL = 180;
 const MAX_SELECTOR = 500;
 const MAX_URL = 2_000;
 const MAX_CLASSES = 8;
-const MAX_BODY = MAX_BROWSER_ANNOTATION_BODY_LENGTH;
 const MARKDOWN_TARGETS = "h1, h2, h3, h4, h5, h6, p, ul, ol, li, blockquote, pre, table, th, td, figure, figcaption, img, hr, details, summary";
 const STYLE_KEYS: Array<keyof BrowserAnnotationComputedStyle> = [
 	"display", "position", "color", "backgroundColor", "fontFamily", "fontSize", "fontWeight", "opacity",
@@ -15,20 +14,18 @@ const STYLE_KEYS: Array<keyof BrowserAnnotationComputedStyle> = [
 	"flexDirection", "alignItems", "justifyContent", "columnGap", "rowGap",
 ];
 
-export type AnnotateTheme = Partial<Record<"background" | "foreground" | "muted" | "mutedForeground" | "border" | "accent" | "accentForeground", string>>;
+export type AnnotateTheme = Partial<Record<"background" | "foreground", string>>;
 
-export type AnnotateMark = { id: string; number: number; url: string; selector: string; body: string };
+export type AnnotateMark = { id: string; number: number; url: string; selector: string };
 
-export type AnnotateState = { enabled: boolean; theme?: AnnotateTheme; marks: AnnotateMark[] };
+export type AnnotateState = { enabled: boolean; composing?: boolean; theme?: AnnotateTheme; marks: AnnotateMark[] };
 
 export type AnnotateAction =
-	| { action: "add"; context: BrowserAnnotationContext; body: string }
-	| { action: "update"; id: string; body: string }
-	| { action: "remove"; id: string }
-	| { action: "composing"; open: boolean }
+	| { action: "pick"; context: BrowserAnnotationContext }
+	| { action: "edit"; id: string }
 	| { action: "unsupported" };
 
-// Runs in the page's realm, so the page can read drafts and forge messages: the send confirmation is the guard.
+// Runs in the page's realm: it only picks and marks elements. What is typed stays in the app.
 export function annotateOverlayScript(token: string): string {
 	return String.raw`(function () {
 	"use strict";
@@ -38,17 +35,14 @@ export function annotateOverlayScript(token: string): string {
 	var postNative = bridge && bridge.postMessage ? bridge.postMessage.bind(bridge) : null;
 	var TOKEN = ${JSON.stringify(token)};
 	var STYLE_KEYS = ${JSON.stringify(STYLE_KEYS)};
-	var GUTTER = 14, GAP = 10, WIDTH = 320, CONTROL = 32;
-	var state = { enabled: false, theme: {}, marks: [] };
-	var host = null, root = null, shield = null, selected = null, editing = null, touchStart = null, lastTouchPick = 0;
+	var GUTTER = 14;
+	var state = { enabled: false, composing: false, theme: {}, marks: [] };
+	var host = null, root = null, shield = null, selected = null, touchStart = null, lastTouchPick = 0;
 
-	function utf8Length(text) {
-		return window.TextEncoder ? new TextEncoder().encode(text).length : unescape(encodeURIComponent(text)).length;
-	}
 	function post(action, fields) {
 		var send = postNative || (window.ReactNativeWebView && window.ReactNativeWebView.postMessage.bind(window.ReactNativeWebView));
 		if (!send) return;
-		send(apply(stringify, JSON, [{ type: "${ANNOTATE_MESSAGE_TYPE}", token: TOKEN, action: action, id: fields.id, body: fields.body, context: fields.context, open: fields.open }]));
+		send(apply(stringify, JSON, [{ type: "${ANNOTATE_MESSAGE_TYPE}", token: TOKEN, action: action, id: fields.id, context: fields.context }]));
 	}
 
 	function compact(value, max) {
@@ -138,7 +132,11 @@ export function annotateOverlayScript(token: string): string {
 		return state.marks.filter(function (mark) { return samePage(mark.url, location.href); });
 	}
 	function resolve(selector) {
-		try { return document.querySelector(selector); } catch (e) { return null; }
+		try { return shown(document.querySelector(selector)); } catch (e) { return null; }
+	}
+	// A hidden element still matches its selector but has no box to mark.
+	function shown(el) {
+		return el && el.isConnected && el.getClientRects().length ? el : null;
 	}
 
 	function safeColor(value, fallback) {
@@ -149,27 +147,12 @@ export function annotateOverlayScript(token: string): string {
 		return ":host{all:initial;" +
 			"--bg:" + safeColor(t.background, "oklch(0.210 0.002 250)") + ";" +
 			"--fg:" + safeColor(t.foreground, "oklch(0.970 0.002 250)") + ";" +
-			"--muted:" + safeColor(t.muted, "oklch(0.295 0.002 250)") + ";" +
-			"--muted-fg:" + safeColor(t.mutedForeground, "oklch(0.720 0.002 250)") + ";" +
-			"--border:" + safeColor(t.border, "oklch(1 0 0 / 10%)") + ";" +
-			"--accent:" + safeColor(t.accent, "oklch(0.900 0.002 250)") + ";" +
-			"--accent-fg:" + safeColor(t.accentForeground, "oklch(0.210 0.002 250)") + ";" +
-			"--radius:8px;--control:" + CONTROL + "px;--pad:8px;--gap:8px;" +
+			"--radius:8px;" +
 			"font-family:system-ui,-apple-system,sans-serif;color:var(--fg);-webkit-tap-highlight-color:transparent}" +
 		".hover{position:fixed;box-sizing:border-box;border:2px solid #4d8dff;border-radius:var(--radius);background:rgba(77,141,255,.10);pointer-events:none;transition:left .2s ease-in-out,top .2s ease-in-out,width .2s ease-in-out,height .2s ease-in-out}" +
 		".marker{position:fixed;width:22px;height:22px;box-sizing:border-box;border:2px solid var(--bg);border-radius:50%;background:#74b98a;color:#101512;padding:0;display:flex;align-items:center;justify-content:center;font:600 11px/1 system-ui,-apple-system,sans-serif;font-variant-numeric:tabular-nums;pointer-events:auto;box-shadow:0 2px 8px rgba(0,0,0,.28);cursor:pointer}" +
 		".marker::after{content:'';position:absolute;inset:-11px}" +
 		".marker.orphan{background:var(--bg);color:var(--fg);border:1.5px dashed #74b98a}" +
-		".composer.over{border-color:#e5484d}" +
-		".composer{position:fixed;box-sizing:border-box;border:1px solid var(--border);border-radius:16px;background:var(--bg);color:var(--fg);box-shadow:0 8px 28px rgba(0,0,0,.32);pointer-events:auto;padding:var(--pad) 10px;transition:opacity .15s ease-out}" +
-		".row{display:flex;min-width:0;align-items:flex-start;gap:var(--gap)}" +
-		".note{display:block;box-sizing:border-box;min-width:0;flex:1;resize:none;border:0;background:transparent;color:var(--fg);caret-color:var(--fg);margin:0;padding:6px 0 0;height:" + CONTROL + "px;min-height:" + CONTROL + "px;font:400 16px/20px system-ui,-apple-system,sans-serif;outline:none;overflow-y:hidden;-webkit-appearance:none}" +
-		".note::placeholder{color:var(--muted-fg)}" +
-		".add{display:inline-flex;align-items:center;justify-content:center;width:var(--control);height:var(--control);flex:0 0 var(--control);border:0;border-radius:var(--radius);background:transparent;color:var(--muted-fg);padding:0;cursor:pointer;transition:background-color .1s ease-out,color .1s ease-out,transform .1s ease-out}" +
-		".add:not(:disabled):active{background:var(--muted);color:var(--fg);transform:scale(.96)}" +
-		".add:not(:disabled){color:var(--fg)}" +
-		".add:disabled{opacity:.5}" +
-		".add svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}" +
 		"@media(prefers-reduced-motion:reduce){*{transition:none!important}}";
 	}
 	function ensureOverlay() {
@@ -179,7 +162,7 @@ export function annotateOverlayScript(token: string): string {
 		host.style.cssText = "position:fixed;inset:0;z-index:2147483647;pointer-events:none";
 		(document.documentElement || document.body).appendChild(host);
 		root = apply(attachShadow, host, [{ mode: "closed" }]);
-		root.innerHTML = "<style></style><div class='hover' hidden></div><div class='markers'></div><div class='composer-mount'></div>";
+		root.innerHTML = "<style></style><div class='hover' hidden></div><div class='markers'></div>";
 		// Frames take their own touches, which never reach these listeners.
 		shield = document.createElement("style");
 		shield.textContent = "iframe,embed,object{pointer-events:none!important}";
@@ -211,7 +194,7 @@ export function annotateOverlayScript(token: string): string {
 		var shadow = ensureOverlay(), sheet = shadow.querySelector("style"), css = styles();
 		if (sheet.textContent !== css) sheet.textContent = css;
 		var hover = shadow.querySelector(".hover");
-		if (selected && selected.isConnected) { hover.hidden = false; placeBox(hover, selected.getBoundingClientRect()); }
+		if (shown(selected)) { hover.hidden = false; placeBox(hover, selected.getBoundingClientRect()); }
 		else hover.hidden = true;
 		var markers = shadow.querySelector(".markers");
 		markers.innerHTML = "";
@@ -240,11 +223,12 @@ export function annotateOverlayScript(token: string): string {
 			}
 			marker.addEventListener("click", function (event) {
 				event.stopPropagation();
-				if (!editing) openComposer(el, mark);
+				selected = shown(el);
+				render();
+				post("edit", { id: mark.id });
 			});
 			markers.appendChild(marker);
 		});
-		placeComposer();
 	}
 	function orphanAnchor(index) {
 		return {
@@ -256,83 +240,15 @@ export function annotateOverlayScript(token: string): string {
 			}
 		};
 	}
-	function placeComposer() {
-		var form = root && root.querySelector(".composer");
-		if (!form || !selected) return;
-		var view = visible();
-		var width = Math.max(0, Math.min(WIDTH, view.width - GUTTER * 2));
-		var height = form.getBoundingClientRect().height || 50;
-		var rect = selected.getBoundingClientRect(), d = shift();
-		var left = Math.min(Math.max(rect.left + d.x, GUTTER), Math.max(GUTTER, view.width - width - GUTTER));
-		var bottom = view.top + view.height - GUTTER;
-		var below = rect.bottom + d.y + GAP;
-		var top = below + height <= bottom ? below : rect.top + d.y - GAP - height;
-		top = Math.min(Math.max(top, view.top + GUTTER), bottom - height);
-		form.style.width = width + "px";
-		form.style.left = left + "px";
-		form.style.top = top + "px";
-	}
-
-	var ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"/></svg>';
-	function openComposer(el, mark) {
-		selected = el;
-		editing = { mark: mark || null, context: mark ? null : contextFor(el) };
-		render();
-		var mount = root.querySelector(".composer-mount");
-		mount.innerHTML = "<form class='composer' aria-label='Comment on this element'><div class='row'>" +
-			"<textarea class='note' rows='1' maxlength='${MAX_BODY}' aria-label='Comment' placeholder='Add a comment...' enterkeyhint='done'></textarea>" +
-			"<button type='submit' class='add' aria-label='" + (mark ? "Save comment" : "Add comment") + "'>" + ARROW + "</button></div></form>";
-		var form = mount.querySelector("form"), note = form.querySelector(".note"), add = form.querySelector(".add");
-		note.value = mark ? mark.body : "";
-		var fits = function () { return utf8Length(note.value) <= ${MAX_BODY}; };
-		var sync = function () {
-			form.classList.toggle("over", !fits());
-			note.setAttribute("aria-invalid", String(!fits()));
-			add.disabled = !fits() || (!note.value.trim() && !mark);
-			note.style.height = "0px";
-			note.style.height = Math.min(Math.max(note.scrollHeight, ${32}), 160) + "px";
-			placeComposer();
-		};
-		["keyup", "keypress", "input", "beforeinput"].forEach(function (type) {
-			note.addEventListener(type, function (event) { event.stopPropagation(); });
-		});
-		note.addEventListener("input", sync);
-		note.addEventListener("keydown", function (event) {
-			event.stopPropagation();
-			if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (fits()) save(note.value); }
-			else if (event.key === "Escape") { event.preventDefault(); closeComposer(); }
-		});
-		form.addEventListener("submit", function (event) { event.preventDefault(); if (fits()) save(note.value); });
-		sync();
-		post("composing", { open: true });
-		note.focus();
-	}
-	function closeComposer() {
-		var wasOpen = Boolean(editing);
-		selected = null; editing = null;
-		if (root) root.querySelector(".composer-mount").innerHTML = "";
-		render();
-		if (wasOpen) post("composing", { open: false });
-	}
-	function save(text) {
-		if (!editing) return;
-		var body = String(text || "").trim();
-		if (editing.mark) {
-			if (body) post("update", { id: editing.mark.id, body: body });
-			else post("remove", { id: editing.mark.id });
-		} else if (body) {
-			post("add", { context: editing.context, body: body });
-		}
-		closeComposer();
-	}
-
 	function inOverlay(event) {
 		return Boolean(host && event.composedPath && event.composedPath().indexOf(host) >= 0);
 	}
 	function pickAt(x, y) {
-		if (editing) { closeComposer(); return; }
 		var el = targetAt(x, y);
-		if (el) openComposer(el, null);
+		if (!el) return;
+		selected = el;
+		render();
+		post("pick", { context: contextFor(el) });
 	}
 	function swallow(event) {
 		event.stopPropagation();
@@ -368,26 +284,30 @@ export function annotateOverlayScript(token: string): string {
 		}, { capture: true, passive: false });
 	});
 	var reflow = function () { if (state.enabled) render(); };
+	// The app's keyboard shrinks the view: keep the element being commented on in sight.
+	var resized = function () {
+		if (state.enabled && shown(selected)) selected.scrollIntoView({ block: "nearest" });
+		reflow();
+	};
 	window.addEventListener("scroll", reflow, true);
-	window.addEventListener("resize", reflow, true);
+	window.addEventListener("resize", resized, true);
 	if (window.visualViewport) {
-		window.visualViewport.addEventListener("resize", reflow);
+		window.visualViewport.addEventListener("resize", resized);
 		window.visualViewport.addEventListener("scroll", reflow);
 	}
 
 	Object.defineProperty(window, "__aoAnnotate", {
 		value: Object.freeze({
 			sync: function (next) {
-				var was = state.enabled;
 				var html = document.documentElement && document.documentElement.namespaceURI === "http://www.w3.org/1999/xhtml";
 				if (next && next.enabled && !html) { post("unsupported", {}); next = { enabled: false }; }
 				state = {
 					enabled: Boolean(next && next.enabled),
+					composing: Boolean(next && next.composing),
 					theme: (next && next.theme) || {},
 					marks: Array.isArray(next && next.marks) ? next.marks : []
 				};
-				if (!state.enabled && was) closeComposer();
-				if (!state.enabled) selected = null;
+				if (!state.enabled || !state.composing) selected = null;
 				render();
 			}
 		})
@@ -419,22 +339,14 @@ export function parseAnnotateMessage(data: string, token: string): AnnotateActio
 	}
 	if (!isRecord(message) || message.type !== ANNOTATE_MESSAGE_TYPE || !token || message.token !== token) return null;
 	switch (message.action) {
-		case "add": {
+		case "pick": {
 			const context = parseContext(message.context);
-			const body = text(message.body, MAX_BODY)?.trim();
-			return context && body ? { action: "add", context, body } : null;
+			return context ? { action: "pick", context } : null;
 		}
-		case "update": {
+		case "edit": {
 			const id = text(message.id, 200);
-			const body = text(message.body, MAX_BODY)?.trim();
-			return id && body ? { action: "update", id, body } : null;
+			return id ? { action: "edit", id } : null;
 		}
-		case "remove": {
-			const id = text(message.id, 200);
-			return id ? { action: "remove", id } : null;
-		}
-		case "composing":
-			return typeof message.open === "boolean" ? { action: "composing", open: message.open } : null;
 		case "unsupported":
 			return { action: "unsupported" };
 		default:

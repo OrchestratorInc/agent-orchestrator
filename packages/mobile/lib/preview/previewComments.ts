@@ -107,7 +107,6 @@ export function previewCommentMarks(comments: readonly PreviewComment[], shownUR
 		number: index + 1,
 		url: comment.context.url,
 		selector: comment.context.selector,
-		body: comment.body,
 	}));
 }
 

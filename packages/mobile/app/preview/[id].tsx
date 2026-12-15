@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { AccessibilityInfo, Alert, BackHandler, Platform, StyleSheet, Text, View } from "react-native";
 import { isAppActive } from "../../lib/appStatePoll";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from "react-native-webview";
 import { ApiError, getPreview, sendMessage } from "../../lib/api";
 import { AppSymbol } from "../../lib/AppSymbol";
@@ -16,10 +17,12 @@ import { haptics } from "../../lib/haptics";
 import { heldPreview, hostRouteMatches, machineState } from "../../lib/hostRoute";
 import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import { annotateOverlayScript, annotateSyncScript, parseAnnotateMessage, type AnnotateTheme } from "../../lib/preview/annotatePicker";
+import type { BrowserAnnotationContext } from "../../../shared/browser/browser-annotations";
 import { BrowserLivePane } from "../../lib/preview/BrowserLivePane";
 import { LoadingBar } from "../../lib/preview/LoadingBar";
 import { previewModeMenu, type PreviewMode } from "../../lib/preview/previewModeMenu";
-import { addPreviewComment, agentPageURL, previewCommentMarks, previewCommentMessages, previewComments, removePreviewComments, removeSentPreviewComments, previewCommentSummary, updatePreviewComment, usePreviewComments, type PreviewComment } from "../../lib/preview/previewComments";
+import { PreviewCommentDock } from "../../lib/preview/PreviewCommentDock";
+import { addPreviewComment, agentPageURL, previewCommentLabel, previewCommentMarks, previewCommentMessages, previewComments, removePreviewComments, removeSentPreviewComments, previewCommentSummary, updatePreviewComment, usePreviewComments, type PreviewComment } from "../../lib/preview/previewComments";
 import { HostScope, useApp } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles, useThemeState } from "../../lib/ThemeProvider";
@@ -142,7 +145,15 @@ function SessionPreviewContent() {
 	}, [config]);
 
 	const [commenting, setCommenting] = useState(false);
-	const [composing, setComposing] = useState(false);
+	const [draft, setDraft] = useState<{ context: BrowserAnnotationContext; editing?: string }>();
+	const composing = Boolean(draft);
+	// Turned off only once the keyboard is gone: switching it off mid-animation leaves its padding behind.
+	const keyboardOpen = useKeyboardState((state) => state.isVisible);
+	const [avoidingKeyboard, setAvoidingKeyboard] = useState(false);
+	useEffect(() => {
+		if (composing) setAvoidingKeyboard(true);
+		else if (!keyboardOpen) setAvoidingKeyboard(false);
+	}, [composing, keyboardOpen]);
 	const [commentBusy, setCommentBusy] = useState(false);
 	const [commentNotice, setCommentNotice] = useState<string>();
 	const commentsKey = reviewKey(currentHostId ?? undefined, sessionID);
@@ -152,31 +163,23 @@ function SessionPreviewContent() {
 	shownPreview.current = preview;
 	const overlayToken = useMemo(() => `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`, []);
 	const overlayScript = useMemo(() => annotateOverlayScript(overlayToken), [overlayToken]);
-	const overlayTheme = useMemo((): AnnotateTheme => ({
-		background: t.bgElevated,
-		foreground: t.textPrimary,
-		muted: t.bgElevatedHover,
-		mutedForeground: t.textSecondary,
-		border: t.borderDefault,
-		accent: t.accent,
-		accentForeground: t.onAccent,
-	}), [t]);
+	const overlayTheme = useMemo((): AnnotateTheme => ({ background: t.bgElevated, foreground: t.textPrimary }), [t]);
 	const showsSendButton = !composing && queuedComments.length > 0;
 	const shownPage = webPage ?? appURL;
 	const marks = useMemo(() => previewCommentMarks(queuedComments, commentMode ? shownPage : undefined), [commentMode, queuedComments, shownPage]);
 	// Android may skip the before-content script on a page; installing again is a no-op.
 	const syncOverlay = useCallback(() => {
-		web.current?.injectJavaScript(overlayScript + annotateSyncScript({ enabled: commentMode, theme: overlayTheme, marks }, shownPage));
-	}, [commentMode, marks, overlayScript, overlayTheme, shownPage]);
+		web.current?.injectJavaScript(overlayScript + annotateSyncScript({ enabled: commentMode, composing, theme: overlayTheme, marks }, shownPage));
+	}, [commentMode, composing, marks, overlayScript, overlayTheme, shownPage]);
 	useEffect(syncOverlay, [syncOverlay]);
 	const toggleCommenting = useCallback(() => {
 		haptics.select();
-		setComposing(false);
+		setDraft(undefined);
 		setCommenting(!commenting);
 	}, [commenting]);
 	useEffect(() => {
 		setCommenting(false);
-		setComposing(false);
+		setDraft(undefined);
 	}, [showingApp, sessionID, routeHostId]);
 	useEffect(() => {
 		if (!commentNotice) return;
@@ -188,25 +191,21 @@ function SessionPreviewContent() {
 		if (!commentMode) return;
 		const message = parseAnnotateMessage(event.nativeEvent.data, overlayToken);
 		if (!message) return;
-		const known = (id: string) => previewComments(commentsKey).some((comment) => comment.id === id);
 		switch (message.action) {
-			case "composing":
-				if (message.open) haptics.select();
-				setComposing(message.open);
+			case "pick":
+				haptics.select();
+				setDraft({ context: message.context });
 				return;
-			case "add":
-				addPreviewComment(commentsKey, message.context, message.body, (page) => agentPageURL(page, shownPreview.current));
-				haptics.success();
+			case "edit": {
+				const comment = previewComments(commentsKey).find((queued) => queued.id === message.id);
+				if (!comment) return;
+				haptics.select();
+				setDraft({ context: comment.context, editing: comment.id });
 				return;
-			case "update":
-				if (known(message.id)) updatePreviewComment(commentsKey, message.id, message.body);
-				return;
-			case "remove":
-				if (known(message.id)) removePreviewComments(commentsKey, [message.id]);
-				return;
+			}
 			case "unsupported":
 				setCommenting(false);
-				setComposing(false);
+				setDraft(undefined);
 				setCommentNotice("Comments aren't available on this page.");
 				return;
 		}
@@ -217,7 +216,7 @@ function SessionPreviewContent() {
 		const wasCommenting = commenting;
 		setCommentBusy(true);
 		setCommenting(false);
-		setComposing(false);
+		setDraft(undefined);
 		let sent = 0;
 		try {
 			if (!target) throw new AoError("PREVIEW_COMMENT_OFFLINE", "Not connected to this machine.");
@@ -254,7 +253,18 @@ function SessionPreviewContent() {
 			setCommentBusy(false);
 		}
 	}, [commenting, commentsKey, sessionID]);
-	// The guard against a page forging comments: only the comments listed here are sent.
+	const saveDraft = useCallback((body: string) => {
+		if (!draft) return;
+		if (draft.editing) updatePreviewComment(commentsKey, draft.editing, body);
+		else addPreviewComment(commentsKey, draft.context, body, (page) => agentPageURL(page, shownPreview.current));
+		haptics.success();
+		setDraft(undefined);
+	}, [commentsKey, draft]);
+	const deleteDraft = useCallback(() => {
+		if (draft?.editing) removePreviewComments(commentsKey, [draft.editing]);
+		setDraft(undefined);
+	}, [commentsKey, draft]);
+	const closeDraft = useCallback(() => setDraft(undefined), []);
 	const reviewQueued = useCallback(() => {
 		const pending = previewComments(commentsKey);
 		if (!pending.length || commentBusy) return;
@@ -338,7 +348,7 @@ function SessionPreviewContent() {
 
 	return <View style={[styles.screen, { paddingTop: glassInset }]}>
 		{headerItems}
-		{refreshingResponsive ? <View style={styles.center}><EmptyState busy title="Loading mobile preview…" /></View> : !showingApp ? <BrowserLivePane sessionID={sessionID} onDisabled={onBrowserDisabled} onTitle={setBrowserTitle} headerItem={modeMenu} /> : appWaits ? <View style={styles.center}>{machine === "rejected" ? <MachineRejectedState /> : <EmptyState busy title="Connecting to this machine…" />}</View> : <View style={styles.appPane}>
+		{refreshingResponsive ? <View style={styles.center}><EmptyState busy title="Loading mobile preview…" /></View> : !showingApp ? <BrowserLivePane sessionID={sessionID} onDisabled={onBrowserDisabled} onTitle={setBrowserTitle} headerItem={modeMenu} /> : appWaits ? <View style={styles.center}>{machine === "rejected" ? <MachineRejectedState /> : <EmptyState busy title="Connecting to this machine…" />}</View> : <KeyboardAvoidingView behavior="padding" automaticOffset enabled={avoidingKeyboard} style={styles.appPane}>
 			<WebView
 				ref={web}
 				source={appSource ?? { uri: preview.url }}
@@ -355,7 +365,7 @@ function SessionPreviewContent() {
 				onLoadStart={() => {
 					setPreviewError(undefined);
 					setWebProgress(0);
-					setComposing(false);
+					setDraft(undefined);
 				}}
 				onLoadProgress={(event) => setWebProgress(event.nativeEvent.progress)}
 				onLoadEnd={() => {
@@ -381,7 +391,17 @@ function SessionPreviewContent() {
 				<Text style={styles.commentHintText}>{commentNotice}</Text>
 			</View> : null}
 			{showsSendButton ? <ReviewButton count={queuedComments.length} onPress={reviewQueued} /> : null}
-		</View>}
+			{draft ? <PreviewCommentDock
+				key={draft.editing ?? "new"}
+				label={previewCommentLabel(draft.context)}
+				initialText={draft.editing ? previewComments(commentsKey).find((comment) => comment.id === draft.editing)?.body ?? "" : ""}
+				editing={Boolean(draft.editing)}
+				bottomInset={insets.bottom}
+				onSave={saveDraft}
+				onDelete={deleteDraft}
+				onClose={closeDraft}
+			/> : null}
+		</KeyboardAvoidingView>}
 	</View>;
 }
 
