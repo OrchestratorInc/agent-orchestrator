@@ -1,4 +1,3 @@
-import { Host } from "@expo/ui";
 import { Button, DisclosureGroup, Form, LabeledContent, Section, Text, VStack } from "@expo/ui/swift-ui";
 import { disabled, font, foregroundStyle, textSelection } from "@expo/ui/swift-ui/modifiers";
 import { Stack } from "expo-router";
@@ -15,6 +14,7 @@ import { DEFAULT_MACHINE_NOTE, FORGET_MACHINE_NOTE, RECONNECT_NOTE, type Machine
 import { symbols } from "./symbols";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import { space } from "./tokens";
+import { ScreenHost } from "./native-host";
 
 export { DEFAULT_MACHINE_NOTE, FORGET_MACHINE_NOTE, RECONNECT_NOTE, type MachineDetailProps } from "./MachineDetail.types";
 
@@ -38,7 +38,7 @@ export function MachineDetail({ host, activeConfig, isDefault, status, switching
 	return (
 		<>
 			{headerItems}
-			<Host style={{ flex: 1 }} colorScheme={scheme}>
+			<ScreenHost style={{ flex: 1 }} colorScheme={scheme}>
 				<Form modifiers={formModifiers(t)}>
 					<FormSection hint={isDefault ? DEFAULT_MACHINE_NOTE : undefined} modifiers={sectionModifiers(t)}>
 						<LabeledContent label="Status">
@@ -112,7 +112,7 @@ export function MachineDetail({ host, activeConfig, isDefault, status, switching
 						/>
 					</Section>
 				</Form>
-			</Host>
+			</ScreenHost>
 		</>
 	);
 }

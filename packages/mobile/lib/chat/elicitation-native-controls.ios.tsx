@@ -1,4 +1,3 @@
-import { Host } from "@expo/ui";
 import { Button, Divider, HStack, Image, Spacer, Text, TextField, VStack, useNativeState } from "@expo/ui/swift-ui";
 import {
 	accessibilityAddTraits,
@@ -26,11 +25,12 @@ import type { ElicitationActionProps, ElicitationActionRowProps, ElicitationChoi
 import { useActionFit } from "./elicitationActionFit";
 import { iconSize, space, touchTarget } from "../tokens";
 import { useNativeTextInput } from "../useNativeTextInput";
+import { InlineHost } from "../native-host";
 
 export function ElicitationChoiceList({ choices, selected, multi, onChange }: ElicitationChoiceListProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
-	return <Host matchContents={{ vertical: true }} style={{ width: "100%" }} colorScheme={scheme}>
+	return <InlineHost matchContents={{ vertical: true }} style={{ width: "100%" }} colorScheme={scheme}>
 		<VStack alignment="leading" spacing={0} modifiers={[frame({ maxWidth: 1000, alignment: "leading" })]}>
 			{choices.map((choice, index) => {
 				const checked = selected(choice.value);
@@ -54,7 +54,7 @@ export function ElicitationChoiceList({ choices, selected, multi, onChange }: El
 				</VStack>;
 			})}
 		</VStack>
-	</Host>;
+	</InlineHost>;
 }
 
 export function ElicitationTextField({ value, label, numeric, maxLength, onChange, onFocus }: ElicitationTextFieldProps) {
@@ -64,7 +64,7 @@ export function ElicitationTextField({ value, label, numeric, maxLength, onChang
 	const text = useNativeState(controlledText);
 	const changeText = useNativeTextInput(controlledText, text, onChange);
 	// Sized by its text, so the field grows with Dynamic Type rather than clipping it.
-	return <Host matchContents={{ vertical: true }} style={{ width: "100%" }} colorScheme={scheme}>
+	return <InlineHost matchContents={{ vertical: true }} style={{ width: "100%" }} colorScheme={scheme}>
 		<TextField
 			text={text}
 			placeholder={label}
@@ -85,7 +85,7 @@ export function ElicitationTextField({ value, label, numeric, maxLength, onChang
 				tint(t.highlight),
 			]}
 		/>
-	</Host>;
+	</InlineHost>;
 }
 
 // Spans the row behind the actions, unseen and untouchable: it only measures.
@@ -115,7 +115,7 @@ export function ElicitationAction({ label, primary, disabled, reportsOutcome, on
 	// The button takes its label's own width, so a long decision is never cut
 	// short, and wraps only when that is wider than the row.
 	return <>
-		<Host
+		<InlineHost
 			pointerEvents="none"
 			accessibilityElementsHidden
 			importantForAccessibility="no-hide-descendants"
@@ -125,13 +125,13 @@ export function ElicitationAction({ label, primary, disabled, reportsOutcome, on
 			onLayoutContent={fit.onLabelLayout}
 		>
 			{button(undefined, [fixedSize(), accessibilityHidden(true)])}
-		</Host>
-		<Host matchContents style={{ maxWidth: "100%" }} colorScheme={scheme}>
+		</InlineHost>
+		<InlineHost matchContents style={{ maxWidth: "100%" }} colorScheme={scheme}>
 			{button(fit.cap, [], () => {
 				if (!reportsOutcome) haptics.tap();
 				onPress();
 			})}
-		</Host>
+		</InlineHost>
 	</>;
 }
 
@@ -144,7 +144,7 @@ export function ElicitationAction({ label, primary, disabled, reportsOutcome, on
 export function ElicitationActionRow({ actions, reportsOutcome }: ElicitationActionRowProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
-	return <Host matchContents={{ vertical: true }} style={{ width: "100%" }} colorScheme={scheme}>
+	return <InlineHost matchContents={{ vertical: true }} style={{ width: "100%" }} colorScheme={scheme}>
 		<HStack spacing={space.sm}>
 			<Spacer minLength={0} />
 			{actions.map((action) => <Button
@@ -165,5 +165,5 @@ export function ElicitationActionRow({ actions, reportsOutcome }: ElicitationAct
 				<Text modifiers={[font({ textStyle: "subheadline", weight: "semibold" }), lineLimit(1), minimumScaleFactor(0.7)]}>{action.label}</Text>
 			</Button>)}
 		</HStack>
-	</Host>;
+	</InlineHost>;
 }

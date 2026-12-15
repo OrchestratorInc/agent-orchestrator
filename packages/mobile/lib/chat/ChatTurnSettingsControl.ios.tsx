@@ -1,4 +1,3 @@
-import { Host } from "@expo/ui";
 import { Button, HStack, Label, Menu, Picker, RNHostView, Section, Spacer, Text, Toggle } from "@expo/ui/swift-ui";
 import { accessibilityIdentifier, disabled as disabledModifier, pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
 import { useState } from "react";
@@ -15,6 +14,7 @@ import { useThemeState } from "../ThemeProvider";
 import { space, touchTarget } from "../tokens";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
 import { splitModelChoices, turnSettingsParts, turnSettingsRows, turnSettingTopic, turnSettingWrite, type TurnSettingRow } from "./turnSettingsModel";
+import { InlineHost } from "../native-host";
 
 const topicSymbols: Partial<Record<NonNullable<ReturnType<typeof turnSettingTopic>>, IOSSymbol>> = {
 	fast: "bolt",
@@ -64,7 +64,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 		: <ModelCapsuleLabel mark={snapshot.harness ? <HarnessImage harness={snapshot.harness} /> : null} title={parts.model || "Model"} />;
 	const capsuleModifiers = useTriggerModifiers({ label: pending ? `Next message switches to ${otherAgents?.agents.find((agent) => agent.id === pending.harness)?.label ?? pending.harness}, ${pending.modelLabel}` : parts.model ? `Model, ${parts.model}` : "Model", id: "chat-model", disabled: off });
 	return (
-		<Host style={styles.host} ignoreSafeArea="all" colorScheme={scheme}>
+		<InlineHost style={styles.host} colorScheme={scheme}>
 			{/* Who runs the turn and its effort at the row's start beside attach,
 			    approvals at its end beside the round button; the space between
 			    them gives way first. */}
@@ -155,7 +155,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 					</RNHostView>
 				) : null}
 			</HStack>
-		</Host>
+		</InlineHost>
 	);
 }
 
