@@ -2976,14 +2976,15 @@ describe("Sidebar", () => {
 
 	it("keeps one bell in the footer, in Settings and in the collapsed rail", async () => {
 		const user = userEvent.setup();
-		const view = renderSidebar({ withSettingsProvider: true });
+		renderSidebar({ withSettingsProvider: true });
 		const bell = () => screen.getByRole("button", { name: "Notifications" });
 		expect(bell().closest("[data-sidebar-footer-expanded]")).not.toBeNull();
 
 		await user.click(screen.getAllByRole("button", { name: "Settings" })[0]);
 		await screen.findByRole("button", { name: "Back" });
 		expect(bell().closest("[data-sidebar-footer-expanded]")).not.toBeNull();
-		view.unmount();
+		cleanup();
+		useUiStore.setState({ settingsModal: null });
 
 		renderSidebar({ initialOpen: false });
 		expect(bell().closest("[data-sidebar-rail-footer]")).not.toBeNull();
