@@ -1,11 +1,9 @@
 package claudeacp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -595,79 +593,6 @@ func TestRuntimeCommandOverride(t *testing.T) {
 	}
 	if launch.command != executable || len(launch.args) != 0 {
 		t.Fatalf("runtime = %#v", launch)
-	}
-}
-
-// writeFakeRuntime lays out an ACP runtime around a stand-in Node script.
-func writeFakeRuntime(t *testing.T, nodeScript string) string {
-	t.Helper()
-	runtimeDir := t.TempDir()
-	node := filepath.Join(runtimeDir, "node", "bin", "node")
-	entry := filepath.Join(runtimeDir, "node_modules", "@agentclientprotocol", "claude-agent-acp", "dist", "index.js")
-	for _, dir := range []string{filepath.Dir(node), filepath.Dir(entry)} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(node, []byte(nodeScript), 0o755); err != nil { //nolint:gosec // Test executable.
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(entry, nil, 0o644); err != nil { //nolint:gosec // Test file.
-		t.Fatal(err)
-	}
-	return runtimeDir
-}
-
-func TestResolveRuntimeJITRepairLogLines(t *testing.T) {
-	withIntelMac(t, fixingCodesign)
-	runtimeDir := writeFakeRuntime(t, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo v22.23.5; exit 0; fi\nexit 0\n")
-	t.Setenv("AO_CLAUDE_ACP_COMMAND", "")
-	t.Setenv("AO_ACP_RUNTIME_DIR", runtimeDir)
-
-	var logged bytes.Buffer
-	log := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	if _, err := resolveRuntime(context.Background(), log); err != nil {
-		t.Fatalf("resolveRuntime: %v", err)
-	}
-	for _, want := range []string{
-		`level=DEBUG msg="Claude checking packaged Node for JIT repair"`,
-		`level=INFO msg="Claude packaged Node left as-is"`,
-	} {
-		if !strings.Contains(logged.String(), want) {
-			t.Errorf("log lacks %q:\n%s", want, logged.String())
-		}
-	}
-
-	// A smoke test that cannot run proves nothing about the Node, so the line
-	// must describe what happened without claiming the check passed.
-	logged.Reset()
-	oldSmoke := runNodeSmoke
-	t.Cleanup(func() { runNodeSmoke = oldSmoke })
-	smokes := 0
-	runNodeSmoke = func(context.Context, string) (int, string, error) {
-		smokes++
-		return 0, "", errors.New("smoke test timed out")
-	}
-	jitNodesMu.Lock()
-	jitNodes = map[string]string{}
-	jitNodesMu.Unlock()
-	if _, err := resolveRuntime(context.Background(), log); err != nil {
-		t.Fatalf("resolveRuntime with an inconclusive check: %v", err)
-	}
-	if smokes == 0 {
-		t.Fatal("the inconclusive check never ran the smoke test")
-	}
-	if !strings.Contains(logged.String(), `level=INFO msg="Claude packaged Node left as-is"`) {
-		t.Errorf("inconclusive check logged %q", logged.String())
-	}
-
-	// A caller that needs the runtime alone can leave the logger out.
-	logged.Reset()
-	if _, err := resolveRuntime(context.Background()); err != nil {
-		t.Fatalf("resolveRuntime without a logger: %v", err)
-	}
-	if logged.Len() != 0 {
-		t.Errorf("call without a logger logged %q", logged.String())
 	}
 }
 

@@ -674,9 +674,8 @@ type runtimeLaunch struct {
 
 // resolveRuntime finds AO's packaged ACP runtime. Explicit command and path
 // overrides keep headless development/test installs usable without coupling the
-// backend to Electron's directory layout. The optional log receives the Intel
-// Mac Node JIT repair lines; a caller that omits it, or passes nil, runs the
-// repair unlogged, so a slow or failed repair leaves no trace in the daemon log.
+// backend to Electron's directory layout. Omitting log leaves a slow or failed
+// Intel Mac repair with no daemon log line.
 func resolveRuntime(ctx context.Context, log ...*slog.Logger) (runtimeLaunch, error) {
 	var logger *slog.Logger
 	if len(log) > 0 {
