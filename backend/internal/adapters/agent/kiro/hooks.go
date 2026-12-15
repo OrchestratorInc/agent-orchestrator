@@ -316,36 +316,45 @@ func installKiroAgent(ctx context.Context, path string, topLevel, rawHooks map[s
 	if err := hookutil.EnsureWorkspaceGitignore(dir, kiroAgentFileName); err != nil {
 		return errors.Errorf("gitignore: %w", err)
 	}
-	if strings.TrimSpace(prompt) != "" && isGitWorktree(dir) {
-		cmd := process.CommandContext(ctx, "git", "check-ignore", "--quiet", "--", kiroAgentFileName)
-		cmd.Dir = dir
-		cmd.Env = workspaceGitEnv()
-		if output, err := cmd.CombinedOutput(); err != nil {
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-				return errors.Errorf("%s must be untracked and ignored by Git before writing standing instructions", path)
+	if strings.TrimSpace(prompt) != "" {
+		worktree, err := isGitWorktree(ctx, dir)
+		if err != nil {
+			return err
+		}
+		if worktree {
+			cmd := process.CommandContext(ctx, "git", "check-ignore", "--quiet", "--", kiroAgentFileName)
+			cmd.Dir = dir
+			cmd.Env = workspaceGitEnv()
+			if output, err := cmd.CombinedOutput(); err != nil {
+				var exitErr *exec.ExitError
+				if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+					return errors.Errorf("%s must be untracked and ignored by Git before writing standing instructions", path)
+				}
+				return errors.Errorf("check Git exclusion for %s: %w: %s", path, err, strings.TrimSpace(string(output)))
 			}
-			return errors.Errorf("check Git exclusion for %s: %w: %s", path, err, strings.TrimSpace(string(output)))
 		}
 	}
 	return writeKiroHooks(path, topLevel, rawHooks, prompt, cfg)
 }
 
-func isGitWorktree(dir string) bool {
+func isGitWorktree(ctx context.Context, dir string) (bool, error) {
 	for current := filepath.Clean(dir); ; current = filepath.Dir(current) {
-		if info, err := os.Lstat(filepath.Join(current, ".git")); err == nil {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if info, err := os.Stat(filepath.Join(current, ".git")); err == nil {
 			if info.IsDir() {
-				return true
+				return true, nil
 			}
 			data, err := os.ReadFile(filepath.Join(current, ".git"))
 			if err != nil {
-				return false
+				return false, nil
 			}
 			text, found := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
-			return found && strings.TrimSpace(text) != ""
+			return found && strings.TrimSpace(text) != "", nil
 		}
 		if filepath.Dir(current) == current {
-			return false
+			return false, nil
 		}
 	}
 }

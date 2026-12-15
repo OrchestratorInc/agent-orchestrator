@@ -639,12 +639,14 @@ func TestGetAgentHooksWritesStandingInstructionsOnlyToIgnoredProfiles(t *testing
 		name, ignore     string
 		tracked, allowed bool
 		redirectGit      bool
+		symlinkGit       bool
 	}{
 		{name: "ignored by project", ignore: "/ao.json\n", allowed: true},
 		{name: "excluded via repository fallback", ignore: "/other.json\n", allowed: true},
 		{name: "visible to Git", ignore: "!/ao.json\n"},
 		{name: "tracked despite ignore", ignore: "/ao.json\n", tracked: true},
 		{name: "inherited repository location", ignore: "/ao.json\n", tracked: true, redirectGit: true},
+		{name: "symlinked Git metadata", ignore: "/ao.json\n", tracked: true, symlinkGit: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
@@ -662,6 +664,15 @@ func TestGetAgentHooksWritesStandingInstructionsOnlyToIgnoredProfiles(t *testing
 				return output
 			}
 			runGit(t.Context(), "init", "--quiet")
+			if test.symlinkGit {
+				metadata := filepath.Join(t.TempDir(), "metadata")
+				if err := os.Rename(filepath.Join(workspace, ".git"), metadata); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(metadata, filepath.Join(workspace, ".git")); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+			}
 			profile := kiroAgentPath(workspace)
 			if err := os.MkdirAll(filepath.Dir(profile), 0o700); err != nil {
 				t.Fatal(err)
