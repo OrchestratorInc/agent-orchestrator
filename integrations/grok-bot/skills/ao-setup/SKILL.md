@@ -16,7 +16,7 @@ Open with one line: "Give me a minute to connect to Orchestrator."
 ## 1. Connect
 Call `host_list`. If it answers, the connector is there: go to step 2. If the bot has no Orchestrator connector, add a custom connector named **Orchestrator** with the server URL `https://api.aoagents.dev/mcp` and no headers. It signs in with OAuth, so Grok shows the user a Connect card.
 
-Send the user one message: "Press Connect and sign in to Orchestrator. On Orchestrator's page, tick the computers I may use, then press Allow. I'll be able to read, start, message and answer sessions on those computers and in Orchestrator Cloud. I can't end, delete or merge anything. Remove the connector any time to cut me off." The page says "Connect Cursor to Orchestrator": Grok's connectors sign in through Cursor, so that is expected.
+Send the user one message: "Press Connect and sign in to Orchestrator. On Orchestrator's page, tick the computers I may use, then press Allow. I'll be able to read, start, message and answer sessions on those computers and in Orchestrator Cloud. I can't merge or delete anything for good. Remove the connector any time to cut me off." The page says "Connect Cursor to Orchestrator": Grok's connectors sign in through Cursor, so that is expected.
 
 When the user says they're done, call `host_list` again. Still no answer: say so and offer to start again.
 

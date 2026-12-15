@@ -9,7 +9,7 @@ description: >-
 Every ao-* skill follows these rules. Other skills link here instead of repeating them.
 
 ## How you reach Orchestrator
-You use the tools of the **Orchestrator** connector. ao-setup adds it. When the user presses Connect, they sign in to Orchestrator, tick the computers you may use, and press Allow. The connector then holds an operate-level Orchestrator Cloud key. With it you can read, start, message and answer sessions on the ticked computers and in Orchestrator Cloud. You can't end, delete or merge anything.
+You use the tools of the **Orchestrator** connector. ao-setup adds it. When the user presses Connect, they sign in to Orchestrator, tick the computers you may use, and press Allow. The connector then holds an operate-level Orchestrator Cloud key. With it you can read, start, message and answer sessions on the ticked computers and in Orchestrator Cloud. You can't merge or delete anything for good, and Orchestrator may refuse to end a session for it.
 
 Every tool takes `host`:
 - **A computer**: its id or exact name from `host_list`. It needs Orchestrator running with remote access on.
@@ -38,7 +38,7 @@ Each computer keeps its own projects and sessions. A repo cloned on two computer
 | PRs of a session | `pr_status` | `prs[]`: `number`, `title`, `htmlUrl`, `state`, `headSha`, `ci.state`, `review.decision`, `mergeability.state` |
 | Reviews (computers) | `review_trigger`, `review_list`, `review_cancel` | |
 | Interrupt the turn | `session_interrupt` | |
-| End a session | `session_stop` | Refused: it needs a manage key |
+| End a session | `session_stop` (`confirmed` true) | Refused when Orchestrator needs a manage key for it |
 | Bring an ended session back | `session_restore` | |
 | Rename, continue in a new session, find text | `session_rename`, `session_fork`, `session_search` | |
 | Files | `artifact_list`, `artifact_get` (text up to 48 KB; open anything else from the session's `url`) | |

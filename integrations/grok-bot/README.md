@@ -2,7 +2,7 @@
 
 Skills that let a Grok Bot run Orchestrator from chat: see what every session is doing, answer agents' questions, talk to each project's orchestrator, act on sessions and PRs, get events the moment they happen, and update itself.
 
-The bot uses the **Orchestrator connector** (Orchestrator Cloud's MCP server at `https://api.aoagents.dev/mcp`). When the user connects it, they sign in on Orchestrator's own page and tick the computers the bot may use. The connector gets an operate-level Orchestrator Cloud key for those computers and Cloud: it can read, start, message and answer sessions, but not end, delete or merge them. Nothing is installed on the user's computers or on the bot's box: each computer only needs Orchestrator with remote access on.
+The bot uses the **Orchestrator connector** (Orchestrator Cloud's MCP server at `https://api.aoagents.dev/mcp`). When the user connects it, they sign in on Orchestrator's own page and tick the computers the bot may use. The connector gets an operate-level Orchestrator Cloud key for those computers and Cloud: it can read, start, message and answer sessions, but not merge or delete them for good. Nothing is installed on the user's computers or on the bot's box: each computer only needs Orchestrator with remote access on.
 
 | Skill | What it does |
 |---|---|
@@ -30,7 +30,7 @@ The bot uses the **Orchestrator connector** (Orchestrator Cloud's MCP server at 
 - Remote access on each computer the bot should reach, signed in to the same account.
 - For events: the Grok Bot routine webhook (setup connects it).
 
-What the operate key can't do, and the skills say so instead: end a session (`session_stop` needs manage), merge (the bot asks the project's orchestrator), add a project, resume an exited agent, clean up workspaces, delete an automation. Answers always carry the user's own pick (`pending_respond` takes `confirmed` only for that), so away mode collects requests instead of answering them. The connector's webhook sends events only for sessions the bot started or took over; the waiting check routine covers the rest.
+What the operate key can't do, and the skills say so instead: end a session (`session_stop` needs manage until Orchestrator Cloud lets an operate key end one), merge (the bot asks the project's orchestrator), add a project, resume an exited agent, clean up workspaces, delete an automation. Answers always carry the user's own pick (`pending_respond` takes `confirmed` only for that), so away mode collects requests instead of answering them. The connector's webhook sends events only for sessions the bot started or took over; the waiting check routine covers the rest.
 
 ## Install
 

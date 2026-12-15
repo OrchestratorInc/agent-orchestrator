@@ -12,7 +12,7 @@ Follow the ao-rules skill. Find the session first (`<host>/<session id>`), and p
 | Ask | Do | Yes needed |
 |---|---|---|
 | Stop what it's doing now | `session_interrupt` | No |
-| End the session | `session_stop` with `confirmed` true. Refused while the connector's key is operate: tell the user to end it in Orchestrator | Yes |
+| End the session | `session_stop` with `confirmed` true. If Orchestrator says the key needs manage, tell the user to end it in Orchestrator | Yes |
 | Resume a stopped agent | Not possible from here: ask the user to resume it in Orchestrator | |
 | Restore an ended session | `session_restore` (an ended orchestrator can't come back while its project has another live one) | Yes |
 | Rename it | `session_rename` | Yes |
