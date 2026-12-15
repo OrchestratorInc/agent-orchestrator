@@ -74,10 +74,7 @@ type modelCatalogCall struct {
 	catalog    ports.AgentModelCatalog
 	err        error
 	generation int64
-	// quieted records, under modelCallMu, that the load stored a failure
-	// without its text. A refresh that joins afterwards would only receive
-	// that quiet result, so it runs its own refresh once this load finishes.
-	quieted bool
+	quieted    bool // the load hid a failure; guarded by modelCallMu, a later refresh reruns
 }
 
 // Service owns normalized harness readiness and the unchanged model catalog.
@@ -879,17 +876,14 @@ func (s *Service) coalesceModelLoad(
 			default:
 				close(active.refresh)
 			}
-			// Read with the close, under the same lock as the load's quiet
-			// decision: either the load sees this refresh and reports its
-			// failure, or it already hid the failure and this refresh reruns.
+			// Same lock as allowQuiet: the load reports the failure, or this reruns.
 			rerun = active.quieted
 		}
 		s.modelCallMu.Unlock()
 		select {
 		case <-active.done:
 			if rerun {
-				// The finished load has left modelCalls, so this starts a new
-				// refresh with its own generation for cache writes.
+				// A new call with its own generation for cache writes.
 				return s.coalesceModelLoad(ctx, agentID, projectID, modelLoadRefresh)
 			}
 			return active.catalog, active.err
@@ -938,10 +932,7 @@ func (s *Service) coalesceModelLoad(
 			mode = modelLoadRefresh
 		default:
 		}
-		// An explicit refresh can also join after the load has started. The
-		// quiet decision is made after discovery returns, under modelCallMu: a
-		// refresh that joined first makes the load report its failure, and one
-		// that joins after it was hidden sees quieted and reruns.
+		// Decided under modelCallMu so a refresh joining at any point is honored.
 		allowQuiet := func() bool {
 			s.modelCallMu.Lock()
 			defer s.modelCallMu.Unlock()
@@ -968,9 +959,7 @@ func (s *Service) coalesceModelLoad(
 	}
 }
 
-// allowQuiet is asked, after discovery returns, whether a failure may be
-// stored without its text; it refuses once an explicit refresh has joined and
-// records the decision so a later joiner reruns. nil allows it.
+// allowQuiet reports whether a failure may be stored without its text; nil allows it.
 func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mode modelLoadMode, generation int64, allowQuiet func() bool) (ports.AgentModelCatalog, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.AgentModelCatalog{}, err
@@ -1014,17 +1003,7 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	}
 	// Fingerprints the same inputs the discovery run would read, so a change to
 	// either the executable or the configuration behind it invalidates the cache.
-	//
-	// configVersion is the same snapshot without the executable, used to tell an
-	// agent CLI self-update apart from a credential or configuration change. It
-	// is read once, before version and before discovery, and that one value is
-	// stored with any models this load saves: reading it after a discovery that
-	// can take seconds would pair models found under one account with another
-	// account's fingerprint if the configuration changed meanwhile. Reading it
-	// before version makes a change between the two reads err safe: the stored
-	// value then belongs to the older configuration and never matches later.
-	// Cache-first reads return before loadModels, so this runs on discovery
-	// paths, and claude-code skips it (see catalogConfigFingerprint).
+	// Read before version and Discover so stored models never pair with newer config.
 	configVersion, hasConfigVersion := s.catalogConfigFingerprint(ctx, request)
 	version := s.discoverer.CatalogFingerprint(ctx, request)
 	inputsChanged := hasCached && cached.BinaryVersion != version
@@ -1086,32 +1065,22 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 		// Provider model IDs are credential-scoped. Reuse a cached catalog only
 		// when it was produced from the same discovery inputs; otherwise a revoked
 		// key or provider switch could leave invalid IDs in the picker.
-		//
-		// A change to the executable alone (an agent CLI that updated itself)
-		// leaves the credentials and configuration behind the catalog untouched,
-		// so the saved models are still valid. Keep them rather than replacing
-		// the picker with an empty fallback because the new binary's model
-		// command failed (signed out, offline, timed out).
+		// A CLI self-update alone leaves the credential-scoped models valid.
 		binaryOnlyChange := inputsChanged && onlyBinaryChanged(cached.Catalog, configVersion, hasConfigVersion)
 		cacheMatchesInputs := hasCached && (cached.BinaryVersion == version || binaryOnlyChange)
 		if cacheMatchesInputs && len(cached.Catalog.Models) > 0 {
 			// Build the stale catalog on a copy: saveFailedCatalog reads the
 			// previous failure (its warning code) from cached.
 			stale := cached.Catalog
-			// Adopt the current fingerprint so the failure follows the normal
-			// retry budget instead of reading as a fresh input change each time.
+			// Adopt the current fingerprint so retries follow the normal budget.
 			stale.BinaryVersion = version
 			stale.Stale = true
 			stale.Warning = discoverErr.Error()
 			stale.WarningCode = warningCode
 			stale.RefreshRecommended = true
-			// Decided after Discover returns: a Refresh pressed while this
-			// automatic update was running must still see the failure.
 			if quietBackgroundFailure(mode, cached, binaryOnlyChange, warningCode, settledFailure) &&
 				(allowQuiet == nil || allowQuiet()) {
-				// Saved without text, the failure still counts against the retry
-				// budget (RefreshState "error") but the picker shows no error
-				// beside models that are still valid.
+				// Still RefreshState "error", so it spends the retry budget.
 				stale.Warning = ""
 			}
 			if err := s.saveFailedCatalog(persistCtx, cached, stale, generation, settledFailure); err != nil {
@@ -1137,10 +1106,7 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 					previous.Catalog.Metadata = catalogMetadata(request)
 				}
 			}
-			// Partial models always come from the current inputs, so record them
-			// for the binary-only check like a successful discovery, whether or
-			// not the saved catalog they replace already matched (a cold failure
-			// saves an empty fallback without the fingerprint).
+			// Partial models come from the current inputs whether or not the cache matched.
 			if hasConfigVersion {
 				previous.Catalog.Metadata[catalogConfigFingerprintKey] = configVersion
 			}
@@ -1386,22 +1352,13 @@ func (s *Service) saveCatalog(ctx context.Context, projectID string, catalog por
 	return err
 }
 
-// catalogConfigFingerprintKey records, in a catalog's metadata, the discovery
-// fingerprint computed without the executable. Comparing it later tells an
-// agent CLI self-update apart from a credential or configuration change.
+// catalogConfigFingerprintKey is the metadata key for the binary-less discovery fingerprint.
 const catalogConfigFingerprintKey = "configFingerprint"
 
-// catalogConfigFingerprintVersion prefixes the stored value. Agents whose
-// catalog depends on the executable alone (cursor, agy) have an empty
-// configuration fingerprint; the prefix keeps that distinguishable from a
-// catalog saved before the fingerprint was recorded.
+// catalogConfigFingerprintVersion keeps an empty fingerprint (cursor, agy) distinct from none.
 const catalogConfigFingerprintVersion = "v1:"
 
-// catalogConfigFingerprint fingerprints every discovery input except the
-// executable itself. It reports false for agents whose credential identity is
-// read by running the executable: claude-code's fingerprint includes the
-// provider `claude auth status` reports, which cannot be observed without the
-// binary, so a binary-less fingerprint would miss a provider switch.
+// catalogConfigFingerprint skips claude-code, whose provider is only known by running the binary.
 func (s *Service) catalogConfigFingerprint(ctx context.Context, request ports.AgentModelDiscoveryRequest) (string, bool) {
 	if request.AgentID == string(domain.HarnessClaudeCode) {
 		return "", false
@@ -1410,27 +1367,7 @@ func (s *Service) catalogConfigFingerprint(ctx context.Context, request ports.Ag
 	return catalogConfigFingerprintVersion + s.discoverer.CatalogFingerprint(ctx, request), true
 }
 
-// onlyBinaryChanged reports whether a cached catalog's discovery inputs differ
-// from the current ones solely because the agent executable changed. Catalogs
-// saved before the configuration fingerprint was recorded never qualify; they
-// gain it on their next discovery that returns models. Paths that save no
-// models (the manual fallback, a first-load sign-in placeholder) do not record
-// it, as there is nothing to keep.
-// quietBackgroundFailure reports whether a failed discovery that keeps saved
-// models should be stored without its error text. That applies to transient
-// failures (a timeout, being offline, a non-zero exit) of automatic updates
-// after an agent CLI updated itself: the saved models are still valid, so an
-// error beside them would only alarm. Later automatic retries of a failure
-// stored that way stay quiet too, since adopting the new fingerprint makes
-// them same-input failures. Sign-in failures (a warning code) and settled
-// failures are setup problems the person must see, and an explicit Refresh
-// always reports why it failed.
-//
-// A quiet failure still spends the retry budget, and once that is spent no
-// automatic update runs again (the daily check included). The failure that
-// spends it is therefore reported: by then it is not a blip, and without a
-// message nothing would tell the person to press Refresh while the list stays
-// frozen.
+// quietBackgroundFailure hides transient automatic failures after a CLI self-update until retries run out.
 func quietBackgroundFailure(mode modelLoadMode, cached decodedCatalog, binaryOnlyChange bool, warningCode string, settled bool) bool {
 	if mode == modelLoadRefresh || warningCode != "" || settled {
 		return false
@@ -1443,6 +1380,7 @@ func quietBackgroundFailure(mode modelLoadMode, cached decodedCatalog, binaryOnl
 	return binaryOnlyChange || previouslyQuiet
 }
 
+// onlyBinaryChanged reports whether only the executable changed since the catalog was saved.
 func onlyBinaryChanged(cached ports.AgentModelCatalog, configVersion string, hasConfigVersion bool) bool {
 	stored, recorded := cached.Metadata[catalogConfigFingerprintKey]
 	return recorded && hasConfigVersion && stored == configVersion
