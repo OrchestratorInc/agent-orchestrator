@@ -128,19 +128,32 @@ describe("SharedWithYouNotifier", () => {
 		await act(async () => {
 			await queryClient.fetchQuery({ queryKey: KEY, queryFn: async () => [...shares(1), ...shares(2)], staleTime: 0 });
 		});
-		useNotificationPreferencesStore.setState({ filters: { mutedKinds: [], mutedSources: [] }, loaded: false });
+		expect(useUiStore.getState().globalToasts).toHaveLength(0);
+		expect(JSON.parse(window.localStorage.getItem(STORAGE) ?? "[]")).toEqual(["p1:s1:g1", "p2:s2:g2"]);
+
+		// Back on (with "Everything else" off, which covers bell kinds, not shares): only a new share is announced.
+		useNotificationPreferencesStore.setState({ filters: { mutedKinds: ["other"], mutedSources: ["local"] } });
 		await act(async () => {
 			await queryClient.fetchQuery({ queryKey: KEY, queryFn: async () => [...shares(1), ...shares(2), ...shares(3)], staleTime: 0 });
 		});
-		expect(useUiStore.getState().globalToasts).toHaveLength(0);
-		expect(JSON.parse(window.localStorage.getItem(STORAGE) ?? "[]")).toEqual(["p1:s1:g1", "p2:s2:g2", "p3:s3:g3"]);
+		expect(useUiStore.getState().globalToasts.map((toast) => toast.title)).toEqual(["Asha shared Session 3 with you"]);
+	});
 
-		// Back on (with "Everything else" off, which covers bell kinds, not shares): only a new share is announced.
-		useNotificationPreferencesStore.setState({ loaded: true, filters: { mutedKinds: ["other"], mutedSources: ["local"] } });
+	it("holds a share that arrives before the saved preferences load, and announces it once they do", async () => {
+		window.localStorage.setItem(STORAGE, JSON.stringify([]));
+		useNotificationPreferencesStore.setState({ loaded: false });
+		const queryClient = new QueryClient();
+		mount(queryClient);
+		const share = [workspace("p1", "project 1", { sessions: { s1: { byName: "Asha", grantId: "g1", source: "direct" } } }, [{ id: "s1", title: "Session 1" }])];
 		await act(async () => {
-			await queryClient.fetchQuery({ queryKey: KEY, queryFn: async () => [...shares(1), ...shares(2), ...shares(3), ...shares(4)], staleTime: 0 });
+			await queryClient.fetchQuery({ queryKey: KEY, queryFn: async () => share });
 		});
-		expect(useUiStore.getState().globalToasts.map((toast) => toast.title)).toEqual(["Asha shared Session 4 with you"]);
+		expect(useUiStore.getState().globalToasts).toHaveLength(0);
+		expect(JSON.parse(window.localStorage.getItem(STORAGE) ?? "[]")).toEqual([]);
+
+		act(() => useNotificationPreferencesStore.setState({ loaded: true }));
+		expect(useUiStore.getState().globalToasts.map((toast) => toast.title)).toEqual(["Asha shared Session 1 with you"]);
+		expect(JSON.parse(window.localStorage.getItem(STORAGE) ?? "[]")).toEqual(["p1:s1:g1"]);
 	});
 
 	it("doesn't announce a link the person opened themselves, but remembers it", async () => {
