@@ -231,7 +231,7 @@ export function usePRMerge(pr: SessionPRSummary, sessionId: string, hostId?: str
  * Whether the signed-in account may merge the PR past its branch's rules, as
  * an admin merge does. Cache each head, review and check state for ten minutes.
  */
-export function usePRMergeAccess(pr: SessionPRSummary, hostId: string | undefined, enabled: boolean): boolean {
+export function usePRMergeAccess(pr: SessionPRSummary, hostId: string | undefined, enabled: boolean) {
 	const asked = enabled && Boolean(pr.url);
 	const access = useQuery({
 		queryKey: ["pr-merge-access", hostId ?? "", pr.url, pr.headSha, pr.review?.decision, pr.ci?.state],
@@ -248,7 +248,10 @@ export function usePRMergeAccess(pr: SessionPRSummary, hostId: string | undefine
 	});
 	// A cached answer from when the question applied says nothing now: a PR that
 	// has since hit a conflict, or can merge normally, never offers bypass.
-	return asked && access.data?.canMergeAsAdmin === true;
+	return {
+		canBypass: asked && access.data?.canMergeAsAdmin === true,
+		loading: asked && access.isFetching,
+	};
 }
 
 /** Removes a PR from its base branch's merge queue. */

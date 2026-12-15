@@ -1093,7 +1093,7 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(merge).toHaveAttribute("title", "Merging opens once the failing checks pass.");
 	});
 
-	it("keeps an open menu as it opened when GitHub's answer about bypassing lands, and shows the answer on the next open", async () => {
+	it.each(["allowed", "denied", "dismissed"])("waits for merge access on the first right-click (%s)", async (outcome) => {
 		let answer: (value: unknown) => void = () => {};
 		getMock.mockImplementation((path: string) => path === "/api/v1/prs/{id}/merge-access"
 			? new Promise((resolve) => { answer = resolve; })
@@ -1106,15 +1106,22 @@ describe("SessionQuickDetailsPanel", () => {
 		);
 		await waitFor(() => expect(getMock).toHaveBeenCalledWith("/api/v1/prs/{id}/merge-access", expect.anything()));
 		fireEvent.contextMenu(screen.getByTestId("quick-details-pr-row"));
+		expect(screen.queryByRole("menu")).toBeNull();
+		if (outcome === "dismissed") fireEvent.keyDown(window, { key: "Escape" });
+		await act(async () => {
+			answer({ data: { canMergeAsAdmin: outcome !== "denied" }, error: undefined });
+		});
+		if (outcome === "dismissed") {
+			await waitFor(() => expect(queryClient.isFetching({ queryKey: ["pr-merge-access"] })).toBe(0));
+			expect(screen.queryByRole("menu")).toBeNull();
+			return;
+		}
 		const menu = await screen.findByRole("menu");
-		expect(within(menu).getByRole("menuitem", { name: "Merge" })).toHaveAttribute("data-disabled");
-		await act(async () => { answer({ data: { canMergeAsAdmin: true }, error: undefined }); });
-		expect(within(menu).getByRole("menuitem", { name: "Merge" })).toHaveAttribute("data-disabled");
-		expect(within(menu).queryByRole("menuitem", { name: "Bypass and merge" })).toBeNull();
-		fireEvent.keyDown(menu, { key: "Escape" });
-		await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-		fireEvent.contextMenu(screen.getByTestId("quick-details-pr-row"));
-		expect(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Bypass and merge" })).toBeInTheDocument();
+		if (outcome === "allowed") {
+			expect(within(menu).getByRole("menuitem", { name: "Bypass and merge" })).toBeInTheDocument();
+		} else {
+			expect(within(menu).getByRole("menuitem", { name: "Merge" })).toHaveAttribute("data-disabled");
+		}
 	});
 
 	it("never offers a conflicting PR Bypass and merge, since bypassing the rules can't resolve conflicts", async () => {
