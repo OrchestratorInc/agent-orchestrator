@@ -1,0 +1,96 @@
+---
+title: Uninstall
+description: Remove the Orchestrator desktop app, the ao command, and its data on macOS, Windows, and Linux.
+---
+
+To uninstall Orchestrator, remove the desktop app the same way you installed it, then delete `~/.ao` if you also want to erase its data. The commands for each install method are below; run the optional clean-up steps first if you used those features.
+
+## Before you remove the app
+
+Do these first, while the app and its `ao` command still work. Skip any you never set up.
+
+- **Background service.** If you ran `ao service install`, run `ao service uninstall`. It stops the service and removes the launchd agent (macOS, in `~/Library/LaunchAgents`) or systemd user unit (Linux, in `~/.config/systemd/user`) that `install` wrote. See [`ao service`](/cli).
+- **Chrome mode.** If you ran `ao browser chrome setup`, run `ao browser chrome remove`, then remove **Orchestrator Browser Bridge** in `chrome://extensions`.
+- **Low Power Mode permission (macOS).** If you authorized Low Power Mode, open **Settings → Stay Awake → Battery and heat protection** and choose **Revoke authorization…**. Deleting the app does not remove this permission. If the app can no longer open, remove only your account's grant with `sudo rm -f /etc/sudoers.d/ao-low-power-$(id -u)`, then check the file with `sudo visudo -c`.
+- **The `ao` link.** If the app linked `ao` onto your `PATH`, open **Settings → General** and choose **Remove** beside **ao command**. It removes only that link.
+
+## macOS
+
+If you installed with Homebrew:
+
+```bash
+brew uninstall --cask agent-orchestrator
+```
+
+If you installed from the disk image or zip, quit Orchestrator completely (menu-bar tray → **Quit Orchestrator Completely**), then move **Agent Orchestrator** from `/Applications` to the Trash, or run:
+
+```bash
+rm -rf "/Applications/Agent Orchestrator.app"
+```
+
+## Windows
+
+If you installed with winget:
+
+```powershell
+winget uninstall --id OrchestratorInc.AgentOrchestrator -e
+```
+
+Otherwise open **Settings → Apps → Installed apps**, find **Orchestrator.inc**, and choose **Uninstall**. The desktop installer registers a standard Windows uninstaller under that name.
+
+## Linux
+
+Remove the system package you installed. Both packages are named `agent-orchestrator`:
+
+```bash
+# Debian or Ubuntu (.deb)
+sudo apt remove agent-orchestrator
+
+# Fedora or RHEL (.rpm)
+sudo dnf remove agent-orchestrator
+```
+
+For an AppImage, delete the `.AppImage` file. The AppImage also wrote a launcher entry for its links; Orchestrator removes it once the file it points to is gone, or you can delete it yourself:
+
+```bash
+rm -f ~/.local/share/applications/agent-orchestrator-ao-app.desktop
+```
+
+## The standalone CLI
+
+If you installed only the CLI with `curl -fsSL https://orchestrator.inc/cli/install.sh | sh`, stop the daemon and remove the launcher and the installed copies:
+
+```bash
+ao stop
+rm -f ~/.local/bin/ao
+rm -rf ~/.ao/host
+```
+
+If you set `AO_INSTALL_BIN_DIR` when installing, remove `ao` from that folder instead of `~/.local/bin`.
+
+If you still have the legacy npm package, remove it too:
+
+```bash
+npm uninstall -g @aoagents/ao
+```
+
+## Delete your data
+
+Removing the app keeps your data. Everything Orchestrator stores lives under `~/.ao` (or `AO_DATA_DIR` and `AO_RUN_FILE`, if you set them): the database, session history, managed worktrees, browser data, and mobile pairing.
+
+Deleting it is permanent. Managed worktrees can hold work an agent has not pushed yet, so check them first. Then:
+
+```bash
+rm -rf ~/.ao
+```
+
+On Windows, the folder is `%USERPROFILE%\.ao`.
+
+Your coding agents, Git, GitHub CLI, and their sign-ins are separate programs. Uninstalling Orchestrator leaves them in place. To remove a paired phone, uninstall the mobile app on the phone.
+
+## Related
+
+<Cards>
+	<Card title="Privacy and telemetry" description="What Orchestrator sends, and how to turn it off." href="/privacy" />
+	<Card title="Installation" description="Install the desktop app again." href="/installation" />
+</Cards>

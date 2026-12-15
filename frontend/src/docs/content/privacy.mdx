@@ -1,0 +1,81 @@
+---
+title: Privacy and telemetry
+description: What usage and error data Orchestrator sends, what it never sends, and how to turn it off.
+---
+
+Orchestrator's released desktop app sends limited usage analytics and error reports by default, and never sends your source code, prompts, agent conversations, or terminal contents. You can turn both off at any time in **Settings → General → Privacy**, or by setting `DO_NOT_TRACK=1` for the daemon.
+
+Source checkouts, locally built packages, Docker images you build from the repository, and forks have no analytics key, so they send no product telemetry at all.
+
+## What does Orchestrator send?
+
+Usage analytics go to PostHog. Error reports go to Sentry. Both are structured events, in a few broad kinds:
+
+- **App usage**, such as launching the app, opening a coarse area of the interface, or starting a task or agent session.
+- **Feature outcomes**, such as whether adding a project, starting an agent, connecting the mobile app, or installing an update succeeded.
+- **CLI use**: the words of the `ao` command you ran, never its arguments. Any word that is not one of `ao`'s own commands is sent as a hash.
+- **Reliability**: counts, durations and fixed error codes, and crash or error diagnostics with project, session, repository, and branch names removed.
+- **A random installation ID**, created on first run and stored at `~/.ao/data/telemetry_install_id`. It groups events from one computer.
+
+## Can it identify me?
+
+Partly, so telemetry is not wholly anonymous:
+
+- When you add a project, the GitHub organization or account that owns its remote is sent, never the repository name, path or URL. For a personal repository, that is your GitHub username.
+- Some events include your authenticated GitHub username.
+- If you sign in to Orchestrator Cloud, your Cloud user ID and that account's email address are sent. Without a Cloud sign-in, no email address is sent.
+
+## What does Orchestrator never send?
+
+Product telemetry is designed not to include:
+
+- Source code, diffs, commits, or file contents
+- Prompts, agent conversations, agent output, or terminal contents
+- Shell command arguments, command history, or environment variables
+- Repository names, project names, branch names, or plain-text file paths
+- API keys, access tokens, passwords, or other credentials
+- Text you type, except the optional box in the first-day exit feedback prompt, which is sent only if you fill it in
+
+The desktop app does not record clicks automatically (PostHog autocapture is off), and masked session replay is off by default.
+
+## How do I turn telemetry off?
+
+### In the desktop app
+
+Open **Settings → General → Privacy**:
+
+- **Share usage analytics** stops PostHog analytics in the desktop app, the daemon, and any paired phone, and clears the analytics identity in the app. It takes effect at once and is remembered across restarts.
+- **Share error events** stops error reports to Sentry.
+
+### With environment variables
+
+For a daemon you run with `ao serve` or `ao service install`, set `DO_NOT_TRACK=1`. Any value other than empty, `0` or `false` turns analytics export off, and it wins over any inherited `AO_TELEMETRY_REMOTE` value.
+
+```bash
+export DO_NOT_TRACK=1
+```
+
+For a managed install, set all three of these in the environment that launches the desktop app, then restart it:
+
+```bash
+export AO_TELEMETRY_RENDERER=off
+export AO_TELEMETRY_EVENTS=off
+export AO_TELEMETRY_REMOTE=off
+```
+
+`AO_TELEMETRY_RENDERER=off` stops events from the desktop interface, `AO_TELEMETRY_EVENTS=off` stops the daemon recording events, and `AO_TELEMETRY_REMOTE=off` stops the daemon sending them. The values must reach the app process itself: on macOS, variables set in a shell startup file are not seen by an app opened from the Finder or the Dock.
+
+The mobile app follows the **Share usage analytics** switch of the desktop it is paired with.
+
+Turning telemetry off does not delete events already sent.
+
+## Where is my data stored?
+
+Everything Orchestrator keeps on your computer is under `~/.ao`: the database, session history, worktrees, and app data. Local telemetry records there are pruned after 30 days by default. To remove all of it, see [Uninstall](/uninstall#delete-your-data).
+
+Your coding agents, GitHub CLI, and Git follow their own data policies. Cloud sessions run remotely and need the project content for that work.
+
+## More detail
+
+- The full [telemetry reference](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/docs/telemetry.md) lists every event and property.
+- The [privacy policy](https://orchestrator.inc/privacy) covers retention, the website, and how to contact us.
