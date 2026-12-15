@@ -314,7 +314,6 @@ export default function FleetScreen() {
 	// workers are on screen.
 	const navigation = useNavigation();
 	const barHeight = useHeaderHeight();
-	// The strip draws once its saved order is read; until then the title keeps its place.
 	const stripOrderLoaded = useStripOrderLoaded();
 	const stripShown = !unpaired && stripOrderLoaded && orchestratorRows.length > 0;
 	// Where the strip ends in the list's content, measured.

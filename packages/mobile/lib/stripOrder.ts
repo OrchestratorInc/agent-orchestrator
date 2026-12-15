@@ -85,11 +85,6 @@ export function preloadStripOrder(): void {
 	void loadSaved();
 }
 
-/**
- * Whether the saved order is read, re-rendering when it is or changes. The
- * strip draws nothing before, so the page waits on it too before giving the
- * strip the title's place.
- */
 export function useStripOrderLoaded(): boolean {
 	const [, setVersion] = useState(0);
 	useEffect(() => {
