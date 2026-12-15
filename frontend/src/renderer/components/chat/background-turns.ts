@@ -47,3 +47,17 @@ export function isWakeTurn(items: readonly ConversationItem[], outcome: Outcome 
 	if (turnUpdates(items, carried).some((update) => needsYouNow(index, update))) return false;
 	return !asksUser(finalReply(items));
 }
+
+/** Orchestrator V2: a tell or digest the daemon recorded for the user, shown in place of the wake turn that produced it. */
+export const isOrchestratorMessage = (item: ConversationItem) =>
+	item.kind === "activity" && item.activityKind === "system" && item.detail?.event === "orchestrator_message";
+
+/**
+ * What Orchestrator V2 shows of a turn: all of the user's own turns, only the
+ * message of a wake turn whose outcome told the user something, and nothing of
+ * a wake turn that stayed silent or acted without a message.
+ */
+export function shownWakeItems(items: readonly ConversationItem[], outcome: Outcome | undefined, index: WorkerUpdateIndex | null, carried: ReadonlyMap<string, readonly WorkerUpdate[]>): readonly ConversationItem[] {
+	if (!isWakeTurn(items, outcome, index, carried)) return items;
+	return items.filter(isOrchestratorMessage);
+}

@@ -137,6 +137,11 @@ type ProjectConfig struct {
 
 	// Routines wake a V2 orchestrator on a schedule.
 	Routines []OrchestratorRoutine `json:"routines,omitempty"`
+
+	// Digest, Tell and Retention tune what a V2 orchestrator's wake outcomes reach the user and how long reports are kept.
+	Digest    DigestConfig    `json:"digest,omitzero"`
+	Tell      TellConfig      `json:"tell,omitzero"`
+	Retention RetentionConfig `json:"retention,omitzero"`
 }
 
 // SilentWorkersMode is what Orchestrator V2 does when a worker's turn ends mid-task without a report.
@@ -394,6 +399,9 @@ func (c ProjectConfig) Validate() error {
 	}
 	if m := c.SilentWorkers; m != "" && m != SilentWorkersLog && m != SilentWorkersWake && m != SilentWorkersOff {
 		return errors.Errorf("silentWorkers: must be %q, %q or %q, not %q", SilentWorkersLog, SilentWorkersWake, SilentWorkersOff, m)
+	}
+	if err := c.validateWakeOutcomes(); err != nil {
+		return err
 	}
 	return ValidateRoutines(c.Routines)
 }

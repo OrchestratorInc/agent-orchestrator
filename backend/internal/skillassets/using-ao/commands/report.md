@@ -63,8 +63,11 @@ working, and at the latest when the window closes. Provisioning counts as work.
 After provisioning, idle, waiting, or exited workers do not hold the batch.
 Killed workers do not hold it. Reports stay pending without an active orchestrator.
 Under Orchestrator V2 a checkpoint never wakes the orchestrator by itself: your
-latest one reaches it with its next wake. A done report does the same unless
-the orchestrator asked to hear about it, or no other worker is still running.
+latest one reaches it with its next wake. A done report wakes it only when it
+set up a watch or a timer on you, or no other worker is still running;
+otherwise it reaches the orchestrator with its next wake, and if none comes
+within an hour the user hears of it in their digest. A done report is never
+dropped.
 
 Under Orchestrator V2, if your turn ends mid-task without any report, the
 orchestrator is told you stopped without reporting. If you are deliberately

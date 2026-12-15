@@ -239,7 +239,7 @@ import {
 import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motion";
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, reviewBursts, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
-import { accountFailure, isWakeTurn, turnStanding, turnUpdates } from "./background-turns";
+import { accountFailure, shownWakeItems, turnStanding, turnUpdates } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { markdownFilePreviewSource } from "../../lib/markdown-file-preview";
 import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
@@ -5387,7 +5387,13 @@ export function Timeline({
 				? { ...group, liveStartupLabel: pendingTurnLabel }
 				: group));
 		if (!workerUpdates) return groups;
-		const shown = hideWakeTurns ? groups.filter((group) => !isWakeTurn(group.items, group.outcome, workerUpdateIndex, batchedReports.under)) : groups;
+		const shown = hideWakeTurns
+			? groups.flatMap((group) => {
+				const items = shownWakeItems(group.items, group.outcome, workerUpdateIndex, batchedReports.under);
+				if (items === group.items) return [group];
+				return items.length > 0 ? [{ ...group, items: [...items] }] : [];
+			})
+			: groups;
 		const placed = batchedReports.moved.size > 0 ? shown.filter((group) => !group.turnId || !batchedReports.moved.has(group.turnId)) : shown;
 		// A worker this chat spawned is drawn by its spawn tree row and then by its reports,
 		// so the daemon's records of it would only repeat them: its termination while the row

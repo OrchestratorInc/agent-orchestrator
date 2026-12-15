@@ -17,7 +17,7 @@ import { usePlainReferences } from "./WorkerUpdates";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { chatFixtureEmpty } from "../../lib/chat-fixture";
 import { clientForSessionHost } from "../../lib/host-clients";
-import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot } from "../../types/conversation";
+import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot, OrchestratorMessageDetail } from "../../types/conversation";
 import type { WorkspaceSummary } from "../../types/workspace";
 import { TooltipProvider } from "../ui/tooltip";
 
@@ -1602,13 +1602,13 @@ describe("Orchestrator V2 chat", () => {
 		report("t2", 2, "[done] [Audit usage](ao://sessions/proj/proj-288)\nusage audit merged"), reply("t2", 2, "Noted the merge."),
 		automation("t3", 3, "Your follow-up fu_1 is due: check CI"), reply("t3", 3, "CI is green."),
 	];
-	function renderInMode(orchestratorMode: "v1" | "v2") {
+	function renderInMode(orchestratorMode: "v1" | "v2", list: ConversationItem[] = items) {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		queryClient.setQueryData(workspaceQueryKey, []);
 		render(
 			<QueryClientProvider client={queryClient}>
 				<TooltipProvider>
-					<ChatWorkspace snapshot={snapshot(items)} sessionRole="orchestrator" orchestratorV2={orchestratorMode === "v2"} />
+					<ChatWorkspace snapshot={snapshot(list)} sessionRole="orchestrator" orchestratorV2={orchestratorMode === "v2"} />
 				</TooltipProvider>
 			</QueryClientProvider>,
 		);
@@ -1644,6 +1644,30 @@ describe("Orchestrator V2 chat", () => {
 		expect(screen.getByText("Checkout is waiting on a region.")).toBeInTheDocument();
 		expect(screen.getByText("Looked at the deploy.")).toBeInTheDocument();
 		expect(screen.queryByText("Nothing new.")).not.toBeInTheDocument();
+	});
+
+	it("shows a wake turn that told the user, as the message alone, and keeps silent wakes hidden", () => {
+		const told = (turnId: string, minute: number, message: OrchestratorMessageDetail): ConversationActivity => ({
+			kind: "activity", id: `${turnId}-told`, turnId, sequence: minute * 10 + 3, revision: 0, activityKind: "system",
+			status: "completed", summary: message.text, detail: { event: "orchestrator_message", orchestratorMessage: message }, createdAt: at(minute),
+		});
+		renderInMode("v2", [
+			...items,
+			automation("t4", 4, "Why you woke: B needs input.\nWake key: wk_1"), reply("t4", 4, "Telling the user."),
+			told("t4", 4, { kind: "tell", text: "B needs a database choice. I recommend Postgres.", detail: "The schema needs JSON columns.", wakeKey: "wk_1" }),
+			automation("t5", 5, "Why you woke: Timer 'check CI' fired.\nWake key: wk_2"), reply("t5", 5, "CI is still green."),
+			automation("t6", 6, "Why you woke: Routine 'brief' is due.\nWake key: wk_3"),
+			told("t6", 6, { kind: "digest", text: "While you were away", items: ["A merged the schema", "C started on the API"] }),
+		]);
+		expect(screen.getByText("B needs a database choice. I recommend Postgres.")).toBeInTheDocument();
+		expect(screen.queryByText(/The schema needs JSON columns/)).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+		expect(screen.getByText(/The schema needs JSON columns/)).toBeInTheDocument();
+		expect(screen.getByText("While you were away")).toBeInTheDocument();
+		expect(screen.getByText("A merged the schema")).toBeInTheDocument();
+		for (const hidden of ["Telling the user.", "CI is still green.", "Why you woke: B needs input.", "Why you woke: Timer 'check CI' fired."]) {
+			expect(screen.queryByText(hidden, { exact: false })).not.toBeInTheDocument();
+		}
 	});
 
 	it("keeps today's view in V1", () => {

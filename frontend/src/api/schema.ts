@@ -6828,6 +6828,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/wake/done": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End the orchestrator's current wake with one outcome: silent, digest, tell or act (V2) */
+        post: operations["wakeDone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/workspace/branches": {
         parameters: {
             query?: never;
@@ -11059,16 +11076,27 @@ export interface components {
             delaySeconds?: number;
             /** @description What to do when it fires; for a checkpoint or any watch, the condition the worker is asked to confirm. */
             instruction: string;
+            /** @description With unless: how many nudges before the item moves to the digest. Default 1. */
+            maxAttempts?: number;
+            /** @description The notification, question or digest item a user follow-up is about. */
+            relatedRef?: string;
             /**
-             * @description Report state to watch for; silent fires when the worker stops mid-task without reporting.
+             * @description Report state to watch for (silent fires when the worker stops mid-task without reporting); on a timer with workerId, the state that closes it early; with user, the user event to watch for.
              * @enum {string}
              */
-            state?: "checkpoint" | "needs_input" | "stuck" | "done" | "any" | "silent";
+            state?: "checkpoint" | "needs_input" | "stuck" | "done" | "any" | "silent" | "user_replied" | "question_answered" | "user_returned";
             /**
              * Format: int64
              * @description Watch only: wake the orchestrator if it has not fired this many seconds from now. Checkpoint and any watches default to 2 hours.
              */
             timeoutSeconds?: number;
+            /**
+             * @description With user and a delay: fire only if this user event has not happened by then (a nudge).
+             * @enum {string}
+             */
+            unless?: "user_replied" | "question_answered" | "user_returned";
+            /** @description A follow-up with the user rather than a worker. */
+            user?: boolean;
             /** @description Worker session the follow-up is about; required for a watch. */
             workerId?: string;
         };
@@ -11239,6 +11267,14 @@ export interface components {
             steerActivityId?: string;
             turnId: string;
         };
+        DomainDigestConfig: {
+            doneMaxAge?: string;
+            maxAge?: string;
+            maxItems?: number;
+        };
+        DomainRetentionConfig: {
+            reportsDays?: number;
+        };
         DomainReviewerConfig: {
             agentConfig?: components["schemas"]["AgentConfig"];
             harness: string;
@@ -11295,6 +11331,9 @@ export interface components {
             selection: string;
             snapshot?: components["schemas"]["ChatExcerptSnapshot"];
             sourceRole: string;
+        };
+        DomainTellConfig: {
+            maxPerHour?: number;
         };
         EditConversationMessageRequest: {
             clientMessageId?: string;
@@ -11399,20 +11438,29 @@ export interface components {
             server: string;
         };
         FollowUpResponse: {
+            attempts: number;
             /** Format: date-time */
             closedAt?: null | string;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
             dueAt?: null | string;
+            /** @enum {string} */
+            event?: "user_replied" | "question_answered" | "user_returned";
+            /** @enum {string} */
+            fireMode: "on_event" | "at_time" | "unless_event_by";
             firedReportId?: string;
             id: string;
             instruction: string;
             /** @enum {string} */
             kind: "timer" | "event_watch" | "worker_reminder";
+            maxAttempts: number;
+            relatedRef?: string;
             state?: string;
             /** @enum {string} */
-            status: "open" | "fired" | "canceled" | "timed_out";
+            status: "open" | "fired" | "canceled" | "timed_out" | "satisfied";
+            /** @enum {string} */
+            targetKind: "worker" | "user";
             targetSessionId?: string;
         };
         GetPRStackResponse: {
@@ -12075,7 +12123,7 @@ export interface components {
             target: components["schemas"]["NotificationTarget"];
             title: string;
             /** @enum {string} */
-            type: "needs_input" | "ready_to_merge" | "pr_merged" | "pr_closed_unmerged" | "review_completed" | "review_changes_requested" | "browser_approval";
+            type: "needs_input" | "ready_to_merge" | "pr_merged" | "pr_closed_unmerged" | "review_completed" | "review_changes_requested" | "browser_approval" | "orchestrator_message";
         };
         NotificationTarget: {
             /** @enum {string} */
@@ -12134,6 +12182,7 @@ export interface components {
             catchUp?: string;
             /** Format: date-time */
             createdAt?: string;
+            deliversDigest?: boolean;
             id: string;
             instruction: string;
             name: string;
@@ -12313,6 +12362,7 @@ export interface components {
             canonicalRepoURL?: string;
             containerReap?: components["schemas"]["ContainerReapConfig"];
             defaultBranch?: string;
+            digest?: components["schemas"]["DomainDigestConfig"];
             doneReports?: string;
             env?: {
                 [key: string]: string;
@@ -12324,6 +12374,7 @@ export interface components {
             paused?: boolean;
             postCreate?: string[];
             preRemove?: string[];
+            retention?: components["schemas"]["DomainRetentionConfig"];
             reviewerRules?: string;
             reviewerRulesFile?: string;
             reviewers?: components["schemas"]["DomainReviewerConfig"][];
@@ -12331,6 +12382,7 @@ export interface components {
             sessionPrefix?: string;
             silentWorkers?: string;
             symlinks?: string[];
+            tell?: components["schemas"]["DomainTellConfig"];
             terminateOnPrMerge?: null | boolean;
             trackerIntake?: components["schemas"]["TrackerIntakeConfig"];
             worker?: components["schemas"]["RoleOverride"];
@@ -14729,6 +14781,30 @@ export interface components {
             account?: components["schemas"]["AgentAccountResponse"];
             /** @enum {string} */
             status: "waiting" | "complete" | "duplicate" | "mismatch" | "not_subscription";
+        };
+        WakeDoneRequest: {
+            /** @description Required for digest and tell; for act, one line saying what you did. */
+            message?: string;
+            /**
+             * @description silent: nothing for the user; digest: a line for the next While you were away message; tell: message the user now; act: you already did the work.
+             * @enum {string}
+             */
+            outcome: "silent" | "digest" | "tell" | "act";
+            /** @description A few words on why this outcome. */
+            reason: string;
+            /** @description The wake to end; defaults to the oldest wake without an outcome. */
+            wakeKey?: string;
+        };
+        WakeDoneResponse: {
+            digestItemId?: string;
+            /** @enum {string} */
+            downgradedBy?: "none" | "ping_cap" | "quiet_window" | "paused";
+            /** @description The tell waits until the user stops writing. */
+            held?: boolean;
+            notificationId?: string;
+            /** @enum {string} */
+            outcome: "silent" | "digest" | "tell" | "act";
+            wakeKey: string;
         };
         WebhookResponse: {
             /** @description Whether a key is saved. */
@@ -41536,6 +41612,69 @@ export interface operations {
             };
             /** @description Unprocessable Entity */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    wakeDone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WakeDoneRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WakeDoneResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

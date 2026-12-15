@@ -470,13 +470,14 @@ func TestFollowUpsBelongToV2Orchestrators(t *testing.T) {
 	}
 	mode = domain.OrchestratorModeV2
 	for name, in := range map[string]CreateFollowUpInput{
-		"from a worker":         {SessionID: worker, Delay: time.Hour, Instruction: "x"},
-		"watch another project": {SessionID: orchestrator, WorkerID: stranger.ID, State: "done", Instruction: "x"},
-		"both delay and state":  {SessionID: orchestrator, Delay: time.Hour, WorkerID: worker, State: "done", Instruction: "x"},
-		"unknown state":         {SessionID: orchestrator, WorkerID: worker, State: "working", Instruction: "x"},
-		"too far":               {SessionID: orchestrator, Delay: MaxFollowUpDelay + time.Hour, Instruction: "x"},
-		"timeout on a timer":    {SessionID: orchestrator, Delay: time.Hour, Timeout: time.Hour, Instruction: "x"},
-		"timeout too long":      {SessionID: orchestrator, WorkerID: worker, State: "done", Timeout: MaxFollowUpDelay + time.Hour, Instruction: "x"},
+		"from a worker":          {SessionID: worker, Delay: time.Hour, Instruction: "x"},
+		"watch another project":  {SessionID: orchestrator, WorkerID: stranger.ID, State: "done", Instruction: "x"},
+		"timer with a condition": {SessionID: orchestrator, Delay: time.Hour, WorkerID: worker, State: "checkpoint", Instruction: "x"},
+		"timer state, no worker": {SessionID: orchestrator, Delay: time.Hour, State: "done", Instruction: "x"},
+		"unknown state":          {SessionID: orchestrator, WorkerID: worker, State: "working", Instruction: "x"},
+		"too far":                {SessionID: orchestrator, Delay: MaxFollowUpDelay + time.Hour, Instruction: "x"},
+		"timeout on a timer":     {SessionID: orchestrator, Delay: time.Hour, Timeout: time.Hour, Instruction: "x"},
+		"timeout too long":       {SessionID: orchestrator, WorkerID: worker, State: "done", Timeout: MaxFollowUpDelay + time.Hour, Instruction: "x"},
 	} {
 		if _, err := svc.Create(f.ctx, in); err == nil {
 			t.Errorf("%s: accepted", name)

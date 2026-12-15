@@ -1,0 +1,822 @@
+package orchestratorevent
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+)
+
+// Fallback timing for a wake that ended without ao wake done.
+const (
+	// WakeSettle is how long after a wake starts its turn must have gone idle before the wake counts as ended.
+	WakeSettle = 30 * time.Second
+	// WakeAbandonAfter ends a wake whose turn never seems to end.
+	WakeAbandonAfter = 2 * time.Hour
+	maxStatusWorkers = 15
+)
+
+// OutcomeStore is what wake outcomes read and write.
+type OutcomeStore interface {
+	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+	ListSessions(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error)
+	GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error)
+	GetLatestReportBySession(ctx context.Context, id domain.SessionID) (domain.ReportRecord, bool, error)
+	ListOrchestratorFollowUps(ctx context.Context, projectID domain.ProjectID) ([]domain.OrchestratorFollowUp, error)
+	ListOpenUserFollowUps(ctx context.Context) ([]domain.OrchestratorFollowUp, error)
+	CloseOrchestratorFollowUp(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
+	RearmOrchestratorFollowUp(ctx context.Context, id string, dueAt time.Time) (bool, error)
+	SetReportsWakeKey(ctx context.Context, ids []string, wakeKey string) error
+	CreateOrchestratorDigestItem(ctx context.Context, item domain.OrchestratorDigestItem) (bool, error)
+	ListPendingOrchestratorDigestItems(ctx context.Context) ([]domain.OrchestratorDigestItem, error)
+	MarkOrchestratorDigestItemsDelivered(ctx context.Context, ids []string, deliveredIn string, at time.Time) (int, error)
+}
+
+// OutcomeDeps configures Outcomes. Attended, Poke, Now, Logger and NewKey are optional.
+type OutcomeDeps struct {
+	Store  OutcomeStore
+	Mode   func(context.Context) domain.OrchestratorMode
+	Notify func(context.Context, ports.NotificationIntent) (domain.NotificationRecord, bool, error)
+	// Record shows an orchestrator message in its chat.
+	Record   func(context.Context, domain.SessionID, domain.OrchestratorMessage) error
+	Attended func() bool
+	// Poke makes the health loop look at follow-ups now.
+	Poke   func()
+	Now    func() time.Time
+	Logger *slog.Logger
+	NewKey func() string
+}
+
+// Outcomes builds every V2 wake, tracks it until the orchestrator says how it ended, and applies that outcome.
+type Outcomes struct {
+	d  OutcomeDeps
+	mu sync.Mutex
+	// open holds, per orchestrator, its delivered wakes that have no outcome yet, oldest first.
+	open     map[domain.SessionID][]*openWake
+	held     []heldTell
+	tells    map[domain.ProjectID][]time.Time
+	lastUser map[domain.ProjectID]time.Time
+	away     bool
+}
+
+type openWake struct {
+	Key         string
+	ProjectID   domain.ProjectID
+	SessionID   domain.SessionID
+	TriggerKind domain.WakeTriggerKind
+	TriggerRef  string
+	ReportIDs   []string
+	EventIDs    []string
+	Reasons     []string
+	Facts       []string
+	StartedAt   time.Time
+}
+
+type heldTell struct {
+	wake    openWake
+	message string
+	since   time.Time
+}
+
+// NewOutcomes constructs Outcomes.
+func NewOutcomes(d OutcomeDeps) *Outcomes {
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	if d.Logger == nil {
+		d.Logger = slog.Default()
+	}
+	if d.NewKey == nil {
+		d.NewKey = func() string { return "wk_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16] }
+	}
+	return &Outcomes{d: d, open: map[domain.SessionID][]*openWake{}, tells: map[domain.ProjectID][]time.Time{}, lastUser: map[domain.ProjectID]time.Time{}}
+}
+
+func (o *Outcomes) v2(ctx context.Context) bool {
+	return o.d.Mode != nil && o.d.Mode(ctx).WithDefault() == domain.OrchestratorModeV2
+}
+
+// ComposeWake renders a V2 wake: why it woke, what is new, a status snapshot, and the required ending.
+func (o *Outcomes) ComposeWake(ctx context.Context, in reportsvc.WakeInput) (reportsvc.Wake, bool) {
+	if !o.v2(ctx) {
+		return reportsvc.Wake{}, false
+	}
+	key := o.d.NewKey()
+	var b strings.Builder
+	if !in.UserTurn {
+		fmt.Fprintf(&b, "Why you woke: %s\nWake key: %s\n\n", o.why(in), key)
+	}
+	b.WriteString("What's new:")
+	news := 0
+	for _, e := range in.Events {
+		b.WriteString("\n\n" + e.Text)
+		news++
+	}
+	if in.Trigger.Text != "" {
+		b.WriteString("\n\n" + in.Trigger.Text)
+		news++
+	}
+	if len(in.Batch.Reports) > 0 {
+		b.WriteString("\n\n" + in.Batch.RenderByWorker())
+		news++
+	}
+	if news == 0 {
+		b.WriteString(" nothing else since your last wake.")
+	}
+	b.WriteString("\n\nStatus:\n" + o.status(ctx, in.ProjectID))
+	if !in.UserTurn {
+		b.WriteString("\n\nFinish this wake by running `ao wake done --outcome <silent|digest|tell|act> --reason \"<short why>\"` with one outcome. Add `--message \"<text>\"` for digest and tell, and a one-line summary of what you did for act.")
+	}
+	return reportsvc.Wake{Key: key, Text: b.String(), Input: in}, true
+}
+
+func (o *Outcomes) why(in reportsvc.WakeInput) string {
+	var parts []string
+	add := func(text string) {
+		if text != "" && !slices.Contains(parts, text) {
+			parts = append(parts, text)
+		}
+	}
+	add(in.Trigger.Why)
+	for _, e := range in.Events {
+		add(e.Why)
+	}
+	for _, r := range in.Batch.Reports {
+		if r.FilterDecision != domain.ReportFilterWake && r.FilterDecision != "" {
+			continue
+		}
+		add(reportWhy(r, in.Batch.FollowUps[r.ID]))
+	}
+	if len(parts) == 0 {
+		return "Reports came in."
+	}
+	return strings.Join(parts, " ")
+}
+
+func reportWhy(r domain.ReportRecord, fired []domain.OrchestratorFollowUp) string {
+	name := plainReportName(r)
+	switch r.FilterReason {
+	case domain.ReportReasonWatchFired:
+		if len(fired) > 0 && fired[0].Conditional() {
+			return fmt.Sprintf("%s confirmed what you were waiting for: %s.", name, strings.TrimSuffix(fired[0].Instruction, "."))
+		}
+		return fmt.Sprintf("%s %s. Your watch on %s was waiting for this.", name, stateVerb(r.State), name)
+	case domain.ReportReasonTimerSatisfied:
+		return fmt.Sprintf("%s %s. Your timer on %s was waiting for this, so it closed early.", name, stateVerb(r.State), name)
+	}
+	switch r.State {
+	case domain.ReportNeedsInput, domain.ReportStuck, domain.ReportDone, domain.ReportSilent:
+		return fmt.Sprintf("%s %s.", name, stateVerb(r.State))
+	}
+	return ""
+}
+
+func stateVerb(state domain.ReportState) string {
+	switch state {
+	case domain.ReportDone:
+		return "finished"
+	case domain.ReportNeedsInput:
+		return "needs input"
+	case domain.ReportStuck:
+		return "is stuck"
+	case domain.ReportSilent:
+		return "stopped without reporting"
+	case domain.ReportWaiting:
+		return "is waiting"
+	default:
+		return "reported progress"
+	}
+}
+
+func plainReportName(r domain.ReportRecord) string {
+	return cmp.Or(strings.TrimSpace(r.SessionDisplayName), string(r.SessionID))
+}
+
+// status is one line per worker with its latest state, then the open follow-ups.
+func (o *Outcomes) status(ctx context.Context, projectID domain.ProjectID) string {
+	sessions, err := o.d.Store.ListSessions(ctx, projectID)
+	if err != nil {
+		return "- (status unavailable)"
+	}
+	now := o.d.Now().UTC()
+	var lines []string
+	workers := 0
+	for _, rec := range sessions {
+		if rec.Kind != domain.KindWorker || rec.IsTerminated || rec.IsTaskPreparation || rec.RequestedOutput == domain.RequestedOutputRoutine {
+			continue
+		}
+		workers++
+		if workers > maxStatusWorkers {
+			continue
+		}
+		line := "- " + statusLink(projectID, rec) + ": " + activityText(rec)
+		if latest, ok, err := o.d.Store.GetLatestReportBySession(ctx, rec.ID); err == nil && ok {
+			line += fmt.Sprintf("; last report %s %s ago", cmp.Or(string(latest.State), "information"), shortDuration(now.Sub(latest.CreatedAt)))
+		}
+		lines = append(lines, line)
+	}
+	if workers > maxStatusWorkers {
+		lines = append(lines, fmt.Sprintf("- and %d more workers (ao session ls)", workers-maxStatusWorkers))
+	}
+	if workers == 0 {
+		lines = append(lines, "- No workers running.")
+	}
+	followUps, err := o.d.Store.ListOrchestratorFollowUps(ctx, projectID)
+	if err == nil {
+		var open []string
+		for _, f := range followUps {
+			if f.Status == domain.FollowUpOpen {
+				open = append(open, "- "+followUpSummary(f))
+			}
+		}
+		if len(open) > 0 {
+			lines = append(lines, "Open follow-ups:")
+			lines = append(lines, open...)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func statusLink(projectID domain.ProjectID, rec domain.SessionRecord) string {
+	label := cmp.Or(strings.TrimSpace(rec.DisplayName), string(rec.ID))
+	label = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "\n", " ").Replace(label)
+	return "[" + label + "](ao://sessions/" + url.PathEscape(string(projectID)) + "/" + url.PathEscape(string(rec.ID)) + ")"
+}
+
+func activityText(rec domain.SessionRecord) string {
+	switch {
+	case rec.ProvisionState.IsProvisioning():
+		return "starting"
+	case rec.Activity.State == domain.ActivityActive:
+		return "working"
+	case rec.Activity.State == domain.ActivityWaitingInput || rec.Activity.State == domain.ActivityBlocked:
+		return "waiting for input"
+	case rec.Activity.State == domain.ActivityExited:
+		return "exited"
+	default:
+		return "idle"
+	}
+}
+
+func followUpSummary(f domain.OrchestratorFollowUp) string {
+	due := ""
+	if !f.DueAt.IsZero() {
+		due = " at " + f.DueAt.Local().Format("15:04 Jan 2")
+	}
+	switch {
+	case f.ForUser() && f.FireMode == domain.FollowUpUnlessEventBy:
+		return fmt.Sprintf("%s: with the user, unless they have %s by%s: %s", f.ID, userEventText(f.MatchEvent), due, f.Instruction)
+	case f.ForUser() && f.Kind == domain.FollowUpEventWatch:
+		return fmt.Sprintf("%s: with the user, when they %s: %s", f.ID, strings.TrimSuffix(userEventDoneText(f.MatchEvent), "d"), f.Instruction)
+	case f.ForUser():
+		return fmt.Sprintf("%s: with the user%s: %s", f.ID, due, f.Instruction)
+	case f.Kind == domain.FollowUpEventWatch:
+		return fmt.Sprintf("%s: watch on %s for %s: %s", f.ID, f.TargetSessionID, f.MatchState, f.Instruction)
+	case f.TargetSessionID != "":
+		return fmt.Sprintf("%s: timer%s on %s: %s", f.ID, due, f.TargetSessionID, f.Instruction)
+	default:
+		return fmt.Sprintf("%s: timer%s: %s", f.ID, due, f.Instruction)
+	}
+}
+
+// WakeDelivered records a wake the orchestrator accepted; a user's turn is logged at once, any other waits for its outcome.
+func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target domain.SessionID, _ string) {
+	in := w.Input
+	wake := &openWake{
+		Key: w.Key, ProjectID: in.ProjectID, SessionID: target, TriggerKind: cmp.Or(in.Trigger.Kind, domain.WakeTriggerWorkerReport),
+		TriggerRef: in.Trigger.Ref, Facts: slices.Clone(in.Trigger.Facts), StartedAt: o.d.Now().UTC(),
+	}
+	for _, r := range in.Batch.Reports {
+		wake.ReportIDs = append(wake.ReportIDs, r.ID)
+		if r.FilterReason != "" && !slices.Contains(wake.Reasons, r.FilterReason) {
+			wake.Reasons = append(wake.Reasons, r.FilterReason)
+		}
+		if r.FilterDecision == domain.ReportFilterRideAlong {
+			continue
+		}
+		note := cmp.Or(strings.TrimSpace(r.Note), strings.TrimSpace(r.Message))
+		switch r.State {
+		case domain.ReportNeedsInput:
+			wake.Facts = append(wake.Facts, plainReportName(r)+" needs your input"+factSuffix(note))
+		case domain.ReportStuck:
+			wake.Facts = append(wake.Facts, plainReportName(r)+" is stuck"+factSuffix(note))
+		}
+	}
+	for _, e := range in.Events {
+		wake.EventIDs = append(wake.EventIDs, e.Key)
+	}
+	if wake.TriggerRef == "" && len(wake.ReportIDs) > 0 {
+		wake.TriggerRef = wake.ReportIDs[0]
+	}
+	if err := o.d.Store.SetReportsWakeKey(ctx, wake.ReportIDs, wake.Key); err != nil {
+		o.d.Logger.Warn("orchestrator wake: record wake key", "wakeKey", wake.Key, "error", err)
+	}
+	if in.UserTurn {
+		o.log(*wake, wakeResult{Outcome: domain.WakeOutcomeReply, Reason: "user's own turn", DowngradedBy: domain.WakeDowngradeNone})
+		return
+	}
+	o.mu.Lock()
+	o.open[target] = append(o.open[target], wake)
+	o.mu.Unlock()
+}
+
+func factSuffix(note string) string {
+	if note == "" {
+		return "."
+	}
+	if i := strings.IndexByte(note, '\n'); i >= 0 {
+		note = note[:i]
+	}
+	return ": " + strings.TrimSuffix(note, ".") + "."
+}
+
+// WakeResult is what ao wake done did.
+type WakeResult struct {
+	WakeKey        string             `json:"wakeKey"`
+	Outcome        domain.WakeOutcome `json:"outcome"`
+	DowngradedBy   string             `json:"downgradedBy,omitempty"`
+	NotificationID string             `json:"notificationId,omitempty"`
+	DigestItemID   string             `json:"digestItemId,omitempty"`
+	Held           bool               `json:"held,omitempty"`
+}
+
+type wakeResult struct {
+	Outcome        domain.WakeOutcome
+	Reason         string
+	Message        string
+	Actions        []string
+	NotificationID string
+	DigestItemID   string
+	DowngradedBy   domain.WakeDowngrade
+	Fallback       string
+	Held           bool
+}
+
+// Done applies the outcome an orchestrator chose for its current wake (ao wake done).
+func (o *Outcomes) Done(ctx context.Context, sessionID domain.SessionID, in domain.WakeDoneInput) (WakeResult, error) {
+	if !o.v2(ctx) {
+		return WakeResult{}, apierr.Invalid("WAKE_V2_ONLY", "Wake outcomes are available in Orchestrator V2 only", nil)
+	}
+	caller, ok, err := o.d.Store.GetSession(ctx, sessionID)
+	if err != nil {
+		return WakeResult{}, err
+	}
+	if !ok {
+		return WakeResult{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	if caller.Kind != domain.KindOrchestrator || caller.ProjectID == "" {
+		return WakeResult{}, apierr.Invalid("WAKE_ORCHESTRATOR_REQUIRED", "Only a project's orchestrator ends wakes", nil)
+	}
+	in.Message, in.Reason = strings.TrimSpace(in.Message), strings.TrimSpace(in.Reason)
+	if err := in.Validate(); err != nil {
+		return WakeResult{}, apierr.Invalid("INVALID_WAKE_OUTCOME", invalidOutcomeText(in), nil)
+	}
+	wake := o.take(sessionID, in.WakeKey)
+	if wake == nil {
+		wake = &openWake{Key: cmp.Or(in.WakeKey, o.d.NewKey()), ProjectID: caller.ProjectID, SessionID: sessionID, StartedAt: o.d.Now().UTC()}
+	}
+	res := wakeResult{Outcome: in.Outcome, Reason: in.Reason, Message: in.Message, DowngradedBy: domain.WakeDowngradeNone}
+	switch in.Outcome {
+	case domain.WakeOutcomeDigest:
+		res.DigestItemID, err = o.queue(ctx, wake.ProjectID, wake.Key, in.Message)
+	case domain.WakeOutcomeAct:
+		res.Actions = []string{in.Message}
+		res.DigestItemID, err = o.queue(ctx, wake.ProjectID, wake.Key, "On my own: "+in.Message)
+	case domain.WakeOutcomeTell:
+		err = o.tell(ctx, *wake, in.Message, false, &res)
+	}
+	o.log(*wake, res)
+	if err != nil {
+		return WakeResult{}, err
+	}
+	return WakeResult{
+		WakeKey: wake.Key, Outcome: res.Outcome, NotificationID: res.NotificationID, DigestItemID: res.DigestItemID,
+		DowngradedBy: string(res.DowngradedBy), Held: res.Held,
+	}, nil
+}
+
+func invalidOutcomeText(in domain.WakeDoneInput) string {
+	switch {
+	case strings.TrimSpace(in.Reason) == "":
+		return "--reason is required: say in a few words why you chose this outcome"
+	case in.Outcome == domain.WakeOutcomeDigest || in.Outcome == domain.WakeOutcomeTell:
+		return "--message is required for digest and tell"
+	case in.Outcome == domain.WakeOutcomeAct:
+		return "--message is required for act: one line saying what you did"
+	default:
+		return "--outcome must be silent, digest, tell or act"
+	}
+}
+
+func (o *Outcomes) take(sessionID domain.SessionID, key string) *openWake {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	wakes := o.open[sessionID]
+	for i, w := range wakes {
+		if key == "" || w.Key == key {
+			o.open[sessionID] = slices.Delete(wakes, i, i+1)
+			return w
+		}
+	}
+	return nil
+}
+
+// tell messages the user, unless a guardrail turns it into a digest line or holds it.
+func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, mustAct bool, res *wakeResult) error {
+	project, _, err := o.d.Store.GetProject(ctx, string(wake.ProjectID))
+	if err != nil {
+		return err
+	}
+	now := o.d.Now().UTC()
+	switch {
+	case project.Config.Paused:
+		res.Outcome, res.DowngradedBy = domain.WakeOutcomeDigest, domain.WakeDowngradePaused
+	case !mustAct && o.tellsSince(wake.ProjectID, now.Add(-time.Hour)) >= project.Config.Tell.MaxPerHourOrDefault():
+		res.Outcome, res.DowngradedBy = domain.WakeOutcomeDigest, domain.WakeDowngradePingCap
+	case o.userActive(ctx, wake, now):
+		res.DowngradedBy, res.Held = domain.WakeDowngradeQuietWindow, true
+		o.mu.Lock()
+		o.held = append(o.held, heldTell{wake: wake, message: message, since: now})
+		o.mu.Unlock()
+		return nil
+	}
+	if res.Outcome == domain.WakeOutcomeDigest {
+		res.DigestItemID, err = o.queue(ctx, wake.ProjectID, wake.Key, message)
+		return err
+	}
+	res.NotificationID, err = o.sendTell(ctx, wake, message)
+	return err
+}
+
+func (o *Outcomes) tellsSince(projectID domain.ProjectID, since time.Time) int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	kept := o.tells[projectID][:0]
+	for _, at := range o.tells[projectID] {
+		if at.After(since) {
+			kept = append(kept, at)
+		}
+	}
+	o.tells[projectID] = kept
+	return len(kept)
+}
+
+// userActive reports a user who sent the orchestrator a chat message inside the quiet window.
+// The session's latest prompt time is not used: daemon wakes move it too.
+func (o *Outcomes) userActive(_ context.Context, wake openWake, now time.Time) bool {
+	o.mu.Lock()
+	last := o.lastUser[wake.ProjectID]
+	o.mu.Unlock()
+	return !last.IsZero() && now.Sub(last) < domain.TellQuietWindow
+}
+
+func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) (string, error) {
+	text, detail := domain.SplitTell(message)
+	id := ""
+	if o.d.Notify != nil {
+		rec, _, err := o.d.Notify(ctx, ports.NotificationIntent{
+			Type: domain.NotificationOrchestratorMessage, SessionID: wake.SessionID, ProjectID: wake.ProjectID,
+			SourceKey: "orchestrator_message:" + wake.Key, Title: text, Body: detail,
+		})
+		if err != nil {
+			return "", err
+		}
+		id = rec.ID
+	}
+	o.mu.Lock()
+	o.tells[wake.ProjectID] = append(o.tells[wake.ProjectID], o.d.Now().UTC())
+	o.mu.Unlock()
+	if o.d.Record != nil {
+		if err := o.d.Record(ctx, wake.SessionID, domain.OrchestratorMessage{
+			Kind: domain.OrchestratorMessageTell, Text: text, Detail: detail, WakeKey: wake.Key, NotificationID: id,
+		}); err != nil {
+			o.d.Logger.Warn("orchestrator tell: show in chat", "wakeKey", wake.Key, "error", err)
+		}
+	}
+	return id, nil
+}
+
+func (o *Outcomes) queue(ctx context.Context, projectID domain.ProjectID, wakeKey, text string) (string, error) {
+	id := newDigestID()
+	_, err := o.d.Store.CreateOrchestratorDigestItem(ctx, domain.OrchestratorDigestItem{
+		ID: id, ProjectID: projectID, WakeKey: wakeKey, Text: strings.TrimSpace(text), CreatedAt: o.d.Now().UTC(),
+	})
+	if err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// DeliverDigest sends a project's waiting digest items as one "While you were away" message.
+func (o *Outcomes) DeliverDigest(ctx context.Context, projectID domain.ProjectID, why string) error {
+	items, err := o.pendingDigest(ctx)
+	if err != nil {
+		return err
+	}
+	return o.deliverDigest(ctx, projectID, items[projectID], why)
+}
+
+func (o *Outcomes) pendingDigest(ctx context.Context) (map[domain.ProjectID][]domain.OrchestratorDigestItem, error) {
+	items, err := o.d.Store.ListPendingOrchestratorDigestItems(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[domain.ProjectID][]domain.OrchestratorDigestItem{}
+	for _, item := range items {
+		out[item.ProjectID] = append(out[item.ProjectID], item)
+	}
+	return out, nil
+}
+
+func (o *Outcomes) deliverDigest(ctx context.Context, projectID domain.ProjectID, items []domain.OrchestratorDigestItem, why string) error {
+	if len(items) == 0 {
+		return nil
+	}
+	sessions, err := o.d.Store.ListSessions(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	orchestrator, ok := newestLiveOrchestrator(sessions)
+	if !ok {
+		return nil
+	}
+	lines := make([]string, len(items))
+	ids := make([]string, len(items))
+	for i, item := range items {
+		lines[i], ids[i] = item.Text, item.ID
+	}
+	sourceKey := "orchestrator_digest:" + items[0].ID
+	deliveredIn := sourceKey
+	if o.d.Notify != nil {
+		rec, _, err := o.d.Notify(ctx, ports.NotificationIntent{
+			Type: domain.NotificationOrchestratorMessage, SessionID: orchestrator.ID, ProjectID: projectID,
+			SourceKey: sourceKey, Title: "While you were away", Body: "- " + strings.Join(lines, "\n- "),
+		})
+		if err != nil {
+			return err
+		}
+		deliveredIn = cmp.Or(rec.ID, sourceKey)
+	}
+	n, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, ids, deliveredIn, o.d.Now().UTC())
+	if err != nil {
+		return err
+	}
+	if n > 0 && o.d.Record != nil {
+		if err := o.d.Record(ctx, orchestrator.ID, domain.OrchestratorMessage{
+			Kind: domain.OrchestratorMessageDigest, Text: "While you were away", Items: lines, NotificationID: deliveredIn,
+		}); err != nil {
+			o.d.Logger.Warn("orchestrator digest: show in chat", "projectID", projectID, "error", err)
+		}
+	}
+	o.d.Logger.Info("orchestrator digest delivered", "projectID", projectID, "items", n, "why", why)
+	return nil
+}
+
+func newestLiveOrchestrator(sessions []domain.SessionRecord) (domain.SessionRecord, bool) {
+	var selected domain.SessionRecord
+	for _, rec := range sessions {
+		if rec.Kind != domain.KindOrchestrator || rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
+			continue
+		}
+		if selected.ID == "" || rec.CreatedAt.After(selected.CreatedAt) {
+			selected = rec
+		}
+	}
+	return selected, selected.ID != ""
+}
+
+// UserMessage is the user writing to their V2 orchestrator: the digest goes out first, and follow-ups waiting on a reply close or fire.
+func (o *Outcomes) UserMessage(ctx context.Context, orchestrator domain.SessionRecord) {
+	if !o.v2(ctx) || orchestrator.ProjectID == "" {
+		return
+	}
+	now := o.d.Now().UTC()
+	o.mu.Lock()
+	o.lastUser[orchestrator.ProjectID] = now
+	o.mu.Unlock()
+	if err := o.DeliverDigest(ctx, orchestrator.ProjectID, "user message"); err != nil {
+		o.d.Logger.Warn("orchestrator digest on user message", "projectID", orchestrator.ProjectID, "error", err)
+	}
+	if err := o.userEvent(ctx, orchestrator.ProjectID, now, domain.FollowUpUserReplied, domain.FollowUpQuestionAnswered); err != nil {
+		o.d.Logger.Warn("orchestrator user follow-ups on user message", "projectID", orchestrator.ProjectID, "error", err)
+	}
+}
+
+// userEvent closes each nudge waiting on one of events as satisfied, and fires each user watch for one.
+func (o *Outcomes) userEvent(ctx context.Context, projectID domain.ProjectID, at time.Time, events ...domain.FollowUpEvent) error {
+	open, err := o.d.Store.ListOpenUserFollowUps(ctx)
+	if err != nil {
+		return err
+	}
+	fired := false
+	var errs []error
+	for _, f := range open {
+		if (projectID != "" && f.ProjectID != projectID) || !slices.Contains(events, f.MatchEvent) || !f.CreatedAt.Before(at) {
+			continue
+		}
+		switch f.FireMode {
+		case domain.FollowUpUnlessEventBy:
+			_, err := o.d.Store.CloseOrchestratorFollowUp(ctx, f.ID, domain.FollowUpSatisfied, at)
+			errs = append(errs, err)
+		case domain.FollowUpOnEvent:
+			if f.DueAt.IsZero() {
+				_, err := o.d.Store.RearmOrchestratorFollowUp(ctx, f.ID, at)
+				errs = append(errs, err)
+				fired = true
+			}
+		}
+	}
+	if fired && o.d.Poke != nil {
+		o.d.Poke()
+	}
+	return errors.Join(errs...)
+}
+
+// HealthTick ends wakes whose turn ended without an outcome, releases held tells, delivers due digests and notices the user coming back.
+func (o *Outcomes) HealthTick(ctx context.Context, projects []domain.ProjectRecord, sessions []domain.SessionRecord, now time.Time) error {
+	returned := false
+	if o.d.Attended != nil {
+		attended := o.d.Attended()
+		o.mu.Lock()
+		returned = attended && o.away
+		o.away = !attended
+		o.mu.Unlock()
+	}
+	errs := []error{o.sweepWakes(ctx, sessions, now), o.releaseHeld(ctx, now)}
+	if returned {
+		errs = append(errs, o.userEvent(ctx, "", now, domain.FollowUpUserReturned))
+	}
+	pending, err := o.pendingDigest(ctx)
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	for _, project := range projects {
+		id := domain.ProjectID(project.ID)
+		items := pending[id]
+		if len(items) == 0 {
+			continue
+		}
+		why := ""
+		switch {
+		case returned:
+			why = "user returned"
+		case len(items) >= project.Config.Digest.MaxItemsOrDefault():
+			why = "max items"
+		case now.Sub(items[0].CreatedAt) >= project.Config.Digest.MaxAgeOrDefault():
+			why = "max age"
+		default:
+			continue
+		}
+		errs = append(errs, o.deliverDigest(ctx, id, items, why))
+	}
+	return errors.Join(errs...)
+}
+
+func (o *Outcomes) sweepWakes(ctx context.Context, sessions []domain.SessionRecord, now time.Time) error {
+	byID := map[domain.SessionID]domain.SessionRecord{}
+	for _, rec := range sessions {
+		byID[rec.ID] = rec
+	}
+	var ended []openWake
+	o.mu.Lock()
+	for id, wakes := range o.open {
+		rec, ok := byID[id]
+		var keep []*openWake
+		for _, w := range wakes {
+			gone := !ok || rec.IsTerminated || rec.Activity.State == domain.ActivityExited
+			settled := rec.Activity.State == domain.ActivityIdle && now.Sub(w.StartedAt) >= WakeSettle && !rec.Activity.LastActivityAt.Before(w.StartedAt)
+			if gone || settled || now.Sub(w.StartedAt) >= WakeAbandonAfter {
+				ended = append(ended, *w)
+				continue
+			}
+			keep = append(keep, w)
+		}
+		if len(keep) == 0 {
+			delete(o.open, id)
+		} else {
+			o.open[id] = keep
+		}
+	}
+	o.mu.Unlock()
+	var errs []error
+	for _, w := range ended {
+		res := wakeResult{Outcome: domain.WakeOutcomeNone, Reason: "turn ended without ao wake done", DowngradedBy: domain.WakeDowngradeNone}
+		if len(w.Facts) > 0 {
+			res.Fallback = "tell"
+			res.Message = strings.Join(w.Facts, " ")
+			tell := wakeResult{Outcome: domain.WakeOutcomeTell, DowngradedBy: domain.WakeDowngradeNone}
+			errs = append(errs, o.tell(ctx, w, res.Message, true, &tell))
+			res.NotificationID, res.DigestItemID, res.DowngradedBy, res.Held = tell.NotificationID, tell.DigestItemID, tell.DowngradedBy, tell.Held
+		}
+		o.log(w, res)
+	}
+	return errors.Join(errs...)
+}
+
+func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {
+	o.mu.Lock()
+	held := o.held
+	o.held = nil
+	o.mu.Unlock()
+	var errs []error
+	for _, h := range held {
+		if o.userActive(ctx, h.wake, now) {
+			o.mu.Lock()
+			o.held = append(o.held, h)
+			o.mu.Unlock()
+			continue
+		}
+		id, err := o.sendTell(ctx, h.wake, h.message)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		o.d.Logger.Info("orchestrator tell released after the quiet window", "wakeKey", h.wake.Key, "notificationId", id, "heldFor", now.Sub(h.since).Round(time.Second).String())
+	}
+	return errors.Join(errs...)
+}
+
+// OpenWakeReports lists the reports of wakes still waiting for an outcome, which retention must keep.
+func (o *Outcomes) OpenWakeReports() map[string]bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	out := map[string]bool{}
+	for _, wakes := range o.open {
+		for _, w := range wakes {
+			for _, id := range w.ReportIDs {
+				out[id] = true
+			}
+		}
+	}
+	for _, h := range o.held {
+		for _, id := range h.wake.ReportIDs {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+type wakeLogLine struct {
+	WakeKey               string             `json:"wake_key"`
+	ProjectID             domain.ProjectID   `json:"project_id"`
+	OrchestratorSessionID domain.SessionID   `json:"orchestrator_session_id"`
+	TriggerKind           string             `json:"trigger_kind"`
+	TriggerRef            string             `json:"trigger_ref"`
+	ReportIDs             []string           `json:"report_ids"`
+	EventIDs              []string           `json:"event_ids"`
+	FilterReasons         []string           `json:"filter_reasons"`
+	Outcome               domain.WakeOutcome `json:"outcome"`
+	Reason                string             `json:"reason"`
+	Message               string             `json:"message"`
+	Actions               []string           `json:"actions"`
+	NotificationID        string             `json:"notification_id"`
+	DigestItemID          string             `json:"digest_item_id"`
+	DowngradedBy          string             `json:"downgraded_by"`
+	Fallback              string             `json:"fallback,omitempty"`
+	Held                  bool               `json:"held,omitempty"`
+	TokensIn              int64              `json:"tokens_in"`
+	TokensOut             int64              `json:"tokens_out"`
+	StartedAt             time.Time          `json:"started_at"`
+	EndedAt               time.Time          `json:"ended_at"`
+}
+
+// log writes the wake's one structured line at outcome time.
+func (o *Outcomes) log(w openWake, res wakeResult) {
+	line := wakeLogLine{
+		WakeKey: w.Key, ProjectID: w.ProjectID, OrchestratorSessionID: w.SessionID, TriggerKind: string(w.TriggerKind), TriggerRef: w.TriggerRef,
+		ReportIDs: nonNil(w.ReportIDs), EventIDs: nonNil(w.EventIDs), FilterReasons: nonNil(w.Reasons),
+		Outcome: res.Outcome, Reason: res.Reason, Message: res.Message, Actions: nonNil(res.Actions),
+		NotificationID: res.NotificationID, DigestItemID: res.DigestItemID, DowngradedBy: string(cmp.Or(res.DowngradedBy, domain.WakeDowngradeNone)),
+		Fallback: res.Fallback, Held: res.Held, StartedAt: w.StartedAt, EndedAt: o.d.Now().UTC(),
+	}
+	data, err := json.Marshal(line)
+	if err != nil {
+		return
+	}
+	level := slog.LevelInfo
+	if res.Outcome == domain.WakeOutcomeNone {
+		level = slog.LevelWarn
+	}
+	o.d.Logger.Log(context.Background(), level, "orchestrator wake", "wake", json.RawMessage(data))
+}
+
+func nonNil(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
+}

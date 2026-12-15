@@ -82,6 +82,7 @@ type Service struct {
 	onEffortChanged  func(domain.SessionID, string)
 	stopProviderHost func(context.Context, domain.SessionID) error
 	reports          *reportsvc.Coordinator
+	userMessage      func(context.Context, domain.SessionRecord)
 	renders          RenderFiles
 	media            MediaFiles
 	dataDir          string
@@ -163,6 +164,11 @@ type Service struct {
 	agentChoices       AgentChoiceRecorder
 	targetEnv          TargetEnvPreparer
 	botHomeSync        BotHomeSync
+}
+
+// SetOrchestratorUserMessage runs hear before each message the user sends an orchestrator.
+func (s *Service) SetOrchestratorUserMessage(hear func(ctx context.Context, orchestrator domain.SessionRecord)) {
+	s.userMessage = hear
 }
 
 // SetReportCoordinator installs the report piggyback hook after daemon wiring
@@ -1788,6 +1794,9 @@ func (s *Service) Send(
 		if err := s.syncBotHome(ctx, record); err != nil {
 			return domain.ConversationTurn{}, err
 		}
+	}
+	if s.userMessage != nil && record.Kind == domain.KindOrchestrator && msg.Origin != domain.MessageOriginAutomation {
+		s.userMessage(ctx, record)
 	}
 	var reports reportsvc.PreparedBatch
 	if s.reports != nil && msg.Origin != domain.MessageOriginAutomation {
