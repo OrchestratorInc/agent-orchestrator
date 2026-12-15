@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -309,5 +310,126 @@ func TestJITCapableNodeCanceledWaiterLeavesTheRunningCheck(t *testing.T) {
 	got, err := jitCapableNode(context.Background(), node)
 	if err != nil || got == node || *calls != 1 {
 		t.Fatalf("after the check = %q, %v with %d codesign calls; want the cached copy", got, err, *calls)
+	}
+}
+
+func TestJITCapableNodeCanceledFirstCallerLeavesTheCheckRunning(t *testing.T) {
+	_, calls := withIntelMac(t, fixingCodesign)
+	oldSmoke := runNodeSmoke
+	t.Cleanup(func() { runNodeSmoke = oldSmoke })
+	started, release := make(chan struct{}), make(chan struct{})
+	var hold, releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+	var smokes atomic.Int32
+	runNodeSmoke = func(ctx context.Context, node string) (int, string, error) {
+		smokes.Add(1)
+		hold.Do(func() { close(started); <-release })
+		return oldSmoke(ctx, node)
+	}
+	node := writeFakeNode(t, crashingNodeScript)
+
+	// A Chat start owns the check, then is canceled while the smoke test runs.
+	ctx, cancel := context.WithCancel(context.Background())
+	first := make(chan error, 1)
+	go func() {
+		_, err := jitCapableNode(ctx, node)
+		first <- err
+	}()
+	<-started
+	cancel()
+	select {
+	case err := <-first:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled Chat start = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("canceled Chat start still waits for its check")
+	}
+
+	releaseOnce.Do(func() { close(release) })
+	got, err := jitCapableNode(context.Background(), node)
+	if err != nil || got == node || *calls != 1 || smokes.Load() != 2 {
+		t.Fatalf("next caller = %q, %v after %d codesign calls and %d smoke tests; want the first check's repaired copy (1 codesign, 2 smokes)",
+			got, err, *calls, smokes.Load())
+	}
+}
+
+// waitingCtx closes waiting on the first Done call. jitCapableNode reads Done
+// only when it waits for a check, so a test can tell when a caller waits.
+type waitingCtx struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (c *waitingCtx) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
+}
+
+func TestJITCapableNodeWaiterRetriesAfterInconclusiveCheck(t *testing.T) {
+	_, calls := withIntelMac(t, fixingCodesign)
+	oldSmoke := runNodeSmoke
+	t.Cleanup(func() { runNodeSmoke = oldSmoke })
+	started, release := make(chan struct{}), make(chan struct{})
+	var hold, releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+	var smokes atomic.Int32
+	runNodeSmoke = func(ctx context.Context, node string) (int, string, error) {
+		if smokes.Add(1) == 1 {
+			hold.Do(func() { close(started); <-release })
+			return 0, "", context.DeadlineExceeded
+		}
+		return oldSmoke(ctx, node)
+	}
+	node := writeFakeNode(t, crashingNodeScript)
+
+	owner := make(chan string, 1)
+	go func() {
+		got, _ := jitCapableNode(context.Background(), node)
+		owner <- got
+	}()
+	<-started
+	ctx := &waitingCtx{Context: context.Background(), waiting: make(chan struct{})}
+	waiter := make(chan string, 1)
+	go func() {
+		got, _ := jitCapableNode(ctx, node)
+		waiter <- got
+	}()
+	select {
+	case <-ctx.waiting:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second caller never waited for the running check")
+	}
+	releaseOnce.Do(func() { close(release) })
+
+	if got := <-owner; got != node {
+		t.Fatalf("inconclusive check = %q, want the bundled Node for now", got)
+	}
+	repaired := <-waiter
+	if repaired == node || *calls != 1 {
+		t.Fatalf("waiter = %q after %d codesign calls; want it to run its own check and repair", repaired, *calls)
+	}
+	smokes.Store(0)
+	if got, err := jitCapableNode(context.Background(), node); err != nil || got != repaired || smokes.Load() != 0 {
+		t.Fatalf("next caller = %q, %v after %d smoke tests; want the waiter's cached copy %q", got, err, smokes.Load(), repaired)
+	}
+}
+
+func TestJITCapableNodeRemovesStaleStagingDirs(t *testing.T) {
+	root, _ := withIntelMac(t, fixingCodesign)
+	stale := filepath.Join(root, "0123456789abcdef.tmp-12345")
+	if err := os.MkdirAll(stale, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stale, "node"), []byte(healthyNodeScript), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	node := writeFakeNode(t, crashingNodeScript)
+	if _, err := jitCapableNode(context.Background(), node); err != nil {
+		t.Fatalf("jitCapableNode: %v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(root, "*.tmp-*")); len(left) != 0 {
+		t.Fatalf("staging dirs left after repair: %v", left)
 	}
 }

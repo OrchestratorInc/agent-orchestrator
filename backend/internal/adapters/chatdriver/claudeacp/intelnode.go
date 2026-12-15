@@ -69,9 +69,9 @@ var (
 // Only settled choices are kept: an inconclusive smoke test (a timeout, a
 // Node that could not start) or a failed repair is retried on the next start.
 var (
-	jitNodesMu   sync.Mutex
-	jitNodes     = map[string]string{}
-	jitCheckDone chan struct{}
+	jitNodesMu sync.Mutex
+	jitNodes   = map[string]string{}
+	jitCheck   *jitCheckRun
 )
 
 // jitCapableNode returns the Node executable the adapter should run in place
@@ -86,36 +86,52 @@ func jitCapableNode(ctx context.Context, node string) (string, error) {
 			jitNodesMu.Unlock()
 			return cached, nil
 		}
-		running := jitCheckDone
-		if running == nil {
-			done := make(chan struct{})
-			jitCheckDone = done
-			jitNodesMu.Unlock()
-			return runJITCheck(ctx, node, done)
+		run, started := jitCheck, false
+		if run == nil {
+			run, started = &jitCheckRun{done: make(chan struct{})}, true
+			jitCheck = run
+			// The check ignores the caller's cancellation, so a canceled Chat
+			// start cannot abort a re-sign that other callers are waiting on.
+			go run.check(context.WithoutCancel(ctx), node)
 		}
 		jitNodesMu.Unlock()
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
-		case <-running:
+		case <-run.done:
+		}
+		if started {
+			return run.resolved, run.err
 		}
 	}
 }
 
-func runJITCheck(ctx context.Context, node string, done chan struct{}) (string, error) {
+// jitCheckTimeout bounds the shared check. No caller can cancel it, so this
+// limit is what stops a hung codesign or smoke test.
+const jitCheckTimeout = 5 * time.Minute
+
+// jitCheckRun is the one check in flight. resolved and err are set before
+// done is closed.
+type jitCheckRun struct {
+	done     chan struct{}
+	resolved string
+	err      error
+}
+
+func (r *jitCheckRun) check(ctx context.Context, node string) {
+	ctx, cancel := context.WithTimeout(ctx, jitCheckTimeout)
+	defer cancel()
+	var settled bool
 	defer func() {
 		jitNodesMu.Lock()
-		jitCheckDone = nil
+		if r.err == nil && settled {
+			jitNodes[node] = r.resolved
+		}
+		jitCheck = nil
 		jitNodesMu.Unlock()
-		close(done)
+		close(r.done)
 	}()
-	resolved, settled, err := resolveJITCapableNode(ctx, node)
-	if err == nil && settled {
-		jitNodesMu.Lock()
-		jitNodes[node] = resolved
-		jitNodesMu.Unlock()
-	}
-	return resolved, err
+	r.resolved, settled, r.err = resolveJITCapableNode(ctx, node)
 }
 
 // WarmIntelNode runs the Intel Mac Node check at daemon start.
@@ -126,7 +142,7 @@ func WarmIntelNode(ctx context.Context, log *slog.Logger) {
 	started := time.Now()
 	_, err := resolveRuntime(ctx)
 	if log != nil {
-		log.Debug("claude chat: packaged Node checked at startup", "duration", time.Since(started), "error", err)
+		log.Info("claude chat: packaged Node checked at startup", "duration", time.Since(started), "error", err)
 	}
 }
 
@@ -199,6 +215,7 @@ func repairNodeJIT(ctx context.Context, node string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	removeStaleJITStages(root)
 	// Keyed by the source binary's digest, so an AO update with a new Node
 	// gets a fresh copy instead of reusing a stale one.
 	finalDir := filepath.Join(root, sum[:16])
@@ -243,6 +260,16 @@ func repairNodeJIT(ctx context.Context, node string) (string, error) {
 		return "", errors.Errorf("install re-signed Node: %w", err)
 	}
 	return finalNode, nil
+}
+
+// removeStaleJITStages deletes staging dirs left by a daemon that stopped
+// mid-repair. Each is a full Node copy (about 115 MB). Only one check runs per
+// daemon and the daemon holds the data dir lock, so no live repair owns them.
+func removeStaleJITStages(root string) {
+	stages, _ := filepath.Glob(filepath.Join(root, "*.tmp-*"))
+	for _, stage := range stages {
+		_ = os.RemoveAll(stage)
+	}
 }
 
 func fileSHA256(path string) (string, error) {
