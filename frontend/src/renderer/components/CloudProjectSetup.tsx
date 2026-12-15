@@ -281,9 +281,16 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 			};
 			noteAwaitingAuthorization(installationsBeforeConnect);
 			const { installationUrl } = await client.startGitHubInstallation(org.id, { signal: abort.signal });
-			if (awaitingAuthorization.size === 0) {
-				// A connection may have lost its authorization since the read above; connect then chose authorization.
-				noteAwaitingAuthorization((await client.listGitHubInstallations(org.id, { signal: abort.signal })).installations);
+			// A connection may have lost its authorization since the read above; connect then chose authorization.
+			// A failed read here must not drop the started connection: the first read while waiting checks instead.
+			let lateAuthorizationCheck = awaitingAuthorization.size === 0;
+			if (lateAuthorizationCheck) {
+				try {
+					noteAwaitingAuthorization((await client.listGitHubInstallations(org.id, { signal: abort.signal })).installations);
+					lateAuthorizationCheck = false;
+				} catch (err) {
+					if (abort.signal.aborted || (err instanceof CloudCpError && err.status === 401)) throw err;
+				}
 			}
 			await aoBridge.app.openExternal(installationUrl);
 			// Poll for the installation the CP records once the user finishes in the
@@ -307,6 +314,10 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 					// A read that fails says nothing about the browser flow: keep waiting (a lapsed session still stops it).
 					if (abort.signal.aborted || (err instanceof CloudCpError && err.status === 401)) throw err;
 					continue;
+				}
+				if (lateAuthorizationCheck) {
+					noteAwaitingAuthorization(installations);
+					lateAuthorizationCheck = false;
 				}
 				connectedInstallation = installations.find(
 					(installation) =>
