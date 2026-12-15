@@ -203,7 +203,7 @@ export function NotificationsSettingsSection({ onManage, focusManage }: { onMana
  * of Settings › Notifications, as a team opens in place of Teams, with the way
  * back on top.
  */
-export function ManageNotificationsPage({ onBack }: { onBack: () => void }) {
+export function ManageNotificationsPage({ onBack, onMentions }: { onBack: () => void; onMentions: () => void }) {
 	const { t } = useTranslation();
 	const filters = useNotificationPreferencesStore((state) => state.filters);
 	// Each save writes every preference, so the switches wait until the saved
@@ -270,7 +270,7 @@ export function ManageNotificationsPage({ onBack }: { onBack: () => void }) {
 						icon={AtSign}
 						label={mentions.preferences?.asideReplies !== undefined ? t("settings.notifications.mentionsAndAsides") : t("settings.notifications.mentions")}
 						description={t("settings.notifications.mentionsElsewhere")}
-						onClick={onBack}
+						onClick={onMentions}
 						data-notification-mentions-link=""
 					/>
 				) : null}

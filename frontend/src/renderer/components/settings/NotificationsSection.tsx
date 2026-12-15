@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { useNotificationPreferences } from "../../hooks/useNotificationPreferences";
@@ -23,8 +23,13 @@ export function NotificationsSection(_props: { titleHidden: boolean }) {
 	const preferences = useNotificationPreferences(cloudEnabled);
 	const [saveFailed, setSaveFailed] = useState(false);
 	// Manage notifications opens in place of the page; back returns to its row.
-	const [managePage, setManagePage] = useState<"closed" | "open" | "returned">("closed");
+	// The Mentions row there returns to the mention switches instead.
+	const [managePage, setManagePage] = useState<"closed" | "open" | "returned" | "mentions">("closed");
 	const current = preferences.preferences;
+	const mentionsRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		if (managePage === "mentions") mentionsRef.current?.querySelector<HTMLElement>("[role=switch], button")?.focus();
+	}, [managePage]);
 
 	const save = (change: Partial<CloudCpNotificationPreferences>) => {
 		setSaveFailed(false);
@@ -32,7 +37,7 @@ export function NotificationsSection(_props: { titleHidden: boolean }) {
 	};
 
 	if (managePage === "open") {
-		return <ManageNotificationsPage onBack={() => setManagePage("returned")} />;
+		return <ManageNotificationsPage onBack={() => setManagePage("returned")} onMentions={() => setManagePage("mentions")} />;
 	}
 
 	// A control plane with asides answers the third switch; one without leaves it out.
@@ -55,6 +60,7 @@ export function NotificationsSection(_props: { titleHidden: boolean }) {
 			/>
 			<p className="px-(--settings-row-inset) text-control text-settings-muted">{t("settings.notifications.deviceNote")}</p>
 			{mentions ? (
+				<div className="contents" ref={mentionsRef}>
 				<SettingsSection title={asides ? t("settings.notifications.mentionsAndAsides") : t("settings.notifications.mentions")} sectionId="notifications" grouped>
 					{preferences.isError ? (
 						<SettingsRow label={<span className="text-error" role="alert">{t("settings.notifications.loadFailed")}</span>}>
@@ -70,6 +76,7 @@ export function NotificationsSection(_props: { titleHidden: boolean }) {
 						</SettingsRow>
 					)) : null}
 				</SettingsSection>
+				</div>
 			) : null}
 			{mentions && saveFailed ? <p className="px-(--settings-row-inset) text-control text-error" role="alert">{t("settings.notifications.saveFailed")}</p> : null}
 			{mentions && current ? <p className="px-(--settings-row-inset) text-control text-settings-muted">{asides ? t("settings.notifications.bellNoteAll") : t("settings.notifications.bellNote")}</p> : null}

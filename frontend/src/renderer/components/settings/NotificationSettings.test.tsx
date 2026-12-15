@@ -18,6 +18,7 @@ vi.mock("../../hooks/useSettings", () => ({
 	useUpdateSessionRetention: () => idle,
 	useUpdateCommitAttribution: () => idle,
 	useUpdateSkillSharing: () => idle,
+	useUpdateArchiveOnMerge: () => idle,
 }));
 
 // Settings > Notifications (mentions and comment replies, kept by AO Cloud).
@@ -165,6 +166,7 @@ describe("Settings › Notifications on this computer", () => {
 		expect(screen.queryByRole("switch", { name: /mention/i })).not.toBeInTheDocument();
 		await userEvent.click(link);
 		expect(screen.getByRole("switch", { name: "Someone mentions me" })).toBeChecked();
+		expect(screen.getByRole("switch", { name: "Someone mentions me" })).toHaveFocus();
 		expect(screen.getByRole("switch", { name: "Notifications" })).toBeInTheDocument();
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "notifications" });
 	});
