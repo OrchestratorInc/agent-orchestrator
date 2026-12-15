@@ -581,22 +581,31 @@ describe("Workers spawn action", () => {
 		expect(fixtures.push).toHaveBeenLastCalledWith({ pathname: "/spawn", params: { hostId: "orchestrator-cloud" } });
 	});
 
-	it("narrows the orchestrator strip to the filtered project, and shows it for that one square", () => {
+	it("narrows the orchestrator strip to the filtered project", () => {
 		fixtures.hostStates = [
 			snapshot({ hostId: "mac", name: "Mac", ...CONNECTED, error: null, projects: [{ id: "ao", name: "AO" }, { id: "web", name: "Web" }] as never }),
 			snapshot({ hostId: "windows", name: "Windows", ...CONNECTED, error: null, projects: [{ id: "game", name: "Game" }] as never }),
 		];
 		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("web", "Web", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
 		act(() => { renderer = create(<FleetScreen />); });
-		const strip = () => renderer.root.findByType("OrchestratorStrip" as never).props as { rows: { project: { id: string } }[]; minRows: number; selectedProjectKey?: string };
+		const strip = () => renderer.root.findByType("OrchestratorStrip" as never).props as { rows: { project: { id: string } }[]; selectedProjectKey?: string };
 		expect(strip().rows.map((row) => row.project.id).sort()).toEqual(["ao", "game", "web"]);
-		expect(strip().minRows).toBe(2);
 		choose(filterMenu(), "Game · Windows");
 		expect(strip().rows.map((row) => row.project.id)).toEqual(["game"]);
-		expect(strip().minRows).toBe(1);
 		expect(strip().selectedProjectKey).toBe(hostedProjectKey({ id: "game", hostId: "windows" }));
 		choose(filterMenu(), "All projects");
 		expect(strip().rows).toHaveLength(3);
+	});
+
+	it("shows the strip for a Cloud user's one project", () => {
+		fixtures.configured = false;
+		fixtures.hostStates = [];
+		fixtures.projects = [];
+		fixtures.cloud = { hostId: "orchestrator-cloud", name: "Cloud", appearance: { symbol: "cloud" }, connection: "open", projects: [{ id: "site", name: "Site" }] as never, sessions: [], orchestrators: [] };
+		act(() => { renderer = create(<FleetScreen />); });
+		const strip = renderer.root.findByType("OrchestratorStrip" as never).props as { rows: { project: { id: string; hostId: string } }[] };
+		expect(strip.rows.map((row) => [row.project.hostId, row.project.id])).toEqual([["orchestrator-cloud", "site"]]);
+		expect(fixtures.navigation.setOptions).toHaveBeenLastCalledWith(expect.objectContaining({ headerLargeTitleEnabled: false }));
 	});
 
 	it("carries the project filter into the spawn sheet", () => {

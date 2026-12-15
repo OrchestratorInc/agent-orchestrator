@@ -111,8 +111,6 @@ export default function FleetScreen() {
 			.filter((row) => workerProjectId === ALL_WORKER_PROJECTS || hostedProjectKey(row.project) === workerProjectId),
 		[cloud, hostStates, workerEnvironmentId, workerProjectId],
 	);
-	// One square is a strip only when a project was picked: unfiltered, a lone
-	// project's orchestrator is the Projects page's.
 	const projectPicked = workerProjectId !== ALL_WORKER_PROJECTS;
 	const projectOptions = useMemo(
 		() => workerProjectOptions(allProjects, workerEnvironmentId),
@@ -315,7 +313,7 @@ export default function FleetScreen() {
 	// workers are on screen.
 	const navigation = useNavigation();
 	const barHeight = useHeaderHeight();
-	const stripShown = !unpaired && orchestratorRows.length >= (projectPicked ? 1 : 2);
+	const stripShown = !unpaired && orchestratorRows.length > 0;
 	// Where the strip ends in the list's content, measured.
 	const [stripEnd, setStripEnd] = useState(0);
 	const [pastStrip, setPastStrip] = useState(false);
@@ -380,7 +378,6 @@ export default function FleetScreen() {
 					rows={orchestratorRows}
 					busyProjects={busyProjects}
 					selectedProjectKey={projectPicked ? workerProjectId : undefined}
-					minRows={projectPicked ? 1 : 2}
 					scope={`${workerEnvironmentId}\n${workerProjectId}`}
 					onOpen={openOrchestrator}
 				/>
