@@ -83,6 +83,7 @@ export type BrowserIpcContext = {
   pushFindState: (entry: BrowserEntry) => BrowserFindState;
   focusLocation: (session: BrowserSessionEntry) => void;
   activateTab: (session: BrowserSessionEntry, tabId: string) => void;
+  restoreSession: (session: BrowserSessionEntry) => Promise<void>;
   closeUserTab: (session: BrowserSessionEntry, tabId: string) => Promise<BrowserTabsState>;
   setLastUsedViewId: (viewId: string) => void;
   forgetBrowserShortcutTarget: (viewId: string) => void;
@@ -161,6 +162,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     pushFindState,
     focusLocation,
     activateTab,
+    restoreSession,
     closeUserTab,
     forgetBrowserShortcutTarget,
     withBrowserOperation,
@@ -204,7 +206,8 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     );
     pushDevToolsState(session);
     pushProfileState(session);
-    return session.tabs.size ? pushNavState(options, activeEntry(session)) : emptyNavState(session.viewId);
+    if (session.tabs.size) return pushNavState(options, activeEntry(session));
+    return session.discarded?.navState ?? emptyNavState(session.viewId);
   });
   on("browser:setBounds", (event, input: BrowserBoundsInput) => {
     if (!input || !isRendererOwned(event, input.viewId)) return;
@@ -247,7 +250,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
       }
       const origin = originOf(input.url);
       const entry = entries.get(input.viewId);
-      if (!origin || !entry) return undefined;
+      if (!origin || !entry || !entry.tabs.size) return undefined;
       const tabSession = (
         activeEntry(entry).view.webContents as unknown as WebContents
       ).session;
@@ -462,6 +465,8 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     // The person's selection only changes the tab in front. The agent keeps
     // its own tab (agentTargetTabId), so this neither waits for an agent
     // command in flight nor moves agent-browser.
+    // The tabs of a discarded session exist again as soon as this is called.
+    if (session.discarded) void restoreSession(session).catch(() => undefined);
     activateTab(session, input.tabId);
     return listTabs(session);
   });
@@ -476,6 +481,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     const session = entries.get(input.viewId);
     if (!session || !isRendererOwned(event, input.viewId))
       return emptyTabsState(input.viewId);
+    if (session?.discarded) void restoreSession(session).catch(() => undefined);
     const entry = session.tabs.get(input.tabId);
     if (!entry) return listTabs(session);
     // An agent tab's page plays on the remote host; its local viewer carries
@@ -518,6 +524,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     if (!session || !isRendererOwned(event, input.viewId))
       return emptyTabsState(input.viewId);
     assertProfileStable(session);
+    if (session.discarded || session.restoring) await restoreSession(session);
     let url = input.url;
     if (url) {
       const normalized = normalizeBrowserURL(url);

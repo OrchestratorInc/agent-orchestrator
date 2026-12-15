@@ -600,6 +600,9 @@ export function listTabs(
   session: BrowserSessionEntry,
   change?: BrowserTabsState["change"],
 ): BrowserTabsState & { untrustedExternalContent: true } {
+  // A discarded session still lists the tabs it will rebuild.
+  if (session.discarded)
+    return { ...session.discarded.tabsState, ...(change ? { change } : {}) };
   const preview = previewTab(session);
   return {
     viewId: session.viewId,
