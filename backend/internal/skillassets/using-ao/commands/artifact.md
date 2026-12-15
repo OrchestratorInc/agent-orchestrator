@@ -22,7 +22,8 @@ listed as one artifact.
 - A finished deliverable the user asked for or will open directly: a document,
   page, dashboard, image, video, dataset, or export.
 - Files a deliverable needs to work, such as images a page links to. Keep the
-  relative links between them intact.
+  relative links between them intact. Register and attach only the entry file
+  unless the user also asked for a supporting file as a separate deliverable.
 
 Everything else is working material and goes in the system temp directory unless
 the user asked for it: frames and partial renders, drafts, downloaded inputs,
@@ -40,7 +41,7 @@ the directory, so a page's relative links to its images keep working, but they
 are not listed. A session that registers nothing lists the files at the root of
 its artifact directory instead.
 
-Register each deliverable once, when it first exists:
+Register each finished user-facing deliverable once.
 
 ```bash
 ao artifact add report.html

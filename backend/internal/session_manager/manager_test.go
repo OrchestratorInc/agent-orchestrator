@@ -7996,9 +7996,11 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 		t.Fatalf("system prompt missing artifact dir %q:\n%s", wantDir, sp)
 	}
 	for _, want := range []string{
-		"summaries, final answers, and validation results stay in chat or report notes",
+		"Keep plans, status notes and test evidence out of Artifacts",
 		"Everything produced along the way is working material and goes in the system temp directory unless the user asked for it",
 		"the scripts that generate the deliverable",
+		"Register and attach only the entry file",
+		"leave them unregistered unless separately requested",
 		"does not authorize publishing it",
 		"`ao session get mer-7` lists its public link",
 		// A feedback round revises the artifact it already made.
@@ -8053,7 +8055,11 @@ func TestSystemPrompt_OrchestratorGetsArtifactGuidance(t *testing.T) {
 			t.Fatalf("buildSystemPrompt chat=%v: %v", chat, err)
 		}
 		wantDir := filepath.ToSlash(filepath.Join(m.dataDir, "artifacts", "mer-orchestrator-2"))
-		for _, want := range []string{"## Session Artifacts", wantDir, "Run `ao artifact add <path>`"} {
+		for _, want := range []string{
+			"## Session Artifacts", wantDir, "Run `ao artifact add <path>`",
+			"Use `--output artifact` only for a finished file the user will open or keep",
+			"Link the worker's original deliverable",
+		} {
 			if !strings.Contains(sp, want) {
 				t.Fatalf("orchestrator prompt (chat=%v) missing %q:\n%s", chat, want, sp)
 			}

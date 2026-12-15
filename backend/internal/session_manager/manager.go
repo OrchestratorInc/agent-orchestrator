@@ -8226,8 +8226,10 @@ func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
 		"Write deliverables that are not part of a pull request to `" + dir + "`, never into the git workspace, even temporarily or under `docs/` or `notes/`. " +
 		"Only a finished deliverable the user asked for or will open directly, and files it needs to work, such as a page's images, belong there. " +
 		"Everything produced along the way is working material and goes in the system temp directory unless the user asked for it: frames and partial renders, drafts, downloaded inputs, caches, build output, logs, and the scripts that generate the deliverable.\n\n" +
-		"Create a deliverable only when the user asks for a durable output or the task needs a reviewable one, and prefer one consolidated file; summaries, final answers, and validation results stay in chat or report notes." + inThread + "\n\n" +
-		"Run `ao artifact add <path>` once per deliverable, when it first exists: only registered files show in the session's Artifacts tab, and neither `ao report --artifact` nor a kept render registers one. " +
+		"Keep plans, status notes and test evidence out of Artifacts unless the user requests them as deliverables. " +
+		"Prefer one consolidated file for user review. Keep routine summaries, final answers, and validation results in chat." + inThread + "\n\n" +
+		"Run `ao artifact add <path>` once per finished user-facing deliverable. Register and attach only the entry file. Keep supporting files beside it with relative links and leave them unregistered unless separately requested. " +
+		"Only registered files appear once you register a deliverable, and neither `ao report --artifact` nor a kept render registers one. " +
 		"A later round on the same thread or topic is a revision, not a new deliverable, even when it covers a new detail. Edit or overwrite the existing file, and to retitle it, rename it with `mv` to an unused name. " +
 		comparisons + reviewVisuals + " Details: the `commands/artifact.md` guide.\n\n" +
 		"Saving or attaching a file does not authorize publishing it. Only the user publishes an artifact, with Share in the desktop app; then `ao session get " + string(id) + "` lists its public link."

@@ -317,8 +317,7 @@ func TestEmbeddedReportGuidanceDistinguishesDeliverablesFromDiagnostics(t *testi
 	guidance := strings.Join(strings.Fields(string(body)), " ")
 	for _, want := range []string{
 		"working material, not deliverables",
-		"Do not attach them unless requested or needed to explain an actionable failure",
-		"Summarize validation in the report note",
+		"Register and attach evidence only when the user requests it as a deliverable",
 		"not external publishing authorization",
 		"In a chat session, an HTML file from the artifact directory that you attach with `--artifact` shows in the thread as a row naming it, not as the page itself",
 	} {

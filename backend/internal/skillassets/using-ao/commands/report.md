@@ -27,10 +27,10 @@ Use reports for meaningful transitions, decisions, blockers, required input,
 outputs, and terminal judgment. Do not file a report for routine commands. Outputs do not
 imply completion, and `--done` does not terminate the session.
 
-Attach a reviewable deliverable as soon as it is ready, not only at `--done`:
+Attach a finished user-facing deliverable as soon as it is ready:
 use `--artifact <absolute-path>` on the report for the milestone that produced it,
 one flag per deliverable, not its supporting files. Examples include a requested
-document, a rendered dashboard, or another output the orchestrator or human
+document, a rendered dashboard, or another output the user
 needs to open directly. `--artifact` takes only a path to a file in the session
 artifact directory; mention issues, links, and other URLs in the note.
 `--artifact` does not make a file appear as a session artifact: run
@@ -41,11 +41,8 @@ itself; the reader opens it in the Artifacts tab. If the reader should read the
 page in the thread, use `ao render`.
 
 Routine test logs, command output, scratch notes, and intermediate diagnostics
-are working material, not deliverables. Do not attach them unless requested or
-needed to explain an actionable failure. Summarize validation in the report note;
-when a separate deliverable is useful, prefer one consolidated report over
-individual logs. Ordinary progress updates and concise final answers do not
-need separate artifact files.
+are working material, not deliverables. Register and attach evidence
+only when the user requests it as a deliverable.
 
 Saving a local artifact or attaching its reference to an Orchestrator report is not
 external publishing authorization. Publish externally only within the
