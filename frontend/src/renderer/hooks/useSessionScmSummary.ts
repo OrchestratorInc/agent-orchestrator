@@ -59,7 +59,7 @@ type SessionScmSummaryData = { prs: SessionPRSummary[]; linkedPrs: SessionPRRefe
 
 /**
  * The session's PR summary if something already read it, without watching
- * or fetching: for a grid of many archived cards, where a live hook per card
+ * or fetching: for a list of many archived sessions, where a live hook per row
  * (settings, a cloud event listener, a query observer) costs more than the
  * summaries, which no longer change.
  */

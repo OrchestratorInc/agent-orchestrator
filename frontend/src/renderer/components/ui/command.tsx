@@ -47,7 +47,7 @@ function CommandDialog({
 	contentProps?: React.ComponentProps<typeof Dialog.Content>;
 	/**
 	 * The palette's surface without cmdk, for a body that owns its own list and
-	 * keys (the archive grid). Only `commandProps.className` applies.
+	 * keys (the archive list). Only `commandProps.className` applies.
 	 */
 	plain?: boolean;
 	/** The usage-telemetry surface clicks inside the dialog count against. */
@@ -177,13 +177,16 @@ function CommandGroup({ className, ...props }: React.ComponentProps<typeof Comma
 	return <CommandPrimitive.Group data-slot="command-group" className={cn("overflow-hidden", className)} {...props} />;
 }
 
+/** A palette row's look, shared by cmdk's item and a surface that runs its own list (the archive). */
+const commandRowClassName =
+	"group/command-item relative mx-[var(--size-command-item-inset)] flex min-h-control-md select-none items-center gap-2.5 rounded-md py-1 pr-2.5 pl-2.5 text-sm leading-body-md text-foreground outline-none data-[selected=true]:bg-[var(--color-bg-command-item-active)]";
+
 function CommandItem({ className, ...props }: React.ComponentProps<typeof CommandPrimitive.Item>) {
 	return (
 		<CommandPrimitive.Item
 			data-slot="command-item"
 			className={cn(
-				"group/command-item relative mx-[var(--size-command-item-inset)] flex min-h-control-md select-none items-center gap-2.5 rounded-md py-1 pr-2.5 pl-2.5 text-sm leading-body-md text-foreground outline-none",
-				"data-[selected=true]:bg-[var(--color-bg-command-item-active)]",
+				commandRowClassName,
 				"data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50",
 				"[&_svg]:size-icon-md [&_svg]:shrink-0 [&_svg]:text-muted-foreground data-[selected=true]:[&_svg]:text-foreground",
 				className,
@@ -227,6 +230,7 @@ function CommandFooter({ className, ...props }: React.ComponentProps<"div">) {
 
 export {
 	commandInputClassName,
+	commandRowClassName,
 	Command,
 	CommandDialog,
 	CommandBar,

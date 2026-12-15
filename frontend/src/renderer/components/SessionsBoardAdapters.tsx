@@ -7,13 +7,11 @@ import {
 	scmUserAvatarUrl,
 	SessionCardView,
 	type BoardPullRequestLabels,
-	type BoardPullRequestPresentation,
 	type BoardPullRequestProgress,
 	type BoardSessionPresentation,
 	type BoardColumnLabels,
 	type BoardUsagePresentation,
 	type ProductUITranslator,
-	type SessionCardViewProps,
 } from "@aoagents/product-ui";
 import { Archive, Check, Copy, File, GitBranch, LoaderCircle, RotateCcw, Share2, Trash2 } from "@/components/app-icons";
 import type { MessageKey } from "../i18n";
@@ -37,7 +35,7 @@ import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { sessionDeliverables, trackerIssueLink } from "../types/workspace";
 import { formatCPU, formatMemory, type SessionMemoryReading } from "../hooks/useSessionMemory";
 import type { ChipTone } from "@aoagents/product-ui";
-import { cachedSessionPRSummaries, useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
+import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
 import { useSessionIssueLink } from "../hooks/useSessionIssueLink";
 import {
 	clearTerminateSessionState,
@@ -185,7 +183,7 @@ export function SessionPreviewCardAdapter({
 }
 
 
-/** The standalone archive page's card: the full board card with restore and delete. */
+/** The standalone sessions page's archived card. The archive modal lists rows instead (ArchiveSessionRow). */
 export function ArchivedSessionCardAdapter({
 	hideTerminatedStatus = false,
 	isRestoreDisabled,
@@ -202,142 +200,49 @@ export function ArchivedSessionCardAdapter({
 	session: WorkspaceSession;
 }) {
 	const { t } = useTranslation();
+	const branch = sessionBranchPresentation(session).branch ?? "";
 	// The control plane refused its restore for data retention: say so instead of offering Restore.
 	const contentExpired = useSessionContentExpired(session.cloud ? session.id : undefined);
-	const slots = archiveCardSlots({ contentExpired, isRestoreDisabled, isRestoring, restoreAction, restoreError, session, t, tooltips: true });
 	return (
 		<DesktopSessionCard
-			action={slots.action}
-			branchAction={slots.branchAction}
-			footer={slots.footer}
 			hideTerminatedStatus={hideTerminatedStatus}
+			action={
+				<div className="flex items-center">
+					{/* A session that moved (to Orchestrator Cloud, or a Cloud one to another computer) continues there; the footer says where. */}
+					{contentExpired || session.movedTo || session.cloud?.movedAway ? null : (
+						<ArchiveRestoreButton
+							isDisabled={isRestoreDisabled}
+							isRestoring={isRestoring}
+							label={t("shell.restoreNamed", { title: session.title })}
+							onClick={restoreAction}
+						/>
+					)}
+					{/* The control plane owns a cloud session's record; this daemon cannot delete it. */}
+					{session.cloud ? null : <ArchiveDeleteButton isDisabled={isRestoreDisabled || isRestoring} session={session} />}
+				</div>
+			}
+			branchAction={
+				branch ? (
+					<CopyActionButton
+						copiedLabel={t("shell.copiedBranchNamed", { branch })}
+						copyLabel={t("shell.copyBranchNamed", { branch })}
+						value={branch}
+					/>
+				) : undefined
+			}
+			footer={
+				session.movedTo ? (
+					<MovedToCloudNote session={session} className="border-t border-border px-2 py-1.5" />
+				) : session.cloud?.movedAway ? (
+					<MovedHereNote session={session} className="border-t border-border px-2 py-1.5" />
+				) : (
+					<ArchiveRestoreError message={contentExpired ? t("restoreUnavailable.contentExpired") : restoreError} />
+				)
+			}
 			interactive={false}
 			session={session}
 		/>
 	);
-}
-
-/**
- * One card in the archive modal's grid: the compact board card, drawn
- * straight from SessionCardView. The modal can hold hundreds, so a card
- * carries nothing it does not show: the grid owns the one right-click menu and
- * rename dialog, the card reads the PRs its session recorded (and any summary
- * already cached) without watching or fetching, and its buttons take their
- * tooltips only once the card has been selected (`tooltips`), where the
- * pointer or Tab can reach them.
- */
-export function ArchiveGridCard({
-	isRestoreDisabled,
-	isRestoring,
-	onDelete,
-	onOpen,
-	restoreAction,
-	restoreError,
-	selected,
-	session,
-	tooltips,
-}: {
-	isRestoreDisabled: boolean;
-	isRestoring: boolean;
-	/** Asks the grid to confirm the delete; the grid owns the keys and the dialog. */
-	onDelete?: () => void;
-	onOpen: () => void;
-	restoreAction: (event: MouseEvent<HTMLButtonElement>) => void;
-	restoreError?: string;
-	/** The grid's one selection, which replaces the card's own hover fill. */
-	selected: boolean;
-	session: WorkspaceSession;
-	tooltips: boolean;
-}) {
-	const { t } = useTranslation();
-	const queryClient = useQueryClient();
-	const issue = useSessionIssueLink(session);
-	const contentExpired = useSessionContentExpired(session.cloud ? session.id : undefined);
-	const slots = archiveCardSlots({ contentExpired, isRestoreDisabled, isRestoring, onDelete, restoreAction, restoreError, session, t, tooltips });
-	const summaries = sessionPRDisplaySummaries(session, cachedSessionPRSummaries(queryClient, session));
-	return (
-		<SessionCardView
-			action={slots.action}
-			branchAction={slots.branchAction}
-			branchLabel={sessionBranchPresentation(session).naming ? <BranchNamingLabel /> : undefined}
-			branchIcon={<GitBranch aria-hidden="true" className="size-icon-xs shrink-0" />}
-			compact
-			externalLink={ProductExternalLink}
-			footer={slots.footer}
-			labels={sessionCardLabels(t, true)}
-			onOpen={onOpen}
-			prs={toBoardPullRequests(summaries)}
-			renderAvatar={renderAgentAvatar}
-			selected={selected}
-			session={hideTerminatedCardStatus(toBoardSessionPresentation(session, issue))}
-			tag={session.cloud?.requestedBy ? <SessionOwnerTag session={session} /> : undefined}
-			translate={(key, values) => t(key as MessageKey, values)}
-		/>
-	);
-}
-
-/** The restore and delete buttons, copy-branch button and footer an archived card shows. */
-function archiveCardSlots({
-	contentExpired,
-	isRestoreDisabled,
-	isRestoring,
-	onDelete,
-	restoreAction,
-	restoreError,
-	session,
-	t,
-	tooltips,
-}: {
-	contentExpired: boolean;
-	isRestoreDisabled: boolean;
-	isRestoring: boolean;
-	onDelete?: () => void;
-	restoreAction: (event: MouseEvent<HTMLButtonElement>) => void;
-	restoreError?: string;
-	session: WorkspaceSession;
-	t: TFunction;
-	tooltips: boolean;
-}): { action: ReactNode; branchAction: ReactNode; footer: ReactNode } {
-	const branch = sessionBranchPresentation(session).branch ?? "";
-	return {
-		action: (
-			<div className="flex items-center">
-				{/* A session that moved (to Orchestrator Cloud, or a Cloud one to another computer) continues there; the footer says where. */}
-				{contentExpired || session.movedTo || session.cloud?.movedAway ? null : (
-					<ArchiveRestoreButton
-						isDisabled={isRestoreDisabled}
-						isRestoring={isRestoring}
-						label={t("shell.restoreNamed", { title: session.title })}
-						onClick={restoreAction}
-						tooltip={tooltips}
-					/>
-				)}
-				{/* The control plane owns a cloud session's record; this daemon cannot delete it. */}
-				{session.cloud ? null : (
-					<ArchiveDeleteButton isDisabled={isRestoreDisabled || isRestoring} onRequest={onDelete} session={session} tooltip={tooltips} />
-				)}
-			</div>
-		),
-		branchAction: branch ? (
-			<CopyActionButton
-				copiedLabel={t("shell.copiedBranchNamed", { branch })}
-				copyLabel={t("shell.copyBranchNamed", { branch })}
-				tooltip={tooltips}
-				value={branch}
-			/>
-		) : undefined,
-		footer: session.movedTo ? (
-			<MovedToCloudNote session={session} className="border-t border-border px-2 py-1.5" />
-		) : session.cloud?.movedAway ? (
-			<MovedHereNote session={session} className="border-t border-border px-2 py-1.5" />
-		) : (
-			<ArchiveRestoreError message={contentExpired ? t("restoreUnavailable.contentExpired") : restoreError} />
-		),
-	};
-}
-
-function renderAgentAvatar(provider: string) {
-	return <AgentAvatar provider={provider} />;
 }
 
 function DesktopSessionCard({
@@ -502,7 +407,14 @@ function DesktopSessionCard({
 				</>
 			}
 			interactive={interactive}
-			labels={sessionCardLabels(t, false)}
+			labels={{
+				formatTime: formatTimeCompact,
+				intakeIssue: (id) => t("shell.intakeIssue", { id }),
+				issue: (id) => t("shell.issueLink", { id }),
+				pr: pullRequestLabels(t),
+				updatedAt: (timestamp: string) =>
+					t("shell.lastMessageAt", { time: formatTimeCompact(timestamp) }),
+			}}
 			onOpen={onOpen}
 			resource={resourcePresentation}
 			overlay={people || shareButton ? (
@@ -513,8 +425,21 @@ function DesktopSessionCard({
 					{terminationOverlay}
 				</span>
 			) : terminationOverlay}
-			prs={toBoardPullRequests(summaries)}
-			renderAvatar={renderAgentAvatar}
+			prs={summaries.map((pr) => ({
+				commentCount: pr.review.unresolvedBy.reduce((count, reviewer) => count + reviewer.count, 0),
+				number: pr.number,
+				reviewers: Array.from(
+					new Map(
+						pr.review.unresolvedBy.map((reviewer) => [reviewer.reviewerId, reviewer]),
+					).values(),
+				).map((reviewer) => ({
+					avatarUrl: scmUserAvatarUrl(pr.provider, prBrowserUrl(pr), reviewer.reviewerId),
+					id: reviewer.reviewerId,
+				})),
+				state: pr.state,
+				url: prBrowserUrl(pr),
+			}))}
+			renderAvatar={(provider) => <AgentAvatar provider={provider} />}
 			tag={session.cloud?.requestedBy ? <SessionOwnerTag session={session} /> : undefined}
 			session={
 				hideTerminatedStatus
@@ -807,36 +732,6 @@ function hideTerminatedCardStatus(session: BoardSessionPresentation): BoardSessi
 	};
 }
 
-/** The card's text: times, issue links and PR labels. */
-function sessionCardLabels(t: TFunction, hidePullRequestProgress: boolean): SessionCardViewProps["labels"] {
-	const pr = pullRequestLabels(t);
-	return {
-		formatTime: formatTimeCompact,
-		intakeIssue: (id) => t("shell.intakeIssue", { id }),
-		issue: (id) => t("shell.issueLink", { id }),
-		// The archive grid drops the "1 of 1 PR merged" line; its PR links already say it.
-		pr: hidePullRequestProgress ? { ...pr, progress: undefined } : pr,
-		updatedAt: (timestamp: string) => t("shell.lastMessageAt", { time: formatTimeCompact(timestamp) }),
-	};
-}
-
-function toBoardPullRequests(summaries: readonly SessionPRSummary[]): BoardPullRequestPresentation[] {
-	return summaries.map((pr) => ({
-		commentCount: pr.review.unresolvedBy.reduce((count, reviewer) => count + reviewer.count, 0),
-		number: pr.number,
-		reviewers: Array.from(
-			new Map(
-				pr.review.unresolvedBy.map((reviewer) => [reviewer.reviewerId, reviewer]),
-			).values(),
-		).map((reviewer) => ({
-			avatarUrl: scmUserAvatarUrl(pr.provider, prBrowserUrl(pr), reviewer.reviewerId),
-			id: reviewer.reviewerId,
-		})),
-		state: pr.state,
-		url: prBrowserUrl(pr),
-	}));
-}
-
 function pullRequestLabels(t: TFunction): BoardPullRequestLabels {
 	return {
 		more: (count) => t("pr.checks.more", { count }),
@@ -894,66 +789,38 @@ function toResourcePresentation(
  */
 function ArchiveDeleteButton({
 	isDisabled,
-	onRequest,
 	session,
-	tooltip,
 }: {
 	isDisabled: boolean;
-	/** When set, the host shows the confirm instead of this button. */
-	onRequest?: () => void;
 	session: WorkspaceSession;
-	tooltip: boolean;
 }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
-	const button = (
-		<span className="inline-flex">
-			<Button
-				aria-label={t("shell.deleteSessionNamed", { title: session.title })}
-				className="size-control-board-sm"
-				size="none"
-				variant="destructive-ghost"
-				disabled={isDisabled}
-				onClick={(event) => {
-					event.stopPropagation();
-					if (onRequest) onRequest();
-					else setOpen(true);
-				}}
-				type="button"
-			>
-				<Trash2 className="size-icon-sm" aria-hidden="true" />
-			</Button>
-		</span>
-	);
 	return (
 		<>
-			<WithTooltip label={t("shell.deleteSession")} show={tooltip} side="top">{button}</WithTooltip>
-			{onRequest ? null : <DeleteArchivedSessionDialog onOpenChange={setOpen} open={open} session={session} />}
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<span className="inline-flex">
+						<Button
+							aria-label={t("shell.deleteSessionNamed", { title: session.title })}
+							className="size-control-board-sm"
+							size="none"
+							variant="destructive-ghost"
+							disabled={isDisabled}
+							onClick={(event) => {
+								event.stopPropagation();
+								setOpen(true);
+							}}
+							type="button"
+						>
+							<Trash2 className="size-icon-sm" aria-hidden="true" />
+						</Button>
+					</span>
+				</TooltipTrigger>
+				<TooltipContent side="top">{t("shell.deleteSession")}</TooltipContent>
+			</Tooltip>
+			<DeleteArchivedSessionDialog onOpenChange={setOpen} open={open} session={session} />
 		</>
-	);
-}
-
-/**
- * Wraps a control in its tooltip, or leaves it bare while `show` is off: a grid
- * of many cards gives the tooltips only to the card the pointer or keys reached.
- */
-function WithTooltip({
-	children,
-	label,
-	show,
-	side,
-}: {
-	children: ReactNode;
-	label: ReactNode;
-	show: boolean;
-	side: "top" | "bottom";
-}) {
-	if (!show) return <>{children}</>;
-	return (
-		<Tooltip>
-			<TooltipTrigger asChild>{children}</TooltipTrigger>
-			<TooltipContent side={side}>{label}</TooltipContent>
-		</Tooltip>
 	);
 }
 
@@ -1069,31 +936,34 @@ function ArchiveRestoreButton({
 	onClick,
 	isRestoring,
 	isDisabled,
-	tooltip,
 }: {
 	label: string;
 	onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 	isRestoring: boolean;
 	isDisabled: boolean;
-	tooltip: boolean;
 }) {
 	const { t } = useTranslation();
 	return (
-		<WithTooltip label={isRestoring ? t("shell.restoringSession") : t("shell.restoreSession")} show={tooltip} side="top">
-			<span className="inline-flex">
-				<Button
-					aria-label={label}
-					className="size-control-board-sm"
-					size="none"
-					variant="quiet"
-					disabled={isDisabled}
-					onClick={onClick}
-					type="button"
-				>
-					<RotateCcw className={cn("size-icon-sm", isRestoring && "animate-spin")} aria-hidden="true" />
-				</Button>
-			</span>
-		</WithTooltip>
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<span className="inline-flex">
+					<Button
+						aria-label={label}
+						className="size-control-board-sm"
+						size="none"
+						variant="quiet"
+						disabled={isDisabled}
+						onClick={onClick}
+						type="button"
+					>
+						<RotateCcw className={cn("size-icon-sm", isRestoring && "animate-spin")} aria-hidden="true" />
+					</Button>
+				</span>
+			</TooltipTrigger>
+			<TooltipContent side="top">
+				{isRestoring ? t("shell.restoringSession") : t("shell.restoreSession")}
+			</TooltipContent>
+		</Tooltip>
 	);
 }
 
@@ -1108,12 +978,10 @@ function ArchiveRestoreError({ message }: { message?: string }) {
 function CopyActionButton({
 	copiedLabel,
 	copyLabel,
-	tooltip,
 	value,
 }: {
 	copiedLabel: string;
 	copyLabel: string;
-	tooltip: boolean;
 	value: string;
 }) {
 	const [copied, setCopied] = useState(false);
@@ -1140,21 +1008,24 @@ function CopyActionButton({
 		}, 1_500);
 	};
 	return (
-		<WithTooltip label={buttonLabel} show={tooltip} side="bottom">
-			<Button
-				aria-label={buttonLabel}
-				className="size-4 rounded-sm"
-				size="none"
-				variant="quiet"
-				onClick={(event) => void copyValue(event)}
-				type="button"
-			>
-				{copied ? (
-					<Check className="size-icon-xs text-success" aria-hidden="true" />
-				) : (
-					<Copy className="size-icon-xs" aria-hidden="true" />
-				)}
-			</Button>
-		</WithTooltip>
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button
+					aria-label={buttonLabel}
+					className="size-4 rounded-sm"
+					size="none"
+					variant="quiet"
+					onClick={(event) => void copyValue(event)}
+					type="button"
+				>
+					{copied ? (
+						<Check className="size-icon-xs text-success" aria-hidden="true" />
+					) : (
+						<Copy className="size-icon-xs" aria-hidden="true" />
+					)}
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent side="bottom">{buttonLabel}</TooltipContent>
+		</Tooltip>
 	);
 }
