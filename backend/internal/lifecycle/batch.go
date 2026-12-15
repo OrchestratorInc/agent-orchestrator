@@ -370,6 +370,15 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 	dueKeys := map[string]bool{}
 	for _, pr := range prs {
 		for _, n := range pr.nudges {
+			if isReviewFeedback(n.key) && !rec.AutoInjectReview {
+				// sendOnce marks it seen without sending, as review feedback
+				// is not relayed while the session's auto-inject is off.
+				if _, err := m.sendOnce(ctx, id, pr.url, n.key, n.sig, n.msg, n.maxAttempts, false, n.fb); err != nil {
+					return err
+				}
+				sent[n.key] = n.sig
+				continue
+			}
 			ok, _, err := m.nudgeDue(ctx, pr.url, n.key, n.sig, n.maxAttempts)
 			if err != nil {
 				return err
@@ -379,6 +388,9 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 	}
 	for _, pr := range conflictPRsFirst(prs, dueKeys) {
 		for _, n := range conflictsFirst(pr.nudges) {
+			if _, skipped := sent[n.key]; skipped {
+				continue
+			}
 			if dueKeys[n.key] {
 				due = append(due, item{pr, n})
 			} else {
@@ -584,6 +596,11 @@ func (m *Manager) readyReviewNotices(ctx context.Context, id domain.SessionID) (
 	var ready []domain.ReviewRun
 	var texts []string
 	for _, run := range runs {
+		if cleared, err := m.clearDisabledReviewNotice(ctx, store, run); err != nil {
+			return ready, texts, err
+		} else if cleared {
+			continue
+		}
 		if !m.reviewNoticeRetryDue(run) {
 			break
 		}
@@ -594,4 +611,10 @@ func (m *Manager) readyReviewNotices(ctx context.Context, id domain.SessionID) (
 		ready, texts = append(ready, run), append(texts, msg)
 	}
 	return ready, texts, nil
+}
+
+// isReviewFeedback reports whether a nudge key is review feedback, which goes
+// to the agent only while its session auto-injects review feedback.
+func isReviewFeedback(key string) bool {
+	return strings.HasPrefix(key, "comment:") || strings.HasPrefix(key, "review:")
 }

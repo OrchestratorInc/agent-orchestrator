@@ -428,3 +428,20 @@ func TestChatConflictGoesThroughAHeldDraft(t *testing.T) {
 		t.Fatal("a new conflict should not wait behind the user's draft")
 	}
 }
+
+func TestBatchLeavesOutReviewFeedbackWhileAutoInjectIsOff(t *testing.T) {
+	m, st, msg := newManager()
+	rec := working("mer-1")
+	rec.AutoInjectReview = false
+	st.sessions["mer-1"] = rec
+	st.comments["pr1"] = []domain.PullRequestComment{comment("1", "fix this")}
+	o := ports.PRObservation{Fetched: true, URL: "pr1", CI: domain.CIFailing,
+		Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}}}
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	got := msg.sent()
+	if len(got) != 1 || !strings.Contains(got[0], "boom") || strings.Contains(got[0], "fix this") {
+		t.Fatalf("want the CI failure alone, got %q", got)
+	}
+}

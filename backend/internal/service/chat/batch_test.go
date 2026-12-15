@@ -808,6 +808,7 @@ func TestQueuedTypedMessagesJoinTheBatchFirst(t *testing.T) {
 func TestQueuedPRFeedbackOverTheLimitGoesToAFile(t *testing.T) {
 	workspace := t.TempDir()
 	h := newHarnessInWorkspace(t, nil, func(st *store.Store) chatsvc.Store { return st }, domain.HarnessCodex, workspace)
+	injectReviews(t, h)
 	ctx := context.Background()
 	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
 		Text: "active", ClientMessageID: "cap-active", Origin: domain.MessageOriginHuman,

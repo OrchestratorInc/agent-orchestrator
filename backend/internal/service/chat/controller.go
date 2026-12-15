@@ -2706,15 +2706,14 @@ type sessionAutoInjectStore interface {
 }
 
 func isAutoInjectReviewClientMessage(clientMessageID string) bool {
-	return strings.HasPrefix(clientMessageID, "review-feedback:")
+	return strings.HasPrefix(clientMessageID, domain.ReviewFeedbackClientIDPrefix)
 }
 
 func reviewDoneRunID(clientMessageID string) (string, bool) {
-	const prefix = "review-done:"
-	if !strings.HasPrefix(clientMessageID, prefix) {
+	value, ok := strings.CutPrefix(clientMessageID, domain.ReviewDoneClientIDPrefix)
+	if !ok {
 		return "", false
 	}
-	value := strings.TrimPrefix(clientMessageID, prefix)
 	separator := strings.LastIndexByte(value, ':')
 	if separator <= 0 || separator == len(value)-1 {
 		return "", false

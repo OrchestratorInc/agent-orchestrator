@@ -21,8 +21,18 @@ func relayParked(t *testing.T, h *harness, text, clientID string) {
 
 func settleBriefly() { time.Sleep(50 * time.Millisecond) }
 
+// injectReviews turns on the session's review auto-inject, without which queued
+// review feedback is cancelled instead of delivered.
+func injectReviews(t *testing.T, h *harness) {
+	t.Helper()
+	if ok, err := h.st.SetSessionAutoInjectReview(context.Background(), testSession, true, time.Now().UTC()); err != nil || !ok {
+		t.Fatalf("SetSessionAutoInjectReview: ok=%v err=%v", ok, err)
+	}
+}
+
 func TestParkedRelaysWaitAndGoWithTheUsersNextMessage(t *testing.T) {
 	h := newHarness(t)
+	injectReviews(t, h)
 	relayParked(t, h, "CI is failing", domain.SCMFeedbackClientIDPrefix+"ci")
 	relayParked(t, h, "New review comment", domain.ReviewFeedbackClientIDPrefix+"c:0")
 	settleBriefly()
@@ -44,6 +54,7 @@ func TestParkedRelaysWaitAndGoWithTheUsersNextMessage(t *testing.T) {
 
 func TestReleaseQueuedStartsOneTurnWithEveryParkedItem(t *testing.T) {
 	h := newHarness(t)
+	injectReviews(t, h)
 	for i, text := range []string{"CI is failing", "comment one", "comment two"} {
 		relayParked(t, h, text, domain.ReviewFeedbackClientIDPrefix+string(rune('a'+i)))
 	}

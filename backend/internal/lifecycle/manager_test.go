@@ -2647,8 +2647,8 @@ func TestPRObservation_AutoInjectReviewRequiresSessionAndFeedbackPolicy(t *testi
 		if err := m.ApplyPRObservation(ctx, rec.ID, ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}); err != nil {
 			t.Fatal(err)
 		}
-		if len(msg.msgs) != 2 {
-			t.Fatalf("messages = %d (%v), want comment and review nudges", len(msg.msgs), msg.msgs)
+		if len(msg.msgs) != 1 || len(batchItems(msg.msgs)) != 2 {
+			t.Fatalf("messages = %d (%v), want the comment and the review in one paste", len(msg.msgs), msg.msgs)
 		}
 	})
 
