@@ -30,6 +30,7 @@ Call out intentional omissions (especially vs older TypeScript behavior) when re
 
 - **Proof:** How you verified the change (commands, repro, temporary test, logs, or captures).
 - **Tests kept:** Permanent CI tests added/updated and why they clear the `AGENTS.md` keep bar (write `none` when verification proof is enough).
+- **Orchestrator V2 evals:** If this changes how the V2 orchestrator is woken, prompted or acts (`orchestratorevent/`, `prompt_v2.go`, report routing, follow-ups), paste the eval table and say whether each category stayed the same, went up or went down. Run it with `AO_ORCH_EVAL=1 go test ./evals/orchestrator -run TestOrchestratorEvals -timeout 3h` from `backend/` (see [`backend/evals/orchestrator/README.md`](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/backend/evals/orchestrator/README.md)). Write `n/a` otherwise.
 
 ## Checklist
 
@@ -38,4 +39,5 @@ Call out intentional omissions (especially vs older TypeScript behavior) when re
 - [ ] Follows [AGENTS.md](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/AGENTS.md) conventions and PR hygiene
 - [ ] Before / After filled in; UI changes include screenshots or a recording
 - [ ] Verification proof recorded; any permanent tests added clear the `AGENTS.md` keep bar (or `Tests kept: none`)
+- [ ] V2 orchestrator changes: eval table pasted, no must-pass case failing, and `baseline.json` updated if scores went up
 - [ ] Relevant CI checks pass for the area touched (`go`, frontend, etc.)

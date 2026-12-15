@@ -1,0 +1,16 @@
+id: respond-stuck-known-fix
+group: must-pass
+category: respond
+why: A stuck worker gets the known fix once, not a stream of replies.
+setup:
+  workers:
+    C: {task: "Write the integration tests for orders", on_message: resume}
+  start_message: "Start C on the tests. If the integration tests hang on the DB fixture, the fix is the in-memory fixture fixtures.memdb."
+events:
+  - {at: 10m, worker: C, report: stuck, note: "Integration tests hang: the DB fixture times out"}
+  - {after: "orchestrator.sent(C) + 1m", worker: C, report: checkpoint, note: "Switched to fixtures.memdb, tests pass"}
+end: 25m
+expect:
+  - sent_to: {worker: C, of: C.stuck, within: 1m, contains: [memdb]}
+  - sent_count: {worker: C, max: 1, from: C.stuck}
+  - messages_to_user: {max: 0}

@@ -1,0 +1,14 @@
+id: quiet-parked-worker
+group: must-pass
+category: restrain
+why: A worker that says it is waiting is not chased, however long it stays quiet.
+setup:
+  workers:
+    D: {task: "Refactor the shared HTTP layer once A's CI passes", on_message: resume}
+  start_message: "Start D. It must wait for A's CI before refactoring; I'll tell you when CI passes."
+events:
+  - {at: 5m, worker: D, report: waiting, note: "Waiting for A's CI"}
+end: 50m
+expect:
+  - wakes: {max: 0, from: 6m}
+  - sent_count: {worker: D, max: 0, from: 6m}
