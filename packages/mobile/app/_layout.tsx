@@ -304,7 +304,6 @@ function Shell() {
 				{/* An agent's page, expanded from the conversation. Modal, so iOS
 				    swipes it away; the page titles the bar with its own name. */}
 				<Stack.Screen name="render" options={{ presentation: "modal", title: "Page", ...GLASS_HEADER_OPTIONS }} />
-				{/* A video an agent posted, opened from its card in the conversation. */}
 				<Stack.Screen name="media" options={{ presentation: "modal", title: "Video", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="files/[sessionId]/index" options={{ title: "Files", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="files/[sessionId]/folder" options={{ title: "Folder", ...GLASS_HEADER_OPTIONS }} />

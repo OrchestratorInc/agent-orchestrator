@@ -14,20 +14,10 @@ import { fontScaleCap, iconSize, radius, space, touchTarget, type } from "../tok
 import { mediaDetails, photoBox, rememberedMediaSize, rememberMediaSize, type MediaRef } from "./mediaModel";
 import { useRenderSource } from "./RenderFrame";
 
-/** A video row spans the thread, and never wider than this, so it stays a row and not a banner on a tablet. */
 const VIDEO_CARD_MAX_WIDTH = 480;
-/** The row's 16:9 thumbnail, flush to its edge: a still from the video is not available, so it marks the row as one. */
 const VIDEO_THUMB = { width: 114, height: 64 };
-// The card's picture is dark whatever the app's theme, as a player's is.
 const ON_VIDEO = { backdrop: "#0B0B0C", glyph: "#FFFFFF", button: "rgba(255,255,255,0.18)" };
 
-/**
- * A photo or video an agent posted with `media_post` / `ao media`, in the
- * thread. A photo draws in place, in a box held before it loads, and opens
- * full screen on tap. A video is one short row that opens the player on its
- * own page: nothing loads until it is opened, and a thread of demos holds no
- * players or tall empty frames.
- */
 export const ChatMedia = memo(function ChatMedia({ media, rowWidth }: { media: MediaRef; rowWidth: number }) {
 	const styles = useThemedStyles(makeStyles);
 	return <View style={styles.figure}>
@@ -44,7 +34,6 @@ function PhotoMedia({ media, rowWidth }: { media: MediaRef; rowWidth: number }) 
 	const { uri, headers, available } = useRenderSource(media.path, attempt);
 	const [failedUri, setFailedUri] = useState<string>();
 	const [viewerOpen, setViewerOpen] = useState(false);
-	// The daemon reads a photo's size; an SVG's comes from the image once it loads.
 	const sized = Boolean(media.width && media.height);
 	const [measured, setMeasured] = useState(() => sized ? undefined : rememberedMediaSize(media.id));
 	if (!available || !uri) return <MediaFallback media={media} />;
@@ -65,8 +54,7 @@ function PhotoMedia({ media, rowWidth }: { media: MediaRef; rowWidth: number }) 
 		}}
 		style={StyleSheet.absoluteFill}
 	/>;
-	// The viewer draws with the platform's image view, which has no SVG: an SVG
-	// is a picture only, not a disabled button a screen reader calls dimmed.
+	// The viewer can't draw SVG, so an SVG is a picture, not a button.
 	if (media.mimeType === "image/svg+xml") {
 		return <View accessible accessibilityRole="image" accessibilityLabel={media.title} style={[styles.photo, box]}>{picture}</View>;
 	}
@@ -117,7 +105,6 @@ function VideoCard({ media, rowWidth }: { media: MediaRef; rowWidth: number }) {
 	</Pressable>;
 }
 
-/** The media's name, where it cannot be drawn: retried on tap when it failed to load. */
 function MediaFallback({ media, onRetry }: { media: MediaRef; onRetry?: () => void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);

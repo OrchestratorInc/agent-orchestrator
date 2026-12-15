@@ -11,12 +11,6 @@ import { useTheme, useThemedStyles } from "../lib/ThemeProvider";
 import { toolbarIcon } from "../lib/toolbarIcon";
 import { EmptyState } from "../lib/ui";
 
-/**
- * A video an agent posted in its conversation, opened from its card: the
- * platform's player under a native bar titled with the video, presented
- * modally. iOS closes it from the bar or with a swipe down; Android's top app
- * bar has the system back.
- */
 export default function MediaViewerRoute() {
 	const { hostId } = useLocalSearchParams<{ hostId?: string }>();
 	return hostId ? <HostScope key={hostId} hostId={hostId}><MediaViewerPage /></HostScope> : <MediaViewerPage />;
@@ -32,7 +26,6 @@ function MediaViewerPage() {
 	const loadable = Boolean(path && isMediaPath(path));
 	const { uri, headers, available } = useRenderSource(loadable && path ? path : "");
 	const source = useMemo(() => (uri ? { uri, headers } : undefined), [uri, headers]);
-	// "Try again" after a failed load remounts the player, which loads the file afresh.
 	const [attempt, setAttempt] = useState(0);
 	const headerItems = useMemo(() => Platform.OS === "ios" ? (
 		<Stack.Toolbar placement="right">

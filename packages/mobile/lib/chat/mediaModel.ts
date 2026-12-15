@@ -1,6 +1,3 @@
-// Photos and videos an agent posts with `media_post` / `ao media`. The daemon
-// records each as a `system` activity whose detail is `{ event: "media", media }`
-// and serves the file, Range requests included, from the session's media route.
 // Mirrors readMediaRef in frontend/src/renderer/lib/render-frame.ts.
 import type { ActivityDetail, ConversationActivity } from "./types";
 
@@ -13,19 +10,16 @@ export type MediaRef = {
 	path: string;
 	caption?: string;
 	filename?: string;
-	/** A photo's size in pixels, when the daemon could read it. */
 	width?: number;
 	height?: number;
 };
 
 const MEDIA_PATH = /^\/api\/v1\/sessions\/[^/]+\/media\/[^/]+$/;
 
-/** A path to one of a machine session's posted photos or videos. */
 export function isMediaPath(path: string): boolean {
 	return MEDIA_PATH.test(path);
 }
 
-/** The photo or video a `media` row points at, or undefined for anything malformed. */
 export function readMediaRef(detail: ActivityDetail | undefined): MediaRef | undefined {
 	const media = detail?.event === "media" ? detail.media as Record<string, unknown> | undefined : undefined;
 	if (
@@ -57,20 +51,13 @@ function isPixelSize(value: unknown): value is number {
 	return typeof value === "number" && Number.isInteger(value) && value > 0;
 }
 
-/** A loaded image's reported size: an SVG's may be fractional. */
+// An SVG's reported size may be fractional.
 function isDrawnSize(value: unknown): value is number {
 	return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
-/** The tallest a photo is drawn in the thread; the viewer shows it whole. */
 export const PHOTO_MAX_HEIGHT = 320;
 
-/**
- * The box a photo is drawn in, set before it loads so it arrives in the space
- * it already holds: its own size, narrowed to the row and to the height cap.
- * A photo of unknown size gets a 4:3 box the width of the row until it loads
- * and its own size is known (see rememberMediaSize).
- */
 export function photoBox(media: Pick<MediaRef, "width" | "height">, rowWidth: number): { width: number; height: number } {
 	const { width, height } = media;
 	if (!width || !height) {
@@ -78,7 +65,7 @@ export function photoBox(media: Pick<MediaRef, "width" | "height">, rowWidth: nu
 		return { width: boxWidth, height: Math.min(PHOTO_MAX_HEIGHT, Math.round(boxWidth * 0.75)) };
 	}
 	const scale = Math.min(1, rowWidth / width, PHOTO_MAX_HEIGHT / height);
-	// Kept at least a point each way: a very tall, thin photo still has a box to tap.
+	// At least a point each way, so a very thin photo still has a box to tap.
 	return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
@@ -86,16 +73,11 @@ type PixelSize = { width: number; height: number };
 const MAX_REMEMBERED_SIZES = 200;
 const rememberedSizes = new Map<string, PixelSize>();
 
-/**
- * The size a photo the daemon could not measure, an SVG most often, turned
- * out to have once it loaded. Kept by media id, which names the same bytes for
- * good, so a row drawn again starts in its own shape instead of the 4:3 box.
- */
+// Keyed by media id, which names the same bytes for good.
 export function rememberedMediaSize(mediaId: string): PixelSize | undefined {
 	return rememberedSizes.get(mediaId);
 }
 
-/** Keeps a loaded photo's size; returns false when the size is unusable or already known. */
 export function rememberMediaSize(mediaId: string, size: { width?: number; height?: number }): boolean {
 	const { width, height } = size;
 	if (!isDrawnSize(width) || !isDrawnSize(height)) return false;
@@ -107,7 +89,6 @@ export function rememberMediaSize(mediaId: string, size: { width?: number; heigh
 	return true;
 }
 
-/** "Video · MP4 · 12.4 MB": what the card says under the title. */
 export function mediaDetails(media: Pick<MediaRef, "kind" | "mimeType" | "bytes">): string {
 	const format = /\/(?:x-)?([a-z0-9.+-]+)$/i.exec(media.mimeType)?.[1];
 	const label = format === "quicktime" ? "MOV" : format === "svg+xml" ? "SVG" : format?.toUpperCase();
@@ -124,12 +105,7 @@ const CLAUDE_MCP_NAME = /^mcp__(.+?)__(.+)$/;
 const CODEX_MCP_SUMMARY = /^Called (\S+?)\/(\S+)$/;
 const AGY_MCP_SUMMARY = /^Run mcp_([A-Za-z0-9-]+)_(\S+)$/;
 
-/**
- * A finished `media_post` call needs no row: the photo or video it posted is
- * its own row right after, and the tool's answer is a note to the agent. A call
- * whose answer does not name the media it posted failed and keeps its row, as
- * one still running does. Mirrors the desktop's mediaPostView.
- */
+// Mirrors the desktop's mediaPostView.
 export function isShownMediaPost(activity: ConversationActivity): boolean {
 	if (activity.activityKind !== "mcp_tool" || activity.status !== "completed") return false;
 	const detail = activity.detail;
@@ -152,7 +128,6 @@ function mcpToolName(activity: ConversationActivity): { server?: string; tool: s
 	return called ? { server: called[1], tool: called[2] } : undefined;
 }
 
-/** The text blocks a tool answered with: Codex under `result.content`, ACP in `content` items. */
 function mcpResultTexts(activity: ConversationActivity): string[] {
 	const detail = activity.detail;
 	const texts: string[] = [];

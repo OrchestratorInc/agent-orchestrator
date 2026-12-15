@@ -43,7 +43,7 @@ export function ArtifactMedia({ source, kind, active, name, label, hint, renew, 
 	hint?: string;
 	/** Asks for fresh access after a refused load (Cloud's signed address ran out). */
 	renew?: () => void;
-	/** Loads the file again after it failed, offered as "Try again" (a machine's file, whose source can't be renewed). */
+	/** Offered as "Try again" when the file fails to load. */
 	retry?: () => void;
 }) {
 	const t = useTheme();

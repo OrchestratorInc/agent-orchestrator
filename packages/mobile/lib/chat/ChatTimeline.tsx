@@ -1451,7 +1451,6 @@ const TimelineItem = memo(function TimelineItem({
 	// A page the agent published with html_render / ao render.
 	const render = item.activityKind === "system" ? readRenderRef(item.detail, cloudChat ? "cloud" : "machine") : undefined;
 	if (render) return <RenderFrame render={render} />;
-	// A photo or video the agent posted with media_post / ao media (a machine's chat only).
 	const media = item.activityKind === "system" && !cloudChat ? readMediaRef(item.detail) : undefined;
 	if (media) return <ChatMedia media={media} rowWidth={rowEstimate} />;
 	// An HTML page the agent reported with ao report --artifact: named, not framed.
@@ -1655,7 +1654,6 @@ function OriginMessage({ label, text }: { label: string; text: string }) {
 function activityRuns(items: ConversationItem[]): TimelineRow[] {
 	const rows: TimelineRow[] = [];
 	for (const item of items) {
-		// A posted photo or video is its own row; the call that posted it adds nothing.
 		if (item.kind === "activity" && isShownMediaPost(item)) continue;
 		const runnable = item.kind === "activity" &&
 			item.activityKind !== "approval" &&

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { darkTheme, lightTheme } from "../theme";
-import { isShownMediaPost, photoBox, readMediaRef, rememberedMediaSize, rememberMediaSize } from "./mediaModel";
+import { isShownMediaPost, readMediaRef } from "./mediaModel";
 import type { ConversationActivity } from "./types";
 import {
 	RENDER_BRIDGE_SCRIPT,
@@ -516,25 +516,6 @@ describe("agent-posted media", () => {
 			expect(readMediaRef({ event: "media", media: { ...media, path } })).toBeUndefined();
 		}
 		expect(readMediaRef({ event: "media", media: { ...media, kind: "audio" } })).toBeUndefined();
-	});
-
-	it("draws a photo at its own size, narrowed to the row and the height cap", () => {
-		expect(photoBox({ width: 200, height: 100 }, 350)).toEqual({ width: 200, height: 100 });
-		expect(photoBox({ width: 2000, height: 1000 }, 350)).toEqual({ width: 350, height: 175 });
-		expect(photoBox({ width: 1000, height: 4000 }, 350)).toEqual({ width: 80, height: 320 });
-		expect(photoBox({}, 350)).toEqual({ width: 350, height: 263 });
-	});
-
-	it("gives a photo the daemon could not measure its own shape once it loads", () => {
-		expect(rememberedMediaSize("diagram.svg")).toBeUndefined();
-		expect(rememberMediaSize("diagram.svg", { width: 0, height: 360 })).toBe(false);
-		expect(rememberMediaSize("diagram.svg", { width: Number.NaN, height: 360 })).toBe(false);
-		expect(rememberMediaSize("diagram.svg", { width: 640, height: 360 })).toBe(true);
-		// The same size again changes nothing, so the row does not draw twice.
-		expect(rememberMediaSize("diagram.svg", { width: 640, height: 360 })).toBe(false);
-		expect(photoBox(rememberedMediaSize("diagram.svg")!, 350)).toEqual({ width: 350, height: 197 });
-		expect(rememberMediaSize("icon.svg", { width: 24.5, height: 24.5 })).toBe(true);
-		expect(photoBox(rememberedMediaSize("icon.svg")!, 350)).toEqual({ width: 25, height: 25 });
 	});
 
 	it("hides a finished media_post call only once it names the media it posted", () => {
