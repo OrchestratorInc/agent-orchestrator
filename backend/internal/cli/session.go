@@ -112,12 +112,13 @@ type sessionDTO struct {
 }
 
 type sessionArtifactDTO struct {
-	Path      string    `json:"path"`
-	Name      string    `json:"name,omitempty"`
-	Kind      string    `json:"kind,omitempty"`
-	Size      int64     `json:"size,omitempty"`
-	UpdatedAt time.Time `json:"updatedAt,omitzero"`
-	ShareURL  string    `json:"shareUrl,omitempty"`
+	Path       string    `json:"path"`
+	Name       string    `json:"name,omitempty"`
+	Kind       string    `json:"kind,omitempty"`
+	Size       int64     `json:"size,omitempty"`
+	UpdatedAt  time.Time `json:"updatedAt,omitzero"`
+	ShareURL   string    `json:"shareUrl,omitempty"`
+	Registered bool      `json:"registered,omitempty"`
 }
 
 type branchStateDTO struct {

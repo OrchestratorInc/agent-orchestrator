@@ -27,11 +27,13 @@ Use reports for meaningful transitions, decisions, blockers, required input,
 outputs, and terminal judgment. Do not file a report for routine commands. Outputs do not
 imply completion, and `--done` does not terminate the session.
 
-Attach each finished deliverable the user explicitly requests as soon as it is ready:
-use `--artifact <absolute-path>` on the report for the milestone that produced it,
-one flag per deliverable, not its supporting files. Examples include a requested
-document, a rendered dashboard, or another output the user
-needs to open directly. `--artifact` takes only a path to a file in the session
+Attach finished files the human asked for or needs to review to make a decision,
+such as a preview clip, demo or comparison page. An orchestrator instruction
+counts as a user request only when it says the human asked for that output.
+An instruction like "register each still" alone does not override these rules.
+
+Use `--artifact <absolute-path>` on the report for the milestone that produced
+the deliverable. Attach only its entry file. The path must be in the session
 artifact directory; mention issues, links, and other URLs in the note.
 Attaching a file does not register it. For a deliverable, run
 [`ao artifact add`](artifact.md) before attaching it.
@@ -43,10 +45,11 @@ page in the thread, use `ao render`.
 Routine test logs, command output, scratch notes, and intermediate diagnostics
 are working material, not deliverables. Register evidence only when the
 user explicitly requests it as a deliverable. Otherwise, leave diagnostics unattached
-unless a file is needed to explain an actionable failure and the session
-already has a registered deliverable. In that case, place just that file in
+unless a file is needed to explain an actionable failure. First check
+`ao artifact ls <session> --json` for a file with `"registered": true`.
+Only if confirmed, place the essential diagnostic in
 the session artifact directory and attach it with `--artifact` without
-registering it. With no registered deliverable, keep diagnostics in temporary
+registering it. If registration is absent or uncertain, keep diagnostics in temporary
 storage because the artifact list can otherwise show them by default.
 
 Saving a local artifact or attaching its reference to an Orchestrator report is not

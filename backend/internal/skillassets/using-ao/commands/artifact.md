@@ -19,14 +19,18 @@ listed as one artifact.
 
 ## What belongs in the artifact directory
 
-- A finished deliverable the user explicitly requests: a document,
-  page, dashboard, image, video, dataset, or export.
+- A durable file the human asked for or a finished output the human needs
+  to review to make a decision, such as a preview clip, demo or comparison page.
+  An orchestrator instruction counts as a user request only when it says the
+  human asked for that output.
 - Files a deliverable needs to work, such as images a page links to. Keep the
   relative links between them intact. Register and attach only the entry file
   unless the user also asked for a supporting file as a separate deliverable.
 
-For cloud HTML, embed images, styles, scripts and other required assets in the
-HTML so the download works offline. Download saves only the selected file.
+For local and cloud HTML, embed small assets and use relative links for large
+media. Download saves only the selected file. For offline use, provide a
+self-contained file or a single archive with the page and its dependencies
+in the same relative layout.
 
 Only sessions with a registered deliverable may store an unregistered
 diagnostic needed for a [failure attachment](report.md).
@@ -54,7 +58,7 @@ ao artifact add report.html
 
 - **Edits and overwrites** need no command. AO records new versions on its own.
 - **A renamed or moved file** stays registered and keeps its version history and share link. Rename it with `mv` in the artifact directory.
-- **A copied file** is a new file, so run `ao artifact add` on the copy if it is a deliverable.
+- **A copied file** is a new file. Link the worker's original deliverable instead of copying it to your artifact directory.
 - **Supporting files**, such as a page's images, stay unregistered.
 
 ## Iterating on a deliverable
@@ -72,15 +76,16 @@ even when it covers a new detail. Do not write a new file and register it.
 - A before/after the user asked to see but not keep goes in the chat thread
   (`ao render` or `html_render`). A terminal session has no thread, so it uses
   the one comparison page above.
-- Review visuals nobody asked to see go in the system temp directory, not in
-  the artifact directory.
+- Keep internal review visuals in the system temp directory.
 
 The command prints how many files stay unlisted and names the ones at the root
 of the directory. If one of those is a deliverable, register it too.
 
 ## Listing and downloading
 
-`ao artifact ls` prints a session's artifacts: path, kind, size and last change.
+`ao artifact ls` includes supporting files. To verify registration, run
+`ao artifact ls <session> --json` and check for `"registered": true` on the
+specific file in `artifacts`. A path alone does not establish registration.
 `ao artifact get` downloads one file by the path `ls` prints; a bundle directory
 such as `.app` cannot be downloaded. It saves the file under its own name in the
 current folder, and stops if a file with that name is already there. `-o FILE`
