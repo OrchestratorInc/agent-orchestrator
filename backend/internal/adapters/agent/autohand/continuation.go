@@ -250,6 +250,13 @@ func (p *Plugin) GetRestoreCommandWithSessionID(ctx context.Context, cfg ports.R
 		if !autohandNativeID.MatchString(id) || id != expected || !filepath.IsAbs(root) {
 			return nil, "", false, ports.ErrNativeHistoryUnavailable
 		}
+		effectiveRoot, err := p.NativeSessionConfigDir(ctx, cfg.Env)
+		if err != nil {
+			return nil, "", false, errors.Join(ports.ErrNativeHistoryUnavailable, err)
+		}
+		if !sameAutohandDir(effectiveRoot, root) {
+			return nil, "", false, errors.Join(ports.ErrNativeHistoryUnavailable, errors.New("autohand effective home does not match imported store"))
+		}
 		_, found, err := p.LocateTranscript(ctx, ports.NativeSessionRef{NativeSessionID: id, ConfigDir: root})
 		if err != nil || !found {
 			return nil, "", false, errors.Join(ports.ErrNativeHistoryUnavailable, err)
@@ -262,13 +269,34 @@ func (p *Plugin) GetRestoreCommandWithSessionID(ctx context.Context, cfg ports.R
 // NativeConversationExists validates the exact files native resume loads.
 // Autohand catches malformed history and starts fresh, so strict resumes must
 // refuse it before launching, including later opens of an adopted import.
-func (p *Plugin) NativeConversationExists(ctx context.Context, _ ports.SessionRef, nativeID string, env map[string]string) (bool, error) {
+func (p *Plugin) NativeConversationExists(ctx context.Context, session ports.SessionRef, nativeID string, env map[string]string) (bool, error) {
 	root, err := p.NativeSessionConfigDir(ctx, env)
 	if err != nil {
 		return false, err
 	}
+	if expected := session.Metadata[ports.MetadataKeyImportConfigDir]; expected != "" && !sameAutohandDir(root, expected) {
+		return false, errors.New("autohand effective home does not match imported store")
+	}
 	_, found, err := p.LocateTranscript(ctx, ports.NativeSessionRef{NativeSessionID: nativeID, ConfigDir: root})
 	return found, err
+}
+
+func sameAutohandDir(a, b string) bool {
+	if !filepath.IsAbs(a) || !filepath.IsAbs(b) {
+		return false
+	}
+	fiA, errA := os.Stat(a)
+	fiB, errB := os.Stat(b)
+	if errA == nil && errB == nil {
+		return os.SameFile(fiA, fiB)
+	}
+	if resolved, err := filepath.EvalSymlinks(a); err == nil {
+		a = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(b); err == nil {
+		b = resolved
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
 }
 
 // ProbeNativeSession reports whether Autohand's local conversation is available.

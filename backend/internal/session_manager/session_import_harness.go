@@ -14,6 +14,7 @@ import (
 type importedHarnessHooks struct {
 	configEnvKey          string
 	configValue           func(string) string
+	pinConfigDir          bool
 	ownedElsewhere        func(context.Context, domain.SessionRecord) bool
 	adoptedOwnedElsewhere func(context.Context, domain.SessionRecord) bool
 }
@@ -24,7 +25,7 @@ var importedHarnesses = map[domain.AgentHarness]importedHarnessHooks{
 	domain.HarnessDroid:      {configEnvKey: "FACTORY_HOME_OVERRIDE", configValue: filepath.Dir},
 	domain.HarnessKimi:       {configEnvKey: "KIMI_CODE_HOME"},
 	domain.HarnessAgy:        {configEnvKey: "GEMINI_HOME"},
-	domain.HarnessAutohand:   {configEnvKey: "AUTOHAND_HOME", ownedElsewhere: autohandImportOwnedElsewhere, adoptedOwnedElsewhere: autohandImportOwnedElsewhere},
+	domain.HarnessAutohand:   {configEnvKey: "AUTOHAND_HOME", pinConfigDir: true, ownedElsewhere: autohandImportOwnedElsewhere, adoptedOwnedElsewhere: autohandImportOwnedElsewhere},
 	domain.HarnessDeepSeek:   {configEnvKey: "DSH_HOME"},
 	domain.HarnessClaudeCode: {configEnvKey: "CLAUDE_CONFIG_DIR"},
 	domain.HarnessCline:      {configEnvKey: "CLINE_DATA_DIR", ownedElsewhere: clineImportOwnedElsewhere, adoptedOwnedElsewhere: clineImportOwnedElsewhere},
@@ -46,7 +47,7 @@ var importedHarnesses = map[domain.AgentHarness]importedHarnessHooks{
 	domain.HarnessOpenHands:  {configEnvKey: "OPENHANDS_CONVERSATIONS_DIR", ownedElsewhere: openHandsImportOwnedElsewhere, adoptedOwnedElsewhere: openHandsImportOwnedElsewhere},
 	domain.HarnessPi:         {configEnvKey: "PI_CODING_AGENT_DIR"},
 	domain.HarnessQwen:       {configEnvKey: "QWEN_HOME"},
-	domain.HarnessVibe:       {configEnvKey: "VIBE_HOME", ownedElsewhere: vibeImportOwnedElsewhere, adoptedOwnedElsewhere: vibeImportOwnedElsewhere},
+	domain.HarnessVibe:       {configEnvKey: "VIBE_HOME", pinConfigDir: true, ownedElsewhere: vibeImportOwnedElsewhere, adoptedOwnedElsewhere: vibeImportOwnedElsewhere},
 }
 
 // writableTranscriptOwner also covers providers without a session registry.

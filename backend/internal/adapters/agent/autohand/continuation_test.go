@@ -148,11 +148,14 @@ func TestAutohandImportedCommandValidatesOptionalStateAndNeverFallsBack(t *testi
 					t.Fatal(err)
 				}
 			}
-			cfg := ports.RestoreConfig{Session: ports.SessionRef{WorkspacePath: t.TempDir(), Metadata: map[string]string{
-				ports.MetadataKeyAgentSessionID:       id,
-				ports.MetadataKeyImportSourceNativeID: id,
-				ports.MetadataKeyImportConfigDir:      root,
-			}}}
+			cfg := ports.RestoreConfig{
+				Env: map[string]string{"AUTOHAND_HOME": root},
+				Session: ports.SessionRef{WorkspacePath: t.TempDir(), Metadata: map[string]string{
+					ports.MetadataKeyAgentSessionID:       id,
+					ports.MetadataKeyImportSourceNativeID: id,
+					ports.MetadataKeyImportConfigDir:      root,
+				}},
+			}
 			p := &Plugin{resolvedBinary: "autohand"}
 			cmd, gotID, ok, err := p.GetRestoreCommandWithSessionID(context.Background(), cfg)
 			valid := body == "" || body == "{}"
@@ -164,5 +167,37 @@ func TestAutohandImportedCommandValidatesOptionalStateAndNeverFallsBack(t *testi
 				t.Fatalf("malformed state fell back = %v, %q, %v, %v", cmd, gotID, ok, err)
 			}
 		})
+	}
+}
+
+func TestAutohandImportedRestoreRefusesDivergedHome(t *testing.T) {
+	id := "11111111-2222-4333-8444-555555555555-1790000000000"
+	rootA, rootB := t.TempDir(), t.TempDir()
+	for _, root := range []string{rootA, rootB} {
+		dir := filepath.Join(root, "sessions", id)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeAutohandNativeMetadata(t, dir, id)
+		if err := os.WriteFile(filepath.Join(dir, "conversation.jsonl"), []byte(`{"role":"user","content":"synthetic prompt"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref := ports.SessionRef{WorkspacePath: t.TempDir(), Metadata: map[string]string{
+		ports.MetadataKeyAgentSessionID:       id,
+		ports.MetadataKeyImportSourceNativeID: id,
+		ports.MetadataKeyImportConfigDir:      rootA,
+	}}
+	p := &Plugin{resolvedBinary: "autohand"}
+	cmd, _, ok, err := p.GetRestoreCommandWithSessionID(context.Background(), ports.RestoreConfig{
+		Env:     map[string]string{"AUTOHAND_HOME": rootB},
+		Session: ref,
+	})
+	if !errors.Is(err, ports.ErrNativeHistoryUnavailable) || ok || cmd != nil {
+		t.Fatalf("diverged AUTOHAND_HOME allowed restore = %v, %v, %v", cmd, ok, err)
+	}
+	found, err := p.NativeConversationExists(context.Background(), ref, id, map[string]string{"AUTOHAND_HOME": rootB})
+	if err == nil || found {
+		t.Fatalf("diverged AUTOHAND_HOME passed probe = %v, %v", found, err)
 	}
 }

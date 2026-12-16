@@ -84,3 +84,51 @@ func TestAutohandImportRefusesMalformedNativeFilesBeforeLaunch(t *testing.T) {
 		})
 	}
 }
+
+func TestAutohandImportPinsImportedHomeOverDivergedProjectHome(t *testing.T) {
+	id := "11111111-2222-4333-8444-555555555555-1790000000000"
+	rootA, rootB, source, workspace, binDir := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	binary, script := "autohand", "#!/bin/sh\nexit 0\n"
+	if runtime.GOOS == "windows" {
+		binary, script = "autohand.cmd", "@exit /b 0\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(binDir, binary), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct{ root, text string }{{rootA, "from A"}, {rootB, "diverged B"}} {
+		dir := filepath.Join(item.root, "sessions", id)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		metadata, err := json.Marshal(map[string]string{"sessionId": id, "projectPath": source})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "metadata.json"), metadata, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "conversation.jsonl"), []byte(`{"role":"user","content":"`+item.text+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rt := &fakeRuntime{}
+	m, st, _ := newExitedResumeManager(t, rt, autohand.New())
+	project := st.projects["mer"]
+	project.Config.Env = map[string]string{"AUTOHAND_HOME": rootB}
+	st.projects[project.ID] = project
+	rec := st.sessions["mer-1"]
+	rec.Mode, rec.Harness, rec.Activity.State = domain.SessionModeTUI, domain.HarnessAutohand, domain.ActivityIdle
+	rec.Metadata = domain.SessionMetadata{
+		WorkspacePath: workspace, Branch: "ao/import", AgentSessionID: id, ProviderConversationID: id,
+		NativeTranscriptPath: filepath.Join(rootA, "sessions", id, "conversation.jsonl"),
+		ImportSource:         &domain.SessionImportSource{NativeID: id, ConfigDir: rootA, CWD: source, Transferred: true, Prepared: true},
+	}
+	st.sessions[rec.ID] = rec
+	if _, err := m.ResumeAgentWithMode(context.Background(), rec.ID); err != nil {
+		t.Fatalf("resume failed: %v", err)
+	}
+	if rt.created != 1 || rt.lastCfg.Env["AUTOHAND_HOME"] != rootA {
+		t.Fatalf("runtime launched against %q (created=%d), want imported store %q", rt.lastCfg.Env["AUTOHAND_HOME"], rt.created, rootA)
+	}
+}

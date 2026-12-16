@@ -103,12 +103,14 @@ func (m *Manager) applyImportedConfigEnv(ctx context.Context, rec domain.Session
 				if sameDirectory(current, ref.ConfigDir) {
 					return
 				}
-				if rel, err := filepath.Rel(ref.ConfigDir, rec.Metadata.NativeTranscriptPath); err == nil && filepath.IsLocal(rel) {
-					// Codex compresses an inactive rollout in place and restores it on resume.
-					plain := strings.TrimSuffix(rel, ".zst")
-					for _, name := range []string{plain, plain + ".zst"} {
-						if _, err := os.Stat(filepath.Join(current, name)); err == nil {
-							return
+				if !hooks.pinConfigDir {
+					if rel, err := filepath.Rel(ref.ConfigDir, rec.Metadata.NativeTranscriptPath); err == nil && filepath.IsLocal(rel) {
+						// Codex compresses an inactive rollout in place and restores it on resume.
+						plain := strings.TrimSuffix(rel, ".zst")
+						for _, name := range []string{plain, plain + ".zst"} {
+							if _, err := os.Stat(filepath.Join(current, name)); err == nil {
+								return
+							}
 						}
 					}
 				}
