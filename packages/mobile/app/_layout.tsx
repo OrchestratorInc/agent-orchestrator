@@ -94,7 +94,7 @@ const NAME_SHEET_OPTIONS = {
 // otherwise arrives with nothing behind it, and the system back button only
 // appears when there is somewhere to go back to. Opening the app on "/" itself
 // is unchanged: the board is then the only route.
-export const unstable_settings = { initialRouteName: "(tabs)" };
+export const unstable_settings = { anchor: "(tabs)" };
 
 // Held until the faces are in, so the wait is spent on the splash instead of on
 // an empty root. The tree draws nothing without the family, and the splash is the
@@ -204,13 +204,15 @@ function Shell() {
 		}),
 		[t, scheme],
 	);
+	const statusBarStyle = scheme === "dark" ? "light" : "dark";
 	return (
 		// Themed backdrop behind the navigator. Every view above this one is
 		// transparent, so without it the transition between two screens revealed the
 		// platform's default view colour — a white flash around the page as it moved.
 		<View style={{ flex: 1, backgroundColor: t.bgBase }}>
-			{/* Light content on a dark app, dark content on a light one. */}
-			<StatusBar style={scheme === "dark" ? "light" : "dark"} />
+			{/* Light content on a dark app, dark content on a light one. iOS takes it
+			    from each native screen instead (`statusBarStyle` on the stack). */}
+			<StatusBar style={statusBarStyle} />
 			<TelemetryManager />
 			<PushManager />
 			<UpdatesManager />
@@ -232,7 +234,7 @@ function Shell() {
 			    the conversation and its header without a page of its own. */}
 			<WindowOverlayHost>
 			<NavigationThemeProvider value={navigationTheme}>
-			<Stack screenOptions={stackScreenOptions(t)}>
+			<Stack screenOptions={{ ...stackScreenOptions(t), ...(Platform.OS === "ios" ? { statusBarStyle } : null) }}>
 				{/* A hidden header still needs a title: iOS lists the pages under the
 				    current one by title in the back button's long-press menu, and an
 				    untitled route shows up there as its file name. The board goes by

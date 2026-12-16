@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { Keyboard, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Keyboard, Platform, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from "react-native";
 import { Pressable } from "react-native-gesture-handler";
 import { AgentLogo } from "./AgentLogo";
 import { AppSymbol } from "./AppSymbol";
@@ -50,7 +50,7 @@ export type ModelWheelProps = {
 export type WheelPosition = { agent: string; model: string };
 
 function choosable(at: WheelPosition, { agents, agentsLocked, chosenAgent, runningAgent }: Pick<ModelWheelProps, "agents" | "agentsLocked" | "chosenAgent" | "runningAgent">): boolean {
-	return agents.some((agent) => agent.id === at.agent && agent.models.some((model) => model.key === at.model)) && !agentHeld(at.agent, agentsLocked, chosenAgent, runningAgent);
+	return agents.some((agent) => agent.id === at.agent && agent.models.some((model) => model.key === at.model && !model.unavailableReason)) && !agentHeld(at.agent, agentsLocked, chosenAgent, runningAgent);
 }
 
 export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, settingsLocked = false, ...wheel }: ModelWheelProps & { slider: EffortSliderSwitch; busy: boolean; settingsLocked?: boolean }) {
@@ -129,7 +129,7 @@ export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, setti
 				chosenModel={wheel.chosenModel}
 				runningAgent={wheel.runningAgent}
 				agentsLocked={wheel.agentsLocked}
-				onPick={(agent, model) => { if (!locked.current) latest.current.choose(agent, model); closeSearch(); }}
+				onPick={(agent, model) => { if (!locked.current && choosable({ agent, model }, latest.current)) latest.current.choose(agent, model); closeSearch(); }}
 				onBrowse={wheel.onBrowse ? browse : undefined}
 				onClose={closeSearch}
 				onDismissed={searchGone}
@@ -141,7 +141,7 @@ export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, setti
 export const SEARCH_PAGE_GONE_MS = 350;
 
 function defaultModel(agent: WheelAgent): string | undefined {
-	return (agent.models.find((model) => model.starred) ?? agent.models[0])?.key;
+	return (agent.models.find((model) => model.starred && !model.unavailableReason) ?? agent.models.find((model) => !model.unavailableReason))?.key;
 }
 
 export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, runningModel, settings, toggleSetting, agentsLocked, visible = true, onMove, onEmptyTap, onSearch }: Omit<ModelWheelProps, "choose"> & {
@@ -220,7 +220,7 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 				testID="model-wheel-models"
 				onPick={(index) => {
 					const model = agent.models[index];
-					if (!model) return;
+					if (!model || model.unavailableReason) return;
 					move({ agent: agent.id, model: model.key });
 					onEmptyTap?.();
 				}}
@@ -260,7 +260,7 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 
 function AgentRail({ agents, chosen, held, visible, onPick }: { agents: readonly WheelAgent[]; chosen: string; held: (id: string) => boolean; visible: boolean; onPick: (agent: WheelAgent) => void }) {
 	const styles = useThemedStyles(makeStyles);
-	const rail = useRef<ScrollView>(null);
+	const rail = useRef<ScrollViewInstance>(null);
 	const placed = useRef<Record<string, number>>({});
 	const chosenNow = useRef(chosen);
 	chosenNow.current = chosen;

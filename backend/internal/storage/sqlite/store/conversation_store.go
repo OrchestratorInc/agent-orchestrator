@@ -3119,9 +3119,10 @@ func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dis
 				TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
 				Origin: row.Origin, DeliveryContentJSON: row.DeliveryContentJson,
 				SenderSessionID: row.SenderSessionID, SenderProjectID: row.SenderProjectID,
-				SenderDisplayName: row.SenderDisplayName,
+				SenderDisplayName: row.SenderDisplayName, AuthoredByUser: row.AuthoredByUser != 0,
 			})
 		}
+		domain.TypedFirst(batch)
 		if dispatch && len(batch) > 0 {
 			rows, err := q.MarkConversationTurnStarted(ctx, gen.MarkConversationTurnStartedParams{ID: batch[0].TurnID})
 			if checkErr := expectBatchRow("dispatch queued batch turn", batch[0].TurnID, rows, err); checkErr != nil {
@@ -4272,6 +4273,36 @@ func (s *Store) PostponeTurnAutoResume(ctx context.Context, conversationID, turn
 	return n > 0, nil
 }
 
+// SetTurnUsageLimitReset records a reset time on a failed turn whose reset is still unknown.
+func (s *Store) SetTurnUsageLimitReset(ctx context.Context, conversationID, turnID string, resetAt time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	turn, err := s.qw.SelectConversationTurnByID(ctx, turnID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Errorf("read turn usage-limit reset: %w", err)
+	}
+	if turn.ConversationID != conversationID || turn.State != domain.TurnStateFailed || turn.RolledBackAt.Valid || turn.UsageLimitResetsAt.Valid {
+		return false, nil
+	}
+	changed, err := sessionAgentAccountChangedSince(ctx, s.qw, turn.HandledBySessionID, turn.RequestedAt)
+	if err != nil {
+		return false, errors.Errorf("read turn account binding: %w", err)
+	}
+	if changed {
+		return false, ports.ErrAgentAccountChanged
+	}
+	n, err := s.qw.SetConversationTurnUsageLimitReset(ctx, gen.SetConversationTurnUsageLimitResetParams{
+		ID: turnID, ConversationID: conversationID, ResetsAt: timeToNullTime(resetAt),
+	})
+	if err != nil {
+		return false, errors.Errorf("set turn usage-limit reset: %w", err)
+	}
+	return n > 0, nil
+}
+
 // AutoResumeTurns reads durable intent and deadlines so a sweep can skip future
 // turns cheaply and validate their eligibility when due.
 func (s *Store) AutoResumeTurns(ctx context.Context) ([]domain.ConversationTurn, error) {
@@ -4973,60 +5004,22 @@ func (s *Store) conversationVisibleAfterSequence(
 		}
 		return 0, nil
 	}
-	if conv.Scope != domain.ConversationScopeProject || conv.CurrentSessionID == nil || *conv.CurrentSessionID == "" {
-		return 0, nil
-	}
-	sequence, err := s.qr.SelectConversationContextResetSequence(ctx, gen.SelectConversationContextResetSequenceParams{
-		ConversationID: conv.ID,
-		ProviderItemID: domain.ConversationContextResetProviderItemID(*conv.CurrentSessionID),
-	})
-	if err != nil {
-		return 0, errors.Errorf("select context reset boundary for conversation %s: %w", conv.ID, err)
-	}
-	if sequence == 0 {
-		pending, pendingErr := s.projectConversationResetPending(ctx, conv)
-		if pendingErr != nil {
-			return 0, pendingErr
-		}
-		if pending {
-			return conv.LatestSequence, nil
-		}
-	}
-	return sequence, nil
-}
-
-func (s *Store) projectConversationResetPending(ctx context.Context, conv gen.Conversation) (bool, error) {
-	if conv.Scope != domain.ConversationScopeProject ||
-		conv.CurrentSessionID == nil ||
-		*conv.CurrentSessionID == "" ||
-		conv.LatestSequence <= 0 {
-		return false, nil
-	}
-	current, err := s.qr.GetSession(ctx, *conv.CurrentSessionID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, errors.Errorf("select current session %s: %w", *conv.CurrentSessionID, err)
-	}
-	if current.ProviderConversationID != "" {
-		return false, nil
-	}
-	active, err := s.qr.SelectConversationBranch(ctx, gen.SelectConversationBranchParams{
-		ConversationID: conv.ID,
-		BranchID:       conv.ActiveBranchID,
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, errors.Errorf("select active branch %s: %w", conv.ActiveBranchID, err)
-	}
-	return active.SessionID.Valid && active.SessionID.String != string(*conv.CurrentSessionID), nil
+	// A project conversation keeps its history across orchestrators: what came
+	// before a new orchestrator's "Agent context reset" stays visible above that
+	// divider, read-only (the edit floor is the active branch's fork point).
+	return 0, nil
 }
 
 func conversationTurnVisibleAfterSequence(row gen.ConversationTurn, conv gen.Conversation, visibleAfterSequence int64) bool {
-	if visibleAfterSequence <= 0 || conv.CurrentSessionID == nil {
+	if conv.CurrentSessionID == nil {
+		return true
+	}
+	if conv.Scope == domain.ConversationScopeProject && row.HandledBySessionID != "" && row.HandledBySessionID != *conv.CurrentSessionID {
+		// An earlier orchestrator's turn shows once it ended; one it left open
+		// is not the current orchestrator's to run. Its messages show either way.
+		return row.State.Terminal()
+	}
+	if visibleAfterSequence <= 0 {
 		return true
 	}
 	return row.HandledBySessionID == *conv.CurrentSessionID

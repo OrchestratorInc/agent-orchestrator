@@ -5,7 +5,6 @@ import { previewDocumentThemeStyle, type ThemePreference, type ThemeStyle } from
 import { THEMES, getThemeDefinition } from "../../lib/theme-palettes";
 import type { AppLocale } from "../../i18n";
 import { useLocaleStore } from "../../stores/locale-store";
-import { useSoundNotificationsStore } from "../../stores/sound-notifications-store";
 import { useWindowTranslucencyRestartRequired } from "../../lib/window-translucency";
 import { useUiStore, type ChatFollowUpMode, type ChatSendKeyMode } from "../../stores/ui-store";
 import { captureRendererEvent } from "../../lib/telemetry";
@@ -31,6 +30,7 @@ import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machi
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
 import { BotsExperienceRow } from "./BotsExperienceRow";
+import { OrchestratorModeRow } from "./OrchestratorModeRow";
 import { useSettings, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
 import { OpenTargetIcon } from "../OpenTargetIcon";
@@ -399,10 +399,6 @@ export function GeneralSettingsSection({
 	const setLocale = useLocaleStore((state) => state.setLocale);
 	const localeSaving = useLocaleStore((state) => state.saving);
 	const localeSaveError = useLocaleStore((state) => state.saveError);
-	const soundNotificationsEnabled = useSoundNotificationsStore((state) => state.enabled);
-	const setSoundNotificationsEnabled = useSoundNotificationsStore((state) => state.setEnabled);
-	const soundNotificationsSaving = useSoundNotificationsStore((state) => state.saving);
-	const soundNotificationsSaveError = useSoundNotificationsStore((state) => state.saveError);
 	const developerMode = useUiStore((state) => state.developerMode);
 	const setDeveloperMode = useUiStore((state) => state.setDeveloperMode);
 	const navigationGestures = useUiStore((state) => state.navigationGestures);
@@ -579,19 +575,6 @@ export function GeneralSettingsSection({
 						onChange={setTerminalClickMode}
 					/>
 				</SettingsRow>
-				<SettingsRow
-					label={t("settings.soundNotifications")}
-					description={soundNotificationsSaveError ? <span role="alert" className="text-error">{t("settings.soundNotifications.saveFailed")}</span> : undefined}
-				>
-					<Switch
-						aria-label={t("settings.soundNotifications")}
-						checked={soundNotificationsEnabled}
-						disabled={soundNotificationsSaving}
-						onCheckedChange={(next) => {
-							void setSoundNotificationsEnabled(next);
-						}}
-					/>
-				</SettingsRow>
 			</SettingsSection>
 
 			<DefaultCloudSandboxSection />
@@ -623,6 +606,7 @@ export function GeneralSettingsSection({
 				{developerMode && <ProjectInstructionsRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
+				{developerMode && <OrchestratorModeRow />}
 				{developerMode && <BotsExperienceRow />}
 				{/* Dev builds only: IS_DEV folds to false in production, stripping the row. */}
 				{IS_DEV && developerMode && <SimulateNewMachineRow />}

@@ -146,7 +146,12 @@ func (s *Service) Steer(
 		return SteerResult{}, err
 	}
 	defer release()
-	return controller.Steer(ctx, msg)
+	_, heard := s.heardUser(ctx, record, msg)
+	result, err := controller.Steer(ctx, msg)
+	if err == nil {
+		heard(false)
+	}
+	return result, err
 }
 
 func (s *Service) steerReceipt(ctx context.Context, id domain.SessionID, msg ports.ChatUserMessage) (SteerResult, bool, error) {
@@ -213,11 +218,13 @@ func (s *Service) SteerOrSend(
 	if msg.SenderSessionID != "" {
 		msg.Origin = domain.MessageOriginAutomation
 	}
+	heard := func(bool) {}
 	if !recoverOnly {
 		record, err := s.requireChatSession(ctx, id)
 		if err != nil {
 			return SteerOrSendResult{}, err
 		}
+		_, heard = s.heardUser(ctx, record, msg)
 		if _, writerErr := s.checkOtherWriter(ctx, record); writerErr != nil {
 			conversation, err := s.store.ConversationForSession(ctx, id)
 			if err != nil {
@@ -234,7 +241,11 @@ func (s *Service) SteerOrSend(
 		return SteerOrSendResult{}, err
 	}
 	defer release()
-	return controller.SteerOrSend(ctx, msg, recoverOnly)
+	result, err := controller.SteerOrSend(ctx, msg, recoverOnly)
+	if err == nil {
+		heard(false)
+	}
+	return result, err
 }
 
 // PromoteQueuedTurn delivers one already queued turn into the active turn. The
@@ -500,7 +511,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	}
 	var batch []domain.QueuedTurn
 	if err == nil && !held {
-		batch, err = c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
+		batch, err = c.claimSteerBatch(ctx)
 	}
 	if errors.Is(err, domain.ErrNoQueuedTurn) {
 		batch = nil
@@ -666,7 +677,7 @@ func (c *Controller) SteerOrSend(
 	if err := c.sendBlocked(ctx); err != nil {
 		return SteerOrSendResult{}, err
 	}
-	batch, batchErr := c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
+	batch, batchErr := c.claimSteerBatch(ctx)
 	if errors.Is(batchErr, domain.ErrNoQueuedTurn) {
 		batch = nil
 	} else if batchErr != nil {

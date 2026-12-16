@@ -5,7 +5,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useIsFocused } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { switchOffersFast } from "../agentSwitch";
-import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance, type ViewInstance } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import Animated, { FadeIn, FadeOut, interpolate, measure, useAnimatedReaction, useAnimatedRef, useAnimatedStyle, useFrameCallback, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { useReanimatedFocusedInput, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
@@ -366,8 +366,8 @@ function Composer({
 	const dockRise = useComposerDockRise(restingInset, dockRiseOverride);
 	const [text, setText] = useState("");
 	const [quotes, setQuotes] = useState<ResponseQuote[]>([]);
-	const inputRef = useRef<TextInput>(null);
-	const pillRef = useRef<View>(null);
+	const inputRef = useRef<TextInputInstance>(null);
+	const pillRef = useRef<ViewInstance>(null);
 	const chatFocused = useIsFocused();
 	// A blocking request takes the pill's place (requestCard), and the editor
 	// would sit over it: it closes, its edits already the composer's. So does a
@@ -1054,6 +1054,9 @@ function Composer({
 	// The field row's layout, read where both go: `pillBase` here, and
 	// `fieldGrowth` for the conversation over the composer.
 	const fieldRow = useAnimatedRef<Animated.View>();
+	const pillShown = !requestCard;
+	const pillShownKept = useSharedValue(pillShown);
+	useEffect(() => { pillShownKept.value = pillShown; }, [pillShownKept, pillShown]);
 	const fieldMinHeight = fieldSize.field.minHeight;
 	const takeFieldRow = (y: number, height: number) => {
 		"worklet";
@@ -1071,10 +1074,8 @@ function Composer({
 		// Not while the keyboard moves: nothing is typed then.
 		const progress = keyboard.progress.value;
 		if (progress > 0 && progress < 1) return;
-		// Nor while a request card stands in for the row. The unmounted row reads
-		// null here, and measure() passes that to the native side (it only checks
-		// for -1), which throws on the UI thread and takes the whole app down.
-		if (!fieldRow()) return;
+		// Checked here because calling the ref on the UI thread crashes the app.
+		if (!pillShownKept.value) return;
 		const layout = measure(fieldRow);
 		if (layout) takeFieldRow(layout.y, layout.height);
 	}, false);
@@ -1093,7 +1094,6 @@ function Composer({
 	useEffect(() => { watchFieldBriefly(); }, [text, quotes.length, trayItems.length, expanded, dictating, watchFieldBriefly]);
 	// How much shorter the pill is than open. The closed pill stands on a floor
 	// (COMPOSER_HEIGHT) the controls row fills first.
-	const pillShown = !requestCard;
 	// A request card unmounts the field row, which then no longer reports its
 	// growth; the row's layout restores it when the card goes.
 	useEffect(() => { if (!pillShown && fieldGrowth && fieldGrowth.value !== 0) fieldGrowth.value = 0; }, [pillShown, fieldGrowth]);
