@@ -49,9 +49,11 @@ fields marked `?` are left out when empty. If the command exits with an error,
 a session may or may not exist: check `ao session ls` before spawning again, and
 follow the error's own retry advice. Pass the session id to `ao session wait`.
 
-Available harnesses: `claude-code`, `codex`, `aider`, `opencode`, `opencode-v2`, `grok`, `droid`, `amp`, `agy`, `crush`, `cursor`, `qwen`, `gemini`, `copilot`, `goose`, `auggie`, `continue`, `devin`, `cline`, `kimi`, `muse`, `kiro`, `kilocode`, `vibe`, `pi`, `kimchi`, `prime-agent`, `autohand`, `omp`, `fx`, `unreal-agent`, `codewhale`, `mimo-code`, `deepseek-harness`, `openhands`, `command-code`, `mastra-code`, `docker-agent`, `minimax-code`, `memcode`, `hermes`, `stakpak`, `open-interpreter`, `tau`. Check `ao agent ls --refresh` for readiness on the installed build. `unreal-agent` and `docker-agent` are Chat-only.
+Available harnesses: `claude-code`, `codex`, `aider`, `opencode`, `opencode-v2`, `grok`, `droid`, `amp`, `agy`, `crush`, `cursor`, `qwen`, `gemini`, `copilot`, `goose`, `auggie`, `continue`, `devin`, `cline`, `kimi`, `muse`, `kiro`, `kilocode`, `vibe`, `pi`, `kimchi`, `prime-agent`, `autohand`, `omp`, `fx`, `unreal-agent`, `codewhale`, `mimo-code`, `deepseek-harness`, `openhands`, `command-code`, `mastra-code`, `docker-agent`, `minimax-code`, `memcode`, `hermes`, `stakpak`, `open-interpreter`, `tau`, `freebuff`. Check `ao agent ls --refresh` for readiness on the installed build. `unreal-agent` and `docker-agent` are Chat-only.
 
 `fx` is experimental.
+
+`freebuff` is Terminal UI only, and its sessions cannot start yet: Freebuff has no private channel for standing instructions, so spawn and restore fail with `STANDING_INSTRUCTIONS_UNSUPPORTED`.
 
 ## Examples
 
