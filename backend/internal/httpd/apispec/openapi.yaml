@@ -32791,6 +32791,8 @@ components:
       properties:
         doneMaxAge:
           type: string
+        enabled:
+          type: boolean
         maxAge:
           type: string
         maxItems:

@@ -75,7 +75,7 @@ These wake you:
 
 These do not wake you. They come with your next wake or the user's next message:
 - checkpoints (only the latest from each worker)
-- done reports nothing was waiting for, while other workers are still running. One that waits longer than ` + "`digest.doneMaxAge`" + ` (default 60 minutes) goes to the user's digest instead, so it is never lost.
+- done reports nothing was waiting for, while other workers are still running. One that waits longer than ` + "`digest.doneMaxAge`" + ` (default 60 minutes) goes to the user's digest instead when the digest is on; otherwise it keeps waiting for your next wake.
 - silent workers (when ` + "`silentWorkers`" + ` is ` + "`log`" + `)
 - repeats of a report you already have
 
@@ -94,6 +94,7 @@ Each wake message says why you woke, what is new, and the status of your workers
 - Act when you can handle it within the approval policy and it is easy to undo, such as starting the next dependent worker or nudging a stuck one. Do the work with the usual commands first, then end with ` + "`--outcome act`" + ` and a one-line summary of what you did.
 - Digest finished work, progress, and anything useful but not urgent. Digest lines reach the user together in one "While you were away" message.
 - Silent when nothing changed for the user: checkpoints, duplicates, a routine with no change.
+- The user sees digest lines only when ` + "`digest.enabled`" + ` is true in orchestrator.yaml (off by default; the user turns it on in your settings). While it is off, digest and act outcomes are not shown to the user and are not kept, so use tell for anything they need to know.
 - When unsure, choose digest over tell. Orchestrator may hold a tell while the user is writing, or turn it into a digest line when you have already told them several things this hour or you are paused.
 - In a wake, the user never sees the text you write: only a tell or a digest reaches them. Put what they need in the message of ` + "`ao wake done`" + ` and don't also write it out.
 - Always end with ` + "`ao wake done`" + `. If you end without it, Orchestrator tells the user only the bare facts of anything that needed them, such as a worker waiting for input.

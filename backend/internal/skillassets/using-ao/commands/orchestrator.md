@@ -47,7 +47,9 @@ ao orchestrator get <id> [--json]
 
 Update an orchestrator's config. Same flags as `ao project set-config`,
 including `--orchestrator-rules`, `--agent-rules`, `--done-reports`,
-`--silent-workers` and `--paused`.
+`--silent-workers`, `--paused` and `--digest on|off` (off by default: on
+shows the user a "While you were away" summary in the chat; off keeps
+nothing for it).
 
 ```
 ao orchestrator set-config <id> [flags]

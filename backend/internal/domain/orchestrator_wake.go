@@ -28,6 +28,8 @@ const (
 
 // DigestConfig tunes the V2 digest; durations are like "60m" or "4h".
 type DigestConfig struct {
+	// Enabled shows the user a "While you were away" message in the chat; off (the default) keeps nothing for it.
+	Enabled    bool   `json:"enabled,omitempty"`
 	MaxItems   int    `json:"maxItems,omitempty"`
 	MaxAge     string `json:"maxAge,omitempty"`
 	DoneMaxAge string `json:"doneMaxAge,omitempty"`

@@ -231,6 +231,9 @@ func (h *HealthLoop) pushStaleDone(ctx context.Context, t *tickState) error {
 		if !ok || t.skip[rec.ProjectID] || rec.FilterReason == domain.ReportHeldPaused || rec.TargetSessionID != "" {
 			continue
 		}
+		if !project.Config.Digest.Enabled {
+			continue
+		}
 		maxAge := project.Config.Digest.DoneMaxAgeOrDefault()
 		if t.now.Sub(rec.CreatedAt) < maxAge {
 			continue
@@ -266,6 +269,9 @@ func (h *HealthLoop) exhaustUserFollowUps(ctx context.Context, t *tickState) err
 		closed, err := h.store.CloseOrchestratorFollowUpAttempt(ctx, fu.ID, domain.FollowUpTimedOut, t.now)
 		if err != nil || !closed {
 			errs = append(errs, err)
+			continue
+		}
+		if project, ok := t.project(fu.ProjectID); !ok || !project.Config.Digest.Enabled {
 			continue
 		}
 		_, err = h.store.CreateOrchestratorDigestItem(ctx, domain.OrchestratorDigestItem{

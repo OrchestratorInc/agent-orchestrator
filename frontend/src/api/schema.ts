@@ -11313,6 +11313,7 @@ export interface components {
         };
         DomainDigestConfig: {
             doneMaxAge?: string;
+            enabled?: boolean;
             maxAge?: string;
             maxItems?: number;
         };

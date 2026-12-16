@@ -170,6 +170,7 @@ type projectConfig struct {
 
 // digestConfig mirrors domain.DigestConfig.
 type digestConfig struct {
+	Enabled    bool   `json:"enabled,omitempty"`
 	MaxItems   int    `json:"maxItems,omitempty"`
 	MaxAge     string `json:"maxAge,omitempty"`
 	DoneMaxAge string `json:"doneMaxAge,omitempty"`
@@ -242,6 +243,7 @@ type projectSetConfigOptions struct {
 	doneReports           string
 	silentWorkers         string
 	paused                string
+	digest                string
 	configJSON            string
 	clear                 bool
 	json                  bool
@@ -484,6 +486,7 @@ func newConfigSetCommand(ctx *commandContext, noun, short, long string) *cobra.C
 	f.StringVar(&opts.silentWorkers, "silent-workers", "", "Orchestrator V2: when a worker stops mid-task without reporting: log (default), wake or off")
 	f.StringVar(&opts.doneReports, "done-reports", "", "Orchestrator V2: whether a worker's done report wakes the orchestrator: log (default) or wake")
 	f.StringVar(&opts.paused, "paused", "", "Orchestrator V2: true holds every wake except your own messages until set to false")
+	f.StringVar(&opts.digest, "digest", "", "Orchestrator V2: on shows the user a \"While you were away\" summary in the chat; off (default) keeps nothing for it")
 	f.StringVar(&opts.configJSON, "config-json", "", "Full config as a JSON object (overrides field flags)")
 	f.BoolVar(&opts.clear, "clear", false, "Clear all config")
 	ctx.bindJSON(cmd, &opts.json)
@@ -496,7 +499,7 @@ var projectConfigFlags = []string{
 	"worker-agent", "orchestrator-agent", "agent-rules", "agent-rules-file",
 	"orchestrator-rules", "orchestrator-rules-file", "reviewer-rules", "reviewer-rules-file", "env", "symlink", "post-create",
 	"pre-remove", "tracker-intake", "tracker-repo", "tracker-assignee", "tracker-label", "reviewer",
-	"done-reports", "silent-workers", "paused",
+	"done-reports", "silent-workers", "paused", "digest",
 }
 
 // buildProjectConfig turns the set-config flags into the typed config sent to
@@ -556,6 +559,20 @@ func buildProjectConfig(opts projectSetConfigOptions, changed func(name string) 
 			return projectConfig{}, usageError{fmt.Errorf("--paused must be true or false, not %q", opts.paused)}
 		}
 		cfg.Paused = paused
+	}
+	if changed("digest") {
+		var on bool
+		switch strings.ToLower(strings.TrimSpace(opts.digest)) {
+		case "on", "true":
+			on = true
+		case "off", "false":
+		default:
+			return projectConfig{}, usageError{fmt.Errorf("--digest must be on or off, not %q", opts.digest)}
+		}
+		if cfg.Digest == nil {
+			cfg.Digest = &digestConfig{}
+		}
+		cfg.Digest.Enabled = on
 	}
 	if changed("tracker-intake") {
 		cfg.TrackerIntake.Enabled = opts.trackerIntake

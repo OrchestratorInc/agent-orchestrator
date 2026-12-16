@@ -554,6 +554,9 @@ func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) 
 }
 
 func (o *Outcomes) queue(ctx context.Context, projectID domain.ProjectID, wakeKey, text string) (string, error) {
+	if on, err := o.digestOn(ctx, projectID); err != nil || !on {
+		return "", err
+	}
 	id := newDigestID()
 	_, err := o.d.Store.CreateOrchestratorDigestItem(ctx, domain.OrchestratorDigestItem{
 		ID: id, ProjectID: projectID, WakeKey: wakeKey, Text: strings.TrimSpace(text), CreatedAt: o.d.Now().UTC(),
@@ -589,6 +592,18 @@ func (o *Outcomes) deliverDigest(ctx context.Context, projectID domain.ProjectID
 	if len(items) == 0 {
 		return nil
 	}
+	ids := make([]string, len(items))
+	for i, item := range items {
+		ids[i] = item.ID
+	}
+	// With the digest off, lines left from when it was on are dropped, so turning it on never shows a backlog.
+	if on, err := o.digestOn(ctx, projectID); err != nil || !on {
+		if err != nil {
+			return err
+		}
+		_, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, ids, "digest-off", o.d.Now().UTC())
+		return err
+	}
 	sessions, err := o.d.Store.ListSessions(ctx, projectID)
 	if err != nil {
 		return err
@@ -598,9 +613,8 @@ func (o *Outcomes) deliverDigest(ctx context.Context, projectID domain.ProjectID
 		return nil
 	}
 	lines := make([]string, len(items))
-	ids := make([]string, len(items))
 	for i, item := range items {
-		lines[i], ids[i] = item.Text, item.ID
+		lines[i] = item.Text
 	}
 	// The digest is only a chat message: it batches what didn't need the user, so it never notifies.
 	// It is written first, under a key fixed by the batch, so a failed write keeps the items pending
@@ -924,16 +938,16 @@ func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {
 		if h.digestID != "" && !pending[h.digestID] {
 			continue
 		}
-		// The guardrails apply again on release: a pause or a reached ping cap leaves it to its digest line.
+		// The guardrails apply again on release: a pause or a reached ping cap leaves it to its digest line, if any.
 		project, _, err := o.d.Store.GetProject(ctx, string(h.wake.ProjectID))
 		if err != nil {
 			keep(h)
 			errs = append(errs, err)
 			continue
 		}
-		if h.digestID != "" && (project.Config.Paused ||
-			!h.mustAct && o.tellsSince(h.wake.ProjectID, now.Add(-time.Hour)) >= project.Config.Tell.MaxPerHourOrDefault()) {
-			o.d.Logger.Info("orchestrator held tell left to the digest", "wakeKey", h.wake.Key, "paused", project.Config.Paused)
+		if project.Config.Paused ||
+			!h.mustAct && o.tellsSince(h.wake.ProjectID, now.Add(-time.Hour)) >= project.Config.Tell.MaxPerHourOrDefault() {
+			o.d.Logger.Info("orchestrator held tell not sent: paused or ping cap reached", "wakeKey", h.wake.Key, "paused", project.Config.Paused)
 			continue
 		}
 		id, err := o.sendTell(ctx, h.wake, h.message)
@@ -1021,4 +1035,13 @@ func nonNil(v []string) []string {
 		return []string{}
 	}
 	return v
+}
+
+// digestOn reports whether the project shows the user a digest; off by default.
+func (o *Outcomes) digestOn(ctx context.Context, projectID domain.ProjectID) (bool, error) {
+	project, _, err := o.d.Store.GetProject(ctx, string(projectID))
+	if err != nil {
+		return false, err
+	}
+	return project.Config.Digest.Enabled, nil
 }

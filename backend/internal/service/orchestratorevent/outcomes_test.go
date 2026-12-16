@@ -39,6 +39,8 @@ func (s replyStore) LatestAssistantText(_ context.Context, turnID string) (strin
 func newOutcomeRig(t *testing.T) *outcomeRig {
 	t.Helper()
 	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}}
+	// The digest tests run with the user's digest on; digest_off_test.go covers it off.
+	r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = true })
 	r.o = NewOutcomes(OutcomeDeps{
 		Store: replyStore{OutcomeStore: r.store, replies: r.replies}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
 		Notify: func(_ context.Context, in ports.NotificationIntent) (domain.NotificationRecord, bool, error) {
