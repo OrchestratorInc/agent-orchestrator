@@ -1227,6 +1227,7 @@ func (s *Service) BeginSessionTeardown(ctx context.Context, sessionID domain.Ses
 	return release, nil
 }
 
+// RunsProgram reports whether one of the session's open shells runs a program.
 func (s *Service) RunsProgram(ctx context.Context, sessionID domain.SessionID) bool {
 	if s.foreground == nil {
 		return false
@@ -1234,7 +1235,7 @@ func (s *Service) RunsProgram(ctx context.Context, sessionID domain.SessionID) b
 	recs, err := s.store.SelectShellTerminalsBySessionID(ctx, sessionID)
 	if err != nil {
 		s.log.Warn("list shell terminals for session", "sessionID", sessionID, "error", err)
-		return false
+		return true
 	}
 	return slices.ContainsFunc(recs, func(rec ShellTerminalRecord) bool {
 		return rec.EndedAt == nil && s.foreground.ShellRunsProgram(ctx, rec.HandleID)

@@ -2,16 +2,18 @@ package sessionmanager
 
 import (
 	"context"
+	"slices"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+// ChatSettler reports whether a chat has nothing running, queued or waiting.
 type ChatSettler interface {
 	ChatSettled(ctx context.Context, id domain.SessionID) (bool, error)
 }
 
-// HoldsArchive treats an unreadable chat as busy, but an unreadable terminal as quiet.
+// HoldsArchive counts a failed probe as busy.
 func (m *Manager) HoldsArchive(ctx context.Context, id domain.SessionID) bool {
 	rec, err := m.getRecord(ctx, id)
 	if err != nil {
@@ -24,6 +26,12 @@ func (m *Manager) HoldsArchive(ctx context.Context, id domain.SessionID) bool {
 			return true
 		}
 	}
+	subagents, err := m.subagentsOf(ctx, rec)
+	if err != nil || slices.ContainsFunc(subagents, func(child domain.SessionRecord) bool {
+		return !child.IsTerminated && m.HoldsArchive(ctx, child.ID)
+	}) {
+		return true
+	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 		if chat, ok := m.chat.(ChatSettler); ok {
 			if settled, err := chat.ChatSettled(ctx, id); err != nil || !settled {
@@ -34,7 +42,7 @@ func (m *Manager) HoldsArchive(ctx context.Context, id domain.SessionID) bool {
 		commands, err := inspector.RunningWorkloadCommands(ctx, runtimeHandle(rec.Metadata), ports.SupervisedProcessRef{
 			SessionID: id, LaunchID: rec.Metadata.RuntimeLaunchID,
 		})
-		if err == nil && commands > 0 {
+		if err != nil || commands > 0 {
 			return true
 		}
 	}

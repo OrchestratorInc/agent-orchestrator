@@ -3978,6 +3978,7 @@ func (m *Manager) destroyBrowserBestEffort(ctx context.Context, id domain.Sessio
 	}
 }
 
+// CloseBrowser closes the session's browser, including tabs the user opened.
 func (m *Manager) CloseBrowser(ctx context.Context, id domain.SessionID) {
 	if m.browser == nil {
 		return

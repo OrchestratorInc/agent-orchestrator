@@ -21,6 +21,7 @@ func (s *Store) RecordSessionInteraction(ctx context.Context, id domain.SessionI
 	})
 }
 
+// RecordSessionEngaged keeps an earlier merge from archiving the session.
 func (s *Store) RecordSessionEngaged(ctx context.Context, id domain.SessionID, at time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()

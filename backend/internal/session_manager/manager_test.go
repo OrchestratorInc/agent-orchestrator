@@ -14374,11 +14374,11 @@ func TestSessionsKeepTheProjectShapeTheyWereMadeWith(t *testing.T) {
 
 type settledChat struct {
 	ChatLauncher
-	settled bool
+	settled map[domain.SessionID]bool
 }
 
-func (c settledChat) ChatSettled(context.Context, domain.SessionID) (bool, error) {
-	return c.settled, nil
+func (c settledChat) ChatSettled(_ context.Context, id domain.SessionID) (bool, error) {
+	return c.settled[id], nil
 }
 
 type subagentStore struct {
@@ -14403,11 +14403,13 @@ func TestHoldsArchiveWhileTheSessionStillWorks(t *testing.T) {
 	for name, tc := range map[string]struct {
 		mode                           domain.SessionMode
 		unsettled, awaits, shell, want bool
+		childUnsettled                 bool
 		commands                       int
 	}{
 		"nothing left":                {},
 		"chat not settled":            {unsettled: true, want: true},
 		"subagent at work":            {awaits: true, want: true},
+		"subagent's command runs on":  {childUnsettled: true, want: true},
 		"program in a shell":          {shell: true, want: true},
 		"terminal, nothing left":      {mode: domain.SessionModeTUI},
 		"terminal, command still run": {mode: domain.SessionModeTUI, commands: 1, want: true},
@@ -14416,7 +14418,9 @@ func TestHoldsArchiveWhileTheSessionStillWorks(t *testing.T) {
 			m, st, rt, _ := newManager()
 			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker,
 				Mode: cmp.Or(tc.mode, domain.SessionModeChat), Activity: domain.Activity{State: domain.ActivityIdle}}
-			m.store, m.chat, m.runtime = subagentStore{st, tc.awaits}, settledChat{settled: !tc.unsettled}, workloadRuntime{rt, tc.commands}
+			st.sessions["mer-2"] = domain.SessionRecord{ID: "mer-2", ProjectID: "mer", Kind: domain.KindSubagent, ParentSessionID: "mer-1", Mode: domain.SessionModeChat}
+			m.chat = settledChat{settled: map[domain.SessionID]bool{"mer-1": !tc.unsettled, "mer-2": !tc.childUnsettled}}
+			m.store, m.runtime = subagentStore{st, tc.awaits}, workloadRuntime{rt, tc.commands}
 			m.SetShellTerminalCloser(&fakeShellTerminalCloser{running: tc.shell})
 			if got := m.HoldsArchive(context.Background(), "mer-1"); got != tc.want {
 				t.Fatalf("held = %v, want %v", got, tc.want)
