@@ -5370,7 +5370,7 @@ describe("useTaskLaunch compute refusals", () => {
 		await waitFor(() => expect(task.error).toBe("Not enough usage credits. Top up to run this."));
 		expect(task.errorAction?.label).toBe("Top up");
 		act(() => task.errorAction?.onClick());
-		expect(h.routerNavigate).toHaveBeenCalledWith({ to: "/usage", search: { view: "aoCloud" }, state: { usageRequest: expect.any(Number) } });
+		expect(h.routerNavigate).toHaveBeenCalledWith({ to: "/usage", search: { scope: "cloud", view: "aoCloud" }, state: { usageRequest: expect.any(Number) } });
 	});
 
 	// Past the plan's usage limit on the Orchestrator VM, the refusal says so.
