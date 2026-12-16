@@ -3,13 +3,17 @@ import { chromeFromCatalog, deviceChromeRoutes, type DeviceChrome } from "../lib
 
 /** How long the stream waits for the frame before starting inside the drawn one. */
 const CATALOG_TIMEOUT_MS = 3_000;
+/** A lookup that failed is asked again after this long, doubling each time it fails again, up to the cap. */
+const CATALOG_RETRY_MS = 10_000;
+const CATALOG_RETRY_MAX_MS = 300_000;
 
 /**
  * Xcode's frames for a session's simulator: undefined while asked for, null
- * when there are none (not a simulator, no art for its model, the hub did not
- * answer), in which case the drawn frame is used. Not asked for while the
- * device sleeps: the daemon turns away a sleeping lease's hub requests, and
- * that refusal must not be kept as "no art" once it wakes.
+ * when there are none (not a simulator, no art for its model) or the hub has
+ * not answered, in which case the drawn frame is used. Only a catalog without
+ * the device is kept as "no art": a failed or slow lookup is asked again later,
+ * and the frame takes over once it answers. Not asked for while the device
+ * sleeps: the daemon turns away a sleeping lease's hub requests.
  */
 export function useDeviceChrome(hubUrl: string, sessionId: string, deviceId: string, enabled: boolean, asleep = false): DeviceChrome[] | null | undefined {
 	const query = useQuery({
@@ -17,18 +21,16 @@ export function useDeviceChrome(hubUrl: string, sessionId: string, deviceId: str
 		gcTime: Infinity,
 		queryKey: ["device-chrome", sessionId, deviceId],
 		queryFn: async ({ signal }) => {
-			try {
-				const res = await fetch(deviceChromeRoutes(hubUrl).catalog, { signal: AbortSignal.any([signal, AbortSignal.timeout(CATALOG_TIMEOUT_MS)]) });
-				return res.ok ? (chromeFromCatalog(await res.json(), deviceId) ?? null) : null;
-			} catch (error) {
-				// Cancelled by the query itself (unmounted): not an answer to keep.
-				if (signal.aborted) throw error;
-				return null;
-			}
+			const res = await fetch(deviceChromeRoutes(hubUrl).catalog, { signal: AbortSignal.any([signal, AbortSignal.timeout(CATALOG_TIMEOUT_MS)]) });
+			if (!res.ok) throw new Error(`device catalog: HTTP ${res.status}`);
+			return chromeFromCatalog(await res.json(), deviceId) ?? null;
 		},
+		// Not retried at once: the stream waits for the first answer.
 		retry: false,
+		refetchInterval: (q) => (q.state.status === "error" ? Math.min(CATALOG_RETRY_MS * 2 ** Math.max(q.state.errorUpdateCount - 1, 0), CATALOG_RETRY_MAX_MS) : false),
 		staleTime: Infinity,
 	});
 	if (!enabled) return null;
-	return query.data;
+	// A failed lookup with no earlier answer streams in the drawn frame; null ("no art") is an answer.
+	return query.data === undefined && query.isError ? null : query.data;
 }

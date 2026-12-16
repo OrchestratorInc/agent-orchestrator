@@ -911,6 +911,37 @@ describe("DevicePanel", () => {
 		expect(JSON.parse(socket.sent.at(-2) as string)).toEqual({ type: "touch", action: "down", x: 0.25, y: 0.25 });
 	});
 
+	it("streams a simulator in the drawn frame while the frame lookup fails, and gives it Xcode's frame once a retry answers", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			const chrome = {
+				identifier: "phone11",
+				frame: { width: 454, height: 908 },
+				body: { x: 9, y: 0, width: 436, height: 908 },
+				screen: { x: 26, y: 17, width: 402, height: 874 },
+				screenCornerRadii: { topLeft: 62, topRight: 62, bottomRight: 62, bottomLeft: 62 },
+				compositeImage: "PhoneComposite",
+				buttons: [],
+			};
+			const fetchMock = vi.fn(async () => new Response("", { status: 502 }));
+			vi.stubGlobal("fetch", fetchMock);
+			mockApi({ lease: iosLease });
+			const { container } = renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+			// No waiting on a lookup that failed: the stream starts in the drawn frame.
+			await waitFor(() => expect(playMjpeg).toHaveBeenCalledTimes(1));
+			expect(container.querySelector('[data-device-frame="iphone"]')).not.toBeNull();
+
+			// Asked again later, not kept as "no art".
+			fetchMock.mockImplementation(async () => Response.json({ devices: [{ device: "UDID-1", name: "iPhone 17 Pro", chrome }] }));
+			await act(async () => vi.advanceTimersByTime(10_000));
+			await waitFor(() => expect(container.querySelector('[data-device-frame="apple"]')).not.toBeNull());
+			expect(fetchMock).toHaveBeenCalledTimes(2);
+			await waitFor(() => expect(playMjpeg).toHaveBeenCalledTimes(2));
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("asks for a sleeping simulator's Xcode frame only once it wakes", async () => {
 		const chrome = {
 			identifier: "phone11",
