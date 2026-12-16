@@ -27,7 +27,7 @@ export function FailedShellTerminal({ shell, hostId }: { shell: ShellTerminal; h
 					{apiErrorMessage(shell.openError)}
 				</p>
 				<Button type="button" variant="primary" onClick={() => retry(shell.handleId)}>
-					<RotateCcw className="size-icon-base" aria-hidden="true" />
+					<RotateCcw className="size-icon-sm" aria-hidden="true" />
 					{t("terminal.retryOpenShell")}
 				</Button>
 			</div>
