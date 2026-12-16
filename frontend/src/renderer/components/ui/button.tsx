@@ -96,12 +96,13 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 		const resolvedSize = variant === "link" ? "none" : size;
 		const classes = buttonVariants({ variant, size: resolvedSize, shape, className });
 		if (asChild) return <Slot className={cn(classes)} ref={ref} {...props}>{children}</Slot>;
+		const standardLoading = loading && (resolvedSize ?? "default") === "default";
 		let content = children;
 		if (loading) {
 			const label = loadingLabel ?? children;
 			const working = (
 				<>
-					<LoaderCircle aria-hidden="true" className="button-spinner size-icon-sm animate-spin motion-reduce:animate-none" />
+					<LoaderCircle aria-hidden="true" className={cn("button-spinner animate-spin motion-reduce:animate-none", standardLoading ? "size-icon-md" : "size-icon-sm")} />
 					{typeof label === "string" ? label.replace(/(?:…|\.{3})\s*$/u, "") : label}
 				</>
 			);
@@ -113,7 +114,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 		}
 		return (
 			<button
-				className={cn(classes, loading && "button-loading disabled:opacity-100")}
+				className={cn(classes, loading && "button-loading disabled:opacity-100", standardLoading && "gap-2")}
 				ref={ref}
 				{...props}
 				disabled={loading || props.disabled}
