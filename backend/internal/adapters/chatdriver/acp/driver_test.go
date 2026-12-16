@@ -2959,7 +2959,14 @@ func TestACPDriverSetPermissionModeMovesTheLivePolicy(t *testing.T) {
 	defer opened.Close()
 	_ = nextEvent(t, opened.Events())
 	conv := opened.(*conversation)
-	conv.SetPermissionMode(ports.PermissionModeAuto)
+	conv.SetPermissionMode(ports.PermissionModeAuto, 2)
+	// A turn dispatched before the pick carries the older revision; applying it
+	// must not move the live policy back.
+	if err := conv.applyTurnSettings(t.Context(), ports.ChatTurnSettings{
+		Approval: ports.PermissionModeDefault, ApprovalRevision: 1,
+	}); err != nil {
+		t.Fatalf("apply a stale turn snapshot: %v", err)
+	}
 	response, err := conv.RequestPermission(t.Context(), acpsdk.RequestPermissionRequest{
 		ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "command", Kind: acpsdk.Ptr(acpsdk.ToolKindExecute)},
 		Options: []acpsdk.PermissionOption{{
@@ -2971,6 +2978,18 @@ func TestACPDriverSetPermissionModeMovesTheLivePolicy(t *testing.T) {
 	}
 	if response.Outcome.Selected == nil || response.Outcome.Selected.OptionId != "allow-once" {
 		t.Fatalf("permission response = %#v, want the auto mode's allow-once", response)
+	}
+	// A snapshot newer than the live choice is the one that applies.
+	if err := conv.applyTurnSettings(t.Context(), ports.ChatTurnSettings{
+		Approval: ports.PermissionModeDefault, ApprovalRevision: 3,
+	}); err != nil {
+		t.Fatalf("apply a newer turn snapshot: %v", err)
+	}
+	conv.mu.Lock()
+	mode := conv.permissionMode
+	conv.mu.Unlock()
+	if mode != ports.PermissionModeDefault {
+		t.Fatalf("permission mode = %q, want the newer snapshot's default", mode)
 	}
 }
 

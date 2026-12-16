@@ -226,13 +226,14 @@ type conversation struct {
 	// unofferedModel is the optional model the session was opened on but the
 	// agent does not offer, so applyTurnSettings left the agent's own model in
 	// place. It is the session's model, not a switch, on later sends.
-	unofferedModel    string
-	permissionMode    ports.PermissionMode
-	permissionFor     PermissionPolicy
-	initialPermission ports.PermissionMode
-	validateSettings  TurnSettingsValidator
-	extensionFor      ClientExtensionHandler
-	extensionMethods  map[string]string
+	unofferedModel     string
+	permissionMode     ports.PermissionMode
+	permissionRevision uint64
+	permissionFor      PermissionPolicy
+	initialPermission  ports.PermissionMode
+	validateSettings   TurnSettingsValidator
+	extensionFor       ClientExtensionHandler
+	extensionMethods   map[string]string
 	// steering is how this agent takes mid-turn guidance. pendingSteers holds
 	// guidance a drain agent has not collected yet; see SteerDrain.
 	steering steering
@@ -606,10 +607,14 @@ func (c *conversation) start(
 // SetPermissionMode moves AO's approval policy for the live session without
 // waiting for the next turn. The provider's own mode is changed by the config
 // option or turn settings that carried the choice; this policy decides how AO
-// answers the permission requests in between.
-func (c *conversation) SetPermissionMode(mode ports.PermissionMode) {
+// answers the permission requests in between. A revision older than the one
+// already applied is a turn snapshot that lost the race and is ignored.
+func (c *conversation) SetPermissionMode(mode ports.PermissionMode, revision uint64) {
 	c.mu.Lock()
-	c.permissionMode = ports.NormalizePermissionMode(mode)
+	if revision >= c.permissionRevision {
+		c.permissionMode = ports.NormalizePermissionMode(mode)
+		c.permissionRevision = revision
+	}
 	c.mu.Unlock()
 }
 
@@ -1147,8 +1152,9 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 		}
 	}
 	c.mu.Lock()
-	if settings.Approval != "" {
+	if settings.Approval != "" && settings.ApprovalRevision >= c.permissionRevision {
 		c.permissionMode = ports.NormalizePermissionMode(effectiveApproval)
+		c.permissionRevision = settings.ApprovalRevision
 	}
 	if reapply {
 		c.reapplySettings = false
