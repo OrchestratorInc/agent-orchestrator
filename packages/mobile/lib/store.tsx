@@ -261,7 +261,6 @@ const AppStoreContext = createContext<AppStoreChannel | null>(null);
 
 function AppStoreChannelProvider({ value, children }: { value: AppState; children: ReactNode }) {
 	const valueRef = useRef(value);
-	valueRef.current = value;
 	const listenersRef = useRef<Set<() => void>>(new Set());
 	const [channel] = useState<AppStoreChannel>(() => ({
 		getSnapshot: () => valueRef.current,
@@ -273,6 +272,7 @@ function AppStoreChannelProvider({ value, children }: { value: AppState; childre
 		},
 	}));
 	useLayoutEffect(() => {
+		valueRef.current = value;
 		listenersRef.current.forEach((listener) => listener());
 	}, [value]);
 	return <AppStoreContext.Provider value={channel}>{children}</AppStoreContext.Provider>;
