@@ -1467,11 +1467,7 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 			return ports.WorkspaceInfo{}, err
 		}
 	}
-	landedBase := ""
-	// Only a generated branch is replaced: PRs from its whole namespace are matched to the session.
-	if strings.HasSuffix(cfg.Branch, "/root") {
-		landedBase = w.baseWithBranch(ctx, repo, recreateBranch, cfg)
-	}
+	landedBase := w.baseWithBranch(ctx, repo, recreateBranch, cfg)
 	fresh := landedBase != ""
 	if fresh {
 		if recreateBranch, err = w.unusedBranch(ctx, repo, cfg.Branch); err != nil {

@@ -3830,6 +3830,14 @@ func TestMarkSpawned_RestoredMergedSessionArchivesOnItsNextMergeOnly(t *testing.
 		t.Fatalf("terminator calls after restore = %d, want 0", terminator.calls)
 	}
 
+	st.prs["mer-1"] = append(st.prs["mer-1"], domain.PullRequest{URL: "dropped", Closed: true, StateChangedAt: mergedAt.Add(2 * time.Minute)})
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "dropped", Closed: true}); err != nil {
+		t.Fatal(err)
+	}
+	if terminator.calls != 0 {
+		t.Fatalf("terminator calls after another PR closed unmerged = %d, want 0", terminator.calls)
+	}
+
 	st.prs["mer-1"] = append(st.prs["mer-1"], domain.PullRequest{URL: "pr2", Merged: true, StateChangedAt: mergedAt.Add(2 * time.Minute)})
 	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr2", Merged: true}); err != nil {
 		t.Fatal(err)

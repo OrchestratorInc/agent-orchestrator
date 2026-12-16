@@ -5180,9 +5180,6 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		Prompt:                    savedPrompt,
 		BrowserCapabilityVerifier: rec.Metadata.BrowserCapabilityVerifier,
 	}
-	if ws.BaseSHA != "" {
-		metadata.DiffBaseSHA, metadata.DiffBaseRef = ws.BaseSHA, ws.BaseRef
-	}
 	if rec.Metadata.ImportSource != nil {
 		metadata.ProviderConversationID = rec.Metadata.ProviderConversationID
 		metadata.NativeTranscriptPath = rec.Metadata.NativeTranscriptPath
@@ -6137,6 +6134,14 @@ func (m *Manager) markSessionWorktreesActive(ctx context.Context, rows []domain.
 	return nil
 }
 
+// hasGeneratedBranch is false for a branch the user chose, even one that ends in "/root".
+func hasGeneratedBranch(rec domain.SessionRecord) bool {
+	original := cmp.Or(rec.TemporaryBranch, rec.Metadata.Branch)
+	prefix, _, _ := strings.Cut(original, "/")
+	return (prefix == domain.SessionBranchPrefix || prefix == domain.LegacySessionBranchPrefix) &&
+		strings.HasSuffix(original, "/"+string(rec.ID)+"/root")
+}
+
 func (m *Manager) mergedPRHeads(ctx context.Context, id domain.SessionID) (map[string]string, error) {
 	store, ok := m.store.(interface {
 		ListPRsBySession(context.Context, domain.SessionID) ([]domain.PullRequest, error)
@@ -6171,9 +6176,11 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 				return ports.WorkspaceInfo{}, err
 			}
 		}
-		mergedHeads, err := m.mergedPRHeads(ctx, rec.ID)
-		if err != nil {
-			return ports.WorkspaceInfo{}, err
+		var mergedHeads map[string]string
+		if hasGeneratedBranch(rec) {
+			if mergedHeads, err = m.mergedPRHeads(ctx, rec.ID); err != nil {
+				return ports.WorkspaceInfo{}, err
+			}
 		}
 		ws, err := m.workspace.Restore(ctx, ports.WorkspaceConfig{
 			ProjectID:     rec.ProjectID,
@@ -6193,6 +6200,15 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 		if ws.BaseSHA != "" {
 			// The session keeps its recorded branch: PRs are matched to it by that branch's namespace.
 			ws.Branch = rec.Metadata.Branch
+			// Saved before setup, which can fail: a retry reuses the worktree and gets no new base.
+			current, err := m.getRecord(ctx, rec.ID)
+			if err == nil {
+				current.Metadata.DiffBaseSHA, current.Metadata.DiffBaseRef = ws.BaseSHA, ws.BaseRef
+				err = m.store.UpdateSession(ctx, current)
+			}
+			if err != nil {
+				return ports.WorkspaceInfo{}, errors.Errorf("record diff base: %w", err)
+			}
 		}
 		if err := m.restoreAttachments(ctx, rec.ID, ws); err != nil {
 			return ports.WorkspaceInfo{}, errors.Errorf("restore attachments: %w", err)

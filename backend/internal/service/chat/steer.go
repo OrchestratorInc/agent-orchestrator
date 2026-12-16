@@ -898,6 +898,9 @@ func makeSteerActivity(
 		"text":   msg.Text,
 		"origin": string(normalizeOrigin(msg.Origin)),
 	}
+	if msg.AuthoredByUser {
+		detail["authoredByUser"] = true
+	}
 	if msg.SenderSessionID != "" {
 		detail["senderSessionId"] = msg.SenderSessionID
 		if msg.SenderProjectID != "" {

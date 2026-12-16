@@ -72,10 +72,10 @@ func newGitStack(t *testing.T) gitStack {
 }
 
 // spawnWorker starts a worker and returns its record with the worktree path and branch.
-func (s gitStack) spawnWorker(t *testing.T) domain.SessionRecord {
+func (s gitStack) spawnWorker(t *testing.T, branch string) domain.SessionRecord {
 	t.Helper()
 	ctx := context.Background()
-	sess, _, _, err := s.manager.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "do it"})
+	sess, _, _, err := s.manager.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "do it", Branch: branch})
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -136,7 +136,7 @@ func requireGone(t *testing.T, path string) {
 // never pushed stay reachable in the project repository.
 func TestKillKeepsTheSessionBranchAndItsUnpushedCommits(t *testing.T) {
 	s := newGitStack(t)
-	rec := s.spawnWorker(t)
+	rec := s.spawnWorker(t, "")
 	sha := s.commit(t, rec.Metadata.WorkspacePath, "work.txt", "unpushed\n")
 
 	freed, err := s.manager.Kill(context.Background(), rec.ID)
@@ -157,7 +157,7 @@ func TestArchiveOnMergeAgainstRealGit(t *testing.T) {
 	ctx := context.Background()
 	s := newGitStack(t)
 
-	clean := s.spawnWorker(t)
+	clean := s.spawnWorker(t, "")
 	cleanSHA := s.commit(t, clean.Metadata.WorkspacePath, ".gitignore", ".env\n")
 	envFile := filepath.Join(clean.Metadata.WorkspacePath, ".env")
 	writeFile(t, envFile, "TOKEN=local-only\n")
@@ -165,7 +165,7 @@ func TestArchiveOnMergeAgainstRealGit(t *testing.T) {
 		t.Fatalf("clean worktree status = %q, want clean with .env ignored", status)
 	}
 
-	dirty := s.spawnWorker(t)
+	dirty := s.spawnWorker(t, "")
 	dirtySHA := s.commit(t, dirty.Metadata.WorkspacePath, "done.txt", "merged work\n")
 	notes := filepath.Join(dirty.Metadata.WorkspacePath, "notes.txt")
 	writeFile(t, notes, "not committed\n")
@@ -204,15 +204,20 @@ func TestArchiveOnMergeAgainstRealGit(t *testing.T) {
 }
 
 func TestRestoreAfterMergeAgainstRealGit(t *testing.T) {
-	for name, tc := range map[string]struct{ unmerged, elsewhere, fresh bool }{
+	for name, tc := range map[string]struct {
+		branch                                 string
+		unmerged, elsewhere, setupFails, fresh bool
+	}{
 		"merged":                     {fresh: true},
+		"setup fails once":           {setupFails: true, fresh: true},
+		"branch the user chose":      {branch: "feature/root"},
 		"more work on the branch":    {unmerged: true},
 		"merged into another branch": {elsewhere: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			s := newGitStack(t)
-			rec := s.spawnWorker(t)
+			rec := s.spawnWorker(t, tc.branch)
 			worktree := rec.Metadata.WorkspacePath
 			head := s.commit(t, worktree, "README.md", "first change\n")
 			if tc.unmerged {
@@ -243,6 +248,23 @@ func TestRestoreAfterMergeAgainstRealGit(t *testing.T) {
 			merge(1, head, time.Now())
 			requireGone(t, worktree)
 
+			if tc.setupFails {
+				project, _, err := s.store.GetProject(ctx, "mer")
+				if err != nil {
+					t.Fatal(err)
+				}
+				project.Config.PostCreate = []string{"false"}
+				if err := s.store.UpsertProject(ctx, project); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.manager.RestoreWithMode(ctx, rec.ID); err == nil {
+					t.Fatal("restore succeeded, want its setup to fail")
+				}
+				project.Config.PostCreate = nil
+				if err := s.store.UpsertProject(ctx, project); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if _, err := s.manager.RestoreWithMode(ctx, rec.ID); err != nil {
 				t.Fatal(err)
 			}

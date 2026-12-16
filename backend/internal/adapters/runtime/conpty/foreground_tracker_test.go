@@ -99,6 +99,16 @@ func TestForegroundTrackerRestartsGraceWhenExecSwapsProgram(t *testing.T) {
 	}
 }
 
+func TestForegroundTrackerCurrentNamesAProgramStartedUnwatched(t *testing.T) {
+	reader := &fakeForegroundReader{pgid: 42}
+	tracker := newForegroundTracker(reader)
+	tracker.evaluate(time.Now())
+	reader.pgid = 43
+	if state, ok := tracker.current(); !ok || state.PGID != 43 {
+		t.Fatalf("current = %+v (known %v), want process group 43", state, ok)
+	}
+}
+
 func TestForegroundTrackerMarksEchoOnlyScreenUpdates(t *testing.T) {
 	for _, tc := range []struct {
 		name string

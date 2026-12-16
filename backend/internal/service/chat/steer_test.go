@@ -1022,6 +1022,9 @@ func TestPromoteQueuedUserAuthoredAutomationTurnIntoTheRunningTurn(t *testing.T)
 		calls[0].msg.Origin != domain.MessageOriginAutomation {
 		t.Fatalf("provider steers = %+v, want the queued annotation as automation", calls)
 	}
+	if rec, _, err := h.st.GetSession(ctx, testSession); err != nil || rec.Metadata.EngagedAt.IsZero() {
+		t.Fatalf("engaged at = %v (err %v), want the promotion recorded as the user's", rec.Metadata.EngagedAt, err)
+	}
 }
 
 // The annotation text is generated from the Browser panel, so it is not
