@@ -805,6 +805,8 @@ const api = {
 			ipcRenderer.invoke("browser:selectTab", input) as Promise<BrowserTabsState>,
 		closeTab: (input: { viewId: string; tabId: string }) =>
 			ipcRenderer.invoke("browser:closeTab", input) as Promise<BrowserTabsState>,
+		detachAgentTabs: (viewId: string) =>
+			ipcRenderer.invoke("browser:detachAgentTabs", viewId) as Promise<BrowserTabsState>,
 		muteTab: (input: { viewId: string; tabId: string; muted: boolean }) =>
 			ipcRenderer.invoke("browser:muteTab", input) as Promise<BrowserTabsState>,
 		openTab: (input: { viewId: string; url?: string; preview?: boolean }) =>
@@ -995,6 +997,7 @@ const api = {
 		usage: (id: string) => ipcRenderer.invoke("browserProfiles:usage", { id }) as Promise<BrowserProfileUsageResult>,
 		delete: (id: string, confirmedViewIds: string[]) => ipcRenderer.invoke("browserProfiles:delete", { id, confirmedViewIds }) as Promise<BrowserProfileDeleteResult>,
 		setDefault: (id: string | null) => ipcRenderer.invoke("browserProfiles:setDefault", { id }) as Promise<void>,
+		hasSiteData: (id: string) => ipcRenderer.invoke("browserProfiles:hasSiteData", { id }) as Promise<boolean>,
 		discoverImportSources: (input?: BrowserImportDiscoveryRequest) =>
 			(input === undefined
 				? ipcRenderer.invoke("browserProfiles:import:discover")
@@ -1181,6 +1184,9 @@ const api = {
 		},
 		previewUrl: (hostId: string, sessionId: string, sourceUrl: string) =>
 			ipcRenderer.invoke("remotes:previewUrl", hostId, sessionId, sourceUrl) as Promise<string>,
+		// previewUrl for many addresses at once, answered in the same order.
+		previewUrls: (hostId: string, requests: Array<{ sessionId: string; sourceUrl: string }>) =>
+			ipcRenderer.invoke("remotes:previewUrls", hostId, requests) as Promise<string[]>,
 		resolvePreviewUrl: (hostId: string, sessionId: string, viewedUrl: string) =>
 			ipcRenderer.invoke("remotes:resolvePreviewUrl", hostId, sessionId, viewedUrl) as Promise<string>,
 		// The host's agent browser for the session's agent tab ("" when none).

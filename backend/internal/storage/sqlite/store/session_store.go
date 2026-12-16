@@ -106,6 +106,25 @@ func (s *Store) CreateAutomationSession(ctx context.Context, rec domain.SessionR
 	return created, fresh, err
 }
 
+// sessionWorkspaceLayout reads the project's kind in the inserting transaction,
+// so a session records the shape its project had when the row was written.
+func sessionWorkspaceLayout(ctx context.Context, q *gen.Queries, rec domain.SessionRecord) (domain.SessionWorkspaceLayout, error) {
+	if rec.BotID != "" {
+		return "", nil
+	}
+	if rec.ProjectID == "" {
+		return domain.SessionWorkspaceLayoutScratch, nil
+	}
+	project, err := q.GetProject(ctx, rec.ProjectID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", errors.Errorf("read project %s for session layout: %w", rec.ProjectID, err)
+	}
+	return domain.ProjectKind(project.Kind).WorkspaceLayout(), nil
+}
+
 func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec domain.SessionRecord) (domain.SessionRecord, bool, error) {
 	if rec.ClientRequestID != "" {
 		existing, found, err := s.getSessionByClientRequestID(ctx, q, rec.ClientRequestID)
@@ -166,6 +185,13 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 			break
 		}
 		num++
+	}
+	if rec.WorkspaceLayout == "" {
+		layout, err := sessionWorkspaceLayout(ctx, q, rec)
+		if err != nil {
+			return domain.SessionRecord{}, false, err
+		}
+		rec.WorkspaceLayout = layout
 	}
 	if err := q.InsertSession(ctx, recordToInsert(rec, num)); err != nil {
 		if rec.ClientRequestID != "" {
@@ -1402,6 +1428,8 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		ParentSessionID:           idValue(row.ParentSessionID),
 		OwnerID:                   row.OwnerID,
 		OwnerName:                 row.OwnerName,
+		WorkspaceLayout:           domain.SessionWorkspaceLayout(row.WorkspaceLayout),
+		IdentityRevisionTold:      row.IdentityRevisionTold,
 		AutomationLaunchCompleted: row.AutomationLaunchCompleted,
 		IssueID:                   row.IssueID,
 		Kind:                      row.Kind,
@@ -1446,6 +1474,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 			LatestUserPrompt:                 row.LatestUserPrompt,
 			LatestUserPromptAt:               nullTimeToTime(row.LatestUserPromptAt),
 			LatestInteractionAt:              nullTimeToTime(row.LatestInteractionAt),
+			EngagedAt:                        nullTimeToTime(row.EngagedAt),
 			LatestAssistantUpdate:            row.LatestAssistantUpdate,
 			LatestAssistantUpdateAt:          nullTimeToTime(row.LatestAssistantUpdateAt),
 			ConversationCheckpointState:      row.ConversationCheckpointState,
@@ -1609,6 +1638,7 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 		BotID:                            optionalID(rec.BotID),
 		BotRepoID:                        optionalID(rec.BotRepoID),
 		ParentSessionID:                  optionalID(rec.ParentSessionID),
+		WorkspaceLayout:                  string(rec.WorkspaceLayout),
 		AutomationLaunchCompleted:        rec.AutomationLaunchCompleted,
 		ClientRequestID:                  rec.ClientRequestID,
 		ClientRequestHash:                rec.ClientRequestHash,

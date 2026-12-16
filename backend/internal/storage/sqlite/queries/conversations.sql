@@ -831,18 +831,19 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
   AND turn_id = sqlc.arg(turn_id)
   AND kind = 'plan';
 
--- A running row on a turn that has already settled can never finish. Older
--- daemons stored replayed provider retry/limit notices this way, after their turn
--- had ended, so clients showed a spinner that never stopped. Give each one the
--- status SettleTurn would have written (terminalActivityStatus).
+-- Settle rows on finished turns and idle compactions with no restored outcome.
 -- name: SettleStrandedConversationActivities :exec
 UPDATE conversation_activities
-SET status = CASE (SELECT settled.state FROM conversation_turns AS settled WHERE settled.id = conversation_activities.turn_id)
+SET status = CASE WHEN turn_id IS NULL THEN 'failed'
+    ELSE CASE (SELECT settled.state FROM conversation_turns AS settled WHERE settled.id = conversation_activities.turn_id)
         WHEN 'completed' THEN 'completed'
         WHEN 'recovered' THEN 'recovered'
         WHEN 'interrupted' THEN 'cancelled'
         ELSE 'failed'
-    END,
+    END END,
+    detail_json = CASE WHEN turn_id IS NULL
+        THEN json_set(detail_json, '$.error', 'No result reported')
+        ELSE detail_json END,
     revision = revision + 1,
     updated_at = sqlc.arg(updated_at)
 WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
@@ -851,13 +852,16 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
   -- its turn settled is still in flight, and its terminal update skips a row that
   -- is no longer running, so settling it here would lose the real outcome.
   AND kind <> 'ao_action'
-  AND turn_id IN (
+  AND (turn_id IN (
       -- Every settled turn in the conversation, including turns an earlier
       -- session handled before a handoff kept them in this timeline.
       SELECT owner.id FROM conversation_turns AS owner
       WHERE owner.conversation_id = sqlc.arg(conversation_id)
         AND owner.state IN ('completed', 'recovered', 'interrupted', 'failed', 'cancelled')
-  );
+  ) OR (
+      turn_id IS NULL AND kind = 'system'
+      AND json_extract(detail_json, '$.event') = 'compaction'
+  ));
 
 -- A background child's run (a SubagentRun row under its launch) carries no
 -- turn, and so can its steps, since the child runs on its own clock: none of
@@ -891,7 +895,11 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
 -- states still identify the affected rows.
 -- name: FailOrphanedConversationActivities :exec
 UPDATE conversation_activities
-SET status = 'failed', revision = revision + 1, updated_at = sqlc.arg(updated_at)
+SET status = 'failed', revision = revision + 1, updated_at = sqlc.arg(updated_at),
+    detail_json = CASE WHEN turn_id IS NULL AND kind = 'system'
+        AND json_extract(detail_json, '$.event') = 'compaction'
+        THEN json_set(detail_json, '$.error', 'No result reported')
+        ELSE detail_json END
 WHERE status = 'running'
   AND (
       turn_id IN (
@@ -1167,6 +1175,45 @@ WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
 ORDER BY conversation_turns.requested_at DESC, conversation_turns.rowid DESC
 LIMIT 1;
 
+-- Whether the active branch lineage keeps a turn the provider accepted: one
+-- not rolled back that it gave an id. A turn still queued, cancelled or failed
+-- before reaching the provider has none, and is no history of the provider's.
+-- name: HasDispatchedConversationTurn :one
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    WHERE conversations.id = sqlc.arg(conversation_id)
+    UNION ALL
+    SELECT branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+)
+SELECT EXISTS (
+SELECT 1 FROM conversation_turns
+JOIN active_path AS path ON path.branch_id = conversation_turns.branch_id
+WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_turns.promoted_to_turn_id IS NULL
+  AND conversation_turns.rolled_back_at IS NULL
+  AND conversation_turns.provider_turn_id != ''
+  AND (path.max_sequence IS NULL OR EXISTS (
+      SELECT 1 FROM conversation_messages AS lineage_message
+      WHERE lineage_message.turn_id = conversation_turns.id
+        AND lineage_message.conversation_id = conversation_turns.conversation_id
+        AND lineage_message.sequence <= path.max_sequence
+      UNION ALL
+      SELECT 1 FROM conversation_activities AS lineage_activity
+      WHERE lineage_activity.turn_id = conversation_turns.id
+        AND lineage_activity.conversation_id = conversation_turns.conversation_id
+        AND lineage_activity.sequence <= path.max_sequence
+  ))
+) AS has_dispatched;
+
 -- Turns represented by one bounded timeline page. Active turns are included
 -- even before their first item arrives, so the live-turn controls never vanish.
 -- name: SelectConversationTurnsPage :many
@@ -1262,6 +1309,42 @@ WHERE conversation_turns.conversation_id = ?
                 SELECT anchor.rowid FROM conversation_turns AS anchor WHERE anchor.id = sqlc.arg(anchor_turn_id)
             )
       )
+  );
+
+-- A rolled-back turn's rows give up their provider item ids. The provider has
+-- forgotten those items, and one that names items by position (agy names a
+-- reply after its step number) hands the same ids to the next replies. Left in
+-- place, the unique (conversation_id, provider_item_id) lookups would fold those
+-- replies into the hidden rows and the visible reply would stay blank. The id
+-- is kept, suffixed with the row's own turn id, so each stays unique and the
+-- archive still shows what it was. Rows already retired are left alone.
+-- name: RetireRolledBackMessageProviderItems :exec
+UPDATE conversation_messages
+SET provider_item_id = provider_item_id || char(0) || 'rolled-back:' || conversation_messages.turn_id,
+    revision = revision + 1,
+    updated_at = sqlc.arg(updated_at)
+WHERE conversation_messages.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_messages.provider_item_id <> ''
+  AND instr(conversation_messages.provider_item_id, char(0) || 'rolled-back:') = 0
+  AND conversation_messages.turn_id IN (
+      SELECT turns.id FROM conversation_turns AS turns
+      WHERE turns.conversation_id = sqlc.arg(conversation_id) AND turns.rolled_back_at IS NOT NULL
+  );
+
+-- name: RetireRolledBackActivityProviderItems :exec
+UPDATE conversation_activities
+SET provider_item_id = provider_item_id || char(0) || 'rolled-back:' || conversation_activities.turn_id,
+    revision = revision + 1,
+    updated_at = sqlc.arg(updated_at)
+WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_activities.provider_item_id <> ''
+  -- An AO action's key names a durable AO operation, such as a child session
+  -- spawned in the turn, which outlives the rollback and is looked up by it.
+  AND conversation_activities.kind <> 'ao_action'
+  AND instr(conversation_activities.provider_item_id, char(0) || 'rolled-back:') = 0
+  AND conversation_activities.turn_id IN (
+      SELECT turns.id FROM conversation_turns AS turns
+      WHERE turns.conversation_id = sqlc.arg(conversation_id) AND turns.rolled_back_at IS NOT NULL
   );
 
 -- A discarded turn that never reached the provider settles as interrupted rather
@@ -1439,7 +1522,8 @@ SELECT conversation_turns.id,
        conversation_messages.sender_session_id,
        conversation_messages.sender_project_id,
        conversation_messages.sender_display_name,
-       conversation_turns.provider_switch_json
+       conversation_turns.provider_switch_json,
+       conversation_messages.authored_by_user
 FROM conversation_turns
 JOIN conversation_messages
     ON conversation_messages.turn_id = conversation_turns.id
@@ -2294,6 +2378,13 @@ SET usage_limit_resets_at = sqlc.arg(resets_at)
 WHERE id = sqlc.arg(id) AND conversation_id = sqlc.arg(conversation_id)
   AND usage_limit_auto_resume = 1;
 
+-- name: SetConversationTurnUsageLimitReset :execrows
+UPDATE conversation_turns
+SET usage_limit_resets_at = sqlc.arg(resets_at)
+WHERE id = sqlc.arg(id) AND conversation_id = sqlc.arg(conversation_id)
+  AND state = 'failed' AND rolled_back_at IS NULL
+  AND usage_limit_resets_at IS NULL;
+
 -- Consent and its due deadline are checked in the transaction creating a retry.
 -- name: ConsumeConversationTurnAutoResume :execrows
 UPDATE conversation_turns
@@ -2568,6 +2659,11 @@ WHERE member.conversation_id = sqlc.arg(conversation_id)
         AND loaded.promoted_to_turn_id IS NOT NULL
         AND loaded.batch_delivery_kind != ''
   );
+
+-- name: BumpConversationConfigOptionsRevision :exec
+UPDATE conversations
+SET config_options_revision = config_options_revision + 1, updated_at = ?
+WHERE id = ?;
 
 -- name: SelectAssistantMessageTextsForTurn :many
 -- The texts of a turn's assistant messages, newest first, used as a fallback

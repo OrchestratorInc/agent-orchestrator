@@ -75,7 +75,7 @@ This is the only time the secret is shown. Revoke it with `ao token revoke notes
 | --- | --- |
 | `read` | Look: sessions, their history, PRs and reviews, projects, automations, agents, accounts, settings and reports. |
 | `operate` | Also run work: start, message, steer, interrupt, restore, rename, fork, switch and kill sessions; answer their questions and approvals; claim and merge PRs and resolve review threads; start and cancel reviews; add a project; create and edit automations and run one now. |
-| `manage` | Also change setup and delete: project settings, removing a project, deleting sessions, deleting automations, machine settings, the default account and moving a session to another account. |
+| `manage` | Also change setup and delete: project settings (including the orchestrator agent that `ensure-chat` would save when it replaces an orchestrator that cannot run in Chat; an `operate` token gets `ORCHESTRATOR_REPLACE_NEEDS_MANAGE` instead), removing a project, deleting sessions, deleting automations, machine settings, the default account and moving a session to another account. |
 
 A token limited to projects is refused for any call that names another
 project, and for calls that reach every project at once: listing all projects,
@@ -201,7 +201,7 @@ $ ao call session.get --input '{"sessionId":"notes-app-1"}'
 | --- | --- |
 | Hand a task to the project's orchestrator, which plans it and starts workers | `ao task start "<brief>" --project P --wait` |
 | Hand a task to one worker | `ao task start "<brief>" --project P --worker --wait` |
-| Follow a task | `ao task status <task-id>` once, or `ao task wait <task-id>` |
+| Follow a task | `ao task status <task-id>` once, or `ao task wait <task-id> --until done` for its result |
 | Start a session and choose its agent, model, branch and name | `ao spawn --project P --name "<name>" --prompt "<text>"` |
 | Wait until a session stops working | `ao session wait <id>...` |
 | Message a session and wait for its reply | `ao send --session <id> --message "<text>" --wait --json` |
@@ -213,9 +213,11 @@ $ ao call session.get --input '{"sessionId":"notes-app-1"}'
 `ao task start` prints a task id. It is the session id, or `<session-id>:<turn-id>`
 when the task went to a session that already had turns. `--wait` (and
 `ao task wait`) waits up to `--timeout` (default 2 minutes) until the task has
-started, failed, or needs the person. It does not wait for the task to finish.
-`ao task status` reads the state once; the task is `done` when the agent's turn
-and every worker it started have finished. A terminal orchestrator does not
+started, failed, or needs the person. `ao task wait <task-id> --until done`
+waits (default 30 minutes) until the task finished and prints the orchestrator's
+final reply. `ao task status` reads the state once; the task is `done` when the
+agent's turn and every worker it started have finished, their reports have reached
+the orchestrator, and the turns those reports started have finished too. A terminal orchestrator does not
 report the workers it started, so its `done` covers only its own turn. Before
 dependent work, check its workers with `ao session ls -p P --include-terminated`.
 
@@ -329,7 +331,7 @@ this grant is read, and session.send needs operate
 | `2` | Wrong usage, including an unknown catalog action. |
 | `3` | A person must act: the session waits for an answer or an approval. |
 | `4` | Still going when the wait ended. Do not start it again. |
-| `5` | Refused by the grant or the token. Do not retry; tell the person what was refused. |
+| `5` | Refused: by the grant or the token, or by a rule of the command, such as `ao artifact share` on a link only the user may change. Do not retry; tell the person what was refused. |
 
 A failed command prints its error on stderr. When the error is a mistyped
 command, subcommand or flag, `Did you mean this?` follows with the closest
@@ -644,7 +646,9 @@ login` signed in to, in the organization the desktop app opens, or with the
 API key in `AO_API_KEY` (see [Orchestrator Cloud API keys](#orchestrator-cloud-api-keys)). It covers
 `ao session ls|get|history|wait` (and `get --transcript`), `ao send` (not
 `--steer`), `ao task start|status|wait`, `ao project ls|get`, and `ao artifact
-ls|get`; any other command says it is not available on Orchestrator Cloud yet.
+ls|get|share|unshare|shares`; any other command says it is not available on Orchestrator Cloud yet.
+`share`, `unshare` and `shares` need `ao login` (an API key is refused) and
+Orchestrator running on this machine, which keeps the record of each link.
 `--org <id, slug or name>` picks another of your organizations; with no match
 it lists the ones you can use.
 `ao task start --host cloud` needs `--project` (a Cloud project ID from `ao
@@ -725,9 +729,10 @@ the report. Re-running skips rows that already exist.
 | `ao subagent ls [<session-id>]`     | `GET /api/v1/sessions?kind=subagent` |
 | `ao subagent wait [<id>...]`        | `GET /api/v1/sessions/{id}/subagent-result` until each has finished. Read by the session that started it, a result is not delivered to that session again. |
 | `ao orchestrator ls`                | `GET /api/v1/orchestrators`                    |
+| `ao orchestrator get/set-config/pause/unpause <id>`, `ao orchestrator routine ...` | Orchestrator V2 names for `ao project get/set-config` and `ao routine`: same `GET /api/v1/projects/{id}` and `PUT /api/v1/projects/{id}/config`. `pause`/`unpause` set `paused`. `ao routine pause/resume <id>` (and `ao orchestrator routine pause/resume`) use `POST /api/v1/projects/{id}/routines/{routineId}/pause`. `--orchestrator` is an alias of `--project` on `ao spawn` and `ao session` commands. |
 | `ao send`                           | `POST /api/v1/sessions/{id}/send`; `--wait` then polls `GET /api/v1/sessions/{id}`. `--json` prints one object; with `--wait` it also holds the wait outcome and the agent's reply from `GET /api/v1/sessions/{id}/history?limit=1`. |
 | `ao task start "<brief>"`           | `POST /api/v1/agents/{id}/probe`, then `POST /api/v1/orchestrators` and `POST /api/v1/sessions/{id}/conversation/messages` (or `/send` for a TUI orchestrator); `--worker` uses `POST /api/v1/orchestrators/delegate`. The agent, model and effort (text lines and `--json` fields) come from `GET /api/v1/sessions/{id}`. Exit 0 started, 1 failed or timed out, 2 usage error, 3 waiting on the user, 4 `--wait` ran out while still queued (do not resend), 5 refused by the grant or the token. |
-| `ao task status/wait <task-id>`     | `GET /api/v1/sessions/{id}` and `GET /api/v1/sessions/{id}/conversation` (paged with `beforeSequence`); a sign-in fix comes from `GET /api/v1/agents/auth-plans`. |
+| `ao task status/wait <task-id>`     | `GET /api/v1/sessions/{id}` and `GET /api/v1/sessions/{id}/conversation` (paged with `beforeSequence`), `GET /api/v1/reports?projectId=&sessionId=` and `GET /api/v1/sessions/{id}/background-tasks`; a sign-in fix comes from `GET /api/v1/agents/auth-plans`. |
 | `ao report ...`                     | `POST /api/v1/reports`                         |
 | `ao preview [url]`                  | `POST /api/v1/sessions/{id}/preview`           |
 | `ao preview clear`                  | `DELETE /api/v1/sessions/{id}/preview`         |
@@ -735,6 +740,9 @@ the report. Re-running skips rows that already exist.
 | `ao artifact add <path>...`         | `POST /api/v1/sessions/{id}/artifact-registrations` |
 | `ao artifact ls <session>`          | `GET /api/v1/sessions/{id}`; lists its `artifactFiles` |
 | `ao artifact get <session> <path>`  | `GET /api/v1/sessions/{id}/artifact-files/{path}?source=1`; saves the file under its own name in the current folder (refused if that file exists), `-o FILE` elsewhere, `-o -` to standard output. Up to 64 MiB. |
+| `ao artifact share [<session>] <path>` | `POST /api/v1/sessions/{id}/artifact-snapshots` (copy, part hashes, uploads), then Orchestrator Cloud's `/me/artifact-shares` upload and finalize routes with the `ao login` sign-in, always with access `restricted` and `privateOnly`, then `POST .../artifact-snapshots/{snapshotId}/share-record`. With `--host cloud`, `POST /orgs/{org}/sessions/{id}/artifacts/share` and `PUT /api/v1/share-links` on this machine. Refused (exit `5`) when the file's link is public or shared with someone. Inside a session, only that session. |
+| `ao artifact unshare [<session>] <path>` | `DELETE /me/artifact-shares/{shareId}` on Orchestrator Cloud, then `DELETE /api/v1/share-links/{shareId}` |
+| `ao artifact shares [<session>]`    | `GET /api/v1/share-links`, then Orchestrator Cloud's `GET /me/artifact-shares` and each link's grants |
 | `ao render <file.html>`             | `POST /api/v1/sessions/{id}/renders` (`/renders/check` validates first) |
 | `ao pane ls/split/run/read/send/close/interrupt/remove/ungroup/focus` | `/api/v1/sessions/{id}/panes`, `/panes/input`, `/panes/output` |
 | `ao cloud advise [--workers N]`     | `GET /api/v1/desktop/cloud-suggestions/sessions/{id}/advice`; needs the session capability |

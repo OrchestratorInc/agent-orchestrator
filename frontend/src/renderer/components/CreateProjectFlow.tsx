@@ -1484,6 +1484,7 @@ function CloudProjectCard({
 	const [selectedRepoId, setSelectedRepoId] = useState("");
 	const github = useCloudGitHubAppConnection(onAuthRequired);
 	const { appConnected, appRepositoriesReady, noRepositoriesShared, busy: githubOAuthBusy } = github;
+	const showGitHubConnectCard = !appConnected || noRepositoriesShared || github.authorizationBlocksPicker;
 	const githubAppRepos = github.repositories;
 	const connectGitHub = github.connect;
 	const selectedRepo = githubAppRepos.data?.find((repo) => repo.githubRepositoryId === selectedRepoId);
@@ -1660,7 +1661,7 @@ function CloudProjectCard({
 						{t("createProject.cloudMainRepository", { defaultValue: "Main repository" })}
 					</Label>
 
-					{!appConnected || noRepositoriesShared ? (
+					{showGitHubConnectCard ? (
 						<CloudGitHubConnectCard connection={github} disabled={isCreating} />
 					) : (
 						<SearchablePicker
@@ -1675,7 +1676,9 @@ function CloudProjectCard({
 							options={(githubAppRepos.data ?? []).map((repo) => ({ value: repo.githubRepositoryId, label: repo.fullName, private: repo.isPrivate }))}
 							onChange={selectMainRepo}
 							action={{
-								label: t("createProject.connectMoreRepositories", { defaultValue: "Connect more repositories" }),
+								label: github.authorizationRequired
+									? t("createProject.authorizeGitHub", { defaultValue: "Authorize GitHub" })
+									: t("createProject.connectMoreRepositories", { defaultValue: "Connect more repositories" }),
 								disabled: isCreating || githubOAuthBusy,
 								onSelect: () => void connectGitHub(),
 							}}
@@ -1699,12 +1702,14 @@ function CloudProjectCard({
 								disabled={isCreating || githubOAuthBusy}
 								onClick={() => void connectGitHub()}
 							>
-								{t("createProject.reconnectGitHub", { defaultValue: "Reconnect GitHub" })}
+								{github.authorizationRequired
+									? t("createProject.authorizeGitHub", { defaultValue: "Authorize GitHub" })
+									: t("createProject.reconnectGitHub", { defaultValue: "Reconnect GitHub" })}
 							</Button>
 						) : null}
 					</div>
 
-					<CloudGitHubConnectionStatus connection={github} />
+					<CloudGitHubConnectionStatus connection={github} cardShown={showGitHubConnectCard} />
 
 					{/* More repositories every session clones beside the main one. */}
 					{selectedRepo !== undefined ? (
@@ -2214,7 +2219,7 @@ function ProjectImportDialog({
 						</p>
 					) : null}
 					{validation.warning ? (
-						<div className="border-l-2 border-amber-500/60 pl-3 text-label leading-5 text-muted-foreground">
+						<div className="border-l-2 border-caution/60 pl-3 text-label leading-5 text-muted-foreground">
 							{validation.warning}
 						</div>
 					) : null}
@@ -2413,7 +2418,7 @@ function ProjectImportDialog({
 											return (
 											<div key={`${event.repoPath}:${event.action}`} className="space-y-1">
 											<div className="flex items-center gap-2 text-label">
-												{event.state === "success" ? <CheckCircle2 className="size-icon-sm text-emerald-500" aria-hidden="true" /> : event.state === "error" ? <XCircle className="size-icon-sm text-destructive" aria-hidden="true" /> : <CircleDashed className={cn("size-icon-sm", event.state === "running" ? "animate-spin text-primary" : "text-muted-foreground")} aria-hidden="true" />}
+												{event.state === "success" ? <CheckCircle2 className="size-icon-sm text-success" aria-hidden="true" /> : event.state === "error" ? <XCircle className="size-icon-sm text-destructive" aria-hidden="true" /> : <CircleDashed className={cn("size-icon-sm", event.state === "running" ? "animate-spin text-primary" : "text-muted-foreground")} aria-hidden="true" />}
 												<span className="min-w-0 flex-1 truncate">{displayImportPath(event.repoPath)} · {gitActionLabel(event.action)}</span>
 												<span className="text-muted-foreground">{event.state === "success" ? t("createProject.projectSetupComplete", { defaultValue: "Done" }) : event.state === "error" ? t("createProject.projectSetupError", { defaultValue: "Needs attention" }) : event.state === "running" ? t("createProject.projectSetupInProgress", { defaultValue: "In progress" }) : t("createProject.projectSetupQueued", { defaultValue: "Queued" })}</span>
 											</div>
@@ -2638,7 +2643,7 @@ function ImportRepoRow({ excluded = false, failed = false, onSetup, repo, setupE
 			</div>
 			<div className="min-w-0 flex-1 truncate text-control font-semibold text-[var(--color-text-import-title)]">{repo.name}</div>
 			<div className="flex max-w-[220px] shrink-0 items-center gap-1 truncate text-right text-caption text-[var(--color-text-import-muted)]">
-				{needsSetup ? onSetup ? <Pressable aria-expanded={setupExpanded} className="rounded-sm border border-orange-400/40 bg-orange-500/15 px-2 py-0.5 text-orange-300 hover:bg-orange-500/25" onClick={onSetup}>{setupExpanded ? "Hide setup" : `${workspaceSetupLabel(repo)} · Set up`}</Pressable> : <span className="rounded-sm border border-orange-400/40 bg-orange-500/15 px-2 py-0.5 text-orange-300">{excluded ? t("createProject.repoNotIncluded", { reason: workspaceSetupLabel(repo) }) : t("createProject.setupRequired")}</span> : repositoryUrl ? <><GitBranch className="size-icon-sm shrink-0" aria-hidden="true" /><AppLink className="truncate underline decoration-border underline-offset-2 hover:text-foreground" href={repositoryUrl} rel="noreferrer" target="_blank">{repo.branch}</AppLink></> : <><span className={cn("truncate", isPlainFolder && "rounded-sm bg-orange-500/15 px-2 py-0.5 text-orange-300")}>{isPlainFolder ? "Needs git init" : failed ? (repo.reason ?? t("createProject.repoCannotImport")) : repo.branch}</span></>}
+				{needsSetup ? onSetup ? <Pressable aria-expanded={setupExpanded} className="rounded-sm border border-warning/40 bg-warning/15 px-2 py-0.5 text-warning hover:bg-warning/25" onClick={onSetup}>{setupExpanded ? "Hide setup" : `${workspaceSetupLabel(repo)} · Set up`}</Pressable> : <span className="rounded-sm border border-warning/40 bg-warning/15 px-2 py-0.5 text-warning">{excluded ? t("createProject.repoNotIncluded", { reason: workspaceSetupLabel(repo) }) : t("createProject.setupRequired")}</span> : repositoryUrl ? <><GitBranch className="size-icon-sm shrink-0" aria-hidden="true" /><AppLink className="truncate underline decoration-border underline-offset-2 hover:text-foreground" href={repositoryUrl} rel="noreferrer" target="_blank">{repo.branch}</AppLink></> : <><span className={cn("truncate", isPlainFolder && "rounded-sm bg-warning/15 px-2 py-0.5 text-warning")}>{isPlainFolder ? "Needs git init" : failed ? (repo.reason ?? t("createProject.repoCannotImport")) : repo.branch}</span></>}
 			</div>
 		</div>
 	);

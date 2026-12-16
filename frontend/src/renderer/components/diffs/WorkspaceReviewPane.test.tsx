@@ -333,7 +333,9 @@ describe("WorkspaceReviewPane", () => {
 		const onOpenFile = vi.fn();
 		const data = workspace([{ path: "shot.png", status: "added", additions: 0, deletions: 0, size: 128, binary: true }]);
 		renderWithQuery(<WorkspaceReviewPane annotation={annotation()} target={reviewTarget(data)} onOpenFile={onOpenFile} filter="" sessionId="sess-1" split={false} />);
-		expect(screen.getByRole("button", { name: "Collapse shot.png" })).toContainElement(screen.getByText("A"));
+		// Status sits in the same stats column as on text cards; a binary file has no line counts to show.
+		expect(screen.getByRole("button", { name: "Collapse shot.png" }).parentElement).toContainElement(screen.getByText("A"));
+		expect(screen.getByText("+0").closest(".invisible")).not.toBeNull();
 		const open = screen.getByRole("button", { name: "Open full file" });
 		expect(open.querySelector("svg")).not.toBeNull();
 		expect(open).toHaveClass("border-0");
