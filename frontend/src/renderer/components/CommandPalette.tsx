@@ -1,3 +1,4 @@
+import { formatTimeCompact, formatTimeTerse } from "../lib/format-time";
 import { uiUsage, useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { apiErrorException } from "../lib/api-error-exception";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -793,8 +794,10 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			];
 			return buildChatSearchCommands(hits, t, (hit) => {
 				const workspace = findChatWorkspace(hit.sessionId);
+				const session = workspace?.sessions.find((session) => session.id === hit.sessionId);
 				return {
-					title: workspace?.sessions.find((session) => session.id === hit.sessionId)?.title,
+					title: session?.title,
+					session,
 					// The project is named only when it is not the one on screen.
 					place: workspace && workspace.id !== currentProjectId ? workspace.name : undefined,
 				};
@@ -813,7 +816,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	// typed. Read only while the palette is open on its root list; closed, the
 	// palette neither reads them nor re-renders on their updates.
 	const artifactsShown = isOpen && view.mode === "root";
-	const { groups: artifactGroups, hostLabels: artifactHostLabels } = useAllArtifacts({ enabled: artifactsShown });
+	const { groups: artifactGroups, hostLabels: artifactHostLabels, remote: remoteWorkspaceQuery } = useAllArtifacts({ enabled: artifactsShown });
 	// The opens are read again each time the palette opens.
 	const openedArtifacts = useMemo(() => (artifactsShown ? readOpenedArtifacts() : NO_OPENED_ARTIFACTS), [artifactsShown]);
 	const searchingArtifacts = artifactsShown && query.trim() !== "";
@@ -830,9 +833,9 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	}, [searchingArtifacts, query, rankedArtifacts, artifactHostLabels]);
 	const sessionSearchItems = useMemo(() => {
 		if (!sessionSearchSettled) return [];
-		const items = buildSessionSearchCommands(sessionSearchHits, query.trim(), t);
+		const items = buildSessionSearchCommands(sessionSearchHits, query.trim(), t, [...workspaces, ...remoteWorkspaceQuery.data]);
 		return sessionRowsStale ? items.map((item) => ({ ...item, disabled: true })) : items;
-	}, [sessionSearchHits, query, sessionSearchSettled, sessionRowsStale, t]);
+	}, [sessionSearchHits, query, sessionSearchSettled, sessionRowsStale, t, workspaces, remoteWorkspaceQuery.data]);
 
 	const groups = useMemo(() => {
 		if (view.mode === "session-actions") {
@@ -1816,6 +1819,15 @@ function PaletteRow({
 				</span>
 				{item.snippet ? <HighlightedSnippet snippet={item.snippet} /> : null}
 			</span>
+			{item.lastInteractionAt ? (
+				<time
+					className="shrink-0 whitespace-nowrap text-caption tabular-nums text-passive"
+					dateTime={item.lastInteractionAt}
+					title={t("shell.lastMessageAt", { time: formatTimeCompact(item.lastInteractionAt) })}
+				>
+					{formatTimeTerse(item.lastInteractionAt)}
+				</time>
+			) : null}
 			{pending ? (
 				<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
 			) : item.disabled && item.disabledReason ? (
