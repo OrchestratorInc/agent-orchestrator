@@ -5021,8 +5021,10 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 /* There the user's bubble takes the theme's own colour, so the two sides read
    apart. It follows light theme's neutral fill, which is as specific, to win over it. A queued
    one keeps its dashed outline. */
+/* A message sent while the agent worked is drawn by its own bubble, the last selector. */
 :root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]),
-:root [data-orchestrator-v2-intro] .cursor-chat-human-message:not([data-queued]) {
+:root [data-orchestrator-v2-intro] .cursor-chat-human-message:not([data-queued]),
+:root [data-bubble-turn] [data-chat-focus-bubble].bg-raised {
 	background: var(--color-chat-user-bubble);
 	border-color: transparent;
 	color: var(--color-chat-user-bubble-foreground);
