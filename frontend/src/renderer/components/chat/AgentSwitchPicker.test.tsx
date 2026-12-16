@@ -820,9 +820,12 @@ describe("AgentModelPicker", () => {
 	it("shows the models an Antigravity plan lacks with what they need, and never picks one", async () => {
 		cloudModels.mockResolvedValue({
 			source: "worker", cliVersion: "1.5.23",
-			models: [{ id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true }],
-			unavailableModels: ["High", "Low"].map((level) => ({
-				id: `gemini-4-neon-${level.toLowerCase()}`, displayName: `Gemini 4 Neon (${level})`, default: false, description: "Needs Google AI Pro or Ultra",
+			models: [
+				{ id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true },
+				{ id: "gemini-4-carbon-low", displayName: "Gemini 4 Carbon (Low)", default: false },
+			],
+			unavailableModels: ["Neon (High)", "Neon (Low)", "Carbon (High)"].map((name) => ({
+				id: `gemini-4-${name.toLowerCase().replace(/[()]/g, "").replace(" ", "-")}`, displayName: `Gemini 4 ${name}`, default: false, description: "Needs Google AI Pro or Ultra",
 			})),
 		});
 		const onPendingChange = vi.fn();
@@ -841,7 +844,8 @@ describe("AgentModelPicker", () => {
 		expect(locked).toHaveAttribute("aria-disabled", "true");
 		fireEvent.click(locked);
 		expect(onPendingChange).not.toHaveBeenCalled();
-		expect(screen.getByRole("menuitemradio", { name: /Gemini 4 Hydrogen/ })).not.toHaveAttribute("aria-disabled");
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /Gemini 4 Carbon/ }));
+		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "agy", model: "gemini-4-carbon-low" }));
 	});
 
 	it("opens the Cloud harness settings from a Cloud task's gear, as a new chat in a Cloud project names no view", async () => {

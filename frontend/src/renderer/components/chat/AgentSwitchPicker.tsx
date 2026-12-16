@@ -204,13 +204,15 @@ function variantSource(
 	onPick: ((variant: ModelVariant, label: string) => void) | undefined,
 	t: TFunction,
 ): PickerSource {
-	const families = collapseModelVariants(models);
+	const listed = collapseModelVariants(models);
+	const offered = new Map(collapseModelVariants(models.filter((model) => !model.unavailableReason)).map((entry) => [entry.id, entry]));
+	const families = listed.map((entry) => offered.get(entry.id) ?? entry);
 	// Families drop each variant's availability, so the variants that cannot run now are kept apart.
 	const reasons = new Map(models.flatMap((model) => (model.unavailableReason ? [[model.id, model.unavailableReason] as const] : [])));
 	const unavailable = (id: string) => reasons.has(id);
 	const familyReason = (entry: (typeof families)[number]) => entry.variants.every((candidate) => unavailable(candidate.id)) ? reasons.get(entry.defaultVariant.id) : undefined;
-	const selected = findModelVariant(families, selectedId);
-	const family = selected?.family;
+	const selected = findModelVariant(listed, selectedId);
+	const family = families.find((entry) => entry.id === selected?.family.id);
 	const variant = selected?.variant;
 	const choose = onPick && family
 		? (want: Partial<ModelVariant>) => onPick(pickModelVariant(family, { ...variant, ...want }), family.label)
