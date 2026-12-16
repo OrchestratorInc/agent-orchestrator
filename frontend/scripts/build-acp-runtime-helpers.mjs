@@ -467,12 +467,16 @@ export function patchClaudePermissionFallback(modePath, adapterPath) {
 	const original = 'return { mode: available("auto") ? "auto" : "default", builtInDefault: true };';
 	const resolve = "export function resolveInitialPermissionMode(sources, logger, availability) {";
 	const fork = "permissionMode: sourcePermissionMode,";
-	if (source.split(original).length !== 2 || source.split(resolve).length !== 2 || adapter.split(fork).length !== 2) {
+	const fallback = 'export const AUTO_MODE_FALLBACK = "acceptEdits";';
+	const reason = "the selected model does not support Auto mode; using Accept edits instead.";
+	if ([original, resolve, fallback, reason].some(marker => source.split(marker).length !== 2) || adapter.split(fork).length !== 2) {
 		throw new Error("claude-agent-acp no longer matches AO's permission fallback patch");
 	}
 	writeFileSync(modePath, source
 		.replace(resolve, resolve + "\n    sources = { ...sources, resumed: undefined };")
-		.replace(original, 'return { mode: "default", builtInDefault: true };'));
+		.replace(original, 'return { mode: "default", builtInDefault: true };')
+		.replace(fallback, 'export const AUTO_MODE_FALLBACK = "default";')
+		.replace(reason, "the selected model does not support Auto mode; using Manual instead."));
 	writeFileSync(adapterPath, adapter.replace(fork, "permissionMode: undefined,"));
 }
 

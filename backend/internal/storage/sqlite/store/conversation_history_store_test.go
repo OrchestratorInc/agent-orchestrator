@@ -2193,6 +2193,9 @@ func TestSettleOrphanedTurnsFailsTurnlessCompaction(t *testing.T) {
 	if states["cycle-compaction"] != domain.ActivityStatusFailed {
 		t.Errorf("turn-less compaction = %q, want failed", states["cycle-compaction"])
 	}
+	if row := activitiesByID(t, s, conversation)["cycle-compaction"]; string(row.Detail) != `{"event":"compaction","error":"No result reported"}` {
+		t.Fatalf("unreported compaction detail = %s", row.Detail)
+	}
 	// Other turn-less rows settle by their own updates, as before.
 	if states["cycle-tool"] != domain.ActivityStatusRunning {
 		t.Errorf("turn-less tool = %q, want running", states["cycle-tool"])

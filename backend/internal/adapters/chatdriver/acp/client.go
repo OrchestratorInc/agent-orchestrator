@@ -665,7 +665,7 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 	switch method {
 	case acpsdk.ClientMethodSessionUpdate:
 		if bytes.Contains(params, []byte("compaction_")) {
-			if handled, compactErr := c.handleCompactionUpdate(params); handled {
+			if handled, compactErr := c.handleCompactionUpdate(context.Background(), params); handled {
 				err = compactErr
 				break
 			}
@@ -715,7 +715,7 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 	return true
 }
 
-func (c *conversation) handleCompactionUpdate(params json.RawMessage) (bool, error) {
+func (c *conversation) handleCompactionUpdate(ctx context.Context, params json.RawMessage) (bool, error) {
 	var notification struct {
 		SessionID acpsdk.SessionId `json:"sessionId"`
 		Meta      map[string]any   `json:"_meta"`
@@ -770,7 +770,7 @@ func (c *conversation) handleCompactionUpdate(params json.RawMessage) (bool, err
 		return true, nil
 	}
 	facts := nestedMap(nestedMap(nestedMap(update.Meta, "jetbrains"), "air"), "contextCompaction")
-	return true, c.SessionUpdate(context.Background(), acpsdk.SessionNotification{
+	return true, c.SessionUpdate(ctx, acpsdk.SessionNotification{
 		SessionId: notification.SessionID,
 		Meta:      notification.Meta,
 		Update: acpsdk.SessionUpdate{SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{

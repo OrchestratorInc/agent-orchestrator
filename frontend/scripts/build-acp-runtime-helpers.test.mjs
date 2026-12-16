@@ -691,7 +691,9 @@ describe("patchClaudeHibernationCheck", () => {
 });
 
 describe("patchClaudePermissionFallback", () => {
-	const source = `export function resolveInitialPermissionMode(sources, logger, availability) {
+	const source = `export const AUTO_MODE_FALLBACK = "acceptEdits";
+const AUTO_MODE_FALLBACK_REASON = "the selected model does not support Auto mode; using Accept edits instead.";
+export function resolveInitialPermissionMode(sources, logger, availability) {
     const { allowBypass } = availability;
     const available = (mode) => buildAvailableModes(availability).some((entry) => entry.id === mode);
     if (sources.explicit !== undefined) {
@@ -726,10 +728,12 @@ describe("patchClaudePermissionFallback", () => {
 		writeFileSync(adapter, "permissionMode: sourcePermissionMode,");
 		patchClaudePermissionFallback(path, adapter);
 		expect(readFileSync(adapter, "utf8")).toBe("permissionMode: undefined,");
-		const resolve = new Function("resolvePermissionMode", "buildAvailableModes", readFileSync(path, "utf8").replace("export ", "") + "\nreturn resolveInitialPermissionMode;")(
+		const { resolve, fallback, reason } = new Function("resolvePermissionMode", "buildAvailableModes", readFileSync(path, "utf8").replaceAll("export ", "") + "\nreturn { resolve: resolveInitialPermissionMode, fallback: AUTO_MODE_FALLBACK, reason: AUTO_MODE_FALLBACK_REASON };")(
 			value => value,
 			() => ["default", "auto", "acceptEdits", "plan", "bypassPermissions"].map(id => ({ id })),
 		);
+		expect(fallback).toBe("default");
+		expect(reason).toBe("the selected model does not support Auto mode; using Manual instead.");
 		const mode = sources => resolve(sources, console, { allowBypass: true, allowAuto: true }).mode;
 		expect(mode({})).toBe("default");
 		for (const configured of ["default", "auto", "acceptEdits", "plan", "bypassPermissions"]) {
@@ -746,7 +750,7 @@ describe("patchClaudePermissionFallback", () => {
 		const path = join(temporaryDirectory(), "session-mode.js");
 		const adapter = join(dirname(path), "acp-agent.js");
 		writeFileSync(adapter, "permissionMode: sourcePermissionMode,");
-		for (const changed of ["", source + source, source.replace('available("auto")', 'available("default")')]) {
+		for (const changed of ["", source + source, source.replace('available("auto")', 'available("default")'), source.replace('AUTO_MODE_FALLBACK = "acceptEdits"', 'AUTO_MODE_FALLBACK = "default"'), source.replace("using Accept edits instead.", "using Manual instead.")]) {
 			writeFileSync(path, changed);
 			expect(() => patchClaudePermissionFallback(path, adapter)).toThrow("permission fallback patch");
 			expect(readFileSync(path, "utf8")).toBe(changed);

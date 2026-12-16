@@ -86,6 +86,14 @@ func TestSettleStrandedActivitiesMatchesTurnSettlement(t *testing.T) {
 		t.Fatalf("upsert handed-off row: %v", err)
 	}
 	turns := turnStates(t, s, conversation)
+	for _, status := range []domain.ActivityStatus{domain.ActivityStatusRunning, domain.ActivityStatusCompleted} {
+		if err := s.UpsertActivity(ctx, conversation, "", domain.ConversationActivity{
+			ID: "idle-" + string(status), Kind: domain.ActivityKindSystem, Status: status,
+			ProviderItemID: "idle-" + string(status), Detail: []byte(`{"event":"compaction","tokensBefore":200000}`),
+		}, later); err != nil {
+			t.Fatal(err)
+		}
+	}
 	before := activitiesByID(t, s, conversation)
 
 	if err := s.SettleStrandedActivities(ctx, conversation, later.Add(time.Minute)); err != nil {
@@ -93,6 +101,12 @@ func TestSettleStrandedActivitiesMatchesTurnSettlement(t *testing.T) {
 	}
 
 	after := activitiesByID(t, s, conversation)
+	if row := after["idle-running"]; row.Status != domain.ActivityStatusFailed || string(row.Detail) != `{"event":"compaction","tokensBefore":200000,"error":"No result reported"}` {
+		t.Fatalf("unreported idle compaction = %+v, want failed with unknown outcome", row)
+	}
+	if row := after["idle-completed"]; row.Status != domain.ActivityStatusCompleted || row.Revision != before[row.ID].Revision {
+		t.Fatalf("completed idle compaction changed: %+v", row)
+	}
 	status := func(id string) domain.ActivityStatus {
 		t.Helper()
 		// Read the row itself: the snapshot leaves out a cancelled turn's items.
