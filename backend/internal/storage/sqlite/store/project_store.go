@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"time"
@@ -363,11 +365,17 @@ func projectRowFromGen(p gen.Project) domain.ProjectRecord {
 		OrchestratorID:   p.OrchestratorID,
 		IdentityRevision: p.IdentityRevision,
 		Config:           unmarshalProjectConfig(p.Config),
+		ConfigRevision:   projectConfigRevision(p.Config),
 	}
 	if p.ArchivedAt.Valid {
 		r.ArchivedAt = p.ArchivedAt.Time
 	}
 	return r
+}
+
+func projectConfigRevision(raw sql.NullString) string {
+	sum := sha256.Sum256([]byte(raw.String))
+	return hex.EncodeToString(sum[:8])
 }
 
 // marshalProjectConfig encodes the typed per-project config into the nullable
@@ -645,6 +653,11 @@ func (s *Store) UpdateWorkspaceRepoSetup(ctx context.Context, projectID, name st
 // and root ownership are left alone, so a config save cannot undo a move onto
 // an owned root.
 func (s *Store) ReplaceProjectConfig(ctx context.Context, id string, config domain.ProjectConfig) (bool, error) {
+	return s.ReplaceProjectConfigAt(ctx, id, "", config)
+}
+
+// ReplaceProjectConfigAt replaces the config only while it is still at baseRevision; "" skips the check.
+func (s *Store) ReplaceProjectConfigAt(ctx context.Context, id, baseRevision string, config domain.ProjectConfig) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var updated bool
@@ -655,6 +668,9 @@ func (s *Store) ReplaceProjectConfig(ctx context.Context, id string, config doma
 		}
 		if err != nil {
 			return err
+		}
+		if baseRevision != "" && projectConfigRevision(row.Config) != baseRevision {
+			return domain.ErrProjectConfigChanged
 		}
 		stored, err := unmarshalProjectConfigStrict(row.Config)
 		if err != nil {

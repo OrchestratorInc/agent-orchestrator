@@ -349,7 +349,8 @@ func promptSuggestionContext(messages []domain.ConversationMessage, activities [
 			continue
 		}
 		text := strings.TrimSpace(message.Text)
-		if utf8.RuneCountInString(text) > 2048 {
+		// The latest message stays whole: cutting it hides part of the answer the suggestion responds to.
+		if len(recent) > 0 && utf8.RuneCountInString(text) > 2048 {
 			runes := []rune(text)
 			if message.Role == domain.MessageRoleAssistant {
 				text = "…" + string(runes[len(runes)-2048:])

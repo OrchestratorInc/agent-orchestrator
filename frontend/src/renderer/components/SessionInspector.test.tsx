@@ -2069,6 +2069,118 @@ describe("SessionInspector PR section", () => {
     expect(pane.getByRole("tab", { name: /^Comments/ })).toHaveAttribute("aria-selected", "true");
   });
 
+  describe("focus on an explicit open", () => {
+    function Opening({ tabSession, url, variant }: { tabSession: WorkspaceSession; url: string; variant?: "sidebar" }) {
+      const [key, setKey] = useState<number | undefined>(undefined);
+      return (
+        <>
+          <button onClick={() => setKey((key ?? 0) + 1)} type="button">Open PR</button>
+          <button type="button">Elsewhere</button>
+          <PRTabPane request={key === undefined ? undefined : { section: "summary", key }} session={tabSession} url={url} variant={variant} />
+        </>
+      );
+    }
+    const serveSummaries = (prs: () => Promise<SessionPRSummary[]>) => {
+      const respond = commonGetsResponder();
+      getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/pr"
+        ? { data: { prs: await prs(), linkedPrs: [] } }
+        : respond(path));
+    };
+
+    it("focuses a loaded PR's scroll area, so Page Down scrolls it", async () => {
+      const summary = conversationPR();
+      serveSummaries(async () => [summary]);
+      renderWithQuery(<Opening tabSession={session([pr(7, "open", { url: summary.url })])} url={summary.url} />, undefined, (client) => seedPRSummaries(client, [summary]));
+      const scroll = await screen.findByTestId("pr-tab-scroll");
+      const link = screen.getByRole("button", { name: "Open PR" });
+      link.focus();
+      await userEvent.keyboard("{Enter}");
+      await waitFor(() => expect(scroll).toHaveFocus());
+    });
+
+    it("keeps navigation focused on session return and focuses the PR on a fresh open", async () => {
+      const summary = conversationPR();
+      serveSummaries(async () => [summary]);
+      const tabSession = session([pr(7, "open", { url: summary.url })]);
+      function Sessions() {
+        const [visible, setVisible] = useState(true);
+        const [request, setRequest] = useState({ section: "comments" as const, key: 1 });
+        return (
+          <>
+            <button type="button" onClick={() => setVisible(!visible)}>Switch session</button>
+            <button type="button" onClick={() => setRequest({ ...request, key: request.key + 1 })}>Open again</button>
+            {visible && <PRTabPane request={request} session={tabSession} url={summary.url} />}
+          </>
+        );
+      }
+      renderWithQuery(<Sessions />, undefined, (client) => seedPRSummaries(client, [summary]));
+      await waitFor(() => expect(screen.getByTestId("pr-tab-scroll")).toHaveFocus());
+      const navigation = screen.getByRole("button", { name: "Switch session" });
+      await userEvent.click(navigation);
+      await userEvent.click(navigation);
+      const scroll = await screen.findByTestId("pr-tab-scroll");
+      await new Promise(requestAnimationFrame);
+      expect(navigation).toHaveFocus();
+      expect(screen.getByRole("tab", { name: /comments/i })).toHaveAttribute("aria-selected", "true");
+      await userEvent.click(screen.getByRole("button", { name: "Open again" }));
+      await waitFor(() => expect(scroll).toHaveFocus());
+    });
+
+    it("hands focus to the scroll area once a PR still loading arrives", async () => {
+      const summary = conversationPR();
+      let arrive!: (prs: SessionPRSummary[]) => void;
+      const arrived = new Promise<SessionPRSummary[]>((resolve) => { arrive = resolve; });
+      serveSummaries(() => arrived);
+      renderWithQuery(<Opening tabSession={session([])} url={summary.url} />);
+      await userEvent.click(screen.getByRole("button", { name: "Open PR" }));
+      expect(screen.getByText("Loading pull request…")).toBeInTheDocument();
+      await act(async () => { arrive([summary]); });
+      const scroll = await screen.findByTestId("pr-tab-scroll");
+      await waitFor(() => expect(scroll).toHaveFocus());
+    });
+
+    it("keeps focus the user moved elsewhere before the PR arrived", async () => {
+      const summary = conversationPR();
+      let arrive!: (prs: SessionPRSummary[]) => void;
+      const arrived = new Promise<SessionPRSummary[]>((resolve) => { arrive = resolve; });
+      serveSummaries(() => arrived);
+      renderWithQuery(<Opening tabSession={session([])} url={summary.url} />);
+      await userEvent.click(screen.getByRole("button", { name: "Open PR" }));
+      const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+      elsewhere.focus();
+      await act(async () => { arrive([summary]); });
+      await screen.findByTestId("pr-tab-scroll");
+      await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+      expect(elsewhere).toHaveFocus();
+    });
+
+    it("leaves focus alone on a background refresh", async () => {
+      const summary = conversationPR();
+      serveSummaries(async () => [summary]);
+      const { queryClient } = renderWithQuery(<Opening tabSession={session([pr(7, "open", { url: summary.url })])} url={summary.url} />, undefined, (client) => seedPRSummaries(client, [summary]));
+      const scroll = await screen.findByTestId("pr-tab-scroll");
+      await userEvent.click(screen.getByRole("button", { name: "Open PR" }));
+      await waitFor(() => expect(scroll).toHaveFocus());
+      const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+      elsewhere.focus();
+      await act(async () => { seedPRSummaries(queryClient, [{ ...summary, title: "Refreshed title" }]); });
+      expect(await screen.findByText("Refreshed title")).toBeInTheDocument();
+      await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+      expect(elsewhere).toHaveFocus();
+    });
+
+    it("leaves focus where it is when the PR shows in the right sidebar", async () => {
+      const summary = conversationPR();
+      serveSummaries(async () => [summary]);
+      renderWithQuery(<Opening tabSession={session([pr(7, "open", { url: summary.url })])} url={summary.url} variant="sidebar" />, undefined, (client) => seedPRSummaries(client, [summary]));
+      await screen.findByTestId("pr-tab-scroll");
+      const link = screen.getByRole("button", { name: "Open PR" });
+      await userEvent.click(link);
+      await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+      expect(link).toHaveFocus();
+    });
+  });
+
   it("keeps a half-written comment while the description is on screen", async () => {
     servePRTab(conversationPR(), { request: { section: "comments", key: 1 } });
     const pane = within(await screen.findByTestId("pr-tab-pane"));
@@ -7652,32 +7764,42 @@ describe("SessionInspector branch summary", () => {
     expect(await screen.findByRole("button", { name: "Create PR" })).toBeInTheDocument();
   });
 
-  it("shows how far behind the base the branch is and flags conflicts", async () => {
+  // Without a conflicting PR to name them, conflicts are a note on the commits row; being behind gets no row of its own.
+  it("notes conflicts with the base on the commits row, with no behind row", async () => {
     mockGitState({ committed: [changedFile("src/a.ts", 5, 0)] });
     renderWithQuery(<SessionInspector session={session([], { branchState: { ...pushed(2), base: "main", behind: 3, conflicts: true } })} />);
 
-    expect(await branch().findByText("3 commits behind main")).toBeInTheDocument();
-    expect(branch().getByText("conflicts")).toBeInTheDocument();
+    expect(await branch().findByText("2 commits")).toBeInTheDocument();
+    expect(branch().getByText("conflicts with main")).toBeInTheDocument();
+    expect(branch().queryByText("pushed")).not.toBeInTheDocument();
+    expect(screen.queryByText(/behind main/)).not.toBeInTheDocument();
   });
 
-  it("offers to update a clean, pushed branch from its base once the base moves", async () => {
+  it("keeps an unpushed warning beside the conflicts note", async () => {
+    mockGitState({ committed: [changedFile("src/a.ts", 5, 0)] });
+    renderWithQuery(<SessionInspector session={session([], { branchState: { ...pushed(2), unpushed: 1, base: "main", behind: 3, conflicts: true } })} />);
+
+    expect(await branch().findByText("conflicts with main · 1 not pushed")).toBeInTheDocument();
+  });
+
+  // Behind blocks no merge here and the base moves constantly, so it is not a reason to act.
+  it("offers no update while the branch is only behind its base", async () => {
     mockGitState({
       committed: [changedFile("src/a.ts", 5, 0)],
-      // A review still required keeps merge off the button, so the update leads.
+      // A review still required keeps merge off the button, so an update would lead if one were offered.
       prs: [branchPR("open", { review: { decision: "review_required", hasUnresolvedHumanComments: false, unresolvedBy: [] } })],
     });
     renderWithQuery(<SessionInspector session={session([pr(7, "open")], { branchState: { ...pushed(2), base: "main", behind: 3 } })} />);
 
-    await userEvent.click(await screen.findByRole("button", { name: "Update from main" }));
-
-    await waitFor(() => expect(sendCalls()).toHaveLength(1));
-    const message = sendCalls()[0][1].body.message;
-    expect(message).toContain("Bring this branch up to date with `main` the way this repository does it");
-    expect(message).toContain("push this branch to update PR #7");
-    expect(await screen.findByRole("button", { name: "Updating from main…" })).toBeDisabled();
+    const card = within(await screen.findByTestId("pr-card"));
+    expect(card.queryByRole("button", { name: "Update from main" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/behind main/)).not.toBeInTheDocument();
+    await userEvent.click(card.getByRole("button", { name: "More actions for PR #7" }));
+    expect(await screen.findByRole("menu")).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Update from main" })).not.toBeInTheDocument();
   });
 
-  it("leads with merge when the PR can merge, and keeps the update in the menu", async () => {
+  it("leads with merge when the PR can merge, with no update to offer", async () => {
     const ready = prSummary(7, "open", { sourceBranch: "feat/ns", review: { decision: "approved", hasUnresolvedHumanComments: false, unresolvedBy: [] } });
     mockGitState({ committed: [changedFile("src/a.ts", 5, 0)], prs: [ready] });
     renderWithQuery(
@@ -7687,35 +7809,12 @@ describe("SessionInspector branch summary", () => {
     );
 
     // Being behind main doesn't hold up a merge GitHub allows.
-    expect(await screen.findByText("3 commits behind main")).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Squash and merge: PR #7" })).toBeEnabled();
+    expect(screen.queryByText(/behind main/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Update from main" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "More actions for PR #7" }));
-    expect(await screen.findByRole("menuitem", { name: "Update from main" })).toBeInTheDocument();
-  });
-
-  it("waits for the stack before replacing update with a separate merge button", async () => {
-    const ready = prSummary(7, "open", { provider: "github", sourceBranch: "feat/ns", review: { decision: "approved", hasUnresolvedHumanComments: false, unresolvedBy: [] } });
-    const stackRead = Promise.withResolvers<{ data: unknown }>();
-    mockGitState({ committed: [changedFile("src/a.ts", 5, 0)], prs: [ready] });
-    const respond = getMock.getMockImplementation() ?? commonGetsResponder();
-    getMock.mockImplementation((path: string) => path === "/api/v1/prs/{id}/stack" ? stackRead.promise : respond(path));
-    renderWithQuery(
-      <SessionInspector session={session([pr(7, "open")], { branchState: { ...pushed(2), base: "main", behind: 3 } })} />,
-      undefined,
-      (client) => seedPRSummaries(client, [ready]),
-    );
-
-    const update = await screen.findByRole("button", { name: "Update from main" });
-    expect(update).toBeDisabled();
-    fireEvent.mouseDown(update);
-    await act(async () => stackRead.resolve({ data: {} }));
-    const merge = await screen.findByRole("button", { name: "Squash and merge: PR #7" });
-    expect(merge).toBeEnabled();
-    expect(merge).not.toBe(update);
-    fireEvent.mouseUp(update);
-    expect(postCallsFor("/api/v1/prs/{id}/merge")).toHaveLength(0);
-    expect(postCallsFor("/api/v1/prs/{id}/stack/merge")).toHaveLength(0);
+    expect(await screen.findByRole("menu")).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Update from main" })).not.toBeInTheDocument();
   });
 
   it("asks the agent to resolve conflicts with the base, naming the conflicting files", async () => {
@@ -7729,6 +7828,12 @@ describe("SessionInspector branch summary", () => {
       undefined,
       (client) => seedPRSummaries(client, [conflicting]),
     );
+
+    // The PR's Conflicts row already shows the conflict, so the commits row under it says only where the push stands.
+    expect(await screen.findByTestId("pr-status-fact")).toHaveTextContent("Found");
+    expect(await branch().findByText("2 commits")).toBeInTheDocument();
+    expect(branch().getByText("pushed")).toBeInTheDocument();
+    expect(screen.queryByText("conflicts with main")).not.toBeInTheDocument();
 
     await userEvent.click(await screen.findByRole("button", { name: "Resolve conflicts" }));
 
@@ -7908,13 +8013,14 @@ describe("SessionInspector branch summary", () => {
     }
   });
 
-  it("keeps committing first and puts the update in the menu while work is uncommitted", async () => {
+  it("keeps committing first and puts resolving conflicts in the menu while work is uncommitted", async () => {
     mockGitState({ uncommitted: [changedFile("src/c.ts", 1, 0)], committed: [changedFile("src/a.ts", 5, 0)], prs: [branchPR()] });
-    renderWithQuery(<SessionInspector session={session([pr(7, "open")], { branchState: { ...pushed(2), base: "main", behind: 3 } })} />);
+    renderWithQuery(<SessionInspector session={session([pr(7, "open")], { branchState: { ...pushed(2), base: "main", behind: 3, conflicts: true } })} />);
 
     expect(await screen.findByRole("button", { name: "Commit & push to #7" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "More actions for PR #7" }));
-    expect(await screen.findByRole("menuitem", { name: "Update from main" })).toBeInTheDocument();
+    expect(await screen.findByRole("menuitem", { name: "Resolve conflicts" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Update from main" })).not.toBeInTheDocument();
   });
 
   it("gives the PR card one action button at its foot: the branch's next step first, with the PR's actions in the same menu", async () => {

@@ -635,6 +635,7 @@ type Manager struct {
 	// nil means they do not (see SetVersionRefreshPolicy).
 	versionPolicyMu sync.Mutex
 	versionPolicy   func() VersionRefreshPolicy
+	identity        orchestratorIdentityState
 	// computerUse reports the "Let agents use this computer" setting; nil is off.
 	computerUseMu     sync.Mutex
 	computerUse       func(context.Context) bool
@@ -8024,9 +8025,8 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 			return "", err
 		}
 		cfg.OrchestratorRules = rules
-		if bot := project.Config.Identity; bot != nil && strings.TrimSpace(bot.Objective) != "" {
-			cfg.Objective = bot.Objective
-			cfg.ObjectiveFile = m.writeObjectiveFile(project)
+		if err := m.orchestratorV2Prompt(ctx, &cfg, project, sessionID); err != nil {
+			return "", err
 		}
 	case domain.KindWorker:
 		if projectID != "" {
@@ -8037,6 +8037,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 			if ok {
 				cfg.OrchestratorSessionID = string(orchestratorID)
 			}
+			cfg.V2 = m.orchestratorMode(ctx) == domain.OrchestratorModeV2
 		}
 		parentID, err := m.reportingParent(ctx, sessionID)
 		if err != nil {
@@ -8093,6 +8094,9 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputArtifact {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactOutputPrompt)
+	}
+	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputRoutine {
+		cfg.AdditionalSections = append(cfg.AdditionalSections, routineWorkerPrompt)
 	}
 	cfg.TimeZone = userTimeZone(ctx, m.dataDir)
 	return buildSystemPromptText(cfg), nil
@@ -8361,6 +8365,15 @@ const artifactOutputPrompt = "## Artifact Output\n\n" +
 	"Apply the Session Artifacts criteria even when artifact output is selected. If the human neither requested a file nor needs one to make a decision, skip file creation. For a qualifying output, use the session artifact directory. Default to HTML for visual work and Markdown for documents. " +
 	"Do not commit the artifact deliverable to the git workspace. Do not push or open a PR/MR unless a later direct human instruction or authorized orchestrator scope update explicitly authorizes one in this same session. " +
 	"If a requested file’s contents are unclear, ask the user before writing it."
+
+// routineWorkerPrompt is added for a worker the daemon starts for an orchestrator routine.
+const routineWorkerPrompt = "## Routine Run\n\n" +
+	"You run one scheduled routine for this project's orchestrator. Nobody watches this session: the user does not see it, and it is removed about an hour after your result is delivered. " +
+	"Your workspace is a fresh checkout of the project's repositories on a throwaway branch. " +
+	"Do the routine's task, then run `ao report --done --note \"<result>\"` once: the note is what the orchestrator receives, so put the result itself in it, at most 1000 characters, and say what needs attention first. " +
+	"The orchestrator can read this conversation for more detail until the session is removed. " +
+	"Do not push, open a PR/MR, or change anything outside this checkout unless the routine's task says to. " +
+	"If you need a decision, run `ao report --needs-input --note \"<question>\"` and wait. Approvals you ask for go to the orchestrator, not to the user."
 
 func (m *Manager) cleanupSystemPromptDir(id domain.SessionID) {
 	dir := m.systemPromptDir(id)

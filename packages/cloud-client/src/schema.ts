@@ -4437,6 +4437,11 @@ export interface paths {
         put?: never;
         /** @description Completes a claimed durable command. The worker token epoch, request
          *     status, request expiry, and positive claim attempt are checked.
+         *
+         *     A large result may be sent gzip-compressed with `Content-Encoding:
+         *     gzip`; the size limit applies to the decompressed body. A body that
+         *     is not valid gzip is answered 400, and any other encoding 415, after
+         *     which a worker sends the result uncompressed.
          *      */
         post: operations["completeWorkerTransport"];
         delete?: never;
@@ -7196,9 +7201,14 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+            /** @description Set when this user-scoped connection acts with the caller's GitHub authorization and they no longer have one: its repositories return once they authorize GitHub again, which startGitHubInstallation then offers. Absent otherwise. */
+            userAuthorizationRequired?: boolean;
         };
         GitHubInstallationStart: {
-            /** Format: uri */
+            /**
+             * Format: uri
+             * @description The GitHub page to open: installing the GitHub App, or GitHub's authorization page when one of the caller's connections has userAuthorizationRequired set.
+             */
             installationUrl: string;
             /** Format: date-time */
             expiresAt: string;
@@ -13581,7 +13591,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A short-lived GitHub App installation attempt. */
+            /** @description A short-lived GitHub App installation attempt, or, when one of the caller's connections needs their GitHub authorization again, a short-lived GitHub authorization attempt. */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -19566,7 +19576,10 @@ export interface operations {
     completeWorkerTransport: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `gzip` for a compressed body; absent or `identity` for a plain one. */
+                "Content-Encoding"?: "gzip" | "identity";
+            };
             path: {
                 requestId: components["parameters"]["WorkerRequestId"];
             };
@@ -19592,6 +19605,10 @@ export interface operations {
             403: components["responses"]["WorkerScopeRequired"];
             /** @description The command is no longer claimed or has expired. */
             409: components["responses"]["Error"];
+            /** @description The (decompressed) result is larger than the control plane accepts; the request is failed. */
+            413: components["responses"]["Error"];
+            /** @description The body's Content-Encoding is not gzip or identity (code UNSUPPORTED_CONTENT_ENCODING). */
+            415: components["responses"]["Error"];
         };
     };
     failWorkerTransport: {

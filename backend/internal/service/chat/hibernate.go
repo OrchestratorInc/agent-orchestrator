@@ -219,13 +219,14 @@ type hibernateOptions struct {
 	otherWriter bool
 	// launchChange stops a provider so it starts again with a changed launch
 	// setting, such as Claude in Chrome.
-	launchChange bool
+	launchChange  bool
+	promptRefresh bool
 }
 
 // enabled reports whether this stop applies. A finished subagent's process
 // stops whatever the hibernation setting.
 func (o hibernateOptions) enabled(s *Service, rec domain.SessionRecord) bool {
-	if o.versionRefresh || o.forUpdate || o.otherWriter || o.launchChange || rec.Kind == domain.KindSubagent {
+	if o.versionRefresh || o.forUpdate || o.otherWriter || o.launchChange || o.promptRefresh || rec.Kind == domain.KindSubagent {
 		return true
 	}
 	return s.hibernationEnabled != nil && s.hibernationEnabled()
@@ -235,7 +236,7 @@ func (o hibernateOptions) enabled(s *Service, rec domain.SessionRecord) bool {
 // provider confirms it has no background work.
 func (o hibernateOptions) eligible(s *Service, rec domain.SessionRecord) bool {
 	candidate := rec
-	if (o.forUpdate || o.versionRefresh || o.launchChange) && (candidate.Kind == domain.KindOrchestrator || candidate.Kind == domain.KindBot) {
+	if (o.forUpdate || o.versionRefresh || o.launchChange || o.promptRefresh) && (candidate.Kind == domain.KindOrchestrator || candidate.Kind == domain.KindBot) {
 		// Idle hibernation keeps orchestrators running. An update or a move to
 		// a new release stops them only to start them again, so they go too,
 		// under the same turn, queue and approval checks.

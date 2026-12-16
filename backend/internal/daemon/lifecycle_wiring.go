@@ -99,6 +99,7 @@ func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, ru
 		lifecycle.WithUrgentNudgeGate(urgentNudgeWaitingInputSafe(agents)),
 		lifecycle.WithDataDir(dataDir),
 		lifecycle.WithAgentEvents(agentEvents),
+		lifecycle.WithTurnRecorder(workerTurnRecorder{store: store, logger: logger}),
 	)
 	reaperStart := make(chan struct{})
 	rp := reaper.New(lcm, store, runtime, reaper.Config{Logger: logger, StartAfter: reaperStart})
@@ -269,6 +270,7 @@ func (l *lifecycleStack) Stop() {
 type sessionLifecycle interface {
 	Reconcile(ctx context.Context) error
 	WriteProjectFiles(ctx context.Context, projectID domain.ProjectID) error
+	RefreshReposFiles(ctx context.Context) error
 	SetOwnedRootRepairer(repairer sessionmanager.OwnedRootRepairer)
 	ReconcileStartupSafety(ctx context.Context) error
 	ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAgentTarget) error
@@ -290,6 +292,8 @@ type sessionLifecycle interface {
 	SetVersionTelemetry(sink ports.EventSink)
 	SetVersionRefreshPolicy(policy func() sessionmanager.VersionRefreshPolicy)
 	SetComputerUseEnabled(enabled func(context.Context) bool)
+	SetOrchestratorMode(mode func(context.Context) domain.OrchestratorMode)
+	RefreshOrchestratorPrompts(ctx context.Context, projectID domain.ProjectID) error
 	SetSessionConnectors(servers func(context.Context, sessionmanager.SessionConnectorsInput) []ports.ChatMCPServerConfig)
 	SetComputerUseRemote(target func(context.Context) (hostID, label string))
 	SetComputerUseBinding(bind func(sessionID, target string))
@@ -964,6 +968,10 @@ func (c chatLauncher) SwitchToInstalledRelease(ctx context.Context, id domain.Se
 	return c.svc.SwitchToInstalledRelease(ctx, id, minIdle)
 }
 
+func (c chatLauncher) RestartForNewPrompt(ctx context.Context, id domain.SessionID) (bool, error) {
+	return c.svc.RestartForNewPrompt(ctx, id)
+}
+
 func (c chatLauncher) HibernateChatForUpdate(ctx context.Context, id domain.SessionID) (bool, error) {
 	return c.svc.HibernateChatForUpdate(ctx, id)
 }
@@ -1088,5 +1096,29 @@ func (r reviewPRRefresher) RefreshPR(ctx context.Context, workerID domain.Sessio
 		return errors.Errorf("%w: Orchestrator could not fetch %s from the provider; try again shortly", reviewcore.ErrInvalid, prURL)
 	default:
 		return err
+	}
+}
+
+// workerTurnRecorder keeps each worker's latest turn for the V2 silent-stop check.
+type workerTurnRecorder struct {
+	store  *sqlite.Store
+	logger *slog.Logger
+}
+
+func (r workerTurnRecorder) TurnStarted(rec domain.SessionRecord, at time.Time) {
+	if rec.Kind != domain.KindWorker {
+		return
+	}
+	if err := r.store.RecordWorkerTurnStarted(context.Background(), rec.ID, at); err != nil {
+		r.logger.Warn("record worker turn start", "sessionID", rec.ID, "error", err)
+	}
+}
+
+func (r workerTurnRecorder) TurnEnded(rec domain.SessionRecord, at time.Time) {
+	if rec.Kind != domain.KindWorker {
+		return
+	}
+	if err := r.store.RecordWorkerTurnEnded(context.Background(), rec.ID, at); err != nil {
+		r.logger.Warn("record worker turn end", "sessionID", rec.ID, "error", err)
 	}
 }

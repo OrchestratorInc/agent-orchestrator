@@ -2557,7 +2557,10 @@ paths:
       tags: [GitHub]
       responses:
         "201":
-          description: A short-lived GitHub App installation attempt.
+          description: >-
+            A short-lived GitHub App installation attempt, or, when one of the
+            caller's connections needs their GitHub authorization again, a
+            short-lived GitHub authorization attempt.
           content:
             application/json:
               schema:
@@ -8785,6 +8788,19 @@ paths:
       description: |
         Completes a claimed durable command. The worker token epoch, request
         status, request expiry, and positive claim attempt are checked.
+
+        A large result may be sent gzip-compressed with `Content-Encoding:
+        gzip`; the size limit applies to the decompressed body. A body that
+        is not valid gzip is answered 400, and any other encoding 415, after
+        which a worker sends the result uncompressed.
+      parameters:
+        - name: Content-Encoding
+          in: header
+          required: false
+          description: "`gzip` for a compressed body; absent or `identity` for a plain one."
+          schema:
+            type: string
+            enum: [gzip, identity]
       requestBody:
         required: true
         content:
@@ -8806,6 +8822,12 @@ paths:
           $ref: "#/components/responses/WorkerScopeRequired"
         "409":
           description: The command is no longer claimed or has expired.
+          $ref: "#/components/responses/Error"
+        "413":
+          description: The (decompressed) result is larger than the control plane accepts; the request is failed.
+          $ref: "#/components/responses/Error"
+        "415":
+          description: The body's Content-Encoding is not gzip or identity (code UNSUPPORTED_CONTENT_ENCODING).
           $ref: "#/components/responses/Error"
   /api/cloud/v1/worker/transport/{requestId}/fail:
     parameters:
@@ -14848,6 +14870,13 @@ components:
         updatedAt:
           type: string
           format: date-time
+        userAuthorizationRequired:
+          type: boolean
+          description: >-
+            Set when this user-scoped connection acts with the caller's GitHub
+            authorization and they no longer have one: its repositories return
+            once they authorize GitHub again, which startGitHubInstallation then
+            offers. Absent otherwise.
     GitHubInstallationStart:
       type: object
       additionalProperties: false
@@ -14856,6 +14885,10 @@ components:
         installationUrl:
           type: string
           format: uri
+          description: >-
+            The GitHub page to open: installing the GitHub App, or GitHub's
+            authorization page when one of the caller's connections has
+            userAuthorizationRequired set.
         expiresAt:
           type: string
           format: date-time
