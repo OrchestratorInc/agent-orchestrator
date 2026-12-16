@@ -1,4 +1,5 @@
 import { apiErrorException } from "../lib/api-error-exception";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { ChatFileReference } from "../../shared/chat-file-reference";
 /**
  * Live conversation data for a Chat session.
@@ -77,6 +78,7 @@ type WireExcerptReference = components["schemas"]["ConversationExcerptReferenceR
 type WireConfigOption = components["schemas"]["ConversationConfigOptionResponse"];
 
 export interface ConversationSendInput {
+	resetContext?: boolean;
 	text: string;
 	attachments?: WireImageContent[];
 	resources?: WireResourceContent[];
@@ -117,12 +119,9 @@ export class ProviderSwitchFailed extends Error {
 	}
 }
 
-/**
- * A remote daemon's gateway answers 502–504 while the daemon may still finish the switch.
- * The daemon's own refusal (a PROVIDER_SWITCH_ code, 503 for "not installed") is definite.
- */
-const switchOutcomeUnknown = (status: number, error: unknown) =>
-	(status === 502 || status === 503 || status === 504) &&
+// A reset can queue a message before a server error. Explicit switch refusals precede intake.
+const switchOutcomeUnknown = (status: number, error: unknown, resetContext = false) =>
+	(resetContext ? status >= 500 : status >= 502 && status <= 504) &&
 	!String((error as { code?: unknown } | undefined)?.code ?? "").startsWith("PROVIDER_SWITCH_");
 
 interface ConversationSendMutationInput {
@@ -166,6 +165,23 @@ export function conversationConfigOptionsQueryKey(sessionId: string, hostId?: st
 	return hostId ? (["remote-conversation-config-options", hostId, sessionId] as const) : (["conversation-config-options", sessionId] as const);
 }
 
+export function conversationConfigOptionsWriteKey(sessionId: string, hostId?: string) {
+	return [...conversationConfigOptionsQueryKey(sessionId, hostId), "write"] as const;
+}
+
+export function conversationConfigOptionsWriting(queryClient: QueryClient, sessionId: string, hostId?: string): boolean {
+	return queryClient.isMutating({ mutationKey: conversationConfigOptionsWriteKey(sessionId, hostId) }) > 0;
+}
+
+const configOptionsChangedWhileWriting = new Set<string>();
+
+// A read landing inside a save could restore the old value, so it waits for the save to settle.
+export function readConversationConfigOptionsNow(queryClient: QueryClient, sessionId: string, hostId?: string): boolean {
+	if (!conversationConfigOptionsWriting(queryClient, sessionId, hostId)) return true;
+	configOptionsChangedWhileWriting.add(JSON.stringify(conversationConfigOptionsQueryKey(sessionId, hostId)));
+	return false;
+}
+
 const conversationDispatchTrackingQueryKey = ["conversation-dispatch-tracking"] as const;
 const conversationLocalEchosQueryKey = ["conversation-local-echos"] as const;
 type ConversationDispatchOperation = "edit" | "retry" | "send";
@@ -185,6 +201,7 @@ type ConversationDispatchTrackingBySession = Record<string, ConversationDispatch
  * item, so treating it as a partial server update would make ordering unsafe.
  */
 export type ConversationLocalEcho = {
+	resetContext?: boolean;
 	clientMessageId: string;
 	text: string;
 	/** A retained receipt can fail locally or have an uncertain dispatch. */
@@ -229,6 +246,7 @@ function switchEcho(
 function sendLocalEcho(clientMessageId: string, input: ConversationSendInput): ConversationLocalEcho {
 	return {
 		clientMessageId,
+		...(input.resetContext ? { resetContext: true } : {}),
 		text: input.text,
 		continuation: input.continuation,
 		fileReferences: input.fileReferences,
@@ -1505,23 +1523,26 @@ export function useConversationCommands(
 			clientMessageId,
 			input,
 		}: ConversationSendMutationInput): Promise<ConversationSendResponse> => {
-			const { providerSwitch, switchDisplay: _switchDisplay, ...message } = input;
-			if (providerSwitch) {
+			const { providerSwitch, resetContext, switchDisplay: _switchDisplay, ...message } = input;
+			if (providerSwitch || resetContext) {
+				const targetHarness = providerSwitch?.targetHarness ?? queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(targetSessionId, hostId))?.pages[0]?.harness;
+				if (!targetHarness) throw new AoError("CHAT_SESSION_RESET_FAILED", "The active agent is unavailable. Try again after the chat loads.");
 				// One request: the daemon switches, then sends, without waiting on a refetch here.
 				const refresh = () => void refreshAfterProviderSwitch(queryClient, targetSessionId, hostId).catch(() => {});
-				const { data, error, response } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/provider-switch", {
+				const { data, error, response } = await clientForSessionHost(hostId).POST(resetContext ? "/api/v1/sessions/{sessionId}/conversation/fresh-session" : "/api/v1/sessions/{sessionId}/provider-switch", {
 					params: { path: { sessionId: targetSessionId } },
 					headers: input.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
-					body: { ...providerSwitch, idempotencyKey: crypto.randomUUID(), message: { ...message, clientMessageId } },
+					body: { ...providerSwitch, targetHarness, ...(resetContext ? { queueWhenBusy: true } : {}), idempotencyKey: crypto.randomUUID(), message: { ...message, clientMessageId } },
 				}).catch((failure: unknown) => {
 					// No answer: the daemon may have switched, so what it runs is read back.
 					refresh();
 					throw failure;
 				});
 				const switched = !error || response.headers.get("X-AO-Provider-Switched") === "1";
-				const refused = Boolean(error) && !switched && !switchOutcomeUnknown(response.status, error);
+				const refused = Boolean(error) && !switched && !switchOutcomeUnknown(response.status, error, resetContext);
 				if (error) {
 					if (!refused) refresh();
+					if (refused && resetContext) throw Object.assign(apiErrorException(error), { code: "CHAT_SESSION_RESET_FAILED" });
 					throw refused ? new ProviderSwitchFailed(error) : error;
 				}
 				const accepted = { ...(data.message ?? { duplicate: true }), ...(data.switchPending ? { providerSwitchPending: true } : {}) };
@@ -2586,6 +2607,7 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 		},
 	});
 	const mutation = useMutation({
+		mutationKey: conversationConfigOptionsWriteKey(sessionId ?? "", hostId),
 		// Held across the whole write, paired with the cancel below: `onMutate`
 		// runs before the request and `onSettled` after the result is committed,
 		// so no poll can start or land inside that window.
@@ -2620,6 +2642,7 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 			if (writes.current.open === 0) {
 				writes.current.confirmed = undefined;
 				setWriting(false);
+				if (configOptionsChangedWhileWriting.delete(JSON.stringify(queryKey))) void queryClient.invalidateQueries({ queryKey });
 			}
 		},
 		mutationFn: async ({

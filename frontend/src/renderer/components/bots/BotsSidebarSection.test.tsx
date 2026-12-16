@@ -15,6 +15,7 @@ vi.mock("@tanstack/react-router", () => ({
 		select({ location: { pathname: state.pathname } }),
 }));
 vi.mock("../../hooks/useBotsExperience", () => ({ useBotsExperience: () => state.enabled }));
+vi.mock("../../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => "v1" }));
 vi.mock("../../hooks/useBotCreation", () => ({ useStartBotCreation: () => ({ start }) }));
 vi.mock("../../hooks/useBots", () => ({
 	useBots: () => ({ data: state.bots }),

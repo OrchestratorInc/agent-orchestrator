@@ -1,0 +1,146 @@
+// @vitest-environment node
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { parseClass } from "./classes.mjs";
+import { motionTokenMessage } from "./rules/motion-tokens.mjs";
+import { gradientMessage } from "./rules/no-decorative-gradient.mjs";
+import { hoverMotionMessage } from "./rules/no-hover-motion.mjs";
+import { findUnscopedHasVariants } from "./rules/no-unscoped-has.mjs";
+import { uppercaseMessage } from "./rules/no-uppercase-labels.mjs";
+import { suppressionMessage } from "./rules/require-suppression-reason.mjs";
+
+const check = (rule, token) => rule({ token, ...parseClass(token) });
+
+describe("parseClass", () => {
+	it("splits variants from the utility, ignoring colons inside brackets", () => {
+		expect(parseClass("group-hover/row:[&:has(>a)]:scale-y-100")).toEqual({
+			variants: ["group-hover/row", "[&:has(>a)]"],
+			utility: "scale-y-100",
+		});
+		expect(parseClass("!px-2").utility).toBe("px-2");
+	});
+});
+
+describe("ao/no-hover-motion", () => {
+	it.each(["hover:scale-105", "active:scale-95", "group-hover:-translate-y-0.5", "group-hover/card:translate-x-1"])("reports %s", (token) => {
+		expect(check(hoverMotionMessage, token)).toMatch(/moves or scales/);
+	});
+	it.each(["scale-95", "hover:bg-raised", "focus-visible:scale-105", "data-[state=open]:scale-100"])("leaves %s alone", (token) => {
+		expect(check(hoverMotionMessage, token)).toBeNull();
+	});
+});
+
+describe("ao/no-decorative-gradient", () => {
+	it.each(["bg-linear-to-b", "bg-gradient-to-r", "bg-radial", "bg-conic-180", "bg-[linear-gradient(to_bottom,red,blue)]", "hover:bg-[repeating-linear-gradient(45deg,red,blue)]"])("reports %s", (token) => {
+		expect(check(gradientMessage, token)).toMatch(/gradient/);
+	});
+	it.each(["bg-raised", "bg-(--color-bg-secondary)", "mask-linear-to-b"])("leaves %s alone", (token) => {
+		expect(check(gradientMessage, token)).toBeNull();
+	});
+});
+
+describe("ao/motion-tokens", () => {
+	it("names the same-value step for a literal duration on the scale", () => {
+		expect(check(motionTokenMessage, "duration-150")).toMatch(/duration-normal \(the same 150ms/);
+		expect(check(motionTokenMessage, "duration-200")).toMatch(/duration-moderate/);
+	});
+	it.each(["duration-300", "duration-[180ms]", "ease-[cubic-bezier(0.2,0,0,1)]", "ease-in"])("reports %s", (token) => {
+		expect(check(motionTokenMessage, token)).not.toBeNull();
+	});
+	it.each(["duration-0", "duration-fast", "duration-panel", "ease-out", "ease-in-out", "ease-linear"])("leaves %s alone", (token) => {
+		expect(check(motionTokenMessage, token)).toBeNull();
+	});
+});
+
+describe("ao/no-uppercase-labels", () => {
+	it("reports ALL CAPS", () => {
+		expect(check(uppercaseMessage, "uppercase")).toMatch(/ALL CAPS/);
+		expect(check(uppercaseMessage, "md:uppercase")).toMatch(/ALL CAPS/);
+	});
+	it.each(["normal-case", "tracking-wide", "capitalize"])("leaves %s alone", (token) => {
+		expect(check(uppercaseMessage, token)).toBeNull();
+	});
+});
+
+describe("ao/no-unscoped-has", () => {
+	it.each(["[body:has([data-dialog-open])_&]:overflow-hidden", "[*:not(.safe):has([data-open])_&]:hidden", "in-[:has(x)]:p-2"])("reports %s", (token) => {
+		expect(findUnscopedHasVariants(token)).toHaveLength(1);
+	});
+	it.each(["[&:has([data-slot=icon])]:ps-2", "[&:not(:has(+[data-slot=footer]))]:rounded-b-2xl", "[:has(>input)]:p-2"])("leaves %s alone", (token) => {
+		expect(findUnscopedHasVariants(token)).toEqual([]);
+	});
+});
+
+describe("ao/require-suppression-reason", () => {
+	it.each([" oxlint-disable-next-line shadcn/no-restyle", " oxlint-disable ao/no-raw-button --  ", " @ts-expect-error", " @ts-ignore: ", " eslint-disable-next-line ao/no-raw-button", " eslint-disable", " eslint-disable-next-line eslint/no-restricted-imports", " eslint-disable-line react-hooks/exhaustive-deps, shadcn/no-restyle"])("reports %j", (comment) => {
+		expect(suppressionMessage(comment)).not.toBeNull();
+	});
+	it.each([
+		" oxlint-disable-next-line shadcn/no-restyle -- the grip's hover line",
+		" @ts-expect-error the DOM lib lacks this event",
+		" eslint-disable-next-line react-hooks/exhaustive-deps",
+		" an ordinary comment",
+	])("accepts %j", (comment) => {
+		expect(suppressionMessage(comment)).toBeNull();
+	});
+});
+
+// The rules only count if Oxlint loads the plugin and runs them on real source.
+describe("the plugin under Oxlint", () => {
+	const frontend = resolve(import.meta.dirname, "..");
+	const dir = mkdtempSync(join(tmpdir(), "oxlint-plugin-ao-"));
+	afterAll(() => rmSync(dir, { force: true, recursive: true }));
+
+	it("reports each rule on a fixture and honours a reasoned disable", () => {
+		writeFileSync(
+			join(dir, ".oxlintrc.json"),
+			JSON.stringify({
+				jsPlugins: [resolve(import.meta.dirname, "index.mjs")],
+				categories: { correctness: "off" },
+				rules: {
+					"ao/no-hover-motion": "error",
+					"ao/no-decorative-gradient": "error",
+					"ao/motion-tokens": "error",
+					"ao/no-uppercase-labels": "error",
+					"ao/no-raw-button": "error",
+					"ao/no-unscoped-has": "error",
+					"ao/require-suppression-reason": "error",
+				},
+			}),
+		);
+		writeFileSync(
+			join(dir, "fixture.tsx"),
+			[
+				"export function Fixture() {",
+				"\treturn (",
+				'\t\t<div className="hover:scale-105 bg-linear-to-b duration-150 uppercase [body:has([data-open])_&]:hidden">',
+				"\t\t\t<button type=\"button\">x</button>",
+				"\t\t\t{/* oxlint-disable-next-line ao/no-raw-button -- fixture: a reasoned disable is honoured */}",
+				"\t\t\t<button type=\"button\">y</button>",
+				"\t\t\t{/* oxlint-disable-next-line ao/no-raw-button */}",
+				"\t\t\t<button type=\"button\">z</button>",
+				"\t\t\t{/* eslint-disable-next-line ao/no-raw-button */}",
+				"\t\t\t<button type=\"button\">w</button>",
+				"\t\t</div>",
+				"\t);",
+				"}",
+				"",
+			].join("\n"),
+		);
+		const run = spawnSync(process.execPath, [join(frontend, "node_modules/oxlint/bin/oxlint"), "--format=json", "fixture.tsx"], { cwd: dir, encoding: "utf8" });
+		const codes = JSON.parse(run.stdout).diagnostics.map((diagnostic) => diagnostic.code).sort();
+		expect(codes).toEqual([
+			"ao(motion-tokens)",
+			"ao(no-decorative-gradient)",
+			"ao(no-hover-motion)",
+			"ao(no-raw-button)",
+			"ao(no-unscoped-has)",
+			"ao(no-uppercase-labels)",
+			"ao(require-suppression-reason)",
+			"ao(require-suppression-reason)",
+		]);
+	});
+});

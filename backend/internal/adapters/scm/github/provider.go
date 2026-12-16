@@ -57,8 +57,9 @@ type Provider struct {
 	randomSuffix func() string
 	// owners caches each repository's current owner login for head-filtered
 	// branch lookups, keyed by the configured lowercase owner/name.
-	ownersMu sync.Mutex
-	owners   map[string]cachedOwner
+	ownersMu     sync.Mutex
+	owners       map[string]cachedOwner
+	reviewBodies reviewBodyCache
 }
 
 type cachedOwner struct {

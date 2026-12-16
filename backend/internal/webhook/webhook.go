@@ -23,7 +23,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
-	"github.com/aoagents/agent-orchestrator/backend/internal/approvalnotify"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -85,7 +84,7 @@ type Dispatcher struct {
 	mu      sync.Mutex
 	gen     context.Context
 	endGen  context.CancelFunc
-	owners  func(context.Context, string) string
+	owners  func(context.Context, string) (string, string)
 
 	botActive func(context.Context, string) bool
 }
@@ -201,7 +200,7 @@ func loadBots(dataDir string) (map[string]Config, error) {
 }
 
 // SetOwners sets how the dispatcher finds the bot that owns a session.
-func (d *Dispatcher) SetOwners(owners func(context.Context, string) string) {
+func (d *Dispatcher) SetOwners(owners func(context.Context, string) (string, string)) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.owners = owners
@@ -243,29 +242,26 @@ func loopback(host string) bool {
 
 // Payload is one event's JSON body.
 type Payload struct {
-	ID         string    `json:"id"`
-	Type       string    `json:"type"`
-	Title      string    `json:"title"`
-	Body       string    `json:"body,omitempty"`
-	SessionID  string    `json:"sessionId,omitempty"`
-	ProjectID  string    `json:"projectId,omitempty"`
-	PRURL      string    `json:"prUrl,omitempty"`
-	ApprovalID string    `json:"approvalId,omitempty"`
-	HostID     string    `json:"hostId,omitempty"`
-	CreatedAt  time.Time `json:"createdAt"`
-	botOnly    bool
+	RequestID        string    `json:"requestId,omitempty"`
+	ID               string    `json:"id"`
+	Type             string    `json:"type"`
+	Title            string    `json:"title"`
+	Body             string    `json:"body,omitempty"`
+	SessionID        string    `json:"sessionId,omitempty"`
+	ProjectID        string    `json:"projectId,omitempty"`
+	PRURL            string    `json:"prUrl,omitempty"`
+	HostID           string    `json:"hostId,omitempty"`
+	CreatedAt        time.Time `json:"createdAt"`
+	botOnly          bool
+	requestSessionID string
 }
 
 func payloadFor(rec domain.NotificationRecord) Payload {
-	p := Payload{
-		ID: rec.ID, Type: string(rec.Type), Title: rec.Title, Body: rec.Body,
+	return Payload{
+		ID: rec.ID, Type: string(rec.Type), Title: rec.Title, Body: rec.Body, RequestID: rec.ChatRequestID, requestSessionID: string(rec.ChatRequestSessionID),
 		SessionID: string(rec.SessionID), ProjectID: string(rec.ProjectID), PRURL: rec.PRURL,
 		CreatedAt: rec.CreatedAt.UTC(),
 	}
-	if rec.Type == domain.NotificationBrowserApproval {
-		p.ApprovalID = approvalnotify.ApprovalID(rec.SourceKey)
-	}
-	return p
 }
 
 const (
@@ -354,12 +350,31 @@ func (d *Dispatcher) send(ctx context.Context, p Payload) {
 	if err != nil {
 		d.log.Warn("webhook not loaded", "err", err)
 	} else if set && !p.botOnly {
-		go d.deliver(ctx, gen, d.client, cfg, p, nil)
+		user := p
+		user.RequestID = ""
+		go d.deliver(ctx, gen, d.client, cfg, user, nil)
 	}
 	if p.SessionID == "" || owners == nil {
 		return
 	}
-	owner := owners(ctx, p.SessionID)
+	question := p.RequestID != "" && p.requestSessionID != ""
+	if question {
+		p.SessionID = p.requestSessionID
+	}
+	recipient := func() string {
+		id := p.SessionID
+		seen := map[string]bool{}
+		for id != "" && !seen[id] {
+			owner, parent := owners(ctx, id)
+			if owner != "" || !question {
+				return owner
+			}
+			seen[id] = true
+			id = parent
+		}
+		return ""
+	}
+	owner := recipient()
 	if owner == "" {
 		return
 	}
@@ -376,7 +391,7 @@ func (d *Dispatcher) send(ctx context.Context, p Payload) {
 			now, err := loadBots(d.dataDir)
 			d.mu.Unlock()
 			return err == nil && now[owner] == bot &&
-				(botActive == nil || botActive(ctx, owner)) && owners(ctx, p.SessionID) == owner
+				(botActive == nil || botActive(ctx, owner)) && recipient() == owner
 		})
 	}
 }

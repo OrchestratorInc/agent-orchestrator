@@ -1,4 +1,5 @@
 import net from "node:net";
+import type { Duplex } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { HANDSHAKE_CLOSED_BEFORE_ACCEPT } from "../shared/daemon-takeover";
 import type { BrowserRuntimeState } from "./browser-view-host";
@@ -54,6 +55,7 @@ export interface BrowserRuntimeLinkHandle {
 	readonly state: BrowserRuntimeState;
 	/** Tears the link down without reporting a state; the caller publishes one. */
 	dispose(): void;
+	sendRows(rows: string[]): Promise<void>;
 }
 
 type BrowserRuntimeLinkOptions = {
@@ -68,6 +70,8 @@ type BrowserRuntimeLinkOptions = {
 	 * it merely adopted; see browserRuntimeRecoveryDecision.
 	 */
 	onHandshakeRejected?: (reason: string) => void;
+	dial?: () => Duplex;
+	rows?: () => string[];
 };
 
 /**
@@ -89,7 +93,7 @@ export function connectBrowserRuntime(
 	let disposed = false;
 	let state = CONNECTING;
 	let unansweredStreak = 0;
-	let socket: net.Socket | null = null;
+	let socket: Duplex | null = null;
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
 	let backoff = BACKOFF_INIT_MS;
 	let buffer = "";
@@ -99,7 +103,7 @@ export function connectBrowserRuntime(
 	const commandControllers = new Map<string, AbortController>();
 	const activeCommands = new Map<
 		string,
-		{ command: BrowserRuntimeCommand; target: net.Socket; epoch: number }
+		{ command: BrowserRuntimeCommand; target: Duplex; epoch: number }
 	>();
 	const setState = (next: BrowserRuntimeState) => {
 		if (disposed || state === next) return;
@@ -107,7 +111,7 @@ export function connectBrowserRuntime(
 		options.onStateChange?.(state);
 	};
 
-	const sendCancelledResultOnTarget = (command: BrowserRuntimeCommand, target: net.Socket) => {
+	const sendCancelledResultOnTarget = (command: BrowserRuntimeCommand, target: Duplex) => {
 		if (target.destroyed) return;
 		const frame = `${JSON.stringify({
 			type: "result",
@@ -151,7 +155,7 @@ export function connectBrowserRuntime(
 		socket = null;
 	};
 
-	const send = async (message: unknown, target: net.Socket, epoch: number): Promise<void> => {
+	const send = async (message: unknown, target: Duplex, epoch: number): Promise<void> => {
 		if (socket !== target || connectionEpoch !== epoch || target.destroyed) return;
 		const frame = `${JSON.stringify(message)}\n`;
 		if (Buffer.byteLength(frame, "utf8") > MAX_RESULT_BYTES) {
@@ -175,7 +179,7 @@ export function connectBrowserRuntime(
 
 	const sendCancelledResult = async (
 		command: BrowserRuntimeCommand,
-		target: net.Socket,
+		target: Duplex,
 		epoch: number,
 	) => {
 		try {
@@ -196,7 +200,7 @@ export function connectBrowserRuntime(
 
 	const respond = async (
 		command: BrowserRuntimeCommand,
-		target: net.Socket,
+		target: Duplex,
 		epoch: number,
 		controller: AbortController,
 	) => {
@@ -229,7 +233,7 @@ export function connectBrowserRuntime(
 		}
 	};
 
-	const consumeLine = (line: string, target: net.Socket, epoch: number, handshake: Handshake) => {
+	const consumeLine = (line: string, target: Duplex, epoch: number, handshake: Handshake) => {
 		if (!line.trim()) return;
 		let message:
 			| BrowserRuntimeCommand
@@ -266,6 +270,7 @@ export function connectBrowserRuntime(
 			return;
 		}
 		const command = message as BrowserRuntimeCommand;
+		command.sessionId ??= "";
 		if (
 			command.type !== "command" ||
 			typeof command.requestId !== "string" ||
@@ -285,7 +290,7 @@ export function connectBrowserRuntime(
 		});
 	};
 
-	const consume = (chunk: Buffer, target: net.Socket, epoch: number, handshake: Handshake) => {
+	const consume = (chunk: Buffer, target: Duplex, epoch: number, handshake: Handshake) => {
 		if (socket !== target || connectionEpoch !== epoch) return;
 		buffer += decoder.write(chunk);
 		for (;;) {
@@ -322,7 +327,7 @@ export function connectBrowserRuntime(
 		buffer = "";
 		decoder = new StringDecoder("utf8");
 		const epoch = ++connectionEpoch;
-		const next = typeof address === "string" ? net.connect(address) : net.connect(address);
+		const next: Duplex = options.dial ? options.dial() : typeof address === "string" ? net.connect(address) : net.connect(address);
 		socket = next;
 		let opened = false;
 		let accepted = false;
@@ -355,17 +360,20 @@ export function connectBrowserRuntime(
 				options.onHandshakeRejected?.(handshakeRejectionReason(error));
 			},
 		};
-		next.on("connect", () => {
+		const hello = () => {
 			if (disposed) {
 				next.destroy();
 				return;
 			}
 			opened = true;
-			void send({ type: "hello", version: PROTOCOL_VERSION, token: options.token }, next, epoch).catch((error) => {
+			const rows = options.rows?.();
+			void send({ type: "hello", version: PROTOCOL_VERSION, token: options.token, ...(rows ? { rows } : {}) }, next, epoch).catch((error) => {
 				log(`browser-runtime-link: hello failed: ${String(error)}`);
 				next.destroy();
 			});
-		});
+		};
+		if (options.dial) hello();
+		else next.on("connect", hello);
 		next.on("data", (chunk) => consume(chunk, next, epoch, handshake));
 		next.on("error", (error) => log(`browser-runtime-link: error: ${error.message}`));
 		let connectionTornDown = false;
@@ -412,6 +420,10 @@ export function connectBrowserRuntime(
 			disposed = true;
 			clearRetry();
 			destroySocket();
+		},
+		async sendRows(rows: string[]) {
+			if (!socket) return;
+			await send({ type: "rows", rows }, socket, connectionEpoch).catch(() => undefined);
 		},
 	};
 }

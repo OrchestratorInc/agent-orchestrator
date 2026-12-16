@@ -97,7 +97,8 @@ export function cloudAgentsOffered(
 
 /**
  * Whether a session on `provider` counts against the plan, as the control
- * plane decides (sandboxBilledTx): Freestyle always, Coder unless the
+ * plane decides (sandboxBilledTx): the Cloud VM (boat, or Freestyle for the
+ * sessions still on it) always, Coder unless the
  * organization runs it free (its own Coder, or the coder capability:
  * `customCoder`), and no other provider. A project that names none runs on
  * the organization's default. Unknown, it counts, so Free still says so.
@@ -105,7 +106,7 @@ export function cloudAgentsOffered(
 export function cloudSessionBilled(provider: string | undefined, offering: Pick<CloudOffering, "customCoder" | "defaultProvider"> | undefined): boolean {
 	if (!offering) return true;
 	const effective = provider || offering.defaultProvider;
-	if (effective === "freestyle") return true;
+	if (effective === "boat" || effective === "freestyle") return true;
 	if (effective === "coder") return !offering.customCoder;
 	return false;
 }
