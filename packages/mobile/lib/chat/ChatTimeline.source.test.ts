@@ -416,7 +416,8 @@ describe("elicitation boolean input", () => {
 	// everywhere else in the flow.
 	it("hosts the universal native switch", () => {
 		expect(source).toContain("<ElicitationInputField key={name}");
-		expect(fieldSource).toContain('import { Host, Switch } from "@expo/ui";');
+		expect(fieldSource).toContain('import { Switch } from "@expo/ui";');
+		expect(fieldSource).toContain('import { InlineHost } from "../native-host";');
 		for (const file of [source, fieldSource]) expect(file).not.toMatch(/import \{[^}]*\bSwitch\b[^}]*\} from "react-native"/);
 	});
 });
