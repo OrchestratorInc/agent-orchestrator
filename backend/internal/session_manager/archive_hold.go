@@ -28,7 +28,8 @@ func (m *Manager) HoldsArchive(ctx context.Context, id domain.SessionID) bool {
 	}
 	subagents, err := m.subagentsOf(ctx, rec)
 	if err != nil || slices.ContainsFunc(subagents, func(child domain.SessionRecord) bool {
-		return !child.IsTerminated && m.HoldsArchive(ctx, child.ID)
+		// A failed start keeps its opening prompt queued for good.
+		return !child.IsTerminated && child.ProvisionState != domain.SessionProvisionFailed && m.HoldsArchive(ctx, child.ID)
 	}) {
 		return true
 	}
