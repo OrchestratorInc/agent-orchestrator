@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AoError } from "../../shared/telemetry/ao-error";
-import { createContext, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 // Aliased: this file already declares its own `AppState` type for the
 // provider's context value, so the React Native app-lifecycle API imports
 // under a different name to avoid colliding with it.
@@ -104,6 +104,11 @@ export type SpawnOptions = {
 	model?: string;
 	/** The model's effort level; omitted runs the model's default. */
 	effort?: string;
+	/**
+	 * Start the Chat on the model's faster tier. A machine's own tasks only: a
+	 * Cloud worker has no Fast mode, so it is never sent there.
+	 */
+	fastMode?: boolean;
 	/** The worker's starting approval mode; omitted keeps the project's. */
 	approvalMode?: ApprovalMode;
 	/** The subscription account the agent starts on; omitted uses the machine's default. */
@@ -247,6 +252,32 @@ type AppState = {
 
 const AppContext = createContext<AppState | null>(null);
 
+type AppStoreChannel = {
+	getSnapshot(): AppState;
+	subscribe(listener: () => void): () => void;
+};
+
+const AppStoreContext = createContext<AppStoreChannel | null>(null);
+
+function AppStoreChannelProvider({ value, children }: { value: AppState; children: ReactNode }) {
+	const valueRef = useRef(value);
+	const listenersRef = useRef<Set<() => void>>(new Set());
+	const [channel] = useState<AppStoreChannel>(() => ({
+		getSnapshot: () => valueRef.current,
+		subscribe: (listener) => {
+			listenersRef.current.add(listener);
+			return () => {
+				listenersRef.current.delete(listener);
+			};
+		},
+	}));
+	useLayoutEffect(() => {
+		valueRef.current = value;
+		listenersRef.current.forEach((listener) => listener());
+	}, [value]);
+	return <AppStoreContext.Provider value={channel}>{children}</AppStoreContext.Provider>;
+}
+
 const launchConnect = createLaunchConnect({
 	activeHost: () => activeHost(),
 	storedConfig: () => loadConfig(),
@@ -279,6 +310,32 @@ export function useApp(): AppState {
 	return ctx;
 }
 
+export function useAppSnapshot(): () => AppState {
+	const channel = useContext(AppStoreContext);
+	if (!channel) throw new Error("useAppSnapshot must be used within <AppProvider>");
+	return channel.getSnapshot;
+}
+
+export function useAppSelector<T>(selector: (state: AppState) => T, isEqual: (a: T, b: T) => boolean = Object.is): T {
+	const channel = useContext(AppStoreContext);
+	if (!channel) throw new Error("useAppSelector must be used within <AppProvider>");
+	const selectorRef = useRef(selector);
+	selectorRef.current = selector;
+	const isEqualRef = useRef(isEqual);
+	isEqualRef.current = isEqual;
+	const cacheRef = useRef<{ has: boolean; value: T }>({ has: false, value: undefined as T });
+	const subscribe = useCallback((listener: () => void) => channel.subscribe(listener), [channel]);
+	const getSnapshot = useCallback((): T => {
+		const next = selectorRef.current(channel.getSnapshot());
+		if (cacheRef.current.has && isEqualRef.current(cacheRef.current.value, next)) {
+			return cacheRef.current.value;
+		}
+		cacheRef.current = { has: true, value: next };
+		return next;
+	}, [channel]);
+	return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
 /** Reuse the normal session/project screens with a different daemon behind them. */
 export function HostScope({ hostId, children }: { hostId: string; children: ReactNode }) {
 	const app = useApp();
@@ -294,7 +351,10 @@ export function HostScope({ hostId, children }: { hostId: string; children: Reac
 			...app,
 			config,
 			configured: !!config && isConfigured(config),
-			machine: config && isConfigured(config) ? machineIdentity(config) : host ? hostMachineIdentity(host.hostId) : "",
+			// Named as the selected machine is (viewMachine), so what a screen keys
+			// on the phone for a machine is the same whichever machine is selected:
+			// a New task keeps its chat's Ultracode under this.
+			machine: viewMachine({ config, selectedHostId: host?.hostId ?? null, configResolved: app.configResolved }).machine,
 			paired: host ? true : app.configResolved ? false : null,
 			currentHostId: host?.hostId,
 			selectedHostName: host?.name ?? null,
@@ -331,7 +391,7 @@ export function HostScope({ hostId, children }: { hostId: string; children: Reac
 			send: (id, message) => app.send(id, message, hostId),
 		};
 	}, [app, host, hostId, isSelected]);
-	return <AppContext.Provider value={scoped}>{children}</AppContext.Provider>;
+	return <AppContext.Provider value={scoped}><AppStoreChannelProvider value={scoped}>{children}</AppStoreChannelProvider></AppContext.Provider>;
 }
 
 /**
@@ -402,7 +462,7 @@ export function FrozenAppScope({ frozen, background = false, children }: { froze
 	useLayoutEffect(() => {
 		held.current = value;
 	}, [value]);
-	return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+	return <AppContext.Provider value={value}><AppStoreChannelProvider value={value}>{children}</AppStoreChannelProvider></AppContext.Provider>;
 }
 
 function HostConversationTransport({ config }: { config: ServerConfig }) {
@@ -1608,14 +1668,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	}, [activeProjectId, projects]);
 
 	const spawn = useCallback(
-		async ({ hostId, projectId, prompt, harness, model, effort, approvalMode, accountId, mode, attachments, clientRequestId, onUploadProgress }: SpawnOptions) => {
+		async ({ hostId, projectId, prompt, harness, model, effort, fastMode, approvalMode, accountId, mode, attachments, clientRequestId, onUploadProgress }: SpawnOptions) => {
 			const resolvedMode = mode ?? "chat";
 			return trackFeature("spawn", async () => {
 				// Standalone on Cloud starts a standalone agent, which brings its own project.
 				if (isCloudHost(hostId)) return spawnCloudWorker(cloudActionsRef.current, { ...(projectId === STANDALONE_PROJECT ? { standalone: true } : { projectId }), prompt, harness, model, effort, approvalMode, mode: resolvedMode, attachments, clientRequestId, onProgress: onUploadProgress });
 				const c = requireConfig(hostId);
 				if (projectId === STANDALONE_PROJECT) {
-					const session = await spawnSession(c, { prompt, harness, model, effort, approvalMode, accountId, mode: resolvedMode, attachments, clientRequestId });
+					const session = await spawnSession(c, { prompt, harness, model, effort, fastMode, approvalMode, accountId, mode: resolvedMode, attachments, clientRequestId });
 					await refreshHost(hostId);
 					return session;
 				}
@@ -1628,6 +1688,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 					agent: harness,
 					model,
 					effort,
+					fastMode,
 					approvalMode,
 					accountId,
 					mode: resolvedMode,
@@ -1848,11 +1909,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	);
 
 	return <AppContext.Provider value={value}>
-		{/* Exactly one live CDC stream per connected host, independent of which
-		    routes remain mounted in the navigation stack. */}
-		{hostStates.map((host) => host.config && host.connection === "open"
-			? <HostConversationTransport key={host.hostId} config={host.config} />
-			: null)}
-		{children}
+		<AppStoreChannelProvider value={value}>
+			{/* Exactly one live CDC stream per connected host, independent of which
+			    routes remain mounted in the navigation stack. */}
+			{hostStates.map((host) => host.config && host.connection === "open"
+				? <HostConversationTransport key={host.hostId} config={host.config} />
+				: null)}
+			{children}
+		</AppStoreChannelProvider>
 	</AppContext.Provider>;
 }

@@ -21,17 +21,23 @@ import { cn } from "../../lib/utils";
 import { replaceMarkdownFences, unwrapUnderscoreEmphasis } from "../../lib/markdown-code";
 import { markdownLinkLabels } from "../../../../../packages/shared/chat/markdown-preview";
 import { AgentAvatar } from "../AgentAvatar";
-import { ActivityTransition, ResponseSpinner } from "./ChatTimelineItems";
+import { useConversation } from "../../hooks/useConversation";
+import { ActivityTransition, ChatHostId, ResponseSpinner } from "./ChatTimelineItems";
+import { STARTED_AGENT_MARK_CLASS, STARTED_AGENT_NAME_CLASS, StartedAgentsBubble } from "./StartedAgentsBubble";
 import { SubagentTranscript } from "./SubagentTranscript";
 import {
+	isUnfinished,
 	latestSubagentLine,
+	launchedSession,
 	readSubagent,
+	sessionChildTranscript,
 	type Subagent,
 	type SubagentLine,
 	type SubagentState,
 } from "./subagent-team";
 import type { ConversationActivity } from "../../types/conversation";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
+import { Pressable } from "../ui/pressable";
 
 /** At most this many avatars stack in the header; the count says the rest. */
 const STACKED_AVATARS = 3;
@@ -46,6 +52,36 @@ const DEFAULT_AGENT_TYPE = "general-purpose";
  * has no panel; rows there open inline instead.
  */
 export const OpenSubagentContext = createContext<((launchId: string) => void) | undefined>(undefined);
+
+/**
+ * The subagents a turn launched, in a bubbles chat (a bot's): the bot says it in
+ * a reply bubble, "I started a subagent: A." Where the chat has a Subagents
+ * panel, a name opens that child there.
+ */
+export function SubagentsBubble({ launches, harness, onOpen }: {
+	launches: ConversationActivity[];
+	/** Whose agents these are, for the mark. */
+	harness?: string;
+	onOpen?: (launchId: string) => void;
+}) {
+	const { t } = useTranslation();
+	const names = useMemo(
+		() => launches.map((launch) => (
+			<span key={launch.id}>
+				<AgentAvatar decorative provider={harness ?? "claude-code"} className={STARTED_AGENT_MARK_CLASS} />
+				{onOpen ? (
+					<button type="button" className={cn("inline text-left", STARTED_AGENT_NAME_CLASS)} onClick={() => onOpen(launch.id)}>
+						{readSubagent(launch, [], false).title}
+					</button>
+				) : (
+					<span className="font-medium">{readSubagent(launch, [], false).title}</span>
+				)}
+			</span>
+		)),
+		[launches, harness, onOpen],
+	);
+	return <StartedAgentsBubble data-testid="subagent-team" createdAt={launches[0]?.createdAt} names={names} sentence={(list) => t("bots.chat.startedSubagents", { count: launches.length, list })} />;
+}
 
 export function SubagentTeam({
 	launches,
@@ -76,8 +112,7 @@ export function SubagentTeam({
 		() => launches.map((launch) => readSubagent(launch, steps.get(launch.id) ?? [], live.has(launch.id), stopped)),
 		[launches, steps, live, stopped],
 	);
-	const working = agents.some((agent) => agent.state === "working");
-	const now = useNow(working);
+	const now = useNow(agents.some(isUnfinished));
 	const [localOpen, setLocalOpen] = useState<Record<string, boolean>>({});
 	// The caller's overrides survive the row scrolling out of a virtualized timeline;
 	// without them the choices live here.
@@ -101,7 +136,7 @@ export function SubagentTeam({
 			transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 			className="flex min-w-0 flex-col"
 		>
-			<button
+			<Pressable
 				type="button"
 				onClick={() => setOpen(teamKey, !open)}
 				aria-expanded={open}
@@ -139,7 +174,7 @@ export function SubagentTeam({
 						open && "rotate-90",
 					)}
 				/>
-			</button>
+			</Pressable>
 
 			<AnimatePresence initial={false}>
 				{open ? (
@@ -153,8 +188,9 @@ export function SubagentTeam({
 					>
 						{/* Plain rows on the chat's canvas, working or finished: only the spinner and the
 						    live line tell a working child apart, so nothing changes shape as it ends. */}
-						{/* Threaded from the team's mark into each agent's, like a run's steps. */}
-						<ul className="subagent-thread mt-1 flex min-w-0 flex-col [--thread-lead:0.25rem]">
+						{/* Threaded from the team's mark into each agent's, like a run's steps
+						    (`chat-tree` is that rail in Interface v2). */}
+						<ul className="subagent-thread chat-tree mt-1 flex min-w-0 flex-col [--thread-lead:0.25rem]">
 							<AnimatePresence initial={false}>
 								{agents.map((agent) => {
 									const agentKey = `${teamKey}:agent:${agent.launch.id}`;
@@ -201,7 +237,7 @@ export function SubagentTeam({
 type StateCounts = Record<SubagentState, number>;
 
 function countStates(agents: readonly Subagent[]): StateCounts {
-	const counts: StateCounts = { working: 0, done: 0, failed: 0, stopped: 0, unknown: 0 };
+	const counts: StateCounts = { working: 0, waiting: 0, done: 0, failed: 0, stopped: 0, unknown: 0 };
 	for (const agent of agents) counts[agent.state] += 1;
 	return counts;
 }
@@ -210,6 +246,9 @@ function countStates(agents: readonly Subagent[]): StateCounts {
 function TeamSummary({ counts }: { counts: StateCounts }) {
 	const { t } = useTranslation();
 	const parts: { key: string; text: string; className: string }[] = [];
+	if (counts.waiting) {
+		parts.push({ key: "waiting", text: t("chat.reports.needsYou", { count: counts.waiting }), className: "text-status-needs-you" });
+	}
 	if (counts.done) {
 		parts.push({ key: "done", text: t("chat.subagent.summary.done", { count: counts.done }), className: "text-muted-foreground" });
 	}
@@ -255,7 +294,7 @@ export function SubagentRowButton({
 	}) {
 	const elapsed = elapsedLabel(agent, now);
 	return (
-		<button
+		<Pressable
 			type="button"
 			onClick={onClick}
 			aria-expanded={expanded}
@@ -275,7 +314,7 @@ export function SubagentRowButton({
 					</span>
 					<SubagentTypeLabel agent={agent} />
 				</span>
-				<SubagentLineText agent={agent} />
+				{launchedSession(agent.launch) && !agent.report && !agent.error ? <SessionLineText agent={agent} /> : <SubagentLineText agent={agent} />}
 			</span>
 			<span className="flex shrink-0 items-center gap-2">
 				<StateGlyph state={agent.state} />
@@ -288,7 +327,7 @@ export function SubagentRowButton({
 					)}
 				/>
 			</span>
-		</button>
+		</Pressable>
 	);
 }
 
@@ -350,8 +389,8 @@ export function SubagentTypeLabel({ agent }: { agent: Subagent }) {
 
 /** How long the child has worked, or did: counting while it works, hidden under a second. */
 export function elapsedLabel(agent: Subagent, now: number): string | undefined {
-	const elapsedMs = (agent.endedAt ?? (agent.state === "working" ? now : agent.startedAt)) - agent.startedAt;
-	return agent.state === "working" || elapsedMs >= 1_000 ? formatElapsed(elapsedMs) : undefined;
+	const elapsedMs = (agent.endedAt ?? (isUnfinished(agent) ? now : agent.startedAt)) - agent.startedAt;
+	return isUnfinished(agent) || elapsedMs >= 1_000 ? formatElapsed(elapsedMs) : undefined;
 }
 
 /**
@@ -364,7 +403,7 @@ export function SubagentAvatar({ harness, state, centered = false }: { harness?:
 		<span aria-hidden="true" className={cn("relative flex shrink-0", !centered && "mt-px")}>
 			<AgentAvatar decorative provider={harness ?? "claude-code"} className="size-4" />
 			<AnimatePresence initial={false}>
-				{state === "working" || state === "failed" ? (
+				{state === "working" || state === "waiting" || state === "failed" ? (
 					<motion.span
 						key={state}
 						initial={reducedMotion ? false : { scale: 0.95, opacity: 0 }}
@@ -373,7 +412,7 @@ export function SubagentAvatar({ harness, state, centered = false }: { harness?:
 						transition={{ duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT }}
 						className={cn(
 							"absolute -bottom-0.5 -right-0.5 size-1.5 rounded-full ring-1 ring-background",
-							state === "working" ? "bg-status-working" : "bg-destructive",
+							state === "working" ? "bg-status-working" : state === "waiting" ? "bg-status-needs-you" : "bg-destructive",
 						)}
 					/>
 				) : null}
@@ -399,6 +438,8 @@ export function StateGlyph({ state }: { state: SubagentState }) {
 				<ResponseSpinner />
 			</span>
 		);
+	} else if (state === "waiting") {
+		glyph = <span className="text-caption text-status-needs-you">{t("chat.subagent.state.waiting")}</span>;
 	} else if (state === "done") {
 		glyph = undefined;
 	} else if (state === "failed") {
@@ -437,6 +478,16 @@ export function StateGlyph({ state }: { state: SubagentState }) {
 	);
 }
 
+/** The line of a child that has its own conversation, read from there. */
+function SessionLineText({ agent }: { agent: Subagent }) {
+	const { snapshot } = useConversation(launchedSession(agent.launch), useContext(ChatHostId));
+	const steps = useMemo(
+		() => (snapshot ? sessionChildTranscript(agent, snapshot.items, true).steps.filter((step) => !step.detail?.sentToChild) : []),
+		[agent, snapshot],
+	);
+	return <SubagentLineText agent={{ ...agent, steps }} />;
+}
+
 /** The one line under the name: the report once it is in, otherwise the latest step. */
 function SubagentLineText({ agent }: { agent: Subagent }) {
 	const { t } = useTranslation();
@@ -453,9 +504,9 @@ function SubagentLineText({ agent }: { agent: Subagent }) {
 		value = lineKey(line);
 		if (line.kind === "starting") {
 			// Only a child still at work is starting; one that ended before any step says so.
-			if (agent.state !== "working") value = "empty";
-			text = t(agent.state === "working" ? "chat.subagent.line.starting" : "chat.subagent.empty");
-		} else if (line.kind === "said") text = line.text;
+			if (!isUnfinished(agent)) value = "empty";
+			text = t(isUnfinished(agent) ? "chat.subagent.line.starting" : "chat.subagent.empty");
+		} else if (line.kind === "said") text = firstLine(plainText(line.text));
 		else if (line.kind === "tool") text = line.name;
 		else {
 			const verb = line.kind === "command"

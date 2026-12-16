@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -88,6 +89,7 @@ type sessionDTO struct {
 	CreatedAt     time.Time            `json:"createdAt"`
 	UpdatedAt     time.Time            `json:"updatedAt"`
 	Status        string               `json:"status"`
+	DisplayStatus string               `json:"displayStatus,omitempty"`
 	Branch        string               `json:"branch,omitempty"`
 	BranchState   *branchStateDTO      `json:"branchState,omitempty"`
 	PRs           []sessionPRDTO       `json:"prs"`
@@ -111,12 +113,14 @@ type sessionDTO struct {
 }
 
 type sessionArtifactDTO struct {
-	Path      string    `json:"path"`
-	Name      string    `json:"name,omitempty"`
-	Kind      string    `json:"kind,omitempty"`
-	Size      int64     `json:"size,omitempty"`
-	UpdatedAt time.Time `json:"updatedAt,omitzero"`
-	ShareURL  string    `json:"shareUrl,omitempty"`
+	ID         string    `json:"id,omitempty"`
+	Path       string    `json:"path"`
+	Name       string    `json:"name,omitempty"`
+	Kind       string    `json:"kind,omitempty"`
+	Size       int64     `json:"size,omitempty"`
+	UpdatedAt  time.Time `json:"updatedAt,omitzero"`
+	ShareURL   string    `json:"shareUrl,omitempty"`
+	Registered bool      `json:"registered,omitempty"`
 }
 
 type branchStateDTO struct {
@@ -305,8 +309,10 @@ func newSessionCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newSessionClaimPRCommand(ctx))
 	cmd.AddCommand(newSessionHistoryCommand(ctx))
 	cmd.AddCommand(newSessionForkCommand(ctx))
+	cmd.AddCommand(newSessionMoveCommand(ctx))
 	cmd.AddCommand(newSessionSwitchCommand(ctx))
 	cmd.AddCommand(newSessionWaitCommand(ctx))
+	cmd.AddCommand(newSessionAnswerCommand(ctx))
 	return cmd
 }
 
@@ -324,7 +330,7 @@ func newSessionListCommand(ctx *commandContext) *cobra.Command {
 	addSessionProjectFlag(f, &opts.project, "Filter by project ID")
 	f.BoolVarP(&opts.all, "all", "a", false, "Include orchestrator sessions")
 	f.BoolVar(&opts.includeTerminated, "include-terminated", false, "Include terminated sessions")
-	f.BoolVar(&opts.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	f.StringVar(&opts.agent, "agent", "", "Only sessions running this agent, for example claude-code")
 	f.BoolVarP(&opts.quiet, "quiet", "q", false, "Print only session ids, one per line")
 	f.BoolVar(&opts.mine, "mine", false, "Inside a bot's session: only the sessions this session started")
@@ -365,7 +371,7 @@ Unicode characters. The middle is omitted and the head and tail are kept.
 	}
 	f := cmd.Flags()
 	addSessionProjectFlag(f, &opts.project, "Project id to scope the lookup")
-	f.BoolVar(&opts.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	f.StringVar(&opts.transcript, "transcript", "", "Newest N chat entries to include, from 1 to 500 (messages and activities)")
 	f.StringVar(&opts.before, "before", "", "Exclusive sequence cursor (entries with sequence < SEQ); requires --transcript")
 	f.StringVar(&opts.fieldCap, "cap", "1000", "Max Unicode characters kept per text field (0 = full text, otherwise 80 to 1000000); requires --transcript")
@@ -387,7 +393,7 @@ func newSessionKillCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -406,7 +412,7 @@ func newSessionInterruptCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -436,7 +442,7 @@ other models do not share. Without them it relaunches on the saved ones.`,
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
 	cmd.Flags().StringVar(&picks.Model, "model", "", "Model to restore on; empty keeps the saved one")
 	cmd.Flags().StringVar(&picks.Effort, "effort", "", "Reasoning effort to restore on; empty keeps the saved one when the model offers it")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -455,7 +461,7 @@ func newSessionExitAgentCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -474,7 +480,7 @@ func newSessionResumeAgentCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -493,7 +499,7 @@ func newSessionRenameCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -511,7 +517,7 @@ func newSessionCleanupCommand(ctx *commandContext) *cobra.Command {
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Filter by project ID")
 	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Skip confirmation prompt")
 	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "Preview which sessions would be cleaned without removing anything")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -536,7 +542,7 @@ func newSessionDeleteCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Skip confirmation prompt")
 	cmd.Flags().BoolVar(&opts.cleanup, "cleanup", false, "Clean up a worktree still on disk first (never forced; a dirty or locked one refuses the delete)")
 	cmd.Flags().BoolVar(&opts.deleteArtifacts, "delete-artifacts", false, "Also delete the session's artifact files instead of keeping them, view only, on the Artifacts page")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	cmd.Flags().BoolVar(&opts.keepArtifacts, "keep-artifacts", false, "Keep the session's artifact files (the default)")
 	_ = cmd.Flags().MarkHidden("keep-artifacts")
 	cmd.MarkFlagsMutuallyExclusive("keep-artifacts", "delete-artifacts")
@@ -588,7 +594,7 @@ func newSessionClaimPRCommand(ctx *commandContext) *cobra.Command {
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
 	cmd.Flags().BoolVar(&opts.noTakeover, "no-takeover", false, "Refuse if another active session owns the PR")
 	cmd.Flags().BoolVar(&review, "review", false, "Claim to review someone else's PR: turn off automatic CI and review-comment fixing and native auto-review first, and refuse if another active session owns it (implies --no-takeover). --review=false turns fixing back on to take it over")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -660,10 +666,11 @@ func resolveSessionClaimPRArgs(args []string) (sessionID, ref string, err error)
 	return sessionID, args[0], err
 }
 
-func addSessionProjectFlag(flags interface {
-	StringVarP(*string, string, string, string, string)
-}, target *string, usage string) {
-	flags.StringVarP(target, "project", "p", "", usage)
+// addSessionProjectFlag adds --project (-p); --orchestrator is its Orchestrator
+// V2 alias.
+func addSessionProjectFlag(flags *pflag.FlagSet, target *string, usage string) {
+	flags.StringVarP(target, "project", "p", "", usage+" (alias: --orchestrator)")
+	aliasOrchestratorFlag(flags)
 }
 
 func oneSessionIDArg(cmd *cobra.Command, args []string) error {
@@ -1662,7 +1669,7 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 	for _, artifact := range sess.ArtifactFiles {
 		line := "  " + artifact.Path
 		if artifact.ShareURL != "" {
-			line += " (public link: " + artifact.ShareURL + ")"
+			line += " (share link: " + artifact.ShareURL + ")"
 		}
 		if _, err := fmt.Fprintln(out, line); err != nil {
 			return err
@@ -1696,8 +1703,8 @@ func formatBranchState(sess sessionDTO) string {
 }
 
 func sessionRole(sess sessionDTO) string {
-	if sess.Kind == "orchestrator" {
-		return "orchestrator"
+	if sess.Kind == "orchestrator" || sess.Kind == "subagent" {
+		return sess.Kind
 	}
 	return "worker"
 }

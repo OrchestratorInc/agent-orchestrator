@@ -224,6 +224,9 @@ type AgentAccountLimits struct {
 
 // HandoffHeadroom reports the room left in the meters a request for model draws on.
 func (l AgentAccountLimits) HandoffHeadroom(p AgentAccountProvider, model string) (float64, bool) {
+	if p == AgentAccountProviderAgy && l.Incomplete {
+		return 0, false
+	}
 	model = normalizeLimitScope(model)
 	fullest, relevant := 0.0, false
 	meters := append([]AgentAccountLimitWindow{}, l.Windows...)
@@ -231,12 +234,7 @@ func (l AgentAccountLimits) HandoffHeadroom(p AgentAccountProvider, model string
 		meters = append(meters, AgentAccountLimitWindow{Scope: scope, UsedPercent: 100})
 	}
 	for _, w := range meters {
-		scope := normalizeLimitScope(w.Scope)
-		switch {
-		case scope == "":
-		case model == "":
-		case model != "" && (strings.Contains(model, scope) || p == AgentAccountProviderClaude && strings.Contains(scope, model)):
-		default:
+		if !limitScopeMatches(p, w.Scope, model) {
 			continue
 		}
 		relevant = true
@@ -246,6 +244,97 @@ func (l AgentAccountLimits) HandoffHeadroom(p AgentAccountProvider, model string
 		return 0, false
 	}
 	return 100 - fullest, true
+}
+
+// AutoResumeResetFor returns the unambiguous future reset time for model's saturated meters.
+func (l AgentAccountLimits) AutoResumeResetFor(p AgentAccountProvider, model string, now time.Time) *time.Time {
+	if l.Incomplete || (l.ExtraUsage != nil && l.ExtraUsage.Enabled) {
+		return nil
+	}
+	normModel := normalizeLimitScope(model)
+	coveredScopes := map[string]bool{}
+	var latest time.Time
+	var sawScope string
+	sawAnyScope := false
+	for _, w := range l.Windows {
+		if !limitScopeMatches(p, w.Scope, normModel) {
+			continue
+		}
+		if w.UsedPercent < 100 {
+			continue
+		}
+		if w.ResetsAt == nil || !w.ResetsAt.After(now) {
+			return nil
+		}
+		scope := normalizeLimitScope(w.Scope)
+		if normModel == "" {
+			if sawAnyScope && scope != sawScope {
+				return nil
+			}
+			sawAnyScope = true
+			sawScope = scope
+		}
+		coveredScopes[scope] = true
+		if w.ResetsAt.After(latest) {
+			latest = w.ResetsAt.UTC()
+		}
+	}
+	for _, raw := range l.ReachedScopes {
+		if !limitScopeMatches(p, raw, normModel) {
+			continue
+		}
+		if !coveredScopes[normalizeLimitScope(raw)] {
+			return nil
+		}
+	}
+	if latest.IsZero() {
+		return nil
+	}
+	return &latest
+}
+
+func limitScopeMatches(p AgentAccountProvider, rawScope, normalizedModel string) bool {
+	scope := normalizeLimitScope(rawScope)
+	switch {
+	case scope == "":
+		return true
+	case normalizedModel == "":
+		return true
+	case strings.Contains(normalizedModel, scope):
+		return true
+	case p == AgentAccountProviderClaude && strings.Contains(scope, normalizedModel):
+		return true
+	case p == AgentAccountProviderAgy:
+		for _, part := range agyScopeParts(rawScope) {
+			if strings.Contains(normalizedModel, part) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func agyScopeParts(rawScope string) []string {
+	cleaned := strings.NewReplacer(",", " ", "&", " ", "/", " ").Replace(strings.ToLower(strings.TrimSpace(rawScope)))
+	var parts, cur []string
+	flush := func() {
+		if len(cur) == 0 {
+			return
+		}
+		if part := normalizeLimitScope(strings.Join(cur, " ")); part != "" {
+			parts = append(parts, part)
+		}
+		cur = cur[:0]
+	}
+	for _, field := range strings.Fields(cleaned) {
+		if field == "and" || field == "or" {
+			flush()
+			continue
+		}
+		cur = append(cur, field)
+	}
+	flush()
+	return parts
 }
 
 // ModelLimited reports a limit only model hit: a meter scoped to it is full

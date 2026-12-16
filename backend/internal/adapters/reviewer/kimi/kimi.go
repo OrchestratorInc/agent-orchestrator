@@ -4,7 +4,6 @@ package kimi
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 
 	workerkimi "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kimi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -70,7 +70,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	}
 	skillsDir := filepath.Join(inv.TaskPromptRoot, skillsDirectoryName)
 	if err := os.MkdirAll(skillsDir, 0o700); err != nil {
-		return ports.ReviewCommandSpec{}, fmt.Errorf("kimi reviewer: create empty skills directory: %w", err)
+		return ports.ReviewCommandSpec{}, errors.Errorf("kimi reviewer: create empty skills directory: %w", err)
 	}
 	message := fmt.Sprintf(
 		"Read and follow the Orchestrator reviewer role in `%s`, then %s",

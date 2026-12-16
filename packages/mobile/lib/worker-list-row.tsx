@@ -1,5 +1,5 @@
 import { useRouter } from "expo-router";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, BackHandler, Keyboard, StyleSheet, Text, TextInput, View } from "react-native";
 import type { DashboardSession } from "./api";
 import { canRestore } from "./sessionStatus";
@@ -317,11 +317,60 @@ export const WorkerListRow = memo(
 		prev.onDelete === next.onDelete && prev.onResume === next.onResume && prev.onRestore === next.onRestore,
 );
 
+/** What a screen reader says for a worker's row, as the board says it. */
+export function workerRowLabel(t: Theme, session: DashboardSession, projectName?: string, machine?: { name: string }, unreachable?: boolean): string {
+	const row = workerRowPresentation(t, session, projectName);
+	return workerRowAccessibilityLabel({
+		title: row.title,
+		project: row.project,
+		indicator: workerRowIndicator(session),
+		displayStatus: session.displayStatus,
+		statusLabel: statusVisual(t, session.status).label,
+		pr: workerRowPullRequest(session, () => undefined),
+		machine: machine?.name,
+		updated: relativeTime(eventAtOf(session)),
+		unreachable: unreachable ?? false,
+	});
+}
+
+/**
+ * A worker's row as the board draws it, with nothing to swipe, rename or press:
+ * for lists that pick a worker rather than open one.
+ */
+export function WorkerRowBody({ session, projectName, machine, unreachable, trailing, showAge = true }: {
+	session: DashboardSession;
+	projectName?: string;
+	machine?: { name: string; appearance: MachineAppearance };
+	unreachable?: boolean;
+	trailing?: ReactNode;
+	showAge?: boolean;
+}) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	const row = workerRowPresentation(t, session, projectName);
+	const pr = workerRowPullRequest(session, () => undefined);
+	return (
+		<WorkerRowContents
+			row={row}
+			indicator={workerRowIndicator(session)}
+			pr={pr}
+			updated={showAge ? relativeTime(eventAtOf(session)) : ""}
+			trailing={trailing}
+			harness={session.harness}
+			machine={machine}
+			unreachable={unreachable}
+			styles={styles}
+			t={t}
+		/>
+	);
+}
+
 function WorkerRowContents({
 	row,
 	indicator,
 	pr,
 	updated,
+	trailing,
 	harness,
 	machine,
 	unreachable = false,
@@ -340,6 +389,8 @@ function WorkerRowContents({
 	indicator: WorkerRowIndicator;
 	pr: WorkerRowPullRequest | null;
 	updated: string;
+	/** Takes the age's place at the title line's end, as a picked row's check. */
+	trailing?: ReactNode;
 	harness: DashboardSession["harness"];
 	machine?: { name: string; appearance: MachineAppearance };
 	unreachable?: boolean;
@@ -400,7 +451,8 @@ function WorkerRowContents({
 								{row.title}
 							</Text>
 							{/* When it last changed, quiet at the line's end, as a mail list dates its rows. */}
-							{updated ? <Text testID="worker-updated" style={styles.updated} numberOfLines={1}>{updated}</Text> : null}
+							{trailing !== undefined ? <View style={styles.trailing}>{trailing}</View>
+							: updated ? <Text testID="worker-updated" style={styles.updated} numberOfLines={1}>{updated}</Text> : null}
 						</View>
 					)}
 				</View>
@@ -552,6 +604,7 @@ const makeStyles = (t: Theme) =>
 		titleEditor: { minHeight: 22, flexDirection: "row", alignItems: "center", gap: space.xs },
 		renameInput: { fontFamily: "DMSans_500Medium", flex: 1, minWidth: 0, minHeight: 22, paddingHorizontal: space.none, paddingVertical: space.none, borderWidth: 0, backgroundColor: "transparent", color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15, includeFontPadding: false, textAlignVertical: "center" },
 		titleLine: { flexDirection: "row", alignItems: "baseline", gap: space.sm },
+		trailing: { flexShrink: 0, marginLeft: "auto", alignSelf: "center" },
 		updated: { fontFamily: "DMSans_400Regular", flexShrink: 0, marginLeft: "auto", color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontVariant: ["tabular-nums"] },
 		title: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15 },
 		subtitle: { flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0, overflow: "hidden" },
