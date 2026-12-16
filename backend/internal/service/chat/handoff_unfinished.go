@@ -83,6 +83,10 @@ func (s *Service) unfinishedRequest(ctx context.Context, conversationID, turnID 
 	return request, nil
 }
 
+// errSwitchCapabilityProbe marks a resume refused only because the target's
+// capabilities could not be read, which a later attempt may get past.
+var errSwitchCapabilityProbe = errors.New("agent capability check failed")
+
 // resumeSwitchMessage reconstructs the actual request independently of the
 // bounded handoff note. Use the saved delivery blocks and the target's probed
 // capabilities before switching, so unsupported attachments cannot be lost.
@@ -132,7 +136,7 @@ func (s *Service) resumeSwitchMessage(ctx context.Context, id domain.SessionID, 
 		}
 		caps, err = s.driverCapabilities(ctx, request.TargetHarness, driver)
 		if err != nil {
-			return refuse("cannot check whether the selected agent accepts the saved request", err)
+			return refuse("cannot check whether the selected agent accepts the saved request", errors.Join(errSwitchCapabilityProbe, err))
 		}
 		// A queued switch can move the chat again before Resume runs. Carry
 		// the selected destination with the message. Switching back is a
