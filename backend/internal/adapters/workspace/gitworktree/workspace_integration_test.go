@@ -859,10 +859,17 @@ func TestWorkspaceIntegrationDestroyRefusesUnpushedSubmoduleCommitAndStash(t *te
 		t.Fatalf("unpushed submodule commit work was lost: %v", statErr)
 	}
 
-	// 2. Reset superproject and submodule back to the pushed commit, then leave
-	// a stash inside the submodule.
+	// 2. Reset superproject and submodule back to the pushed commit. The local
+	// commit is now reachable only from the submodule HEAD reflog; Destroy must
+	// still refuse so prune cannot delete it.
 	runGit(t, git, info.Path, "reset", "--hard", "HEAD~1")
 	runGit(t, git, smDir, "reset", "--hard", "origin/HEAD")
+	err = ws.Destroy(ctx, info)
+	if !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("destroy reflog-only submodule commit = %v, want ports.ErrWorkspaceDirty", err)
+	}
+
+	// 3. Leave a stash inside the submodule.
 	if err := os.WriteFile(filepath.Join(smDir, "stashed.txt"), []byte("stash me\n"), 0o600); err != nil {
 		t.Fatalf("write stashed file: %v", err)
 	}
