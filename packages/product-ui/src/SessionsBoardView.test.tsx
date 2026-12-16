@@ -252,41 +252,6 @@ describe("SessionsBoardView", () => {
 		},
 	);
 
-	it("gives a compact card branch and time on one line, PRs below, and no status strip", () => {
-		const onOpen = vi.fn();
-		render(
-			<SessionCardView
-				branchAction={<button type="button">Copy branch</button>}
-				compact
-				externalLink={ExternalLink}
-				labels={{
-					formatTime: () => "5m ago",
-					intakeIssue: (id) => `Issue ${id}`,
-					pr: progressLabels,
-					updatedAt: (timestamp) => `Updated ${timestamp}`,
-				}}
-				onOpen={onOpen}
-				prs={[{ number: 7, state: "merged", url: "https://example.test/pull/7" }]}
-				renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
-				selected={false}
-				session={{ ...baseSession, branch: "ao/compact-branch", status: "terminated", isTerminated: true }}
-			/>,
-		);
-
-		const card = screen.getByTestId("board-session-card");
-		const meta = within(card).getByTestId("session-card-meta");
-		expect(meta).toHaveTextContent("ao/compact-branch");
-		expect(within(meta).getByRole("link", { name: "PR #7 merged" })).toBeInTheDocument();
-		expect(within(meta).getByText("5m ago")).toBeInTheDocument();
-		expect(card.querySelector(".border-t")).toBeNull();
-		// A list that owns the selection: no hover fill, no whole-card button.
-		expect(card).not.toHaveClass("hover:bg-interactive-hover", "focus-within:bg-interactive-hover");
-		expect(within(card).getAllByRole("button").map((button) => button.textContent)).toEqual(["Copy branch"]);
-		expect(card).not.toHaveAttribute("data-selected");
-		fireEvent.click(within(meta).getByText("ao/compact-branch"));
-		expect(onOpen).toHaveBeenCalledTimes(1);
-	});
-
 	it("shows a session branch as its topic and hides it when it only repeats the title", () => {
 		const renderCard = (branch: string, title: string) =>
 			render(
@@ -300,7 +265,6 @@ describe("SessionsBoardView", () => {
 					}}
 					onOpen={vi.fn()}
 					renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
-					selected={false}
 					session={{ ...baseSession, branch, title }}
 				/>,
 			);
@@ -312,26 +276,6 @@ describe("SessionsBoardView", () => {
 
 		renderCard("ao/fix-login/root", "Fix login");
 		expect(screen.queryByText("fix-login")).not.toBeInTheDocument();
-	});
-
-	it("fills a selected list card and keeps the board card's own hover otherwise", () => {
-		const labels = {
-			formatTime: () => "5m ago",
-			intakeIssue: (id: string) => `Issue ${id}`,
-			pr: progressLabels,
-			updatedAt: (timestamp: string) => `Updated ${timestamp}`,
-		};
-		const { rerender } = render(
-			<SessionCardView compact externalLink={ExternalLink} labels={labels} onOpen={() => undefined} renderAvatar={() => null} selected session={baseSession} />,
-		);
-		const card = screen.getByTestId("board-session-card");
-		expect(card).toHaveAttribute("data-selected", "true");
-		expect(card).toHaveClass("bg-interactive-hover", "border-border-strong");
-		expect(card).not.toHaveClass("bg-surface");
-
-		rerender(<SessionCardView externalLink={ExternalLink} labels={labels} onOpen={() => undefined} renderAvatar={() => null} session={baseSession} />);
-		expect(screen.getByTestId("board-session-card")).toHaveClass("hover:bg-interactive-hover");
-		expect(within(screen.getByTestId("board-session-card")).getByRole("button", { name: "portable task" })).toBeInTheDocument();
 	});
 
 	it("leaves ordinary cards on the neutral surface", () => {
@@ -492,11 +436,10 @@ describe("SessionsBoardView", () => {
 		expect(onOpen).toHaveBeenCalledOnce();
 	});
 
-	it.each([false, true])("links the session's tracker issue before it has a PR (compact=%s)", (compact) => {
+	it("links the session's tracker issue before it has a PR", () => {
 		const onOpen = vi.fn();
 		render(
 			<SessionCardView
-				compact={compact}
 				externalLink={ExternalLink}
 				labels={{
 					formatTime: () => "5m ago",
@@ -1125,8 +1068,8 @@ describe("limitBoardPullRequests", () => {
 });
 
 // immybot-485 waits on #11991, which immybot-497 owns: the card links the PR
-// (opened outside the app) and the session (opened in it), on the full card
-// and the compact one, and neither click opens the card itself.
+// (opened outside the app) and the session (opened in it), and neither click
+// opens the card itself.
 describe("SessionCardView next-step links", () => {
 	const labels = { formatTime: () => "now", intakeIssue: (id: string) => id, pr: progressLabels, updatedAt: (at: string) => at };
 	const waiting: BoardSessionPresentation = {
@@ -1142,13 +1085,12 @@ describe("SessionCardView next-step links", () => {
 		status: "idle",
 	};
 
-	it.each([false, true])("links the base PR and its session (compact: %s)", (compact) => {
+	it("links the base PR and its session", () => {
 		const onOpen = vi.fn();
 		const openOwner = vi.fn();
 		const openSessionFor = vi.fn((id: string) => (id === "immybot-497" ? openOwner : undefined));
 		render(
 			<SessionCardView
-				compact={compact}
 				externalLink={ExternalLink}
 				labels={labels}
 				onOpen={onOpen}

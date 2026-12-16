@@ -160,9 +160,15 @@ func TestSideTitleRejectedAndExistingTurns(t *testing.T) {
 	}
 }
 
+type engagedStore struct{ Store }
+
+func (engagedStore) RecordSessionEngaged(context.Context, domain.SessionID, time.Time) error {
+	return nil
+}
+
 func TestSideTitleAttachmentOnlyQuestion(t *testing.T) {
 	store, side := newSideTitleStore(t)
-	svc := New(Options{AppRunID: "run", Sessions: sideSessionReader{}, NewID: func() string { return "attachment-turn" }})
+	svc := New(Options{AppRunID: "run", Store: engagedStore{}, Sessions: sideSessionReader{}, NewID: func() string { return "attachment-turn" }})
 	svc.sides.store = store
 	if _, err := svc.SendSideQuestion(context.Background(), side.SessionID, side.ID, ports.ChatUserMessage{
 		ClientMessageID: "attachment", Content: []ports.ChatContent{{Type: "text", Text: "attached context"}},

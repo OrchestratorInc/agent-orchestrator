@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/activitydispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -3866,6 +3867,45 @@ func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
 			m.ArchiveMergedWorkers(ctx, []domain.SessionRecord{unused})
 			if terminator.calls != 1 {
 				t.Fatalf("kills once nothing held it = %d, want 1", terminator.calls)
+			}
+		})
+	}
+}
+
+func TestArchiveMergedWorkers_ArchivesASessionAbandonedAfterItsMerge(t *testing.T) {
+	const day = 24 * time.Hour
+	now := time.Now()
+	for name, tc := range map[string]struct {
+		mode     domain.SessionMode
+		harness  domain.AgentHarness
+		metadata domain.SessionMetadata
+		want     int
+	}{
+		"last message over 7 days ago":    {domain.SessionModeChat, domain.HarnessClaudeCode, domain.SessionMetadata{}, 1},
+		"orchestrator message 6 days ago": {domain.SessionModeChat, domain.HarnessClaudeCode, domain.SessionMetadata{LatestInteractionAt: now.Add(-6 * day)}, 0},
+		"terminal relaunched, no new prompt": {domain.SessionModeTUI, domain.HarnessClaudeCode,
+			domain.SessionMetadata{ConversationCheckpointState: domain.ConversationCheckpointEmpty}, 1},
+		"terminal last messaged by the orchestrator": {domain.SessionModeTUI, domain.HarnessCodex,
+			domain.SessionMetadata{ConversationCheckpointState: domain.ConversationCheckpointCoordination}, 1},
+		"terminal agent that never reports prompts": {domain.SessionModeTUI, domain.HarnessAgy,
+			domain.SessionMetadata{ConversationCheckpointState: domain.ConversationCheckpointEmpty}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, st, _ := newManager()
+			terminator := &fakeCompletionTerminator{}
+			m.SetCompletionTerminator(terminator)
+			WithPromptReporting(activitydispatch.ReportsPrompts)(m)
+			rec := exited("mer-1")
+			rec.Kind, rec.Mode, rec.Harness, rec.Metadata = domain.KindWorker, tc.mode, tc.harness, tc.metadata
+			rec.TerminateOnPRMerge = true
+			rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}
+			rec.Metadata.LatestUserPromptAt = now.Add(-7*day - time.Minute)
+			st.sessions["mer-1"] = rec
+			st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true, StateChangedAt: now.Add(-30 * day)}}
+
+			m.ArchiveMergedWorkers(ctx, []domain.SessionRecord{rec})
+			if terminator.calls != tc.want {
+				t.Fatalf("kills = %d, want %d", terminator.calls, tc.want)
 			}
 		})
 	}
