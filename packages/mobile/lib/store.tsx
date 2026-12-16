@@ -312,13 +312,13 @@ export function useApp(): AppState {
 
 export function useAppSnapshot(): () => AppState {
 	const channel = useContext(AppStoreContext);
-	if (!channel) throw new Error("useAppSnapshot must be used within <AppProvider>");
+	if (!channel) throw new AoError("APP_SNAPSHOT_OUTSIDE_PROVIDER", "useAppSnapshot must be used within <AppProvider>");
 	return channel.getSnapshot;
 }
 
 export function useAppSelector<T>(selector: (state: AppState) => T, isEqual: (a: T, b: T) => boolean = Object.is): T {
 	const channel = useContext(AppStoreContext);
-	if (!channel) throw new Error("useAppSelector must be used within <AppProvider>");
+	if (!channel) throw new AoError("APP_SELECTOR_OUTSIDE_PROVIDER", "useAppSelector must be used within <AppProvider>");
 	const selectorRef = useRef(selector);
 	selectorRef.current = selector;
 	const isEqualRef = useRef(isEqual);
