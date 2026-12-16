@@ -879,9 +879,11 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 
 	const accountTab = (details: HarnessDetails) => {
 		const { agentId, rowAuthWorkflow } = details;
+		const authPlan = agentAuthPlans.get(agentId);
+		const documentationOnly = authPlan?.launchMode === "documentation";
 		// Signing the computer's own login in (again) offers the custom base URL
 		// too, as adding an account does: it is the harness's, not an account's.
-		const customEndpoint = details.isInstalled ? agentAuthPlans.get(agentId)?.customEndpoint : undefined;
+		const customEndpoint = details.isInstalled ? authPlan?.customEndpoint : undefined;
 		return <HarnessAccountTab
 			details={details}
 			hostId={hostId}
@@ -891,14 +893,15 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			loginPanel={uiLoginAgent === agentId ? <HarnessLoginPanel
 				key={agentId}
 				agentId={agentId}
-				methods={agentAuthPlans.get(agentId)?.methods ?? []}
+				methods={authPlan?.methods ?? []}
 				hostId={hostId}
 				providerKeys={providerKeys.data}
 				providerKeysError={providerKeys.isError ? providerKeys.error.message : undefined}
 				onRetryProviderKeys={() => void providerKeys.refetch()}
 				onProviderKeysChanged={() => void invalidateProviderKeys()}
 				onClose={closeUILogin}
-				onTerminal={async () => { closeUILogin(); await startAuth(agentId, "login", true); }}
+				onTerminal={documentationOnly ? undefined : async () => { closeUILogin(); await startAuth(agentId, "login", true); }}
+				documentationUrl={documentationOnly && authPlan?.documentationUrl ? authPlan.documentationUrl : undefined}
 				endpoint={customEndpoint ? {
 					status: customEndpoint,
 					onChanged: async () => {
