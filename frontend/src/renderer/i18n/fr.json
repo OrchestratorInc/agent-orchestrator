@@ -7759,6 +7759,8 @@
 	"cloudDesktop.error.unreachable": "Impossible de joindre le bureau cloud.",
 	"cloudDesktop.error.editorsOnly": "Seules les personnes qui peuvent modifier cette session peuvent démarrer son bureau cloud.",
 	"cloudDesktop.error.startFailed": "Impossible de démarrer le bureau cloud ({{status}}).",
+	"cloudDesktop.error.paused": "Cette session est en pause. Envoyez-lui un message pour la réveiller, puis réessayez.",
+	"cloudDesktop.error.tryAgain": "Le bureau cloud n’est pas disponible pour le moment. Réessayez dans un instant.",
 	"cloudDesktop.annotate.selectArea": "Sélectionner une zone",
 	"cloudDesktop.annotate.cancelSelect": "Terminer la sélection",
 	"cloudDesktop.annotate.hint": "Tracez un cadre sur le bureau pour joindre une zone et un commentaire au chat.",

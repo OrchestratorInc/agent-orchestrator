@@ -7494,6 +7494,8 @@
 	"cloudDesktop.error.unreachable": "Bulut masaüstüne ulaşılamadı.",
 	"cloudDesktop.error.editorsOnly": "Bulut masaüstünü yalnızca bu oturumu düzenleyebilenler başlatabilir.",
 	"cloudDesktop.error.startFailed": "Bulut masaüstü başlatılamadı ({{status}}).",
+	"cloudDesktop.error.paused": "Bu oturum duraklatıldı. Uyandırmak için oturuma bir mesaj gönderin, ardından yeniden deneyin.",
+	"cloudDesktop.error.tryAgain": "Bulut masaüstü şu anda kullanılamıyor. Birazdan yeniden deneyin.",
 	"cloudDesktop.annotate.selectArea": "Alan seç",
 	"cloudDesktop.annotate.cancelSelect": "Seçimi bitir",
 	"cloudDesktop.annotate.hint": "Bir alanı ve yorumu sohbete eklemek için masaüstünde bir kutu sürükle.",

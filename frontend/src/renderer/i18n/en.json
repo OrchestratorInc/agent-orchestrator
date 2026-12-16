@@ -7494,6 +7494,8 @@
 	"cloudDesktop.error.unreachable": "Couldn’t reach the cloud desktop.",
 	"cloudDesktop.error.editorsOnly": "Only people who can edit this session can start its cloud desktop.",
 	"cloudDesktop.error.startFailed": "Couldn’t start the cloud desktop ({{status}}).",
+	"cloudDesktop.error.paused": "This session is paused. Send it a message to wake it, then retry.",
+	"cloudDesktop.error.tryAgain": "The cloud desktop isn’t available right now. Try again in a moment.",
 	"cloudDesktop.annotate.selectArea": "Select area",
 	"cloudDesktop.annotate.cancelSelect": "Done selecting",
 	"cloudDesktop.annotate.hint": "Drag a box on the desktop to attach a region and comment to chat.",

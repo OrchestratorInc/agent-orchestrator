@@ -7759,6 +7759,8 @@
 	"cloudDesktop.error.unreachable": "No se pudo conectar con el escritorio en la nube.",
 	"cloudDesktop.error.editorsOnly": "Solo quien puede editar esta sesión puede iniciar su escritorio en la nube.",
 	"cloudDesktop.error.startFailed": "No se pudo iniciar el escritorio en la nube ({{status}}).",
+	"cloudDesktop.error.paused": "Esta sesión está en pausa. Envíale un mensaje para reactivarla y vuelve a intentarlo.",
+	"cloudDesktop.error.tryAgain": "El escritorio en la nube no está disponible ahora mismo. Vuelve a intentarlo en un momento.",
 	"cloudDesktop.annotate.selectArea": "Seleccionar área",
 	"cloudDesktop.annotate.cancelSelect": "Terminar selección",
 	"cloudDesktop.annotate.hint": "Arrastra un recuadro sobre el escritorio para adjuntar una zona y un comentario al chat.",

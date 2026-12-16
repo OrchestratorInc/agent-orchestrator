@@ -7496,6 +7496,8 @@
 	"cloudDesktop.error.unreachable": "无法连接到云桌面。",
 	"cloudDesktop.error.editorsOnly": "只有可以编辑此会话的人才能启动其云桌面。",
 	"cloudDesktop.error.startFailed": "无法启动云桌面（{{status}}）。",
+	"cloudDesktop.error.paused": "此会话已暂停。请向它发送一条消息将其唤醒，然后重试。",
+	"cloudDesktop.error.tryAgain": "云桌面暂时不可用，请稍后重试。",
 	"cloudDesktop.annotate.selectArea": "选择区域",
 	"cloudDesktop.annotate.cancelSelect": "完成选择",
 	"cloudDesktop.annotate.hint": "在桌面上拖出一个框，将该区域和评论附加到聊天。",

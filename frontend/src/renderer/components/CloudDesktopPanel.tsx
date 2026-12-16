@@ -85,6 +85,16 @@ function emptySeries(): number[] {
 	return Array.from({ length: SPARKLINE_POINTS }, () => 0);
 }
 
+/** The code in the control plane's error envelope, which names why it refused; the status alone does not. */
+async function controlPlaneErrorCode(res: Response): Promise<string | undefined> {
+	try {
+		const body = (await res.json()) as { code?: unknown } | null;
+		return typeof body?.code === "string" && body.code !== "" ? body.code : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 function Sparkline({ samples, minCeiling }: { samples: number[]; minCeiling: number }) {
 	const ceiling = Math.max(minCeiling, ...samples);
 	const points = samples
@@ -340,8 +350,12 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			const res = await fetch(`${endpoint.httpUrl}/stats`);
 			if (opIdRef.current !== opId) return;
 			if (res.status === 409) {
+				// A 409 is a paused session (SESSION_PAUSED) or a desktop relay that
+				// isn't connected yet (CLOUD_DESKTOP_UNAVAILABLE).
+				const code = await controlPlaneErrorCode(res);
+				if (opIdRef.current !== opId) return;
 				setStatus("unavailable");
-				setErrorText(t("cloudDesktop.error.notConnected"));
+				setErrorText(code === "SESSION_PAUSED" ? t("cloudDesktop.error.paused") : t("cloudDesktop.error.notConnected"));
 				return;
 			}
 			if (!res.ok) {
@@ -377,8 +391,21 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			const res = await fetch(`${httpUrl}/start`, { method: "POST" });
 			if (opIdRef.current !== opId) return;
 			if (!res.ok) {
+				// The control plane refuses a viewer with 403. An editor's refusal
+				// names its reason in the code: a paused session, or a desktop relay
+				// that isn't connected (for example during a deploy).
+				const code = await controlPlaneErrorCode(res);
+				if (opIdRef.current !== opId) return;
 				setStatus("error");
-				setErrorText(res.status === 403 || res.status === 409 ? t("cloudDesktop.error.editorsOnly") : t("cloudDesktop.error.startFailed", { status: res.status }));
+				setErrorText(
+					res.status === 403
+						? t("cloudDesktop.error.editorsOnly")
+						: code === "SESSION_PAUSED"
+							? t("cloudDesktop.error.paused")
+							: code === "CLOUD_DESKTOP_UNAVAILABLE"
+								? t("cloudDesktop.error.tryAgain")
+								: t("cloudDesktop.error.startFailed", { status: res.status }),
+				);
 				return;
 			}
 			connectStream(wsUrl);

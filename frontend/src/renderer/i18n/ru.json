@@ -7996,6 +7996,8 @@
 	"cloudDesktop.error.unreachable": "Не удалось подключиться к облачному рабочему столу.",
 	"cloudDesktop.error.editorsOnly": "Запустить облачный рабочий стол могут только те, кто может редактировать эту сессию.",
 	"cloudDesktop.error.startFailed": "Не удалось запустить облачный рабочий стол ({{status}}).",
+	"cloudDesktop.error.paused": "Эта сессия приостановлена. Отправьте ей сообщение, чтобы возобновить её, и повторите попытку.",
+	"cloudDesktop.error.tryAgain": "Облачный рабочий стол сейчас недоступен. Повторите попытку чуть позже.",
 	"cloudDesktop.annotate.selectArea": "Выбрать область",
 	"cloudDesktop.annotate.cancelSelect": "Завершить выбор",
 	"cloudDesktop.annotate.hint": "Обведите рамку на рабочем столе, чтобы прикрепить область и комментарий к чату.",

@@ -7514,6 +7514,8 @@
 	"cloudDesktop.error.unreachable": "クラウドデスクトップに接続できませんでした。",
 	"cloudDesktop.error.editorsOnly": "このセッションを編集できる人だけがクラウドデスクトップを起動できます。",
 	"cloudDesktop.error.startFailed": "クラウドデスクトップを起動できませんでした（{{status}}）。",
+	"cloudDesktop.error.paused": "このセッションは一時停止中です。メッセージを送って再開させてから、再試行してください。",
+	"cloudDesktop.error.tryAgain": "クラウドデスクトップは現在利用できません。少し待ってからもう一度お試しください。",
 	"cloudDesktop.annotate.selectArea": "範囲を選択",
 	"cloudDesktop.annotate.cancelSelect": "選択を終了",
 	"cloudDesktop.annotate.hint": "デスクトップ上で枠をドラッグすると、その範囲とコメントをチャットに添付できます。",

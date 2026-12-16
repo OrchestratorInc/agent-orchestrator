@@ -7514,6 +7514,8 @@
 	"cloudDesktop.error.unreachable": "Der Cloud-Desktop ist nicht erreichbar.",
 	"cloudDesktop.error.editorsOnly": "Nur wer diese Sitzung bearbeiten darf, kann ihren Cloud-Desktop starten.",
 	"cloudDesktop.error.startFailed": "Der Cloud-Desktop konnte nicht gestartet werden ({{status}}).",
+	"cloudDesktop.error.paused": "Diese Sitzung ist pausiert. Sende ihr eine Nachricht, um sie aufzuwecken, und versuche es dann erneut.",
+	"cloudDesktop.error.tryAgain": "Der Cloud-Desktop ist gerade nicht verfügbar. Versuche es gleich noch einmal.",
 	"cloudDesktop.annotate.selectArea": "Bereich auswählen",
 	"cloudDesktop.annotate.cancelSelect": "Auswahl beenden",
 	"cloudDesktop.annotate.hint": "Ziehe einen Rahmen auf dem Desktop, um einen Bereich mit Kommentar an den Chat anzuhängen.",

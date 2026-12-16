@@ -363,6 +363,78 @@ describe("CloudDesktopPanel", () => {
 		}
 	});
 
+	// The control plane's error envelope (writeError): its code, not the 409, says why.
+	const cpError = (status: number, code: string, message: string) => ({
+		ok: false,
+		status,
+		json: async () => ({ error: "Conflict", code, message, requestId: "req-1" }),
+	});
+	const dormantStats = { ok: true, status: 200, json: async () => ({ running: false, available: true }) };
+	const editorsOnly = "Only people who can edit this session can start its cloud desktop.";
+	const paused = "This session is paused. Send it a message to wake it, then retry.";
+	const tryAgain = "The cloud desktop isn’t available right now. Try again in a moment.";
+
+	const renderPanel = (sessionId: string) => render(
+		<TooltipProvider>
+			<CloudDesktopPanel baseUrl="https://cloud.example.test" isActive orgId="org-1" sessionId={sessionId} />
+		</TooltipProvider>,
+	);
+
+	it("tells an editor whose session is paused to wake it when start answers 409 SESSION_PAUSED", async () => {
+		vi.stubGlobal("fetch", vi.fn()
+			.mockResolvedValueOnce(dormantStats)
+			.mockResolvedValueOnce(cpError(409, "SESSION_PAUSED", "The session is paused. Open it, or send it a message, to wake it.")));
+		renderPanel("ses-start-paused");
+
+		fireEvent.click(await screen.findByTestId("cloud-desktop-start-btn"));
+
+		expect(await screen.findByText(paused)).toBeInTheDocument();
+		expect(screen.queryByText(editorsOnly)).not.toBeInTheDocument();
+		expect(FakeWebSocket.instances).toHaveLength(0);
+	});
+
+	it("asks an editor to try again when start answers 409 CLOUD_DESKTOP_UNAVAILABLE", async () => {
+		vi.stubGlobal("fetch", vi.fn()
+			.mockResolvedValueOnce(dormantStats)
+			.mockResolvedValueOnce(cpError(409, "CLOUD_DESKTOP_UNAVAILABLE", "The session's cloud desktop is not connected.")));
+		renderPanel("ses-start-relay");
+
+		fireEvent.click(await screen.findByTestId("cloud-desktop-start-btn"));
+
+		expect(await screen.findByText(tryAgain)).toBeInTheDocument();
+		expect(screen.queryByText(editorsOnly)).not.toBeInTheDocument();
+		expect(FakeWebSocket.instances).toHaveLength(0);
+	});
+
+	it("tells a viewer only editors can start when start answers 403", async () => {
+		vi.stubGlobal("fetch", vi.fn()
+			.mockResolvedValueOnce(dormantStats)
+			.mockResolvedValueOnce(cpError(403, "FORBIDDEN", "Only session editors can start the cloud desktop.")));
+		renderPanel("ses-start-viewer");
+
+		fireEvent.click(await screen.findByTestId("cloud-desktop-start-btn"));
+
+		expect(await screen.findByText(editorsOnly)).toBeInTheDocument();
+		expect(FakeWebSocket.instances).toHaveLength(0);
+	});
+
+	it("says the session is paused, not that the desktop isn't connected, when stats answers 409 SESSION_PAUSED", async () => {
+		vi.stubGlobal("fetch", vi.fn()
+			.mockResolvedValueOnce(cpError(409, "SESSION_PAUSED", "The session is paused. Open it, or send it a message, to wake it.")));
+		renderPanel("ses-probe-paused");
+
+		expect(await screen.findByText(paused)).toBeInTheDocument();
+		expect(screen.queryByText("This sandbox’s cloud desktop isn’t connected yet.")).not.toBeInTheDocument();
+	});
+
+	it("says the desktop isn't connected yet when stats answers 409 CLOUD_DESKTOP_UNAVAILABLE", async () => {
+		vi.stubGlobal("fetch", vi.fn()
+			.mockResolvedValueOnce(cpError(409, "CLOUD_DESKTOP_UNAVAILABLE", "The session's cloud desktop is not connected.")));
+		renderPanel("ses-probe-relay");
+
+		expect(await screen.findByText("This sandbox’s cloud desktop isn’t connected yet.")).toBeInTheDocument();
+	});
+
 	it("requests a refresh when the initial keyframe arrives before the canvas mounts", async () => {
 		const fetchMock = vi.fn()
 			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: true, available: true }) });
