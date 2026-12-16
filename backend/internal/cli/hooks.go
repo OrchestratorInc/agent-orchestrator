@@ -279,6 +279,7 @@ func claudeSubagentFacts(event string, payload []byte) (string, *[]string, *[]st
 	}
 	runningSubagents := make([]string, 0, len(tasks))
 	runningBackgroundTasks := make([]string, 0, len(tasks))
+	backgroundValid := true
 	for _, task := range tasks {
 		if task.Type == "subagent" {
 			childID := validSubagentID(task.ID)
@@ -293,9 +294,13 @@ func claudeSubagentFacts(event string, payload []byte) (string, *[]string, *[]st
 		}
 		taskID := validSubagentID(task.ID)
 		if taskID == "" {
-			return id, nil, nil
+			backgroundValid = false
+			continue
 		}
 		runningBackgroundTasks = append(runningBackgroundTasks, taskID)
+	}
+	if !backgroundValid {
+		return id, &runningSubagents, nil
 	}
 	return id, &runningSubagents, &runningBackgroundTasks
 }

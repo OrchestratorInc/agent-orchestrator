@@ -29,18 +29,17 @@ type subagentChildFact struct {
 }
 
 type subagentActivityFacts struct {
-	LaunchID             string                       `json:"launchId"`
-	NativeSessionID      string                       `json:"nativeSessionId,omitempty"`
-	ParentState          domain.ActivityState         `json:"parentState"`
-	ParentAt             int64                        `json:"parentAt"`
-	LastChildAt          int64                        `json:"lastChildAt,omitempty"`
-	SnapshotAt           int64                        `json:"snapshotAt,omitempty"`
-	BackgroundSnapshotAt int64                        `json:"backgroundSnapshotAt,omitempty"`
-	Children             map[string]subagentChildFact `json:"children,omitempty"`
-	BackgroundTasks      []string                     `json:"backgroundTasks,omitempty"`
-	PendingSpawns        map[string]int64             `json:"pendingSpawns,omitempty"`
-	PendingTurnEnd       string                       `json:"pendingTurnEnd,omitempty"`
-	PendingEndAt         int64                        `json:"pendingEndAt,omitempty"`
+	LaunchID        string                       `json:"launchId"`
+	NativeSessionID string                       `json:"nativeSessionId,omitempty"`
+	ParentState     domain.ActivityState         `json:"parentState"`
+	ParentAt        int64                        `json:"parentAt"`
+	LastChildAt     int64                        `json:"lastChildAt,omitempty"`
+	SnapshotAt      int64                        `json:"snapshotAt,omitempty"`
+	Children        map[string]subagentChildFact `json:"children,omitempty"`
+	BackgroundTasks []string                     `json:"backgroundTasks,omitempty"`
+	PendingSpawns   map[string]int64             `json:"pendingSpawns,omitempty"`
+	PendingTurnEnd  string                       `json:"pendingTurnEnd,omitempty"`
+	PendingEndAt    int64                        `json:"pendingEndAt,omitempty"`
 }
 
 // parentTurnEnd is the parent turn end a fully reduced signal decides. Once
@@ -75,7 +74,7 @@ func reduceSubagentActivity(
 		return s, stored, parentTurnEnd{}, nil
 	}
 	if stored == "" && s.SubagentID == "" &&
-		(s.Event != "stop" || (s.RunningSubagentIDs == nil && s.RunningBackgroundTaskIDs == nil)) {
+		(s.Event != "stop" || s.RunningSubagentIDs == nil) {
 		return s, "", parentTurnEnd{}, nil
 	}
 	var facts subagentActivityFacts
@@ -106,9 +105,8 @@ func reduceSubagentActivity(
 	}
 	at := timeOr(s.Timestamp, now).UnixNano()
 	pruneSubagentFacts(&facts, at)
-	claudeSnapshot := rec.Harness == domain.HarnessClaudeCode && (s.Event == "stop" || s.Event == "subagent-stop")
-	newerSubagentSnapshot := claudeSnapshot && s.RunningSubagentIDs != nil && at > facts.SnapshotAt
-	newerBackgroundSnapshot := claudeSnapshot && s.RunningBackgroundTaskIDs != nil && at > facts.BackgroundSnapshotAt
+	newerSnapshot := rec.Harness == domain.HarnessClaudeCode && (s.Event == "stop" || s.Event == "subagent-stop") &&
+		s.RunningSubagentIDs != nil && at > facts.SnapshotAt
 	if s.Event == "terminal-idle" {
 		expireRunningChildren(&facts, at)
 		if len(facts.PendingSpawns) > 0 {
@@ -145,7 +143,7 @@ func reduceSubagentActivity(
 				consumePendingSpawn(&facts)
 			}
 			if (!known && at <= facts.SnapshotAt) || (known && (!child.Running || at < child.At)) {
-				if !newerSubagentSnapshot {
+				if !newerSnapshot {
 					s.Valid = false
 					return s, stored, parentTurnEnd{}, nil
 				}
@@ -201,36 +199,31 @@ func reduceSubagentActivity(
 			facts.ParentAt = at
 		}
 	}
-	if newerSubagentSnapshot {
+	if newerSnapshot {
 		facts.SnapshotAt = at
-		if s.RunningSubagentIDs != nil {
-			running := make(map[string]bool, len(*s.RunningSubagentIDs))
-			for _, id := range *s.RunningSubagentIDs {
-				running[id] = true
-				if at > facts.LastChildAt {
-					facts.LastChildAt = at
-				}
-				child, known := facts.Children[id]
-				if !known || (child.Running && at > child.At) {
-					facts.Children[id] = subagentChildFact{Running: true, At: at}
-				}
+		running := make(map[string]bool, len(*s.RunningSubagentIDs))
+		for _, id := range *s.RunningSubagentIDs {
+			running[id] = true
+			if at > facts.LastChildAt {
+				facts.LastChildAt = at
 			}
-			for id, child := range facts.Children {
-				if child.Running && !running[id] && child.At <= at {
-					facts.Children[id] = subagentChildFact{At: at}
-				}
-			}
-			// The snapshot watermark rejects delayed starts for removed ids, so
-			// tombstones at or before it no longer need to occupy the session row.
-			for id, child := range facts.Children {
-				if !child.Running && child.At <= facts.SnapshotAt {
-					delete(facts.Children, id)
-				}
+			child, known := facts.Children[id]
+			if !known || (child.Running && at > child.At) {
+				facts.Children[id] = subagentChildFact{Running: true, At: at}
 			}
 		}
-	}
-	if newerBackgroundSnapshot {
-		facts.BackgroundSnapshotAt = at
+		for id, child := range facts.Children {
+			if child.Running && !running[id] && child.At <= at {
+				facts.Children[id] = subagentChildFact{At: at}
+			}
+		}
+		// The snapshot watermark rejects delayed starts for removed ids, so
+		// tombstones at or before it no longer need to occupy the session row.
+		for id, child := range facts.Children {
+			if !child.Running && child.At <= facts.SnapshotAt {
+				delete(facts.Children, id)
+			}
+		}
 		if s.RunningBackgroundTaskIDs != nil {
 			tasks := make(map[string]struct{}, len(*s.RunningBackgroundTaskIDs))
 			for _, id := range *s.RunningBackgroundTaskIDs {

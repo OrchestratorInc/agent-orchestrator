@@ -441,7 +441,7 @@ func TestClaudeBackgroundTaskKeepsSessionActiveUntilStopSnapshotClearsIt(t *test
 	}
 }
 
-func TestClaudeBackgroundSnapshotsAreOrderedIndependently(t *testing.T) {
+func TestClaudeStaleBackgroundSnapshotIsIgnored(t *testing.T) {
 	store := newFakeStore()
 	start := time.Date(2026, 10, 3, 18, 4, 40, 0, time.UTC)
 	store.sessions["ao-1"] = domain.SessionRecord{
@@ -451,39 +451,45 @@ func TestClaudeBackgroundSnapshotsAreOrderedIndependently(t *testing.T) {
 	}
 	m := New(store, nil)
 	emptySubagents := []string{}
-	runningTask1 := []string{"shell-1"}
+	runningTasks := []string{"shell-1"}
 	emptyTasks := []string{}
-	runningTask2 := []string{"shell-2"}
-	apply := func(second int, subagents, tasks *[]string, wantState domain.ActivityState, wantTask string) {
+	apply := func(second int, tasks *[]string) {
 		t.Helper()
 		if err := m.ApplyActivitySignal(context.Background(), "ao-1", ports.ActivitySignal{
 			Valid: true, State: domain.ActivityIdle, Event: "stop", LaunchID: "launch-1",
-			RunningSubagentIDs: subagents, RunningBackgroundTaskIDs: tasks,
+			RunningSubagentIDs: &emptySubagents, RunningBackgroundTaskIDs: tasks,
 			Timestamp: start.Add(time.Duration(second) * time.Second),
 		}); err != nil {
 			t.Fatalf("stop at t%d: %v", second, err)
 		}
+	}
+	readFacts := func(second int) subagentActivityFacts {
+		t.Helper()
 		rec := store.sessions["ao-1"]
-		if rec.Activity.State != wantState {
-			t.Fatalf("stop at t%d: activity = %q, want %q", second, rec.Activity.State, wantState)
-		}
 		var facts subagentActivityFacts
 		if err := json.Unmarshal([]byte(rec.Metadata.ClaudeActivityFacts), &facts); err != nil {
 			t.Fatalf("stop at t%d: decode activity facts: %v", second, err)
 		}
-		if wantTask == "" {
-			if len(facts.BackgroundTasks) != 0 {
-				t.Fatalf("stop at t%d: background tasks = %v, want none", second, facts.BackgroundTasks)
-			}
-		} else if len(facts.BackgroundTasks) != 1 || facts.BackgroundTasks[0] != wantTask {
-			t.Fatalf("stop at t%d: background tasks = %v, want [%s]", second, facts.BackgroundTasks, wantTask)
-		}
+		return facts
 	}
-	apply(1, &emptySubagents, &runningTask1, domain.ActivityActive, "shell-1")
-	apply(3, &emptySubagents, nil, domain.ActivityActive, "shell-1")
-	apply(2, nil, &emptyTasks, domain.ActivityIdle, "")
-	apply(5, &emptySubagents, &runningTask2, domain.ActivityActive, "shell-2")
-	apply(4, nil, &emptyTasks, domain.ActivityActive, "shell-2")
+	apply(1, &runningTasks)
+	if got := store.sessions["ao-1"].Activity.State; got != domain.ActivityActive {
+		t.Fatalf("running background task left session %q, want active", got)
+	}
+	apply(3, &emptyTasks)
+	if got := store.sessions["ao-1"].Activity.State; got != domain.ActivityIdle {
+		t.Fatalf("empty background snapshot left session %q, want idle", got)
+	}
+	if facts := readFacts(3); len(facts.BackgroundTasks) != 0 {
+		t.Fatalf("cleared background tasks remained: %+v", facts.BackgroundTasks)
+	}
+	apply(2, &runningTasks)
+	if got := store.sessions["ao-1"].Activity.State; got != domain.ActivityIdle {
+		t.Fatalf("stale background snapshot changed session to %q, want idle", got)
+	}
+	if facts := readFacts(2); len(facts.BackgroundTasks) != 0 {
+		t.Fatalf("stale background snapshot changed facts to %+v", facts.BackgroundTasks)
+	}
 }
 
 func TestCodexTerminalIdleRecoversOrphanedChildAfterFactTTL(t *testing.T) {

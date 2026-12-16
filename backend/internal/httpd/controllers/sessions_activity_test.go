@@ -410,6 +410,11 @@ func TestSessionsAPI_ActivityForwardsClaudeSubagentFacts(t *testing.T) {
 		t.Fatalf("running background tasks = %+v", rec.gotSignal.RunningBackgroundTaskIDs)
 	}
 	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/activity",
+		`{"state":"idle","event":"stop","launchId":"launch-1","runningBackgroundTaskIds":["shell-2"]}`)
+	if status != http.StatusOK || rec.gotSignal.RunningSubagentIDs != nil || rec.gotSignal.RunningBackgroundTaskIDs != nil {
+		t.Fatalf("unpaired background snapshot: status=%d body=%s signal=%+v", status, body, rec.gotSignal)
+	}
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/activity",
 		`{"event":"subagent-stop","subagentId":"child-1","launchId":"launch-1"}`)
 	if status != http.StatusOK || rec.gotSignal.SubagentID != "child-1" || rec.gotSignal.Valid {
 		t.Fatalf("child completion: status=%d body=%s signal=%+v", status, body, rec.gotSignal)

@@ -825,7 +825,22 @@ func TestHooks_ClaudeStopCarriesRunningSubagents(t *testing.T) {
 		t.Fatalf("background task without status = %+v", req)
 	}
 	_, _, err = executeCLI(t, Deps{
-		In:           strings.NewReader(`{"session_id":"native-main","background_tasks":[{"id":"","type":"bash","status":"running"}]}`),
+		In:           strings.NewReader(`{"session_id":"native-main","background_tasks":[{"id":"child-1","type":"subagent","status":"running"},{"id":"","type":"bash","status":"running"}]}`),
+		ProcessAlive: func(int) bool { return true },
+	}, "hooks", "claude-code", "stop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req = setActivityAPIRequest{}
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+		t.Fatal(err)
+	}
+	if req.RunningSubagentIDs == nil || len(*req.RunningSubagentIDs) != 1 || (*req.RunningSubagentIDs)[0] != "child-1" ||
+		req.RunningBackgroundTaskIDs != nil {
+		t.Fatalf("invalid running task id did not preserve only the subagent snapshot: %+v", req)
+	}
+	_, _, err = executeCLI(t, Deps{
+		In:           strings.NewReader(`{"session_id":"native-main","background_tasks":[{"id":"","type":"subagent","status":"running"},{"id":"shell-4","type":"bash","status":"running"}]}`),
 		ProcessAlive: func(int) bool { return true },
 	}, "hooks", "claude-code", "stop")
 	if err != nil {
@@ -836,7 +851,7 @@ func TestHooks_ClaudeStopCarriesRunningSubagents(t *testing.T) {
 		t.Fatal(err)
 	}
 	if req.RunningSubagentIDs != nil || req.RunningBackgroundTaskIDs != nil {
-		t.Fatalf("invalid running task id did not invalidate both snapshots: %+v", req)
+		t.Fatalf("invalid subagent task id did not invalidate both snapshots: %+v", req)
 	}
 	_, _, err = executeCLI(t, Deps{
 		In:           strings.NewReader(`{"session_id":"native-main","background_tasks":[]}`),

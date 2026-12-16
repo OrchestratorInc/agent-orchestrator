@@ -2930,7 +2930,7 @@ func (c *SessionsController) activity(w http.ResponseWriter, r *http.Request) {
 			sig.RunningSubagentIDs = &running
 		}
 	}
-	if in.RunningBackgroundTaskIDs != nil && len(*in.RunningBackgroundTaskIDs) <= 128 {
+	if sig.RunningSubagentIDs != nil && in.RunningBackgroundTaskIDs != nil && len(*in.RunningBackgroundTaskIDs) <= 128 {
 		running := make([]string, 0, len(*in.RunningBackgroundTaskIDs))
 		for _, id := range *in.RunningBackgroundTaskIDs {
 			clean := capActivityMeta(domain.SanitizeControlChars(strings.TrimSpace(id)))
