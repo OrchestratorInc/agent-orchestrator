@@ -73,7 +73,7 @@ import { InlineMessageEditor, type MessageEditDraft } from "./InlineMessageEdito
 import { useFlagValue, type Flag } from "./flag";
 import { JumpToLatest } from "./JumpToLatest";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
-import { atTail, beforeOlderRowsMounted, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, OLDER_LANDING_STALE_MS, type OlderLanding, releaseAfterLanding, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
+import { atTail, beforeOlderRowsMounted, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, OLDER_LANDING_STALE_MS, type OlderLanding, personSettles, releaseAfterLanding, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
 import { createNativeFollow, watchedRef } from "./nativeFollow";
 import { ChatScroll } from "../../modules/chat-scroll";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
@@ -799,7 +799,7 @@ function Timeline({
 		else scrollToLatest(false);
 	};
 	// On Android the native follow is handed the list here and makes the rest of the move once it has it (`onTaken`).
-	const jumpToLatest = () => { setFollowsTail(true); setShowJump(false); scrollToLatest(true); };
+	const jumpToLatest = () => { releasedAt.current = undefined; setFollowsTail(true); setShowJump(false); scrollToLatest(true); };
 
 	// The send's message is in the list: bring it up once, unless the person has
 	// their finger on the list. The move waits for the room below the message
@@ -978,7 +978,8 @@ function Timeline({
 		// iOS reports the end of the list's own scrolls (the opening one, each
 		// follow) as momentum ending too. Only a drag decides whether to follow;
 		// one of ours that landed short of an end still moving goes again.
-		if (!dragging.current) {
+		if (!personSettles(dragging.current, released, releasedAt.current)) {
+			dragging.current = false;
 			// Each step of a glide is a scroll of ours that iOS reports as ended
 			// too; the glide is still following, so there is nothing to settle.
 			if (glide.active()) return;
