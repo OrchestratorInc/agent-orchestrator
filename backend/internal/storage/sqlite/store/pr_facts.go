@@ -123,6 +123,8 @@ func prFactsFromListRow(r gen.ListPRFactsBySessionRow) domain.PRFacts {
 		StackParentSession:       domain.SessionID(parent.Session),
 		Host:                     r.Host,
 		Repo:                     r.Repo,
+		Additions:                int(r.Additions),
+		Deletions:                int(r.Deletions),
 	}
 }
 

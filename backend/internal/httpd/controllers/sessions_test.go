@@ -48,6 +48,11 @@ import (
 )
 
 type fakeSessionService struct {
+	// archiveChildren records each kill's "session:choice".
+	archiveChildren []string
+	// killErr refuses every archive; settleErr fails settling the children.
+	killErr               error
+	settleErr             error
 	restorePicks          sessionsvc.RestoreSettings
 	artifactsRegistered   []string
 	artifactsWorkingDir   string
@@ -383,6 +388,21 @@ func (f *fakeSessionService) SetAutoInjectCI(_ context.Context, id domain.Sessio
 	f.autoInjectCISession = id
 	f.autoInjectCIEnabled = autoInject
 	s.AutoInjectCI = autoInject
+	f.sessions[id] = s
+	return s, nil
+}
+
+func (f *fakeSessionService) SettleChildrenForArchive(_ context.Context, id domain.SessionID, choice string) error {
+	f.archiveChildren = append(f.archiveChildren, string(id)+":"+choice)
+	return f.settleErr
+}
+
+func (f *fakeSessionService) SetParent(_ context.Context, id, parent domain.SessionID) (domain.Session, error) {
+	s, ok := f.sessions[id]
+	if !ok {
+		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	s.ParentSessionID = parent
 	f.sessions[id] = s
 	return s, nil
 }
@@ -966,6 +986,85 @@ func TestSessionsAPI_MemcodeModelPendingUntilLaunch(t *testing.T) {
 		if response.Session.Model != tc.model || response.Session.ModelPending != tc.pending {
 			t.Fatalf("%s: model/pending = %q/%t, want %q/%t", tc.name, response.Session.Model, response.Session.ModelPending, tc.model, tc.pending)
 		}
+	}
+}
+
+func TestSessionsAPI_GetExposesParentSessionID(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	for _, parent := range []domain.SessionID{"ao-0", ""} {
+		sess := svc.sessions["ao-1"]
+		sess.ParentSessionID = parent
+		svc.sessions["ao-1"] = sess
+		body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions/ao-1", "")
+		if status != http.StatusOK {
+			t.Fatalf("GET = %d: %s", status, body)
+		}
+		var response struct {
+			Session map[string]any `json:"session"`
+		}
+		mustJSON(t, body, &response)
+		got, present := response.Session["parentSessionId"]
+		if parent == "" && present {
+			t.Fatalf("parentSessionId = %v, want omitted for a session without a parent", got)
+		}
+		if parent != "" && got != string(parent) {
+			t.Fatalf("parentSessionId = %v, want %q", got, parent)
+		}
+	}
+}
+
+func TestSessionsAPI_KillPassesTheChildrenChoice(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	if body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/kill", `{"children":"reparent"}`); status != http.StatusOK {
+		t.Fatalf("kill = %d: %s", status, body)
+	}
+	if len(svc.archiveChildren) != 1 || svc.archiveChildren[0] != "ao-1:reparent" {
+		t.Fatalf("children choices = %v, want ao-1:reparent", svc.archiveChildren)
+	}
+
+	// A refused archive, or an unknown choice, changes none of the sessions it started.
+	svc = newFakeSessionService()
+	svc.killErr = apierr.Conflict("SESSION_BUSY", "busy", nil)
+	srv = newSessionTestServer(t, svc)
+	if _, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/kill", `{"children":"archive"}`); status == http.StatusOK || len(svc.archiveChildren) != 0 {
+		t.Fatalf("refused archive: status %d, children settled %v; want an error and none", status, svc.archiveChildren)
+	}
+	svc.killErr = nil
+	if _, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/kill", `{"children":"orphan"}`); status != http.StatusBadRequest || len(svc.archiveChildren) != 0 || svc.sessions["ao-1"].IsTerminated {
+		t.Fatalf("unknown choice: status %d, children settled %v, archived %v; want 400 and nothing done", status, svc.archiveChildren, svc.sessions["ao-1"].IsTerminated)
+	}
+
+	// The archive stands when settling the children fails; the response says why.
+	svc.settleErr = errors.New("archive ao-2 with ao-1: busy")
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/kill", `{"children":"archive"}`)
+	if status != http.StatusOK || !strings.Contains(string(body), `"childrenError":"archive ao-2 with ao-1: busy"`) {
+		t.Fatalf("settle failure: %d %s, want 200 naming it in childrenError", status, body)
+	}
+}
+
+func TestSessionsAPI_SetParent(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, "PATCH", "/api/v1/sessions/ao-1/parent", `{"parentSessionId":" ao-0 "}`)
+	if status != http.StatusOK {
+		t.Fatalf("PATCH = %d: %s", status, body)
+	}
+	var response struct {
+		Session struct {
+			ParentSessionID string `json:"parentSessionId"`
+		} `json:"session"`
+	}
+	mustJSON(t, body, &response)
+	if response.Session.ParentSessionID != "ao-0" {
+		t.Fatalf("parentSessionId = %q, want ao-0", response.Session.ParentSessionID)
+	}
+	if body, status, _ = doRequest(t, srv, "PATCH", "/api/v1/sessions/ao-1/parent", `{}`); status != http.StatusBadRequest || !strings.Contains(string(body), "PARENT_SESSION_ID_REQUIRED") {
+		t.Fatalf("missing field = %d: %s", status, body)
+	}
+	if body, status, _ = doRequest(t, srv, "PATCH", "/api/v1/sessions/ao-1/parent", `{"parentSessionId":""}`); status != http.StatusOK || svc.sessions["ao-1"].ParentSessionID != "" {
+		t.Fatalf("clear = %d: %s", status, body)
 	}
 }
 
@@ -5900,6 +5999,9 @@ func TestSessionsAPI_InteractionRecencyKeepsHumanTimestampSeparate(t *testing.T)
 }
 
 func (f *fakeSessionService) RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error) {
+	if f.killErr != nil {
+		return sessionmanager.KillResult{}, f.killErr
+	}
 	freed, err := f.Kill(ctx, id)
 	return sessionmanager.KillResult{Freed: freed && !f.cleanupPending, CleanupPending: f.cleanupPending}, err
 }

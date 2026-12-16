@@ -122,6 +122,8 @@ export type SidebarOrderInput = {
 	 * use this: a session that needs the person is a target wherever it is.
 	 */
 	includeHidden?: boolean;
+	/** Each group is shown as a tree, whose published order is the rows' order as they are. */
+	tree?: boolean;
 };
 
 /**
@@ -131,11 +133,16 @@ export type SidebarOrderInput = {
 function listedSessions(
 	workspace: WorkspaceSummary,
 	sessionOrders: SidebarOrderInput["sessionOrders"],
+	tree = false,
 ): WorkspaceSession[] {
 	const visible = sortedWorkerSessions(workspace.sessions).filter((session) => session.isTerminated !== true && !isBotSession(session));
+	const published = sessionOrders?.[sessionUiKey(workspace.id, workspace.hostId)] ?? [];
+	// As a tree, a pinned session follows the session that started it. Before
+	// the group has published its rows, pins lead as in a list.
+	if (tree && published.length > 0) return applyOrder(visible, (session) => session.id, published, "end");
 	// The published order is what the group shows now, so splitting it by each
 	// session's current pin reproduces that list exactly.
-	return orderGroupSessions(visible, splitGroupOrder(sessionOrders?.[sessionUiKey(workspace.id, workspace.hostId)] ?? [], visible));
+	return orderGroupSessions(visible, splitGroupOrder(published, visible));
 }
 
 /**
@@ -152,6 +159,7 @@ export function buildSidebarSessionOrder({
 	pinnedProjectIds = [],
 	sessionOrders,
 	includeHidden = false,
+	tree = false,
 }: SidebarOrderInput): SidebarNavSession[] {
 	const entries: SidebarNavSession[] = [];
 	const seen = new Set<string>();
@@ -177,14 +185,14 @@ export function buildSidebarSessionOrder({
 			{ id: STANDALONE_WORKSPACE_ID, name: "", kind: STANDALONE_PROJECT_KIND, path: "" }),
 		sessions: scratchpads.flatMap((workspace) => workspace.sessions),
 	};
-	for (const session of listedSessions(scratchpad, sessionOrders)) add(session, scratchpadOf.get(session.id) ?? scratchpad);
+	for (const session of listedSessions(scratchpad, sessionOrders, tree)) add(session, scratchpadOf.get(session.id) ?? scratchpad);
 	const projects = workspaces.filter((workspace) => !scratchpads.includes(workspace));
 	const orderedProjects = pinnedFirst(applyOrder(projects, (item) => item.id, projectOrder, "start"), (item) => item.id, pinnedProjectIds);
 	for (const workspace of orderedProjects) {
-		for (const session of listedSessions(workspace, sessionOrders)) add(session, workspace);
+		for (const session of listedSessions(workspace, sessionOrders, tree)) add(session, workspace);
 	}
 	for (const workspace of remoteWorkspaces) {
-		for (const session of listedSessions(workspace, sessionOrders)) add(session, workspace);
+		for (const session of listedSessions(workspace, sessionOrders, tree)) add(session, workspace);
 	}
 	const flatOrder = sessionOrders?.[FLAT_SESSION_ORDER_KEY];
 	if (!flatOrder) return entries;
@@ -220,15 +228,29 @@ function indexOfCurrent<T extends { sessionId: string; hostId?: string }>(list: 
  * optionally skipping entries that fail `accept`. With no current session
  * (home, a project board) forward starts at the first entry and backward at
  * the last. The current session itself is never returned.
+ *
+ * `shown` is the order the current session's group shows its rows. A row the
+ * list leaves out, such as an archived parent the tree shows for context,
+ * steps from its place there: to the nearest listed row in that direction,
+ * else past the group's last (or first) listed row.
  */
 export function stepSessionNav<T extends { sessionId: string; hostId?: string }>(
 	list: readonly T[],
 	current: NavCursor,
 	direction: -1 | 1,
 	accept: (entry: T) => boolean = () => true,
+	shown: readonly string[] = [],
 ): T | undefined {
 	const currentIndex = indexOfCurrent(list, current);
-	const start = currentIndex === -1 ? (direction === 1 ? -1 : list.length) : currentIndex;
+	let start = currentIndex === -1 ? (direction === 1 ? -1 : list.length) : currentIndex;
+	const at = currentIndex === -1 && current.sessionId ? shown.indexOf(current.sessionId) : -1;
+	if (at !== -1) {
+		const listed = (ids: readonly string[]) => ids.map((id) => indexOfCurrent(list, { sessionId: id, hostId: current.hostId })).filter((index) => index !== -1);
+		const before = listed(shown.slice(0, at)).at(-1);
+		const after = listed(shown.slice(at + 1))[0];
+		if (direction === 1) start = after !== undefined ? after - 1 : before ?? start;
+		else start = before !== undefined ? before + 1 : after ?? start;
+	}
 	for (let step = 1; step <= list.length; step += 1) {
 		const index = (((start + direction * step) % list.length) + list.length) % list.length;
 		if (index === currentIndex) return undefined;

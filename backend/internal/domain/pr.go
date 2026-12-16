@@ -67,6 +67,8 @@ type PRFacts struct {
 	StackParentSession SessionID
 	Host               string
 	Repo               string
+	// Additions and Deletions are the PR's size as the SCM poller last saw it.
+	Additions, Deletions int
 }
 
 // PullRequest is the app-level representation of one tracked pull request as

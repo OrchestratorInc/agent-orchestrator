@@ -26,8 +26,11 @@ import {
 	CalendarClock,
 	ChevronRight,
 	Copy,
+	GitFork,
 	LayoutGrid,
 	Layers,
+	List,
+	ListTree,
 	Package,
 	Gauge,
 	LogIn,
@@ -58,6 +61,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	type ComponentProps,
 	type CSSProperties,
 	type DragEvent as ReactDragEvent,
 	type KeyboardEvent as ReactKeyboardEvent,
@@ -78,6 +82,7 @@ import {
 	isOrchestratorSession,
 	sessionIsActive,
 	resolveNextNavigationAfterSessionKill,
+	sessionsArchivedWith,
 	workerSessions,
 	CLOUD_PROJECT_KIND,
 	ownScratchpadWorkspaces,
@@ -169,6 +174,8 @@ import { Input } from "./ui/input";
 import { useUiStore } from "../stores/ui-store";
 import { useLeaveShareSupported } from "../lib/leave-share";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
+import { useViewPreferencesStore } from "../stores/view-preferences-store";
+import { nestInOrder } from "../lib/session-graph";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
@@ -219,6 +226,20 @@ const CHAT_PREFETCH_REST_MS = 100;
 const ROW_ACTION_BUTTON_CLASS = "sidebar-icon-action [&_svg]:size-icon-sm";
 const HOVER_ACTION_CLASS = ROW_ACTION_BUTTON_CLASS;
 const SESSION_ACTION_CLASS = ROW_ACTION_BUTTON_CLASS;
+
+/** A project row's hover action for a view it opens, marked while that view is open. */
+function ProjectRowViewAction({ active, ...props }: ComponentProps<typeof Button> & { active: boolean }) {
+	return (
+		<Button
+			aria-current={active ? "page" : undefined}
+			className={cn(HOVER_ACTION_CLASS, active && "text-foreground")}
+			size="icon-xs"
+			type="button"
+			variant="quiet"
+			{...props}
+		/>
+	);
+}
 
 // Shared nav-row chrome (Codex-style): inset pill, 14px type, no accent bar.
 // Plain fill stays for non-interactive status rows; interactive rows use
@@ -444,6 +465,14 @@ const SIDEBAR_SESSIONS_LIMIT = 5;
 /** Section scrollers fill the height their flex parent leaves them and scroll inside it. */
 const SECTION_SCROLLER_CLASS =
 	"scrollbar-none overflow-y-auto overflow-x-hidden overscroll-contain group-data-[collapsible=icon]:overflow-visible";
+
+/**
+ * How many rows the list needs to show every pinned session. Pins lead a list;
+ * as a tree, the sessions that started them can come first.
+ */
+function rowsThroughLastPin(sessions: readonly WorkspaceSession[]): number {
+	return sessions.findLastIndex(isPinnedWorker) + 1;
+}
 
 /** Caps a sidebar list at `limit` behind Show more/less. The cap lifts on its
  *  own when the active item sits past it, until the user collapses it again. */
@@ -715,7 +744,7 @@ export {
 type SessionRowMutations = {
 	pinSession: (session: WorkspaceSession) => void;
 	unpinSession: (session: WorkspaceSession) => void;
-	terminateSession: (session: WorkspaceSession & { deleteArtifacts?: boolean }, onKilled?: (session: WorkspaceSession) => void) => void;
+	terminateSession: (session: WorkspaceSession & Partial<SessionArchiveChoice>, onKilled?: (session: WorkspaceSession) => void) => void;
 	killingSessionId: string | null;
 };
 
@@ -1428,7 +1457,8 @@ export const Sidebar = memo(function Sidebar({
 								label={orchestratorMode === "v2" ? t("shell.orchestrators") : t("shell.projects")}
 								open={projectsOpen}
 								onToggle={() => toggleSection("projects", projectsOpen, setProjectsOpen)}
-								trailing={
+								trailing={<>
+									<SessionLayoutToggle />
 									<CreateProjectButton
 										existingProjectPaths={existingProjectPaths}
 										remoteHosts={remoteHosts}
@@ -1439,7 +1469,7 @@ export const Sidebar = memo(function Sidebar({
 										onInitializeProject={onInitializeProject}
 										onOpenExistingProject={openExistingProject}
 									/>
-								}
+								</>}
 							/>
 						</div>
 						{workspaceError ? (
@@ -1839,8 +1869,22 @@ const ProjectItem = memo(function ProjectItem({
 			: projectHasUnread
 				? ("unread" as const)
 				: null;
-	const { sessions: orderedSessions, setSessionOrder, sessionLimit } = useSidebarGroup(visibleSessions, SIDEBAR_PROJECT_SESSION_LIMIT, "project");
-	const { ordered: sessions, placement: stackPlacement } = useMemo(() => nestStackedSessions(orderedSessions), [orderedSessions]);
+	const { sessions: ordered, setSessionOrder, sessionLimit } = useSidebarGroup(visibleSessions, SIDEBAR_PROJECT_SESSION_LIMIT, "project");
+	// As a tree, each session follows the session that started it, an archived
+	// one included. The project row stands for its live orchestrator, so a
+	// session that one started sits directly under it; an archived orchestrator
+	// is a dimmed parent row like any archived session.
+	const sessionTree = useViewPreferencesStore((state) => state.sessionTree);
+	const { sessions, sessionDepths, stackPlacement } = useMemo(() => {
+		if (!sessionTree) {
+			// As a list, a stacked PR's session follows the session it is based on.
+			const { ordered: stacked, placement } = nestStackedSessions(ordered);
+			return { sessions: stacked, sessionDepths: undefined, stackPlacement: placement };
+		}
+		return { ...treeRows(ordered, workspace.sessions, newestActiveOrchestrator(workspace.sessions)?.id), stackPlacement: undefined };
+	}, [ordered, sessionTree, workspace.sessions]);
+	// As a tree, a pin can sit below the session that started it: show through the last one.
+	const rowLimit = sessionTree ? Math.max(sessionLimit, rowsThroughLastPin(sessions)) : sessionLimit;
 	// Publish the order shown here so keyboard navigation follows it.
 	useEffect(() => {
 		const sessionIds = sessions.map((session) => session.id);
@@ -1853,7 +1897,7 @@ const ProjectItem = memo(function ProjectItem({
 		hiddenCount: hiddenSessionCount,
 		showAll: showAllSessions,
 		toggleShowAll: toggleShowAllSessions,
-	} = useShowMoreCap(sessions, sessionLimit, selection.activeSessionId);
+	} = useShowMoreCap(sessions, rowLimit, selection.activeSessionId);
 	useLayoutEffect(() => {
 		const header = projectHeaderRef.current;
 		const content = projectSessionsRef.current;
@@ -1894,9 +1938,11 @@ const ProjectItem = memo(function ProjectItem({
 		recordManualWorkerOpen(sessionId);
 		selection.goSession(workspace.id, sessionId);
 	});
-	const handleSessionKilled = useLatestCallback((killedSession: WorkspaceSession) => {
-		if (selection.activeSessionId !== killedSession.id) return;
-		const nextRoute = resolveNextNavigationAfterSessionKill(workspace, killedSession.id, sessions);
+	const handleSessionKilled = useLatestCallback((killedSession: WorkspaceSession & Partial<SessionArchiveChoice>) => {
+		// The open session may be one archived with it.
+		const active = selection.activeSessionId;
+		if (!active || !sessionsArchivedWith(workspace.sessions, killedSession.id, killedSession.children === "archive").has(active)) return;
+		const nextRoute = resolveNextNavigationAfterSessionKill(workspace, killedSession.id, sessions, killedSession.children === "archive");
 		if (nextRoute.target === "session") {
 			selection.goSession(workspace.id, nextRoute.sessionId);
 		} else if (workspace.id === STANDALONE_WORKSPACE_ID || isAgent) {
@@ -2045,6 +2091,12 @@ const ProjectItem = memo(function ProjectItem({
 		} else {
 			selection.goProject(workspace.id);
 		}
+	};
+	// The row's graph button opens the board on its Graph view.
+	const graphActive = useViewPreferencesStore((state) => state.boardView === "graph") && dashboardActive;
+	const openGraph = () => {
+		useViewPreferencesStore.getState().setBoardView("graph");
+		selection.goProject(workspace.id);
 	};
 
 	// Folder icon always toggles disclosure, even when another project is
@@ -2442,42 +2494,36 @@ const ProjectItem = memo(function ProjectItem({
 										</Tooltip>
 									) : null}
 									{/* When clicking the project row opens the orchestrator, the inline
-									    action button swaps to the Kanban board so both stay one click away.
+									    action button swaps to the board's graph so both stay one click away.
 									    Otherwise it stays the Orchestrator button (for guests, only when an
 									    orchestrator already exists). */}
 									{clickOpensOrchestrator ? (
 										<Tooltip>
 											<TooltipTrigger asChild>
 												<span className="inline-flex">
-													<Button
-														size="icon-xs"
-														variant="quiet"
-														data-telemetry-id="sidebar.project_board"
-														aria-current={dashboardActive ? "page" : undefined}
-														aria-label={t("shell.openProjectDashboard", { name: nameWithHost })}
-														className={cn(HOVER_ACTION_CLASS, dashboardActive && "text-foreground")}
-														onClick={() => selection.goProject(workspace.id)}
-														type="button"
+													<ProjectRowViewAction
+														active={graphActive}
+														data-telemetry-id="sidebar.project_graph"
+														aria-label={t("shell.openProjectGraph", { name: nameWithHost })}
+														onClick={openGraph}
 													>
-														<LayoutGrid
+														<GitFork
 															aria-hidden="true"
-															strokeWidth={dashboardActive ? 2.5 : 2}
+															strokeWidth={graphActive ? 2.5 : 2}
 														/>
-													</Button>
+													</ProjectRowViewAction>
 												</span>
 											</TooltipTrigger>
-											<TooltipContent>{t("shell.board")}</TooltipContent>
+											<TooltipContent>{t("board.view.graph")}</TooltipContent>
 										</Tooltip>
 									) : showOrchestratorAction ? (
 										<>
 											<Tooltip>
 												<TooltipTrigger asChild>
 													<span className="inline-flex">
-														<Button
-															size="icon-xs"
-															variant="quiet"
+														<ProjectRowViewAction
+															active={orchestratorActive}
 															data-telemetry-id="sidebar.project_orchestrator"
-															aria-current={orchestratorActive ? "page" : undefined}
 															aria-label={orchestratorReplyLabel(
 																orchestrator
 																	? t("shell.openProjectOrchestrator", {
@@ -2489,17 +2535,15 @@ const ProjectItem = memo(function ProjectItem({
 																orchestratorReply,
 																t,
 															)}
-																className={cn(HOVER_ACTION_CLASS, orchestratorActive && "text-foreground")}
 																disabled={isSpawning || isProjectProvisioning || isProjectRestarting}
 															onClick={() => void openOrchestrator()}
-															type="button"
 														>
 															<OrchestratorReplyIcon
 																reply={orchestratorReply}
 																strokeWidth={orchestratorActive ? 2.5 : 2}
 																surface="sidebar"
 															/>
-														</Button>
+														</ProjectRowViewAction>
 													</span>
 												</TooltipTrigger>
 													<TooltipContent>
@@ -2567,6 +2611,8 @@ const ProjectItem = memo(function ProjectItem({
 								stackPlacement={stackPlacement}
 								sessionIds={listedSessionIds}
 								activeSessionId={selection.activeSessionId}
+								// A tree keeps its own order, so it lists plain rows nested by depth.
+								depths={sessionDepths}
 								tree
 								onReorder={commitSessionOrder}
 								onKilled={handleSessionKilled}
@@ -2761,7 +2807,15 @@ function ScratchpadSection({
 		() => sortedWorkerSessions(workspace.sessions).filter(scratchpadListsSession),
 		[workspace.sessions],
 	);
-	const { sessions, setSessionOrder, sessionLimit } = useSidebarGroup(visibleSessions, SIDEBAR_SESSIONS_LIMIT, "projectless");
+	const { sessions: ordered, setSessionOrder, sessionLimit } = useSidebarGroup(visibleSessions, SIDEBAR_SESSIONS_LIMIT, "projectless");
+	// As a tree, each session follows the session that started it.
+	const sessionTree = useViewPreferencesStore((state) => state.sessionTree);
+	const { sessions, sessionDepths } = useMemo(
+		() => (sessionTree ? treeRows(ordered, workspace.sessions) : { sessions: ordered, sessionDepths: undefined }),
+		[ordered, sessionTree, workspace.sessions],
+	);
+	// As a tree, a pin can sit below the session that started it: show through the last one.
+	const rowLimit = sessionTree ? Math.max(sessionLimit, rowsThroughLastPin(sessions)) : sessionLimit;
 	// Publish the order shown here so keyboard navigation follows it.
 	const scratchpadKey = sessionUiKey(workspace.id, workspace.hostId);
 	useEffect(() => {
@@ -2775,7 +2829,7 @@ function ScratchpadSection({
 		hiddenCount: hiddenSessionCount,
 		showAll,
 		toggleShowAll,
-	} = useShowMoreCap(sessions, sessionLimit, selection.activeSessionId, isCollapsed);
+	} = useShowMoreCap(sessions, rowLimit, selection.activeSessionId, isCollapsed);
 	// Stable while the ids are: a rebuilt array would invalidate every sortable row.
 	const listedSessionIds = useStableArray(useMemo(() => listedSessions.map((session) => session.id), [listedSessions]));
 	// With every session archived, the section keeps one row: the way to them,
@@ -2802,9 +2856,11 @@ function ScratchpadSection({
 		recordManualWorkerOpen(sessionId);
 		selection.goSession(scratchpadRouteOf(sessionId), sessionId);
 	});
-	const handleSessionKilled = useLatestCallback((killedSession: WorkspaceSession) => {
-		if (selection.activeSessionId !== killedSession.id) return;
-		const nextRoute = resolveNextNavigationAfterSessionKill(workspace, killedSession.id, sessions);
+	const handleSessionKilled = useLatestCallback((killedSession: WorkspaceSession & Partial<SessionArchiveChoice>) => {
+		// The open session may be one archived with it.
+		const active = selection.activeSessionId;
+		if (!active || !sessionsArchivedWith(workspace.sessions, killedSession.id, killedSession.children === "archive").has(active)) return;
+		const nextRoute = resolveNextNavigationAfterSessionKill(workspace, killedSession.id, sessions, killedSession.children === "archive");
 		// An ad hoc agent has no project board to fall back to.
 		if (nextRoute.target === "session") {
 			selection.goSession(scratchpadRouteOf(nextRoute.sessionId), nextRoute.sessionId);
@@ -2907,6 +2963,8 @@ function ScratchpadSection({
 						activeSessionId={selection.activeSessionId}
 						indented={false}
 						cloudBadge
+						// A tree keeps its own order, so it lists plain rows nested by depth.
+						depths={sessionDepths}
 						onReorder={commitSessionOrder}
 						onKilled={handleSessionKilled}
 						onOpen={openSession}
@@ -3061,6 +3119,7 @@ function SessionReorderList({
 	tree = false,
 	cloudBadge = false,
 	stackPlacement,
+	depths,
 	onReorder,
 	onKilled,
 	onOpen,
@@ -3077,6 +3136,9 @@ function SessionReorderList({
 	/** Badge Cloud sessions, in a list (the Scratchpad) that mixes them with local ones. */
 	cloudBadge?: boolean;
 	stackPlacement?: ReadonlyMap<string, SidebarStackPlacement>;
+	/** As a tree: how far each row nests under the session that started it.
+	 *  A tree keeps its own order, so its rows are not draggable. */
+	depths?: ReadonlyMap<string, number>;
 	onReorder: (next: string[] | null) => void;
 	onKilled?: (session: WorkspaceSession) => void;
 	onOpen: (sessionId: string) => void;
@@ -3134,6 +3196,26 @@ function SessionReorderList({
 		setDropTransitionDisabledId(null);
 	}, [endListDrag]);
 
+	if (depths) {
+		return (
+			<SidebarMenuSub className={className} data-testid={testId}>
+				{sessions.map((session) => (
+					<SessionRow
+						key={session.id}
+						session={session}
+						active={activeSessionId === session.id}
+						cloud={cloudBadge && Boolean(session.cloud)}
+						indented={indented}
+						tree={tree}
+						depth={depths.get(session.id)}
+						onKilled={onKilled}
+						onOpen={() => onOpen(session.id)}
+					/>
+				))}
+			</SidebarMenuSub>
+		);
+	}
+
 	return (
 		<DndContext
 			collisionDetection={closestCenter}
@@ -3186,6 +3268,7 @@ const SessionRow = memo(function SessionRow({
 	cloud = false,
 	indented = true,
 	tree = false,
+	depth = 0,
 	insideSortableItem = false,
 	isListDraggingRef,
 	onKilled,
@@ -3201,6 +3284,8 @@ const SessionRow = memo(function SessionRow({
 	indented?: boolean;
 	/** A project tree row: the rail sits in its indent and the pill starts after the arm. */
 	tree?: boolean;
+	/** Levels under the session that started it, when the sessions show as a tree. */
+	depth?: number;
 	/** True when the caller (`SortableSessionRow`) already rendered the outer `<li>`. */
 	insideSortableItem?: boolean;
 	isListDraggingRef?: React.RefObject<boolean>;
@@ -3300,8 +3385,9 @@ const SessionRow = memo(function SessionRow({
 				void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id) });
 			});
 	};
-	// A session shared from another organization is the sharer's to name.
-	const renamable = !session.cloud?.shared;
+	// A session shared from another organization is the sharer's to name, and
+	// the daemon does not rename an orchestrator (the tree shows archived ones).
+	const renamable = !session.cloud?.shared && !isOrchestratorSession(session);
 	const beginRename = useCallback(() => {
 		if (!renamable) return;
 		// The editor replaces the row, unmounting a context menu that is still
@@ -3353,7 +3439,15 @@ const SessionRow = memo(function SessionRow({
 		);
 		return insideSortableItem
 			? editor
-			: <SidebarMenuSubItem className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5")}>{editor}</SidebarMenuSubItem>;
+			: (
+				<SidebarMenuSubItem
+					className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5")}
+					data-session-depth={depth > 0 ? "" : undefined}
+					style={{ "--session-depth": depth, "--session-indent": indented ? "0.125rem" : "0px" } as CSSProperties}
+				>
+					{editor}
+				</SidebarMenuSubItem>
+			);
 	}
 
 	const rowBody = (
@@ -3488,15 +3582,19 @@ const SessionRow = memo(function SessionRow({
 				</Pressable>
 			</div>
 			{/* The timestamp is stable at the right edge. Pin and kill use label
-			    space while idle, then reveal without changing the row footprint. */}
-			<SessionActions
-				active={active}
-				archiveOpen={archiveOpen}
-				isDragging={isDragging}
-				onArchiveOpenChange={setArchiveOpen}
-				onKilled={onKilled}
-				session={session}
-			/>
+			    space while idle, then reveal without changing the row footprint.
+			    An archived row is only the tree's parent for live ones, and an
+			    orchestrator is archived from its own view, not by a slip on a row. */}
+			{session.isTerminated || isOrchestratorSession(session) ? null : (
+				<SessionActions
+					active={active}
+					archiveOpen={archiveOpen}
+					isDragging={isDragging}
+					onArchiveOpenChange={setArchiveOpen}
+					onKilled={onKilled}
+					session={session}
+				/>
+			)}
 		</div>
 	);
 
@@ -3511,8 +3609,13 @@ const SessionRow = memo(function SessionRow({
 					rowBody
 				) : (
 					<SidebarMenuSubItem
+						// An archived row is only the tree's parent for live ones, so it sits back.
 						className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5")}
+						// A nested row starts 12px further in per level, and an archived one is dimmed (styles.css).
+						data-session-archived={session.isTerminated ? "" : undefined}
+						data-session-depth={depth > 0 ? "" : undefined}
 						ref={preview.rowRef}
+						style={{ "--session-depth": depth, "--session-indent": indented ? "0.125rem" : "0px" } as CSSProperties}
 						{...preview.triggerProps}
 					>
 						{rowBody}
@@ -3548,7 +3651,7 @@ const SessionRow = memo(function SessionRow({
 			{contextMenuOpen ? (
 				<ContextMenuContent className="w-48">
 					{/* Archiving is the owner workspace's; a guest's archive would always be refused. */}
-					<SessionContextMenuItems onArchive={session.cloud?.shared ? undefined : () => setArchiveOpen(true)} onRename={beginRename} session={session} />
+					<SessionContextMenuItems onArchive={session.cloud?.shared || session.isTerminated || isOrchestratorSession(session) ? undefined : () => setArchiveOpen(true)} onRename={renamable ? beginRename : undefined} session={session} />
 				</ContextMenuContent>
 			) : null}
 		</ContextMenu>
@@ -3599,9 +3702,9 @@ const SessionActions = memo(function SessionActions({
 		onArchiveOpenChange(true);
 	};
 
-	const confirmArchive = ({ deleteArtifacts }: SessionArchiveChoice) => {
+	const confirmArchive = ({ deleteArtifacts, children }: SessionArchiveChoice) => {
 		onArchiveOpenChange(false);
-		mutations?.terminateSession({ ...session, deleteArtifacts }, onKilled);
+		mutations?.terminateSession({ ...session, deleteArtifacts, children }, onKilled);
 	};
 
 	const pinned = session.isPinned === true;
@@ -4195,6 +4298,35 @@ function ShowMoreRow({
 			<NavRowHighlight />
 			<span className="relative z-[1] truncate">{t(expanded ? "shell.showLess" : "shell.showMore")}</span>
 		</Pressable>
+	);
+}
+
+/**
+ * A list's rows as a tree, with each row's depth for its indent. Unlisted
+ * ancestors come from `context`, except `represented`, the live orchestrator
+ * the project row already stands for.
+ */
+function treeRows(ordered: WorkspaceSession[], context: WorkspaceSession[], represented?: string) {
+	// A bot's session stays in the Bots section, even as another's ancestor.
+	const rows = nestInOrder(ordered, context.filter((session) => session.id !== represented && !isBotSession(session)));
+	return { sessions: rows.map((row) => row.session), sessionDepths: new Map(rows.map((row) => [row.session.id, row.depth])) };
+}
+
+/** List or Tree, as VS Code offers it: the button names the other layout. */
+function SessionLayoutToggle() {
+	const { t } = useTranslation();
+	const tree = useViewPreferencesStore((state) => state.sessionTree);
+	const setTree = useViewPreferencesStore((state) => state.setSessionTree);
+	const label = tree ? t("shell.viewSessionsAsList") : t("shell.viewSessionsAsTree");
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button aria-label={label} className={ROW_ACTION_BUTTON_CLASS} data-telemetry-id="sidebar.session_layout" onClick={() => setTree(!tree)} size="icon-xs" type="button" variant="quiet">
+					{tree ? <List aria-hidden="true" /> : <ListTree aria-hidden="true" />}
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent>{label}</TooltipContent>
+		</Tooltip>
 	);
 }
 

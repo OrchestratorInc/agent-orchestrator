@@ -339,6 +339,7 @@ var shippedMigrations = map[int64]string{
 	20261208170000000: "20261208170000000_report_audience.sql",
 	20261208180000000: "20261208180000000_requeue_reports_to_sleeping_orchestrators.sql",
 	20261208193803682: "20261208193803682_usage_bindings_cdc_state_guard.sql",
+	20261209212948000: "20261209212948000_session_parent_cdc.sql",
 	20261209221500000: "20261209221500000_app_settings_claude_in_chrome.sql",
 	20261210073958715: "20261210073958715_default_worker_terminate_on_pr_merge.sql",
 	20261210221132980: "20261210221132980_session_subagents.sql",
