@@ -8,6 +8,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionimport"
 )
 
 // The native registry provides positive evidence; missing/old registries cannot
@@ -30,9 +31,6 @@ func hermesImportOwnedElsewhere(ctx context.Context, rec domain.SessionRecord) b
 		Entries []struct {
 			SessionID string `json:"session_id"`
 			PID       int    `json:"pid"`
-			Metadata  struct {
-				LiveSessionID string `json:"live_session_id"`
-			} `json:"metadata"`
 		} `json:"entries"`
 	}
 	if json.Unmarshal(data, &registry) != nil {
@@ -42,8 +40,12 @@ func hermesImportOwnedElsewhere(ctx context.Context, rec domain.SessionRecord) b
 	if rec.Metadata.ProviderConversationID != "" {
 		id = rec.Metadata.ProviderConversationID
 	}
+	ids := map[string]bool{source.NativeID: true, id: true}
+	for _, segmentID := range sessionimport.HermesLineageIDs(ctx, source.ConfigDir, id) {
+		ids[segmentID] = true
+	}
 	for _, entry := range registry.Entries {
-		if (entry.SessionID == id || entry.Metadata.LiveSessionID == id) && entry.PID > 0 && processalive.Alive(entry.PID) {
+		if ids[entry.SessionID] && entry.PID > 0 && processalive.Alive(entry.PID) {
 			return true
 		}
 	}
