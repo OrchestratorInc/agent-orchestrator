@@ -791,7 +791,7 @@ func TestHooks_ClaudeStopCarriesRunningSubagents(t *testing.T) {
 	cfg := setConfigEnv(t)
 	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
 	writeRunFileFor(t, cfg, srv)
-	payload := `{"session_id":"native-main","background_tasks":[{"id":"child-1","type":"subagent","status":"running"},{"id":"shell-1","type":"bash","status":"running"}]}`
+	payload := `{"session_id":"native-main","background_tasks":[{"id":"child-1","type":"subagent","status":"running"},{"id":"shell-1","type":"bash","status":"running"},{"id":"shell-2","type":"bash","status":"completed"}]}`
 	_, _, err := executeCLI(t, Deps{
 		In: strings.NewReader(payload), ProcessAlive: func(int) bool { return true },
 	}, "hooks", "claude-code", "stop")
@@ -805,6 +805,39 @@ func TestHooks_ClaudeStopCarriesRunningSubagents(t *testing.T) {
 	if req.State != "idle" || req.RunningSubagentIDs == nil || len(*req.RunningSubagentIDs) != 1 || (*req.RunningSubagentIDs)[0] != "child-1" {
 		t.Fatalf("Stop request = %+v", req)
 	}
+	if req.RunningBackgroundTaskIDs == nil || len(*req.RunningBackgroundTaskIDs) != 1 || (*req.RunningBackgroundTaskIDs)[0] != "shell-1" {
+		t.Fatalf("Stop background tasks = %+v", req.RunningBackgroundTaskIDs)
+	}
+	_, _, err = executeCLI(t, Deps{
+		In:           strings.NewReader(`{"session_id":"native-main","background_tasks":[{"id":"shell-3","type":"bash"}]}`),
+		ProcessAlive: func(int) bool { return true },
+	}, "hooks", "claude-code", "stop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req = setActivityAPIRequest{}
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+		t.Fatal(err)
+	}
+	if req.RunningSubagentIDs == nil || len(*req.RunningSubagentIDs) != 0 ||
+		req.RunningBackgroundTaskIDs == nil || len(*req.RunningBackgroundTaskIDs) != 1 ||
+		(*req.RunningBackgroundTaskIDs)[0] != "shell-3" {
+		t.Fatalf("background task without status = %+v", req)
+	}
+	_, _, err = executeCLI(t, Deps{
+		In:           strings.NewReader(`{"session_id":"native-main","background_tasks":[{"id":"","type":"bash","status":"running"}]}`),
+		ProcessAlive: func(int) bool { return true },
+	}, "hooks", "claude-code", "stop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req = setActivityAPIRequest{}
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+		t.Fatal(err)
+	}
+	if req.RunningSubagentIDs != nil || req.RunningBackgroundTaskIDs != nil {
+		t.Fatalf("invalid running task id did not invalidate both snapshots: %+v", req)
+	}
 	_, _, err = executeCLI(t, Deps{
 		In:           strings.NewReader(`{"session_id":"native-main","background_tasks":[]}`),
 		ProcessAlive: func(int) bool { return true },
@@ -816,7 +849,8 @@ func TestHooks_ClaudeStopCarriesRunningSubagents(t *testing.T) {
 	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
 		t.Fatal(err)
 	}
-	if req.RunningSubagentIDs == nil || len(*req.RunningSubagentIDs) != 0 {
+	if req.RunningSubagentIDs == nil || len(*req.RunningSubagentIDs) != 0 ||
+		req.RunningBackgroundTaskIDs == nil || len(*req.RunningBackgroundTaskIDs) != 0 {
 		t.Fatalf("empty background snapshot lost: %+v", req)
 	}
 	_, _, err = executeCLI(t, Deps{
@@ -830,7 +864,7 @@ func TestHooks_ClaudeStopCarriesRunningSubagents(t *testing.T) {
 	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
 		t.Fatal(err)
 	}
-	if req.RunningSubagentIDs != nil {
+	if req.RunningSubagentIDs != nil || req.RunningBackgroundTaskIDs != nil {
 		t.Fatalf("unavailable task registry became an empty snapshot: %+v", req)
 	}
 	_, _, err = executeCLI(t, Deps{
@@ -844,7 +878,8 @@ func TestHooks_ClaudeStopCarriesRunningSubagents(t *testing.T) {
 	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
 		t.Fatal(err)
 	}
-	if req.SubagentID != "child-1" || req.RunningSubagentIDs == nil || len(*req.RunningSubagentIDs) != 1 || (*req.RunningSubagentIDs)[0] != "child-2" {
+	if req.SubagentID != "child-1" || req.RunningSubagentIDs == nil || len(*req.RunningSubagentIDs) != 1 || (*req.RunningSubagentIDs)[0] != "child-2" ||
+		req.RunningBackgroundTaskIDs == nil || len(*req.RunningBackgroundTaskIDs) != 0 {
 		t.Fatalf("SubagentStop parent snapshot = %+v", req)
 	}
 }

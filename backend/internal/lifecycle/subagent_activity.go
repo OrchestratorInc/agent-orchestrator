@@ -36,6 +36,7 @@ type subagentActivityFacts struct {
 	LastChildAt     int64                        `json:"lastChildAt,omitempty"`
 	SnapshotAt      int64                        `json:"snapshotAt,omitempty"`
 	Children        map[string]subagentChildFact `json:"children,omitempty"`
+	BackgroundTasks []string                     `json:"backgroundTasks,omitempty"`
 	PendingSpawns   map[string]int64             `json:"pendingSpawns,omitempty"`
 	PendingTurnEnd  string                       `json:"pendingTurnEnd,omitempty"`
 	PendingEndAt    int64                        `json:"pendingEndAt,omitempty"`
@@ -73,7 +74,7 @@ func reduceSubagentActivity(
 		return s, stored, parentTurnEnd{}, nil
 	}
 	if stored == "" && s.SubagentID == "" &&
-		(s.Event != "stop" || s.RunningSubagentIDs == nil) {
+		(s.Event != "stop" || (s.RunningSubagentIDs == nil && s.RunningBackgroundTaskIDs == nil)) {
 		return s, "", parentTurnEnd{}, nil
 	}
 	var facts subagentActivityFacts
@@ -105,10 +106,14 @@ func reduceSubagentActivity(
 	at := timeOr(s.Timestamp, now).UnixNano()
 	pruneSubagentFacts(&facts, at)
 	newerSnapshot := rec.Harness == domain.HarnessClaudeCode && (s.Event == "stop" || s.Event == "subagent-stop") &&
-		s.RunningSubagentIDs != nil && at > facts.SnapshotAt
+		(s.RunningSubagentIDs != nil || s.RunningBackgroundTaskIDs != nil) && at > facts.SnapshotAt
 	if s.Event == "terminal-idle" {
 		expireRunningChildren(&facts, at)
 		if len(facts.PendingSpawns) > 0 {
+			s.Valid = false
+			return s, stored, parentTurnEnd{}, nil
+		}
+		if len(facts.BackgroundTasks) > 0 {
 			s.Valid = false
 			return s, stored, parentTurnEnd{}, nil
 		}
@@ -196,34 +201,47 @@ func reduceSubagentActivity(
 	}
 	if newerSnapshot {
 		facts.SnapshotAt = at
-		running := make(map[string]bool, len(*s.RunningSubagentIDs))
-		for _, id := range *s.RunningSubagentIDs {
-			running[id] = true
-			if at > facts.LastChildAt {
-				facts.LastChildAt = at
+		if s.RunningSubagentIDs != nil {
+			running := make(map[string]bool, len(*s.RunningSubagentIDs))
+			for _, id := range *s.RunningSubagentIDs {
+				running[id] = true
+				if at > facts.LastChildAt {
+					facts.LastChildAt = at
+				}
+				child, known := facts.Children[id]
+				if !known || (child.Running && at > child.At) {
+					facts.Children[id] = subagentChildFact{Running: true, At: at}
+				}
 			}
-			child, known := facts.Children[id]
-			if !known || (child.Running && at > child.At) {
-				facts.Children[id] = subagentChildFact{Running: true, At: at}
+			for id, child := range facts.Children {
+				if child.Running && !running[id] && child.At <= at {
+					facts.Children[id] = subagentChildFact{At: at}
+				}
+			}
+			// The snapshot watermark rejects delayed starts for removed ids, so
+			// tombstones at or before it no longer need to occupy the session row.
+			for id, child := range facts.Children {
+				if !child.Running && child.At <= facts.SnapshotAt {
+					delete(facts.Children, id)
+				}
 			}
 		}
-		for id, child := range facts.Children {
-			if child.Running && !running[id] && child.At <= at {
-				facts.Children[id] = subagentChildFact{At: at}
+		if s.RunningBackgroundTaskIDs != nil {
+			tasks := make(map[string]struct{}, len(*s.RunningBackgroundTaskIDs))
+			for _, id := range *s.RunningBackgroundTaskIDs {
+				tasks[id] = struct{}{}
 			}
-		}
-		// The snapshot watermark rejects delayed starts for removed ids, so
-		// tombstones at or before it no longer need to occupy the session row.
-		for id, child := range facts.Children {
-			if !child.Running && child.At <= facts.SnapshotAt {
-				delete(facts.Children, id)
+			facts.BackgroundTasks = make([]string, 0, len(tasks))
+			for id := range tasks {
+				facts.BackgroundTasks = append(facts.BackgroundTasks, id)
 			}
+			sort.Strings(facts.BackgroundTasks)
 		}
 	}
 	pruneSubagentFacts(&facts, at)
 	state := facts.ParentState
 	if state != domain.ActivityExited && !state.NeedsInput() {
-		if len(facts.PendingSpawns) > 0 {
+		if len(facts.PendingSpawns) > 0 || len(facts.BackgroundTasks) > 0 {
 			state = domain.ActivityActive
 		}
 		for _, child := range facts.Children {
