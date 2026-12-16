@@ -1494,8 +1494,7 @@ export type NotificationType =
 	| "pr_merged"
 	| "pr_closed_unmerged"
 	| "review_completed"
-	| "review_changes_requested"
-	| "browser_approval";
+	| "review_changes_requested";
 
 export type NotificationRecord = {
 	id: string;

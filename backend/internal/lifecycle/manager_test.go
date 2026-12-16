@@ -283,6 +283,11 @@ func (f *fakeMessenger) sent() []string {
 type fakeCompletionTerminator struct {
 	calls int
 	err   error
+	holds bool
+}
+
+func (f *fakeCompletionTerminator) HoldsArchive(context.Context, domain.SessionID) bool {
+	return f.holds
 }
 
 func (f *fakeCompletionTerminator) Kill(_ context.Context, _ domain.SessionID) (bool, error) {
@@ -3794,27 +3799,22 @@ func TestPRObservation_ClosedWithoutMergeDoesNotTerminate(t *testing.T) {
 	}
 }
 
-func TestMarkSpawned_RestoringMergedSessionDisarmsAutoArchive(t *testing.T) {
+func TestMarkSpawned_RestoredMergedSessionArchivesOnItsNextMergeOnly(t *testing.T) {
 	m, st, _ := newManager()
 	terminator := &fakeCompletionTerminator{}
 	m.SetCompletionTerminator(terminator)
 
+	mergedAt := time.Now().Add(-time.Hour)
 	rec := exited("mer-1")
 	rec.Kind = domain.KindWorker
 	rec.IsTerminated = true
 	rec.TerminateOnPRMerge = true
+	rec.Metadata.EngagedAt = mergedAt.Add(time.Minute)
 	st.sessions["mer-1"] = rec
-	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true, StateChangedAt: mergedAt}}
 
-	if err := m.MarkSpawned(ctx, "mer-1", domain.SessionMetadata{RuntimeLaunchID: "launch-2"}); err != nil {
+	if err := m.MarkSpawned(ctx, "mer-1", domain.SessionMetadata{RuntimeLaunchID: "launch-2", EngagedAt: rec.Metadata.EngagedAt}); err != nil {
 		t.Fatal(err)
-	}
-	restored := st.sessions["mer-1"]
-	if restored.IsTerminated {
-		t.Fatal("restored session must be live")
-	}
-	if restored.TerminateOnPRMerge {
-		t.Fatal("restoring a session whose PRs are already merged must disarm auto-archive")
 	}
 	if err := m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{Valid: true, State: domain.ActivityActive, LaunchID: "launch-2"}); err != nil {
 		t.Fatal(err)
@@ -3827,7 +3827,68 @@ func TestMarkSpawned_RestoringMergedSessionDisarmsAutoArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	if terminator.calls != 0 {
-		t.Fatalf("terminator calls after unarchive = %d, want 0", terminator.calls)
+		t.Fatalf("terminator calls after restore = %d, want 0", terminator.calls)
+	}
+
+	st.prs["mer-1"] = append(st.prs["mer-1"], domain.PullRequest{URL: "dropped", Closed: true, StateChangedAt: mergedAt.Add(2 * time.Minute)})
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "dropped", Closed: true}); err != nil {
+		t.Fatal(err)
+	}
+	if terminator.calls != 0 {
+		t.Fatalf("terminator calls after another PR closed unmerged = %d, want 0", terminator.calls)
+	}
+
+	st.prs["mer-1"] = append(st.prs["mer-1"], domain.PullRequest{URL: "pr2", Merged: true, StateChangedAt: mergedAt.Add(2 * time.Minute)})
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr2", Merged: true}); err != nil {
+		t.Fatal(err)
+	}
+	if terminator.calls != 1 {
+		t.Fatalf("terminator calls after the second PR merged = %d, want 1", terminator.calls)
+	}
+}
+
+func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
+	mergedAt := time.Now().Add(-time.Hour)
+	for name, tc := range map[string]struct {
+		use   func(*domain.SessionRecord)
+		holds bool
+	}{
+		"prompted after the merge": {use: func(r *domain.SessionRecord) { r.Metadata.LatestUserPromptAt = mergedAt.Add(time.Minute) }},
+		"pinned":                   {use: func(r *domain.SessionRecord) { r.IsPinned = true }},
+		"waiting for an answer": {use: func(r *domain.SessionRecord) {
+			r.Activity.State, r.Metadata.ConversationCheckpointState = domain.ActivityWaitingInput, domain.ConversationCheckpointPrompt
+		}},
+		"blocked":            {use: func(r *domain.SessionRecord) { r.Activity.State = domain.ActivityBlocked }},
+		"work still running": {use: func(*domain.SessionRecord) {}, holds: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, st, _ := newManager()
+			terminator := &fakeCompletionTerminator{holds: tc.holds}
+			m.SetCompletionTerminator(terminator)
+			rec := exited("mer-1")
+			rec.Kind = domain.KindWorker
+			rec.TerminateOnPRMerge = true
+			rec.Activity.State = domain.ActivityIdle
+			rec.Metadata.LatestUserPromptAt = mergedAt.Add(-time.Minute)
+			unused := rec
+			unused.Activity.State, unused.Metadata.ConversationCheckpointState = domain.ActivityWaitingInput, domain.ConversationCheckpointComplete
+			tc.use(&rec)
+			st.sessions["mer-1"] = rec
+			st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true, StateChangedAt: mergedAt}}
+
+			if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+				t.Fatal(err)
+			}
+			if terminator.calls != 0 || m.teardownAdmitted["mer-1"] {
+				t.Fatalf("kills = %d, admitted = %v; want the session left open", terminator.calls, m.teardownAdmitted["mer-1"])
+			}
+
+			st.sessions["mer-1"], terminator.holds = unused, false
+			m.ArchiveMergedWorkers(ctx, []domain.SessionRecord{unused})
+			if terminator.calls != 1 {
+				t.Fatalf("kills once nothing held it = %d, want 1", terminator.calls)
+			}
+		})
 	}
 }
 
@@ -3898,8 +3959,8 @@ func TestDeferredMergeTeardown_SettingOffIsNotAdmitted(t *testing.T) {
 	st.sessions["mer-1"] = rec
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
 
-	admitted, retry := m.admitDeferredMergeTeardown(ctx, "mer-1")
-	if admitted || retry || m.teardownAdmitted["mer-1"] {
+	admitted, retry, err := m.admitDeferredMergeTeardown(ctx, "mer-1")
+	if err != nil || admitted || retry || m.teardownAdmitted["mer-1"] {
 		t.Fatalf("admitted=%v retry=%v teardownAdmitted=%v, want none with the setting off", admitted, retry, m.teardownAdmitted["mer-1"])
 	}
 }
@@ -3909,6 +3970,10 @@ func TestDeferredMergeTeardown_SettingOffIsNotAdmitted(t *testing.T) {
 type admissionRecordingTerminator struct {
 	m        *Manager
 	admitted []bool
+}
+
+func (*admissionRecordingTerminator) HoldsArchive(context.Context, domain.SessionID) bool {
+	return false
 }
 
 func (a *admissionRecordingTerminator) Kill(_ context.Context, id domain.SessionID) (bool, error) {
@@ -3954,11 +4019,7 @@ func TestDeferredMergeTeardown_AdmittedTeardownIsNotSkipped(t *testing.T) {
 	m, st, _ := newManager()
 	terminator := &fakeCompletionTerminator{}
 	m.SetCompletionTerminator(terminator)
-	reads := 0
-	m.SetArchiveOnMergeEnabled(func(context.Context) bool {
-		reads++
-		return reads == 1
-	})
+	m.SetArchiveOnMergeEnabled(func(context.Context) bool { return !m.teardownAdmitted["mer-1"] })
 
 	rec := exited("mer-1")
 	rec.Kind = domain.KindWorker
@@ -3967,8 +4028,8 @@ func TestDeferredMergeTeardown_AdmittedTeardownIsNotSkipped(t *testing.T) {
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
 
 	m.ArchiveMergedWorkers(ctx, []domain.SessionRecord{rec})
-	if terminator.calls != 1 || reads != 1 {
-		t.Fatalf("terminator calls = %d, setting reads = %d; want 1 and 1 (read once, at admission)", terminator.calls, reads)
+	if terminator.calls != 1 {
+		t.Fatalf("terminator calls = %d, want 1 once admitted", terminator.calls)
 	}
 }
 
