@@ -247,8 +247,7 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 	// GitHub is connected but grants no repositories yet: same next step as a
 	// fresh start, so show the same "Connect repository" card.
 	const noRepositoriesShared = appConnected && allActiveInstallationsReady && repositories.isSuccess && repositories.data.length === 0;
-	// Authorization is needed and there is nothing to pick from (no ready connection, or no repository):
-	// the connect card is then the only place to authorize, so screens show it.
+	// Nothing to pick from while authorization is needed: the connect card is the only place to authorize.
 	const authorizationBlocksPicker =
 		authorizationRequired && (!appRepositoriesReady || (repositories.isSuccess && repositories.data.length === 0));
 
@@ -268,8 +267,7 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 			const previousUpdatedAtByID = new Map(
 				installationsBeforeConnect.map((installation) => [installation.id, installation.updatedAt]),
 			);
-			// When a connection waits on the person's authorization, connect opens GitHub's authorization page and
-			// the flow ends when that flag clears; updatedAt alone would not tell, as a background re-sync moves it.
+			// An authorization attempt ends when its connection's flag clears, not on updatedAt (background syncs move it).
 			const awaitingAuthorization = new Set<string>();
 			const noteAwaitingAuthorization = (installations: CloudCpGitHubInstallation[]) => {
 				for (const installation of installations) {
@@ -281,15 +279,16 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 			};
 			noteAwaitingAuthorization(installationsBeforeConnect);
 			const { installationUrl } = await client.startGitHubInstallation(org.id, { signal: abort.signal });
-			// A connection may have lost its authorization since the read above; connect then chose authorization.
-			// A failed read here must not drop the started connection: the first read while waiting checks instead.
-			let lateAuthorizationCheck = awaitingAuthorization.size === 0;
-			if (lateAuthorizationCheck) {
-				try {
-					noteAwaitingAuthorization((await client.listGitHubInstallations(org.id, { signal: abort.signal })).installations);
-					lateAuthorizationCheck = false;
-				} catch (err) {
-					if (abort.signal.aborted || (err instanceof CloudCpError && err.status === 401)) throw err;
+			if (awaitingAuthorization.size === 0) {
+				// Connect chose authorization if a connection lost it since the first read; retried so a blip keeps the start.
+				for (let attempt = 1; ; attempt++) {
+					try {
+						noteAwaitingAuthorization((await client.listGitHubInstallations(org.id, { signal: abort.signal })).installations);
+						break;
+					} catch (err) {
+						if (attempt >= 3 || abort.signal.aborted || (err instanceof CloudCpError && err.status === 401)) throw err;
+						await sleepWithAbort(1000, abort.signal);
+					}
 				}
 			}
 			await aoBridge.app.openExternal(installationUrl);
@@ -314,10 +313,6 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 					// A read that fails says nothing about the browser flow: keep waiting (a lapsed session still stops it).
 					if (abort.signal.aborted || (err instanceof CloudCpError && err.status === 401)) throw err;
 					continue;
-				}
-				if (lateAuthorizationCheck) {
-					noteAwaitingAuthorization(installations);
-					lateAuthorizationCheck = false;
 				}
 				connectedInstallation = installations.find(
 					(installation) =>
@@ -401,13 +396,9 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 		allActiveInstallationsReady,
 		appRepositorySyncFailed,
 		noRepositoriesShared,
-		/** One of the org's connections waits on the person authorizing GitHub again. */
 		authorizationRequired,
-		/** The GitHub accounts of those connections, for the hint. */
 		authorizationAccounts,
-		/** The running connect flow is GitHub's authorization page. */
 		authorizing,
-		/** Authorization is needed with nothing to pick from: show the connect card. */
 		authorizationBlocksPicker,
 		repositories,
 		busy,
@@ -461,10 +452,7 @@ export function CloudGitHubConnectCard({ connection, disabled }: { connection: C
 	);
 }
 
-/**
- * While GitHub is open in the browser, a way out; then the repositories' sync state and errors. With `cardShown`,
- * the connect card on the same screen already says what to do, so this keeps only Cancel and the errors.
- */
+/** GitHub flow status (Cancel, sync state, errors); with `cardShown` the card gives the instruction instead. */
 export function CloudGitHubConnectionStatus({ connection, cardShown = false }: { connection: CloudGitHubAppConnection; cardShown?: boolean }) {
 	const { t } = useTranslation();
 	const { appConnected, appRepositoriesReady, allActiveInstallationsReady, appRepositorySyncFailed, noRepositoriesShared, authorizationRequired, authorizationAccounts, authorizing, repositories, busy, error, errorDetail } = connection;

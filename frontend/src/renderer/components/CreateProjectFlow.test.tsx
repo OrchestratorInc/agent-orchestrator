@@ -2838,8 +2838,7 @@ describe("CreateProjectFlow project import validation", () => {
 			status: "active", repositorySelection: "all", syncStatus: "ready", createdAt: "", updatedAt: "",
 		};
 		const team = { ...personal, id: "inst-2", githubInstallationId: "200", accountLogin: "OrchestratorInc", accountType: "Organization" };
-		// The team connection loses its authorization between the picker's read and the connect; the personal
-		// connection's updatedAt keeps moving, which must not end the flow.
+		// Team loses its authorization after the picker's read; personal's moving updatedAt must not end the flow.
 		let reads = 0;
 		let readsAfterStart = -1;
 		cloudMocks.startGitHubInstallation.mockImplementation(async () => {
@@ -2876,7 +2875,7 @@ describe("CreateProjectFlow project import validation", () => {
 		expect(cloudMocks.syncGitHubInstallation).not.toHaveBeenCalledWith("org-1", "inst-1", expect.anything());
 	}, 20_000);
 
-	it("opens the browser when the read after starting fails, and checks for a lost authorization while waiting", async () => {
+	it("retries a failed read after starting, then ends on the connection that was authorized", async () => {
 		cloudMocks.cloudEnabled = true;
 		cloudMocks.sessionStatus = "authenticated";
 		const personal = {
@@ -2884,10 +2883,13 @@ describe("CreateProjectFlow project import validation", () => {
 			status: "active", repositorySelection: "all", syncStatus: "ready", createdAt: "", updatedAt: "",
 		};
 		const team = { ...personal, id: "inst-2", githubInstallationId: "200", accountLogin: "OrchestratorInc", accountType: "Organization" };
-		// The read right after the start fails once; the team connection waits on its authorization when the
-		// next read sees it, and the personal connection's updatedAt keeps moving, which must not end the flow.
+		// First read after start fails; team is authorized before the first poll; personal's updatedAt keeps moving.
 		let reads = 0;
 		let readsAfterStart = -1;
+		let readsBeforeBrowser = -1;
+		bridgeMocks.openExternal.mockImplementation(async () => {
+			readsBeforeBrowser = readsAfterStart;
+		});
 		cloudMocks.startGitHubInstallation.mockImplementation(async () => {
 			readsAfterStart = 0;
 			return { installationUrl: "https://github.com/login/oauth/authorize?client_id=ao", expiresAt: "" };
@@ -2896,8 +2898,8 @@ describe("CreateProjectFlow project import validation", () => {
 			reads += 1;
 			if (readsAfterStart >= 0) readsAfterStart += 1;
 			if (readsAfterStart === 1) throw new CloudCpError("service unavailable", { status: 503 });
-			const flagged = readsAfterStart >= 2 && readsAfterStart < 4;
-			const authorizedAgain = readsAfterStart >= 4;
+			const flagged = readsAfterStart === 2;
+			const authorizedAgain = readsAfterStart >= 3;
 			return {
 				installations: [
 					{ ...personal, updatedAt: String(reads) },
@@ -2920,9 +2922,42 @@ describe("CreateProjectFlow project import validation", () => {
 			() => expect(cloudMocks.syncGitHubInstallation).toHaveBeenCalledWith("org-1", "inst-2", expect.anything()),
 			{ timeout: 12_000 },
 		);
+		expect(readsBeforeBrowser).toBe(2);
 		expect(cloudMocks.syncGitHubInstallation).not.toHaveBeenCalledWith("org-1", "inst-1", expect.anything());
-		expect(screen.queryByText("service unavailable")).not.toBeInTheDocument();
+		expect(screen.queryByText("AO Cloud ran into a problem. Retry in a moment.")).not.toBeInTheDocument();
 	}, 20_000);
+
+	it("stops without opening the browser when the read after starting keeps failing", async () => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.sessionStatus = "authenticated";
+		const team = {
+			id: "inst-2", githubInstallationId: "200", accountLogin: "OrchestratorInc", accountType: "Organization",
+			status: "active", repositorySelection: "all", syncStatus: "ready", createdAt: "", updatedAt: "",
+		};
+		let started = false;
+		cloudMocks.startGitHubInstallation.mockImplementation(async () => {
+			started = true;
+			return { installationUrl: "https://github.com/login/oauth/authorize?client_id=ao", expiresAt: "" };
+		});
+		cloudMocks.listGitHubInstallations.mockImplementation(async () => {
+			if (started) throw new CloudCpError("service unavailable", { status: 503 });
+			return { installations: [team] };
+		});
+		cloudMocks.listGitHubRepositories.mockResolvedValue({
+			items: [{ githubRepositoryId: "repo-1", name: "app", fullName: "acme/app", htmlUrl: "https://github.com/acme/app",
+				defaultBranch: "main", visibility: "private", isPrivate: true, isArchived: false, isDisabled: false }],
+			page: { hasMore: false },
+		});
+		const user = userEvent.setup();
+		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+
+		await user.click(await screen.findByRole("combobox", { name: "Select a repository" }));
+		await user.click(screen.getByRole("button", { name: "Connect more repositories" }));
+		expect(await screen.findByText("AO Cloud ran into a problem. Retry in a moment.", undefined, { timeout: 8_000 })).toBeInTheDocument();
+		expect(bridgeMocks.openExternal).not.toHaveBeenCalled();
+		expect(cloudMocks.syncGitHubInstallation).not.toHaveBeenCalled();
+	}, 15_000);
 
 	it("shows repositories from every GitHub App page in the picker", async () => {
 		cloudMocks.cloudEnabled = true;
