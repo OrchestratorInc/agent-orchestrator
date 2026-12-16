@@ -371,6 +371,11 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 						activeTabId: "t1",
 						tabs: [{ id: "t1", url: "", title: "", active: true }],
 					}),
+					detachAgentTabs: async (viewId: string) => ({
+						viewId,
+						activeTabId: "t1",
+						tabs: [{ id: "t1", url: "", title: "", active: true }],
+					}),
 					getProfile: async (viewId: string) => ({ viewId, profileId: null, temporary: true }),
 					showProfileMenu: async () => undefined,
 					selectProfile: async () => undefined,
@@ -435,6 +440,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					usage: async () => ({ sessions: [] }),
 					delete: async () => ({}),
 					setDefault: async () => undefined,
+					hasSiteData: async () => true,
 					discoverImportSources: async () => ({ sources: [] }),
 					import: async () => ({ sourceName: "", entries: [] }),
 					onImportProgress: () => () => undefined,
@@ -457,6 +463,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					onOpenSession: unsubscribe,
 				},
 				appState: {
+					firstRunLaunch: () => false,
 					getMigration: async () => ({ status: "completed" }),
 					setMigration: async () => undefined,
 					getExperimentCohort: async () => null,
@@ -529,6 +536,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					disconnect: async () => undefined,
 					computerName: async () => "E2E computer",
 					previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
+					previewUrls: async (_hostId: string, requests: Array<{ sessionId: string; sourceUrl: string }>) => requests.map(({ sourceUrl }) => sourceUrl),
 					resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 					agentBrowserUrl: async () => "",
 					externalUrl: async (_hostId: string, url: string) => url,
@@ -537,7 +545,9 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					checkHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
 					},
-					setComputerUseTarget: async () => undefined,
+					setLend: async () => undefined,
+					startMove: async () => ({ ok: false, status: 501, body: {} }),
+					onLendChanged: () => () => undefined,
 					startHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
 					},
@@ -1470,6 +1480,11 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 						activeTabId: "t1",
 						tabs: [{ id: "t1", url: "", title: "", active: true }],
 					}),
+					detachAgentTabs: async (viewId: string) => ({
+						viewId,
+						activeTabId: "t1",
+						tabs: [{ id: "t1", url: "", title: "", active: true }],
+					}),
 					getProfile: async (viewId: string) => ({ viewId, profileId: null, temporary: true }),
 					showProfileMenu: async () => undefined,
 					selectProfile: async () => undefined,
@@ -1534,6 +1549,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					usage: async () => ({ sessions: [] }),
 					delete: async () => ({}),
 					setDefault: async () => undefined,
+					hasSiteData: async () => true,
 					discoverImportSources: async () => ({ sources: [] }),
 					import: async () => ({ sourceName: "", entries: [] }),
 					onImportProgress: () => () => undefined,
@@ -1552,7 +1568,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					keepAlertingInBackground: async () => undefined,
 				},
 				tray: { setAttentionState: () => undefined, onOpenSession: unsubscribe },
-				appState: { getMigration: async () => ({ status: "completed" }), setMigration: async () => undefined, getExperimentCohort: async () => null, claimFirstRunExperimentExposure: async () => false, getFirstRunProjectPrompt: async () => "seen", markFirstRunProjectPromptSeen: async () => undefined },
+				appState: { firstRunLaunch: () => false, getMigration: async () => ({ status: "completed" }), setMigration: async () => undefined, getExperimentCohort: async () => null, claimFirstRunExperimentExposure: async () => false, getFirstRunProjectPrompt: async () => "seen", markFirstRunProjectPromptSeen: async () => undefined },
 				cliLink: {
 					inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 					link: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
@@ -1615,6 +1631,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					disconnect: async () => undefined,
 					computerName: async () => "E2E computer",
 					previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
+					previewUrls: async (_hostId: string, requests: Array<{ sessionId: string; sourceUrl: string }>) => requests.map(({ sourceUrl }) => sourceUrl),
 					resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 					agentBrowserUrl: async () => "",
 					externalUrl: async (_hostId: string, url: string) => url,
@@ -1623,7 +1640,9 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					checkHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
 					},
-					setComputerUseTarget: async () => undefined,
+					setLend: async () => undefined,
+					startMove: async () => ({ ok: false, status: 501, body: {} }),
+					onLendChanged: () => () => undefined,
 					startHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
 					},

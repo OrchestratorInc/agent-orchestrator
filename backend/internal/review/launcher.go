@@ -95,6 +95,7 @@ type LaunchSpec struct {
 	ProjectID        domain.ProjectID
 	ProjectEnv       map[string]string
 	ProjectEnvRemove []string
+	ReviewerRules    string
 	Harness          domain.ReviewerHarness
 	AgentConfig      domain.AgentConfig
 	WorkspacePath    string

@@ -56,7 +56,7 @@ export function ProjectEnvironmentSettings({ projectId, onSaveState }: { project
 			return data.project as Project;
 		},
 	});
-	if (query.isLoading) return <div className="project-settings-form" aria-busy="true" aria-label={t("settings.project.loading")}><section><div className="settings-grouped-rows flex w-full flex-col"><div className="settings-row-bar" /></div></section></div>;
+	if (query.isLoading) return <div aria-busy="true" aria-label={t("settings.project.loading")}><section><div className="settings-grouped-rows flex w-full flex-col"><div className="settings-row-bar" /></div></section></div>;
 	if (query.isError || !query.data) return <div className="flex flex-col items-start gap-3 px-(--settings-row-inset)"><p role="alert" className="text-sm text-error">{query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")}</p><Button type="button" variant="quiet" size="sm" onClick={() => void query.refetch()}>{t("settings.project.retry")}</Button></div>;
 	const save = async (env: Record<string, string>, envRemove: string[], removalsTouched: boolean) => {
 		// Refresh before the whole-config PUT so this page cannot erase changes made elsewhere.
@@ -96,7 +96,7 @@ export function CloudProjectEnvironmentSettings({ projectId, cloudOrgId, onSaveS
 		queryFn: ({ signal }) => client.getProjectEnvironment(cloudOrgId, projectId, { signal }),
 	});
 	if (!ready) return <p className="px-(--settings-row-inset) text-sm text-error" role="alert">{t("settings.cloudProject.signIn")}</p>;
-	if (query.isLoading) return <div className="project-settings-form" aria-busy="true" aria-label={t("settings.project.loading")}><section><div className="settings-grouped-rows flex w-full flex-col"><div className="settings-row-bar" /></div></section></div>;
+	if (query.isLoading) return <div aria-busy="true" aria-label={t("settings.project.loading")}><section><div className="settings-grouped-rows flex w-full flex-col"><div className="settings-row-bar" /></div></section></div>;
 	if (query.isError || !query.data) return <div className="flex flex-col items-start gap-3 px-(--settings-row-inset)"><p role="alert" className="text-sm text-error">{query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")}</p><Button type="button" variant="quiet" size="sm" onClick={() => void query.refetch()}>{t("settings.project.retry")}</Button></div>;
 	const environment = query.data;
 	const initial = Object.fromEntries(environment.variables.map((variable) => [variable.name, variable.value ?? ""]));
@@ -255,7 +255,7 @@ function VariablesEditor({ initial, initialRemove, removals = false, description
 		const timer = window.setTimeout(() => { attempted.current = key; mutation.mutate({ env: envDraft, envRemove: removals && removalsDraft ? removalsDraft : [], removalsTouched }); }, 700);
 		return () => window.clearTimeout(timer);
 	}, [activeTab, dirty, mutation, removeRows, rows]); // eslint-disable-line react-hooks/exhaustive-deps
-	return <form id="project-settings-form" className="project-settings-form flex min-h-full flex-col gap-(--size-settings-section-inner-gap)" onSubmit={(event) => { event.preventDefault(); save(); }}>
+	return <form id="project-settings-form" className="flex min-h-full flex-col gap-(--size-settings-section-inner-gap)" onSubmit={(event) => { event.preventDefault(); save(); }}>
 		<p className="px-(--settings-row-inset) text-sm leading-5 text-settings-muted">{description}</p>
 		{note ? <p className="px-(--settings-row-inset) text-sm leading-5 text-settings-muted">{note}</p> : null}
 		{readOnly ? <ProjectSettingsSection title={t("settings.project.environmentVariables")} titleHidden grouped>

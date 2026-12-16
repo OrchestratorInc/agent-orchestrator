@@ -1,23 +1,26 @@
 import { useQuery } from "@tanstack/react-query";
-import { computerUseRemoteQueryKey, fetchComputerUseRemote } from "../lib/computer-use-remote";
+import { apiClient } from "../lib/api-client";
+import { apiErrorException } from "../lib/api-error-exception";
 
-// "Run computer use on" changes from this app, which updates the shared query
-// at once; the poll only catches a change made elsewhere, such as the desktop
-// app clearing a removed host.
 const RUNS_ELSEWHERE_POLL_MS = 30_000;
 
 /**
- * Whether "Run computer use on" names another computer. While it does, this
- * computer's chats make computer-use calls even with "Let agents use this
- * computer" off or no Cua Driver here, so their timelines are live too.
+ * Whether another computer serves this computer's computer-use steps. While
+ * one does, this computer's chats make computer-use calls even with "Let
+ * agents use this computer" off or no Cua Driver here, so their timelines are
+ * live too.
  */
 export function useComputerUseRunsElsewhere(enabled: boolean): boolean {
-	const remote = useQuery({
-		queryKey: computerUseRemoteQueryKey,
-		queryFn: fetchComputerUseRemote,
+	const status = useQuery({
+		queryKey: ["computer-use", "status"],
+		queryFn: async () => {
+			const { data, error } = await apiClient.GET("/api/v1/computer-use/status");
+			if (error || !data) throw apiErrorException(error);
+			return data;
+		},
 		enabled,
 		refetchInterval: enabled ? RUNS_ELSEWHERE_POLL_MS : false,
 		retry: false,
 	});
-	return enabled && Boolean(remote.data?.target);
+	return enabled && Boolean(status.data?.runsOn);
 }

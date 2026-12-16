@@ -73,3 +73,17 @@ describe("createCloudArtifactFrameRegistry", () => {
 		expect(registry.resolve(10)).toBeUndefined();
 	});
 });
+
+describe("a cloud session's render page", () => {
+	const cloud = "https://cloud.example/api/cloud/v1/render-pages/token-1";
+
+	it("holds the frame on its page, as a daemon render's", () => {
+		expect(blocksRenderFrameNavigation("about:blank", `${cloud}#ao-theme=x`)).toBe(false);
+		expect(blocksRenderFrameNavigation(cloud, `${cloud}#section`)).toBe(false);
+		expect(blocksRenderFrameNavigation(cloud, "https://phish.example/login")).toBe(true);
+		expect(blocksRenderFrameNavigation(cloud, "https://cloud.example/api/cloud/v1/render-pages/token-2")).toBe(true);
+		expect(blocksRenderFrameNavigation(cloud, "https://cloud.example/login")).toBe(true);
+		// Under a mount path too.
+		expect(blocksRenderFrameNavigation("https://example.test/cp/api/cloud/v1/render-pages/t", "https://phish.example/")).toBe(true);
+	});
+});

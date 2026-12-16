@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -36,6 +37,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/sharepage"
 )
 
 const (
@@ -81,12 +83,6 @@ const (
 	PartFailed  = "failed"
 )
 
-// Skip is a file the page uses that is not included, and why.
-type Skip struct {
-	Reference string
-	Reason    string
-}
-
 // FileView is one file of a page included beside it.
 type FileView struct {
 	// Path is where the link serves it, relative to its root.
@@ -123,10 +119,12 @@ type View struct {
 	SHA256      string
 	Fingerprint string
 	Files       []FileView
-	Skipped     []Skip
-	SentBytes   int64
-	TotalBytes  int64
-	Uploads     []UploadView
+	Skipped     []sharepage.Skip
+	// PageVersions maps each file the page uses to its version, "" for one missing.
+	PageVersions map[string]string
+	SentBytes    int64
+	TotalBytes   int64
+	Uploads      []UploadView
 }
 
 // PartHash is one part's SHA-256, for presigning it.
@@ -173,7 +171,8 @@ type snapshot struct {
 	fingerprint string
 	main        *file
 	pageFiles   []*file
-	skipped     []Skip
+	skipped     []sharepage.Skip
+	versions    map[string]string
 	lastUsed    time.Time
 	sending     int
 	ctx         context.Context
@@ -273,7 +272,7 @@ func (s *Store) fill(ctx context.Context, snap *snapshot, artifactDir, relPath s
 	snap.path = relative
 	snap.name = path.Base(relative)
 	snap.fingerprint = fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixMilli())
-	if !IsPage(snap.name) || main.size > MaxScannedPage {
+	if !sharepage.IsPage(snap.name) || main.size > sharepage.MaxScannedPage {
 		return nil
 	}
 	page, err := os.ReadFile(main.local)
@@ -284,45 +283,47 @@ func (s *Store) fill(ctx context.Context, snap *snapshot, artifactDir, relPath s
 }
 
 func (s *Store) fillPageFiles(ctx context.Context, snap *snapshot, realRoot, page string) error {
-	folder := path.Dir(snap.path)
-	lookups, skipped := planPageFiles(snap.path, page)
+	lookups, skipped := sharepage.Files(snap.path, page)
+	snap.versions = map[string]string{}
 	total := snap.main.size
 	for index, lookup := range lookups {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if index >= MaxPageLookups || len(snap.pageFiles) >= MaxPageFiles {
-			skipped = append(skipped, Skip{Reference: lookup.reference, Reason: SkipLimit})
+		if index >= sharepage.MaxLookups || len(snap.pageFiles) >= sharepage.MaxFiles {
+			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: sharepage.SkipLimit})
 			continue
 		}
-		relative, source, info, err := resolve(realRoot, lookup.relative)
+		relative, source, info, err := resolve(realRoot, lookup.Relative)
 		switch {
 		case errors.Is(err, ErrNotFound):
-			skipped = append(skipped, Skip{Reference: lookup.reference, Reason: SkipMissing})
+			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: sharepage.SkipMissing})
+			snap.versions[lookup.Relative] = ""
 			continue
 		case errors.Is(err, ErrInvalid):
-			skipped = append(skipped, Skip{Reference: lookup.reference, Reason: SkipOutside})
+			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: sharepage.SkipOutside})
 			continue
 		case err != nil:
 			return err
 		}
 		// A symlink in the page's folder may lead out of it: only what is in it goes.
-		if !inFolder(folder, relative) {
+		if !sharepage.InFolder(snap.path, relative) {
 			_ = source.Close()
-			skipped = append(skipped, Skip{Reference: lookup.reference, Reason: SkipOutside})
+			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: sharepage.SkipOutside})
 			continue
 		}
 		if total+info.Size() > MaxSnapshotBytes {
 			_ = source.Close()
-			skipped = append(skipped, Skip{Reference: lookup.reference, Reason: SkipLimit})
+			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: sharepage.SkipLimit})
 			continue
 		}
 		copied, err := copyInto(ctx, source, info, filepath.Join(snap.dir, fmt.Sprint(len(snap.pageFiles)+1)))
 		if err != nil {
 			return err
 		}
-		copied.served = lookup.served
+		copied.served = lookup.Served
 		copied.artifactPath = relative
+		snap.versions[lookup.Relative] = fmt.Sprintf("%s\n%d:%d", relative, info.Size(), info.ModTime().UnixMilli())
 		total += copied.size
 		snap.pageFiles = append(snap.pageFiles, copied)
 	}
@@ -711,14 +712,15 @@ func (snap *snapshot) fileLocked(key string) *file {
 
 func (snap *snapshot) viewLocked() View {
 	view := View{
-		ID:          snap.id,
-		SessionID:   snap.sessionID,
-		Path:        snap.path,
-		Name:        snap.name,
-		Size:        snap.main.size,
-		SHA256:      snap.main.sha256,
-		Fingerprint: snap.fingerprint,
-		Skipped:     append([]Skip(nil), snap.skipped...),
+		ID:           snap.id,
+		SessionID:    snap.sessionID,
+		Path:         snap.path,
+		Name:         snap.name,
+		Size:         snap.main.size,
+		SHA256:       snap.main.sha256,
+		Fingerprint:  snap.fingerprint,
+		Skipped:      append([]sharepage.Skip(nil), snap.skipped...),
+		PageVersions: maps.Clone(snap.versions),
 	}
 	for _, f := range append([]*file{snap.main}, snap.pageFiles...) {
 		view.TotalBytes += f.size

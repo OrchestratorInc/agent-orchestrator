@@ -51,7 +51,7 @@ func (m *Manager) LaunchColdChatSwitch(
 	if rec.Metadata.WorkspacePath == "" {
 		return errors.Errorf("switch %s: %w", id, ErrIncompleteHandle)
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return errors.Errorf("switch %s: %w", id, err)
 	}

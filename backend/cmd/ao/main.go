@@ -8,7 +8,7 @@ import (
 
 func main() {
 	if err := cli.Execute(); err != nil {
-		cli.WriteError(os.Stderr, err)
+		cli.PrintError(os.Stderr, err)
 		os.Exit(cli.ExitCode(err))
 	}
 }

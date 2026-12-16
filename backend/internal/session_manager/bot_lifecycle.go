@@ -695,7 +695,7 @@ func (m *Manager) checkBotSessionHealth(ctx context.Context, rec domain.SessionR
 		return m.checkTerminalHealth(ctx, rec)
 	}
 	if m.chat == nil {
-		return ports.ErrChatUnsupported
+		return errors.WithStack(ports.ErrChatUnsupported)
 	}
 	if m.chat.HasLiveChatController(rec.ID) {
 		return nil

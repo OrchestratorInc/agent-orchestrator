@@ -39,9 +39,17 @@ type previewSet struct {
 	url string
 }
 
-func (f *fakePreviewSessions) ListPreviewSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+func (f *fakePreviewSessions) ListPreviewSessions(ctx context.Context) ([]domain.PreviewSession, error) {
 	f.listCancellable = append(f.listCancellable, ctx.Done() != nil)
-	return append([]domain.SessionRecord(nil), f.sessions...), nil
+	out := make([]domain.PreviewSession, len(f.sessions))
+	for i, sess := range f.sessions {
+		out[i] = domain.PreviewSession{
+			ID: sess.ID, Kind: sess.Kind, IsTerminated: sess.IsTerminated,
+			WorkspacePath: sess.Metadata.WorkspacePath, PreviewURL: sess.Metadata.PreviewURL,
+			PreviewRevision: sess.Metadata.PreviewRevision,
+		}
+	}
+	return out, nil
 }
 
 func (f *fakePreviewSessions) SetPreview(_ context.Context, id domain.SessionID, previewURL string) (domain.Session, error) {

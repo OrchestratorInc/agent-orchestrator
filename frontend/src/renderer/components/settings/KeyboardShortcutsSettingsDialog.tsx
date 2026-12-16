@@ -35,7 +35,7 @@ export const KeyboardShortcutsSettingsDialog = memo(function KeyboardShortcutsSe
 					</DialogClose>
 				</div>
 				<DialogDescription className="sr-only">{t("shortcut.dialogDescriptionSettings")}</DialogDescription>
-				<div className={cn(settingsDialogBodyClass, "shortcuts-customize-body flex-1 overflow-hidden px-6 py-5")}>
+				<div className={cn(settingsDialogBodyClass, "flex-1 overflow-hidden px-6 py-5")}>
 					<KeyboardShortcutsContent active={open} titleHidden isMac={isMac} />
 				</div>
 			</DialogContent>

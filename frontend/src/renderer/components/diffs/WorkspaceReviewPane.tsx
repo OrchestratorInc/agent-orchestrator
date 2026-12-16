@@ -20,6 +20,7 @@ import {
 	workspaceErrorCode,
 	type ReviewTarget,
 	type WorkspaceDiffScope,
+	type WorkspaceDiffsResponse,
 	type WorkspaceFileSummary,
 } from "../../hooks/useSessionWorkspaceFiles";
 import { cn } from "../../lib/utils";
@@ -38,7 +39,7 @@ import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { useAskInChat } from "../../lib/chat-context-bus";
 import { sessionUiKey } from "../../lib/hosts";
-import { AO_PIERRE_CALM_CSS, CALM_SEPARATOR_HEIGHT_PX, AO_PIERRE_FILES_REVIEW_CSS, AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER } from "./pierreTheme";
+import { AO_PIERRE_CALM_CSS, CALM_SEPARATOR_HEIGHT_PX, AO_PIERRE_FILE_CARD_CSS, AO_PIERRE_FILES_REVIEW_CSS, AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER } from "./pierreTheme";
 import { DiffThreadCard } from "./DiffThreadCard";
 import { ReviewSummaryBar } from "./ReviewSummaryBar";
 import { useDiffThreads } from "./useDiffThreads";
@@ -50,13 +51,14 @@ import { usePersistentGutterUtility } from "./usePersistentGutterUtility";
 
 const parsedPatchCache = new Map<string, { patch: string; files: FileDiffMetadata[] }>();
 const MAX_PARSED_GROUPS = 24;
+const MAX_PARSED_PATCH_CODE_UNITS = 8 * 1024 * 1024;
 // Height of the custom per-file header row below (h-9).
 const FILE_HEADER_HEIGHT_PX = 36;
 // Keeps an item's version (a 32-bit content hash, two flag bits, then this) a safe integer.
 const ANNOTATION_REVISION_SPAN = 65_536;
 // How long a picked comment waits for its diff.
 const PENDING_THREAD_TIMEOUT_MS = 15_000;
-const REVIEW_CODE_VIEW_LAYOUT = { gap: 4, paddingBottom: 8, paddingTop: 0 };
+const REVIEW_CODE_VIEW_LAYOUT = { gap: 6, paddingBottom: 8, paddingTop: 0 };
 const REVIEW_CODE_VIEW_METRICS = { diffHeaderHeight: FILE_HEADER_HEIGHT_PX };
 const CALM_REVIEW_CODE_VIEW_METRICS = { ...REVIEW_CODE_VIEW_METRICS, hunkSeparatorHeight: CALM_SEPARATOR_HEIGHT_PX };
 const REVIEW_CODE_VIEW_THEME = { dark: "github-dark", light: "github-light" } as const;
@@ -116,18 +118,27 @@ function parseGroupPatch(workspaceVersion: string | undefined, scope: WorkspaceD
 	const cached = parsedPatchCache.get(key);
 	// The bounded key is only a lookup hint: same-sized edits can preserve
 	// both outer slices and the metadata-based workspace version.
-	if (cached?.patch === patch) return cached.files;
+	if (cached?.patch === patch) {
+		parsedPatchCache.delete(key);
+		parsedPatchCache.set(key, cached);
+		return cached.files;
+	}
 	const prefix = repository ? `${repository}/` : "";
 	const files = parsePatchFiles(patch, key, true).flatMap((entry) => entry.files);
 	for (const file of files) {
 		if (prefix && !file.name.startsWith(prefix)) file.name = prefix + file.name;
 		if (prefix && file.prevName && !file.prevName.startsWith(prefix)) file.prevName = prefix + file.prevName;
 	}
-	parsedPatchCache.set(key, { patch, files });
-	if (parsedPatchCache.size > MAX_PARSED_GROUPS) {
-		const oldest = parsedPatchCache.keys().next().value;
-		if (oldest) parsedPatchCache.delete(oldest);
+	parsedPatchCache.delete(key);
+	if (patch.length > MAX_PARSED_PATCH_CODE_UNITS) return files;
+	let length = patch.length;
+	for (const entry of parsedPatchCache.values()) length += entry.patch.length;
+	for (const [oldest, entry] of parsedPatchCache) {
+		if (parsedPatchCache.size < MAX_PARSED_GROUPS && length <= MAX_PARSED_PATCH_CODE_UNITS) break;
+		parsedPatchCache.delete(oldest);
+		length -= entry.patch.length;
 	}
+	parsedPatchCache.set(key, { patch, files });
 	return files;
 }
 
@@ -356,8 +367,10 @@ export function WorkspaceReviewPane({
 	// batch's new read lands, its files keep the same review's last diffs, and
 	// feedback on those rows names the revision they show.
 	const patchReview = JSON.stringify([viewedSessionKey, scope, selectionKey, ignoreWhitespace]);
-	const lastParsed = useRef<{ review: string; metadataByPath: Map<string, FileDiffMetadata>; endOfFilePaths: Set<string>; revisionByPath: Map<string, DiffRevision> }>(undefined);
-	const { metadataByPath, endOfFilePaths, revisionByPath } = useMemo(() => {
+	type ParsedGroups = WeakMap<WorkspaceDiffsResponse["groups"][number], FileDiffMetadata[]>;
+	const lastParsed = useRef<{ review: string; parsedGroups: ParsedGroups; metadataByPath: Map<string, FileDiffMetadata>; endOfFilePaths: Set<string>; revisionByPath: Map<string, DiffRevision> }>(undefined);
+	const { parsedGroups, metadataByPath, endOfFilePaths, revisionByPath } = useMemo(() => {
+		const parsedGroups: ParsedGroups = new WeakMap();
 		const result = new Map<string, FileDiffMetadata>();
 		const endOfFile = new Set<string>();
 		const revisions = new Map<string, DiffRevision>();
@@ -376,7 +389,9 @@ export function WorkspaceReviewPane({
 			}
 			for (const group of query.data?.groups ?? []) {
 				try {
-					for (const metadata of parseGroupPatch(query.data?.workspaceVersion, scope, selectionKey, group.repository, group.patch)) {
+					const parsed = last?.parsedGroups.get(group) ?? parseGroupPatch(query.data?.workspaceVersion, scope, selectionKey, group.repository, group.patch);
+					parsedGroups.set(group, parsed);
+					for (const metadata of parsed) {
 						result.set(metadata.name, metadata);
 						revisions.set(metadata.name, { workspaceVersion, fileFingerprint: fingerprints.get(metadata.name) });
 						// A truncated group can cut its last patch short, which would look
@@ -389,11 +404,11 @@ export function WorkspaceReviewPane({
 				}
 			}
 		}
-		return { metadataByPath: result, endOfFilePaths: endOfFile, revisionByPath: revisions };
+		return { parsedGroups, metadataByPath: result, endOfFilePaths: endOfFile, revisionByPath: revisions };
 	}, [batches, files, patchQueries, patchReview, scope, selectionKey, workspaceVersion]);
 	useEffect(() => {
-		lastParsed.current = { review: patchReview, metadataByPath, endOfFilePaths, revisionByPath };
-	}, [endOfFilePaths, metadataByPath, patchReview, revisionByPath]);
+		lastParsed.current = { review: patchReview, parsedGroups, metadataByPath, endOfFilePaths, revisionByPath };
+	}, [endOfFilePaths, metadataByPath, parsedGroups, patchReview, revisionByPath]);
 	const serverDeferredByPath = useMemo(() => {
 		const result = new Map<string, string>();
 		for (const query of patchQueries) {
@@ -868,8 +883,8 @@ export function WorkspaceReviewPane({
 				const image = file.binary && !target.source && target.openable && isWorkspaceImagePath(file.path);
 				const isViewed = viewed.has(file.path);
 				return (
-					<div className="bg-background" key={file.path} ref={(node) => { if (node) fallbackRows.current.set(file.path, node); else fallbackRows.current.delete(file.path); }}>
-						<div data-selection-toolbar-header="" className="group/file-header flex h-9 min-w-0 items-center gap-2 pl-4 pr-1.5 hover:bg-interactive-hover/40">
+					<div className="mt-1.5 overflow-clip rounded-lg border border-border bg-background" key={file.path} ref={(node) => { if (node) fallbackRows.current.set(file.path, node); else fallbackRows.current.delete(file.path); }}>
+						<div data-selection-toolbar-header="" className="group/file-header flex h-9 min-w-0 items-center gap-2 pl-3 pr-1.5 hover:bg-interactive-hover/40">
 							<Pressable
 								aria-expanded={!collapsed}
 								aria-label={t(collapsed ? "files.expandFile" : "files.collapseFile", { file: file.path })}
@@ -879,23 +894,38 @@ export function WorkspaceReviewPane({
 								<ChevronRight aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground", !collapsed && "rotate-90")} />
 								<WorkspaceEntryIcon className="size-icon-lg" kind="file" name={file.path.split("/").pop() ?? file.path} />
 								<span className="truncate" title={file.path}>{file.path}</span>
-								<span className={cn("shrink-0 text-xs font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
 							</Pressable>
-							{onOpenFile ? (
-								<HeaderActionTooltip label={t("files.openFullFileGeneric")}>
-									<Button aria-label={t("files.openFullFileGeneric")} className="shrink-0" disabled={!target.openable} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
-								</HeaderActionTooltip>
-							) : null}
-							<HeaderActionTooltip label={isViewed ? t("files.markUnviewed", { file: file.path }) : t("files.markViewed", { file: file.path })}>
-								<span className="grid size-6 shrink-0 place-items-center">
-									<Checkbox
-										aria-label={isViewed ? t("files.markUnviewed", { file: file.path }) : t("files.markViewed", { file: file.path })}
-										checked={isViewed}
-										className="size-4 border border-muted-foreground/70 bg-transparent data-[state=checked]:border-foreground data-[state=checked]:bg-foreground data-[state=checked]:text-on-foreground"
-										onCheckedChange={(checked) => markViewed(file, checked === true)}
-									/>
+							{/* The same status, added and removed columns as the text cards; a binary file has no line counts, so its count columns stay empty. */}
+							<span className="ml-auto flex shrink-0 items-baseline pl-2 text-xs tabular-nums">
+								<span className={cn("w-4 text-center font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
+								<span aria-hidden={file.binary || undefined} className={cn("flex items-baseline", !prView && "@max-[25rem]/review:hidden", file.binary && "invisible")}>
+									<span className="min-w-11 text-right text-success">+{file.additions}</span>
+									<span className="min-w-9 text-right text-error">−{file.deletions}</span>
 								</span>
-							</HeaderActionTooltip>
+							</span>
+							{/* The text cards' action slots, left empty where this file has no such
+							    action, so the stats columns line up down the whole list. */}
+							<div className="flex shrink-0 items-center gap-1 pl-1 @max-[25rem]/review:pl-0">
+								{!prView && onOpenFile ? <ActionSlot className="@max-[25rem]/review:hidden" /> : null}
+								{onOpenFile ? (
+									<HeaderActionTooltip label={t("files.openFullFileGeneric")}>
+										<Button aria-label={t("files.openFullFileGeneric")} className="shrink-0" disabled={!target.openable} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
+									</HeaderActionTooltip>
+								) : prView ? <ActionSlot /> : null}
+								{!prView && onOpenFile && canOpenInCenter ? <ActionSlot /> : null}
+								{prView ? null : <ActionSlot className="@max-[25rem]/review:hidden" />}
+								{prView ? null : <ActionSlot className="hidden @max-[25rem]/review:block" />}
+								<HeaderActionTooltip label={isViewed ? t("files.markUnviewed", { file: file.path }) : t("files.markViewed", { file: file.path })}>
+									<span className="grid size-6 shrink-0 place-items-center">
+										<Checkbox
+											aria-label={isViewed ? t("files.markUnviewed", { file: file.path }) : t("files.markViewed", { file: file.path })}
+											checked={isViewed}
+											className="size-4 border border-muted-foreground/70 bg-transparent data-[state=checked]:border-foreground data-[state=checked]:bg-foreground data-[state=checked]:text-on-foreground"
+											onCheckedChange={(checked) => markViewed(file, checked === true)}
+										/>
+									</span>
+								</HeaderActionTooltip>
+							</div>
 						</div>
 						{!collapsed ? (
 							<div className={cn("min-w-0", !image && "p-3")}>
@@ -977,7 +1007,7 @@ export function WorkspaceReviewPane({
 					<CodeView<"feedback">
 						key={`${pageKey}:${pageIndex}`}
 						ref={codeViewRef}
-						className="ao-pierre-surface board-scrollbar h-full min-h-0 select-text overflow-y-auto overscroll-contain"
+						className="ao-pierre-surface board-scrollbar h-full min-h-0 select-text overflow-y-auto overscroll-contain px-1 pt-1"
 						disableWorkerPool={typeof Worker === "undefined"}
 						items={items}
 						renderCodeViewFooter={renderFallbackFiles}
@@ -1004,7 +1034,7 @@ export function WorkspaceReviewPane({
 							themeType: resolvedTheme,
 							tokenizeMaxLength: 200_000,
 							tokenizeMaxLineLength: 2_000,
-							unsafeCSS: AO_PIERRE_SURFACE_CSS + AO_PIERRE_FILES_REVIEW_CSS + (prView ? AO_PIERRE_CALM_CSS : ""),
+							unsafeCSS: AO_PIERRE_SURFACE_CSS + AO_PIERRE_FILES_REVIEW_CSS + AO_PIERRE_FILE_CARD_CSS + (prView ? AO_PIERRE_CALM_CSS : ""),
 						}}
 						renderAnnotation={(line, _file, item) => {
 							const path = summaryById.get(item.id)?.path;
@@ -1066,7 +1096,7 @@ export function WorkspaceReviewPane({
 										    name + stats on the left, every action grouped on the right
 										    with "viewed" pinned to the far edge. */}
 										<PopoverAnchor asChild>
-											<div data-pointer-control="" data-selection-toolbar-header="" className="group/file-header flex h-9 min-w-0 items-center gap-2 pl-4 pr-1.5 hover:bg-interactive-hover/40" onClick={() => toggleCollapsed(file)}>
+											<div data-pointer-control="" data-selection-toolbar-header="" className="group/file-header flex h-9 min-w-0 items-center gap-2 pl-3 pr-1.5 hover:bg-interactive-hover/40" onClick={() => toggleCollapsed(file)}>
 												<ChevronRight aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground transition-transform duration-normal group-hover/file-header:text-foreground", !isCollapsed && "rotate-90")} />
 												<WorkspaceEntryIcon className="size-icon-lg" kind="file" name={file.path.split("/").pop() ?? file.path} />
 												<div className="flex min-w-0 shrink items-baseline gap-3">
@@ -1079,26 +1109,29 @@ export function WorkspaceReviewPane({
 														{file.path.includes("/") ? <span className="min-w-0 truncate text-muted-foreground">{file.path.slice(0, file.path.lastIndexOf("/") + 1)}</span> : null}
 														<span className="max-w-full shrink-0 truncate text-foreground">{file.path.slice(file.path.lastIndexOf("/") + 1)}</span>
 													</Pressable>
-													<span className="flex shrink-0 items-baseline gap-2.5 text-xs tabular-nums">
-														<span className={cn("font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
-														<span className={cn("flex items-baseline gap-1.5", !prView && "@max-[25rem]/review:hidden")}>
-															<span className="text-success">+{file.additions}</span>
-															<span className="text-error">−{file.deletions}</span>
-														</span>
-													</span>
 												</div>
+												{/* Status, added and removed each keep one column down the list,
+												    so the figures of every file line up under each other. */}
+												<span className="ml-auto flex shrink-0 items-baseline pl-2 text-xs tabular-nums">
+													<span className={cn("w-4 text-center font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
+													<span className={cn("flex items-baseline", !prView && "@max-[25rem]/review:hidden")}>
+														<span className="min-w-11 text-right text-success">+{file.additions}</span>
+														<span className="min-w-9 text-right text-error">−{file.deletions}</span>
+													</span>
+												</span>
 												{/* Same 4px gap as the inspector tab buttons. In a narrow pane the
 												    secondary actions fold into one ⋮ menu (like the browser's
 												    controls) and the extra lead-in goes, so the file name keeps its
 												    room; the row's own gap still separates it from the stats. */}
-												<div className="ml-auto flex shrink-0 items-center gap-1 pl-2 @max-[25rem]/review:pl-0" onClick={(event) => event.stopPropagation()}>
-													<div className="flex items-center gap-1">
+												<div className="flex shrink-0 items-center gap-1 pl-1 @max-[25rem]/review:pl-0" onClick={(event) => event.stopPropagation()}>
+													{/* `contents`: an empty group (PR view) would still take a gap. */}
+													<div className="contents">
               {!prView && onOpenFile && target.source?.kind === "snapshot" ? <HeaderActionTooltip label={t("files.readOnlySnapshot")}><span className="@max-[25rem]/review:hidden" tabIndex={0}><Button aria-label={t("files.editFile")} disabled size="icon-xs" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-sm"/></Button></span></HeaderActionTooltip> : null}
 														{!prView && onOpenFile && !target.source && file.editable && file.fileFingerprint ? (
 															<HeaderActionTooltip label={t("files.editFile")}>
 																<Button aria-label={t("files.editFile")} className="@max-[25rem]/review:hidden" onClick={() => onOpenFile(file.path, { editing: true, mode: "file", scope })} size="icon-xs" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-sm" /></Button>
 															</HeaderActionTooltip>
-														) : null}
+														) : !prView && onOpenFile && target.source?.kind !== "snapshot" ? <ActionSlot className="@max-[25rem]/review:hidden" /> : null}
 														{!prView && onOpenFile ? (
 															<HeaderActionTooltip label={t("files.openFullFileGeneric")}>
 																<Button aria-label={t("files.openFullFileGeneric")} disabled={!target.openable} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
@@ -1197,6 +1230,11 @@ export function WorkspaceReviewPane({
 			<FileAnnotationSendBar annotation={annotation} surface="review" />
 		</div>
 	);
+}
+
+/** The room of one header action this file doesn't have, so every card's columns line up. */
+function ActionSlot({ className }: { className?: string }) {
+	return <span aria-hidden="true" className={cn("size-control-sm shrink-0", className)} />;
 }
 
 function HeaderActionTooltip({ children, label }: { children: ReactElement; label: string }) {

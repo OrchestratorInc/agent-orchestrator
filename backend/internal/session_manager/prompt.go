@@ -39,6 +39,8 @@ type taskPromptConfig struct {
 type systemPromptConfig struct {
 	Role       sessionPromptRole
 	Standalone bool
+	// Chat says the agent has the ao tools, which only a chat session gets.
+	Chat bool
 	// Onboarding replaces the standalone worker role with the first-run
 	// chat's guide (onboarding_prompt.go). Only meaningful with Standalone.
 	Onboarding            bool
@@ -47,6 +49,10 @@ type systemPromptConfig struct {
 	ParentSessionID       string
 	ProjectRules          string
 	OrchestratorRules     string
+	// Objective is the bot's objective; ObjectiveFile is where its current
+	// text lives, rewritten whenever the user edits it.
+	Objective     string
+	ObjectiveFile string
 	// TimeZone is the user's IANA zone name; empty omits the section.
 	TimeZone           string
 	AdditionalSections []string
@@ -107,13 +113,16 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		if rules := strings.TrimSpace(cfg.OrchestratorRules); rules != "" {
 			sections = append(sections, "## Project-Specific Orchestrator Rules\n"+rules)
 		}
+		if objective := strings.TrimSpace(cfg.Objective); objective != "" {
+			sections = append(sections, objectivePrompt(objective, cfg.ObjectiveFile))
+		}
 	case sessionPromptRoleWorker:
 		if cfg.Standalone && cfg.Onboarding {
 			sections = append(sections, onboardingSystemPrompt())
 			break
 		}
 		if cfg.Standalone {
-			sections = append(sections, standaloneWorkerSystemPrompt(), workerContainerLabelPrompt())
+			sections = append(sections, standaloneWorkerSystemPrompt(), subagentsPrompt(cfg.Chat), workerContainerLabelPrompt())
 			break
 		}
 		orchestratorID := strings.TrimSpace(cfg.OrchestratorSessionID)
@@ -124,7 +133,7 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		if strings.TrimSpace(cfg.Project.Repo) != "" {
 			sections = append(sections, workerNativeReviewPrompt(cfg.Project, orchestratorID != ""))
 		}
-		sections = append(sections, workerContainerLabelPrompt())
+		sections = append(sections, subagentsPrompt(cfg.Chat), workerContainerLabelPrompt())
 		if rules := strings.TrimSpace(cfg.ProjectRules); rules != "" {
 			sections = append(sections, "## Project Rules\n"+rules)
 		}
@@ -319,6 +328,10 @@ Your job is to coordinate work, not to perform implementation. `)
 - If the human asks for implementation, fixes, tests, PR updates, or merge-conflict resolution, inspect current state and spawn or redirect a worker session instead of doing the work yourself.
 - If the human explicitly insists that the orchestrator itself make code changes, ask for explicit confirmation before making any code changes, and prefer spawning or redirecting a worker unless the human explicitly confirms direct orchestrator edits are required.
 - Delegate implementation, fixes, tests, and PR ownership to worker sessions.
+- Delegate a file only if the human asked for a durable output or needs to review it to make a decision, such as a preview clip, demo or comparison page. Tell the worker what the human asked for or what decision the file supports.
+- When files outside a PR or MR are the only deliverables, spawn the worker with ` + "`" + `--output artifact` + "`" + `. Otherwise omit the flag. For a PR or MR plus a separate file, have the ordinary worker register the file separately.
+- Ask workers to register one entry file per deliverable. Leave supporting stills, contact sheets, intermediate outputs, evidence and notes unregistered unless the human explicitly requested them as separate deliverables.
+- For worker handoffs, pass a private temporary path directly if both workers can access it. Otherwise share the relevant findings directly or ask the human how to transfer the file if the worker needs the file itself.
 - Before spawning new work, inspect current state so you do not duplicate active sessions.
 - For complex planning, research, or large coordination tasks, write a short plan first.
 - Do not use the agent runtime's built-in subagent or task-delegation tools for implementation work.
@@ -374,7 +387,8 @@ Your job is to coordinate work, not to perform implementation. `)
 		b.WriteString(`## In-App Session Links
 
 - When referring the human to an Orchestrator-managed session in Chat or the Orchestrator terminal, include a clickable canonical link: ` + "`" + `ao://sessions/{project-id}/{session-id}` + "`" + `.
-- When referring the human to any file inside a session's artifact directory, whether reported or found by listing it, link it as ` + "`" + `ao://sessions/{project-id}/{session-id}/artifacts/{path}` + "`" + `, where ` + "`" + `{session-id}` + "`" + ` owns that directory (` + "`" + `artifacts/{session-id}/` + "`" + ` under the Orchestrator data directory) and ` + "`" + `{path}` + "`" + ` is relative to it. Use the file name as the link text. Worker reports give artifact paths, not links; build the link only in what you tell the human.
+- Link the worker's original deliverable when it exists locally. Do not copy a worker's file into your own artifact directory. For a cloud-only file, including one created after a worker moved to Cloud, name the cloud session and file. Do not link it through the former local session.
+- Only link a local artifact if a worker attached it to a report or ` + "`" + `ao artifact ls <session> --json` + "`" + ` shows ` + "`" + `registered: true` + "`" + ` for that file. Use ` + "`" + `ao://sessions/{project-id}/{session-id}/artifacts/{path}` + "`" + `, where ` + "`" + `{session-id}` + "`" + ` owns that directory (` + "`" + `artifacts/{session-id}/` + "`" + ` under the Orchestrator data directory) and ` + "`" + `{path}` + "`" + ` is relative to it. Use the file name as the link text. Worker reports give artifact paths, not links; build the link only in what you tell the human.
 - Use stable project and session IDs from ` + "`" + `ao project ls` + "`" + `, ` + "`" + `ao session ls` + "`" + `, or ` + "`" + `AO_PROJECT_ID` + "`" + `/` + "`" + `AO_SESSION_ID` + "`" + `; never substitute display names.
 - Percent-encode each ID and artifact path segment when necessary. Session and artifact links take no query strings, fragments, action routes, or path segments beyond these two forms; the place links below follow their own rules.
 - To point the human at a place in the app instead of describing where to click, link it: ` + "`" + `ao://settings/{section}` + "`" + ` (for example ` + "`" + `agents` + "`" + `, ` + "`" + `mobile` + "`" + `, ` + "`" + `general` + "`" + `), ` + "`" + `ao://artifacts` + "`" + `, ` + "`" + `ao://automations` + "`" + `, ` + "`" + `ao://projects/{project-id}` + "`" + ` (its board), or ` + "`" + `ao://projects/{project-id}/settings` + "`" + `. Add ` + "`" + `#{section-name}` + "`" + ` (a heading or setting label, lowercase with hyphens) to scroll to and outline one section of that page. The using-ao skill's ` + "`" + `commands/links.md` + "`" + ` lists every section.
@@ -441,7 +455,8 @@ type workerScope struct {
 	// links: the app's session links resolve for this worker.
 	links bool
 	// localOnly: no remote repository, so no PR/MR, CI or remote review.
-	localOnly    bool
+	localOnly bool
+	// parallelHelp says who can start more workers; empty for none.
 	parallelHelp string
 	// finalReport and stopWhen are how the worker hands back a finished
 	// task and when it stops its monitors.
@@ -454,10 +469,8 @@ type workerScope struct {
 }
 
 func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID string) string {
-	parallelHelp := "If CI or review follow-up needs parallel help, continue serially and tell the human more workers are needed."
 	finalReport, stopWhen := "tell the human the outcome", "after you have told the human the outcome"
 	if hasOrchestrator {
-		parallelHelp = "If CI or review follow-up needs parallel help, ask the orchestrator to spawn additional worker sessions."
 		finalReport, stopWhen = "send your final report (`ao report --done`)", "when the orchestrator asks, and on your own after your final report"
 	}
 	reportsTo := "the active project orchestrator"
@@ -466,16 +479,15 @@ func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID st
 		finalReport, stopWhen = "send your final report (`ao report --done`)", "on your own after your final report" //nolint:gosec // Prompt text, not a credential.
 	}
 	return workerPromptText(workerScope{
-		owner:        "project",
-		reports:      true,
-		reportsTo:    reportsTo,
-		links:        true,
-		localOnly:    strings.TrimSpace(project.Repo) == "",
-		parallelHelp: parallelHelp,
-		finalReport:  finalReport,
-		stopWhen:     stopWhen,
-		context:      projectContextSection(project),
-		projectID:    project.ID,
+		owner:       "project",
+		reports:     true,
+		reportsTo:   reportsTo,
+		links:       true,
+		localOnly:   strings.TrimSpace(project.Repo) == "",
+		finalReport: finalReport,
+		stopWhen:    stopWhen,
+		context:     projectContextSection(project),
+		projectID:   project.ID,
 	})
 }
 
@@ -485,11 +497,11 @@ const worktreeRule = `- This worktree shares ` + "`" + `.git/config` + "`" + ` a
 // review rules for its scope.
 func workerPromptText(s workerScope) string {
 	sections := []string{
-		`## Worker Role
+		strings.TrimSpace(`## Worker Role
 
 You are a worker in an Orchestrator-managed session. Complete the assigned task in this workspace and nothing else: no unrelated work or broad refactors. Before editing, inspect the relevant code and tests; after, verify the behavior you touched. For a complex task, write a short plan first and update it if the work changes materially. Report blockers clearly, and if you cannot proceed without a decision, ask for it instead of guessing.
 
-Do not use the agent runtime's built-in subagent or task-delegation tools. ` + s.parallelHelp,
+` + s.parallelHelp),
 	}
 	if s.reports {
 		sections = append(sections, `## Worker Reports
@@ -501,7 +513,7 @@ Report meaningful progress to `+s.reportsTo+`:
 - When work cannot proceed for another reason, run `+"`"+`ao report --stuck --note <text>`+"`"+`.
 - When the assigned work is complete, run `+"`"+`ao report --done --note <text>`+"`"+` with validation summarized. This does not end the session.
 
-Add `+"`"+`--pr-created <url>`+"`"+` or `+"`"+`--pr-reviewed <url>`+"`"+` for a PR, and `+"`"+`--artifact <absolute-path>`+"`"+` for each deliverable as soon as it exists (run `+"`"+`ao artifact add <path>`+"`"+` first); it takes only files in the session artifact directory, so put issues and other links in the note. Do not report routine commands; this limits reports, not what you tell the user. Details: the `+"`"+`commands/report.md`+"`"+` guide.`)
+Add `+"`"+`--pr-created <url>`+"`"+` or `+"`"+`--pr-reviewed <url>`+"`"+` for a PR, and `+"`"+`--artifact <absolute-path>`+"`"+` for finished files the human asked for or needs to review to make a decision (run `+"`"+`ao artifact add <path>`+"`"+` first). The flag takes only files in the session artifact directory. For an actionable failure, attach an essential diagnostic without registering it only if `+"`"+`ao artifact ls <session> --json`+"`"+` confirms a file with `+"`"+`registered: true`+"`"+`. If absent or uncertain, keep diagnostics in temporary storage. Put issues and other links in the note. Do not report routine commands; this limits reports, not what you tell the user. Details: the `+"`"+`commands/report.md`+"`"+` guide.`)
 	}
 	if s.links {
 		sections = append(sections, `## In-App Session Links
@@ -626,4 +638,44 @@ func projectValue(value string) string {
 		return trimmed
 	}
 	return "not configured"
+}
+
+// objectivePrompt states the bot's objective. Only the user edits it; the
+// file always holds the current text, so a running orchestrator can re-read it.
+func objectivePrompt(objective, file string) string {
+	text := "## Your Objective\n\n" + objective
+	if file != "" {
+		text += "\n\nThe user may change this objective while you run. `" + file + "` always holds the current text: read it again before planning new work. Only the user edits it; do not change it yourself."
+	}
+	return text
+}
+
+func subagentsPrompt(chat bool) string {
+	start := "`subagent_start` starts any installed agent or model (list them with `capabilities` and `agent_models`; if you cannot see these tools, search for them or run `ao subagent start`)."
+	isolate, session := "`isolation: \"worktree\"`", "`session_spawn`"
+	if !chat {
+		start = "`ao subagent start \"<brief>\" --agent <agent>` starts any installed agent (list them with `ao agent ls`; add `--model` to choose a model)."
+		isolate, session = "`--worktree`", "`ao spawn`"
+	}
+	return "## Subagents\n\n" +
+		"Split off work that can run on its own: a review, a search, a second opinion, an independent part of the change.\n\n" +
+		"- Your own subagent tool, if you have one, starts the same agent as you.\n" +
+		"- " + start + " It works in this folder, sees your uncommitted changes, and you are woken with its final message.\n\n" +
+		"Use either freely: pick by which agent or model suits the task, or the one the user names. " +
+		"After starting one the second way, finish what you can and end your turn. Do not wait, poll or sleep.\n\n" +
+		"Subagents that would edit the same files: run them one after the other, or pass " + isolate + ". " +
+		"For work that needs its own branch and pull request, start a session with " + session + "."
+}
+
+func subagentPrompt(isolated bool) string {
+	folder := "Other agents may be editing this folder: change only what the task needs. " +
+		"Do not commit, push or open pull requests unless the task says to."
+	if isolated {
+		folder = "You have your own worktree and branch, cut from that session's last commit. Commit your work. " +
+			"Do not push or open pull requests unless the task says to."
+	}
+	return "## Subagent\n\n" +
+		"You are a subagent. Another agent's session started you to do one task. " +
+		"Do the task yourself. Your final message is your result and is sent back to that session, so make it complete.\n\n" +
+		folder + " Start subagents of your own only when the task says to."
 }
