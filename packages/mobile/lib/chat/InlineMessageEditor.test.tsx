@@ -120,3 +120,20 @@ it("sends what was typed, not the iOS inline prediction the field drops as it bl
 	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
 	expect(onEdit).toHaveBeenCalledExactlyOnceWith("Fix the other bug", "Fix the other bug ");
 });
+
+it("drops a send still waiting for the field to settle when the edit is cancelled", async () => {
+	fixtures.platform.OS = "ios";
+	vi.useFakeTimers();
+	try {
+		const onEdit = vi.fn(async () => {});
+		act(() => { renderer = create(<InlineMessageEditor draft={draft()} blocked={false} onCancel={vi.fn()} onEdit={onEdit} />, { createNodeMock: (element) => element.type === "TextInput" ? { isFocused: () => true, blur: () => {} } : null }); });
+		act(() => input().props.onChangeText("Fix the other bug"));
+		await send();
+		act(() => renderer!.unmount());
+		renderer = undefined;
+		await act(async () => { vi.advanceTimersByTime(1000); });
+		expect(onEdit).not.toHaveBeenCalled();
+	} finally {
+		vi.useRealTimers();
+	}
+});

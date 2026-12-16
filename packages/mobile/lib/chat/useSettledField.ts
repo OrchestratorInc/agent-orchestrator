@@ -1,4 +1,4 @@
-import { useCallback, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useRef, type RefObject } from "react";
 import { Platform, type TextInputInstance } from "react-native";
 
 const BLUR_WAIT_MS = 500;
@@ -28,5 +28,10 @@ export function useSettledField(inputRef: RefObject<TextInputInstance | null>, k
 		if (keyboardHolder?.current) keyboardHolder.current.focus();
 		else field.blur();
 	}, [inputRef, keyboardHolder, blurred]);
+	// A field that goes away before it settles takes its send with it.
+	useEffect(() => () => {
+		clearTimeout(waiting.current?.timer);
+		waiting.current = undefined;
+	}, []);
 	return { settle, blurred };
 }

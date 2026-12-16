@@ -116,6 +116,24 @@ describe("the terminal composer", () => {
 		expect(main.focus).toHaveBeenCalledOnce();
 	});
 
+	it("sends on the route chosen at the tap, even if it changes while the field settles", async () => {
+		fixtures.platform.OS = "ios";
+		const toAgent = vi.fn();
+		const toTerminal = vi.fn();
+		const field = () => renderer!.root.findByProps({ accessibilityLabel: "Message the agent" }).props;
+		let settled!: () => void;
+		const holder = { focus: () => { settled = () => act(() => field().onBlur()); } };
+		const props = { value: "ls", onChangeText: vi.fn(), onSend: toAgent, sending: false, target: "agent" as const, onTargetChange: vi.fn(), voice, keyboardVisible: true, onDismissKeyboard: vi.fn() };
+		const main = { isFocused: () => true, blur: vi.fn(), focus: vi.fn() };
+		await act(async () => { renderer = create(<Composer {...props} />, { createNodeMock: (element) => element.type === "TextInput" ? (element.props as { accessibilityLabel?: string }).accessibilityLabel ? main : holder : null }); });
+		await act(async () => renderer!.root.findByProps({ accessibilityLabel: "Send" }).props.onPress());
+		await act(async () => renderer!.update(<Composer {...props} onSend={toTerminal} />));
+		settled();
+		fixtures.platform.OS = "android";
+		expect(toAgent).toHaveBeenCalledExactlyOnceWith("ls");
+		expect(toTerminal).not.toHaveBeenCalled();
+	});
+
 	it("cannot send an empty field or while a send is running", async () => {
 		await render({ value: "  ", voice: { ...voice, state: "unavailable" } });
 		expect(renderer!.root.findByProps({ accessibilityLabel: "Send" }).props.disabled).toBe(true);

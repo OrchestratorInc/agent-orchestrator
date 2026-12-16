@@ -85,7 +85,10 @@ export function Composer({
 			accessibilityLabel="Send"
 			accessibilityState={{ disabled: !canSend }}
 			disabled={!canSend}
-			onPress={() => settle(() => latest.current.onSend(latest.current.value))}
+			onPress={() => {
+				const send = latest.current.onSend;
+				settle(() => send(latest.current.value));
+			}}
 			android_ripple={sendFeedback.android_ripple}
 			style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, !canSend && styles.disabled]}
 		>
