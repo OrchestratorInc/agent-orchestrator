@@ -7804,6 +7804,7 @@ func TestSpawnOrchestrator_ProjectRulesInSystemPrompt(t *testing.T) {
 	if strings.Contains(systemPrompt, "Worker-only rule.") {
 		t.Fatalf("worker rules must not be in orchestrator system prompt:\n%s", systemPrompt)
 	}
+	// V1 keeps the objective and its live OBJECTIVE.md, as on main.
 	objectiveFile := domain.ProjectObjectivePath(dataDir, "mer")
 	if !strings.Contains(systemPrompt, "## Your Objective\n\nKeep CI green.") || !strings.Contains(systemPrompt, objectiveFile) {
 		t.Fatalf("objective missing from orchestrator system prompt:\n%s", systemPrompt)

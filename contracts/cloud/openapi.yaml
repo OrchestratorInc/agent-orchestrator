@@ -2557,7 +2557,10 @@ paths:
       tags: [GitHub]
       responses:
         "201":
-          description: A short-lived GitHub App installation attempt.
+          description: >-
+            A short-lived GitHub App installation attempt, or, when one of the
+            caller's connections needs their GitHub authorization again, a
+            short-lived GitHub authorization attempt.
           content:
             application/json:
               schema:
@@ -14848,6 +14851,13 @@ components:
         updatedAt:
           type: string
           format: date-time
+        userAuthorizationRequired:
+          type: boolean
+          description: >-
+            Set when this user-scoped connection acts with the caller's GitHub
+            authorization and they no longer have one: its repositories return
+            once they authorize GitHub again, which startGitHubInstallation then
+            offers. Absent otherwise.
     GitHubInstallationStart:
       type: object
       additionalProperties: false
@@ -14856,6 +14866,10 @@ components:
         installationUrl:
           type: string
           format: uri
+          description: >-
+            The GitHub page to open: installing the GitHub App, or GitHub's
+            authorization page when one of the caller's connections has
+            userAuthorizationRequired set.
         expiresAt:
           type: string
           format: date-time

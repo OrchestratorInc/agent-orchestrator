@@ -98,10 +98,10 @@ export function SpawnComposerControls({
 	// An agent's models as menu choices: the default first, named when the
 	// catalog says which it is; then the newest of each family, older versions
 	// one level down as in chat; then the whole catalog.
-	const modelChoice = (agentId: string) => (model: { id: string; label: string }) => (
+	const modelChoice = (agentId: string) => (model: { id: string; label: string; unavailableReason?: string }) => (
 		<Choice
 			key={model.id}
-			label={model.label}
+			label={model.label} unavailableReason={model.unavailableReason}
 			selected={agentId === harness && model.id === modelSelection}
 			onChoose={() => onSelectAgentModel(agentId, model.id)}
 		/>

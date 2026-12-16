@@ -24,7 +24,7 @@ export function acceptsLocalModelID(agentId: string, catalog?: { customModelEntr
  * when the list names models another way (Claude's chat aliases).
  * `narrowed` is true only when some catalog model was hidden.
  */
-export function filterDisabledModels<T extends { id: string }>(
+export function filterDisabledModels<T extends { id: string; unavailableReason?: string }>(
 	models: T[],
 	disabled: readonly string[] | undefined,
 	keep: ReadonlyArray<string | undefined> = [],
@@ -34,8 +34,8 @@ export function filterDisabledModels<T extends { id: string }>(
 	const kept = new Set(keep.filter((id): id is string => !!id));
 	const hidden = new Set(disabled);
 	const filtered = models.filter((model) => kept.has(model.id) || !hidden.has(modelID(model)));
-	// A picker needs a model, so a list that switches off every model offers the whole catalog.
-	if (filtered.length === 0 || filtered.length === models.length) return { models, narrowed: false };
+	// A picker needs a model, so a list that switches off every one that can be picked offers the whole catalog.
+	if (!filtered.some((model) => kept.has(model.id) || isModelSelectable(model)) || filtered.length === models.length) return { models, narrowed: false };
 	return { models: filtered, narrowed: true };
 }
 
