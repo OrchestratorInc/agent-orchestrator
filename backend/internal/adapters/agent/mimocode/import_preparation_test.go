@@ -156,3 +156,28 @@ func TestMiMoSourceMutatingExportRemainsDeferred(t *testing.T) {
 		t.Fatalf("source-mutating export was not refused before binary resolution: %v", err)
 	}
 }
+
+func TestMiMoReadOnlyDatabaseURI(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path string
+		want string
+	}{
+		{
+			name: "unix path with special chars",
+			path: "/tmp/mimo #1?x/mimocode.db",
+			want: "file:///tmp/mimo%20%231%3Fx/mimocode.db?mode=ro&_pragma=busy_timeout(2000)",
+		},
+		{
+			name: "windows drive path",
+			path: "C:/Users/runner/mimo #1/mimocode.db",
+			want: "file:///C:/Users/runner/mimo%20%231/mimocode.db?mode=ro&_pragma=busy_timeout(2000)",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := mimoReadOnlyDatabaseURI(tc.path); got != tc.want {
+				t.Fatalf("uri = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

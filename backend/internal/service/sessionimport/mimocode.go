@@ -59,7 +59,7 @@ func mimoCodeDB(root string) (*sql.DB, error) {
 		return nil, err
 	}
 	// mode=ro never creates or migrates; busy_timeout rides out MiMoCode's writes.
-	return sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=ro&_pragma=busy_timeout(2000)")
+	return sql.Open("sqlite", readOnlySQLiteURI(path))
 }
 
 // discoverMiMoCode lists top-level, non-archived conversations newest first. A

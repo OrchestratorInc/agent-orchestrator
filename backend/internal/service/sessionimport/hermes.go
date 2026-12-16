@@ -31,8 +31,16 @@ func hermesDB(root string) (*sql.DB, error) {
 		}
 		return nil, err
 	}
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "mode=ro&_pragma=busy_timeout(2000)"}
-	return sql.Open("sqlite", u.String())
+	return sql.Open("sqlite", readOnlySQLiteURI(path))
+}
+
+func readOnlySQLiteURI(path string) string {
+	path = filepath.ToSlash(path)
+	if len(path) >= 3 && path[1] == ':' && path[2] == '/' && ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) {
+		path = "/" + path
+	}
+	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(2000)"}
+	return u.String()
 }
 
 func discoverHermes(ctx context.Context, root string) ([]sourceFiles, error) {

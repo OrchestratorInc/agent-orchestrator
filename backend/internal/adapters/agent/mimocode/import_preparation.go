@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
-	"net/url"
 	"os"
 	"path/filepath"
 	"time"
@@ -58,8 +57,7 @@ func (p *Plugin) prepareMiMoImport(ctx context.Context, r ports.ImportedSessionR
 		return ports.NativeSessionRef{}, err
 	}
 	defer func() { _ = os.RemoveAll(temp) }()
-	dbURL := url.URL{Scheme: "file", Path: filepath.ToSlash(filepath.Join(r.ConfigDir, "mimocode.db"))}
-	db, err := sql.Open("sqlite", dbURL.String()+"?mode=ro&_pragma=busy_timeout(2000)")
+	db, err := sql.Open("sqlite", mimoReadOnlyDatabaseURI(filepath.Join(r.ConfigDir, "mimocode.db")))
 	if err != nil {
 		return ports.NativeSessionRef{}, err
 	}
