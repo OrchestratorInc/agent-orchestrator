@@ -185,6 +185,11 @@ type host struct {
 	// Guarded by mu; the idle-exit bound runs from it, not from the watcher's
 	// ticks, so a viewer attached across ticks still gets a full window.
 	lastDetach time.Time
+	// idleExitCommitted is set by the watcher when it decides to shut the
+	// host down, under the same mu that registers viewers: registration
+	// checks it and refuses, so no viewer is closed off a stale empty
+	// observation. Guarded by mu.
+	idleExitCommitted bool
 
 	shutdownOnce sync.Once
 	shutdownC    chan struct{} // closed when Shutdown is called
@@ -351,12 +356,16 @@ func (h *host) pumpPTY() {
 	// exited-child host alive forever (#5948).
 }
 
-// idleExitWatch shuts the host down once the child has exited and no client
-// has been attached for the host's idle window. It runs from the last viewer
-// detach (or from the child's exit when no viewer ever attached) and ticks at
-// window granularity, so shutdown fires within [window, 2*window) after that
-// moment — never early, and a full window even when viewers attach and detach
-// between ticks.
+// idleExitWatch shuts the host down once the child has exited and no viewer
+// has been attached for the host's idle window. Control connections (daemon
+// probes) are not viewers: they neither keep the host alive nor re-arm it.
+// The decision is committed under h.mu — the same lock that registers
+// viewers — so a viewer registering concurrently is either observed attached
+// (not empty) or, if it arrives after the commit, is refused at registration
+// instead of being closed off a stale empty observation. Shutdown fires
+// within [window, 2*window) after the last viewer detach (or the child's
+// exit when none ever attached), and a full window even when viewers attach
+// and detach between ticks.
 func (h *host) idleExitWatch() {
 	window := h.idleExit
 	start := time.Now()
@@ -366,17 +375,24 @@ func (h *host) idleExitWatch() {
 			return
 		case <-time.After(window):
 		}
+		committed := false
 		h.mu.Lock()
-		empty := len(h.clients) == 0
-		lastDetach := h.lastDetach
-		h.mu.Unlock()
-		if !empty {
-			continue // viewers attached; their next detach re-arms the bound
+		viewers := 0
+		for _, cs := range h.clients {
+			if !cs.control {
+				viewers++
+			}
 		}
+		lastDetach := h.lastDetach
 		if lastDetach.IsZero() {
 			lastDetach = start
 		}
-		if time.Since(lastDetach) >= window {
+		if viewers == 0 && time.Since(lastDetach) >= window {
+			h.idleExitCommitted = true
+			committed = true
+		}
+		h.mu.Unlock()
+		if committed {
 			h.shutdown()
 			return
 		}
@@ -502,7 +518,9 @@ func (h *host) lockWithRoom() bool {
 			// Stalled: drop it so it cannot hold the PTY. A dropped client may
 			// have been the largest viewer; the grid follows the rest.
 			delete(h.clients, fullConn)
-			h.lastDetach = time.Now()
+			if !full.control {
+				h.lastDetach = time.Now()
+			}
 			h.applyLargestLocked()
 			h.mu.Unlock()
 			full.close(fullConn)
@@ -544,6 +562,9 @@ func (h *host) sendTo(conn net.Conn, msg []byte) {
 	}
 	if !client.enqueue(msg) {
 		delete(h.clients, conn)
+		if !client.control {
+			h.lastDetach = time.Now()
+		}
 		h.applyLargestLocked()
 		h.mu.Unlock()
 		client.close(conn)
@@ -596,7 +617,10 @@ func (h *host) removeClient(conn net.Conn, client *clientState) {
 		if client.watcher {
 			h.fgWatchers.Add(-1)
 		}
-		h.lastDetach = time.Now()
+		if !client.control {
+			// Only viewers re-arm the idle bound; probe churn must not.
+			h.lastDetach = time.Now()
+		}
 		h.applyLargestLocked()
 	}
 	h.mu.Unlock()
@@ -669,6 +693,13 @@ func (h *host) handleConn(conn net.Conn) {
 	// 200 KB, on a path that already held this lock while EncodeMessage
 	// copied the same bytes.
 	h.mu.Lock()
+	if h.idleExitCommitted {
+		// The idle watcher committed shutdown and teardown has not swept the
+		// clients yet: refuse instead of registering into a dying host.
+		h.mu.Unlock()
+		client.close(conn)
+		return
+	}
 	select {
 	case <-h.shutdownC: // shutdown already closed the clients it knew about
 		h.mu.Unlock()

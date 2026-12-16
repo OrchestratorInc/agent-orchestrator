@@ -1137,6 +1137,36 @@ func TestIdleExitFiresEvenWhenAProcessHoldsThePTYOpen(t *testing.T) {
 	}
 }
 
+// TestIdleExitIgnoresControlConnections: daemon probes open control
+// connections, and a host whose child has exited must still reach its idle
+// bound while a probe connection stays open — only viewers keep it alive.
+func TestIdleExitIgnoresControlConnections(t *testing.T) {
+	hostIdleExit = 20 * time.Millisecond
+	t.Cleanup(func() { hostIdleExit = 5 * time.Minute })
+
+	f := startServe(t, 113)
+	c := newTestClient(t, f.addr)
+	defer c.close()
+	if err := c.send(MsgControlReq, nil); err != nil {
+		t.Fatalf("send control: %v", err)
+	}
+	// The status reply proves the control connection is registered.
+	if err := c.send(MsgStatusReq, nil); err != nil {
+		t.Fatalf("send status: %v", err)
+	}
+	if typ, _ := c.readFrame(t); typ != MsgStatusRes {
+		t.Fatalf("first frame = 0x%02x, want MsgStatusRes", typ)
+	}
+
+	f.pty.signalExit(0)
+
+	select {
+	case <-f.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a control connection kept an exited host alive past the idle bound")
+	}
+}
+
 // TestIdleExitKeepsHostWhileClientAttachedThenShutsDownAfterDetach pins the
 // keep-alive contract: an attached viewer keeps the exited-child host up, and
 // the idle clock only runs from the last detach.

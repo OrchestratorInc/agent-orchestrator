@@ -5813,9 +5813,11 @@ func (m *Manager) ReconcileOrphanedPtyHosts(ctx context.Context) error {
 		// registry's directory with separate data dirs, and entries written
 		// before the owner field carry no owner: in both cases this store
 		// cannot vouch for the entry, so destroying it could kill another
-		// instance's live host.
-		if e.Owner != ptyregistry.OwnerRunFilePath() {
-			m.logger.Warn("reconcile: skipping pty-host owned elsewhere", "sessionID", e.SessionID)
+		// instance's live host. The empty-identity case (SetRunFilePath never
+		// called) is covered by the same check: an ownerless row never equals
+		// any identity worth vouching for.
+		if e.Owner == "" || e.Owner != ptyregistry.OwnerRunFilePath() {
+			m.logger.Warn("reconcile: skipping pty-host not owned by this instance", "sessionID", e.SessionID)
 			continue
 		}
 		if e.PtyHostPID == 0 && e.PipePath == ptyregistry.UnresolvedPipePath {

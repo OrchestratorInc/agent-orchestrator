@@ -12678,7 +12678,35 @@ func TestReconcileOrphanedPtyHosts_EmptyRegistryIsNoop(t *testing.T) {
 	}
 }
 
-// --- Send activity-confirmation tests (issue #2342) ---
+// TestReconcileOrphanedPtyHosts_EmptyIdentitySkipsOwnerlessRows: when this
+// daemon carries no ownership identity, ownerless rows — pre-owner entries,
+// or rows written by another identity-less instance — are not judged: the
+// sweep destroys nothing rather than guessing at ownership.
+func TestReconcileOrphanedPtyHosts_EmptyIdentitySkipsOwnerlessRows(t *testing.T) {
+	ptyregistry.SetRunFilePath("")
+	t.Cleanup(func() { ptyregistry.SetRunFilePath("") })
+
+	st := newFakeStore()
+	rt := &fakeRuntime{}
+	ws := &fakeWorkspace{}
+	lcm := &fakeLCM{store: st}
+	lookPath := func(string) (string, error) { return "/bin/true", nil }
+	m := New(Deps{Runtime: rt, Agents: fakeAgents{}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: lcm, LookPath: lookPath})
+
+	registeredAt := time.Now().UTC().Format(time.RFC3339)
+	if err := ptyregistry.Register(ctx, ptyregistry.Entry{
+		SessionID: "ghost-noowner", PtyHostPID: os.Getpid(), PipePath: "127.0.0.1:61007", RegisteredAt: registeredAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.ReconcileOrphanedPtyHosts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rt.destroyed != 0 {
+		t.Fatalf("Destroy calls = %d, want 0 (ownerless row must not be judged)", rt.destroyed)
+	}
+}
 
 // signalingAgent is a fakeAgent that advertises BOTH a prompt-submit and a
 // blocked activity signal, so Manager.Send runs confirmActive for its harness
