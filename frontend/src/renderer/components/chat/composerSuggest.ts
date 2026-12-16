@@ -72,7 +72,10 @@ export function findActiveTrigger(text: string, caret: number): ActiveTrigger | 
 }
 
 export function triggerWordEnd(text: string, caret: number): number {
-	return caret + text.slice(caret).search(/[.,;:!?)\]}"']*(?:\s|$)/);
+	const space = text.slice(caret).search(/\s/);
+	let end = space < 0 ? text.length : caret + space;
+	while (end > caret && `.,;:!?)]}"'`.includes(text[end - 1]!)) end -= 1;
+	return end;
 }
 
 export function pickedWordEnd(text: string, trigger: ActiveTrigger & { end: number }, picked: string): number {
