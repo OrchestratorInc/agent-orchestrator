@@ -1562,7 +1562,7 @@ it("persists elicitation drafts per session incarnation and requestId, and clear
 	expect(readChatElicitationDraft(sessionA, "req-1", storage)).toBeUndefined();
 });
 
-it("drops invalid elicitation entries on load without wiping composer text or valid entries", () => {
+it("sanitizes invalid elicitation entries and values on load without wiping composer text or valid entries", () => {
 	const storage = new MemoryStorage();
 	const scope = { sessionId: "sess-corrupt-elicitation", incarnation: "inc-1" };
 	expect(writeChatComposerText(scope, "keep my composer text", storage).ok).toBe(true);
@@ -1573,7 +1573,7 @@ it("drops invalid elicitation entries on load without wiping composer text or va
 	}, storage).ok).toBe(true);
 	expect(writeChatElicitationDraft(scope, {
 		requestId: "req-bad",
-		values: { count: 1 },
+		values: { count: 1, choice: "kept" },
 		activeQuestion: 0,
 	}, storage).ok).toBe(true);
 
@@ -1582,6 +1582,7 @@ it("drops invalid elicitation entries on load without wiping composer text or va
 		elicitations: Record<string, { requestId: string; values: Record<string, unknown>; activeQuestion: number }>;
 	};
 	stored.elicitations["req-bad"]!.values.count = null;
+	stored.elicitations["req-mismatch"] = { requestId: "other", values: { choice: "acp" }, activeQuestion: 0 };
 	storage.setItem(rawKey, JSON.stringify(stored));
 
 	const loaded = readChatSessionDraft(scope, storage);
@@ -1590,6 +1591,11 @@ it("drops invalid elicitation entries on load without wiping composer text or va
 		"req-valid": {
 			requestId: "req-valid",
 			values: { choice: "acp" },
+			activeQuestion: 0,
+		},
+		"req-bad": {
+			requestId: "req-bad",
+			values: { choice: "kept" },
 			activeQuestion: 0,
 		},
 	});

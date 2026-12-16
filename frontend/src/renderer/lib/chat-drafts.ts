@@ -888,11 +888,25 @@ function isElicitationDraft(value: unknown): value is ChatElicitationDraft {
 	return Object.values(draft.values).every(isElicitationDraftValue);
 }
 
+function sanitizeElicitationDraft(entry: unknown): ChatElicitationDraft | undefined {
+	if (!entry || typeof entry !== "object") return undefined;
+	const draft = entry as Partial<ChatElicitationDraft>;
+	if (typeof draft.requestId !== "string" || draft.requestId.length === 0) return undefined;
+	if (typeof draft.activeQuestion !== "number" || !Number.isSafeInteger(draft.activeQuestion) || draft.activeQuestion < 0) return undefined;
+	if (!draft.values || typeof draft.values !== "object" || Array.isArray(draft.values)) return undefined;
+	const values = Object.fromEntries(
+		Object.entries(draft.values).filter(([, value]) => isElicitationDraftValue(value)),
+	);
+	return { requestId: draft.requestId, values, activeQuestion: draft.activeQuestion };
+}
+
 function sanitizeElicitationDraftMap(value: unknown): Record<string, ChatElicitationDraft> | undefined {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-	const entries = Object.entries(value).filter(
-		([key, entry]) => key.length > 0 && isElicitationDraft(entry) && entry.requestId === key,
-	);
+	const entries = Object.entries(value).flatMap(([key, entry]) => {
+		if (key.length === 0) return [];
+		const draft = sanitizeElicitationDraft(entry);
+		return draft && draft.requestId === key ? [[key, draft] as const] : [];
+	});
 	return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
