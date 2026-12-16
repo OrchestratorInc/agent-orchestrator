@@ -1350,11 +1350,9 @@ func (d *Driver) connectProcess(
 				return persistenthost.PreparedProvider{}, errors.Errorf("%w: ACP launch command is empty", ports.ErrChatDriverUnavailable)
 			}
 			return persistenthost.PreparedProvider{
-			return persistenthost.PreparedProvider{
 				ShareClaude: launch.ShareClaude,
 				Env:         processenv.Merge(launch.Env, cfg.EnvRemove),
 				Argv:        append([]string{launch.Command}, launch.Args...),
-			}, nil
 			}, nil
 		},
 	}

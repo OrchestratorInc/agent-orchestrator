@@ -185,11 +185,11 @@ func TestLoginShellEnvRejectsARelativePin(t *testing.T) {
 func TestLoginShellEnvNestedDataDirsDoNotRecurse(t *testing.T) {
 	pin, _, home := loginShellHome(t)
 	path := pin + ":/usr/bin:/bin"
-	outer, err := LoginShellEnv(path, func(string) string { return "" }, nil, filepath.Join(t.TempDir(), "outer"))
+	outer, err := LoginShellEnv(path, func(string) string { return "" }, nil, nil, filepath.Join(t.TempDir(), "outer"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	inner, err := LoginShellEnv(path, func(key string) string { return outer[key] }, nil, filepath.Join(t.TempDir(), "inner"))
+	inner, err := LoginShellEnv(path, func(key string) string { return outer[key] }, nil, nil, filepath.Join(t.TempDir(), "inner"))
 	if err != nil {
 		t.Fatal(err)
 	}

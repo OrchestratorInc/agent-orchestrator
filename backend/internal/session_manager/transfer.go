@@ -427,7 +427,9 @@ func (m *Manager) exportTransferConversation(ctx context.Context, rec domain.Ses
 
 // claudeConversation says where this computer keeps a Claude Code session's conversation.
 func (m *Manager) claudeConversation(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) (nativetransfer.ClaudeExportOptions, error) {
-	configDir, err := m.nativeConfigDir(ctx, rec.Harness, m.runtimeEnv(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env))
+	configDir, err := m.nativeConfigDir(ctx, rec.Harness, envWithRemovedBlanked(
+		m.runtimeEnv(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, project.Config.EnvRemove),
+		project.Config.EnvRemove))
 	if err != nil {
 		return nativetransfer.ClaudeExportOptions{}, err
 	}

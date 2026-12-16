@@ -371,7 +371,7 @@ func (m *Manager) PrepareChatEnvForHarness(ctx context.Context, id domain.Sessio
 		return nil, err
 	}
 	rec.Harness = harness
-	_, env, err := m.prepareChatControllerEnv(ctx, rec, launch.env, expected)
+	_, env, err := m.prepareChatControllerEnv(ctx, rec, launch.env, expected, launch.envRemove)
 	if err != nil {
 		return nil, err
 	}

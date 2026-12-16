@@ -174,7 +174,7 @@ func (m *Manager) claudeChatLaunch(ctx context.Context, rec domain.SessionRecord
 	if found {
 		projectEnv = project.Config.Env
 	}
-	env, err := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, projectEnv, rec.Harness)
+	env, err := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, projectEnv, rec.Harness, project.Config.EnvRemove)
 	if err != nil || env == nil {
 		return claudeChatLaunch{}, false
 	}

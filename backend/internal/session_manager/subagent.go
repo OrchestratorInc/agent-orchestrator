@@ -121,7 +121,7 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 		return fail(err)
 	}
 	cfg.AgentConfigResolved = true
-	env, err := m.chatPreflightEnv(cfg, project.Config.Env)
+	env, err := m.chatPreflightEnv(cfg, project.Config.Env, project.Config.EnvRemove)
 	if err != nil {
 		return fail(err)
 	}
@@ -277,7 +277,7 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 		return wrapSpawnStage(id, ErrChatController, err)
 	}
 	defer releaseCodex()
-	env, err := m.runtimeEnvForHarness(id, in.record.ProjectID, "", in.project.Config.Env, in.cfg.Harness)
+	env, err := m.runtimeEnvForHarness(id, in.record.ProjectID, "", in.project.Config.Env, in.cfg.Harness, in.project.Config.EnvRemove)
 	if err != nil {
 		return wrapSpawnStage(id, ErrChatController, err)
 	}
@@ -314,7 +314,7 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 		MCPServers:              m.sessionMCPServers(ctx, in.cfg.Harness, in.record.ProjectID, ws.Path, env),
 		ExpectedControllerOwner: in.record.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
-			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(launchCtx, in.record, in.project.Config.Env, expected)
+			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(launchCtx, in.record, in.project.Config.Env, expected, in.project.Config.EnvRemove)
 			if prepareErr != nil {
 				return nil, errors.Errorf("%w: %w", ErrSpawnBrowser, prepareErr)
 			}

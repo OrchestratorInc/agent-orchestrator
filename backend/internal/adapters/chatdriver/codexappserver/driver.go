@@ -408,7 +408,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 
 	conv, reconnected, err := d.connectSession(
 		ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.EnvRemove, cfg.PrepareEnv, cfg.ProviderScopeID,
-		cfg.ReconnectOnly, !cfg.ReadOnly && cfg.SkillSessionID == "",
+		false, !cfg.Ephemeral && !cfg.ReadOnly && cfg.SkillSessionID == "",
 	)
 	if err != nil {
 		return nil, err

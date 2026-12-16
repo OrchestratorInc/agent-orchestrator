@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1724,7 +1723,7 @@ func validateEnvKeys(env map[string]string) error {
 func validateEnvNames(names []string) error {
 	for _, key := range names {
 		if !validEnvKey(key) {
-			return fmt.Errorf("tmux runtime: invalid env name %q", key)
+			return errors.Errorf("tmux runtime: invalid env name %q", key)
 		}
 	}
 	return nil
