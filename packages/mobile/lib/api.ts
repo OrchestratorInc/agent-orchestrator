@@ -2,6 +2,7 @@ import { artifactFilePath, artifactFilesPath, contentRangeTotal, parseArtifacts,
 import { resolveArtifactReference } from "./artifactPageInliner";
 import { parseVersion, parseVersionSummaries, type ArtifactVersion, type ArtifactVersionSummary } from "./artifactVersions";
 import type { ArchiveSummary } from "./archive/archiveSummary";
+import type { PRCheck, PRCheckStatus, PRMergeQueueFacts } from "../../shared/pr/pr-readiness";
 import { authHeaders, httpBase, normalizeServerHost, type ServerConfig } from "./config";
 import type { DesktopTelemetryIdentity } from "./telemetry/telemetry";
 import { cachedInstallId, getInstallId } from "./installId";
@@ -1554,6 +1555,8 @@ export async function markAllNotificationsRead(cfg: ServerConfig, ids?: string[]
 // 8s poll. Shape mirrors SessionPRSummary in
 // backend/internal/httpd/controllers/dto.go.
 
+export type { PRCheck, PRCheckStatus };
+export type PRMergeQueueEntry = PRMergeQueueFacts;
 export type PRFailingCheck = { name: string; status?: string; conclusion?: string; url?: string };
 export type PRConflictFile = { path: string; url?: string };
 export type PRReviewCommentLink = {
@@ -1606,7 +1609,12 @@ export type SessionPRSummary = {
 	additions: number;
 	deletions: number;
 	changedFiles: number;
-	ci: { state: "unknown" | "pending" | "passing" | "failing"; failingChecks: PRFailingCheck[] };
+	ci: {
+		state: "unknown" | "pending" | "passing" | "failing";
+		failingChecks: PRFailingCheck[];
+		/** Every check on the head commit, once details load; absent from Cloud, which lists only failures. */
+		checks?: PRCheck[];
+	};
 	review: {
 		decision: "none" | "approved" | "changes_requested" | "review_required";
 		hasUnresolvedHumanComments: boolean;
@@ -1629,6 +1637,8 @@ export type SessionPRSummary = {
 		conflictFiles?: PRConflictFile[];
 	};
 	updatedAt?: string;
+	/** Its place in the base branch's merge queue, while it waits there. */
+	mergeQueue?: PRMergeQueueEntry | null;
 };
 
 /** Squash-merges a session PR the way desktop does, fenced to the head commit on screen. */
