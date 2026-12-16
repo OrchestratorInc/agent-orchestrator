@@ -92,7 +92,7 @@ const NO_PR_SUMMARIES: readonly SessionPRSummary[] = [];
 const noDragStyle = isMacPlatform() ? ({ WebkitAppRegion: "no-drag" } as CSSProperties) : undefined;
 const numberFormat = new Intl.NumberFormat();
 
-const prIcons: Record<PRState, { icon: typeof GitPullRequest; className: string }> = {
+export const prIcons: Record<PRState, { icon: typeof GitPullRequest; className: string }> = {
 	open: { icon: GitPullRequest, className: "text-success" },
 	draft: { icon: GitPullRequestDraft, className: "text-passive" },
 	merged: { icon: GitMerge, className: "text-status-merged" },
