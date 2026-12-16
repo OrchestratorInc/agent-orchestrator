@@ -121,6 +121,9 @@ type LoginSnapshot struct {
 	NativePrompt   string   `json:"nativePrompt,omitempty" enum:"waiting,menu,terminal_required"`
 	SelectedOption string   `json:"selectedOption,omitempty"`
 	NativeOptions  []string `json:"nativeOptions,omitempty"`
+	// PanelOpensLink asks the panel to open LoginURL itself: the CLI was told
+	// not to open a browser, so nothing else will.
+	PanelOpensLink bool `json:"panelOpensLink,omitempty"`
 	// WithdrawFailed reports, for a key saved with sharing turned off, that
 	// AO could not take its copy back out of the OS user environment: the
 	// save succeeded, but programs started outside AO may still see the key
@@ -300,6 +303,12 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 	if steps, ok := planByAgentID[agentID].guidedMethods[method]; ok && planByAgentID[agentID].guidedSupported() {
 		if secret != "" || model != "" || opts.sharesDevice() {
 			return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_SECRET_INVALID", "This sign-in method does not accept a credential or setting.", nil)
+		}
+		// A CLI with a login command that prints its link instead of opening
+		// a browser is run with it: no menu to walk, and so no menu redesign
+		// to break the sign-in. An older CLI without it keeps the menu steps.
+		if plan := planByAgentID[agentID]; plan.loginCommandMethod == method && s.hasLoginCommand(ctx, plan) {
+			return s.startHiddenLogin(ctx, agentID, method, nil, opts, plan.loginCommand...)
 		}
 		return s.startHiddenLogin(ctx, agentID, method, steps, opts)
 	}
@@ -504,7 +513,9 @@ func (s *Service) startNativeLogin(ctx context.Context, agentID string) (LoginSn
 // startHiddenLogin runs the plan's native command in a hidden terminal. The
 // "native" method lets the user answer the CLI's own prompts from the panel;
 // a guided method walks the CLI's menu with its reviewed steps instead.
-func (s *Service) startHiddenLogin(ctx context.Context, agentID, method string, steps []guidedStep, opts LoginOptions) (LoginSnapshot, error) {
+// loginCommand, when given, is the CLI's login subcommand and flags; it runs
+// after the account folder's arguments, and the panel opens its link.
+func (s *Service) startHiddenLogin(ctx context.Context, agentID, method string, steps []guidedStep, opts LoginOptions, loginCommand ...string) (LoginSnapshot, error) {
 	plan, ok := planByAgentID[agentID]
 	if !ok || len(plan.command) == 0 || plan.LaunchMode != LaunchTerminal {
 		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_METHOD_UNSUPPORTED", "This harness has no native login command.", nil)
@@ -520,6 +531,10 @@ func (s *Service) startHiddenLogin(ctx context.Context, agentID, method string, 
 		accountSignedIn = opts.AccountSignedIn
 		plan.command = append(append([]string(nil), plan.command...), opts.AccountArgs...)
 		plan.accountEnv = accountEnv
+	}
+	if len(loginCommand) > 0 {
+		// Agy takes its folder flag only before the subcommand.
+		plan.command = append(append([]string(nil), plan.command...), loginCommand...)
 	}
 	terminal, ok := s.terminals.(guidedAuthTerminal)
 	if !ok {
@@ -568,6 +583,7 @@ func (s *Service) startHiddenLogin(ctx context.Context, agentID, method string, 
 	if method == "native" {
 		op.snapshot.NativePrompt = "waiting"
 	}
+	op.snapshot.PanelOpensLink = len(loginCommand) > 0
 	s.operations[op.snapshot.ID] = op
 	s.mu.Unlock()
 	// #nosec G118 -- The bounded native login must continue after its HTTP request returns.
@@ -618,6 +634,12 @@ func (s *Service) watchNativeLogin(ctx context.Context, terminal guidedAuthTermi
 			// key send, fails without probing: an earlier sign-in (a Google
 			// account in the Keychain, say) is not the one the user chose.
 			found := len(op.guidedSteps) == 0 && !op.guidedStuck && s.signedIn(ctx, op)
+			if found && op.snapshot.PanelOpensLink {
+				// A login command that exits after a rejected code leaves an
+				// earlier sign-in in place, which the probe would accept: it
+				// succeeds only if it also reported its own sign-in.
+				found = strings.Contains(terminalui.PlainTerminalText(observation.Output), op.plan.loginCommandDone)
+			}
 			s.mu.Lock()
 			if op.snapshot.Status == "running" {
 				op.snapshot.Status = "failed"
@@ -885,6 +907,38 @@ func laterStepShowing(steps []guidedStep, plain string) int {
 	}
 	return 0
 }
+
+// hasLoginCommand reports whether the plan's CLI offers its login command
+// with every flag AO passes, read from that command's own help. A CLI too old
+// to have it, or one that does not answer in time, keeps its menu steps.
+func (s *Service) hasLoginCommand(ctx context.Context, plan Plan) bool {
+	if len(plan.loginCommand) < 2 || s.commandContext == nil {
+		return false
+	}
+	resolved := s.resolve(ctx, plan)
+	if !resolved.Available {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, loginCommandProbeTimeout)
+	defer cancel()
+	cmd := s.commandContext(probeCtx, resolved.command[0], plan.loginCommand[0], "--help")
+	if cmd == nil {
+		return false
+	}
+	cmd.Stdin = nil
+	// Help may exit non-zero; only its text matters.
+	out, _ := cmd.CombinedOutput()
+	help := string(out)
+	for _, flag := range plan.loginCommand[1:] {
+		if !strings.Contains(help, flag) {
+			return false
+		}
+	}
+	return true
+}
+
+// loginCommandProbeTimeout bounds the login command's help check.
+var loginCommandProbeTimeout = 10 * time.Second
 
 // showsCodePrompt reports whether a plan's code prompt is on screen, without
 // regard to case.

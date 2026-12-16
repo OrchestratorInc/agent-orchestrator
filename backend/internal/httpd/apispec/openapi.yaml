@@ -23263,6 +23263,8 @@ components:
           - menu
           - terminal_required
           type: string
+        panelOpensLink:
+          type: boolean
         selectedOption:
           type: string
         status:

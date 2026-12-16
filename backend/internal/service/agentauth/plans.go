@@ -147,8 +147,11 @@ type loginURLRule struct {
 	requiredQuery []string
 }
 
-// agyLoginPlan drives Agy's own login menu from the background UI. Agy has no
-// login subcommand: a signed-out `agy` shows "Select login method" (Google
+// agyLoginPlan signs in to Agy from the background UI. Agy 1.5.28+ has
+// `agy login --no-browser`: it prints the Google sign-in link, waits for the
+// code Google's callback page shows, signs in over any existing sign-in and
+// exits, so the Google account method runs it whenever Agy's help lists it.
+// An older Agy has no login subcommand: a signed-out `agy` shows "Select login method" (Google
 // OAuth, or a Google Cloud project, which then asks for its Google Cloud
 // sign-in method), opens the browser itself and prints the link. The menu is
 // arrow-key only, and Agy stays open in its chat view after signing in, so the
@@ -182,6 +185,11 @@ func agyLoginPlan() Plan {
 	p.methodUnsupportedScreens = map[string][]guidedStep{
 		agyCloudMethod: {{readyText: agyEnterpriseSSO, unlessText: agyCloudEntry}},
 	}
+	p.loginCommand = []string{"login", "--no-browser"}
+	p.loginCommandMethod = agyGoogleMethod
+	// On success it prints "Signed in as <email> (<plan>)." and exits 0; a
+	// rejected code prints "Error: token exchange failed" and exits 1.
+	p.loginCommandDone = "Signed in as "
 	p.signInKeepsRunning = true
 	// Agy prints state last, so a link missing it was cut short.
 	p.loginURLRules = []loginURLRule{{host: "accounts.google.com", pathPrefix: "/o/oauth2/", requiredQuery: []string{"client_id", "redirect_uri", "response_type", "state"}}}

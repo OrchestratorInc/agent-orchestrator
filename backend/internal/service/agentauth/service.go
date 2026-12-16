@@ -146,6 +146,16 @@ type Plan struct {
 	// unlessText); their other step fields are unused.
 	unsupportedScreens       []string
 	methodUnsupportedScreens map[string][]guidedStep
+	// loginCommand is a login subcommand and flags that sign in by printing
+	// the sign-in link and waiting for its code, without opening a browser;
+	// loginCommandMethod is the guided method it replaces. When the CLI's
+	// help for the subcommand lists every flag, that method runs it instead
+	// of walking its menu steps, and the panel opens the link.
+	// loginCommandDone is the text the command prints once it has signed in;
+	// it must show when the command exits for the login to succeed.
+	loginCommand       []string
+	loginCommandMethod string
+	loginCommandDone   string
 	// accountFolders lets a guided method add an agent account: it runs in
 	// the account folder the account catalog describes, with that folder's
 	// arguments, and finishes on that folder's sign-in check (the CLI's own
