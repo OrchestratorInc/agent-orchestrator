@@ -1,7 +1,9 @@
-import { useContext, useEffect, useRef } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { acquireArtifactFrame, commitArtifactFramesInside, type ArtifactFrameOwner } from "../lib/artifact-frame-cache";
 import { useArtifactScrollMemory } from "../lib/artifact-scroll-memory";
 import { useArtifactZoomTarget, wheelZoomFactor, ZOOM_CONTROLS_REVEAL_PX } from "../lib/artifact-zoom";
-import { readRenderLinkRequest } from "../lib/render-frame";
+import { aoBridge } from "../lib/bridge";
+import { handleRenderClipboardWrite, readRenderLinkRequest } from "../lib/render-frame";
 import { AppBrowserLinkContext } from "./AppLink";
 
 type ZoomRequest = { action?: unknown; deltaMode?: unknown; deltaY?: unknown; reveal?: unknown; x?: unknown; y?: unknown };
@@ -35,31 +37,68 @@ function readScrollReport(data: unknown): { x: number; y: number } | undefined {
  * artifact viewer the page reports where it is scrolled, and a page shown
  * again (on a return to its session or tab) is scrolled back there.
  */
-export function ArtifactPageFrame({ src, title, className = "absolute inset-0 h-full w-full border-0 bg-background" }: { src: string; title: string; className?: string }) {
-	const frameRef = useRef<HTMLIFrameElement>(null);
+export function ArtifactPageFrame({ src, title, revision = "", owner, className = "absolute inset-0 h-full w-full border-0 bg-background" }: { src: string; title: string; revision?: string; owner?: ArtifactFrameOwner; className?: string }) {
+	const slotRef = useRef<HTMLDivElement>(null);
+	const [frameState, setFrameState] = useState<{ frame: HTMLIFrameElement; reused: boolean } | null>(null);
+	const frame = frameState?.frame ?? null;
+	const reused = frameState?.reused ?? false;
+	const titleRef = useRef(title);
+	titleRef.current = title;
+	const classNameRef = useRef(className);
+	classNameRef.current = className;
+	const ownerRef = useRef(owner);
+	ownerRef.current = owner;
 	const { controller } = useArtifactZoomTarget();
 	const scrollMemory = useArtifactScrollMemory();
 	const openInAppBrowser = useContext(AppBrowserLinkContext);
 	const openInAppBrowserRef = useRef(openInAppBrowser);
 	openInAppBrowserRef.current = openInAppBrowser;
 
+	useLayoutEffect(() => {
+		const slot = slotRef.current;
+		if (!slot) return;
+		const acquired = acquireArtifactFrame(slot, {
+			key: `${src}\n${revision}`,
+			group: src,
+			src,
+			title: titleRef.current,
+			className: classNameRef.current,
+			sandbox: "allow-scripts allow-same-origin",
+			allow: "clipboard-write",
+			owner: ownerRef.current,
+		});
+		setFrameState({ frame: acquired.frame, reused: acquired.reused });
+		return () => {
+			acquired.release();
+		};
+	}, [src, revision]);
+
+	useLayoutEffect(() => {
+		if (!frame) return;
+		frame.title = title;
+		frame.className = className;
+	}, [frame, title, className]);
+
 	useEffect(() => {
+		if (slotRef.current) commitArtifactFramesInside(slotRef.current);
+	}, [frame]);
+
+	useEffect(() => {
+		if (!frame) return;
 		const onMessage = (event: MessageEvent) => {
-			const frame = frameRef.current;
-			if (!frame || event.source !== frame.contentWindow) return;
+			if (event.source !== frame.contentWindow) return;
+			const active = document.activeElement === frame && navigator.userActivation?.isActive !== false;
+			if (handleRenderClipboardWrite(event.data, frame, active && document.hasFocus(), (text) => aoBridge.clipboard.writeText(text))) return;
 			const url = readRenderLinkRequest(event.data);
-			if (!url) return;
-			// Only while the reader is using this frame: a page can post on load.
-			if (document.activeElement !== frame || navigator.userActivation?.isActive === false) return;
+			if (!url || !active) return;
 			if (openInAppBrowserRef.current) openInAppBrowserRef.current(url);
 			else window.open(url, "_blank", "noopener,noreferrer");
 		};
 		window.addEventListener("message", onMessage);
 		return () => window.removeEventListener("message", onMessage);
-	}, []);
+	}, [frame]);
 
 	useEffect(() => {
-		const frame = frameRef.current;
 		if (!frame || !controller) return;
 		const send = (anchor?: { clientX: number; clientY: number }) => {
 			const rect = frame.getBoundingClientRect();
@@ -100,14 +139,12 @@ export function ArtifactPageFrame({ src, title, className = "absolute inset-0 h-
 			frame.removeEventListener("load", onLoad);
 			window.removeEventListener("message", onMessage);
 		};
-	}, [controller]);
+	}, [controller, frame]);
 
 	useEffect(() => {
-		const frame = frameRef.current;
 		if (!frame || !scrollMemory) return;
-		// After the zoom effect's load handler, so the page is at its zoom before it scrolls.
-		const onLoad = () => {
-			const scrollTo = scrollMemory.pendingPosition();
+		const sendScroll = (restore: boolean) => {
+			const scrollTo = restore ? scrollMemory.pendingPosition() : undefined;
 			scrollMemory.settle();
 			frame.contentWindow?.postMessage({
 				jsonrpc: "2.0",
@@ -115,6 +152,7 @@ export function ArtifactPageFrame({ src, title, className = "absolute inset-0 h-
 				params: { scrollReport: true, ...(scrollTo ? { scrollTo } : {}) },
 			}, "*");
 		};
+		const onLoad = () => sendScroll(true);
 		const onMessage = (event: MessageEvent) => {
 			if (event.source !== frame.contentWindow) return;
 			const position = readScrollReport(event.data);
@@ -122,19 +160,12 @@ export function ArtifactPageFrame({ src, title, className = "absolute inset-0 h-
 		};
 		frame.addEventListener("load", onLoad);
 		window.addEventListener("message", onMessage);
+		if (reused) sendScroll(false);
 		return () => {
 			frame.removeEventListener("load", onLoad);
 			window.removeEventListener("message", onMessage);
 		};
-	}, [scrollMemory]);
+	}, [frame, reused, scrollMemory]);
 
-	return (
-		<iframe
-			className={className}
-			ref={frameRef}
-			sandbox="allow-scripts allow-same-origin"
-			src={src}
-			title={title}
-		/>
-	);
+	return <div className="contents" ref={slotRef} />;
 }

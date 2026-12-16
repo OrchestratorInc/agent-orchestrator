@@ -28,12 +28,32 @@ export function SessionMarkerIcon({ marker, popped, onPopEnd, ...rest }: {
 	);
 }
 
+let workingRowObserver: IntersectionObserver | undefined;
+
+function observeWorkingRow(spinner: HTMLSpanElement | null) {
+	if (!spinner || typeof IntersectionObserver === "undefined") return;
+	const row = spinner.closest("[data-session-row]");
+	if (!row) return;
+	const margin = { rootMargin: "180px 0px", scrollMargin: "180px 0px" };
+	workingRowObserver ??= new IntersectionObserver((entries) => {
+		for (const { target, isIntersecting } of entries) {
+			if (target.querySelector("[data-session-spinner]")) target.toggleAttribute("data-working-offscreen", !isIntersecting);
+		}
+	}, margin);
+	workingRowObserver.observe(row);
+	return () => {
+		workingRowObserver?.unobserve(row);
+		row.removeAttribute("data-working-offscreen");
+	};
+}
+
 export function SessionActivityGlyph({ state, ...rest }: {
 	state: "working" | "fixing_ci" | "unread" | "read";
 } & Record<`data-${string}`, string | undefined>) {
 	if (state === "working" || state === "fixing_ci") {
 		return (
 			<span
+				ref={rest["data-session-spinner"] !== undefined ? observeWorkingRow : undefined}
 				className={cn(
 					"session-spinner -mx-0.5 size-icon-xs",
 					state === "fixing_ci" ? "text-status-validating" : "text-status-working",

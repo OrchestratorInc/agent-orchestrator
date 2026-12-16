@@ -419,6 +419,10 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 		return StartResult{}, apierr.Internal("AGENT_AUTH_TERMINAL_UNAVAILABLE", "Authentication terminal service is unavailable.")
 	}
 	argv := plan.command
+	if plan.AgentID == "opencode-v2" {
+		plan.launcher = "opencode-v2-auth"
+		plan.launcherArgs = []string{string(plan.Action)}
+	}
 	if plan.launcher != "" {
 		self, err := s.selfExecutable()
 		if err != nil || strings.TrimSpace(self) == "" {
@@ -459,7 +463,7 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 		if err != nil {
 			return StartResult{}, apierr.Internal("AGENT_AUTH_DATA_HOME_UNAVAILABLE", err.Error())
 		}
-		env["XDG_DATA_HOME"] = dataHome
+		opencodev2.SetDataHome(env, dataHome)
 	}
 	if plan.AgentID == "prime-agent" && s.dataDir != "" {
 		// Sign in to the profile sessions run with, not ~/.prime/agent.

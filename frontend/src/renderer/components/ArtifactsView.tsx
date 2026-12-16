@@ -38,6 +38,7 @@ import {
 	type ArtifactSharing,
 	type ArtifactType,
 } from "../lib/artifacts";
+import { fileMediaKind } from "../lib/file-media";
 import { formatTimeCompact } from "../lib/format-time";
 import type { ArtifactRecentSource } from "../lib/artifact-telemetry";
 import type { CloudCpArtifactShareView } from "../lib/cloud-cp";
@@ -396,7 +397,7 @@ export function ArtifactsView() {
 			.sort((left, right) => right.time - left.time)
 			.slice(0, view === "gallery" ? MAX_RECENT_GALLERY : MAX_RECENT_LIST);
 	}, [showSections, recentOthers, cards, view, untitled]);
-	// Only the first few pages and PDFs render live; the rest show their thumbnail.
+	// Only the first few pages, PDFs and local videos render live; the rest show their thumbnail.
 	// Someone else's page in the first two Recently opened cards (shown at every
 	// width) comes first: it has no snapshot to fall back on.
 	const livePreviews = useMemo(() => {
@@ -410,7 +411,8 @@ export function ArtifactsView() {
 			const remote = row.hostId && row.hostId !== LOCAL_HOST;
 			const page = row.kind === "html" && (row.cloud || (row.rawUrl && (row.inlineUrl || remote)));
 			const pdf = /\.pdf$/i.test(row.path) && (row.cloud || row.rawUrl);
-			if (page || pdf) live.add(artifactKey(row));
+			const video = !row.cloud && fileMediaKind(row.path) === "video" && Boolean(row.rawUrl);
+			if (page || pdf || video) live.add(artifactKey(row));
 		}
 		return live;
 	}, [recentCards, recentFolded, cards]);

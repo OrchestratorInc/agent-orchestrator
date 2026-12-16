@@ -545,7 +545,7 @@ export function CenterPane({
 	const clearanceRef = useSidebarChromeClearanceRef<HTMLDivElement>(!isFullscreen && isMac);
 	const terminalTopbar = (
 		<SessionTabsTopbar
-			leading={<BotSessionCrumb botId={session?.botId} ownerName={session?.ownerName} />}
+			leading={<BotSessionCrumb botId={session?.botId} ownerName={session?.ownerName} session={session} />}
 			fullscreen={isFullscreen}
 			actions={topbarActions}
 			clearanceClassName={cn(

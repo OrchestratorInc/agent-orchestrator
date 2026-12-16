@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -1613,4 +1615,9 @@ func TestAMovedCommandKeepsItsLastRun(t *testing.T) {
 	if got := p.AgentLastUsed("aa-47", ports.DevicePlatformIOS); !got.Equal(ran) {
 		t.Fatalf("ios last used = %v, want its own newer %v", got, ran)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := writeAgentDeviceShim(filepath.Join(t.TempDir(), "shim"), "no'de", "", "")
+	errorstest.RequireOriginStack(t, err, "adapters/device/local")
 }

@@ -4,7 +4,6 @@ package opencodev2
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	workeragent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/agentrestore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -233,39 +233,39 @@ func applyReviewerPolicy(argv []string, taskPromptRoot string) ([]string, string
 		}
 	}
 	if contentIndex < 0 {
-		return nil, "", fmt.Errorf("opencode-v2 reviewer: worker command has no inline config")
+		return nil, "", errors.Errorf("opencode-v2 reviewer: worker command has no inline config")
 	}
 
 	config := map[string]json.RawMessage{}
 	if err := json.Unmarshal([]byte(strings.TrimPrefix(argv[contentIndex], configContentPrefix)), &config); err != nil || config == nil {
-		return nil, "", fmt.Errorf("opencode-v2 reviewer: worker inline config must be a JSON object")
+		return nil, "", errors.Errorf("opencode-v2 reviewer: worker inline config must be a JSON object")
 	}
 	var defaultAgent string
 	if err := json.Unmarshal(config["default_agent"], &defaultAgent); err != nil || strings.TrimSpace(defaultAgent) == "" {
-		return nil, "", fmt.Errorf("opencode-v2 reviewer: worker inline config has no default agent")
+		return nil, "", errors.Errorf("opencode-v2 reviewer: worker inline config has no default agent")
 	}
 	agents := map[string]json.RawMessage{}
 	if err := json.Unmarshal(config["agents"], &agents); err != nil || agents == nil {
-		return nil, "", fmt.Errorf("opencode-v2 reviewer: worker inline config agents must be an object")
+		return nil, "", errors.Errorf("opencode-v2 reviewer: worker inline config agents must be an object")
 	}
 	agent := map[string]any{}
 	if err := json.Unmarshal(agents[defaultAgent], &agent); err != nil || agent == nil {
-		return nil, "", fmt.Errorf("opencode-v2 reviewer: default agent %q must be an object", defaultAgent)
+		return nil, "", errors.Errorf("opencode-v2 reviewer: default agent %q must be an object", defaultAgent)
 	}
 	agent["permissions"] = reviewerPermissions(taskPromptRoot)
 
 	var err error
 	agents[defaultAgent], err = json.Marshal(agent)
 	if err != nil {
-		return nil, "", fmt.Errorf("opencode-v2 reviewer: encode default agent: %w", err)
+		return nil, "", errors.Errorf("opencode-v2 reviewer: encode default agent: %w", err)
 	}
 	config["agents"], err = json.Marshal(agents)
 	if err != nil {
-		return nil, "", fmt.Errorf("opencode-v2 reviewer: encode agents: %w", err)
+		return nil, "", errors.Errorf("opencode-v2 reviewer: encode agents: %w", err)
 	}
 	data, err := json.Marshal(config)
 	if err != nil {
-		return nil, "", fmt.Errorf("opencode-v2 reviewer: encode inline config: %w", err)
+		return nil, "", errors.Errorf("opencode-v2 reviewer: encode inline config: %w", err)
 	}
 	content := string(data)
 	argv[contentIndex] = configContentPrefix + content

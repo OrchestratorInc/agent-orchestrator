@@ -48,7 +48,9 @@ vi.mock("../stores/terminal-shell-store", () => ({
 import {
 	adoptedShellHandle,
 	reloadCloudShellTerminalsForTest,
+	resetFailedShellTerminalsForTest,
 	type ShellTerminal,
+	shellTerminalsQueryOptions,
 	shellTerminalsQueryKey,
 	shellTerminalsQueryKeyForHost,
 	useCloseShellTerminal,
@@ -107,6 +109,7 @@ beforeEach(() => {
 	}
 	cloudResumeMock.mockReset();
 	cloudResumeMock.mockResolvedValue({ session: { desiredState: "running" } });
+	resetFailedShellTerminalsForTest();
 	isWindowsMock.mockReturnValue(false);
 	shellStoreMock.load.mockClear();
 	shellStoreMock.setPreference.mockClear();
@@ -785,5 +788,65 @@ describe("closing an ended tab while it reopens", () => {
 		await expectReplacementDestroyed(deletes, queryClient);
 		deletes[0].finish({ error: { code: "SHELL_TERMINAL_NOT_FOUND" } });
 		await waitFor(() => expect(result.current.close.isSuccess).toBe(true));
+	});
+});
+
+describe("a shell tab whose create request fails", () => {
+	const cloudInput = { projectId: "cloud-project", sessionId: "cloud-session", cloud: { orgId: "cloud-org" } };
+	const newQueryClient = () => {
+		const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } });
+		queryClient.setQueryData(shellTerminalsQueryKey, []);
+		return queryClient;
+	};
+	const listed = (queryClient: QueryClient) => queryClient.getQueryData<ShellTerminal[]>(shellTerminalsQueryKey);
+
+	it("keeps the tab with the reason when the Cloud session cannot be woken, and retries it in place", async () => {
+		const refusal = Object.assign(new Error("The organization has reached its running-session limit."), { code: "SESSION_LIMIT_REACHED" });
+		cloudResumeMock.mockRejectedValueOnce(refusal);
+		getMock.mockResolvedValue({ data: { shellTerminals: [] } });
+		const queryClient = newQueryClient();
+		const { result } = renderHook(() => useOpenShellTerminal(), { wrapper: wrapper(queryClient) });
+
+		let pending!: ShellTerminal;
+		act(() => { pending = result.current.open(cloudInput); });
+		await waitFor(() => expect(listed(queryClient)).toEqual([{ ...pending, openError: refusal }]));
+
+		// A list refetch (another tab opening or closing) keeps the failed tab.
+		await act(async () => { await queryClient.fetchQuery(shellTerminalsQueryOptions); });
+		expect(listed(queryClient)).toEqual([{ ...pending, openError: refusal }]);
+
+		// Retrying sends the request again under the same tab, which becomes the shell.
+		act(() => result.current.retry(pending.handleId));
+		expect(listed(queryClient)?.[0]?.openError).toBeUndefined();
+		await waitFor(() => expect(listed(queryClient)?.[0]?.handleId).toMatch(/^cloud-shell-/));
+		expect(listed(queryClient)).toHaveLength(1);
+		expect(adoptedShellHandle(pending.handleId)).toBe(listed(queryClient)?.[0]?.handleId);
+		expect(cloudResumeMock).toHaveBeenCalledTimes(2);
+
+		window.localStorage.removeItem("ao.cloudShellTerminals");
+		reloadCloudShellTerminalsForTest();
+	});
+
+	it("forgets a failed tab the person closes", async () => {
+		const failure = { code: "SHELL_TERMINAL_START_FAILED", message: "could not start the shell" };
+		postMock.mockResolvedValue({ error: failure });
+		getMock.mockResolvedValue({ data: { shellTerminals: [] } });
+		const queryClient = newQueryClient();
+		const open = renderHook(() => useOpenShellTerminal(), { wrapper: wrapper(queryClient) });
+		const close = renderHook(() => useCloseShellTerminal(), { wrapper: wrapper(queryClient) });
+
+		let pending!: ShellTerminal;
+		act(() => { pending = open.result.current.open({}); });
+		await waitFor(() => expect(listed(queryClient)?.[0]?.openError).toEqual(failure));
+
+		await act(async () => close.result.current.mutateAsync(pending.handleId));
+		expect(listed(queryClient)).toEqual([]);
+		expect(deleteMock).not.toHaveBeenCalled();
+		await act(async () => { await queryClient.fetchQuery(shellTerminalsQueryOptions); });
+		expect(listed(queryClient)).toEqual([]);
+
+		// A closed tab cannot be retried.
+		act(() => open.result.current.retry(pending.handleId));
+		expect(postMock).toHaveBeenCalledTimes(1);
 	});
 });
