@@ -88,7 +88,7 @@ func (p *Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRe
 				continue
 			}
 			if err != nil {
-				return "", false, err
+				break
 			}
 			var meta struct {
 				ID string `json:"session_id"`
