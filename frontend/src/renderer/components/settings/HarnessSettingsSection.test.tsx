@@ -1458,7 +1458,7 @@ describe("HarnessSettingsSection", () => {
 		});
 		renderSection();
 		await userEvent.click(await within(await findAgentRow("codex")).findByRole("button", { name: "Update" }));
-		await waitFor(() => expect(screen.queryByRole("button", { name: "Updating…" })).toBeNull());
+		await waitFor(() => expect(screen.queryByRole("button", { name: "Updating", busy: true })).toBeNull());
 		expect(apiClient.GET).toHaveBeenCalledWith("/api/v1/agents/{agent}/update-advisory", { params: { path: { agent: "codex" }, query: { refresh: true } } });
 		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/install", expect.anything());
 	});
@@ -1499,7 +1499,7 @@ describe("HarnessSettingsSection", () => {
 		await userEvent.click(await within(row).findByRole("button", { name: "Update" }));
 		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/install", { params: { path: { agent: "codex" } }, body: { method: "npm", operation: "update", expectedVersion: "1.3.0" } });
 		expect(within(row).getByRole("status")).toHaveTextContent("Updating");
-		expect(within(row).getByRole("button", { name: "Updating…" })).toBeDisabled();
+		expect(within(row).getByRole("button", { name: "Updating", busy: true })).toBeDisabled();
 		expect(within(row).queryByRole("button", { name: "Show diagnostics" })).toBeNull();
 		backToList();
 		expect(within(await findListRow("codex")).getByRole("status")).toHaveTextContent("Updating…");

@@ -109,7 +109,7 @@ function DaemonFailureContent({ status }: { status: DaemonStatus }) {
 						<Button
 							type="button"
 							className="mt-2"
-							loading={restarting}
+							loading={restarting} loadingLabel={t("daemon.restarting")}
 							data-telemetry-id="daemon_banner.retry"
 							onClick={() => void restartDaemon()}
 							size="sm"
@@ -118,7 +118,7 @@ function DaemonFailureContent({ status }: { status: DaemonStatus }) {
 							{t("daemon.restart")}
 						</Button>
 					) : null}
-					<Button variant="ghost" size="sm" loading={reporting} onClick={() => void report()}>{t("report.action")}</Button>
+					<Button variant="ghost" size="sm" loading={reporting} loadingLabel={t("report.opening")} onClick={() => void report()}>{t("report.action")}</Button>
 					{reportError ? <p className="mt-2 text-error">{reportError}</p> : null}
 					{restartError ? <p className="mt-2 text-error">{restartError}</p> : null}
 					{details ? (

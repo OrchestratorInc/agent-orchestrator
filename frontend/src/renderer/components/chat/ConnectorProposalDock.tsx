@@ -97,7 +97,7 @@ export function ConnectorProposalDock({ sessionId, hostId, asked, waiting, resta
 							<Button type="button" variant="secondary" size="sm" disabled={restarting.isPending} onClick={() => restart.offer()}>
 								{t("chat.connectorRestart.later")}
 							</Button>
-							<Button loading={restarting.isPending} type="button" variant="accent" size="sm" disabled={restart.busy} onClick={() => restarting.mutate()}>
+							<Button loading={restarting.isPending} loadingLabel={t("chat.connectorRestart.restarting")} type="button" variant="accent" size="sm" disabled={restart.busy} onClick={() => restarting.mutate()}>
 								{t("chat.connectorRestart.restart")}
 							</Button>
 						</div>

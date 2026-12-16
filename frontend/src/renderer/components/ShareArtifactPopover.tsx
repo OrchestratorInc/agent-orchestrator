@@ -1252,7 +1252,7 @@ function SharePanel({
 							{onThisComputer ? (
 								<Button onClick={() => void aoBridge.cloudShare.cancel()} size="sm" type="button" variant="ghost">{t("artifacts.share.cancel")}</Button>
 							) : null}
-							<Button loading size="sm" type="button" variant="primary">
+							<Button loading loadingLabel={t("artifacts.share.publishing")} size="sm" type="button" variant="primary">
 								{t("artifacts.share.publish")}
 							</Button>
 						</>,
@@ -1280,7 +1280,7 @@ function SharePanel({
 								<Button disabled={busy} onClick={() => unpublishOnOpen ? onClose() : setPhase({ ...phase, unpublishing: undefined })} size="sm" type="button" variant="ghost">
 									{t("artifacts.share.cancel")}
 								</Button>
-								<Button loading={busy} onClick={() => void unpublish(phase)} size="sm" type="button" variant="destructive">
+								<Button loading={busy} loadingLabel={t("artifacts.share.unpublishing")} onClick={() => void unpublish(phase)} size="sm" type="button" variant="destructive">
 									{t("artifacts.share.unpublish")}
 								</Button>
 							</>,

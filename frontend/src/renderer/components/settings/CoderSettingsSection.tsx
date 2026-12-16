@@ -327,7 +327,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 					) : null}
 					{saveAllowed ? (
 						<Button
-							loading={busy}
+							loading={busy} loadingLabel={t("settings.coder.saving")}
 							type="button"
 							variant="quiet"
 							size="sm"

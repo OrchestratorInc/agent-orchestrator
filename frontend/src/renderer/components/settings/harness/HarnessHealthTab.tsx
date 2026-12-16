@@ -74,7 +74,7 @@ export function HarnessHealthTab({ details, checking, authCheckFailed, updateErr
 			</HarnessDetailRow> : null}
 		</HarnessDetailGroup> : null}
 		<div className="flex flex-wrap gap-2">
-			<Button loading={checking} type="button" size="sm" variant="secondary" disabled={details.busy} onClick={onCheckAgain}>
+			<Button loading={checking} loadingLabel={t("settings.harness.health.checking")} type="button" size="sm" variant="secondary" disabled={details.busy} onClick={onCheckAgain}>
 				<RefreshCw aria-hidden="true" />
 				{t("settings.harness.health.checkAgain")}
 			</Button>

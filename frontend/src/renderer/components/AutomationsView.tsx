@@ -1878,7 +1878,7 @@ function AutomationFormDialog({
 						<Button type="button" variant="secondary" disabled={busy} onClick={() => onOpenChange(false)}>
 							{t("automations.cancel")}
 						</Button>
-						<Button loading={busy} type="submit" variant="primary" disabled={tuningBlocks || (isCloud ? !cloudHarness : awaitingInheritedHarness)}>
+						<Button loading={busy} loadingLabel={t(editing ? "automations.saving" : "automations.creating")} type="submit" variant="primary" disabled={tuningBlocks || (isCloud ? !cloudHarness : awaitingInheritedHarness)}>
 							{t(editing ? "automations.save" : "automations.create")}
 						</Button>
 					</div>

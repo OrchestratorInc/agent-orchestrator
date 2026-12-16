@@ -155,7 +155,7 @@ export function GitHubIssueArtifactDialog({ name, readContent, onClose, returnFo
 						</a>}
 					</div>
 					{add.error && <p role="alert" className="text-destructive">{add.error.message}</p>}
-					<Button loading={add.isPending} className="self-end" disabled={!selected} onClick={() => add.mutate()}>
+					<Button loading={add.isPending} loadingLabel={t("issueArtifact.adding")} className="self-end" disabled={!selected} onClick={() => add.mutate()}>
 						{selected ? t("issueArtifact.confirmNumber", { number: selected.number }) : t("issueArtifact.confirm")}
 					</Button>
 				</>}

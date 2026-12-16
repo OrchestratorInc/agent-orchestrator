@@ -157,7 +157,7 @@ export function CloudAgentSetupStep({
 					{t("createProject.back", { defaultValue: "Back" })}
 				</Button>
 				<Button
-					loading={isCreating}
+					loading={isCreating} loadingLabel={t("createProject.creating")}
 					type="button"
 					variant="primary"
 					disabled={!canCreate}

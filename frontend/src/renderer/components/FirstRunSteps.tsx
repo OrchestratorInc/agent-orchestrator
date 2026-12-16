@@ -200,7 +200,7 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 			) : (
 				<>
 					<Button
-						loading={startLogin.isPending}
+						loading={startLogin.isPending} loadingLabel={t("startup.githubLoginStarting")}
 						type="button"
 						variant="primary"
 						className="w-full"

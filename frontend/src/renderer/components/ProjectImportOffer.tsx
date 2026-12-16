@@ -69,7 +69,7 @@ export function ProjectImportOffer({ projectId, className }: { projectId: string
 				<Button size="sm" variant="quiet" disabled={importing} onClick={() => openProjectImport(projectId)}>
 					{t("sessionImport.review")}
 				</Button>
-				<Button size="sm" variant="primary" loading={importing} onClick={() => void run(chats.map((chat) => chat.id))}>
+				<Button size="sm" variant="primary" loading={importing} loadingLabel={t("sessionImport.importing")} onClick={() => void run(chats.map((chat) => chat.id))}>
 					{t("sessionImport.importShort")}
 				</Button>
 				{dismiss}

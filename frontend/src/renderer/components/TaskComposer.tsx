@@ -1947,7 +1947,7 @@ export function TaskComposer({
 			renderEffortControl={task.renderEffortControl}
 			renderModelControl={task.renderModelControl}
 			renderSubmitControl={({ disabled, loading, label }) => (
-				<Button type="submit" data-telemetry-id="task.start" disabled={disabled} loading={loading}>
+				<Button type="submit" data-telemetry-id="task.start" disabled={disabled} loading={loading} loadingLabel={t("newTask.starting")}>
 					{label}
 				</Button>
 			)}

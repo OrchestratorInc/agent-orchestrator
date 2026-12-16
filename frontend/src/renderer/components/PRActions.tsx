@@ -72,6 +72,7 @@ export function CloudPRGitStepButton({ git }: { git: BranchGitStep }) {
 		<div className="flex min-w-0 flex-col items-stretch gap-1" data-testid="pr-git-step">
 			<Button
 				loading={Boolean(git.pending)}
+				loadingLabel={git.pending}
 				className="min-w-0 gap-1 px-2 text-xs"
 				onClick={() => primary && git.run(primary.kind)}
 				size="sm"
@@ -382,7 +383,8 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 			<div className="flex w-full items-stretch">
 				<Button
 					loading={primary.spinning || (!gitPrimary && busy && (merging || dequeue.isPending || change.variables === "ready" || change.variables === "reopen"))}
-					aria-label={primary.aria}
+					loadingLabel={primary.label}
+					aria-label={primary.spinning ? undefined : primary.aria}
 					className={cn(
 						"gap-1 rounded-r-none px-2 text-xs",
 						"min-w-0 flex-1",

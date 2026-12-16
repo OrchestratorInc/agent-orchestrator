@@ -60,7 +60,7 @@ export function TerminalAgentPickerRow({
 				{/* The mark names the agent, so the model alone fits beside Switch. */}
 				<span className="min-w-0 flex-1 truncate" title={target}>{pending.modelLabel ?? agentLabel(pending.harness)}</span>
 				<Button
-					loading={switchPending}
+					loading={switchPending} loadingLabel={t("agentSwitch.switchingNow")}
 					type="button"
 					disabled={blocked}
 					title={blocked ? t("agentSwitch.busy") : t("agentSwitch.switchTerminalTo", { target })}

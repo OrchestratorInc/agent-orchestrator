@@ -615,7 +615,7 @@ function DevicePicker({
 							</p>
 						</div>
 						<Button
-							loading={opening === device.id}
+							loading={opening === device.id} loadingLabel={t("device.opening")}
 							disabled={takenByOther || problem !== undefined || opening !== undefined}
 							onClick={() => onOpen(device)}
 							size="sm"

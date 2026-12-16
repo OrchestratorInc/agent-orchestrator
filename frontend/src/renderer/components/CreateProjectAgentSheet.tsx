@@ -268,6 +268,7 @@ export function CreateProjectAgentSheet({
 							variant="primary"
 							disabled={!canSubmit}
 							loading={isCreating || isInitializing}
+							loadingLabel={t(isInitializing ? "createProject.settingUp" : action === "clone" ? "createProject.cloning" : "createProject.creating")}
 							className="gap-2"
 						>
 							{preparedClonePath && error && !isBusy

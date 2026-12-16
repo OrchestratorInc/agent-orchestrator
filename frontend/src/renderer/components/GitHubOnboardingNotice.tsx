@@ -172,7 +172,7 @@ export function GitHubLoginActions({ login }: { login: GitHubLogin }) {
 				</Button>
 			)}
 			<Button
-				loading={login.starting}
+				loading={login.starting} loadingLabel={t("startup.githubLoginStarting")}
 				type="button"
 				size="sm"
 				variant="primary"

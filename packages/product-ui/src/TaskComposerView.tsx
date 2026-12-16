@@ -463,11 +463,10 @@ export function TaskComposerView({
 						data-telemetry-id="task.start"
 						disabled={submission.isSubmitting || !canSubmit}
 						aria-busy={submission.isSubmitting || undefined}
-						aria-label={submission.isSubmitting ? labels.starting : undefined}
-						className="relative inline-flex h-(--size-composer-toolbar-height) shrink-0 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/80 disabled:pointer-events-none disabled:opacity-50"
+						className="inline-flex h-(--size-composer-toolbar-height) shrink-0 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/80 disabled:pointer-events-none disabled:opacity-50 aria-busy:disabled:opacity-100"
 					>
-						{submission.isSubmitting ? <Loader2 className="absolute size-icon-sm animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
-						<span className={submission.isSubmitting ? "opacity-0" : undefined}>{labels.start}</span>
+						{submission.isSubmitting ? <Loader2 className="size-icon-sm animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
+						{submission.isSubmitting && labels.starting ? labels.starting.replace(/(?:…|\.{3})\s*$/u, "") : labels.start}
 					</button>
 				)}
 			</div>

@@ -233,7 +233,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 											{t("move.choosePlan")}
 										</Button>
 									) : null}
-									<Button loading={moving} type="button" variant="primary" onClick={() => void start()} disabled={!target}>
+									<Button loading={moving} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => void start()} disabled={!target}>
 										{error ? t("move.retry") : t("move.submit")}
 									</Button>
 								</>
@@ -715,7 +715,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 							<Button type="button" variant="secondary" onClick={onClose} disabled={moving}>
 								{t("confirm.cancel")}
 							</Button>
-							<Button loading={moving} type="button" variant="primary" onClick={() => void start()} disabled={!ready}>
+							<Button loading={moving} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => void start()} disabled={!ready}>
 								{error ? t("move.retry") : t("moveHere.submit")}
 							</Button>
 						</>

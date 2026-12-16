@@ -131,6 +131,7 @@ export function ConfirmDialog({
 						type="button"
 						variant={destructive ? "destructive" : "primary"}
 						loading={busy}
+						loadingLabel={busyLabel}
 						disabled={confirmDisabled}
 						onClick={onConfirm}
 					>

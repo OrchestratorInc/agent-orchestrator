@@ -533,7 +533,7 @@ function UpdateActions({
 				    dead button and no way to re-check. */}
 				{showCheck ? (
 					<Button
-						loading={checking}
+						loading={checking} loadingLabel={t("settings.updates.checking")}
 						ref={setCheckButtonRef}
 						type="button"
 						aria-label={checking ? t("settings.updates.checking") : t("settings.updates.check")}

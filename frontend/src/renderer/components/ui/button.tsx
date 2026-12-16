@@ -88,27 +88,38 @@ export interface ButtonProps
 	extends React.ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonVariants> {
 	asChild?: boolean;
 	loading?: boolean;
+	loadingLabel?: string;
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-	({ asChild = false, className, shape, size, variant, loading = false, children, ...props }, ref) => {
+	({ asChild = false, className, shape, size, variant, loading = false, loadingLabel, children, ...props }, ref) => {
 		const resolvedSize = variant === "link" ? "none" : size;
 		const classes = buttonVariants({ variant, size: resolvedSize, shape, className });
 		if (asChild) return <Slot className={cn(classes)} ref={ref} {...props}>{children}</Slot>;
+		let content = children;
+		if (loading) {
+			const label = loadingLabel ?? children;
+			const working = (
+				<>
+					<LoaderCircle aria-hidden="true" className="button-spinner size-icon-sm animate-spin motion-reduce:animate-none" />
+					{typeof label === "string" ? label.replace(/(?:…|\.{3})\s*$/u, "") : label}
+				</>
+			);
+			content = loadingLabel && typeof children === "string" ? (
+				<span className="button-loading-width" data-rest-label={children}>
+					<span>{working}</span>
+				</span>
+			) : working;
+		}
 		return (
 			<button
-				className={cn(loading && "relative", classes)}
+				className={cn(classes, loading && "button-loading disabled:opacity-100")}
 				ref={ref}
 				{...props}
 				disabled={loading || props.disabled}
 				aria-busy={loading || props["aria-busy"]}
 			>
-				{loading ? (
-					<>
-						<LoaderCircle aria-hidden="true" className="absolute inset-0 m-auto size-icon-sm animate-spin motion-reduce:animate-none" />
-						<span className="inline-flex min-w-0 items-center gap-[inherit] opacity-0">{children}</span>
-					</>
-				) : children}
+				{content}
 			</button>
 		);
 	},

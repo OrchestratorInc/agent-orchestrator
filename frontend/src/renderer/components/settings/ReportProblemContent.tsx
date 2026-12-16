@@ -31,7 +31,7 @@ export function ReportProblemContent({ active }: { active: boolean }) {
 	return (
 		<div className="flex flex-col items-start gap-3">
 			<p className="text-sm text-muted-foreground">{t("report.description")}</p>
-			<Button loading={opening} disabled={!active} onClick={() => void report()}>
+			<Button loading={opening} loadingLabel={t("report.opening")} disabled={!active} onClick={() => void report()}>
 				{t("report.action")}
 			</Button>
 			{error ? <p role="alert" className="text-sm text-error">{error}</p> : null}

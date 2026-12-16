@@ -245,7 +245,7 @@ export function CloudSessionStartupError({
 						<p className="text-xs text-muted-foreground">{t("cloud.startupError.restoreToRetry")}</p>
 					) : failed ? (
 						<Button
-							loading={retry.isPending || rerunning}
+							loading={retry.isPending || rerunning} loadingLabel={t("cloud.startupError.retrying")}
 							type="button"
 							variant="secondary"
 							className="mt-1"

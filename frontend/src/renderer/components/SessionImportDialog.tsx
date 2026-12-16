@@ -172,7 +172,7 @@ function ProjectChats({ projectId, onClose, onImporting }: { projectId: string; 
 				<Button variant="secondary" disabled={importing} onClick={onClose}>
 					{t("sessionImport.cancel")}
 				</Button>
-				<Button loading={importing} variant="primary" disabled={!selected.length} onClick={() => void run(selected.map((chat) => chat.id))}>
+				<Button loading={importing} loadingLabel={t("sessionImport.importing")} variant="primary" disabled={!selected.length} onClick={() => void run(selected.map((chat) => chat.id))}>
 					{t("sessionImport.importChats", { count: selected.length })}
 				</Button>
 			</div>
@@ -308,7 +308,7 @@ export function FolderImport({
 					{cancelLabel}
 				</Button>
 				<Button
-					loading={importing}
+					loading={importing} loadingLabel={t("sessionImport.importing")}
 					variant="primary"
 					disabled={!chosen.length}
 					onClick={() => {

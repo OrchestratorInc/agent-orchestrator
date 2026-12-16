@@ -341,7 +341,7 @@ export function InstallDependencyDialog({
 						{t("startup.quit")}
 					</Button>
 					<Button
-						loading={isCheckingAgain}
+						loading={isCheckingAgain} loadingLabel={t("startup.checkingAgain")}
 						type="button"
 						variant="primary"
 						disabled={install.running}
