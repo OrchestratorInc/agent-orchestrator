@@ -16,8 +16,8 @@ func TestMiMoCodeAdmissionRemainsDeferred(t *testing.T) {
 }
 
 func TestMiMoCodeImport(t *testing.T) {
-	root := t.TempDir()
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(root, "mimocode.db")))
+	root, workspace := t.TempDir(), t.TempDir()
+	db, err := sql.Open("sqlite", filepath.Join(root, "mimocode.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,8 +31,8 @@ func TestMiMoCodeImport(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	addSession(t, db, "ses_synthetic", "", "/work/source", "Synthetic MiMo conversation", 1793613600000, nil)
-	addSession(t, db, "ses_child", "ses_synthetic", "/work/source", "child", 1793613600000, nil)
+	addSession(t, db, "ses_synthetic", "", workspace, "Synthetic MiMo conversation", 1793613600000, nil)
+	addSession(t, db, "ses_child", "ses_synthetic", workspace, "child", 1793613600000, nil)
 	addMessage(t, db, "ses_synthetic", "msg_user", "user", 1793613600000, "synthetic:injected context", "text:Remember synthetic code word", "ignored:hidden")
 	addMessage(t, db, "ses_synthetic", "msg_reply", "assistant", 1793613601000, "reasoning", "text:Remembered", "tool")
 	files, err := discoverMiMoCode(context.Background(), root)
@@ -44,7 +44,7 @@ func TestMiMoCodeImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTexts(t, got.messages, "user: Remember synthetic code word", "assistant: Remembered")
-	if got.cwd != "/work/source" || got.title != "Synthetic MiMo conversation" || got.nativeID != "ses_synthetic" {
+	if got.cwd != workspace || got.title != "Synthetic MiMo conversation" || got.nativeID != "ses_synthetic" {
 		t.Fatalf("metadata = %+v", got)
 	}
 	if _, err := readMiMoCodeTranscript(context.Background(), root, "../escape"); err == nil {
