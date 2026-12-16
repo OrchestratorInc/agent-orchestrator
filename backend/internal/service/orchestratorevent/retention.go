@@ -23,6 +23,8 @@ type RetentionStore interface {
 	DeleteDeliveredReports(ctx context.Context, ids []string) (int, error)
 	DeleteDeliveredOrchestratorDigestItems(ctx context.Context, projectID domain.ProjectID, cutoff time.Time, limit int) (int, error)
 	ListOrchestratorFollowUps(ctx context.Context, projectID domain.ProjectID) ([]domain.OrchestratorFollowUp, error)
+	ListSessions(ctx context.Context, projectID domain.ProjectID) ([]domain.SessionRecord, error)
+	GetLatestReportBySession(ctx context.Context, id domain.SessionID) (domain.ReportRecord, bool, error)
 }
 
 // Retention deletes delivered V2 reports and digest items older than each project's retention.reportsDays, once a day.
@@ -142,6 +144,23 @@ func (r *Retention) kept(ctx context.Context, projectID domain.ProjectID) (map[s
 			if ref != "" {
 				keep[ref] = true
 			}
+		}
+	}
+	// A session's latest report says how its last turn ended; without it the silent-stop check would flag it.
+	sessions, err := r.store.ListSessions(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	for _, rec := range sessions {
+		if rec.IsTerminated {
+			continue
+		}
+		latest, ok, err := r.store.GetLatestReportBySession(ctx, rec.ID)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			keep[latest.ID] = true
 		}
 	}
 	return keep, nil

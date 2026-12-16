@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -20,29 +22,15 @@ func (s *Store) CreateOrchestratorDigestItem(ctx context.Context, item domain.Or
 	return n > 0, nil
 }
 
-// PushReportToDigest queues a waiting report's line and retires the report in one step, so it is delivered once.
-func (s *Store) PushReportToDigest(ctx context.Context, item domain.OrchestratorDigestItem, reason string, at time.Time) (bool, error) {
+// PushReportToDigest queues a waiting report's line once; the report itself still waits for the orchestrator.
+func (s *Store) PushReportToDigest(ctx context.Context, item domain.OrchestratorDigestItem) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	pushed := false
-	err := s.inTx(ctx, "push report to digest", func(q *gen.Queries) error {
-		n, err := q.RetireFilteredReport(ctx, retireParams(item.ReportID, domain.ReportFilterRideAlong, reason, at))
-		if err != nil || n == 0 {
-			return err
-		}
-		if err := q.SetReportsWakeKey(ctx, gen.SetReportsWakeKeyParams{WakeKey: nullString(item.WakeKey), Ids: []string{item.ReportID}}); err != nil {
-			return err
-		}
-		if _, err := q.CreateOrchestratorDigestItem(ctx, digestParams(item)); err != nil {
-			return err
-		}
-		pushed = true
-		return nil
-	})
+	n, err := s.qw.CreateOrchestratorDigestItem(ctx, digestParams(item))
 	if err != nil {
 		return false, errors.Errorf("push report %s to digest: %w", item.ReportID, err)
 	}
-	return pushed, nil
+	return n > 0, nil
 }
 
 // ListPendingOrchestratorDigestItems returns undelivered digest items by project, oldest first.
@@ -136,4 +124,18 @@ func digestParams(item domain.OrchestratorDigestItem) gen.CreateOrchestratorDige
 		ID: item.ID, ProjectID: string(item.ProjectID), WakeKey: item.WakeKey, ReportID: item.ReportID,
 		FollowUpID: item.FollowUpID, Text: item.Text, CreatedAt: item.CreatedAt.UTC(),
 	}
+}
+
+// LatestAssistantText returns the newest non-blank assistant message of a turn, or "".
+func (s *Store) LatestAssistantText(ctx context.Context, turnID string) (string, error) {
+	texts, err := s.qr.SelectAssistantMessageTextsForTurn(ctx, sql.NullString{String: turnID, Valid: turnID != ""})
+	if err != nil {
+		return "", errors.Errorf("read replies of turn %s: %w", turnID, err)
+	}
+	for _, text := range texts {
+		if text = strings.TrimSpace(text); text != "" {
+			return text, nil
+		}
+	}
+	return "", nil
 }

@@ -516,3 +516,21 @@ func TestTimerWakeKeyIsAValidDeliveryIDAndSurvivesARetry(t *testing.T) {
 		t.Fatalf("retry changed the delivery:\n%q %q\n%q %q", first.key, first.message, retry.key, retry.message)
 	}
 }
+
+func TestSweepRetiresWaitingAndSilentReportsBeforeTheyWake(t *testing.T) {
+	f := newFlow(t)
+	worker, busy := f.session(domain.KindWorker), f.session(domain.KindWorker)
+	f.setActivity(busy, domain.ActivityActive)
+	waiting := f.report(worker, domain.ReportWaiting, "CI running")
+	h := f.healthLoop(domain.OrchestratorModeV2)
+	f.now = f.now.Add(RideAlongLimit + time.Minute)
+	f.tick(h)
+	if got := f.get(waiting.ID); got.DeliveryState != domain.ReportAcknowledged {
+		t.Fatalf("waiting report after a day = %+v, want retired", got)
+	}
+	f.now = f.now.Add(2 * time.Hour)
+	f.runDue()
+	if len(f.delivery.sent) != 0 {
+		t.Fatalf("a waiting report woke the orchestrator: %+v", f.delivery.sent)
+	}
+}

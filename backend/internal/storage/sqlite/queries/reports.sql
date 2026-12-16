@@ -209,7 +209,7 @@ WHERE id = sqlc.arg(id) AND delivery_state = 'pending';
 
 -- name: ListRideAlongReportsCreatedBefore :many
 SELECT id, project_id FROM reports
-WHERE delivery_state = 'pending' AND filter_decision = 'ride_along' AND state = 'checkpoint' AND created_at <= sqlc.arg(cutoff)
+WHERE delivery_state = 'pending' AND filter_decision = 'ride_along' AND state IN ('checkpoint', 'waiting', 'silent') AND created_at <= sqlc.arg(cutoff)
   AND filter_reason IS NOT sqlc.arg(held_reason)
 ORDER BY created_at, id;
 

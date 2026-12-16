@@ -83,7 +83,7 @@ type Service struct {
 	onEffortChanged  func(domain.SessionID, string)
 	stopProviderHost func(context.Context, domain.SessionID) error
 	reports          *reportsvc.Coordinator
-	userMessage      func(context.Context, domain.SessionRecord) string
+	userMessage      OrchestratorUserMessage
 	renders          RenderFiles
 	media            MediaFiles
 	dataDir          string
@@ -173,10 +173,22 @@ type Service struct {
 	botHomeSync        BotHomeSync
 }
 
-// SetOrchestratorUserMessage runs hear before each message the user sends an orchestrator; what it returns
-// travels with the message, hidden from the chat like piggybacked reports.
-func (s *Service) SetOrchestratorUserMessage(hear func(ctx context.Context, orchestrator domain.SessionRecord) string) {
+// OrchestratorUserMessage hears a message the user is sending an orchestrator. The note it returns travels
+// with the message, hidden from the chat like piggybacked reports; accepted runs once the message is accepted,
+// with noteSent false when the note did not go with it (a steer).
+type OrchestratorUserMessage func(ctx context.Context, orchestrator domain.SessionRecord) (note string, accepted func(noteSent bool))
+
+// SetOrchestratorUserMessage installs the hook for messages the user sends an orchestrator.
+func (s *Service) SetOrchestratorUserMessage(hear OrchestratorUserMessage) {
 	s.userMessage = hear
+}
+
+// heardUser runs the user-message hook for a message the user wrote to an orchestrator; accepted is a no-op otherwise.
+func (s *Service) heardUser(ctx context.Context, record domain.SessionRecord, msg ports.ChatUserMessage) (string, func(bool)) {
+	if s.userMessage == nil || record.Kind != domain.KindOrchestrator || msg.Origin == domain.MessageOriginAutomation || msg.SenderSessionID != "" {
+		return "", func(bool) {}
+	}
+	return s.userMessage(ctx, record)
 }
 
 // SetReportCoordinator installs the report piggyback hook after daemon wiring
@@ -1805,10 +1817,7 @@ func (s *Service) Send(
 			return domain.ConversationTurn{}, err
 		}
 	}
-	var orchestratorNote string
-	if s.userMessage != nil && record.Kind == domain.KindOrchestrator && msg.Origin != domain.MessageOriginAutomation {
-		orchestratorNote = s.userMessage(ctx, record)
-	}
+	orchestratorNote, heard := s.heardUser(ctx, record, msg)
 	var reports reportsvc.PreparedBatch
 	if s.reports != nil && msg.Origin != domain.MessageOriginAutomation {
 		var err error
@@ -1864,6 +1873,7 @@ func (s *Service) Send(
 		}
 		return turn, err
 	}
+	heard(turn.ID != "")
 	if s.reports != nil {
 		if turn.ID == "" {
 			// A retried client message did not record the newly claimed reports.

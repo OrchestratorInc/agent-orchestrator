@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -45,6 +46,7 @@ type OutcomeStore interface {
 	ListPendingOrchestratorDigestItems(ctx context.Context) ([]domain.OrchestratorDigestItem, error)
 	MarkOrchestratorDigestItemsDelivered(ctx context.Context, ids []string, deliveredIn string, at time.Time) (int, error)
 	ListWorkspaceRepos(ctx context.Context, projectID string) ([]domain.WorkspaceRepoRecord, error)
+	LatestAssistantText(ctx context.Context, turnID string) (string, error)
 }
 
 // OutcomeDeps configures Outcomes. Attended, Poke, Now, Logger and NewKey are optional.
@@ -87,12 +89,16 @@ type openWake struct {
 	Reasons     []string
 	Facts       []string
 	StartedAt   time.Time
+	// TurnID is the orchestrator turn the wake started, read for its reply when the wake ends without an outcome.
+	TurnID string
 }
 
 type heldTell struct {
 	wake    openWake
 	message string
 	since   time.Time
+	// digestID is the digest line that stands in for the tell if the daemon restarts before it is released.
+	digestID string
 }
 
 // NewOutcomes constructs Outcomes.
@@ -310,11 +316,11 @@ func followUpSummary(f domain.OrchestratorFollowUp) string {
 }
 
 // WakeDelivered records a wake the orchestrator accepted; a user's turn is logged at once, any other waits for its outcome.
-func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target domain.SessionID, _ string) {
+func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target domain.SessionID, turnID string) {
 	in := w.Input
 	wake := &openWake{
 		Key: w.Key, ProjectID: in.ProjectID, SessionID: target, TriggerKind: cmp.Or(in.Trigger.Kind, domain.WakeTriggerWorkerReport),
-		TriggerRef: in.Trigger.Ref, Facts: slices.Clone(in.Trigger.Facts), StartedAt: o.d.Now().UTC(),
+		TriggerRef: in.Trigger.Ref, Facts: slices.Clone(in.Trigger.Facts), StartedAt: o.d.Now().UTC(), TurnID: turnID,
 	}
 	for _, r := range in.Batch.Reports {
 		wake.ReportIDs = append(wake.ReportIDs, r.ID)
@@ -406,6 +412,7 @@ func (o *Outcomes) Done(ctx context.Context, sessionID domain.SessionID, in doma
 			"Leave out what the worker did and how; the link has the details. Shorten it and run ao wake done again.", domain.MaxTellCharacters), nil)
 	}
 	wake := o.take(sessionID, in.WakeKey)
+	taken := wake != nil
 	if wake == nil {
 		wake = &openWake{Key: cmp.Or(in.WakeKey, o.d.NewKey()), ProjectID: caller.ProjectID, SessionID: sessionID, StartedAt: o.d.Now().UTC()}
 	}
@@ -419,10 +426,14 @@ func (o *Outcomes) Done(ctx context.Context, sessionID domain.SessionID, in doma
 	case domain.WakeOutcomeTell:
 		err = o.tell(ctx, *wake, in.Message, false, &res)
 	}
-	o.log(*wake, res)
 	if err != nil {
+		// Still open, so a retry or the end-of-turn fallback can apply it.
+		if taken {
+			o.reopen(wake)
+		}
 		return WakeResult{}, err
 	}
+	o.log(*wake, res)
 	return WakeResult{
 		WakeKey: wake.Key, Outcome: res.Outcome, NotificationID: res.NotificationID, DigestItemID: res.DigestItemID,
 		DowngradedBy: string(res.DowngradedBy), Held: res.Held,
@@ -440,6 +451,12 @@ func invalidOutcomeText(in domain.WakeDoneInput) string {
 	default:
 		return "--outcome must be silent, digest, tell or act"
 	}
+}
+
+func (o *Outcomes) reopen(w *openWake) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.open[w.SessionID] = append([]*openWake{w}, o.open[w.SessionID]...)
 }
 
 func (o *Outcomes) take(sessionID domain.SessionID, key string) *openWake {
@@ -469,8 +486,12 @@ func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, must
 		res.Outcome, res.DowngradedBy = domain.WakeOutcomeDigest, domain.WakeDowngradePingCap
 	case o.userActive(ctx, wake, now):
 		res.DowngradedBy, res.Held = domain.WakeDowngradeQuietWindow, true
+		digestID, err := o.queue(ctx, wake.ProjectID, wake.Key, message)
+		if err != nil {
+			return err
+		}
 		o.mu.Lock()
-		o.held = append(o.held, heldTell{wake: wake, message: message, since: now})
+		o.held = append(o.held, heldTell{wake: wake, message: message, since: now, digestID: digestID})
 		o.mu.Unlock()
 		return nil
 	}
@@ -619,45 +640,64 @@ func newestLiveOrchestrator(sessions []domain.SessionRecord) (domain.SessionReco
 	return selected, selected.ID != ""
 }
 
-// UserMessage is the user writing to their V2 orchestrator: the digest goes out first, follow-ups waiting on a reply
-// close or fire, and it returns what the message must carry for the orchestrator, such as a change to its repos.
-func (o *Outcomes) UserMessage(ctx context.Context, orchestrator domain.SessionRecord) string {
+// UserMessage hears a message the user is sending an orchestrator. It returns the note to send with it and
+// accepted, to call once the message is accepted: only then does it count as the user's reply, and the repo
+// note as told when noteSent.
+func (o *Outcomes) UserMessage(ctx context.Context, orchestrator domain.SessionRecord) (string, func(noteSent bool)) {
 	if !o.v2(ctx) || orchestrator.ProjectID == "" {
-		return ""
+		return "", func(bool) {}
 	}
-	now := o.d.Now().UTC()
-	o.mu.Lock()
-	o.lastUser[orchestrator.ProjectID] = now
-	o.mu.Unlock()
-	if err := o.DeliverDigest(ctx, orchestrator.ProjectID, "user message"); err != nil {
-		o.d.Logger.Warn("orchestrator digest on user message", "projectID", orchestrator.ProjectID, "error", err)
+	note, names := o.repoNote(ctx, orchestrator)
+	return note, func(noteSent bool) {
+		now := o.d.Now().UTC()
+		o.mu.Lock()
+		o.lastUser[orchestrator.ProjectID] = now
+		if noteSent && names != nil {
+			o.repos[orchestrator.ID] = names
+		}
+		o.mu.Unlock()
+		if err := o.DeliverDigest(ctx, orchestrator.ProjectID, "user message"); err != nil {
+			o.d.Logger.Warn("orchestrator digest on user message", "projectID", orchestrator.ProjectID, "error", err)
+		}
+		if err := o.userEvent(ctx, orchestrator.ProjectID, now, domain.FollowUpUserReplied, domain.FollowUpQuestionAnswered); err != nil {
+			o.d.Logger.Warn("orchestrator user follow-ups on user message", "projectID", orchestrator.ProjectID, "error", err)
+		}
 	}
-	if err := o.userEvent(ctx, orchestrator.ProjectID, now, domain.FollowUpUserReplied, domain.FollowUpQuestionAnswered); err != nil {
-		o.d.Logger.Warn("orchestrator user follow-ups on user message", "projectID", orchestrator.ProjectID, "error", err)
-	}
-	return o.RepoNote(ctx, orchestrator)
 }
 
 // RepoNote says what changed in an orchestrator's repos since it was last told, or lists them when it has not
 // been told since the daemon started; "" when nothing changed. Repos can change while it works, and its prompt
-// only catches up on a restart, so its next message carries the change.
+// only catches up on a restart, so its next message carries the change. The note counts as told.
 func (o *Outcomes) RepoNote(ctx context.Context, orchestrator domain.SessionRecord) string {
+	note, names := o.repoNote(ctx, orchestrator)
+	if names != nil {
+		o.mu.Lock()
+		o.repos[orchestrator.ID] = names
+		o.mu.Unlock()
+	}
+	return note
+}
+
+// repoNote is RepoNote without marking it told; names is nil when the repos could not be read.
+func (o *Outcomes) repoNote(ctx context.Context, orchestrator domain.SessionRecord) (string, []string) {
 	repos, err := o.d.Store.ListWorkspaceRepos(ctx, string(orchestrator.ProjectID))
 	if err != nil {
 		o.d.Logger.Warn("orchestrator repo note", "projectID", orchestrator.ProjectID, "error", err)
-		return ""
+		return "", nil
 	}
 	names := repoNames(repos)
+	if names == nil {
+		names = []string{}
+	}
 	o.mu.Lock()
 	told, known := o.repos[orchestrator.ID]
-	o.repos[orchestrator.ID] = names
 	o.mu.Unlock()
 	if known && slices.Equal(told, names) {
-		return ""
+		return "", names
 	}
 	current := "Your repos now: " + repoList(names) + ". REPOS.md lists them, and workers you start get a checkout of each."
 	if !known {
-		return current
+		return current, names
 	}
 	var changes []string
 	if added := missingFrom(told, names); len(added) > 0 {
@@ -666,7 +706,7 @@ func (o *Outcomes) RepoNote(ctx context.Context, orchestrator domain.SessionReco
 	if removed := missingFrom(names, told); len(removed) > 0 {
 		changes = append(changes, "removed "+strings.Join(removed, ", "))
 	}
-	return "The user changed your repos: " + strings.Join(changes, "; ") + ". " + current
+	return "The user changed your repos: " + strings.Join(changes, "; ") + ". " + current, names
 }
 
 func (o *Outcomes) liveOrchestrator(ctx context.Context, projectID domain.ProjectID) (domain.SessionRecord, bool) {
@@ -805,35 +845,101 @@ func (o *Outcomes) sweepWakes(ctx context.Context, sessions []domain.SessionReco
 	var errs []error
 	for _, w := range ended {
 		res := wakeResult{Outcome: domain.WakeOutcomeNone, Reason: "turn ended without ao wake done", DowngradedBy: domain.WakeDowngradeNone}
+		var err error
 		if len(w.Facts) > 0 {
 			res.Fallback = "tell"
 			res.Message = strings.Join(w.Facts, " ")
 			tell := wakeResult{Outcome: domain.WakeOutcomeTell, DowngradedBy: domain.WakeDowngradeNone}
-			errs = append(errs, o.tell(ctx, w, res.Message, true, &tell))
+			err = o.tell(ctx, w, res.Message, true, &tell)
 			res.NotificationID, res.DigestItemID, res.DowngradedBy, res.Held = tell.NotificationID, tell.DigestItemID, tell.DowngradedBy, tell.Held
+		} else {
+			err = o.replyFallback(ctx, w, &res)
+		}
+		if err != nil {
+			// Tried again on the next pass rather than lost.
+			o.reopen(&w)
+			errs = append(errs, err)
+			continue
 		}
 		o.log(w, res)
 	}
 	return errors.Join(errs...)
 }
 
+// replyFallback keeps what an orchestrator wrote in a wake it ended without an outcome:
+// a reply that asks the user something is told, any other reply goes to the digest.
+func (o *Outcomes) replyFallback(ctx context.Context, w openWake, res *wakeResult) error {
+	if w.TurnID == "" {
+		return nil
+	}
+	reply, err := o.d.Store.LatestAssistantText(ctx, w.TurnID)
+	if err != nil || reply == "" {
+		return err
+	}
+	res.Message = reply
+	if asksUser(reply) && !domain.TellTooLong(reply) {
+		res.Fallback = "tell"
+		tell := wakeResult{Outcome: domain.WakeOutcomeTell, DowngradedBy: domain.WakeDowngradeNone}
+		err = o.tell(ctx, w, reply, false, &tell)
+		res.NotificationID, res.DigestItemID, res.DowngradedBy, res.Held = tell.NotificationID, tell.DigestItemID, tell.DowngradedBy, tell.Held
+		return err
+	}
+	res.Fallback = "digest"
+	res.DigestItemID, err = o.queue(ctx, w.ProjectID, w.Key, reply)
+	return err
+}
+
+// asksUser reports a reply that ends in a question, as the chat reads one.
+func asksUser(reply string) bool {
+	return askEnding.MatchString(strings.TrimSpace(reply))
+}
+
+var askEnding = regexp.MustCompile(`[?？][*_)\]"'”’` + "`" + `」』）】》〉»›]*$`)
+
 func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {
 	o.mu.Lock()
 	held := o.held
 	o.held = nil
 	o.mu.Unlock()
+	keep := func(h heldTell) {
+		o.mu.Lock()
+		o.held = append(o.held, h)
+		o.mu.Unlock()
+	}
+	if len(held) == 0 {
+		return nil
+	}
+	items, err := o.d.Store.ListPendingOrchestratorDigestItems(ctx)
+	if err != nil {
+		for _, h := range held {
+			keep(h)
+		}
+		return err
+	}
+	pending := map[string]bool{}
+	for _, item := range items {
+		pending[item.ID] = true
+	}
 	var errs []error
 	for _, h := range held {
 		if o.userActive(ctx, h.wake, now) {
-			o.mu.Lock()
-			o.held = append(o.held, h)
-			o.mu.Unlock()
+			keep(h)
+			continue
+		}
+		// A digest delivered meanwhile already told the user.
+		if h.digestID != "" && !pending[h.digestID] {
 			continue
 		}
 		id, err := o.sendTell(ctx, h.wake, h.message)
 		if err != nil {
+			keep(h)
 			errs = append(errs, err)
 			continue
+		}
+		if h.digestID != "" {
+			if _, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, []string{h.digestID}, "tell:"+cmp.Or(id, h.wake.Key), now); err != nil {
+				errs = append(errs, err)
+			}
 		}
 		o.d.Logger.Info("orchestrator tell released after the quiet window", "wakeKey", h.wake.Key, "notificationId", id, "heldFor", now.Sub(h.since).Round(time.Second).String())
 	}

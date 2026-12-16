@@ -3,6 +3,7 @@ package orchestratorevent
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +30,7 @@ func (d *fakeDelivery) Submit(_ context.Context, id domain.SessionID, message, k
 	d.sent = append(d.sent, submission{string(id), message, key})
 	err := d.failNext
 	d.failNext = nil
-	return "", err
+	return "turn-" + strconv.Itoa(len(d.sent)), err
 }
 
 func (d *fakeDelivery) Interrupt(context.Context, domain.SessionID) error { return nil }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -19,14 +20,31 @@ type outcomeRig struct {
 	notes    []ports.NotificationIntent
 	shown    []domain.OrchestratorMessage
 	attended bool
+	// replies is the orchestrator's last reply in each turn, by turn id.
+	replies map[string]string
+	// notifyErr fails the next notification.
+	notifyErr error
+}
+
+type replyStore struct {
+	OutcomeStore
+	replies map[string]string
+}
+
+func (s replyStore) LatestAssistantText(_ context.Context, turnID string) (string, error) {
+	return s.replies[turnID], nil
 }
 
 func newOutcomeRig(t *testing.T) *outcomeRig {
 	t.Helper()
-	r := &outcomeRig{flow: newFlow(t)}
+	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}}
 	r.o = NewOutcomes(OutcomeDeps{
-		Store: r.store, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
+		Store: replyStore{OutcomeStore: r.store, replies: r.replies}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
 		Notify: func(_ context.Context, in ports.NotificationIntent) (domain.NotificationRecord, bool, error) {
+			if err := r.notifyErr; err != nil {
+				r.notifyErr = nil
+				return domain.NotificationRecord{}, false, err
+			}
 			r.notes = append(r.notes, in)
 			return domain.NotificationRecord{ID: fmt.Sprintf("ntf_%d", len(r.notes))}, true, nil
 		},
@@ -73,7 +91,14 @@ func (r *outcomeRig) userWrites() {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	r.o.UserMessage(r.ctx, rec)
+	r.userSends(rec)
+}
+
+// userSends is a message the user sent and the chat accepted, with the note going along.
+func (r *outcomeRig) userSends(orchestrator domain.SessionRecord) string {
+	note, accepted := r.o.UserMessage(r.ctx, orchestrator)
+	accepted(true)
+	return note
 }
 
 func TestDoneWithAWatchWakesNowSayingTheWatchFired(t *testing.T) {
@@ -142,8 +167,9 @@ func TestUnwatchedDoneRidesAlongAndReachesTheDigestWithinDoneMaxAge(t *testing.T
 	if texts := r.pendingDigestTexts(); len(texts) != 1 || !strings.Contains(texts[0], "docs updated") {
 		t.Fatalf("digest = %v", texts)
 	}
-	if got := r.get(rec.ID); got.DeliveryState != domain.ReportAcknowledged || got.FilterReason != domain.ReportReasonDigest {
-		t.Fatalf("report = %+v", got)
+	// The user hears of it through the digest; the orchestrator still gets the note on its next wake.
+	if got := r.get(rec.ID); got.DeliveryState != domain.ReportPending || got.FilterDecision != domain.ReportFilterRideAlong {
+		t.Fatalf("report = %+v, want still riding along", got)
 	}
 	r.userWrites()
 	if len(r.notes) != 1 || r.notes[0].Type != domain.NotificationOrchestratorMessage || !strings.Contains(r.notes[0].Body, "docs updated") {
@@ -156,6 +182,11 @@ func TestUnwatchedDoneRidesAlongAndReachesTheDigestWithinDoneMaxAge(t *testing.T
 	r.tick(r.h)
 	if len(r.notes) != 1 || len(r.delivery.sent) != 0 {
 		t.Fatalf("delivered twice or woke: %+v %+v", r.notes, r.delivery.sent)
+	}
+	r.report(busy, domain.ReportNeedsInput, "which region?")
+	r.afterGather()
+	if len(r.delivery.sent) != 1 || !strings.Contains(r.delivery.sent[0].message, "docs updated") {
+		t.Fatalf("submissions = %+v, want the done note riding along on the next wake", r.delivery.sent)
 	}
 }
 
@@ -175,8 +206,8 @@ func TestHeldDoneReachesTheDigestOnceAcrossARestart(t *testing.T) {
 	if texts := r.pendingDigestTexts(); len(texts) != 1 {
 		t.Fatalf("digest after restarts = %v, want one item", texts)
 	}
-	if got := r.get(rec.ID); got.DeliveryState != domain.ReportAcknowledged {
-		t.Fatalf("report = %+v", got)
+	if got := r.get(rec.ID); got.DeliveryState != domain.ReportPending {
+		t.Fatalf("report = %+v, want still waiting for the orchestrator", got)
 	}
 	r.userWrites()
 	r.userWrites()
@@ -277,6 +308,43 @@ func TestWakeWithoutOutcomeAndNothingMustActIsOnlyLogged(t *testing.T) {
 	r.endTurn()
 	if len(r.notes) != 0 || len(r.o.open) != 0 {
 		t.Fatalf("notes = %+v, open = %+v", r.notes, r.o.open)
+	}
+}
+
+func TestWakeWithoutOutcomeStillSendsWhatTheOrchestratorWrote(t *testing.T) {
+	cases := map[string]struct {
+		reply        string
+		tell, digest bool
+	}{
+		"a question is told":        {reply: "PR is ready. Should I release it?", tell: true},
+		"anything else is digested": {reply: "Merged the docs PR.", digest: true},
+		"no reply sends nothing":    {},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newOutcomeRig(t)
+			worker := r.session(domain.KindWorker)
+			if _, err := r.followUps().Create(r.ctx, CreateFollowUpInput{SessionID: r.orchestratorID(), WorkerID: worker, State: "done", Instruction: "release it"}); err != nil {
+				t.Fatal(err)
+			}
+			r.report(worker, domain.ReportDone, "PR ready")
+			r.runDue()
+			if len(r.delivery.sent) != 1 {
+				t.Fatalf("submissions = %+v", r.delivery.sent)
+			}
+			r.replies["turn-1"] = tc.reply
+			r.endTurn()
+			if got := len(r.notes) == 1 && r.notes[0].Title == tc.reply; got != tc.tell {
+				t.Fatalf("notifications = %+v, want tell=%v", r.notes, tc.tell)
+			}
+			digest := r.pendingDigestTexts()
+			if got := len(digest) == 1 && digest[0] == tc.reply; got != tc.digest {
+				t.Fatalf("digest = %v, want digest=%v", digest, tc.digest)
+			}
+			if !tc.tell && len(r.notes) != 0 || !tc.digest && len(digest) != 0 {
+				t.Fatalf("sent more than asked: notes %+v digest %v", r.notes, digest)
+			}
+		})
 	}
 }
 
@@ -510,14 +578,14 @@ func TestRepoChangesReachTheOrchestratorsNextTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if note := r.o.UserMessage(r.ctx, orchestrator); !strings.Contains(note, "Your repos now: none yet") {
+	if note := r.userSends(orchestrator); !strings.Contains(note, "Your repos now: none yet") {
 		t.Fatalf("first note = %q, want the current repos", note)
 	}
-	if note := r.o.UserMessage(r.ctx, orchestrator); note != "" {
+	if note := r.userSends(orchestrator); note != "" {
 		t.Fatalf("unchanged repos noted again: %q", note)
 	}
 	r.addRepo("agent-orchestrator")
-	if note := r.o.UserMessage(r.ctx, orchestrator); !strings.Contains(note, "added agent-orchestrator") {
+	if note := r.userSends(orchestrator); !strings.Contains(note, "added agent-orchestrator") {
 		t.Fatalf("note after adding = %q", note)
 	}
 	if _, err := r.store.RemoveAddedWorkspaceRepo(r.ctx, "proj", "agent-orchestrator"); err != nil {
@@ -536,7 +604,7 @@ func TestRepoChangesReachTheOrchestratorsNextTurn(t *testing.T) {
 			t.Fatalf("wake is missing %q:\n%s", want, msg)
 		}
 	}
-	if note := r.o.UserMessage(r.ctx, orchestrator); note != "" {
+	if note := r.userSends(orchestrator); note != "" {
 		t.Fatalf("a change the wake already carried was noted again: %q", note)
 	}
 }
@@ -559,5 +627,97 @@ func TestUserTurnCarriesReportsWithoutTheStatusSnapshot(t *testing.T) {
 		if strings.Contains(text, unwanted) {
 			t.Fatalf("user turn carries %q:\n%s", unwanted, text)
 		}
+	}
+}
+
+func TestUnpauseWakeWithoutOutcomeTellsAboutAStuckWorker(t *testing.T) {
+	r := newOutcomeRig(t)
+	worker := r.session(domain.KindWorker)
+	r.setPaused(true)
+	r.settle(r.h)
+	r.report(worker, domain.ReportStuck, "deploy fails")
+	r.setPaused(false)
+	r.settle(r.h)
+	if len(r.delivery.sent) != 1 || !strings.Contains(r.delivery.sent[0].message, "unpaused") {
+		t.Fatalf("submissions = %+v, want the unpause wake", r.delivery.sent)
+	}
+	r.endTurn()
+	if len(r.notes) != 1 || !strings.Contains(r.notes[0].Title, "is stuck") {
+		t.Fatalf("notifications = %+v, want a fallback tell about the stuck worker", r.notes)
+	}
+}
+
+func TestUserMessageCountsOnlyOnceAccepted(t *testing.T) {
+	r := newOutcomeRig(t)
+	f, err := r.followUps().Create(r.ctx, CreateFollowUpInput{
+		SessionID: r.orchestratorID(), User: true, Delay: 2 * time.Hour, Unless: string(domain.FollowUpQuestionAnswered),
+		Instruction: "nudge about the schema", RelatedRef: "ntf_1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orchestrator, _, err := r.store.GetSession(r.ctx, r.orchestratorID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.now = r.now.Add(time.Minute)
+	first, _ := r.o.UserMessage(r.ctx, orchestrator)
+	if got := r.followUp(f.ID); got.Status != domain.FollowUpOpen {
+		t.Fatalf("follow-up closed before the message was accepted: %+v", got)
+	}
+	again, accepted := r.o.UserMessage(r.ctx, orchestrator)
+	if first == "" || again != first {
+		t.Fatalf("repo note = %q then %q, want it offered again until sent", first, again)
+	}
+	accepted(false)
+	if got := r.followUp(f.ID); got.Status != domain.FollowUpSatisfied {
+		t.Fatalf("after an accepted steer = %+v, want satisfied", got)
+	}
+	if note := r.userSends(orchestrator); note != first {
+		t.Fatalf("note after a steer = %q, want it still owed", note)
+	}
+	if note := r.userSends(orchestrator); note != "" {
+		t.Fatalf("note after it was sent = %q, want none", note)
+	}
+}
+
+func TestHeldTellSurvivesAFailedSendAndHasADigestStandIn(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.userWrites()
+	res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Message: "Release is ready.", Reason: "user should know"})
+	if !res.Held || len(r.notes) != 0 {
+		t.Fatalf("result = %+v notes = %+v, want the tell held", res, r.notes)
+	}
+	if texts := r.pendingDigestTexts(); len(texts) != 1 || texts[0] != "Release is ready." {
+		t.Fatalf("digest = %v, want the held tell's stand-in", texts)
+	}
+	r.notifyErr = errors.New("notifications down")
+	r.now = r.now.Add(domain.TellQuietWindow + time.Minute)
+	_ = r.h.Tick(r.ctx)
+	if len(r.notes) != 0 {
+		t.Fatalf("notes = %+v", r.notes)
+	}
+	r.now = r.now.Add(time.Minute)
+	r.tick(r.h)
+	if len(r.notes) != 1 || r.notes[0].Title != "Release is ready." {
+		t.Fatalf("notes = %+v, want the held tell sent on retry", r.notes)
+	}
+	if texts := r.pendingDigestTexts(); len(texts) != 0 {
+		t.Fatalf("digest = %v, want the stand-in marked delivered", texts)
+	}
+}
+
+func TestFailedWakeDoneLeavesTheWakeOpenForItsFallback(t *testing.T) {
+	r := newOutcomeRig(t)
+	worker := r.session(domain.KindWorker)
+	r.report(worker, domain.ReportNeedsInput, "Which region?")
+	r.afterGather()
+	r.notifyErr = errors.New("notifications down")
+	if _, err := r.o.Done(r.ctx, r.orchestratorID(), domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Message: "Worker needs a region.", Reason: "blocked"}); err == nil {
+		t.Fatal("ao wake done succeeded with notifications down")
+	}
+	r.endTurn()
+	if len(r.notes) != 1 || !strings.Contains(r.notes[0].Title, "needs your input") {
+		t.Fatalf("notes = %+v, want the needs-input fallback after the failed outcome", r.notes)
 	}
 }

@@ -43,7 +43,7 @@ type HealthStore interface {
 	ListReportIDsByProjectSince(ctx context.Context, projectID domain.ProjectID, since time.Time) ([]string, error)
 	ListOrchestratorRoutineRuns(ctx context.Context) ([]domain.OrchestratorRoutineRun, error)
 	PutOrchestratorRoutineRun(ctx context.Context, run domain.OrchestratorRoutineRun) error
-	PushReportToDigest(ctx context.Context, item domain.OrchestratorDigestItem, reason string, at time.Time) (bool, error)
+	PushReportToDigest(ctx context.Context, item domain.OrchestratorDigestItem) (bool, error)
 	CreateOrchestratorDigestItem(ctx context.Context, item domain.OrchestratorDigestItem) (bool, error)
 	ListOpenUserFollowUps(ctx context.Context) ([]domain.OrchestratorFollowUp, error)
 	CloseOrchestratorFollowUpAttempt(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
@@ -239,7 +239,8 @@ func (h *HealthLoop) pushStaleDone(ctx context.Context, t *tickState) error {
 			ID: newDigestID(), ProjectID: rec.ProjectID, ReportID: rec.ID, CreatedAt: t.now,
 			Text: h.workerName(ctx, rec.SessionID) + " finished" + noteSuffix(rec.Note, rec.Message),
 		}
-		pushed, err := h.store.PushReportToDigest(ctx, item, domain.ReportReasonDigest, t.now)
+		// The report keeps riding along: the user hears of it now, the orchestrator on its next wake.
+		pushed, err := h.store.PushReportToDigest(ctx, item)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -302,7 +303,7 @@ func newDigestID() string {
 	return "dg_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
 }
 
-// sweepRideAlong retires waiting checkpoints no wake picked up within a day, except in projects in keep.
+// sweepRideAlong retires checkpoints, waiting and silent reports no wake picked up within a day, except in projects in keep. A done is never retired.
 func (h *HealthLoop) sweepRideAlong(ctx context.Context, keep map[domain.ProjectID]bool, now time.Time) error {
 	reports, err := h.store.ListRideAlongReportsCreatedBefore(ctx, now.Add(-RideAlongLimit))
 	if err != nil {

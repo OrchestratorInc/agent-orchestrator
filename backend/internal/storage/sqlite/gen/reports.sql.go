@@ -1370,7 +1370,7 @@ func (q *Queries) ListRetainableReportIDs(ctx context.Context, arg ListRetainabl
 
 const listRideAlongReportsCreatedBefore = `-- name: ListRideAlongReportsCreatedBefore :many
 SELECT id, project_id FROM reports
-WHERE delivery_state = 'pending' AND filter_decision = 'ride_along' AND state = 'checkpoint' AND created_at <= ?1
+WHERE delivery_state = 'pending' AND filter_decision = 'ride_along' AND state IN ('checkpoint', 'waiting', 'silent') AND created_at <= ?1
   AND filter_reason IS NOT ?2
 ORDER BY created_at, id
 `

@@ -1156,3 +1156,33 @@ func withoutReplay(r chatsvc.SteerResult) chatsvc.SteerResult {
 	r.Replayed = false
 	return r
 }
+
+func TestASteerTheUserWritesCountsAsTheirReply(t *testing.T) {
+	h, _ := steerHarness(t)
+	ctx := context.Background()
+	rec, _, err := h.st.GetSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Kind = domain.KindOrchestrator
+	if err := h.st.UpdateSession(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	var heard []bool
+	h.svc.SetOrchestratorUserMessage(func(context.Context, domain.SessionRecord) (string, func(bool)) {
+		return "repo note", func(noteSent bool) { heard = append(heard, noteSent) }
+	})
+
+	if _, err := h.svc.Steer(ctx, testSession, ports.ChatUserMessage{Text: "use region B", ClientMessageID: "steer-user", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatalf("Steer: %v", err)
+	}
+	if len(heard) != 1 || heard[0] {
+		t.Fatalf("heard = %v, want one accepted steer without the note", heard)
+	}
+	if _, err := h.svc.Steer(ctx, testSession, ports.ChatUserMessage{Text: "worker update", ClientMessageID: "steer-worker", Origin: domain.MessageOriginAutomation}); err != nil {
+		t.Fatalf("Steer: %v", err)
+	}
+	if len(heard) != 1 {
+		t.Fatalf("heard = %v, want an automation steer left out", heard)
+	}
+}

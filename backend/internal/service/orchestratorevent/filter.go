@@ -111,8 +111,11 @@ func (f *Filter) trigger(ctx context.Context, event domain.OrchestratorEvent) (r
 		_ = json.Unmarshal(event.Payload, &p)
 		t.Kind, t.Why = domain.WakeTriggerUnpause, "You were unpaused; this is what was held."
 		for _, r := range p.Reports {
-			if r.State == domain.ReportNeedsInput {
+			switch r.State {
+			case domain.ReportNeedsInput:
 				t.Facts = append(t.Facts, f.plainName(ctx, r.SessionID)+" needs your input.")
+			case domain.ReportStuck:
+				t.Facts = append(t.Facts, f.plainName(ctx, r.SessionID)+" is stuck.")
 			}
 		}
 	default:

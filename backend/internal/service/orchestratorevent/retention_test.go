@@ -120,7 +120,8 @@ func TestRetentionBatchesResumesAndSkipsReferencedReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range ids {
-		if want := id == watched || id == inWake; f.exists(id) != want {
+		// The open worker's latest report stays too.
+		if want := id == watched || id == inWake || id == ids[len(ids)-1]; f.exists(id) != want {
 			t.Fatalf("report %s exists = %v, want %v", id, !want, want)
 		}
 	}
@@ -141,5 +142,31 @@ func TestRetentionDeletesOldDeliveredDigestItems(t *testing.T) {
 	n, err := r.store.DeleteDeliveredOrchestratorDigestItems(r.ctx, "proj", r.now, 10)
 	if err != nil || n != 0 {
 		t.Fatalf("delivered items left = %d, %v", n, err)
+	}
+}
+
+func TestRetentionKeepsTheLatestReportOfAnOpenSession(t *testing.T) {
+	f := newFlow(t)
+	open, closed := f.session(domain.KindWorker), f.session(domain.KindWorker)
+	older := f.delivered(open, "first pass")
+	latest := f.delivered(open, "all done")
+	gone := f.delivered(closed, "finished long ago")
+	rec, _, err := f.store.GetSession(f.ctx, closed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.IsTerminated, rec.UpdatedAt = true, f.now
+	if err := f.store.UpdateSession(f.ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(61 * 24 * time.Hour)
+	if err := NewRetention(f.store, f.coordinator.Exclusive, nil, nil).Run(f.ctx, f.projects(), f.now); err != nil {
+		t.Fatal(err)
+	}
+	if !f.exists(latest.ID) {
+		t.Fatal("deleted the open session's latest report; its finished turn would look like a silent stop")
+	}
+	if f.exists(older.ID) || f.exists(gone.ID) {
+		t.Fatalf("kept older=%v closed=%v, want both deleted", f.exists(older.ID), f.exists(gone.ID))
 	}
 }
