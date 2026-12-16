@@ -3539,11 +3539,6 @@ export function CloudSessionChatSurface({
 							message={accountSwitch.error}
 							onDismiss={accountSwitch.clearError}
 						/>
-					) : live?.youSeatRequired && cloud ? (
-						<>
-							<SeatRequiredNotice orgId={cloud.orgId} />
-							{sharedComposerNoticeShows(live, lease, me) && <SharedComposerNotice live={live} lease={lease} userId={me} />}
-						</>
 					) : showHeldQueueNotice && heldQueueNotice ? (
 						<>
 						<ComposerErrorNotice
@@ -3555,14 +3550,20 @@ export function CloudSessionChatSurface({
 									type="button"
 									variant="link"
 									className="mt-1"
-									disabled={retryStart.isPending || startRequestInFlight || newWorkDisabled}
+									disabled={retryStart.isPending || startRequestInFlight || newWorkDisabled || live?.youSeatRequired === true}
 									onClick={() => { if (!retryStart.isPending && !newWorkDisabled) retryStart.mutate({ orgId: cloud?.orgId ?? "", sessionId: session.id, failureKey }); }}
 								>
 									{appI18n.t(retryStart.isPending || startRequestInFlight ? "chat.startup.retrying" : "chat.controller.retry")}
 								</Button>
 							)}
 						/>
+						{live?.youSeatRequired && cloud ? <SeatRequiredNotice orgId={cloud.orgId} /> : null}
 						{live && sharedComposerNoticeShows(live, lease, me) && <SharedComposerNotice live={live} lease={lease} userId={me} />}
+						</>
+					) : live?.youSeatRequired && cloud ? (
+						<>
+							<SeatRequiredNotice orgId={cloud.orgId} />
+							{sharedComposerNoticeShows(live, lease, me) && <SharedComposerNotice live={live} lease={lease} userId={me} />}
 						</>
 					) : planRefusal?.key === refusalKey || (live && sharedComposerNoticeShows(live, lease, me)) ? (
 						<>
