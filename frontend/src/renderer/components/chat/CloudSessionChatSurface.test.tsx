@@ -3069,7 +3069,7 @@ describe("CloudSessionChatSurface", () => {
 
 		await cloudMocks.chatProps.mock.lastCall?.[0].onSend("hello", [], "message-1");
 		expect(restoreSession).toHaveBeenCalledTimes(2);
-		expect(restoreSession).toHaveBeenLastCalledWith(session.id);
+		expect(restoreSession).toHaveBeenLastCalledWith(session.id, undefined, "org-1");
 		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledOnce();
 		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledWith("org-1", session.id, expect.objectContaining({ text: "hello" }), { idempotencyKey: "message-1" });
 		expect(restoreSession.mock.invocationCallOrder[1]).toBeLessThan(cloudMocks.sendSessionMessage.mock.invocationCallOrder[0]!);

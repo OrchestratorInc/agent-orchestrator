@@ -3629,7 +3629,7 @@ export function CloudSessionChatSurface({
 				if (session.isTerminated !== true || readOnly || cloud?.shared) return deliver();
 				const restoring = session.id;
 				setRestoringId(restoring);
-				return restoreSession(restoring).then((restored) => {
+				return restoreSession(restoring, undefined, cloud?.orgId).then((restored) => {
 					if (restored.status !== "success") {
 						throw Object.assign(new Error(restored.message), { code: "SESSION_RESTORE_FAILED" });
 					}
