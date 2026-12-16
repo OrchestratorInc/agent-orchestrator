@@ -147,7 +147,7 @@ func TestEmbeddedBrowserGuidanceDocumentsRunWorkflow(t *testing.T) {
 		"selectOption",
 		"NEVER add `await sleep(1000)`",
 		"document.body.innerText",
-		`{ selector: "main" }`,
+		`{ selector: 'main, [role="main"]' }`,
 		"console.log(s)",
 		"annotatedScreenshot(page)",
 		"Never bypass CAPTCHAs",
@@ -167,6 +167,13 @@ func TestEmbeddedBrowserGuidanceDocumentsRunWorkflow(t *testing.T) {
 		"open/closed Shadow DOM",
 		"cross-origin iframes (OOPIFs)",
 		"viewport- and occlusion-filtered across frames",
+		"never run concurrent `.click()`",
+		"do **not** use `exact: true` on stateful controls",
+		"`{ human: true }`",
+		"`# modal: ...`",
+		"`[hint=\"...\"]`",
+		"`aria-haspopup=\"listbox\"`",
+		"`tabs.find(...)`",
 	} {
 		if !strings.Contains(text, required) {
 			t.Fatalf("browser run guidance missing %q:\n%s", required, body)

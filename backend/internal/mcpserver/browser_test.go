@@ -139,7 +139,7 @@ func TestMCPBrowserRunDynamicAdvertisement(t *testing.T) {
 			"page.viewportSize()",
 			"NEVER add await sleep(1000)",
 			"document.body.innerText",
-			`{ selector: "main" }`,
+			`{ selector: 'main, [role="main"]' }`,
 			"page.pdf(opts?)",
 			"page.cookies(urls?)",
 			"page.frames()",
@@ -185,6 +185,13 @@ func TestMCPBrowserRunDynamicAdvertisement(t *testing.T) {
 			"open/closed Shadow DOM",
 			"cross-origin iframes (OOPIFs)",
 			"viewport- and occlusion-filtered across frames",
+			"never run concurrent .click()",
+			"do not use exact: true on stateful controls",
+			"{ human: true }",
+			"Auto-scopes to visible modal dialogs",
+			`[hint="..."]`,
+			`aria-haspopup="listbox"`,
+			"tabs.find(...)",
 		} {
 			if !strings.Contains(got.Description, want) {
 				t.Fatalf("browser_run description missing %q", want)

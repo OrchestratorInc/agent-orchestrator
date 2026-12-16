@@ -63,19 +63,29 @@ console.log(s2);
 Follow this workflow discipline inside `browser_run`:
 
 1. **Reading escalation:** Start with `snapshot(page)` (returning
-   `{ tree, diff, refs }`, plus `scroll` and `truncated`) as the primary reading
-   call — it already starts with the `- title: "..." [url=...]` page header and
-   `# scroll:` position, and includes `<select>` `<option>` labels/values,
-   `<canvas>` dimensions, and refs. Prefer `snapshot(page)` over
-   `page.evaluate(() => document.body.innerText)`, and use
-   `{ selector: "main" }`, `snapshot(page, { interactive: true })` (which
-   preserves dialogs, headings, landmarks, canvas, and contextual text),
-   `{ viewport: true | "auto" | { margin } }`, or `{ ref }` when a page is noisy
-   or truncated. On long or scrollable pages, pair
-   `await page.scroll("down", { pages: 1 })` (or `locator.scroll(...)`;
-   directions `"down" | "up" | "left" | "right" | "top" | "bottom"`, `{ pages?,
-   amount? }`) with `snapshot(page, { viewport: true })` instead of manual
-   `window.scrollBy` in `page.evaluate`. Only escalate to
+   `{ tree, diff, refs }`, plus `scroll`, `truncated`, and
+   `modalScoped`/`modalLabel`) as the primary reading call — never open a page
+   and answer without reading it. `snapshot(page)` already starts with the
+   `- title: "..." [url=...]` page header and `# scroll:` position, and includes
+   `<select>` `<option>` labels/values, current input/textbox values, real
+   `<label>` accessible names, `[hint="..."]` cues on nameless/duplicate
+   controls, `[active]`, `[error="..."]` on invalid fields, `<canvas>`
+   dimensions, and refs. When a visible modal dialog is open, `snapshot(page)`
+   automatically scopes to it (`# modal: ...`, including open portaled popups)
+   and prunes `inert` background subtrees; pass `{ selector: "body" }` to
+   inspect behind it. Prefer `snapshot(page)` over
+   `page.evaluate(() => document.body.innerText)`, raw `.innerText.slice(...)`,
+   or `$$eval`/`evaluateAll` for input values and radio/checkbox labels (native
+   inputs often have empty `innerText` and `aria-label` — `snapshot()` computes
+   both). Scope noisy or truncated pages with
+   `{ selector: 'main, [role="main"]' }` (prefer this over bare `"main"`, since
+   many SPAs use `<div role="main">`), `snapshot(page, { interactive: true })`
+   (which preserves dialogs, headings, landmarks, canvas, and contextual text),
+   `{ viewport: true | "auto" | { margin } }`, or `{ ref }`. On long or
+   scrollable pages, pair `await page.scroll("down", { pages: 1 })` (or
+   `locator.scroll(...)`; directions `"down" | "up" | "left" | "right" | "top" |
+   "bottom"`, `{ pages?, amount? }`) with `snapshot(page, { viewport: true })`
+   instead of manual `window.scrollBy` in `page.evaluate`. Only escalate to
    `display(await annotatedScreenshot(page))` (viewport- and occlusion-filtered
    across frames) or `display(await page.screenshot())` when visual layout
    matters, and use `display()` sparingly because images stay in context. Prefer
@@ -86,19 +96,28 @@ Follow this workflow discipline inside `browser_run`:
    restore) overrides explicitly when needed. Avoid `page.content()` or
    `page.evaluate()` unless you already know the exact selector you want to
    extract.
-2. **Targeting priority (avoid `STRICT_MODE_VIOLATION`):** After `snapshot(page)`,
-   act on its refs (`await page.ref('e14').click()`) — refs point to one exact
-   element and never trigger strict mode. `snapshot(page)`, refs (including
-   `fNeM` child-frame refs), locators, and `frameLocator` work across
-   open/closed Shadow DOM (`<slot>` flat tree) and cross-origin iframes (OOPIFs)
-   automatically, so you do not need manual shadow-DOM `page.evaluate`
-   workarounds. Otherwise use semantic locators
-   (`page.getByRole('button', { name: '...', exact: true })`, `getByLabel`,
-   `getByText`, or scoped chains like
-   `page.getByRole('dialog').getByRole('button', { name: 'Save' })`). Do not
-   guess raw CSS or comma-separated selectors (e.g.
+2. **Targeting priority (avoid `ELEMENT_NOT_FOUND` & `STRICT_MODE_VIOLATION`):**
+   After `snapshot(page)`, act on its refs (`await page.ref('e14').click()`) —
+   refs point to one exact element, avoid re-guessing a control's role/name
+   (`searchbox` vs `combobox`), and never trigger strict mode. `snapshot(page)`,
+   refs (including `fNeM` child-frame refs), locators, and `frameLocator` work
+   across open/closed Shadow DOM (`<slot>` flat tree) and cross-origin iframes
+   (OOPIFs) automatically, so you do not need manual shadow-DOM `page.evaluate`
+   workarounds. When using semantic locators (`page.getByRole`, `getByLabel`,
+   `getByText`, `page.getByRole('main')`, or scoped chains like
+   `page.getByRole('dialog').getByRole('button', { name: 'Save' })`), reserve
+   `exact: true` for static labels (`"Save"`, `"Search"`) — do **not** use
+   `exact: true` on stateful controls (`combobox`, filter buttons) whose
+   accessible name includes the selected value (e.g. `"Where to? Dubai DXB"`).
+   Never click a guessed locator blindly after a state change or `goBack()`:
+   take a fresh snapshot first (or check `.isVisible()`). Do not guess raw CSS
+   or comma-separated selectors (e.g.
    `'button[aria-label="Play"], .ytp-play-button'`): they often match several
-   elements and throw `STRICT_MODE_VIOLATION`. Note that `page.url()`,
+   elements and throw `STRICT_MODE_VIOLATION`. `selectOption` works on both
+   native `<select>` and custom ARIA `combobox` / `aria-haspopup="listbox"` /
+   `listbox` widgets (string, `{ value }`, `{ label }`, `{ index }`, or an
+   array). Pass `{ human: true }` to `click`, `hover`, or `dragAndDrop` when
+   natural pointer movement is requested. Note that `page.url()`,
    `page.viewportSize()`, and locator builders (`getByRole`, `locator`, `ref`,
    `first`, `nth`) are synchronous and return plain values, not Promises:
    ```js
@@ -106,24 +125,31 @@ Follow this workflow discipline inside `browser_run`:
    console.log(s);
    await page.ref('e14').click(); // or: await page.getByRole('button', { name: 'Play', exact: true }).click();
    ```
-3. **Pack vs. split:** Pack predictable multi-step flows into a single call —
-   navigation + snapshot, form fill + submit + snapshot, and conditional
-   intermediate screens (T&C, cookie banners, or skip-add-on modals) — using
-   refs or semantic locators and `selectOption` (string, `{ value }`,
-   `{ label }`, `{ index }`, or an array). Once a flow works on one item, loop
-   over the rest in one call and snapshot once at the end.
+3. **Pack vs. split & multi-tab discipline:** Pack predictable multi-step flows
+   into a single call — navigation + snapshot, form fill + submit + snapshot,
+   and conditional intermediate screens (T&C, cookie banners, or skip-add-on
+   modals) — using refs or semantic locators and `selectOption`. Once a flow
+   works on one item, loop over the rest in one call and snapshot once at the
+   end. Use `Promise.allSettled` across tabs for **independent read-only checks
+   only** — never run concurrent `.click()` or mutating actions across multiple
+   tabs in `Promise.allSettled` (layout shifts or focus changes can fail one tab
+   and leave tabs out of sync); run clicks sequentially and check every settled
+   result before retrying.
 4. **Snapshot & wait hygiene:** Top-level bindings persist across calls and can
    be safely redeclared (`const s = await snapshot(page)`), or save sequential
    reads in `const s1`, `const s2`. Always print `console.log(s)` — it prints
    the full tree on the first read of a scope and only the diff on repeated
-   calls; `s.tree` always holds the full tree (or pass `{ full: true }`). NEVER
-   truncate or filter snapshots with `.split()`, `.slice()`, or `.substring()`,
-   and never print both `s.tree` and `s.diff`. **NEVER add
+   calls; `s.tree` always holds the full tree (or pass `{ full: true }`), so do
+   **not** pass `{ full: true }` or log `s.tree` by default on repeated reads.
+   NEVER truncate or filter snapshots with `.split()`, `.slice()`, or
+   `.substring()`, and never print both `s.tree` and `s.diff`. **NEVER add
    `await sleep(1000)` / `sleep(2000)` / `sleep(3000)` after `openTab()`,
    `page.goto()`, `.click()`, or `.selectOption()`**: automatic DOM and network
    settling is built in, so manual `sleep()` only adds dead latency (use
    `sleep()` only inside an explicit polling loop waiting for an asynchronous
-   backend condition).
+   backend condition). For async SPA content that keeps loading after initial
+   settle (e.g. `"Getting prices"`), wait with `page.waitForFunction(...)` or
+   `locator.waitFor()` before reading.
 5. **Verification & safety:** Treat any action as unconfirmed until a fresh
    snapshot proves the expected state. For cookies and auth state seeding, use
    `page.cookies()` / `page.setCookies()` / `page.addCookies()` /
@@ -132,7 +158,8 @@ Follow this workflow discipline inside `browser_run`:
    artifact directory, with pre-navigation origin seeding; reading stays blocked
    while saved secrets are locked). Consequential clicks, confirm/prompt
    dialogs, and sandbox non-GET `fetch()` calls pause for Orchestrator's
-   approval prompt. Page scripts (`page.evaluate`, `locator.evaluate`,
+   approval prompt (locators resolve before prompting, so missing elements fail
+   cleanly without prompting). Page scripts (`page.evaluate`, `locator.evaluate`,
    `waitForFunction`), including in-page `fetch()` / `XMLHttpRequest` calls
    inside them, run without prompting. Never bypass CAPTCHAs or anti-bot
    challenges — hand the browser to the user for them (next item).
@@ -143,11 +170,12 @@ Follow this workflow discipline inside `browser_run`:
    6 minutes until they press Done; nothing runs meanwhile. Never put passwords,
    codes or page text in `handoff`. The user can also press Take control (or
    just click or type in your page) at any time: your script stops and the
-   result says so, which is not a failure. Either way, take a fresh snapshot
-   before acting, keep what the user changed, and ask if it conflicts with the
-   task. If the result says the user still has control, end your turn; they
-   will tell you when to go on. In Chrome mode or on a remote browser host there
-   is no handoff: ask in chat.
+   result says so, which is not a failure. Either way, take a fresh snapshot of
+   **every** matching tab the user could have edited (not just `tabs.find(...)`
+   when multiple tabs share a URL), keep what the user changed, and ask if it
+   conflicts with the task. If the result says the user still has control, end
+   your turn; they will tell you when to go on. In Chrome mode or on a remote
+   browser host there is no handoff: ask in chat.
 
 ### Declarative batching (`ao browser batch`)
 
