@@ -84,12 +84,12 @@ func (m *Manager) StartAccountTransition(
 	}
 	mode := domain.NormalizeSessionMode(rec.Mode)
 	now := m.clock()
-	transition, created, err := store.CreateSessionInterfaceTransition(ctx, domain.SessionInterfaceTransition{
+	transition, created, err := m.claimInterfaceTransition(ctx, store, domain.SessionInterfaceTransition{
 		ID: m.newLaunchID(), SessionID: id, SourceMode: mode, TargetMode: mode,
 		Policy: policy, HistoryPolicy: domain.SessionInterfaceTransitionHistoryStrict,
 		Phase: domain.SessionInterfaceTransitionRequested, NativeConversationID: nativeID,
 		SourceAccountID: current, TargetAccountID: accountID, CreatedAt: now, UpdatedAt: now,
-	})
+	}, "")
 	if err != nil {
 		return domain.SessionInterfaceTransition{}, err
 	}

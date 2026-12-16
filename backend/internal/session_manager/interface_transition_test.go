@@ -3466,3 +3466,90 @@ func TestInterfaceTransitionAgyFailsWhenSourceDatabaseMissing(t *testing.T) {
 		t.Fatalf("status.ReasonCode = %q, want NATIVE_SESSION_MISSING", status.ReasonCode)
 	}
 }
+
+type retryAdmissionChat struct {
+	*transitionChat
+	checking, checked, draining, drained chan struct{}
+}
+
+func (c *retryAdmissionChat) HasLiveChatController(domain.SessionID) bool {
+	close(c.checking)
+	<-c.checked
+	return true
+}
+
+func (c *retryAdmissionChat) DrainChatQueue(context.Context, domain.SessionID) error {
+	close(c.draining)
+	<-c.drained
+	return nil
+}
+
+func TestInterfaceTransitionRefusesRetryStartWithLiveController(t *testing.T) {
+	m, store, _, chat, _, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	const id = "session-1"
+	rec := store.sessions[id]
+	rec.ProvisionState = domain.SessionProvisionFailed
+	store.sessions[id] = rec
+	retrying := &retryAdmissionChat{
+		transitionChat: chat,
+		checking:       make(chan struct{}), checked: make(chan struct{}),
+		draining: make(chan struct{}), drained: make(chan struct{}),
+	}
+	m.chat = retrying
+	t.Cleanup(func() {
+		for _, ch := range []chan struct{}{retrying.checked, retrying.drained} {
+			select {
+			case <-ch:
+			default:
+				close(ch)
+			}
+		}
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.ResumeAgentWithMode(ctx, id)
+		done <- err
+	}()
+
+	for _, stage := range []struct {
+		name             string
+		started, release chan struct{}
+	}{
+		{"before provisioning is persisted", retrying.checking, retrying.checked},
+		{"while draining the existing controller", retrying.draining, retrying.drained},
+	} {
+		select {
+		case <-stage.started:
+		case err := <-done:
+			t.Fatalf("retry completed %s: %v", stage.name, err)
+		case <-ctx.Done():
+			t.Fatalf("retry did not reach %q: %v", stage.name, ctx.Err())
+		}
+		if _, err := m.StartInterfaceTransition(ctx, id, domain.SessionModeTUI,
+			domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict); !errors.Is(err, ErrInterfaceWorkspaceProvisioning) {
+			t.Fatalf("switch %s = %v; want ErrInterfaceWorkspaceProvisioning", stage.name, err)
+		}
+		if _, err := m.StartAccountTransition(ctx, id, "acct-b",
+			domain.SessionInterfaceTransitionDrain); !errors.Is(err, ErrInterfaceWorkspaceProvisioning) {
+			t.Fatalf("account move %s = %v; want ErrInterfaceWorkspaceProvisioning", stage.name, err)
+		}
+		if active, err := m.hasActiveInterfaceTransition(ctx, id); err != nil || active {
+			t.Fatalf("switch %s left durable claim: active=%v err=%v", stage.name, active, err)
+		}
+		close(stage.release)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	ready, _, err := store.GetSession(ctx, id)
+	if err != nil || ready.ProvisionState != domain.SessionProvisionReady {
+		t.Fatalf("after retry: state=%q err=%v; want ready", ready.ProvisionState, err)
+	}
+}
