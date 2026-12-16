@@ -310,6 +310,12 @@ export function useApp(): AppState {
 	return ctx;
 }
 
+export function useAppSnapshot(): () => AppState {
+	const channel = useContext(AppStoreContext);
+	if (!channel) throw new Error("useAppSnapshot must be used within <AppProvider>");
+	return channel.getSnapshot;
+}
+
 export function useAppSelector<T>(selector: (state: AppState) => T, isEqual: (a: T, b: T) => boolean = Object.is): T {
 	const channel = useContext(AppStoreContext);
 	if (!channel) throw new Error("useAppSelector must be used within <AppProvider>");
