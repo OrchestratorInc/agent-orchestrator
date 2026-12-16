@@ -193,6 +193,25 @@ type agentLauncher struct {
 	// never typed (empty means every run of the launch). Set once by the
 	// engine.
 	deliveryFailed func(ctx context.Context, workerID domain.SessionID, launchID string, runIDs []string, err error)
+	// accountEnv resolves the saved agent-account environment of the worker
+	// session under review, so the reviewer runs under the same login the
+	// worker does rather than the daemon's device login. Nil on a build with
+	// no account providers (self-hosted), where device login is all there is.
+	accountEnv reviewerAccountEnv
+}
+
+// reviewerAccountEnv reads a worker session's agent-account launch environment
+// so a reviewer can inherit it. It is the narrow part of the daemon's agent
+// account service the launcher needs, and binds nothing: a review must not
+// change the worker session's account.
+type reviewerAccountEnv interface {
+	// SessionAccountID is the account the worker session uses for harness's
+	// provider, or "" when the harness has no accounts (a reviewer-only tool)
+	// or the session is on the device login.
+	SessionAccountID(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness) (string, error)
+	// SessionLaunchEnvWith returns the variables that run harness's CLI under
+	// accountID for the worker session, without binding or moving it.
+	SessionLaunchEnvWith(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, accountID string) (map[string]string, error)
 }
 
 // deliveryFailureReporter lets the engine fail the runs whose task a
@@ -242,6 +261,15 @@ func WithAgentAuth(auth agentAuthResolver) LauncherOption {
 func WithExecutable(executable func() (string, error)) LauncherOption {
 	return func(l *agentLauncher) {
 		l.executable = executable
+	}
+}
+
+// WithAccountEnv lets the reviewer inherit the worker session's saved
+// agent-account environment, so a native review runs under the account the
+// worker uses rather than the daemon's device login (#11139).
+func WithAccountEnv(accounts reviewerAccountEnv) LauncherOption {
+	return func(l *agentLauncher) {
+		l.accountEnv = accounts
 	}
 }
 
@@ -1183,6 +1211,14 @@ func (l *agentLauncher) runtimeEnv(ctx context.Context, spec LaunchSpec, argv []
 			}
 		}
 	}
+	// Run the reviewer under the worker session's saved account, the same way a
+	// worker launch does. Account env wins over project env, because a project
+	// value would silently run the agent under a different login than the one
+	// the worker shows; the custom endpoint below still replaces it. Binds
+	// nothing: a review must not change the worker's account.
+	for key, value := range l.workerAccountEnv(ctx, spec) {
+		env[key] = value
+	}
 	// Use the same endpoint snapshot that command construction received, as
 	// resolved, so the variables it clears stay blank even when the project
 	// sets them.
@@ -1222,6 +1258,34 @@ func (l *agentLauncher) runtimeEnv(ctx context.Context, spec LaunchSpec, argv []
 		for key, value := range loginEnv {
 			env[key] = value
 		}
+	}
+	return env
+}
+
+// workerAccountEnv is the environment that runs the reviewer under the worker
+// session's saved account for the reviewer's provider, or nil when the reviewer
+// has no account provider, the worker is on the device login, or the lookup
+// fails. A failure degrades to the daemon's own login rather than refusing the
+// launch, and is logged so a stale device login is not silent.
+func (l *agentLauncher) workerAccountEnv(ctx context.Context, spec LaunchSpec) map[string]string {
+	if l.accountEnv == nil || spec.WorkerID == "" {
+		return nil
+	}
+	harness := domain.AgentHarness(spec.Harness)
+	accountID, err := l.accountEnv.SessionAccountID(ctx, spec.WorkerID, harness)
+	if err != nil {
+		slog.Default().WarnContext(ctx, "reviewer could not resolve the worker's account; using the daemon login",
+			"worker", spec.WorkerID, "harness", spec.Harness, "err", err)
+		return nil
+	}
+	if accountID == "" {
+		return nil
+	}
+	env, err := l.accountEnv.SessionLaunchEnvWith(ctx, spec.WorkerID, harness, accountID)
+	if err != nil {
+		slog.Default().WarnContext(ctx, "reviewer could not read the worker's account environment; using the daemon login",
+			"worker", spec.WorkerID, "harness", spec.Harness, "account", accountID, "err", err)
+		return nil
 	}
 	return env
 }
