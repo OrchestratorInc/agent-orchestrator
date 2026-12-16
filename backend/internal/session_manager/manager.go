@@ -659,6 +659,9 @@ type Manager struct {
 	// canvas reports the design canvas setting; nil is off.
 	canvasMu sync.Mutex
 	canvas   func(context.Context) bool
+	// cloudOffload reports whether orchestrators may use Orchestrator Cloud themselves; nil is off.
+	cloudOffloadMu sync.Mutex
+	cloudOffload   func(context.Context) bool
 	// claudeInChrome applies the app's Claude in Chrome choice; see
 	// claude_in_chrome.go.
 	claudeInChrome claudeInChromeState
@@ -7991,6 +7994,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 			return "", err
 		}
 		cfg.OrchestratorRules = rules
+		cfg.CloudOffload = m.cloudOffloadEnabled(ctx)
 		if err := m.orchestratorV2Prompt(ctx, &cfg, project, sessionID); err != nil {
 			return "", err
 		}

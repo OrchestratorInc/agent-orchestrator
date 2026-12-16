@@ -291,7 +291,18 @@ type cliInvokedRequest struct {
 	Command     string `json:"command"`
 	CommandPath string `json:"commandPath"`
 	ActorType   string `json:"actorType"`
+	Host        string `json:"host"`
 }
+
+// cliInvocationHosts is where a CLI command ran: this computer, another of the account's machines, or Orchestrator Cloud.
+var cliInvocationHosts = map[string]bool{"local": true, "machine": true, "cloud": true}
+
+type cloudOffloadUnavailableRequest struct {
+	Reason string `json:"reason"`
+}
+
+// cloudOffloadReasons are the reasons `ao cloud advise` gives for refusing an offload.
+var cloudOffloadReasons = map[string]bool{"not_enabled": true, "signed_out": true, "no_plan": true, "at_limit": true, "cloud_unavailable": true}
 
 type cliUsageErrorRequest struct {
 	Command     string `json:"command"`
@@ -353,19 +364,27 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink, sessi
 			return
 		}
 
-		if now := time.Now(); cliTelemetry.reserveInvoked(now, actorType+"/"+callerKind, commandPath) {
+		reservation := actorType + "/" + callerKind
+		payload := map[string]any{
+			"command":      body.Command,
+			"command_path": commandPath,
+			"actor_type":   actorType,
+			"caller":       callerKind,
+		}
+		if cliInvocationHosts[body.Host] {
+			payload["host"] = body.Host
+			if body.Host != "local" {
+				reservation += "/" + body.Host
+			}
+		}
+		if now := time.Now(); cliTelemetry.reserveInvoked(now, reservation, commandPath) {
 			sink.Emit(req.Context(), ports.TelemetryEvent{
 				Name:       "ao.cli.invoked",
 				Source:     "cli",
 				OccurredAt: now.UTC(),
 				Level:      ports.TelemetryLevelInfo,
 				RequestID:  middleware.GetReqID(req.Context()),
-				Payload: map[string]any{
-					"command":      body.Command,
-					"command_path": commandPath,
-					"actor_type":   actorType,
-					"caller":       callerKind,
-				},
+				Payload:    payload,
 			})
 		}
 		if actorType == "user" {
@@ -429,6 +448,41 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink, sessi
 				"fingerprint":  telemetrymeta.Fingerprint("cli", "command_parse", body.CommandPath, "usage"),
 			},
 		})
+		w.WriteHeader(http.StatusAccepted)
+	})
+	r.Post("/internal/telemetry/cloud-offload-unavailable", func(w http.ResponseWriter, req *http.Request) {
+		if !localControlRequest(req) {
+			envelope.WriteJSON(w, http.StatusForbidden, map[string]any{
+				"status":  "forbidden",
+				"service": daemonmeta.ServiceName,
+			})
+			return
+		}
+		var body cloudOffloadUnavailableRequest
+		dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1024))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&body); err != nil {
+			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_JSON", "request body must be valid JSON", nil)
+			return
+		}
+		if !cloudOffloadReasons[body.Reason] {
+			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "REASON_INVALID", "reason is not one ao cloud advise reports", nil)
+			return
+		}
+		if !cfg.Telemetry.Events {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		if now := time.Now(); cliTelemetry.reserveInvoked(now, "cloud-offload", body.Reason) {
+			sink.Emit(req.Context(), ports.TelemetryEvent{
+				Name:       "ao.orchestrators.cloud_offload_unavailable",
+				Source:     "cli",
+				OccurredAt: now.UTC(),
+				Level:      ports.TelemetryLevelInfo,
+				RequestID:  middleware.GetReqID(req.Context()),
+				Payload:    map[string]any{"reason": body.Reason},
+			})
+		}
 		w.WriteHeader(http.StatusAccepted)
 	})
 	r.Post("/internal/telemetry/mcp-tool-called", func(w http.ResponseWriter, req *http.Request) {

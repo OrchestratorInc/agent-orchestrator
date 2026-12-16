@@ -1170,6 +1170,17 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	})
 	sessMgr.SetComputerUseRemote(computerUse.CurrentTarget)
 	sessMgr.SetOrchestratorMode(settingsSvc.OrchestratorMode)
+	sessMgr.SetCloudOffloadEnabled(settingsSvc.CloudOffloadEnabled)
+	settingsSvc.SetCloudOffloadObserver(func(_ context.Context, value settingssvc.CloudOffload, source string) {
+		emitCloudOffloadChanged(telemetrySink, value, source)
+		go func() {
+			refreshCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			defer cancel()
+			if err := sessMgr.RefreshOrchestratorPrompts(refreshCtx, ""); err != nil {
+				log.Warn("refresh orchestrator prompts after a cloud offload change", "err", err)
+			}
+		}()
+	})
 	settingsSvc.SetOrchestratorModeChanged(func(context.Context, domain.OrchestratorMode) {
 		go func() {
 			refreshCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)

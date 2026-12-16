@@ -132,6 +132,7 @@ var remoteCommandTokens = map[string]struct{}{
 	"network":          {},
 	"new":              {},
 	"off":              {},
+	"offload":          {},
 	"on":               {},
 	"open":             {},
 	"orchestrator":     {},
@@ -280,6 +281,18 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"caller":       {},
 		"command":      {},
 		"command_path": {},
+		"host":         {},
+	},
+	// The cloud offload setting changed: on or off, the cloud worker limit, and
+	// whether the app or the CLI changed it.
+	"ao.orchestrators.cloud_offload_changed": {
+		"enabled":           {},
+		"max_cloud_workers": {},
+		"source":            {},
+	},
+	// ao cloud advise refused an offload, with a closed reason; at most once per reason per day.
+	"ao.orchestrators.cloud_offload_unavailable": {
+		"reason": {},
 	},
 	"ao.mcp_tools.called": {
 		"actor_type": {},

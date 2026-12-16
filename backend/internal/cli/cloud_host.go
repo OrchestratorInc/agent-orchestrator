@@ -45,7 +45,7 @@ var (
 )
 
 type cloudAccount struct {
-	root, token, orgID string
+	root, token, orgID, userID string
 }
 
 func (c *commandContext) onCloud() bool {
@@ -81,11 +81,14 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 		return nil, err
 	}
 	if c.cloud != nil {
-		account.orgID = c.cloud.orgID
+		account.orgID, account.userID = c.cloud.orgID, c.cloud.userID
 		c.cloud = account
 		return account, nil
 	}
 	var me struct {
+		User struct {
+			ID string `json:"id"`
+		} `json:"user"`
 		Organizations        []cloudOrg `json:"organizations"`
 		ActiveOrganizationID string     `json:"activeOrganizationId"`
 	}
@@ -116,7 +119,7 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 		}
 		return nil, fmt.Errorf("no Orchestrator Cloud organization matches --org %q; your organizations:%s", c.org, list.String())
 	}
-	account.orgID = orgs[pick].ID
+	account.orgID, account.userID = orgs[pick].ID, me.User.ID
 	c.cloud = account
 	return account, nil
 }
@@ -233,6 +236,8 @@ func (c *commandContext) sendToCloud(ctx context.Context, method, path string, p
 		out, err = c.cloudHistory(ctx, parts[1], query)
 	case method == http.MethodGet && session && len(parts) >= 4 && parts[2] == "artifact-files":
 		return c.cloudArtifactFile(ctx, parts[1], strings.Join(parts[3:], "/"))
+	case method == http.MethodPost && session && len(parts) == 3 && parts[2] == "kill":
+		out, err = c.cloudKill(ctx, parts[1])
 	case method == http.MethodPost && session && len(parts) == 3 && parts[2] == "send":
 		var req sendAPIRequest
 		if err = json.Unmarshal(payload, &req); err == nil {
@@ -307,11 +312,12 @@ type cloudSessionWire struct {
 	ActiveTurn *struct {
 		State string `json:"state"`
 	} `json:"activeTurn"`
-	IsTerminated  bool                 `json:"isTerminated"`
-	ArtifactFiles []sessionArtifactDTO `json:"artifactFiles"`
-	PRs           []sessionPRDTO       `json:"prs"`
-	CreatedAt     time.Time            `json:"createdAt"`
-	UpdatedAt     time.Time            `json:"updatedAt"`
+	IsTerminated    bool                 `json:"isTerminated"`
+	CreatedByUserID string               `json:"createdByUserId"`
+	ArtifactFiles   []sessionArtifactDTO `json:"artifactFiles"`
+	PRs             []sessionPRDTO       `json:"prs"`
+	CreatedAt       time.Time            `json:"createdAt"`
+	UpdatedAt       time.Time            `json:"updatedAt"`
 }
 
 func (s cloudSessionWire) dto(org string) sessionDTO {
@@ -340,6 +346,18 @@ func (s cloudSessionWire) dto(org string) sessionDTO {
 		dto.ProvisionState = "provisioning"
 	}
 	return dto
+}
+
+func (c *commandContext) cloudKill(ctx context.Context, id string) (killSessionResponse, error) {
+	var res struct {
+		Session struct {
+			ID string `json:"id"`
+		} `json:"session"`
+	}
+	if err := c.cloudCall(ctx, http.MethodDelete, "/sessions/"+url.PathEscape(id), nil, "", &res); err != nil {
+		return killSessionResponse{}, err
+	}
+	return killSessionResponse{SessionID: cmp.Or(res.Session.ID, id), CleanupPending: true}, nil
 }
 
 func (c *commandContext) cloudSessions(ctx context.Context, query url.Values) (sessionListResponse, error) {

@@ -72,6 +72,128 @@ type cloudAdviceDTO struct {
 	Signals     *cloudSignalsDTO `json:"signals,omitempty"`
 	Config      *cloudConfigDTO  `json:"config,omitempty"`
 	LastRequest *cloudRequestDTO `json:"lastRequest,omitempty"`
+	// Offload is added by the CLI: the daemon has no Orchestrator Cloud sign-in.
+	Offload *cloudOffloadDTO `json:"offload,omitempty"`
+}
+
+// cloudOffloadDTO says whether an orchestrator may start cloud workers itself now, and if not, why.
+type cloudOffloadDTO struct {
+	Enabled              bool   `json:"enabled"`
+	MaxCloudWorkers      int    `json:"maxCloudWorkers"`
+	RunningCloudWorkers  *int   `json:"runningCloudWorkers,omitempty"`
+	Plan                 string `json:"plan,omitempty"`
+	Entitled             *bool  `json:"entitled,omitempty"`
+	PlanWorkersLeft      *int   `json:"planWorkersLeft,omitempty"`
+	FreeCloudMinutesLeft *int   `json:"freeCloudMinutesLeft,omitempty"`
+	WorkersLeft          int    `json:"workersLeft"`
+	CanOffload           bool   `json:"canOffload"`
+	Reason               string `json:"reason,omitempty"`
+}
+
+// Why advise refuses an offload.
+const (
+	offloadNotEnabled       = "not_enabled"
+	offloadSignedOut        = "signed_out"
+	offloadNoPlan           = "no_plan"
+	offloadAtLimit          = "at_limit"
+	offloadCloudUnavailable = "cloud_unavailable"
+)
+
+// cloudOffloadSettingDTO mirrors controllers.CloudOffloadSettings.
+type cloudOffloadSettingDTO struct {
+	Enabled         bool `json:"enabled"`
+	MaxCloudWorkers int  `json:"maxCloudWorkers"`
+}
+
+// cloudOffloadSettingsDTO is the part of GET /api/v1/settings the offload commands read.
+type cloudOffloadSettingsDTO struct {
+	CloudEnabled bool                    `json:"cloudEnabled"`
+	CloudOffload *cloudOffloadSettingDTO `json:"cloudOffload"`
+}
+
+func (s cloudOffloadSettingsDTO) offload() cloudOffloadSettingDTO {
+	if s.CloudOffload == nil {
+		return cloudOffloadSettingDTO{}
+	}
+	return *s.CloudOffload
+}
+
+// cloudOffloadChangeDTO mirrors controllers.UpdateCloudOffloadRequest.
+type cloudOffloadChangeDTO struct {
+	Enabled         *bool  `json:"enabled,omitempty"`
+	MaxCloudWorkers *int   `json:"maxCloudWorkers,omitempty"`
+	Source          string `json:"source,omitempty"`
+}
+
+// cloudOffloadMaxWorkers matches the daemon's limit on maxCloudWorkers.
+const cloudOffloadMaxWorkers = 10
+
+// cloudBillingWire is the part of Orchestrator Cloud's BillingSummary advise reads.
+type cloudBillingWire struct {
+	Enabled     bool   `json:"enabled"`
+	BillingMode string `json:"billingMode"`
+	Exempt      bool   `json:"exempt"`
+	Plan        string `json:"plan"`
+	Entitled    bool   `json:"entitled"`
+	Limits      *struct {
+		MaxActiveSandboxes  int `json:"maxActiveSandboxes"`
+		MaxRunningSandboxes int `json:"maxRunningSandboxes"`
+		OrchestratorSlots   int `json:"orchestratorSlots"`
+	} `json:"limits"`
+	Usage *struct {
+		WindowUsedMinutes   int `json:"windowUsedMinutes"`
+		WindowLimitMinutes  int `json:"windowLimitMinutes"`
+		WeeklyUsedMinutes   int `json:"weeklyUsedMinutes"`
+		WeeklyLimitMinutes  int `json:"weeklyLimitMinutes"`
+		ActiveOrchestrators int `json:"activeOrchestrators"`
+		ActiveWorkers       int `json:"activeWorkers"`
+		RunningWorkers      int `json:"runningWorkers"`
+	} `json:"usage"`
+	FreeCloud *struct {
+		Enabled     bool `json:"enabled"`
+		MinutesLeft int  `json:"minutesLeft"`
+	} `json:"freeCloud"`
+	Credits *struct {
+		Enabled         bool  `json:"enabled"`
+		BalanceMinutes  int64 `json:"balanceMinutes"`
+		OverflowEnabled bool  `json:"overflowEnabled"`
+	} `json:"credits"`
+}
+
+// plansApply matches the desktop: plans and their limits apply only to self-serve billing.
+func (b cloudBillingWire) plansApply() bool {
+	return b.Enabled && !b.Exempt && (b.BillingMode == "" || b.BillingMode == "self_serve")
+}
+
+// workersLeft is how many more workers the plan lets the organization start now; false when it sets no limit.
+func (b cloudBillingWire) workersLeft() (int, bool) {
+	if !b.plansApply() || b.Limits == nil || b.Usage == nil {
+		return 0, false
+	}
+	limits, usage := b.Limits, b.Usage
+	reached := func(used, limit int) bool { return limit > 0 && used >= limit }
+	onCredits := b.Credits != nil && b.Credits.Enabled && b.Credits.OverflowEnabled && b.Credits.BalanceMinutes > 0
+	if !onCredits && (reached(usage.WeeklyUsedMinutes, usage.WeeklyLimitMinutes) || reached(usage.WindowUsedMinutes, usage.WindowLimitMinutes)) {
+		return 0, true
+	}
+	left, limited := 0, false
+	take := func(n int) {
+		if !limited || n < left {
+			left = n
+		}
+		limited = true
+	}
+	if limits.MaxActiveSandboxes > 0 {
+		take(limits.MaxActiveSandboxes - usage.ActiveOrchestrators - usage.ActiveWorkers)
+	}
+	slots := limits.MaxRunningSandboxes
+	if slots <= 0 {
+		slots = limits.MaxActiveSandboxes
+	}
+	if slots > 0 {
+		take(slots - limits.OrchestratorSlots - usage.RunningWorkers)
+	}
+	return max(left, 0), limited
 }
 
 // cloudSuggestRequestDTO mirrors controllers.CloudSuggestionRequest.
@@ -99,12 +221,124 @@ func newCloudCommand(ctx *commandContext) *cobra.Command {
 Cloud would help, and ask the desktop app to suggest it to the user.
 
 The app decides: it applies the user's switch, snoozes and caps, and the user
-chooses. Run these from inside an AO session.`,
+chooses. Run advise and suggest from inside an AO session. offload shows or
+changes whether orchestrators may start cloud workers themselves.`,
 		Example: `  ao cloud advise --json --workers 6
-  ao cloud suggest --reason "6 parallel workers on a Mac at 86% memory" --workers 6`,
+  ao cloud suggest --reason "6 parallel workers on a Mac at 86% memory" --workers 6
+  ao cloud offload status`,
 	}
-	cmd.AddCommand(newCloudAdviseCommand(ctx), newCloudSuggestCommand(ctx))
+	cmd.AddCommand(newCloudAdviseCommand(ctx), newCloudSuggestCommand(ctx), newCloudOffloadCommand(ctx))
 	return cmd
+}
+
+func newCloudOffloadCommand(ctx *commandContext) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "offload",
+		Short: "Show or change whether your orchestrators may start Orchestrator Cloud workers themselves",
+		Long: `Show or change "Let my orchestrators use Orchestrator Cloud when this computer is
+busy". While it is on, an orchestrator may start workers in Orchestrator Cloud
+itself, up to --max at once and within your plan; ao cloud advise reports
+whether it may now.
+
+Only you can turn it on or raise --max: from inside an agent session both are
+refused. Turning it off or lowering --max works from anywhere.`,
+		Example: `  ao cloud offload status
+  ao cloud offload on --max 3
+  ao cloud offload off`,
+		Args: cobra.ArbitraryArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return usageError{unknownSubcommand(cmd, args[0])}
+			}
+			return cmd.Help()
+		},
+	}
+	cmd.AddCommand(
+		newCloudOffloadSetCommand(ctx, "on", "Let your orchestrators start Orchestrator Cloud workers themselves", true),
+		newCloudOffloadSetCommand(ctx, "off", "Stop your orchestrators from starting Orchestrator Cloud workers", false),
+		newCloudOffloadStatusCommand(ctx),
+	)
+	return cmd
+}
+
+func newCloudOffloadSetCommand(ctx *commandContext, use, short string, enabled bool) *cobra.Command {
+	var asJSON bool
+	var maxWorkers int
+	cmd := &cobra.Command{
+		Use:   use,
+		Short: short,
+		Args:  noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			change := cloudOffloadChangeDTO{Enabled: &enabled, Source: "cli"}
+			if cmd.Flags().Changed("max") {
+				if maxWorkers < 1 || maxWorkers > cloudOffloadMaxWorkers {
+					return usageError{fmt.Errorf("--max must be between 1 and %d", cloudOffloadMaxWorkers)}
+				}
+				change.MaxCloudWorkers = &maxWorkers
+			}
+			return ctx.setCloudOffload(cmd.Context(), cmd.OutOrStdout(), change, asJSON)
+		},
+	}
+	ctx.bindJSON(cmd, &asJSON)
+	cmd.Flags().IntVar(&maxWorkers, "max", 0, fmt.Sprintf("the most cloud workers your orchestrators may run at once (1 to %d)", cloudOffloadMaxWorkers))
+	return cmd
+}
+
+func newCloudOffloadStatusCommand(ctx *commandContext) *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "status",
+		Short: "Show whether your orchestrators may start Orchestrator Cloud workers, and how many",
+		Args:  noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			var settings cloudOffloadSettingsDTO
+			if err := ctx.getJSON(cmd.Context(), "settings", &settings); err != nil {
+				return err
+			}
+			return writeCloudOffloadSetting(cmd.OutOrStdout(), settings.offload(), asJSON)
+		},
+	}
+	ctx.bindJSON(cmd, &asJSON)
+	return cmd
+}
+
+var errCloudOffloadNeedsUser = errors.New("only the user can turn on Orchestrator Cloud for orchestrators or raise the cloud worker limit, in the app's Settings or with `ao cloud offload on` in their own terminal; an agent may only turn it off or lower the limit")
+
+// setCloudOffload refuses, inside an agent session, a change that turns offload on or raises the limit.
+func (c *commandContext) setCloudOffload(ctx context.Context, w io.Writer, change cloudOffloadChangeDTO, asJSON bool) error {
+	if callerSession() != "" {
+		var settings cloudOffloadSettingsDTO
+		if err := c.getJSON(ctx, "settings", &settings); err != nil {
+			return err
+		}
+		current := settings.offload()
+		turnsOn := change.Enabled != nil && *change.Enabled && !current.Enabled
+		raises := change.MaxCloudWorkers != nil && *change.MaxCloudWorkers > current.MaxCloudWorkers
+		if turnsOn || raises {
+			return exitError{code: exitRefused, err: errCloudOffloadNeedsUser}
+		}
+	}
+	var out cloudOffloadSettingsDTO
+	if err := c.patchJSON(ctx, "settings/cloud-offload", change, &out); err != nil {
+		var refused apiResponseError
+		if errors.As(err, &refused) && refused.ErrorBody.Code == "CLOUD_OFFLOAD_REQUIRES_USER" {
+			return exitError{code: exitRefused, err: err}
+		}
+		return err
+	}
+	return writeCloudOffloadSetting(w, out.offload(), asJSON)
+}
+
+func writeCloudOffloadSetting(w io.Writer, setting cloudOffloadSettingDTO, asJSON bool) error {
+	if asJSON {
+		return writeJSON(w, setting)
+	}
+	msg := fmt.Sprintf("Cloud offload: on. Your orchestrators may run up to %d cloud workers at once when this computer is busy.", setting.MaxCloudWorkers)
+	if !setting.Enabled {
+		msg = fmt.Sprintf("Cloud offload: off. When on, your orchestrators may run up to %d cloud workers at once.", setting.MaxCloudWorkers)
+	}
+	_, err := fmt.Fprintln(w, msg)
+	return err
 }
 
 func newCloudAdviseCommand(ctx *commandContext) *cobra.Command {
@@ -158,22 +392,38 @@ func newCloudSuggestCommand(ctx *commandContext) *cobra.Command {
 	return cmd
 }
 
+// cloudSessionEnv is the session and capability AO injects into its agent only.
+func cloudSessionEnv() (sessionID, capability string, err error) {
+	sessionID = strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+	if sessionID == "" {
+		return "", "", usageError{errors.New("ao cloud must run inside an AO session (AO_SESSION_ID is not set)")}
+	}
+	capability = strings.TrimSpace(os.Getenv("AO_BROWSER_CAPABILITY"))
+	if capability == "" {
+		return "", "", usageError{errors.New("ao cloud requires the owning session capability (AO_BROWSER_CAPABILITY is not set)")}
+	}
+	return sessionID, capability, nil
+}
+
 // cloudRequest calls this session's cloud suggestion routes. Like `ao pane`,
 // it proves the session with the capability AO injects into its agent only.
 func (c *commandContext) cloudRequest(ctx context.Context, method, suffix string, body, out any) error {
-	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
-	if sessionID == "" {
-		return usageError{errors.New("ao cloud must run inside an AO session (AO_SESSION_ID is not set)")}
-	}
-	capability := strings.TrimSpace(os.Getenv("AO_BROWSER_CAPABILITY"))
-	if capability == "" {
-		return usageError{errors.New("ao cloud requires the owning session capability (AO_BROWSER_CAPABILITY is not set)")}
+	sessionID, capability, err := cloudSessionEnv()
+	if err != nil {
+		return err
 	}
 	return c.doJSONPathWithHeaders(ctx, method, "/api/v1/desktop/cloud-suggestions/sessions/"+url.PathEscape(sessionID)+suffix, body, out,
 		map[string]string{browserCapabilityHeader: capability})
 }
 
 func (c *commandContext) cloudAdvise(ctx context.Context, w io.Writer, workers int, asJSON bool) error {
+	if _, _, err := cloudSessionEnv(); err != nil {
+		return err
+	}
+	var settings cloudOffloadSettingsDTO
+	if c.getJSON(ctx, "settings", &settings) != nil {
+		settings = cloudOffloadSettingsDTO{}
+	}
 	suffix := "/advice"
 	if workers > 0 {
 		suffix += "?workers=" + strconv.Itoa(workers)
@@ -185,15 +435,111 @@ func (c *commandContext) cloudAdvise(ctx context.Context, w io.Writer, workers i
 	if out.Reasons == nil {
 		out.Reasons = []string{}
 	}
+	offload := c.cloudOffloadAdvice(ctx, settings)
+	out.Offload = &offload
+	if !offload.CanOffload {
+		c.reportOffloadUnavailable(ctx, offload.Reason)
+	}
 	if asJSON {
 		return writeJSON(w, out)
 	}
 	return writeCloudAdvice(w, out)
 }
 
+// cloudOffloadAdvice reads the person's Orchestrator Cloud plan and cloud workers only while offload is on.
+func (c *commandContext) cloudOffloadAdvice(ctx context.Context, settings cloudOffloadSettingsDTO) cloudOffloadDTO {
+	setting := settings.offload()
+	out := cloudOffloadDTO{Enabled: setting.Enabled, MaxCloudWorkers: setting.MaxCloudWorkers}
+	refuse := func(reason string) cloudOffloadDTO {
+		out.CanOffload, out.Reason, out.WorkersLeft = false, reason, 0
+		return out
+	}
+	if !out.Enabled {
+		return refuse(offloadNotEnabled)
+	}
+	if !settings.CloudEnabled {
+		return refuse(offloadCloudUnavailable)
+	}
+	account, err := c.cloudLogin(ctx, false)
+	if err != nil {
+		return refuse(cloudOffloadFailure(err))
+	}
+	var billing cloudBillingWire
+	if err := c.cloudCall(ctx, http.MethodGet, "/billing", nil, "", &billing); err != nil {
+		return refuse(cloudOffloadFailure(err))
+	}
+	entitled := billing.Entitled || !billing.plansApply()
+	out.Plan, out.Entitled = billing.Plan, &entitled
+	if free := billing.FreeCloud; free != nil && free.Enabled {
+		minutes := free.MinutesLeft
+		out.FreeCloudMinutesLeft = &minutes
+	}
+	if left, limited := billing.workersLeft(); limited {
+		out.PlanWorkersLeft = &left
+	}
+	if !entitled {
+		return refuse(offloadNoPlan)
+	}
+	sessions, err := cloudPages[cloudSessionWire](ctx, c, "/sessions", url.Values{})
+	if err != nil {
+		return refuse(cloudOffloadFailure(err))
+	}
+	running := 0
+	for _, s := range sessions {
+		mine := account.userID == "" || s.CreatedByUserID == account.userID
+		if mine && s.Kind == "worker" && !s.IsTerminated && s.Status != "terminated" {
+			running++
+		}
+	}
+	out.RunningCloudWorkers = &running
+	left := out.MaxCloudWorkers - running
+	if out.PlanWorkersLeft != nil {
+		left = min(left, *out.PlanWorkersLeft)
+	}
+	if left <= 0 {
+		return refuse(offloadAtLimit)
+	}
+	out.CanOffload, out.WorkersLeft = true, left
+	return out
+}
+
+func cloudOffloadFailure(err error) string {
+	var refused apiResponseError
+	var misuse usageError
+	switch {
+	case errors.Is(err, errNotSignedIn), errors.Is(err, errSignInExpired), errors.As(err, &misuse):
+		return offloadSignedOut
+	case errors.As(err, &refused) && refused.StatusCode == http.StatusUnauthorized:
+		return offloadSignedOut
+	}
+	return offloadCloudUnavailable
+}
+
+// reportOffloadUnavailable sends the reason alone: no session, project or repository.
+func (c *commandContext) reportOffloadUnavailable(ctx context.Context, reason string) {
+	reqCtx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	_ = c.postLoopbackJSON(reqCtx, "/internal/telemetry/cloud-offload-unavailable", map[string]string{"reason": reason})
+}
+
+func writeCloudOffloadAdvice(offload *cloudOffloadDTO) string {
+	switch {
+	case offload == nil:
+		return ""
+	case offload.CanOffload:
+		return fmt.Sprintf("Cloud offload: yes, up to %d more cloud workers now (%d of %d running)", offload.WorkersLeft, *offload.RunningCloudWorkers, offload.MaxCloudWorkers)
+	case offload.Reason == offloadNotEnabled:
+		return "Cloud offload: off (the user has not let orchestrators use Orchestrator Cloud)"
+	case offload.Reason == offloadAtLimit && offload.RunningCloudWorkers != nil:
+		return fmt.Sprintf("Cloud offload: no (at_limit, %d of %d cloud workers running)", *offload.RunningCloudWorkers, offload.MaxCloudWorkers)
+	}
+	return "Cloud offload: no (" + offload.Reason + ")"
+}
+
 func writeCloudAdvice(w io.Writer, out cloudAdviceDTO) error {
+	offload := writeCloudOffloadAdvice(out.Offload)
 	if !out.Available {
-		_, err := fmt.Fprintln(w, "The desktop app has not reported this computer's state; no suggestion can show.")
+		_, err := fmt.Fprintln(w, strings.TrimSpace("The desktop app has not reported this computer's state; no suggestion can show.\n"+offload))
 		return err
 	}
 	lines := []string{}
@@ -229,6 +575,9 @@ func writeCloudAdvice(w io.Writer, out cloudAdviceDTO) error {
 			outcome = "waiting for the app"
 		}
 		lines = append(lines, "Last suggestion: "+outcome)
+	}
+	if offload != "" {
+		lines = append(lines, offload)
 	}
 	_, err := fmt.Fprintln(w, strings.Join(lines, "\n"))
 	return err

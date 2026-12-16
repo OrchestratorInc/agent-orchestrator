@@ -105,7 +105,7 @@ func (m *Manager) orchestratorV2Prompt(ctx context.Context, cfg *systemPromptCon
 		// V1 keeps the objective in its prompt and a live OBJECTIVE.md, as on main.
 		setObjective(cfg, project, m.writeObjectiveFile(project))
 		if sessionID != "" {
-			m.noteOrchestratorPrompt(sessionID, orchestratorPromptKey(domain.OrchestratorModeV1, nil))
+			m.noteOrchestratorPrompt(sessionID, withCloudOffloadKey(orchestratorPromptKey(domain.OrchestratorModeV1, nil), cfg.CloudOffload))
 		}
 		return nil
 	}
@@ -122,9 +122,16 @@ func (m *Manager) orchestratorV2Prompt(ctx context.Context, cfg *systemPromptCon
 		cfg.Project.Name = identity.Name
 	}
 	if sessionID != "" {
-		m.noteOrchestratorPrompt(sessionID, orchestratorPromptKey(mode, identity))
+		m.noteOrchestratorPrompt(sessionID, withCloudOffloadKey(orchestratorPromptKey(mode, identity), cfg.CloudOffload))
 	}
 	return nil
+}
+
+func withCloudOffloadKey(key string, cloudOffload bool) string {
+	if cloudOffload {
+		return key + "+cloud-offload"
+	}
+	return key
 }
 
 func orchestratorPromptKey(mode domain.OrchestratorMode, identity []byte) string {
@@ -146,8 +153,9 @@ func (m *Manager) noteOrchestratorPrompt(id domain.SessionID, key string) {
 
 func (m *Manager) currentOrchestratorPromptKey(ctx context.Context, projectID domain.ProjectID) (string, error) {
 	mode := m.orchestratorMode(ctx)
+	cloudOffload := m.cloudOffloadEnabled(ctx)
 	if mode != domain.OrchestratorModeV2 {
-		return orchestratorPromptKey(mode, nil), nil
+		return withCloudOffloadKey(orchestratorPromptKey(mode, nil), cloudOffload), nil
 	}
 	project, err := m.loadProject(ctx, projectID)
 	if err != nil {
@@ -158,7 +166,7 @@ func (m *Manager) currentOrchestratorPromptKey(ctx context.Context, projectID do
 		return "", err
 	}
 	m.writeIdentityFile(project.ID, identity)
-	return orchestratorPromptKey(mode, identity), nil
+	return withCloudOffloadKey(orchestratorPromptKey(mode, identity), cloudOffload), nil
 }
 
 // RefreshOrchestratorPrompts restarts stale live orchestrator chats of a project, or of all when projectID is "", once each is idle.

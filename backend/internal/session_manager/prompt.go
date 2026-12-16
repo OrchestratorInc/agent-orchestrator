@@ -55,6 +55,8 @@ type systemPromptConfig struct {
 	// Objective is a V1 orchestrator's objective; ObjectiveFile is where its current text lives.
 	Objective     string
 	ObjectiveFile string
+	// CloudOffload lets the orchestrator start cloud workers itself (the person's cloud offload setting).
+	CloudOffload bool
 	// TimeZone is the user's IANA zone name; empty omits the section.
 	TimeZone           string
 	AdditionalSections []string
@@ -112,7 +114,9 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 	switch cfg.Role {
 	case sessionPromptRoleOrchestrator:
 		if cfg.V2 {
-			sections = append(sections, orchestratorV2SystemPrompt(cfg.Project), identityPrompt(cfg.Identity, cfg.IdentityFile))
+			scope := orchestratorV2Scope(cfg.Project)
+			scope.cloudOffload = cfg.CloudOffload
+			sections = append(sections, orchestratorPromptText(scope), identityPrompt(cfg.Identity, cfg.IdentityFile))
 			if rules := strings.TrimSpace(cfg.OrchestratorRules); rules != "" {
 				sections = append(sections, "## Your Rules\n"+rules)
 			}
@@ -121,7 +125,9 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 			}
 			break
 		}
-		sections = append(sections, orchestratorSystemPrompt(cfg.Project))
+		scope := projectOrchestratorScope(cfg.Project)
+		scope.cloudOffload = cfg.CloudOffload
+		sections = append(sections, orchestratorPromptText(scope))
 		if rules := strings.TrimSpace(cfg.OrchestratorRules); rules != "" {
 			sections = append(sections, "## Project-Specific Orchestrator Rules\n"+rules)
 		}
@@ -299,6 +305,26 @@ type orchestratorScope struct {
 	noProjectLinks bool
 	// workersStopThemselves drops asking a finished worker to stop its monitors: V2 workers stop them on their own.
 	workersStopThemselves bool
+	// cloudOffload: the person lets the orchestrator start cloud workers itself.
+	cloudOffload bool
+}
+
+// orchestratorCloudOffloadSection replaces the Orchestrator Cloud section while offload is on; advise supplies plan numbers.
+func orchestratorCloudOffloadSection(sessionsOwner string) string {
+	return `## Orchestrator Cloud
+
+The human lets you run workers in Orchestrator Cloud yourself when this computer is busy.
+
+- Before you start several workers at once, or one long or test-heavy task, run ` + "`ao cloud advise --json --workers <N>`" + ` (` + "`--workers 0`" + ` for one long task). It reports this computer's memory, power and running sessions, and an ` + "`offload`" + ` block: ` + "`canOffload`" + `, a ` + "`reason`" + ` when it is false, and ` + "`workersLeft`" + `, how many more cloud workers you may start now within the human's limit and plan.
+- Offload a task only while ` + "`canOffload`" + ` is true, and only when advise says this computer is strained (` + "`signals.strained`" + `) or the task is long or test-heavy. Keep quick tasks local. Never start more cloud workers than ` + "`workersLeft`" + `, and run advise again before each further offload.
+- To offload, find the Orchestrator Cloud project for the same repository: list them with ` + "`ao project ls --host cloud`" + ` and check one's repository with ` + "`ao project get <cloud-project-id> --host cloud`" + `. Then start one worker there with ` + "`ao task start \"<clear worker task>\" --worker --host cloud --project <cloud-project-id> --wait`" + `.
+- A cloud worker starts from the repository's remote, not from this computer. If the task depends on local commits that are not pushed, have a local worker push them to a branch first, and tell the cloud worker in its task to start from that branch.
+- Track cloud workers with ` + "`ao session ls --host cloud`" + `, ` + "`ao session get <session-id> --host cloud`" + ` (its state and PRs) and ` + "`ao session history <session-id> --host cloud`" + ` (its conversation). Read its result or PR. When its work is done, end it with ` + "`ao session kill <session-id> --host cloud`" + ` so it stops counting against the human's limit and plan.
+- If the cloud refuses (` + "`canOffload`" + ` is false, no Cloud project matches this repository, or the start fails, for example for no plan, a limit reached or a sign-in), run the task locally instead and tell the human in one line why.
+- Tell the human about each offload in one line: what you moved to Orchestrator Cloud and why.
+- Do not run ` + "`ao cloud suggest`" + ` for work you offload yourself, and never change the cloud offload setting: it is the human's choice. A worker the human moves to Orchestrator Cloud continues there and leaves ` + sessionsOwner + ` local sessions.
+
+`
 }
 
 func projectOrchestratorScope(project promptProject) orchestratorScope {
@@ -440,7 +466,9 @@ Your job is to coordinate work, not to perform implementation. `)
 7. Summarize status and blockers for the human.
 
 `)
-	if s.cloud {
+	if s.cloud && s.cloudOffload {
+		b.WriteString(orchestratorCloudOffloadSection(s.sessionsOwner))
+	} else if s.cloud {
 		b.WriteString(`## Orchestrator Cloud
 
 - Before you start several workers at once, or one long task, run ` + "`ao cloud advise --json --workers <N>`" + ` (` + "`--workers 0`" + ` for one long task). It reports this computer's memory, power and running sessions, and whether a suggestion would show.

@@ -5141,6 +5141,8 @@ type SettingsResponse struct {
 	ArchiveOnMerge bool `json:"archiveOnMerge" description:"A worker session is archived once all its pull requests merge. Off keeps sessions open after merge. Applies to open and future worker sessions."`
 	// SessionRetentionDays is how long an archived session is kept.
 	SessionRetentionDays int `json:"sessionRetentionDays" description:"Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it."`
+	// CloudOffload is whether orchestrators may start cloud workers themselves.
+	CloudOffload CloudOffloadSettings `json:"cloudOffload"`
 	// CloudEnabled reports whether the cloud offering is available: on for
 	// everyone unless AO_CLOUD_OFFERING switches it off, given a configured
 	// control plane.
@@ -5183,6 +5185,19 @@ type UpdateSessionRetentionRequest struct {
 // UpdateComputerUseRequest flips whether new chat sessions get the computer-use tools.
 type UpdateComputerUseRequest struct {
 	Enabled *bool `json:"enabled"`
+}
+
+// CloudOffloadSettings is "Let my orchestrators use Orchestrator Cloud when this computer is busy".
+type CloudOffloadSettings struct {
+	Enabled         bool `json:"enabled" description:"Orchestrators may start worker sessions in Orchestrator Cloud themselves when this computer is busy, within the person's plan. Off by default."`
+	MaxCloudWorkers int  `json:"maxCloudWorkers" minimum:"1" maximum:"10" description:"The most cloud worker sessions the person's orchestrators may run at once."`
+}
+
+// UpdateCloudOffloadRequest changes the cloud offload setting; an absent field keeps its value.
+type UpdateCloudOffloadRequest struct {
+	Enabled         *bool  `json:"enabled,omitempty" description:"Turn offload on or off. Only the person may turn it on: a request from an agent session is refused."`
+	MaxCloudWorkers *int   `json:"maxCloudWorkers,omitempty" minimum:"1" maximum:"10" description:"The cloud worker limit. Only the person may raise it: a request from an agent session may only lower it."`
+	Source          string `json:"source,omitempty" enum:"app,cli" description:"Where the change was made, reported in telemetry."`
 }
 
 // UpdateArchiveOnMergeRequest turns archive on merge on or off.

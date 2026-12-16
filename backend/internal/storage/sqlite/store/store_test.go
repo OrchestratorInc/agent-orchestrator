@@ -2927,6 +2927,26 @@ func TestAppSettingsErrorsCarryOriginStack(t *testing.T) {
 	errorstest.RequireOriginStack(t, err, "storage/sqlite/store")
 }
 
+func TestCloudOffloadStartsOffWithALimitOfTwo(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	got, err := s.GetAppSettings(ctx)
+	if err != nil || got.CloudOffload || got.CloudOffloadMaxWorkers != 2 {
+		t.Fatalf("fresh settings: offload=%v max=%d err=%v, want off with a limit of 2", got.CloudOffload, got.CloudOffloadMaxWorkers, err)
+	}
+	if err := s.SetCloudOffload(ctx, true, 5, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetAppSettings(ctx); err != nil || !got.CloudOffload || got.CloudOffloadMaxWorkers != 5 {
+		t.Fatalf("after saving: offload=%v max=%d err=%v", got.CloudOffload, got.CloudOffloadMaxWorkers, err)
+	}
+	for _, limit := range []int{0, 11} {
+		if err := s.SetCloudOffload(ctx, true, limit, time.Now()); err == nil {
+			t.Fatalf("limit %d was saved", limit)
+		}
+	}
+}
+
 func TestSessionOwnerSkipsTaskPreparationRows(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

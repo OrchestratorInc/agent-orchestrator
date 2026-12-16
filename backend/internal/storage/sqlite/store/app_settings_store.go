@@ -51,7 +51,10 @@ type AppSettings struct {
 	AccountHandoff       bool
 	// ArchiveOnMerge archives a worker session once all its pull requests merge.
 	ArchiveOnMerge bool
-	UpdatedAt      time.Time
+	// CloudOffload lets orchestrators start up to CloudOffloadMaxWorkers cloud workers themselves.
+	CloudOffload           bool
+	CloudOffloadMaxWorkers int
+	UpdatedAt              time.Time
 }
 
 // GetAppSettings reads the preference row.
@@ -68,19 +71,21 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		HarnessDefaults: defaults,
 		// Normalized on read: a value written by a build that knows a mode this
 		// one does not must still resolve to something dispatchable.
-		DefaultSessionMode:   domain.NormalizeSessionMode(row.DefaultSessionMode),
-		VersionRefresh:       row.VersionRefresh,
-		ComputerUse:          row.ComputerUse,
-		ClaudeInChrome:       domain.ClaudeInChromeMode(row.ClaudeInChrome),
-		CommitAttribution:    row.CommitAttribution,
-		SkillSharing:         row.SkillSharing,
-		Canvas:               row.Canvas,
-		BotsExperience:       row.BotsExperience,
-		OrchestratorMode:     domain.OrchestratorMode(row.OrchestratorMode).WithDefault(),
-		SessionRetentionDays: int(row.SessionRetentionDays),
-		AccountHandoff:       row.AccountHandoff,
-		ArchiveOnMerge:       row.ArchiveOnMerge,
-		UpdatedAt:            row.UpdatedAt,
+		DefaultSessionMode:     domain.NormalizeSessionMode(row.DefaultSessionMode),
+		VersionRefresh:         row.VersionRefresh,
+		ComputerUse:            row.ComputerUse,
+		ClaudeInChrome:         domain.ClaudeInChromeMode(row.ClaudeInChrome),
+		CommitAttribution:      row.CommitAttribution,
+		SkillSharing:           row.SkillSharing,
+		Canvas:                 row.Canvas,
+		BotsExperience:         row.BotsExperience,
+		OrchestratorMode:       domain.OrchestratorMode(row.OrchestratorMode).WithDefault(),
+		SessionRetentionDays:   int(row.SessionRetentionDays),
+		AccountHandoff:         row.AccountHandoff,
+		ArchiveOnMerge:         row.ArchiveOnMerge,
+		CloudOffload:           row.CloudOffload,
+		CloudOffloadMaxWorkers: int(row.CloudOffloadMaxWorkers),
+		UpdatedAt:              row.UpdatedAt,
 	}, nil
 }
 
@@ -164,6 +169,20 @@ func (s *Store) SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Ti
 		UpdatedAt:      now,
 	}); err != nil {
 		return errors.Errorf("set archive on merge: %w", err)
+	}
+	return nil
+}
+
+// SetCloudOffload persists whether orchestrators may use Orchestrator Cloud, and their cloud worker limit.
+func (s *Store) SetCloudOffload(ctx context.Context, enabled bool, maxWorkers int, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetCloudOffload(ctx, gen.SetCloudOffloadParams{
+		CloudOffload:           enabled,
+		CloudOffloadMaxWorkers: int64(maxWorkers),
+		UpdatedAt:              now,
+	}); err != nil {
+		return errors.Errorf("set cloud offload: %w", err)
 	}
 	return nil
 }

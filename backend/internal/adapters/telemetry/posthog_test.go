@@ -832,3 +832,24 @@ func TestOfficialBuildStampAndReleaseChannels(t *testing.T) {
 		}
 	}
 }
+
+func TestCloudOffloadEventsExportOnlyTheirClosedFields(t *testing.T) {
+	invoked := sanitizeRemotePayload("ao.cli.invoked", map[string]any{
+		"command": "offload", "command_path": "ao cloud offload on", "actor_type": "user", "caller": "none", "host": "cloud",
+	})
+	if invoked["host"] != "cloud" || invoked["command_path"] != "ao cloud offload on" {
+		t.Fatalf("ao.cli.invoked = %#v, want host and the plain command path", invoked)
+	}
+	changed := sanitizeRemotePayload("ao.orchestrators.cloud_offload_changed", map[string]any{
+		"enabled": true, "max_cloud_workers": 3, "source": "cli", "session_id": "ao-1", "org_id": "org_x",
+	})
+	if len(changed) != 3 || changed["enabled"] != true || changed["max_cloud_workers"] != int64(3) || changed["source"] != "cli" {
+		t.Fatalf("cloud_offload_changed = %#v", changed)
+	}
+	unavailable := sanitizeRemotePayload("ao.orchestrators.cloud_offload_unavailable", map[string]any{
+		"reason": "at_limit", "repo": "acme/web", "session_id": "ao-1",
+	})
+	if len(unavailable) != 1 || unavailable["reason"] != "at_limit" {
+		t.Fatalf("cloud_offload_unavailable = %#v, want the reason alone", unavailable)
+	}
+}

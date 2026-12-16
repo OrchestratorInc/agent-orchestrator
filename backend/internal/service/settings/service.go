@@ -78,8 +78,54 @@ type Snapshot struct {
 	// ArchiveOnMerge archives a worker session once all its pull requests
 	// merge (Settings, General). On by default; off keeps sessions open.
 	ArchiveOnMerge bool
-	UpdatedAt      time.Time
+	// CloudOffload lets orchestrators start cloud workers themselves. Off by default.
+	CloudOffload CloudOffload
+	UpdatedAt    time.Time
 }
+
+// CloudOffload is whether orchestrators may use Orchestrator Cloud, and their cloud worker limit.
+type CloudOffload struct {
+	Enabled    bool
+	MaxWorkers int
+}
+
+const (
+	// DefaultCloudOffloadMaxWorkers is the cloud worker limit a new install starts with.
+	DefaultCloudOffloadMaxWorkers = 2
+	// MaxCloudOffloadWorkers bounds the limit a person may choose.
+	MaxCloudOffloadWorkers = 10
+)
+
+// Where a cloud offload change was made, reported in telemetry.
+const (
+	CloudOffloadSourceApp   = "app"
+	CloudOffloadSourceCLI   = "cli"
+	CloudOffloadSourceOther = "other"
+)
+
+// CloudOffloadChange changes the setting; a nil field keeps its value.
+type CloudOffloadChange struct {
+	Enabled    *bool
+	MaxWorkers *int
+	// FromAgent may only turn offload off or lower the limit.
+	FromAgent bool
+	Source    string
+}
+
+// CloudOffloadStore persists the cloud offload setting.
+type CloudOffloadStore interface {
+	SetCloudOffload(ctx context.Context, enabled bool, maxWorkers int, now time.Time) error
+}
+
+var (
+	// ErrCloudOffloadUnsupported reports a store that cannot save the setting.
+	ErrCloudOffloadUnsupported = errors.New("cloud offload setting is not supported by this store")
+	errCloudOffloadNeedsUser   = apierr.Forbidden("CLOUD_OFFLOAD_REQUIRES_USER",
+		"Only you can turn on Orchestrator Cloud for your orchestrators or raise their cloud worker limit: use Settings in the app, or run ao cloud offload in your own terminal. An agent may only turn it off or lower the limit.")
+	errCloudOffloadMaxInvalid = apierr.Invalid("CLOUD_OFFLOAD_MAX_INVALID",
+		fmt.Sprintf("maxCloudWorkers must be between 1 and %d", MaxCloudOffloadWorkers), nil)
+	errCloudOffloadEmpty = apierr.Invalid("CLOUD_OFFLOAD_INVALID", "pass enabled, maxCloudWorkers or both", nil)
+)
 
 // Offering reports which AO offerings this daemon exposes to clients. It is
 // resolved once at boot from daemon config: offering gates are a deployment
@@ -148,6 +194,9 @@ type Service struct {
 	claudeInChromeGen uint64
 	claudeInChrome    *domain.ClaudeInChromeMode
 	modeChanged       atomic.Pointer[func(context.Context, domain.OrchestratorMode)]
+	// cloudOffloadMu makes a cloud offload change's read, check and write one step.
+	cloudOffloadMu      sync.Mutex
+	cloudOffloadChanged atomic.Pointer[func(context.Context, CloudOffload, string)]
 }
 
 // SetOrchestratorModeChanged supplies what runs after the mode is saved.
@@ -309,6 +358,67 @@ func (s *Service) SetArchiveOnMerge(ctx context.Context, enabled bool) (Snapshot
 	}
 	if turnedOn := s.archiveOnMergeTurnedOn.Load(); enabled && turnedOn != nil && *turnedOn != nil {
 		(*turnedOn)()
+	}
+	return s.Get(ctx)
+}
+
+// CloudOffload reports the cloud offload setting; a read failure counts as off.
+func (s *Service) CloudOffload(ctx context.Context) CloudOffload {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return CloudOffload{MaxWorkers: DefaultCloudOffloadMaxWorkers}
+	}
+	return snapshot.CloudOffload
+}
+
+// CloudOffloadEnabled reports whether orchestrators may offload to the cloud.
+func (s *Service) CloudOffloadEnabled(ctx context.Context) bool {
+	return s.CloudOffload(ctx).Enabled
+}
+
+// SetCloudOffloadObserver supplies what runs after a cloud offload change is saved.
+func (s *Service) SetCloudOffloadObserver(changed func(ctx context.Context, value CloudOffload, source string)) {
+	s.cloudOffloadChanged.Store(&changed)
+}
+
+// SetCloudOffload changes the cloud offload setting; only the person may turn it on or raise the limit.
+func (s *Service) SetCloudOffload(ctx context.Context, change CloudOffloadChange) (Snapshot, error) {
+	if change.Enabled == nil && change.MaxWorkers == nil {
+		return Snapshot{}, errCloudOffloadEmpty
+	}
+	if change.MaxWorkers != nil && (*change.MaxWorkers < 1 || *change.MaxWorkers > MaxCloudOffloadWorkers) {
+		return Snapshot{}, errCloudOffloadMaxInvalid
+	}
+	store, ok := s.store.(CloudOffloadStore)
+	if !ok {
+		return Snapshot{}, ErrCloudOffloadUnsupported
+	}
+	s.cloudOffloadMu.Lock()
+	defer s.cloudOffloadMu.Unlock()
+	current, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	next := current.CloudOffload
+	if change.Enabled != nil {
+		next.Enabled = *change.Enabled
+	}
+	if change.MaxWorkers != nil {
+		next.MaxWorkers = *change.MaxWorkers
+	}
+	if next == current.CloudOffload {
+		return s.Get(ctx)
+	}
+	turnsOn := next.Enabled && !current.CloudOffload.Enabled
+	raises := next.MaxWorkers > current.CloudOffload.MaxWorkers
+	if change.FromAgent && (turnsOn || raises) {
+		return Snapshot{}, errCloudOffloadNeedsUser
+	}
+	if err := store.SetCloudOffload(ctx, next.Enabled, next.MaxWorkers, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	if changed := s.cloudOffloadChanged.Load(); changed != nil && *changed != nil {
+		(*changed)(ctx, next, change.Source)
 	}
 	return s.Get(ctx)
 }

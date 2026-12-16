@@ -2,10 +2,15 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -217,5 +222,289 @@ func TestCloudSuggestSurfacesDaemonErrors(t *testing.T) {
 	}
 	if !strings.Contains(err.Error()+errOut, "capability") {
 		t.Fatalf("error = %v, stderr = %s", err, errOut)
+	}
+}
+
+type offloadDaemon struct {
+	mu          sync.Mutex
+	settings    string
+	patches     []string
+	callers     []string
+	reasons     []string
+	invoked     []map[string]string
+	patchStatus int
+	patchBody   string
+}
+
+// newOffloadDaemon fakes the daemon routes the offload commands use; it answers advice with cloudAdviceBody.
+func newOffloadDaemon(t *testing.T, settings string) *offloadDaemon {
+	t.Helper()
+	d := &offloadDaemon{settings: settings}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		switch {
+		case r.URL.Path == "/internal/telemetry/cloud-offload-unavailable":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			d.reasons = append(d.reasons, body["reason"])
+			w.WriteHeader(http.StatusAccepted)
+		case r.URL.Path == "/internal/telemetry/cli-invoked":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			d.invoked = append(d.invoked, body)
+			w.WriteHeader(http.StatusAccepted)
+		case strings.HasPrefix(r.URL.Path, "/internal/"):
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/settings":
+			_, _ = io.WriteString(w, d.settings)
+		case r.Method == http.MethodPatch && r.URL.Path == "/api/v1/settings/cloud-offload":
+			body, _ := io.ReadAll(r.Body)
+			d.patches = append(d.patches, string(body))
+			d.callers = append(d.callers, r.Header.Get("X-AO-Caller-Session"))
+			if d.patchStatus != 0 {
+				w.WriteHeader(d.patchStatus)
+				_, _ = io.WriteString(w, d.patchBody)
+				return
+			}
+			_, _ = io.WriteString(w, d.settings)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/advice"):
+			_, _ = io.WriteString(w, cloudAdviceBody)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, testConfig{runFile: os.Getenv("AO_RUN_FILE")}, srv)
+	return d
+}
+
+func offloadSettings(cloudEnabled, enabled bool, maxWorkers int) string {
+	return fmt.Sprintf(`{"cloudEnabled":%v,"cloudOffload":{"enabled":%v,"maxCloudWorkers":%d}}`, cloudEnabled, enabled, maxWorkers)
+}
+
+func runOffload(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
+	return out, err
+}
+
+// Turning offload on or raising the limit spends the person's plan, so an
+// agent session may only turn it off or lower the limit.
+func TestCloudOffloadInsideAnAgentSessionMayOnlyTurnItOffOrLower(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		settings string
+		args     []string
+		refused  bool
+	}{
+		{"turn on", offloadSettings(true, false, 2), []string{"on"}, true},
+		{"raise the limit", offloadSettings(true, true, 2), []string{"on", "--max", "3"}, true},
+		{"turn off", offloadSettings(true, true, 2), []string{"off"}, false},
+		{"lower the limit", offloadSettings(true, true, 2), []string{"on", "--max", "1"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setConfigEnv(t)
+			t.Setenv("AO_SESSION_ID", "aa-orchestrator")
+			t.Setenv("AO_SHELL_TERMINAL", "")
+			d := newOffloadDaemon(t, tc.settings)
+			_, err := runOffload(t, append([]string{"cloud", "offload"}, tc.args...)...)
+			if tc.refused {
+				if ExitCode(err) != exitRefused || !strings.Contains(err.Error(), "only the user") || len(d.patches) != 0 {
+					t.Fatalf("exit=%d err=%v patches=%v, want a refusal that sends nothing", ExitCode(err), err, d.patches)
+				}
+				return
+			}
+			if err != nil || len(d.patches) != 1 || d.callers[0] != "aa-orchestrator" {
+				t.Fatalf("err=%v patches=%v callers=%v, want one change sent as the session", err, d.patches, d.callers)
+			}
+		})
+	}
+}
+
+func TestCloudOffloadFromThePersonsTerminalSendsTheChange(t *testing.T) {
+	for _, env := range []map[string]string{
+		{"AO_SESSION_ID": "", "AO_SHELL_TERMINAL": ""},
+		{"AO_SESSION_ID": "aa-orchestrator", "AO_SHELL_TERMINAL": "1"},
+	} {
+		setConfigEnv(t)
+		for k, v := range env {
+			t.Setenv(k, v)
+		}
+		d := newOffloadDaemon(t, offloadSettings(true, true, 3))
+		out, err := runOffload(t, "cloud", "offload", "on", "--max", "3")
+		if err != nil || len(d.patches) != 1 || d.callers[0] != "" {
+			t.Fatalf("env=%v err=%v patches=%v callers=%v", env, err, d.patches, d.callers)
+		}
+		var body map[string]any
+		if err := json.Unmarshal([]byte(d.patches[0]), &body); err != nil || body["enabled"] != true || body["maxCloudWorkers"] != float64(3) || body["source"] != "cli" {
+			t.Fatalf("body = %s", d.patches[0])
+		}
+		wantOutput(t, out, "Cloud offload: on", "up to 3 cloud workers")
+	}
+}
+
+func TestCloudOffloadStatusAndMisuse(t *testing.T) {
+	setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "")
+	d := newOffloadDaemon(t, offloadSettings(true, false, 2))
+	out, err := runOffload(t, "cloud", "offload", "status", "--json")
+	if err != nil || !strings.Contains(out, `"enabled": false`) || !strings.Contains(out, `"maxCloudWorkers": 2`) {
+		t.Fatalf("status: err=%v out=%s", err, out)
+	}
+	for _, args := range [][]string{{"on", "--max", "0"}, {"on", "--max", "11"}, {"sideways"}} {
+		if _, err := runOffload(t, append([]string{"cloud", "offload"}, args...)...); ExitCode(err) != 2 {
+			t.Fatalf("%v: exit=%d err=%v, want 2", args, ExitCode(err), err)
+		}
+	}
+	d.patchStatus, d.patchBody = http.StatusForbidden, `{"error":"forbidden","code":"CLOUD_OFFLOAD_REQUIRES_USER","message":"Only you can turn on Orchestrator Cloud"}`
+	if _, err := runOffload(t, "cloud", "offload", "on"); ExitCode(err) != exitRefused {
+		t.Fatalf("daemon refusal: exit=%d err=%v, want %d", ExitCode(err), err, exitRefused)
+	}
+	if len(d.patches) != 1 {
+		t.Fatalf("patches = %v, want only the refused one", d.patches)
+	}
+}
+
+// adviseOffload runs ao cloud advise inside an orchestrator session against a cloud fake.
+func adviseOffload(t *testing.T, f *cloudFake, settings string) (cloudOffloadDTO, *offloadDaemon) {
+	t.Helper()
+	setCloudSessionEnv(t)
+	d := newOffloadDaemon(t, settings)
+	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "cloud", "advise", "--json", "--workers", "2")
+	if err != nil {
+		t.Fatalf("advise: %v\n%s", err, errOut)
+	}
+	var advice cloudAdviceDTO
+	if err := json.Unmarshal([]byte(out), &advice); err != nil || advice.Offload == nil {
+		t.Fatalf("advise output: %v\n%s", err, out)
+	}
+	return *advice.Offload, d
+}
+
+func offloadCloud(t *testing.T, billing string) *cloudFake {
+	t.Helper()
+	f := newCloudFake(t)
+	f.me = `{"user":{"id":"u-me"},"organizations":[{"id":"org_team","offering":{"kind":"b2b"}}],"activeOrganizationId":"org_team"}`
+	f.extra = func(w http.ResponseWriter, r *http.Request, path string, _ map[string]any) bool {
+		if r.Method != http.MethodGet || path != "/orgs/org_team/billing" {
+			return false
+		}
+		if billing == "" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return true
+		}
+		_, _ = io.WriteString(w, billing)
+		return true
+	}
+	return f
+}
+
+const entitledBilling = `{"enabled":true,"billingMode":"self_serve","exempt":false,"plan":"pro","entitled":true,"features":[],"plans":[],
+"limits":{"plan":"pro","maxActiveSandboxes":10,"maxRunningSandboxes":6,"orchestratorSlots":1,"windowHours":5,"windowSessionHours":10,"weeklySessionHours":40,"manualResetsPerMonth":1},
+"usage":{"windowUsedMinutes":30,"windowLimitMinutes":600,"windowHours":5,"weeklyUsedMinutes":30,"weeklyLimitMinutes":2400,"manualResetsAllowed":1,"manualResetsUsed":0,"activeOrchestrators":1,"activeWorkers":1,"runningOrchestrators":1,"runningWorkers":1}}`
+
+func TestCloudAdviseOffloadBlock(t *testing.T) {
+	mine := func(id string, extra map[string]any) map[string]any {
+		fields := map[string]any{"createdByUserId": "u-me"}
+		for k, v := range extra {
+			fields[k] = v
+		}
+		return cloudSessionJSON(id, "p1", "worker", fields)
+	}
+	for _, tc := range []struct {
+		name       string
+		settings   string
+		billing    string
+		signedOut  bool
+		sessions   map[string]map[string]any
+		wantReason string
+		wantLeft   int
+		wantCloud  bool
+	}{
+		{name: "off", settings: offloadSettings(true, false, 2), billing: entitledBilling, wantReason: offloadNotEnabled},
+		{name: "cloud off on this daemon", settings: offloadSettings(false, true, 2), billing: entitledBilling, wantReason: offloadCloudUnavailable},
+		{name: "signed out", settings: offloadSettings(true, true, 2), billing: entitledBilling, signedOut: true, wantReason: offloadSignedOut},
+		{name: "control plane fails", settings: offloadSettings(true, true, 2), wantReason: offloadCloudUnavailable, wantCloud: true},
+		{name: "no plan", settings: offloadSettings(true, true, 2), billing: `{"enabled":true,"billingMode":"self_serve","exempt":false,"plan":"free","entitled":false,"features":[],"plans":[]}`, wantReason: offloadNoPlan, wantCloud: true},
+		{
+			name: "the person's limit", settings: offloadSettings(true, true, 2), billing: entitledBilling, wantReason: offloadAtLimit, wantCloud: true,
+			sessions: map[string]map[string]any{
+				"w1": mine("w1", nil), "w2": mine("w2", nil),
+				"ended":  mine("ended", map[string]any{"isTerminated": true}),
+				"orch":   cloudSessionJSON("orch", "p1", "orchestrator", map[string]any{"createdByUserId": "u-me"}),
+				"theirs": cloudSessionJSON("theirs", "p1", "worker", map[string]any{"createdByUserId": "u-other"}),
+			},
+		},
+		{
+			name: "the plan's running slots", settings: offloadSettings(true, true, 5), wantReason: offloadAtLimit, wantCloud: true,
+			billing: strings.Replace(entitledBilling, `"runningWorkers":1`, `"runningWorkers":5`, 1),
+		},
+		{
+			name: "the plan's weekly hours", settings: offloadSettings(true, true, 5), wantReason: offloadAtLimit, wantCloud: true,
+			billing: strings.Replace(entitledBilling, `"weeklyUsedMinutes":30`, `"weeklyUsedMinutes":2400`, 1),
+		},
+		{
+			name: "room to offload", settings: offloadSettings(true, true, 3), billing: entitledBilling, wantLeft: 2, wantCloud: true,
+			sessions: map[string]map[string]any{"w1": mine("w1", nil), "theirs": cloudSessionJSON("theirs", "p1", "worker", map[string]any{"createdByUserId": "u-other"})},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := offloadCloud(t, tc.billing)
+			for id, s := range tc.sessions {
+				f.sessions[id] = s
+			}
+			if tc.signedOut {
+				if err := os.Remove(filepath.Join(os.Getenv("AO_DATA_DIR"), "cli-login.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, d := adviseOffload(t, f, tc.settings)
+			if got.Reason != tc.wantReason || got.CanOffload != (tc.wantReason == "") || got.WorkersLeft != tc.wantLeft {
+				t.Fatalf("offload = %+v, want reason %q and %d workers left", got, tc.wantReason, tc.wantLeft)
+			}
+			if (len(f.requests) > 0) != tc.wantCloud {
+				t.Fatalf("cloud requests = %+v, want any: %v", f.requests, tc.wantCloud)
+			}
+			wantReported := []string{tc.wantReason}
+			if tc.wantReason == "" {
+				wantReported = nil
+			}
+			if !slices.Equal(d.reasons, wantReported) {
+				t.Fatalf("reported reasons = %v, want %v", d.reasons, wantReported)
+			}
+		})
+	}
+}
+
+func TestCloudAdviseOffloadCountsOnlyThePersonsLiveWorkers(t *testing.T) {
+	f := offloadCloud(t, entitledBilling)
+	f.sessions["w1"] = cloudSessionJSON("w1", "p1", "worker", map[string]any{"createdByUserId": "u-me"})
+	f.sessions["theirs"] = cloudSessionJSON("theirs", "p1", "worker", map[string]any{"createdByUserId": "u-other"})
+	f.sessions["ended"] = cloudSessionJSON("ended", "p1", "worker", map[string]any{"createdByUserId": "u-me", "status": "terminated"})
+	got, _ := adviseOffload(t, f, offloadSettings(true, true, 4))
+	if got.RunningCloudWorkers == nil || *got.RunningCloudWorkers != 1 || got.PlanWorkersLeft == nil || *got.PlanWorkersLeft != 4 ||
+		got.Plan != "pro" || got.Entitled == nil || !*got.Entitled || got.WorkersLeft != 3 {
+		t.Fatalf("offload = %+v", got)
+	}
+}
+
+func TestCLIInvokedReportsWhereTheCommandRan(t *testing.T) {
+	f := newCloudFake(t)
+	t.Setenv("AO_SESSION_ID", "")
+	d := newOffloadDaemon(t, offloadSettings(true, false, 2))
+	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", nil)
+	_, _, _ = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "kill", "s1", "--host", "cloud")
+	_, _, _ = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "kill", "s1", "--host", "box")
+	if _, err := runOffload(t, "cloud", "offload", "status"); err != nil {
+		t.Fatal(err)
+	}
+	var hosts []string
+	for _, body := range d.invoked {
+		hosts = append(hosts, body["commandPath"]+"="+body["host"])
+	}
+	want := []string{"ao session kill=cloud", "ao session kill=machine", "ao cloud offload status=local"}
+	if !slices.Equal(hosts, want) {
+		t.Fatalf("invocations = %v, want %v", hosts, want)
 	}
 }

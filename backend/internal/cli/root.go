@@ -496,7 +496,19 @@ func (c *commandContext) emitCLIInvoked(ctx context.Context, cmd *cobra.Command)
 		"command":     cmd.Name(),
 		"commandPath": cmd.CommandPath(),
 		"actorType":   cliInvocationActorType(cmd),
+		"host":        c.invocationHost(),
 	})
+}
+
+// invocationHost is where the command runs: this computer, another of the account's machines, or Orchestrator Cloud.
+func (c *commandContext) invocationHost() string {
+	switch {
+	case c.onCloud():
+		return "cloud"
+	case strings.TrimSpace(c.host) != "":
+		return "machine"
+	}
+	return "local"
 }
 
 func cliInvocationActorType(cmd *cobra.Command) string {
