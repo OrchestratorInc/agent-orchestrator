@@ -1803,6 +1803,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		defer sentryobs.RecoverBackground()
 		runRemoteHostAddressPublisher(ctx, bs, cfg.CloudControlPlaneURL, log)
 	}()
+	// Draft, off by default: lets the user's AO Cloud sessions drive this
+	// machine's Chrome over an outbound connection.
+	startChromeRelay(ctx, cfg, chrome, browserService, bs.HostID, bs.ConfigPath, log)
 
 	if usagePipeline != nil {
 		usageDone = usagePipeline.Start(ctx)

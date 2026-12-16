@@ -893,3 +893,22 @@ func TestLoadTerminateOnPRMerge(t *testing.T) {
 		})
 	}
 }
+
+// The Chrome relay is a draft: off unless the user turns it on.
+func TestLoadCloudChromeRelayToggle(t *testing.T) {
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.CloudChromeRelay {
+		t.Fatal("CloudChromeRelay = true by default, want off")
+	}
+	t.Setenv("AO_CLOUD_CHROME_RELAY", "on")
+	if cfg, err = Load(); err != nil || !cfg.CloudChromeRelay {
+		t.Fatalf("AO_CLOUD_CHROME_RELAY=on: CloudChromeRelay = %v, err %v", cfg.CloudChromeRelay, err)
+	}
+	t.Setenv("AO_CLOUD_CHROME_RELAY", "sometimes")
+	if _, err := Load(); err == nil {
+		t.Fatal("AO_CLOUD_CHROME_RELAY=sometimes: want an error")
+	}
+}

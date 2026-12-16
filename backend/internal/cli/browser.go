@@ -714,6 +714,7 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 
 	cmd.AddCommand(newBrowserTargetCommand(ctx, &jsonOutput))
 	cmd.AddCommand(newBrowserChromeCommand(ctx, &jsonOutput))
+	cmd.AddCommand(newBrowserRelayCommand(&jsonOutput))
 	cmd.AddCommand(newBrowserBatchCommand(ctx, &jsonOutput))
 
 	for _, action := range []string{"console", "errors"} {
@@ -760,6 +761,9 @@ func currentBrowserIdentity() (string, string, error) {
 }
 
 func (c *commandContext) browserStatus(ctx context.Context) (browserStatusDTO, error) {
+	if status, handled, err := relayBrowserStatus(ctx); handled {
+		return status, err
+	}
 	sessionID, capability, err := currentBrowserIdentity()
 	if err != nil {
 		return browserStatusDTO{}, err
@@ -803,6 +807,9 @@ func browserProfileLine(profile browserProfileDTO) string {
 }
 
 func (c *commandContext) browserAction(ctx context.Context, action string, args map[string]any) (browserCommandResponseDTO, error) {
+	if resp, handled, err := c.relayBrowserAction(ctx, action, args); handled {
+		return resp, err
+	}
 	sessionID, capability, err := currentBrowserIdentity()
 	if err != nil {
 		return browserCommandResponseDTO{}, err
