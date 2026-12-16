@@ -4,7 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
+import { apiClient } from "../../lib/api-client";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
+import { CloudOffloadSettingRows } from "../cloud-suggestions/CloudOffloadSettingRows";
 import { DefaultCloudSandboxRow, DefaultCloudSandboxSection } from "./DefaultCloudSandboxRow";
 
 const mocks = vi.hoisted(() => ({
@@ -232,3 +234,44 @@ describe("DefaultCloudSandboxRow", () => {
 	});
 });
 
+
+describe("CloudOffloadSettingRows", () => {
+	const settingsWith = (cloudOffload?: { enabled: boolean; maxCloudWorkers: number }) => ({ defaultSessionMode: "chat", chatHarnesses: [], cloudOffload });
+	let patch: ReturnType<typeof vi.fn>;
+
+	function renderOffload(cloudOffload?: { enabled: boolean; maxCloudWorkers: number }) {
+		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: settingsWith(cloudOffload), error: undefined, response: new Response() } as never);
+		patch = vi.fn().mockResolvedValue({ data: settingsWith(cloudOffload), error: undefined, response: new Response() });
+		vi.spyOn(apiClient, "PATCH").mockImplementation(patch as never);
+		renderRow(CloudOffloadSettingRows);
+	}
+
+	beforeEach(async () => {
+		await appI18n.changeLanguage("en");
+		vi.restoreAllMocks();
+	});
+
+	it("is hidden on a daemon that predates the setting", async () => {
+		renderOffload(undefined);
+		await waitFor(() => expect(apiClient.GET).toHaveBeenCalled());
+		expect(screen.queryByRole("switch", { name: "Let my orchestrators use Orchestrator Cloud when this computer is busy" })).not.toBeInTheDocument();
+	});
+
+	it("turns offload on from the app, and asks the limit only while on", async () => {
+		renderOffload({ enabled: false, maxCloudWorkers: 2 });
+		const toggle = await screen.findByRole("switch", { name: "Let my orchestrators use Orchestrator Cloud when this computer is busy" });
+		expect(toggle).not.toBeChecked();
+		expect(screen.queryByRole("button", { name: "Cloud workers at once" })).not.toBeInTheDocument();
+		await userEvent.click(toggle);
+		await waitFor(() => expect(patch).toHaveBeenCalledWith("/api/v1/settings/cloud-offload", { body: { enabled: true, source: "app" } }));
+	});
+
+	it("saves a new cloud worker limit", async () => {
+		renderOffload({ enabled: true, maxCloudWorkers: 2 });
+		const limit = await screen.findByRole("button", { name: "Cloud workers at once" });
+		expect(limit).toHaveTextContent("2");
+		await userEvent.click(limit);
+		await userEvent.click(screen.getByRole("menuitem", { name: "4" }));
+		await waitFor(() => expect(patch).toHaveBeenCalledWith("/api/v1/settings/cloud-offload", { body: { maxCloudWorkers: 4, source: "app" } }));
+	});
+});

@@ -56,7 +56,11 @@ export interface Settings {
 	/** Days an archived session with a released worktree is kept before the daemon deletes it; 0 keeps it. */
 	sessionRetentionDays?: number;
 	accountHandoff?: boolean;
+	/** Orchestrators may start cloud workers themselves, up to maxCloudWorkers. Absent on a daemon that predates it. */
+	cloudOffload?: CloudOffload;
 }
+
+export type CloudOffload = components["schemas"]["CloudOffloadSettings"];
 
 const settingsReadTimeoutMs = 10_000;
 
@@ -115,6 +119,8 @@ export function settingsQueryOptions(hostId?: string) {
 				// Absent on a daemon that predates retention, which keeps every session.
 				sessionRetentionDays: data?.sessionRetentionDays,
 				accountHandoff: data?.accountHandoff ?? false,
+				// Absent on a daemon that predates the setting, which hides the rows.
+				cloudOffload: data?.cloudOffload,
 			};
 		},
 	};
@@ -327,6 +333,28 @@ export function useUpdateArchiveOnMerge(source: ArchiveOnMergeChangeSource) {
 
 	return {
 		update: (enabled: boolean, options?: { onSuccess?: () => void }) => mutation.mutate(enabled, options),
+		saving: mutation.isPending,
+		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
+	};
+}
+
+/** Changes whether orchestrators may start cloud workers themselves, or their limit; the daemon reports the change. */
+export function useUpdateCloudOffload() {
+	const queryClient = useQueryClient();
+	const mutation = useMutation({
+		mutationFn: async (change: Partial<CloudOffload>) => {
+			const { data, error } = await apiClient.PATCH("/api/v1/settings/cloud-offload", {
+				body: { ...change, source: "app" },
+			});
+			if (error) throw error;
+			return data;
+		},
+		// The daemon is the source of truth: refetch instead of assuming the write.
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+	});
+
+	return {
+		update: (change: Partial<CloudOffload>) => mutation.mutate(change),
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};
