@@ -23,7 +23,7 @@ const BY_ICON: Partial<Record<StepIcon, WorkingPhrase>> = {
 /**
  * What a bot says it is doing, in place of the step itself: a few plain words
  * for the kind of work, never the command or the file. Nothing to say (the turn
- * has started, or the reply is being written) is undefined: the bubble shows dots.
+ * has started, or the reply is being written) is undefined: the bubble shows only its dots.
  */
 export function workingPhrase(step: { kind: ActivityKind; icon?: StepIcon; verb?: string } | undefined, task: string | undefined): WorkingPhrase | undefined {
 	if (!step) return task === undefined ? undefined : task === "Thinking" ? "thinking" : "working";
@@ -36,38 +36,43 @@ export function workingPhrase(step: { kind: ActivityKind; icon?: StepIcon; verb?
 
 /**
  * The live edge of a bot's turn in a bubbles chat: its face and one small bubble
- * saying what it is doing. No timer, command or output; the bubble's width
- * follows the words and the words fade in as they change.
+ * with three moving dots and, beside them, what it is doing. No timer, command
+ * or output; the dots never restart, the bubble's width follows the words and
+ * the words fade in as they change.
  */
-export function BotWorkingBubble({ face, phrase, label }: {
+export function BotWorkingBubble({ face, phrase, label, away }: {
 	face: ReactNode;
 	phrase?: WorkingPhrase;
 	/** Said as given in place of the phrase: setup, or a compaction. */
 	label?: string;
+	/** The bubble is fading out or hidden: it keeps the words it left with, so it does not resize as it goes. */
+	away?: boolean;
 }) {
 	const { t } = useTranslation();
-	// Thinking is shown, not said: the dots are what someone typing looks like.
-	const text = label ?? (phrase && phrase !== "thinking" ? t(`bots.working.${phrase}`) : undefined);
+	const current = label ?? (phrase ? t(`bots.working.${phrase}`) : undefined);
+	const left = useRef(current);
+	if (!away) left.current = current;
+	const text = away ? left.current : current;
 	const words = useRef<HTMLSpanElement>(null);
-	const [width, setWidth] = useState<number>();
+	const wasAway = useRef(Boolean(away));
+	// Coming back, the bubble is already the size of its new words: only words that change in view ease the width.
+	const [size, setSize] = useState<{ width?: number; snap: boolean }>({ snap: true });
 	useLayoutEffect(() => {
-		if (words.current) setWidth(words.current.offsetWidth);
-	}, [text]);
+		if (words.current) setSize({ width: words.current.offsetWidth, snap: wasAway.current });
+		wasAway.current = Boolean(away);
+	}, [text, away]);
 	return (
-		<div className="bot-typing-enter flex min-w-0 items-center gap-2" role="status" aria-label={text ?? t(phrase === "thinking" ? "bots.working.thinking" : "bots.working.working")} data-testid="bot-working-bubble" data-working={phrase ?? (label ? "label" : "quiet")}>
+		<div className="bot-typing-enter flex min-w-0 items-center gap-2" role="status" aria-label={text ?? t("bots.working.working")} data-testid="bot-working-bubble" data-working={phrase ?? (label ? "label" : "quiet")}>
 			<span aria-hidden="true" className="flex w-5 shrink-0 justify-center">{face}</span>
 			<div className={cn(REPLY_BUBBLE_CLASS, "select-none text-muted-foreground")}>
-				<div className="overflow-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none" style={{ width }}>
-					<span ref={words} className="inline-block whitespace-nowrap">
-						{text ? (
-							<span key={text} className="chat-live-label inline-block">{text}</span>
-						) : (
-							<span key="quiet" aria-hidden="true" className="chat-live-label inline-flex h-5 items-center gap-1.5 px-0.5">
-								<span className="bot-typing-dot" />
-								<span className="bot-typing-dot" />
-								<span className="bot-typing-dot" />
-							</span>
-						)}
+				<div className={cn("overflow-hidden", !size.snap && "transition-[width] duration-200 ease-out motion-reduce:transition-none")} style={{ width: size.width }}>
+					<span ref={words} className="inline-flex items-center gap-2 whitespace-nowrap">
+						<span aria-hidden="true" data-testid="bot-working-dots" className="inline-flex h-5 items-center gap-1.5 px-0.5">
+							<span className="bot-typing-dot" />
+							<span className="bot-typing-dot" />
+							<span className="bot-typing-dot" />
+						</span>
+						{text ? <span key={text} className="chat-live-label inline-block">{text}</span> : null}
 					</span>
 				</div>
 			</div>

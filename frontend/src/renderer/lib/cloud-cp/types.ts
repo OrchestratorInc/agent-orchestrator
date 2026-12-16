@@ -601,7 +601,7 @@ export interface CloudCpProjectListQuery extends CloudCpListQuery {
 // ---------------------------------------------------------------------------
 
 import type { ChatFileReference, FileAnnotationResolution } from "../../../shared/chat-file-reference";
-import type { AddAgentAccountInput, BillingNudgeSignals, CloudAgentAccount, CloudAgentAccountLimits, CloudAgentAccountLimitWindow, CloudAgentAccountTokenUsage, CloudTokenCounts, CloudTokenUsageByModel, CloudTokenUsageHour, OfferingCloudSuggestions, OfferingNudges, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
+import type { AddAgentAccountInput, BillingNudgeSignals, RenameAgentAccountInput, CloudAgentAccount, CloudAgentAccountLimits, CloudAgentAccountLimitWindow, CloudAgentAccountTokenUsage, CloudTokenCounts, CloudTokenUsageByModel, CloudTokenUsageHour, OfferingCloudSuggestions, OfferingNudges, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
 import type { SessionForkOptions } from "../../../../../packages/cloud-client/src/types";
 import type { CreateCustomModelConnectionInput, CustomModelCheck, CustomModelCheckResult, CustomModelConnection, CustomModelConnectionList, CustomModelProtocol, UpdateCustomModelConnectionInput, VerifyCustomModelInput } from "../../../../../packages/cloud-client/src/types";
 import type { ComputeConnection, ComputeProvider, ComputeProviderField, CreateComputeConnectionInput, SessionCompute, SessionFailureOwner, UpdateComputeConnectionInput } from "../../../../../packages/cloud-client/src/types";
@@ -1777,8 +1777,8 @@ export interface CloudCpWorkspaceReviewSearchQuery {
 	query: string;
 	cursor?: string;
 	limit?: number;
-	/** "content" also returns where each file's text matches; a worker that predates it returns paths only. */
-	mode?: "content";
+	/** "path": ranked paths only; an older control plane refuses it (400). */
+	mode?: "content" | "path";
 }
 
 export interface CloudCpWorkspaceReviewSearchResponse {
@@ -2387,6 +2387,7 @@ export interface CloudCpPersonalSkillLibrary {
 
 export interface CloudCpChatModelsResponse {
 	modes?: string[];
+	unavailableModels?: CloudCpChatModelsResponse["models"];
 	model?: string;
 	reasoningEffort?: string;
 	models: Array<{
@@ -2601,6 +2602,7 @@ export interface CloudCpProviderConnectionResponse {
 
 export type CloudCpAgentAccount = CloudAgentAccount;
 export type CloudCpAddAgentAccountRequest = AddAgentAccountInput;
+export type CloudCpUpdateAgentAccountRequest = RenameAgentAccountInput;
 export type CloudCpSessionAgentAccount = SessionAgentAccount;
 
 /** GET /me/agent-accounts */
@@ -2689,6 +2691,8 @@ export interface CloudCpGitHubInstallation {
 	lastError?: string;
 	createdAt: string;
 	updatedAt: string;
+	/** Needs the signed-in person to authorize GitHub again (connect then opens GitHub's authorization page). */
+	userAuthorizationRequired?: boolean;
 }
 
 /** GET /orgs/{orgId}/github/installations */

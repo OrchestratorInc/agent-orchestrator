@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1155,4 +1157,79 @@ func TestRecoverImageSteerWithoutControllerNeverRedispatches(t *testing.T) {
 func withoutReplay(r chatsvc.SteerResult) chatsvc.SteerResult {
 	r.Replayed = false
 	return r
+}
+
+func TestASteerTheUserWritesCountsAsTheirReply(t *testing.T) {
+	h, _ := steerHarness(t)
+	ctx := context.Background()
+	rec, _, err := h.st.GetSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Kind = domain.KindOrchestrator
+	if err := h.st.UpdateSession(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	var heard []bool
+	h.svc.SetOrchestratorUserMessage(func(context.Context, domain.SessionRecord) (string, func(bool)) {
+		return "repo note", func(noteSent bool) { heard = append(heard, noteSent) }
+	})
+
+	if _, err := h.svc.Steer(ctx, testSession, ports.ChatUserMessage{Text: "use region B", ClientMessageID: "steer-user", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatalf("Steer: %v", err)
+	}
+	if len(heard) != 1 || heard[0] {
+		t.Fatalf("heard = %v, want one accepted steer without the note", heard)
+	}
+	if _, err := h.svc.Steer(ctx, testSession, ports.ChatUserMessage{Text: "worker update", ClientMessageID: "steer-worker", Origin: domain.MessageOriginAutomation}); err != nil {
+		t.Fatalf("Steer: %v", err)
+	}
+	if len(heard) != 1 {
+		t.Fatalf("heard = %v, want an automation steer left out", heard)
+	}
+}
+
+func TestEachDigestIsItsOwnTimelineRow(t *testing.T) {
+	h, _ := steerHarness(t)
+	ctx := context.Background()
+	for i, items := range [][]string{{"first batch"}, {"second batch"}} {
+		if err := h.svc.RecordOrchestratorMessage(ctx, testSession, domain.OrchestratorMessage{
+			ID: "orchestrator_digest:dg_" + strconv.Itoa(i), Kind: domain.OrchestratorMessageDigest, Text: "While you were away", Items: items,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		n := 0
+		for _, a := range s.Activities {
+			if strings.HasPrefix(a.ProviderItemID, "orchestrator-message:digest:") {
+				n++
+			}
+		}
+		return n == 2
+	})
+	var bodies []string
+	for _, a := range snapshot.Activities {
+		if strings.HasPrefix(a.ProviderItemID, "orchestrator-message:digest:") {
+			bodies = append(bodies, string(a.Detail))
+		}
+	}
+	if len(bodies) != 2 || !strings.Contains(bodies[0], "first batch") || !strings.Contains(bodies[1], "second batch") {
+		t.Fatalf("digest rows = %v, want two, each with its own items", bodies)
+	}
+}
+
+func TestFreshSessionQueuedMessageCannotBeSteeredIntoTheOldContext(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "new context", Origin: domain.MessageOriginHuman, ClientMessageID: "fresh-queued", QueuedProviderSwitch: `{"targetHarness":"codex","resetContext":true,"idempotencyKey":"fresh:queued"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); !errors.Is(err, chatsvc.ErrSteerUnsupported) {
+		t.Fatalf("promotion: %v", err)
+	}
+	if calls := provider.steers(); len(calls) != 0 {
+		t.Fatalf("old context received reset message: %+v", calls)
+	}
 }

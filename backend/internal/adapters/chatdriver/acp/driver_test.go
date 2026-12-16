@@ -7186,28 +7186,6 @@ func TestACPProviderCompactionRunsThenSettlesOneRow(t *testing.T) {
 	}
 }
 
-func TestACPDriverClientCapabilitiesOmitsPrematureSessionCompaction(t *testing.T) {
-	agent := &fakeAgent{}
-	driver := New(Config{
-		Harness:      domain.HarnessClaudeCode,
-		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-		Probe:        func(context.Context) error { return nil },
-		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeSpawn(agent))
-
-	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	defer opened.Close()
-
-	meta := agent.initParams.ClientCapabilities.Meta
-	if meta != nil && meta["session"] != nil {
-		t.Fatalf("ClientCapabilities.Meta should not advertise session.compaction before structured notifications are handled: %#v", meta["session"])
-	}
-}
-
 func TestACPDriverExposesCompactionWhenCommandAdvertised(t *testing.T) {
 	agent := &fakeAgent{}
 	driver := New(Config{
@@ -8208,4 +8186,25 @@ func TestFailureOriginStack(t *testing.T) {
 	errorstest.RequireStackless(t, ErrACPSetterUnsupported)
 	errorstest.RequireStackless(t, errACPFrameTooLarge)
 	errorstest.RequireStackless(t, errHostNeverStarted)
+}
+
+func TestPersistentHostLaunchAuthRejectionIsNotDriverUnavailable(t *testing.T) {
+	for _, authErr := range []error{ports.ErrAgentAuthRequired, ports.ErrChatAuthRequired} {
+		driver := New(Config{
+			Harness: domain.HarnessClaudeCode,
+			Launch: func(context.Context, LaunchConfig) (Launch, error) {
+				return Launch{}, authErr
+			},
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		driver.connectHost = func(ctx context.Context, cfg persistenthost.Config) (*persistenthost.Transport, error) {
+			_, err := cfg.Prepare(ctx)
+			return nil, err
+		}
+		_, err := driver.Start(context.Background(), ports.ChatStartConfig{
+			SessionID: "auth-rejected", DataDir: t.TempDir(), WorkspacePath: t.TempDir(), ProviderScopeID: "scope",
+		})
+		if !errors.Is(err, authErr) || errors.Is(err, ports.ErrChatDriverUnavailable) {
+			t.Fatalf("Start error = %v, want %v without %v", err, authErr, ports.ErrChatDriverUnavailable)
+		}
+	}
 }

@@ -32,7 +32,7 @@ import { useChatPermissionModesQuery } from "../hooks/useChatPermissionModes";
 import { useSettings } from "../hooks/useSettings";
 import { useOfferedModels } from "../hooks/useOfferedModels";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { invalidateCloudModelCatalogs, useCloudModelCatalog } from "../hooks/useCloudModelCatalog";
+import { invalidateCloudModelCatalogs, unavailableCloudModels, useCloudModelCatalog } from "../hooks/useCloudModelCatalog";
 import { CUSTOM_MODEL_SESSIONS_FEATURE, customConnectionCatalog, endpointReadyHarnesses, usableHarnessConnection, useCloudCustomModels } from "../hooks/useCloudCustomModels";
 import { cloudModelCatalogGap, cloudModelVerdict, listsLocalModelsForCloud } from "../lib/cloud-model-catalog";
 import { useCloudOffering } from "../hooks/useCloudOffering";
@@ -909,13 +909,16 @@ export function useTaskLaunch({ projectId, hostId }: {
 	});
 	// Named as the Cloud chat names them, from the catalog alone: Claude's "haiku" is
 	// the model its description names, which the worker's CLI runs.
-	const listedCloudModels = useMemo((): AgentModelOption[] | undefined => cloudCatalog?.models.map((item) => ({
-		id: item.id,
-		label: cloudModelLabel(selectedAgent, item),
-		isDefault: false,
-		efforts: item.efforts,
-		defaultEffort: item.defaultEffort,
-	})), [cloudCatalog, selectedAgent]);
+	const listedCloudModels = useMemo((): AgentModelOption[] | undefined => cloudCatalog && [
+		...cloudCatalog.models.map((item) => ({
+			id: item.id,
+			label: cloudModelLabel(selectedAgent, item),
+			isDefault: false,
+			efforts: item.efforts,
+			defaultEffort: item.defaultEffort,
+		})),
+		...unavailableCloudModels(selectedAgent, cloudCatalog),
+	], [cloudCatalog, selectedAgent]);
 	const { models: offeredCloudModels } = useOfferedModels(selectedAgent, listedCloudModels, {
 		keep: [model, mode, ...[orchestratorModelForSelectedAgent, projectModelForSelectedAgent, rememberedModel].filter((id) => !cloudModelUnavailable(id))],
 		skip: !isCloudProject,
@@ -1630,6 +1633,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			efforts: item.efforts,
 			defaultEffort: item.defaultEffort,
 			...(item.supportsFast && !isCloudProject ? { supportsFast: true } : {}),
+			...(isCloudProject && item.unavailableReason ? { unavailableReason: item.unavailableReason } : {}),
 			...(orchestratorModelHint?.id === item.id ? { hint: orchestratorModelHint.label } : {}),
 		})),
 		...(unlistedProjectModel !== "" && !catalogModels.some((item) => item.id === unlistedProjectModel)
