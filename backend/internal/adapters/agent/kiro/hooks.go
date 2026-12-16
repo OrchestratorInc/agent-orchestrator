@@ -348,7 +348,7 @@ func isGitWorktree(ctx context.Context, dir string) (bool, error) {
 			}
 			data, err := os.ReadFile(filepath.Join(current, ".git"))
 			if err != nil {
-				return false, nil
+				return false, err
 			}
 			text, found := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
 			return found && strings.TrimSpace(text) != "", nil

@@ -366,7 +366,7 @@ func aoOwnedPath(rel string) bool {
 func gitRepository(dir string) (root, commonDir string, ok bool) {
 	for current := filepath.Clean(dir); ; current = filepath.Dir(current) {
 		gitPath := filepath.Join(current, ".git")
-		if info, err := os.Lstat(gitPath); err == nil {
+		if info, err := os.Stat(gitPath); err == nil {
 			gitDir := gitPath
 			if !info.IsDir() {
 				data, err := os.ReadFile(gitPath) //nolint:gosec // the workspace's own .git file

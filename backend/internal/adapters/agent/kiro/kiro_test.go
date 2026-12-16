@@ -647,6 +647,7 @@ func TestGetAgentHooksWritesStandingInstructionsOnlyToIgnoredProfiles(t *testing
 		{name: "tracked despite ignore", ignore: "/ao.json\n", tracked: true},
 		{name: "inherited repository location", ignore: "/ao.json\n", tracked: true, redirectGit: true},
 		{name: "symlinked Git metadata", ignore: "/ao.json\n", tracked: true, symlinkGit: true},
+		{name: "symlinked Git metadata fallback", ignore: "/other.json\n", allowed: true, symlinkGit: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
