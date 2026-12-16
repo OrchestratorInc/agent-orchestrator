@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { bodyParts, type ChromeRect, type DeviceChrome } from "../lib/device-chrome";
 import type { ScreenTurn } from "../lib/device-screen";
-import { EASE_IN_OUT, EASE_OUT, MOTION_MS, cssEase } from "../lib/motion";
+import { EASE_IN_OUT, MOTION_MS, cssEase } from "../lib/motion";
 import { cn } from "../lib/utils";
 
 export type DeviceFrameKind = "iphone" | "ipad" | "android-phone" | "android-tablet";
@@ -240,8 +240,8 @@ function ChromePart({ at, children, className, frame }: { at: ChromeRect; childr
 /** A device as drawn: Xcode's frame for a model, and how far it is turned. */
 type Look = { chrome: DeviceChrome; turn: ScreenTurn };
 
-/** One hinge swing of a Duo. A hinge keeps its own rhythm, longer than a panel's, as illustrations may. */
-const FOLD_SWING_MS = MOTION_MS.panel * 2;
+/** A Duo folding or opening, about as long as Simulator's own. A hinge keeps its own rhythm, longer than a panel's, as illustrations may. */
+const FOLD_MS = MOTION_MS.slow * 2;
 
 /**
  * A simulator in the frame Xcode's Simulator draws for its model, from
@@ -355,11 +355,12 @@ type Size = { width: number; height: number };
 type Fold = { closing: boolean; open: Look; openSize: Size; closed: Look; closedSize: Size; done: () => void };
 
 /**
- * A Duo folding, drawn over the frame while the live one waits hidden. The
- * left half of the open device swings over the right about the hinge down its
- * middle, carrying the cover on its back; the folded device then settles into
- * the closed frame's place and size. Opening runs the same way backwards.
- * The screens stay dark: the simulator is changing displays meanwhile.
+ * A Duo folding, drawn over the frame while the live one waits hidden, as
+ * Simulator draws it: the left half of the open device swings over the right
+ * about the hinge down its middle, carrying the cover on its back, while the
+ * whole device moves to the closed frame's place and size, all in one motion.
+ * Opening runs the same way backwards. The screens stay dark: the simulator is
+ * changing displays meanwhile.
  */
 function FoldOverlay({ fold, image, onBroken, onDone }: { fold: Fold; image: (chromeId: string, image: string) => string; onBroken: () => void; onDone: () => void }) {
 	const overlay = useRef<HTMLDivElement>(null);
@@ -375,18 +376,18 @@ function FoldOverlay({ fold, image, onBroken, onDone }: { fold: Fold; image: (ch
 		const [whole, half, rest] = parts;
 		if (!whole || !half || !rest) return;
 		const landed = `translateX(${(-settle * open.width) / 4}px) scale(${settle})`;
-		const swing: KeyframeAnimationOptions = { duration: FOLD_SWING_MS, easing: cssEase(EASE_IN_OUT), fill: "both" };
-		const move: KeyframeAnimationOptions = { duration: MOTION_MS.slow, easing: cssEase(EASE_OUT), fill: "both" };
+		const timing: KeyframeAnimationOptions = { duration: FOLD_MS, easing: cssEase(EASE_IN_OUT), fill: "both" };
+		// The right half goes once the cover is over it, and is back before the left half lifts off.
 		const animations = fold.closing
 			? [
-					half.animate([{ transform: "rotateY(0deg)" }, { transform: "rotateY(180deg)" }], swing),
-					whole.animate([{ transform: "none" }, { transform: landed }], { ...move, delay: FOLD_SWING_MS }),
-					rest.animate([{ opacity: 1 }, { opacity: 0 }], { ...move, delay: FOLD_SWING_MS }),
+					half.animate([{ transform: "rotateY(0deg)" }, { transform: "rotateY(180deg)" }], timing),
+					whole.animate([{ transform: "none" }, { transform: landed }], timing),
+					rest.animate([{ opacity: 1 }, { opacity: 1, offset: 0.75 }, { opacity: 0 }], timing),
 				]
 			: [
-					whole.animate([{ transform: landed }, { transform: "none" }], move),
-					rest.animate([{ opacity: 0 }, { opacity: 1 }], move),
-					half.animate([{ transform: "rotateY(180deg)" }, { transform: "rotateY(0deg)" }], { ...swing, delay: MOTION_MS.slow }),
+					half.animate([{ transform: "rotateY(180deg)" }, { transform: "rotateY(0deg)" }], timing),
+					whole.animate([{ transform: landed }, { transform: "none" }], timing),
+					rest.animate([{ opacity: 0 }, { opacity: 1, offset: 0.25 }, { opacity: 1 }], timing),
 				];
 		let cancelled = false;
 		Promise.all(animations.map((animation) => animation.finished)).then(

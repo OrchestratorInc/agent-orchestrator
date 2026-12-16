@@ -114,7 +114,7 @@ describe("an iPhone Duo moving between its displays", () => {
 		(animate.mock.contexts as HTMLElement[]).map((element, index) => {
 			const [keyframes, options] = animate.mock.calls[index] as [Keyframe[], KeyframeAnimationOptions];
 			const name = element.dataset.deviceFold ? "whole" : element.dataset.deviceFoldFlap !== undefined ? "flap" : "under";
-			return { name, from: keyframes[0], to: keyframes.at(-1), delay: options.delay ?? 0 };
+			return { name, from: keyframes[0], to: keyframes.at(-1), duration: options.duration };
 		});
 	const live = () => screen.getByText("live screen").closest("[data-device-frame] > div");
 	afterEach(() => {
@@ -124,7 +124,7 @@ describe("an iPhone Duo moving between its displays", () => {
 		delete (HTMLElement.prototype as { animate?: unknown }).animate;
 	});
 
-	it("folds the left half over the right, then settles the cover into its place, and shows the live screen after", async () => {
+	it("folds the left half over the right while the device moves to the closed frame's place, and shows the live screen after", async () => {
 		setUp(false);
 		const { container, rerender } = render(frame(inner, 90));
 		rerender(frame(cover, 0));
@@ -133,9 +133,9 @@ describe("an iPhone Duo moving between its displays", () => {
 		expect(live()).toHaveClass("invisible");
 		// The cover fills the right half (200 of the open 400) and grows onto the 300-wide closed frame.
 		expect(calls()).toEqual([
-			{ name: "flap", from: { transform: "rotateY(0deg)" }, to: { transform: "rotateY(180deg)" }, delay: 0 },
-			{ name: "whole", from: { transform: "none" }, to: { transform: "translateX(-150px) scale(1.5)" }, delay: MOTION_MS.panel * 2 },
-			{ name: "under", from: { opacity: 1 }, to: { opacity: 0 }, delay: MOTION_MS.panel * 2 },
+			{ name: "flap", from: { transform: "rotateY(0deg)" }, to: { transform: "rotateY(180deg)" }, duration: MOTION_MS.slow * 2 },
+			{ name: "whole", from: { transform: "none" }, to: { transform: "translateX(-150px) scale(1.5)" }, duration: MOTION_MS.slow * 2 },
+			{ name: "under", from: { opacity: 1 }, to: { opacity: 0 }, duration: MOTION_MS.slow * 2 },
 		]);
 		await act(async () => finish());
 		expect(container.querySelector("[data-device-fold]")).toBeNull();
@@ -148,9 +148,9 @@ describe("an iPhone Duo moving between its displays", () => {
 		rerender(frame(inner, 90));
 		expect(container.querySelector("[data-device-fold]")).toHaveAttribute("data-device-fold", "opening");
 		expect(calls()).toEqual([
-			{ name: "whole", from: { transform: "translateX(-150px) scale(1.5)" }, to: { transform: "none" }, delay: 0 },
-			{ name: "under", from: { opacity: 0 }, to: { opacity: 1 }, delay: 0 },
-			{ name: "flap", from: { transform: "rotateY(180deg)" }, to: { transform: "rotateY(0deg)" }, delay: MOTION_MS.slow },
+			{ name: "flap", from: { transform: "rotateY(180deg)" }, to: { transform: "rotateY(0deg)" }, duration: MOTION_MS.slow * 2 },
+			{ name: "whole", from: { transform: "translateX(-150px) scale(1.5)" }, to: { transform: "none" }, duration: MOTION_MS.slow * 2 },
+			{ name: "under", from: { opacity: 0 }, to: { opacity: 1 }, duration: MOTION_MS.slow * 2 },
 		]);
 	});
 
