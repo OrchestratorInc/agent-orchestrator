@@ -2682,6 +2682,66 @@ describe("CloudSessionChatSurface", () => {
 		expect(props().session.provisionState).not.toBe("failed");
 	});
 
+	it("shows a failed retry's reason only for the session and failure it retried", async () => {
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+		cloudMocks.requestWorkspaceCheckout.mockReset().mockRejectedValue(new CloudCpError("The worker refused the retry.", { status: 500, code: "internal_error" }));
+		const first = { code: "project_setup_failed", message: "Setup step 1 failed: exit status 1.", at: "2026-10-20T10:00:00Z" };
+		const failed = (id: string, startupError: typeof first) => ({ ...session, id, runtimeConnected: true, cloud: { orgId: "org-1", startupError } });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const view = render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={failed(session.id, first)} /></QueryClientProvider>);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		const retryError = "Couldn't retry: The worker refused the retry.";
+		act(() => props().onResumeAgent());
+		await waitFor(() => expect(props().resumeError).toBe(retryError));
+		// A newer failure of the session shows its own reason, not the earlier retry's.
+		const second = { ...first, message: "Setup step 2 failed: exit status 2.", at: "2026-10-20T10:05:00Z" };
+		view.rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={failed(session.id, second)} /></QueryClientProvider>);
+		expect(props().session.provisionError).toBe(second.message);
+		expect(props().resumeError).toBeUndefined();
+		// A retry of that failure that fails says so, and another session's failure does not take it.
+		act(() => props().onResumeAgent());
+		await waitFor(() => expect(props().resumeError).toBe(retryError));
+		view.rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={failed("session-2", second)} /></QueryClientProvider>);
+		expect(props().session.id).toBe("session-2");
+		expect(props().resumeError).toBeUndefined();
+	});
+
+	it("shows a failed Retry's reason in the held queue's notice only until a newer failure replaces it", async () => {
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({
+			events: [
+				{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "Fix conflicts", turnId: "turn-1" }, createdAt: "2026-10-20T16:00:00Z" },
+				{ sessionId: session.id, sequence: 2, type: "chat.turn_aborted", payload: { turnId: "turn-1", error: "Codex turn failed: You've hit your usage limit." }, createdAt: "2026-10-20T16:00:10Z" },
+				{ sessionId: session.id, sequence: 3, type: "chat.user_message", payload: { text: "Check CI", turnId: "turn-2" }, createdAt: "2026-10-20T16:01:00Z" },
+			],
+			hasMore: false,
+			nextAfter: 3,
+		});
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+		cloudMocks.requestWorkspaceCheckout.mockReset().mockRejectedValue(new CloudCpError("The worker refused the retry.", { status: 500, code: "internal_error" }));
+		const first = {
+			code: "agent_start_failed",
+			message: "The coding agent failed several messages in a row, so AO stopped sending it this session's queued messages.",
+			at: "2026-10-20T16:02:02Z",
+		};
+		const held = (startupError: typeof first) => ({ ...session, runtimeConnected: true, cloud: { orgId: "org-1", startupError } });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const view = render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={held(first)} /></QueryClientProvider>);
+		const retryError = "Couldn't retry: The worker refused the retry.";
+		fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+		expect(await screen.findByText(retryError)).toBeInTheDocument();
+		// A newer failure shows its own reason, not the earlier retry's.
+		const second = { ...first, message: "The coding agent stopped taking this session's messages again.", at: "2026-10-20T16:20:00Z" };
+		view.rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={held(second)} /></QueryClientProvider>);
+		expect(await screen.findByText(second.message)).toBeInTheDocument();
+		expect(screen.queryByText(retryError)).not.toBeInTheDocument();
+		// A retry of that failure that fails is shown again, even after the notice was dismissed.
+		fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+		expect(screen.queryByText(second.message)).not.toBeInTheDocument();
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onResumeAgent());
+		expect(await screen.findByText(retryError)).toBeInTheDocument();
+	});
+
 	it("keeps only the Setup that passed once a retry recovers, as a local start keeps no failed attempts", async () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [
 			{ sessionId: session.id, sequence: 1, type: "workspace.setup", payload: { status: "failed", step: 1, exitCode: 1 }, createdAt: "2026-10-01T00:00:00Z" },

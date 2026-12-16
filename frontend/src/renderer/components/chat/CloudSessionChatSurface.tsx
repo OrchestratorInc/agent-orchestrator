@@ -2037,6 +2037,8 @@ export function CloudSessionChatSurface({
 	// setup checklist under the opening message, with Retry. Retry asks the running
 	// worker to prepare the workspace again; until it reports, the step runs again.
 	const workspaceFailure = workspaceStartupFailure(session);
+	// The failure shown, by session: a retry's error belongs to the failure it retried.
+	const failureKey = workspaceFailure ? `${session.id}:${workspaceFailure.at ?? workspaceFailure.message}` : undefined;
 	const [retriedFailureAt, setRetriedFailureAt] = useState<string>();
 	const rerunning = retriedFailureAt !== undefined && retriedFailureAt === workspaceFailure?.at;
 	// Ends a retry still waiting for an idle-paused workspace's worker when Chat goes away.
@@ -2046,7 +2048,7 @@ export function CloudSessionChatSurface({
 	const startRequestInFlight = useCloudSessionStartRequestInFlight(cloud?.orgId, session.id);
 	const [retryFailures, setRetryFailures] = useState(0);
 	const retryStart = useMutation({
-		mutationFn: ({ orgId, sessionId }: { orgId: string; sessionId: string }) => {
+		mutationFn: ({ orgId, sessionId }: { orgId: string; sessionId: string; failureKey?: string }) => {
 			retryAbort.current?.abort();
 			const abort = new AbortController();
 			retryAbort.current = abort;
@@ -2059,6 +2061,10 @@ export function CloudSessionChatSurface({
 			void queryClient.invalidateQueries({ queryKey: ["cloud-session"] });
 		},
 	});
+	// A failed retry's reason, shown only while the failure it retried is the one shown.
+	const retryError = retryStart.isError && failureKey !== undefined && retryStart.variables?.failureKey === failureKey
+		? startupRetryErrorText(appI18n.t, retryStart.error)
+		: undefined;
 	const settingsKey = `cloud-chat-settings:${cloud?.orgId ?? ""}:${session.id}:${session.provider}`;
 	const nativeKey = `cloud-chat-native:${cloud?.orgId ?? ""}:${session.id}:${session.provider}`;
 	const projectKey = `cloud-chat-approval:${cloud?.orgId ?? ""}:${session.workspaceId}:${session.provider}`;
@@ -2601,8 +2607,8 @@ export function CloudSessionChatSurface({
 	const agentStartBlocked = workspaceFailure?.code === "agent_start_failed" && session.runtimeConnected === true;
 	const chatInFront = !workspaceFileActive && !workspaceActiveTabKey && !reviewerTarget && !reviewerChatSelected && !shellTarget;
 	// Latest-render hold and retry state, read when a send finishes.
-	const retryGate = useRef({ sessionId: session.id, blocked: false, busy: false });
-	retryGate.current = { sessionId: session.id, blocked: agentStartBlocked, busy: retryStart.isPending || startRequestInFlight || rerunning };
+	const retryGate = useRef<{ sessionId: string; failureKey?: string; blocked: boolean; busy: boolean }>({ sessionId: session.id, blocked: false, busy: false });
+	retryGate.current = { sessionId: session.id, failureKey, blocked: agentStartBlocked, busy: retryStart.isPending || startRequestInFlight || rerunning };
 	const startStopped = startFailed && !rerunning && !agentStartBlocked;
 	// Opening a mention lands on its message. With nothing cached for the
 	// session yet, the message shows from the notification's own text (at its
@@ -2750,7 +2756,7 @@ export function CloudSessionChatSurface({
 		if (opening && chatHasHumanMessage && openingSettled && cloud?.orgId) forgetCloudOpening(queryClient, cloud.orgId, session.id);
 	}, [chatHasHumanMessage, cloud?.orgId, opening, openingSettled, queryClient, session.id]);
 	const heldQueueNotice = agentStartBlocked && openingSettled && !rerunning ? workspaceFailure : undefined;
-	const heldQueueKey = heldQueueNotice ? `${session.id}:${heldQueueNotice.at ?? heldQueueNotice.message}:${retryFailures}` : undefined;
+	const heldQueueKey = heldQueueNotice ? `${failureKey}:${retryFailures}` : undefined;
 	const [dismissedHeldQueueKey, setDismissedHeldQueueKey] = useState<string>();
 	const showHeldQueueNotice = Boolean(heldQueueNotice && heldQueueKey !== dismissedHeldQueueKey);
 	const chatSession = useMemo<WorkspaceSession>(() => {
@@ -3499,7 +3505,7 @@ export function CloudSessionChatSurface({
 						<>
 						<ComposerErrorNotice
 							title={appI18n.t("cloud.startupError.title")}
-							message={retryStart.isError ? startupRetryErrorText(appI18n.t, retryStart.error) : heldQueueNotice.message}
+							message={retryError ?? heldQueueNotice.message}
 							onDismiss={() => setDismissedHeldQueueKey(heldQueueKey)}
 							action={(
 								<Button
@@ -3507,7 +3513,7 @@ export function CloudSessionChatSurface({
 									variant="link"
 									className="mt-1"
 									disabled={retryStart.isPending || startRequestInFlight || newWorkDisabled}
-									onClick={() => { if (!retryStart.isPending && !newWorkDisabled) retryStart.mutate({ orgId: cloud?.orgId ?? "", sessionId: session.id }); }}
+									onClick={() => { if (!retryStart.isPending && !newWorkDisabled) retryStart.mutate({ orgId: cloud?.orgId ?? "", sessionId: session.id, failureKey }); }}
 								>
 									{appI18n.t(retryStart.isPending || startRequestInFlight ? "chat.startup.retrying" : "chat.controller.retry")}
 								</Button>
@@ -3632,7 +3638,7 @@ export function CloudSessionChatSurface({
 					if (!pendingSwitch) {
 						return sendMessage().then((sent) => {
 							const gate = retryGate.current;
-							if (gate.sessionId === retryTarget.sessionId && gate.blocked && !gate.busy) retryStart.mutate(retryTarget);
+							if (gate.sessionId === retryTarget.sessionId && gate.blocked && !gate.busy) retryStart.mutate({ ...retryTarget, failureKey: gate.failureKey });
 							return sent;
 						});
 					}
@@ -3677,9 +3683,9 @@ export function CloudSessionChatSurface({
 			// bounded (START_REQUEST_TIMEOUT_MS), and requestWorkspaceRetry waits
 			// out a worker that is still waking, so a click is a real request or
 			// an error shown here.
-			onResumeAgent={workspaceFailure ? () => { if (!retryStart.isPending) retryStart.mutate({ orgId: cloud?.orgId ?? "", sessionId: session.id }); } : undefined}
+			onResumeAgent={workspaceFailure ? () => { if (!retryStart.isPending) retryStart.mutate({ orgId: cloud?.orgId ?? "", sessionId: session.id, failureKey }); } : undefined}
 			resumingAgent={retryStart.isPending || startRequestInFlight || restoringId === session.id}
-			resumeError={retryStart.isError ? startupRetryErrorText(appI18n.t, retryStart.error) : undefined}
+			resumeError={retryError}
 			sessionRole={session.kind}
 			{...(welcomeHeading !== undefined ? { welcomeHeading } : {})}
 			welcomeLead={welcomeLead}
