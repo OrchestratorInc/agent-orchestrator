@@ -15,25 +15,26 @@
 // block: auth credentials (ANTHROPIC_*, CLAUDE_CODE_OAUTH_TOKEN) and any
 // user-set var that merely shares the prefix are deliberately left alone —
 // claudecode.go reads the former for its own auth probe, and a project's own
-// CLAUDE_-prefixed config var is legitimate.
+// CLAUDE_-prefixed config var is legitimate. User-configuration knobs
+// (CLAUDE_EFFORT, CLAUDE_CODE_MAX_CONTEXT_TOKENS, CLAUDE_CODE_SUBAGENT_MODEL)
+// are likewise kept: they are settings, not identity, so an inherited value
+// reaches the worker the way the user's own shell set it up. Targeted removal
+// of any variable stays available to the user through explicit configuration.
 package envfilter
 
 import "strings"
 
 var parentSessionMarkers = map[string]struct{}{
-	"CLAUDECODE":                     {},
-	"CLAUDE_CODE_SESSION_ID":         {},
-	"CLAUDE_CODE_CHILD_SESSION":      {},
-	"CLAUDE_CODE_ENTRYPOINT":         {},
-	"CLAUDE_CODE_BRIDGE_SESSION_ID":  {},
-	"CLAUDE_CODE_MESSAGING_TOKEN":    {},
-	"CLAUDE_CODE_MESSAGING_SOCKET":   {},
-	"CLAUDE_CODE_EXECPATH":           {},
-	"CLAUDE_PID":                     {},
-	"CLAUDE_PLUGIN_DATA":             {},
-	"CLAUDE_EFFORT":                  {},
-	"CLAUDE_CODE_MAX_CONTEXT_TOKENS": {},
-	"CLAUDE_CODE_SUBAGENT_MODEL":     {},
+	"CLAUDECODE":                    {},
+	"CLAUDE_CODE_SESSION_ID":        {},
+	"CLAUDE_CODE_CHILD_SESSION":     {},
+	"CLAUDE_CODE_ENTRYPOINT":        {},
+	"CLAUDE_CODE_BRIDGE_SESSION_ID": {},
+	"CLAUDE_CODE_MESSAGING_TOKEN":   {},
+	"CLAUDE_CODE_MESSAGING_SOCKET":  {},
+	"CLAUDE_CODE_EXECPATH":          {},
+	"CLAUDE_PID":                    {},
+	"CLAUDE_PLUGIN_DATA":            {},
 }
 
 // IsParentSessionMarker reports whether key is a known Claude Code
@@ -41,6 +42,17 @@ var parentSessionMarkers = map[string]struct{}{
 func IsParentSessionMarker(key string) bool {
 	_, blocked := parentSessionMarkers[key]
 	return blocked
+}
+
+// IsParentSessionMarkerFold is IsParentSessionMarker with the key folded to
+// upper case first. Windows environment names are case-insensitive, so an
+// ambient lowercase claudecode=1 reaches a worker as an effective CLAUDECODE;
+// call sites there pass foldCase=true. POSIX lookups stay exact-case.
+func IsParentSessionMarkerFold(key string, foldCase bool) bool {
+	if foldCase {
+		key = strings.ToUpper(key)
+	}
+	return IsParentSessionMarker(key)
 }
 
 // DropParentSessionMarkers filters KEY=VALUE entries (the os/exec.Cmd.Env

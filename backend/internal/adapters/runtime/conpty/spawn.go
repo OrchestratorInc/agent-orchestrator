@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -171,8 +172,9 @@ func interactiveTerminalEnv(base []string, configured map[string]string, assignm
 		// session carries that session's own identity markers — dropping
 		// them here keeps them from reaching the worker's terminal, where
 		// its own claude-code process would otherwise misidentify itself as
-		// a child of that unrelated parent session.
-		if !explicit && envfilter.IsParentSessionMarker(key) {
+		// a child of that unrelated parent session. Windows environment
+		// names are case-insensitive, so fold the lookup there.
+		if !explicit && envfilter.IsParentSessionMarkerFold(key, runtime.GOOS == "windows") {
 			return
 		}
 		env = append(env, entry)

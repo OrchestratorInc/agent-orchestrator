@@ -26,7 +26,11 @@ func merge(environ []string, overlay map[string]string, caseInsensitive bool) []
 	merged := make(map[string]string, len(environ)+len(overlay))
 	for _, entry := range environ {
 		if key, _, ok := strings.Cut(entry, "="); ok {
-			if envfilter.IsParentSessionMarker(key) {
+			// Windows environment names are case-insensitive: an ambient
+			// lowercase claudecode=1 would reach the worker as an effective
+			// CLAUDECODE, so fold the lookup there. POSIX stays exact-case,
+			// and explicit overlay values are written after this filter.
+			if envfilter.IsParentSessionMarkerFold(key, caseInsensitive) {
 				continue
 			}
 			if caseInsensitive {
