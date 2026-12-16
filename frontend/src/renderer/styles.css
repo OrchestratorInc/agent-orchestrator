@@ -3657,6 +3657,10 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 :focus-visible {
 	box-shadow: none !important;
 }
+.pr-tab-scroll:focus-visible {
+	outline: 2px solid var(--color-ring) !important;
+	outline-offset: -2px !important;
+}
 
 /* Expanded-only sidebar chrome waits for the rail width transition to finish
  * before painting, so tap-to-expand does not flash labels inside the narrow

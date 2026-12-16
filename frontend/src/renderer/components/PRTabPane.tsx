@@ -478,7 +478,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 
 	return (
 		<section aria-label={t("pr.tab.label", { number: pr.number })} className="@container h-full min-h-0 bg-background" data-telemetry-surface="pr_tab" data-testid="pr-tab-pane">
-			<div className="h-full overflow-y-auto outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" data-testid="pr-tab-scroll" ref={scrollerRef} tabIndex={-1}>
+			<div className={cn("h-full overflow-y-auto", !sidebar && "pr-tab-scroll")} data-testid="pr-tab-scroll" ref={scrollerRef} tabIndex={-1}>
 				<Tabs className={cn("relative mx-auto w-full max-w-[1080px] min-w-0", sidebar ? "px-4" : "px-6", filesShown ? null : sidebar ? "@3xl:pr-[calc(1rem+252px)]" : "@3xl:pr-[calc(1.5rem+252px)]")} onValueChange={show} value={shownSection}>
 					<header className={cn("flex min-w-0 flex-col gap-2.5 pb-3", sidebar ? "pt-4" : "pt-6")}>
 						<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
