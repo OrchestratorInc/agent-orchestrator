@@ -2,6 +2,7 @@ package gemini
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -98,6 +99,15 @@ func TestFreshAdaptersReuseTheVersionCheckUntilGeminiChanges(t *testing.T) {
 	}
 	if got := countRuns(); got != 1 {
 		t.Fatalf("gemini --version ran %d times for three fresh adapters, want 1", got)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := checkVersion(ctx, binary); !errors.Is(err, context.Canceled) {
+		t.Fatalf("checkVersion with a cached probe and cancelled context = %v, want context.Canceled", err)
+	}
+	if got := countRuns(); got != 1 {
+		t.Fatalf("cancelled Gemini version check ran the launcher: got %d total runs, want 1", got)
 	}
 
 	writeLauncher("0.59.0")

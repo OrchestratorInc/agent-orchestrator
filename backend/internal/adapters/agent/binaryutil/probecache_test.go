@@ -202,7 +202,14 @@ func TestRememberProbeRunsAgainUnderWithFreshProbes(t *testing.T) {
 
 	runs := 0
 	_, _ = RememberProbe(context.Background(), "agent --version", path, countingProbe(&runs, "1.0.0", nil))
-	got, err := RememberProbe(WithFreshProbes(context.Background()), "agent --version", path, countingProbe(&runs, "1.0.1", nil))
+	ctx, completed := WithFreshProbes(context.Background())
+	if completed() {
+		t.Fatal("reported a fresh probe before it ran")
+	}
+	got, err := RememberProbe(ctx, "agent --version", path, countingProbe(&runs, "1.0.1", nil))
+	if !completed() {
+		t.Fatal("did not report a completed fresh probe")
+	}
 	if err != nil || got != "1.0.1" || runs != 2 {
 		t.Fatalf("fresh probe = %q, %v after %d runs, want 1.0.1 from a second run", got, err, runs)
 	}

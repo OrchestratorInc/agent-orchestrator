@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -56,7 +57,8 @@ func RememberProbe[T any](ctx context.Context, name, path string, probe func() (
 	}
 	key := probeCacheKey{probe: name, path: path}
 	before, statErr := os.Stat(path)
-	if statErr == nil && !freshProbes(ctx) {
+	fresh, _ := ctx.Value(freshProbesKey{}).(*atomic.Bool)
+	if statErr == nil && fresh == nil {
 		probeCache.Lock()
 		entry, ok := probeCache.entries[key]
 		probeCache.Unlock()
@@ -68,6 +70,9 @@ func RememberProbe[T any](ctx context.Context, name, path string, probe func() (
 	}
 	checked := probeCacheNow()
 	value, err := probe()
+	if fresh != nil {
+		fresh.Store(true)
+	}
 	probeCache.Lock()
 	defer probeCache.Unlock()
 	if err != nil || statErr != nil {
@@ -85,15 +90,10 @@ func RememberProbe[T any](ctx context.Context, name, path string, probe func() (
 
 type freshProbesKey struct{}
 
-// WithFreshProbes returns a ctx under which RememberProbe runs its probe even
-// when it kept a result for the unchanged file, and keeps the new result.
-func WithFreshProbes(ctx context.Context) context.Context {
-	return context.WithValue(ctx, freshProbesKey{}, true)
-}
-
-func freshProbes(ctx context.Context) bool {
-	fresh, _ := ctx.Value(freshProbesKey{}).(bool)
-	return fresh
+// WithFreshProbes bypasses cached results and reports whether a probe completed.
+func WithFreshProbes(ctx context.Context) (context.Context, func() bool) {
+	completed := new(atomic.Bool)
+	return context.WithValue(ctx, freshProbesKey{}, completed), completed.Load
 }
 
 func sameProbedFile(a, b os.FileInfo) bool {

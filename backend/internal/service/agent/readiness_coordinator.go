@@ -582,22 +582,22 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	auth := domain.AgentAuthenticationObservation{}
 	installFailed := false
 	authFailed := false
-	freshProbes := false
-	if needed&readinessInvalidateInstallation != 0 {
-		c.mu.Lock()
-		if !presenceOnly {
-			freshProbes = c.entries[id].freshProbes
-			c.entries[id].freshProbes = false
-		}
-		c.mu.Unlock()
-	}
+	var freshProbeCompleted func() bool
 	if !ok {
 		now := c.now()
 		install = failedInstallation(now, domain.AgentReadinessReasonInstallCheckFailed, "Installation check failed.")
 		installFailed = true
 	} else {
 		if needed&readinessInvalidateInstallation != 0 {
-			install, installFailed = c.checkInstallation(item, presenceOnly, freshProbes)
+			ctx := c.ctx
+			c.mu.Lock()
+			entry := c.entries[id]
+			freshProbes := !presenceOnly && entry.freshProbes && entry.installVersion == call.installVersion
+			c.mu.Unlock()
+			if freshProbes {
+				ctx, freshProbeCompleted = binaryutil.WithFreshProbes(ctx)
+			}
+			install, installFailed = c.checkInstallation(ctx, item, presenceOnly)
 		}
 		if !installFailed {
 			state := install.State
@@ -622,6 +622,9 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	recovered := false
 	c.mu.Lock()
 	entry := c.entries[id]
+	if freshProbeCompleted != nil && freshProbeCompleted() && entry.installVersion == call.installVersion {
+		entry.freshProbes = false
+	}
 	if needed&readinessInvalidateInstallation != 0 {
 		if installFailed {
 			preserveInstallationFailure(&entry.snapshot.Installation, install)
@@ -705,7 +708,7 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	}
 }
 
-func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent, presenceOnly, freshProbes bool) (domain.AgentInstallationObservation, bool) {
+func (c *readinessCoordinator) checkInstallation(ctx context.Context, item agentregistry.HarnessAgent, presenceOnly bool) (domain.AgentInstallationObservation, bool) {
 	attempted := c.now()
 	timeout := c.installTimeout
 	if timeout == defaultInstallCheckTimeout {
@@ -718,11 +721,8 @@ func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent
 			timeout = hermesInstallCheckTimeout
 		}
 	}
-	ctx, cancel := context.WithTimeout(c.ctx, timeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if freshProbes {
-		ctx = binaryutil.WithFreshProbes(ctx)
-	}
 	var path string
 	var err error
 	if resolver, ok := item.Agent.(ports.AgentBinaryPresenceResolver); presenceOnly && ok {

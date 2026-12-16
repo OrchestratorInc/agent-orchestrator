@@ -24,8 +24,13 @@ func TestExplicitReadinessChecksRunRememberedVersionProbesAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	var probes atomic.Int32
+	var discoveryTimesOut atomic.Bool
+	var adapterUnavailable atomic.Bool
 	agent := &readinessTestAgent{
 		resolve: func(ctx context.Context) (string, error) {
+			if discoveryTimesOut.Load() {
+				return "", context.DeadlineExceeded
+			}
 			return binaryutil.RememberProbe(ctx, "readiness test --version", binary, func() (string, error) {
 				probes.Add(1)
 				return binary, nil
@@ -40,8 +45,15 @@ func TestExplicitReadinessChecksRunRememberedVersionProbesAgain(t *testing.T) {
 		now = now.Add(time.Minute) // past the 30 s launch cache
 		clockMu.Unlock()
 	}
+	agents := []agentregistry.HarnessAgent{readinessHarness("codex", "Codex", agent)}
 	coordinator := newReadinessCoordinator(readinessCoordinatorConfig{
-		Agents:  []agentregistry.HarnessAgent{readinessHarness("codex", "Codex", agent)},
+		Agents: agents,
+		Factory: func() []agentregistry.HarnessAgent {
+			if adapterUnavailable.Load() {
+				return nil
+			}
+			return agents
+		},
 		Context: t.Context(),
 		Now: func() time.Time {
 			clockMu.Lock()
@@ -77,4 +89,17 @@ func TestExplicitReadinessChecksRunRememberedVersionProbesAgain(t *testing.T) {
 	ensure("check after an install", 3)
 	advance()
 	ensure("routine re-check after the install", 3)
+
+	coordinator.Invalidate("codex", readinessInvalidateInstallation)
+	adapterUnavailable.Store(true)
+	ensure("adapter unavailable before probing", 3)
+	adapterUnavailable.Store(false)
+	advance()
+	discoveryTimesOut.Store(true)
+	ensure("discovery times out before probing", 3)
+	discoveryTimesOut.Store(false)
+	advance()
+	ensure("retry still probes after pre-probe failures", 4)
+	advance()
+	ensure("routine re-check after recovery reuses the fresh probe", 4)
 }

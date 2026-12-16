@@ -43,6 +43,9 @@ func checkVersion(ctx context.Context, binary string) error {
 	if err != nil {
 		return errors.Errorf("gemini: check CLI version: %w", err)
 	}
+	if err := ctx.Err(); err != nil {
+		return errors.Errorf("gemini: check CLI version: %w", err)
+	}
 	if !supportedVersion(output) {
 		return errors.Errorf("gemini: CLI 0.60.0 or newer is required")
 	}

@@ -89,8 +89,8 @@ func linkedByHomebrewV2(path string) bool {
 
 // ResolveBinaryForMajor returns the opencode executable whose major version
 // matches. OpenCode 1 and 2 share an executable name and can be installed side
-// by side, so every candidate is probed in resolution order. Results are never
-// cached across attempts. Candidate discovery and probing share one deadline;
+// by side, so candidates are checked in resolution order using cached probe
+// output for unchanged binaries. Discovery and probing share one deadline;
 // when none match, a classified version mismatch takes precedence over generic
 // shim failures so readiness can provide actionable guidance.
 func ResolveBinaryForMajor(ctx context.Context, major int) (string, error) {
