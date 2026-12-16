@@ -30,7 +30,7 @@
 	font-weight: var(--font-weight-medium);
 }
 
-.button-loading svg:not(.button-spinner) {
+.button-loading svg {
 	display: none;
 }
 

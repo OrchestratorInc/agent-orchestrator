@@ -1423,7 +1423,7 @@ describe("SessionsBoard", () => {
 
 		const restoringButton = screen.getByRole("button", { name: "Restore dead worker" });
 		const otherButton = screen.getByRole("button", { name: "Restore other worker" });
-		expect(restoringButton.querySelector("svg")).toHaveClass("animate-spin");
+		expect(restoringButton.querySelector(".session-spinner")).toBeInTheDocument();
 		expect(otherButton).toBeDisabled();
 		expect(otherButton).not.toHaveClass("opacity-0");
 

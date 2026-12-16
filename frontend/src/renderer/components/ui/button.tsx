@@ -1,8 +1,8 @@
 import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
-import { LoaderCircle } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
+import { Spinner } from "./spinner";
 
 // The app's one action button. Rows, cards and tabs use `Pressable` instead.
 // See DESIGN.md → Buttons.
@@ -102,7 +102,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 			const label = loadingLabel ?? children;
 			const working = (
 				<>
-					<LoaderCircle aria-hidden="true" className={cn("button-spinner animate-spin motion-reduce:animate-none", standardLoading ? "size-icon-md" : "size-icon-sm")} />
+					<Spinner className={standardLoading ? "size-icon-md" : "size-icon-sm"} />
 					{typeof label === "string" ? label.replace(/(?:…|\.{3})\s*$/u, "") : label}
 				</>
 			);
