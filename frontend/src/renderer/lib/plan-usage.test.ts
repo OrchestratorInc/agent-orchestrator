@@ -55,6 +55,24 @@ describe("planUsageBanner", () => {
 		expect(planUsageBanner(summary({ usage: usage({ windowUsedMinutes: 45 * 60 }) }))).toEqual({ kind: "windowHigh", percent: 90 });
 	});
 
+	it("claims no pause at a used-up limit while sessions run on credits, keeping the other banners", () => {
+		const credits = {
+			enabled: true, balance: 10, balanceMinutes: 600, pendingMinutes: 0, overflowEnabled: true, low: false,
+			topUp: { minCredits: 5, maxCredits: 1000, unitAmount: 100, currency: "usd" },
+		};
+		const full = usage({ weeklyUsedMinutes: 170 * 60, windowUsedMinutes: 50 * 60 });
+		expect(planUsageBanner(summary({ credits, usage: full }))).toBeNull();
+		expect(planUsageBanner(summary({ credits, usage: { ...full, weeklyUsedMinutes: 100 * 60 } }))).toBeNull();
+		expect(planUsageBanner(summary({ credits, usage: { ...full, weeklyUsedMinutes: 143 * 60 } }))).toEqual({ kind: "weeklyHigh", percent: 84 });
+		expect(planUsageBanner(summary({ credits, usage: { ...full, activeWorkers: 47 } }))).toEqual({ kind: "slotsFull", slots: 50 });
+		expect(planUsageBanner(summary({ credits, subscriptionStatus: "past_due", usage: full }))).toEqual({ kind: "payment" });
+		// Without credits to run on, the limit still pauses sessions.
+		expect(planUsageBanner(summary({ credits: { ...credits, overflowEnabled: false }, usage: full }))).toEqual({ kind: "weeklyReached" });
+		expect(planUsageBanner(summary({ credits: { ...credits, balance: 0, balanceMinutes: 0 }, usage: full }))).toEqual({ kind: "weeklyReached" });
+		expect(planUsageBanner(summary({ credits: { ...credits, enabled: false }, usage: { ...full, weeklyUsedMinutes: 100 * 60 } })))
+			.toEqual({ kind: "windowReached" });
+	});
+
 	it("counts running slots against the running limit", () => {
 		const capped = { ...limits, maxRunningSandboxes: 12 };
 		expect(planUsageBanner(summary({ limits: capped }))).toEqual({ kind: "slotsFull", slots: 12 });
