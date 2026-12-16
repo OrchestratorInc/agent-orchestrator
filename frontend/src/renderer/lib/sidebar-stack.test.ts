@@ -1,6 +1,7 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { WorkspaceSession } from "../types/workspace";
-import { nestStackedSessions } from "./sidebar-stack";
+import { nestStackedSessions, reorderById } from "./sidebar-stack";
 
 const pr = (number: number, stackParent?: number, state: "open" | "draft" | "merged" = "open") => ({
 	url: `https://github.com/acme/app/pull/${number}`, number, state, ci: "unknown", review: "none", mergeability: "unknown",
@@ -67,4 +68,28 @@ describe("nestStackedSessions", () => {
 			expect(placement.has("b")).toBe(false);
 		}
 	});
+});
+
+it("moves a base and all descendants below another row after nesting again", () => {
+	const rows = [session("base", [pr(1)]), session("mid", [pr(2, 1)]), session("top", [pr(3, 2)]), session("other")];
+	const { placement } = nestStackedSessions(rows);
+	const next = reorderById(ids(rows), "base", "other", placement)!;
+	expect(ids(nestStackedSessions(next.map((id) => rows.find((row) => row.id === id)!)).ordered))
+		.toEqual(["other", "base", "mid", "top"]);
+});
+
+it("matches the parent by host, repository and number", () => {
+	const { ordered } = nestStackedSessions([
+		session("child", [pr(2, 1)]),
+		session("api", [{ ...pr(1), url: "https://github.com/acme/api/pull/1" }]),
+		session("enterprise", [{ ...pr(1), url: "https://git.example/acme/app/pull/1" }]),
+		session("base", [pr(1)]),
+	]);
+	expect(ids(ordered)).toEqual(["base", "child", "api", "enterprise"]);
+});
+
+it("keeps all six pins above the cap when a pinned child has an unpinned base", () => {
+	const pins = Array.from({ length: 6 }, (_, i) => ({ ...session(String(i), i ? [] : [pr(2, 1)]), isPinned: true }));
+	const { ordered } = nestStackedSessions([...pins, session("base", [pr(1)])]);
+	expect(ordered.slice(0, 6)).toEqual(pins);
 });

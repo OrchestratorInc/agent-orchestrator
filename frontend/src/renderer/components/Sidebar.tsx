@@ -93,7 +93,7 @@ import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMen
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
 import { dropdownMenuKit, MenuEntries, MenuKitContext, useMenuKit, type MenuEntry } from "./menu-model";
-import { nestStackedSessions, type SidebarStackPlacement } from "../lib/sidebar-stack";
+import { nestStackedSessions, reorderById, type SidebarStackPlacement } from "../lib/sidebar-stack";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { useEdgeFade } from "../hooks/useEdgeFade";
@@ -368,17 +368,6 @@ function reorderAtProjectBoundary(
 	const targetIndex = next.indexOf(targetId);
 	next.splice(targetIndex + (placement === "after" ? 1 : 0), 0, activeId);
 	return next.every((id, index) => id === ids[index]) ? null : next;
-}
-
-function reorderById(ids: string[], activeId: string, overId: string): string[] | null {
-	if (activeId === overId) return null;
-	const from = ids.indexOf(activeId);
-	const to = ids.indexOf(overId);
-	if (from < 0 || to < 0) return null;
-	const next = [...ids];
-	const [moved] = next.splice(from, 1);
-	next.splice(to, 0, moved);
-	return next;
 }
 
 
@@ -3129,7 +3118,7 @@ function SessionReorderList({
 		}
 		// reorderById rejects any id that is not in THIS list, so a stray
 		// cross-list drop leaves both lists' orders untouched.
-		const next = reorderById(sessionIds, sessionId, String(over.id));
+		const next = reorderById(sessionIds, sessionId, String(over.id), stackPlacement);
 		// Commit the destination DOM order before dnd-kit removes its live transform.
 		// Otherwise the row briefly snaps back to its derived (usually top) position
 		// for a frame before the persisted order moves it to the destination.
@@ -3138,7 +3127,7 @@ function SessionReorderList({
 			setDropTransitionDisabledId(sessionId);
 		});
 		requestAnimationFrame(() => setDropTransitionDisabledId(null));
-	}, [dragClickGuard, endListDrag, onReorder, sessionIds, sessions]);
+	}, [dragClickGuard, endListDrag, onReorder, sessionIds, sessions, stackPlacement]);
 
 	const onDragCancel = useCallback(() => {
 		endListDrag();
@@ -3488,7 +3477,7 @@ const SessionRow = memo(function SessionRow({
 							<span className="session-title-track" ref={titleTrackRef}>{session.title}</span>
 							{shimmer ? <SidebarWorkingShimmer title={session.title} validating={indicator === "fixing_ci"} /> : null}
 						</span>
-						{stack?.base ? <span className="flex shrink-0 text-muted-foreground" title={t("shell.stackBase")}><Layers aria-hidden="true" className="size-3" /></span> : null}
+						{stack?.base ? <span className="flex shrink-0 text-muted-foreground" title={t("shell.stackBase")}><Layers aria-hidden="true" className="size-icon-xs" /></span> : null}
 						{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 						{cloud ? <CloudMark /> : null}
 					</span>

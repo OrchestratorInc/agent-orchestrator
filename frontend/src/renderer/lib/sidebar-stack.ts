@@ -1,3 +1,5 @@
+import { prRepositoryFromUrl } from "./pr-display";
+import { isPinnedWorker } from "./sidebar-order";
 import type { WorkspaceSession } from "../types/workspace";
 
 /** Where a session sits in a stack of PRs drawn in the sidebar. */
@@ -14,6 +16,12 @@ function openPRs(session: WorkspaceSession) {
 	return session.prs.filter((pr) => pr.state === "open" || pr.state === "draft");
 }
 
+function prKey(session: WorkspaceSession, url: string, number: number) {
+	const repository = prRepositoryFromUrl(url);
+	if (!repository) return undefined;
+	return [isPinnedWorker(session), new URL(url).host, repository.toLowerCase(), number].join(":");
+}
+
 /**
  * Nests each session whose open PR is based on another listed session's open PR
  * directly under that session, keeping the given order everywhere else. Only
@@ -25,9 +33,12 @@ export function nestStackedSessions(sessions: WorkspaceSession[]): {
 	placement: ReadonlyMap<string, SidebarStackPlacement>;
 } {
 	// Every open PR, not just the first: one session can own several layers.
-	const byNumber = new Map<number, WorkspaceSession>();
+	const byPR = new Map<string, WorkspaceSession>();
 	for (const session of sessions) {
-		for (const pr of openPRs(session)) if (!byNumber.has(pr.number)) byNumber.set(pr.number, session);
+		for (const pr of openPRs(session)) {
+			const key = prKey(session, pr.url, pr.number);
+			if (key && !byPR.has(key)) byPR.set(key, session);
+		}
 	}
 	// A session nests under the owner of the first PR below one of its own
 	// that another listed session owns.
@@ -35,10 +46,12 @@ export function nestStackedSessions(sessions: WorkspaceSession[]): {
 	const onNumberOf = new Map<string, number>();
 	for (const session of sessions) {
 		for (const pr of openPRs(session)) {
-			const parent = pr.stackParent ? byNumber.get(pr.stackParent) : undefined;
+			if (!pr.stackParent) continue;
+			const key = prKey(session, pr.url, pr.stackParent);
+			const parent = key && byPR.get(key);
 			if (parent && parent.id !== session.id) {
 				parentOf.set(session.id, parent);
-				onNumberOf.set(session.id, pr.stackParent!);
+				onNumberOf.set(session.id, pr.stackParent);
 				break;
 			}
 		}
@@ -93,4 +106,25 @@ export function nestStackedSessions(sessions: WorkspaceSession[]): {
 	};
 	for (const root of roots) visit(root, 0);
 	return { ordered, placement };
+}
+
+export function reorderById(ids: string[], activeId: string, overId: string, placement?: ReadonlyMap<string, SidebarStackPlacement>): string[] | null {
+	if (activeId === overId) return null;
+	const from = ids.indexOf(activeId);
+	let to = ids.indexOf(overId);
+	if (from < 0 || to < 0) return null;
+	const endOfStack = (start: number) => {
+		let end = start + 1;
+		while (end < ids.length && placement?.get(ids[end])?.depth) end++;
+		return end;
+	};
+	const count = placement?.get(activeId)?.base ? endOfStack(from) - from : 1;
+	if (to > from) {
+		if (to < from + count) return null;
+		to = endOfStack(to) - count;
+	}
+	const next = [...ids];
+	const moved = next.splice(from, count);
+	next.splice(to, 0, ...moved);
+	return next;
 }
