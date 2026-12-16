@@ -12130,7 +12130,11 @@ components:
             without it a client reads no details, offers none of those writes
             and sends no merge method. session-fork when sessions can be forked
             (getSessionForkOptions, forkSession); without it a client offers
-            no Fork. Empty when none apply.
+            no Fork. cloud-desktop when the control plane serves Cloud
+            Desktop, each session's isolated virtual Linux desktop (its
+            desktop routes are outside this contract); without it those
+            routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no
+            Desktop tab and doesn't poll the desktop. Empty when none apply.
           items:
             type: string
         maxAttachmentBytes:
