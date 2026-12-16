@@ -190,10 +190,12 @@ describe("picker sections", () => {
 	});
 });
 
-it("shows a locked Cloud model's reason and never sends it through saved or effort choices", () => {
+it("keeps the chosen effort and shows why locked Cloud models cannot be picked", () => {
 	const reason = "Needs Google AI Pro or Ultra";
+	const selected = "gemini-4-hydrogen-low";
 	const catalog = cloudModelCatalog("agy", {
 		models: [{ id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true },
+			{ id: selected, displayName: "Gemini 4 Hydrogen (Low)", default: false },
 			{ id: "gemini-4-carbon-low", displayName: "Gemini 4 Carbon (Low)", default: false }],
 		unavailableModels: [{ id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", default: false, description: reason },
 			{ id: "gemini-4-neon-low", displayName: "Gemini 4 Neon (Low)", default: false, description: reason },
@@ -205,7 +207,7 @@ it("shows a locked Cloud model's reason and never sends it through saved or effo
 	for (const os of ["ios", "android"]) {
 		platform.OS = os;
 		const onSelect = vi.fn();
-		act(() => { renderer = create(<ModelPickerSheet catalog={catalog} selected="" onSelect={onSelect} onClose={() => {}} onRefresh={async () => {}} />); });
+		act(() => { renderer = create(<ModelPickerSheet catalog={catalog} selected={selected} onSelect={onSelect} onClose={() => {}} onRefresh={async () => {}} />); });
 		if (os === "ios") {
 			const row = byType("ListItem").find((node) => node.props.children === locked.label)!;
 			expect(row.props.supportingText.props.children).toBe(reason);
@@ -216,6 +218,16 @@ it("shows a locked Cloud model's reason and never sends it through saved or effo
 		}
 		act(() => renderer!.root.findByType(NativePickerList).props.onSelect(locked.id));
 		expect(onSelect).not.toHaveBeenCalled();
+		if (os === "ios") {
+			const row = byType("ListItem").find((node) => node.props.children === "Gemini 4 Hydrogen")!;
+			expect(row.props.trailing?.props.name).toBe("checkmark");
+			act(() => row.props.onPress());
+		} else {
+			const row = byType("ComposeListItem").find((node) => node.props.modifiers[0].selectable?.selected);
+			expect(row).toBeDefined();
+			act(() => row!.props.modifiers[0].selectable.handler());
+		}
+		expect(onSelect).toHaveBeenCalledExactlyOnceWith(selected);
 		act(() => renderer?.unmount());
 		renderer = undefined;
 	}

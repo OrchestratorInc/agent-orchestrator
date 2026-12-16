@@ -33,7 +33,11 @@ export function ModelPickerSheet({ catalog, selected, loading, refreshing, error
 	const choose = (value: string) => { if (catalog?.models.find((model) => model.id === value)?.unavailableReason) return; haptics.select(); onClose(); onSelect(value); };
 	const raw = catalog?.models ?? [];
 	const families = raw.some((model) => model.unavailableReason) && listsModelVariants(catalog?.agentId) ? modelFamilies(raw) : undefined;
-	const models = families ? families.map((family) => ({ id: family.defaultVariant.id, label: family.label, unavailableReason: family.unavailableReason })) : raw;
+	const models = families ? families.map((family) => ({
+		id: !family.unavailableReason && family.variants.some((variant) => variant.id === selected) ? selected : family.defaultVariant.id,
+		label: family.label,
+		unavailableReason: family.unavailableReason,
+	})) : raw;
 	const needle = query.trim().toLowerCase();
 	const matches = needle ? models.filter((model) => model.label.toLowerCase().includes(needle) || model.id.toLowerCase().includes(needle)) : models;
 	const options: PickerOption[] = [
