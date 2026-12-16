@@ -1,6 +1,7 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
+import type { components } from "../../../api/schema";
 import { type Bot, botRepoInputs, useBots, useBotSessions, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudGitHubAppRepositories } from "../../hooks/useCloudGitHubAppRepositories";
@@ -71,7 +72,22 @@ export type BotOps = {
 	recentRepos: BotRecentRepo[];
 	/** The sessions the bot started, newest first. */
 	sessions: { data?: WorkspaceSession[]; isLoading: boolean; failed: boolean };
+	/** A project orchestrator's routines, with their next and last runs. */
+	routines?: {
+		data?: ProjectRoutine[];
+		failed: boolean;
+		/** Pauses or resumes one routine; absent where routines can't be changed from here. */
+		setPaused?: (routineId: string, paused: boolean) => void;
+		/** The routine whose pause is being saved. */
+		pausing?: string;
+	};
 };
+
+/** A routine as the panel shows it. */
+export type ProjectRoutine = components["schemas"]["RoutineResponse"];
+
+/** How often the panel re-reads routines, so a routine the orchestrator just set up appears and its last run stays current. */
+export const PROJECT_ROUTINES_REFRESH_MS = 30_000;
 
 const BotOpsContext = createContext<BotOps | null>(null);
 
@@ -141,6 +157,8 @@ export function projectBotView(workspace: WorkspaceSummary, bot: OrchestratorIde
 		id: workspace.hostId ? `${workspace.hostId}:${workspace.id}` : workspace.id,
 		name: bot.name,
 		color: bot.color,
+		// A project's orchestrator starts with its chat, so its chat's time opens the thread.
+		createdAt: workspace.sessions.find((session) => session.id === homeSessionId)?.createdAt,
 		homeSessionId,
 		objective: bot.objective ?? "",
 		orchestrator: true,
@@ -167,6 +185,38 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 	const repos = useProjectRepos(projectId, target);
 	const { client: cloudClient } = useCloudCp(Boolean(cloudOrgId));
 	const granted = useCloudGitHubAppRepositories(cloudOrgId, Boolean(cloudOrgId));
+	const routines = useQuery({
+		queryKey: ["project-routines", hostId ?? "local", projectId],
+		queryFn: async () => {
+			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}/routines", { params: { path: { id: projectId } } });
+			if (error) throw error;
+			return data.routines ?? [];
+		},
+		refetchInterval: PROJECT_ROUTINES_REFRESH_MS,
+		retry: false,
+		enabled: !cloudOrgId,
+	});
+	const routinesKey = ["project-routines", hostId ?? "local", projectId];
+	const pauseRoutine = useMutation({
+		mutationFn: async ({ routineId, paused }: { routineId: string; paused: boolean }) => {
+			const { error } = await clientForSessionHost(hostId).POST("/api/v1/projects/{id}/routines/{routineId}/pause", {
+				params: { path: { id: projectId, routineId } },
+				body: { paused },
+			});
+			if (error) throw error;
+		},
+		// The switch moves at once; a refused change puts it back.
+		onMutate: async ({ routineId, paused }) => {
+			await queryClient.cancelQueries({ queryKey: routinesKey });
+			const before = queryClient.getQueryData<ProjectRoutine[]>(routinesKey);
+			queryClient.setQueryData<ProjectRoutine[]>(routinesKey, (list) => list?.map((r) => (r.id === routineId ? { ...r, paused } : r)));
+			return { before };
+		},
+		onError: (_error, _vars, context) => {
+			if (context?.before) queryClient.setQueryData(routinesKey, context.before);
+		},
+		onSettled: () => queryClient.invalidateQueries({ queryKey: routinesKey }),
+	});
 	const save = useMutation({
 		mutationFn: async (paths: string[]) => {
 			if (cloudOrgId) {
@@ -240,6 +290,12 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 			// The setup also offers every local project's folder (BotSetup reads them).
 			recentRepos: [],
 			sessions: { data: sessions, isLoading: false, failed: false },
+			routines: {
+				data: routines.data,
+				failed: routines.isError,
+				setPaused: (routineId: string, paused: boolean) => pauseRoutine.mutate({ routineId, paused }),
+				pausing: pauseRoutine.isPending ? pauseRoutine.variables?.routineId : undefined,
+			},
 		};
-	}, [cloudOrgId, homeSessionId, hostId, hostLabel, save, setBot, workspace.sessions]);
+	}, [cloudOrgId, homeSessionId, hostId, hostLabel, pauseRoutine, routines.data, routines.isError, save, setBot, workspace.sessions]);
 }

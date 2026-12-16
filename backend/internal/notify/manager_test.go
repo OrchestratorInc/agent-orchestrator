@@ -495,3 +495,16 @@ func TestManagerNotifyEmitsInAppSentOnInsertOnly(t *testing.T) {
 		t.Fatalf("event = %+v", sink.events[0])
 	}
 }
+
+func TestNotifySkipsHiddenSessions(t *testing.T) {
+	st := &fakeStore{}
+	mgr := New(Deps{Store: st, Clock: time.Now, Hidden: func(_ context.Context, id domain.SessionID) bool { return id == "routine-1" }})
+	for _, id := range []domain.SessionID{"routine-1", "mer-1"} {
+		if err := mgr.Notify(context.Background(), Intent{Type: domain.NotificationNeedsInput, SessionID: id, ProjectID: "mer", SessionDisplayName: "worker"}); err != nil {
+			t.Fatalf("Notify %s: %v", id, err)
+		}
+	}
+	if len(st.rows) != 1 || st.rows[0].SessionID != "mer-1" {
+		t.Fatalf("stored rows = %+v, want only the visible session's", st.rows)
+	}
+}

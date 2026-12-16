@@ -1,4 +1,4 @@
-import { Plus, X } from "@/components/app-icons";
+import { Clock, Plus, X } from "@/components/app-icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { apiErrorMessage } from "../../lib/api-client";
@@ -6,6 +6,7 @@ import { cn } from "../../lib/utils";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Switch } from "../ui/switch";
 import { BotLookPopover } from "./BotLookPopover";
 import { BotRepoAdder } from "./BotRepoAdder";
 import { CloudRepoAddRow } from "./CloudRepoSources";
@@ -136,6 +137,71 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: BotView; hid
 	);
 }
 
+/** A routine's time: the time of day when it is today, else the weekday too. */
+export function routineTimeText(iso: string, now = new Date()): string {
+	const at = new Date(iso);
+	const sameDay = at.toDateString() === now.toDateString();
+	return new Intl.DateTimeFormat(undefined, sameDay ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" }).format(at);
+}
+
+const LAST_RUN_KEYS = {
+	woke: "projectBots.routines.lastRan",
+	skipped_unchanged: "projectBots.routines.skipped",
+	held_paused: "projectBots.routines.held",
+	failed: "projectBots.routines.failed",
+	missed: "projectBots.routines.missed",
+} as const;
+
+/** A project orchestrator's routines, once it has any: what each does, when it runs next, and how its last run went. */
+function RoutinesSection() {
+	const { t } = useTranslation();
+	const ops = useBotOps().routines;
+	const routines = ops?.data;
+	if (!routines?.length) return null;
+	return (
+		<Section id="bot-panel-routines" title={t("projectBots.routines.title")}>
+			<ul className={cn(CARD, "flex flex-col divide-y divide-border")} aria-label={t("projectBots.routines.title")}>
+				{routines.map((routine) => {
+					const lastKey = routine.lastResult ? LAST_RUN_KEYS[routine.lastResult] : undefined;
+					const last = lastKey ? t(lastKey, { time: routine.lastRunAt ? routineTimeText(routine.lastRunAt) : "" }) : undefined;
+					// The row says what runs and when. Only a run that went wrong joins it;
+					// the rest (what it does, its next run, its last run) is on hover.
+					const wrong = routine.lastResult === "missed" || routine.lastResult === "failed";
+					const more = [
+						routine.instruction,
+						routine.nextRunAt ? t("projectBots.routines.next", { time: routineTimeText(routine.nextRunAt) }) : undefined,
+						wrong ? undefined : last,
+					].filter(Boolean).join("\n");
+					return (
+						<li key={routine.id} className="flex min-w-0 items-center gap-3 px-3 py-2.5" title={more}>
+							<span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+								<Clock className="size-icon-sm" />
+							</span>
+							<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+								<span className={cn("truncate text-sm font-medium", routine.paused ? "text-muted-foreground" : "text-foreground")}>{routine.name}</span>
+								<span className="truncate text-xs text-muted-foreground">
+									{routine.scheduleText}
+									{routine.paused ? ` · ${t("projectBots.routines.paused")}` : null}
+								</span>
+								{wrong && last && !routine.paused ? <span className="text-xs text-warning">{last}</span> : null}
+							</span>
+							{ops?.setPaused ? (
+								<Switch
+									className="shrink-0"
+									checked={!routine.paused}
+									disabled={ops.pausing === routine.id}
+									aria-label={t("projectBots.routines.toggle", { name: routine.name })}
+									onCheckedChange={(on) => ops.setPaused?.(routine.id, !on)}
+								/>
+							) : null}
+						</li>
+					);
+				})}
+			</ul>
+		</Section>
+	);
+}
+
 /**
  * A bot's details, in the same right rail as a session's: its look and name
  * at the top, with no character name under it (the look opens the character
@@ -161,6 +227,7 @@ export function BotPanel({ bot, className }: { bot: BotView; className?: string 
 				/>
 				<NameField bot={bot} />
 			</div>
+			<RoutinesSection />
 			{/* Only once the bot has sessions, or to say they couldn't be read. */}
 			{sessions.data?.length || sessions.failed ? (
 				<Section id="bot-panel-sessions" title={t("bots.sessions.title")}>
