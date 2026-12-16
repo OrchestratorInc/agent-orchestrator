@@ -1,6 +1,6 @@
 import Star from "lucide-react-native/icons/star";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Modal, Platform, Pressable, SectionList, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, Platform, Pressable, SectionList, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AgentLogo } from "./AgentLogo";
 import { AppSymbol } from "./AppSymbol";
@@ -44,9 +44,12 @@ export function matchModels(agents: readonly WheelAgent[], query: string, chosen
 
 /** The first model a search can pick: Go picks it. */
 export function firstPickable(sections: readonly ModelSearchSection[]): { agent: string; model: string } | undefined {
-	const section = sections.find((item) => !item.locked);
-	const model = section?.data[0];
-	return section && model ? { agent: section.agent.id, model: model.key } : undefined;
+	for (const section of sections) {
+		if (section.locked) continue;
+		const model = section.data.find((item) => !item.unavailableReason);
+		if (model) return { agent: section.agent.id, model: model.key };
+	}
+	return undefined;
 }
 
 const ROW = 48;
@@ -76,11 +79,11 @@ export function ModelSearchSheet({ visible, agents, chosenAgent, chosenModel, ru
 	useEffect(() => { if (visible) setQuery(""); }, [visible]);
 	const sections = useMemo(() => matchModels(agents, query, chosenAgent, agentsLocked, runningAgent), [agents, query, chosenAgent, agentsLocked, runningAgent]);
 	const browsable = onBrowse ? agents.filter((agent) => agent.catalogTotal !== undefined && !agentHeld(agent.id, agentsLocked, chosenAgent, runningAgent)) : [];
-	const pick = (agent: string, model: string) => { haptics.select(); onPick(agent, model); };
+	const pick = (agent: string, model: string) => { if (agents.find((item) => item.id === agent)?.models.find((item) => item.key === model)?.unavailableReason) return; haptics.select(); onPick(agent, model); };
 	// On Android the page is a dialog window of its own: autoFocus gives its
 	// field the caret before that window has the focus, so the keys stay down.
 	// Once the page is showing, the field asks for them again.
-	const field = useRef<TextInput>(null);
+	const field = useRef<TextInputInstance>(null);
 	const onShow = Platform.OS === "android" ? () => showKeys(field.current) : undefined;
 
 	return (
@@ -137,15 +140,18 @@ export function ModelSearchSheet({ visible, agents, chosenAgent, chosenModel, ru
 						const on = section.agent.id === chosenAgent && item.key === chosenModel;
 						return (
 							<Pressable
-								disabled={section.locked}
+								disabled={section.locked || Boolean(item.unavailableReason)}
 								onPress={() => pick(section.agent.id, item.key)}
 								accessibilityRole="button"
-								accessibilityState={{ selected: on, disabled: section.locked }}
-								accessibilityLabel={`${section.agent.label}, ${item.label}${item.starred ? ", default" : ""}`}
+								accessibilityState={{ selected: on, disabled: section.locked || Boolean(item.unavailableReason) }}
+								accessibilityLabel={`${section.agent.label}, ${item.label}${item.starred ? ", default" : ""}${item.unavailableReason ? `, ${item.unavailableReason}` : ""}`}
 								testID={`model-search-${section.agent.id}-${item.key}`}
 								style={({ pressed }) => [styles.row, on && styles.rowOn, pressed && !on && styles.rowPressed, section.locked && styles.rowLocked]}
 							>
-								<Text style={[styles.label, on && styles.labelOn]} numberOfLines={1}>{item.label}</Text>
+								<View style={styles.name}>
+									<Text style={[styles.label, on && styles.labelOn, item.unavailableReason && styles.locked]} numberOfLines={1}>{item.label}</Text>
+									{item.unavailableReason ? <Text style={styles.reason}>{item.unavailableReason}</Text> : null}
+								</View>
 								{item.starred ? <Star size={STAR} color={t.textTertiary} fill={t.textTertiary} strokeWidth={1.5} /> : null}
 								<View style={styles.spacer} />
 								{on ? <AppSymbol name="checkmark" size={iconSize.sm} color={t.textPrimary} weight="semibold" /> : null}
@@ -171,7 +177,7 @@ export function ModelSearchSheet({ visible, agents, chosenAgent, chosenModel, ru
 								</Pressable>
 							))}
 						</View>
-					) : null}
+					) : undefined}
 				/>
 			</View>
 		</Modal>
@@ -180,6 +186,9 @@ export function ModelSearchSheet({ visible, agents, chosenAgent, chosenModel, ru
 
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
+		name: { flexShrink: 1 },
+		locked: { color: t.textTertiary },
+		reason: { ...type.caption1, color: t.textTertiary },
 		page: { flex: 1, backgroundColor: t.bgBase },
 		bar: { flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.lg, paddingBottom: space.sm },
 		field: {

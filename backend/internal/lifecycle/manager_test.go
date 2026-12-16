@@ -267,9 +267,17 @@ func (f *fakeStore) UpdatePRLastNudgeSignature(_ context.Context, prURL, payload
 }
 
 type fakeMessenger struct {
+	mu   sync.Mutex
 	msgs []string
 	ids  []domain.SessionID
 	err  error
+}
+
+// sent is msgs, read under the lock a delayed flush writes it with.
+func (f *fakeMessenger) sent() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.msgs)
 }
 
 type fakeCompletionTerminator struct {
@@ -299,6 +307,8 @@ func (s *telemetrySink) Emit(_ context.Context, ev ports.TelemetryEvent) {
 func (*telemetrySink) Close(context.Context) error { return nil }
 
 func (f *fakeMessenger) Send(_ context.Context, id domain.SessionID, msg string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.err != nil {
 		return f.err
 	}
@@ -2539,8 +2549,8 @@ func TestPRObservation_PRAuthorRepliesAreNotInjected(t *testing.T) {
 			t.Fatalf("missing %q from nudges:\n%s", want, all)
 		}
 	}
-	if len(msg.msgs) != 5 {
-		t.Fatalf("want 5 per-comment nudges, got %d:\n%s", len(msg.msgs), all)
+	if len(msg.msgs) != 1 || len(batchItems(msg.msgs)) != 5 {
+		t.Fatalf("want 5 comments in one paste, got %d sends:\n%s", len(msg.msgs), all)
 	}
 }
 
@@ -2593,6 +2603,110 @@ func TestPRObservation_MixedPersistedCommentDecisions(t *testing.T) {
 	}
 }
 
+func TestPRObservation_AutoInjectReviewRequiresSessionAndFeedbackPolicy(t *testing.T) {
+	t.Run("captured enabled then session toggle off before delivery is not injected", func(t *testing.T) {
+		m, st, msg := newManager()
+		rec := working("mer-1")
+		rec.AutoInjectReview = false
+		st.sessions[rec.ID] = rec
+		st.comments["pr1"] = []domain.PullRequestComment{{ID: "1", Author: "alice", Body: "fix this", AutoInjectReview: true}}
+		st.reviews["pr1"] = []domain.PullRequestReview{{ID: "r1", Author: "alice", State: domain.ReviewChangesRequest, Body: "change this too", AutoInjectReview: true}}
+
+		if err := m.ApplyPRObservation(ctx, rec.ID, ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.msgs) != 0 {
+			t.Fatalf("messages = %v, want zero when session AutoInjectReview is false", msg.msgs)
+		}
+	})
+
+	t.Run("captured disabled then session toggle on later is not injected", func(t *testing.T) {
+		m, st, msg := newManager()
+		rec := working("mer-1")
+		rec.AutoInjectReview = true
+		st.sessions[rec.ID] = rec
+		st.comments["pr1"] = []domain.PullRequestComment{{ID: "1", Author: "alice", Body: "captured while off", AutoInjectReview: false}}
+		st.reviews["pr1"] = []domain.PullRequestReview{{ID: "r1", Author: "alice", State: domain.ReviewChangesRequest, Body: "review while off", AutoInjectReview: false}}
+
+		if err := m.ApplyPRObservation(ctx, rec.ID, ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.msgs) != 0 {
+			t.Fatalf("messages = %v, want zero when feedback was captured while disabled", msg.msgs)
+		}
+	})
+
+	t.Run("captured enabled and session enabled is injected", func(t *testing.T) {
+		m, st, msg := newManager()
+		rec := working("mer-1")
+		rec.AutoInjectReview = true
+		st.sessions[rec.ID] = rec
+		st.comments["pr1"] = []domain.PullRequestComment{{ID: "1", Author: "alice", Body: "fix this", AutoInjectReview: true}}
+		st.reviews["pr1"] = []domain.PullRequestReview{{ID: "r1", Author: "alice", State: domain.ReviewChangesRequest, Body: "change this too", AutoInjectReview: true}}
+
+		if err := m.ApplyPRObservation(ctx, rec.ID, ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.msgs) != 1 || len(batchItems(msg.msgs)) != 2 {
+			t.Fatalf("messages = %d (%v), want the comment and the review in one paste", len(msg.msgs), msg.msgs)
+		}
+	})
+
+	t.Run("session off at observation settles feedback without retro-injecting on re-enable", func(t *testing.T) {
+		m, st, msg := newManager()
+		rec := working("mer-1")
+		rec.AutoInjectReview = false
+		st.sessions[rec.ID] = rec
+		st.comments["pr1"] = []domain.PullRequestComment{{ID: "1", Author: "alice", Body: "fix this", AutoInjectReview: true}}
+		st.reviews["pr1"] = []domain.PullRequestReview{{ID: "r1", Author: "alice", State: domain.ReviewChangesRequest, Body: "change this too", AutoInjectReview: true}}
+
+		observation := ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}
+		if err := m.ApplyPRObservation(ctx, rec.ID, observation); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.msgs) != 0 {
+			t.Fatalf("messages = %v, want none while review feedback is disabled", msg.msgs)
+		}
+
+		rec.AutoInjectReview = true
+		st.sessions[rec.ID] = rec
+		if err := m.ApplyPRObservation(ctx, rec.ID, observation); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.msgs) != 0 {
+			t.Fatalf("messages = %v, want no retro-injection after re-enabling", msg.msgs)
+		}
+	})
+
+	t.Run("session toggle off before sendOnce settles key without retro-injecting on re-enable", func(t *testing.T) {
+		m, st, msg := newManager()
+		rec := working("mer-1")
+		rec.AutoInjectReview = false
+		st.sessions[rec.ID] = rec
+
+		outcome, err := m.sendOnce(ctx, rec.ID, "pr1", "comment:pr1:1", "sig", "fix this", reviewMaxNudge, false, feedbackFacts{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcome != sendOnceAccounted {
+			t.Fatalf("outcome = %v, want sendOnceAccounted", outcome)
+		}
+		if len(msg.msgs) != 0 {
+			t.Fatalf("messages = %v, want zero", msg.msgs)
+		}
+
+		// Re-enabling AutoInjectReview later must not retro-deliver the suppressed key.
+		rec.AutoInjectReview = true
+		st.sessions[rec.ID] = rec
+		if _, err := m.sendOnce(ctx, rec.ID, "pr1", "comment:pr1:1", "sig", "fix this", reviewMaxNudge, false, feedbackFacts{}); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.msgs) != 0 {
+			t.Fatalf("messages = %v, want zero after re-enabling AutoInjectReview", msg.msgs)
+		}
+	})
+}
+
 func TestPRObservation_CIFailingAndReviewBothNudge(t *testing.T) {
 	m, st, msg := newManager()
 	st.sessions["mer-1"] = working("mer-1")
@@ -2607,22 +2721,23 @@ func TestPRObservation_CIFailingAndReviewBothNudge(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	// Both actionable items fire — neither is suppressed by the other — in queue
-	// order (CI first, then review).
-	if len(msg.msgs) != 2 {
-		t.Fatalf("want CI and review nudges, got %d: %v", len(msg.msgs), msg.msgs)
+	// Both actionable items fire, neither suppressed by the other, in one
+	// paste in queue order (CI first, then review).
+	items := batchItems(msg.msgs)
+	if len(msg.msgs) != 1 || len(items) != 2 {
+		t.Fatalf("want CI and review in one paste, got %d sends: %v", len(msg.msgs), msg.msgs)
 	}
-	if !strings.Contains(msg.msgs[0], "boom") {
-		t.Fatalf("first nudge should carry the CI failure, got %q", msg.msgs[0])
+	if !strings.Contains(items[0], "boom") {
+		t.Fatalf("first item should carry the CI failure, got %q", items[0])
 	}
-	if !strings.Contains(msg.msgs[1], "fix this") {
-		t.Fatalf("second nudge should carry the review feedback, got %q", msg.msgs[1])
+	if !strings.Contains(items[1], "fix this") {
+		t.Fatalf("second item should carry the review feedback, got %q", items[1])
 	}
 	// Re-observing the identical state re-nudges nothing: per-item dedup is intact.
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
+	if len(msg.msgs) != 1 {
 		t.Fatalf("re-observation should not re-nudge, got %d: %v", len(msg.msgs), msg.msgs)
 	}
 }
@@ -2650,14 +2765,15 @@ func TestPRObservation_MergeConflictReadErrorStillSendsCIAndReview(t *testing.T)
 	}
 	// CI and review still fired despite the merge-conflict lookup failing; the
 	// merge-conflict nudge itself is skipped this cycle.
-	if len(msg.msgs) != 2 {
-		t.Fatalf("want CI and review nudges sent, got %d: %v", len(msg.msgs), msg.msgs)
+	items := batchItems(msg.msgs)
+	if len(msg.msgs) != 1 || len(items) != 2 {
+		t.Fatalf("want CI and review sent in one paste, got %d sends: %v", len(msg.msgs), msg.msgs)
 	}
-	if !strings.Contains(msg.msgs[0], "boom") {
-		t.Fatalf("first nudge should carry the CI failure, got %q", msg.msgs[0])
+	if !strings.Contains(items[0], "boom") {
+		t.Fatalf("first item should carry the CI failure, got %q", items[0])
 	}
-	if !strings.Contains(msg.msgs[1], "fix this") {
-		t.Fatalf("second nudge should carry the review feedback, got %q", msg.msgs[1])
+	if !strings.Contains(items[1], "fix this") {
+		t.Fatalf("second item should carry the review feedback, got %q", items[1])
 	}
 	for _, sent := range msg.msgs {
 		if strings.Contains(sent, "merge conflicts") {
@@ -2671,11 +2787,11 @@ func TestPRObservation_MergeConflictReadErrorStillSendsCIAndReview(t *testing.T)
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 3 {
+	if len(msg.msgs) != 2 {
 		t.Fatalf("want merge-conflict nudge on recovery with CI/review deduped, got %d: %v", len(msg.msgs), msg.msgs)
 	}
-	if !strings.Contains(msg.msgs[2], "merge conflicts") {
-		t.Fatalf("third nudge should be the merge-conflict nudge, got %q", msg.msgs[2])
+	if !strings.Contains(msg.msgs[1], "merge conflicts") {
+		t.Fatalf("second send should be the merge-conflict nudge alone, got %q", msg.msgs[1])
 	}
 }
 
@@ -2763,18 +2879,19 @@ func TestPRObservation_ReviewNudgesCarryProviderTime(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
+	msgs := batchItems(msg.msgs)
+	if len(msgs) != 2 {
 		t.Fatalf("want comment and review nudges, got %v", msg.msgs)
 	}
 	// The time ends the first line, where older chat clients do not look; the
 	// comment heading keeps the shape they parse.
-	if first := strings.SplitN(msg.msgs[0], "\n", 2)[0]; !strings.HasSuffix(first, " Newest comment posted at 2026-11-16T02:24:42Z.") {
+	if first := strings.SplitN(msgs[0], "\n", 2)[0]; !strings.HasSuffix(first, " Newest comment posted at 2026-11-16T02:24:42Z.") {
 		t.Fatalf("comment nudge first line missing UTC posted time: %q", first)
 	}
-	if !strings.Contains(msg.msgs[0], "\n1. telemetry.ts:12 (@alice):\nfix this") {
-		t.Fatalf("comment heading changed shape:\n%s", msg.msgs[0])
+	if !strings.Contains(msgs[0], "\n1. telemetry.ts:12 (@alice):\nfix this") {
+		t.Fatalf("comment heading changed shape:\n%s", msgs[0])
 	}
-	if first := strings.SplitN(msg.msgs[1], "\n", 2)[0]; first != "A changes-requested review from @bob is on your PR. Submitted at 2026-11-16T07:54:41Z." {
+	if first := strings.SplitN(msgs[1], "\n", 2)[0]; first != "A changes-requested review from @bob is on your PR. Submitted at 2026-11-16T07:54:41Z." {
 		t.Fatalf("review nudge first line missing submitted time: %q", first)
 	}
 }
@@ -2788,14 +2905,15 @@ func TestPRObservation_ReviewNudgesOmitUnknownProviderTime(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
+	msgs := batchItems(msg.msgs)
+	if len(msgs) != 2 {
 		t.Fatalf("want comment and review nudges, got %v", msg.msgs)
 	}
-	if strings.Contains(msg.msgs[0], "posted at") {
-		t.Fatalf("comment nudge invented a posted time:\n%s", msg.msgs[0])
+	if strings.Contains(msgs[0], "posted at") {
+		t.Fatalf("comment nudge invented a posted time:\n%s", msgs[0])
 	}
-	if strings.Contains(msg.msgs[1], "Submitted at") {
-		t.Fatalf("review nudge invented a submitted time:\n%s", msg.msgs[1])
+	if strings.Contains(msgs[1], "Submitted at") {
+		t.Fatalf("review nudge invented a submitted time:\n%s", msgs[1])
 	}
 }
 
@@ -3058,15 +3176,15 @@ func TestPRObservation_ReArmLeavesOtherDedupEntriesIntact(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
-		t.Fatalf("want a CI and a merge-conflict nudge, got %d: %v", len(msg.msgs), msg.msgs)
+	if len(msg.msgs) != 1 || len(batchItems(msg.msgs)) != 2 {
+		t.Fatalf("want a CI and a merge-conflict nudge in one paste, got %d: %v", len(msg.msgs), msg.msgs)
 	}
 
 	o.Mergeability = domain.MergeMergeable
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
+	if len(msg.msgs) != 1 {
 		t.Fatalf("re-arming the conflict must not replay the unchanged CI nudge, got %d: %v", len(msg.msgs), msg.msgs)
 	}
 }
@@ -5779,8 +5897,8 @@ func TestPRObservation_ReviewCommentNudgesDedupPerComment(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != len(comments) {
-		t.Fatalf("first poll sent %d nudges, want one per comment (%d)", len(msg.msgs), len(comments))
+	if len(msg.msgs) != 1 || len(batchItems(msg.msgs)) != len(comments) {
+		t.Fatalf("first poll sent %d pastes, want every comment (%d) in one", len(msg.msgs), len(comments))
 	}
 	for _, c := range comments {
 		if !slices.ContainsFunc(msg.msgs, func(m string) bool { return strings.Contains(m, "finding "+c.ID) }) {

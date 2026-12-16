@@ -622,7 +622,7 @@ export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput
 export type CloudCpSessionCompute = SessionCompute;
 /** Whose failure a session's startup error was. */
 export type CloudCpSessionFailureOwner = SessionFailureOwner;
-import type { Project as CloudProjectSchema, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey } from "../../../../../packages/cloud-client/src/types";
+import type { Project as CloudProjectSchema, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey } from "../../../../../packages/cloud-client/src/types";
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
 /** A project's environment variables; `value` only for an owner or admin (`editable`). */
@@ -749,9 +749,33 @@ export interface CloudCpProject {
 	 * settings PATCH's 403 says so.
 	 */
 	canEditSandbox?: CloudProjectSchema["canEditSandbox"];
+	/**
+	 * An orchestrator its owner created in Orchestrator V2: listed and worked
+	 * in only by them. Absent otherwise and from older control planes.
+	 */
+	privateOrchestrator?: boolean;
+	/**
+	 * How Orchestrator V2 shows the project's orchestrator. Absent for a
+	 * standalone agent and from control planes without orchestrators.
+	 */
+	identity?: CloudOrchestratorIdentitySchema;
 	createdAt: string;
 	updatedAt: string;
 }
+
+/** Orchestrator V2's view of a cloud project's orchestrator (offering.features lists "orchestrators"). */
+export type CloudCpOrchestratorIdentity = CloudOrchestratorIdentitySchema;
+/** PATCH /orgs/{orgId}/projects/{projectId}/identity: omitted and null fields are kept. */
+export type CloudCpSetOrchestratorIdentityRequest = SetOrchestratorIdentityInput;
+/** POST /orgs/{orgId}/orchestrators (requires an Idempotency-Key header). */
+export type CloudCpCreateOrchestratorRequest = Omit<CreateOrchestratorInput, "config"> & { config?: Record<string, unknown> };
+/** One repository of a project, its main one first (GET .../repos). */
+export type CloudCpProjectRepository = ProjectRepositoryEntry;
+/** A repository change's answer: the project and its repositories after it. */
+export type CloudCpProjectRepositoryChange = Omit<ProjectRepositoryChange, "project"> & { project: CloudCpProject };
+export type CloudCpEnsureChatRequest = EnsureChatOrchestratorInput;
+/** Where the project's orchestrator is (POST .../orchestrator/ensure-chat). */
+export type CloudCpEnsureChatResult = Omit<EnsureChatOrchestratorResult, "session"> & { session?: CloudCpSession };
 
 /**
  * POST /orgs/{orgId}/standalone-agents (requires an Idempotency-Key header): a
@@ -1118,6 +1142,15 @@ export interface CloudCpSession {
 	deniedCommands: string[];
 	activityState: string;
 	status: string;
+	/**
+	 * The board lane the control plane derived with the shared Kanban reducer,
+	 * the one the local daemon runs. Absent from older control planes and from
+	 * responses that do not read the session's pull requests; the board then
+	 * places the session from `status`.
+	 */
+	kanbanColumn?: string;
+	/** The phrase on the session's card inside `kanbanColumn`, ready to render. */
+	displayStatus?: string;
 	runtimeConnected: boolean;
 	sandboxProvider?: string;
 	desiredState?: string;
@@ -1744,8 +1777,8 @@ export interface CloudCpWorkspaceReviewSearchQuery {
 	query: string;
 	cursor?: string;
 	limit?: number;
-	/** "content" also returns where each file's text matches; a worker that predates it returns paths only. */
-	mode?: "content";
+	/** "path": ranked paths only; an older control plane refuses it (400). */
+	mode?: "content" | "path";
 }
 
 export interface CloudCpWorkspaceReviewSearchResponse {
@@ -2163,6 +2196,11 @@ export interface CloudCpDataRetention {
 	updatedAt: string | null;
 }
 
+/** PUT /me/default-interface: the user's current default worker session interface. */
+export interface CloudCpPutDefaultInterfaceRequest {
+	interfaceMode: CloudCpInterfaceMode;
+}
+
 /** PUT /me/data-retention. */
 export interface CloudCpPutDataRetentionRequest {
 	/** One of `options`, or null to follow the deployment's default again. */
@@ -2349,6 +2387,7 @@ export interface CloudCpPersonalSkillLibrary {
 
 export interface CloudCpChatModelsResponse {
 	modes?: string[];
+	unavailableModels?: CloudCpChatModelsResponse["models"];
 	model?: string;
 	reasoningEffort?: string;
 	models: Array<{
@@ -2651,6 +2690,8 @@ export interface CloudCpGitHubInstallation {
 	lastError?: string;
 	createdAt: string;
 	updatedAt: string;
+	/** Needs the signed-in person to authorize GitHub again (connect then opens GitHub's authorization page). */
+	userAuthorizationRequired?: boolean;
 }
 
 /** GET /orgs/{orgId}/github/installations */

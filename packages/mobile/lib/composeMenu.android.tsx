@@ -1,4 +1,4 @@
-import { Box, Button, DropdownMenu, DropdownMenuItem, Host, Icon, RNHostView, Row, Text } from "@expo/ui/jetpack-compose";
+import { Box, Button, Column, DropdownMenu, DropdownMenuItem, Host, Icon, RNHostView, Row, Text } from "@expo/ui/jetpack-compose";
 import { align, fillMaxWidth, height, onSizeChanged, padding, semantics, testID, weight, width as widthModifier, type ModifierConfig } from "@expo/ui/jetpack-compose/modifiers";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { BackHandler, PixelRatio, StyleSheet } from "react-native";
@@ -110,8 +110,9 @@ export function useCloseMenuOnBack(open: boolean, close: () => void) {
  * One choice in a Compose dropdown, ticked when it is the current one. A menu
  * is as wide as its widest row, so a `width` on its rows sets the menu's.
  */
-export function MenuRow({ label, leading, trailing, selected = false, width, onClick }: {
+export function MenuRow({ label, leading, trailing, selected = false, width, onClick, unavailableReason }: {
 	label: string;
+	unavailableReason?: string;
 	leading?: ReactNode;
 	/** Drawn at the row's end in place of the tick, such as a submenu's chevron. */
 	trailing?: ReactNode;
@@ -121,9 +122,9 @@ export function MenuRow({ label, leading, trailing, selected = false, width, onC
 }) {
 	const t = useTheme();
 	return (
-		<DropdownMenuItem onClick={onClick} elementColors={{ textColor: t.textPrimary }} modifiers={width ? [widthModifier(width)] : undefined}>
+		<DropdownMenuItem enabled={!unavailableReason} onClick={() => { if (!unavailableReason) onClick(); }} elementColors={{ textColor: unavailableReason ? t.textTertiary : t.textPrimary }} modifiers={width ? [widthModifier(width)] : undefined}>
 			<DropdownMenuItem.Text>
-				<Text maxLines={2} overflow="ellipsis" style={{ typography: "bodyLarge", fontFamily: font.regular }}>{label}</Text>
+				{unavailableReason ? <Column><Text maxLines={1} overflow="ellipsis" style={{ typography: "bodyLarge", fontFamily: font.regular }}>{label}</Text><Text maxLines={2} style={{ typography: "bodySmall", fontFamily: font.regular }}>{unavailableReason}</Text></Column> : <Text maxLines={2} overflow="ellipsis" style={{ typography: "bodyLarge", fontFamily: font.regular }}>{label}</Text>}
 			</DropdownMenuItem.Text>
 			{leading ? <DropdownMenuItem.LeadingIcon>{leading}</DropdownMenuItem.LeadingIcon> : null}
 			{trailing ? <DropdownMenuItem.TrailingIcon>{trailing}</DropdownMenuItem.TrailingIcon> : selected ? (

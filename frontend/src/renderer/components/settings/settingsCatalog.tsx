@@ -1,4 +1,3 @@
-import { BrowserApprovalsSection } from "./BrowserApprovalsSection";
 import { BrowserIcon, type AppIcon } from "../icons";
 import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, KeyRound, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
@@ -142,9 +141,8 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		id: "notifications",
 		icon: Bell,
 		label: (t) => t("settings.notifications"),
-		// Mention alerts: signed in, against a control plane that has mentions
-		// (one from before them has no preferences).
-		visible: ({ cloudEnabled, notifications }) => cloudEnabled && notifications === true,
+		// Always listed: this computer's notifications live here. The mention
+		// switches join them once a control plane with mentions answered.
 		render: (_t, titleHidden) => <NotificationsSection titleHidden={titleHidden} />,
 	},
 	{
@@ -171,7 +169,6 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 				<BrowserPasswordsSection />
 				<BrowserDownloadsSection />
 				<BrowserChromeSection />
-				<BrowserApprovalsSection />
 				<OtherComputersSection kind="browser" />
 			</>
 		),

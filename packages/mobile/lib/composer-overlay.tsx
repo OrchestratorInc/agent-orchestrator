@@ -55,7 +55,7 @@ const KEYS_OVERLAP = 32;
 // How far the veil fades down past the content, over the keys below it.
 const KEYS_FALL = 56;
 const FOOT_GAP = space.sm;
-// The patched keyboard-controller window (patches/react-native-keyboard-controller+1.21.9.patch):
+// The patched keyboard-controller window (patches/react-native-keyboard-controller+1.22.7.patch):
 // the view it ends at, the event it sends for a touch outside it, and the
 // Android version from which it can leave the header's touches to the app.
 const TOUCH_REGION_ID = "RNKC_OverKeyboardTouchRegion";
