@@ -7,15 +7,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// ChatSettler reports whether a chat has nothing running, queued or waiting.
 type ChatSettler interface {
 	ChatSettled(ctx context.Context, id domain.SessionID) (bool, error)
 }
 
-// HoldsArchive reports whether something in a quiet session is still going: a
-// subagent, a queued chat message, an open question, background work, or a
-// program in one of its terminals. A chat that cannot be read holds too; a
-// terminal that cannot be read does not.
+// HoldsArchive treats an unreadable chat as busy, but an unreadable terminal as quiet.
 func (m *Manager) HoldsArchive(ctx context.Context, id domain.SessionID) bool {
 	rec, err := m.getRecord(ctx, id)
 	if err != nil {
@@ -34,7 +30,7 @@ func (m *Manager) HoldsArchive(ctx context.Context, id domain.SessionID) bool {
 				return true
 			}
 		}
-	} else if inspector, ok := m.runtime.(ports.WorkloadCommandInspector); ok && rec.Activity.State == domain.ActivityIdle {
+	} else if inspector, ok := m.runtime.(ports.WorkloadCommandInspector); ok && rec.Activity.State != domain.ActivityExited {
 		commands, err := inspector.RunningWorkloadCommands(ctx, runtimeHandle(rec.Metadata), ports.SupervisedProcessRef{
 			SessionID: id, LaunchID: rec.Metadata.RuntimeLaunchID,
 		})

@@ -30,6 +30,9 @@ func TestSnapshotCarriesBatchedDeliveries(t *testing.T) {
 	if err != nil || len(batch) != 2 {
 		t.Fatalf("claim = %+v, %v", batch, err)
 	}
+	if rec, _, err := s.GetSession(ctx, session); err != nil || !rec.Metadata.EngagedAt.Equal(histClock.Add(time.Minute)) {
+		t.Fatalf("engaged at %v, %v; want the moment the queued human message ran", rec.Metadata.EngagedAt, err)
+	}
 	if err := s.BindTurnToProvider(ctx, batch[0].TurnID, "p-lead", histClock.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}

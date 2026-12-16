@@ -291,7 +291,6 @@ type lifecycleRecorder interface {
 type ShellTerminalCloser interface {
 	BeginSessionTeardown(ctx context.Context, id domain.SessionID) (release func(), err error)
 	SuspendSessionShells(ctx context.Context, id domain.SessionID) (release func(), err error)
-	// RunsProgram reports whether one of the session's shells runs a program.
 	RunsProgram(ctx context.Context, id domain.SessionID) bool
 }
 
@@ -3979,7 +3978,7 @@ func (m *Manager) destroyBrowserBestEffort(ctx context.Context, id domain.Sessio
 	}
 }
 
-func (m *Manager) destroyBrowserForceBestEffort(ctx context.Context, id domain.SessionID) {
+func (m *Manager) CloseBrowser(ctx context.Context, id domain.SessionID) {
 	if m.browser == nil {
 		return
 	}
@@ -4167,6 +4166,9 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 				return RestoreResult{}, errors.Errorf("restore %s: workspace: %w", id, err)
 			}
 			meta.WorkspacePath, meta.WorkspaceRepoPath, meta.Branch = ws.Path, ws.RepoPath, ws.Branch
+			if ws.BaseSHA != "" {
+				meta.DiffBaseSHA, meta.DiffBaseRef = ws.BaseSHA, ws.BaseRef
+			}
 		}
 		// A failed first launch leaves its runtime ids behind. The session was
 		// terminated, so that runtime is gone; keeping the ids would make every
@@ -4857,12 +4859,6 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	if err := m.refuseMoved(ctx, rec.ID); err != nil {
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, err)
 	}
-	if ws.BaseSHA != "" {
-		// A new branch moves what the session is compared against, not the branch
-		// it is recorded under, whose namespace covers the new one.
-		rec.Metadata.DiffBaseSHA, rec.Metadata.DiffBaseRef = ws.BaseSHA, ws.BaseRef
-		ws.Branch = rec.Metadata.Branch
-	}
 	// Relaunch dispatches from the currently committed persisted mode, never from
 	// a caller hint. The interface-transition coordinator changes that fact only
 	// after stopping the old controller, then reuses this ordinary restore path.
@@ -5178,13 +5174,14 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		Branch:                    ws.Branch,
 		WorkspacePath:             ws.Path,
 		WorkspaceRepoPath:         ws.RepoPath,
-		DiffBaseSHA:               rec.Metadata.DiffBaseSHA,
-		DiffBaseRef:               rec.Metadata.DiffBaseRef,
 		RuntimeHandleID:           handle.ID,
 		RuntimeLaunchID:           launchID,
 		AgentSessionID:            rec.Metadata.AgentSessionID,
 		Prompt:                    savedPrompt,
 		BrowserCapabilityVerifier: rec.Metadata.BrowserCapabilityVerifier,
+	}
+	if ws.BaseSHA != "" {
+		metadata.DiffBaseSHA, metadata.DiffBaseRef = ws.BaseSHA, ws.BaseRef
 	}
 	if rec.Metadata.ImportSource != nil {
 		metadata.ProviderConversationID = rec.Metadata.ProviderConversationID
@@ -6140,9 +6137,7 @@ func (m *Manager) markSessionWorktreesActive(ctx context.Context, rows []domain.
 	return nil
 }
 
-// mergedPRHeads lists the final commits of a session's merged pull requests, or
-// none while one of its pull requests is still open.
-func (m *Manager) mergedPRHeads(ctx context.Context, id domain.SessionID) ([]string, error) {
+func (m *Manager) mergedPRHeads(ctx context.Context, id domain.SessionID) (map[string]string, error) {
 	store, ok := m.store.(interface {
 		ListPRsBySession(context.Context, domain.SessionID) ([]domain.PullRequest, error)
 	})
@@ -6153,13 +6148,13 @@ func (m *Manager) mergedPRHeads(ctx context.Context, id domain.SessionID) ([]str
 	if err != nil {
 		return nil, err
 	}
-	var heads []string
+	heads := map[string]string{}
 	for _, pr := range prs {
 		if !pr.Merged && !pr.Closed {
 			return nil, nil
 		}
 		if pr.Merged && pr.HeadSHA != "" {
-			heads = append(heads, pr.HeadSHA)
+			heads[pr.HeadSHA] = cmp.Or(pr.MergeCommitSHA, pr.HeadSHA)
 		}
 	}
 	return heads, nil
@@ -6194,6 +6189,10 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 		})
 		if err != nil {
 			return ports.WorkspaceInfo{}, err
+		}
+		if ws.BaseSHA != "" {
+			// The session keeps its recorded branch: PRs are matched to it by that branch's namespace.
+			ws.Branch = rec.Metadata.Branch
 		}
 		if err := m.restoreAttachments(ctx, rec.ID, ws); err != nil {
 			return ports.WorkspaceInfo{}, errors.Errorf("restore attachments: %w", err)

@@ -133,7 +133,7 @@ type ShellForegroundReader interface {
 	ShellRunsProgram(ctx context.Context, handleID string) bool
 }
 
-// SetForegroundReader wires what SuspendSessionShells and RunsProgram ask about each shell.
+// SetForegroundReader wires what SuspendSessionShells asks about each shell.
 // Call once at boot, before serving requests.
 func (s *Service) SetForegroundReader(r ShellForegroundReader) {
 	s.foreground = r
@@ -1227,7 +1227,6 @@ func (s *Service) BeginSessionTeardown(ctx context.Context, sessionID domain.Ses
 	return release, nil
 }
 
-// RunsProgram reports whether one of the session's open shells runs a program.
 func (s *Service) RunsProgram(ctx context.Context, sessionID domain.SessionID) bool {
 	if s.foreground == nil {
 		return false

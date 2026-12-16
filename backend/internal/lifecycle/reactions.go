@@ -437,11 +437,10 @@ func canAutoArchiveOnPRMerge(rec domain.SessionRecord) bool {
 }
 
 // ArchiveMergedWorkers archives the open, idle workers whose pull requests all
-// merged. It runs when Archive on merge is turned on, since merges seen while
-// it was off are not reported again for an unchanged PR, and periodically, since
-// nothing reports that a session a merge left open is no longer in use. Each
-// goes through teardown admission, so a worker that resumed after the list was
-// read is left running; one still working is archived when it goes idle.
+// merged. It runs periodically and when Archive on merge is turned on: merges seen while it was
+// off are not reported again for an unchanged PR. Each goes through teardown
+// admission, so a worker that resumed after the list was read is left running;
+// one still working is archived when it goes idle.
 func (m *Manager) ArchiveMergedWorkers(ctx context.Context, sessions []domain.SessionRecord) {
 	for _, rec := range sessions {
 		if rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) {

@@ -21,8 +21,6 @@ func (s *Store) RecordSessionInteraction(ctx context.Context, id domain.SessionI
 	})
 }
 
-// RecordSessionEngaged records that a restore or a person's steer just used the
-// session, which keeps an earlier merge from archiving it.
 func (s *Store) RecordSessionEngaged(ctx context.Context, id domain.SessionID, at time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()

@@ -1467,14 +1467,17 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 			return ports.WorkspaceInfo{}, err
 		}
 	}
-	// Only a generated branch may be replaced: its whole namespace belongs to
-	// the session, so a pull request from the new branch is still the session's.
-	fresh := strings.HasSuffix(cfg.Branch, "/root") && w.branchMerged(ctx, repo, recreateBranch, cfg.MergedHeads)
+	landedBase := ""
+	// Only a generated branch is replaced: PRs from its whole namespace are matched to the session.
+	if strings.HasSuffix(cfg.Branch, "/root") {
+		landedBase = w.baseWithBranch(ctx, repo, recreateBranch, cfg)
+	}
+	fresh := landedBase != ""
 	if fresh {
 		if recreateBranch, err = w.unusedBranch(ctx, repo, cfg.Branch); err != nil {
 			return ports.WorkspaceInfo{}, err
 		}
-		cfg.BaseRef = ""
+		cfg.BaseRef = landedBase
 	}
 	if err := w.validateBranch(ctx, repo, recreateBranch); err != nil {
 		return ports.WorkspaceInfo{}, err
@@ -1492,21 +1495,27 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 	return info, nil
 }
 
-// branchMerged reports whether every commit on a local branch is in one of the
-// merged pull requests' final commits. A squash merge leaves no such trace on
-// the default branch. Anything git cannot answer counts as unmerged.
-func (w *Workspace) branchMerged(ctx context.Context, repo, branch string, mergedHeads []string) bool {
-	for _, head := range mergedHeads {
+// baseWithBranch returns the up-to-date base branch when a merged pull request
+// already brought all of branch into it, else "".
+func (w *Workspace) baseWithBranch(ctx context.Context, repo, branch string, cfg ports.WorkspaceConfig) string {
+	contains := func(commit, in string) bool {
+		_, err := w.run(ctx, w.binary, "-C", repo, "merge-base", "--is-ancestor", commit, in)
+		return err == nil
+	}
+	for head, landed := range cfg.MergedHeads {
 		if _, err := w.run(ctx, w.binary, "-C", repo, "cat-file", "-e", head+"^{commit}"); err != nil {
 			fetchCtx, cancel := context.WithTimeout(ctx, defaultBranchResolutionBudget)
 			_, _ = w.run(fetchCtx, w.binary, "-C", repo, "fetch", "--quiet", "origin", head)
 			cancel()
 		}
-		if _, err := w.run(ctx, w.binary, "-C", repo, "merge-base", "--is-ancestor", "refs/heads/"+branch, head); err == nil {
-			return true
+		if !contains("refs/heads/"+branch, head) {
+			continue
+		}
+		if refs, err := w.resolveWorktreeRefsWithBudget(ctx, repo, cfg.Branch, cfg.BaseBranch); err == nil && contains(landed, refs.baseRef) {
+			return refs.baseRef
 		}
 	}
-	return false
+	return ""
 }
 
 func (w *Workspace) existingWorktree(ctx context.Context, repo, path string, cfg ports.WorkspaceConfig) (ports.WorkspaceInfo, bool, error) {

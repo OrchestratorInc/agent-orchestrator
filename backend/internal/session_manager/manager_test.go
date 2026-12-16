@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14368,5 +14369,58 @@ func TestSessionsKeepTheProjectShapeTheyWereMadeWith(t *testing.T) {
 	nested := domain.SessionRecord{ID: "ao-2", ProjectID: "ao", WorkspaceLayout: domain.SessionWorkspaceLayoutNested}
 	if got, err := m.loadSessionProject(ctx, nested); err != nil || got.Kind != domain.ProjectKindWorkspace || got.Path != "/data/projects/ao" {
 		t.Fatalf("nested session's project = %+v, %v; want the owned root", got, err)
+	}
+}
+
+type settledChat struct {
+	ChatLauncher
+	settled bool
+}
+
+func (c settledChat) ChatSettled(context.Context, domain.SessionID) (bool, error) {
+	return c.settled, nil
+}
+
+type subagentStore struct {
+	*fakeStore
+	awaits bool
+}
+
+func (s subagentStore) AwaitsSubagents(context.Context, domain.SessionID) (bool, error) {
+	return s.awaits, nil
+}
+
+type workloadRuntime struct {
+	*fakeRuntime
+	commands int
+}
+
+func (r workloadRuntime) RunningWorkloadCommands(context.Context, ports.RuntimeHandle, ports.SupervisedProcessRef) (int, error) {
+	return r.commands, nil
+}
+
+func TestHoldsArchiveWhileTheSessionStillWorks(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mode                           domain.SessionMode
+		unsettled, awaits, shell, want bool
+		commands                       int
+	}{
+		"nothing left":                {},
+		"chat not settled":            {unsettled: true, want: true},
+		"subagent at work":            {awaits: true, want: true},
+		"program in a shell":          {shell: true, want: true},
+		"terminal, nothing left":      {mode: domain.SessionModeTUI},
+		"terminal, command still run": {mode: domain.SessionModeTUI, commands: 1, want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker,
+				Mode: cmp.Or(tc.mode, domain.SessionModeChat), Activity: domain.Activity{State: domain.ActivityIdle}}
+			m.store, m.chat, m.runtime = subagentStore{st, tc.awaits}, settledChat{settled: !tc.unsettled}, workloadRuntime{rt, tc.commands}
+			m.SetShellTerminalCloser(&fakeShellTerminalCloser{running: tc.shell})
+			if got := m.HoldsArchive(context.Background(), "mer-1"); got != tc.want {
+				t.Fatalf("held = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

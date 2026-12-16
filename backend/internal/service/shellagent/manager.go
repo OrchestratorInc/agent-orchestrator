@@ -367,8 +367,6 @@ func (m *Manager) ReadShellForeground(ctx context.Context, handleID string) (dir
 	return dir, harness, conversationID, true
 }
 
-// ShellRunsProgram reports whether a program other than the shell itself is in
-// front. It is false when the terminal cannot name its foreground.
 func (m *Manager) ShellRunsProgram(ctx context.Context, handleID string) bool {
 	ctx, cancel := context.WithTimeout(ctx, foregroundReadTimeout)
 	defer cancel()

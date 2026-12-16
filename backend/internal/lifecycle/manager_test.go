@@ -3847,9 +3847,11 @@ func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
 	}{
 		"prompted after the merge": {use: func(r *domain.SessionRecord) { r.Metadata.LatestUserPromptAt = mergedAt.Add(time.Minute) }},
 		"pinned":                   {use: func(r *domain.SessionRecord) { r.IsPinned = true }},
-		"waiting for an answer":    {use: func(r *domain.SessionRecord) { r.Activity.State = domain.ActivityWaitingInput }},
-		"blocked":                  {use: func(r *domain.SessionRecord) { r.Activity.State = domain.ActivityBlocked }},
-		"work still running":       {use: func(*domain.SessionRecord) {}, holds: true},
+		"waiting for an answer": {use: func(r *domain.SessionRecord) {
+			r.Activity.State, r.Metadata.ConversationCheckpointState = domain.ActivityWaitingInput, domain.ConversationCheckpointPrompt
+		}},
+		"blocked":            {use: func(r *domain.SessionRecord) { r.Activity.State = domain.ActivityBlocked }},
+		"work still running": {use: func(*domain.SessionRecord) {}, holds: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, st, _ := newManager()
@@ -3861,6 +3863,7 @@ func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
 			rec.Activity.State = domain.ActivityIdle
 			rec.Metadata.LatestUserPromptAt = mergedAt.Add(-time.Minute)
 			unused := rec
+			unused.Activity.State, unused.Metadata.ConversationCheckpointState = domain.ActivityWaitingInput, domain.ConversationCheckpointComplete
 			tc.use(&rec)
 			st.sessions["mer-1"] = rec
 			st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true, StateChangedAt: mergedAt}}
@@ -3948,8 +3951,8 @@ func TestDeferredMergeTeardown_SettingOffIsNotAdmitted(t *testing.T) {
 	st.sessions["mer-1"] = rec
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
 
-	admitted, retry := m.admitDeferredMergeTeardown(ctx, "mer-1")
-	if admitted || retry || m.teardownAdmitted["mer-1"] {
+	admitted, retry, err := m.admitDeferredMergeTeardown(ctx, "mer-1")
+	if err != nil || admitted || retry || m.teardownAdmitted["mer-1"] {
 		t.Fatalf("admitted=%v retry=%v teardownAdmitted=%v, want none with the setting off", admitted, retry, m.teardownAdmitted["mer-1"])
 	}
 }
