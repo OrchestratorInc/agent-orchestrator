@@ -1055,13 +1055,13 @@ function attentionRank(item: CommandItem): number {
 
 function compareCommandMatches(query: string, a: CommandItem, b: CommandItem): number {
 	const byScore = matchScore(query, b) - matchScore(query, a);
+	if (a.contentMatch && b.contentMatch) return byScore;
 	const groups = ["attention", "sessions", "search", "messages"];
 	if (!groups.includes(a.group) || !groups.includes(b.group)) return byScore;
 	const byTier = commandMatchScore(query, b, true) - commandMatchScore(query, a, true);
 	if (byTier) return byTier;
 	const aAt = Date.parse(a.lastInteractionAt ?? "") || 0;
 	const bAt = Date.parse(b.lastInteractionAt ?? "") || 0;
-	if (a.contentMatch && b.contentMatch && (!aAt || !bAt)) return 0;
 	return bAt - aAt || byScore;
 }
 

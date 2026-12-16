@@ -1177,13 +1177,16 @@ describe("session search recency", () => {
 		expect(bestMatch(items, "archive")?.id).toBe("recent");
 	});
 
-	it("keeps equal-coverage chat relevance when either conversation date is missing", () => {
+	it("keeps equal-coverage daemon order across dated and undated rows", () => {
 		const items: CommandItem[] = [
-			{ id: "undated", group: "messages", title: "Earlier result", contentMatch: true, snippet: { text: "archive", highlights: [{ start: 0, end: 7 }] } },
-			{ id: "dated", group: "messages", title: "Recent result", contentMatch: true, snippet: { text: "archive", highlights: [{ start: 0, end: 7 }] }, lastInteractionAt: "2026-12-16T00:00:00Z" },
+			{ id: "old", group: "messages", title: "Old result", contentMatch: true, snippet: { text: "archive", highlights: [{ start: 0, end: 7 }] }, lastInteractionAt: "2026-06-01T00:00:00Z" },
+			{ id: "undated", group: "messages", title: "Undated result", contentMatch: true, snippet: { text: "archive", highlights: [{ start: 0, end: 7 }] } },
+			{ id: "recent", group: "messages", title: "Recent result", contentMatch: true, snippet: { text: "archive", highlights: [{ start: 0, end: 7 }] }, lastInteractionAt: "2026-12-16T00:00:00Z" },
 		];
-		for (const ranked of [items, [...items].reverse()]) {
+		for (const order of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+			const ranked = order.map((index) => items[index]);
 			expect(displayGroups(ranked, "archive")[0].items).toEqual(ranked);
+			expect(filterCommands(ranked, "archive")).toEqual(ranked);
 			expect(bestMatch(ranked, "archive")).toBe(ranked[0]);
 		}
 	});
