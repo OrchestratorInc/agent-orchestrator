@@ -843,13 +843,14 @@ describe("queued messages", () => {
 	});
 
 	it("puts a message back in the queue when its steer goes unanswered, with no event to say so", async () => {
+		vi.useFakeTimers();
 		const { client, log } = queuedCloud(() => []);
 		const expiresSoon = new Date(Date.now() - QUEUED_STEER_STALE_MS + 1_000).toISOString();
 		log.push({ ...at(5, "chat.turn_steer_requested", { turnId: "run", queuedTurnId: "later", text: "Use staging" }), createdAt: expiresSoon });
 		await open(client);
-		await settle();
+		await act(async () => { await vi.advanceTimersByTimeAsync(999); });
 		expect(chat.snapshot!.turns.find((turn) => turn.id === "later")?.steering).toBe(true);
-		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1_300)); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(1); });
 		expect(chat.snapshot!.turns.find((turn) => turn.id === "later")?.steering).toBeUndefined();
 		expect(queuedIds()).toEqual(["later"]);
 	});
