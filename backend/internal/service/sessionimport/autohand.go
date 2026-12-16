@@ -22,6 +22,9 @@ var autohandImportID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-
 
 func autohandRoot(home string) string {
 	if root := strings.TrimSpace(os.Getenv("AUTOHAND_HOME")); root != "" {
+		if abs, err := filepath.Abs(root); err == nil {
+			return abs
+		}
 		return root
 	}
 	return filepath.Join(home, ".autohand")

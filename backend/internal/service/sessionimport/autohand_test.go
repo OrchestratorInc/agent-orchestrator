@@ -94,9 +94,18 @@ func TestAutohandRootAndCanceledDiscovery(t *testing.T) {
 	if got := autohandRoot("/home/example"); got != filepath.Join("/home/example", ".autohand") {
 		t.Fatal(got)
 	}
-	t.Setenv("AUTOHAND_HOME", "/state/autohand")
-	if got := autohandRoot("/home/example"); got != "/state/autohand" {
+	absRoot := filepath.Join(t.TempDir(), "autohand")
+	t.Setenv("AUTOHAND_HOME", absRoot)
+	if got := autohandRoot("/home/example"); got != absRoot {
 		t.Fatal(got)
+	}
+	t.Setenv("AUTOHAND_HOME", "state")
+	wantRel, err := filepath.Abs("state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := autohandRoot("/home/example"); got != wantRel || !filepath.IsAbs(got) {
+		t.Fatalf("relative AUTOHAND_HOME = %q, want %q", got, wantRel)
 	}
 	root := t.TempDir()
 	autohandFixture(t, root, autohandTestID, `{"role":"user","content":"hello"}`)
