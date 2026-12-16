@@ -3417,6 +3417,8 @@
 	"shell.couldNotRemoveProjectNamed": "Не удалось удалить {{name}}",
 	"shell.removeProjectRetry": "Повторить",
 	"shell.renameSession": "Переименовать {{title}}",
+	"shell.stackBase": "Нижний PR стека",
+	"shell.stackedOn": "Поверх #{{number}}",
 	"shell.rename": "Переименовать",
 	"shell.renameFailed": "Не удалось переименовать в {{name}}",
 	"shell.openDashboard": "Открыть доску",

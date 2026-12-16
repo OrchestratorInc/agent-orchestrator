@@ -2891,6 +2891,8 @@
 	"shell.couldNotRemoveProjectNamed": "无法移除 {{name}}",
 	"shell.removeProjectRetry": "重试",
 	"shell.renameSession": "重命名{{title}}",
+	"shell.stackBase": "PR 堆栈的底层",
+	"shell.stackedOn": "堆叠在 #{{number}} 上",
 	"shell.rename": "重命名",
 	"shell.renameFailed": "无法重命名为 {{name}}",
 	"shell.openDashboard": "打开看板",

@@ -2961,6 +2961,8 @@
 	"shell.couldNotRemoveProjectNamed": "Impossible de supprimer {{name}}",
 	"shell.removeProjectRetry": "Réessayer",
 	"shell.renameSession": "Renommer {{title}}",
+	"shell.stackBase": "Base d'une pile de PR",
+	"shell.stackedOn": "Empilé sur #{{number}}",
 	"shell.rename": "Renommer",
 	"shell.renameFailed": "Impossible de renommer en {{name}}",
 	"shell.openDashboard": "Ouvrir le tableau",

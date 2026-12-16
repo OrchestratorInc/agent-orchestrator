@@ -3408,6 +3408,8 @@
 	"shell.couldNotRemoveProjectNamed": "Could not remove {{name}}",
 	"shell.removeProjectRetry": "Retry",
 	"shell.renameSession": "Rename {{title}}",
+	"shell.stackBase": "Bottom of a PR stack",
+	"shell.stackedOn": "Stacked on #{{number}}",
 	"shell.rename": "Rename",
 	"shell.renameFailed": "Couldn't rename to {{name}}",
 	"shell.openDashboard": "Open board",
