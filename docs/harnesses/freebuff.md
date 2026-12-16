@@ -45,7 +45,8 @@ rules). AO never sends them as a visible user turn, so it refuses to start or
 restore any Freebuff session that carries them, before writing any Freebuff
 state, with `STANDING_INSTRUCTIONS_UNSUPPORTED`. In practice every AO worker
 and orchestrator session carries standing instructions, so Freebuff sessions
-cannot start until a private channel is qualified with live evidence.
+cannot start until a private channel is qualified with live evidence. Agent
+pickers show Freebuff disabled ("Can't start yet") until then.
 AO terminal messages, including follow-ups and lifecycle notifications, use
 Freebuff's native bracketed paste handler to preserve multiline text. Large
 messages appear as a native pasted-text attachment. Terminal escape sequences
@@ -65,14 +66,18 @@ Fast, GPT-6 Luna, MiMo 2.6 Pro, Solar Mini 4, Solar Pro 4, Gemini 3.8 Flash,
 Muse Spark 1.3, Gemini 4 Argon and GPT-6.1 Sol. Each row offers only its own
 reasoning ladder.
 
-Freebuff has no `--model` flag. AO serializes startup for sessions sharing a
-Freebuff config directory, seeds the requested model, and lets Freebuff resolve
-its current catalog row. It then selects that row and the requested effort
-through the native picker and confirms the resulting footer before sending the
-task. The lock spans preparation through first-turn acceptance, so concurrent AO
-launches cannot replace each other's startup preferences. Native credentials and
-chat history keep their original paths. Project `FREEBUFF_CONFIG_DIR` overrides
-apply to fresh launches and exact-chat restore.
+Freebuff has no `--model` flag. AO never edits Freebuff's own settings
+(`settings.json`): once the session's composer is ready it opens the native
+`/model` picker, moves to the requested model's row, selects the requested
+effort, and confirms the resulting footer before sending the task, exactly as a
+user would. Freebuff may remember that pick as it does for any user choice.
+Launches share no AO state, so concurrent Freebuff sessions do not wait on each
+other. Native credentials and chat history keep their original paths. Project
+`FREEBUFF_CONFIG_DIR` overrides apply to fresh launches and exact-chat restore.
+
+An explicit reasoning effort needs a current saved model catalog that lists the
+model; otherwise the spawn fails with `MODEL_CAPABILITIES_UNAVAILABLE`. An
+inherited project or role effort is dropped instead.
 
 Paid-plan and region-limited models stay locked in Freebuff, as they are in its
 picker. An unavailable selection or unrecognized native screen fails startup
@@ -92,15 +97,16 @@ AO's process supervisor detects when the TUI exits.
 
 Freebuff stores each conversation under
 `<config>/projects/<worktree-name>/chats/<chat-id>/`, and records the project
-root in `run-state.json`. On restore AO picks the newest chat whose project
-root is the session worktree, or the chat id it already recorded, and runs:
+root in `run-state.json`. On restore AO resumes the chat id it recorded for
+the session. If that chat is gone, restore fails with an error rather than
+attaching a different conversation. With no recorded chat, AO resumes only when
+exactly one chat's project root is the session worktree, and runs:
 
 ```bash
 freebuff --cwd <worktree> --continue <chat-id>
 ```
 
-Without a matching chat AO starts a fresh session instead of letting
-`--continue` pick an unrelated recent chat. Freebuff does not support
+With no chat, or several, AO starts a fresh session instead of guessing. Freebuff does not support
 unattended terminal refresh on a new release.
 
 ## Not supported
