@@ -3,6 +3,7 @@ import { resolveArtifactReference } from "./artifactPageInliner";
 import { parseVersion, parseVersionSummaries, type ArtifactVersion, type ArtifactVersionSummary } from "./artifactVersions";
 import type { ArchiveSummary } from "./archive/archiveSummary";
 import type { PRCheck, PRCheckStatus, PRMergeQueueFacts } from "../../shared/pr/pr-readiness";
+import { AoError } from "../../shared/telemetry/ao-error";
 import { authHeaders, httpBase, normalizeServerHost, type ServerConfig } from "./config";
 import type { DesktopTelemetryIdentity } from "./telemetry/telemetry";
 import { cachedInstallId, getInstallId } from "./installId";
@@ -1657,7 +1658,7 @@ export type PRMergeMethod = "squash" | "merge" | "rebase";
  * merge a PR nothing checks, which the page only offers once it has settled.
  */
 export async function mergeSessionPR(cfg: ServerConfig, pr: Pick<SessionPRSummary, "number" | "url" | "headSha">, options: { method?: PRMergeMethod } = {}): Promise<{ queued: boolean }> {
-	if (!pr.headSha) throw new Error(`PR #${pr.number} has no head commit yet; refresh and try again.`);
+	if (!pr.headSha) throw new AoError("PR_HEAD_UNKNOWN", `PR #${pr.number} has no head commit yet; refresh and try again.`);
 	const res = await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/merge`, {
 		method: "POST",
 		body: JSON.stringify({ prUrl: pr.url, expectedHeadSha: pr.headSha, method: options.method ?? "squash", allowNoChecks: true }),

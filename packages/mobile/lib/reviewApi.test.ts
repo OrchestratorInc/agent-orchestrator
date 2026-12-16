@@ -69,7 +69,9 @@ describe("mobile review action API", () => {
 	});
 
 	it("refuses to merge without a head commit to fence to", async () => {
-		await expect(mergeSessionPR(cfg, { number: 12, url: "https://github.com/acme/repo/pull/12" })).rejects.toThrow("no head commit");
+		const refused = mergeSessionPR(cfg, { number: 12, url: "https://github.com/acme/repo/pull/12" });
+		await expect(refused).rejects.toThrow("no head commit");
+		await expect(refused).rejects.toMatchObject({ code: "PR_HEAD_UNKNOWN" });
 		expect(fetch).not.toHaveBeenCalled();
 	});
 
