@@ -280,14 +280,9 @@ function sessionState(session: SubagentSession): Exclude<SubagentState, "failed"
 	return session.provisionState === "provisioning" || session.activity.state === "active" ? "working" : "done";
 }
 
-/**
- * Draw each session this chat spawned as one of its subagents. `working` holds the
- * workers that are busy and `subagents` the hidden subagent sessions. An orchestrator
- * lists its workers elsewhere, so it passes no `working` and only subagents are drawn.
- */
+/** Draw each subagent session this chat started as one of its subagents; a worker it spawned stays a worker. */
 export function withSpawnedSessions(
 	items: ConversationItem[],
-	working: ReadonlySet<string> | undefined,
 	reports: ReadonlyMap<string, SessionReport>,
 	subagents: ReadonlyMap<string, SubagentSession> = new Map(),
 ): ConversationItem[] {
@@ -295,11 +290,11 @@ export function withSpawnedSessions(
 	return items.flatMap((item): ConversationItem[] => {
 		if (isStartCall(item)) return [];
 		const child = spawnedChild(item);
-		if (!child || item.kind !== "activity" || (!working && !isSubagentSpawn(item))) return [item];
+		if (!child || !isSubagentSpawn(item)) return [item];
 		const session = subagents.get(child);
 		const report = reports.get(child);
 		const reported = report?.state === "done" || report?.state === "stuck";
-		const state = session ? sessionState(session) : working?.has(child) ? "working" : undefined;
+		const state = session ? sessionState(session) : undefined;
 		const parent = item.providerItemId ?? item.id;
 		const harness = item.detail?.harness;
 		const launch: ConversationActivity = {
@@ -399,7 +394,7 @@ export function nestedSubagents(
 	subagents: ReadonlyMap<string, SubagentSession>,
 	running: boolean,
 ): NestedSubagents {
-	const team = partitionSubagentSteps(withSpawnedSessions(items, undefined, reports, subagents));
+	const team = partitionSubagentSteps(withSpawnedSessions(items, reports, subagents));
 	const launches = team.items.filter(isSubagentLaunch);
 	return { launches, steps: team.steps, live: new Set(running ? launches.map((launch) => launch.id) : []) };
 }

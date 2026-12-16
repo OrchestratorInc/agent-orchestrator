@@ -346,7 +346,14 @@ var shippedMigrations = map[int64]string{
 	20261213213340892: "20261213213340892_pr_check_url_cdc.sql",
 	20261214200000000: "20261214200000000_project_repos_columns.sql",
 	20261214200100000: "20261214200100000_orchestrator_identity_columns.sql",
+	20261214200200000: "20261214200200000_orchestrator_wake_filter.sql",
+	20261214200300000: "20261214200300000_orchestrator_watch_conditions.sql",
+	20261214200400000: "20261214200400000_worker_silent_stops.sql",
+	20261214200500000: "20261214200500000_orchestrator_routine_runs.sql",
+	20261214200600000: "20261214200600000_orchestrator_routine_missed.sql",
 	20261215065337461: "20261215065337461_reviewer_workspace_checkout.sql",
+	20261215102110633: "20261215102110633_orchestrator_wake_outcomes.sql",
+	20261216132855659: "20261216132855659_retire_browser_approval_notifications.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
@@ -393,7 +400,11 @@ func burnedVersion(v int64) bool {
 		// number before main's 20261203143023430 through 20261206130229175
 		// landed above it, and 20261212092157000 its number before main's
 		// later migrations moved it to 20261213124755171.
-		v == 20261203120000000 || v == 20261212092157000
+		v == 20261203120000000 || v == 20261212092157000 ||
+		// 20261211201920090 was retire_browser_approval_notifications' draft
+		// number before main's 20261215102110633_orchestrator_wake_outcomes.sql
+		// landed above it and rebuilt the notifications table.
+		v == 20261211201920090
 }
 
 // TestMigrationVersionLedger enforces the append-only migration ledger: every

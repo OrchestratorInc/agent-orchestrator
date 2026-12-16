@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -665,10 +666,11 @@ func resolveSessionClaimPRArgs(args []string) (sessionID, ref string, err error)
 	return sessionID, args[0], err
 }
 
-func addSessionProjectFlag(flags interface {
-	StringVarP(*string, string, string, string, string)
-}, target *string, usage string) {
-	flags.StringVarP(target, "project", "p", "", usage)
+// addSessionProjectFlag adds --project (-p); --orchestrator is its Orchestrator
+// V2 alias.
+func addSessionProjectFlag(flags *pflag.FlagSet, target *string, usage string) {
+	flags.StringVarP(target, "project", "p", "", usage+" (alias: --orchestrator)")
+	aliasOrchestratorFlag(flags)
 }
 
 func oneSessionIDArg(cmd *cobra.Command, args []string) error {
