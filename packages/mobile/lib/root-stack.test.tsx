@@ -128,6 +128,25 @@ describe("root stack", () => {
 		}
 	});
 
+	// Pages keep clear of the cover screen's side bars through the stack's
+	// options; a page holding a navigator of its own leaves that to its stack,
+	// so the tab bar keeps the column iOS gives it.
+	it("insets the sides of every page but a navigator's host on iOS", async () => {
+		const renderer = await renderRoot("ios");
+		try {
+			const sides = (inset: boolean) => ({ unstable_safeAreaEdges: { left: inset, right: inset } });
+			expect(renderer.root.findByType("Stack" as never).props.screenOptions.unstable_nativeProps).toEqual(sides(true));
+			for (const name of ["(tabs)", "settings", "notifications", "prs"]) {
+				const value = renderer.root.findByProps({ name }).props.options;
+				const options = typeof value === "function" ? value({ route: { name } }) : value;
+				expect(options.unstable_nativeProps).toEqual(sides(false));
+			}
+			for (const name of pushedPages) expect(renderer.root.findByProps({ name }).props.options).not.toHaveProperty("unstable_nativeProps");
+		} finally {
+			act(() => renderer.unmount());
+		}
+	});
+
 	// iOS bars a picker sheet natively from the start, in the grouped colour of
 	// the list under it; Android keeps the title in the sheet's body.
 	it.each(["ios", "android"])("titles the picker sheets in a native bar only on iOS, on %s", async (platform) => {
