@@ -44,6 +44,7 @@ var harnessImporters = map[domain.AgentHarness]harnessImporter{
 	domain.HarnessAgy:        {root: agyRoot, discover: discoverAgy, read: readAgyTranscript},
 	domain.HarnessDeepSeek:   {root: deepseekRoot, discover: discoverDeepSeek, read: readDeepSeekTranscript, mode: domain.SessionModeChat},
 	domain.HarnessAider:      {discoverRegistered: discoverAiderRegistered, read: readAiderTranscript, mode: domain.SessionModeTUI},
+	domain.HarnessAutohand:   {root: autohandRoot, discover: discoverAutohand, read: readAutohandTranscript},
 	domain.HarnessClaudeCode: {root: claudeRoot, discover: walkSources(domain.HarnessClaudeCode, "projects", jsonlKey), read: readClaudeTranscript},
 	domain.HarnessCodewhale:  {root: codewhaleRoot, discover: discoverCodewhale, read: readCodewhaleTranscript, mode: domain.SessionModeTUI},
 	domain.HarnessFX:         {root: fxRoot, discover: discoverFX, read: readFXTranscript, mode: domain.SessionModeTUI},
@@ -62,7 +63,9 @@ var harnessImporters = map[domain.AgentHarness]harnessImporter{
 	domain.HarnessCline:    {root: clineRoot, discover: discoverCline, read: readClineTranscript},
 	domain.HarnessCursor:   {root: cursorRoot, discover: discoverCursor, read: readCursorTranscript},
 	domain.HarnessGrok:     {root: grokRoot, discover: discoverGrok, read: readGrokTranscript},
+	domain.HarnessHermes:   {root: hermesRoot, discover: discoverHermes, read: readHermesTranscript, mode: domain.SessionModeTUI},
 	domain.HarnessGemini:   {root: geminiRoot, discover: discoverGemini, readWithProjects: readGeminiTranscriptWithProjects},
+	domain.HarnessVibe:     {root: vibeRoot, discover: discoverVibe, read: readVibeTranscript},
 	conductorSource:        {root: conductorRoot, discover: discoverConductor, read: readConductorTranscript, as: domain.HarnessClaudeCode, adopt: writeConductorTranscript},
 }
 
