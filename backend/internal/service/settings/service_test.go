@@ -35,6 +35,9 @@ func (*hibernationSettingsStore) SetAccountHandoff(context.Context, bool, time.T
 func (*hibernationSettingsStore) SetArchiveOnMerge(context.Context, bool, time.Time) error {
 	return nil
 }
+func (*hibernationSettingsStore) SetLimitAgentFallback(context.Context, domain.AgentHarness, time.Time) error {
+	return nil
+}
 
 func (*hibernationSettingsStore) SetSkillSharing(context.Context, bool, time.Time) error {
 	return nil

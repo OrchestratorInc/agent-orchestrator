@@ -849,6 +849,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if mover, ok := wiredSessMgr.(chatsvc.AccountHandoffMover); ok {
 		chatSvc.SetAccountHandoff(settingsSvc.AccountHandoffEnabled, agentAccountSvc, mover)
 	}
+	chatSvc.SetLimitAgentFallback(settingsSvc.LimitAgentFallback)
 	if wired, ok := sessMgr.(interface {
 		SetAgentAccounts(ports.AgentAccountLaunchEnv)
 	}); ok {
@@ -1987,7 +1988,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 					}
 				})
 				wait := time.Second
-				if chatSvc.AutoResumeIdle() && chatSvc.AccountHandoffIdle() && !settingsSvc.AccountHandoffEnabled(ctx) {
+				if chatSvc.AutoResumeIdle() && chatSvc.AccountHandoffIdle() && !settingsSvc.AccountHandoffEnabled(ctx) && settingsSvc.LimitAgentFallback(ctx) == "" {
 					wait = usageLimitIdleRescan
 				}
 				timer.Reset(wait)

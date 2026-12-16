@@ -51,7 +51,10 @@ type AppSettings struct {
 	AccountHandoff       bool
 	// ArchiveOnMerge archives a worker session once all its pull requests merge.
 	ArchiveOnMerge bool
-	UpdatedAt      time.Time
+	// LimitAgentFallback is the agent a usage-limited Chat session switches to
+	// when no account of its own agent has room; empty switches to none.
+	LimitAgentFallback domain.AgentHarness
+	UpdatedAt          time.Time
 }
 
 // GetAppSettings reads the preference row.
@@ -80,6 +83,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		SessionRetentionDays: int(row.SessionRetentionDays),
 		AccountHandoff:       row.AccountHandoff,
 		ArchiveOnMerge:       row.ArchiveOnMerge,
+		LimitAgentFallback:   domain.AgentHarness(row.LimitAgentFallback),
 		UpdatedAt:            row.UpdatedAt,
 	}, nil
 }
@@ -239,6 +243,19 @@ func (s *Store) SetAccountHandoff(ctx context.Context, enabled bool, now time.Ti
 		UpdatedAt:      now,
 	}); err != nil {
 		return errors.Errorf("set account handoff: %w", err)
+	}
+	return nil
+}
+
+// SetLimitAgentFallback stores the agent a usage-limited Chat session switches to.
+func (s *Store) SetLimitAgentFallback(ctx context.Context, harness domain.AgentHarness, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetLimitAgentFallback(ctx, gen.SetLimitAgentFallbackParams{
+		LimitAgentFallback: string(harness),
+		UpdatedAt:          now,
+	}); err != nil {
+		return errors.Errorf("set limit agent fallback: %w", err)
 	}
 	return nil
 }
