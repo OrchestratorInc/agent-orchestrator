@@ -676,11 +676,11 @@ describe("send keys", () => {
 		expect(document.activeElement).not.toBe(field);
 	});
 
-	it("applies the natural-growth and seven-line scroll-cap styles", () => {
+	it("applies the natural-growth and scroll-cap styles", () => {
 		const { field } = renderComposer();
 		expect(field).toHaveClass(
 			"chat-composer-scrollbar",
-			"min-h-[4.5rem]",
+			"min-h-14",
 			"max-h-40",
 			"overflow-y-auto",
 		);
@@ -709,10 +709,10 @@ describe("send keys", () => {
 	});
 
 
-	it("keeps a taller resting field for the redesigned composer", () => {
+	it("reserves two lines for the editable draft", () => {
 		const { field } = renderComposer();
 		expect(field).toHaveAttribute("contenteditable", "true");
-		expect(field).toHaveClass("min-h-[4.5rem]");
+		expect(field).toHaveClass("min-h-14");
 	});
 
 	it("insets the draft and the toolbar's ends the same from both sides", () => {
@@ -4574,5 +4574,51 @@ describe("queue hint while a send waits for its turn", () => {
 			rectSpy.mockRestore();
 			window.ResizeObserver = originalResizeObserver;
 		}
+	});
+});
+
+describe("fresh sessions", () => {
+	it("stages /clear, permits cancellation, and keeps the reset on its next delivery", async () => {
+		const { field, onSend } = renderComposer({ freshSessionEnabled: true, draftSessionId: "clear-composer", promptSuggestion: { id: "old-context", text: "Remember the old secret" } });
+		await typeInComposer(field, "/clear");
+		fireEvent.keyDown(field, { key: "Enter" });
+		await screen.findByText("Your next message starts a fresh session.");
+		expect(onSend).not.toHaveBeenCalled();
+		expect(screen.queryByText("Remember the old secret")).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Keep the current session" }));
+		expect(screen.queryByText("Your next message starts a fresh session.")).not.toBeInTheDocument();
+		await typeInComposer(field, "/clear");
+		fireEvent.keyDown(field, { key: "Enter" });
+		await screen.findByText("Your next message starts a fresh session.");
+		await typeInComposer(field, "Start without earlier context");
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(onSend).toHaveBeenCalledWith("Start without earlier context", undefined, expect.any(String), undefined, undefined, undefined, undefined, undefined, true));
+	});
+
+	it("keeps an excerpt reset locked until its retry is accepted", async () => {
+		const sessionId = "clear-excerpt";
+		writeChatExcerptReferences(sessionId, EXCERPTS);
+		let accept!: () => void;
+		const pending = new Promise<void>((resolve) => { accept = resolve; });
+		const onSend = vi.fn().mockRejectedValueOnce(new Error("Connection lost")).mockReturnValue(pending);
+		const { field } = renderComposer({ freshSessionEnabled: true, draftSessionId: sessionId, onSend });
+		await typeInComposer(field, "/clear");
+		fireEvent.keyDown(field, { key: "Enter" });
+		await screen.findByText("Your next message starts a fresh session.");
+		await typeInComposer(field, "Use this selection");
+		fireEvent.keyDown(field, { key: "Enter" });
+		const retry = await screen.findByRole("button", { name: "Retry message safely" });
+		await waitFor(() => expect(retry).toBeEnabled());
+		expect(screen.getByRole("button", { name: "Keep the current session" })).toBeDisabled();
+		const id = onSend.mock.calls[0][2];
+		expect(id).toBeTruthy();
+		fireEvent.click(retry);
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+		expect(onSend.mock.calls[1][2]).toBe(id);
+		expect(onSend.mock.calls[1][8]).toBe(true);
+		expect(screen.getByRole("button", { name: "Keep the current session" })).toBeDisabled();
+		await act(async () => { accept(); await pending; });
+		await waitFor(() => expect(screen.queryByText("Your next message starts a fresh session.")).not.toBeInTheDocument());
+		expect(readChatSessionDraft(sessionId).composer.resetContext).toBeUndefined();
 	});
 });
