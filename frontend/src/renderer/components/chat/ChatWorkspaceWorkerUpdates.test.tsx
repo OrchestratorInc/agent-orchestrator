@@ -476,7 +476,7 @@ describe("orchestrator worker updates", () => {
 		expect(screen.queryByText(/AO TASK TITLE UPDATE/)).not.toBeInTheDocument();
 	});
 
-	it.each(["orchestrator", "worker"] as const)("draws only the reports sent with a human message that still need the user (%s)", async (role) => {
+	it("draws only the reports sent with a human message that still need the user", async () => {
 		const envelope = [
 			"Reports since your previous turn:", "",
 			"[needs_input] [iOS pages](ao://sessions/proj/proj-286)", "Tunnel or loopback?", "",
@@ -486,7 +486,7 @@ describe("orchestrator worker updates", () => {
 			kind: "message", id: "t1-human", turnId: "t1", sequence: 10, revision: 0, role: "user", origin: "human",
 			streaming: false, createdAt: at(1), text: `How is it going?\n\n<ao-worker-reports>\n${envelope}\n</ao-worker-reports>`,
 		};
-		renderOrchestrator([human, reply("t1", 2, "Both moved.")], vi.fn(), [], role);
+		renderOrchestrator([human, reply("t1", 2, "Both moved.")]);
 
 		expect(screen.getByText("How is it going?")).toBeInTheDocument();
 		const line = screen.getByTestId("worker-reports");

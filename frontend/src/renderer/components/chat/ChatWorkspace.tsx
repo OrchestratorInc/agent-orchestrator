@@ -7767,8 +7767,8 @@ const TurnGroup = memo(function TurnGroup({
 	const renderWorkerRun = (run: TimelineRun): ReactNode | ReactNode[] => {
 		const item = run.kind === "single" ? run.items[0] : undefined;
 		const updates = item ? workerUpdatesOf(item) : [];
-		// Any chat draws its agents' reports as that line.
-		if (!item || (!workerUpdates && updates.length > 0 && !updates[0]?.state)) return renderRun(run);
+		// Any chat draws its subagents' results as that line.
+		if (!item || (!workerUpdates && !updates[0]?.state)) return renderRun(run);
 		// A direct send or steer is one row; a batch of reports is one line that opens to them.
 		if (updates.length > 0 && updates[0]?.state === undefined) {
 			const rows = <WorkerUpdateRows key={run.key} updates={updates} />;
@@ -7778,7 +7778,7 @@ const TurnGroup = memo(function TurnGroup({
 			return [rows, reportsLine(`${run.key}:reports`, carried)];
 		}
 		if (updates.length > 0) return reportsLine(run.key, updates);
-		const namedTitle = workerUpdates && isTaskTitleUpdate(item) ? renamedTitle(group.items) : undefined;
+		const namedTitle = isTaskTitleUpdate(item) ? renamedTitle(group.items) : undefined;
 		if (namedTitle) return <TaskNamedLine key={run.key} title={namedTitle} />;
 		// Reports delivered with a human message or steer draw only where a worker still needs the user.
 		const waiting = (item.kind === "message" ? item.role === "user" : isSteer(item))
