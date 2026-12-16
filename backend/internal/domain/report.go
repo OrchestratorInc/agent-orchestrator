@@ -60,6 +60,8 @@ const (
 	ReportEarlyFlushDebounce = 15 * time.Second
 	// SubagentFlushDebounce is the same for subagents' results, which AO files once each has settled.
 	SubagentFlushDebounce = 2 * time.Second
+	// WakeGatherWindow is how long a V2 wake nobody asked for waits, so events landing together go out as one.
+	WakeGatherWindow = 20 * time.Second
 )
 
 // ReportState is an optional worker-originated coordination claim.
@@ -71,12 +73,17 @@ const (
 	ReportNeedsInput ReportState = "needs_input"
 	ReportStuck      ReportState = "stuck"
 	ReportDone       ReportState = "done"
+	// ReportWaiting says the worker's quiet spell is expected, such as CI running.
+	ReportWaiting ReportState = "waiting"
+	// ReportSilent is written by Orchestrator, never a worker: the worker's turn
+	// ended mid-task without a report.
+	ReportSilent ReportState = "silent"
 )
 
-// Valid reports whether s is a supported structured state.
+// Valid reports whether s is a state a worker can report.
 func (s ReportState) Valid() bool {
 	switch s {
-	case ReportCheckpoint, ReportNeedsInput, ReportStuck, ReportDone:
+	case ReportCheckpoint, ReportNeedsInput, ReportStuck, ReportDone, ReportWaiting:
 		return true
 	default:
 		return false
@@ -131,6 +138,8 @@ type ReportRecord struct {
 	// SessionDisplayName is resolved at delivery time for presentation. It is
 	// intentionally not persisted with the durable report row.
 	SessionDisplayName string
+	// SessionHidden marks, at delivery time, a report from a hidden routine worker. Not persisted.
+	SessionHidden      bool
 	State              ReportState
 	Note               string
 	Message            string
@@ -150,6 +159,13 @@ type ReportRecord struct {
 	DeliveredTurnID    string
 	// FromSubagent is resolved at delivery time and not persisted.
 	FromSubagent bool
+	// FilterDecision is empty until the V2 wake filter decides.
+	FilterDecision ReportFilterDecision
+	FilterReason   string
+	// FollowUpID is the conditional watch this report answers, sent with ao report --follow-up.
+	FollowUpID string
+	// WakeKey is the V2 wake that delivered the report.
+	WakeKey string
 }
 
 // SubagentOutcome is one of a subagent's turns and the last thing it said in it.
@@ -168,6 +184,16 @@ type PendingInteraction struct {
 	Kind    ActivityKind
 	Summary string
 }
+
+// ReportFilterDecision is what the V2 wake filter did with a report.
+type ReportFilterDecision string
+
+// Filter decisions.
+const (
+	ReportFilterWake      ReportFilterDecision = "wake"
+	ReportFilterRideAlong ReportFilterDecision = "ride_along"
+	ReportFilterHold      ReportFilterDecision = "hold"
+)
 
 // ReportLane is the queue a report waits in.
 type ReportLane struct {
@@ -188,7 +214,11 @@ func (r ReportRecord) Validate() error {
 	if r.ID == "" || r.SessionID == "" || (r.ProjectID == "" && r.TargetSessionID == "") || r.CreatedAt.IsZero() || r.AvailableAt.IsZero() || r.RepeatCount < 1 {
 		return ErrInvalidReport
 	}
-	if err := validateReportContent(r.State, r.Note, r.Message, r.Outputs, MaxReportNoteCharacters); err != nil {
+	contentState := r.State
+	if contentState == ReportSilent {
+		contentState = ReportCheckpoint
+	}
+	if err := validateReportContent(contentState, r.Note, r.Message, r.Outputs, MaxReportNoteCharacters); err != nil {
 		return err
 	}
 	if r.State == ReportDone {

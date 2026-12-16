@@ -29,6 +29,9 @@ var OrchestratorDefaultColors = []string{"blue", "green", "violet", "amber", "te
 // cannot be parsed, so the stored one is left as it is.
 var ErrProjectConfigUnreadable = errors.New("stored project config cannot be read")
 
+// ErrProjectConfigChanged refuses a config write made against an older read of the config.
+var ErrProjectConfigChanged = errors.New("project config changed since it was read")
+
 var orchestratorColorPattern = regexp.MustCompile(`^` + orchestratorColorCharacterPart + `(\.` + orchestratorColorCharacterPart + `)?$`)
 
 // OrchestratorIdentity is who a project's orchestrator is in Orchestrator V2:
@@ -94,7 +97,7 @@ func (i OrchestratorIdentity) Validate() error {
 	return nil
 }
 
-// ProjectObjectivePath is where Orchestrator keeps a project's OBJECTIVE.md.
+// ProjectObjectivePath is where Orchestrator keeps a project's OBJECTIVE.md for a V1 orchestrator.
 // It lives under the data dir so it never dirties a repo checkout.
 func ProjectObjectivePath(dataDir string, id ProjectID) string {
 	return filepath.Join(dataDir, "project-files", string(id), ProjectObjectiveFileName)

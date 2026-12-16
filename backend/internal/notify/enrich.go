@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"strings"
@@ -23,7 +24,7 @@ func enrich(intent Intent) (domain.NotificationRecord, error) {
 	if !intent.Type.Valid() {
 		return domain.NotificationRecord{}, domain.ErrInvalidNotificationType
 	}
-	if intent.Type == domain.NotificationBrowserApproval {
+	if intent.Type == domain.NotificationBrowserApproval || intent.Type == domain.NotificationOrchestratorMessage {
 		if rec.SourceKey == "" {
 			return domain.NotificationRecord{}, domain.ErrInvalidNotificationRecord
 		}
@@ -60,6 +61,8 @@ func titleForIntent(intent Intent) string {
 		return fmt.Sprintf("Review found changes for %s", prLabel(intent))
 	case domain.NotificationBrowserApproval:
 		return "Approval needed"
+	case domain.NotificationOrchestratorMessage:
+		return oneLine(cmp.Or(strings.TrimSpace(intent.Title), sessionLabel(intent)))
 	default:
 		return "Notification"
 	}
@@ -94,6 +97,8 @@ func bodyForIntent(intent Intent) string {
 		return "Orchestrator finished reviewing this pull request and found changes to address."
 	case domain.NotificationBrowserApproval:
 		return approvalBody(intent)
+	case domain.NotificationOrchestratorMessage:
+		return strings.TrimSpace(intent.Body)
 	default:
 		return ""
 	}
