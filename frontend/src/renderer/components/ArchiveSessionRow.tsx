@@ -1,4 +1,4 @@
-import { memo, type MouseEvent, type ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { branchTopic, limitBoardPullRequests } from "@aoagents/product-ui";
@@ -174,16 +174,13 @@ function RowButton({
 }) {
 	return (
 		<Tooltip>
-			{/* The span keeps the tooltip on a disabled button. */}
+			{/* The span keeps the tooltip on a disabled button, and keeps its click off the row. */}
 			<TooltipTrigger asChild>
-				<span className="inline-flex">
+				<span className="inline-flex" onClick={(event) => event.stopPropagation()}>
 					<Button
 						aria-label={label}
 						disabled={disabled}
-						onClick={(event: MouseEvent<HTMLButtonElement>) => {
-							event.stopPropagation();
-							onClick();
-						}}
+						onClick={onClick}
 						size="icon-xs"
 						type="button"
 						variant={destructive ? "destructive-ghost" : "quiet"}
