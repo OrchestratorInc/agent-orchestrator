@@ -43,8 +43,10 @@ var (
 )
 
 // loginStatusProbeTimeout bounds `agy login --status`, which starts Agy's
-// runtime before it answers (about a second).
-const loginStatusProbeTimeout = 10 * time.Second
+// runtime before it answers (about a second). It stays well under the
+// readiness check's 10s auth budget so a hung probe still leaves time for the
+// Keychain fallback (keychainProbeTimeout) on the caller's context.
+const loginStatusProbeTimeout = 5 * time.Second
 
 // AuthStatus returns the plugin's local authentication status. Before 1.5.28
 // Agy had no non-interactive status command, so the probe also reads the
