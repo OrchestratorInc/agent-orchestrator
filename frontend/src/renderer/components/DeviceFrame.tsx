@@ -1,5 +1,7 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { bodyParts, type ChromeRect, type DeviceChrome } from "../lib/device-chrome";
+import type { ScreenTurn } from "../lib/device-screen";
+import { EASE_IN_OUT, MOTION_MS, cssEase } from "../lib/motion";
 import { cn } from "../lib/utils";
 
 export type DeviceFrameKind = "iphone" | "ipad" | "android-phone" | "android-tablet";
@@ -123,7 +125,7 @@ export function DeviceFrame({
 	screenAspect,
 }: {
 	/** Xcode's own frame for a simulator, drawn instead of the kind's; onBroken when its art will not load. */
-	apple?: { chrome: DeviceChrome; image: (chromeId: string, image: string) => string; onBroken: () => void };
+	apple?: { chrome: DeviceChrome; image: (chromeId: string, image: string) => string; onBroken: () => void; turn?: ScreenTurn };
 	/** The screen: fills the frame's screen area, clipped to its corners. */
 	children: ReactNode;
 	className?: string;
@@ -133,7 +135,7 @@ export function DeviceFrame({
 }) {
 	if (apple) {
 		return (
-			<AppleFrame chrome={apple.chrome} className={className} image={apple.image} onBroken={apple.onBroken}>
+			<AppleFrame chrome={apple.chrome} className={className} image={apple.image} onBroken={apple.onBroken} turn={apple.turn ?? 0}>
 				{children}
 			</AppleFrame>
 		);
@@ -239,7 +241,9 @@ function ChromePart({ at, children, className, frame }: { at: ChromeRect; childr
  * A simulator in the frame Xcode's Simulator draws for its model, from
  * Xcode's own art: the side buttons, the body, and the screen clipped to the
  * model's corners, which need not match (iPhone Duo's cover screen is square
- * on the hinge side).
+ * on the hinge side). A device held on its side (iPhone Duo opened) is drawn
+ * turned with its screen, as Simulator shows it. The box around the device is
+ * always there, turned or not, so turning never replaces the screen inside.
  */
 function AppleFrame({
 	children,
@@ -247,14 +251,20 @@ function AppleFrame({
 	className,
 	image,
 	onBroken,
+	turn,
 }: {
 	children: ReactNode;
 	chrome: DeviceChrome;
 	className?: string;
 	image: (chromeId: string, image: string) => string;
 	onBroken: () => void;
+	turn: ScreenTurn;
 }) {
 	const { frame, screen, screenCornerRadii: radii } = chrome;
+	const sideways = turn === 90 || turn === -90;
+	const morph = useShapeMorph(`${chrome.identifier} ${turn}`);
+	// The space the device takes on the page: its own shape, or that shape on its side.
+	const box = sideways ? frame.height / frame.width : frame.width / frame.height;
 	const corner = (radius: number) => `${(radius / screen.width) * 100}% ${(radius / screen.height) * 100}%`;
 	const art = (at: ChromeRect, name: string, key?: string) => (
 		<ChromePart at={at} frame={frame} key={key}>
@@ -264,15 +274,22 @@ function AppleFrame({
 	);
 	return (
 		<div
-			className={cn("relative aspect-(--chrome-aspect) w-(--chrome-fit)", className)}
+			className={cn("relative aspect-(--chrome-box) w-(--chrome-fit)", className)}
+			ref={morph}
 			data-device-chrome={chrome.identifier}
 			data-device-frame="apple"
+			data-device-turn={turn}
 			// As large as fits the panel, both ways (the panel is a size container).
-			// The screen's corners are set here for the screen part to take.
+			// The device inside is the box's height wide and its width tall when on
+			// its side, turned about its centre. The screen's corners are set here
+			// for the screen part to take.
 			style={
 				{
-					"--chrome-aspect": `${frame.width} / ${frame.height}`,
-					"--chrome-fit": `min(100cqw, ${(frame.width / frame.height) * 100}cqh)`,
+					"--chrome-box": sideways ? `${frame.height} / ${frame.width}` : `${frame.width} / ${frame.height}`,
+					"--chrome-fit": `min(100cqw, ${box * 100}cqh)`,
+					"--chrome-device-w": sideways ? `${(frame.width / frame.height) * 100}%` : "100%",
+					"--chrome-device-h": sideways ? `${(frame.height / frame.width) * 100}%` : "100%",
+					"--chrome-turn": `${turn}deg`,
 					"--chrome-tl": corner(radii.topLeft),
 					"--chrome-tr": corner(radii.topRight),
 					"--chrome-br": corner(radii.bottomRight),
@@ -280,12 +297,52 @@ function AppleFrame({
 				} as CSSProperties
 			}
 		>
-			{chrome.buttons.map((b, index) => (b.onTop ? null : art(b.frame, b.image, `button-${index}`)))}
-			{bodyParts(chrome).map((part, index) => art(part.at, part.image, `body-${index}`))}
-			<ChromePart at={screen} className="overflow-hidden rounded-tl-(--chrome-tl) rounded-tr-(--chrome-tr) rounded-br-(--chrome-br) rounded-bl-(--chrome-bl) bg-black" frame={frame}>
-				{children}
-			</ChromePart>
-			{chrome.buttons.map((b, index) => (b.onTop ? art(b.frame, b.image, `button-${index}`) : null))}
+			<div className="absolute top-1/2 left-1/2 h-(--chrome-device-h) w-(--chrome-device-w) -translate-x-1/2 -translate-y-1/2 rotate-(--chrome-turn)">
+				{chrome.buttons.map((b, index) => (b.onTop ? null : art(b.frame, b.image, `button-${index}`)))}
+				{bodyParts(chrome).map((part, index) => art(part.at, part.image, `body-${index}`))}
+				<ChromePart at={screen} className="overflow-hidden rounded-tl-(--chrome-tl) rounded-tr-(--chrome-tr) rounded-br-(--chrome-br) rounded-bl-(--chrome-bl) bg-black" frame={frame}>
+					{children}
+				</ChromePart>
+				{chrome.buttons.map((b, index) => (b.onTop ? art(b.frame, b.image, `button-${index}`) : null))}
+			</div>
 		</div>
 	);
+}
+
+/**
+ * When the device changes shape, a Duo folding or opening, the new frame starts
+ * at the old one's size and settles into its own, so the fold reads as one
+ * motion rather than a jump. Only transform and opacity move; reduced motion
+ * swaps at once.
+ */
+function useShapeMorph(shape: string) {
+	const ref = useRef<HTMLDivElement>(null);
+	const size = useRef<{ shape: string; width: number; height: number } | undefined>(undefined);
+	useLayoutEffect(() => {
+		const element = ref.current;
+		if (!element) return;
+		const { width, height } = element.getBoundingClientRect();
+		const before = size.current;
+		size.current = { shape, width, height };
+		if (!before || before.shape === shape || !before.width || !before.height || !width || !height) return;
+		if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+		element.animate?.(
+			[
+				{ transform: `scale(${before.width / width}, ${before.height / height})`, opacity: 0.6 },
+				{ transform: "none", opacity: 1 },
+			],
+			{ duration: MOTION_MS.panel, easing: cssEase(EASE_IN_OUT) },
+		);
+	}, [shape]);
+	// The size to start from is the one the frame last had, after any resize of the panel.
+	useEffect(() => {
+		const element = ref.current;
+		if (!element || typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(([entry]) => {
+			if (size.current && entry) size.current = { ...size.current, width: entry.contentRect.width, height: entry.contentRect.height };
+		});
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, []);
+	return ref;
 }

@@ -27,6 +27,7 @@ class FakeSocket {
 	onopen: (() => void) | null = null;
 	onclose: (() => void) | null = null;
 	onerror: (() => void) | null = null;
+	onmessage: ((event: { data: unknown }) => void) | null = null;
 	constructor(readonly url: string) {
 		FakeSocket.instances.push(this);
 	}
@@ -40,7 +41,63 @@ class FakeSocket {
 		this.readyState = FakeSocket.OPEN;
 		this.onopen?.();
 	}
+	/** A message from the hub: a tag byte and JSON, as serve-sim frames them. */
+	receive(tag: number, body: unknown) {
+		const json = new TextEncoder().encode(JSON.stringify(body));
+		const bytes = new Uint8Array(json.length + 1);
+		bytes[0] = tag;
+		bytes.set(json, 1);
+		this.onmessage?.({ data: bytes.buffer });
+	}
 }
+
+/** The JSON of an iOS input frame the panel sent (tag byte, then JSON). */
+function sentJson(frame: unknown): { tag: number; body: Record<string, unknown> } {
+	const bytes = frame as Uint8Array;
+	return { tag: bytes[0], body: JSON.parse(new TextDecoder().decode(bytes.subarray(1))) as Record<string, unknown> };
+}
+
+/** Taps the screen canvas at (x, y) in a 200 × 100 box on the page. */
+function tapScreen(canvas: HTMLElement, x: number, y: number) {
+	canvas.setPointerCapture = vi.fn();
+	canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 100, right: 200, bottom: 100, x: 0, y: 0, toJSON: () => ({}) });
+	act(() => {
+		canvas.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: x, clientY: y }));
+		canvas.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: x, clientY: y }));
+	});
+}
+
+// A screen the hub reports holds for SCREEN_SETTLE_MS before the frame takes it.
+const settled = { timeout: 3000 };
+const duoCover = {
+	identifier: "phone15",
+	frame: { width: 532, height: 715 },
+	body: { x: 9, y: 9, width: 514, height: 706 },
+	screen: { x: 34, y: 23, width: 466, height: 678 },
+	screenCornerRadii: { topLeft: 8, topRight: 59, bottomRight: 59, bottomLeft: 8 },
+	screenId: 1,
+	compositeImage: "PhoneComposite",
+	buttons: [{ image: "X_Power BTN", onTop: false, frame: { x: 503, y: 211, width: 16, height: 113 } }],
+};
+const duoInner = {
+	identifier: "phone14",
+	frame: { width: 680, height: 944 },
+	body: { x: 10, y: 10, width: 660, height: 924 },
+	screen: { x: 27, y: 27, width: 626, height: 890 },
+	screenRadius: 51.5,
+	screenId: 3,
+	compositeImage: "PhoneComposite",
+};
+const iphoneChrome = {
+	identifier: "phone11",
+	frame: { width: 454, height: 908 },
+	body: { x: 9, y: 0, width: 436, height: 908 },
+	screen: { x: 26, y: 17, width: 402, height: 874 },
+	screenCornerRadii: { topLeft: 62, topRight: 62, bottomRight: 62, bottomLeft: 62 },
+	screenId: 1,
+	compositeImage: "PhoneComposite",
+	buttons: [],
+};
 
 const iosLease = {
 	sessionId: "ao-1",
@@ -669,6 +726,113 @@ describe("DevicePanel", () => {
 		expect(container.querySelector('[data-device-frame="apple"]')).toBeNull();
 		await waitFor(() => expect(playMjpeg).toHaveBeenCalledTimes(2));
 		expect((playMjpeg.mock.calls.at(-1) as unknown[])[1]).toBe(screen.getByRole("img", { name: "iPhone 17 Pro screen", hidden: true }));
+	});
+
+	it("turns an opened iPhone Duo with its screen and taps, and folds and unfolds it from one button", async () => {
+		const duoLease = { ...iosLease, device: { ...iosLease.device, id: "DUO-1", name: "AO Duo", version: "iOS 27.1" } };
+		vi.stubGlobal("fetch", vi.fn(async () => Response.json({ devices: [{ device: "DUO-1", chrome: { ...duoCover, displayVariants: { "1": duoCover, "3": duoInner } } }] })));
+		mockApi({ lease: duoLease });
+		const { container } = renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await waitFor(() => expect(container.querySelector('[data-device-chrome="phone15"]')).not.toBeNull());
+		await waitFor(() => expect(playMjpeg).toHaveBeenCalledTimes(1));
+		const canvas = screen.getByRole("img", { name: "AO Duo screen", hidden: true });
+		const socket = await liveSocket();
+		// No fold button until the hub says the device folds.
+		expect(screen.queryByRole("button", { name: /^(Fold|Unfold)$/ })).not.toBeInTheDocument();
+
+		// Folded: the cover screen, upright, and the button opens it.
+		act(() => socket.receive(130, { width: 1100, height: 1600, orientation: "portrait", screenId: 1, supportsHingeAngle: true, hingeAngle: 0 }));
+		const unfold = await screen.findByRole("button", { name: "Unfold" });
+		expect(screen.queryByRole("button", { name: "Fold" })).not.toBeInTheDocument();
+		expect(container.querySelector('[data-device-frame="apple"]')).toHaveAttribute("data-device-turn", "0");
+
+		// Open: the inner display, on its side, turned upright like Simulator shows it.
+		await userEvent.click(unfold);
+		expect(sentJson(socket.sent.at(-1))).toEqual({ tag: 16, body: { requestId: 1, command: { control: "pose", value: "open" } } });
+		expect(screen.getByRole("button", { name: "Unfold" })).toBeDisabled();
+		act(() => socket.receive(144, { requestId: 1, ok: true }));
+		act(() => socket.receive(130, { width: 1126, height: 1600, orientation: "landscape_left", screenId: 3, supportsHingeAngle: true, hingeAngle: 180 }));
+		await waitFor(() => expect(container.querySelector('[data-device-chrome="phone14"]')).toHaveAttribute("data-device-turn", "90"), settled);
+		// The same button now folds it.
+		expect(screen.getByRole("button", { name: "Fold" })).toBeEnabled();
+		expect(screen.queryByRole("button", { name: "Unfold" })).not.toBeInTheDocument();
+		// The same screen throughout: turning and switching displays never restarts the stream.
+		expect(screen.getByRole("img", { name: "AO Duo screen", hidden: true })).toBe(canvas);
+		expect(playMjpeg).toHaveBeenCalledTimes(1);
+
+		// A tap on the turned picture lands where it shows: its top-right corner is the frame's top-left.
+		const before = socket.sent.length;
+		tapScreen(canvas, 200, 0);
+		expect(sentJson(socket.sent[before])).toEqual({ tag: 3, body: { type: "begin", x: 0, y: 0 } });
+		tapScreen(canvas, 50, 50);
+		expect(sentJson(socket.sent[before + 2])).toEqual({ tag: 3, body: { type: "begin", x: 0.5, y: 0.75 } });
+
+		// A fold the simulator refuses is said, like a refused button.
+		await userEvent.click(screen.getByRole("button", { name: "Fold" }));
+		expect(sentJson(socket.sent.at(-1))).toEqual({ tag: 16, body: { requestId: 2, command: { control: "pose", value: "closed" } } });
+		act(() => socket.receive(144, { requestId: 2, ok: false, error: "Simulator could not change the device pose." }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("The simulator could not change its pose.");
+		expect(screen.getByRole("button", { name: "Fold" })).toBeEnabled();
+
+		// An agent folds it (agent-device fold closed): the frame and the button follow the hub.
+		act(() => socket.receive(130, { width: 1100, height: 1600, orientation: "portrait", screenId: 1, supportsHingeAngle: true, hingeAngle: 0 }));
+		await waitFor(() => expect(container.querySelector('[data-device-chrome="phone15"]')).toHaveAttribute("data-device-turn", "0"), settled);
+		expect(screen.getByRole("button", { name: "Unfold" })).toBeEnabled();
+		expect(playMjpeg).toHaveBeenCalledTimes(1);
+	});
+
+	it("opens a Duo in one motion, never drawing the in-between screens the hub passes through", async () => {
+		const duoLease = { ...iosLease, device: { ...iosLease.device, id: "DUO-1", name: "AO Duo", version: "iOS 27.1" } };
+		vi.stubGlobal("fetch", vi.fn(async () => Response.json({ devices: [{ device: "DUO-1", chrome: { ...duoCover, displayVariants: { "1": duoCover, "3": duoInner } } }] })));
+		mockApi({ lease: duoLease });
+		const { container } = renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await waitFor(() => expect(container.querySelector('[data-device-chrome="phone15"]')).not.toBeNull());
+		const socket = await liveSocket();
+		act(() => socket.receive(130, { width: 1398, height: 2034, orientation: "portrait", screenId: 1, supportsHingeAngle: true, hingeAngle: 0 }));
+		await screen.findByRole("button", { name: "Unfold" });
+		const drawn: string[] = [];
+		const frameNow = () => {
+			const frame = container.querySelector('[data-device-frame="apple"]');
+			return `${frame?.getAttribute("data-device-chrome")} ${frame?.getAttribute("data-device-turn")}`;
+		};
+		const watch = new MutationObserver(() => drawn.push(frameNow()));
+		watch.observe(container, { attributes: true, subtree: true, attributeFilter: ["data-device-chrome", "data-device-turn"] });
+		// What the hub sends while the Duo opens (agent-device fold open), a few hundred ms apart.
+		act(() => socket.receive(130, { width: 1398, height: 2034, orientation: "portrait", screenId: 1, supportsHingeAngle: true, hingeAngle: 180 }));
+		act(() => socket.receive(130, { width: 1398, height: 2034, orientation: "landscape_left", screenId: 1, supportsHingeAngle: true, hingeAngle: 180 }));
+		await new Promise((resolve) => setTimeout(resolve, 280));
+		act(() => socket.receive(130, { width: 2007, height: 2853, orientation: "landscape_left", screenId: 3, supportsHingeAngle: true, hingeAngle: 180 }));
+		await waitFor(() => expect(frameNow()).toBe("phone14 90"), settled);
+		watch.disconnect();
+		expect(drawn.filter((d) => d !== "phone14 90")).toEqual([]);
+		expect(screen.getByRole("button", { name: "Fold" })).toBeEnabled();
+	});
+
+	it("leaves an iPhone that does not fold as it was: upright, no fold control, taps where they land", async () => {
+		vi.stubGlobal("fetch", vi.fn(async () => Response.json({ devices: [{ device: "UDID-1", chrome: iphoneChrome }] })));
+		mockApi({ lease: iosLease });
+		const { container } = renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await waitFor(() => expect(container.querySelector('[data-device-chrome="phone11"]')).not.toBeNull());
+		const socket = await liveSocket();
+		act(() => socket.receive(130, { width: 1206, height: 2622, orientation: "portrait", screenId: 1, supportsHingeAngle: false }));
+		act(() => socket.receive(131, {}));
+		expect(container.querySelector('[data-device-frame="apple"]')).toHaveAttribute("data-device-turn", "0");
+		expect(screen.queryByRole("button", { name: /^(Fold|Unfold)$/ })).not.toBeInTheDocument();
+		tapScreen(screen.getByRole("img", { name: "iPhone 17 Pro screen", hidden: true }), 50, 25);
+		expect(sentJson(socket.sent.at(-2))).toEqual({ tag: 3, body: { type: "begin", x: 0.25, y: 0.25 } });
+	});
+
+	it("leaves an Android emulator as it was: the drawn frame, no fold control, plain taps", async () => {
+		mockApi({ deviceStatus: status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }] }), lease: androidLease });
+		const { container } = renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await waitFor(() => expect(playH264).toHaveBeenCalled());
+		const socket = await liveSocket();
+		expect(socket.onmessage).toBeNull();
+		expect(container.querySelector('[data-device-frame="android-phone"]')).not.toBeNull();
+		expect(fetch).not.toHaveBeenCalled();
+		expect(screen.queryByRole("button", { name: /^(Fold|Unfold)$/ })).not.toBeInTheDocument();
+		tapScreen(screen.getByRole("img", { name: "Pixel 9 screen", hidden: true }), 50, 25);
+		expect(JSON.parse(socket.sent.at(-2) as string)).toEqual({ type: "touch", action: "down", x: 0.25, y: 0.25 });
 	});
 
 	it("says a leased device shut down outside AO is off and starts it again", async () => {

@@ -67,6 +67,10 @@ not run setup yourself unless the user asked for device support.
    stay fine for builds, installs, logs and port forwards, such as
    `adb reverse tcp:8081 tcp:8081` for Metro on Android.
 
+   A foldable simulator (iPhone Duo) folds and opens with
+   `<agent-device> fold closed` and `<agent-device> fold open`; the Device tab
+   follows. Take a fresh `snapshot -i` after either.
+
 4. Release the device when you are done. `--shutdown` also powers it off:
 
    ```bash
