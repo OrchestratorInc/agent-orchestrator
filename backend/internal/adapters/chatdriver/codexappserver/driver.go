@@ -850,7 +850,9 @@ func (d *Driver) initialize(ctx context.Context, conv *conversation) error {
 	userAgent, err := initializeConnection(ctx, conv.conn)
 	if version, ok := parseCodexVersion(userAgent); ok {
 		oldest, _ := parseCodexVersion(asyncCompactionCodexVersion)
-		d.asyncCompaction.Store(!version.less(oldest))
+		conv.asyncCompaction = !version.less(oldest)
+		d.asyncCompaction.Store(conv.asyncCompaction)
+		return err
 	}
 	// A shared app-server answers only its first chat; later ones use that answer.
 	conv.asyncCompaction = d.asyncCompaction.Load()
