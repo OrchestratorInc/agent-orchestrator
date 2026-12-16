@@ -1,4 +1,3 @@
-import { Loader2 } from "@/components/app-icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useWorkspaceScope } from "../hooks/useWorkspaceQuery";
@@ -87,9 +86,8 @@ export function RestoreUnavailableDialog({ open, session, hostId, onOpenChange, 
 							type="button"
 							variant="primary"
 							onClick={recreate}
-							disabled={busy || checkingProject}
+							loading={busy || checkingProject}
 						>
-							{busy ? <Loader2 className="size-icon-md animate-spin" aria-hidden="true" /> : null}
 							{checkingProject
 								? t("restoreUnavailable.checkingProject")
 								: hasOrchestratorAgent || !session.cloud?.orgId

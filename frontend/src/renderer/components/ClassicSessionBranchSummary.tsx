@@ -12,7 +12,6 @@ import {
 	GitCommitHorizontal,
 	GitPullRequest,
 	GitPullRequestDraft,
-	Loader2,
 	Pencil,
 } from "@/components/app-icons";
 import { useCloudBranchFacts } from "../hooks/useCloudBranchFacts";
@@ -165,8 +164,7 @@ export function ClassicSessionBranchSummary({
 	let action: ReactNode = null;
 	if (pending) {
 		action = (
-			<Button aria-busy="true" className="w-full" disabled size="sm" type="button" variant="secondary">
-				<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
+			<Button loading className="w-full" size="sm" type="button" variant="secondary">
 				{pendingLabel(pending.kind, t)}
 			</Button>
 		);

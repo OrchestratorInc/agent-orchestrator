@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
+import { LoaderCircle } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 
 // The app's one action button. Rows, cards and tabs use `Pressable` instead.
@@ -86,18 +87,29 @@ const buttonVariants = cva(
 export interface ButtonProps
 	extends React.ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonVariants> {
 	asChild?: boolean;
+	loading?: boolean;
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-	({ asChild = false, className, shape, size, variant, ...props }, ref) => {
-		const Comp = asChild ? Slot : "button";
+	({ asChild = false, className, shape, size, variant, loading = false, children, ...props }, ref) => {
 		const resolvedSize = variant === "link" ? "none" : size;
+		const classes = buttonVariants({ variant, size: resolvedSize, shape, className });
+		if (asChild) return <Slot className={cn(classes)} ref={ref} {...props}>{children}</Slot>;
 		return (
-			<Comp
-				className={cn(buttonVariants({ variant, size: resolvedSize, shape, className }))}
+			<button
+				className={cn(loading && "relative", classes)}
 				ref={ref}
 				{...props}
-			/>
+				disabled={loading || props.disabled}
+				aria-busy={loading || props["aria-busy"]}
+			>
+				{loading ? (
+					<>
+						<LoaderCircle aria-hidden="true" className="absolute inset-0 m-auto size-icon-sm animate-spin motion-reduce:animate-none" />
+						<span className="inline-flex min-w-0 items-center gap-[inherit] opacity-0">{children}</span>
+					</>
+				) : children}
+			</button>
 		);
 	},
 );

@@ -267,24 +267,16 @@ export function CreateProjectAgentSheet({
 							type="submit"
 							variant="primary"
 							disabled={!canSubmit}
-							className={cn(
-								"gap-2",
-								(isCreating || isInitializing) && "before:size-icon-sm before:shrink-0 before:animate-spin before:rounded-full before:border-2 before:border-current before:border-r-transparent before:content-['']",
-							)}
+							loading={isCreating || isInitializing}
+							className="gap-2"
 						>
-							{
-								preparedClonePath && error && !isBusy ? t("createProject.cloneRetrySetup") : isInitializing
-									? t("createProject.settingUp")
-									: isCreating
-										? action === "clone"
-											? t("createProject.cloning")
-											: t("createProject.creating")
-										: action === "clone"
-											? t("createProject.clone")
-											: kind === "workspace"
-												? t("createProject.createWorkspaceAndStart")
-												: t("createProject.createAndStart")
-							}
+							{preparedClonePath && error && !isBusy
+								? t("createProject.cloneRetrySetup")
+								: action === "clone"
+									? t("createProject.clone")
+									: kind === "workspace"
+										? t("createProject.createWorkspaceAndStart")
+										: t("createProject.createAndStart")}
 						</Button>
 					}
 				/>

@@ -157,12 +157,13 @@ export function CloudAgentSetupStep({
 					{t("createProject.back", { defaultValue: "Back" })}
 				</Button>
 				<Button
+					loading={isCreating}
 					type="button"
 					variant="primary"
 					disabled={!canCreate}
 					onClick={() => onCreate({ workerAgent, orchestratorAgent })}
 				>
-					{isCreating ? t("createProject.creating") : t("createProject.create")}
+					{t("createProject.create")}
 				</Button>
 			</div>
 		</div>

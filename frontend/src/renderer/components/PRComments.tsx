@@ -1,6 +1,6 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, FileCode2, Loader2, MoreHorizontal, Reply } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, FileCode2, MoreHorizontal, Reply } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
@@ -239,8 +239,8 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 				// The buttons' own inset is pulled back, so their words line up with the text above.
 				<div className="-mx-2 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1">
 					{foot.map((action) => (
-						<Button disabled={action.disabled || action.busy} key={action.label} onClick={action.onClick} size="xs" variant="quiet">
-							{action.busy ? <Loader2 aria-hidden="true" className="size-icon-xs animate-spin" /> : action.icon}
+						<Button loading={action.busy} disabled={action.disabled} key={action.label} onClick={action.onClick} size="xs" variant="quiet">
+							{action.icon}
 							{action.label}
 						</Button>
 					))}

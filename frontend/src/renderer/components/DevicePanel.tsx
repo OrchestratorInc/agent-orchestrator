@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type PointerEvent as R
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { Ban, ChevronLeft, CircleAlert, Ellipsis, GalleryHorizontal, House, LoaderCircle, Smartphone, Square } from "@/components/app-icons";
+import { Ban, ChevronLeft, CircleAlert, Ellipsis, GalleryHorizontal, House, Smartphone, Square } from "@/components/app-icons";
 import { AndroidIcon, AppleIcon } from "./icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
@@ -382,14 +382,13 @@ function DevicePanelViews({ isActive, onPair, sessionId }: { isActive: boolean; 
 		<DeviceIntro
 			action={
 				<Button
-					disabled={installing}
+					loading={installing}
 					onClick={() => (canRun ? setup.mutate() : setExploring(true))}
 					size="sm"
 					type="button"
 					variant="secondary"
 				>
-					{installing ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin motion-reduce:animate-none" /> : null}
-					{installing ? t("device.settingUp") : failure ? t("files.retry") : t("device.setupTools")}
+					{failure ? t("files.retry") : t("device.setupTools")}
 				</Button>
 			}
 			error={failure ? shortHomePaths(failure) : undefined}
@@ -559,8 +558,7 @@ function PlatformGuide({ checking, onBack, onCheck, platform }: { checking: bool
 					</ol>
 				) : null}
 				{unavailable ? null : (
-					<Button disabled={checking} onClick={onCheck} size="sm" type="button" variant="secondary">
-						{checking ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin motion-reduce:animate-none" /> : null}
+					<Button loading={checking} onClick={onCheck} size="sm" type="button" variant="secondary">
 						{t("device.guideCheck")}
 					</Button>
 				)}
@@ -617,13 +615,14 @@ function DevicePicker({
 							</p>
 						</div>
 						<Button
+							loading={opening === device.id}
 							disabled={takenByOther || problem !== undefined || opening !== undefined}
 							onClick={() => onOpen(device)}
 							size="sm"
 							type="button"
 							variant="secondary"
 						>
-							{opening === device.id ? t("device.opening") : t("device.open")}
+							{t("device.open")}
 						</Button>
 					</li>
 				);

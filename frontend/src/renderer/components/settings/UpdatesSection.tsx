@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AlertTriangle, Loader2 } from "@/components/app-icons";
+import { AlertTriangle } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { aoBridge } from "../../lib/bridge";
@@ -533,6 +533,7 @@ function UpdateActions({
 				    dead button and no way to re-check. */}
 				{showCheck ? (
 					<Button
+						loading={checking}
 						ref={setCheckButtonRef}
 						type="button"
 						aria-label={checking ? t("settings.updates.checking") : t("settings.updates.check")}
@@ -543,8 +544,7 @@ function UpdateActions({
 						onClick={() => void checkNow()}
 						disabled={busy}
 					>
-						{checking ? <Loader2 className="size-icon-sm animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
-						{checking ? t("settings.updates.checking") : t("settings.updates.check")}
+						{t("settings.updates.check")}
 					</Button>
 				) : (
 					// Holds the button's height so the row never shrinks when Check
