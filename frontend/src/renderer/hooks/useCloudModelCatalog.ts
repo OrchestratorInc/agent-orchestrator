@@ -1,5 +1,6 @@
 import { focusManager, queryOptions, useQueries, useQuery, type Query, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
+import { appI18n } from "../i18n";
 import { cloudModelLabel } from "../lib/agent-model-choices";
 import { CLOUD_AGENT_PROVIDERS, CLOUD_CATALOG_HARNESSES } from "../lib/cloud-agents";
 import type { CloudCpAgentProvider, CloudCpClient, CloudCpProviderConnection } from "../lib/cloud-cp";
@@ -121,6 +122,15 @@ export function cloudCatalogAsAgentCatalog(agent: string, catalog: CloudModelCat
 	};
 }
 
+export function unavailableCloudModels(agent: string, catalog: CloudModelCatalog): AgentModelCatalog["models"] {
+	return (catalog.unavailableModels ?? []).map((item) => ({
+		id: item.id,
+		label: cloudModelLabel(agent, item),
+		isDefault: false,
+		unavailableReason: item.description || appI18n.t("settings.models.unavailable"),
+	}));
+}
+
 /**
  * Query options for any agent's Cloud model list in one organization, in the
  * pickers' catalog shape, for a picker that lists several agents at once.
@@ -134,7 +144,10 @@ export function useCloudAgentCatalogOptions(orgId: string | undefined) {
 		if (!orgId || !(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(agent)) return undefined;
 		return {
 			...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId, agent, connection: agentConnection(connections.data, agent) }),
-			select: (catalog: CloudModelCatalog) => cloudCatalogAsAgentCatalog(agent, catalog),
+			select: (catalog: CloudModelCatalog) => {
+				const listed = cloudCatalogAsAgentCatalog(agent, catalog);
+				return { ...listed, models: [...listed.models, ...unavailableCloudModels(agent, catalog)] };
+			},
 		};
 	}, [baseUrl, client, connections.data, orgId, userId]);
 }
