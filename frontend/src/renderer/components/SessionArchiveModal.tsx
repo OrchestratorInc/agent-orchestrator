@@ -459,6 +459,13 @@ export function SessionArchiveModal({
 		setMenuSession(session);
 	};
 
+	const onListPointerDownCapture = (event: PointerEvent<HTMLDivElement>) => {
+		const session = rowSessionAt(event.target, event.currentTarget);
+		prefetchMenu(session);
+		// Radix opens the menu on a touch or pen long press without a contextmenu event.
+		if (event.pointerType !== "mouse") setMenuSession(session);
+	};
+
 	const onListPointerMove = (event: PointerEvent<HTMLDivElement>) => {
 		const last = pointerRef.current;
 		if (last && last.x === event.clientX && last.y === event.clientY) return;
@@ -570,7 +577,7 @@ export function SessionArchiveModal({
 									id={listboxId}
 									onFocusCapture={(event: FocusEvent<HTMLDivElement>) => prefetchMenu(rowSessionAt(event.target, event.currentTarget))}
 									onMouseDown={onListMouseDown}
-									onPointerDownCapture={(event) => prefetchMenu(rowSessionAt(event.target, event.currentTarget))}
+									onPointerDownCapture={onListPointerDownCapture}
 									onPointerLeave={() => prefetchMenuOnRest(undefined)}
 									onPointerMove={onListPointerMove}
 									ref={listRef}

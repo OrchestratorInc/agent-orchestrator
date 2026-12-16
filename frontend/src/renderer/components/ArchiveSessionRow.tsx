@@ -122,7 +122,7 @@ export const ArchiveSessionRow = memo(function ArchiveSessionRow({
 					) : (
 						<span
 							className="text-caption tabular-nums text-muted-foreground"
-							title={t("shell.lastMessageAt", { time: formatTimeCompact(session.updatedAt) })}
+							title={t("shell.updatedAt", { time: formatTimeCompact(session.updatedAt) })}
 						>
 							{formatTimeCompact(session.updatedAt)}
 						</span>
