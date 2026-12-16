@@ -2370,6 +2370,13 @@ SET usage_limit_resets_at = sqlc.arg(resets_at)
 WHERE id = sqlc.arg(id) AND conversation_id = sqlc.arg(conversation_id)
   AND usage_limit_auto_resume = 1;
 
+-- name: SetConversationTurnUsageLimitReset :execrows
+UPDATE conversation_turns
+SET usage_limit_resets_at = sqlc.arg(resets_at)
+WHERE id = sqlc.arg(id) AND conversation_id = sqlc.arg(conversation_id)
+  AND state = 'failed' AND rolled_back_at IS NULL
+  AND usage_limit_resets_at IS NULL;
+
 -- Consent and its due deadline are checked in the transaction creating a retry.
 -- name: ConsumeConversationTurnAutoResume :execrows
 UPDATE conversation_turns

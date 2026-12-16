@@ -126,7 +126,7 @@ func reviewFeedbackClientID(key, sig string, attempt int) string {
 // before they named their reaction key. It is only read back, so a message an
 // older daemon queued is still settled instead of being sent a second time.
 func legacyReviewFeedbackClientID(key, sig string, attempt int) string {
-	return fmt.Sprintf("review-feedback:%x:%d", sha256.Sum256([]byte(key+"\x00"+sig)), attempt)
+	return fmt.Sprintf(domain.ReviewFeedbackClientIDPrefix+"%x:%d", sha256.Sum256([]byte(key+"\x00"+sig)), attempt)
 }
 
 // nudgeTarget is a reaction key split into what it reacts to.

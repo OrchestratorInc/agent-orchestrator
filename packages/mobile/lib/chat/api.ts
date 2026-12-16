@@ -1,5 +1,5 @@
 import { fetch as expoFetch } from "expo/fetch";
-import { ApiError, ATTACHMENT_REQUEST_TIMEOUT_MS, apiRequest, type RequestLaneOptions } from "../api";
+import { ApiError, ATTACHMENT_REQUEST_TIMEOUT_MS, apiRequest, type RequestLaneOptions, SESSION_SWITCH_TIMEOUT_MS } from "../api";
 import { authHeaders, httpBase, type ServerConfig } from "../config";
 import { resolveDefaultChoices } from "./turnSettingsModel";
 import type {
@@ -95,7 +95,7 @@ export async function startSessionInterfaceTransition(
 	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/interface-transition`, {
 		method: "POST",
 		body: JSON.stringify({ targetMode, policy }),
-	});
+	}, SESSION_SWITCH_TIMEOUT_MS);
 	const body = (await res.json()) as { transition: SessionInterfaceTransition };
 	return body.transition;
 }
