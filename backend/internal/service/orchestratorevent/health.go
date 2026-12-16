@@ -55,11 +55,6 @@ type TickHook interface {
 	HealthTick(ctx context.Context, projects []domain.ProjectRecord, sessions []domain.SessionRecord, now time.Time) error
 }
 
-// AddTickHook runs hook on every V2 pass. Set it before Start.
-func (h *HealthLoop) AddTickHook(hook TickHook) {
-	h.hooks = append(h.hooks, hook)
-}
-
 // HealthLoop turns silent stops, idle projects, due follow-ups, due routines and unpauses into events for the filter.
 type HealthLoop struct {
 	store  HealthStore
@@ -77,6 +72,11 @@ type HealthLoop struct {
 	hooks []TickHook
 	// digest delivers a project's waiting digest before a routine that is a brief runs.
 	digest func(ctx context.Context, projectID domain.ProjectID, why string) error
+}
+
+// AddTickHook runs hook on every V2 pass. Set it before Start.
+func (h *HealthLoop) AddTickHook(hook TickHook) {
+	h.hooks = append(h.hooks, hook)
 }
 
 // SetDigestDelivery lets a routine marked deliversDigest send the waiting digest. Set it before Start.

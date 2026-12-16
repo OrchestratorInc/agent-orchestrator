@@ -530,7 +530,7 @@ func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID st
 	if hasOrchestrator {
 		finalReport, stopWhen = "send your final report (`ao report --done`)", "when the orchestrator asks, and on your own after your final report"
 		if v2 {
-			stopWhen = "on your own after your final report"
+			stopWhen = "on your own after your final report" //nolint:gosec // Prompt text, not a credential.
 		}
 	}
 	reportsTo := "the active project orchestrator"

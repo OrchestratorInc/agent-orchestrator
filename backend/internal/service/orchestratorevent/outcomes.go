@@ -760,7 +760,7 @@ func (o *Outcomes) HealthTick(ctx context.Context, projects []domain.ProjectReco
 		if len(items) == 0 {
 			continue
 		}
-		why := ""
+		var why string
 		switch {
 		case returned:
 			why = "user returned"
