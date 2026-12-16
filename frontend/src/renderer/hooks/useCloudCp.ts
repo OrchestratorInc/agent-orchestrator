@@ -23,6 +23,8 @@ export interface UseCloudCpResult {
 	client: CloudCpClient;
 	/** Cloud offering on, user signed in, and control-plane URL known. */
 	ready: boolean;
+	/** Not ready yet only because settings, the Cloud gate, or the sign-in are still being read. */
+	loading: boolean;
 	/** Control-plane base URL the client is bound to; include it in query keys. */
 	baseUrl: string;
 	/** Signed-in cloud user id, or "" when signed out. */
@@ -38,13 +40,15 @@ export { cloudCpFetch, createRendererCloudCpClient } from "../lib/cloud-cp/rende
 
 export function useCloudCp(enabled = true): UseCloudCpResult {
 	const { settings } = useSettings(undefined, enabled);
-	const { cloudEnabled } = useCloudGate(enabled);
+	const { cloudEnabled, loading: gateLoading } = useCloudGate(enabled);
 	const { session, status } = useCloudSession();
 	const baseUrl = settings?.cloudControlPlaneUrl ?? "";
 	const client = useMemo(() => createRendererCloudCpClient(baseUrl), [baseUrl]);
+	const ready = cloudEnabled && status === "authenticated" && baseUrl !== "";
 	return {
 		client,
-		ready: cloudEnabled && status === "authenticated" && baseUrl !== "",
+		ready,
+		loading: enabled && !ready && (settings === undefined || gateLoading || status === "loading"),
 		baseUrl,
 		userId: session?.user.id ?? "",
 	};

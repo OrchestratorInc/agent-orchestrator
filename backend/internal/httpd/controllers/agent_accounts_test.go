@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -24,6 +25,47 @@ type listOnlyAgentAccounts struct {
 
 func (s listOnlyAgentAccounts) List(context.Context, bool) ([]agentaccounts.AccountView, error) {
 	return s.views, nil
+}
+
+func (s listOnlyAgentAccounts) ListDisplay(context.Context, bool) ([]agentaccounts.AccountView, error) {
+	return s.views, nil
+}
+
+type displayListAgentAccounts struct {
+	listOnlyAgentAccounts
+	refreshes []bool
+	reads     []bool
+}
+
+func (s *displayListAgentAccounts) ListDisplay(_ context.Context, refresh bool) ([]agentaccounts.AccountView, error) {
+	s.refreshes = append(s.refreshes, refresh)
+	return s.views, nil
+}
+
+func (s *displayListAgentAccounts) List(_ context.Context, refresh bool) ([]agentaccounts.AccountView, error) {
+	s.reads = append(s.reads, refresh)
+	return s.views, nil
+}
+
+func (*displayListAgentAccounts) SetDefault(context.Context, string) error { return nil }
+
+func TestAgentAccountsDisplayListPreservesRefreshAndMutationReads(t *testing.T) {
+	svc := &displayListAgentAccounts{}
+	ctrl := &controllers.AgentAccountsController{Svc: svc}
+	r := chi.NewRouter()
+	ctrl.Register(r)
+	for _, query := range []string{"?cached=true", "?cached=true&refresh=true", "?cached=1&refresh=1", "?cached=true&refresh=false", "", "?cached=false", "?refresh=true"} {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/agents/accounts"+query, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: status %d", query, rec.Code)
+		}
+	}
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/agents/accounts/acct-a/default", nil))
+	if rec.Code != http.StatusOK || !slices.Equal(svc.reads, []bool{false, false, true, false}) || !slices.Equal(svc.refreshes, []bool{false, true, true, false}) {
+		t.Fatalf("status=%d synchronous=%v display refreshes=%v", rec.Code, svc.reads, svc.refreshes)
+	}
 }
 
 func TestAgentAccountsListNamesTheSameLogin(t *testing.T) {

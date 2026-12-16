@@ -308,6 +308,33 @@ describe("useRemoveProject", () => {
 		await waitFor(() => expect(queryClient.getQueryState(automationsKey)?.isInvalidated).toBe(true));
 	});
 
+	it("reads what is kept again once the daemon has removed a local project, and not before", async () => {
+		const answer = deferred<unknown>();
+		deleteMock.mockImplementationOnce(() => answer.promise);
+		const { queryClient, remove } = setup();
+		queryClient.setQueryData(["kept-artifacts"], []);
+
+		act(() => remove("proj-2"));
+		await waitFor(() => expect(deleteMock).toHaveBeenCalled());
+		expect(queryClient.getQueryState(["kept-artifacts"])?.isInvalidated).toBe(false);
+		serverLocal = [first, last];
+		await act(async () => answer.resolve({ data: { projectId: "proj-2", removedStorageDir: false } }));
+		await waitFor(() => expect(queryClient.getQueryState(["kept-artifacts"])?.isInvalidated).toBe(true));
+	});
+
+	it("reads what is kept again when the request failed but the teardown finished anyway", async () => {
+		deleteMock.mockImplementationOnce(async () => {
+			serverLocal = [first, last];
+			return { error: { message: "Failed to remove project" } };
+		});
+		const { queryClient, remove } = setup();
+		queryClient.setQueryData(["kept-artifacts"], []);
+
+		act(() => remove("proj-2"));
+
+		await waitFor(() => expect(queryClient.getQueryState(["kept-artifacts"])?.isInvalidated).toBe(true));
+	});
+
 	it("leaves the cloud automations alone when a local project is removed", async () => {
 		deleteMock.mockResolvedValue({ data: { projectId: "proj-2", removedStorageDir: false } });
 		const { queryClient, remove } = setup();

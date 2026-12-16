@@ -1,0 +1,221 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+)
+
+// encodeConfigOver encodes cfg to replace a row's stored config, keeping the
+// stored JSON fields this version does not know. A stored config that cannot be
+// parsed is refused, so the write leaves it as it is.
+func encodeConfigOver(stored sql.NullString, cfg domain.ProjectConfig) (sql.NullString, error) {
+	encoded, err := marshalProjectConfig(cfg)
+	if err != nil || !stored.Valid || strings.TrimSpace(stored.String) == "" {
+		return encoded, err
+	}
+	var old map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(stored.String), &old); err != nil {
+		return sql.NullString{}, errors.Errorf("%w: %v", domain.ErrProjectConfigUnreadable, err)
+	}
+	if _, err := unmarshalProjectConfigStrict(stored); err != nil {
+		return sql.NullString{}, errors.Errorf("%w: %v", domain.ErrProjectConfigUnreadable, err)
+	}
+	next := map[string]json.RawMessage{}
+	if encoded.Valid {
+		if err := json.Unmarshal([]byte(encoded.String), &next); err != nil {
+			return sql.NullString{}, errors.Errorf("re-read encoded project config: %w", err)
+		}
+	}
+	merged, err := keepUnknownFields(old, next, reflect.TypeFor[domain.ProjectConfig]())
+	if err != nil {
+		return sql.NullString{}, err
+	}
+	if len(merged) == 0 {
+		return sql.NullString{}, nil
+	}
+	data, err := json.Marshal(merged)
+	if err != nil {
+		return sql.NullString{}, errors.Errorf("marshal project config: %w", err)
+	}
+	return sql.NullString{String: string(data), Valid: true}, nil
+}
+
+// keepUnknownFields copies into next the fields of old that t does not
+// declare, descending into the objects both hold for a struct field.
+func keepUnknownFields(old, next map[string]json.RawMessage, t reflect.Type) (map[string]json.RawMessage, error) {
+	fields := jsonFieldTypes(t)
+	for key, value := range old {
+		fieldType, known := fields[key]
+		if !known {
+			if _, set := next[key]; !set {
+				next[key] = value
+			}
+			continue
+		}
+		nested, ok := next[key]
+		inner := structType(fieldType)
+		if !ok || inner == nil {
+			continue
+		}
+		var oldObject, nextObject map[string]json.RawMessage
+		if json.Unmarshal(value, &oldObject) != nil || json.Unmarshal(nested, &nextObject) != nil {
+			continue
+		}
+		merged, err := keepUnknownFields(oldObject, nextObject, inner)
+		if err != nil {
+			return nil, err
+		}
+		data, err := json.Marshal(merged)
+		if err != nil {
+			return nil, errors.Errorf("marshal project config field %s: %w", key, err)
+		}
+		next[key] = data
+	}
+	return next, nil
+}
+
+var jsonMarshalerType = reflect.TypeFor[json.Marshaler]()
+
+// structType is t, or what it points to, when it is a struct JSON encodes
+// field by field; nil otherwise.
+func structType(t reflect.Type) reflect.Type {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Struct || t.Implements(jsonMarshalerType) || reflect.PointerTo(t).Implements(jsonMarshalerType) {
+		return nil
+	}
+	return t
+}
+
+// jsonFieldTypes maps each JSON key t declares to its field's type, with
+// embedded structs' keys inlined as encoding/json does.
+func jsonFieldTypes(t reflect.Type) map[string]reflect.Type {
+	out := map[string]reflect.Type{}
+	for i := range t.NumField() {
+		field := t.Field(i)
+		tag := field.Tag.Get("json")
+		if tag == "-" {
+			continue
+		}
+		name, _, _ := strings.Cut(tag, ",")
+		if field.Anonymous && name == "" {
+			if inner := structType(field.Type); inner != nil {
+				for key, value := range jsonFieldTypes(inner) {
+					out[key] = value
+				}
+				continue
+			}
+		}
+		if !field.IsExported() {
+			continue
+		}
+		if name == "" {
+			name = field.Name
+		}
+		out[name] = field.Type
+	}
+	return out
+}
+
+// reposSignature names a project's repos and where they live, so a write can
+// tell whether it changed them.
+func reposSignature(ctx context.Context, q *gen.Queries, id domain.ProjectID) ([]string, error) {
+	rows, err := q.ListWorkspaceRepos(ctx, id)
+	if err != nil {
+		return nil, errors.Errorf("list workspace repos for %s: %w", id, err)
+	}
+	out := make([]string, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, row.Name+"\x00"+row.RelativePath+"\x00"+row.SourcePath)
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// bumpIdentityRevisionIfReposChanged bumps the project's identity revision
+// when its repos differ from before.
+func bumpIdentityRevisionIfReposChanged(ctx context.Context, q *gen.Queries, id domain.ProjectID, before []string) error {
+	after, err := reposSignature(ctx, q, id)
+	if err != nil || slices.Equal(before, after) {
+		return err
+	}
+	_, err = q.BumpProjectIdentityRevision(ctx, id)
+	return err
+}
+
+// EnsureProjectOrchestratorID gives the project its permanent orchestrator id
+// the first time it is used in Orchestrator V2, and returns it. Once set, it
+// never changes.
+func (s *Store) EnsureProjectOrchestratorID(ctx context.Context, id string) (string, error) {
+	if row, err := s.qr.GetProject(ctx, domain.ProjectID(id)); err == nil && row.OrchestratorID != "" {
+		return row.OrchestratorID, nil
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var orchestratorID string
+	err := s.inTx(ctx, "ensure project orchestrator id", func(q *gen.Queries) error {
+		if _, err := q.SetProjectOrchestratorIDIfUnset(ctx, gen.SetProjectOrchestratorIDIfUnsetParams{
+			OrchestratorID: uuid.NewString(),
+			ID:             domain.ProjectID(id),
+		}); err != nil {
+			return err
+		}
+		row, err := q.GetProject(ctx, domain.ProjectID(id))
+		if err != nil {
+			return err
+		}
+		orchestratorID = row.OrchestratorID
+		return nil
+	})
+	return orchestratorID, err
+}
+
+// SetProjectIdentity replaces only a project's orchestrator identity, against
+// the config stored at the time of the write, and bumps its identity revision
+// when the name or objective changed.
+func (s *Store) SetProjectIdentity(ctx context.Context, id string, identity domain.OrchestratorIdentity) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var updated bool
+	err := s.inTx(ctx, "set project identity", func(q *gen.Queries) error {
+		row, err := q.GetProject(ctx, domain.ProjectID(id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		config, err := unmarshalProjectConfigStrict(row.Config)
+		if err != nil {
+			return errors.Errorf("%w: %v", domain.ErrProjectConfigUnreadable, err)
+		}
+		before := domain.OrchestratorIdentity{}
+		if config.Identity != nil {
+			before = *config.Identity
+		}
+		config.Identity = &identity
+		encoded, err := encodeConfigOver(row.Config, config)
+		if err != nil {
+			return err
+		}
+		rows, err := q.SetProjectConfig(ctx, gen.SetProjectConfigParams{Config: encoded, ID: domain.ProjectID(id)})
+		updated = rows > 0
+		if err != nil || !updated || (before.Name == identity.Name && before.Objective == identity.Objective) {
+			return err
+		}
+		_, err = q.BumpProjectIdentityRevision(ctx, domain.ProjectID(id))
+		return err
+	})
+	return updated, err
+}

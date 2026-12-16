@@ -1615,7 +1615,7 @@ func TestClaudeLaunchConfigPathsFollowTheLaunchConfigDir(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("HOME", home)
 			t.Setenv("CLAUDE_CONFIG_DIR", tt.daemon)
-			settings, global, err := claudeLaunchConfigPaths(tt.env)
+			settings, global, err := claudeLaunchConfigPaths(tt.env, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1624,6 +1624,18 @@ func TestClaudeLaunchConfigPathsFollowTheLaunchConfigDir(t *testing.T) {
 			}
 		})
 	}
+	t.Run("relative config dir resolves where Claude runs", func(t *testing.T) {
+		t.Setenv("CLAUDE_CONFIG_DIR", "")
+		workDir := t.TempDir()
+		settings, global, err := claudeLaunchConfigPaths(map[string]string{"CLAUDE_CONFIG_DIR": "claude-cfg"}, workDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(workDir, "claude-cfg")
+		if settings != filepath.Join(dir, "settings.json") || global != filepath.Join(dir, ".claude.json") {
+			t.Fatalf("paths = %q, %q; want them under %q", settings, global, dir)
+		}
+	})
 }
 
 // With a project CLAUDE_CONFIG_DIR, PreLaunch reads that directory's settings
@@ -1734,4 +1746,94 @@ func TestErrorOriginStack(t *testing.T) {
 		t.Fatalf("path error lost: %v", err)
 	}
 	errorstest.RequireOriginStack(t, err, "adapters/agent/claudecode")
+}
+
+func TestClaudeInChromeArgsFollowsEnabledByDefault(t *testing.T) {
+	chrome := map[string]any{"chrome": nil}
+	tests := []struct {
+		name, config, sessionCFC, daemonCFC string
+		blankSession                        bool
+		want                                map[string]any
+	}{
+		{name: "enabled", config: `{"claudeInChromeDefaultEnabled":true}`, want: chrome},
+		{name: "disabled", config: `{"claudeInChromeDefaultEnabled":false}`},
+		{name: "missing config"},
+		{name: "session env chooses", config: `{"claudeInChromeDefaultEnabled":true}`, sessionCFC: "0"},
+		{name: "daemon env chooses", config: `{"claudeInChromeDefaultEnabled":true}`, daemonCFC: "0"},
+		// A blank project value replaces the daemon's in the launched process.
+		{name: "blank session value is no choice", config: `{"claudeInChromeDefaultEnabled":true}`, daemonCFC: "0", blankSession: true, want: chrome},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(claudeInChromeEnv, tt.daemonCFC)
+			dir := t.TempDir()
+			if tt.config != "" {
+				if err := os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(tt.config), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			env := map[string]string{claudeConfigDirEnv: dir}
+			if tt.sessionCFC != "" || tt.blankSession {
+				env[claudeInChromeEnv] = tt.sessionCFC
+			}
+			if got := ClaudeInChromeArgs(env, ""); !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("ClaudeInChromeArgs = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+	t.Run("relative config dir is read in the workspace", func(t *testing.T) {
+		t.Setenv(claudeInChromeEnv, "")
+		workDir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(workDir, "claude-cfg"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(workDir, "claude-cfg", ".claude.json"), []byte(`{"claudeInChromeDefaultEnabled":true}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := ClaudeInChromeArgs(map[string]string{claudeConfigDirEnv: "claude-cfg"}, workDir); !reflect.DeepEqual(got, chrome) {
+			t.Fatalf("ClaudeInChromeArgs = %#v, want %#v", got, chrome)
+		}
+	})
+}
+
+func TestApplyClaudeInChromeOverridesClaudeUnlessTheProjectChose(t *testing.T) {
+	t.Setenv(claudeInChromeEnv, "")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(`{"claudeInChromeDefaultEnabled":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, project string
+		mode          domain.ClaudeInChromeMode
+		want          bool
+	}{
+		{name: "follow", mode: domain.ClaudeInChromeFollow, want: true},
+		{name: "off", mode: domain.ClaudeInChromeOff},
+		{name: "on", mode: domain.ClaudeInChromeOn, want: true},
+		{name: "project choice wins", mode: domain.ClaudeInChromeOff, project: "1", want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := map[string]string{claudeConfigDirEnv: dir}
+			if tt.project != "" {
+				env[claudeInChromeEnv] = tt.project
+			}
+			New().ApplyClaudeInChrome(env, tt.mode)
+			if got := ClaudeInChromeEnabled(env, ""); got != tt.want {
+				t.Fatalf("enabled = %v, want %v (env %v)", got, tt.want, env)
+			}
+		})
+	}
+	t.Run("windows names match in any case", func(t *testing.T) {
+		env := map[string]string{"claude_code_enable_cfc": ""}
+		applyClaudeInChrome(env, domain.ClaudeInChromeOn, "windows")
+		if !reflect.DeepEqual(env, map[string]string{claudeInChromeEnv: "1"}) {
+			t.Fatalf("blank lowercase entry: env = %v, want only %s=1", env, claudeInChromeEnv)
+		}
+		env = map[string]string{"claude_code_enable_cfc": "1"}
+		applyClaudeInChrome(env, domain.ClaudeInChromeOff, "windows")
+		if got, _ := claudeInChromeEnvValue(env, "windows"); got != "1" || len(env) != 1 {
+			t.Fatalf("project choice in lowercase: env = %v, effective %q, want it kept", env, got)
+		}
+	})
 }

@@ -7,9 +7,13 @@ workspaces. Every session uses one interface mode at a time.
 
 A TUI session runs its agent inside a native PTY/ConPTY runtime, with tmux as a
 legacy or fallback runtime. A Chat session runs a native protocol controller
-without an agent terminal runtime. Codex and all ACP Chat processes run in
-detached per-session hosts, so replacing the daemon or desktop app does not
-stop an in-flight turn. The ACP host also preserves connection setup, JSON-RPC
+without an agent terminal runtime. Detached hosts keep turns running when
+the daemon or desktop app restarts. Compatible Codex chats share an app-server
+and keep separate thread subscriptions, approval requests and replay buffers.
+Codex chats with extra skill roots use dedicated hosts. Compatible Claude chats
+share one Node process. Each chat has its own ACP connection, approval state,
+replay journal and Claude process. Reviewers and side chats use dedicated hosts.
+The ACP host also preserves connection setup, JSON-RPC
 correlation, pending interactions, and acknowledged prompt replay while the
 replacement daemon rebuilds its typed controller.
 

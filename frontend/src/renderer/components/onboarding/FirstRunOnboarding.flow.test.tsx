@@ -2,6 +2,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { githubAuthRequirementQueryOptions } from "../../hooks/useSystemRequirementsGate";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as agentAuth from "../../hooks/useAgentAuth";
+import * as readiness from "../../hooks/useAgentReadinessQuery";
+import { agentReadiness } from "../../test/agent-readiness-fixtures";
+import { apiClient } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import { useUiStore } from "../../stores/ui-store";
 import { FirstRunOnboarding } from "./FirstRunOnboarding";
@@ -47,7 +51,7 @@ vi.mock("../../hooks/useSystemRequirementsGate", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useSystemRequirementsGate")>()),
 	// As in the app, the requirements query waits for the daemon's URL, so it is still checking until then.
 	useSystemRequirementsGate: () => ({ checking: mocks.daemonStatus.state !== "ready", requirements: [{ id: "gh", satisfied: mocks.ghReady }] }),
-	useGitHubAuthRequirement: () => ({ isPending: false, data: { satisfied: mocks.ghReady } }),
+	useGitHubAuthRequirement: () => ({ isPending: false, refetch: vi.fn(), data: { satisfied: mocks.ghReady } }),
 }));
 
 vi.mock("../../hooks/useAgentReadinessQuery", async (importOriginal) => ({
@@ -70,8 +74,7 @@ vi.mock("../../hooks/useAgentReadinessQuery", async (importOriginal) => ({
 
 const queryClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
-function renderOnboarding() {
-	const client = queryClient();
+function renderOnboarding(client = queryClient()) {
 	const view = render(
 		<QueryClientProvider client={client}>
 			<FirstRunOnboarding />
@@ -193,25 +196,112 @@ describe("FirstRunOnboarding flow", () => {
 		expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
 	});
 
-	it("passes over Tools when everything is ready, and offers no Back to it", async () => {
+	it("checks the only ready OpenCode login while Codex still needs sign-in", async ({ onTestFinished }) => {
+		const client = queryClient();
+		const codex = agentReadiness("codex", "Codex", { authentication: "unauthorized" });
+		const openCode = agentReadiness("opencode-v2", "OpenCode 2", { freshness: "stale" });
+		client.setQueryData(readiness.agentReadinessQueryKey, { agents: [codex, openCode] });
+		const actual = await vi.importActual<typeof readiness>("../../hooks/useAgentReadinessQuery");
+		const query = vi.spyOn(readiness, "useAgentReadinessQuery").mockImplementation(actual.useAgentReadinessQuery);
+		const probe = vi.spyOn(agentAuth, "probeAgentAuth").mockRejectedValue(new Error("verification unavailable"));
+		let signedIn = false;
+		const ensure = vi.spyOn(readiness, "ensureAgentReadiness").mockImplementation(async (ids) => ({
+			agents: (ids ?? []).map((id) => id === "codex" ? codex : agentReadiness(id, "OpenCode 2", { authentication: signedIn ? "authorized" : "unknown" })),
+		}));
+		onTestFinished(() => {
+			query.mockRestore();
+			probe.mockRestore();
+			ensure.mockRestore();
+		});
+		renderOnboarding(client);
+		const check = await screen.findByRole("button", { name: "Check again" });
+		const next = screen.getByRole("button", { name: "Continue" });
+		expect(next).toBeEnabled();
+		fireEvent.click(check);
+		await waitFor(() => expect(next).toBeDisabled());
+		expect(probe).toHaveBeenCalledExactlyOnceWith("codex");
+		signedIn = true;
+		fireEvent.click(check);
+		await waitFor(() => expect(next).toBeEnabled());
+		expect(probe).toHaveBeenCalledWith("opencode-v2");
+	});
+
+	it("shows the default agent on Tools, refreshed on focus", async ({ onTestFinished }) => {
+		window.localStorage.setItem("ao.projectDefaults", JSON.stringify({ workerAgent: "opencode-v2" }));
+		const client = queryClient();
+		const codex = agentReadiness("codex", "Codex");
+		const openCode = (signedIn: boolean) => agentReadiness("opencode-v2", "OpenCode 2", { authentication: signedIn ? "authorized" : "unknown" });
+		client.setQueryData(readiness.agentReadinessQueryKey, { agents: [codex, openCode(false)] });
+		const actual = await vi.importActual<typeof readiness>("../../hooks/useAgentReadinessQuery");
+		const query = vi.spyOn(readiness, "useAgentReadinessQuery").mockImplementation(actual.useAgentReadinessQuery);
+		const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+		const ensure = vi.spyOn(apiClient, "POST")
+			.mockResolvedValueOnce({ data: { agents: [openCode(true)] } } as never)
+			.mockResolvedValueOnce({ data: { agents: [openCode(false)] } } as never);
+		onTestFinished(() => {
+			query.mockRestore();
+			focus.mockRestore();
+			ensure.mockRestore();
+		});
+		const view = renderOnboarding(client);
+		expect(await pageTitle()).toHaveTextContent("Your tools");
+		const picker = () => screen.getByRole("combobox", { name: "Default agent" });
+		expect(picker()).toHaveTextContent("Codex");
+		focus.mockReturnValue(true);
+		fireEvent.focus(window);
+		fireEvent.focus(window);
+		await waitFor(() => expect(picker()).toHaveTextContent("OpenCode 2"));
+		expect(ensure).toHaveBeenCalledExactlyOnceWith("/api/v1/agents/readiness/ensure", {
+			body: { agentIds: ["opencode-v2"], purpose: "display" },
+		});
+		focus.mockReturnValue(false);
+		fireEvent.blur(window);
+		focus.mockReturnValue(true);
+		fireEvent.focus(window);
+		await waitFor(() => expect(picker()).toHaveTextContent("Codex"));
+		view.unmount();
+		fireEvent.focus(window);
+		expect(ensure).toHaveBeenCalledTimes(2);
+	});
+
+	it("shows Tools with the default agent even when everything is ready", async () => {
 		mocks.ghReady = true;
 		mocks.agentReady = true;
 		renderOnboarding();
-		expect(await pageTitle()).toHaveTextContent("Make Orchestrator yours");
-		expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+		expect(await pageTitle()).toHaveTextContent("Your tools");
+		expect(screen.getByRole("combobox", { name: "Default agent" })).toHaveTextContent("Claude Code");
+		fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+		expect(await pageTitle()).toHaveTextContent("Do more with an account");
+		expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
 	});
 
-	it("waits for the agents' own checks before passing over Tools", async () => {
+	it("saves review and auto-fix on for new projects when setup finishes", async () => {
+		mocks.agentReady = true;
+		renderOnboarding();
+		expect(await pageTitle()).toHaveTextContent("Your tools");
+		fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+		expect(await pageTitle()).toHaveTextContent("Do more with an account");
+		fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+		await waitFor(() => expect(markSeen).toHaveBeenCalled());
+		expect(JSON.parse(window.localStorage.getItem("ao.projectDefaults") ?? "null")).toMatchObject({
+			review: true,
+			fixChecks: true,
+			fixReviewComments: true,
+			workerAgent: "claude-code",
+		});
+	});
+
+	it("waits for the agents' own checks before showing Tools", async () => {
 		mocks.ghReady = true;
 		mocks.agentReady = true;
 		mocks.agentChecking = true;
 		const { container, rerenderOnboarding } = renderOnboarding();
 		await waitFor(() => expect(useUiStore.getState().firstRunOnboardingOpen).toBe(true));
-		// Still checking: nothing shown yet, rather than a page about to be passed over.
+		// Still checking: nothing shown yet, rather than rows about to change.
 		expect(container.querySelector("h1")).toBeNull();
 		mocks.agentChecking = false;
 		rerenderOnboarding();
-		expect(await pageTitle()).toHaveTextContent("Make Orchestrator yours");
+		expect(await pageTitle()).toHaveTextContent("Your tools");
 	});
 
 	it("finishes when it opens on Sign in already signed in", async () => {
@@ -244,7 +334,7 @@ describe("FirstRunOnboarding flow", () => {
 		const second = renderOnboarding();
 		expect(await pageTitle()).toHaveTextContent("Your tools");
 		fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-		await screen.findByRole("heading", { level: 1, name: "Make Orchestrator yours" });
+		await screen.findByRole("heading", { level: 1, name: "Do more with an account" });
 		mocks.workspaces = [{ id: "p1", kind: "single_repo" }];
 		act(() => second.rerenderOnboarding());
 		await Promise.resolve();
