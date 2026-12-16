@@ -152,7 +152,7 @@ func jsonString(s string) string {
 	return string(b)
 }
 
-func TestRestoreContinuesNewestChatOfThisWorkspace(t *testing.T) {
+func TestRestoreWithoutRecordedChatResumesOnlyAnUnambiguousChat(t *testing.T) {
 	dir := isolateConfig(t)
 	workspace := filepath.Join(t.TempDir(), "proj")
 	other := filepath.Join(t.TempDir(), "proj")
@@ -162,20 +162,39 @@ func TestRestoreContinuesNewestChatOfThisWorkspace(t *testing.T) {
 		}
 	}
 	now := time.Now()
-	writeChat(t, dir, workspace, "2026-10-20T10-00-00.000Z", workspace, now.Add(-2*time.Hour))
-	writeChat(t, dir, workspace, "2026-10-20T11-00-00.000Z", workspace, now.Add(-time.Hour))
-	// Same basename, different project: newest but must not be chosen.
+	writeChat(t, dir, workspace, "2026-10-20T10-00-00.000Z", workspace, now.Add(-time.Hour))
+	// Same basename, different project: shares the chats directory but is not
+	// this workspace's conversation, so it neither counts nor gets chosen.
 	writeChat(t, dir, other, "2026-10-20T12-00-00.000Z", other, now)
-
-	cmd, ok, err := pluginWithBinary(t).GetRestoreCommand(context.Background(), ports.RestoreConfig{
-		Session: ports.SessionRef{WorkspacePath: workspace},
-	})
+	restore := func() ([]string, bool, error) {
+		return pluginWithBinary(t).GetRestoreCommand(context.Background(), ports.RestoreConfig{
+			Session: ports.SessionRef{WorkspacePath: workspace},
+		})
+	}
+	cmd, ok, err := restore()
 	if err != nil || !ok {
 		t.Fatalf("restore ok=%v err=%v", ok, err)
 	}
-	want := []string{"/opt/bin/freebuff", "--cwd", workspace, "--continue", "2026-10-20T11-00-00.000Z"}
+	want := []string{"/opt/bin/freebuff", "--cwd", workspace, "--continue", "2026-10-20T10-00-00.000Z"}
 	if strings.Join(cmd, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("cmd = %q, want %q", cmd, want)
+	}
+	// A second chat makes the choice ambiguous: never guess the newest one.
+	writeChat(t, dir, workspace, "2026-10-20T11-00-00.000Z", workspace, now)
+	if cmd, ok, err := restore(); err != nil || ok {
+		t.Fatalf("ambiguous restore cmd=%q ok=%v err=%v; want not resumable", cmd, ok, err)
+	}
+}
+
+func TestRestoreRefusesMissingRecordedChat(t *testing.T) {
+	dir := isolateConfig(t)
+	workspace := t.TempDir()
+	writeChat(t, dir, workspace, "another-chat", workspace, time.Now())
+	cmd, ok, err := pluginWithBinary(t).GetRestoreCommand(context.Background(), ports.RestoreConfig{
+		Session: ports.SessionRef{WorkspacePath: workspace, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "gone"}},
+	})
+	if err == nil || ok || cmd != nil || !strings.Contains(err.Error(), "gone") {
+		t.Fatalf("cmd=%q ok=%v err=%v; want a recovery error, not another chat", cmd, ok, err)
 	}
 }
 
@@ -218,11 +237,17 @@ func TestRestoreWithoutChatFallsBackToFreshLaunch(t *testing.T) {
 	}
 }
 
-func TestSessionInfoReportsChatID(t *testing.T) {
+func TestSessionInfoReportsOnlyTheRecordedChat(t *testing.T) {
 	dir := isolateConfig(t)
 	workspace := t.TempDir()
 	writeChat(t, dir, workspace, "chat-1", workspace, time.Now())
-	info, ok, err := New().SessionInfo(context.Background(), ports.SessionRef{WorkspacePath: workspace})
+	info, _, err := New().SessionInfo(context.Background(), ports.SessionRef{WorkspacePath: workspace})
+	if err != nil || info.AgentSessionID != "" {
+		t.Fatalf("info=%+v err=%v; history in the default profile must not be attributed to the session", info, err)
+	}
+	info, ok, err := New().SessionInfo(context.Background(), ports.SessionRef{
+		WorkspacePath: workspace, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "chat-1"},
+	})
 	if err != nil || !ok || info.AgentSessionID != "chat-1" {
 		t.Fatalf("info=%+v ok=%v err=%v", info, ok, err)
 	}

@@ -205,18 +205,66 @@ func TestInitializeTerminalRequiresNativeSelectionConfirmation(t *testing.T) {
 	}
 }
 
+func shortModelMoveSettle(t *testing.T) {
+	t.Helper()
+	previous := nativeModelMoveSettle
+	nativeModelMoveSettle = 20 * time.Millisecond
+	t.Cleanup(func() { nativeModelMoveSettle = previous })
+}
+
 func TestInitializeTerminalRejectsNativeFallbackModel(t *testing.T) {
+	shortModelMoveSettle(t)
 	for _, native := range []string{"MiMo v2.6 Flash Fast", "DeepSeek V4.1 Flash Fast", "DeepSeek V4.1 Flash Fast 10/17"} {
 		t.Run(native, func(t *testing.T) {
 			initial := startupComposer(native, "high")
+			picker := startupModelPicker(native, "high")
+			// The picker offers only a fallback row: neither direction moves focus.
 			terminal := &startupTerminalFixture{t: t, output: initial, steps: []startupTerminalStep{
-				{"/model", startupModelCommand()}, {"\r", startupModelPicker(native, "high")},
+				{"/model", startupModelCommand()}, {"\r", picker}, {"\x1b[B", picker}, {"\x1b[A", picker},
 			}}
 			err := initializeStartupFixture(context.Background(), t, ports.LaunchConfig{Config: ports.AgentConfig{Model: "deepseek/deepseek-v4-flash"}}, terminal)
-			if err == nil || !strings.Contains(err.Error(), "unexpected native model") || len(terminal.inputs) != 2 {
+			if err == nil || !strings.Contains(err.Error(), "does not offer") || len(terminal.inputs) != 4 {
 				t.Fatalf("err=%v inputs=%q", err, terminal.inputs)
 			}
 		})
+	}
+}
+
+// Without a seeded preference the picker opens on whatever model Freebuff last
+// used. AO walks the rows to the requested one instead of editing settings.
+func TestInitializeTerminalNavigatesPickerToRequestedModel(t *testing.T) {
+	shortModelMoveSettle(t)
+	initial := startupComposer("MiMo v2.6 Flash Fast", "")
+	terminal := &startupTerminalFixture{t: t, output: initial, steps: []startupTerminalStep{
+		{"/model", startupModelCommand()},
+		{"\r", startupModelPicker("MiMo v2.6 Flash Fast", "")},
+		{"\x1b[B", startupModelPicker("GPT-6 Luna", "high")},
+		{"\x1b[B", startupModelPicker("GLM 5.3 Flash", "high")},
+		{"\r", startupComposer("GLM 5.3 Flash", "high")},
+	}}
+	if err := initializeStartupFixture(context.Background(), t, ports.LaunchConfig{Config: ports.AgentConfig{Model: "z-ai/glm-5.3-flash"}}, terminal); err != nil {
+		t.Fatal(err)
+	}
+	if len(terminal.steps) != 0 {
+		t.Fatalf("%d native input steps were not performed", len(terminal.steps))
+	}
+}
+
+func TestInitializeTerminalNavigatesUpWhenRequestedModelIsAbove(t *testing.T) {
+	shortModelMoveSettle(t)
+	last := startupModelPicker("MiMo v2.6 Flash Fast", "")
+	terminal := &startupTerminalFixture{t: t, output: startupComposer("MiMo v2.6 Flash Fast", ""), steps: []startupTerminalStep{
+		{"/model", startupModelCommand()},
+		{"\r", last},
+		{"\x1b[B", last}, // already on the last row
+		{"\x1b[A", startupModelPicker("GLM 5.3 Flash", "high")},
+		{"\r", startupComposer("GLM 5.3 Flash", "high")},
+	}}
+	if err := initializeStartupFixture(context.Background(), t, ports.LaunchConfig{Config: ports.AgentConfig{Model: "z-ai/glm-5.3-flash"}}, terminal); err != nil {
+		t.Fatal(err)
+	}
+	if len(terminal.steps) != 0 {
+		t.Fatalf("%d native input steps were not performed", len(terminal.steps))
 	}
 }
 

@@ -10,9 +10,9 @@
 //   - refuses any session that carries AO's standing instructions, because
 //     Freebuff has no private channel for them and AO never sends them as a
 //     visible user turn;
-//   - seeds the canonical model under a startup guard, then pins the choice
-//     through the running TUI's /model picker before releasing that guard;
-//     reasoning effort and selection are confirmed before the first turn;
+//   - picks the requested model and reasoning effort in the running TUI's
+//     /model picker and confirms the selection before the first turn. AO never
+//     edits Freebuff's own settings file;
 //   - restores with `--continue <chat-id>`, resolving the exact chat by the
 //     project root Freebuff records in each chat's run-state.json.
 //
@@ -57,7 +57,7 @@ type Plugin struct {
 	binaryMu       sync.Mutex
 	resolvedBinary string
 	startupMu      sync.Mutex
-	startupGates   map[string]*startupGate
+	startupOwners  map[string]*startupOwner
 }
 
 // New returns a ready-to-register Freebuff adapter.
@@ -157,9 +157,10 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, _ ports.WorkspaceHookConfig)
 	return ctx.Err()
 }
 
-// GetRestoreCommand continues the session's exact Freebuff chat. Without a
-// recorded chat for this workspace it reports ok=false rather than letting
-// `--continue` fall back to whichever chat is most recent.
+// GetRestoreCommand continues the session's exact Freebuff chat. A recorded
+// chat that no longer exists is an error, never a silent switch to another
+// conversation. With no recorded chat, it resumes only when exactly one chat
+// belongs to this workspace; otherwise it reports ok=false.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
@@ -173,14 +174,19 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	}
 	dir := configDir(cfg.Env)
 	chatID := strings.TrimSpace(cfg.Session.Metadata[ports.MetadataKeyAgentSessionID])
-	if chatID == "" || !chatExists(dir, workspace, chatID) {
-		chatID, err = latestChatID(dir, workspace)
+	switch {
+	case chatID != "":
+		if !chatExists(dir, workspace, chatID) {
+			return nil, false, errors.Errorf("freebuff: recorded chat %q is not in this workspace's Freebuff history, so it cannot be resumed without attaching a different conversation", chatID)
+		}
+	default:
+		chatID, err = soleChatID(dir, workspace)
 		if err != nil {
 			return nil, false, err
 		}
-	}
-	if chatID == "" {
-		return nil, false, nil
+		if chatID == "" {
+			return nil, false, nil
+		}
 	}
 	binary, err := p.freebuffBinary(ctx)
 	if err != nil {
@@ -189,18 +195,14 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	return []string{binary, "--cwd", workspace, "--continue", chatID}, true, nil
 }
 
-// SessionInfo reports the Freebuff chat id backing this session's workspace.
+// SessionInfo reports the Freebuff chat id AO recorded for this session. It
+// does not guess from Freebuff's history: the session's own config directory
+// is not part of SessionRef, so a lookup could read another profile's chats.
 func (p *Plugin) SessionInfo(ctx context.Context, session ports.SessionRef) (ports.SessionInfo, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.SessionInfo{}, false, err
 	}
 	info, ok := agentbase.StandardSessionInfo(session)
-	if info.AgentSessionID == "" && session.WorkspacePath != "" {
-		if chatID, err := latestChatID(configDir(nil), session.WorkspacePath); err == nil && chatID != "" {
-			info.AgentSessionID = chatID
-			ok = true
-		}
-	}
 	return info, ok, nil
 }
 
