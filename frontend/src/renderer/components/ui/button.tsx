@@ -2,6 +2,7 @@ import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "../../lib/utils";
+import { ButtonWidthTransition } from "./button-width-transition";
 import { Spinner } from "./spinner";
 
 // The app's one action button. Rows, cards and tabs use `Pressable` instead.
@@ -92,7 +93,16 @@ export interface ButtonProps
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-	({ asChild = false, className, shape, size, variant, loading = false, loadingLabel, children, ...props }, ref) => {
+	({ asChild = false, className, shape, size, variant, loading, loadingLabel, children, ...props }, ref) => {
+		const button = React.useRef<HTMLButtonElement>(null);
+		const buttonRef = React.useCallback(
+			(node: HTMLButtonElement | null) => {
+				button.current = node;
+				if (typeof ref === "function") return ref(node);
+				if (ref) ref.current = node;
+			},
+			[ref],
+		);
 		const resolvedSize = variant === "link" ? "none" : size;
 		const classes = buttonVariants({ variant, size: resolvedSize, shape, className });
 		if (asChild) return <Slot className={cn(classes)} ref={ref} {...props}>{children}</Slot>;
@@ -115,12 +125,14 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 		return (
 			<button
 				className={cn(classes, loading && "button-loading disabled:opacity-100", standardLoading && "gap-2")}
-				ref={ref}
+				ref={loading === undefined ? ref : buttonRef}
 				{...props}
 				disabled={loading || props.disabled}
 				aria-busy={loading || props["aria-busy"]}
 			>
 				{content}
+				{/* Only a button that passes `loading` can change width, so the rest skip the measuring. */}
+				{loading === undefined ? null : <ButtonWidthTransition button={button} loading={loading} />}
 			</button>
 		);
 	},
