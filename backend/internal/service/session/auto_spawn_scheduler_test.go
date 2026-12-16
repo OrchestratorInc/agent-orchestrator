@@ -64,11 +64,6 @@ func TestScheduledRunFailsOnceRealBreakerPauses(t *testing.T) {
 
 type automationSpawner struct{ *Service }
 
-func (s automationSpawner) ResumeAgent(ctx context.Context, id domain.SessionID) error {
-	_, err := s.Service.ResumeAgent(ctx, id)
-	return err
-}
-
-func (s automationSpawner) SendWithClientMessageID(ctx context.Context, id domain.SessionID, message, _ string) error {
+func (s automationSpawner) SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, _, _ string) error {
 	return s.Send(ctx, id, message, nil)
 }

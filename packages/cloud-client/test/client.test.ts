@@ -22,6 +22,27 @@ describe("CloudClient", () => {
     await client.updateProjectSettings("org/1", "project/1", { config: { worker: null, orchestrator: null } });
     expect(fetchMock.mock.calls[2]?.[1]?.body).toBe('{"config":{"worker":null,"orchestrator":null}}');
   });
+  it("creates orchestrators and changes their identity, repositories and chat", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ project: { id: "project" }, repositories: [] }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+    await client.createOrchestrator("org/1", { name: "Nova", color: "violet", orchestratorId: "6b1f1c1e-0000-4000-8000-000000000001" }, { idempotencyKey: "key-1" });
+    await client.setOrchestratorIdentity("org/1", "project/1", { objective: "Ship it", setUp: true });
+    await client.listProjectRepositories("org/1", "project/1");
+    await client.addProjectRepository("org/1", "project/1", { githubRepositoryId: "42" });
+    await client.removeProjectRepository("org/1", "project/1", "api/v2");
+    await client.ensureChatOrchestrator("org/1", "project/1", { harness: "codex" });
+    const calls = fetchMock.mock.calls.map(([url, init]) => [init?.method ?? "GET", String(url)]);
+    expect(calls).toEqual([
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/orchestrators"],
+      ["PATCH", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/identity"],
+      ["GET", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos"],
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos"],
+      ["DELETE", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos/api%2Fv2"],
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/orchestrator/ensure-chat"],
+    ]);
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("Idempotency-Key")).toBe("key-1");
+    expect(fetchMock.mock.calls[3]?.[1]?.body).toBe('{"githubRepositoryId":"42"}');
+  });
   it("loads the authenticated account and organization memberships", async () => {
     const account = {
       user: {
@@ -679,6 +700,15 @@ describe("CloudClient", () => {
     expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ retentionDays: 30, dryRun: true }) });
     expect(fetchMock.mock.calls[2]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ retentionDays: 30, dryRun: false }) });
     expect(fetchMock.mock.calls[3]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ retentionDays: null }) });
+  });
+
+  it("records the default worker session interface", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ interfaceMode: "chat" }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+
+    await expect(client.putDefaultInterface({ interfaceMode: "chat" })).resolves.toEqual({ interfaceMode: "chat" });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://cloud.test/api/cloud/v1/me/default-interface");
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ interfaceMode: "chat" }) });
   });
 
   it("surfaces a refused data retention change as a typed error", async () => {

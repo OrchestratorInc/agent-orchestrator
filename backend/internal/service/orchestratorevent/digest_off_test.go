@@ -1,0 +1,121 @@
+package orchestratorevent
+
+import (
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+func (r *outcomeRig) setDigest(on bool) {
+	r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = on })
+}
+
+func TestDigestOffKeepsNothingForTheUser(t *testing.T) {
+	t.Run("a digest outcome is not kept", func(t *testing.T) {
+		r := newOutcomeRig(t)
+		r.setDigest(false)
+		res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeDigest, Reason: "progress", Message: "A merged the schema"})
+		if res.DigestItemID != "" || len(r.pendingDigestTexts()) != 0 {
+			t.Fatalf("digest while off = %+v, pending %v", res, r.pendingDigestTexts())
+		}
+	})
+	t.Run("a tell downgraded by a pause is dropped", func(t *testing.T) {
+		r := newOutcomeRig(t)
+		r.setDigest(false)
+		r.setPaused(true)
+		res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "done"})
+		if res.DowngradedBy != string(domain.WakeDowngradePaused) || len(r.notes) != 0 || len(r.pendingDigestTexts()) != 0 {
+			t.Fatalf("paused tell while off = %+v, notes %+v, pending %v", res, r.notes, r.pendingDigestTexts())
+		}
+	})
+	t.Run("lines kept while on are dropped, not shown, once it is off", func(t *testing.T) {
+		r := newOutcomeRig(t)
+		r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeDigest, Reason: "x", Message: "docs merged"})
+		r.setDigest(false)
+		if err := r.o.DeliverDigest(r.ctx, "proj", "user message"); err != nil {
+			t.Fatal(err)
+		}
+		if len(r.digests()) != 0 || len(r.pendingDigestTexts()) != 0 {
+			t.Fatalf("off delivery: chat %+v, pending %v", r.shown, r.pendingDigestTexts())
+		}
+		// Turning it back on shows no backlog.
+		r.setDigest(true)
+		if err := r.o.DeliverDigest(r.ctx, "proj", "user message"); err != nil {
+			t.Fatal(err)
+		}
+		if len(r.digests()) != 0 {
+			t.Fatalf("backlog after turning on = %+v", r.shown)
+		}
+	})
+}
+
+func TestDigestOffWakeResultSaysUndelivered(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.setDigest(false)
+	r.setPaused(true)
+	if res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "PR #42 is ready to merge, shall I?"}); !res.Undelivered {
+		t.Fatalf("paused tell with the digest off = %+v, want undelivered", res)
+	}
+	r.setPaused(false)
+	if res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "Release is ready."}); res.Undelivered || res.NotificationID == "" {
+		t.Fatalf("sent tell = %+v", res)
+	}
+	r.setDigest(true)
+	r.setPaused(true)
+	if res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "done"}); res.Undelivered || res.DigestItemID == "" {
+		t.Fatalf("paused tell with the digest on = %+v", res)
+	}
+}
+
+func TestDigestOffHeldTellSurvivesARestart(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.setDigest(false)
+	r.userWrites()
+	if res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "B needs you."}); !res.Held {
+		t.Fatalf("tell while the user writes = %+v", res)
+	}
+	// A restart forgets what the daemon held in memory; its stand-in row is all that is left.
+	r.o.mu.Lock()
+	r.o.held = nil
+	r.o.mu.Unlock()
+	r.tick(r.h)
+	if len(r.notes) != 0 {
+		t.Fatal("sent inside the quiet window")
+	}
+	r.now = r.now.Add(domain.TellQuietWindow + time.Second)
+	r.tick(r.h)
+	r.tick(r.h)
+	if len(r.notes) != 1 || r.notes[0].Title != "B needs you." || len(r.pendingDigestTexts()) != 0 {
+		t.Fatalf("after restart: notes %+v, pending %v", r.notes, r.pendingDigestTexts())
+	}
+}
+
+func TestDigestOffHeldTellReleasedNormallyIsSentOnce(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.setDigest(false)
+	r.userWrites()
+	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "B needs you."})
+	r.now = r.now.Add(domain.TellQuietWindow + time.Second)
+	r.tick(r.h)
+	r.tick(r.h)
+	if len(r.notes) != 1 || len(r.pendingDigestTexts()) != 0 {
+		t.Fatalf("released: notes %+v, pending %v", r.notes, r.pendingDigestTexts())
+	}
+}
+
+func TestDigestOffHeldTellPausedIsDroppedNotSentLater(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.setDigest(false)
+	r.userWrites()
+	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "B needs you."})
+	r.setPaused(true)
+	r.now = r.now.Add(domain.TellQuietWindow + time.Second)
+	r.tick(r.h)
+	r.setPaused(false)
+	r.now = r.now.Add(time.Minute)
+	r.tick(r.h)
+	if len(r.notes) != 0 || len(r.pendingDigestTexts()) != 0 {
+		t.Fatalf("paused release: notes %+v, pending %v", r.notes, r.pendingDigestTexts())
+	}
+}

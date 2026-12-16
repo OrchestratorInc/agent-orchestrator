@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -33,4 +35,10 @@ func TestReviewCommandUsesRulesWithoutUnattendedPermissionFlag(t *testing.T) {
 	if !strings.Contains(HostTrustWarning, "user-approved") {
 		t.Fatalf("warning = %q", HostTrustWarning)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	r := &Reviewer{resolveBinary: func(context.Context) (string, error) { return "/opt/grok", nil }}
+	_, err := r.ReviewCommand(context.Background(), ports.ReviewInvocation{TaskPromptRoot: t.TempDir(), SystemPromptFile: filepath.Join(t.TempDir(), "missing.md")})
+	errorstest.RequireOriginStack(t, err, "adapters/reviewer/grok")
 }

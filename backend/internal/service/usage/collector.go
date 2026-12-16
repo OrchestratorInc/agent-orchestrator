@@ -2016,11 +2016,9 @@ const maxClaudeContinuationScanRecords = 128
 // wrote beside an already-registered transcript without ever emitting an AO
 // hook: `claude --resume` continues the conversation in a new native session
 // file inside the same project directory, and nothing else in the pipeline
-// learns about it, so all post-resume usage would stay invisible forever. AO
-// gives every session its own worktree, so a transcript's recorded cwd
-// identifies its AO session; two live AO sessions never share one workspace by
-// design. If that invariant ever changes, cwd alone no longer attributes a
-// continuation and this scan needs a stronger discriminator.
+// learns about it, so all post-resume usage would stay invisible forever. A
+// transcript's recorded cwd identifies its AO session, except that a subagent
+// shares its parent's folder: a transcript another session runs is left to it.
 func (c *Collector) discoverClaudeContinuations(
 	ctx context.Context,
 	binding domain.UsageBindingRecord,
@@ -2047,6 +2045,7 @@ func (c *Collector) discoverClaudeContinuations(
 	for _, source := range known {
 		knownPaths[source.ArtifactPath] = struct{}{}
 	}
+	var otherNativeIDs map[string]struct{}
 	var errs []error
 	for _, candidate := range candidates {
 		if err := ctx.Err(); err != nil {
@@ -2077,6 +2076,14 @@ func (c *Collector) discoverClaudeContinuations(
 			// validateSourceAttribution rejects a claude_main source whose file
 			// name does not carry the native id, so upserting the binding first
 			// would strand a zero-source binding and fail every reconcile pass.
+			continue
+		}
+		if otherNativeIDs == nil {
+			if otherNativeIDs, err = c.otherNativeSessionIDs(ctx, session.ID); err != nil {
+				return errors.Join(append(errs, err)...)
+			}
+		}
+		if _, other := otherNativeIDs[nativeID]; other {
 			continue
 		}
 		newBinding, err := c.upsertContinuationBinding(ctx, session, binding.Harness, nativeID, now)
@@ -2186,6 +2193,20 @@ func readClaudeTranscriptMeta(ctx context.Context, path string) (string, string,
 		}
 	}
 	return "", "", false
+}
+
+func (c *Collector) otherNativeSessionIDs(ctx context.Context, id domain.SessionID) (map[string]struct{}, error) {
+	sessions, err := c.store.ListAllSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := make(map[string]struct{}, len(sessions))
+	for _, session := range sessions {
+		if session.ID != id {
+			ids[usageNativeSessionID(session)] = struct{}{}
+		}
+	}
+	return ids, nil
 }
 
 // sameWorkspacePath compares the transcript's recorded cwd with the session

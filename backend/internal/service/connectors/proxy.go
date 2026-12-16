@@ -62,10 +62,11 @@ type SessionConnector struct {
 }
 
 type sessionUse struct {
-	keys   []string
-	calls  map[string]int
-	last   map[string]string
-	issued time.Time
+	projectID string
+	keys      []string
+	calls     map[string]int
+	last      map[string]string
+	issued    time.Time
 }
 
 // SetSessionLookup sets how the proxy learns the project of a session and whether the session is open.
@@ -102,10 +103,10 @@ func (s *Service) ForSession(ctx context.Context, in SessionInput) []ports.ChatM
 		use = &sessionUse{calls: map[string]int{}, last: map[string]string{}}
 		s.sessions[in.SessionID] = use
 	}
-	use.keys, use.issued = use.keys[:0], s.now()
+	use.keys, use.issued, use.projectID = use.keys[:0], s.now(), in.ProjectID
 	for i := range s.records {
 		rec := &s.records[i]
-		if !rec.Enabled || (rec.ProjectID != "" && rec.ProjectID != in.ProjectID) {
+		if !rec.Enabled || !rec.appliesTo(in.ProjectID) {
 			continue
 		}
 		if native[rec.Key] {
@@ -299,9 +300,17 @@ func (s *Service) admit(r *http.Request, sessionID, key string, transport Transp
 			return nil, "unknown session"
 		}
 	}
-	reachable := rec != nil && (lookup == nil || rec.ProjectID == "" || rec.ProjectID == projectID || (projectID == AnyProject && s.gave(sessionID, key)))
+	if lookup == nil || projectID == AnyProject || projectID == "" && s.starting(sessionID) {
+		s.mu.Lock()
+		if use := s.sessions[sessionID]; use != nil && !use.issued.IsZero() && slices.Contains(use.keys, key) {
+			projectID = use.projectID
+		} else {
+			projectID = AnyProject
+		}
+		s.mu.Unlock()
+	}
 	switch {
-	case rec == nil || rec.Transport != transport || !reachable:
+	case rec == nil || rec.Transport != transport || !rec.appliesTo(projectID):
 		return &record{}, "This session has no connector named " + key + "."
 	case !rec.Enabled:
 		return rec, rec.Name + " is turned off. Ask the user to open Settings, Connectors, and turn it on."
@@ -313,15 +322,21 @@ func (s *Service) offers(projectID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.load() == nil && slices.ContainsFunc(s.records, func(rec record) bool {
-		return rec.Enabled && (rec.ProjectID == "" || rec.ProjectID == projectID)
+		return rec.Enabled && rec.appliesTo(projectID)
 	})
 }
 
-func (s *Service) gave(sessionID, key string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	use := s.sessions[sessionID]
-	return use != nil && slices.Contains(use.keys, key)
+func (r *record) appliesTo(projectID string) bool {
+	switch {
+	case r.ProjectID != "":
+		return projectID == r.ProjectID
+	case len(r.ProjectIDs) > 0:
+		return slices.Contains(r.ProjectIDs, projectID)
+	case len(r.ExcludedProjectIDs) > 0:
+		return projectID != AnyProject && !slices.Contains(r.ExcludedProjectIDs, projectID)
+	default:
+		return true
+	}
 }
 
 func (s *Service) starting(sessionID string) bool {

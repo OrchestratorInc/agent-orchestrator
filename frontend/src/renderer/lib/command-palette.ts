@@ -147,6 +147,7 @@ export type CommandItem = {
 	group: CommandGroupId;
 	title: string;
 	subtitle?: string;
+	lastInteractionAt?: string;
 	/**
 	 * The other AO machine the row is on, shown as a badge beside the title. It
 	 * is not part of the subtitle: a long title would truncate it away, and on a
@@ -198,6 +199,8 @@ export type CommandPaletteContext = {
 	reviewStatesBySessionId?: Readonly<Record<string, PRReviewState[]>>;
 	/** Signed in to Cloud, so a shared session's link can be opened. */
 	cloudReady?: boolean;
+	/** Orchestrator V2: projects show as orchestrators, so the commands name them so. */
+	orchestrators?: boolean;
 };
 
 // Sessions sit above Projects, as in the sidebar. The palette places
@@ -288,6 +291,7 @@ export function buildFileSessionCommands(
 		group: "sessions",
 		title: session.title,
 		subtitle: `${sessionBranchPresentation(session).branch || workspace.name} · ${session.displayStatus || session.status}`,
+		lastInteractionAt: sessionConversationAt(session),
 		keywords: [sessionBranchPresentation(session).branch ?? "", workspace.name, session.displayStatus ?? "", session.status],
 		action: {
 			kind: "open-file-search",
@@ -359,7 +363,7 @@ export function buildChatSearchCommands(
 	hits: readonly ConversationSearchHit[],
 	t: TFunction = appI18n.t,
 	/** The chat's session title, used when the chat has none, and where it lives, shown beside it. */
-	context?: (hit: ConversationSearchHit) => { title?: string; place?: string },
+	context?: (hit: ConversationSearchHit) => { title?: string; place?: string; session?: WorkspaceSession },
 ): CommandItem[] {
 	// One row per chat: its best match (the daemon ranks hits), with how many
 	// more of its messages matched, rather than a row per message.
@@ -373,13 +377,14 @@ export function buildChatSearchCommands(
 	return [...chats.values()].map(({ hit, count }) => {
 		// Line breaks and runs of spaces read as one line in a row.
 		const snippet = markedSnippet(hit.text.replace(/\s+/g, " ").trim());
-		const { title, place } = context?.(hit) ?? {};
+		const { title, place, session } = context?.(hit) ?? {};
 		const subtitle = [place, hit.reviewId ? t("terminal.reviewer") : undefined].filter(Boolean).join(" · ");
 		return {
 			id: `message:${hit.messageId}`,
 			group: "messages",
 			title: hit.title || title || t("command.chatFallback"),
 			subtitle: subtitle || undefined,
+			lastInteractionAt: session ? sessionConversationAt(session) : undefined,
 			...(count > 1 ? { state: t("command.matchCount", { count }) } : {}),
 			contentMatch: true,
 			snippet,
@@ -407,9 +412,13 @@ function attentionMarkerRank(session: WorkspaceSession): number {
 }
 
 /** When the person last worked in a session, as the sidebar's age shows it. */
-function lastInteraction(session: WorkspaceSession): number {
+function sessionConversationAt(session: WorkspaceSession): string | undefined {
 	const at = session.lastInteractionAt ?? session.lastUserMessageAt;
-	return at ? Date.parse(at) || 0 : 0;
+	return at && Number.isFinite(Date.parse(at)) ? at : undefined;
+}
+
+function lastInteraction(session: WorkspaceSession): number {
+	return Date.parse(sessionConversationAt(session) ?? "") || 0;
 }
 
 function sessionCommand(
@@ -423,6 +432,7 @@ function sessionCommand(
 		group,
 		title: session.title,
 		subtitle: workspacePlace(workspace, t),
+		lastInteractionAt: sessionConversationAt(session),
 		zone: attentionZone(session),
 		status: getSessionStatusDotView(session),
 		agent: session.provider,
@@ -643,7 +653,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 			items.push({
 				id: "current-project-settings",
 				group: "current",
-				title: t("command.projectSettings"),
+				title: ctx.orchestrators ? t("shell.orchestratorSettings") : t("command.projectSettings"),
 				keywords: ["settings", "config", currentProject.name],
 				action: {
 					kind: "navigate",
@@ -791,12 +801,13 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 		action: { kind: "navigate", target: { to: "/" } },
 	});
 	// Projects and most sessions wait for a search; these list them all.
+	const goToProject = ctx.orchestrators ? t("command.goToOrchestrator") : t("command.goToProject");
 	items.push({
 		id: "global-go-to-project",
 		group: "global",
-		title: t("command.goToProject"),
-		keywords: ["projects", "repos", "open project", "switch project"],
-		action: { kind: "open-view", view: { mode: "go-to", target: "projects", title: t("command.goToProject") } },
+		title: goToProject,
+		keywords: ["projects", "orchestrators", "repos", "open project", "switch project"],
+		action: { kind: "open-view", view: { mode: "go-to", target: "projects", title: goToProject } },
 	});
 	items.push({
 		id: "global-go-to-session",
@@ -833,8 +844,8 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	items.push({
 		id: "global-new-project",
 		group: "global",
-		title: t("command.newProject"),
-		keywords: ["add", "import", "repo", "workspace"],
+		title: ctx.orchestrators ? t("projectBots.create.title") : t("command.newProject"),
+		keywords: ["add", "import", "repo", "workspace", "project", "orchestrator"],
 		action: { kind: "open-new-project" },
 	});
 	items.push({
@@ -996,7 +1007,7 @@ export function matchScore(query: string, item: CommandItem): number {
 	return item.group === "artifacts" && score <= 0 && query.trim() ? 1 : score;
 }
 
-function commandMatchScore(query: string, item: CommandItem): number {
+function commandMatchScore(query: string, item: CommandItem, ignorePosition = false): number {
 	const q = query.trim().toLowerCase();
 	if (!q) return 1;
 	if (item.contentMatch) return contentMatchScore(q, item);
@@ -1013,13 +1024,13 @@ function commandMatchScore(query: string, item: CommandItem): number {
 	if (title === q) return 1100;
 	if (title.startsWith(q)) return 1000;
 	const wordAt = wordStartIndex(title, q);
-	if (wordAt > 0) return 900 - wordAt;
+	if (wordAt > 0) return ignorePosition ? 900 : 900 - wordAt;
 	if (item.keywords?.some((keyword) => keyword.toLowerCase() === q)) return 650;
 	const extraWords = wordsOf(extras);
 	if (extraWords.includes(q)) return 600;
 	if (wordStartIndex(extras, q) >= 0) return 500;
 	const titleIdx = title.indexOf(q);
-	if (titleIdx > 0) return 400 - Math.min(titleIdx, 50);
+	if (titleIdx > 0) return ignorePosition ? 450 : 400 - Math.min(titleIdx, 50);
 	// Every word somewhere, in any order: "add codex account", "hide sidebar",
 	// "toggle sidbar".
 	const words = q.split(/\s+/);
@@ -1042,13 +1053,31 @@ function attentionRank(item: CommandItem): number {
 	return item.zone ? attentionZoneOrder.indexOf(item.zone) : attentionZoneOrder.length;
 }
 
+function compareSessionMatches(query: string, a: CommandItem, b: CommandItem): number {
+	const byTier = commandMatchScore(query, b, true) - commandMatchScore(query, a, true);
+	if (byTier) return byTier;
+	const aAt = Date.parse(a.lastInteractionAt ?? "") || 0;
+	const bAt = Date.parse(b.lastInteractionAt ?? "") || 0;
+	return bAt - aAt || matchScore(query, b) - matchScore(query, a);
+}
+
+function isSessionMatch(item: CommandItem): boolean {
+	return !item.contentMatch && ["attention", "sessions", "search", "messages"].includes(item.group);
+}
+
+function rankCommandMatches(items: readonly CommandItem[], query: string): CommandItem[] {
+	const ranked = items
+		.map((item, index) => ({ item, index, score: matchScore(query, item) }))
+		.sort((a, b) => b.score - a.score || attentionRank(a.item) - attentionRank(b.item) || a.index - b.index)
+		.map(({ item }) => item);
+	const sessions = ranked.filter(isSessionMatch).sort((a, b) => compareSessionMatches(query, a, b));
+	let sessionIndex = 0;
+	return ranked.map((item) => isSessionMatch(item) ? sessions[sessionIndex++] : item);
+}
+
 export function filterCommands(items: CommandItem[], query: string): CommandItem[] {
 	if (!query.trim()) return items.filter((item) => !item.searchOnly);
-	return items
-		.map((item, index) => ({ item, index, score: matchScore(query, item) }))
-		.filter((entry) => entry.score > 0)
-		.sort((a, b) => b.score - a.score || attentionRank(a.item) - attentionRank(b.item) || a.index - b.index)
-		.map((entry) => entry.item);
+	return rankCommandMatches(items.filter((item) => matchScore(query, item) > 0), query);
 }
 
 export const MAX_ITEMS_PER_GROUP = 20;
@@ -1131,11 +1160,7 @@ export function displayGroups(
 ): DisplayGroup[] {
 	const local = items.filter((item) => !SEARCH_GROUPS.has(item.group));
 	// The daemon already matched these, so rank them without dropping any.
-	const searched = items
-		.filter((item) => SEARCH_GROUPS.has(item.group))
-		.map((item, index) => ({ item, index, score: matchScore(query, item) }))
-		.sort((a, b) => b.score - a.score || a.index - b.index)
-		.map((entry) => entry.item);
+	const searched = rankCommandMatches(items.filter((item) => SEARCH_GROUPS.has(item.group)), query);
 	const searchGroups = groupCommands(searched, t, searchGroupRows);
 	// Keep matches under their category headings (Cursor-style), including while typing.
 	if (!query.trim()) return [...groupCommands(capBlankGroups(visibleForQuery(local, query)), t), ...searchGroups];
@@ -1143,11 +1168,10 @@ export function displayGroups(
 	// sits at the top of the list; ties follow SEARCH_GROUP_ORDER.
 	const groups = groupCommands(visibleForQuery(local, query), t)
 		.map((group) => {
-			const ranked = group.items
-				.map((item, index) => ({ item, index, score: matchScore(query, item) }))
-				.sort((a, b) => Number(Boolean(a.item.disabled)) - Number(Boolean(b.item.disabled)) || b.score - a.score || a.index - b.index);
-			const topScore = ranked[0] && !ranked[0].item.disabled ? ranked[0].score : 0;
-			return { group: { ...group, items: ranked.map((entry) => entry.item) }, topScore };
+			const ranked = rankCommandMatches(group.items, query)
+				.sort((a, b) => Number(Boolean(a.disabled)) - Number(Boolean(b.disabled)));
+			const topScore = Math.max(0, ...ranked.filter((item) => !item.disabled).map((item) => matchScore(query, item)));
+			return { group: { ...group, items: ranked }, topScore };
 		})
 		.sort((a, b) => b.topScore - a.topScore || searchGroupRank(a.group.id) - searchGroupRank(b.group.id))
 		.map((entry) => entry.group);
@@ -1163,16 +1187,8 @@ function searchGroupRank(id: string): number {
 
 /** The row Enter should run for a search: the best match, first on a tie. */
 export function bestMatch(items: readonly CommandItem[], query: string): CommandItem | undefined {
-	let best: CommandItem | undefined;
-	let bestScore = 0;
-	for (const item of items) {
-		const score = matchScore(query, item);
-		if (score > bestScore) {
-			best = item;
-			bestScore = score;
-		}
-	}
-	return best;
+	if (!query.trim()) return items[0];
+	return rankCommandMatches(items.filter((item) => matchScore(query, item) > 0), query)[0];
 }
 
 /**
@@ -1259,9 +1275,13 @@ export function buildSessionSearchCommands(
 	hits: readonly SessionSearchCommandHit[],
 	query: string,
 	t: TFunction = appI18n.t,
+	workspaces: readonly WorkspaceSummary[] = [],
 ): CommandItem[] {
-	return hits.map((hit, index) => {
+	return hits.map((hit, index): CommandItem => {
 		const sessionName = hit.sessionName || hit.sessionId;
+		const workspace = workspaces.find((workspace) => workspace.kind !== CLOUD_PROJECT_KIND && workspace.hostId === hit.hostId
+			&& (workspace.id === hit.projectId || (!hit.projectId && workspace.id === STANDALONE_WORKSPACE_ID)));
+		const session = workspace?.sessions.find((session) => session.id === hit.sessionId);
 		// A recency browse has no query, so it has no match kind to report: the
 		// row is the session itself, and claiming "session" as a match kind would
 		// suggest a name match that did not happen. A reviewer-chat match says so,
@@ -1278,6 +1298,7 @@ export function buildSessionSearchCommands(
 			id: `search:${hit.hostId ?? ""}:${hit.sessionId}:${hit.messageId || hit.kind}:${index}`,
 			group: "search" as CommandGroupId,
 			title: sessionName,
+			lastInteractionAt: session ? sessionConversationAt(session) : undefined,
 			// A session on another machine says which one: the same id can exist
 			// on two machines, and it opens over there.
 			...(hit.hostId ? { machine: hit.machineLabel || hit.hostId } : {}),
