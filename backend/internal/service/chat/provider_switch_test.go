@@ -1887,7 +1887,7 @@ func TestProviderSwitchTargetPermissionMode(t *testing.T) {
 			h, _, driver := newEditHarness(t, false)
 			ctx := context.Background()
 			if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
-				ApprovalMode: domain.PermissionMode(tt.source),
+				ApprovalMode: tt.source,
 			}); err != nil {
 				t.Fatalf("SetTurnSettings: %v", err)
 			}
