@@ -195,6 +195,9 @@ export function CloudSkillsPage({ onBack }: { onBack: () => void }) {
 				toolbar={
 					<>
 						<SettingsSearch value={query} onChange={setQuery} placeholder={t("settings.cloudSkills.search")} aria-label={t("settings.cloudSkills.search")} trailing={addMenu} />
+						{data && !data.enabled ? (
+							<p className="-mt-1 pb-3 text-control text-settings-muted" data-cloud-skills-off="">{t("settings.cloudSkills.offNote")}</p>
+						) : null}
 						{add.kind === "adding" ? (
 							<p role="status" className="-mt-1 pb-3 text-control text-settings-muted">{add.folder ? t("settings.cloudSkills.adding", { folder: add.folder }) : t("settings.cloudSkills.packing")}</p>
 						) : add.kind === "error" ? (

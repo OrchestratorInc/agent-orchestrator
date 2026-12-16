@@ -58,6 +58,7 @@ describe("CloudSkillsRows", () => {
 		const toggle = await screen.findByRole("switch", { name: "Use my skills in Cloud" });
 		expect(toggle).not.toBeChecked();
 		expect(screen.queryByRole("switch", { name: "Also use them in Acme" })).toBeNull();
+		expect(screen.getByRole("button", { name: /Check all skills/ })).toHaveTextContent("0 skills");
 		await userEvent.click(toggle);
 		await waitFor(() => expect(mocks.client.putPersonalSkillSettings).toHaveBeenCalledWith({ enabled: true }));
 	});

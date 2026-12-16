@@ -129,6 +129,13 @@ describe("CloudSkillsPage", () => {
 		expect(within(document.querySelector('[data-cloud-skill-skipped="_x"]') as HTMLElement).getByText(/Rename the folder/)).toBeInTheDocument();
 	});
 
+	it("says sessions don't get the skills while Use my skills in Cloud is off", async () => {
+		mocks.client.listPersonalSkills.mockResolvedValue({ ...library([skill("saved", "cloud")]), enabled: false });
+		renderPage();
+		expect(await screen.findByText(/is off, so your Cloud sessions don't get these skills yet/)).toBeInTheDocument();
+		expect(document.querySelectorAll("[data-cloud-skill]")).toHaveLength(1);
+	});
+
 	it("removes a skill only after confirming", async () => {
 		mocks.client.listPersonalSkills.mockResolvedValue(library([skill("saved", "cloud", { name: "Saved" })]));
 		mocks.client.deletePersonalSkill.mockResolvedValue(undefined);

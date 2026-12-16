@@ -91,9 +91,7 @@ export function CloudSkillsRows() {
 					/>
 				</SettingsRow>
 			) : null}
-			{current.enabled || current.skills.length > 0 ? (
-				<CheckAllSkillsRow count={current.skills.length} />
-			) : null}
+			<CheckAllSkillsRow count={current.skills.length} />
 			{current.enabled && sync.error ? (
 				<SettingsRow label={t("settings.cloudSkills.syncFailed")} />
 			) : null}
