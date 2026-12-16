@@ -1137,7 +1137,6 @@ func TestProjectConversationKeepsHistoryAcrossContextReset(t *testing.T) {
 			t.Fatalf("settle %s: %v", turnID, err)
 		}
 	}
-	settle("old-turn", histClock.Add(time.Second))
 	if err := s.UpsertActivity(ctx, conversation.ID, "", domain.ConversationActivity{
 		ID: "old-activity", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted,
 		Summary: "old project activity", ProviderItemID: "old-project-history",
