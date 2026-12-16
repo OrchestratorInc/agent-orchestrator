@@ -573,7 +573,7 @@ func (s *Service) indexOpenCodeSession(ctx context.Context, target domain.Sessio
 	// directory match, say), is read again from the start, and what it indexed
 	// from the other session is dropped.
 	found := providerID != ""
-	fingerprint := nativeFormat + ":" + providerID
+	var fingerprint string
 	switch {
 	case v2:
 		fingerprint = nativeFormat + "+opencode-v2-parts4:" + providerID
