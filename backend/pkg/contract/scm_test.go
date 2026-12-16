@@ -174,3 +174,38 @@ func typescriptStringArray(t *testing.T, data []byte, name string) []string {
 	}
 	return out
 }
+
+func TestReviewFeedbackActionability(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		resolved bool
+		isBot    bool
+		file     string
+		want     bool
+	}{
+		{"human inline", false, false, "a.go", true},
+		{"human unanchored", false, false, "", true},
+		{"bot inline", false, true, "a.go", true},
+		{"bot summary", false, true, "", false},
+		// GitHub drops the line of a thread the code moved past; a bot's
+		// thread on a file is still the agent's to answer.
+		{"bot file without line", false, true, "a.go", true},
+		{"bot blank path", false, true, "  ", false},
+		{"resolved human", true, false, "a.go", false},
+		{"resolved bot inline", true, true, "a.go", false},
+	} {
+		if got := contract.IsActionableReviewComment(tc.resolved, tc.isBot, tc.file); got != tc.want {
+			t.Errorf("%s: IsActionableReviewComment = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	for state, want := range map[contract.ReviewDecision]bool{
+		contract.ReviewChangesRequest: true,
+		contract.ReviewApproved:       false,
+		contract.ReviewRequired:       false,
+		contract.ReviewNone:           false,
+	} {
+		if got := contract.IsActionableReview(state); got != want {
+			t.Errorf("IsActionableReview(%q) = %v, want %v", state, got, want)
+		}
+	}
+}

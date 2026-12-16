@@ -1,6 +1,9 @@
 package contract
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // PRState is the normalized lifecycle of a pull request.
 type PRState string
@@ -290,4 +293,25 @@ type AOPullRequestReviewState struct {
 	StaleTargetSHA string        `json:"staleTargetSha,omitempty"`
 	LatestRun      *AOReviewRun  `json:"latestRun,omitempty"`
 	PreviousRun    *AOReviewRun  `json:"previousRun,omitempty"`
+}
+
+// IsActionableReviewComment reports whether a review comment should block
+// ready-to-merge state and be surfaced to the agent. Human comments are always
+// actionable; bot comments need a file anchor so status chatter does not become
+// a merge blocker. A line is not required: a comment on a whole file has none,
+// and GitHub drops the line of a thread the code has since moved past, which
+// used to keep a bot's still-unresolved thread from ever reaching the agent.
+// Local and Cloud both apply it.
+func IsActionableReviewComment(resolved, isBot bool, file string) bool {
+	if resolved {
+		return false
+	}
+	return !isBot || strings.TrimSpace(file) != ""
+}
+
+// IsActionableReview reports whether a submitted review should be surfaced to
+// the agent. A changes-requested review is actionable whoever wrote it, a
+// review bot included. Local and Cloud both apply it.
+func IsActionableReview(state ReviewDecision) bool {
+	return state == ReviewChangesRequest
 }

@@ -2,6 +2,7 @@ import { Icon, IconButton, ListItem, OutlinedTextField, Row, Shape, Switch, Text
 import { fillMaxWidth, semantics, testID as testTag, toggleable, weight, width as fixedWidth, type ModifierConfig } from "@expo/ui/jetpack-compose/modifiers";
 import { useState } from "react";
 import type { FormPasswordFieldProps, FormTextFieldProps, FormTextFieldRowProps, FormToggleProps } from "./formFields.types";
+import { useRevealField } from "./formReveal";
 import { useTheme } from "./ThemeProvider";
 import { space } from "./tokens";
 import { materialDrawable } from "./toolbarIcon.android";
@@ -33,10 +34,12 @@ function fieldModifiers(props: Pick<FormTextFieldProps, "testID" | "width">, ext
 export function FormTextField(props: FormTextFieldProps) {
 	const text = useNativeState(props.value);
 	const change = useNativeTextInput(props.value, text, props.onChangeText);
+	const reveal = useRevealField();
 	return (
 		<OutlinedTextField
 			value={text}
 			onValueChange={(next) => change(next)}
+			onFocusChanged={reveal ? (focused) => { if (focused) reveal(); } : undefined}
 			singleLine
 			enabled={props.editable !== false}
 			autoFocus={props.autoFocus}
@@ -69,10 +72,12 @@ export function FormPasswordField(props: FormPasswordFieldProps) {
 	const [visible, setVisible] = useState(false);
 	const text = useNativeState(props.value);
 	const change = useNativeTextInput(props.value, text, props.onChangeText);
+	const reveal = useRevealField();
 	return (
 		<OutlinedTextField
 			value={text}
 			onValueChange={(next) => change(next)}
+			onFocusChanged={reveal ? (focused) => { if (focused) reveal(); } : undefined}
 			singleLine
 			enabled={props.editable !== false}
 			autoFocus={props.autoFocus}

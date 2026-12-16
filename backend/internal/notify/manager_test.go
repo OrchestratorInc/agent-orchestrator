@@ -120,6 +120,27 @@ func TestManagerNotifyDuplicateDoesNotPublish(t *testing.T) {
 	}
 }
 
+func TestBotQuestionDoesNotCreateAnotherHumanNotification(t *testing.T) {
+	st, hub := &fakeStore{}, NewHub()
+	ch, unsub := hub.Subscribe("")
+	defer unsub()
+	mgr := New(Deps{Store: st, Publisher: hub, Owner: func(context.Context, domain.SessionID) (domain.SessionID, string) { return "parent", "Parent" }})
+	var second domain.NotificationRecord
+	mgr.OnRepeatedQuestion(func(rec domain.NotificationRecord) { second = rec })
+	question := Intent{Type: domain.NotificationNeedsInput, SessionID: "mer-1", ProjectID: "mer", ChatRequestID: "a"}
+	if err := mgr.Notify(t.Context(), question); err != nil {
+		t.Fatal(err)
+	}
+	first := (<-ch).Record
+	question.ChatRequestID, question.BotOnly = "b", true
+	if err := mgr.Notify(t.Context(), question); err != nil {
+		t.Fatal(err)
+	}
+	if first.SessionID != "parent" || second.SessionID != "parent" || first.ChatRequestSessionID != "mer-1" || second.ChatRequestSessionID != "mer-1" || first.ChatRequestID != "a" || second.ChatRequestID != "b" || first.ID == second.ID || len(st.rows) != 1 || len(ch) != 0 {
+		t.Fatalf("first=%+v second=%+v stored=%d published again=%d", first, second, len(st.rows), len(ch))
+	}
+}
+
 func TestManagerNotifyTellsOnlyOfARepeatedQuestion(t *testing.T) {
 	st := &fakeStore{}
 	hub := NewHub()
@@ -472,5 +493,18 @@ func TestManagerNotifyEmitsInAppSentOnInsertOnly(t *testing.T) {
 	p := sink.events[0].Payload
 	if sink.events[0].Name != notifytelemetry.Event || p["channel"] != "in_app" || p["held_out"] != false || p["notification_id_hash"] != notifytelemetry.HashID("ntf_1") {
 		t.Fatalf("event = %+v", sink.events[0])
+	}
+}
+
+func TestNotifySkipsHiddenSessions(t *testing.T) {
+	st := &fakeStore{}
+	mgr := New(Deps{Store: st, Clock: time.Now, Hidden: func(_ context.Context, id domain.SessionID) bool { return id == "routine-1" }})
+	for _, id := range []domain.SessionID{"routine-1", "mer-1"} {
+		if err := mgr.Notify(context.Background(), Intent{Type: domain.NotificationNeedsInput, SessionID: id, ProjectID: "mer", SessionDisplayName: "worker"}); err != nil {
+			t.Fatalf("Notify %s: %v", id, err)
+		}
+	}
+	if len(st.rows) != 1 || st.rows[0].SessionID != "mer-1" {
+		t.Fatalf("stored rows = %+v, want only the visible session's", st.rows)
 	}
 }

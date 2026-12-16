@@ -18,14 +18,3 @@ func TestNudgeLogFollowUpsExhausted(t *testing.T) {
 		}
 	}
 }
-
-// GitHub drops the line of a thread the code moved past; a bot's thread on a
-// file is still the agent's to answer.
-func TestIsActionableReviewCommentKeepsAnOutdatedBotThread(t *testing.T) {
-	if !IsActionableReviewComment(false, true, "a.ts") {
-		t.Fatal("bot comment on a file without a line was dropped")
-	}
-	if IsActionableReviewComment(false, true, " ") || IsActionableReviewComment(true, false, "a.ts") {
-		t.Fatal("a bot's PR-level comment or a resolved one counted")
-	}
-}

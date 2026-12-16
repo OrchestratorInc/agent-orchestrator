@@ -1,10 +1,10 @@
 package browserchrome
 
 import (
-	"errors"
-	"fmt"
 	"net"
 	"os"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // PeerVerifier returns a check for connections to the Chrome runtime socket:
@@ -21,14 +21,14 @@ func PeerVerifier(executable string) func(net.Conn) error {
 			return err
 		}
 		if uid != os.Getuid() {
-			return fmt.Errorf("peer runs as uid %d", uid)
+			return errors.Errorf("peer runs as uid %d", uid)
 		}
 		path, err := processExecutable(pid)
 		if err != nil {
-			return fmt.Errorf("resolve peer executable: %w", err)
+			return errors.Errorf("resolve peer executable: %w", err)
 		}
 		if !sameFile(path, executable) {
-			return fmt.Errorf("peer executable %s is not AO", path)
+			return errors.Errorf("peer executable %s is not AO", path)
 		}
 		return nil
 	}

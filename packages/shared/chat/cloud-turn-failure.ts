@@ -38,8 +38,15 @@ function acpErrorMessage(envelope: Record<string, unknown>): string {
 	else if (message === "Internal error") message = "";
 	if (message) return message;
 	const data = envelope.data;
-	const details = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>).details : undefined;
-	return typeof details === "string" ? details.trim() : "";
+	if (!data || typeof data !== "object" || Array.isArray(data)) return "";
+	const record = data as Record<string, unknown>;
+	if (typeof record.details === "string" && record.details.trim()) return record.details.trim();
+	const provider = record.providerData;
+	if (provider && typeof provider === "object" && !Array.isArray(provider)) {
+		const details = (provider as Record<string, unknown>).details;
+		if (typeof details === "string" && details.trim()) return details.trim();
+	}
+	return "";
 }
 
 /** The JSON object `text` starts with and where it ends, read up to its closing brace; undefined when it is not one. */

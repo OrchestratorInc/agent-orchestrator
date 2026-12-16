@@ -89,6 +89,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	workspaceQueryKeyForHost: (hostId?: string) => hostId ? ["remote-workspaces", hostId] : ["workspaces"],
 	cloudSessionsQueryKey: ["cloud-sessions"],
 	useWorkspaceQuery: workspaceQueryMock,
+	useRemoteWorkspaces: () => ({ data: [], loadedProjectHostIds: [], failedHostIds: [] }),
 	useRemoteProjectQuery: () => ({ data: undefined, isError: false, isSuccess: false }),
 	useRemoteHostWorkspacesQuery: () => ({ data: undefined, isError: false, isSuccess: false }),
 	useCloudProjectsQuery: () => ({ data: cloudProjectsMock() }),
@@ -1044,6 +1045,56 @@ describe("SessionsBoard", () => {
 		expect(within(card).getByText("No signal").parentElement).toHaveAttribute("data-kanban-column", "validating");
 		const validating = screen.getAllByTestId("board-column").find((column) => column.dataset.column === "validating");
 		expect(within(validating!).getByText("silent fixer")).toBeInTheDocument();
+	});
+
+	it.each([
+		["building", "building"],
+		["validating", "validating"],
+		["needs_review", "needs_review"],
+		["ready", "ready"],
+		[undefined, "validating"],
+	] as const)("places a silent cloud session with lane %s in %s", (kanbanColumn, expectedColumn) => {
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				boardSession({
+					id: "cloud-no-signal-review",
+					title: "silent cloud reviewer",
+					status: "review_pending",
+					kanbanColumn,
+					displayStatus: "No signal",
+					cloud: { orgId: "org-mine" },
+				}),
+			])],
+			isError: false,
+		});
+
+		renderBoard("p1");
+		const card = screen.getByText("silent cloud reviewer").closest('[data-testid="board-session-card"]') as HTMLElement;
+		expect(within(card).getByText("No signal").parentElement).toHaveAttribute("data-kanban-column", expectedColumn);
+		expect(card.closest('[data-testid="board-column"]')).toHaveAttribute("data-column", expectedColumn);
+	});
+
+	it.each([
+		[undefined, "building"],
+		["needs_review", "needs_review"],
+	] as const)("places a cloud no_signal status with lane %s in %s", (kanbanColumn, expectedColumn) => {
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				boardSession({
+					id: "cloud-legacy-no-signal",
+					title: "silent cloud worker",
+					status: "no_signal",
+					kanbanColumn,
+					cloud: { orgId: "org-mine" },
+				}),
+			])],
+			isError: false,
+		});
+
+		renderBoard("p1");
+		const card = screen.getByText("silent cloud worker").closest('[data-testid="board-session-card"]') as HTMLElement;
+		expect(within(card).getByText("No signal").parentElement).toHaveAttribute("data-kanban-column", expectedColumn);
+		expect(card.closest('[data-testid="board-column"]')).toHaveAttribute("data-column", expectedColumn);
 	});
 
 	it("keeps a PR-less exited session in Needs attention with an Exited badge", () => {

@@ -25,13 +25,15 @@ const (
 	// NotificationBrowserApproval means an agent's browser action is waiting for
 	// the user's approval. It is resolved when the approval ends.
 	NotificationBrowserApproval NotificationType = "browser_approval"
+	// NotificationOrchestratorMessage is a V2 orchestrator's message to the user: a tell or a digest.
+	NotificationOrchestratorMessage NotificationType = "orchestrator_message"
 )
 
 // Valid reports whether t is one of the v1 notification kinds.
 func (t NotificationType) Valid() bool {
 	switch t {
 	case NotificationNeedsInput, NotificationReadyToMerge, NotificationPRMerged, NotificationPRClosedUnmerged,
-		NotificationReviewCompleted, NotificationReviewChangesRequested, NotificationBrowserApproval:
+		NotificationReviewCompleted, NotificationReviewChangesRequested, NotificationBrowserApproval, NotificationOrchestratorMessage:
 		return true
 	default:
 		return false
@@ -109,6 +111,9 @@ type NotificationRecord struct {
 	// SourceKey identifies the durable transition that produced a terminal
 	// notification. It is internal dedupe metadata and is not exposed over HTTP.
 	SourceKey string
+
+	ChatRequestID        string    `json:"-"`
+	ChatRequestSessionID SessionID `json:"-"`
 }
 
 // Resolved reports whether the issue behind this notification is closed.

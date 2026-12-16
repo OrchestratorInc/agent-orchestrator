@@ -38,9 +38,9 @@ import { UsageNudge } from "../nudges/Nudges";
 import { UsageSkeleton } from "./UsageSkeleton";
 import { UsageSpend } from "./UsageSpend";
 
-/** Spend and Limits in both scopes; AO Cloud (the org's plan usage) in Cloud only. */
-type UsageTab = "spend" | "limits" | "aoCloud";
-const LOCAL_VIEWS: UsageTab[] = ["spend", "limits"];
+/** Limits and Spend in both scopes; AO Cloud (the org's plan usage) in Cloud only. */
+type UsageTab = "limits" | "spend" | "aoCloud";
+const LOCAL_VIEWS: UsageTab[] = ["limits", "spend"];
 /** Where the sessions ran: this computer (the daemon's report) or AO Cloud. */
 type UsageScope = "local" | "cloud";
 const SCOPES: UsageScope[] = ["local", "cloud"];
@@ -54,7 +54,7 @@ const PERIODS = [
 
 export function UsageView() {
 	const { t, i18n } = useTranslation();
-	const [tab, setTab] = useState<UsageTab>("spend");
+	const [tab, setTab] = useState<UsageTab>("limits");
 	const [selectedScope, setScope] = useState<UsageScope>("local");
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const [unit, setUnit] = useState<UsageUnit>("cost");
@@ -74,10 +74,10 @@ export function UsageView() {
 	const scope: UsageScope = cloudAvailable ? selectedScope : "local";
 	const isCloud = scope === "cloud";
 	const views: UsageTab[] = isCloud
-		? [...(tokenUsageAvailable ? (["spend", "limits"] as const) : []), ...(planUsageAvailable ? (["aoCloud"] as const) : [])]
+		? [...(tokenUsageAvailable ? (["limits", "spend"] as const) : []), ...(planUsageAvailable ? (["aoCloud"] as const) : [])]
 		: LOCAL_VIEWS;
 	// A view the other scope lacks (AO Cloud, in Local) falls back to its first.
-	const view: UsageTab = views.includes(tab) ? tab : views[0] ?? "spend";
+	const view: UsageTab = views.includes(tab) ? tab : views[0] ?? "limits";
 	const cloudSpend = isCloud && view === "spend";
 	const cloudLimitsView = isCloud && view === "limits";
 	const cloudPlan = isCloud && view === "aoCloud";
@@ -93,7 +93,8 @@ export function UsageView() {
 		[projects, t],
 	);
 	const filterProjects = useMemo(() => projects.filter((project) => project.id !== STANDALONE_WORKSPACE_ID), [projects]);
-	const report = useUsageReport(days, offset, projectFilter === ALL_PROJECTS ? undefined : projectFilter);
+	const localSpend = !isCloud && view === "spend";
+	const report = useUsageReport(days, offset, projectFilter === ALL_PROJECTS ? undefined : projectFilter, localSpend);
 	const accounts = useAgentAccounts(!isCloud && view === "limits");
 	const accountActions = useAgentAccountActions();
 	const isLimits = !isCloud && view === "limits";

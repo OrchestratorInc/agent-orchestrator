@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
@@ -272,19 +271,6 @@ type PullRequestComment struct {
 	IsBot            bool
 	CreatedAt        time.Time
 	AutoInjectReview bool
-}
-
-// IsActionableReviewComment reports whether a review comment should block
-// ready-to-merge state and be surfaced to the agent. Human comments are always
-// actionable; bot comments need a file anchor so status chatter does not become
-// a merge blocker. A line is not required: a comment on a whole file has none,
-// and GitHub drops the line of a thread the code has since moved past, which
-// used to keep a bot's still-unresolved thread from ever reaching the agent.
-func IsActionableReviewComment(resolved, isBot bool, file string) bool {
-	if resolved {
-		return false
-	}
-	return !isBot || strings.TrimSpace(file) != ""
 }
 
 // PullRequestReviewThread is one normalized review thread for a pull request.

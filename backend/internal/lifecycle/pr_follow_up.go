@@ -732,7 +732,7 @@ func openThreads(comments []domain.PullRequestComment, prAuthor string) []domain
 		if author != "" && normalizeCommentAuthor(comment.Author) == author {
 			continue
 		}
-		if !domain.IsActionableReviewComment(comment.Resolved, comment.IsBot, comment.File) {
+		if !contract.IsActionableReviewComment(comment.Resolved, comment.IsBot, comment.File) {
 			continue
 		}
 		open = append(open, comment)

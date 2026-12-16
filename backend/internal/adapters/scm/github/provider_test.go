@@ -1377,8 +1377,8 @@ func TestSCMThreadFromGraphQLKeepsTheLatestCommentPastTheFirstFive(t *testing.T)
 	if len(short.Comments) != 2 {
 		t.Fatalf("comments = %+v, want the latest comment counted once", short.Comments)
 	}
-	if !strings.Contains(reviewThreadFields(), "latestComment: comments(last:1)") {
-		t.Fatalf("thread fields do not read the latest comment: %s", reviewThreadFields())
+	if !strings.Contains(reviewThreadFields(" body"), "latestComment: comments(last:1)") {
+		t.Fatalf("thread fields do not read the latest comment: %s", reviewThreadFields(" body"))
 	}
 }
 

@@ -68,7 +68,7 @@ export function SessionRestoreComposerRow({
 		mutationKey,
 		mutationFn: async () => {
 			setRestoreError(undefined);
-			const result = await restoreSessionById(session.id, sessionHostId);
+			const result = await restoreSessionById(session.id, sessionHostId, session.cloud?.orgId);
 			const alreadyLive = result.status === "error" && result.code === "SESSION_NOT_RESTORABLE";
 			if (result.status === "success" || alreadyLive) {
 				if (alreadyLive) {
