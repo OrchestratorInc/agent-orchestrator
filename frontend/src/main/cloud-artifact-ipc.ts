@@ -8,19 +8,24 @@
  */
 
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
-import { fetchWithIdleTimeout, readLimitedBody } from "../shared/limited-body";
+import { ARTIFACT_READ_IDLE_MS, fetchWithIdleTimeout, readLimitedBody } from "../shared/limited-body";
 import { createWriteStream } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { Readable, Transform } from "node:stream";
+import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import type { IpcMain, Session } from "electron";
 import { isBrowserArtifactPath } from "../shared/editor-handoff";
 
-/** The control plane refuses artifact files over 100 MiB. */
-export const MAX_CLOUD_ARTIFACT_BYTES = 100 * 1024 * 1024;
+/**
+ * The largest Cloud artifact the app reads into memory (fetchCloudArtifact:
+ * a preview, a workspace read; fetchSharedArtifact: a link shared with the
+ * person). Copying a session's artifact to a folder
+ * streams it to disk and has no cap. The control plane keeps files of any size.
+ */
+export const MAX_CLOUD_ARTIFACT_FETCH_BYTES = 100 * 1024 * 1024;
 
 /** At most this many artifact files are downloaded at once into a folder. */
 export const CLOUD_ARTIFACT_COPY_CONCURRENCY = 3;
@@ -36,8 +41,8 @@ const ARTIFACT_FILES_ROUTE = "/api/cloud/v1/artifact-files/";
 /** A copy is written here first, then moved over the session's folder. */
 const STAGING_PREFIX = ".staging-";
 
-/** Request a cloud artifact file through `session`, refusing any other URL and a file declared too large. */
-async function requestCloudArtifact(session: Pick<Session, "fetch">, url: string): Promise<Response> {
+/** Request a cloud artifact file with `request`, refusing any other URL and a file declared over limit bytes. */
+async function requestCloudArtifact(request: (url: string) => Promise<Response>, url: string, limit = Number.POSITIVE_INFINITY): Promise<Response> {
 	let parsed: URL;
 	try {
 		parsed = new URL(url);
@@ -47,18 +52,21 @@ async function requestCloudArtifact(session: Pick<Session, "fetch">, url: string
 	if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.pathname.includes(ARTIFACT_FILES_ROUTE)) {
 		throw new Error("Not a cloud artifact URL");
 	}
-	const response = await session.fetch(parsed.toString());
+	const response = await request(parsed.toString());
 	if (!response.ok) throw new Error(`Artifact request failed (${response.status})`);
 	const declared = Number(response.headers.get("content-length"));
-	if (Number.isFinite(declared) && declared > MAX_CLOUD_ARTIFACT_BYTES) throw new Error("Artifact is too large");
+	if (Number.isFinite(declared) && declared > limit) {
+		await response.body?.cancel().catch(() => undefined);
+		throw new AoError("CLOUD_ARTIFACT_TOO_LARGE", "Artifact is too large");
+	}
 	return response;
 }
 
 /** Fetch a cloud artifact file's bytes through `session`. */
 export async function fetchCloudArtifact(session: Pick<Session, "fetch">, url: string): Promise<Uint8Array> {
-	const response = await requestCloudArtifact(session, url);
+	const response = await requestCloudArtifact((target) => session.fetch(target), url, MAX_CLOUD_ARTIFACT_FETCH_BYTES);
 	const bytes = new Uint8Array(await response.arrayBuffer());
-	if (bytes.byteLength > MAX_CLOUD_ARTIFACT_BYTES) throw new Error("Artifact is too large");
+	if (bytes.byteLength > MAX_CLOUD_ARTIFACT_FETCH_BYTES) throw new AoError("CLOUD_ARTIFACT_TOO_LARGE", "Artifact is too large");
 	return bytes;
 }
 
@@ -114,45 +122,79 @@ export async function fetchSharedArtifact(session: Pick<Session, "fetch">, linkI
 	// Gives up when the share host does not answer, or stops sending, for 30 s.
 	const response = await fetchWithIdleTimeout((url, init) => session.fetch(url, init), sharedArtifactRawUrl(view.contentUrl));
 	if (!response.ok) throw new AoError("SHARED_ARTIFACT_READ_FAILED", `Artifact request failed (${response.status})`);
-	return { bytes: await readLimitedBody(response, MAX_CLOUD_ARTIFACT_BYTES), name: view.name, contentType: view.contentType };
+	return { bytes: await readLimitedBody(response, MAX_CLOUD_ARTIFACT_FETCH_BYTES), name: view.name, contentType: view.contentType };
 }
 
 /**
  * Stream a cloud artifact file through `session` into `target`, so the main
- * process never holds a whole file. A body that grows past the size limit is
- * refused part way, leaving a partial file for the caller to discard.
+ * process never holds a whole file, whatever its size. A file declared
+ * larger than the free space where it goes is refused before it is written;
+ * a failure part way leaves a partial file for the caller to discard. It
+ * stops when `signal` aborts, or when the answer or its next part takes
+ * longer than `idleMs`.
  */
-export async function downloadCloudArtifact(session: Pick<Session, "fetch">, url: string, target: string): Promise<void> {
-	const response = await requestCloudArtifact(session, url);
+export async function downloadCloudArtifact(
+	session: Pick<Session, "fetch">,
+	url: string,
+	target: string,
+	{ signal, idleMs = ARTIFACT_READ_IDLE_MS }: { signal?: AbortSignal; idleMs?: number } = {},
+): Promise<void> {
+	const response = await requestCloudArtifact((source) => fetchWithIdleTimeout((request, init) => session.fetch(request, init), source, { signal }, idleMs), url);
 	await fs.mkdir(path.dirname(target), { recursive: true });
-	let received = 0;
-	const limit = new Transform({
-		transform(chunk: Buffer, _encoding, done) {
-			received += chunk.byteLength;
-			if (received > MAX_CLOUD_ARTIFACT_BYTES) done(new Error("Artifact is too large"));
-			else done(null, chunk);
-		},
-	});
+	const declared = Number(response.headers.get("content-length"));
+	if (Number.isFinite(declared) && declared > 0) {
+		const free = await fs.statfs(path.dirname(target)).then((stats) => stats.bavail * stats.bsize, () => Number.POSITIVE_INFINITY);
+		if (free < declared) {
+			await response.body?.cancel().catch(() => undefined);
+			throw new AoError("CLOUD_ARTIFACT_NO_SPACE", "Not enough free disk space to copy the artifact");
+		}
+	}
 	const body = response.body ? Readable.fromWeb(response.body as unknown as NodeReadableStream<Uint8Array>) : Readable.from([]);
-	await pipeline(body, limit, createWriteStream(target));
+	const stream = new AbortController();
+	const stop = () => stream.abort(signal?.reason);
+	if (signal?.aborted) stop();
+	else signal?.addEventListener("abort", stop, { once: true });
+	const idle = setTimeout(() => stream.abort(new AoError("ARTIFACT_READ_STALLED", "The artifact stopped downloading")), idleMs);
+	try {
+		await pipeline(body, async function* (chunks: AsyncIterable<Uint8Array>) {
+			for await (const chunk of chunks) {
+				idle.refresh();
+				yield chunk;
+			}
+		}, createWriteStream(target), { signal: stream.signal });
+	} catch (error) {
+		if (stream.signal.aborted && stream.signal.reason instanceof AoError) throw stream.signal.reason;
+		throw error;
+	} finally {
+		clearTimeout(idle);
+		signal?.removeEventListener("abort", stop);
+	}
 }
 
-/** Run `task` over `items`, at most `limit` at a time, failing on the first error. */
-async function forEachLimited<T>(items: readonly T[], limit: number, task: (item: T) => Promise<void>): Promise<void> {
+/**
+ * Run `task` over `items`, at most `limit` at a time. The first error aborts
+ * the signal every task is given, so those running stop, and is thrown once
+ * every one has stopped, so none writes into a folder the caller removes on
+ * failure.
+ */
+async function forEachLimited<T>(items: readonly T[], limit: number, task: (item: T, signal: AbortSignal) => Promise<void>): Promise<void> {
 	let next = 0;
-	let failed = false;
+	const stop = new AbortController();
+	let failure: { error: unknown } | undefined;
 	const worker = async () => {
-		while (!failed && next < items.length) {
+		while (!stop.signal.aborted && next < items.length) {
 			const item = items[next++];
 			try {
-				await task(item);
+				await task(item, stop.signal);
 			} catch (error) {
-				failed = true;
-				throw error;
+				failure ??= { error };
+				stop.abort();
+				return;
 			}
 		}
 	};
-	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+	await Promise.allSettled(Array.from({ length: Math.min(limit, items.length) }, worker));
+	if (failure) throw failure.error;
 }
 
 /** One file of a cloud session's artifacts: its path in the session and its artifact file URL. */
@@ -223,10 +265,10 @@ export async function copyCloudArtifactsToFolder(
 		await fs.mkdir(parent, { recursive: true });
 		const staging = await fs.mkdtemp(path.join(parent, `${STAGING_PREFIX}${sessionId}-`));
 		try {
-			await forEachLimited(files, CLOUD_ARTIFACT_COPY_CONCURRENCY, async (file) => {
+			await forEachLimited(files, CLOUD_ARTIFACT_COPY_CONCURRENCY, async (file, signal) => {
 				const target = path.join(staging, file.relative);
 				try {
-					await downloadCloudArtifact(session, file.url, target);
+					await downloadCloudArtifact(session, file.url, target, { signal });
 				} catch (error) {
 					if (file.required) throw new Error(`Couldn't copy ${file.path}: ${error instanceof Error ? error.message : String(error)}`);
 					await fs.rm(target, { force: true });

@@ -41,6 +41,7 @@ import {
 	cloneElement,
 	useCallback,
 	useEffect,
+	useContext,
 	useId,
 	useImperativeHandle,
 	useLayoutEffect,
@@ -60,10 +61,12 @@ import {
 	type ReactNode,
 	type Ref,
 } from "react";
-import { ArrowUp, AtSign, CornerUpRight, Loader2, Mic, Paperclip, Play, Plus, Square } from "@/components/app-icons";
+import { ArrowUp, AtSign, Check, CornerUpRight, Loader2, Mic, Paperclip, Play, Plus, Square } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { isMacPlatform } from "../../lib/platform";
+import { SendsDirectly } from "./chatBubble";
 import { useDictation } from "./useDictation";
+import { useComposerDraftSignal } from "./useComposerDraftSignal";
 import { DictationMeter } from "./DictationMeter";
 import { OptionMenu, OptionMenuContent, OptionMenuLabel, OptionMenuTrigger } from "../ui/option-menu";
 import { ComposerMenuRow } from "./TurnSettingsBar";
@@ -1361,6 +1364,8 @@ export const ChatComposer = memo(function ChatComposer({
 	useEffect(() => {
 		onDraftEmptyChange?.(!hasDraft);
 	}, [hasDraft, onDraftEmptyChange]);
+	// A remote session's queue lives on its own host's daemon, not this one.
+	useComposerDraftSignal(remoteHost ? undefined : draftSessionId, hasDraft);
 	const savingQueuedEdit = Boolean(editingQueuedTurnId);
 	const acceptedMutationWaiting = Boolean(
 		composerMutation.accepted &&
@@ -1420,8 +1425,10 @@ export const ChatComposer = memo(function ChatComposer({
 	// the accepted draft without reaching the agent. Queue those drafts instead.
 	const canSteerDraft =
 		Boolean(canSteer && onSteer) && !savingQueuedEdit && contextReferences.length === 0;
-	const defaultSteers = chatFollowUpMode === "steer" && canSteerDraft;
-	const steersDraft = canSteerDraft && (enterSends && modifierHeld ? !defaultSteers : defaultSteers);
+	const sendsDirectly = useContext(SendsDirectly);
+	const defaultSteers = (sendsDirectly || chatFollowUpMode === "steer") && canSteerDraft;
+	// A chat that sends directly has no other way to send: the modifier does not turn a steer into a queue.
+	const steersDraft = canSteerDraft && (!sendsDirectly && enterSends && modifierHeld ? !defaultSteers : defaultSteers);
 	const showsSteer = steersDraft && !durableDelivery && !queuedEditRecovery;
 	const sendActionLabel = translateDraft(durableDelivery && !submitting
 		? durableDelivery.state === "accepted"
@@ -1429,7 +1436,7 @@ export const ChatComposer = memo(function ChatComposer({
 			: "chat.draft.retryMessage"
 		: queuedEditRecovery
 			? "chat.draft.retryEdit"
-			: showsSteer ? "Steer message" : queuesDraft ? "Queue message" : "Send message");
+			: showsSteer && !sendsDirectly ? "Steer message" : queuesDraft && !showsSteer ? "Queue message" : "Send message");
 	const canStopTurn = Boolean(
 		willQueue && onInterrupt && !controlsDisabled && !hasDraft && !savingQueuedEdit,
 	);
@@ -1465,10 +1472,12 @@ export const ChatComposer = memo(function ChatComposer({
 				: willQueue
 					? "queue"
 					: "send";
-	const alternateHint = !menuOpen && !savingQueuedEdit && canSteerDraft && enterSends
+	const alternateHint = !sendsDirectly && !menuOpen && !savingQueuedEdit && canSteerDraft && enterSends
 		? `; ${modEnterHint} to ${defaultSteers ? "queue" : "steer"}`
 		: "";
-	const sendHint = showsSteer && !menuOpen && enterSends && modifierHeld
+	const sendHint = sendsDirectly && showsSteer
+		? `${sendKeyHint} to send; ${newlineHint}`
+		: showsSteer && !menuOpen && enterSends && modifierHeld
 		? "Steer into running turn"
 		: !showsSteer && !menuOpen && enterSends && modifierHeld && defaultSteers
 			? "Queue for next turn"
@@ -2938,11 +2947,11 @@ export const ChatComposer = memo(function ChatComposer({
 				}
 				return true;
 			}
-			const wantsSteer = canSteerDraft && (enterSends && (event.metaKey || event.ctrlKey) ? !defaultSteers : defaultSteers);
+			const wantsSteer = canSteerDraft && (!sendsDirectly && enterSends && (event.metaKey || event.ctrlKey) ? !defaultSteers : defaultSteers);
 			void submit(undefined, wantsSteer, "keyboard");
 			return true;
 		},
-		[canSteerDraft, canSteerNext, defaultSteers, enterSends, fileAttachments, messageByteLimit, onCompact, pick, suggestionsFor],
+		[canSteerDraft, canSteerNext, defaultSteers, enterSends, sendsDirectly, fileAttachments, messageByteLimit, onCompact, pick, suggestionsFor],
 	);
 
 	function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -3526,7 +3535,7 @@ export const ChatComposer = memo(function ChatComposer({
 					placeholder={
 						disabledPlaceholder ?? (disabled
 							? "The controller is not connected"
-							: nextMessageQueues
+							: nextMessageQueues && !(sendsDirectly && canSteerDraft)
 								? runningPlaceholder
 								: emptyPlaceholder ?? DEFAULT_CHAT_PLACEHOLDER)
 					}
@@ -3724,7 +3733,7 @@ export const ChatComposer = memo(function ChatComposer({
 					</div>
 
 					<div role="group" aria-label="Send message controls" className="flex h-7 shrink-0 items-center">
-						{showSteerButton && canSteerDraft && (hasText || staged) && !durableDelivery && !queuedEditRecovery ? (
+						{showSteerButton && !sendsDirectly && canSteerDraft && (hasText || staged) && !durableDelivery && !queuedEditRecovery ? (
 							<Button
 								type="button"
 								variant="ghost"
@@ -3737,46 +3746,62 @@ export const ChatComposer = memo(function ChatComposer({
 							</Button>
 						) : null}
 						{canDictate ? (
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<span className="inline-flex">
-										<Button
-											type="button"
-											variant={dictating ? "primary" : "quiet"}
-											size="none"
-											shape="pill"
-											disabled={!dictating && (controlsDisabled || typingLocked)}
-											// Keep focus in the editor, where the words appear.
-											onMouseDown={(event) => event.preventDefault()}
-											onClick={() => {
-												editor.current?.focus();
-												dictation.toggle();
-											}}
-											data-shortcut-target="dictate"
-											data-telemetry-id="composer.dictation"
-											aria-label={dictating ? "Stop dictation" : "Dictate"}
-											aria-pressed={dictating}
-											className={cn(
-												"mr-1 h-7 overflow-hidden p-0 transition-[width,background-color,color] duration-moderate ease-out motion-reduce:transition-none",
-												dictating ? "w-[96px] justify-between pl-2.5 pr-1" : "w-7",
-											)}
-										>
+							<span
+								// Keep focus in the editor, where the words appear.
+								onMouseDown={(event) => {
+									event.preventDefault();
+									event.stopPropagation();
+								}}
+								className={cn(
+									"mr-1 inline-flex h-7 shrink-0 items-center overflow-hidden rounded-full ring-1 ring-inset transition-[width,box-shadow] duration-moderate ease-out motion-reduce:transition-none",
+									dictating ? "w-24 justify-between pl-2.5 pr-0.5 text-foreground ring-border-strong" : "w-7 ring-transparent",
+								)}
+							>
+								{dictating ? <DictationMeter listening={dictation.phase === "listening"} /> : null}
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<span className="inline-flex">
 											{dictating ? (
-												<>
-													<DictationMeter listening={dictation.phase === "listening"} />
-													{/* The whole pill stops dictation; the square shows where. */}
-													<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-current/10">
-														<span className="size-2 rounded-(--radius-swatch) bg-current" />
-													</span>
-												</>
+												<Button
+													type="button"
+													variant="secondary"
+													size="icon-xs"
+													shape="pill"
+													onMouseDown={(event) => event.preventDefault()}
+													onClick={() => {
+														editor.current?.focus();
+														dictation.toggle();
+													}}
+													data-shortcut-target="dictate"
+													data-telemetry-id="composer.dictation"
+													aria-label="Stop dictation"
+												>
+													<Check aria-hidden="true" className="size-icon-xs" />
+												</Button>
 											) : (
-												<Mic aria-hidden="true" className="size-icon-sm" />
+												<Button
+													type="button"
+													variant="quiet"
+													size="icon-sm"
+													shape="pill"
+													disabled={controlsDisabled || typingLocked}
+													onMouseDown={(event) => event.preventDefault()}
+													onClick={() => {
+														editor.current?.focus();
+														dictation.toggle();
+													}}
+													data-shortcut-target="dictate"
+													data-telemetry-id="composer.dictation"
+													aria-label="Dictate"
+												>
+													<Mic aria-hidden="true" className="size-icon-sm" />
+												</Button>
 											)}
-										</Button>
-									</span>
-								</TooltipTrigger>
-								<TooltipContent side="bottom" shortcut="dictate">{dictating ? "Stop dictation" : "Dictate"}</TooltipContent>
-							</Tooltip>
+										</span>
+									</TooltipTrigger>
+									<TooltipContent side="bottom" shortcut="dictate">{dictating ? "Stop dictation" : "Dictate"}</TooltipContent>
+								</Tooltip>
+							</span>
 						) : null}
 						<Tooltip>
 							<TooltipTrigger asChild>
