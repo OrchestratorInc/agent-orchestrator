@@ -495,6 +495,16 @@ describe("a Cloud worker's pull request", () => {
 		expect(mergeBar()).toHaveLength(1);
 	});
 
+	it("names the squash Cloud does, whatever method this repository remembers", async () => {
+		const storage = (await import("@react-native-async-storage/async-storage")).default;
+		vi.mocked(storage.getItem).mockImplementation(async (key: string) => key === "ao.prMergeMethod" ? JSON.stringify({ "acme/repo": "rebase" }) : null);
+		signedIn();
+		await render();
+		await act(async () => { await Promise.resolve(); });
+		expect(mergeBar()[0].props.label).toBe("Swipe to squash and merge");
+		vi.mocked(storage.getItem).mockImplementation(async () => null);
+	});
+
 	it("merges through the control plane, fenced to the head commit on screen", async () => {
 		const client = signedIn();
 		await render();
@@ -667,6 +677,12 @@ describe("the PR page", () => {
 		expect(fixtures.openPage).toHaveBeenCalledWith(expect.objectContaining({ pathname: "/files/[sessionId]/file", params: expect.objectContaining({ path: "src/a.ts", line: "7", pr: "12" }) }));
 	});
 
+	it("says the PR couldn't be read rather than showing an empty Overview", async () => {
+		fixtures.getSessionPR.mockRejectedValue(new Error("offline"));
+		await render();
+		expect(texts()).toContain("Couldn't load this PR's details.");
+	});
+
 	it("says details are still coming rather than showing nothing", async () => {
 		fixtures.getSessionPR.mockResolvedValue([daemonPR({ detailsObservedAt: undefined })]);
 		await render();
@@ -754,6 +770,28 @@ describe("the PR page", () => {
 			expect(merged).toBe(false);
 			expect(byType("SwipeToMerge")[0].props.merged).toBe(false);
 			expect(alerts().join(" ")).toMatch(/head commit changed|Could not merge PR #12/i);
+		});
+
+		it("reads the PR again when the head moved, so the next swipe merges the new head", async () => {
+			fixtures.mergeSessionPR.mockRejectedValueOnce(Object.assign(new Error("head commit changed"), { status: 409 }));
+			fixtures.getSessionPR.mockResolvedValue([daemonPR()]);
+			await render();
+			const reads = fixtures.getSessionPR.mock.calls.length;
+			fixtures.getSessionPR.mockResolvedValue([daemonPR({ headSha: "fedcba654321" })]);
+			await act(async () => { await byType("SwipeToMerge")[0].props.onMerge(); });
+			await act(async () => { await Promise.resolve(); });
+			expect(fixtures.getSessionPR.mock.calls.length).toBeGreaterThan(reads);
+			fixtures.mergeSessionPR.mockResolvedValue({ queued: false });
+			await act(async () => { await byType("SwipeToMerge")[0].props.onMerge(); });
+			expect(fixtures.mergeSessionPR).toHaveBeenLastCalledWith(fixtures.config, expect.objectContaining({ headSha: "fedcba654321" }), expect.anything());
+		});
+
+		it("says why the merge failed beside the swipe", async () => {
+			fixtures.mergeSessionPR.mockRejectedValue(Object.assign(new Error("head commit changed"), { status: 409 }));
+			fixtures.getSessionPR.mockResolvedValue([daemonPR()]);
+			await render();
+			await act(async () => { await byType("SwipeToMerge")[0].props.onMerge(); });
+			expect(byType("PRNextStepDock")[0]?.props.error ?? renderer!.root.findAll((node) => node.props.testID === "pr-dock-error").length).toBeTruthy();
 		});
 
 		it("gives the bottom to the reply box while a reply is written", async () => {

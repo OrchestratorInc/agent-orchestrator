@@ -33,7 +33,7 @@ import { useMergeMethod } from "../../lib/prMergeMethod";
 import { prNextStep } from "../../lib/prNextStep";
 import { PRNextStepDock } from "../../lib/PRNextStepDock";
 import { PROverview } from "../../lib/PROverview";
-import { prDetailsState, prFileRoute, prFilesRoute, prMergeLine, prSectionLabel, type PRSection } from "../../lib/prPageView";
+import { prDetailsMessage, prDetailsState, prFileRoute, prFilesRoute, prMergeLine, prSectionLabel, type PRSection } from "../../lib/prPageView";
 import { useNoChecksClock } from "../../lib/useNoChecksClock";
 import { latestAutoReviewFailure, previousRouteIsWorker, pullRequestSummaryForURL, reviewerControls, reviewerDestination, reviewForPullRequest, workerRouteForSession } from "../../lib/reviewView";
 import { useCloud } from "../../lib/cloud/CloudProvider";
@@ -355,6 +355,9 @@ function ReviewDetailContent() {
 		: observedPR && shownState?.url === observedPR.url ? { ...observedPR, state: shownState.state }
 		: observedPR;
 	const merge = pr ? mergeReadiness(pr, now) : undefined;
+	// Only a machine's daemon merges with the method picked; Cloud squashes, and a queue picks its own.
+	const methodOffered = !cloudHost && Boolean(backend?.changeState) && !pr?.mergeQueueRequired;
+	const method = methodOffered ? mergeMethod : "squash";
 	const closedPR = pr?.state === "merged" || pr?.state === "closed";
 	// Kept with the merge, so a page opened after it failed still says why.
 	const mergeError = trackedMerge?.status === "failed" && pr ? userFacingError(trackedMerge.error, `Could not merge PR #${pr.number}.`) : "";
@@ -366,8 +369,13 @@ function ReviewDetailContent() {
 		if (!live) return false;
 		setError("");
 		let queued = false;
-		try { await trackPRMerge(mergeKey, async () => { queued = (await live.merge(sessionId, pr, { method: mergeMethod })).queued; return { queued }; }); }
-		catch { return false; }
+		try { await trackPRMerge(mergeKey, async () => { queued = (await live.merge(sessionId, pr, { method })).queued; return { queued }; }); }
+		catch {
+			// Refused, most often because the head moved: read the PR again, so the
+			// next swipe is fenced to the commit the provider has now.
+			void load(true);
+			return false;
+		}
 		haptics.success();
 		// Joined the queue: read it again so the bar shows its place rather than a merge.
 		if (queued) await load(true);
@@ -377,7 +385,7 @@ function ReviewDetailContent() {
 	};
 	const confirmMerge = () => {
 		if (!pr || !merge?.canMerge || mutation || !connection()) return;
-		const how = pr.mergeQueueRequired ? `This adds PR #${pr.number} to the merge queue.` : `This will ${cloudHost || mergeMethod === "squash" ? "squash-merge" : mergeMethod === "rebase" ? "rebase and merge" : "merge"} PR #${pr.number} in the remote repository.`;
+		const how = pr.mergeQueueRequired ? `This adds PR #${pr.number} to the merge queue.` : `This will ${method === "squash" ? "squash-merge" : method === "rebase" ? "rebase and merge" : "merge"} PR #${pr.number} in the remote repository.`;
 		Alert.alert(`Merge PR #${pr.number}?`, how, [
 			{ text: "Cancel", style: "cancel" },
 			{ text: "Merge", onPress: () => void runMerge() },
@@ -469,10 +477,11 @@ function ReviewDetailContent() {
 					testID="pr-section"
 				/>
 			</View>
-			{error || mergeError ? <Text accessibilityRole="alert" style={[styles.note, styles.noteError]}>{error || mergeError}</Text> : null}
+			{error ? <Text accessibilityRole="alert" style={[styles.note, styles.noteError]}>{error}</Text> : null}
 
 			{section === "overview" ? <>
-				{pr && details ? <PROverview pr={pr} details={details} mergeLine={merge ? prMergeLine(pr, merge) : undefined} onOpenFiles={openFiles} /> : null}
+				{pr && details ? <PROverview pr={pr} details={details} mergeLine={merge ? prMergeLine(pr, merge) : undefined} onOpenFiles={openFiles} />
+					: <Text style={styles.note}>{prDetailsMessage.unavailable}</Text>}
 			{worker ? <>
 				<ListSectionHeader label="Worker" />
 				<WorkerRow worker={worker} restorable={!guest} restoring={mutation === "restoreWorker"} disabled={Boolean(mutation)} onOpen={openWorker} onRestore={() => void restoreWorker()} />
@@ -547,12 +556,13 @@ function ReviewDetailContent() {
 			readiness={merge}
 			number={pr.number}
 			bottomInset={insets.bottom}
-			method={mergeMethod}
+			method={method}
 			onMethod={(next) => { haptics.select(); setMergeMethod(next); }}
 			merging={merging}
 			merged={pr.state === "merged"}
 			busy={stateChanging ? "state" : mutation === "dequeue" ? "dequeue" : undefined}
 			disabled={Boolean(pageMutation)}
+			error={mergeError || undefined}
 			onMerge={runMerge}
 			onAccessibilityMerge={confirmMerge}
 			onStateAction={(action) => void runStateAction(action)}

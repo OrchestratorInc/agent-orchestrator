@@ -39,6 +39,10 @@ describe("merge readiness", () => {
 		expect(mergeReadiness({ ...ready(), mergeQueue: { state: "queued", position: 2 } })).toMatchObject({ canMerge: false, tone: "muted", label: "Queued · #2", reason: "Waiting in the queue" });
 	});
 
+	it("says what a queued PR waits on in desktop's words", () => {
+		expect(mergeReadiness({ ...ready(), mergeQueue: { state: "awaiting_checks", position: 1 } }).reason).toBe("Queue checks running");
+	});
+
 	it("opens merge for a PR nothing checks once settled", () => {
 		const noChecks = { ...ready(), ci: { state: "unknown" as const, checks: [], failingChecks: [] }, detailsObservedAt: "2026-12-16T10:00:00Z", updatedAt: "2026-12-16T10:00:00Z" };
 		const t0 = Date.parse("2026-12-16T10:00:00Z");

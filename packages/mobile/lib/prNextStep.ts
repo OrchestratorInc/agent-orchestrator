@@ -27,7 +27,7 @@ export function prNextStep({ pr, readiness, replying, guest, cloud, merging }: {
 	merging: boolean;
 }): PRNextStep {
 	if (replying) return { kind: "reply" };
-	if (guest) return pr.state === "merged" ? { kind: "none" } : { kind: "request" };
+	if (guest) return pr.state === "merged" ? { kind: "merged" } : { kind: "request" };
 	if (pr.state === "merged" || merging) return { kind: "merged" };
 	if (pr.state === "draft") return cloud ? { kind: "none" } : { kind: "state", action: "ready" };
 	if (pr.state === "closed") return cloud ? { kind: "none" } : { kind: "state", action: "reopen" };

@@ -31,7 +31,7 @@ const blocked: Record<PRBlockReason, { tone: MergeTone; label: string; reason: s
 
 const queueState: Record<PRMergeQueueEntry["state"], string> = {
 	queued: "Waiting in the queue",
-	awaiting_checks: "Waiting for the queue's checks",
+	awaiting_checks: "Queue checks running",
 	mergeable: "Ready to merge",
 	unmergeable: "Failed in the queue",
 	locked: "Merging",

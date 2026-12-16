@@ -5,7 +5,9 @@ import type { PRMergeMethod } from "./api";
 // How the person last merged in each repository, so the next merge there
 // offers the same method, as desktop remembers it per repository.
 
-const METHOD_KEY = "ao.prMergeMethod";
+/** Kept with repository names, so it goes when a machine or account is forgotten. */
+export const MERGE_METHOD_KEY = "ao.prMergeMethod";
+const METHOD_KEY = MERGE_METHOD_KEY;
 const METHODS: readonly PRMergeMethod[] = ["squash", "merge", "rebase"];
 
 export const DEFAULT_MERGE_METHOD: PRMergeMethod = "squash";

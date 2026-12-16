@@ -88,6 +88,7 @@ function ChecksBlock({ pr, loaded }: { pr: SessionPRSummary; loaded: boolean }) 
 						{view.bar.passed ? <View style={[styles.segment, { flex: view.bar.passed, backgroundColor: t.green }]} /> : null}
 						{view.bar.failed ? <View style={[styles.segment, { flex: view.bar.failed, backgroundColor: t.red }]} /> : null}
 						{view.bar.running ? <View style={[styles.segment, { flex: view.bar.running, backgroundColor: t.amber }]} /> : null}
+						{view.bar.other ? <View style={[styles.segment, { flex: view.bar.other, backgroundColor: t.borderDefault }]} /> : null}
 					</View>
 				</View>
 			) : none ? (

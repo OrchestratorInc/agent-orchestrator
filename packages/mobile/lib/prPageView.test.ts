@@ -61,7 +61,7 @@ describe("PR checks view", () => {
 			check("i", "skipped"), check("j", "skipped"),
 		];
 		const view = prChecksView(pr({ ci: { state: "failing", checks, failingChecks: [] } }));
-		expect(view.bar).toEqual({ passed: 5, failed: 2, running: 0, total: 8 });
+		expect(view.bar).toEqual({ passed: 5, failed: 2, running: 0, other: 1, total: 8 });
 		expect(view.note).toBe("5/8 passed");
 		expect(view.named.map((c) => c.name)).toEqual(["a", "b", "c"]);
 		expect(view.more).toBeUndefined();
@@ -75,9 +75,14 @@ describe("PR checks view", () => {
 		expect(view.more).toEqual({ count: 3, url: "https://github.com/o/r/pull/7/checks" });
 	});
 
+	it("keeps a cancelled check's share of the bar out of the green", () => {
+		const view = prChecksView(pr({ ci: { state: "unknown", failingChecks: [], checks: [check("a", "passed"), check("b", "passed"), check("c", "cancelled")] } }));
+		expect(view.bar).toEqual({ passed: 2, failed: 0, running: 0, other: 1, total: 3 });
+	});
+
 	it("counts running checks in the bar", () => {
 		const view = prChecksView(pr({ ci: { state: "pending", checks: [check("a", "in_progress"), check("b", "queued"), check("c", "passed")], failingChecks: [] } }));
-		expect(view.bar).toEqual({ passed: 1, failed: 0, running: 2, total: 3 });
+		expect(view.bar).toEqual({ passed: 1, failed: 0, running: 2, other: 0, total: 3 });
 	});
 
 	it("says only failures are listed when Cloud sends no full list", () => {

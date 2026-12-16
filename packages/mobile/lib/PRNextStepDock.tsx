@@ -31,7 +31,7 @@ export function swipeLabel(method: PRMergeMethod, queue: boolean): string {
  * what stops it in the swipe's place; a draft or closed PR gets the button
  * that moves it on; a queued one its place and a way out.
  */
-export function PRNextStepDock({ step, readiness, number, bottomInset, method, onMethod, merging, merged, busy, disabled, onMerge, onAccessibilityMerge, onStateAction, onDequeue }: {
+export function PRNextStepDock({ step, readiness, number, bottomInset, method, onMethod, merging, merged, busy, disabled, error, onMerge, onAccessibilityMerge, onStateAction, onDequeue }: {
 	step: Exclude<PRNextStep, { kind: "reply" } | { kind: "request" } | { kind: "none" }>;
 	readiness: MergeReadiness;
 	number: number;
@@ -43,6 +43,8 @@ export function PRNextStepDock({ step, readiness, number, bottomInset, method, o
 	/** A state change or queue removal is in flight. */
 	busy?: "state" | "dequeue";
 	disabled: boolean;
+	/** Why the last merge failed, said beside the swipe that failed. */
+	error?: string;
 	onMerge: () => Promise<boolean>;
 	onAccessibilityMerge: () => void;
 	onStateAction: (action: "ready" | "reopen") => void;
@@ -79,7 +81,10 @@ export function PRNextStepDock({ step, readiness, number, bottomInset, method, o
 			/>;
 			break;
 	}
-	return <View style={[styles.dock, { paddingBottom: Math.max(bottomInset, space.md), borderTopColor: t.borderDefault }]}>{body}</View>;
+	return <View style={[styles.dock, { paddingBottom: Math.max(bottomInset, space.md), borderTopColor: t.borderDefault }]}>
+		{error ? <Text accessibilityRole="alert" maxFontSizeMultiplier={fontScaleCap.body} style={[styles.error, { color: t.red }]} testID="pr-dock-error">{error}</Text> : null}
+		{body}
+	</View>;
 }
 
 /** The merge method, remembered per repository, as a small pull-down over the swipe. */
@@ -172,4 +177,5 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	statusText: { flex: 1, minWidth: 0, gap: space.hair },
 	statusLabel: { ...type.subheadline, fontFamily: "DMSans_600SemiBold", fontWeight: "600" },
 	statusReason: { ...type.footnote, color: t.textTertiary },
+	error: { ...type.footnote },
 });

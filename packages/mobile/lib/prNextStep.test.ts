@@ -24,7 +24,7 @@ describe("the PR's next step", () => {
 
 	it("has a guest ask the owner to merge", () => {
 		expect(step(pr(), { guest: true })).toEqual({ kind: "request" });
-		expect(step(pr({ state: "merged" }), { guest: true })).toEqual({ kind: "none" });
+		expect(step(pr({ state: "merged" }), { guest: true })).toEqual({ kind: "merged" });
 	});
 
 	it("shows a merged or merging PR as merged", () => {

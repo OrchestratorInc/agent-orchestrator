@@ -49,7 +49,8 @@ export const PR_CHECKS_SHOWN = 8;
 
 export type PRChecksView = {
 	/** Only when every check is known: passed, failed and running, skipped ones left out. */
-	bar?: { passed: number; failed: number; running: number; total: number };
+	/** `other`: cancelled and unknown checks, drawn muted so they never read as passing. */
+	bar?: { passed: number; failed: number; running: number; other: number; total: number };
 	/** "5/8 passed", beside the bar. */
 	note?: string;
 	/** Failed and cancelled checks, failures first, at most PR_CHECKS_SHOWN. */
@@ -71,7 +72,8 @@ export function prChecksView(pr: SessionPRSummary): PRChecksView {
 	};
 	if (listed.complete && settled.length > 0) {
 		const count = (key: "passed" | "failed" | "running") => settled.filter((check) => checkToneKey[check.status] === key).length;
-		view.bar = { passed: count("passed"), failed: count("failed"), running: count("running"), total: settled.length };
+		const passed = count("passed"), failed = count("failed"), running = count("running");
+		view.bar = { passed, failed, running, other: settled.length - passed - failed - running, total: settled.length };
 		view.note = `${view.bar.passed}/${view.bar.total} passed`;
 	}
 	return view;
