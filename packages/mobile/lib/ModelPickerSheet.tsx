@@ -15,6 +15,10 @@ import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
 import { SheetHeader } from "./ui";
 import { space, type } from "./tokens";
 
+function normalizeModelSearch(text: string): string {
+	return text.trim().normalize("NFC").toLowerCase();
+}
+
 export function ModelPickerSheet({ catalog, selected, loading, refreshing, error, onClose, onSelect, onRefresh }: {
 	catalog?: AgentModelCatalog;
 	selected: string;
@@ -30,8 +34,10 @@ export function ModelPickerSheet({ catalog, selected, loading, refreshing, error
 	const [query, setQuery] = useState("");
 	const choose = (value: string) => { haptics.select(); onClose(); onSelect(value); };
 	const models = catalog?.models ?? [];
-	const needle = query.trim().toLowerCase();
-	const matches = needle ? models.filter((model) => model.label.toLowerCase().includes(needle) || model.id.toLowerCase().includes(needle)) : models;
+	const needle = normalizeModelSearch(query);
+	const matches = needle
+		? models.filter((model) => normalizeModelSearch(model.label).includes(needle) || normalizeModelSearch(model.id).includes(needle))
+		: models;
 	const options: PickerOption[] = [
 		// Not "Auto", which reads as the approval mode.
 		...(needle ? [] : [{ id: "", title: "Default model", detail: models.find((model) => model.isDefault)?.label ?? "The agent's own default" }]),

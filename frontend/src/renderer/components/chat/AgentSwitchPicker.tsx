@@ -18,6 +18,7 @@ import { agentModelDisplayLabel, mergeSameNamedModels, offeredCatalogModels, rec
 import { agentLabel } from "../../lib/agent-options";
 import { chatSwitchTargets, TERMINAL_ONE_SHOT_TARGETS, TERMINAL_SWITCH_TARGETS } from "../../lib/agent-switch-targets";
 import { clientForSessionHost } from "../../lib/host-clients";
+import { normalizeModelSearch } from "../../lib/model-search";
 import { rememberLastEffort, rememberLastModel, useLastEfforts, useLastModels } from "../../lib/last-models";
 import {
 	collapseModelVariants,
@@ -496,7 +497,7 @@ export function AgentModelPicker({
 	// A query that is such an agent's name is after the agent, not the models other agents list under that name.
 	const namesSetupAgent = (row: PickerRow, query: string) => {
 		if (row.setup === undefined) return false;
-		const name = row.label.toLocaleLowerCase();
+		const name = normalizeModelSearch(row.label);
 		return name.startsWith(query) && query.length >= name.split(" ")[0].length;
 	};
 	// A match its agent cannot take now, or the agent cannot run, is listed dimmed and passed over by Enter.

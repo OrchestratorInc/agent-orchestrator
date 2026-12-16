@@ -7,6 +7,7 @@ import type { AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useSuppressStrayFocusRing } from "../../hooks/useSuppressStrayFocusRing";
 import { isConcreteModelID, modelChoiceLabel, splitClaudeModels } from "../../lib/agent-model-choices";
 import { fallbackEffort, useApplyEffortDefault } from "../../lib/effort";
+import { normalizeModelSearch } from "../../lib/model-search";
 import { collapseModelVariants, findModelVariant, listsModelVariants, pickModelVariant, type ModelVariant } from "../../lib/model-variants";
 import { cn } from "../../lib/utils";
 import { ToggleRow } from "../chat/AgentSwitchPicker";
@@ -203,7 +204,7 @@ export function AgentModelCombobox({
 	const recentKey = recentScope ?? "";
 	const storedRecentModels = useMemo(() => readRecentModels(recentScope), [recentScope]);
 	const recentModelIDs = recentScope ? (sessionRecentModels[recentKey] ?? storedRecentModels) : [];
-	const normalizedSearch = normalizeSearch(search);
+	const normalizedSearch = normalizeModelSearch(search);
 	const searchIndex = useMemo(() => buildModelSearchIndex(listedModels), [listedModels]);
 	const defaultModel = concreteModels.find((model) => model.isDefault)?.id || "";
 	const effectiveModel = explicitModel || defaultModel;
@@ -213,7 +214,7 @@ export function AgentModelCombobox({
 	// Cursor's effort is part of its model variant, so it stays in the model menu.
 	const effortChip = effortPlacement === "chip" && !variant;
 	const effortInMenu = showEffort && !effortChip;
-	const selected = searchIndex.byID.get(normalizeSearch(shownModel));
+	const selected = searchIndex.byID.get(modelIDKey(shownModel));
 	const hasMultipleProviders = useMemo(
 		() =>
 			new Set(
@@ -245,8 +246,8 @@ export function AgentModelCombobox({
 			// shouldn't reorder it to the top on the next open.
 			return compact ? base : rankInitialModels(base, shownModel, recentModelIDs);
 		}
-		return searchModelIndex(searchIndex, normalizedSearch).models;
-	}, [claude, compact, shownModel, normalizedSearch, recentModelIDs, searchIndex, showOther]);
+		return searchModelIndex(searchIndex, search).models;
+	}, [claude, compact, shownModel, normalizedSearch, recentModelIDs, search, searchIndex, showOther]);
 
 	const visibleModels = rankedModels.slice(0, MAX_VISIBLE_MODELS);
 	const groups = useMemo(
@@ -682,7 +683,7 @@ export function AgentModelCombobox({
 	);
 }
 
-function normalizeSearch(value: string): string {
+function modelIDKey(value: string): string {
 	return value.trim().toLocaleLowerCase();
 }
 
@@ -736,13 +737,13 @@ function rememberRecentModel(scope: string, modelID: string): string[] {
 function shouldShowModelID(item: IndexedModel, siblings: IndexedModel[], search: string): boolean {
 	if (item.id === item.label) return false;
 
-	const label = normalizeSearch(item.label);
+	const label = item.normalizedLabel;
 	const duplicateLabel = siblings.some(
-		(candidate) => candidate.id !== item.id && normalizeSearch(candidate.label) === label,
+		(candidate) => candidate.id !== item.id && candidate.normalizedLabel === label,
 	);
 	if (duplicateLabel) return true;
 
-	return search !== "" && normalizeSearch(item.id).includes(search) && !label.includes(search);
+	return search !== "" && item.normalizedID.includes(search) && !label.includes(search);
 }
 
 /**
@@ -780,20 +781,20 @@ export function buildModelSearchIndex(models: AgentModel[]): ModelSearchIndex {
 			id: model.id,
 			label,
 			provider,
-			normalizedID: normalizeSearch(model.id),
-			normalizedLabel: normalizeSearch(label),
-			normalizedProvider: normalizeSearch(provider),
+			normalizedID: normalizeModelSearch(model.id),
+			normalizedLabel: normalizeModelSearch(label),
+			normalizedProvider: normalizeModelSearch(provider),
 			index,
 		};
 	});
-	const byID = new Map(indexedModels.map((item) => [item.normalizedID, item]));
+	const byID = new Map(indexedModels.map((item) => [modelIDKey(item.id), item]));
 	const providerBuckets = new Map<string, { models: IndexedModel[]; indexes: Set<number> }>();
 	const trigramPostings = new Map<string, Set<number>>();
 
 	for (const item of indexedModels) {
 		const providerKeys = new Set([
 			item.normalizedProvider,
-			normalizeSearch(providerFromModelID(item.id)),
+			normalizeModelSearch(providerFromModelID(item.id)),
 		]);
 		for (const providerKey of providerKeys) {
 			if (!providerKey) continue;
@@ -819,12 +820,12 @@ export function buildModelSearchIndex(models: AgentModel[]): ModelSearchIndex {
 }
 
 export function searchModelIndex(index: ModelSearchIndex, query: string): ModelSearchResult {
-	const normalizedQuery = normalizeSearch(query);
-	const directMatch = index.byID.get(normalizedQuery);
+	const directMatch = index.byID.get(modelIDKey(query));
 	if (directMatch) {
 		return { models: [directMatch], candidateCount: 1, strategy: "direct" };
 	}
 
+	const normalizedQuery = normalizeModelSearch(query);
 	const provider = providerQualifier(normalizedQuery);
 	const providerBucket = provider ? index.providerBuckets.get(provider) : undefined;
 	const universe = providerBucket?.models ?? index.models;
@@ -845,7 +846,7 @@ export function searchModelIndex(index: ModelSearchIndex, query: string): ModelS
 }
 
 function rankInitialModels(models: IndexedModel[], selectedID: string, recentIDs: string[]): IndexedModel[] {
-	const byID = new Map(models.map((item) => [normalizeSearch(item.id), item]));
+	const byID = new Map(models.map((item) => [modelIDKey(item.id), item]));
 	const result: IndexedModel[] = [];
 	const added = new Set<string>();
 	const append = (item: IndexedModel | undefined) => {
@@ -854,12 +855,12 @@ function rankInitialModels(models: IndexedModel[], selectedID: string, recentIDs
 		result.push(item);
 	};
 
-	append(byID.get(normalizeSearch(selectedID)));
+	append(byID.get(modelIDKey(selectedID)));
 	for (const item of models) {
 		if (item.model.isDefault) append(item);
 	}
 	for (const recentID of recentIDs) {
-		append(byID.get(normalizeSearch(recentID)));
+		append(byID.get(modelIDKey(recentID)));
 	}
 	for (const item of models) append(item);
 	return result;
