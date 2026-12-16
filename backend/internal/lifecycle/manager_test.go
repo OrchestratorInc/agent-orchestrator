@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/activitydispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -3897,20 +3898,26 @@ func TestArchiveMergedWorkers_ArchivesASessionAbandonedAfterItsMerge(t *testing.
 	now := time.Now()
 	for name, tc := range map[string]struct {
 		mode     domain.SessionMode
+		harness  domain.AgentHarness
 		metadata domain.SessionMetadata
 		want     int
 	}{
-		"last message over 7 days ago":              {domain.SessionModeChat, domain.SessionMetadata{}, 1},
-		"orchestrator message 6 days ago":           {domain.SessionModeChat, domain.SessionMetadata{LatestInteractionAt: now.Add(-6 * day)}, 0},
-		"terminal agent that reports prompts":       {domain.SessionModeTUI, domain.SessionMetadata{ConversationCheckpointState: domain.ConversationCheckpointComplete}, 1},
-		"terminal agent that never reports prompts": {domain.SessionModeTUI, domain.SessionMetadata{ConversationCheckpointState: domain.ConversationCheckpointEmpty}, 0},
+		"last message over 7 days ago":    {domain.SessionModeChat, domain.HarnessClaudeCode, domain.SessionMetadata{}, 1},
+		"orchestrator message 6 days ago": {domain.SessionModeChat, domain.HarnessClaudeCode, domain.SessionMetadata{LatestInteractionAt: now.Add(-6 * day)}, 0},
+		"terminal relaunched, no new prompt": {domain.SessionModeTUI, domain.HarnessClaudeCode,
+			domain.SessionMetadata{ConversationCheckpointState: domain.ConversationCheckpointEmpty}, 1},
+		"terminal last messaged by the orchestrator": {domain.SessionModeTUI, domain.HarnessCodex,
+			domain.SessionMetadata{ConversationCheckpointState: domain.ConversationCheckpointCoordination}, 1},
+		"terminal agent that never reports prompts": {domain.SessionModeTUI, domain.HarnessAgy,
+			domain.SessionMetadata{ConversationCheckpointState: domain.ConversationCheckpointEmpty}, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, st, _ := newManager()
 			terminator := &fakeCompletionTerminator{}
 			m.SetCompletionTerminator(terminator)
+			WithPromptReporting(activitydispatch.ReportsPrompts)(m)
 			rec := exited("mer-1")
-			rec.Kind, rec.Mode, rec.Metadata = domain.KindWorker, tc.mode, tc.metadata
+			rec.Kind, rec.Mode, rec.Harness, rec.Metadata = domain.KindWorker, tc.mode, tc.harness, tc.metadata
 			rec.TerminateOnPRMerge = true
 			rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}
 			rec.Metadata.LatestUserPromptAt = now.Add(-7*day - time.Minute)

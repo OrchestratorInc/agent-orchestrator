@@ -191,6 +191,11 @@ func WithTelemetry(sink ports.EventSink) Option {
 	return func(m *Manager) { m.telemetry = sink }
 }
 
+// WithPromptReporting wires which agents report prompts typed in their terminal; unset is none.
+func WithPromptReporting(reports func(domain.AgentHarness) bool) Option {
+	return func(m *Manager) { m.reportsPrompts = reports }
+}
+
 // WithDataDir supplies AO's data directory so ReconcileSessionOutputType can
 // derive a session's artifact directory when its stored value is empty (a
 // row created before that column existed).
@@ -266,6 +271,7 @@ type Manager struct {
 	teardownAdmitted     map[domain.SessionID]bool
 	// archiveOnMerge reads the Archive on merge setting at each merge; nil is on.
 	archiveOnMerge func(context.Context) bool
+	reportsPrompts func(domain.AgentHarness) bool
 	// reviewThreads is late-bound because the SCM observer itself depends on
 	// this lifecycle reducer. Nil relays review feedback from the stored threads.
 	reviewThreads reviewThreadReader
@@ -1361,7 +1367,7 @@ func (m *Manager) inUseSinceMerge(ctx context.Context, rec domain.SessionRecord)
 		return false, nil
 	}
 	// Not judged by activity time, which waking a session moves, nor when typed prompts go unreported.
-	seesPrompts := domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat || rec.Metadata.ConversationCheckpointState.Trusted()
+	seesPrompts := domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat || (m.reportsPrompts != nil && m.reportsPrompts(rec.Harness))
 	cutoff := m.clock().Add(-abandonedAfter)
 	if seesPrompts && used.Before(cutoff) && rec.Metadata.LatestInteractionAt.Before(cutoff) {
 		return false, nil
