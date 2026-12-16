@@ -3294,6 +3294,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		transitionInspectorView("subagents");
 		setInspectorOpenForSession(uiSessionId, true);
 	}, [setInspectorOpenForSession, transitionInspectorView, uiSessionId]);
+	const reportSubagentsAvailable = useCallback(
+		(available: boolean) => useUiStore.getState().setSubagentsAvailable(uiSessionId, available),
+		[uiSessionId],
+	);
 
 	const revealBrowserPanel = useCallback(() => {
 		setBrowserContentRevealed(uiSessionId, true);
@@ -3866,6 +3870,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									reviewerChatSelected={Boolean(mainReviewerChatId)}
 									onOpenReviewerChat={(target) => selectReviewerChat(target.reviewId)}
 									onOpenLinkInBrowser={browserView.openLink}
+									subagentContainer={subagentContainer}
+									onRevealSubagents={revealSubagentsPanel}
+									onSubagentsAvailableChange={reportSubagentsAvailable}
 								/>
 								</>
 							) : null}

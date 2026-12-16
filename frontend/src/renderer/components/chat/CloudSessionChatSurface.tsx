@@ -1219,6 +1219,10 @@ export function withCloudLoginRefusal(snapshot: ConversationSnapshot, agentSigne
 	return { ...snapshot, turns: snapshot.turns.map((turn) => turn === latest ? { ...turn, failureCode: "auth_required" } : turn) };
 }
 
+function settledCloudActivityStatus(status: unknown): ConversationActivity["status"] {
+	return status === "completed" || status === "failed" || status === "cancelled" ? status : "running";
+}
+
 const TURN_OUTCOME_EVENTS = new Set(["chat.turn_completed", "chat.turn_interrupted", "chat.turn_aborted"]);
 const CHAT_BRANCH_ACTIVATED_EVENT = "chat.branch_activated";
 const CHAT_COMPACTED_EVENT = "chat.compacted";
@@ -1557,7 +1561,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			const key = `${turnID}:${value.id}`;
 			const previous = activities.get(key);
 			if (previous) {
-				previous.status = value.status === "completed" || value.status === "failed" ? value.status : "running";
+				previous.status = settledCloudActivityStatus(value.status);
 				previous.summary = typeof value.summary === "string" ? value.summary : previous.summary;
 				previous.detail = { ...previous.detail, ...detail };
 				if (typeof detail.textDelta === "string") previous.detail.text = (previous.detail.text ?? "") + detail.textDelta;
@@ -1573,7 +1577,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 					// The provider's own item id, which a subagent's steps name as their parent.
 					providerItemId: value.id,
 					revision: 1, activityKind: value.kind as ConversationActivity["activityKind"],
-					status: value.status === "completed" || value.status === "failed" ? value.status : "running",
+					status: settledCloudActivityStatus(value.status),
 					summary: typeof value.summary === "string" ? value.summary : value.kind,
 					detail: { ...detail, text: typeof detail.textDelta === "string" ? detail.textDelta : undefined,
 						output: typeof detail.outputDelta === "string" ? detail.outputDelta : typeof detail.output === "string" ? detail.output : undefined },
@@ -1935,6 +1939,9 @@ export function CloudSessionChatSurface({
 	hideComposer,
 	sideChatContainer,
 	onSideChatsChange,
+	subagentContainer,
+	onRevealSubagents,
+	onSubagentsAvailableChange,
 }: {
 	session: WorkspaceSession;
 	/**
@@ -1956,6 +1963,10 @@ export function CloudSessionChatSurface({
 	/** Where the inspector's Side chat tab shows this session's side chats. */
 	sideChatContainer?: HTMLDivElement | null;
 	onSideChatsChange?: (state: SideChatsState) => void;
+	/** The inspector's Subagents tab body while that tab shows; null otherwise. */
+	subagentContainer?: HTMLDivElement | null;
+	onRevealSubagents?: () => void;
+	onSubagentsAvailableChange?: (available: boolean) => void;
 	/** Opens a web link in this session's Browser tab on this computer. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
 	/** The session's reviewer, when it runs as a chat: a tab beside the chat, as in a local session. */
@@ -3097,6 +3108,12 @@ export function CloudSessionChatSurface({
 		() => catalogDefaultUnknown ? choiceModels.map((model) => model.default ? { ...model, default: false } : model) : choiceModels,
 		[catalogDefaultUnknown, choiceModels],
 	);
+	const subagentPanel = useMemo(
+		() => subagentContainer === undefined || !onRevealSubagents || !onSubagentsAvailableChange
+			? undefined
+			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: onSubagentsAvailableChange, models },
+		[models, onRevealSubagents, onSubagentsAvailableChange, subagentContainer],
+	);
 	// Side chats: a person's own conversations with a second copy of the agent,
 	// run in this session's sandbox and kept by the control plane.
 	const sideEnabled = useSideChatsAvailable(session) && Boolean(cloud && ready) && !readOnly;
@@ -3431,6 +3448,7 @@ export function CloudSessionChatSurface({
 			onSessionLinkOpen={openSessionLink}
 			agentSwitch={agentSwitch}
 			models={models}
+			subagentPanel={subagentPanel}
 			skills={sideEnabled && sideBackend ? [{ name: "btw", displayName: "btw", description: "Open a new side chat", source: "AO" }, ...skills.filter((skill) => skill.name !== "btw")] : skills}
 			skillsLoading={skillsQuery.isLoading && skillsQuery.fetchStatus === "fetching"}
 			skillsFailed={skillsQuery.isError && skillsQuery.data === undefined}
