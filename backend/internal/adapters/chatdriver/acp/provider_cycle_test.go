@@ -2,6 +2,7 @@ package acp
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"slices"
@@ -265,12 +266,16 @@ func TestACPProviderCycleEndsOnTheProvidersOwnIdle(t *testing.T) {
 // result came.
 func TestACPProviderCycleCompactionGetsATurnlessRow(t *testing.T) {
 	for name, test := range map[string]struct {
-		outcome map[string]any
-		exit    bool
-		want    string
+		outcome    map[string]any
+		exit       bool
+		want       string
+		structured bool
+		during     bool
 	}{
-		"reported":  {outcome: map[string]any{"status": "completed", "tokensBefore": 120000.0, "tokensAfter": 30000.0}},
-		"left open": {want: "No result reported"},
+		"reported":                             {outcome: map[string]any{"status": "completed", "tokensBefore": 120000.0, "tokensAfter": 30000.0}},
+		"structured":                           {structured: true, outcome: map[string]any{"status": "completed", "tokensBefore": 120000.0, "tokensAfter": 30000.0}},
+		"message during structured compaction": {structured: true, during: true, outcome: map[string]any{"status": "completed", "tokensBefore": 120000.0, "tokensAfter": 30000.0}},
+		"left open":                            {want: "No result reported"},
 		// Nothing else would settle the turn-less row once the agent is gone.
 		"agent exits": {exit: true, want: "No result reported"},
 	} {
@@ -280,6 +285,28 @@ func TestACPProviderCycleCompactionGetsATurnlessRow(t *testing.T) {
 			events := opened.Events()
 			push := func(value map[string]any) {
 				t.Helper()
+				if test.structured {
+					status := value["status"]
+					if status == "started" {
+						status = "in_progress"
+					}
+					raw, err := json.Marshal(map[string]any{
+						"sessionId": opened.ProviderConversationID(),
+						"update": map[string]any{
+							"sessionUpdate": "compaction_update", "compactionId": "idle-compaction", "status": status,
+							"_meta": map[string]any{"jetbrains": map[string]any{"air": map[string]any{
+								"contextCompaction": map[string]any{"version": 1, "trigger": "idle", "preTokens": value["tokensBefore"], "postTokens": value["tokensAfter"]},
+							}}},
+						},
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !opened.(*conversation).handleNotification(acpsdk.ClientMethodSessionUpdate, raw) {
+						t.Fatal("structured compaction was not handled")
+					}
+					return
+				}
 				if err := agent.conn.SessionUpdate(context.Background(), acpsdk.SessionNotification{
 					SessionId: acpsdk.SessionId(opened.ProviderConversationID()),
 					Update: acpsdk.SessionUpdate{SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
@@ -297,6 +324,25 @@ func TestACPProviderCycleCompactionGetsATurnlessRow(t *testing.T) {
 			first := running[len(running)-1]
 			if first.ActivityStatus != domain.ActivityStatusRunning || first.ProviderTurnID != "" {
 				t.Fatalf("first compaction event = %q in turn %q, want a running turn-less row", first.ActivityStatus, first.ProviderTurnID)
+			}
+			if test.structured && first.ProviderItemID != opened.(*conversation).providerItemID("compaction:idle-compaction") {
+				t.Fatalf("compaction identity = %q, want the provider's ID", first.ProviderItemID)
+			}
+			if test.during {
+				agent.mu.Lock()
+				agent.customPrompt = func(context.Context, acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+					return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+				}
+				agent.mu.Unlock()
+				turn := startTurn(t, opened, "next")
+				started := collectUntil(t, events, func(event ports.ChatEvent) bool {
+					return event.Kind == ports.ChatEventTurnCompleted && event.ProviderTurnID == turn
+				})
+				for _, event := range started {
+					if event.Kind == ports.ChatEventCompacted {
+						t.Fatalf("message settled a compaction still running: %+v", event)
+					}
+				}
 			}
 			switch {
 			case test.outcome != nil:
