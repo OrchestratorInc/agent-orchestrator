@@ -2069,10 +2069,7 @@ describe("SessionInspector PR section", () => {
     expect(pane.getByRole("tab", { name: /^Comments/ })).toHaveAttribute("aria-selected", "true");
   });
 
-  // Opened into the center, the chat beside it goes inert: the PR's scroll
-  // area takes focus so Page Down scrolls it (#10158).
   describe("focus on an explicit open", () => {
-    // A chat link that opens the PR, and a PR tab that opens on each new request.
     function Opening({ tabSession, url, variant }: { tabSession: WorkspaceSession; url: string; variant?: "sidebar" }) {
       const [key, setKey] = useState<number | undefined>(undefined);
       return (
@@ -2098,6 +2095,34 @@ describe("SessionInspector PR section", () => {
       const link = screen.getByRole("button", { name: "Open PR" });
       link.focus();
       await userEvent.keyboard("{Enter}");
+      await waitFor(() => expect(scroll).toHaveFocus());
+    });
+
+    it("keeps navigation focused on session return and focuses the PR on a fresh open", async () => {
+      const summary = conversationPR();
+      serveSummaries(async () => [summary]);
+      const tabSession = session([pr(7, "open", { url: summary.url })]);
+      function Sessions() {
+        const [visible, setVisible] = useState(true);
+        const [request, setRequest] = useState({ section: "comments" as const, key: 1 });
+        return (
+          <>
+            <button type="button" onClick={() => setVisible(!visible)}>Switch session</button>
+            <button type="button" onClick={() => setRequest({ ...request, key: request.key + 1 })}>Open again</button>
+            {visible && <PRTabPane request={request} session={tabSession} url={summary.url} />}
+          </>
+        );
+      }
+      renderWithQuery(<Sessions />, undefined, (client) => seedPRSummaries(client, [summary]));
+      await waitFor(() => expect(screen.getByTestId("pr-tab-scroll")).toHaveFocus());
+      const navigation = screen.getByRole("button", { name: "Switch session" });
+      await userEvent.click(navigation);
+      await userEvent.click(navigation);
+      const scroll = await screen.findByTestId("pr-tab-scroll");
+      await new Promise(requestAnimationFrame);
+      expect(navigation).toHaveFocus();
+      expect(screen.getByRole("tab", { name: /comments/i })).toHaveAttribute("aria-selected", "true");
+      await userEvent.click(screen.getByRole("button", { name: "Open again" }));
       await waitFor(() => expect(scroll).toHaveFocus());
     });
 
