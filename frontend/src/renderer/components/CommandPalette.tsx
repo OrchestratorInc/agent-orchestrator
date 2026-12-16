@@ -1788,7 +1788,7 @@ function PaletteRow({
 			</span>
 			<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 				<span className="flex min-w-0 items-baseline gap-2">
-					<span className={cn("truncate", item.machine || item.lastInteractionAt ? "min-w-0" : "max-w-full shrink-0")} data-slot="command-item-title">
+					<span className={cn("truncate", item.machine ? "min-w-0" : "max-w-full shrink-0")} data-slot="command-item-title">
 						{item.group === "content" && item.title.includes(":") ? (
 							<>
 								{item.title.slice(0, item.title.lastIndexOf(":"))}

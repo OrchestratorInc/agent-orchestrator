@@ -1807,13 +1807,19 @@ describe("CommandPalette session-text search", () => {
 		expect(peekSessionSearchReveal("standalone-3")).toMatchObject({ messageId: "msg-1" });
 	});
 
-	it("shows conversation age beside a long session title and project", async () => {
+	it.each([
+		["Archive sessions from the mobile view", "agent-orchestrator · Cloud"],
+		["Archive sessions after review", "agent-orchestrator · Cloud"],
+		["Archive sessions from the mobile view", "Long project ".repeat(30)],
+		["Archive sessions after review", "Long project ".repeat(30)],
+		["archive ".repeat(40), "Long project ".repeat(30)],
+	])("keeps titles ahead of project labels and preserves conversation age (%#)", async (title, projectName) => {
 		const session = ctx.workspaces[0].sessions[1];
 		const original = { ...session };
 		const name = ctx.workspaces[0].name;
 		try {
-			session.title = "archive ".repeat(40);
-			ctx.workspaces[0].name = "Long project ".repeat(30);
+			session.title = title;
+			ctx.workspaces[0].name = projectName;
 			session.lastInteractionAt = new Date(Date.now() - 2 * 86_400_000).toISOString();
 			renderPalette();
 			act(() => useUiStore.getState().setCommandPaletteOpen(true));
@@ -1823,8 +1829,11 @@ describe("CommandPalette session-text search", () => {
 			expect(time).toHaveTextContent("2d");
 			expect(time).toHaveAttribute("datetime", session.lastInteractionAt);
 			expect(time).toHaveClass("shrink-0", "whitespace-nowrap");
-			expect(row?.querySelector('[data-slot="command-item-title"]')).toHaveClass("truncate", "min-w-0");
-			expect(row?.querySelector('[data-slot="command-item-title"]')).not.toHaveClass("shrink-0");
+			const titleElement = row?.querySelector('[data-slot="command-item-title"]');
+			expect(titleElement).toHaveClass("truncate", "max-w-full", "shrink-0");
+			expect(titleElement?.nextElementSibling).toHaveTextContent(projectName.trim());
+			expect(titleElement?.nextElementSibling).toHaveClass("min-w-0", "truncate");
+			expect(titleElement?.nextElementSibling).not.toHaveClass("shrink-0");
 		} finally {
 			Object.assign(session, original);
 			delete session.lastInteractionAt;
