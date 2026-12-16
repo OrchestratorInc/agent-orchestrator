@@ -22,23 +22,23 @@ Natural-language-to-command mappings for common Orchestrator tasks.
 | Message a running agent | `ao send --session <id> --message "..."` |
 | Kill a session | `ao session kill <id>` |
 | List sessions | `ao session ls` |
-| Set up Orchestrator for a new user | Read [commands/setup.md](commands/setup.md) |
+| Set up Orchestrator for a new user | Choose the repository, then run `ao setup --path <repo> --json`; see [commands/setup.md](commands/setup.md) |
 | Register a repo as a project | `ao project add --path <abs-path> --name <name>` |
 | List projects | `ao project ls` |
 | Check installed agent harnesses and readiness | `ao agent ls --refresh` |
 | Start on, or move a session to, another Claude Code or Codex account | `ao account ls`, then `ao spawn --account <id>` or `ao account switch <session> <id>`; see [commands/account.md](commands/account.md) |
-| Save a repetitive agent task or exact command as a Cue | `ao cue list --json`, then `ao cue create --name "..." --prompt "..."` or `--command "..."` |
 | Rename a worker session (not the orchestrator) | `ao session rename <id> "<name>"` |
 | Restore a killed session | `ao session restore <id>` |
 | Clean up terminated sessions | `ao session cleanup` |
 | Make a Docker container this session starts survive Orchestrator cleanup | `docker run --label ao.session=$AO_SESSION_ID --label ao.spare=true ...` |
 | See a session's details | `ao session get <id>` |
-| Set up a VM or headless machine so it shows up on the user's devices | Read [commands/remote-host.md](commands/remote-host.md); install over SSH, then `ao remote-host link` |
+| Set up a VM or headless machine so it shows up on the user's devices | Read [commands/hosts.md](commands/hosts.md); install over SSH, then `ao remote on` |
 | Open the desktop app | `ao start` |
 | Check the daemon is up | `ao status` |
 | Run health checks | `ao doctor` |
 | Clear the preview panel | `ao preview clear` |
 | List orchestrator sessions | `ao orchestrator ls` |
+| Attach a PR you just opened | `ao session claim-pr "$AO_SESSION_ID" <pr-url> --no-takeover` right after `gh pr create`, unless it already shows on your session |
 | Claim an existing PR for the current session | `ao session claim-pr <pr-ref>` (`AO_SESSION_ID`) |
 | Claim an existing PR for another session | `ao session claim-pr <id> <pr-ref>` |
 | Merge a pull request | `ao pr merge <pr-number> --url <pr-url> --expected-head-sha <sha>` |
@@ -48,6 +48,7 @@ Natural-language-to-command mappings for common Orchestrator tasks.
 | Review someone else's PR | Spawn or use a normal review-only worker without claiming the target PR; submit the requested provider review directly |
 | Inspect, cancel, or rerun a review | `ao review ls [session-id]`, `ao review cancel [session-id]`, or `ao review trigger [session-id] --rerun` |
 | Configure a project's default branch or model | `ao project set-config <id> --default-branch <branch> --model <model>` |
-| Bring a repository's Conductor scripts, run actions, env, or prompt over | Read [commands/conductor.md](commands/conductor.md); then `ao project set-config` and `ao cue create` |
+| Read or update project rules / instructions (worker or orchestrator) | `ao project get <id> --json`, then `ao project set-config <id> --agent-rules "<text>" --orchestrator-rules "<text>"` |
+| Bring a repository's Conductor scripts, env, or prompt over | Read [commands/conductor.md](commands/conductor.md); then `ao project set-config` |
 | Import or continue an existing Claude Code, Codex, or other supported agent session from a terminal | Read [commands/import.md](commands/import.md). Use **Settings → Harness → agent → Import** |
 | Import projects from a legacy Orchestrator install | `ao import --dry-run` (preview), then `ao import -y` |

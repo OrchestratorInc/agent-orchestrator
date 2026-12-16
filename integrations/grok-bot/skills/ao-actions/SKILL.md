@@ -1,71 +1,41 @@
 ---
 name: ao-actions
 description: >-
-  Direct actions on one Orchestrator session or PR: stop or interrupt, resume, merge a PR,
-  start a review, screenshot a session's browser, send a session's files, keep
-  a host awake, and recurring Orchestrator automations. Use for "stop <session>",
-  "merge <PR>", "review <session>'s PR", "show me what <session> built",
-  "keep the Mac awake tonight", "every night, ...".
+  Direct actions on one Orchestrator session or PR: interrupt, stop, restore,
+  merge a PR through its orchestrator, start a review, send a
+  session's files, start one worker, and recurring Orchestrator automations.
+  Use for "stop <session>", "merge <PR>", "review <session>'s PR", "send me
+  what <session> made", "every night, ...".
 ---
-Follow the ao-rules skill. Find the session first (ao-rules "AO hosts": `<host>/<session id>`). Run each action on the owner host from its `via` computer. "Yes" means the user's yes for that exact action in this chat.
+Follow the ao-rules skill. Find the session first (`<host>/<session id>`), and pass its `host` to every tool. "Yes" means the user's yes for that exact action in this chat.
 
-| Ask | Do | Yes needed | Hosts |
-|---|---|---|---|
-| Stop what it's doing now | `aoapi POST "sessions/<id>/conversation/interrupt"` | No | All |
-| End the session | `aoapi POST "sessions/<id>/kill" '{}'` | Yes | All |
-| Resume an exited agent | `aoapi POST "sessions/<id>/resume-agent" '{}'` | No | All |
-| Restore an ended session | `aoapi POST "sessions/<id>/restore" '{}'` (an ended orchestrator can't come back while its project has another live one) | Yes | All |
-| Merge a PR | see "Merge" | Yes, per PR | All |
-| Start Orchestrator's reviewer on a session's PR | `ao review trigger <id>` | Yes | Local |
-| Screenshot a session's browser | see "Screenshot" | No | Local |
-| A session's files | see "Files" | No | Local |
-| Keep the host awake | see "Keep awake" | Yes | Local |
-| Recurring agent work | see "Automations" | Yes | Local |
-| Start one worker directly | `aoapi POST sessions '<json>'` with `projectId`, `displayName`, `prompt` | Yes | All |
+| Ask | Do | Yes needed |
+|---|---|---|
+| Stop what it's doing now | `session_interrupt` | No |
+| End the session | `session_stop` with `confirmed` true | Yes |
+| Resume a stopped agent | Not possible from here: ask the user to resume it in Orchestrator | |
+| Restore an ended session | `session_restore` (an ended orchestrator can't come back while its project has another live one) | Yes |
+| Merge a PR | see "Merge" | Yes, per PR |
+| Start Orchestrator's reviewer on a session's PR (computers) | `review_trigger`; `review_list` shows the verdicts. A commit already reviewed can't be reviewed again from here: relay the refusal, and the user reruns it in Orchestrator | Yes |
+| A session's files | see "Files" | No |
+| Start one worker directly | `session_spawn` with `kind` `worker` and a new `requestId` | Yes |
+| Recurring agent work | see "Automations" | Yes |
 
-For an action marked Local on a remote host, ask that host's orchestrator to do it (ao-orchestrator).
-
-Start a worker directly only when the project has no orchestrator and the user doesn't want one (ao-rules "orchestrator first").
+Start a worker directly only when the project has no orchestrator and the user doesn't want one (ao-rules "orchestrator first"). Screenshots of a session's browser and keeping a computer awake work only on that computer: ask its orchestrator (ao-orchestrator), or the user, in Orchestrator.
 
 ## Merge
-First show the PR and ask:
-```sh
-f(){ <aoapi helper>; aoapi GET "sessions/<session id>/pr" | python3 -c '
-import json,sys
-for p in json.load(sys.stdin).get("prs") or []:
-    if str(p.get("number"))==sys.argv[1]: print(json.dumps({"url":p.get("url"),"headSha":p.get("headSha"),"state":p.get("state"),
-        "ci":(p.get("ci") or {}).get("state"),"review":(p.get("review") or {}).get("decision"),"mergeability":(p.get("mergeability") or {}).get("state")}))' '<pr number>'; }; f
-```
-Tell the user the link, checks (`ci`), review decision and whether it can merge (`mergeability`). Never merge on failing checks or `conflicting` without the user saying so for that PR. On yes, merge exactly the commit you showed:
-```sh
-f(){ <aoapi helper>; aoapi POST "prs/<pr number>/merge" "$(python3 -c 'import json,sys; print(json.dumps({"prUrl":sys.argv[1],"expectedHeadSha":sys.argv[2]}))' '<url>' '<headSha>')"; }; f
-```
-If the PR got new commits since you showed it, Orchestrator refuses the merge. Show it again and ask again.
+`pr_status` for the session. Tell the user the PR link (`htmlUrl`), checks (`ci.state`), review decision and whether it can merge (`mergeability.state`). Never merge on failing checks or `conflicting` without the user saying so for that PR.
 
-## Screenshot
-The session must have a browser page open. `BROWSER_CAPABILITY_INVALID` means it has none: say so.
-```sh
-f(){ mkdir -p ~/.ao-grok/out && AO_SESSION_ID='<id>' ao browser screenshot ~/.ao-grok/out/<id>-$(date +%H%M%S).png; }; f
-```
-Then CopyToBox and SendToUser.
+The connector can't merge. On yes, ask the project's orchestrator to (ao-orchestrator "Send"): "The user approved merging <htmlUrl> at commit <headSha>. Merge it with `ao pr merge <number> --url <htmlUrl> --expected-head-sha <headSha>`, so it is refused if the head changed, and tell me the result." Relay its reply.
 
 ## Files
-A session's deliverables are in its artifact folder:
-```sh
-f(){ ls -la "${AO_DATA_DIR:-$HOME/.ao/data}/artifacts/<id>/"; }; f
-```
-Send the file the user asks for with CopyToBox and SendToUser. HTML reports render best opened on the phone as a file.
-
-## Keep awake
-For a run that must last overnight, after a yes:
-```sh
-f(){ <aoapi helper>; aoapi POST awake/sessions "$(python3 -c 'import json,sys; print(json.dumps({"mode":"duration","durationSeconds":int(sys.argv[1]),"scope":"ao"}))' '<seconds>')"; }; f
-```
-Say when it ends. The user can stop it in Orchestrator. An `AWAKE` error that mentions a safety stop means Orchestrator stopped keep-awake on purpose (for example on battery): tell the user to resume it in Orchestrator. Don't resume it yourself.
+`artifact_list` lists the session's files with `path`, `kind` and `size`, plus the session's `url`. For a text file up to 48 KB, `artifact_get` returns it: write it to `/workspace/ao-bot/out/<name>` and SendToUser. Anything else (images, recordings, bigger files): link the session's `url`, where the user opens it.
 
 ## Automations
-For recurring agent work that should run on the host even when the bot is off (for example "every night, update dependencies in <project>"), create an Orchestrator automation after a yes:
-```sh
-ao automation create --project '<project>' --name '<name>' --cron '<m h dom mon dow>' --timezone '<IANA zone>' --prompt '<task>'
-```
-`ao automation list` shows them. To remove one after a yes: `ao automation delete --yes <id>`. Use a Grok routine instead when the job is to tell the user something (ao-status "Digest", ao-answer waiting check).
+For recurring agent work that should run even when the bot is off (for example "every night, update dependencies in <project>"):
+- **Create**: show the user the host, project, name, prompt, agent, five-field cron and IANA timezone. On yes, `automation_create` with exactly those and `confirmed` true. Don't retry on your own.
+- **List**: `automation_list`; `automation_runs` shows a schedule's past runs and their sessions.
+- **Run once now**: `automation_run`, after a yes.
+- **Pause, resume or edit**: show the change, then `automation_update` with `confirmed` true after a yes (`enabled` false pauses). Deleting one isn't possible from here: pause it, or the user deletes it in Orchestrator.
+
+Use a Grok routine instead when the job is to tell the user something (ao-status "Digest", ao-answer waiting check).

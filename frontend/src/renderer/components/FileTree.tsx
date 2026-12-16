@@ -10,9 +10,11 @@ import {
 	type WorkspaceTreeEntry,
 } from "../hooks/useSessionWorkspaceTree";
 import { sessionUiKey } from "../lib/hosts";
-import { type FilesSource, sessionWorkspaceSearchQueryOptions } from "../hooks/useSessionWorkspaceFiles";
+import { type FilesSource, isWorkspaceNotFoundError, sessionWorkspaceSearchQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { markFileViewerPerformance } from "../lib/file-viewer-performance";
+import { Button } from "./ui/button";
 import { Skeleton } from "./ui/skeleton";
+import { cssEase, EASE_OUT, MOTION_S } from "@/lib/motion";
 
 type DirectoryState = { key:string; requested:string[]; open:Set<string> };
 
@@ -137,8 +139,8 @@ const TREE_UNSAFE_CSS = `
   }
 `;
 
-const EXPAND_SECONDS = 0.14;
-const EXPAND_EASE = "cubic-bezier(0.25, 0.46, 0.45, 0.94)";
+const EXPAND_SECONDS = MOTION_S.fast;
+const EXPAND_EASE = cssEase(EASE_OUT);
 const EXPAND_SLIDE_PX = 12;
 const EXPAND_WATCH_MS = 600;
 
@@ -391,10 +393,17 @@ function WorkspaceFileTree({
 	const isEmpty = data.length === 0 && !isPending && !activeError;
 
 	return (
-		<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5">
+		<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5" data-telemetry-zone="files.tree">
 			{isPending ? <FileTreeSkeleton /> : null}
 			{activeError ? (
-				<p className="p-3 text-xs text-error">{activeError.message || t("files.error.loadWorkspaceTree")}</p>
+				isWorkspaceNotFoundError(activeError) ? (
+					<div className="flex flex-col items-start gap-2 p-3 text-xs text-muted-foreground">
+						<p>{t("files.workspaceGone")}</p>
+						<Button onClick={() => void (normalizedFilter && !snapshot ? searchQuery : rootQuery).refetch()} size="sm" type="button" variant="secondary">
+							{t("files.retry")}
+						</Button>
+					</div>
+				) : <p className="p-3 text-xs text-error">{activeError.message || t("files.error.loadWorkspaceTree")}</p>
 			) : null}
 			{(rootQuery.data?.truncated || directoryQueries.some(query=>query.data?.truncated)) ? <p className="p-3 text-xs text-muted-foreground">{t("files.treeTruncated")}</p> : null}
    {isEmpty ? <p className="p-3 text-xs text-muted-foreground">{normalizedFilter ? t("files.explorer.noFilterMatches") : t("files.explorer.empty")}</p> : null}
@@ -688,14 +697,14 @@ function ChangedFileTree({
 
 	if (files.length === 0) {
 		return (
-			<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5">
+			<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5" data-telemetry-zone="files.tree">
 				<p className="p-3 text-xs text-muted-foreground">{filterText.trim() ? t("files.noFilterMatches") : t("files.explorer.empty")}</p>
 			</div>
 		);
 	}
 
 	return (
-		<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5" ref={hostRef}>
+		<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5" data-telemetry-zone="files.tree" ref={hostRef}>
 			<PierreFileTree
 			onPointerMove={prefetch}
 			onFocusCapture={prefetch}

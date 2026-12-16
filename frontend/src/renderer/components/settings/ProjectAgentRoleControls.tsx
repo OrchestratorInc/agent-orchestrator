@@ -10,6 +10,7 @@ import { cloudModelVerdict, listsLocalModelsForCloud } from "../../lib/cloud-mod
 import { cloudCatalogAsAgentCatalog, useCloudModelCatalog } from "../../hooks/useCloudModelCatalog";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { TaskModelSelection } from "../TaskModelControls";
+import type { AgentSwitchProps } from "../chat/AgentSwitchPicker";
 import { AgentModelCombobox } from "./AgentModelCombobox";
 import { EffortPicker } from "./EffortPicker";
 import { SettingsOptionMenu } from "./SettingsOptionMenu";
@@ -31,6 +32,7 @@ export function AgentModelField({
 	onModelChange,
 	onModeChange,
 	onEffortChange,
+	onEffortReset,
 	onValidityChange,
 	allowCustomFallback = false,
 	supportedEfforts,
@@ -39,6 +41,7 @@ export function AgentModelField({
 	independentMode = false,
 	cloudOrgId,
 	warningClassName,
+	agentSwitch,
 	pinCatalogDefaults = false,
 }: {
 	role: "worker" | "orchestrator" | "reviewer";
@@ -54,6 +57,8 @@ export function AgentModelField({
 	onModelChange: (value: string) => void;
 	onModeChange: (value: string) => void;
 	onEffortChange: (value: string) => void;
+	/** The task picker clearing an effort its model does not offer, apart from a person's pick. */
+	onEffortReset?: (value: string) => void;
 	onValidityChange: (valid: boolean) => void;
 	allowCustomFallback?: boolean;
 	/** Cloud accepts custom model IDs and validates effort at the harness boundary. */
@@ -65,6 +70,8 @@ export function AgentModelField({
 	independentMode?: boolean;
 	/** Where the warning sits in the caller's layout (a row gives it its own line). */
 	warningClassName?: string;
+	/** The task variant's agent, chosen in the same picker as its model and effort. */
+	agentSwitch?: AgentSwitchProps;
 	/**
 	 * A Cloud project's organization: the field then lists Cloud's models for
 	 * the account (the ones its sessions run), and this computer's only where
@@ -128,17 +135,18 @@ export function AgentModelField({
 		(query.isError ? (query.error instanceof Error ? query.error.message : t("settings.models.loadFailed")) : undefined);
 
 	if (variant === "task") {
-		return <>
+		return (
 			<TaskModelSelection id="automation-model" fetching={query.isFetching} agentId={agentId} agentLabel={agentId} projectId={projectId}
 				catalog={catalog ? { ...catalog, models: offeredModels } : undefined}
 				value={model} mode={mode} effort={effort}
 				disabled={agentId === "" || (query.isFetching && !catalog)}
-				onModelChange={onModelChange} onModeChange={onModeChange} onEffortChange={onEffortChange}
+				onModelChange={onModelChange} onModeChange={onModeChange} onEffortChange={onEffortChange} onEffortReset={onEffortReset}
 				onValidityChange={onValidityChange}
-				onRefresh={cloudSourced ? readCloudAgain : async () => { const refreshed = await refreshAgentModels(agentId, projectId, hostId); queryClient.setQueryData(agentModelsQueryKey(agentId, projectId, hostId), refreshed); }}
+				agentSwitch={agentSwitch ?? { projectId, hostId, agents: [], onPendingChange: () => {} }}
+				warning={warning}
+				onRetry={cloudGapWarning ? readCloudAgain : undefined}
 			/>
-			{warning ? <FieldWarning className={cn("text-xs", warningClassName)} warning={warning} onRetry={cloudGapWarning ? readCloudAgain : undefined} /> : null}
-		</>;
+		);
 	}
 
 	if (isMode) {
@@ -294,6 +302,25 @@ export function ProjectAutoReviewToggle({ checked, onCheckedChange, description 
 export function ProjectWorkersRequestReviewToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
 	const { t } = useTranslation();
 	return <ProjectToggleRow id="project-workers-request-review" label={t("settings.project.workersRequestReviewToggle")} description={t("settings.project.workersRequestReviewDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
+}
+
+/** Where this project's sessions start: the default browser profile or a temporary browser. */
+export function ProjectBrowserStartSelect({ temporary, onChange }: { temporary: boolean; onChange: (temporary: boolean) => void }) {
+	const { t } = useTranslation();
+	const label = t("settings.project.browserStartLabel");
+	return (
+		<SettingsRow label={label} description={t("settings.project.browserStartDescription")}>
+			<SettingsOptionMenu
+				aria-label={label}
+				value={temporary ? "temporary" : "default"}
+				options={[
+					{ value: "default", label: t("settings.project.browserStartDefault") },
+					{ value: "temporary", label: t("settings.project.browserStartTemporary") },
+				]}
+				onChange={(value) => onChange(value === "temporary")}
+			/>
+		</SettingsRow>
+	);
 }
 
 export function ProjectCoAuthorCommitsToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {

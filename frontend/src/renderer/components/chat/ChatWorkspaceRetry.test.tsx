@@ -70,7 +70,7 @@ describe("ChatWorkspace retry", () => {
 		{ autoResume: true, action: "Cancel auto-resume" },
 	])("keeps $action available when pagination omits the prompt", async ({ autoResume, action }) => {
 		const snapshot = limitedSnapshot(autoResume);
-		snapshot.turns[0]!.usageLimit!.resetsAt = new Date(Date.now() - 1_000).toISOString();
+		snapshot.turns[0]!.usageLimit!.resetsAt = autoResume ? new Date(Date.now() - 1_000).toISOString() : undefined;
 		snapshot.items = snapshot.items.filter((item) => item.kind !== "message" || item.role !== "user");
 		snapshot.hasMoreBefore = true;
 		snapshot.oldestSequence = 2;
@@ -101,18 +101,40 @@ describe("ChatWorkspace retry", () => {
 		expect(setAutoResume).toHaveBeenCalledWith("turn-1", true);
 	});
 
-	it("resumes a limited turn an event started once the reset has passed", async () => {
+	it("resumes a limited turn an event started when the reset is unknown", async () => {
 		const snapshot = limitedEventSnapshot();
-		snapshot.turns[0]!.usageLimit!.resetsAt = new Date(Date.now() - 1_000).toISOString();
+		snapshot.turns[0]!.usageLimit!.resetsAt = undefined;
 		const retry = vi.fn();
 		render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry }} />);
 		await userEvent.click(screen.getByRole("button", { name: "Resume" }));
 		expect(retry).toHaveBeenCalledWith("turn-1");
 	});
 
+	it("resumes on the agent picked in the composer instead of replaying on the limited one", async () => {
+		const snapshot = limitedEventSnapshot();
+		snapshot.turns[0]!.usageLimit!.resetsAt = undefined;
+		const retry = vi.fn();
+		const resumeOnPick = vi.fn();
+		render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry, resumeOnPick }} />);
+		await userEvent.click(screen.getByRole("button", { name: "Resume" }));
+		expect(resumeOnPick).toHaveBeenCalledWith("turn-1");
+		expect(retry).not.toHaveBeenCalled();
+	});
+
+	it("lets Resume on a picked agent go ahead behind a queued message, which a plain retry cannot", () => {
+		const snapshot = limitedSnapshot();
+		snapshot.turns[0]!.usageLimit!.resetsAt = undefined;
+		snapshot.turns.push({ id: "queued", state: "queued", requestedAt: new Date().toISOString() });
+		const { unmount } = render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn() }} />);
+		expect(screen.getByRole("button", { name: "Resume" })).toBeDisabled();
+		unmount();
+		render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn(), resumeOnPick: vi.fn() }} />);
+		expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
+	});
+
 	it("offers nothing on an event's limited turn once a newer turn ran", () => {
 		const snapshot = limitedEventSnapshot();
-		snapshot.turns[0]!.usageLimit!.resetsAt = new Date(Date.now() - 1_000).toISOString();
+		snapshot.turns[0]!.usageLimit!.resetsAt = undefined;
 		snapshot.turns.push({ id: "later", state: "completed", requestedAt: new Date().toISOString(), completedAt: new Date().toISOString() });
 		render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn(), setAutoResume: vi.fn() }} />);
 		expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
@@ -122,7 +144,7 @@ describe("ChatWorkspace retry", () => {
 	it("does not offer usage-limit recovery without a durable human or event prompt", () => {
 		const snapshot = limitedSnapshot();
 		snapshot.turns[0]!.hasHumanPrompt = false;
-		snapshot.turns[0]!.usageLimit!.resetsAt = new Date(Date.now() - 1_000).toISOString();
+		snapshot.turns[0]!.usageLimit!.resetsAt = undefined;
 		snapshot.items = snapshot.items.map((item): ConversationItem => item.kind === "message" && item.role === "user"
 			? { ...item, origin: "automation" } : item);
 		render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn(), setAutoResume: vi.fn() }} />);
@@ -134,7 +156,7 @@ describe("ChatWorkspace retry", () => {
 
 	it("keeps an earlier limited turn resumable when pagination omits its prompt", async () => {
 		const snapshot = limitedSnapshot();
-		snapshot.turns[0]!.usageLimit!.resetsAt = new Date(Date.now() - 1_000).toISOString();
+		snapshot.turns[0]!.usageLimit!.resetsAt = undefined;
 		snapshot.items = snapshot.items.filter((item) => item.kind !== "message" || item.role !== "user");
 		snapshot.hasMoreBefore = true;
 		snapshot.oldestSequence = 2;
@@ -167,9 +189,17 @@ describe("ChatWorkspace retry", () => {
 		expect(setAutoResume).toHaveBeenCalledWith("turn-1", false);
 	});
 
-	it("resumes the original prompt when the reset has passed", async () => {
+	it("leaves a chat whose limit has reset to its composer", () => {
 		const snapshot = limitedSnapshot();
 		snapshot.turns[0]!.usageLimit!.resetsAt = new Date(Date.now() - 1_000).toISOString();
+		render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn(), setAutoResume: vi.fn() }} />);
+		expect(screen.queryByTestId("usage-limit-notice")).toBeNull();
+		expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+	});
+
+	it("resumes the original prompt when the reset is unknown", async () => {
+		const snapshot = limitedSnapshot();
+		snapshot.turns[0]!.usageLimit!.resetsAt = undefined;
 		const retry = vi.fn();
 		render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry, error: "The previous resume request failed", turnId: "turn-1" }} />);
 		expect(screen.getByRole("alert")).toHaveTextContent("The previous resume request failed");
@@ -178,10 +208,10 @@ describe("ChatWorkspace retry", () => {
 	});
 
 	it.each([
-		{ resetInMs: -1_000, ready: true },
-		{ resetInMs: 60_000, ready: false },
-		{ resetInMs: undefined, ready: true },
-	])("preserves older limited-prompt recovery and refusal after later work: %j", async ({ resetInMs, ready }) => {
+		{ resetInMs: -1_000, resumable: false },
+		{ resetInMs: 60_000, resumable: false },
+		{ resetInMs: undefined, resumable: true },
+	])("preserves older limited-prompt recovery and refusal after later work: %j", async ({ resetInMs, resumable }) => {
 		const snapshot = limitedSnapshot();
 		snapshot.turns[0]!.usageLimit!.resetsAt = resetInMs === undefined ? undefined : new Date(Date.now() + resetInMs).toISOString();
 		snapshot.turns.push({ id: "later", state: "completed", requestedAt: new Date().toISOString(), completedAt: new Date().toISOString() });
@@ -191,7 +221,7 @@ describe("ChatWorkspace retry", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("Could not retry the earlier prompt");
 		expect(screen.queryByRole("button", { name: "Auto-resume at reset" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "Cancel auto-resume" })).toBeNull();
-		if (ready) {
+		if (resumable) {
 			await userEvent.click(screen.getByRole("button", { name: "Resume" }));
 			expect(retry).toHaveBeenCalledWith("turn-1");
 		} else {
@@ -276,6 +306,27 @@ describe("ChatWorkspace retry", () => {
 			expect(retry).not.toHaveBeenCalled();
 			act(() => vi.advanceTimersByTime(1_000));
 			return Promise.resolve().then(() => expect(retry).toHaveBeenCalledTimes(1));
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("stops checking once the notice is hidden", () => {
+		vi.useFakeTimers();
+		try {
+			const retry = vi.fn();
+			const props = {
+				snapshot: { ...chatFixture, harness: "claude-code", controller: { state: "stopped" as const } },
+				onResumeAgent: retry,
+				resumeError: "this is open elsewhere; close it there to continue here",
+				resumeOpenElsewhere: true,
+			};
+			const { rerender } = render(<ChatWorkspace {...props} />);
+			act(() => vi.advanceTimersByTime(10_000));
+			// Archived mid-wait: only sending restores it, never the timer.
+			rerender(<ChatWorkspace {...props} savedCopy />);
+			act(() => vi.advanceTimersByTime(60_000));
+			return Promise.resolve().then(() => expect(retry).not.toHaveBeenCalled());
 		} finally {
 			vi.useRealTimers();
 		}
@@ -367,7 +418,13 @@ describe("ChatWorkspace retry", () => {
 
 		render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn() }} />);
 
-		expect(screen.getByRole("button", { name: "Retry this turn" })).toBeDisabled();
+		// aria-disabled, so it still takes focus and its "Wait for the current turn" tooltip can show.
+		const retry = screen.getByRole("button", { name: "Retry this turn" });
+		expect(retry).toHaveAttribute("aria-disabled", "true");
+		retry.focus();
+		expect(retry).toHaveFocus();
+		// A blocked click sends no retry, so telemetry doesn't count one.
+		expect(retry).not.toHaveAttribute("data-telemetry-id");
 	});
 
 	it("shows a retry refusal next to the affected turn", () => {
@@ -388,16 +445,20 @@ describe("ChatWorkspace retry", () => {
 	});
 
 	it("shows and disables the pending retry on the affected turn", () => {
+		const onRetry = vi.fn();
 		render(
 			<ChatWorkspace
 				snapshot={failedSnapshot()}
-				retryControl={{ retry: vi.fn(), pending: true, turnId: "turn-1" }}
+				retryControl={{ retry: onRetry, pending: true, turnId: "turn-1" }}
 			/>,
 		);
 
-		const retry = screen.getByRole("button", { name: "Retry this turn" });
-		expect(retry).toBeDisabled();
-		expect(retry).toHaveTextContent("Retrying…");
+		// The label itself says so while it runs, and a second press does nothing.
+		const retry = screen.getByRole("button", { name: "Retrying…" });
+		expect(retry).toHaveAttribute("aria-disabled", "true");
+		expect(retry).not.toHaveAttribute("data-telemetry-id");
+		retry.click();
+		expect(onRetry).not.toHaveBeenCalled();
 	});
 
 	/** turn-1 as an event started it: a review comment relayed by Orchestrator. */

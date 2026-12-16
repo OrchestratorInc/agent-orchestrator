@@ -9,6 +9,8 @@ export const SURFACES = [
 	"project",
 	"compose",
 	"spawn",
+	// The Share to sheet a system share opens.
+	"share_to",
 	"prs",
 	"notifications",
 	// The session route, before its screen knows whether it is a chat or a terminal.
@@ -35,7 +37,11 @@ export const SURFACES = [
 	"device",
 	"shell",
 	"cloud_terminal",
+	"cloud_browser",
 	"cloud_new_project",
+	"cloud_share",
+	"cloud_share_session",
+	"cloud_new_team",
 	"cloud_plan",
 	"conversation_usage",
 	"model_picker",
@@ -47,8 +53,11 @@ export const SURFACES = [
 	"connect",
 	"settings",
 	"settings_theme",
+	"settings_experimental",
 	"settings_machine",
 	"settings_cloud",
+	// A link to a route the app does not have, or expo-router's sitemap.
+	"not_found",
 	"other",
 ] as const;
 
@@ -61,6 +70,7 @@ const ROUTES: Record<string, Surface> = {
 	compose: "compose",
 	"project/[id]": "project",
 	spawn: "spawn",
+	share: "share_to",
 	prs: "prs",
 	notifications: "notifications",
 	"session/[id]": "session",
@@ -77,6 +87,7 @@ const ROUTES: Record<string, Surface> = {
 	"artifacts/[sessionId]": "artifacts",
 	"artifact/[sessionId]": "artifact",
 	"artifact-version/[sessionId]": "artifact",
+	"artifact-share/[sessionId]": "artifact",
 	"shared-artifact": "artifact",
 	"sheets/artifact-history": "artifact_history",
 	render: "render",
@@ -85,7 +96,11 @@ const ROUTES: Record<string, Surface> = {
 	"device/[id]": "device",
 	"shell/[handleId]": "shell",
 	"cloud/terminal": "cloud_terminal",
+	"cloud/browser": "cloud_browser",
 	"cloud/new-project": "cloud_new_project",
+	"cloud/share": "cloud_share",
+	"cloud/share-session": "cloud_share_session",
+	"cloud/new-team": "cloud_new_team",
 	"sheets/cloud-plan": "cloud_plan",
 	"sheets/conversation-usage": "conversation_usage",
 	"sheets/model": "model_picker",
@@ -97,10 +112,13 @@ const ROUTES: Record<string, Surface> = {
 	connect: "connect",
 	settings: "settings",
 	"settings/theme": "settings_theme",
+	"settings/experimental": "settings_experimental",
 	"settings/machine/[id]": "settings_machine",
 	"settings/machine/[id]/edit": "settings_machine",
 	"settings/cloud": "settings_cloud",
 	"settings/cloud/agent/[agent]": "settings_cloud",
+	"+not-found": "not_found",
+	_sitemap: "not_found",
 };
 
 /** The route key for expo-router's segments: groups like `(tabs)` and `index` dropped. */

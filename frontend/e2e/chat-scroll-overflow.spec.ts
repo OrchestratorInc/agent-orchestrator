@@ -151,6 +151,8 @@ test("chat keeps the latest prompt still while either sidebar animates @P0", asy
 	}
 });
 
+// Scrolled up, the line by the composer is the one being read: a reflow keeps
+// the turn at the bottom of the view still by its bottom edge.
 test("chat keeps an older turn still while either sidebar animates @P0", async ({ page }) => {
 	await page.emulateMedia({ reducedMotion: "no-preference" });
 	await page.waitForTimeout(1500);
@@ -159,20 +161,21 @@ test("chat keeps an older turn still while either sidebar animates @P0", async (
 	for (const name of ["Open inspector panel", "Collapse sidebar", "Expand sidebar", "Close inspector panel"]) {
 		const samples = await page.getByRole("button", { name, exact: true }).last().evaluate(async (button) => {
 			const log = document.querySelector<HTMLElement>('[role="log"]')!;
-			const top = log.getBoundingClientRect().top;
-			const prompt = [...log.querySelectorAll<HTMLElement>('[data-chat-turn]')].find((row) => row.getBoundingClientRect().top <= top && row.getBoundingClientRect().bottom > top)!;
-			const samples = [[0, log.clientWidth, log.scrollTop, log.scrollHeight, prompt.getBoundingClientRect().top]];
+			const bottom = log.getBoundingClientRect().bottom;
+			// The turn holding the bottom edge, or the one just above it when the edge falls in a gap.
+			const turn = [...log.querySelectorAll<HTMLElement>('[data-chat-turn]')].filter((row) => row.getBoundingClientRect().top < bottom).at(-1)!;
+			const samples = [[0, log.clientWidth, log.scrollTop, log.scrollHeight, turn.getBoundingClientRect().bottom]];
 			const start = performance.now();
 			button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 			while (performance.now() - start < 1000) {
 				await new Promise(requestAnimationFrame);
 				await new Promise((resolve) => setTimeout(resolve, 0));
-				samples.push([performance.now() - start, log.clientWidth, log.scrollTop, log.scrollHeight, prompt.getBoundingClientRect().top]);
+				samples.push([performance.now() - start, log.clientWidth, log.scrollTop, log.scrollHeight, turn.getBoundingClientRect().bottom]);
 			}
 			return samples;
 		});
 		expect(new Set(samples.map((sample) => sample[1])).size).toBeGreaterThan(1);
-		const tops = samples.map((sample) => sample[4]!);
-		expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(2);
+		const bottoms = samples.map((sample) => sample[4]!);
+		expect(Math.max(...bottoms) - Math.min(...bottoms)).toBeLessThan(2);
 	}
 });

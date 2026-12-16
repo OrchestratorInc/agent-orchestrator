@@ -14,7 +14,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -23,6 +22,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -190,7 +191,7 @@ func Plan(ctx context.Context, workspace, ref string) (Restore, error) {
 	if err != nil {
 		var exit *commandError
 		if errors.As(err, &exit) && exit.code == 1 {
-			return Restore{}, fmt.Errorf("%w: %s", ErrNotFound, ref)
+			return Restore{}, errors.Errorf("%w: %s", ErrNotFound, ref)
 		}
 		return Restore{}, err
 	}
@@ -205,14 +206,14 @@ func Plan(ctx context.Context, workspace, ref string) (Restore, error) {
 	}
 	commitsSince, err := strconv.Atoi(count)
 	if err != nil {
-		return Restore{}, fmt.Errorf("count commits since snapshot: %w", err)
+		return Restore{}, errors.Errorf("count commits since snapshot: %w", err)
 	}
 	nested, err := ignoredRepository(ctx, top)
 	if err != nil {
 		return Restore{}, err
 	}
 	if nested != "" {
-		return Restore{}, fmt.Errorf("%w: %s", ErrNestedRepository, nested)
+		return Restore{}, errors.Errorf("%w: %s", ErrNestedRepository, nested)
 	}
 	if err := checkUntracked(ctx, top); err != nil {
 		return Restore{}, err
@@ -241,7 +242,7 @@ func Plan(ctx context.Context, workspace, ref string) (Restore, error) {
 			return Restore{}, err
 		}
 		if nested != "" {
-			return Restore{}, fmt.Errorf("%w: %s", ErrNestedRepository, nested)
+			return Restore{}, errors.Errorf("%w: %s", ErrNestedRepository, nested)
 		}
 	}
 	staged, err := diff(ctx, top, current.index, target.index)
@@ -393,7 +394,7 @@ func (r Restore) write(ctx context.Context, to state, write, remove []string) er
 	if len(write) > 0 {
 		dir, err := os.MkdirTemp("", "ao-file-snapshot-*")
 		if err != nil {
-			return fmt.Errorf("create temporary index directory: %w", err)
+			return errors.Errorf("create temporary index directory: %w", err)
 		}
 		defer func() { _ = os.RemoveAll(dir) }()
 		env := []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index")}
@@ -429,7 +430,7 @@ func capture(ctx context.Context, top string, ignored []string) (state, error) {
 	}
 	dir, err := os.MkdirTemp("", "ao-file-snapshot-*")
 	if err != nil {
-		return state{}, fmt.Errorf("create temporary index directory: %w", err)
+		return state{}, errors.Errorf("create temporary index directory: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	index := filepath.Join(dir, "index")
@@ -487,26 +488,26 @@ func clearAssumeUnchanged(ctx context.Context, top string, env []string) error {
 func copyIndex(from, to string) error {
 	info, err := os.Stat(from)
 	if err != nil {
-		return fmt.Errorf("read index: %w", err)
+		return errors.Errorf("read index: %w", err)
 	}
 	source, err := os.Open(from)
 	if err != nil {
-		return fmt.Errorf("read index: %w", err)
+		return errors.Errorf("read index: %w", err)
 	}
 	defer func() { _ = source.Close() }()
 	target, err := os.Create(to)
 	if err != nil {
-		return fmt.Errorf("copy index: %w", err)
+		return errors.Errorf("copy index: %w", err)
 	}
 	if _, err := io.Copy(target, source); err != nil {
 		_ = target.Close()
-		return fmt.Errorf("copy index: %w", err)
+		return errors.Errorf("copy index: %w", err)
 	}
 	if err := target.Close(); err != nil {
-		return fmt.Errorf("copy index: %w", err)
+		return errors.Errorf("copy index: %w", err)
 	}
 	if err := os.Chtimes(to, info.ModTime(), info.ModTime()); err != nil {
-		return fmt.Errorf("copy index: %w", err)
+		return errors.Errorf("copy index: %w", err)
 	}
 	return nil
 }
@@ -589,18 +590,18 @@ func checkUntracked(ctx context.Context, top string) error {
 		}
 		files++
 		if files > maxUntrackedFiles {
-			return fmt.Errorf("%w: more than %d untracked files", ErrTooLarge, maxUntrackedFiles)
+			return errors.Errorf("%w: more than %d untracked files", ErrTooLarge, maxUntrackedFiles)
 		}
 		info, err := os.Lstat(filepath.Join(top, filepath.FromSlash(path)))
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		if info.Size() > maxUntrackedFileBytes {
-			return fmt.Errorf("%w: %s is larger than %d MiB", ErrTooLarge, path, maxUntrackedFileBytes>>20)
+			return errors.Errorf("%w: %s is larger than %d MiB", ErrTooLarge, path, maxUntrackedFileBytes>>20)
 		}
 		total += info.Size()
 		if total > maxUntrackedBytes {
-			return fmt.Errorf("%w: untracked files total more than %d MiB", ErrTooLarge, maxUntrackedBytes>>20)
+			return errors.Errorf("%w: untracked files total more than %d MiB", ErrTooLarge, maxUntrackedBytes>>20)
 		}
 	}
 	return nil
@@ -618,7 +619,7 @@ func diff(ctx context.Context, top, from, to string) ([]Change, error) {
 		// ":<old mode> <new mode> <old id> <new id> <status>", then the path.
 		meta := strings.Fields(strings.TrimPrefix(fields[i], ":"))
 		if len(meta) != 5 {
-			return nil, fmt.Errorf("parse git diff-tree output %q", fields[i])
+			return nil, errors.Errorf("parse git diff-tree output %q", fields[i])
 		}
 		kind := ChangeReverted
 		switch meta[4] {
@@ -638,7 +639,7 @@ func diff(ctx context.Context, top, from, to string) ([]Change, error) {
 func removeFile(top, path string) error {
 	full := filepath.Join(top, filepath.FromSlash(path))
 	if err := os.Remove(full); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove %s: %w", path, err)
+		return errors.Errorf("remove %s: %w", path, err)
 	}
 	dir := filepath.Dir(full)
 	for dir != top && strings.HasPrefix(dir, top) && os.Remove(dir) == nil {
@@ -664,19 +665,19 @@ func toplevel(ctx context.Context, workspace string) (string, error) {
 	}
 	top, err := git(ctx, workspace, nil, nil, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrNotRepository, err)
+		return "", errors.Errorf("%w: %w", ErrNotRepository, err)
 	}
 	top = filepath.Clean(top)
 	topInfo, err := os.Stat(top)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrNotRepository, err)
+		return "", errors.Errorf("%w: %w", ErrNotRepository, err)
 	}
 	workspaceInfo, err := os.Stat(workspace)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrNotRepository, err)
+		return "", errors.Errorf("%w: %w", ErrNotRepository, err)
 	}
 	if !os.SameFile(topInfo, workspaceInfo) {
-		return "", fmt.Errorf("%w: %s is inside the repository at %s", ErrNotRepository, workspace, top)
+		return "", errors.Errorf("%w: %s is inside the repository at %s", ErrNotRepository, workspace, top)
 	}
 	return top, nil
 }

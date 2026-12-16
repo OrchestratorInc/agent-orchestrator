@@ -114,6 +114,40 @@ func TestPollRespawnsIssueAfterTerminatedSession(t *testing.T) {
 	}
 }
 
+type movedFakeStore struct {
+	*fakeStore
+	moved map[domain.SessionID]bool
+}
+
+func (s movedFakeStore) ListMovedSessionIDs(context.Context) (map[domain.SessionID]bool, error) {
+	return s.moved, nil
+}
+
+func TestPollKeepsIssueOfSessionMovedToAnotherMachine(t *testing.T) {
+	store := movedFakeStore{fakeStore: &fakeStore{
+		projects: []domain.ProjectRecord{{
+			ID:            "demo",
+			RepoOriginURL: "https://github.com/acme/demo.git",
+			Config:        domain.ProjectConfig{TrackerIntake: domain.TrackerIntakeConfig{Enabled: true, Assignee: "alice"}},
+		}},
+		sessions: []domain.SessionRecord{{ID: "demo-1", ProjectID: "demo", IssueID: "github:acme/demo#12", IsTerminated: true}},
+	}, moved: map[domain.SessionID]bool{"demo-1": true}}
+	tracker := &fakeTracker{issues: []domain.Issue{{
+		ID:        domain.TrackerID{Provider: domain.TrackerProviderGitHub, Native: "acme/demo#12"},
+		Title:     "Moved session keeps its issue",
+		State:     domain.IssueOpen,
+		Assignees: []string{"alice"},
+	}}}
+	spawner := &fakeSpawner{}
+
+	if err := New(singleResolver(tracker), store, spawner, Config{Logger: discardLogger()}).Poll(context.Background()); err != nil {
+		t.Fatalf("Poll() error = %v", err)
+	}
+	if len(spawner.calls) != 0 {
+		t.Fatalf("spawn calls = %+v, want none: the issue continues on another machine", spawner.calls)
+	}
+}
+
 func TestSeenIssueIDsExcludesTerminatedSessions(t *testing.T) {
 	sessions := []domain.SessionRecord{
 		{ID: "demo-1", IssueID: "github:acme/demo#12", IsTerminated: true},
@@ -277,6 +311,40 @@ func TestPollAppliesLocalEligibilityFilter(t *testing.T) {
 	}
 	if len(spawner.calls) != 1 || spawner.calls[0].IssueID != "github:acme/demo#3" {
 		t.Fatalf("spawn calls = %+v, want only eligible issue #3", spawner.calls)
+	}
+}
+
+func TestPollTakesOnlyLabelledIssuesAndPicksUpLateLabel(t *testing.T) {
+	store := &fakeStore{projects: []domain.ProjectRecord{{
+		ID:            "demo",
+		RepoOriginURL: "https://github.com/acme/demo.git",
+		Config:        domain.ProjectConfig{TrackerIntake: domain.TrackerIntakeConfig{Enabled: true, Assignee: "*", Label: "self-merge-candidate"}},
+	}}}
+	tracker := &fakeTracker{issues: []domain.Issue{
+		{ID: domain.TrackerID{Provider: domain.TrackerProviderGitHub, Native: "acme/demo#1"}, Title: "labelled", State: domain.IssueOpen, Labels: []string{"bug", "self-merge-candidate"}, Assignees: []string{"alice"}},
+		{ID: domain.TrackerID{Provider: domain.TrackerProviderGitHub, Native: "acme/demo#2"}, Title: "not labelled", State: domain.IssueOpen, Labels: []string{"bug"}, Assignees: []string{"alice"}},
+		{ID: domain.TrackerID{Provider: domain.TrackerProviderGitHub, Native: "acme/demo#3"}, Title: "labelled, unassigned", State: domain.IssueOpen, Labels: []string{"self-merge-candidate"}},
+	}}
+	spawner := &fakeSpawner{}
+	obs := New(singleResolver(tracker), store, spawner, Config{Logger: discardLogger()})
+
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatalf("Poll() error = %v", err)
+	}
+	if got := tracker.filters[0].Labels; len(got) != 1 || got[0] != "self-merge-candidate" {
+		t.Fatalf("list labels = %v, want [self-merge-candidate]", got)
+	}
+	if len(spawner.calls) != 1 || spawner.calls[0].IssueID != "github:acme/demo#1" {
+		t.Fatalf("spawn calls = %+v, want only labelled issue #1", spawner.calls)
+	}
+
+	store.sessions = []domain.SessionRecord{{ID: "demo-1", ProjectID: "demo", IssueID: "github:acme/demo#1"}}
+	tracker.issues[1].Labels = append(tracker.issues[1].Labels, "Self-Merge-Candidate")
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatalf("second Poll() error = %v", err)
+	}
+	if len(spawner.calls) != 2 || spawner.calls[1].IssueID != "github:acme/demo#2" {
+		t.Fatalf("spawn calls = %+v, want issue #2 after it gained the label", spawner.calls)
 	}
 }
 
@@ -675,6 +743,15 @@ func TestCanonicalIssueIDGitLabHostDisambiguates(t *testing.T) {
 	internal := CanonicalIssueID(domain.TrackerID{Provider: domain.TrackerProviderGitLab, Native: "group/repo#7", Host: "gitlab.internal"})
 	if dotCom == internal {
 		t.Fatalf("gitlab.com and self-managed with same native produced identical IssueID %q", dotCom)
+	}
+}
+
+// A chat runs a skill that a message starts with, so an issue someone else wrote
+// must never be what an intake prompt starts with.
+func TestBuildIssuePromptNeverStartsWithTheIssue(t *testing.T) {
+	prompt := BuildIssuePrompt(domain.Issue{Title: "/deploy", Body: "/deploy"})
+	if !strings.HasPrefix(prompt, "Work on tracker issue") {
+		t.Fatalf("prompt = %q", prompt)
 	}
 }
 

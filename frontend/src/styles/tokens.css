@@ -19,39 +19,39 @@
 	/* ── Color scheme hint for native form controls / scrollbars ── */
 	color-scheme: dark;
 
-	/* Near-neutral graphite palette: the default app surfaces use only a trace of blue-gray. */
-	--background: oklch(0.210 0.002 250);
-	--foreground: oklch(0.970 0.002 250);
-	--card: oklch(0.250 0.002 250);
-	--card-foreground: oklch(0.970 0.002 250);
-	--popover: oklch(0.300 0.002 250);
-	--popover-foreground: oklch(0.970 0.002 250);
-	--primary: oklch(0.900 0.002 250);
-	--primary-foreground: oklch(0.210 0.002 250);
-	--secondary: oklch(0.295 0.002 250);
-	--secondary-foreground: oklch(0.970 0.002 250);
-	--muted: oklch(0.295 0.002 250);
-	--muted-foreground: oklch(0.720 0.002 250);
-	--accent: oklch(0.295 0.002 250);
-	--accent-foreground: oklch(0.970 0.002 250);
+	/* Near-neutral graphite with a trace of warmth: the default app surfaces lean warm only slightly. */
+	--background: oklch(0.222 0.002 75);
+	--foreground: oklch(0.970 0.002 85);
+	--card: oklch(0.260 0.002 75);
+	--card-foreground: oklch(0.970 0.002 85);
+	--popover: oklch(0.308 0.002 75);
+	--popover-foreground: oklch(0.970 0.002 85);
+	--primary: oklch(0.905 0.002 85);
+	--primary-foreground: oklch(0.222 0.002 75);
+	--secondary: oklch(0.303 0.002 75);
+	--secondary-foreground: oklch(0.970 0.002 85);
+	--muted: oklch(0.303 0.002 75);
+	--muted-foreground: oklch(0.730 0.003 80);
+	--accent: oklch(0.303 0.002 75);
+	--accent-foreground: oklch(0.970 0.002 85);
 	--destructive: #fb4934; /* Shared Gruvbox red across palettes. */
 	/* Hairlines separate, they do not decorate: below the shadcn dark default of
 	 * 10% so column rules and card edges recede behind content. */
 	--border: oklch(1 0 0 / 7%);
 	--input: oklch(1 0 0 / 4%);
-	--ring: oklch(0.620 0.002 250);
+	--ring: oklch(0.620 0.002 75);
 	--chart-1: oklch(0.84 0 0);
 	--chart-2: oklch(0.6 0 0);
 	--chart-3: oklch(0.48 0 0);
 	--chart-4: oklch(0.4 0 0);
 	--chart-5: oklch(0.29 0 0);
 	--radius: 0.625rem;
-	--sidebar: oklch(0.180 0.002 250);
-	--sidebar-foreground: oklch(0.970 0.002 250);
-	--sidebar-primary: oklch(0.900 0.002 250);
-	--sidebar-primary-foreground: oklch(0.210 0.002 250);
-	--sidebar-accent: oklch(0.295 0.002 250);
-	--sidebar-accent-foreground: oklch(0.970 0.002 250);
+	--sidebar: oklch(0.192 0.002 75);
+	--sidebar-foreground: oklch(0.970 0.002 85);
+	--sidebar-primary: oklch(0.905 0.002 85);
+	--sidebar-primary-foreground: oklch(0.222 0.002 75);
+	--sidebar-accent: oklch(0.303 0.002 75);
+	--sidebar-accent-foreground: oklch(0.970 0.002 85);
 	--sidebar-border: var(--border);
 	--sidebar-ring: oklch(0.62 0 0);
 
@@ -76,7 +76,9 @@
 	/* Text */
 	--color-text-primary: var(--foreground);
 	--color-text-muted: var(--muted-foreground);
-	--color-text-passive: var(--chart-3);
+	/* The quietest text tier still has to be read: 4.5:1 on the canvas, and
+	   clearly below muted (7:1). It is not tied to a chart colour. */
+	--color-text-passive: oklch(0.62 0.003 80);
 	--color-brand-logo: #338ad3;
 	--color-brand-logo-bright: #66a4de;
 	--color-brand-logo-foreground: #ffffff;
@@ -124,15 +126,33 @@
 	--color-status-in-review: #f59e0b;
 	--color-status-ready: #4ade80;
 	--color-status-merged: #c084fc;
+	/* GitHub's own dark status colours, for PR checks and reviews, so they read as they do on GitHub. */
+	--color-github-success: #3fb950;
+	--color-github-danger: #f85149;
+	--color-github-attention: #d29922;
+	--color-github-muted: #9198a1;
 	--color-status-idle: var(--muted-foreground);
 	--color-status-exited: var(--destructive);
 	--color-status-terminated: var(--chart-3);
 	--color-status-terminated-foreground: var(--chart-3);
 	--color-status-unknown: var(--chart-4);
 
+	/*
+	 * Comments on a shared Cloud session: a commented passage's tint, the
+	 * stronger tint while its thread is open, and a quote's edge in the comment
+	 * pane. Checked against --background with --foreground text: tint 1.45:1 and
+	 * text 11.2:1, strong 2.29:1 and text 7.1:1, edge 4.9:1.
+	 */
+	--color-comment-highlight: rgb(250 204 21 / 0.16);
+	--color-comment-highlight-strong: rgb(250 204 21 / 0.32);
+	--color-comment-quote-edge: rgb(250 204 21 / 0.6);
+
 	/* Compatibility roles used by non-session surfaces. */
 	--color-working: var(--color-status-working);
 	--color-warning: var(--color-status-needs-you);
+	/* Amber for "close to a limit": warning reads red in the dark theme. Fill with --caution-foreground text. */
+	--caution: #f59e0b;
+	--caution-foreground: #1a1204;
 	--color-success: var(--color-status-ready);
 	--color-success-bright: var(--chart-1);
 	--color-danger: var(--destructive);
@@ -141,9 +161,21 @@
 	--agent-tone-lightness: 0.65;
 	--agent-tone-chroma: 0.15;
 
+	/* Account badge palette: the agent-tone lightness and chroma with a fixed hue, so each
+	   color holds >= 4.5:1 against the fixed dark badge foreground in both themes. */
+	--account-color-red: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 25);
+	--account-color-orange: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 55);
+	--account-color-amber: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 85);
+	--account-color-green: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 145);
+	--account-color-teal: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 185);
+	--account-color-blue: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 250);
+	--account-color-violet: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 295);
+	--account-color-pink: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 350);
+	--account-badge-foreground: oklch(0.12 0.02 270);
+
 	/* Interactive overlays */
-	--color-interactive-hover: color-mix(in oklch, var(--foreground) 4%, transparent);
-	--color-interactive-active: color-mix(in oklch, var(--foreground) 7%, transparent);
+	--color-interactive-hover: color-mix(in oklch, var(--foreground) 7%, transparent);
+	--color-interactive-active: color-mix(in oklch, var(--foreground) 11%, transparent);
 	--color-overlay-subtle: color-mix(in oklch, var(--foreground) 1.8%, transparent);
 	--color-overlay-faint: color-mix(in oklch, var(--foreground) 2%, transparent);
 	--color-scrollbar: color-mix(in oklch, var(--foreground) 12%, transparent);
@@ -162,21 +194,23 @@
 		"FiraCode Nerd Font Mono", "FiraCode Nerd Font", "MesloLGS NF", ui-monospace, SFMono-Regular, Menlo, Monaco,
 		Consolas, "Liberation Mono", "Courier New", monospace;
 
-	/* Scale — dense UI chrome uses half-steps between base sizes */
-	--font-size-2xs: 10.5px; /* uppercase meta, board footers */
-	--font-size-xs: 10px; /* micro labels, tight pills */
-	--font-size-nano: 8px; /* smallest chrome text — sidebar search label */
-	--font-size-caption: 11px; /* badges, kanban labels */
-	--font-size-sm-md: 11.5px; /* inspector tabs, status pills */
-	--font-size-sm: 12px; /* secondary chrome / Tailwind text-xs */
-	--font-size-md-sm: 12.5px; /* kv rows, PR summaries */
-	--font-size-base: 13px; /* dense controls (board buttons) */
+	/* Scale. Chrome text is one of four sizes, 1px apart: 11, 12, 13, 14.
+	   Titles are 16, 18 and 22. There are no half-steps and nothing a person
+	   reads is below 11px. See DESIGN.md "Type scale". */
+	--font-size-caption: 11px; /* the smallest label: badges, counts, timestamps, shortcuts */
+	--font-size-sm: 12px; /* secondary chrome and metadata / Tailwind text-xs */
+	--font-size-base: 13px; /* controls: buttons, rows, tabs, menus */
+	--font-size-md: 14px; /* body and chat prose / Tailwind text-sm */
+	--font-size-subtitle: 16px; /* dialog and section titles */
 	--font-size-brand: 16px; /* titlebar / board project name */
-	--font-size-md: 14px; /* body / Tailwind text-sm */
-	--font-size-subtitle: 15px; /* dialog titles, stat values */
-	--font-size-heading-sm: 17px; /* empty-state headings */
-	--font-size-heading: 21px; /* dashboard subhead */
+	--font-size-heading-sm: 18px; /* empty-state headings */
+	--font-size-dialog-title: 18px; /* import and first-run dialog titles */
+	--font-size-heading: 22px; /* route-level title */
 	--font-size-heading-lg: 22px; /* preview mock headings */
+	/* Marks inside an icon, avatar or count badge only. Never a label. */
+	--font-size-nano: 8px; /* initials in a 16px avatar */
+	--font-size-glyph-xs: 7px; /* count badges on 12px icons */
+	--font-size-glyph: 9px; /* initials in 20px avatars and tiles */
 
 	--font-weight-medium: 500;
 	--font-weight-semibold: 600;
@@ -199,9 +233,15 @@
 	--tracking-wide-lg: 0.09em;
 	--tracking-wide-xl: 0.12em;
 
-	/* Motion */
-	--duration-fast: 120ms;
-	--duration-normal: 150ms;
+	/* Motion: every UI transition takes one of these steps (DESIGN.md §10).
+	   Loops (pulses, shimmers, sweeps) keep their own rhythm timings. */
+	--duration-quick: 80ms; /* exits, overlay fades */
+	--duration-fast: 120ms; /* hover, colour, icon, small opacity */
+	--duration-normal: 150ms; /* small state changes, menus opening */
+	--duration-moderate: 200ms; /* entries: toasts, rows, accordions */
+	--duration-slow: 250ms; /* larger entries and fades, docks */
+	--duration-panel: 280ms; /* sidebar and shell layout settling */
+	--duration-shell: 200ms; /* Interface v2 sidebars' spring (SHELL_SPRING) and the chrome following it */
 
 	/* State opacity */
 	--opacity-control-disabled: 0.35;
@@ -273,13 +313,15 @@
 	--ring-width-focus: 3px; /* select trigger focus ring */
 
 	--size-hairline: 1px;
-	--size-icon-2xs: 12px;
-	--size-icon-xs: 9px;
-	--size-icon-sm: 13px;
-	--size-icon-md: 14px;
-	--size-icon-base: 16px;
-	--size-icon-lg: 15px;
-	--size-icon-xl: 18px;
+	/* Icon scale: four steps, 2px apart. Pick by the text the icon sits with,
+	   never an in-between pixel size. See DESIGN.md "Icon sizes". */
+	--size-icon-xs: 12px; /* dense metadata, chevrons and marks beside 11-12px text */
+	--size-icon-sm: 14px; /* the default: rows, menus, tabs, anything beside 12-13px text */
+	--size-icon-md: 16px; /* icon buttons, toolbars and the top bar */
+	--size-icon-lg: 18px; /* the icon of a large button or a section heading */
+	/* Off the scale on purpose, each for one job. Never in chrome. */
+	--size-icon-glyph: 10px; /* a mark inside a control or badge: the stop square, a warning mark on an avatar */
+	--size-icon-display: 24px; /* the one icon that heads an empty state or a choice tile */
 	--size-dot-sm: 7px;
 	--size-swatch: 8px; /* board lane + topbar status squares */
 	--size-control-form: 32px;
@@ -434,10 +476,18 @@
 	--size-branch-chip: 13rem;
 	--size-inspector-min: 280px;
 	--size-textarea-min: 112px;
+	/* One 24px action + 4px right inset + 4px label clearance. */
+	--size-sidebar-project-actions-single: 32px;
 	/* Two 24px actions + one 6px gap + 4px right inset + 4px label clearance. */
 	--size-sidebar-project-actions: 58px;
 	/* A pinned row adds a third 24px action and its 2px gap. */
 	--size-sidebar-project-actions-pinned: 84px;
+	/* A project label's 20px buttons: orchestrator and menu (two, a 2px gap, 4px
+	   inset, 4px clearance); pinned adds unpin and a gap. */
+	--size-sidebar-project-header-actions: 50px;
+	/* A detailed row's top line stops short of its activity label ("Changes requested"). */
+	--size-sidebar-session-activity: 116px;
+	--size-sidebar-project-header-actions-pinned: 72px;
 
 	/* Shared inset-panel geometry (welcome board + settings page) */
 	--size-center-panel-inset: 24px;
@@ -493,6 +543,9 @@
 	--color-border-settings: var(--color-border-welcome-panel);
 	--color-border-settings-menu: var(--color-border-overlay);
 	--font-size-settings-title: 28px;
+	--font-size-import-title: 20px;
+	--font-size-reading: 16px; /* markdown document body */
+	--font-size-composer-input: 16px; /* chat composer textarea */
 	--tracking-settings-title: -0.015em;
 	--tracking-settings-section: 0.06em;
 	--tracking-settings-mono: 0.08em;
@@ -692,20 +745,20 @@
 :root[data-theme="light"] {
 	color-scheme: light;
 
-	--background: oklch(0.985 0 0);
-	--foreground: oklch(0.18 0 0);
-	--card: oklch(1 0 0);
-	--card-foreground: oklch(0.18 0 0);
-	--popover: oklch(1 0 0);
-	--popover-foreground: oklch(0.18 0 0);
-	--primary: oklch(0.24 0 0);
-	--primary-foreground: oklch(0.97 0 0);
-	--secondary: oklch(0.955 0 0);
-	--secondary-foreground: oklch(0.18 0 0);
-	--muted: oklch(0.955 0 0);
-	--muted-foreground: oklch(0.48 0 0);
-	--accent: oklch(0.945 0 0);
-	--accent-foreground: oklch(0.18 0 0);
+	--background: oklch(0.985 0.002 85);
+	--foreground: oklch(0.180 0.002 70);
+	--card: oklch(1.000 0.000 0);
+	--card-foreground: oklch(0.180 0.002 70);
+	--popover: oklch(1.000 0.000 0);
+	--popover-foreground: oklch(0.180 0.002 70);
+	--primary: oklch(0.240 0.002 70);
+	--primary-foreground: oklch(0.970 0.002 85);
+	--secondary: oklch(0.955 0.002 80);
+	--secondary-foreground: oklch(0.180 0.002 70);
+	--muted: oklch(0.955 0.002 80);
+	--muted-foreground: oklch(0.480 0.003 70);
+	--accent: oklch(0.945 0.002 80);
+	--accent-foreground: oklch(0.180 0.002 70);
 	--destructive: #9d0006;
 	/* Translucent like dark: hairlines and input wells are overlays on whatever
 	 * surface they sit on, so a card edge never reads as an opaque gray stroke. */
@@ -717,12 +770,12 @@
 	--chart-3: oklch(0.4 0 0);
 	--chart-4: oklch(0.32 0 0);
 	--chart-5: oklch(0.24 0 0);
-	--sidebar: oklch(0.968 0 0);
-	--sidebar-foreground: oklch(0.18 0 0);
-	--sidebar-primary: oklch(0.24 0 0);
-	--sidebar-primary-foreground: oklch(0.97 0 0);
-	--sidebar-accent: oklch(0.94 0 0);
-	--sidebar-accent-foreground: oklch(0.18 0 0);
+	--sidebar: oklch(0.968 0.002 80);
+	--sidebar-foreground: oklch(0.180 0.002 70);
+	--sidebar-primary: oklch(0.240 0.002 70);
+	--sidebar-primary-foreground: oklch(0.970 0.002 85);
+	--sidebar-accent: oklch(0.940 0.002 80);
+	--sidebar-accent-foreground: oklch(0.180 0.002 70);
 	--sidebar-border: var(--border);
 	--sidebar-ring: oklch(0.64 0 0);
 
@@ -737,7 +790,7 @@
 
 	--color-text-primary: var(--foreground);
 	--color-text-muted: var(--muted-foreground);
-	--color-text-passive: oklch(0.62 0 0);
+	--color-text-passive: oklch(0.55 0.003 70); /* 4.6:1 on the light canvas */
 	--color-brand-logo: #338ad3;
 	--color-brand-logo-bright: #2f6da4;
 	--color-brand-logo-foreground: #ffffff;
@@ -778,17 +831,45 @@
 	--color-status-in-review: #d97706;
 	--color-status-ready: #16a34a;
 	--color-status-merged: #9333ea;
+	/* GitHub's light status colours, for the same. */
+	--color-github-success: #1a7f37;
+	--color-github-danger: #d1242f;
+	--color-github-attention: #9a6700;
+	--color-github-muted: #59636e;
 
 	--agent-tone-lightness: 0.6;
 	--agent-tone-chroma: 0.15;
+
+	/* Account badge palette: the agent-tone lightness and chroma with a fixed hue, so each
+	   color holds >= 4.5:1 against the fixed dark badge foreground in both themes. */
+	--account-color-red: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 25);
+	--account-color-orange: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 55);
+	--account-color-amber: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 85);
+	--account-color-green: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 145);
+	--account-color-teal: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 185);
+	--account-color-blue: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 250);
+	--account-color-violet: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 295);
+	--account-color-pink: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 350);
+	--account-badge-foreground: oklch(0.12 0.02 270);
 	--color-status-idle: var(--muted-foreground);
 	--color-status-exited: var(--destructive);
 	--color-status-terminated: var(--color-text-passive);
 	--color-status-terminated-foreground: var(--color-text-passive);
 	--color-status-unknown: var(--chart-4);
 
+	/*
+	 * The comment tints deepen on the light canvas, where a pale yellow mix
+	 * disappears: tint 1.24:1 and text 14.5:1, strong 1.45:1 and text 12.4:1,
+	 * edge 4.72:1 (WCAG non-text contrast).
+	 */
+	--color-comment-highlight: rgb(234 179 8 / 0.35);
+	--color-comment-highlight-strong: rgb(234 179 8 / 0.6);
+	--color-comment-quote-edge: #a16207;
+
 	--color-working: var(--color-status-working);
 	--color-warning: var(--color-status-needs-you);
+	--caution: #b45309;
+	--caution-foreground: #fffbeb;
 	--color-success: var(--color-status-ready);
 	--color-success-bright: var(--chart-1);
 	--color-danger: var(--destructive);

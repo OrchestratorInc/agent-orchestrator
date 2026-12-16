@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { shellTerminalsQueryKey, type ShellTerminal } from "../hooks/useShellTerminals";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
+import { moveKey, useMoveStore } from "../lib/move-runner";
 import type { AttachableTerminal } from "../hooks/useTerminalSession";
 import type { TerminalMux } from "../lib/terminal-mux";
 import type { TerminalTarget } from "../types/terminal";
@@ -870,6 +871,31 @@ describe("TerminalPane replay cover", () => {
 		}
 	});
 
+	it("says the session is moving instead of showing the empty terminal the move leaves", () => {
+		replaySettled.value = true;
+		const key = moveKey(undefined, worker.id);
+		useMoveStore.setState({ moves: { [key]: { phase: "moving", targetHostId: "h_b", targetProjectId: "proj-1", targetLabel: "MacBook B" } }, shown: {} });
+		const view = renderPane({ ...worker, terminalHandleId: "term-1" });
+		try {
+			expect(screen.getByText("Moving to MacBook B")).toBeInTheDocument();
+			act(() => useMoveStore.setState({ moves: {}, shown: {} }));
+			expect(screen.queryByText("Moving to MacBook B")).not.toBeInTheDocument();
+		} finally {
+			view.restore();
+			useMoveStore.setState({ moves: {}, shown: {} });
+		}
+	});
+
+	it("says Connecting while a session on another computer replays", () => {
+		replaySettled.value = false;
+		const view = renderPane({ ...worker, terminalHandleId: "term-1", hostId: "h_b" });
+		try {
+			expect(screen.getByTestId("terminal-replay-cover")).toHaveTextContent("Connecting");
+		} finally {
+			view.restore();
+		}
+	});
+
 	it("keeps the replay cover silent even when attachment takes longer", () => {
 		vi.useFakeTimers();
 		try {
@@ -898,6 +924,68 @@ describe("TerminalPane replay cover", () => {
 			expect(screen.queryByTestId("terminal-replay-cover")).not.toBeInTheDocument();
 			expect(screen.getByText("Terminal disconnected — reattaching…")).toBeInTheDocument();
 		} finally {
+			view.restore();
+		}
+	});
+
+	it("words a Cloud terminal's reconnect as a reconnect, not a disconnect", () => {
+		const shellTarget = {
+			kind: "shell",
+			handleId: "cloud-shell-1",
+			generation: "2026-09-01T00:00:00Z",
+			sessionId: worker.id,
+			title: "Terminal 1",
+		} satisfies TerminalTarget;
+		const running = { ...worker, terminalHandleId: "term-1", cloud: { orgId: "cloud-org", sandboxProvider: "freestyle", desiredState: "running", observedState: "running" } } as WorkspaceSession;
+		const paused = { ...running, cloud: { orgId: "cloud-org", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } } as WorkspaceSession;
+		// A new Cloud shell tab has no connecting cover, so the banner says it is
+		// connecting, on its first attach and while that attach is retried.
+		hasAttached.value = false;
+		terminalState.value = "connecting";
+		let view = renderPane(running, undefined, undefined, shellTarget);
+		try {
+			expect(screen.getByText("Connecting to terminal…")).toBeInTheDocument();
+		} finally {
+			// Each case renders its own pane; unmount so the next one is alone.
+			view.unmount();
+			view.restore();
+		}
+		terminalState.value = "reattaching";
+		view = renderPane(running, undefined, undefined, shellTarget);
+		try {
+			expect(screen.getByText("Connecting to terminal…")).toBeInTheDocument();
+			expect(screen.queryByText("Terminal disconnected — reattaching…")).not.toBeInTheDocument();
+		} finally {
+			view.unmount();
+			view.restore();
+		}
+
+		hasAttached.value = true;
+		view = renderPane(running, undefined, undefined, shellTarget);
+		try {
+			expect(screen.getByText("Reconnecting terminal…")).toBeInTheDocument();
+		} finally {
+			view.unmount();
+			view.restore();
+		}
+
+		view = renderPane(paused, undefined, undefined, shellTarget);
+		try {
+			expect(screen.getByText("Session paused — the terminal reconnects when it resumes")).toBeInTheDocument();
+		} finally {
+			view.unmount();
+			view.restore();
+		}
+
+		// A paused session refuses a first attach too, so it says paused, not connecting.
+		hasAttached.value = false;
+		terminalState.value = "connecting";
+		view = renderPane(paused, undefined, undefined, shellTarget);
+		try {
+			expect(screen.getByText("Session paused — the terminal reconnects when it resumes")).toBeInTheDocument();
+			expect(screen.queryByText("Connecting to terminal…")).not.toBeInTheDocument();
+		} finally {
+			view.unmount();
 			view.restore();
 		}
 	});
@@ -1378,6 +1466,24 @@ describe("terminal restore", () => {
 			view.restore();
 			// The restore leaves the session waiting for its new box; later tests reuse its id.
 			useTerminalResetStore.getState().markConnected(worker.id);
+		}
+	});
+
+	it("discloses raw Cloud restore failures and request IDs in the strip", async () => {
+		terminalState.value = "exited";
+		cloudRestoreMock.mockRejectedValueOnce(new CloudCpError("restore exploded", { status: 503, requestId: "req-restore" }));
+		const view = renderPane({ ...worker, isTerminated: true, status: "terminated", cloud: { orgId: "org-1" }, terminalHandleId: "term-1" });
+		view.queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cloud.example.test" });
+		view.queryClient.setQueryData(["cloud-sessions", "https://cloud.example.test", "org-1"], [{ id: worker.id, kind: "worker", workerEpoch: 3 }]);
+		try {
+			await userEvent.click(screen.getByRole("button", { name: "Restore session" }));
+			const raw = await screen.findByText(/restore exploded/);
+			expect(raw).toHaveTextContent("req-restore");
+			expect(raw).not.toBeVisible();
+			await userEvent.click(screen.getByText("Details"));
+			expect(raw).toBeVisible();
+		} finally {
+			view.restore();
 		}
 	});
 

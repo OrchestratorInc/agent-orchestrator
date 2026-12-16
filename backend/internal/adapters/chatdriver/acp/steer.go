@@ -3,8 +3,6 @@ package acp
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -125,6 +124,38 @@ type SteerPrompt struct {
 	Wait time.Duration
 }
 
+// SteerExternal is for an agent AO steers outside ACP, through a channel the
+// binding opens for each launched conversation, such as an extension AO
+// installs into the agent (Pi). Steer is offered only once the channel reports
+// that it can reach the session.
+type SteerExternal struct {
+	// Supported reports from the handshake whether the agent can be steered
+	// this way at all.
+	Supported func(acpsdk.InitializeResponse) bool
+	// Open returns the channel for one launched conversation.
+	Open func(LaunchConfig) SteerChannel
+	// ReadyWait bounds how long session setup waits for the channel to come
+	// up. Zero uses one second. A channel that is not up by then leaves Steer
+	// off for the session.
+	ReadyWait time.Duration
+}
+
+// SteerChannel delivers mid-turn guidance outside ACP.
+type SteerChannel interface {
+	// Ready reports whether the channel can reach the session now.
+	Ready(sessionID string) bool
+	// Steer hands text to the session's running turn. SteerNoRunningTurn means
+	// nothing was running and nothing was started. A refusal the agent gave on
+	// its own terms should be wrapped with RefuseSteer.
+	Steer(ctx context.Context, sessionID, text string) (SteerOutcome, error)
+}
+
+// RefuseSteer marks err as the agent's definite refusal of a steer, so the
+// Chat service settles the delivery as rejected rather than uncertain.
+func RefuseSteer(err error) error { return &providerRefusal{err: err} }
+
+const defaultSteerExternalReadyWait = time.Second
+
 // defaultSteerPromptWait bounds how long a prompt-mode steer waits for the
 // agent to take the guidance. Antigravity hands off at once.
 const defaultSteerPromptWait = 5 * time.Second
@@ -150,7 +181,7 @@ var sessionSteeringRequest = SteerRequest{
 	Outcome: func(raw json.RawMessage) (SteerOutcome, error) {
 		var response steeringResponse
 		if err := json.Unmarshal(raw, &response); err != nil {
-			return 0, fmt.Errorf("decode ACP steering response: %w", err)
+			return 0, errors.Errorf("decode ACP steering response: %w", err)
 		}
 		switch response.Outcome {
 		case "injected":
@@ -169,25 +200,30 @@ var sessionSteeringRequest = SteerRequest{
 			if reason == "" {
 				reason = "no reason given"
 			}
-			return 0, &providerRefusal{err: fmt.Errorf("ACP steering failed: %s", reason)}
+			return 0, &providerRefusal{err: errors.Errorf("ACP steering failed: %s", reason)}
 		default:
-			return 0, fmt.Errorf("ACP steering returned unknown outcome %q", response.Outcome)
+			return 0, errors.Errorf("ACP steering returned unknown outcome %q", response.Outcome)
 		}
 	},
 }
 
 // steering is the steering protocol a conversation negotiated.
 type steering struct {
-	request *SteerRequest
-	drain   *SteerDrain
-	prompt  *SteerPrompt
+	request  *SteerRequest
+	drain    *SteerDrain
+	prompt   *SteerPrompt
+	external *SteerExternal
 }
 
-// steeringFor returns the binding's protocol. A drain takes precedence, then a
-// prompt; a binding that names none uses ACP's _session/steering extension.
+// steeringFor returns the binding's protocol. A drain takes precedence, then
+// an external channel, then a prompt; a binding that names none uses ACP's
+// _session/steering extension.
 func steeringFor(cfg Config) steering {
 	if cfg.SteerDrain != nil {
 		return steering{drain: cfg.SteerDrain}
+	}
+	if cfg.SteerExternal != nil {
+		return steering{external: cfg.SteerExternal}
 	}
 	if cfg.SteerPrompt != nil {
 		return steering{prompt: cfg.SteerPrompt}
@@ -204,6 +240,8 @@ func (s steering) supported(init acpsdk.InitializeResponse) bool {
 		return s.drain.Supported != nil && s.drain.Supported(init)
 	case s.prompt != nil:
 		return s.prompt.Supported != nil && s.prompt.Supported(init)
+	case s.external != nil:
+		return s.external.Supported != nil && s.external.Supported(init)
 	case s.request != nil:
 		return s.request.Supported != nil && s.request.Supported(init)
 	default:
@@ -245,7 +283,7 @@ func (c *conversation) Steer(
 	}
 	prompt, err := c.promptContent(msg)
 	if err != nil {
-		return ports.ChatTurnRef{}, fmt.Errorf("%w: %w", ports.ErrChatSteerContentUnsupported, err)
+		return ports.ChatTurnRef{}, errors.Errorf("%w: %w", ports.ErrChatSteerContentUnsupported, err)
 	}
 
 	c.mu.Lock()
@@ -272,6 +310,9 @@ func (c *conversation) Steer(
 	if c.steering.prompt != nil {
 		return c.steerByPrompt(ctx, providerTurnID, sessionID, msg.ClientMessageID, prompt)
 	}
+	if c.steering.external != nil {
+		return c.steerByChannel(ctx, providerTurnID, sessionID, prompt)
+	}
 	request := c.steering.request
 	if request == nil {
 		request = &sessionSteeringRequest
@@ -291,13 +332,13 @@ func (c *conversation) steerByRequest(
 		handshake := c.handshake
 		c.mu.Unlock()
 		if !request.TakesImages(handshake) {
-			return ports.ChatTurnRef{}, fmt.Errorf(
+			return ports.ChatTurnRef{}, errors.Errorf(
 				"%w: this agent version drops images sent while a turn is running", ports.ErrChatSteerContentUnsupported)
 		}
 	}
 	params, err := request.Params(sessionID, prompt)
 	if err != nil {
-		return ports.ChatTurnRef{}, fmt.Errorf("%w: %w", ports.ErrChatSteerContentUnsupported, err)
+		return ports.ChatTurnRef{}, errors.Errorf("%w: %w", ports.ErrChatSteerContentUnsupported, err)
 	}
 	raw, err := c.conn.CallExtension(ctx, request.Method, params)
 	if err != nil {
@@ -307,7 +348,7 @@ func (c *conversation) steerByRequest(
 			// rather than uncertain, and stop the dead provider.
 			return ports.ChatTurnRef{}, &providerRefusal{err: c.providerSessionLost(err)}
 		}
-		wrapped := fmt.Errorf("ACP %s: %w", request.Method, err)
+		wrapped := errors.Errorf("ACP %s: %w", request.Method, err)
 		// -32601 means the agent answered and does not implement this optional
 		// extension; -32602 means it validated the request and refused it before
 		// queueing anything. Both are definite refusals, not a lost transport
@@ -332,7 +373,7 @@ func (c *conversation) steerByRequest(
 	case SteerNoRunningTurn:
 		return ports.ChatTurnRef{}, ports.ErrChatNoSteerableTurn
 	default:
-		return ports.ChatTurnRef{}, fmt.Errorf("ACP %s returned unknown outcome %d", request.Method, outcome)
+		return ports.ChatTurnRef{}, errors.Errorf("ACP %s returned unknown outcome %d", request.Method, outcome)
 	}
 }
 
@@ -348,7 +389,7 @@ func (c *conversation) steerByDrain(
 	drain := c.steering.drain
 	text, err := drainText(prompt)
 	if err != nil {
-		return ports.ChatTurnRef{}, fmt.Errorf("%w: %w", ports.ErrChatSteerContentUnsupported, err)
+		return ports.ChatTurnRef{}, errors.Errorf("%w: %w", ports.ErrChatSteerContentUnsupported, err)
 	}
 	pending := &pendingSteer{turn: providerTurnID, text: text, done: make(chan bool, 1)}
 	c.mu.Lock()
@@ -398,7 +439,7 @@ func (c *conversation) steerByDrain(
 		}
 		// withdrawn is written before done is sent, so reading it here is safe.
 		if pending.withdrawn {
-			return ports.ChatTurnRef{}, fmt.Errorf(
+			return ports.ChatTurnRef{}, errors.Errorf(
 				"%w: the turn is being stopped, so the agent never collected the guidance",
 				ports.ErrChatTurnNotSteerable)
 		}
@@ -409,13 +450,13 @@ func (c *conversation) steerByDrain(
 		return settled(collected)
 	case <-timer.C:
 		if c.withdrawSteer(pending) {
-			return ports.ChatTurnRef{}, fmt.Errorf(
+			return ports.ChatTurnRef{}, errors.Errorf(
 				"%w: the agent did not collect the guidance within %s; it collects between tool calls",
 				ports.ErrChatTurnNotSteerable, wait)
 		}
 	case <-ctx.Done():
 		if c.withdrawSteer(pending) {
-			return ports.ChatTurnRef{}, fmt.Errorf("%w: %w", ports.ErrChatTurnNotSteerable, ctx.Err())
+			return ports.ChatTurnRef{}, errors.Errorf("%w: %w", ports.ErrChatTurnNotSteerable, ctx.Err())
 		}
 	}
 	// The agent collected it, or the turn ended, in the same instant the wait
@@ -480,7 +521,7 @@ var errSteerUnconfirmed = errors.New("the agent has not shown that it took the g
 // errSteerCancelled marks a steer prompt the agent answered as cancelled: the
 // turn was stopped, and whether the agent acted on the guidance first is not
 // known.
-var errSteerCancelled = fmt.Errorf("%w: the turn was stopped first", errSteerUnconfirmed)
+var errSteerCancelled = errors.Errorf("%w: the turn was stopped first", errSteerUnconfirmed)
 
 // steerByPrompt sends the guidance as another session/prompt under the running
 // turn's context, so Stop cancels it with the rest of the turn.
@@ -495,7 +536,7 @@ func (c *conversation) steerByPrompt(
 	if binding.Prompt != nil {
 		shaped, err := binding.Prompt(prompt)
 		if err != nil {
-			return ports.ChatTurnRef{}, fmt.Errorf("%w: %w", ports.ErrChatSteerContentUnsupported, err)
+			return ports.ChatTurnRef{}, errors.Errorf("%w: %w", ports.ErrChatSteerContentUnsupported, err)
 		}
 		prompt = shaped
 	}
@@ -585,9 +626,9 @@ func (c *conversation) steerByPrompt(
 	case err := <-waiter.result:
 		return settled(err)
 	case <-timer.C:
-		gaveUp = fmt.Errorf("%w within %s; it may still reach this turn", errSteerUnconfirmed, wait)
+		gaveUp = errors.Errorf("%w within %s; it may still reach this turn", errSteerUnconfirmed, wait)
 	case <-ctx.Done():
-		gaveUp = fmt.Errorf("%w: %w", errSteerUnconfirmed, ctx.Err())
+		gaveUp = errors.Errorf("%w: %w", errSteerUnconfirmed, ctx.Err())
 	}
 	select {
 	case err := <-waiter.result:
@@ -597,7 +638,7 @@ func (c *conversation) steerByPrompt(
 	}
 	c.log.Debug("ACP steer prompt sent; the agent has not taken it yet",
 		"turn", providerTurnID, "wait", wait)
-	return ports.ChatTurnRef{}, fmt.Errorf("ACP session/prompt while a turn is running: %w", gaveUp)
+	return ports.ChatTurnRef{}, errors.Errorf("ACP session/prompt while a turn is running: %w", gaveUp)
 }
 
 // steerPromptError classifies a steer prompt that did not take. The agent
@@ -608,9 +649,9 @@ func steerPromptError(err error) error {
 		return err // never sent
 	}
 	if steerTurnEnded(err) {
-		return fmt.Errorf("%w: the turn ended before the steer prompt reached the agent", ports.ErrChatNoSteerableTurn)
+		return errors.Errorf("%w: the turn ended before the steer prompt reached the agent", ports.ErrChatNoSteerableTurn)
 	}
-	wrapped := fmt.Errorf("ACP session/prompt while a turn is running: %w", err)
+	wrapped := errors.Errorf("ACP session/prompt while a turn is running: %w", err)
 	var requestErr *acpsdk.RequestError
 	if errors.As(err, &requestErr) || errors.Is(err, errSteerDeclined) || errors.Is(err, errSteerNotAcknowledged) {
 		// The agent answered: a definite refusal. An earlier prompt still owns
@@ -702,7 +743,7 @@ func (c *conversation) finishTurnPrompt(turnID string, seq int, resp acpsdk.Prom
 		}
 		switch {
 		case w.seq == seq && lostSession:
-			w.settle(&providerRefusal{err: fmt.Errorf("%w: %w", ports.ErrChatProviderSessionLost, err)})
+			w.settle(&providerRefusal{err: errors.Errorf("%w: %w", ports.ErrChatProviderSessionLost, err)})
 		case w.seq == seq && err != nil:
 			w.settle(err) // refused
 		case w.seq == seq && cancelled:
@@ -846,6 +887,63 @@ func (c *conversation) adoptedPromptHandoff(answer promptAnswer) {
 	}
 }
 
+// steerByChannel hands the guidance to an external channel. It is text only.
+func (c *conversation) steerByChannel(
+	ctx context.Context,
+	providerTurnID string,
+	sessionID string,
+	prompt []acpsdk.ContentBlock,
+) (ports.ChatTurnRef, error) {
+	text, err := drainText(prompt)
+	if err != nil {
+		return ports.ChatTurnRef{}, errors.Errorf("%w: %w", ports.ErrChatSteerContentUnsupported, err)
+	}
+	if c.steerChannel == nil {
+		return ports.ChatTurnRef{}, errors.Errorf("%w: no steering channel for this session", ports.ErrChatTurnNotSteerable)
+	}
+	outcome, err := c.steerChannel.Steer(ctx, sessionID, text)
+	if err != nil {
+		return ports.ChatTurnRef{}, err
+	}
+	switch outcome {
+	case SteerInjected:
+		c.mu.Lock()
+		if c.activeTurn == providerTurnID {
+			c.steerSegment++
+		}
+		c.mu.Unlock()
+		return ports.ChatTurnRef{ProviderTurnID: providerTurnID}, nil
+	case SteerNoRunningTurn:
+		return ports.ChatTurnRef{}, ports.ErrChatNoSteerableTurn
+	default:
+		return ports.ChatTurnRef{}, errors.Errorf("steering channel returned unknown outcome %d", outcome)
+	}
+}
+
+// externalSteerReady waits briefly for an external steering channel to reach
+// the session. Steer stays off for a session whose channel never comes up, and
+// its start or resume takes the whole wait (a second by default): for Pi, a
+// project Pi doesn't trust never loads AO's extension.
+func (c *conversation) externalSteerReady(sessionID string) bool {
+	if c.steerChannel == nil {
+		return false
+	}
+	wait := c.steering.external.ReadyWait
+	if wait <= 0 {
+		wait = defaultSteerExternalReadyWait
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		if c.steerChannel.Ready(sessionID) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
 // errSteerDeclined marks guidance the agent acknowledged but did not take.
 var errSteerDeclined = errors.New("the agent declined the guidance")
 
@@ -881,7 +979,7 @@ func (c *conversation) steerAcknowledgement(turnID, text string) bool {
 		w.ackKnown = true
 		close(w.ackSeen)
 		if declined != nil {
-			w.settle(fmt.Errorf("%w: %w", errSteerDeclined, declined))
+			w.settle(errors.Errorf("%w: %w", errSteerDeclined, declined))
 		} else {
 			c.steerTookLocked(w)
 		}
@@ -990,7 +1088,7 @@ func (c *conversation) collectSteers(params json.RawMessage) any {
 }
 
 // errSteerTurnStopping refuses guidance for a turn Stop is stopping.
-var errSteerTurnStopping = fmt.Errorf("%w: the turn is being stopped", ports.ErrChatTurnNotSteerable)
+var errSteerTurnStopping = errors.Errorf("%w: the turn is being stopped", ports.ErrChatTurnNotSteerable)
 
 // WithdrawPendingSteers settles every steer still waiting for the agent as not
 // collected, so a Steer blocked on a drain agent returns at once, and refuses
@@ -1054,7 +1152,7 @@ func (c *conversation) withdrawPendingSteersLocked() func() {
 }
 
 // errSteerStopping settles a steer prompt still waiting when Stop begins.
-var errSteerStopping = fmt.Errorf("%w: the turn is being stopped", errSteerUnconfirmed)
+var errSteerStopping = errors.Errorf("%w: the turn is being stopped", errSteerUnconfirmed)
 
 // restoreSteering gives back one withdrawal of turn's steering. See
 // WithdrawPendingSteers.

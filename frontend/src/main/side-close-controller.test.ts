@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SideCloseController } from "./side-close-controller";
 import { SideCloseRecovery, type SideLaunchSnapshot } from "./side-close";

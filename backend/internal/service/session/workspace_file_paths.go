@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -11,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // WorkspaceFilePaths is a session workspace's file paths, without file details.
@@ -76,7 +76,7 @@ func (s *Service) workspacePathSources(ctx context.Context, id domain.SessionID)
 	if projectKind == domain.ProjectKindWorkspace {
 		rows, err = s.store.ListSessionWorktrees(ctx, rec.ID)
 		if err != nil {
-			return domain.SessionRecord{}, nil, false, fmt.Errorf("list workspace project rows: %w", err)
+			return domain.SessionRecord{}, nil, false, errors.Errorf("list workspace project rows: %w", err)
 		}
 	}
 	if len(rows) == 0 {
@@ -200,7 +200,7 @@ func workspacePathSourceFor(sources []workspacePathSource, path string) (workspa
 func (s *Service) workspaceSourceFileSummary(ctx context.Context, id domain.SessionID, sources []workspacePathSource, path string) (WorkspaceFileSummary, error) {
 	source, rel, ok := workspacePathSourceFor(sources, path)
 	if !ok {
-		return WorkspaceFileSummary{}, fmt.Errorf("no worktree owns workspace path %q", path)
+		return WorkspaceFileSummary{}, errors.Errorf("no worktree owns workspace path %q", path)
 	}
 	_, changes, err := s.resolveWorkspaceChanges(ctx, id, source.root, source.resolve)
 	if err != nil {

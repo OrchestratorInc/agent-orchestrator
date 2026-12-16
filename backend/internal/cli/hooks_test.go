@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
@@ -234,7 +237,7 @@ func assertActivityRequest(t *testing.T, got, want setActivityAPIRequest) {
 		t.Fatal("hook omitted the agent that sent it")
 	}
 	got.Harness = ""
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("body = %+v, want %+v", got, want)
 	}
 }
@@ -1642,7 +1645,7 @@ func TestHooks_ClineTaskStartCarriesAgentSessionID(t *testing.T) {
 	}
 	req.ObservedAt = time.Time{}
 	want := setActivityAPIRequest{State: "active", Event: "session-start", AgentSessionID: "cline-session-123", Harness: "cline"}
-	if req != want {
+	if !reflect.DeepEqual(req, want) {
 		t.Errorf("body = %+v, want %+v", req, want)
 	}
 }
@@ -1669,6 +1672,61 @@ func TestHooks_EventWithoutToolIdentityOmitsIt(t *testing.T) {
 	}
 	want := setActivityAPIRequest{State: "waiting_input", Event: "permission-request", ToolName: "Bash", ToolUseID: ""}
 	assertActivityRequest(t, req, want)
+}
+
+func TestHooks_OpenCodeToolUseReportsIdentity(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "ao-7")
+	cfg := setConfigEnv(t)
+	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
+	writeRunFileFor(t, cfg, srv)
+
+	// The plugin forwards only the correlation identity; arguments never reach
+	// the CLI, and the event name is what gates AO's flight/step tracking.
+	_, _, err := executeCLI(t, Deps{
+		In:           strings.NewReader(`{"session_id":"ses-1","tool_name":"Bash","tool_use_id":"call_1","args":{"command":"rm -rf /"}}`),
+		ProcessAlive: func(int) bool { return true },
+	}, "hooks", "opencode", "pre-tool-use")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := capturedState(t, capture); got != "active" {
+		t.Errorf("state = %q, want active", got)
+	}
+	var req setActivityAPIRequest
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+		t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
+	}
+	if req.Event != "pre-tool-use" || req.ToolName != "Bash" || req.ToolUseID != "call_1" {
+		t.Fatalf("request = %+v, want pre-tool-use with Bash/call_1", req)
+	}
+}
+
+func TestHooks_OpenCodePermissionBlockedReportsBlockedToolIdentity(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "ao-7")
+	cfg := setConfigEnv(t)
+	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
+	writeRunFileFor(t, cfg, srv)
+
+	// opencode 1 sends the blocked call in the ask payload. Forwarding it is what
+	// lets the lifecycle clear the block when that exact tool finishes instead of
+	// waiting for the turn boundary.
+	_, _, err := executeCLI(t, Deps{
+		In:           strings.NewReader(`{"session_id":"ses-1","tool_use_id":"call_1"}`),
+		ProcessAlive: func(int) bool { return true },
+	}, "hooks", "opencode", "permission-blocked")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := capturedState(t, capture); got != "blocked" {
+		t.Errorf("state = %q, want blocked", got)
+	}
+	var req setActivityAPIRequest
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+		t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
+	}
+	if req.Event != "permission-blocked" || req.ToolUseID != "call_1" {
+		t.Fatalf("request = %+v, want permission-blocked with call_1", req)
+	}
 }
 
 func TestHooks_OpenCodeUserPromptReportsActive(t *testing.T) {
@@ -2212,17 +2270,28 @@ func TestHooks_OpenHandsSessionStartAndStopEmitNoOutput(t *testing.T) {
 }
 
 func TestHooks_AgyModernEventsReturnValidJSON(t *testing.T) {
-	for _, event := range []string{"pre-invocation", "post-tool-use", "stop"} {
-		t.Run(event, func(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		event   string
+		payload string
+		state   string
+	}{
+		{"pre-invocation", "pre-invocation", `{"conversationId":"agy-native-1"}`, "active"},
+		{"post-tool-use", "post-tool-use", `{"conversationId":"agy-native-1"}`, "active"},
+		{"legacy stop", "stop", `{"conversationId":"agy-native-1"}`, "idle"},
+		{"fully idle stop", "stop", `{"conversationId":"agy-native-1","fullyIdle":true}`, "idle"},
+		{"busy stop", "stop", `{"conversationId":"agy-native-1","fullyIdle":false}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AO_SESSION_ID", "ao-7")
 			cfg := setConfigEnv(t)
 			srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
 			writeRunFileFor(t, cfg, srv)
 
 			out, _, err := executeCLI(t, Deps{
-				In:           strings.NewReader(`{"conversationId":"agy-native-1"}`),
+				In:           strings.NewReader(tc.payload),
 				ProcessAlive: func(int) bool { return true },
-			}, "hooks", "agy", event)
+			}, "hooks", "agy", tc.event)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -2233,9 +2302,20 @@ func TestHooks_AgyModernEventsReturnValidJSON(t *testing.T) {
 			if len(response) != 0 {
 				t.Fatalf("hook output = %s, want empty JSON object", out)
 			}
+			if tc.state == "" {
+				if capture.hits != 0 {
+					t.Fatalf("daemon calls = %d, want 0: %s", capture.hits, capture.body)
+				}
+				return
+			}
 			if capture.hits != 1 {
 				t.Fatalf("daemon calls = %d, want 1", capture.hits)
 			}
+			var req setActivityAPIRequest
+			if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+				t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
+			}
+			assertActivityRequest(t, req, setActivityAPIRequest{State: tc.state, Event: tc.event, AgentSessionID: "agy-native-1"})
 		})
 	}
 
@@ -2476,6 +2556,236 @@ func TestHooks_RetryOnlyUncommittedActivityProjection(t *testing.T) {
 				t.Fatalf("exhausted retry lost request-correlated evidence: %s %v", failure, logErr)
 			}
 		})
+	}
+}
+
+// TestHooks_ClaudeDeadlineIsUnderClaudeHookTimeout pins the margin: Claude Code
+// kills the hook at the timeout AO installs, so the hook must give up first.
+func TestHooks_ClaudeDeadlineIsUnderClaudeHookTimeout(t *testing.T) {
+	claudeKill := time.Duration(claudecode.HookTimeoutSeconds) * time.Second
+	if claudeHookDeadline <= 0 || claudeHookDeadline > claudeKill-5*time.Second {
+		t.Fatalf("claude hook deadline = %v, want positive and at least 5s under Claude's %v kill", claudeHookDeadline, claudeKill)
+	}
+	if claudeHookDeadline >= commandTimeout {
+		t.Fatalf("claude hook deadline %v must be shorter than the generic CLI timeout %v", claudeHookDeadline, commandTimeout)
+	}
+	// Claude Code runs the tool hooks synchronously around every tool call, so
+	// they get a few seconds; the once-per-turn hooks keep the outer cap.
+	for _, event := range []string{"pre-tool-use", "post-tool-use", "post-tool-use-failure"} {
+		if got := claudeHookDeadlineFor(event); got <= 0 || got > 5*time.Second {
+			t.Fatalf("%s deadline = %v, want a few seconds", event, got)
+		}
+	}
+	for _, event := range []string{"session-start", "user-prompt-submit", "permission-request", "stop", "stop-failure"} {
+		if got := claudeHookDeadlineFor(event); got != claudeHookDeadline {
+			t.Fatalf("%s deadline = %v, want the outer cap %v", event, got, claudeHookDeadline)
+		}
+	}
+}
+
+// setClaudeHookDeadlines shortens the Claude hook deadlines for one test.
+func setClaudeHookDeadlines(t *testing.T, tool, outer time.Duration) {
+	t.Helper()
+	previousTool, previousOuter := claudeToolHookDeadline, claudeHookDeadline
+	claudeToolHookDeadline, claudeHookDeadline = tool, outer
+	t.Cleanup(func() { claudeToolHookDeadline, claudeHookDeadline = previousTool, previousOuter })
+}
+
+// TestHooks_ClaudeHooksFailOpenWhenDaemonHangs covers #9637: a daemon that
+// never answers used to hold a Claude hook for the 2-minute CLI timeout, past
+// Claude Code's kill. A tool hook now gives up at the short tool budget and a
+// turn hook at the outer cap; each exits 0, gives no verdict on stdout, and
+// logs the failure.
+func TestHooks_ClaudeHooksFailOpenWhenDaemonHangs(t *testing.T) {
+	for _, tt := range []struct {
+		name, event, payload string
+		tool, outer          time.Duration
+	}{
+		{"tool hook uses the tool budget", "pre-tool-use", `{"session_id":"native-1","tool_name":"Bash","tool_use_id":"tool-1"}`, 200 * time.Millisecond, time.Minute},
+		{"turn hook uses the outer cap", "stop", `{"session_id":"native-1","last_assistant_message":"answer"}`, time.Minute, 200 * time.Millisecond},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setClaudeHookDeadlines(t, tt.tool, tt.outer)
+			t.Setenv("AO_SESSION_ID", "ao-7")
+			cfg := setConfigEnv(t)
+			var calls atomic.Int32
+			release := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				select {
+				case <-r.Context().Done():
+				case <-release:
+				}
+			}))
+			t.Cleanup(srv.Close)
+			t.Cleanup(func() { close(release) })
+			writeRunFileFor(t, cfg, srv)
+
+			start := time.Now()
+			stdout, _, err := executeCLI(t, Deps{
+				In:           strings.NewReader(tt.payload),
+				ProcessAlive: func(int) bool { return true },
+			}, "hooks", "claude-code", tt.event)
+			elapsed := time.Since(start)
+			if err != nil {
+				t.Fatalf("hook must fail open, got %v", err)
+			}
+			if elapsed > 10*time.Second {
+				t.Fatalf("hook waited %v on a hung daemon; want it bounded by its 200ms deadline", elapsed)
+			}
+			if stdout != "" {
+				t.Fatalf("a timed-out hook must give no verdict, got stdout %q", stdout)
+			}
+			if calls.Load() != 1 {
+				t.Fatalf("daemon calls = %d, want 1 (a transport failure is not safe to resend)", calls.Load())
+			}
+			failure, logErr := os.ReadFile(filepath.Join(cfg.dataDir, "hooks.log"))
+			if logErr != nil || !strings.Contains(string(failure), tt.event) {
+				t.Fatalf("timed-out delivery was not logged: %s %v", failure, logErr)
+			}
+		})
+	}
+}
+
+// TestHooks_ClaudeStdinThatNeverClosesFailsOpen: the hook deadline also bounds
+// reading the payload, for worker and reviewer hooks, so a stdin the agent
+// never closes can't hold the hook until Claude Code kills it.
+func TestHooks_ClaudeStdinThatNeverClosesFailsOpen(t *testing.T) {
+	for _, tt := range []struct {
+		name, env, event string
+	}{
+		{"worker", "AO_SESSION_ID", "pre-tool-use"},
+		{"reviewer", "AO_REVIEW_SESSION_ID", "post-tool-use"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setClaudeHookDeadlines(t, 200*time.Millisecond, 200*time.Millisecond)
+			t.Setenv(tt.env, "ao-7")
+			cfg := setConfigEnv(t)
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				_, _ = io.WriteString(w, `{"ok":true}`)
+			}))
+			t.Cleanup(srv.Close)
+			writeRunFileFor(t, cfg, srv)
+			stdin, stdinWriter := io.Pipe()
+			t.Cleanup(func() { _ = stdinWriter.Close() })
+
+			start := time.Now()
+			stdout, _, err := executeCLI(t, Deps{In: stdin, ProcessAlive: func(int) bool { return true }},
+				"hooks", "claude-code", tt.event)
+			if err != nil || stdout != "" {
+				t.Fatalf("hook must fail open with no verdict, got stdout %q, err %v", stdout, err)
+			}
+			if elapsed := time.Since(start); elapsed > 10*time.Second {
+				t.Fatalf("hook waited %v on an open stdin; want it bounded by its 200ms deadline", elapsed)
+			}
+			if calls.Load() != 0 {
+				t.Fatalf("daemon calls = %d, want 0 without a payload", calls.Load())
+			}
+			failure, logErr := os.ReadFile(filepath.Join(cfg.dataDir, "hooks.log"))
+			if logErr != nil || !strings.Contains(string(failure), "read stdin") {
+				t.Fatalf("timed-out stdin read was not logged: %s %v", failure, logErr)
+			}
+		})
+	}
+}
+
+// TestReadHookPayloadReportsDeadlineAfterCompleteRead: a payload read in full
+// just as the deadline passes still returns the deadline error, so the hook
+// logs why it stopped instead of dropping the report silently.
+func TestReadHookPayloadReportsDeadlineAfterCompleteRead(t *testing.T) {
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	c := &commandContext{deps: Deps{In: strings.NewReader(`{"session_id":"native-1"}`)}}
+	if _, err := c.readHookPayload(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("readHookPayload error = %v, want %v", err, context.DeadlineExceeded)
+	}
+}
+
+// TestHooks_ClaudeBusyRetriesStayInsideDeadline: ACTIVITY_PROJECTION_BUSY
+// resends stop when one more would not fit before the Claude hook deadline,
+// and the busy response stays the logged failure. The injected clock puts the
+// hook near its deadline without waiting for it.
+func TestHooks_ClaudeBusyRetriesStayInsideDeadline(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		remaining time.Duration
+		wantCalls int32
+	}{
+		{"no room for a resend", 2 * time.Second, 1},
+		{"room for one resend", 4 * time.Second, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("AO_SESSION_ID", "ao-7")
+			cfg := setConfigEnv(t)
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_ = json.NewEncoder(w).Encode(map[string]string{"code": "ACTIVITY_PROJECTION_BUSY", "message": "try again", "requestId": "busy-request"})
+			}))
+			t.Cleanup(srv.Close)
+			writeRunFileFor(t, cfg, srv)
+			skew := claudeHookDeadlineFor("pre-tool-use") - tt.remaining
+			stdout, _, err := executeCLI(t, Deps{
+				In:           strings.NewReader(`{"session_id":"native-1","tool_name":"Bash","tool_use_id":"tool-1"}`),
+				ProcessAlive: func(int) bool { return true },
+				Now:          func() time.Time { return time.Now().Add(skew) },
+			}, "hooks", "claude-code", "pre-tool-use")
+			if err != nil || stdout != "" {
+				t.Fatalf("hook must fail open with no verdict, got stdout %q, err %v", stdout, err)
+			}
+			if calls.Load() != tt.wantCalls {
+				t.Fatalf("daemon calls = %d, want %d", calls.Load(), tt.wantCalls)
+			}
+			failure, logErr := os.ReadFile(filepath.Join(cfg.dataDir, "hooks.log"))
+			if logErr != nil || !strings.Contains(string(failure), "busy-request") {
+				t.Fatalf("busy failure lost its request id: %s %v", failure, logErr)
+			}
+		})
+	}
+}
+
+// TestHooks_ClaudeBusyResendCutOffKeepsBusyError: a resend that passed the
+// time check can still be cut off when the daemon is slow to answer. The log
+// keeps the earlier busy answer and its request id, not a bare deadline error.
+func TestHooks_ClaudeBusyResendCutOffKeepsBusyError(t *testing.T) {
+	setClaudeHookDeadlines(t, 2*time.Second, 2*time.Second)
+	t.Setenv("AO_SESSION_ID", "ao-7")
+	cfg := setConfigEnv(t)
+	var calls atomic.Int32
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) > 1 {
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]string{"code": "ACTIVITY_PROJECTION_BUSY", "message": "try again", "requestId": "busy-request"})
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	writeRunFileFor(t, cfg, srv)
+	stdout, _, err := executeCLI(t, Deps{
+		In:           strings.NewReader(`{"session_id":"native-1","tool_name":"Bash","tool_use_id":"tool-1"}`),
+		ProcessAlive: func(int) bool { return true },
+		// The clock reports plenty of time left, so the resend starts and the
+		// real 2s deadline cuts it off.
+		Now: func() time.Time { return time.Now().Add(-time.Minute) },
+	}, "hooks", "claude-code", "pre-tool-use")
+	if err != nil || stdout != "" {
+		t.Fatalf("hook must fail open with no verdict, got stdout %q, err %v", stdout, err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("daemon calls = %d, want 2 (busy, then a resend cut off by the deadline)", calls.Load())
+	}
+	failure, logErr := os.ReadFile(filepath.Join(cfg.dataDir, "hooks.log"))
+	if logErr != nil || !strings.Contains(string(failure), "busy-request") || !strings.Contains(string(failure), "cut off by the hook deadline") {
+		t.Fatalf("cut-off resend lost the busy answer: %s %v", failure, logErr)
 	}
 }
 

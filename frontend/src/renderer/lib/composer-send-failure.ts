@@ -10,6 +10,7 @@ export const SEND_REJECTION_CODES = [
 	"TASK_CREATE_FAILED",
 	// An archived chat could not be restored, so its message was never sent.
 	"SESSION_RESTORE_FAILED",
+	// Only older daemons still send CHAT_ANNOTATION_LIMIT.
 	"CHAT_FILE_REFERENCE_INVALID", "CHAT_ANNOTATION_LIMIT", "CHAT_FILE_REFERENCES_SIDE_UNSUPPORTED",
 	// Cloud validation failures reject the request before durable acceptance.
 	"validation_error",
@@ -25,12 +26,18 @@ export const SEND_REJECTION_CODES = [
 	"SESSION_MODE_MISMATCH",
 	"CHAT_CONTROLLER_NOT_READY",
 	"CHAT_RESUME_FAILED",
+	"CHAT_USAGE_LIMITED",
 	"CHAT_INTERFACE_TRANSITION",
 	"CHAT_OPEN_ELSEWHERE",
 	// A shared session refused the send because someone else holds its
 	// composer; nothing was accepted, so the text goes back to the draft.
 	"COMPOSER_LOCKED",
 	"COMPOSER_LEASE_LOST",
+	// The agent holds a rollback that is not settled, or that left its history
+	// apart from the chat. The daemon refuses the send before recording it, so
+	// the draft goes back with the way out: roll back again.
+	"CHAT_ROLLBACK_UNCONFIRMED",
+	"CHAT_ROLLBACK_DIVERGED",
 	// Excerpts are verified before AppendUserMessage, so retrying the same
 	// references can only fail again; return them to the draft for removal.
 	"CHAT_EXCERPT_INVALID",
@@ -55,7 +62,7 @@ type SendRejectionCode = (typeof SEND_REJECTION_CODES)[number];
  * API's own code from `SEND_REJECTION_CODES` instead.
  */
 export const COMPOSER_FAILURE_CODES = [
-	"ANNOTATION_LIMIT",
+	"MENTION_LIMIT",
 	"EXCERPT_TOO_LONG",
 	"MESSAGE_TOO_LONG",
 	"FILE_REFERENCES_UNSUPPORTED",

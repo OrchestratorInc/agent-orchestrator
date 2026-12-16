@@ -44,6 +44,25 @@ describe("ResizeHandle hover line", () => {
 		expect(1306 + left + RESIZE_LINE_WIDTH_PX / 2).toBe(1311 + PANEL_BORDER_PX / 2);
 	});
 
+	// Interface v2 splits the session and the inspector with a 4px gap (812 to
+	// 816): the line runs down the gap's middle, not along either panel's edge.
+	it("centers on lineCenter when given, and falls back to the edge without one", () => {
+		const panel = document.createElement("div");
+		panel.getBoundingClientRect = () => rect(244, 568);
+		let center: number | null = 814;
+		render(<ResizeHandle edge={() => panel} lineCenter={() => center} side="left" />);
+		const handle = screen.getByTestId("resize-handle");
+		handle.getBoundingClientRect = () => rect(807, 12);
+		const line = handle.querySelector<HTMLElement>("[data-resize-line]")!;
+
+		fireEvent.pointerEnter(handle);
+		expect(807 + Number.parseFloat(line.style.left) + RESIZE_LINE_WIDTH_PX / 2).toBe(814);
+
+		center = null;
+		fireEvent.pointerEnter(handle);
+		expect(807 + Number.parseFloat(line.style.left) + RESIZE_LINE_WIDTH_PX / 2).toBe(811 + PANEL_BORDER_PX / 2);
+	});
+
 	it("spans the panel's height, 20px short of its top and bottom", () => {
 		const panel = document.createElement("div");
 		panel.getBoundingClientRect = () => ({ ...rect(243, 1069), top: 50, bottom: 760 }) as DOMRect;
@@ -120,7 +139,9 @@ describe("the panels holding a resize handle leave room for its line", () => {
 	});
 
 	it("lets the inspector paint past its left edge", () => {
-		const container = read("components/SessionInspectorRail.tsx").match(/className="([^"]*)"[^>]*data-slot="inspector-container"/s)?.[1] ?? "";
+		// The container's opening tag, whose className may be a string or a cn() call.
+		const tag = read("components/SessionInspectorRail.tsx").match(/<div\b(?:(?!<div\b)[\s\S])*?data-slot="inspector-container"/)?.[0] ?? "";
+		const container = tag.match(/className=\{?(?:cn\(\s*)?"([^"]*)"/)?.[1] ?? "";
 		expect(container).not.toMatch(/\boverflow-hidden\b/);
 		expect(container).toContain(`[clip-path:inset(0_0_0_-${RESIZE_LINE_WIDTH_PX}px)]`);
 	});

@@ -2,8 +2,6 @@ package agentlaunch
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const aoBinaryName = "ao"
@@ -65,9 +65,18 @@ func RedactError(err error, configured map[string]string) error {
 	if message == err.Error() {
 		return err
 	}
-	return redactedError{message: message, cause: err}
+	redacted := redactedError{message: message, cause: err}
+	// A failure cause is a fixed name chosen by AO, never user text, so it is
+	// copied across for spawn telemetry. Only an error that had one gets the
+	// method: callers treat any FailureCause they find as real.
+	var adapter interface{ FailureCause() string }
+	if errors.As(err, &adapter) {
+		return redactedCausedError{redactedError: redacted, failureCause: adapter.FailureCause()}
+	}
+	return redacted
 }
 
+// redactedError deliberately has no Unwrap so the original cannot be reached.
 type redactedError struct {
 	message string
 	cause   error
@@ -77,20 +86,27 @@ func (e redactedError) Error() string { return e.message }
 
 func (e redactedError) Is(target error) bool { return errors.Is(e.cause, target) }
 
+type redactedCausedError struct {
+	redactedError
+	failureCause string
+}
+
+func (e redactedCausedError) FailureCause() string { return e.failureCause }
+
 // PinnedPATH prepends an AO-only directory to the supplied
 // PATH. It rejects executables not named ao because their directory cannot
 // guarantee the identity of a bare ao command.
 func PinnedPATH(executable func() (string, error), getenv func(string) string, configured map[string]string, dataDir string) (string, error) {
 	exe, err := executable()
 	if err != nil {
-		return "", fmt.Errorf("resolve daemon executable: %w", err)
+		return "", errors.Errorf("resolve daemon executable: %w", err)
 	}
 	dir, err := pinDirectory(exe, dataDir)
 	if err != nil {
 		return "", err
 	}
 	if dir == "" {
-		return "", fmt.Errorf("daemon executable %s is not named %q", exe, aoBinaryName)
+		return "", errors.Errorf("daemon executable %s is not named %q", exe, aoBinaryName)
 	}
 	base := configuredPATH(configured, runtime.GOOS == "windows")
 	if base == "" {
@@ -214,6 +230,38 @@ func UnwrapProviderEnv(argv []string) []string {
 		return argv[4:]
 	}
 	return argv
+}
+
+// WrapCommand runs argv under wrapper, keeping a leading `env NAME=VALUE ...`
+// prefix in front of the wrapper: env WRAPPER... COMMAND... rather than
+// WRAPPER... env COMMAND.... The wrapper inherits the assignments and passes
+// them to the command, so POSIX launches behave the same. Windows has no env
+// binary, and the ConPTY runtime applies the prefix itself only when it leads
+// the argv; behind a wrapper the wrapper would exec `env`, which fails or, with
+// Git's env.exe on PATH, prints the environment instead of starting the agent.
+func WrapCommand(wrapper, argv []string) []string {
+	prefix, command := splitEnvPrefix(argv)
+	wrapped := make([]string, 0, len(prefix)+len(wrapper)+len(command))
+	wrapped = append(wrapped, prefix...)
+	wrapped = append(wrapped, wrapper...)
+	return append(wrapped, command...)
+}
+
+// splitEnvPrefix splits a leading `env NAME=VALUE ...` prefix from the command
+// it runs, by the rule the ConPTY runtime uses to apply it. A prefix with no
+// command after it is not split.
+func splitEnvPrefix(argv []string) (prefix, command []string) {
+	if len(argv) == 0 || filepath.Base(argv[0]) != "env" {
+		return nil, argv
+	}
+	i := 1
+	for i < len(argv) && strings.Contains(argv[i], "=") {
+		i++
+	}
+	if i >= len(argv) {
+		return nil, argv
+	}
+	return argv[:i], argv[i:]
 }
 
 func launchBinary(argv []string) (string, bool) {

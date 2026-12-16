@@ -238,7 +238,7 @@ export function ListSectionHeader({
 			accessibilityLabel={`${label} section`}
 			android_ripple={feedback.android_ripple}
 			onPress={onToggle}
-			style={({ pressed }) => [s.listSectionHeader, bare && s.listSectionBare, pressed && feedback.pressed]}
+			style={({ pressed }) => [s.listSectionHeader, s.listSectionToggle, bare && s.listSectionBare, pressed && feedback.pressed]}
 		>
 			{body}
 		</Pressable>
@@ -574,6 +574,10 @@ const makeStyles = (t: Theme) =>
 		// No opacity on the whole header: at 60% the small label fell to about
 		// 2.5:1 on the light background. The glyph and count carry the quiet.
 		listSectionBare: { gap: space.xs },
+		// A header that folds its section is a button: the whole row, at least the
+		// platform's touch target tall (the plain header is 43). The extra goes
+		// above the label, so the label keeps its gap to the rows it heads.
+		listSectionToggle: { minHeight: touchTarget, paddingTop: Math.max(space.xl, touchTarget - type.footnote.lineHeight - space.xs) },
 		listSectionRule: { flex: 1, height: rowDividerWidth, backgroundColor: t.borderDefault },
 		listSectionLabel: { fontFamily: "DMSans_500Medium", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
 		// Mono and tabular so a count changing from 9 to 10 does not shift the rule.

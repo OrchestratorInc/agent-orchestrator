@@ -3,6 +3,7 @@ package acp
 import (
 	"encoding/json"
 	"maps"
+	"strings"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -31,13 +32,31 @@ var (
 	providerCycleQuietWait   = 30 * time.Second
 )
 
+// providerCyclePrefix starts every cycle id, so a compaction the agent ran in a
+// cycle, tracked by the cycle's id, keeps its row turn-less like the cycle's
+// other items.
+const providerCyclePrefix = "cycle-"
+
+// compactionRowTurn is the turn a compaction's row belongs to: the turn it ran
+// in, or none for one in a provider cycle.
+func compactionRowTurn(key string) string {
+	if strings.HasPrefix(key, providerCyclePrefix) {
+		return ""
+	}
+	return key
+}
+
 type providerCycle struct {
-	id       string
-	items    map[string]bool // message, reasoning and subagent-message ids
-	tools    map[string]bool // tool calls started in this cycle
-	timerGen int
-	timer    *time.Timer
-	lastSeen time.Time
+	id                 string
+	items              map[string]bool // message, reasoning and subagent-message ids
+	tools              map[string]bool // tool calls started in this cycle
+	messageSegment     int
+	thoughtSegment     int
+	openUnnamedMessage string
+	openUnnamedThought string
+	timerGen           int
+	timer              *time.Timer
+	lastSeen           time.Time
 	// settled is what the cycle left open when it was detached, with any text
 	// that arrived after; nil while it is open. Guarded by mu.
 	settled *settledCycle
@@ -47,7 +66,9 @@ type providerCycle struct {
 type settledCycle struct {
 	messages map[string]string
 	thoughts map[string]string
-	nested   map[string]nestedMessageState
+	// thoughtParents is the launch a child's reasoning files under, by item id.
+	thoughtParents map[string]string
+	nested         map[string]nestedMessageState
 }
 
 // enterProviderCycleLocked returns the cycle a turn-less update belongs to,
@@ -63,13 +84,26 @@ func (c *conversation) enterProviderCycleLocked(update acpsdk.SessionUpdate) (*p
 		// A tool AO never saw start is output of the cycle it belongs to.
 		output = true
 	}
+	if update.SessionInfoUpdate != nil {
+		if compaction := compactionStatusMeta(update.SessionInfoUpdate.Meta); compaction != nil {
+			// So is a compaction the agent runs on its own, which it can start
+			// before it writes anything. Only its start, or a step of one under
+			// way, counts: an outcome with nothing open is the late report of a
+			// compaction that already ended, as when Stop cancels AO's own
+			// /compact, and must not leave the agent looking busy.
+			status, _ := compaction["status"].(string)
+			if status == "started" || c.providerCompaction != nil {
+				output = true
+			}
+		}
+	}
 	cycle := c.cycle
 	opened := false
 	if cycle == nil {
 		if !output || c.closed {
 			return nil, false
 		}
-		cycle = &providerCycle{id: "cycle-" + uuid.NewString(), items: map[string]bool{}, tools: map[string]bool{}}
+		cycle = &providerCycle{id: providerCyclePrefix + uuid.NewString(), items: map[string]bool{}, tools: map[string]bool{}}
 		c.cycle = cycle
 		opened = !c.providerReportsState
 	}
@@ -118,6 +152,12 @@ func (c *conversation) appendItemText(cycle *providerCycle, kind itemKind, id, p
 	case itemThought:
 		_, existed = c.thoughts[id]
 		c.thoughts[id] += delta
+		if parentID != "" {
+			if c.thoughtParents == nil {
+				c.thoughtParents = map[string]string{}
+			}
+			c.thoughtParents[id] = parentID
+		}
 	case itemNested:
 		var item nestedMessageState
 		item, existed = c.nestedMessages[id]
@@ -142,6 +182,12 @@ func (s *settledCycle) append(kind itemKind, id, parentID, delta string) (bool, 
 		_, existed = s.thoughts[id]
 		s.thoughts[id] += delta
 		late.thoughts[id] = s.thoughts[id]
+		if parentID != "" {
+			s.thoughtParents[id] = parentID
+		}
+		if parent := s.thoughtParents[id]; parent != "" {
+			late.thoughtParents[id] = parent
+		}
 	case itemNested:
 		var item nestedMessageState
 		item, existed = s.nested[id]
@@ -154,7 +200,8 @@ func (s *settledCycle) append(kind itemKind, id, parentID, delta string) (bool, 
 }
 
 func newSettledCycle() *settledCycle {
-	return &settledCycle{messages: map[string]string{}, thoughts: map[string]string{}, nested: map[string]nestedMessageState{}}
+	return &settledCycle{messages: map[string]string{}, thoughts: map[string]string{},
+		thoughtParents: map[string]string{}, nested: map[string]nestedMessageState{}}
 }
 
 // armProviderCycle schedules the end of a quiet cycle once none of its tools is
@@ -172,6 +219,10 @@ func (c *conversation) armProviderCycle(cycle *providerCycle, update acpsdk.Sess
 		if tool := c.tools[id]; tool != nil && toolStatusOpen(tool.status) {
 			return
 		}
+	}
+	if compaction := c.providerCompaction; compaction != nil && compaction.turnID == cycle.id && !compaction.finished {
+		// A compaction under way holds the cycle too; its outcome re-arms it.
+		return
 	}
 	// Only a usage_update that is the latest update ends the cycle early. One
 	// before a tool call closed the response that asked for the tool; once the
@@ -232,9 +283,29 @@ func (c *conversation) emitEndedCycle(cycle *providerCycle) {
 	}
 	c.mu.Lock()
 	settled := &settledCycle{messages: maps.Clone(cycle.settled.messages),
-		thoughts: maps.Clone(cycle.settled.thoughts), nested: maps.Clone(cycle.settled.nested)}
+		thoughts: maps.Clone(cycle.settled.thoughts), thoughtParents: maps.Clone(cycle.settled.thoughtParents),
+		nested: maps.Clone(cycle.settled.nested)}
+	// A compaction the cycle left open settles with it, as one a turn left open
+	// does when the turn ends.
+	compaction := c.providerCompaction
+	if compaction != nil && compaction.turnID != cycle.id {
+		compaction = nil
+	}
+	if compaction != nil && !compaction.finished {
+		c.providerCompaction = nil
+	}
+	if c.settledCompaction != nil && c.settledCompaction.turnID == cycle.id {
+		c.settledCompaction = nil
+	}
 	c.mu.Unlock()
 	c.emitSettledCycle(settled)
+	switch {
+	case compaction == nil:
+	case compaction.finished:
+		c.settleFinishedCompaction(c.emit)
+	default:
+		c.settleUnreportedCompaction(compaction, c.emit)
+	}
 }
 
 // detachProviderCycleLocked closes the open cycle and moves what it left open
@@ -259,6 +330,10 @@ func (c *conversation) detachProviderCycleLocked() *providerCycle {
 		if text, ok := c.thoughts[id]; ok {
 			settled.thoughts[id] = text
 			delete(c.thoughts, id)
+			if parent, ok := c.thoughtParents[id]; ok {
+				settled.thoughtParents[id] = parent
+				delete(c.thoughtParents, id)
+			}
 		}
 		if item, ok := c.nestedMessages[id]; ok {
 			settled.nested[id] = item
@@ -280,9 +355,14 @@ func (c *conversation) emitSettledCycle(settled *settledCycle) {
 		c.emit(ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderItemID: id, Text: settled.messages[id]})
 	}
 	for _, id := range sortedKeys(settled.thoughts) {
-		c.emit(ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderItemID: id,
+		event := ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderItemID: id,
 			ActivityKind: domain.ActivityKindReasoning, ActivityStatus: domain.ActivityStatusCompleted,
-			Summary: "Reasoning", Text: settled.thoughts[id]})
+			Summary: "Reasoning", Text: settled.thoughts[id]}
+		if parent := settled.thoughtParents[id]; parent != "" {
+			// The completion's detail replaces the start's, so it keeps the link.
+			event.Detail = reasoningDetail(parent)
+		}
+		c.emit(event)
 	}
 	for _, id := range sortedKeys(settled.nested) {
 		item := settled.nested[id]
@@ -337,8 +417,18 @@ func (c *conversation) keepToolsOutlivingTurn(interrupted bool, resp acpsdk.Prom
 		if description == "" {
 			description = tool.title
 		}
+		var startPtr *time.Time
+		if !tool.startedAt.IsZero() {
+			startPtr = &tool.startedAt
+		}
 		c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: tool.id, RunID: tool.id, Kind: kind,
-			Description: description, Command: command, State: "running", StartedAt: &now}, now)
+			Description: description, Command: command, State: "running", StartedAt: startPtr}, now)
 	}
 	return kept
+}
+
+// reasoningDetail files a child's reasoning under its launch.
+func reasoningDetail(parentID string) []byte {
+	detail, _ := json.Marshal(map[string]any{"parentProviderItemId": parentID})
+	return detail
 }

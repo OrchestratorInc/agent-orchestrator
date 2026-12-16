@@ -20,6 +20,8 @@ import { SelectionAskButton } from "./diffs/SelectionAskButton";
 import { codeReference, useCodeSelection } from "./diffs/useCodeSelection";
 import { usePersistentGutterUtility } from "./diffs/usePersistentGutterUtility";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
+import { filePathBasename } from "../../shared/local-file";
+import { openLocalFileInDefaultApp } from "../lib/open-default-app";
 import { fileManagerName } from "./ArtifactActionsMenu";
 import { Button } from "./ui/button";
 
@@ -46,6 +48,7 @@ export function ReadOnlyFileView({
 	annotation,
 	annotationRange,
  annotationReady = true,
+	chatReferences = true,
 	detail: incomingDetail,
 	editing = false,
 	onContentReady,
@@ -63,6 +66,8 @@ export function ReadOnlyFileView({
 	annotation: FileAnnotationModel;
 	annotationRange?: FileAnnotationRange;
  annotationReady?: boolean;
+	/** Highlighted code can be added to the chat; off where the path would not name the file in the session. */
+	chatReferences?: boolean;
 	detail: WorkspaceFileDetail;
 	editing?: boolean;
 	onContentReady?: () => void;
@@ -125,7 +130,7 @@ export function ReadOnlyFileView({
 	// session has a Chat composer; in edit mode a selection belongs to the editor.
 	const askInChat = useAskInChat(sessionId, hostId);
 	const captureSource = fileReferenceSource(source, commitSha);
-	const codeSelection = useCodeSelection(containerRef, (selection) => captureSource ? askInChat?.({ ...codeReference(detail.path, selection, false), side: side === "before" ? "old" : "file", endSide: side === "before" ? "old" : "file", ...captureSource, scope: source.kind === "snapshot" ? "committed" : scope, previousPath: detail.previousPath, fileFingerprint: detail.fileFingerprint, workspaceVersion: detail.workspaceVersion }) ?? false : false, askInChat !== undefined && captureSource !== undefined && !editing);
+	const codeSelection = useCodeSelection(containerRef, (selection) => captureSource ? askInChat?.({ ...codeReference(detail.path, selection, false), side: side === "before" ? "old" : "file", endSide: side === "before" ? "old" : "file", ...captureSource, scope: source.kind === "snapshot" ? "committed" : scope, previousPath: detail.previousPath, fileFingerprint: detail.fileFingerprint, workspaceVersion: detail.workspaceVersion }) ?? false : false, chatReferences && askInChat !== undefined && captureSource !== undefined && !editing);
 	const onPostRender = useLatestCallback(() => {
 		gutterHover.restoreAfterRender();
 		onContentReady?.();
@@ -147,7 +152,7 @@ export function ReadOnlyFileView({
 		}
 		return source.kind === "artifact"
 			? <BinaryArtifactPreview key={`${sessionId}:${detail.path}`} path={detail.path} sessionId={sessionId} local={!hostId && !source.cloud} />
-			: <PanelMessage>{t("files.binaryUnavailable")}</PanelMessage>;
+			: <BinaryFilePreview key={`${sessionId}:${detail.path}`} path={detail.path} sessionId={sessionId} local={!hostId && (source.kind === "workspace" || source.kind === "local") && Boolean(window.ao?.localFile)} />;
 	}
 	if (detail.contentTruncated) {
 		return <PanelMessage>{t("files.explorer.tooLarge", { size: formatBytes(detail.size) })}</PanelMessage>;
@@ -181,6 +186,7 @@ export function ReadOnlyFileView({
 		<div
 			className="ao-pierre-surface min-w-0 select-text"
 			data-editing={editing || undefined}
+			data-artifact-find-content=""
 			onPointerLeave={gutterHover.onPointerLeave}
 			onPointerMove={gutterHover.onPointerMove}
 			ref={containerRef}
@@ -233,17 +239,56 @@ export function ReadOnlyFileView({
 function BinaryArtifactPreview({ path, sessionId, local }: { path: string; sessionId: string; local: boolean }) {
 	const { t } = useTranslation();
 	const open = useOpenSessionArtifacts();
-	const extension = /\.[^.]+$/.exec(path.split("/").pop() ?? "")?.[0];
+	const [openingDefault, setOpeningDefault] = useState(false);
+	const extension = /\.[^.]+$/.exec(filePathBasename(path))?.[0];
+	const openDefault = async () => {
+		setOpeningDefault(true);
+		try {
+			await openLocalFileInDefaultApp({ sessionId, path, root: "artifact" });
+		} finally {
+			setOpeningDefault(false);
+		}
+	};
 	return (
 		<PanelMessage action={local ? (
 			<div className="flex flex-col items-center gap-2">
-				<Button size="sm" variant="secondary" disabled={open.isPending} onClick={() => open.mutate({ sessionId, path, targetId: "file-manager" })}>
-					{t("artifacts.showIn", { name: fileManagerName() })}
-				</Button>
+				<div className="flex flex-wrap items-center justify-center gap-2">
+					{window.ao?.localFile ? (
+						<Button size="sm" variant="secondary" disabled={openingDefault} onClick={() => void openDefault()}>
+							{t("files.openInDefaultApp")}
+						</Button>
+					) : null}
+					<Button size="sm" variant="secondary" disabled={open.isPending} onClick={() => open.mutate({ sessionId, path, targetId: "file-manager" })}>
+						{t("artifacts.showIn", { name: fileManagerName() })}
+					</Button>
+				</div>
 				{open.error ? <p role="alert" className="text-destructive">{open.error.message}</p> : null}
 			</div>
 		) : undefined}>
 			{t(extension ? "files.previewUnavailableType" : "files.previewUnavailable", { type: extension })}
+		</PanelMessage>
+	);
+}
+
+/** An unsupported workspace or local binary file can still open in its OS default app on desktop. */
+function BinaryFilePreview({ path, sessionId, local }: { path: string; sessionId: string; local: boolean }) {
+	const { t } = useTranslation();
+	const [openingDefault, setOpeningDefault] = useState(false);
+	const openDefault = async () => {
+		setOpeningDefault(true);
+		try {
+			await openLocalFileInDefaultApp({ sessionId, path });
+		} finally {
+			setOpeningDefault(false);
+		}
+	};
+	return (
+		<PanelMessage action={local ? (
+			<Button size="sm" variant="secondary" disabled={openingDefault} onClick={() => void openDefault()}>
+				{t("files.openInDefaultApp")}
+			</Button>
+		) : undefined}>
+			{t("files.binaryUnavailable")}
 		</PanelMessage>
 	);
 }

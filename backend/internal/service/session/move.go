@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -270,7 +270,7 @@ func (s *Service) moveSource(ctx context.Context, id domain.SessionID, stopped b
 	}
 	switch {
 	case rec.MovedTo != nil:
-		return rec, domain.ProjectRecord{}, "", apierr.Conflict("SESSION_MOVED", "This session already moved to Orchestrator Cloud.", nil)
+		return rec, domain.ProjectRecord{}, "", apierr.Conflict("SESSION_MOVED", "This session already moved to the cloud.", nil)
 	case rec.IsTerminated:
 		return rec, domain.ProjectRecord{}, "", apierr.Conflict("SESSION_TERMINATED", "Restore the session before moving it.", nil)
 	case rec.Kind != domain.KindWorker:
@@ -340,9 +340,9 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 	if !found {
 		return MoveImportOutcome{}, apierr.NotFound("PROJECT_NOT_FOUND", "Project not found")
 	}
-	if key := domain.RepositoryKey(project.RepoOriginURL); key == "" || key != m.RepoKey {
+	if !s.moveRepoMatcher(ctx, m.RepoKey)(project.RepoOriginURL) {
 		return MoveImportOutcome{}, apierr.Conflict("MOVE_REPO_MISMATCH",
-			"This project is a different repository from the moved session's.", map[string]any{"repoKey": key, "want": m.RepoKey})
+			"This project is a different repository from the moved session's.", map[string]any{"repoKey": domain.RepositoryKey(project.RepoOriginURL), "want": m.RepoKey})
 	}
 	if err := sessionmove.ImportBranch(ctx, project.Path, m.Branch, m.Tip); err != nil {
 		return MoveImportOutcome{}, s.moveAPIError(ctx, err)
@@ -496,7 +496,7 @@ func (s *Service) CompleteMove(ctx context.Context, id domain.SessionID, in Move
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Session not found")
 	}
 	if rec.MovedTo != nil && rec.MovedTo.MoveID != d.MoveID {
-		return domain.Session{}, apierr.Conflict("SESSION_MOVED", "This session already moved to Orchestrator Cloud.", nil)
+		return domain.Session{}, apierr.Conflict("SESSION_MOVED", "This session already moved to the cloud.", nil)
 	}
 	if rec.MovedTo == nil {
 		d.At = s.clock().UTC()
@@ -512,7 +512,7 @@ func (s *Service) CompleteMove(ctx context.Context, id domain.SessionID, in Move
 			}
 			if !found || now.MovedTo == nil || now.MovedTo.MoveID != d.MoveID {
 				return domain.Session{}, apierr.Conflict("MOVE_NOT_IN_PROGRESS",
-					"This session was resumed on this computer after the move started, so it stays here. Its Orchestrator Cloud copy is still there; archive the one you don't need.", nil)
+					"This session was resumed on this computer after the move started, so it stays here. Its cloud copy is still there; archive the one you don't need.", nil)
 			}
 			rec = now
 		} else {
@@ -552,7 +552,7 @@ func (s *Service) AbandonMove(ctx context.Context, id domain.SessionID, moveID s
 		return false, apierr.NotFound("SESSION_NOT_FOUND", "Session not found")
 	}
 	if rec.MovedTo != nil {
-		return false, apierr.Conflict("SESSION_MOVED", "This session already moved to Orchestrator Cloud.", nil)
+		return false, apierr.Conflict("SESSION_MOVED", "This session already moved to the cloud.", nil)
 	}
 	if rec.MoveStarted != moveID {
 		return false, nil
@@ -576,7 +576,7 @@ func (s *Service) AbandonMove(ctx context.Context, id domain.SessionID, moveID s
 		return false, err
 	}
 	if found && now.MovedTo != nil {
-		return false, apierr.Conflict("SESSION_MOVED", "This session already moved to Orchestrator Cloud.", nil)
+		return false, apierr.Conflict("SESSION_MOVED", "This session already moved to the cloud.", nil)
 	}
 	return false, nil
 }
@@ -595,7 +595,7 @@ func (s *Service) tellOrchestrator(ctx context.Context, rec domain.SessionRecord
 	if err != nil {
 		return
 	}
-	msg := fmt.Sprintf("Worker %s moved to Orchestrator Cloud as session %s and continues there. Do not respawn it.", rec.ID, d.SessionID)
+	msg := fmt.Sprintf("Worker %s moved to the cloud as session %s and continues there. Do not respawn it.", rec.ID, d.SessionID)
 	for _, o := range orchestrators {
 		if err := s.manager.Send(ctx, o.ID, msg, nil); err != nil {
 			s.moveLog().WarnContext(ctx, "tell orchestrator about a session move", "orchestrator", o.ID, "err", err)
@@ -802,9 +802,10 @@ func (s *Service) MoveTargets(ctx context.Context, repoKey, branch string) ([]Mo
 		return nil, err
 	}
 	var out []MoveTarget
+	sameRepo := s.moveRepoMatcher(ctx, repoKey)
 	for _, project := range projects {
 		if !project.ArchivedAt.IsZero() || project.Kind.WithDefault() != domain.ProjectKindSingleRepo ||
-			domain.RepositoryKey(project.RepoOriginURL) != repoKey {
+			!sameRepo(project.RepoOriginURL) {
 			continue
 		}
 		target := MoveTarget{Project: project}
@@ -814,6 +815,52 @@ func (s *Service) MoveTargets(ctx context.Context, repoKey, branch string) ([]Mo
 		out = append(out, target)
 	}
 	return out, nil
+}
+
+// moveRepoMatcher reports whether a project's origin is the repository a move
+// names by repoKey: the same key, or, for github.com, an origin GitHub resolves
+// to the same repository id, as it does after the origin's owner or name was
+// renamed or transferred (AO Cloud names the repository by its current name).
+// Like ClaimPR's sameRenamedGitHubRepo, this trusts no repository beyond the
+// one the origin's own remote reaches. repoKey is resolved at most once.
+func (s *Service) moveRepoMatcher(ctx context.Context, repoKey string) func(origin string) bool {
+	var want int64
+	resolved := false
+	return func(origin string) bool {
+		key := domain.RepositoryKey(origin)
+		if key == "" || repoKey == "" {
+			return false
+		}
+		if key == repoKey {
+			return true
+		}
+		if !strings.HasPrefix(key, "github.com/") || !strings.HasPrefix(repoKey, "github.com/") {
+			return false
+		}
+		if !resolved {
+			resolved = true
+			want = s.githubRepositoryID(ctx, "https://"+repoKey)
+		}
+		return want != 0 && s.githubRepositoryID(ctx, origin) == want
+	}
+}
+
+// githubRepositoryID is GitHub's id for a github.com repository URL, following
+// renames and transfers; 0 for any other host or when the lookup fails. Only
+// github.com is looked up, so a self-hosted remote's names never leave the machine.
+func (s *Service) githubRepositoryID(ctx context.Context, raw string) int64 {
+	if s.githubRepos == nil {
+		return 0
+	}
+	id, err := domain.ParseRepositoryIdentity(strings.TrimSpace(raw))
+	if err != nil || id.Host != "github.com" {
+		return 0
+	}
+	repo, err := s.githubRepos.ResolveGitHubRepository(ctx, id.Namespace, id.Name)
+	if err != nil {
+		return 0
+	}
+	return repo.ID
 }
 
 // moveTargetRefusal turns a CheckImportBranch error into the dialog's reason,
@@ -879,7 +926,7 @@ func writeImportArchive(ctx context.Context, dir string, harness domain.AgentHar
 	}
 	transcript := filepath.Join(dir, t.AgentSessionID+".jsonl")
 	if filepath.Base(transcript) != t.AgentSessionID+".jsonl" {
-		return "", "", nil, fmt.Errorf("invalid conversation id %q", t.AgentSessionID)
+		return "", "", nil, errors.Errorf("invalid conversation id %q", t.AgentSessionID)
 	}
 	f, err := os.OpenFile(transcript, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -915,7 +962,7 @@ func writeImportArchive(ctx context.Context, dir string, harness domain.AgentHar
 		}
 		if sidecarErr != nil {
 			_ = os.RemoveAll(sidecar)
-			warning = "Subagent transcripts and saved tool output stayed in Orchestrator Cloud."
+			warning = "Subagent transcripts and saved tool output stayed in the cloud."
 		}
 	}
 	archive = filepath.Join(dir, "conversation.tgz")
@@ -935,7 +982,7 @@ func writeImportArchive(ctx context.Context, dir string, harness domain.AgentHar
 func (s *Service) openPullRequests(ctx context.Context, id domain.SessionID) ([]string, error) {
 	list, err := s.store.ListPRsBySession(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("list pull requests of %s: %w", id, err)
+		return nil, errors.Errorf("list pull requests of %s: %w", id, err)
 	}
 	var prs []string
 	for _, pr := range list {

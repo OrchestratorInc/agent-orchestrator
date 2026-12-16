@@ -1,3 +1,4 @@
+import { LocalSessionApprovals } from "../approvals/LocalSessionApprovals";
 import { deliverableArtifacts } from "../../../shared/artifacts/deliverables";
 import { XtermJsWebView, type XtermWebViewHandle } from "@fressh/react-native-xtermjs-webview";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
@@ -60,6 +61,7 @@ import { useTerminalMux } from "./useTerminalMux";
 import { InterfaceSwitchCard } from "./InterfaceSwitchCard";
 import { createPaintDetector, TERMINAL_PAINT_WAIT_MS } from "./terminalPaint";
 import { useInterfaceHandoff } from "./useInterfaceHandoff";
+import { useSessionContentShown } from "../telemetry/useSessionSurface";
 
 const FONT_SIZE = 12;
 
@@ -194,7 +196,9 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 				if (!switchingRef.current) showNotice(terminalExitedCopy(code), code === 0 ? "info" : "error");
 				setNotFound(true);
 			},
-			onOutput: (bytes) => {
+			// Only output that reached a ready xterm: a chunk held while the
+			// WebView is replaced is not on screen yet.
+			onDrawn: (bytes) => {
 				if (paintedRef.current || !detectPaintRef.current(bytes)) return;
 				paintedRef.current = true;
 				setPainted(true);
@@ -385,6 +389,9 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		restartPaintWait();
 	}, [restartPaintWait, terminalHandleId]);
 	const startLoaderShown = !painted && !paintWaitOver && !dead && !viewGone && !switchCardShown && status !== "error";
+	// Opening the session is timed until its first output is drawn and nothing
+	// covers it: not the terminated or dead-view overlays, nor the switch card.
+	useSessionContentShown(painted && !dead && !viewGone && !switchCardShown);
 
 	useLayoutEffect(() => {
 		xtermReadyRef.current = false;
@@ -890,6 +897,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		<View style={[styles.screen, rootPad > 0 && { paddingBottom: rootPad }]}>
 			{headerItems}
 			<TerminalNotice notice={notice} onDismiss={clearNotice} />
+			{shellOnly ? null : <LocalSessionApprovals sessionId={sessionId} />}
 			{interfaceTransitionNotice ? (
 				// Not a transient notice: it waits for the user to acknowledge it, and
 				// it can carry a recovery action, so it is a row on both platforms.

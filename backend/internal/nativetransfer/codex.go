@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -14,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/klauspost/compress/zstd"
 
@@ -46,7 +46,7 @@ func CodexRollout(ctx context.Context, opts CodexOptions) (path, id string, size
 		return "", "", 0, err
 	}
 	if path == "" {
-		return "", "", 0, fmt.Errorf("nativetransfer: no Codex rollout for %s: %w", id, fs.ErrNotExist)
+		return "", "", 0, errors.Errorf("nativetransfer: no Codex rollout for %s: %w", id, fs.ErrNotExist)
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -72,7 +72,7 @@ func WriteCodexRolloutForCloud(ctx context.Context, w io.Writer, opts CodexOptio
 		return "", err
 	}
 	if meta.ID != id {
-		return "", fmt.Errorf("nativetransfer: rollout %s records conversation %s", path, meta.ID)
+		return "", errors.Errorf("nativetransfer: rollout %s records conversation %s", path, meta.ID)
 	}
 	paths, err := cloudPaths(map[string]string{meta.Cwd: CloudCwdPlaceholder})
 	if err != nil {
@@ -156,7 +156,7 @@ func ImportCodex(ctx context.Context, rolloutPath string, opts CodexImportOption
 		err = os.Rename(out.Name(), target)
 	}
 	if err != nil {
-		return "", fmt.Errorf("nativetransfer: place Codex rollout: %w", err)
+		return "", errors.Errorf("nativetransfer: place Codex rollout: %w", err)
 	}
 	// Codex reads a compressed copy beside the path its index names, so an
 	// older compressed copy would shadow the one just placed.
@@ -183,15 +183,15 @@ func backUpCodexRollout(target, id, backupDir string) error {
 		return nil
 	}
 	if backupDir == "" {
-		return fmt.Errorf("nativetransfer: a Codex rollout for %s is already here and there is nowhere to back it up, so it was not replaced", id)
+		return errors.Errorf("nativetransfer: a Codex rollout for %s is already here and there is nowhere to back it up, so it was not replaced", id)
 	}
 	dir := filepath.Join(backupDir, id+"-"+strconv.FormatInt(time.Now().UnixNano(), 10))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("nativetransfer: back up the Codex rollout here: %w", err)
+		return errors.Errorf("nativetransfer: back up the Codex rollout here: %w", err)
 	}
 	for _, path := range existing {
 		if err := copyFileExclusive(path, filepath.Join(dir, filepath.Base(path))); err != nil {
-			return fmt.Errorf("nativetransfer: back up the Codex rollout here: %w", err)
+			return errors.Errorf("nativetransfer: back up the Codex rollout here: %w", err)
 		}
 	}
 	return nil
@@ -306,7 +306,7 @@ func readCodexRollout(path string, maxBytes int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(data)) > maxBytes {
-		return nil, fmt.Errorf("%w: over %d bytes", ErrTooLarge, maxBytes)
+		return nil, errors.Errorf("%w: over %d bytes", ErrTooLarge, maxBytes)
 	}
 	return data, nil
 }

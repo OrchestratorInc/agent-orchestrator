@@ -604,7 +604,7 @@ func TestDaemonStartupPayloadAllowlistCoversEveryStep(t *testing.T) {
 			"prepare_ms", "lock_wait_ms", "store_open_ms", "lifecycle_setup_ms", "chat_setup_ms", "session_setup_ms",
 			"install_recovery_ms", "services_setup_ms", "codex_recovery_ms", "startup_reconcile_ms", "listen_ms", "startup_ms",
 		},
-		"ao.daemon.startup_reconciled": {"chat_hosts_ms", "reviewer_recovery_ms", "sessions_ms", "runtime_ms", "reconcile_ms"},
+		"ao.daemon.startup_reconciled": {"chat_hosts_ms", "sessions_ms", "reviewer_recovery_ms", "runtime_ms", "reconcile_ms"},
 	}
 	for name, keys := range want {
 		allowed, ok := remotePayloadAllowlist[name]
@@ -813,5 +813,22 @@ func TestAutomationCreationPayloadIsClosedVocabulary(t *testing.T) {
 	got = sanitizeRemotePayload("ao.automation.created", map[string]any{"template_id": "custom", "use_case": "unknown"})
 	if len(got) != 2 {
 		t.Fatalf("legacy defaults lost: %#v", got)
+	}
+}
+
+func TestOfficialBuildStampAndReleaseChannels(t *testing.T) {
+	for _, official := range []bool{false, true} {
+		for _, tc := range []struct{ version, channel string }{
+			{"1.2.3", "stable"}, {"1.2.3-rc.1", "rc"}, {"1.2.3-nightly.202612060000", "nightly"},
+		} {
+			sink := &PostHogSink{appVersion: tc.version, officialBuild: official}
+			props := sink.properties(ports.TelemetryEvent{})
+			if props["version_channel"] != tc.channel {
+				t.Fatalf("channel = %v for %s", props["version_channel"], tc.version)
+			}
+			if got, exists := props["official_build"]; exists != official || (exists && got != true) {
+				t.Fatalf("official stamp = %v, present = %v, want %v", got, exists, official)
+			}
+		}
 	}
 }

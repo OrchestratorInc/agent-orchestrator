@@ -320,7 +320,7 @@ func TestWriteImportArchiveReadsTheCloudTranscript(t *testing.T) {
 
 	// A sidecar that cannot be read stays behind; the transcript still moves.
 	transcript.SidecarGzip = []byte("plain")
-	if _, warning, _, err := writeImportArchive(context.Background(), t.TempDir(), domain.HarnessClaudeCode, transcript); err != nil || !strings.Contains(warning, "stayed in Orchestrator Cloud") {
+	if _, warning, _, err := writeImportArchive(context.Background(), t.TempDir(), domain.HarnessClaudeCode, transcript); err != nil || !strings.Contains(warning, "stayed in the cloud") {
 		t.Fatalf("unreadable sidecar: warning %q, err %v", warning, err)
 	}
 
@@ -512,7 +512,7 @@ func TestImportMoveStartsFromTheNoteWhenTheConversationCannotBeRead(t *testing.T
 	}{
 		{name: "placed", gzip: gz.Bytes(), placed: true, wantResume: true},
 		{name: "not placed", gzip: gz.Bytes(), wantResume: true, wantWarning: "could not be placed", wantIncomplete: true},
-		{name: "sidecar unreadable", gzip: gz.Bytes(), sidecar: []byte("plain"), placed: true, wantResume: true, wantWarning: "stayed in Orchestrator Cloud", wantIncomplete: true},
+		{name: "sidecar unreadable", gzip: gz.Bytes(), sidecar: []byte("plain"), placed: true, wantResume: true, wantWarning: "stayed in the cloud", wantIncomplete: true},
 		{name: "not gzip", gzip: []byte("plain"), wantWarning: "conversation could not be read", wantIncomplete: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

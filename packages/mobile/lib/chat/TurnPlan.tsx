@@ -16,7 +16,7 @@
  */
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 
@@ -85,7 +85,7 @@ function TurnPlanPanel({ plan, live }: TurnPlanProps) {
 		setExpanded(openByDefault);
 	}, [openByDefault]);
 
-	const scrollRef = useRef<ScrollView>(null);
+	const scrollRef = useRef<ScrollViewInstance>(null);
 	const rows = useRef(new Map<number, { y: number; height: number }>());
 	const viewportHeight = useRef(0);
 	const contentHeight = useRef(0);

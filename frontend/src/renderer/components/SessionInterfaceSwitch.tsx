@@ -154,12 +154,12 @@ export function SessionInterfaceSwitchButton({
 			>
 				{/* TerminalTabFrame is a Tailwind `group`; tab hover swaps spinner → cancel. */}
 				{needsRestart ? (
-					<TriangleAlert aria-hidden="true" className="size-3.5 text-warning" />
+					<TriangleAlert aria-hidden="true" className="size-icon-sm text-warning" />
 				) : (
 					<Loader2
 						aria-hidden="true"
 						className={cn(
-							"size-3.5 animate-spin",
+							"size-icon-sm animate-spin",
 							cancellable && "pointer-events-none group-hover:opacity-0",
 						)}
 					/>
@@ -180,9 +180,9 @@ export function SessionInterfaceSwitchButton({
 						)}
 					>
 						{cancelling ? (
-							<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+							<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 						) : (
-							<X aria-hidden="true" className="size-3.5" />
+							<X aria-hidden="true" className="size-icon-sm" />
 						)}
 					</Pressable>
 				) : null}
@@ -208,9 +208,9 @@ export function SessionInterfaceSwitchButton({
 						variant="quiet"
 					>
 						{pending ? (
-							<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+							<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 						) : (
-							<RoundedInterfaceIcon target={target} className="size-icon-md" />
+							<RoundedInterfaceIcon target={target} className="size-icon-sm" />
 						)}
 						{showLabel ? <span data-compact-label>{target === "tui" ? "Terminal UI" : "Chat UI"}</span> : null}
 					</Button>
@@ -248,7 +248,7 @@ export function SessionInterfaceSwitchDialog({
 			<DialogContent className="max-w-md gap-0 overflow-hidden p-0">
 				<DialogHeader className="border-b border-border px-5 py-4">
 					<DialogTitle className="flex items-center gap-2 text-sm">
-						<ArrowRightLeft aria-hidden="true" className="size-4 text-muted-foreground" />
+						<ArrowRightLeft aria-hidden="true" className="size-icon-md text-muted-foreground" />
 						Switch to {targetName}?
 					</DialogTitle>
 					<DialogDescription className="pt-1 text-xs leading-5">
@@ -297,13 +297,13 @@ export function SessionInterfaceSwitchDialog({
 						</span>
 					</Pressable>
 					{waitingForInput && !requireExplicitTerminalStop ? (
-						<p className="text-[11px] leading-4 text-warning">
+						<p className="text-caption leading-4 text-warning">
 							This turn is waiting for your input. “Finish work” will wait until you answer it; use “Stop
 							now” to switch immediately.
 						</p>
 					) : null}
 					{target === "tui" ? (
-						<p className="text-[11px] leading-4 text-warning">
+						<p className="text-caption leading-4 text-warning">
 							Any unsent Chat draft or staged attachments are discarded when the switch completes.
 						</p>
 					) : null}
@@ -433,7 +433,7 @@ export function SessionInterfaceTransitionNotice({
 				style={placement}
 				className="absolute left-1/2 top-3 z-20 flex w-[min(34rem,calc(100%-1.5rem))] -translate-x-1/2 items-start gap-2 rounded-lg border border-border bg-popover px-3 py-2.5 shadow-md"
 			>
-				<SquareTerminal aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+				<SquareTerminal aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
 				<div className="min-w-0 flex-1">
 					<strong className="block text-xs font-medium text-foreground">
 						{t("session.interfaceStartFallbackTitle")}
@@ -472,7 +472,7 @@ export function SessionInterfaceTransitionNotice({
 			)}
 		>
 			{!recovered ? (
-				<TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
+				<TriangleAlert aria-hidden="true" className="size-icon-md shrink-0 text-warning" />
 			) : null}
 			<div className="min-w-0 flex-1">
 				<strong className="block text-xs font-medium text-foreground">
@@ -507,7 +507,7 @@ export function SessionInterfaceTransitionNotice({
 						disabled={interrupting}
 						onClick={onSwitchWithInterrupt}
 					>
-						{interrupting ? <Loader2 aria-hidden="true" className="size-3 animate-spin" /> : null}
+						{interrupting ? <Loader2 aria-hidden="true" className="size-icon-xs animate-spin" /> : null}
 						{interactiveSourceUnverified ? "Terminate and then switch" : "Cancel request and switch"}
 					</Button>
 				) : null}
@@ -521,7 +521,7 @@ export function SessionInterfaceTransitionNotice({
 							disabled={retrying || dismissing}
 							onClick={onRetry}
 						>
-							{retrying ? <Loader2 aria-hidden="true" className="size-3 animate-spin" /> : null}
+							{retrying ? <Loader2 aria-hidden="true" className="size-icon-xs animate-spin" /> : null}
 							Retry switch to Chat UI
 						</Button>
 						{historyRecoveryPolicy === "provider_history" && onUseProviderHistory ? (
@@ -577,9 +577,9 @@ function NoticeDismissButton({ dismissing, onDismiss }: { dismissing?: boolean; 
 			aria-label={t("session.dismissInterfaceNotice")}
 		>
 			{dismissing ? (
-				<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+				<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 			) : (
-				<X aria-hidden="true" className="size-3.5" />
+				<X aria-hidden="true" className="size-icon-sm" />
 			)}
 		</Button>
 	);

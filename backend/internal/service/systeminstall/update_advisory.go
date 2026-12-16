@@ -2,13 +2,14 @@ package systeminstall
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/fspath"
 )
 
 // UpdateStatus describes observed version availability, not whether AO knows
@@ -122,7 +123,7 @@ func (s *Service) UpdateAdvisory(ctx context.Context, target Target, refresh boo
 
 func (s *Service) releaseAdvisory(ctx context.Context, target Target, refresh bool) (UpdateAdvisory, error) {
 	if !IsAgentTarget(target) {
-		return UpdateAdvisory{}, fmt.Errorf("systeminstall: unknown harness %q", target)
+		return UpdateAdvisory{}, errors.Errorf("systeminstall: unknown harness %q", target)
 	}
 	if err := ctx.Err(); err != nil {
 		return UpdateAdvisory{}, err
@@ -452,7 +453,7 @@ func identifyBinary(path string) binaryIdentity {
 		return binaryIdentity{}
 	}
 	identity := binaryIdentity{path: path}
-	resolved, err := filepath.EvalSymlinks(path)
+	resolved, err := fspath.Resolved(path)
 	if err != nil {
 		return identity
 	}
