@@ -2,12 +2,15 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 func seedReadSession(t *testing.T) (*sqlite.Store, domain.SessionID) {
@@ -164,5 +167,40 @@ func TestReplyAndReadPublishSessionUpdated(t *testing.T) {
 		if payload.ID != string(id) || payload.Activity == "" || payload.IsTerminated == nil {
 			t.Fatalf("%s payload = %s, want the session's own update fields", step.name, got[0].Payload)
 		}
+	}
+}
+
+func TestReadStateStoresCanonicalUTC(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	s := sqlitetest.MustOpenAt(t, dataDir)
+	seedProject(t, s, "reads")
+	rec, err := s.CreateSession(ctx, sampleRecord("reads"))
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	ist, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Fatalf("load zone: %v", err)
+	}
+	at := time.Date(2026, 12, 15, 15, 30, 0, 0, ist)
+	if err := s.RecordSessionReply(ctx, rec.ID, at); err != nil {
+		t.Fatalf("record reply: %v", err)
+	}
+	if err := s.MarkSessionRead(ctx, rec.ID, at); err != nil {
+		t.Fatalf("mark read: %v", err)
+	}
+	raw, err := sql.Open("sqlite", "file:"+filepath.Join(dataDir, "ao.db"))
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	var replyAt, readAt string
+	if err := raw.QueryRowContext(ctx, `SELECT CAST(reply_at AS TEXT), CAST(read_at AS TEXT) FROM session_reads WHERE session_id = ?`, string(rec.ID)).Scan(&replyAt, &readAt); err != nil {
+		t.Fatalf("read raw columns: %v", err)
+	}
+	want := at.UTC().String()
+	if replyAt != want || readAt != want {
+		t.Fatalf("stored reply_at %q, read_at %q; want canonical UTC %q", replyAt, readAt, want)
 	}
 }

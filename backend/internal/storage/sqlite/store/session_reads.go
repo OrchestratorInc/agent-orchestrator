@@ -56,7 +56,7 @@ func (s *Store) updateSessionRead(ctx context.Context, id domain.SessionID, appl
 	if _, err := tx.ExecContext(ctx, `INSERT INTO session_reads (session_id, reply_at, read_at)
 		SELECT id, ?, ? FROM sessions WHERE id = ?
 		ON CONFLICT(session_id) DO UPDATE SET reply_at = excluded.reply_at, read_at = excluded.read_at`,
-		nullTime(state.ReplyAt), nullTime(state.ReadAt), string(id)); err != nil {
+		timeToNullTime(state.ReplyAt), timeToNullTime(state.ReadAt), string(id)); err != nil {
 		return errors.Errorf("session read: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
