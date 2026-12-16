@@ -2,12 +2,12 @@
 
 A connector is an MCP server that Orchestrator gives to every agent session: a server URL, or a command that runs on this computer. The user adds it once. Orchestrator keeps its sign-in and its values, and passes each session's calls to the server. The configuration files of Claude Code, Codex and other agents do not change.
 
-A session keeps the connectors it started with. A session that starts later gets the current list. A connector can belong to all projects or to one project.
+A session keeps the connectors it started with. A session that starts later gets the current list. By default all projects get the connector. Repeat `--project` to select specific projects, or repeat `--exclude-project` to leave those projects out and include projects added later.
 
 ```text
 ao connector list [--json]
-ao connector add <key> --url <url> [--auth oauth|header|none] [--header Name=value]... [--name <name>] [--project <id>] [--json]
-ao connector add <key> [--env NAME=value]... [--name <name>] [--project <id>] [--json] -- <command> [args...]
+ao connector add <key> --url <url> [--auth oauth|header|none] [--header Name=value]... [--name <name>] [--project <id>... | --exclude-project <id>...] [--json]
+ao connector add <key> [--env NAME=value]... [--name <name>] [--project <id>... | --exclude-project <id>...] [--json] -- <command> [args...]
 ao connector connect <key> [--no-wait] [--finish <address>]
 ao connector test <key>
 ao connector enable <key>

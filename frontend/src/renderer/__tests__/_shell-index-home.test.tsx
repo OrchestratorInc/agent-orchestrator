@@ -34,6 +34,8 @@ const routeMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../lib/telemetry", () => ({ captureRendererEvent: routeMocks.captureRendererEvent }));
+// The quiet-cloud reminder reads the org's billing; its own tests cover it (components/nudges).
+vi.mock("../components/nudges/Nudges", () => ({ ReengageNudge: () => null }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@tanstack/react-router")>()),

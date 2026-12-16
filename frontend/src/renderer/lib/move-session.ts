@@ -170,9 +170,17 @@ export function moveLeftSessionAsItWas(error: MoveError): boolean {
  * GitHub token saved in Cloud and no App grant, from the repository URL.
  * Either way only a Cloud project is made, for the repository that exists.
  */
-export type MoveNewProject =
+export type MoveNewProject = (
 	| { kind: "github"; repositoryKey: string; request: CloudCpCreateGitHubProjectRequest }
-	| { kind: "token"; repositoryKey: string; request: CloudCpCreateProjectRequest };
+	| { kind: "token"; repositoryKey: string; request: CloudCpCreateProjectRequest }
+) & {
+	/**
+	 * Every key an existing Cloud project of the repository may be listed
+	 * under, such as the origin's old name after the repository was renamed
+	 * or transferred. Only repositoryKey when unset.
+	 */
+	repositoryKeys?: readonly string[];
+};
 
 /** AO Cloud's answer when the organization already has a live project for the repository. */
 export const PROJECT_REPOSITORY_EXISTS = "project_repository_exists";
@@ -226,7 +234,7 @@ export async function moveSession(
 	let projectId = target.projectId;
 	if (!projectId) {
 		const create = input.createProject;
-		if (!create) throw new MoveError("No Orchestrator Cloud project to move the session into", "project", undefined, true);
+		if (!create) throw new MoveError("No cloud project to move the session into", "project", undefined, true);
 		if (create.kind === "token") {
 			const defaultBranch = create.request.defaultBranch?.trim();
 			if (!defaultBranch || defaultBranch === "auto") {
@@ -244,7 +252,7 @@ export async function moveSession(
 			// The organization has a project for the repository already, one this
 			// computer did not list: the session moves into it.
 			const existing = error instanceof CloudCpError && error.code === PROJECT_REPOSITORY_EXISTS
-				? await findCloudProject(deps.cloud, target.orgId, create.repositoryKey).catch(() => undefined)
+				? await findCloudProject(deps.cloud, target.orgId, create.repositoryKeys ?? [create.repositoryKey]).catch(() => undefined)
 				: undefined;
 			if (!existing) {
 				const reason = error instanceof CloudCpError && error.status !== 0 ? error : "Could not reach Orchestrator Cloud.";
@@ -264,7 +272,7 @@ export async function moveSession(
 	const rollback = async (step: MoveStep, error: unknown, fallback: string, pushed?: MovePushed): Promise<never> => {
 		if (state.createUnsettled) {
 			throw new MoveError(
-				`${apiErrorMessage(error, fallback)} An earlier attempt may already have started the session in Orchestrator Cloud. ${settle}`,
+				`${apiErrorMessage(error, fallback)} An earlier attempt may already have started the session in the cloud. ${settle}`,
 				step,
 				apiErrorCode(error),
 				false,
@@ -323,11 +331,11 @@ export async function moveSession(
 				// then, under a fresh key.
 				state.current = undefined;
 				state.key = crypto.randomUUID();
-				return rollback("import", failure, "Could not start the session in Orchestrator Cloud", pushed);
+				return rollback("import", failure, "Could not start the session in the cloud", pushed);
 			}
 			throw new MoveError(
 				cloudRefused(failure)
-					? `${apiErrorMessage(failure)} An earlier attempt may already have started the session in Orchestrator Cloud. ${settle}`
+					? `${apiErrorMessage(failure)} An earlier attempt may already have started the session in the cloud. ${settle}`
 					: `Orchestrator Cloud did not answer, so the session may already be starting there. ${settle}`,
 				"import",
 				errorCode(failure),
@@ -760,19 +768,20 @@ const MAX_PROJECT_PAGES = 20;
 
 /**
  * The id of the organization's live Cloud project for the repository whose
- * repoKey is repositoryKey, reading every page of its projects; undefined
- * when none is listed.
+ * repoKey is any of repositoryKeys (its names before and after a rename),
+ * reading every page of its projects; undefined when none is listed.
  */
 export async function findCloudProject(
 	cloud: Pick<CloudCpClient, "listProjects">,
 	orgId: string,
-	repositoryKey: string,
+	repositoryKeys: readonly string[],
 ): Promise<string | undefined> {
-	if (!repositoryKey) return undefined;
+	const keys = new Set(repositoryKeys.filter(Boolean));
+	if (keys.size === 0) return undefined;
 	let cursor: string | undefined;
 	for (let page = 0; page < MAX_PROJECT_PAGES; page++) {
 		const answer = await cloud.listProjects(orgId, { limit: 100, cursor, standaloneAgents: "exclude" });
-		const found = answer.items.find((project) => repoKey(project.repositoryUrl) === repositoryKey);
+		const found = answer.items.find((project) => keys.has(repoKey(project.repositoryUrl)));
 		if (found) return found.id;
 		if (!answer.page.hasMore || !answer.page.nextCursor || answer.page.nextCursor === cursor) return undefined;
 		cursor = answer.page.nextCursor;

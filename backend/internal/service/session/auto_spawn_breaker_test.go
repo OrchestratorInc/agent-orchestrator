@@ -348,7 +348,8 @@ func TestAutoSpawnPauseShowsOnlyReadableMessages(t *testing.T) {
 		want    string
 	}{
 		{fmt.Errorf("spawn: %w: fatal: /Users/someone/repo is locked", sessionmanager.ErrWorkspaceCreate), "The agent could not be started (WORKSPACE_CREATE_FAILED)."},
-		{context.DeadlineExceeded, "Session spawn timed out before the agent could start"},
+		{context.DeadlineExceeded, "Session spawn timed out before the agent could start."},
+		{fmt.Errorf("chat controller: persistent ACP host: %w", ports.ErrAgentAuthRequired), "The agent is installed but the project credential was rejected."},
 	} {
 		svc, st, fc, _ := newBreakerService(t)
 		fc.spawnErr = tc.failure
@@ -552,5 +553,46 @@ func TestAutoSpawnManualFailuresDoNotRetainNewConfigurations(t *testing.T) {
 	}
 	if got := len(svc.autoSpawns.streaks); got != 0 {
 		t.Fatalf("manual success retained matching pause: %d", got)
+	}
+}
+
+// An automation's Run now is a manual start: a paused launch configuration
+// does not refuse it, and its failures do not count toward the pause.
+func TestAutoSpawnRunNowIsManual(t *testing.T) {
+	svc, _, fc, attempts := newBreakerService(t)
+	runID := domain.AutomationRunID("run-1")
+	scheduled := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, AutomationRunID: &runID, AutomationID: "automation-1"}
+	runNow := scheduled
+	runNow.ManualStart = true
+
+	fc.spawnErr = fmt.Errorf("spawn: %w", sessionmanager.ErrRuntimeCreate)
+	for i := 0; i < autoSpawnFailureLimit+2; i++ {
+		if _, _, _, err := svc.Spawn(t.Context(), runNow); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
+			t.Fatalf("Run now attempt %d was refused by the automatic-start pause", i+1)
+		}
+	}
+	if *attempts != autoSpawnFailureLimit+2 {
+		t.Fatalf("attempts = %d, want every Run now start attempted", *attempts)
+	}
+	if pauses := svc.AutoSpawnPauses(t.Context(), domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}); len(pauses) != 0 {
+		t.Fatalf("pauses after failed Run now starts = %+v, want none", pauses)
+	}
+
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_, _, _, _ = svc.Spawn(t.Context(), scheduled)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), scheduled); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("scheduled start = %v, want paused", err)
+	}
+	before := *attempts
+	if _, _, _, err := svc.Spawn(t.Context(), runNow); spawnCode(err) == "AUTO_SPAWN_PAUSED" || *attempts != before+1 {
+		t.Fatalf("Run now while paused = %v after %d new attempts, want it attempted", err, *attempts-before)
+	}
+	fc.spawnErr = nil
+	if _, _, _, err := svc.Spawn(t.Context(), runNow); err != nil {
+		t.Fatalf("Run now = %v", err)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), scheduled); err != nil {
+		t.Fatalf("scheduled start after a Run now success = %v, want the pause ended", err)
 	}
 }

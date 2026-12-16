@@ -57,7 +57,7 @@ export function ChatFileIcon({ path, className }: { path: string; className?: st
 			aria-hidden="true"
 			data-file-icon={icon.token ?? "default"}
 			viewBox={shape.viewBox}
-			className={cn("inline-block size-3.5 shrink-0", className)}
+			className={cn("inline-block size-icon-sm shrink-0", className)}
 			style={{ color: PALETTE[TOKEN_COLOR[icon.token ?? ""] ?? "gray"] }}
 			// Static markup from the icon package's own sprite sheet, never chat text.
 			dangerouslySetInnerHTML={{ __html: shape.body }}
@@ -70,9 +70,18 @@ export function ChatFileIcon({ path, className }: { path: string; className?: st
  * as the visible text. Sized like a plain inline-code chip; a `group` ancestor
  * deepens the tint on hover.
  */
-export function FileChip({ path, children }: { path: string; children: ReactNode }) {
+export function FileChip({ path, children, plain = false }: {
+	path: string;
+	children: ReactNode;
+	/** A file this chat cannot open: the plain code surface, never the tint that marks one that opens. */
+	plain?: boolean;
+}) {
 	return (
-		<span className="rounded bg-chat-file py-[2px] pr-[5px] pl-1 font-mono text-xs text-chat-file-foreground transition-colors group-hover:bg-chat-file-hover">
+		<span
+			className={plain
+				? "rounded bg-surface py-[2px] pr-[5px] pl-1 font-mono text-xs text-card-foreground"
+				: "rounded bg-chat-file py-[2px] pr-[5px] pl-1 font-mono text-xs text-chat-file-foreground transition-colors group-hover:bg-chat-file-hover"}
+		>
 			<ChatFileIcon path={path} className="mr-[5px] align-[-2px]" />
 			{children}
 		</span>

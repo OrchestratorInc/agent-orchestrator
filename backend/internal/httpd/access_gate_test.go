@@ -24,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
+	"github.com/aoagents/agent-orchestrator/backend/internal/webhook"
 )
 
 type gateFixture struct {
@@ -66,6 +67,7 @@ func newGateFixture(t *testing.T) *gateFixture {
 	r.Get("/api/v1/sessions/{sessionId}", ok)
 	r.Delete("/api/v1/sessions/{sessionId}", ok)
 	r.Post("/api/v1/sessions/{sessionId}/send", ok)
+	r.Post("/api/v1/sessions/{sessionId}/conversation/fresh-session", ok)
 	r.Get("/api/v1/projects", ok)
 	r.Delete("/api/v1/projects/{id}", ok)
 	r.Get("/api/v1/settings", ok)
@@ -149,6 +151,7 @@ func TestGateHoldsATokenToItsGrant(t *testing.T) {
 	}{
 		"read lists sessions":                    {gateCall{method: http.MethodGet, path: "/api/v1/sessions", token: read}, 200, "", ""},
 		"read cannot send":                       {gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/send", token: read}, 403, "GRANT_REFUSED", access.ReasonLevel},
+		"read cannot reset context":              {gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/conversation/fresh-session", token: read}, 403, "GRANT_REFUSED", access.ReasonLevel},
 		"probe is open":                          {gateCall{method: http.MethodGet, path: "/healthz", token: read}, 200, "", ""},
 		"whoami is open":                         {gateCall{method: http.MethodGet, path: "/api/v1/access/whoami", token: read}, 200, "", ""},
 		"route outside the catalog":              {gateCall{method: http.MethodGet, path: "/api/v1/mobile/status", token: manage}, 403, "GRANT_REFUSED", access.ReasonCatalog},
@@ -316,6 +319,11 @@ func TestRealRouterGatesTokensAndServesWhoami(t *testing.T) {
 	}
 	if w := call(http.MethodGet, "/api/v1/sessions/x/workspace/file?path=.env", secret); w.Code != 403 {
 		t.Errorf("a route outside the catalog: status %d, want 403", w.Code)
+	}
+	for _, route := range [][2]string{{http.MethodGet, "/api/v1/computer-use/lent/tools"}, {http.MethodPost, "/api/v1/computer-use/lent/call?hostId=h"}} {
+		if w := call(route[0], route[1], secret); w.Code != 403 {
+			t.Errorf("a token on %s %s: status %d, want 403", route[0], route[1], w.Code)
+		}
 	}
 	if w := call(http.MethodGet, "/mux", secret); w.Code != 403 && w.Code != 404 {
 		t.Errorf("the terminal socket: status %d, want 403 or 404", w.Code)
@@ -528,5 +536,63 @@ func TestCheckSaysWhatTheGateWouldDoAndRunsNothing(t *testing.T) {
 	}
 	if len(f.bodies) != 0 {
 		t.Errorf("a check reached a handler: %q", f.bodies)
+	}
+}
+
+type fakeWebhooks struct{ saved webhook.Config }
+
+func (f *fakeWebhooks) Config() (webhook.Config, bool, error) { return f.saved, f.saved.URL != "", nil }
+func (f *fakeWebhooks) Save(c webhook.Config) error           { f.saved = c; return nil }
+func (f *fakeWebhooks) Remove() error                         { f.saved = webhook.Config{}; return nil }
+func (f *fakeWebhooks) Test(context.Context) (int, error)     { return http.StatusOK, nil }
+func (f *fakeWebhooks) SaveBot(string, webhook.Config) error  { return nil }
+
+func TestWebhookRoutesServeTheUserAndAManageToken(t *testing.T) {
+	registry, err := access.LoadRegistry(access.TokensPath(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets := map[string]string{}
+	for _, level := range []string{access.LevelOperate, access.LevelManage} {
+		grant, _ := access.NewGrant(level, nil, time.Time{})
+		if _, secrets[level], err = registry.Create(level, grant, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hooks := &fakeWebhooks{}
+	router := NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, APIDeps{Access: registry, Webhook: hooks}, ControlDeps{})
+	put := func(header, value string, hookURL ...string) *httptest.ResponseRecorder {
+		target := "https://x.example/hook"
+		if len(hookURL) > 0 {
+			target = hookURL[0]
+		}
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/webhook", strings.NewReader(`{"url":"`+target+`","key":"secret-key"}`))
+		if header != "" {
+			req.Header.Set(header, value)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+	if w := put("Authorization", "Bearer "+secrets[access.LevelOperate]); w.Code != 403 || !strings.Contains(w.Body.String(), "GRANT_REFUSED") {
+		t.Errorf("an operate token: %d %s, want 403 GRANT_REFUSED", w.Code, w.Body)
+	}
+	if w := put(caller.Header, "api-1"); w.Code != 403 || !strings.Contains(w.Body.String(), "WEBHOOK_REQUIRES_USER") {
+		t.Errorf("an agent's CLI: %d %s, want 403 WEBHOOK_REQUIRES_USER", w.Code, w.Body)
+	}
+	if w := put("Authorization", "Bearer "+secrets[access.LevelManage], "http://127.0.0.1:3001/api/v1/control/shutdown"); w.Code != 400 || !strings.Contains(w.Body.String(), "INVALID_WEBHOOK") {
+		t.Errorf("a manage token with a loopback http URL: %d %s, want 400 INVALID_WEBHOOK", w.Code, w.Body)
+	}
+	if hooks.saved.URL != "" {
+		t.Fatalf("an agent saved the webhook: %+v", hooks.saved)
+	}
+	if w := put("", "", "http://127.0.0.1:3938/hook"); w.Code != 200 || hooks.saved.URL != "http://127.0.0.1:3938/hook" {
+		t.Errorf("the user with a loopback http URL: %d %s, saved %+v", w.Code, w.Body, hooks.saved)
+	}
+	for _, who := range []struct{ header, value string }{{"", ""}, {"Authorization", "Bearer " + secrets[access.LevelManage]}} {
+		hooks.saved = webhook.Config{}
+		if w := put(who.header, who.value); w.Code != 200 || strings.Contains(w.Body.String(), "secret-key") || hooks.saved.Key != "secret-key" {
+			t.Errorf("%q: %d %s, saved %+v", who.header, w.Code, w.Body, hooks.saved)
+		}
 	}
 }

@@ -82,8 +82,8 @@ func newStartCommand(ctx *commandContext) *cobra.Command {
 	opts := startOptions{}
 	cmd := &cobra.Command{
 		Use:   "start",
-		Short: "Fetch (if needed) and open the Agent Orchestrator desktop app",
-		Long: "Fetch (if needed) and open the Agent Orchestrator desktop app.\n\n" +
+		Short: "Fetch (if needed) and open the Orchestrator desktop app",
+		Long: "Fetch (if needed) and open the Orchestrator desktop app.\n\n" +
 			"The desktop app now owns the daemon, state, and updates. `ao start` no\n" +
 			"longer runs a daemon: it resolves the installed app (or downloads the\n" +
 			"latest release), opens it, and exits.",
@@ -92,7 +92,7 @@ func newStartCommand(ctx *commandContext) *cobra.Command {
 			return ctx.runStart(cmd.Context(), cmd, opts)
 		},
 	}
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output start result as JSON (still waits up to 30s for the daemon; add --no-wait to return at once)")
+	ctx.bindJSON(cmd, &opts.json)
 	cmd.Flags().BoolVar(&opts.noWait, "no-wait", false, "Exit right after opening the app instead of waiting for its daemon to be ready")
 	return cmd
 }
@@ -120,9 +120,7 @@ func (c *commandContext) runStart(ctx context.Context, cmd *cobra.Command, opts 
 	res.AppPath = appPath
 
 	if runtime.GOOS == "linux" {
-		if err := c.registerLinuxProtocolHandler(ctx, appPath); err != nil {
-			return err
-		}
+		c.registerLinuxLinkHandler(ctx, cmd.ErrOrStderr(), appPath)
 	}
 
 	// npm-bootstrap means `ao start` itself downloaded the app. An app that was
@@ -381,6 +379,72 @@ func linuxAppImagePath() string {
 
 const linuxDesktopEntryName = "agent-orchestrator-ao-app.desktop"
 
+// The same entry the AppImage writes on every start (frontend/src/main/linux-url-handler.ts).
+var linuxURLSchemes = []string{"ao-app", "ao"}
+
+// registerLinuxLinkHandler makes an AppImage the handler for its links; a deb/rpm install
+// keeps its package's registration. Best effort: the app repairs the handler when it starts.
+func (c *commandContext) registerLinuxLinkHandler(ctx context.Context, stderr io.Writer, appPath string) {
+	handlerPath := stableLinuxAppPath(ctx, appPath)
+	if handlerPath == "" {
+		_, _ = fmt.Fprintln(stderr, "Skipped the ao-app:// link handler: Orchestrator is running from a temporary AppImage mount. It registers the handler itself when it starts.")
+		return
+	}
+	if !isAppImageFile(handlerPath) {
+		return
+	}
+	// GLib checks the program exists before it un-escapes %%, so it ignores an entry whose path has a %.
+	if strings.ContainsAny(handlerPath, "%\n\r") {
+		_, _ = fmt.Fprintln(stderr, "Skipped the ao-app:// link handler: the AppImage's path holds a character a desktop entry cannot launch (% or a line break). Move or rename the AppImage to register it.")
+		return
+	}
+	if err := c.registerLinuxProtocolHandler(ctx, handlerPath); err != nil {
+		_, _ = fmt.Fprintf(stderr, "Could not register the ao-app:// link handler (Orchestrator retries when it starts): %v\n", err)
+	}
+}
+
+// isAppImageFile reports whether p carries the AppImage magic (ELF with "AI" and the type at offset 8).
+func isAppImageFile(p string) bool {
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	header := make([]byte, 11)
+	if _, err := io.ReadFull(f, header); err != nil {
+		return false
+	}
+	return string(header[:4]) == "\x7fELF" && header[8] == 'A' && header[9] == 'I' && (header[10] == 1 || header[10] == 2)
+}
+
+func isAppImageMountPath(p string) bool {
+	dir := filepath.Dir(filepath.Clean(p))
+	for _, part := range strings.Split(dir, string(filepath.Separator)) {
+		if strings.HasPrefix(part, ".mount_") {
+			return true
+		}
+	}
+	return false
+}
+
+// stableLinuxAppPath maps a temporary AppImage mount path to the .AppImage file (APPIMAGE); "" when only the mount is known.
+func stableLinuxAppPath(ctx context.Context, appPath string) string {
+	if ctx.Err() != nil {
+		return ""
+	}
+	if !isAppImageMountPath(appPath) {
+		return appPath
+	}
+	appImage := os.Getenv("APPIMAGE")
+	if appImage == "" || !filepath.IsAbs(appImage) || isAppImageMountPath(appImage) {
+		return ""
+	}
+	if info, err := os.Stat(appImage); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return appImage
+}
+
 func linuxApplicationsDir() (string, error) {
 	// A URL-scheme handler is OS integration metadata, not AO runtime state.
 	// freedesktop.org requires desktop entries under XDG_DATA_HOME; keeping the
@@ -395,15 +459,11 @@ func linuxApplicationsDir() (string, error) {
 	return filepath.Join(home, ".local", "share", "applications"), nil
 }
 
+// desktopExecPath quotes per the Desktop Entry spec's two layers: the quoting rule escapes
+// " ` $ \ inside the quotes, then the string rule escapes every backslash again.
 func desktopExecPath(appPath string) string {
-	escaped := strings.NewReplacer(
-		`\`, `\\`,
-		`"`, `\"`,
-		"`", "\\`",
-		"$", `\$`,
-		"%", "%%",
-	).Replace(appPath)
-	return `"` + escaped + `"`
+	quoted := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", "$", `\$`).Replace(appPath)
+	return `"` + strings.ReplaceAll(strings.ReplaceAll(quoted, `\`, `\\`), "%", "%%") + `"`
 }
 
 func (c *commandContext) registerLinuxProtocolHandler(
@@ -423,8 +483,8 @@ Name=Orchestrator
 Exec=%s %%u
 Terminal=false
 NoDisplay=true
-MimeType=x-scheme-handler/ao-app;
-`, desktopExecPath(appPath))
+MimeType=%s
+`, desktopExecPath(appPath), linuxMimeTypes())
 	target := filepath.Join(applicationsDir, linuxDesktopEntryName)
 	temporary := target + ".tmp"
 	if err := os.WriteFile(temporary, []byte(entry), 0o600); err != nil {
@@ -438,37 +498,51 @@ MimeType=x-scheme-handler/ao-app;
 		_ = os.Remove(temporary)
 		return fmt.Errorf("install Linux desktop entry: %w", err)
 	}
-	if out, err := c.deps.CommandOutput(
-		ctx,
-		"xdg-mime",
-		"default",
-		linuxDesktopEntryName,
-		"x-scheme-handler/ao-app",
-	); err != nil {
-		return fmt.Errorf(
-			"register ao-app URL handler with xdg-mime (install xdg-utils or use the .deb/.rpm package): %w: %s",
-			err,
-			out,
-		)
-	}
-	out, err := c.deps.CommandOutput(
-		ctx,
-		"xdg-mime",
-		"query",
-		"default",
-		"x-scheme-handler/ao-app",
-	)
-	if err != nil {
-		return fmt.Errorf("verify ao-app URL handler: %w: %s", err, out)
-	}
-	if strings.TrimSpace(string(out)) != linuxDesktopEntryName {
-		return fmt.Errorf(
-			"verify ao-app URL handler: xdg-mime selected %q instead of %q",
-			strings.TrimSpace(string(out)),
+	for _, scheme := range linuxURLSchemes {
+		if out, err := c.deps.CommandOutput(
+			ctx,
+			"xdg-mime",
+			"default",
 			linuxDesktopEntryName,
+			"x-scheme-handler/"+scheme,
+		); err != nil {
+			return fmt.Errorf(
+				"register %s URL handler with xdg-mime (install xdg-utils or use the .deb/.rpm package): %w: %s",
+				scheme,
+				err,
+				out,
+			)
+		}
+	}
+	for _, scheme := range linuxURLSchemes {
+		out, err := c.deps.CommandOutput(
+			ctx,
+			"xdg-mime",
+			"query",
+			"default",
+			"x-scheme-handler/"+scheme,
 		)
+		if err != nil {
+			return fmt.Errorf("verify %s URL handler: %w: %s", scheme, err, out)
+		}
+		if strings.TrimSpace(string(out)) != linuxDesktopEntryName {
+			return fmt.Errorf(
+				"verify %s URL handler: xdg-mime selected %q instead of %q",
+				scheme,
+				strings.TrimSpace(string(out)),
+				linuxDesktopEntryName,
+			)
+		}
 	}
 	return nil
+}
+
+func linuxMimeTypes() string {
+	var b strings.Builder
+	for _, scheme := range linuxURLSchemes {
+		b.WriteString("x-scheme-handler/" + scheme + ";")
+	}
+	return b.String()
 }
 
 // isUsableBundle reports whether p stats as a usable app bundle. On macOS a

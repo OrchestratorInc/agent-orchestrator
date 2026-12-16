@@ -177,15 +177,24 @@ export function isSessionRowWorking(session: {
 	return session.provisionState === "provisioning" || isAgentActivityWorking(session.activity);
 }
 
+export type SessionRowIndicator = "working" | "fixing_ci" | SessionRowMarker;
+
+export function isSessionRowWorkingIndicator(indicator: SessionRowIndicator | null): indicator is "working" | "fixing_ci" {
+	return indicator === "working" || indicator === "fixing_ci";
+}
+
 /**
- * The icon that leads a sidebar row: the working spinner while the agent works,
- * then what the user has to act on (input, CI, review), then the PR state.
- * Null leaves the quiet dot.
+ * The icon that leads a sidebar row: the working spinner while the agent works
+ * (tinted validating-pink while fixing CI failures), then what the user has to
+ * act on (input, CI, review), then the PR state. Null leaves the quiet dot.
  */
 export function getSessionRowIndicator(
 	session: Parameters<typeof getSessionRowMarker>[0] & Parameters<typeof isSessionRowWorking>[0],
-): "working" | SessionRowMarker | null {
-	return isSessionRowWorking(session) ? "working" : getSessionRowMarker(session);
+): SessionRowIndicator | null {
+	if (isSessionRowWorking(session)) {
+		return session.displayStatus === "Fixing CI failures" ? "fixing_ci" : "working";
+	}
+	return getSessionRowMarker(session);
 }
 
 // The agent has stopped and is waiting on the user (a question or a decision).

@@ -2,20 +2,20 @@
 INSERT INTO automations (
     id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session, owner_id, owner_name
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetAutomation :one
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session, owner_id, owner_name
 FROM automations
 WHERE id = ?;
 
 -- name: ListAutomations :many
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session, owner_id, owner_name
 FROM automations
 WHERE (sqlc.arg(project_id) = '' OR project_id = sqlc.arg(project_id))
   AND (sqlc.arg(enabled_filter) < 0 OR enabled = sqlc.arg(enabled_filter))
@@ -25,7 +25,7 @@ LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
 -- name: GetAutomationByHookKey :one
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session, owner_id, owner_name
 FROM automations
 WHERE hook_key = ?;
 
@@ -37,10 +37,12 @@ WHERE (sqlc.arg(project_id) = '' OR project_id = sqlc.arg(project_id))
 
 -- name: UpdateAutomation :execrows
 UPDATE automations
-SET display_name = ?, prompt = ?, kind = ?, harness = ?, model = ?, mode = ?, effort = ?, rrule_text = ?,
-    timezone = ?, enabled = ?, next_run_at = ?, last_run_at = ?, updated_at = ?, use_case = ?,
-    hook_secret = ?, hook_signature_header = ?, hook_filters = ?, hook_dedupe_key = ?, continue_session = ?
-WHERE id = ?;
+SET display_name = sqlc.arg(display_name), prompt = sqlc.arg(prompt), kind = sqlc.arg(kind), harness = sqlc.arg(harness), model = sqlc.arg(model), mode = sqlc.arg(mode), effort = sqlc.arg(effort), rrule_text = sqlc.arg(rrule_text),
+    timezone = sqlc.arg(timezone), enabled = sqlc.arg(enabled), next_run_at = sqlc.arg(next_run_at), last_run_at = sqlc.arg(last_run_at), updated_at = sqlc.arg(updated_at), use_case = sqlc.arg(use_case),
+    hook_secret = sqlc.arg(hook_secret), hook_signature_header = sqlc.arg(hook_signature_header), hook_filters = sqlc.arg(hook_filters), hook_dedupe_key = sqlc.arg(hook_dedupe_key), continue_session = sqlc.arg(continue_session),
+    owner_id = CASE WHEN CAST(sqlc.arg(owner_id) AS TEXT) <> '' THEN sqlc.arg(owner_id) ELSE owner_id END,
+    owner_name = CASE WHEN CAST(sqlc.arg(owner_id) AS TEXT) <> '' THEN sqlc.arg(owner_name) ELSE owner_name END
+WHERE id = sqlc.arg(id);
 
 -- name: DeleteAutomation :execrows
 DELETE FROM automations WHERE id = ?;
@@ -53,10 +55,10 @@ WHERE id = ? AND enabled = 1 AND next_run_at = ?;
 -- name: ListDueAutomations :many
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session, owner_id, owner_name
 FROM automations
 WHERE enabled = 1 AND trigger_kind = 'schedule' AND next_run_at <= ?
-  AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)
+  AND (project_id IS NULL OR project_id IN (SELECT id FROM projects WHERE archived_at IS NULL))
 ORDER BY next_run_at, id
 LIMIT ?;
 
@@ -64,8 +66,8 @@ LIMIT ?;
 INSERT INTO automation_runs (
     id, automation_id, scheduled_for, session_id, status, attempt_count,
     claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, prompt, dedupe_key
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    created_at, updated_at, prompt, dedupe_key, manual
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (automation_id, scheduled_for) DO NOTHING;
 
 -- name: CountPendingAutomationRuns :one
@@ -80,17 +82,36 @@ SELECT EXISTS (
 -- name: GetAutomationRun :one
 SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
     claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, prompt, dedupe_key
+    created_at, updated_at, prompt, dedupe_key, manual
 FROM automation_runs
 WHERE id = ?;
 
 -- name: ListActiveAutomationRuns :many
 SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
     claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, prompt, dedupe_key
+    created_at, updated_at, prompt, dedupe_key, manual
 FROM automation_runs
 WHERE status IN ('spawning', 'running')
 ORDER BY scheduled_for, id;
+
+-- The oldest run of one automation that is waiting, starting or running.
+-- name: GetOpenAutomationRun :one
+SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
+    claimed_at, lease_expires_at, started_at, finished_at, error_message,
+    created_at, updated_at, prompt, dedupe_key, manual
+FROM automation_runs
+WHERE automation_id = ? AND status IN ('pending', 'spawning', 'running')
+ORDER BY scheduled_for, id
+LIMIT 1;
+
+-- name: MarkAutomationRunManual :execrows
+UPDATE automation_runs
+SET manual = 1, updated_at = ?
+WHERE automation_runs.id = ? AND automation_runs.status = 'pending' AND automation_runs.manual = 0
+  AND NOT EXISTS (
+      SELECT 1 FROM automation_runs o
+      WHERE o.automation_id = automation_runs.automation_id AND o.id <> automation_runs.id
+        AND o.status IN ('pending', 'spawning', 'running'));
 
 -- name: GetLatestAutomationRunSessionID :one
 SELECT session_id FROM automation_runs
@@ -101,14 +122,14 @@ LIMIT 1;
 -- name: GetAutomationRunByOccurrence :one
 SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
     claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, prompt, dedupe_key
+    created_at, updated_at, prompt, dedupe_key, manual
 FROM automation_runs
 WHERE automation_id = ? AND scheduled_for = ?;
 
 -- name: ListAutomationRuns :many
 SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
     claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, prompt, dedupe_key
+    created_at, updated_at, prompt, dedupe_key, manual
 FROM automation_runs
 WHERE automation_id = sqlc.arg(automation_id)
   AND (sqlc.arg(status_filter) = '' OR status = sqlc.arg(status_filter))
@@ -124,7 +145,7 @@ WHERE automation_id = sqlc.arg(automation_id)
 -- name: ListLatestAutomationRuns :many
 SELECT r.id, r.automation_id, r.scheduled_for, r.session_id, r.status,
     r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at,
-    r.finished_at, r.error_message, r.created_at, r.updated_at, r.prompt, r.dedupe_key
+    r.finished_at, r.error_message, r.created_at, r.updated_at, r.prompt, r.dedupe_key, r.manual
 FROM automation_runs r
 WHERE r.automation_id IN (sqlc.slice('automation_ids'))
   AND r.id = (
@@ -139,11 +160,11 @@ ORDER BY r.automation_id;
 -- name: GetNextClaimableAutomationRun :one
 SELECT r.id, r.automation_id, r.scheduled_for, r.session_id, r.status,
     r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at,
-    r.finished_at, r.error_message, r.created_at, r.updated_at, r.prompt, r.dedupe_key
+    r.finished_at, r.error_message, r.created_at, r.updated_at, r.prompt, r.dedupe_key, r.manual
 FROM automation_runs r
 JOIN automations a ON a.id = r.automation_id
 WHERE r.status = 'pending'
-  AND a.enabled = 1
+  AND (a.enabled = 1 OR r.manual = 1)
   AND NOT EXISTS (
       SELECT 1 FROM automation_runs active
       WHERE active.automation_id = r.automation_id
@@ -182,8 +203,8 @@ WHERE id = ? AND status = 'running';
 -- name: CompleteAutomationRun :execrows
 UPDATE automation_runs
 SET status = 'completed', finished_at = ?, claimed_at = NULL,
-    lease_expires_at = NULL, error_message = NULL, updated_at = ?
-WHERE id = ? AND status = 'running';
+    lease_expires_at = NULL, updated_at = ?
+WHERE id = ? AND status = 'running' AND error_message IS NULL;
 
 -- name: FailAutomationRun :execrows
 UPDATE automation_runs
@@ -208,11 +229,12 @@ UPDATE automation_runs
 SET status = 'failed', finished_at = sqlc.arg(now), updated_at = sqlc.arg(now),
     claimed_at = NULL, lease_expires_at = NULL,
     error_message = 'Superseded by a newer scheduled occurrence'
-WHERE status = 'pending' AND scheduled_for <= sqlc.arg(now)
+WHERE status = 'pending' AND manual = 0 AND scheduled_for <= sqlc.arg(now)
   AND automation_id IN (SELECT id FROM automations WHERE trigger_kind = 'schedule')
   AND EXISTS (
       SELECT 1 FROM automation_runs newer
       WHERE newer.automation_id = automation_runs.automation_id
+        AND newer.manual = 0
         AND newer.scheduled_for > automation_runs.scheduled_for
         AND newer.scheduled_for <= sqlc.arg(now)
   );
@@ -237,6 +259,22 @@ SELECT EXISTS (
           JOIN conversations c ON c.id = t.conversation_id
           WHERE (t.handled_by_session_id = s.id OR c.session_id = s.id OR c.current_session_id = s.id)
             AND t.state IN ('queued', 'running')
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM sessions child
+          WHERE child.parent_session_id = s.id AND child.kind = 'subagent' AND child.is_terminated = 0
+            AND NOT EXISTS (
+                SELECT 1 FROM reports r
+                WHERE r.session_id = child.id AND r.delivery_state NOT IN ('pending', 'claimed')
+                  AND r.id IN ('subagent:start:' || child.id, 'subagent:' || (
+                      SELECT m.turn_id FROM conversations c
+                      JOIN conversation_messages m ON m.conversation_id = c.id
+                      JOIN conversation_turns t ON t.id = m.turn_id
+                      WHERE c.session_id = child.id
+                        AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL AND t.state <> 'cancelled'
+                      GROUP BY m.turn_id ORDER BY MIN(m.sequence) DESC LIMIT 1
+                  ))
+            )
       )
       AND (
           (s.session_mode = 'chat' AND COALESCE((

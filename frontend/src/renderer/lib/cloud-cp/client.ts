@@ -7,9 +7,15 @@
 // `CloudCpError` carrying the status and the control plane's envelope fields.
 // No retries in v0: callers own retry policy.
 
-import { CloudCpAuthError, CloudCpError } from "./errors";
+import { CloudCpAuthError, CloudCpError, statusOnlyCloudCpMessage } from "./errors";
+import { CLOUD_AGENT_PROVIDERS } from "../cloud-agents";
 import { createSseFrameParser } from "./sse";
-import type {
+import type { CloudCpCreditLedger,
+	CloudCpSideChat,
+	CloudCpSideChatEventPage,
+	CloudCpSideChatEvent,
+	CloudCpSideChatMessageRequest,
+	CloudCpSideChatTurn,
 	CloudCpArtifactShareView,
 	CloudCpArtifactComment,
 	CloudCpArtifactCommentEditRequest,
@@ -22,8 +28,12 @@ import type {
 	CloudCpOffering,
 	CloudCpAgentProvider,
 	CloudCpAddAgentAccountRequest,
+	CloudCpUpdateAgentAccountRequest,
 	CloudCpAgentAccountResponse,
 	CloudCpAgentAccountsResponse,
+	CloudCpAgentAccountTokenUsageResponse,
+	CloudCpTokenUsageHoursResponse,
+	CloudCpAgentAccountLimitsResponse,
 	CloudCpSessionAgentAccount,
 	CloudCpSwitchSessionAgentAccountRequest,
 	CloudCpCancelTurnResponse,
@@ -32,8 +42,14 @@ import type {
 	CloudCpPromptSuggestionRequest,
 	CloudCpPromptSuggestionResponse,
 	CloudCpChatModelsResponse,
+	CloudCpChatSkillsResponse,
+	CloudCpPersonalSkillLibrary,
 	CloudCpCoderTemplateParametersResponse,
 	CloudCpCoderTemplatesResponse,
+	CloudCpComputeConnection,
+	CloudCpComputeProvider,
+	CloudCpCreateComputeConnectionRequest,
+	CloudCpUpdateComputeConnectionRequest,
 	CloudCpClientEvent,
 	CloudCpCreateOrganizationRequest,
 	CloudCpCreateOrganizationResponse,
@@ -41,6 +57,12 @@ import type {
 	CloudCpCreateGitHubRepositoryRequest,
 	CloudCpCreateGitHubRepositoryResponse,
 	CloudCpCreateStandaloneProjectRequest,
+	CloudCpCreateOrchestratorRequest,
+	CloudCpSetOrchestratorIdentityRequest,
+	CloudCpProjectRepository,
+	CloudCpProjectRepositoryChange,
+	CloudCpEnsureChatRequest,
+	CloudCpEnsureChatResult,
 	CloudCpCreateStandaloneAgentRequest,
 	CloudCpProjectListQuery,
 	CloudCpStandaloneAgentResponse,
@@ -58,10 +80,14 @@ import type {
 	CloudCpDataRetention,
 	CloudCpDataRetentionChange,
 	CloudCpPutDataRetentionRequest,
+	CloudCpPutDefaultInterfaceRequest,
 	CloudCpOrgMembersResponse,
 	CloudCpBillingInterval,
 	CloudCpBillingLinkResponse,
 	CloudCpBillingSummary,
+	CloudCpDailyBillingUsage,
+	CloudCpPublicFreeCloud,
+	CloudCpPublicPlans,
 	CloudCpPutOrgCoderConfigRequest,
 	CloudCpProjectDeletedResponse,
 	CloudCpProjectListResponse,
@@ -77,6 +103,16 @@ import type {
 	CloudCpAutomationRunList,
 	CloudCpCreateAutomationRequest,
 	CloudCpUpdateAutomationRequest,
+	CloudCpServiceKeyList,
+	CloudCpSetServiceKeyComputersInput,
+	CloudCpCreateServiceKeyRequest,
+	CloudCpCreatedServiceKey,
+	CloudCpCreateCustomModelConnectionRequest,
+	CloudCpCustomModelConnectionList,
+	CloudCpCustomModelConnectionResponse,
+	CloudCpUpdateCustomModelConnectionRequest,
+	CloudCpVerifyCustomModelRequest,
+	CloudCpVerifyCustomModelResponse,
 	CloudCpProviderConnectionResponse,
 	CloudCpProviderConnectionsResponse,
 	CloudCpGitHubReposResponse,
@@ -107,6 +143,8 @@ import type {
 	CloudCpSteerTurnResponse,
 	CloudCpEditQueuedMessageRequest,
 	CloudCpEditQueuedMessageResponse,
+	CloudCpChatBranches,
+	CloudCpRerunEditedMessageResponse,
 	CloudCpComposerAnswer,
 	CloudCpSessionChatSettings,
 	CloudCpSharedSessionParticipants,
@@ -134,10 +172,14 @@ import type {
 	CloudCpSessionListResponse,
 	CloudCpResumeSessionResponse,
 	CloudCpRestoreSessionResponse,
+	CloudCpForkSessionResponse,
+	CloudCpSessionForkOptions,
 	CloudCpRetrySessionStartupResponse,
 	CloudCpSessionResponse,
 	CloudCpSessionPinResponse,
+	CloudCpSessionAgentUsageLimitResponse,
 	CloudCpArtifactAccessResponse,
+	CloudCpRenderAccessResponse,
 	CloudCpArtifactVersion,
 	CloudCpArtifactVersionSummary,
 	CloudCpChatSearchResponse,
@@ -197,8 +239,13 @@ export interface CloudCpClientOptions {
 	 * re-resolve the current org so callers stop hammering a dead org.
 	 */
 	onForbidden?: () => void;
-	/** Called when the control plane refuses work for plan reasons (no plan, slots full, usage limit). */
-	onPlanRefused?: (code: string) => void;
+	/**
+	 * Called when the control plane refuses work for plan reasons (no plan, slots
+	 * full, usage limit, the free hour used). `request` names the refused call by
+	 * method and path (under /api/cloud/v1, without the query), so a refusal can
+	 * be tied to the session it named.
+	 */
+	onPlanRefused?: (code: string, request: { method: string; path: string }) => void;
 }
 
 export interface CloudCpRequestOptions {
@@ -283,10 +330,27 @@ export interface CloudCpClient {
 	/** Changes an automation; any change but enabled makes the caller the person it runs as. */
 	updateAutomation(orgId: string, automationId: string, body: CloudCpUpdateAutomationRequest, options?: CloudCpRequestOptions): Promise<{ automation: CloudCpAutomation }>;
 	deleteAutomation(orgId: string, automationId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** The caller's custom model connections here (offered when offering.features lists custom-model-endpoints). */
+	listCustomModelConnections(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpCustomModelConnectionList>;
+	/** Saves a connection; the answer says whether the endpoint listed its models. */
+	createCustomModelConnection(orgId: string, body: CloudCpCreateCustomModelConnectionRequest, options?: CloudCpRequestOptions): Promise<CloudCpCustomModelConnectionResponse>;
+	/** Changes a connection; manualModels replaces the whole list. */
+	updateCustomModelConnection(orgId: string, connectionId: string, body: CloudCpUpdateCustomModelConnectionRequest, options?: CloudCpRequestOptions): Promise<CloudCpCustomModelConnectionResponse>;
+	deleteCustomModelConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** Lists the endpoint's models again now. */
+	refreshCustomModelConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions): Promise<CloudCpCustomModelConnectionResponse>;
+	/** Sends the endpoint one minimal request for the model and records the outcome; costs the endpoint's owner a few tokens. */
+	verifyCustomModel(orgId: string, connectionId: string, body: CloudCpVerifyCustomModelRequest, options?: CloudCpRequestOptions): Promise<CloudCpVerifyCustomModelResponse>;
 	listAutomationRuns(orgId: string, automationId: string, query?: { limit?: number; cursor?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAutomationRunList>;
 	/** Runs an automation now, as the caller. */
 	runAutomationNow(orgId: string, automationId: string, options?: CloudCpMutationOptions): Promise<{ run: CloudCpAutomationRun }>;
 	setAutomationSubscription(orgId: string, automationId: string, subscribed: boolean, options?: CloudCpRequestOptions): Promise<{ subscribed: boolean }>;
+	/** The organization's keys for scripts, CI jobs and bots; owners and admins only. */
+	listServiceKeys(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpServiceKeyList>;
+	/** Makes a key; its secret is in this answer only. */
+	createServiceKey(orgId: string, body: CloudCpCreateServiceKeyRequest, options?: CloudCpRequestOptions): Promise<CloudCpCreatedServiceKey>;
+	setServiceKeyComputers(orgId: string, keyId: string, body: CloudCpSetServiceKeyComputersInput, options?: CloudCpRequestOptions): Promise<void>;
+	revokeServiceKey(orgId: string, keyId: string, options?: CloudCpRequestOptions): Promise<void>;
 	updateProject(
 		orgId: string,
 		projectId: string,
@@ -314,11 +378,22 @@ export interface CloudCpClient {
 	renameSession(orgId: string, sessionId: string, displayName: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionResponse>;
 	/** Pin or unpin a session in the caller's own sidebar. */
 	setSessionPinned(orgId: string, sessionId: string, pinned: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionPinResponse>;
+	/** Stop or turn back on the run of a turn its agent's usage limit holds, at the reset. */
+	setSessionAgentUsageLimitAutoResume(orgId: string, sessionId: string, turnId: string, enabled: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionAgentUsageLimitResponse>;
+	/** Run a turn its agent's usage limit holds again now, ahead of the queue. */
+	resumeSessionAgentUsageLimit(orgId: string, sessionId: string, turnId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionAgentUsageLimitResponse>;
 	createSessionArtifactAccess(
 		orgId: string,
 		sessionId: string,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpArtifactAccessResponse>;
+	/** A short-lived path that serves one of a session's chat renders to a sandboxed frame, without a bearer header. */
+	createSessionRenderAccess(
+		orgId: string,
+		sessionId: string,
+		renderId: string,
+		options?: CloudCpRequestOptions,
+	): Promise<CloudCpRenderAccessResponse>;
 	/** The links other people shared with the signed-in person, by email or team. */
 	listSharedArtifacts(options?: CloudCpRequestOptions): Promise<{ artifacts: CloudCpSharedArtifact[] }>;
 	/** A link's details with a contentUrl that opens its file for the signed-in person; 404 when it does not open for them. */
@@ -444,6 +519,19 @@ export interface CloudCpClient {
 	getOrgCoderConfig(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpOrgCoderConfigResponse>;
 	/** The org's plan, its limits, and usage against them. */
 	getBilling(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpBillingSummary>;
+	/** The account's usage credits and its ledger (404 CREDITS_DISABLED on a control plane without credits). */
+	getCredits(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpCreditLedger>;
+	/** A Stripe Checkout URL that buys `credits` whole credits at the current price. */
+	createCreditCheckout(orgId: string, credits: number, options?: CloudCpRequestOptions): Promise<CloudCpBillingLinkResponse>;
+	/** Turns running on credits past the plan's usage limits on or off (owners and admins; 403 otherwise). */
+	setCreditOverflow(orgId: string, enabled: boolean, options?: CloudCpRequestOptions): Promise<{ enabled: boolean }>;
+	/**
+	 * Whether the deployment offers the free first hour, and how long it is.
+	 * Public: it needs no sign-in (main reads it without a token).
+	 */
+	getPublicFreeCloud(options?: CloudCpRequestOptions): Promise<CloudCpPublicFreeCloud>;
+	/** The deployment's paid plans and prices. Public: it needs no sign-in (main reads it without a token). */
+	getPublicPlans(options?: CloudCpRequestOptions): Promise<CloudCpPublicPlans>;
 	/**
 	 * A Stripe Checkout URL that subscribes the org to `plan`. Admins only. `interval: "year"`
 	 * subscribes at the plan's yearly price; send it only for an offer that carries `yearly`,
@@ -455,6 +543,11 @@ export interface CloudCpClient {
 	 * `flow: "cancel"` opens the portal straight on cancelling the plan (downgrading to Free).
 	 */
 	createBillingPortal(orgId: string, flow?: "cancel", options?: CloudCpRequestOptions): Promise<CloudCpBillingLinkResponse>;
+	/**
+	 * The org's session hours on each of the last `days` local days in `timeZone`, today
+	 * included, oldest first. Any member. 404 from a control plane without it or without billing.
+	 */
+	getDailyBillingUsage(orgId: string, query: { days: number; timeZone: string }, options?: CloudCpRequestOptions): Promise<CloudCpDailyBillingUsage>;
 	/** Spend one of the plan's manual resets of the weekly usage limit. Admins only. */
 	resetBillingUsage(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpBillingSummary>;
 	/** Heartbeat while a session is on screen, so reading it keeps it awake. */
@@ -464,6 +557,16 @@ export interface CloudCpClient {
 	 * more than one provider). "" clears it. Returns the org's updated offering.
 	 */
 	putOrgSandboxProvider(orgId: string, defaultProvider: string, options?: CloudCpRequestOptions): Promise<CloudCpOffering>;
+	/**
+	 * Make one of the org's own compute connections its default cloud sandbox
+	 * (org owners and admins; 403 ORG_ADMIN_REQUIRED otherwise): new projects
+	 * run there, and sessions go there when a project picks nothing, as with
+	 * Coder. 409 COMPUTE_CONNECTION_INVALID or COMPUTE_NOT_PREPARED until the
+	 * connection can run sessions, 404 BYO_COMPUTE_DISABLED when its provider is
+	 * not offered, 404 not_found for another org's. Returns the org's updated
+	 * offering. A built-in putOrgSandboxProvider clears it.
+	 */
+	putOrgDefaultComputeConnection(orgId: string, computeConnectionId: string, options?: CloudCpRequestOptions): Promise<CloudCpOffering>;
 	/**
 	 * How long the signed-in user's Cloud sessions and their conversation
 	 * content are kept. An older control plane without the route answers 404 or
@@ -475,6 +578,12 @@ export interface CloudCpClient {
 	 * `dryRun` nothing changes; both modes count the sessions the period deletes.
 	 */
 	putDataRetention(body: CloudCpPutDataRetentionRequest, options?: CloudCpRequestOptions): Promise<CloudCpDataRetentionChange>;
+	/**
+	 * Records the user's current default worker session interface, which the
+	 * workers their orchestrators spawn start in. An older control plane
+	 * answers 404 or 405.
+	 */
+	putDefaultInterface(body: CloudCpPutDefaultInterfaceRequest, options?: CloudCpRequestOptions): Promise<CloudCpPutDefaultInterfaceRequest>;
 	/** Saves the org's bring-your-own-Coder connection. Omit the token to keep the stored one. */
 	putOrgCoderConfig(
 		orgId: string,
@@ -483,6 +592,25 @@ export interface CloudCpClient {
 	): Promise<CloudCpOrgCoderConfigResponse>;
 	/** Removes the org's bring-your-own-Coder connection. */
 	deleteOrgCoderConfig(orgId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** The compute providers the org may connect its own account of (offered with byo_compute). */
+	listComputeProviders(orgId: string, options?: CloudCpRequestOptions): Promise<{ providers: CloudCpComputeProvider[] }>;
+	/** The org's own compute connections, without their secrets. */
+	listComputeConnections(orgId: string, options?: CloudCpRequestOptions): Promise<{ connections: CloudCpComputeConnection[] }>;
+	/** Connects a compute account (admins). The secrets are sent once and never returned. */
+	createComputeConnection(orgId: string, body: CloudCpCreateComputeConnectionRequest, options?: CloudCpRequestOptions): Promise<CloudCpComputeConnection>;
+	/** Renames a connection or rotates its secrets (admins); a changed key is validated again. */
+	updateComputeConnection(orgId: string, connectionId: string, body: CloudCpUpdateComputeConnectionRequest, options?: CloudCpRequestOptions): Promise<CloudCpComputeConnection>;
+	/**
+	 * Removes a connection (admins); refused with COMPUTE_CONNECTION_IN_USE while
+	 * sessions run on it, and without `force` while an ended session's sandbox
+	 * on it is not deleted yet. `force` removes it then, leaving such sandboxes
+	 * in the customer's account.
+	 */
+	deleteComputeConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions & { force?: boolean }): Promise<void>;
+	/** Checks a connection with one read-only provider call; answers with its validation state. */
+	validateComputeConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions): Promise<CloudCpComputeConnection>;
+	/** Starts preparing the account (AO's base image in it); the list shows its progress. */
+	prepareComputeConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions): Promise<CloudCpComputeConnection>;
 	/** Lists the sessions an orchestrator spawned, with each child's pull requests. */
 	listSessionChildren(
 		orgId: string,
@@ -561,6 +689,10 @@ export interface CloudCpClient {
 		sessionId: string,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpRestoreSessionResponse>;
+	/** Whether a session can be forked and at which turns, where it came from, and its forks. */
+	getSessionForkOptions(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionForkOptions>;
+	/** Start a new session from this one at a finished turn (the latest when turnId is omitted). 409 with a FORK_* code when it cannot. */
+	forkSession(orgId: string, sessionId: string, body: { turnId?: string }, options?: CloudCpMutationOptions): Promise<CloudCpForkSessionResponse>;
 	/**
 	 * Re-arm startup for a session whose worker never started: resets the
 	 * startup window and retries bootstrap on the existing workspace. 409
@@ -585,6 +717,13 @@ export interface CloudCpClient {
 		options?: CloudCpMutationOptions,
 	): Promise<CloudCpSendMessageResponse>;
 	listChatModels(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpChatModelsResponse>;
+	/** The `/` menu's skills and commands, answered by the session's worker. */
+	listChatSkills(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpChatSkillsResponse>;
+	listPersonalSkills(options?: CloudCpRequestOptions): Promise<CloudCpPersonalSkillLibrary>;
+	/** Stores a packed skill (gzipped tar) as one synced from this computer. */
+	/** DELETE /me/skills/{folder}; with source and device, only that computer's laptop skill. */
+	deletePersonalSkill(folder: string, only?: { source: "laptop" | "cloud"; device?: string }, options?: CloudCpRequestOptions): Promise<void>;
+	putPersonalSkillSettings(body: { enabled?: boolean; orgIds?: string[]; preloadCount?: number }, options?: CloudCpRequestOptions): Promise<CloudCpPersonalSkillLibrary>;
 	/** The next message the person could send after a settled turn; a worker that cannot suggest fails. */
 	suggestChatPrompt(orgId: string, sessionId: string, body: CloudCpPromptSuggestionRequest, options?: CloudCpRequestOptions): Promise<CloudCpPromptSuggestionResponse>;
 	/** One review conversation's events (a review whose run has interfaceMode chat). */
@@ -592,6 +731,16 @@ export interface CloudCpClient {
 	/** Queues a message to the reviewer; a conversation that stopped after its verdict starts again. */
 	sendReviewChatMessage(orgId: string, sessionId: string, reviewRunId: string, text: string, options?: CloudCpMutationOptions): Promise<CloudCpSendMessageResponse>;
 	interruptReviewChat(orgId: string, sessionId: string, reviewRunId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** The caller's open side chats in a session (their own only). */
+	listSideChats(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<{ sideChats: CloudCpSideChat[] }>;
+	createSideChat(orgId: string, sessionId: string, body: { label?: string }, options?: CloudCpMutationOptions): Promise<{ sideChat: CloudCpSideChat }>;
+	updateSideChat(orgId: string, sessionId: string, sideChatId: string, body: { label?: string; model?: string; reasoningEffort?: string }, options?: CloudCpRequestOptions): Promise<{ sideChat: CloudCpSideChat }>;
+	closeSideChat(orgId: string, sessionId: string, sideChatId: string, options?: CloudCpRequestOptions): Promise<void>;
+	listSideChatEvents(orgId: string, sessionId: string, sideChatId: string, query?: CloudCpChatEventsQuery, options?: CloudCpRequestOptions): Promise<CloudCpSideChatEventPage>;
+	sendSideChatMessage(orgId: string, sessionId: string, sideChatId: string, body: CloudCpSideChatMessageRequest, options?: CloudCpMutationOptions): Promise<{ turn: CloudCpSideChatTurn; event: CloudCpSideChatEvent }>;
+	interruptSideChat(orgId: string, sessionId: string, sideChatId: string, options?: CloudCpRequestOptions): Promise<void>;
+	cancelSideChatTurn(orgId: string, sessionId: string, sideChatId: string, turnId: string, options?: CloudCpRequestOptions): Promise<void>;
+	decideSideChatApproval(orgId: string, sessionId: string, sideChatId: string, requestId: string, decisionId: string, options?: CloudCpRequestOptions): Promise<void>;
 	cancelTurn(
 		orgId: string,
 		sessionId: string,
@@ -624,6 +773,13 @@ export interface CloudCpClient {
 		body: { composerEpoch?: number },
 		options?: CloudCpMutationOptions,
 	): Promise<CloudCpSteerTurnResponse>;
+	/** A second retry of the same turn answers the first. */
+	retryTurn(orgId: string, sessionId: string, turnId: string, body: { composerEpoch?: number }, options?: CloudCpMutationOptions): Promise<{ event: CloudCpClientEvent }>;
+	rerunEditedMessage(orgId: string, sessionId: string, turnId: string, body: { text: string; composerEpoch?: number }, options?: CloudCpMutationOptions): Promise<CloudCpRerunEditedMessageResponse>;
+	getChatBranches(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpChatBranches>;
+	activateChatBranch(orgId: string, sessionId: string, branchId: string, options?: CloudCpRequestOptions): Promise<{ branchId: string; event?: CloudCpClientEvent }>;
+	/** The agent's next turn starts from a condensed record of the conversation. */
+	compactChat(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<{ event: CloudCpClientEvent }>;
 	/** Take back a message still queued, never stopping a turn that left the queue; 409 TURN_NOT_QUEUED once it has (offering queued-delete). */
 	deleteQueuedMessage(
 		orgId: string,
@@ -667,6 +823,17 @@ export interface CloudCpClient {
 	listSharedProjects(options?: CloudCpRequestOptions): Promise<{ shared: CloudCpSharedProject[] }>;
 	/** The sessions of a project shared with the caller that their grant reaches. */
 	listSharedProjectSessions(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<{ sessions: CloudCpSession[] }>;
+	/**
+	 * Leaves a project shared with the caller as a whole: their own access
+	 * (shared directly, or from a link they opened) ends, and a team's share
+	 * stops reaching them while they stay in the team. Sessions also shared
+	 * with them on their own stay. Leaving again is a no-op. A workspace
+	 * member gets 409 share_leave_member; a control plane without the route
+	 * answers 404.
+	 */
+	leaveSharedProject(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** Leaves one session shared with the caller on its own, as {@link leaveSharedProject} does a project. */
+	leaveSharedSession(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<void>;
 	/** The workspace's teams. */
 	listTeams(orgId: string, options?: CloudCpRequestOptions): Promise<{ teams: CloudCpTeam[] }>;
 	createTeam(orgId: string, body: { name: string; members?: CloudCpTeamMemberInput[] }, options?: CloudCpRequestOptions): Promise<CloudCpTeamDetail>;
@@ -764,9 +931,16 @@ export interface CloudCpClient {
 	): Promise<CloudCpProviderConnectionResponse>;
 	/** The caller's accounts for every coding agent (when /me reports agentAccounts). */
 	listAgentAccounts(options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountsResponse>;
+	/** Model tokens each of the caller's accounts used in a window (when /me reports agentAccounts). Cursor accounts never appear. */
+	getAgentAccountTokenUsage(query: { since?: string; until?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountTokenUsageResponse>;
+	/** Every hourly row of the model tokens the caller's accounts used in a window, per session and model. Cursor sessions never appear. */
+	listTokenUsageHours(query: { since?: string; until?: string }, options?: CloudCpRequestOptions): Promise<CloudCpTokenUsageHoursResponse>;
+	/** Each account's latest plan-usage reading; refresh asks the vendor first where it can (Codex). */
+	listAgentAccountLimits(query?: { refresh?: boolean }, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountLimitsResponse>;
 	/** Saves a login or key as another account; the agent's first account becomes its default. 409 AGENT_ACCOUNT_DUPLICATE: already saved. */
 	addAgentAccount(body: CloudCpAddAgentAccountRequest, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
-	renameAgentAccount(accountId: string, name: string, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
+	/** Sends color only when given: a control plane from before account colors refuses it. 409 AGENT_ACCOUNT_COLOR_TAKEN: another account of the agent uses it. */
+	updateAgentAccount(accountId: string, change: CloudCpUpdateAgentAccountRequest, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
 	/** 409 AGENT_ACCOUNT_IN_USE: a live session runs on it. */
 	removeAgentAccount(accountId: string, options?: CloudCpRequestOptions): Promise<void>;
 	makeAgentAccountDefault(accountId: string, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
@@ -825,6 +999,18 @@ export interface CloudCpClient {
 		body: CloudCpCreateStandaloneProjectRequest,
 		options?: CloudCpMutationOptions,
 	): Promise<CloudCpProjectResponse>;
+	/** An Orchestrator V2 orchestrator: a project with no repository yet, the caller's own (POST /orgs/{orgId}/orchestrators). */
+	createOrchestrator(orgId: string, body: CloudCpCreateOrchestratorRequest, options?: CloudCpMutationOptions): Promise<CloudCpProjectResponse>;
+	/** PATCH /orgs/{orgId}/projects/{projectId}/bot: the orchestrator's name, look, objective and setup state. */
+	setOrchestratorIdentity(orgId: string, projectId: string, body: CloudCpSetOrchestratorIdentityRequest, options?: CloudCpRequestOptions): Promise<CloudCpProjectResponse>;
+	/** GET /orgs/{orgId}/projects/{projectId}/repos: every repository, its main one first. */
+	listProjectRepositories(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<{ repositories: CloudCpProjectRepository[] }>;
+	/** POST /orgs/{orgId}/projects/{projectId}/repos: adds one repository the organization grants. */
+	addProjectRepository(orgId: string, projectId: string, githubRepositoryId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectRepositoryChange>;
+	/** DELETE /orgs/{orgId}/projects/{projectId}/repos/{name}: removes one repository by folder name. */
+	removeProjectRepository(orgId: string, projectId: string, name: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectRepositoryChange>;
+	/** POST /orgs/{orgId}/projects/{projectId}/orchestrator/ensure-chat: brings the orchestrator to Chat. */
+	ensureChatOrchestrator(orgId: string, projectId: string, body?: CloudCpEnsureChatRequest, options?: CloudCpRequestOptions): Promise<CloudCpEnsureChatResult>;
 	/** A standalone agent: its own project and its one worker session (POST /orgs/{orgId}/standalone-agents). */
 	createStandaloneAgent(
 		orgId: string,
@@ -895,6 +1081,8 @@ const VIEW_PREPARING_RETRIES = 3;
 /** Error codes the control plane uses when a plan does not allow the request. */
 export const PLAN_REFUSAL_CODES: ReadonlySet<string> = new Set([
 	"PLAN_REQUIRED",
+	// The free first hour is used: a trial (or plan) is what lets it run again.
+	"FREE_CLOUD_USED",
 	"ORCHESTRATOR_SLOTS_FULL",
 	"WORKER_SLOTS_FULL",
 	"SESSION_LIMIT_REACHED",
@@ -920,7 +1108,7 @@ export function retryAfterMs(value: string | null, now = Date.now()): number | u
 }
 
 async function errorFromResponse(response: Response): Promise<CloudCpError> {
-	let message = `Cloud control plane request failed with status ${response.status}.`;
+	let message = statusOnlyCloudCpMessage(response.status);
 	let code: string | undefined;
 	let requestId: string | undefined;
 	let details: Record<string, unknown> | undefined;
@@ -1002,7 +1190,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			// org-scoped call. Fire before throwing so callers still see the error.
 			if (response.status === 403 && init.resourceForbidden !== true) onForbidden?.();
 			const error = await errorFromResponse(response);
-			if (error.code && PLAN_REFUSAL_CODES.has(error.code)) onPlanRefused?.(error.code);
+			if (error.code && PLAN_REFUSAL_CODES.has(error.code)) onPlanRefused?.(error.code, { method, path });
 			throw error;
 		}
 		return response;
@@ -1148,7 +1336,11 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		getProject: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}`, { signal: o?.signal }),
 		updateProjectSettings: (orgId, projectId, body, o) =>
-			requestJson("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/settings`, { body: withoutProjectLayout(body), signal: o?.signal }),
+			requestJson("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/settings`, {
+				body: withoutProjectLayout(body),
+				signal: o?.signal,
+				headers: { "X-AO-Client-Agents": CLOUD_AGENT_PROVIDERS.join(",") },
+			}),
 		getProjectEnvironment: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/environment`, { signal: o?.signal }),
 		putProjectEnvironment: (orgId, projectId, variables, o) =>
@@ -1166,6 +1358,18 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PATCH", `/orgs/${seg(orgId)}/automations/${seg(automationId)}`, { body, signal: o?.signal }),
 		deleteAutomation: (orgId, automationId, o) =>
 			requestVoid("DELETE", `/orgs/${seg(orgId)}/automations/${seg(automationId)}`, { signal: o?.signal }),
+		listCustomModelConnections: (orgId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/custom-model-connections`, { signal: o?.signal }),
+		createCustomModelConnection: (orgId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/custom-model-connections`, { body, signal: o?.signal }),
+		updateCustomModelConnection: (orgId, connectionId, body, o) =>
+			requestJson("PATCH", `/orgs/${seg(orgId)}/custom-model-connections/${seg(connectionId)}`, { body, signal: o?.signal }),
+		deleteCustomModelConnection: (orgId, connectionId, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/custom-model-connections/${seg(connectionId)}`, { signal: o?.signal }),
+		refreshCustomModelConnection: (orgId, connectionId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/custom-model-connections/${seg(connectionId)}/refresh`, { signal: o?.signal }),
+		verifyCustomModel: (orgId, connectionId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/custom-model-connections/${seg(connectionId)}/models/verify`, { body, signal: o?.signal }),
 		listAutomationRuns: (orgId, automationId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/automations/${seg(automationId)}/runs`, {
 				query: { limit: query?.limit, cursor: query?.cursor },
@@ -1178,6 +1382,12 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		setAutomationSubscription: (orgId, automationId, subscribed, o) =>
 			requestJson(subscribed ? "PUT" : "DELETE", `/orgs/${seg(orgId)}/automations/${seg(automationId)}/subscription`, { signal: o?.signal }),
+		listServiceKeys: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/service-keys`, { signal: o?.signal }),
+		createServiceKey: (orgId, body, o) => requestJson("POST", `/orgs/${seg(orgId)}/service-keys`, { body, signal: o?.signal }),
+		setServiceKeyComputers: (orgId, keyId, body, o) =>
+			requestVoid("PUT", `/orgs/${seg(orgId)}/service-keys/${seg(keyId)}/computers`, { body, signal: o?.signal }),
+		revokeServiceKey: (orgId, keyId, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/service-keys/${seg(keyId)}`, { signal: o?.signal }),
 		deleteProject: (orgId, projectId, o) =>
 			requestJson("DELETE", `/orgs/${seg(orgId)}/projects/${seg(projectId)}`, {
 				signal: o?.signal,
@@ -1204,8 +1414,14 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PATCH", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}`, { body: { displayName }, signal: o?.signal }),
 		setSessionPinned: (orgId, sessionId, pinned, o) =>
 			requestJson(pinned ? "POST" : "DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pin`, { signal: o?.signal }),
+		setSessionAgentUsageLimitAutoResume: (orgId, sessionId, turnId, enabled, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-usage-limit/auto-resume`, { body: { turnId, enabled }, signal: o?.signal }),
+		resumeSessionAgentUsageLimit: (orgId, sessionId, turnId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-usage-limit/resume`, { body: { turnId }, signal: o?.signal }),
 		createSessionArtifactAccess: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/artifacts/access`, { signal: o?.signal }),
+		createSessionRenderAccess: (orgId, sessionId, renderId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/renders/${seg(renderId)}/access`, { signal: o?.signal }),
 		listSharedArtifacts: (o) => requestJson("GET", "/me/shared-artifacts", { signal: o?.signal }),
 		// A 403 is about the link (not shared with this person), not a stale org.
 		viewArtifactShare: (linkId, o) => requestJson("POST", `/artifact-shares/${seg(linkId)}/view`, { resourceForbidden: true, signal: o?.signal }),
@@ -1311,6 +1527,15 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		getOrgCoderConfig: (orgId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/coder-config`, { signal: o?.signal }),
 		getBilling: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/billing`, { signal: o?.signal }),
+		getCredits: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/billing/credits`, { signal: o?.signal }),
+		createCreditCheckout: (orgId, credits, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/billing/credits/checkout`, { body: { credits }, signal: o?.signal }),
+		// A 403 here is the role's refusal (owners and admins change it), not a
+		// stale org, so it does not re-resolve the org.
+		setCreditOverflow: (orgId, enabled, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/billing/credits/overflow`, { body: { enabled }, signal: o?.signal, resourceForbidden: true }),
+		getPublicFreeCloud: (o) => requestJson("GET", "/public/free-cloud", { signal: o?.signal }),
+		getPublicPlans: (o) => requestJson("GET", "/public/plans", { signal: o?.signal }),
 		createBillingCheckout: (orgId, plan, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/billing/checkout`, {
 				// Monthly sends the plan alone, as every control plane accepts.
@@ -1319,18 +1544,43 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		createBillingPortal: (orgId, flow, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/billing/portal`, { body: flow ? { flow } : {}, signal: o?.signal }),
+		getDailyBillingUsage: (orgId, query, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/billing/usage/daily?${new URLSearchParams({ days: String(query.days), timeZone: query.timeZone })}`, { signal: o?.signal }),
 		resetBillingUsage: (orgId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/billing/usage/reset`, { body: {}, signal: o?.signal }),
 		touchSessionPresence: (orgId, sessionId, o) =>
 			requestVoid("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/presence`, { signal: o?.signal }),
+		// A 403 here is the role's refusal (ORG_ADMIN_REQUIRED) or the provider's
+		// (provider_forbidden), not a stale org, so it does not re-resolve the org.
 		putOrgSandboxProvider: (orgId, defaultProvider, o) =>
-			requestJson("PUT", `/orgs/${seg(orgId)}/sandbox-provider`, { body: { defaultProvider }, signal: o?.signal }),
+			requestJson("PUT", `/orgs/${seg(orgId)}/sandbox-provider`, { body: { defaultProvider }, signal: o?.signal, resourceForbidden: true }),
+		putOrgDefaultComputeConnection: (orgId, computeConnectionId, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/sandbox-provider`, { body: { defaultProvider: "byo", computeConnectionId }, signal: o?.signal, resourceForbidden: true }),
 		getDataRetention: (o) => requestJson("GET", "/me/data-retention", { signal: o?.signal }),
 		putDataRetention: (body, o) => requestJson("PUT", "/me/data-retention", { body, signal: o?.signal }),
+		putDefaultInterface: (body, o) => requestJson("PUT", "/me/default-interface", { body, signal: o?.signal }),
 		putOrgCoderConfig: (orgId, body, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/coder-config`, { body, signal: o?.signal }),
 		deleteOrgCoderConfig: (orgId, o) =>
 			requestVoid("DELETE", `/orgs/${seg(orgId)}/coder-config`, { signal: o?.signal }),
+		// A 403 on a compute route is the role's refusal (ORG_ADMIN_REQUIRED),
+		// not a stale org, so it does not re-resolve the org.
+		listComputeProviders: (orgId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/compute/providers`, { signal: o?.signal, resourceForbidden: true }),
+		listComputeConnections: (orgId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/compute/connections`, { signal: o?.signal, resourceForbidden: true }),
+		createComputeConnection: (orgId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/compute/connections`, { body, signal: o?.signal, resourceForbidden: true }),
+		updateComputeConnection: (orgId, connectionId, body, o) =>
+			requestJson("PATCH", `/orgs/${seg(orgId)}/compute/connections/${seg(connectionId)}`, { body, signal: o?.signal, resourceForbidden: true }),
+		deleteComputeConnection: (orgId, connectionId, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/compute/connections/${seg(connectionId)}`, {
+				query: o?.force ? { force: "true" } : undefined, signal: o?.signal, resourceForbidden: true,
+			}),
+		validateComputeConnection: (orgId, connectionId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/compute/connections/${seg(connectionId)}/validate`, { signal: o?.signal, resourceForbidden: true }),
+		prepareComputeConnection: (orgId, connectionId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/compute/connections/${seg(connectionId)}/prepare`, { signal: o?.signal, resourceForbidden: true }),
 		listSessionChildren: (orgId, sessionId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/children`, {
 				query: { limit: query?.limit, cursor: query?.cursor },
@@ -1433,6 +1683,14 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/restore`, {
 				signal: o?.signal,
 			}),
+		getSessionForkOptions: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/fork-options`, { signal: o?.signal }),
+		forkSession: (orgId, sessionId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/forks`, {
+				body,
+				signal: o?.signal,
+				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+			}),
 		retrySessionStartup: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/startup-retry`, {
 				signal: o?.signal,
@@ -1451,6 +1709,12 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		listChatModels: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat-models`, { signal: o?.signal }),
+		listChatSkills: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat-skills`, { signal: o?.signal }),
+		listPersonalSkills: (o) => requestJson("GET", "/me/skills", { signal: o?.signal }),
+		deletePersonalSkill: (folder, only, o) =>
+			requestVoid("DELETE", `/me/skills/${seg(folder)}`, { query: { source: only?.source, device: only?.device }, signal: o?.signal }),
+		putPersonalSkillSettings: (body, o) => requestJson("PUT", "/me/skill-settings", { body, signal: o?.signal }),
 		suggestChatPrompt: (orgId, sessionId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat/prompt-suggestion`, { body, signal: o?.signal }),
 		listReviewChatEvents: (orgId, sessionId, reviewRunId, query, o) =>
@@ -1466,6 +1730,35 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		interruptReviewChat: (orgId, sessionId, reviewRunId, o) =>
 			requestVoid("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews/${seg(reviewRunId)}/chat/interrupt`, { signal: o?.signal }),
+		listSideChats: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats`, { signal: o?.signal }),
+		createSideChat: (orgId, sessionId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats`, {
+				body,
+				signal: o?.signal,
+				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+			}),
+		updateSideChat: (orgId, sessionId, sideChatId, body, o) =>
+			requestJson("PATCH", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}`, { body, signal: o?.signal }),
+		closeSideChat: (orgId, sessionId, sideChatId, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}`, { signal: o?.signal }),
+		listSideChatEvents: (orgId, sessionId, sideChatId, query, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}/events`, {
+				query: { after: query?.after, limit: query?.limit },
+				signal: o?.signal,
+			}),
+		sendSideChatMessage: (orgId, sessionId, sideChatId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}/messages`, {
+				body,
+				signal: o?.signal,
+				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+			}),
+		interruptSideChat: (orgId, sessionId, sideChatId, o) =>
+			requestVoid("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}/interrupt`, { signal: o?.signal }),
+		cancelSideChatTurn: (orgId, sessionId, sideChatId, turnId, o) =>
+			requestVoid("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}/turns/${seg(turnId)}/cancel`, { signal: o?.signal }),
+		decideSideChatApproval: (orgId, sessionId, sideChatId, requestId, decisionId, o) =>
+			requestVoid("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}/approvals/${seg(requestId)}/decide`, { body: { decisionId }, signal: o?.signal }),
 		cancelTurn: (orgId, sessionId, turnId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/turns/${seg(turnId)}/cancel`, {
 				signal: o?.signal,
@@ -1487,6 +1780,24 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				signal: o?.signal,
 				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
 			}),
+		retryTurn: (orgId, sessionId, turnId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/turns/${seg(turnId)}/retry`, {
+				body,
+				signal: o?.signal,
+				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+			}),
+		rerunEditedMessage: (orgId, sessionId, turnId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/turns/${seg(turnId)}/rerun`, {
+				body,
+				signal: o?.signal,
+				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+			}),
+		getChatBranches: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat-branches`, { signal: o?.signal }),
+		activateChatBranch: (orgId, sessionId, branchId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat-branches/${seg(branchId)}/activate`, { signal: o?.signal }),
+		compactChat: (orgId, sessionId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/compact`, { signal: o?.signal }),
 		deleteQueuedMessage: (orgId, sessionId, turnId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/turns/${seg(turnId)}/delete`, {
 				signal: o?.signal,
@@ -1539,6 +1850,10 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", "/shared/projects", { signal: o?.signal }),
 		listSharedProjectSessions: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/shared/projects/${seg(projectId)}/sessions`, { signal: o?.signal }),
+		leaveSharedProject: (orgId, projectId, o) =>
+			requestVoid("POST", `/orgs/${seg(orgId)}/shared/projects/${seg(projectId)}/leave`, { signal: o?.signal }),
+		leaveSharedSession: (orgId, sessionId, o) =>
+			requestVoid("POST", `/orgs/${seg(orgId)}/shared/sessions/${seg(sessionId)}/leave`, { signal: o?.signal }),
 		listTeams: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/teams`, { signal: o?.signal }),
 		createTeam: (orgId, body, o) => requestJson("POST", `/orgs/${seg(orgId)}/teams`, { body, signal: o?.signal }),
 		getTeam: (orgId, teamId, o) => requestJson("GET", `/orgs/${seg(orgId)}/teams/${seg(teamId)}`, { signal: o?.signal }),
@@ -1640,9 +1955,15 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		putUserAgentConnection: (agent, body, o) =>
 			requestJson("PUT", `/me/providers/${seg(agent)}`, { body, signal: o?.signal }),
 		listAgentAccounts: (o) => requestJson("GET", "/me/agent-accounts", { signal: o?.signal }),
+		getAgentAccountTokenUsage: (query, o) =>
+			requestJson("GET", "/me/agent-accounts/token-usage", { query: { since: query.since, until: query.until }, signal: o?.signal }),
+		listTokenUsageHours: (query, o) =>
+			requestJson("GET", "/me/token-usage/hours", { query: { since: query.since, until: query.until }, signal: o?.signal }),
+		listAgentAccountLimits: (query, o) =>
+			requestJson("GET", "/me/agent-accounts/limits", { query: query?.refresh ? { refresh: "true" } : undefined, signal: o?.signal }),
 		addAgentAccount: (body, o) => requestJson("POST", "/me/agent-accounts", { body, signal: o?.signal }),
-		renameAgentAccount: (accountId, name, o) =>
-			requestJson("PATCH", `/me/agent-accounts/${seg(accountId)}`, { body: { name }, signal: o?.signal }),
+		updateAgentAccount: (accountId, change, o) =>
+			requestJson("PATCH", `/me/agent-accounts/${seg(accountId)}`, { body: change, signal: o?.signal }),
 		removeAgentAccount: (accountId, o) => requestVoid("DELETE", `/me/agent-accounts/${seg(accountId)}`, { signal: o?.signal }),
 		makeAgentAccountDefault: (accountId, o) =>
 			requestJson("POST", `/me/agent-accounts/${seg(accountId)}/default`, { signal: o?.signal }),
@@ -1693,5 +2014,21 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				signal: o?.signal,
 				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
 			}),
+		createOrchestrator: (orgId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/orchestrators`, {
+				body,
+				signal: o?.signal,
+				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+			}),
+		setOrchestratorIdentity: (orgId, projectId, body, o) =>
+			requestJson("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/identity`, { body, signal: o?.signal }),
+		listProjectRepositories: (orgId, projectId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/repos`, { signal: o?.signal }),
+		addProjectRepository: (orgId, projectId, githubRepositoryId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/repos`, { body: { githubRepositoryId }, signal: o?.signal }),
+		removeProjectRepository: (orgId, projectId, name, o) =>
+			requestJson("DELETE", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/repos/${seg(name)}`, { signal: o?.signal }),
+		ensureChatOrchestrator: (orgId, projectId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/orchestrator/ensure-chat`, { body: body ?? {}, signal: o?.signal }),
 	};
 }

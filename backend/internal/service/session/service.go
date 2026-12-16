@@ -46,6 +46,7 @@ type Store interface {
 	RenameSessionIfDisplayName(ctx context.Context, id domain.SessionID, currentDisplayName, displayName string, updatedAt time.Time) (bool, error)
 	SetSessionPreviewURL(ctx context.Context, id domain.SessionID, previewURL string, updatedAt time.Time) (bool, error)
 	SetSessionTerminateOnPRMerge(ctx context.Context, id domain.SessionID, terminate bool, updatedAt time.Time) (bool, error)
+	SetSessionOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectReview(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
 	SetSessionPinned(ctx context.Context, id domain.SessionID, isPinned bool, pinnedAt *time.Time, updatedAt time.Time) (bool, error)
@@ -232,10 +233,18 @@ type Service struct {
 	// preferredAgent picks the agent for a project role that names none.
 	preferredAgent func(context.Context) domain.AgentHarness
 	// prMoved tells a live session that another session took its PR.
-	prMoved             PRMovedNotifier
-	usageLimits         UsageLimitAdvisor
-	manager             commander
-	terminalTitles      terminalTitleSource
+	prMoved           PRMovedNotifier
+	usageLimits       UsageLimitAdvisor
+	manager           commander
+	terminalTitles    terminalTitleSource
+	remoteHandoffNote func(ctx context.Context, rec domain.SessionRecord, source string) (string, error)
+	// hostMoves holds each session's last daemon-run move: domain.SessionID -> *hostMoveRun.
+	hostMoves sync.Map
+	// projectMoves holds each project's last move: domain.ProjectID -> *projectMoveRun.
+	projectMoves  sync.Map
+	projectIntake ProjectIntake
+	// moveRequests holds each session's open ask from its agent to move: domain.SessionID -> MoveRequest.
+	moveRequests        sync.Map
 	store               Store
 	prClaimer           ports.PRClaimer
 	scm                 scmProvider
@@ -253,6 +262,7 @@ type Service struct {
 	backgroundContext   context.Context
 	agentReadiness      ports.AgentReadinessProvider
 	runBackground       func(func())
+	ownerLocks          sync.Map
 	orchestratorLocksMu sync.Mutex
 	orchestratorLocks   map[domain.ProjectID]*sync.Mutex
 	workspaceCache      *workspaceCache
@@ -271,8 +281,8 @@ type Service struct {
 	// each session's last reconciled branch, remote, and base tips.
 	branchStateMu sync.Mutex
 	branchTips    map[domain.SessionID]string
-	// branchRemotes caches each repository's remote URLs for matching a PR to
-	// its remote, keyed by common git dir. Guarded by branchStateMu.
+	// branchRemotes caches each worktree's remote URLs for matching a PR to
+	// its remote, keyed by the worktree's git dir. Guarded by branchStateMu.
 	branchRemotes map[string]branchRemoteURLs
 	// branchMissingBases holds, per session, a PR base snapshot whose commit
 	// was not local at the last reconcile, so an idle pass rechecks it.
@@ -280,6 +290,9 @@ type Service struct {
 	branchMissingBases map[domain.SessionID]string
 	// conflicts remembers the conflicting files of a PR's head against its base.
 	conflicts conflictCache
+	// createdPRClaims holds the session and URL of each created PR being
+	// claimed in the background, so one PR reported twice is claimed once.
+	createdPRClaims sync.Map
 	// signalCapable reports whether a harness has a hook pipeline that can
 	// deliver activity signals at all. Only capable harnesses are eligible for
 	// the no_signal downgrade: a hook-less harness staying silent forever is
@@ -592,13 +605,30 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		sess, err := s.toSession(ctx, rec)
 		return sess, 0, 0, err
 	}
-	if cfg.ClientRequestID != "" && cfg.Kind != domain.KindWorker {
+	if cfg.Kind == domain.KindSubagent {
+		parent, found, err := s.store.GetSession(ctx, cfg.ParentSessionID)
+		if err != nil {
+			return domain.Session{}, 0, 0, err
+		}
+		if !found {
+			return domain.Session{}, 0, 0, apierr.Invalid("SUBAGENT_PARENT_REQUIRED", "A subagent is started from a running session", nil)
+		}
+		// A token's grant was checked against the project it named.
+		if cfg.ProjectID != "" && cfg.ProjectID != parent.ProjectID {
+			return domain.Session{}, 0, 0, apierr.Invalid("SUBAGENT_PROJECT_MISMATCH", "The session it is for is in another project", nil)
+		}
+		cfg.ProjectID, cfg.Async = parent.ProjectID, true
+		if cfg.Harness == "" {
+			cfg.Harness = parent.Harness
+		}
+	}
+	if cfg.ClientRequestID != "" && cfg.Kind != domain.KindWorker && cfg.Kind != domain.KindSubagent {
 		return domain.Session{}, 0, 0, apierr.Invalid("CLIENT_REQUEST_WORKER_REQUIRED", "clientRequestId is supported for worker sessions only", nil)
 	}
 	// A bot's home session is the one project-less non-worker, and only the
 	// daemon names a bot: no API input sets BotID.
 	botHome := cfg.Kind == domain.KindBot && cfg.BotID != ""
-	if cfg.ProjectID == "" && cfg.Kind != domain.KindWorker && !botHome {
+	if cfg.ProjectID == "" && cfg.Kind != domain.KindWorker && cfg.Kind != domain.KindSubagent && !botHome {
 		return domain.Session{}, 0, 0, apierr.Invalid("STANDALONE_WORKER_REQUIRED", "Standalone sessions must be workers", nil)
 	}
 	if cfg.Kind == domain.KindOrchestrator {
@@ -719,17 +749,26 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 	// The manager records step timings and the launch it chose here; the
 	// outcome event reads them, from the background for an async Chat start.
 	ctx, _ = sessionmanager.WithSpawnTrace(ctx)
-	firstSession, err := s.isFirstSession(ctx)
-	if err != nil {
-		return domain.SessionRecord{}, 0, 0, errors.Errorf("count sessions: %w", err)
+	// The first-run chat's own agent never takes the install's first-session
+	// claim: the person's first session of their own keeps it.
+	exempt := !claimsFirstSession(cfg.RequestedOutput)
+	firstSession := false
+	if !exempt {
+		var err error
+		firstSession, err = s.isFirstSession(ctx)
+		if err != nil {
+			return domain.SessionRecord{}, 0, 0, errors.Errorf("count sessions: %w", err)
+		}
+		// Registered before Spawn writes its seed row, so a concurrent spawn that
+		// sees that row cannot take this spawn's first_for_install claim.
+		s.firstSession.begin(firstSession)
 	}
-	// Registered before Spawn writes its seed row, so a concurrent spawn that
-	// sees that row cannot take this spawn's first_for_install claim.
-	s.firstSession.begin(firstSession)
 	createdBy := s.spawnCreatedBy(ctx, cfg)
+	// The first controller start reads it before recordCreatedBy below stores it.
+	cfg.CreatedBy = createdBy
 	// An asynchronous Chat start answers before it is usable; the provision
 	// observer then owns the outcome (spawn_outcome.go) and reads these facts.
-	acc := &spawnAcceptance{start: start, createdBy: createdBy, firstEligible: firstSession, project: project, autoSpawn: autoSpawnAttemptFrom(ctx)}
+	acc := &spawnAcceptance{start: start, createdBy: createdBy, firstEligible: firstSession, firstExempt: exempt, project: project, autoSpawn: autoSpawnAttemptFrom(ctx)}
 	rec, promptBytes, systemPromptBytes, err := s.manager.Spawn(context.WithValue(ctx, spawnAcceptanceKey{}, acc), cfg)
 	err = sessionmanager.ClassifySpawnError(ctx, sessionmanager.RelabelSpawnTimeout(err, ctx))
 	answeredMs := s.monoNow().Sub(start).Milliseconds()
@@ -742,7 +781,7 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 				return domain.SessionRecord{}, 0, 0, err
 			}
 		}
-		s.firstSession.finish(s.milestones, firstSession, false)
+		s.finishFirstSession(exempt, firstSession, false)
 		elapsed := answeredMs
 		s.emitSpawnFailed(spawnFailure{kind: cfg.Kind, harness: cfg.Harness, projectID: cfg.ProjectID, mode: cfg.RequestedMode, facts: s.spawnFactsFromRequest(ctx, createdBy, false)}, err, elapsed, elapsed)
 		return domain.SessionRecord{}, 0, 0, err
@@ -753,7 +792,7 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 		return rec, promptBytes, systemPromptBytes, nil
 	}
 	// Claimed even when telemetry is off: the marker describes the install.
-	firstForInstall, firstKnown := s.firstSession.finish(s.milestones, firstSession, true)
+	firstForInstall, firstKnown := s.finishFirstSession(exempt, firstSession, true)
 	elapsed := answeredMs
 	facts := s.spawnFactsFromRequest(ctx, createdBy, true)
 	s.emitSpawned(rec, elapsed, elapsed, firstForInstall, firstKnown, facts)
@@ -802,6 +841,22 @@ func (s *Service) requireProject(ctx context.Context, id domain.ProjectID) (doma
 	return rec, nil
 }
 
+// claimsFirstSession reports whether a session with this requested output
+// can be the install's first: the first-run onboarding chat's own agent is
+// not (docs/onboarding.md), so it neither takes nor blocks the claim.
+func claimsFirstSession(output domain.RequestedOutput) bool {
+	return output != domain.RequestedOutputOnboarding && output != domain.RequestedOutputRoutine
+}
+
+// finishFirstSession is firstSession.finish for a spawn that takes part in the
+// claim; an exempt one reports nothing and never claims the durable marker.
+func (s *Service) finishFirstSession(exempt, eligible, succeeded bool) (first, known bool) {
+	if exempt {
+		return false, false
+	}
+	return s.firstSession.finish(s.milestones, eligible, succeeded)
+}
+
 func (s *Service) isFirstSession(ctx context.Context) (bool, error) {
 	if s.store == nil {
 		return false, nil
@@ -811,7 +866,7 @@ func (s *Service) isFirstSession(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	for _, row := range rows {
-		if !row.IsTaskPreparation {
+		if !row.IsTaskPreparation && claimsFirstSession(row.RequestedOutput) {
 			return false, nil
 		}
 	}
@@ -876,6 +931,12 @@ func (s *Service) emitSpawned(rec domain.SessionRecord, durationMs, spawnDuratio
 	}
 	if facts.createdBy.Valid() {
 		payload["created_by"] = string(facts.createdBy)
+	}
+	// onboarding marks the first-run chat's own agent, which the chat-first
+	// test must not count as a session the person started. Only the known
+	// kinds are sent: an imported session's stored value is not checked.
+	if rec.RequestedOutput != "" && rec.RequestedOutput.Valid() {
+		payload["requested_output"] = string(rec.RequestedOutput)
 	}
 	// Absent for spawns that no client request started (schedules, intake).
 	if facts.surface != "" {
@@ -1067,7 +1128,8 @@ func (s *Service) emitRelaunchFailed(ctx context.Context, operation string, id d
 // SpawnOrchestrator spawns an orchestrator session for a project. When clean is
 // true it first tears down any active orchestrator(s) for that project so the new
 // one is the only live coordinator. When clean is false it is idempotent: if an
-// active orchestrator already exists it is returned as-is. A business rule that
+// active orchestrator already exists it is returned as-is, and with none, the
+// most recently ended one is restored with its conversation when it can be. A business rule that
 // belongs here, not in the HTTP controller.
 func (s *Service) SpawnOrchestrator(
 	ctx context.Context,
@@ -1086,7 +1148,7 @@ func (s *Service) SpawnOrchestrator(
 	// budget covers them from here. The bounded context is not passed on:
 	// the spawn extends the budget again, from its own start, and a deadline
 	// set here would cap it.
-	budget := sessionmanager.SetupBudget(project)
+	budget := s.setupBudget(ctx, project)
 	if clean {
 		budget += sessionmanager.ReplacementCleanupBudget(project)
 	}
@@ -1094,7 +1156,34 @@ func (s *Service) SpawnOrchestrator(
 	defer cancelBudget()
 	unlock := s.lockOrchestratorProject(projectID)
 	defer unlock()
+	if !clean {
+		// The orchestrator keeps its conversation: an ended one comes back
+		// before a new one starts. A clean start asks for a new one.
+		existing, err := s.activeOrchestrators(ctx, projectID)
+		if err != nil {
+			return domain.Session{}, err
+		}
+		if len(existing) == 0 {
+			if restored, ok := s.restoreEndedOrchestrator(ctx, project, requestedMode, false); ok {
+				return restored, nil
+			}
+		}
+	}
+	return s.spawnOrchestratorLocked(ctx, projectID, project, clean, requestedMode, approval, "")
+}
 
+// spawnOrchestratorLocked is SpawnOrchestrator for a caller that already
+// holds the project's orchestrator lock and extended the request budget.
+func (s *Service) spawnOrchestratorLocked(
+	ctx context.Context,
+	projectID domain.ProjectID,
+	project domain.ProjectRecord,
+	clean bool,
+	requestedMode domain.SessionMode,
+	approval domain.PermissionMode,
+	// harness overrides the saved orchestrator agent; empty uses the saved one.
+	harness domain.AgentHarness,
+) (domain.Session, error) {
 	mode := requestedMode
 	if clean {
 		existing, err := s.activeOrchestrators(ctx, projectID)
@@ -1104,7 +1193,7 @@ func (s *Service) SpawnOrchestrator(
 		if len(existing) > 1 {
 			// Each retirement runs its own Cleanup.
 			_, cancelRetireBudget := ports.ExtendSpawnRequestBudget(ctx,
-				sessionmanager.SetupBudget(project)+time.Duration(len(existing))*sessionmanager.ReplacementCleanupBudget(project))
+				s.setupBudget(ctx, project)+time.Duration(len(existing))*sessionmanager.ReplacementCleanupBudget(project))
 			defer cancelRetireBudget()
 		}
 		if len(existing) > 0 && mode == "" {
@@ -1119,7 +1208,7 @@ func (s *Service) SpawnOrchestrator(
 		for _, orch := range existing {
 			before, live := s.liveSessionBeforeEnd(retireCtx, orch.ID)
 			_ = s.sendRetireNotice(retireCtx, orch.ID)
-			retireErr := s.manager.RetireForReplacement(retireCtx, orch.ID)
+			retireErr := s.manager.RetireForReplacement(ports.WithStopReport(retireCtx), orch.ID)
 			// A failed cleanup can follow a successful terminal transition.
 			s.recordKillOutcome(retireCtx, before, live, retireErr)
 			if retireErr != nil {
@@ -1138,6 +1227,7 @@ func (s *Service) SpawnOrchestrator(
 	sess, _, _, err := s.spawn(ctx, ports.SpawnConfig{
 		ProjectID:     projectID,
 		Kind:          domain.KindOrchestrator,
+		Harness:       harness,
 		Async:         true,
 		RequestedMode: mode,
 		AgentConfig: ports.AgentConfig{
@@ -1151,6 +1241,16 @@ func (s *Service) SpawnOrchestrator(
 		return domain.Session{}, err
 	}
 	return sess, nil
+}
+
+// setupBudget is sessionmanager.SetupBudget with the project's repos read
+// from the store.
+func (s *Service) setupBudget(ctx context.Context, project domain.ProjectRecord) time.Duration {
+	var repos []domain.WorkspaceRepoRecord
+	if project.Kind.WithDefault() == domain.ProjectKindWorkspace {
+		repos, _ = s.store.ListWorkspaceRepos(ctx, project.ID)
+	}
+	return sessionmanager.SetupBudget(project, repos)
 }
 
 func (s *Service) activeOrchestrators(ctx context.Context, projectID domain.ProjectID) ([]domain.Session, error) {
@@ -1452,7 +1552,7 @@ func restoreModeView(mode sessionmanager.RestoreMode) RestoreModeView {
 func (s *Service) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
 	s.cancelTitleRefinement(id)
 	before, live := s.liveSessionBeforeEnd(ctx, id)
-	freed, err := s.manager.Kill(ctx, id)
+	freed, err := s.manager.Kill(ports.WithStopReport(ctx), id)
 	s.recordKillOutcome(ctx, before, live, err)
 	if err != nil {
 		apiErr := toAPIError(err)
@@ -1470,7 +1570,7 @@ func (s *Service) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
 func (s *Service) RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error) {
 	s.cancelTitleRefinement(id)
 	before, live := s.liveSessionBeforeEnd(ctx, id)
-	result, err := s.manager.RequestKill(ctx, id)
+	result, err := s.manager.RequestKill(ports.WithStopReport(ctx), id)
 	// Terminal intent is acknowledged even while cleanup still runs: the
 	// session has ended for the user, also when a later step then failed.
 	s.recordKillOutcome(ctx, before, live, err)
@@ -1719,6 +1819,81 @@ func (s *Service) SetPreview(ctx context.Context, id domain.SessionID, previewUR
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
 	return s.Get(ctx, id)
+}
+
+func (s *Service) lockOwner(ctx context.Context, id domain.SessionID) (func(), error) {
+	done := make(chan struct{})
+	for {
+		current, busy := s.ownerLocks.LoadOrStore(id, done)
+		if !busy {
+			return func() { s.ownerLocks.Delete(id); close(done) }, nil
+		}
+		wait, _ := current.(chan struct{})
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+func (s *Service) lockAutomationOwner(ctx context.Context, id domain.SessionID, ownerID string) (func(), error) {
+	unlock, err := s.lockOwner(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	session, found, err := s.store.GetSession(ctx, id)
+	if err != nil || !found || session.OwnerID != ownerID {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
+}
+
+// ResumeAutomationAgent resumes a scheduled session under its current owner's claim.
+func (s *Service) ResumeAutomationAgent(ctx context.Context, id domain.SessionID, ownerID string) error {
+	if ownerID != "" {
+		unlock, err := s.lockAutomationOwner(ctx, id, ownerID)
+		if err != nil {
+			return err
+		}
+		if unlock == nil {
+			return errors.Errorf("automation no longer owns session %s", id)
+		}
+		defer unlock()
+	}
+	_, err := s.ResumeAgent(ctx, id)
+	return err
+}
+
+// RequestAutomationKill closes a session only while it still belongs to the schedule's bot.
+func (s *Service) RequestAutomationKill(ctx context.Context, id domain.SessionID, ownerID string) (sessionmanager.KillResult, error) {
+	if ownerID != "" {
+		unlock, err := s.lockAutomationOwner(ctx, id, ownerID)
+		if err != nil || unlock == nil {
+			return sessionmanager.KillResult{}, err
+		}
+		defer unlock()
+	}
+	return s.RequestKill(ctx, id)
+}
+
+// SetOwner records the outside bot that owns a session, or clears it with
+// empty values.
+func (s *Service) SetOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string) error {
+	unlock, err := s.lockOwner(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	updated, err := s.store.SetSessionOwner(ctx, id, ownerID, ownerName, time.Now().UTC())
+	if err != nil {
+		return errors.Errorf("set owner %s: %w", id, err)
+	}
+	if !updated {
+		return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return nil
 }
 
 // SetTerminateOnPRMerge persists the user's merge-completion lifecycle policy
@@ -1975,9 +2150,11 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 		}
 	}
 	titles := s.storedTerminalTitles(ctx, ids)
-	turnErrors := s.failedLatestTurns(ctx, ids)
+	turnErrors := s.failedLatestTurns(ctx, filtered)
+	subagents := s.subagentActivity(ctx)
 	out := make([]domain.Session, 0, len(filtered))
 	for _, rec := range filtered {
+		rec = withSubagentActivity(rec, subagents)
 		facts, found := cleanupBySession[rec.ID]
 		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found))
 		if err != nil {
@@ -2018,7 +2195,7 @@ func (s *Service) listRecords(ctx context.Context, project domain.ProjectID) ([]
 }
 
 func matchesSessionFilter(rec domain.SessionRecord, filter ListFilter) bool {
-	if rec.IsTaskPreparation {
+	if rec.IsTaskPreparation || rec.RequestedOutput == domain.RequestedOutputRoutine || (rec.Kind == domain.KindSubagent) != (filter.Kind == domain.KindSubagent) {
 		return false
 	}
 	if filter.Active != nil && rec.IsTerminated == *filter.Active {
@@ -2193,7 +2370,31 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 // equivalents; an unrecognized error passes through and surfaces as a 500.
 func toAPIError(err error) error {
 	original := ownership.Own(err, ownership.OwnerHTTP)
-	return ownership.Preserve(original, mapSessionError(original))
+	// An API error keeps its cause, which can match a sentinel again; mapping it
+	// a second time would rewrite the message it already carries.
+	if errors.As(original, new(*apierr.Error)) {
+		return original
+	}
+	return ownership.Preserve(original, withAPICause(mapSessionError(original), original))
+}
+
+// withAPICause keeps the failure behind an API error that a mapping built from
+// it, so crash reports show where the failure began and not only where it was
+// translated. The response is unchanged: the envelope renders only the code
+// and message. A shared package-level API error is copied, never modified.
+func withAPICause(mapped, cause error) error {
+	var api *apierr.Error
+	if !errors.As(mapped, &api) || api.Cause != nil || cause == nil {
+		return mapped
+	}
+	// A cause that already holds an API error was passed through, not mapped.
+	var inner *apierr.Error
+	if errors.As(cause, &inner) {
+		return mapped
+	}
+	withCause := *api
+	withCause.Cause = cause
+	return &withCause
 }
 
 func mapSessionError(err error) error {
@@ -2227,7 +2428,7 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("AGENT_ACCOUNT_UNSHARED",
 			"Orchestrator cannot link this account's folder to this computer's history.", nil)
 	case errors.Is(err, sessionmanager.ErrSessionMoved):
-		return apierr.Conflict("SESSION_MOVED", "This session moved to Orchestrator Cloud. Open it there.", nil)
+		return apierr.Conflict("SESSION_MOVED", "This session moved to the cloud. Open it there.", nil)
 	case errors.Is(err, sessionmanager.ErrNotRestorable):
 		return apierr.Conflict("SESSION_NOT_RESTORABLE", "Session is not restorable", nil)
 	case errors.Is(err, sessionmanager.ErrTerminated):
@@ -2248,6 +2449,10 @@ func mapSessionError(err error) error {
 		// steer-or-send gives, so clients can offer a resume instead of a 500.
 		return apierr.Conflict("CHAT_CONTROLLER_NOT_READY",
 			"the agent controller for this session is not running", nil)
+	case errors.Is(err, sessionmanager.ErrSessionMovedToHost):
+		return apierr.Conflict("SESSION_MOVED", err.Error(), nil)
+	case errors.Is(err, sessionmanager.ErrTransferPending):
+		return apierr.Conflict("TRANSFER_PENDING", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrAgentExited):
 		return apierr.Conflict("AGENT_EXITED",
 			"The agent process exited; relaunch it before sending another message", nil)
@@ -2294,6 +2499,8 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("BOT_DELETED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotRepoBroken):
 		return apierr.Conflict("BOT_REPO_BROKEN", err.Error(), nil)
+	case errors.Is(err, sessionmanager.ErrSubagentInvalid):
+		return apierr.Invalid("SUBAGENT_INVALID", strings.TrimPrefix(err.Error(), "spawn: "), nil)
 	case errors.Is(err, sessionmanager.ErrBotSpawnInvalid):
 		return apierr.Invalid("BOT_SPAWN_INVALID", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotNeedsAgent):
@@ -2464,6 +2671,10 @@ func projectNotARepoError(err error) error {
 // preflight) still win via toAPIError. Already-mapped *apierr.Error values are
 // returned as-is so emitSpawnFailed can classify raw or pre-mapped errors.
 func toSpawnAPIError(err error) error {
+	return withAPICause(mapSpawnError(err), err)
+}
+
+func mapSpawnError(err error) error {
 	if err == nil {
 		return nil
 	}
@@ -2477,7 +2688,7 @@ func toSpawnAPIError(err error) error {
 	if errors.As(err, &already) {
 		return already
 	}
-	if mapped := toAPIError(err); !errors.Is(mapped, err) {
+	if mapped := toAPIError(err); errors.As(mapped, new(*apierr.Error)) {
 		return mapped
 	}
 	// A failed Setup step already explains itself; the spawn stage prefix is noise.
@@ -2549,6 +2760,7 @@ func (s *Service) replayClientRequest(ctx context.Context, id, hash string) (dom
 }
 
 func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (domain.Session, error) {
+	rec = withSubagentActivity(rec, s.subagentActivity(ctx))
 	prs, err := s.store.ListPRFactsForSession(ctx, rec.ID)
 	if err != nil {
 		return domain.Session{}, errors.Errorf("pr facts %s: %w", rec.ID, err)
@@ -2578,8 +2790,59 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 		return domain.Session{}, err
 	}
 	sess.TerminalTitle = presentedTerminalTitle(rec, s.storedTerminalTitles(ctx, []domain.SessionID{rec.ID})[rec.ID])
-	sess.LastTurnError = s.failedLatestTurns(ctx, []domain.SessionID{rec.ID})[rec.ID]
+	sess.LastTurnError = s.failedLatestTurns(ctx, []domain.SessionRecord{rec})[rec.ID]
 	return sess, nil
+}
+
+type liveSubagentLister interface {
+	ListLiveSubagents(ctx context.Context) ([]domain.LiveSubagent, error)
+}
+
+// subagentActivity maps each session with working subagents to active, or to
+// the state of one that needs the user.
+func (s *Service) subagentActivity(ctx context.Context) map[domain.SessionID]domain.ActivityState {
+	lister, ok := s.store.(liveSubagentLister)
+	if !ok {
+		return nil
+	}
+	rows, err := lister.ListLiveSubagents(ctx)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("list live subagents", "err", err)
+		}
+		return nil
+	}
+	parents := make(map[domain.SessionID]domain.SessionID, len(rows))
+	for _, row := range rows {
+		parents[row.ID] = row.ParentSessionID
+	}
+	out := make(map[domain.SessionID]domain.ActivityState)
+	for _, row := range rows {
+		state := row.Activity
+		switch provision := row.ProvisionState.WithDefault(); {
+		case provision.IsProvisioning():
+			state = domain.ActivityActive
+		case provision != domain.SessionProvisionReady || (state != domain.ActivityActive && !state.NeedsInput()):
+			continue
+		}
+		for id := row.ParentSessionID; id != ""; id = parents[id] {
+			if !out[id].NeedsInput() {
+				out[id] = state
+			}
+		}
+	}
+	return out
+}
+
+// withSubagentActivity shows a chat as working, or as needing the user, while
+// its subagents are.
+func withSubagentActivity(rec domain.SessionRecord, subagents map[domain.SessionID]domain.ActivityState) domain.SessionRecord {
+	state := subagents[rec.ID]
+	if !rec.IsTerminated && state != "" && (rec.Activity.State == domain.ActivityIdle ||
+		(rec.Activity.State == domain.ActivityActive && state.NeedsInput())) {
+		rec.Activity.State = state
+	}
+	return rec
 }
 
 // failedLatestTurnLister is the optional store read behind LastTurnError.
@@ -2590,7 +2853,13 @@ type failedLatestTurnLister interface {
 // failedLatestTurns maps each session whose latest Chat turn failed to that
 // turn's error. Like the terminal title it only annotates the read model, so a
 // failed read leaves the field empty instead of failing the board.
-func (s *Service) failedLatestTurns(ctx context.Context, ids []domain.SessionID) map[domain.SessionID]string {
+func (s *Service) failedLatestTurns(ctx context.Context, records []domain.SessionRecord) map[domain.SessionID]string {
+	ids := make([]domain.SessionID, 0, len(records))
+	for _, rec := range records {
+		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+			ids = append(ids, rec.ID)
+		}
+	}
 	lister, ok := s.store.(failedLatestTurnLister)
 	if !ok || len(ids) == 0 {
 		return nil

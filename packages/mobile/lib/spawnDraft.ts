@@ -4,6 +4,7 @@ import { loadAccount } from "./account";
 import { isCloudHost } from "./cloud/mapping";
 import { loadHosts } from "./hosts";
 import type { SpawnAttachment } from "./spawn-attachments";
+import { SPAWN_DRAFT_KEEP_MS } from "./spawnDraftKeep";
 
 // The New task page's draft: the prompt and its attachments, saved on the
 // phone so they survive the phone closing the app in the background (cheaper
@@ -16,8 +17,7 @@ import type { SpawnAttachment } from "./spawn-attachments";
 // signed out (or another signed in), and it is deleted when either happens.
 
 export const SPAWN_DRAFT_KEY = "ao.spawn.draft.v1";
-/** A draft untouched for this long is not restored. */
-export const SPAWN_DRAFT_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+export { SPAWN_DRAFT_KEEP_MS };
 
 /** Who a draft was written for: the machine (or Orchestrator Cloud) picked, and the account signed in. */
 export type SpawnDraftOwner = { hostId: string | null; accountId: string | null };
@@ -34,7 +34,7 @@ export type SpawnDraftOwner = { hostId: string | null; accountId: string | null 
  * `effort` is the level it sent, for the same reason: on Cloud an unpicked
  * level is the catalog's default.
  */
-export type SpawnDraftRequest = { id: string; payload: string; attachments: string; model?: string; effort?: string };
+export type SpawnDraftRequest = { id: string; payload: string; attachments: string; model?: string; effort?: string; fastMode?: boolean };
 /**
  * What was picked on the page besides the prompt: the project, an agent, a
  * model, a level, an approval mode, the session mode. Each goes into a Start,
@@ -47,6 +47,8 @@ export type SpawnDraftSelections = {
 	/** Present only when a model was picked. */
 	model?: string;
 	effort?: string;
+	fastMode?: boolean;
+	ultracode?: boolean;
 	approvalMode?: string;
 	mode?: string;
 	/** Present only when an agent account was picked, not the default one; for `accountHarness` on the draft's machine. */
@@ -171,7 +173,7 @@ function readRequest(value: unknown): SpawnDraftRequest | undefined {
 	if (!(request && typeof request.id === "string" && typeof request.payload === "string" && typeof request.attachments === "string")) return undefined;
 	const model = keptField(request, "model");
 	const effort = keptField(request, "effort");
-	return { id: request.id, payload: request.payload, attachments: request.attachments, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+	return { id: request.id, payload: request.payload, attachments: request.attachments, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(request.fastMode === true ? { fastMode: true } : {}) };
 }
 
 function readSelections(value: unknown): SpawnDraftSelections | undefined {
@@ -181,6 +183,8 @@ function readSelections(value: unknown): SpawnDraftSelections | undefined {
 		const field = (value as Record<string, unknown>)[key];
 		if (typeof field === "string") selections[key] = field;
 	}
+	if ((value as Record<string, unknown>).fastMode === true) selections.fastMode = true;
+	if ((value as Record<string, unknown>).ultracode === true) selections.ultracode = true;
 	return selections;
 }
 
@@ -275,7 +279,7 @@ export async function saveSpawnDraft(draft: SpawnDraft, now = Date.now()): Promi
 			// never leaves a file under the name a draft points at.
 			const partial = new File(dir, `${name}.partial`);
 			if (partial.exists) partial.delete();
-			partial.write(attachment.data, { encoding: "base64" });
+			partial.writeSync(attachment.data, { encoding: "base64" });
 			partial.rename(name);
 		}
 		return { name: attachment.name, mimeType: attachment.mimeType, bytes: attachment.bytes, file: name, image: Boolean(attachment.previewUri) };

@@ -46,6 +46,7 @@ type automationRunSummaryDTO struct {
 	SessionID    string    `json:"sessionId,omitempty"`
 	ErrorMessage string    `json:"errorMessage,omitempty"`
 	ScheduledFor time.Time `json:"scheduledFor"`
+	Manual       bool      `json:"manual,omitempty"`
 }
 type automationRunDTO struct {
 	ID           string     `json:"id"`
@@ -57,6 +58,12 @@ type automationRunDTO struct {
 	AttemptCount int64      `json:"attemptCount"`
 	StartedAt    *time.Time `json:"startedAt,omitempty"`
 	FinishedAt   *time.Time `json:"finishedAt,omitempty"`
+	Manual       bool       `json:"manual,omitempty"`
+	CreatedAt    time.Time  `json:"createdAt"`
+	UpdatedAt    time.Time  `json:"updatedAt"`
+}
+type automationRunEnvelopeDTO struct {
+	Run automationRunDTO `json:"run"`
 }
 type automationEnvelopeDTO struct {
 	Automation automationDTO `json:"automation"`
@@ -113,7 +120,7 @@ type automationUpdateDTO struct {
 
 func newAutomationCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{Use: "automation", Aliases: []string{"automations"}, Short: "Manage recurring session automations"}
-	cmd.AddCommand(newAutomationCreateCommand(ctx), newAutomationListCommand(ctx), newAutomationGetCommand(ctx), newAutomationUpdateCommand(ctx), newAutomationDeleteCommand(ctx), newAutomationRunsCommand(ctx))
+	cmd.AddCommand(newAutomationCreateCommand(ctx), newAutomationListCommand(ctx), newAutomationGetCommand(ctx), newAutomationUpdateCommand(ctx), newAutomationDeleteCommand(ctx), newAutomationRunCommand(ctx), newAutomationRunsCommand(ctx))
 	return cmd
 }
 
@@ -170,7 +177,7 @@ func newAutomationCreateCommand(ctx *commandContext) *cobra.Command {
 	}}
 	cmd.Flags().StringVar(&templateID, "template-id", "custom", "Starter template origin")
 	cmd.Flags().StringVar(&useCase, "use-case", "unknown", "Automation purpose category")
-	cmd.Flags().StringVar(&project, "project", "", "Project id")
+	cmd.Flags().StringVarP(&project, "project", "p", "", "Project id")
 	cmd.Flags().StringVar(&name, "name", "", "Display name")
 	cmd.Flags().StringVar(&prompt, "prompt", "", "Session task prompt")
 	cmd.Flags().StringVar(&rrule, "rrule", "", "RFC 5545 recurrence rule")
@@ -183,7 +190,7 @@ func newAutomationCreateCommand(ctx *commandContext) *cobra.Command {
 	addHookFlags(cmd, &hookSecret, &hookHeader, &filters, &dedupeKey)
 	cmd.Flags().BoolVar(&whenCalled, "when-called", false, "Run when a POST reaches /hooks/<key> instead of on a schedule")
 	cmd.Flags().BoolVar(&continueSession, "continue-session", false, "Send each run's prompt to the last run's chat instead of starting a new session")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -287,9 +294,9 @@ func newAutomationListCommand(ctx *commandContext) *cobra.Command {
 		}
 		return writer.Flush()
 	}}
-	cmd.Flags().StringVar(&project, "project", "", "Filter by project id")
+	cmd.Flags().StringVarP(&project, "project", "p", "", "Filter by project id")
 	cmd.Flags().BoolVar(&enabled, "enabled", false, "Filter by enabled state")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -323,7 +330,7 @@ func newAutomationGetCommand(ctx *commandContext) *cobra.Command {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\nProject: %s\nSchedule: %s (%s)\nEnabled: %t\nNext run: %s\nEach run: %s\n%sPrompt: %s\n", a.DisplayName, a.ProjectID, a.RRule, a.Timezone, a.Enabled, automationWhen(a), automationEachRun(a), automationModelLines(a), a.Prompt)
 		return err
 	}}
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -399,7 +406,7 @@ func newAutomationUpdateCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().BoolVar(&enabled, "enabled", true, "Enable or disable future dispatch")
 	cmd.Flags().BoolVar(&continueSession, "continue-session", true, "Send each run's prompt to the last run's chat; --continue-session=false starts each run fresh")
 	addHookFlags(cmd, &hookSecret, &hookHeader, &filters, &dedupeKey)
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -407,6 +414,9 @@ func newAutomationDeleteCommand(ctx *commandContext) *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{Use: "delete <id>", Aliases: []string{"rm"}, Short: "Delete an automation and run history", Args: usageArgs(cobra.ExactArgs(1)), RunE: func(cmd *cobra.Command, args []string) error {
 		id := args[0]
+		if ctx.json && !yes {
+			return usageError{errors.New("usage: --json needs --yes")}
+		}
 		if !yes {
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Delete automation %q and its run history? Type the automation id to confirm: ", id)
 			var answer string
@@ -421,10 +431,26 @@ func newAutomationDeleteCommand(ctx *commandContext) *cobra.Command {
 		if err := ctx.deleteJSON(cmd.Context(), "automations/"+url.PathEscape(id), nil); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "deleted automation %s\n", id)
-		return err
+		return ctx.printResult(cmd.OutOrStdout(), map[string]any{"id": id, "deleted": true}, "deleted automation "+id)
 	}}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip confirmation prompt")
+	return markJSON(cmd)
+}
+
+func newAutomationRunCommand(ctx *commandContext) *cobra.Command {
+	var jsonOutput bool
+	cmd := &cobra.Command{Use: "run <id>", Short: "Start one run of an automation now", Long: "Queue one run of a scheduled automation for now. It runs even while the automation is turned off, and leaves its schedule and next run unchanged. Refused while the automation has a run waiting, starting or running, and for automations that run when called.", Args: usageArgs(cobra.ExactArgs(1)), RunE: func(cmd *cobra.Command, args []string) error {
+		var response automationRunEnvelopeDTO
+		if err := ctx.postJSON(cmd.Context(), "automations/"+url.PathEscape(args[0])+"/run", nil, &response); err != nil {
+			return err
+		}
+		if jsonOutput {
+			return writeJSON(cmd.OutOrStdout(), response)
+		}
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "queued run %s for automation %s\n", response.Run.ID, response.Run.AutomationID)
+		return err
+	}}
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -460,7 +486,7 @@ func newAutomationRunsCommand(ctx *commandContext) *cobra.Command {
 	}}
 	cmd.Flags().IntVar(&limit, "limit", 50, "Maximum runs (1-100)")
 	cmd.Flags().StringVar(&cursor, "cursor", "", "Opaque page cursor")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 

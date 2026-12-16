@@ -11,7 +11,8 @@ import { useMachineFreshness } from "../../lib/useMachineFreshness";
 import { rememberLastProject } from "../../lib/lastProject";
 import { HostScope, useApp } from "../../lib/store";
 import { useCloud } from "../../lib/cloud/CloudProvider";
-import { isCloudHost } from "../../lib/cloud/mapping";
+import { CLOUD_HOST_ID, isCloudHost } from "../../lib/cloud/mapping";
+import { useSharedProjects } from "../../lib/cloud/useSharedProjects";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
 import { useBoardTabBeneath } from "../../lib/useBoardTabBeneath";
@@ -34,11 +35,81 @@ export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundar
  * archive included — so nothing here has to be relearned.
  */
 export default function ProjectScreen() {
-	const { hostId } = useLocalSearchParams<{ hostId?: string }>();
-	const { watch: watchCloud } = useCloud();
+	const { hostId, orgId } = useLocalSearchParams<{ hostId?: string; orgId?: string }>();
+	const { watch: watchCloud, org } = useCloud();
 	// A cloud project's workers refresh at the live rate while its page is open.
 	useFocusEffect(useCallback(() => (isCloudHost(hostId) ? watchCloud() : undefined), [hostId, watchCloud]));
+	// A project someone in another organization shared with this person names
+	// that organization; its page reads the shared list rather than the
+	// organization the phone works in.
+	const shared = isCloudHost(hostId) && typeof orgId === "string" && orgId !== "" && orgId !== org?.id;
+	if (shared) return <HostScope key={CLOUD_HOST_ID} hostId={CLOUD_HOST_ID}><SharedProjectScreenContent orgId={orgId} /></HostScope>;
 	return hostId ? <HostScope key={hostId} hostId={hostId}><ProjectScreenContent /></HostScope> : <ProjectScreenContent />;
+}
+
+/**
+ * A project shared with this person, as its owner's page reads less what only
+ * the owner does: its orchestrator (opened while it runs, never started) and
+ * the workers their grants reach, each tagged with what they may do in it. No
+ * new task and no archive: the project is its organization's.
+ */
+function SharedProjectScreenContent({ orgId }: { orgId: string }) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	const router = useRouter();
+	const navigation = useNavigation();
+	const insets = useSafeAreaInsets();
+	const glassInset = useGlassBarInset();
+	const { id } = useLocalSearchParams<{ id: string }>();
+	const { refreshShared } = useCloud();
+	const { entries, loaded, error } = useSharedProjects();
+	const entry = entries.find((item) => item.shared.orgId === orgId && item.shared.project.id === id);
+	const title = entry?.shared.project.displayName ?? "Project";
+	useLayoutEffect(() => navigation.setOptions({ title }), [navigation, title]);
+	useBoardTabBeneath("(projects)");
+	const sessions = useMemo(() => entry ? projectDetailSessions(id ?? "", entry.sessions) : [], [entry, id]);
+	const stats = useMemo(() => projectPageStats(sessions, entry?.row.link, 0), [entry?.row.link, sessions]);
+	const { refreshing, onRefresh } = useRefreshActions(refreshShared);
+	const openOrchestrator = useCallback(() => {
+		const link = entry?.row.link;
+		if (!entry || !link || entry.row.action !== "open") return;
+		router.push({ pathname: "/session/[id]", params: { id: link.id, projectId: entry.shared.project.id, hostId: CLOUD_HOST_ID, orgId } });
+	}, [entry, orgId, router]);
+
+	return (
+		<View style={styles.screen}>
+			{!entry ? (
+				!loaded ? (
+					<View style={styles.center}>
+						<Spinner color={t.accent} accessibilityLabel="Loading project" />
+					</View>
+				) : error ? (
+					<EmptyState icon="warning" title="Couldn't load shared projects" message={error} action={<Button title="Retry" icon="refresh-cw" variant="secondary" onPress={() => void refreshShared()} />} />
+				) : (
+					<EmptyState icon="folder" title="No longer shared with you" message="Ask its owner to share it again." />
+				)
+			) : (
+				<WorkerBoardList
+					contentInsetAdjustmentBehavior="automatic"
+					sessions={sessions}
+					showProject={false}
+					contentBottomInset={insets.bottom + space.xxl}
+					overlayTopInset={glassInset}
+					refreshing={refreshing}
+					onRefresh={onRefresh}
+					ListHeaderComponent={
+						<ProjectPageHeader row={entry.row} stats={stats} busy={false} onPress={openOrchestrator} shared={{ lines: entry.lines }} />
+					}
+					ListEmptyComponent={
+						<View>
+							<ListSectionHeader label="Workers" count={0} />
+							<EmptyState icon="moon" title="No shared workers" />
+						</View>
+					}
+				/>
+			)}
+		</View>
+	);
 }
 
 function ProjectScreenContent() {

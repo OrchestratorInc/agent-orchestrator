@@ -149,6 +149,12 @@ export type DashboardSession = {
 	autoInjectCI?: boolean;
 	/** Files in the session's artifact directory, newest first. */
 	artifacts?: SessionArtifact[];
+	/**
+	 * Set on an Orchestrator Cloud session someone in another organization
+	 * shared with this person: the organization it lives in, and what they may
+	 * do in it (once read) and the team it reached them through.
+	 */
+	cloudShare?: { orgId: string; role?: "viewer" | "editor"; via?: string };
 };
 
 export type OrchestratorLink = {
@@ -174,9 +180,15 @@ export type ProjectInfo = {
 	name: string;
 	kind?: "single_repo" | "workspace" | "scratch";
 	sessionPrefix?: string;
+	/** The checkout's git origin URL (https or ssh). Cloud projects carry it in the list; a machine's only in the detail. */
+	repo?: string;
 };
 
 export type ProjectDetail = ProjectInfo & {
+	/** GitHub's current owner/name for a github.com repo, after any rename or transfer. */
+	canonicalRepo?: string;
+	/** GitHub's id-based picture for the canonical repo's owner. */
+	canonicalOwnerAvatarUrl?: string;
 	agent?: string;
 	config?: {
 		agentConfig?: { model?: string; mode?: string; effort?: string; permissions?: string };
@@ -434,6 +446,7 @@ export const ATTACHMENT_REQUEST_TIMEOUT_MS = 11 * 60_000;
 // outlast the daemon's 4 min cap on a boot, so a slow cold boot is not read
 // as a failure.
 export const DEVICE_OPEN_TIMEOUT_MS = 5 * 60_000;
+export const SESSION_SWITCH_TIMEOUT_MS = 45_000;
 // A spawn, an orchestrator start, a restore and a resume run the project's
 // Setup inside the request, and the daemon bounds them by Setup's own step
 // limits (30 minutes each by default) on top of a 2-minute base. Hanging up
@@ -829,12 +842,52 @@ export type SessionDeviceLease = {
 	sessionId: string;
 	provider: string;
 	reason: string;
-	device: { id: string; name: string; platform: "ios" | "android"; version?: string; booted: boolean };
+	device: {
+		id: string;
+		name: string;
+		platform: "ios" | "android";
+		version?: string;
+		booted: boolean;
+		/** A real phone connected to the desktop, not a simulator or emulator: never started or shut down from AO. */
+		physical?: boolean;
+		problem?: "unauthorized" | "offline" | "disconnected" | "no_permission";
+	};
 	/** The device was shut down after going unused; the lease still holds it, and opening it starts it again. */
 	suspended?: boolean;
 	/** AO is booting the device now. */
 	starting?: boolean;
+	/** When the session opened it: of two, the newer is shown first. */
+	openedAt?: string;
 };
+
+/**
+ * The session's devices, at most one per platform: the one a viewer shows first
+ * (the only one, or the most recently opened) and every one, oldest first.
+ */
+export type SessionDevices = { lease: SessionDeviceLease | null; leases: SessionDeviceLease[] };
+
+/**
+ * The session's devices with one just opened in them: in place of the lease of
+ * its platform (a wake keeps its place), or added as the newest, which is the
+ * one the daemon answers as `lease`.
+ */
+export function withOpenedLease(held: SessionDevices | undefined, opened: SessionDeviceLease): SessionDevices {
+	const leases = held?.leases ?? [];
+	const at = leases.findIndex((l) => l.device.platform === opened.device.platform);
+	// A newer device of the platform, read while the open was on its way
+	// (opened elsewhere), stays: this answer is the older one.
+	if (at >= 0 && openedMs(leases[at]) > openedMs(opened)) return { lease: held?.lease ?? null, leases };
+	// Oldest first by when each was opened, as the daemon answers: a wake keeps
+	// its place, and a device opened in place of another is the newest.
+	const next = (at >= 0 ? leases.map((l, i) => (i === at ? opened : l)) : [...leases, opened]).sort((a, b) => openedMs(a) - openedMs(b));
+	return { lease: next.at(-1) ?? null, leases: next };
+}
+
+/** When a lease was opened, in ms; one without a time counts as the oldest. */
+function openedMs(lease: SessionDeviceLease): number {
+	const ms = lease.openedAt ? Date.parse(lease.openedAt) : Number.NaN;
+	return Number.isNaN(ms) ? Number.MIN_SAFE_INTEGER : ms;
+}
 
 export type DeviceSummary = SessionDeviceLease["device"];
 
@@ -845,13 +898,23 @@ export type DeviceStatus = {
 	enabled: boolean;
 	state: "off" | "installing" | "ready" | "error";
 	error?: string;
-	platforms: { platform: "ios" | "android"; available: boolean; reason?: string }[];
+	platforms: { platform: "ios" | "android"; available: boolean; reason?: string; phones?: boolean }[];
 	devices: DeviceSummary[];
 	leases: { sessionId: string; device: { id: string } }[];
 };
 
 export async function getDeviceStatus(cfg: ServerConfig, init?: Pick<RequestInit, "signal">): Promise<DeviceStatus> {
 	const res = await req(cfg, `${API}/devices`, init);
+	return (await res.json()) as DeviceStatus;
+}
+
+/**
+ * Whether device support is on, without platforms or the device list: the
+ * daemon answers it without asking the device tools (most of a second). A
+ * daemon from before the summary ignores it and sends the full status.
+ */
+export async function getDeviceSupport(cfg: ServerConfig, init?: Pick<RequestInit, "signal">): Promise<DeviceStatus> {
+	const res = await req(cfg, `${API}/devices?summary=true`, init);
 	return (await res.json()) as DeviceStatus;
 }
 
@@ -862,6 +925,15 @@ export async function getSessionDevice(cfg: ServerConfig, id: string, init?: Pic
 	return (data?.lease ?? null) as SessionDeviceLease | null;
 }
 
+/** Every device the session holds; a daemon from before two per session reports its one. */
+export async function getSessionDevices(cfg: ServerConfig, id: string, init?: Pick<RequestInit, "signal">): Promise<SessionDevices> {
+	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device`, init);
+	const data = await res.json();
+	const lease = (data?.lease ?? null) as SessionDeviceLease | null;
+	const leases = Array.isArray(data?.leases) ? (data.leases as SessionDeviceLease[]) : lease ? [lease] : [];
+	return { lease, leases };
+}
+
 /** Leases (and boots, when it is off) a device for the session. */
 export async function openSessionDevice(cfg: ServerConfig, id: string, device: { deviceId: string; platform: "ios" | "android" }): Promise<SessionDeviceLease | null> {
 	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/open`, { method: "POST", body: JSON.stringify(device) }, DEVICE_OPEN_TIMEOUT_MS, { priority: "long" });
@@ -869,9 +941,13 @@ export async function openSessionDevice(cfg: ServerConfig, id: string, device: {
 	return (data?.lease ?? null) as SessionDeviceLease | null;
 }
 
-/** Releases the session's device; it keeps running unless `shutdown` powers it off too. */
-export async function closeSessionDevice(cfg: ServerConfig, id: string, options: { shutdown?: boolean } = {}): Promise<void> {
-	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/close`, { method: "POST", body: JSON.stringify({ shutdown: Boolean(options.shutdown) }) });
+/**
+ * Releases the session's device; it keeps running unless `shutdown` powers it
+ * off too. `platform` names which of two; it is sent only then, so a daemon
+ * from before two devices per session never sees it.
+ */
+export async function closeSessionDevice(cfg: ServerConfig, id: string, options: { shutdown?: boolean; platform?: "ios" | "android" } = {}): Promise<void> {
+	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/close`, { method: "POST", body: JSON.stringify({ shutdown: Boolean(options.shutdown), ...(options.platform ? { platform: options.platform } : {}) }) });
 }
 
 /**
@@ -879,9 +955,9 @@ export async function closeSessionDevice(cfg: ServerConfig, id: string, options:
  * provider leaves that button to the input socket (the daemon answers 409
  * DEVICE_BUTTON_UNSUPPORTED), so the caller sends it there instead.
  */
-export async function pressSessionDeviceButton(cfg: ServerConfig, id: string, button: "home" | "back" | "recents"): Promise<boolean> {
+export async function pressSessionDeviceButton(cfg: ServerConfig, id: string, button: "home" | "back" | "recents", platform?: "ios" | "android"): Promise<boolean> {
 	try {
-		await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/button`, { method: "POST", body: JSON.stringify({ button }) });
+		await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/button`, { method: "POST", body: JSON.stringify(platform ? { button, platform } : { button }) });
 		return true;
 	} catch (cause) {
 		if (cause instanceof ApiError && cause.code === "DEVICE_BUTTON_UNSUPPORTED") return false;
@@ -892,8 +968,8 @@ export async function pressSessionDeviceButton(cfg: ServerConfig, id: string, bu
 export type DeviceStreamQuality = "high" | "balanced" | "low";
 
 /** Sets how much the session's device stream costs the link; the daemon resets it when the lease ends. */
-export async function setSessionDeviceQuality(cfg: ServerConfig, id: string, quality: DeviceStreamQuality): Promise<void> {
-	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/quality`, { method: "POST", body: JSON.stringify({ quality }) });
+export async function setSessionDeviceQuality(cfg: ServerConfig, id: string, quality: DeviceStreamQuality, platform?: "ios" | "android"): Promise<void> {
+	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/quality`, { method: "POST", body: JSON.stringify(platform ? { quality, platform } : { quality }) });
 }
 
 /** The daemon's route for a file in a session's artifact folder, each segment escaped. */
@@ -1053,6 +1129,66 @@ export async function deleteArtifact(cfg: ServerConfig, sessionId: string, path:
 	return mapSession(data?.session ?? data);
 }
 
+/**
+ * A machine's artifact prepared for publishing (daemon: artifact-snapshots).
+ * The daemon copied and hashed it, and for an HTML page the files it uses;
+ * it uploads the parts the phone presigns. It never publishes: the phone
+ * starts, presigns and finalizes the link with the person's Cloud sign-in.
+ */
+export type ArtifactSnapshot = {
+	id: string;
+	path: string;
+	name: string;
+	size: number;
+	sha256: string;
+	fingerprint: string;
+	/** For an HTML page: the files it uses, by the path its link serves them at. */
+	files: Array<{ path: string; artifactPath: string; size: number; sha256: string }>;
+	skipped: Array<{ reference: string; reason: string }>;
+	sentBytes: number;
+	totalBytes: number;
+	uploads: Array<{ file: string; partSize: number; parts: Array<{ partNumber: number; state: "pending" | "sending" | "done" | "failed"; etag?: string; error?: string }> }>;
+};
+
+/**
+ * Copying and hashing a large file can take a while, but only a machine that
+ * still answers is waited for: an unreachable one fails in seconds, as a
+ * Setup's long request does.
+ */
+const SNAPSHOT_TIMEOUT_MS = 5 * 60_000;
+const SNAPSHOT_LANE: RequestLaneOptions = { whileHostAnswers: true, priority: "long" };
+
+function artifactSnapshotsPath(sessionId: string, id?: string): string {
+	const base = `${API}/sessions/${encodeURIComponent(sessionId)}/artifact-snapshots`;
+	return id ? `${base}/${encodeURIComponent(id)}` : base;
+}
+
+export async function prepareArtifactSnapshot(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<ArtifactSnapshot> {
+	const res = await req(cfg, artifactSnapshotsPath(sessionId), { ...init, method: "POST", body: JSON.stringify({ path }) }, SNAPSHOT_TIMEOUT_MS, SNAPSHOT_LANE);
+	return (await res.json()).snapshot as ArtifactSnapshot;
+}
+
+export async function getArtifactSnapshot(cfg: ServerConfig, sessionId: string, id: string, init?: Pick<RequestInit, "signal">): Promise<ArtifactSnapshot> {
+	const res = await req(cfg, artifactSnapshotsPath(sessionId, id), init);
+	return (await res.json()).snapshot as ArtifactSnapshot;
+}
+
+/** One file's part hashes, for the part size its upload was started with; `file` is "" for the published file. */
+export async function artifactSnapshotPartHashes(cfg: ServerConfig, sessionId: string, id: string, file: string, partSize: number, init?: Pick<RequestInit, "signal">): Promise<Array<{ partNumber: number; sha256: string }>> {
+	const res = await req(cfg, `${artifactSnapshotsPath(sessionId, id)}/part-hashes`, { ...init, method: "POST", body: JSON.stringify({ file, partSize }) }, SNAPSHOT_TIMEOUT_MS, SNAPSHOT_LANE);
+	return (await res.json()).parts ?? [];
+}
+
+/** Hands the daemon presigned part URLs to send one file's parts to; it answers at once. */
+export async function uploadArtifactSnapshot(cfg: ServerConfig, sessionId: string, id: string, file: string, parts: Array<{ partNumber: number; method: string; url: string; headers: Record<string, string>; size: number }>, init?: Pick<RequestInit, "signal">): Promise<ArtifactSnapshot> {
+	const res = await req(cfg, `${artifactSnapshotsPath(sessionId, id)}/uploads`, { ...init, method: "POST", body: JSON.stringify({ file, parts }) });
+	return (await res.json()).snapshot as ArtifactSnapshot;
+}
+
+export async function discardArtifactSnapshot(cfg: ServerConfig, sessionId: string, id: string): Promise<void> {
+	await req(cfg, artifactSnapshotsPath(sessionId, id), { method: "DELETE" });
+}
+
 function artifactVersionsPath(sessionId: string): string {
 	return `${API}/sessions/${encodeURIComponent(sessionId)}/artifact-versions`;
 }
@@ -1123,6 +1259,7 @@ export type AgentCatalog = {
 };
 
 export type AgentModelInfo = {
+	unavailableReason?: string;
 	id: string;
 	label: string;
 	isDefault?: boolean;
@@ -1130,6 +1267,8 @@ export type AgentModelInfo = {
 	/** The effort levels this model takes, lowest first; absent for one that takes none. */
 	efforts?: string[];
 	defaultEffort?: string;
+	/** The model can run on the provider's faster tier, so a new task may start in Fast mode. */
+	supportsFast?: boolean;
 };
 export type AgentModelCatalog = {
 	agentId: string;
@@ -1240,6 +1379,17 @@ export async function getAgentModels(cfg: ServerConfig, agent: string, projectId
 }
 
 /**
+ * The permission modes each agent's chat runs in, as the machine checked them
+ * (desktop's useChatPermissionModes): what a switch to that agent can start
+ * in. An agent whose check has not finished is left out.
+ */
+export async function getChatPermissionModes(cfg: ServerConfig, agents: readonly string[]): Promise<Map<string, ApprovalMode[]>> {
+	const res = await req(cfg, `${API}/agents/chat/permission-modes?agents=${encodeURIComponent(agents.join(","))}`);
+	const body = await res.json() as { agents?: { agent: string; modes: ApprovalMode[] }[] };
+	return new Map((body.agents ?? []).map((entry) => [entry.agent, entry.modes]));
+}
+
+/**
  * The skills an agent offers in a project before any session of it runs, read
  * by the machine from the agent's own skill folders: the new task page's "/"
  * list. Without a project only the user's own skills come back. A machine on a
@@ -1343,8 +1493,7 @@ export type NotificationType =
 	| "pr_merged"
 	| "pr_closed_unmerged"
 	| "review_completed"
-	| "review_changes_requested"
-	| "browser_approval";
+	| "review_changes_requested";
 
 export type NotificationRecord = {
 	id: string;
@@ -1792,7 +1941,7 @@ export async function sendMessage(cfg: ServerConfig, id: string, message: string
 
 export async function spawnSession(
 	cfg: ServerConfig,
-	opts: { projectId?: string; prompt?: string; issueId?: string; harness?: string; model?: string; effort?: string; approvalMode?: ApprovalMode; mode?: SessionMode; attachments?: SpawnAttachmentInput[]; clientRequestId?: string; accountId?: string },
+	opts: { projectId?: string; prompt?: string; issueId?: string; harness?: string; model?: string; effort?: string; fastMode?: boolean; approvalMode?: ApprovalMode; mode?: SessionMode; attachments?: SpawnAttachmentInput[]; clientRequestId?: string; accountId?: string },
 ): Promise<DashboardSession> {
 	const res = await setupReq(cfg, `${API}/sessions`, {
 		method: "POST",
@@ -1806,6 +1955,9 @@ export async function spawnSession(
 			harness: opts.harness || undefined,
 			model: opts.model || undefined,
 			effort: opts.effort || undefined,
+			// Sent only when on, as desktop sends it: the daemon refuses Fast mode
+			// for a model without a faster tier, and off is the default anyway.
+			fastMode: opts.fastMode || undefined,
 			accountId: opts.accountId || undefined,
 			// Omitted keeps the project's policy (Auto when it names none).
 			approvalMode: opts.approvalMode || undefined,
@@ -1814,7 +1966,7 @@ export async function spawnSession(
 			// the phone depend on a desktop preference it cannot see.
 			mode: opts.mode ?? "chat",
 			kind: "worker",
-			attachments: opts.attachments?.length ? opts.attachments : undefined,
+			attachments: daemonAttachments(opts.attachments),
 			clientRequestId: opts.clientRequestId,
 		}),
 	});
@@ -1825,7 +1977,14 @@ export async function spawnSession(
 export type SpawnAttachmentInput = {
 	mimeType: string;
 	data: string;
+	/** The picked file's name. Orchestrator Cloud keeps it; a machine names the file from its type, so it is not sent there. */
+	name?: string;
 };
+
+/** A task's files as a machine takes them: type and bytes only. */
+function daemonAttachments(attachments: readonly SpawnAttachmentInput[] | undefined): { mimeType: string; data: string }[] | undefined {
+	return attachments?.length ? attachments.map(({ mimeType, data }) => ({ mimeType, data })) : undefined;
+}
 
 export async function getSession(cfg: ServerConfig, id: string): Promise<DashboardSession> {
 	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}`);
@@ -1835,7 +1994,7 @@ export async function getSession(cfg: ServerConfig, id: string): Promise<Dashboa
 
 export async function delegateTask(
 	cfg: ServerConfig,
-	opts: { projectId: string; brief: string; agent?: string; model?: string; effort?: string; approvalMode?: ApprovalMode; mode: SessionMode; attachments?: SpawnAttachmentInput[]; clientRequestId?: string; accountId?: string },
+	opts: { projectId: string; brief: string; agent?: string; model?: string; effort?: string; fastMode?: boolean; approvalMode?: ApprovalMode; mode: SessionMode; attachments?: SpawnAttachmentInput[]; clientRequestId?: string; accountId?: string },
 ): Promise<DashboardSession> {
 	const res = await setupReq(cfg, `${API}/orchestrators/delegate`, {
 		method: "POST",
@@ -1846,10 +2005,12 @@ export async function delegateTask(
 			agent: opts.agent || undefined,
 			model: opts.model || undefined,
 			effort: opts.effort || undefined,
+			// Only when on, as spawnSession sends it.
+			fastMode: opts.fastMode || undefined,
 			accountId: opts.accountId || undefined,
 			approvalMode: opts.approvalMode || undefined,
 			mode: opts.mode,
-			attachments: opts.attachments?.length ? opts.attachments : undefined,
+			attachments: daemonAttachments(opts.attachments),
 			clientRequestId: opts.clientRequestId,
 		}),
 	});

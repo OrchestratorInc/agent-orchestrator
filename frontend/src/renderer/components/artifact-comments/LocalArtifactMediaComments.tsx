@@ -152,7 +152,7 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 					<div className="flex h-10 shrink-0 items-center gap-2 border-b border-border pl-3 pr-1.5">
 						<span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{t("artifactComments.local.cardTitle")}</span>
 						<Button aria-label={t("common.close")} onClick={close} size="icon-xs" type="button" variant="quiet">
-							<X aria-hidden="true" className="size-3.5" />
+							<X aria-hidden="true" className="size-icon-sm" />
 						</Button>
 					</div>
 					<form

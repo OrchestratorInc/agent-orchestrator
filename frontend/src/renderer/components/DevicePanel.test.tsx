@@ -1,19 +1,19 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DevicePanel, ROOM_RETRY_MS } from "./DevicePanel";
+import { DevicePanel, isDeviceOn, ROOM_RETRY_MS, withOpenedLease } from "./DevicePanel";
 import { TooltipProvider } from "./ui/tooltip";
 
-const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }));
+const { deleteMock, getMock, postMock } = vi.hoisted(() => ({ deleteMock: vi.fn(), getMock: vi.fn(), postMock: vi.fn() }));
 
 const playMjpeg = vi.fn(() => ({ stop: vi.fn() }));
 const playH264 = vi.fn(() => ({ stop: vi.fn() }));
 vi.mock("../lib/device-stream", () => ({ playMjpeg: (...args: unknown[]) => playMjpeg(...(args as [])), playH264: (...args: unknown[]) => playH264(...(args as [])) }));
 
 vi.mock("../lib/api-client", () => ({
-	apiClient: { GET: getMock, POST: postMock },
+	apiClient: { DELETE: deleteMock, GET: getMock, POST: postMock },
 	apiErrorMessage: (error: unknown) => (error && typeof error === "object" && "message" in error ? String(error.message) : ""),
 	getApiBaseUrl: () => "http://127.0.0.1:3001",
 }));
@@ -51,6 +51,12 @@ const iosLease = {
 	openedAt: "2026-10-26T00:00:00Z",
 };
 
+const androidLease = {
+	...iosLease,
+	device: { id: "emulator-5554", name: "Pixel 9", platform: "android", version: "Android 16", booted: true },
+	openedAt: "2026-10-26T00:05:00Z",
+};
+
 function status(overrides: Record<string, unknown> = {}) {
 	return {
 		enabled: true,
@@ -65,10 +71,10 @@ function status(overrides: Record<string, unknown> = {}) {
 	};
 }
 
-function mockApi({ deviceStatus = status(), lease = null as unknown }: { deviceStatus?: unknown; lease?: unknown } = {}) {
+function mockApi({ deviceStatus = status(), lease = null as unknown, leases = undefined as unknown[] | undefined }: { deviceStatus?: unknown; lease?: unknown; leases?: unknown[] } = {}) {
 	getMock.mockImplementation(async (path: string) => {
 		if (path === "/api/v1/devices") return { data: deviceStatus };
-		return { data: { lease } };
+		return { data: leases ? { lease, leases } : { lease } };
 	});
 	postMock.mockResolvedValue({ data: {} });
 }
@@ -95,11 +101,16 @@ describe("DevicePanel", () => {
 	beforeEach(() => {
 		FakeSocket.instances = [];
 		vi.stubGlobal("WebSocket", FakeSocket);
+		// No Xcode frames unless a test serves the hub's catalog.
+		vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 404 })));
 	});
 	afterEach(() => {
 		vi.unstubAllGlobals();
 		getMock.mockReset();
 		postMock.mockReset();
+		deleteMock.mockReset();
+		playMjpeg.mockClear();
+		playH264.mockClear();
 	});
 
 	it("offers to set up the tools before anything else", async () => {
@@ -246,32 +257,444 @@ describe("DevicePanel", () => {
 		});
 	});
 
+	it("shows the newest of two devices and switches between them", async () => {
+		const bothAvailable = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }] });
+		mockApi({ deviceStatus: bothAvailable, lease: androidLease, leases: [iosLease, androidLease] });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		const switcher = await screen.findByRole("tablist", { name: "Session devices" });
+		expect(switcher).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: "Android 16" })).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByText("Pixel 9")).toBeInTheDocument();
+		await waitFor(() => expect(playH264).toHaveBeenCalled());
+		expect((playH264.mock.calls.at(-1) as unknown[])[0]).toContain("platform=android");
+
+		await userEvent.click(screen.getByRole("tab", { name: "iOS 26.5" }));
+		expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
+		await waitFor(() => expect(playMjpeg).toHaveBeenCalled());
+		expect((playMjpeg.mock.calls.at(-1) as unknown[])[0]).toContain("platform=ios");
+		// The session holds both platforms, so there is nothing to add.
+		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
+		expect(screen.queryByRole("menuitem", { name: /^Add / })).not.toBeInTheDocument();
+		// The daemon holds only the Android device once the iOS one is released.
+		postMock.mockImplementation(async (path: string) => {
+			if (path.endsWith("/device/close")) mockApi({ deviceStatus: bothAvailable, lease: androidLease, leases: [androidLease] });
+			return { data: {} };
+		});
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Release device" }));
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: { platform: "ios" } });
+		// Released: the other device is shown, without the switcher.
+		expect(await screen.findByText("Pixel 9")).toBeInTheDocument();
+		expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+	});
+
+	it("keeps keyboard focus on the switch as it changes device", async () => {
+		const bothAvailable = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }] });
+		mockApi({ deviceStatus: bothAvailable, lease: androidLease, leases: [iosLease, androidLease] });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		const android = await screen.findByRole("tab", { name: "Android 16" });
+		act(() => android.focus());
+		await userEvent.keyboard("{ArrowLeft}");
+		expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: "iOS 26.5" })).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByRole("tab", { name: "iOS 26.5" })).toHaveFocus();
+		// The selected tab controls the panel showing its device.
+		const panel = screen.getByRole("tabpanel", { name: "iOS 26.5" });
+		expect(screen.getByRole("tab", { name: "iOS 26.5" })).toHaveAttribute("aria-controls", panel.id);
+		expect(within(panel).getByRole("img", { name: /iPhone 17 Pro/ })).toBeInTheDocument();
+		await userEvent.keyboard("{ArrowRight}");
+		expect(await screen.findByText("Pixel 9")).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: "Android 16" })).toHaveFocus();
+	});
+
+	it("names each switch tab's platform even when the version leaves it out", async () => {
+		const bothAvailable = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }] });
+		const bare = { ...androidLease, device: { ...androidLease.device, version: "15.0" } };
+		mockApi({ deviceStatus: bothAvailable, lease: bare, leases: [iosLease, bare] });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("tab", { name: "Android 15.0" })).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByRole("tab", { name: "iOS 26.5" })).toBeInTheDocument();
+	});
+
+	it("adds a device of the other platform from the device menu", async () => {
+		const bothAvailable = status({
+			platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }],
+			devices: [...(status().devices as unknown[]), { id: "Pixel_9", name: "Pixel 9", platform: "android", booted: false }],
+		});
+		mockApi({ deviceStatus: bothAvailable, lease: iosLease, leases: [iosLease] });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
+		expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Add Android device" }));
+		expect(await screen.findByRole("heading", { name: "Android" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Open" }));
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/open", {
+			params: { path: { sessionId: "ao-1" } },
+			body: { deviceId: "Pixel_9", platform: "android" },
+		});
+	});
+
 	it("streams the leased device and sends taps and buttons over the input socket", async () => {
 		mockApi({ lease: iosLease });
 		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
 		// iOS draws the MJPEG stream on a canvas, without the daemon's repeated frame.
 		await waitFor(() => expect(playMjpeg).toHaveBeenCalled());
-		expect((playMjpeg.mock.calls[0] as unknown[])[0]).toBe("http://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/UDID-1/stream.mjpeg?repeat=0");
+		expect((playMjpeg.mock.calls[0] as unknown[])[0]).toBe("http://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/UDID-1/stream.mjpeg?repeat=0&platform=ios");
 		expect(playH264).not.toHaveBeenCalled();
 		expect(screen.getByText("iOS 26.5")).toBeInTheDocument();
 		await waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
 		const socket = FakeSocket.instances[0];
-		expect(socket.url).toBe("ws://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/ws?device=UDID-1");
+		expect(socket.url).toBe("ws://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/ws?device=UDID-1&platform=ios");
 		socket.open();
 		// iOS Home goes through the daemon's device driver: the simulator's own
 		// Home button does nothing on a Face ID iPhone.
 		await userEvent.click(await screen.findByRole("button", { name: "Home" }));
-		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/button", { params: { path: { sessionId: "ao-1" } }, body: { button: "home" } });
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/button", { params: { path: { sessionId: "ao-1" } }, body: { button: "home", platform: "ios" } });
 		expect(socket.sent).toHaveLength(0);
 		expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
 
 		// Releasing and shutting down are named in the device menu, as on the phone.
 		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Release device" }));
-		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: {} });
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: { platform: "ios" } });
 		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Shut down device" }));
-		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: { shutdown: true } });
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: { platform: "ios", shutdown: true } });
+	});
+
+	it("lists connected phones apart from the emulators and says what a phone not ready needs", async () => {
+		mockApi({
+			deviceStatus: status({
+				platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }],
+				devices: [
+					{ id: "emulator-5554", name: "Pixel 9", platform: "android", version: "Android 16", booted: false },
+					{ id: "69101XEA33V537", name: "Google Pixel 10a", platform: "android", version: "Android 17.0", booted: true, physical: true },
+					{ id: "R5CT1234ABC", name: "Android phone", platform: "android", booted: false, physical: true, problem: "unauthorized" },
+				],
+				leases: [],
+			}),
+		});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Android, Ready" }));
+		const connected = screen.getByRole("region", { name: "Connected" });
+		const emulators = screen.getByRole("region", { name: "Emulators" });
+		expect(within(connected).getByText("Google Pixel 10a")).toBeInTheDocument();
+		expect(within(connected).getByText("Allow USB debugging on the phone")).toBeInTheDocument();
+		expect(within(connected).getByText("Android 17.0 · Ready")).toBeInTheDocument();
+		expect(within(emulators).getByText("Pixel 9")).toBeInTheDocument();
+		const [ready, unauthorized] = within(connected).getAllByRole("button", { name: "Open" });
+		expect(unauthorized).toBeDisabled();
+		await userEvent.click(ready!);
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/open", {
+			params: { path: { sessionId: "ao-1" } },
+			body: { deviceId: "69101XEA33V537", platform: "android" },
+		});
+	});
+
+	it("opens a connected phone when only adb is installed, and keeps the emulator setup a step away", async () => {
+		mockApi({
+			deviceStatus: status({
+				platforms: [
+					{ platform: "ios", available: false, reason: "iOS Simulators need macOS with Xcode." },
+					{ platform: "android", available: false, phones: true, reason: "The Android SDK at /home/me/Android/Sdk is missing platform-tools or the emulator." },
+				],
+				devices: [
+					{ id: "69101XEA33V537", name: "Google Pixel 10a", platform: "android", booted: true, physical: true },
+					{ id: "0123ABCDEF", name: "Android phone", platform: "android", booted: false, physical: true, problem: "no_permission" },
+				],
+				leases: [],
+			}),
+		});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: /^Android,/ }));
+		expect(screen.getByText("Linux can't open it. Add a udev rule, then plug it in again.")).toBeInTheDocument();
+		await userEvent.click(screen.getAllByRole("button", { name: "Open" })[0]!);
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/open", {
+			params: { path: { sessionId: "ao-1" } },
+			body: { deviceId: "69101XEA33V537", platform: "android" },
+		});
+		await userEvent.click(screen.getByRole("button", { name: "Set up emulators" }));
+		expect(await screen.findByText(/missing platform-tools or the emulator|Android Emulator/)).toBeInTheDocument();
+	});
+
+	it("asks for a phone when only adb is installed and none is plugged in", async () => {
+		mockApi({
+			deviceStatus: status({
+				platforms: [
+					{ platform: "ios", available: false, reason: "iOS Simulators need macOS with Xcode." },
+					{ platform: "android", available: false, phones: true, reason: "The Android SDK at /home/me/Android/Sdk is missing platform-tools or the emulator." },
+				],
+				devices: [],
+				leases: [],
+			}),
+		});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: /^Android,/ }));
+		expect(screen.getByText("No phones connected. Plug one in with USB debugging on.")).toBeInTheDocument();
+		expect(screen.queryByText(/No Android emulators found/)).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Set up emulators" })).toBeInTheDocument();
+	});
+
+	it("reaches the emulator setup from the added-device picker without letting the held device go", async () => {
+		mockApi({
+			deviceStatus: status({
+				platforms: [
+					{ platform: "ios", available: true },
+					{ platform: "android", available: false, phones: true, reason: "The Android SDK at /home/me/Android/Sdk is missing platform-tools or the emulator." },
+				],
+				devices: [{ id: "69101XEA33V537", name: "Google Pixel 10a", platform: "android", booted: true, physical: true }],
+				leases: [iosLease],
+			}),
+			lease: iosLease,
+			leases: [iosLease],
+		});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Device options" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Add Android device" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Set up emulators" }));
+		expect(await screen.findByText(/missing platform-tools or the emulator|Android Emulator/)).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Back" }));
+		expect(await screen.findByText("Google Pixel 10a")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Back" }));
+		expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
+		expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", expect.anything());
+	});
+
+	it("connects to a held phone the daemon has no word on yet instead of calling it unplugged", async () => {
+		mockApi({ lease: { ...androidLease, device: { id: "69101XEA33V537", name: "Google Pixel 10a", platform: "android", booted: false, physical: true } } });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("status", { name: "Connecting…" })).toBeInTheDocument();
+		expect(screen.queryByText("Not connected. Plug it in to continue.")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
+	});
+
+	it("says to plug a held phone back in, offers no Start, and never shuts a phone down", async () => {
+		mockApi({ lease: { ...androidLease, device: { id: "69101XEA33V537", name: "Google Pixel 10a", platform: "android", booted: false, physical: true, problem: "disconnected" } } });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("status", { name: "Not connected. Plug it in to continue." })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
+		expect(await screen.findByRole("menuitem", { name: "Release device" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "Shut down device" })).not.toBeInTheDocument();
+		expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/open", expect.anything());
+	});
+
+	it("pairs a phone over Wi-Fi from a QR code and stops waiting when cancelled", async () => {
+		const androidReady = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }], devices: [], leases: [] });
+		const qr = "WIFI:T:ADB;S:ao-k3m9x2p7qa;P:x7h2m9q4kc;;";
+		let pairing: Record<string, unknown> = { id: "p-1", qr, state: "waiting", expiresAt: "2026-12-07T10:00:00Z" };
+		getMock.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/devices") return { data: androidReady };
+			if (path === "/api/v1/devices/wireless-pairings/{pairingId}") return { data: { pairing } };
+			return { data: { lease: null } };
+		});
+		postMock.mockImplementation(async (path: string) => (path === "/api/v1/devices/wireless-pairings" ? { data: { pairing } } : { data: {} }));
+		deleteMock.mockResolvedValue({});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Android, Ready" }));
+
+		// Cancelled while it waits: the daemon stops waiting for a scan.
+		await userEvent.click(screen.getByRole("button", { name: "Pair over Wi-Fi" }));
+		const dialog = await screen.findByRole("dialog", { name: "Pair a phone over Wi-Fi" });
+		expect(await within(dialog).findByText("Waiting for the phone to scan the code…")).toBeInTheDocument();
+		expect(dialog.querySelector(`[data-qr-value="${qr}"]`)).not.toBeNull();
+		await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+		await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("/api/v1/devices/wireless-pairings/{pairingId}", { params: { path: { pairingId: "p-1" } } }));
+
+		// Scanned and connected: it says which phone, and closing then stops nothing.
+		deleteMock.mockClear();
+		pairing = { ...pairing, state: "connected", device: { id: "adb-69101XEA33V537-AbCdEf._adb-tls-connect._tcp", name: "Google Pixel 10a", platform: "android", booted: true, physical: true, wireless: true } };
+		await userEvent.click(screen.getByRole("button", { name: "Pair over Wi-Fi" }));
+		const again = await screen.findByRole("dialog", { name: "Pair a phone over Wi-Fi" });
+		expect(await within(again).findByText("Paired with Google Pixel 10a")).toBeInTheDocument();
+		await userEvent.click(within(again).getByRole("button", { name: "Done" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(deleteMock).not.toHaveBeenCalled();
+	});
+
+	it("keeps a pairing open while an agent opens a device for the session", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			const androidReady = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }], devices: [], leases: [] });
+			const pairing = { id: "p-1", qr: "WIFI:T:ADB;S:ao-k3m9x2p7qa;P:x7h2m9q4kc;;", state: "waiting", expiresAt: "2026-12-07T10:00:00Z" };
+			let lease: unknown = null;
+			getMock.mockImplementation(async (path: string) => {
+				if (path === "/api/v1/devices") return { data: androidReady };
+				if (path === "/api/v1/devices/wireless-pairings/{pairingId}") return { data: { pairing } };
+				return { data: { lease } };
+			});
+			postMock.mockImplementation(async (path: string) => (path === "/api/v1/devices/wireless-pairings" ? { data: { pairing } } : { data: {} }));
+			deleteMock.mockResolvedValue({});
+			renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+			await userEvent.click(await screen.findByRole("button", { name: "Android, Ready" }));
+			await userEvent.click(screen.getByRole("button", { name: "Pair over Wi-Fi" }));
+			const dialog = await screen.findByRole("dialog", { name: "Pair a phone over Wi-Fi" });
+			expect(await within(dialog).findByText("Waiting for the phone to scan the code…")).toBeInTheDocument();
+
+			lease = androidLease;
+			await act(async () => { await vi.advanceTimersByTimeAsync(10_500); });
+			await waitFor(() => expect(screen.queryByRole("button", { name: "Pair over Wi-Fi" })).not.toBeInTheDocument());
+			expect(screen.getByRole("dialog", { name: "Pair a phone over Wi-Fi" })).toBeInTheDocument();
+			expect(deleteMock).not.toHaveBeenCalled();
+			await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+			await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+			expect(deleteMock).toHaveBeenCalledWith("/api/v1/devices/wireless-pairings/{pairingId}", { params: { path: { pairingId: "p-1" } } });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("stops a pairing whose start answers after the dialog closed", async () => {
+		const androidReady = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }], devices: [], leases: [] });
+		const pairing = { id: "p-late", qr: "WIFI:T:ADB;S:ao-k3m9x2p7qa;P:x7h2m9q4kc;;", state: "waiting", expiresAt: "2026-12-07T10:00:00Z" };
+		getMock.mockImplementation(async (path: string) => (path === "/api/v1/devices" ? { data: androidReady } : { data: { lease: null } }));
+		let answer: (value: unknown) => void = () => {};
+		postMock.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+		deleteMock.mockResolvedValue({});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Android, Ready" }));
+		await userEvent.click(screen.getByRole("button", { name: "Pair over Wi-Fi" }));
+		const dialog = await screen.findByRole("dialog", { name: "Pair a phone over Wi-Fi" });
+		await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(deleteMock).not.toHaveBeenCalled();
+
+		await act(async () => answer({ data: { pairing } }));
+		await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("/api/v1/devices/wireless-pairings/{pairingId}", { params: { path: { pairingId: "p-late" } } }));
+	});
+
+	it("asks again to stop a pairing when the request does not get through", async () => {
+		const androidReady = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }], devices: [], leases: [] });
+		const pairing = { id: "p-1", qr: "WIFI:T:ADB;S:ao-k3m9x2p7qa;P:x7h2m9q4kc;;", state: "waiting", expiresAt: "2026-12-07T10:00:00Z" };
+		getMock.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/devices") return { data: androidReady };
+			if (path === "/api/v1/devices/wireless-pairings/{pairingId}") return { data: { pairing } };
+			return { data: { lease: null } };
+		});
+		postMock.mockImplementation(async (path: string) => (path === "/api/v1/devices/wireless-pairings" ? { data: { pairing } } : { data: {} }));
+		deleteMock.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue({});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Android, Ready" }));
+		await userEvent.click(screen.getByRole("button", { name: "Pair over Wi-Fi" }));
+		const dialog = await screen.findByRole("dialog", { name: "Pair a phone over Wi-Fi" });
+		expect(await within(dialog).findByText("Waiting for the phone to scan the code…")).toBeInTheDocument();
+		await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+		await waitFor(() => expect(deleteMock).toHaveBeenCalledTimes(2), { timeout: 3000 });
+		expect(deleteMock).toHaveBeenLastCalledWith("/api/v1/devices/wireless-pairings/{pairingId}", { params: { path: { pairingId: "p-1" } } });
+	});
+
+	it("says when it cannot check on a pairing, and carries on once it can", async () => {
+		const androidReady = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }], devices: [], leases: [] });
+		const pairing = { id: "p-1", qr: "WIFI:T:ADB;S:ao-k3m9x2p7qa;P:x7h2m9q4kc;;", state: "waiting", expiresAt: "2026-12-07T10:00:00Z" };
+		let reachable = true;
+		getMock.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/devices") return { data: androidReady };
+			if (path === "/api/v1/devices/wireless-pairings/{pairingId}") {
+				if (!reachable) throw new TypeError("Failed to fetch");
+				return { data: { pairing } };
+			}
+			return { data: { lease: null } };
+		});
+		postMock.mockImplementation(async (path: string) => (path === "/api/v1/devices/wireless-pairings" ? { data: { pairing } } : { data: {} }));
+		deleteMock.mockResolvedValue({});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Android, Ready" }));
+		await userEvent.click(screen.getByRole("button", { name: "Pair over Wi-Fi" }));
+		const dialog = await screen.findByRole("dialog", { name: "Pair a phone over Wi-Fi" });
+		expect(await within(dialog).findByText("Waiting for the phone to scan the code…")).toBeInTheDocument();
+
+		reachable = false;
+		expect(await within(dialog).findByText("Lost touch with the pairing (Failed to fetch). Still trying…", {}, { timeout: 3000 })).toBeInTheDocument();
+		reachable = true;
+		expect(await within(dialog).findByText("Waiting for the phone to scan the code…", {}, { timeout: 3000 })).toBeInTheDocument();
+	});
+
+	it("ends a pairing the daemon no longer has and offers a new code", async () => {
+		const androidReady = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }], devices: [], leases: [] });
+		const first = { id: "p-1", qr: "WIFI:T:ADB;S:ao-k3m9x2p7qa;P:x7h2m9q4kc;;", state: "waiting", expiresAt: "2026-12-07T10:00:00Z" };
+		const second = { ...first, id: "p-2", qr: "WIFI:T:ADB;S:ao-m4n8r2t6vb;P:c3d7f9h2jk;;" };
+		let replaced = false;
+		getMock.mockImplementation(async (path: string, init?: { params?: { path?: { pairingId?: string } } }) => {
+			if (path === "/api/v1/devices") return { data: androidReady };
+			if (path === "/api/v1/devices/wireless-pairings/{pairingId}") {
+				const id = init?.params?.path?.pairingId;
+				if (id === "p-1" && replaced) return { error: { code: "DEVICE_PAIRING_NOT_FOUND", message: "No pairing with that id is under way." } };
+				return { data: { pairing: id === "p-2" ? second : first } };
+			}
+			return { data: { lease: null } };
+		});
+		postMock.mockResolvedValueOnce({ data: { pairing: first } }).mockResolvedValueOnce({ data: { pairing: second } });
+		deleteMock.mockResolvedValue({});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Android, Ready" }));
+		await userEvent.click(screen.getByRole("button", { name: "Pair over Wi-Fi" }));
+		const dialog = await screen.findByRole("dialog", { name: "Pair a phone over Wi-Fi" });
+		expect(await within(dialog).findByText("Waiting for the phone to scan the code…")).toBeInTheDocument();
+
+		replaced = true;
+		expect(await within(dialog).findByText("This code is no longer available.", {}, { timeout: 3000 })).toBeInTheDocument();
+		await userEvent.click(within(dialog).getByRole("button", { name: "New code" }));
+		await waitFor(() => expect(dialog.querySelector(`[data-qr-value="${second.qr}"]`)).not.toBeNull());
+		expect(await within(dialog).findByText("Waiting for the phone to scan the code…")).toBeInTheDocument();
+	});
+
+	it("draws a simulator in Xcode's frame for its model, and the drawn frame when the art will not load", async () => {
+		const chrome = {
+			identifier: "phone11",
+			frame: { width: 454, height: 908 },
+			body: { x: 9, y: 0, width: 436, height: 908 },
+			screen: { x: 26, y: 17, width: 402, height: 874 },
+			screenCornerRadii: { topLeft: 62, topRight: 62, bottomRight: 62, bottomLeft: 62 },
+			compositeImage: "PhoneComposite",
+			buttons: [{ image: "X_Power BTN", onTop: false, frame: { x: 432, y: 262, width: 16, height: 101 } }],
+		};
+		const fetchMock = vi.fn(async () => Response.json({ devices: [{ device: "UDID-1", name: "iPhone 17 Pro", chrome }] }));
+		vi.stubGlobal("fetch", fetchMock);
+		mockApi({ lease: iosLease });
+		const { container } = renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await waitFor(() => expect(container.querySelector('[data-device-frame="apple"]')).not.toBeNull());
+		expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/grid/api/catalog?platform=ios", expect.anything());
+		const art = [...container.querySelectorAll('img[src*="devicekit-chrome"]')].map((img) => img.getAttribute("src"));
+		expect(art).toEqual([
+			"http://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/grid/api/devicekit-chrome?chrome=phone11&image=X_Power%20BTN&platform=ios",
+			"http://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/grid/api/devicekit-chrome?chrome=phone11&image=PhoneComposite&platform=ios",
+		]);
+		const screenCanvas = screen.getByRole("img", { name: "iPhone 17 Pro screen", hidden: true });
+		expect(screenCanvas.closest('[data-device-frame="apple"]')).not.toBeNull();
+		await waitFor(() => expect(playMjpeg).toHaveBeenCalledTimes(1));
+
+		// The art is gone: the drawn frame takes over, and the stream starts again in its screen.
+		act(() => container.querySelectorAll('img[src*="devicekit-chrome"]')[1].dispatchEvent(new Event("error")));
+		await waitFor(() => expect(container.querySelector('[data-device-frame="iphone"]')).not.toBeNull());
+		expect(container.querySelector('[data-device-frame="apple"]')).toBeNull();
+		await waitFor(() => expect(playMjpeg).toHaveBeenCalledTimes(2));
+		expect((playMjpeg.mock.calls.at(-1) as unknown[])[1]).toBe(screen.getByRole("img", { name: "iPhone 17 Pro screen", hidden: true }));
+	});
+
+	it("asks for a sleeping simulator's Xcode frame only once it wakes", async () => {
+		const chrome = {
+			identifier: "phone11",
+			frame: { width: 454, height: 908 },
+			body: { x: 9, y: 0, width: 436, height: 908 },
+			screen: { x: 26, y: 17, width: 402, height: 874 },
+			screenCornerRadii: { topLeft: 62, topRight: 62, bottomRight: 62, bottomLeft: 62 },
+			compositeImage: "PhoneComposite",
+			buttons: [],
+		};
+		const fetchMock = vi.fn(async () => Response.json({ devices: [{ device: "UDID-1", name: "iPhone 17 Pro", chrome }] }));
+		vi.stubGlobal("fetch", fetchMock);
+		let finish: (value: unknown) => void = () => {};
+		mockApi({ lease: { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } } });
+		postMock.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+		const { container } = renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("status", { name: "Starting iPhone 17 Pro…" })).toBeInTheDocument();
+		// The daemon turns away a sleeping lease's hub requests: none is made, so none is kept as "no art".
+		expect(fetchMock).not.toHaveBeenCalled();
+
+		mockApi({ lease: iosLease });
+		await act(async () => finish({ data: {} }));
+		await waitFor(() => expect(container.querySelector('[data-device-frame="apple"]')).not.toBeNull());
+		expect(fetchMock).toHaveBeenCalledTimes(1);
 	});
 
 	it("says a leased device shut down outside AO is off and starts it again", async () => {
@@ -402,7 +825,7 @@ describe("DevicePanel", () => {
 		getMock.mockImplementation(async (path: string) => (path === "/api/v1/devices" ? { data: status() } : new Promise(() => {})));
 		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Release device" }));
-		await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: {} }));
+		await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: { platform: "ios" } }));
 		view.rerender(<DevicePanel isActive={false} sessionId="ao-1" />);
 		view.rerender(<DevicePanel isActive sessionId="ao-1" />);
 		await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
@@ -570,7 +993,7 @@ describe("DevicePanel", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Shut down device" }));
 
-		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: { shutdown: true } });
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: { platform: "ios", shutdown: true } });
 		expect(await screen.findAllByRole("button", { name: "Open" })).toHaveLength(2);
 	});
 
@@ -592,5 +1015,46 @@ describe("DevicePanel", () => {
 		renderPanel(<DevicePanel isActive={false} sessionId="ao-1" />);
 		expect(getMock).not.toHaveBeenCalled();
 		expect(FakeSocket.instances).toHaveLength(0);
+	});
+});
+
+describe("isDeviceOn", () => {
+	it("is on only while booted and not asleep", () => {
+		expect(isDeviceOn(iosLease as never)).toBe(true);
+		expect(isDeviceOn({ ...iosLease, device: { ...iosLease.device, booted: false } } as never)).toBe(false);
+		expect(isDeviceOn({ ...iosLease, suspended: true } as never)).toBe(false);
+	});
+});
+
+describe("withOpenedLease", () => {
+	it("puts a woken device in place of its sleeping lease, keeping the newest last", () => {
+		const asleep = { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } };
+		const woken = { ...iosLease, device: { ...iosLease.device, booted: true } };
+		const next = withOpenedLease({ lease: androidLease, leases: [asleep, androidLease] } as never, woken as never);
+		expect(next.leases).toEqual([woken, androidLease]);
+		expect(next.lease).toEqual(androidLease);
+	});
+
+	it("adds a device of another platform as the newest", () => {
+		const next = withOpenedLease({ lease: iosLease, leases: [iosLease] } as never, androidLease as never);
+		expect(next.leases).toEqual([iosLease, androidLease]);
+		expect(next.lease).toEqual(androidLease);
+	});
+
+	it("makes a device opened in place of an older one the newest", () => {
+		const replaced = { ...iosLease, device: { ...iosLease.device, id: "UDID-2", name: "iPhone Air" }, openedAt: "2026-10-26T00:10:00Z" };
+		const next = withOpenedLease({ lease: androidLease, leases: [iosLease, androidLease] } as never, replaced as never);
+		expect(next.leases).toEqual([androidLease, replaced]);
+		expect(next.lease).toEqual(replaced);
+	});
+
+	it("keeps a newer device of the platform over a late, older open", () => {
+		const newer = { ...iosLease, device: { ...iosLease.device, id: "UDID-2", name: "iPhone Air" }, openedAt: "2026-10-26T00:10:00Z" };
+		const held = { lease: newer, leases: [androidLease, newer] };
+		expect(withOpenedLease(held as never, iosLease as never)).toEqual(held);
+	});
+
+	it("starts from nothing when nothing was read yet", () => {
+		expect(withOpenedLease(undefined, iosLease as never)).toEqual({ lease: iosLease, leases: [iosLease] });
 	});
 });

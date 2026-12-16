@@ -228,7 +228,8 @@ describe("Project settings › Sharing", () => {
 		cleanup();
 
 		wrap(<ShareSessionDialog open onOpenChange={() => undefined} orgId="org" projectId="proj" sessionId="sess" sessionName="Fix checkout" projectName="storefront" />);
-		await userEvent.click(await screen.findByRole("button", { name: "Share the whole project instead" }));
+		await userEvent.click(await screen.findByRole("button", { name: "What to share" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Whole project" }));
 		await screen.findByRole("heading", { name: "Share project “storefront”" });
 		expect(screen.getByRole("dialog").querySelector('[data-share-layout="dialog"]')).toHaveAttribute("data-share-panel", "project");
 		const fromSession = await projectOptions();

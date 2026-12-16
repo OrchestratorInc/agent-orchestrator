@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -11,7 +11,6 @@ import {
 	type BoardSessionPresentation,
 	type BoardColumnLabels,
 	type BoardUsagePresentation,
-	type ExternalLinkProps,
 	type ProductUITranslator,
 } from "@aoagents/product-ui";
 import { Archive, Check, Copy, File, GitBranch, LoaderCircle, RotateCcw, Share2, Trash2 } from "@/components/app-icons";
@@ -45,8 +44,8 @@ import {
 import { cn } from "../lib/utils";
 import { appI18n } from "../i18n";
 import { AgentAvatar } from "./AgentAvatar";
-import { AppLink } from "./AppLink";
 import { ProductExternalLink } from "./ProductExternalLink";
+import { CardPRLinkContext, SessionCardLink } from "./PRCardLink";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionContextMenuItems } from "./SessionContextMenuItems";
@@ -180,39 +179,9 @@ export function SessionPreviewCardAdapter({
 	onOpenPR?: (url: string, section?: PRTabSection) => void;
 	session: WorkspaceSession;
 }) {
-	return <DesktopSessionCard interactive={false} onOpenPR={onOpenPR} session={session} still />;
+	return <DesktopSessionCard interactive={false} live={false} onOpenPR={onOpenPR} session={session} still />;
 }
 
-/** Maps a card link's href to the PR it opens in the app, when it is one of the card's PRs. */
-const CardPRLinkContext = createContext<((href: string) => ((section?: PRTabSection) => void) | undefined) | null>(null);
-
-/** The card's links: its PRs open in the app's PR view when the card offers it, the rest in the browser. */
-function SessionCardLink(props: ExternalLinkProps) {
-	const openFor = useContext(CardPRLinkContext);
-	const open = openFor?.(props.href);
-	if (!open) return <ProductExternalLink {...props} />;
-	return (
-		<AppLink
-			aria-label={props.ariaLabel}
-			className={props.className}
-			href={props.href}
-			noHoverPreview
-			onClick={(event) => {
-				event.stopPropagation();
-				// A modified click still goes to the browser, as on any other link.
-				if (event.metaKey || event.ctrlKey || event.altKey) return;
-				event.preventDefault();
-				open(props.section);
-			}}
-			onPointerDown={(event) => event.stopPropagation()}
-			rel="noopener noreferrer"
-			target="_blank"
-			title={props.title}
-		>
-			{props.children}
-		</AppLink>
-	);
-}
 
 export function ArchivedSessionCardAdapter({
 	compact = false,
@@ -457,7 +426,7 @@ function DesktopSessionCard({
 			}
 			branchAction={branchAction}
 			branchLabel={sessionBranchPresentation(session).naming ? <BranchNamingLabel /> : undefined}
-			branchIcon={<GitBranch aria-hidden="true" className="size-icon-2xs shrink-0" />}
+			branchIcon={<GitBranch aria-hidden="true" className="size-icon-xs shrink-0" />}
 			compact={compact}
 			error={termination.error ?? undefined}
 			externalLink={openPRFor ? SessionCardLink : ProductExternalLink}
@@ -651,7 +620,7 @@ function BoardArtifactLinks({
 	const latest = sorted.slice(0, expanded ? BOARD_ARTIFACT_EXPANDED_LIMIT : BOARD_ARTIFACT_LIMIT);
 	return (
 		<div
-			className="flex min-w-0 flex-col gap-0.5 font-sans text-2xs"
+			className="flex min-w-0 flex-col gap-0.5 font-sans text-caption"
 			data-testid="board-session-artifacts"
 			onPointerLeave={() => {
 				cancelPendingPreview();
@@ -680,6 +649,7 @@ function BoardArtifactLinks({
 								<HoverCardTrigger asChild>
 									<Pressable
 										aria-label={t("shell.openArtifactNamed", { name: artifact.name })}
+										data-telemetry-id="board.artifact_link"
 										className="flex min-w-0 max-w-full items-center gap-1.5 self-start rounded-sm py-0.5 text-foreground hover:underline"
 										onFocus={() => {
 											cancelPendingPreview();
@@ -703,7 +673,7 @@ function BoardArtifactLinks({
 										}}
 										type="button"
 									>
-										<File aria-hidden="true" className="size-icon-2xs shrink-0 text-muted-foreground" />
+										<File aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
 										<span className="-my-[0.15em] truncate py-[0.15em] leading-none">{artifact.name}</span>
 									</Pressable>
 								</HoverCardTrigger>
@@ -716,6 +686,7 @@ function BoardArtifactLinks({
 			{artifacts.length > BOARD_ARTIFACT_LIMIT ? (
 				<div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
 					<Pressable
+						data-telemetry-id="board.artifact_list_toggle"
 						aria-controls={listId}
 						aria-expanded={expanded}
 						className="self-start rounded-sm py-0.5 text-muted-foreground hover:text-foreground hover:underline"
@@ -732,6 +703,7 @@ function BoardArtifactLinks({
 					</Pressable>
 					{expanded && artifacts.length > BOARD_ARTIFACT_EXPANDED_LIMIT && onOpenInspector ? (
 						<Pressable
+							data-telemetry-id="board.open_artifacts"
 							className="rounded-sm py-0.5 text-muted-foreground hover:text-foreground hover:underline"
 							onClick={(event) => {
 								event.stopPropagation();
@@ -875,7 +847,7 @@ function ArchiveDeleteButton({
 							}}
 							type="button"
 						>
-							<Trash2 className="size-icon-md" aria-hidden="true" />
+							<Trash2 className="size-icon-sm" aria-hidden="true" />
 						</Button>
 					</span>
 				</TooltipTrigger>
@@ -1018,7 +990,7 @@ function ArchiveRestoreButton({
 						onClick={onClick}
 						type="button"
 					>
-						<RotateCcw className={cn("size-icon-md", isRestoring && "animate-spin")} aria-hidden="true" />
+						<RotateCcw className={cn("size-icon-sm", isRestoring && "animate-spin")} aria-hidden="true" />
 					</Button>
 				</span>
 			</TooltipTrigger>
@@ -1031,7 +1003,7 @@ function ArchiveRestoreButton({
 
 function ArchiveRestoreError({ message }: { message?: string }) {
 	return message ? (
-		<div className="border-t border-border px-2 py-1.5 text-2xs text-destructive" role="alert">
+		<div className="border-t border-border px-2 py-1.5 text-caption text-destructive" role="alert">
 			{message}
 		</div>
 	) : null;
@@ -1081,9 +1053,9 @@ function CopyActionButton({
 					type="button"
 				>
 					{copied ? (
-						<Check className="size-icon-2xs text-success" aria-hidden="true" />
+						<Check className="size-icon-xs text-success" aria-hidden="true" />
 					) : (
-						<Copy className="size-icon-2xs" aria-hidden="true" />
+						<Copy className="size-icon-xs" aria-hidden="true" />
 					)}
 				</Button>
 			</TooltipTrigger>

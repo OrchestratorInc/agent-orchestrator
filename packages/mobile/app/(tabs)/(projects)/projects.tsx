@@ -5,6 +5,9 @@ import { BoardHeaderItems } from "../../../lib/BoardHeaderItems";
 import { useCloud } from "../../../lib/cloud/CloudProvider";
 import { cloudAgentsOffered } from "../../../lib/cloud/plan";
 import { useCloudPlan } from "../../../lib/cloud/planStore";
+import { CLOUD_HOST_ID } from "../../../lib/cloud/mapping";
+import type { SharedProjectEntry } from "../../../lib/cloud/sharedRows";
+import { useSharedProjects } from "../../../lib/cloud/useSharedProjects";
 import { boardTitle } from "../../../lib/board-tabs";
 import { useScrollToTopOnReselect } from "../../../lib/boardTabReselect";
 import { hostedProjectKey, hostedProjectSections, type HostedProjectRow } from "../../../lib/hostedRows";
@@ -27,10 +30,12 @@ import { useBoardFailure, useBoardFailureKind } from "../../../lib/useBoardFailu
 import { useErrorShown } from "../../../lib/telemetry/useErrorShown";
 import { TabPageScroll } from "../../../lib/TabPageScroll";
 import { space } from "../../../lib/tokens";
-import { Button, EmptyState } from "../../../lib/ui";
+import { Button, EmptyState, ListSectionHeader } from "../../../lib/ui";
 import { reachIsLoading } from "../../../lib/machineConnection";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
+
+const projectRowKey = (row: HostedProjectRow) => hostedProjectKey(row.project);
 
 export default function ProjectsScreen() {
 	const t = useTheme();
@@ -102,21 +107,61 @@ export default function ProjectsScreen() {
 		() => hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates).flatMap((section) => section.data),
 		[cloud, hostStates],
 	);
+	// Projects people in other organizations shared with this person, after
+	// the person's own, as the desktop lists them below its own projects.
+	const { entries: sharedEntries } = useSharedProjects();
 	const failure = useBoardFailure();
 	const failureKind = useBoardFailureKind();
 	// The same guards as the render below: nothing while unpaired or while the
 	// spinner stands in for the list.
 	const spinnerShown = (fleetLoading || cloudPending || cloudLoading) && allProjects.length === 0 && !cloudReady;
-	useErrorShown(unpaired || spinnerShown || rows.length > 0 ? null
+	useErrorShown(unpaired || spinnerShown || rows.length > 0 || sharedEntries.length > 0 ? null
 		: cloudFailed ? "cloud_unavailable"
 			: fleetError && !cloud ? (hostStates.length > 1 ? "unreachable" : failureKind)
 				: null);
 
-	const openProject = (row: OrchestratorProjectRow) => {
+	const openSharedProject = (entry: SharedProjectEntry) => {
+		router.push({ pathname: "/project/[id]", params: { id: entry.shared.project.id, hostId: CLOUD_HOST_ID, orgId: entry.shared.orgId } });
+	};
+	// A guest opens a running orchestrator, in its own organization; it never starts one.
+	const openSharedOrchestrator = (entry: SharedProjectEntry) => {
+		const link = entry.row.link;
+		if (!link || entry.row.action !== "open") return;
+		router.push({ pathname: "/session/[id]", params: { id: link.id, projectId: entry.shared.project.id, hostId: CLOUD_HOST_ID, orgId: entry.shared.orgId } });
+	};
+	const sharedSection = sharedEntries.length > 0 ? (
+		<View testID="shared-with-you">
+			<ListSectionHeader label="Shared with you" count={sharedEntries.length} icon="shared" />
+			{sharedEntries.map((entry) => (
+				<ProjectCard
+					key={entry.shared.key}
+					row={entry.row}
+					busy={false}
+					showMachine={false}
+					shared={{ lines: entry.lines }}
+					onOpenProject={() => openSharedProject(entry)}
+					onOrchestrator={() => openSharedOrchestrator(entry)}
+				/>
+			))}
+		</View>
+	) : undefined;
+
+	const showMachine = hostStates.length + (cloud ? 1 : 0) > 1;
+	const openProject = useCallback((row: OrchestratorProjectRow) => {
 		const hostId = "hostId" in row.project && typeof row.project.hostId === "string" ? row.project.hostId : undefined;
 		if (!hostId) return;
 		router.push({ pathname: "/project/[id]", params: { id: row.project.id, hostId } });
-	};
+	}, [router]);
+	const renderProjectCard = useCallback(({ item }: { item: HostedProjectRow }) => (
+		<ProjectCard
+			row={item}
+			busy={busyProjects.has(hostedProjectKey(item.project))}
+			showMachine={showMachine}
+			freshness={showMachine ? freshness.get(item.project.hostId) : undefined}
+			onOpenProject={openProject}
+			onOrchestrator={openOrchestrator}
+		/>
+	), [busyProjects, freshness, openOrchestrator, openProject, showMachine]);
 
 	if (unpaired) {
 		return (
@@ -132,8 +177,6 @@ export default function ProjectsScreen() {
 		);
 	}
 
-	const showMachine = hostStates.length + (cloud ? 1 : 0) > 1;
-
 	return (
 		<View style={styles.screen}>
 			{(fleetLoading || cloudPending || cloudLoading) && allProjects.length === 0 && !cloudReady ? (
@@ -148,26 +191,22 @@ export default function ProjectsScreen() {
 				<FlatList
 					ref={listRef}
 					data={rows}
-					keyExtractor={(row) => hostedProjectKey(row.project)}
+					keyExtractor={projectRowKey}
+					initialNumToRender={10}
+					maxToRenderPerBatch={8}
+					windowSize={7}
 					contentInsetAdjustmentBehavior="automatic"
 					// Android's tab bar is clear and the list runs on under it.
 					contentContainerStyle={{ flexGrow: 1, paddingBottom: space.xxl + tabBar.inset }}
 					refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} progressViewOffset={largeTitle.topInset} {...refreshControlColors(t)} />}
 					ListHeaderComponent={<>{largeTitle.header}{largeTitle.accessory}</>}
+					ListFooterComponent={sharedSection}
 					onScroll={largeTitle.onScroll}
 					scrollEventThrottle={largeTitle.onScroll ? 16 : undefined}
-					renderItem={({ item }) => (
-						<ProjectCard
-							row={item}
-							busy={busyProjects.has(hostedProjectKey(item.project))}
-							showMachine={showMachine}
-							freshness={showMachine ? freshness.get(item.project.hostId) : undefined}
-							onOpenProject={openProject}
-							onOrchestrator={openOrchestrator}
-						/>
-					)}
+					renderItem={renderProjectCard}
 					ListEmptyComponent={
-						cloudFailed ? (
+						// Only shared projects: they are the list, with no "No projects" over them.
+						sharedSection ? undefined : cloudFailed ? (
 							<EmptyState
 								icon="cloud"
 								title="Couldn't load cloud projects"

@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
+import { bodyParts, type ChromeRect, type DeviceChrome } from "../lib/device-chrome";
 import { cn } from "../lib/utils";
 
 export type DeviceFrameKind = "iphone" | "ipad" | "android-phone" | "android-tablet";
@@ -104,21 +105,25 @@ const DEFAULT_SCREEN_ASPECT: Record<DeviceFrameKind, number> = {
 /**
  * Which frame a device gets: from its platform, its name ("iPad Pro…",
  * "Pixel Tablet"), and once frames arrive the screen's shape, since a tablet's
- * portrait screen is much wider than a phone's.
+ * portrait screen is much wider than a phone's. A device named an iPhone stays
+ * one whatever its shape: iPhone Duo's cover screen is as wide as an iPad's.
  */
 export function deviceFrameKind(platform: "ios" | "android", name: string, screenAspect?: number): DeviceFrameKind {
 	const portrait = screenAspect === undefined ? undefined : Math.min(screenAspect, 1 / screenAspect);
-	const tablet = /\b(ipad|tablet)\b/i.test(name) || (portrait !== undefined && portrait > 0.6);
+	const tablet = /\b(ipad|tablet)\b/i.test(name) || (!/\biphone\b/i.test(name) && portrait !== undefined && portrait > 0.6);
 	if (platform === "ios") return tablet ? "ipad" : "iphone";
 	return tablet ? "android-tablet" : "android-phone";
 }
 
 export function DeviceFrame({
+	apple,
 	children,
 	className,
 	kind,
 	screenAspect,
 }: {
+	/** Xcode's own frame for a simulator, drawn instead of the kind's; onBroken when its art will not load. */
+	apple?: { chrome: DeviceChrome; image: (chromeId: string, image: string) => string; onBroken: () => void };
 	/** The screen: fills the frame's screen area, clipped to its corners. */
 	children: ReactNode;
 	className?: string;
@@ -126,6 +131,13 @@ export function DeviceFrame({
 	/** Screen width ÷ height; the kind's usual shape until known. */
 	screenAspect?: number;
 }) {
+	if (apple) {
+		return (
+			<AppleFrame chrome={apple.chrome} className={className} image={apple.image} onBroken={apple.onBroken}>
+				{children}
+			</AppleFrame>
+		);
+	}
 	const spec = FRAMES[kind];
 	const screen = screenAspect ?? DEFAULT_SCREEN_ASPECT[kind];
 	const { band, bezel } = spec;
@@ -202,4 +214,78 @@ function buttonStyle(button: FrameSpec["buttons"][number], frameAspect: number):
 		width: `calc(${depth} * 2)`,
 		[button.edge]: `-${depth}`,
 	};
+}
+
+/** A part of Xcode's frame over its rectangle, in percentages of the frame. */
+function ChromePart({ at, children, className, frame }: { at: ChromeRect; children: ReactNode; className?: string; frame: DeviceChrome["frame"] }) {
+	return (
+		<div
+			className={cn("absolute top-(--chrome-y) left-(--chrome-x) h-(--chrome-h) w-(--chrome-w)", className)}
+			style={
+				{
+					"--chrome-x": `${(at.x / frame.width) * 100}%`,
+					"--chrome-y": `${(at.y / frame.height) * 100}%`,
+					"--chrome-w": `${(at.width / frame.width) * 100}%`,
+					"--chrome-h": `${(at.height / frame.height) * 100}%`,
+				} as CSSProperties
+			}
+		>
+			{children}
+		</div>
+	);
+}
+
+/**
+ * A simulator in the frame Xcode's Simulator draws for its model, from
+ * Xcode's own art: the side buttons, the body, and the screen clipped to the
+ * model's corners, which need not match (iPhone Duo's cover screen is square
+ * on the hinge side).
+ */
+function AppleFrame({
+	children,
+	chrome,
+	className,
+	image,
+	onBroken,
+}: {
+	children: ReactNode;
+	chrome: DeviceChrome;
+	className?: string;
+	image: (chromeId: string, image: string) => string;
+	onBroken: () => void;
+}) {
+	const { frame, screen, screenCornerRadii: radii } = chrome;
+	const corner = (radius: number) => `${(radius / screen.width) * 100}% ${(radius / screen.height) * 100}%`;
+	const art = (at: ChromeRect, name: string, key?: string) => (
+		<ChromePart at={at} frame={frame} key={key}>
+			{/* Asked for with the app's origin: the daemon refuses a cross-site request without one. */}
+			<img alt="" aria-hidden="true" className="block size-full select-none" crossOrigin="anonymous" draggable={false} onError={onBroken} src={image(chrome.identifier, name)} />
+		</ChromePart>
+	);
+	return (
+		<div
+			className={cn("relative aspect-(--chrome-aspect) w-(--chrome-fit)", className)}
+			data-device-chrome={chrome.identifier}
+			data-device-frame="apple"
+			// As large as fits the panel, both ways (the panel is a size container).
+			// The screen's corners are set here for the screen part to take.
+			style={
+				{
+					"--chrome-aspect": `${frame.width} / ${frame.height}`,
+					"--chrome-fit": `min(100cqw, ${(frame.width / frame.height) * 100}cqh)`,
+					"--chrome-tl": corner(radii.topLeft),
+					"--chrome-tr": corner(radii.topRight),
+					"--chrome-br": corner(radii.bottomRight),
+					"--chrome-bl": corner(radii.bottomLeft),
+				} as CSSProperties
+			}
+		>
+			{chrome.buttons.map((b, index) => (b.onTop ? null : art(b.frame, b.image, `button-${index}`)))}
+			{bodyParts(chrome).map((part, index) => art(part.at, part.image, `body-${index}`))}
+			<ChromePart at={screen} className="overflow-hidden rounded-tl-(--chrome-tl) rounded-tr-(--chrome-tr) rounded-br-(--chrome-br) rounded-bl-(--chrome-bl) bg-black" frame={frame}>
+				{children}
+			</ChromePart>
+			{chrome.buttons.map((b, index) => (b.onTop ? art(b.frame, b.image, `button-${index}`) : null))}
+		</div>
+	);
 }

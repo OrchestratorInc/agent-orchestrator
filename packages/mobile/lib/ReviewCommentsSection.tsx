@@ -64,6 +64,7 @@ export const ReviewCommentsSection = memo(function ReviewCommentsSection({
 	onChanged,
 	onReply,
 	onViewInFile,
+	readOnly = false,
 }: {
 	block: MobileReviewBlock;
 	/**
@@ -81,6 +82,8 @@ export const ReviewCommentsSection = memo(function ReviewCommentsSection({
 	onChanged: () => Promise<void>;
 	onReply?: (target: ReviewReplyTarget) => void;
 	onViewInFile?: (file: string, line?: number) => void;
+	/** A guest in a shared session reads everything and opens files, but changes nothing. */
+	readOnly?: boolean;
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -306,7 +309,7 @@ export const ReviewCommentsSection = memo(function ReviewCommentsSection({
 				<>
 					<ReviewCommentFilter view={view} counts={{ open: openComments.length, resolved: resolvedComments.length }} onChange={(next) => { setView(next); setExpandedHere(new Map()); }} />
 					{detailsRow}
-					{view === "open" && unsent.length > 0 ? (
+					{view === "open" && unsent.length > 0 && !readOnly ? (
 						<View style={styles.sendAll}>
 							<ReviewActionButton label={unsent.length === 1 ? "Send 1 open to agent" : `Send ${unsent.length} open to agent`} accessibilityLabel="Send all open comments to the agent" icon={symbols.send} tone="filled" busy={sendingAll} disabled={sendingAll} onPress={() => void sendAll()} />
 						</View>
@@ -326,10 +329,10 @@ export const ReviewCommentsSection = memo(function ReviewCommentsSection({
 								sending={sending.current.has(comment.sentKey)}
 								resolving={resolving === comment.key}
 								error={errors.get(comment.key)}
-								onSend={commentCanSend(comment) ? () => void sendOne(comment) : undefined}
-								onResolve={can?.resolveComment && commentCanResolve(comment) ? () => resolve(comment) : undefined}
-								onReply={onReply && can?.reply && commentReplyOffered(comment, block) ? () => onReply({ comment, block }) : undefined}
-								onAskAgain={can?.rerequest && reviewerId && askable.has(rerequestKey(reviewerId)) && !asked.has(rerequestKey(reviewerId)) ? () => void askAgain(comment, reviewerId) : undefined}
+								onSend={!readOnly && commentCanSend(comment) ? () => void sendOne(comment) : undefined}
+								onResolve={!readOnly && can?.resolveComment && commentCanResolve(comment) ? () => resolve(comment) : undefined}
+								onReply={!readOnly && onReply && can?.reply && commentReplyOffered(comment, block) ? () => onReply({ comment, block }) : undefined}
+								onAskAgain={!readOnly && can?.rerequest && reviewerId && askable.has(rerequestKey(reviewerId)) && !asked.has(rerequestKey(reviewerId)) ? () => void askAgain(comment, reviewerId) : undefined}
 								onViewInFile={onViewInFile && comment.file ? () => onViewInFile(comment.file!, comment.line) : undefined}
 								t={t}
 							/>

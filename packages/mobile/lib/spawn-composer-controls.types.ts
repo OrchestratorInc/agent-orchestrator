@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
 import type { ComposerImageAsset, PasteOverflow } from "./chat/composerImages";
-import type { ChatSkill } from "./chat/types";
+import type { ChatConfigOption, ChatSkill } from "./chat/types";
+import type { FastToggle } from "./effort-slider";
 import type { EffortChoice } from "./modelEffort";
 import type { VoiceState } from "./voice/types";
 
 export type SpawnComposerOption = {
+	unavailableReason?: string;
 	id: string;
 	label: string;
 	/**
@@ -30,6 +32,8 @@ export type SpawnAgentModels = {
 	total: number;
 	/** The model the catalog marks as its default, when it names one. */
 	defaultLabel?: string;
+	defaultId?: string;
+	allowCustom?: boolean;
 };
 
 export type SpawnComposerVoice = {
@@ -73,11 +77,32 @@ export type SpawnComposerControlsProps = {
 	/** The picked model's effort levels, the one it will run at checked; empty for a model that takes none. */
 	effortChoices: readonly EffortChoice[];
 	onSelectEffort: (effort: string) => void;
+	/**
+	 * Fast mode, the effort slider's bolt: only where the task can start in it
+	 * (a machine's own task on a model with a faster tier), else none. Kept the
+	 * same object between renders, as the slider's host is memoised.
+	 */
+	fast?: FastToggle;
+	/**
+	 * The settings the agent last reported in a chat on this machine
+	 * (chatSettingsTemplate), so the permission picker names its modes as the
+	 * chat does; none before it has.
+	 */
+	settingsTemplate?: readonly ChatConfigOption[];
+	focused?: boolean;
+	/**
+	 * Claude Code's Ultracode, the switch at the slider's left: only for a
+	 * machine's own Claude Code task, else none. Kept the same object between
+	 * renders, as the slider's host is memoised.
+	 */
+	ultracode?: FastToggle;
 	/** The attach button offers both the photo library and the file picker. */
 	onChoosePhoto: () => void;
 	onChooseFile: () => void;
 	/** Takes images pasted into the prompt field; null while they can't be attached. */
 	onPasteImages?: ((assets: ComposerImageAsset[], overflow?: PasteOverflow) => void) | null;
+	/** Attaching is off: the chosen target can't take files (Cloud on a plan without them, or outside Chat). */
+	attachDisabled?: boolean;
 	/** Dictation into the prompt: tap to start, tap again to finish. */
 	voice: SpawnComposerVoice;
 	/** The task's prompt, written in the composer's field. */

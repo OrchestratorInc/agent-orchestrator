@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -2716,4 +2717,9 @@ func TestRuntime_ServerPID(t *testing.T) {
 			t.Fatalf("display-message calls = %d, want 0", n)
 		}
 	})
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := New(Options{}).Create(context.Background(), ports.RuntimeConfig{SessionID: "stack-test"})
+	errorstest.RequireOriginStack(t, err, "adapters/runtime/tmux")
 }

@@ -1,26 +1,30 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { captureFileReference, formatCapturedFileReferences } from "../../../shared/chat-file-reference";
 import { cloudAttachmentReference } from "../../lib/cloud-attachments";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SideChatsState } from "../../lib/side-chats";
 import { agentModelsQueryKey } from "../../hooks/useAgentModelsQuery";
 import { settingsQueryKey } from "../../hooks/useSettings";
-import type { CloudCpClientEvent } from "../../lib/cloud-cp";
+import type { CloudCpClient, CloudCpClientEvent } from "../../lib/cloud-cp";
+import { narrowComposerFiles, PATH_SEARCH_RETRY_MS, resetComposerFileSearchForTests, searchComposerFiles } from "../../lib/cloud-composer-files";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import { reportPlanRefusal, reportUpgradeViewed } from "../../lib/cloud-telemetry";
 import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession } from "../../types/workspace";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { sessionUiKey } from "../../lib/hosts";
-import type { ChatConfigOption, ChatModel, ConversationActivity, TurnSettings } from "../../types/conversation";
+import { SENT_OUTSIDE_TRANSCRIPT } from "./ChatWorkspace";
+import type { ChatConfigOption, ChatModel, ConversationActivity, ConversationMessage, TurnSettings } from "../../types/conversation";
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
-import { QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot } from "./CloudSessionChatSurface";
+import { QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal } from "./CloudSessionChatSurface";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES, cloudChatHistoryKey, mergeCloudEvents } from "../../lib/cloud-chat-history";
 import { clearPreviousAccountState } from "../../hooks/useCloudAccountSwitchReset";
 import { TurnSettingsBar } from "./TurnSettingsBar";
+import { isSubagentLaunch, partitionSubagentSteps, readSubagent } from "./subagent-team";
 import { noteCloudWorkerStarting, resetCloudWorkerStartingForTests, WORKER_STARTING_CODE } from "../../lib/cloud-worker-starting";
 
 const cloudMocks = vi.hoisted(() => ({
@@ -43,7 +47,19 @@ const cloudMocks = vi.hoisted(() => ({
 	getInterfaceTransition: vi.fn(),
 	startInterfaceTransition: vi.fn(),
 	resolveFileReference: vi.fn(),
+	listSideChats: vi.fn(),
+	createSideChat: vi.fn(),
+	updateSideChat: vi.fn(),
+	closeSideChat: vi.fn(),
+	listSideChatEvents: vi.fn(),
+	sendSideChatMessage: vi.fn(),
+	interruptSideChat: vi.fn(),
+	cancelSideChatTurn: vi.fn(),
+	decideSideChatApproval: vi.fn(),
 	chatProps: vi.fn(),
+	listAgentAccounts: vi.fn(),
+	getSessionAgentAccount: vi.fn(),
+	switchSessionAgentAccount: vi.fn(),
 }));
 const billing = vi.hoisted(() => ({ offering: { selfServeBilling: true, canManageBilling: true }, plan: "starter", limit: 15 as number | undefined }));
 vi.mock("../../lib/cloud-telemetry", async (original) => ({
@@ -55,7 +71,7 @@ vi.mock("../../hooks/useCloudBilling", () => ({
 	useCloudBilling: () => ({ data: { plan: billing.plan, limits: { maxRunningSandboxes: billing.limit } }, offering: billing.offering }),
 }));
 // The control plane's base URL and attachment limit, for the tests that attach files.
-const cloudSetup = vi.hoisted(() => ({ baseUrl: "", maxAttachmentBytes: undefined as number | undefined, features: [] as string[], agentSwitchHarnesses: [] as string[], meUserId: "user-1", fillTimeline: false }));
+const cloudSetup = vi.hoisted(() => ({ baseUrl: "", maxAttachmentBytes: undefined as number | undefined, features: [] as string[], agentSwitchHarnesses: [] as string[], chatHarnesses: ["claude-code", "codex", "cursor"] as string[], meUserId: "user-1", agentAccounts: false, fillTimeline: false }));
 vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ ready: true, client: cloudMocks, baseUrl: cloudSetup.baseUrl, userId: "user-1" }),
 }));
@@ -67,12 +83,16 @@ vi.mock("../../hooks/useCloudOffering", () => ({
 		features: [...(cloudSetup.maxAttachmentBytes === undefined ? [] : ["attachments"]), ...cloudSetup.features],
 		maxAttachmentBytes: cloudSetup.maxAttachmentBytes,
 		agentSwitchHarnesses: cloudSetup.agentSwitchHarnesses,
-		chatHarnesses: ["claude-code", "codex", "cursor"],
+		agentAccounts: cloudSetup.agentAccounts,
+		chatHarnesses: cloudSetup.chatHarnesses,
 	}),
 }));
 vi.mock("./ChatWorkspace", async () => {
 	const { useEffect, useRef } = await import("react");
 	return {
+		SENT_OUTSIDE_TRANSCRIPT: Symbol.for("test.sentOutsideTranscript"),
+		Timeline: () => null,
+		localEchoContent: () => undefined,
 		ChatWorkspace: (props: unknown) => {
 			cloudMocks.chatProps(props);
 			const chat = props as { hasOlder?: boolean; loadingOlder?: boolean; onLoadOlder?: () => void; snapshot: { items: { id: string }[] } };
@@ -148,7 +168,9 @@ describe("CloudSessionChatSurface", () => {
 		cloudSetup.maxAttachmentBytes = undefined;
 		cloudSetup.features = [];
 		cloudSetup.agentSwitchHarnesses = [];
+		cloudSetup.chatHarnesses = ["claude-code", "codex", "cursor"];
 		cloudSetup.meUserId = "user-1";
+		cloudSetup.agentAccounts = false;
 		cloudSetup.fillTimeline = false;
 	});
 
@@ -179,11 +201,79 @@ describe("CloudSessionChatSurface", () => {
 			return render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>);
 		}
 
+		describe("the composer's account switch", () => {
+			beforeEach(() => {
+				cloudSetup.agentAccounts = true;
+				cloudMocks.listAgentAccounts.mockReset().mockResolvedValue({ agentAccounts: [
+					{ id: "a-1", agent: "codex", name: "Work", validationState: "valid" },
+					{ id: "a-2", agent: "codex", name: "Personal", validationState: "valid" },
+				] });
+				cloudMocks.getSessionAgentAccount.mockReset().mockResolvedValue({ accountId: "a-1", agent: "codex" });
+				cloudMocks.switchSessionAgentAccount.mockReset().mockResolvedValue({ transition: { id: "account-move", phase: "requested" } });
+			});
+
+			it("gives the composer's picker the creator's account choices", async () => {
+				renderSurface();
+				await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.account?.options).toHaveLength(2));
+				expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.account).toMatchObject({
+					value: "a-1", disabled: false, options: [{ id: "a-1", label: "Work" }, { id: "a-2", label: "Personal" }],
+				});
+			});
+
+			it("asks to stop a working agent before moving from the composer", async () => {
+				const user = userEvent.setup();
+				const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+				render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...cloudSession, activity: { state: "active", lastActivityAt: session.updatedAt } }} /></QueryClientProvider>);
+				await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.account?.value).toBe("a-1"));
+				act(() => cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.account.onPick("a-2"));
+				expect(cloudMocks.switchSessionAgentAccount).not.toHaveBeenCalled();
+				await user.click(await screen.findByRole("button", { name: "Stop and move" }));
+				await waitFor(() => expect(cloudMocks.switchSessionAgentAccount).toHaveBeenCalledWith("org-1", session.id, { accountId: "a-2", policy: "interrupt" }));
+			});
+
+			it("shows an account-switch failure in the composer's notice", async () => {
+				cloudMocks.switchSessionAgentAccount.mockRejectedValue(new Error("Account move refused"));
+				renderSurface();
+				await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.account?.value).toBe("a-1"));
+				act(() => cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.account.onPick("a-2"));
+				expect(await screen.findByText("Account move refused")).toBeInTheDocument();
+			});
+
+			it("passes account-move queue state to the chat workspace", async () => {
+				const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+				render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={cloudSession} accountMoving accountMoveQueues /></QueryClientProvider>);
+				await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0]).toMatchObject({ accountMoving: true, accountMoveQueues: true }));
+			});
+		});
+
 		it("offers the agents the control plane can switch to that the person is signed in to", async () => {
 			renderSurface();
 			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.agents.map((agent: { id: string }) => agent.id))
 				.toEqual(["claude-code", "codex", "cursor"]));
 			expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch).toMatchObject({ disabled: false, cloudOrgId: "org-1", harnessView: "cloud" });
+		});
+
+		it.each([
+			{ source: "codex", target: "agy", model: "gemini-3-pro" },
+			{ source: "agy", target: "claude-code", model: "sonnet" },
+		] as const)("switches the Cloud composer from $source to $target with the next message", async ({ source, target, model }) => {
+			cloudSetup.agentSwitchHarnesses = ["claude-code", "codex", "agy"];
+			cloudSetup.chatHarnesses = ["claude-code", "codex", "agy"];
+			cloudMocks.listUserProviderConnections.mockResolvedValue({ providerConnections: [
+				{ provider: "claude-code", label: "default", validationState: "valid" },
+				{ provider: "agy", label: "default", validationState: "valid" },
+			] });
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+			render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...cloudSession, provider: source }} /></QueryClientProvider>);
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.agents.map((agent: { id: string }) => agent.id)).toContain(target));
+			act(() => cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.onPendingChange({ harness: target, model, effort: "high" }));
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.pending).toMatchObject({ harness: target }));
+			await act(async () => { await cloudMocks.chatProps.mock.lastCall?.[0].onSend("Continue the task", undefined, "agy-switch"); });
+			expect(cloudMocks.startInterfaceTransition).toHaveBeenCalledWith("org-1", session.id,
+				{ targetMode: "chat", policy: "drain", targetHarness: target, model, reasoningEffort: "high" });
+			expect(cloudMocks.startInterfaceTransition.mock.invocationCallOrder[0]).toBeLessThan(cloudMocks.sendSessionMessage.mock.invocationCallOrder[0]);
+			expect(cloudMocks.sendSessionMessage.mock.calls[0][2]).toMatchObject({ text: "Continue the task" });
+			expect(cloudMocks.sendSessionMessage.mock.calls[0][2]).not.toHaveProperty("model");
 		});
 
 		it("keeps the session's agent where the control plane cannot switch it", async () => {
@@ -273,6 +363,27 @@ describe("CloudSessionChatSurface", () => {
 		});
 	});
 
+	it("lists the folder a bare @ has open, its folders included, so the menu can open them", async () => {
+		const root = { path: "", truncated: false, entries: [
+			{ name: "README.md", path: "README.md", type: "file", status: "unmodified", size: 5 },
+			{ name: "src", path: "src", type: "dir" },
+		] };
+		const src = { path: "src", truncated: false, entries: [
+			{ name: "App.tsx", path: "src/App.tsx", type: "file", status: "unmodified", size: 9 },
+			{ name: "lib", path: "src/lib", type: "dir" },
+		] };
+		cloudMocks.getWorkspaceReviewTree.mockReset().mockImplementation(async (_org: string, _session: string, path?: string) => (path === "src" ? src : root));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
+		await waitFor(() => expect(cloudMocks.listChatModels).toHaveBeenCalled());
+		act(() => { cloudMocks.chatProps.mock.lastCall?.[0].onFileQuery(""); });
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].filePaths).toEqual(["README.md", "src/"]));
+		act(() => { cloudMocks.chatProps.mock.lastCall?.[0].onFileQuery("", "src/"); });
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].filePaths).toEqual(["src/App.tsx", "src/lib/"]));
+		expect(cloudMocks.getWorkspaceReviewTree).toHaveBeenLastCalledWith("org-1", session.id, "src", expect.anything());
+		cloudMocks.getWorkspaceReviewTree.mockReset();
+	});
+
 	it("lists the session's agent's models from Cloud's list for the account, not this computer's", async () => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
@@ -280,6 +391,88 @@ describe("CloudSessionChatSurface", () => {
 		// The composer's agent and model picker reads each agent's list through
 		// this organization's Cloud catalog (AgentSwitchPicker).
 		expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch).toMatchObject({ cloudOrgId: "org-1", harnessView: "cloud" });
+	});
+
+	describe("@ files", () => {
+		const result = (path: string) => ({ path, status: "unmodified", size: 1, binary: false, fileFingerprint: path });
+		async function renderReady() {
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
+			await waitFor(() => expect(cloudMocks.listChatModels).toHaveBeenCalled());
+			return queryClient;
+		}
+		const typeFileQuery = (query: string) => act(() => { cloudMocks.chatProps.mock.lastCall?.[0].onFileQuery(query); });
+		const offered = () => cloudMocks.chatProps.mock.lastCall?.[0].filePaths;
+		beforeEach(() => {
+			resetComposerFileSearchForTests(cloudMocks as unknown as CloudCpClient);
+			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0, hasOlder: false, nextBefore: CLOUD_CHAT_NEWEST });
+			cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+			cloudMocks.searchWorkspaceReview.mockReset();
+		});
+
+		it("asks for a path search once, then narrows its complete answer as the user types on", async () => {
+			cloudMocks.searchWorkspaceReview.mockResolvedValue({ query: "chat", truncated: false, results: [result("src/chat.ts"), result("src/ChatComposer.tsx"), result("docs/chatops.md")] });
+			await renderReady();
+			typeFileQuery("chat");
+			await waitFor(() => expect(offered()).toEqual(["src/chat.ts", "src/ChatComposer.tsx", "docs/chatops.md"]));
+			expect(cloudMocks.searchWorkspaceReview).toHaveBeenCalledWith("org-1", session.id, { query: "chat", limit: 100, mode: "path" }, expect.anything());
+			typeFileQuery("chatc");
+			await waitFor(() => expect(offered()).toEqual(["src/ChatComposer.tsx"]));
+			typeFileQuery("ChatComp");
+			await waitFor(() => expect(offered()).toEqual(["src/ChatComposer.tsx"]));
+			expect(cloudMocks.searchWorkspaceReview).toHaveBeenCalledTimes(1);
+		});
+
+		it("asks again when the earlier answer was cut short", async () => {
+			cloudMocks.searchWorkspaceReview
+				.mockResolvedValueOnce({ query: "c", truncated: true, nextCursor: "MQ", results: [result("a/c.ts")] })
+				.mockResolvedValueOnce({ query: "ch", truncated: false, results: [result("src/chat.ts")] });
+			await renderReady();
+			typeFileQuery("c");
+			await waitFor(() => expect(offered()).toEqual(["a/c.ts"]));
+			typeFileQuery("ch");
+			await waitFor(() => expect(offered()).toEqual(["src/chat.ts"]));
+			expect(cloudMocks.searchWorkspaceReview).toHaveBeenLastCalledWith("org-1", session.id, { query: "ch", limit: 100, mode: "path" }, expect.anything());
+		});
+
+		it("narrows a chain of lists only while the worker's own answer is fresh", () => {
+			const fetched = { paths: ["src/chat.ts", "src/ChatComposer.tsx"], truncated: false, query: "chat", complete: true, fetchedAt: 1_000 };
+			const once = narrowComposerFiles(fetched, "chatc", 30_000, 20_000);
+			expect(once).toEqual({ paths: ["src/ChatComposer.tsx"], truncated: false, query: "chatc", complete: true, fetchedAt: 1_000 });
+			expect(narrowComposerFiles(once, "chatco", 30_000, 32_000)).toBeUndefined();
+		});
+
+		it("asks for path search again once a refusal has stood for ten minutes", async () => {
+			const client = { searchWorkspaceReview: vi.fn(async (_org: string, _session: string, query: { query: string; mode?: string }) => {
+				if (query.mode) throw new CloudCpError("mode must be content when set.", { status: 400, code: "invalid_request" });
+				return { query: query.query, truncated: false, results: [] };
+			}) } as unknown as CloudCpClient;
+			const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+			try {
+				await searchComposerFiles(client, "org-1", "s", "a");
+				await searchComposerFiles(client, "org-1", "s", "b");
+				now.mockReturnValue(1_000_000 + PATH_SEARCH_RETRY_MS + 1);
+				await searchComposerFiles(client, "org-1", "s", "c");
+			} finally {
+				now.mockRestore();
+			}
+			const modes = vi.mocked(client.searchWorkspaceReview).mock.calls.map(([, , query]) => query.mode ?? "");
+			expect(modes).toEqual(["path", "", "", "path", ""]);
+		});
+
+		it("falls back to the general search on a control plane that refuses path search, and does not narrow it", async () => {
+			cloudMocks.searchWorkspaceReview.mockImplementation(async (_org: string, _session: string, query: { query: string; mode?: string }) => {
+				if (query.mode) throw new CloudCpError("mode must be content when set.", { status: 400, code: "invalid_request" });
+				return { query: query.query, truncated: false, results: [result(`${query.query}/file.ts`)] };
+			});
+			await renderReady();
+			typeFileQuery("chat");
+			await waitFor(() => expect(offered()).toEqual(["chat/file.ts"]));
+			typeFileQuery("chatc");
+			await waitFor(() => expect(offered()).toEqual(["chatc/file.ts"]));
+			expect(cloudMocks.searchWorkspaceReview.mock.calls.filter(([, , query]) => query.mode === "path")).toHaveLength(1);
+			expect(cloudMocks.searchWorkspaceReview).toHaveBeenLastCalledWith("org-1", session.id, { query: "chatc", limit: 100 }, expect.anything());
+		});
 	});
 
 	describe("a worker still preparing its workspace", () => {
@@ -694,6 +887,89 @@ describe("CloudSessionChatSurface", () => {
 		expect(cloudMessageBody("plain")).toEqual({ text: "plain" });
 	});
 
+	describe("a turn refused for the agent's Cloud login", () => {
+		const failedTurn = (sequence: number, turnId: string): CloudCpClientEvent[] => [
+			{ sessionId: session.id, sequence, type: "chat.user_message", payload: { text: "Fix it", turnId }, createdAt: session.updatedAt },
+			{ sessionId: session.id, sequence: sequence + 1, type: "chat.turn_started", payload: { turnId, attempt: 1 }, createdAt: session.updatedAt },
+			{ sessionId: session.id, sequence: sequence + 2, type: "chat.turn_aborted", payload: { turnId, attempt: 1, error: "401 Unauthorized" }, createdAt: session.updatedAt },
+		] as CloudCpClientEvent[];
+
+		it("marks the latest failed turn refused while the agent has no working connection", () => {
+			const snapshot = toSnapshot(session, [...failedTurn(1, "t-1"), ...failedTurn(4, "t-2")]);
+			const marked = withCloudLoginRefusal(snapshot, true);
+			expect(marked.turns.map((turn) => turn.failureCode)).toEqual([undefined, "auth_required"]);
+		});
+
+		it("leaves the turns alone once the connection works, or when the latest turn did not fail", () => {
+			const snapshot = toSnapshot(session, failedTurn(1, "t-1"));
+			expect(withCloudLoginRefusal(snapshot, false)).toBe(snapshot);
+			const completed = toSnapshot(session, [...failedTurn(1, "t-1"),
+				{ sessionId: session.id, sequence: 4, type: "chat.user_message", payload: { text: "Again", turnId: "t-2" }, createdAt: session.updatedAt },
+				{ sessionId: session.id, sequence: 5, type: "chat.turn_started", payload: { turnId: "t-2", attempt: 1 }, createdAt: session.updatedAt },
+				{ sessionId: session.id, sequence: 6, type: "chat.turn_completed", payload: { turnId: "t-2", attempt: 1 }, createdAt: session.updatedAt },
+			] as CloudCpClientEvent[]);
+			expect(withCloudLoginRefusal(completed, true)).toBe(completed);
+		});
+	});
+
+	describe("retry, edit and branches, and compaction", () => {
+		const at = session.updatedAt;
+		const turn = (sequence: number, turnId: string, end: "chat.turn_completed" | "chat.turn_aborted", payload: Record<string, unknown> = {}): CloudCpClientEvent[] => [
+			{ sessionId: session.id, sequence, type: "chat.user_message", payload: { text: `ask ${turnId}`, turnId, authorUserId: "me", ...payload }, createdAt: at },
+			{ sessionId: session.id, sequence: sequence + 1, type: "chat.turn_started", payload: { turnId, attempt: 1 }, createdAt: at },
+			{ sessionId: session.id, sequence: sequence + 2, type: end, payload: { turnId, attempt: 1, ...(end === "chat.turn_aborted" ? { error: "boom" } : {}) }, createdAt: at },
+		] as CloudCpClientEvent[];
+
+		it("marks a turn the worker took as the agent's, and a retry as the failed turn's", () => {
+			const snapshot = toSnapshot(session, [...turn(1, "t-1", "chat.turn_aborted"), ...turn(4, "t-2", "chat.turn_completed", { retryOfTurnId: "t-1" })]);
+			expect(snapshot.turns.find((entry) => entry.id === "t-1")).toMatchObject({ state: "failed", providerTurnId: "t-1", hasHumanPrompt: true });
+			expect(snapshot.turns.find((entry) => entry.id === "t-2")?.retryOfTurnId).toBe("t-1");
+		});
+
+		it("counts a retry on a branch not shown as its failed turn's retry", () => {
+			const events = [...turn(1, "t-1", "chat.turn_aborted"), ...turn(4, "t-2", "chat.turn_completed", { retryOfTurnId: "t-1" })];
+			const snapshot = toSnapshot(session, events, "me", { branches: { hiddenTurnIds: new Set(["t-2"]), branchPoints: [], activeBranchId: "b-1" } });
+			expect(snapshot.turns.map((entry) => entry.id)).toEqual(["t-1"]);
+			expect(snapshot.turns[0]).toMatchObject({ state: "failed", hasRetryAttempt: true });
+		});
+
+		it("offers Retry on a failed automation turn, but not on a parked agent's wake", () => {
+			const snapshot = toSnapshot(session, [...turn(1, "t-1", "chat.turn_aborted", { origin: "automation", authorUserId: undefined }),
+				...turn(4, "t-2", "chat.turn_aborted", { origin: "automation", authorUserId: undefined, agentWake: "w-1" })]);
+			expect(snapshot.turns.find((entry) => entry.id === "t-1")).toMatchObject({ hasEventPrompt: true });
+			expect(snapshot.turns.find((entry) => entry.id === "t-1")?.hasHumanPrompt).toBeUndefined();
+			expect(snapshot.turns.find((entry) => entry.id === "t-2")?.hasEventPrompt).toBeUndefined();
+		});
+
+		it("leaves a branch not shown out, and offers Edit only on the viewer's own messages when re-running is offered", () => {
+			const events = [...turn(1, "t-1", "chat.turn_completed"), ...turn(4, "t-2", "chat.turn_completed", { authorUserId: "someone" }),
+				{ sessionId: session.id, sequence: 7, type: "chat.branch_activated", payload: { branchId: "b-1", reason: "edit", sourceTurnId: "t-2" }, createdAt: at },
+				...turn(8, "t-3", "chat.turn_completed", { editOfTurnId: "t-2" })] as CloudCpClientEvent[];
+			const branchPoints = [{ turnId: "t-3", position: 2, total: 2, previousBranchId: "main" }];
+			const snapshot = toSnapshot(session, events, "me", { editable: true, branches: { hiddenTurnIds: new Set(["t-2"]), branchPoints, activeBranchId: "b-1" } });
+			expect(snapshot.turns.map((entry) => entry.id)).toEqual(["t-1", "t-3"]);
+			expect(snapshot.items.some((item) => item.turnId === "t-2")).toBe(false);
+			expect(snapshot.activeBranchId).toBe("b-1");
+			expect(snapshot.branchPoints).toEqual(branchPoints);
+			expect(snapshot.capabilities).toEqual(expect.arrayContaining(["prompt_replay", "embedded_context"]));
+			const prompts = snapshot.items.filter((item): item is ConversationMessage => item.kind === "message" && item.role === "user");
+			expect(prompts.map((item) => item.editAvailable)).toEqual([true, true]);
+
+			const before = toSnapshot(session, events, "me");
+			expect(before.capabilities).toEqual([]);
+			expect(before.activeBranchId).toBeUndefined();
+			expect(before.items.some((item) => item.kind === "message" && item.editAvailable)).toBe(false);
+		});
+
+		it("draws a compaction where the agent's context was reclaimed", () => {
+			const snapshot = toSnapshot(session, [...turn(1, "t-1", "chat.turn_completed"),
+				{ sessionId: session.id, sequence: 4, type: "chat.compacted", payload: { byUserId: "me" }, createdAt: "2026-12-10T10:00:00.000Z" }] as CloudCpClientEvent[]);
+			const compaction = snapshot.items.find((item) => item.kind === "activity" && item.detail?.event === "compaction");
+			expect(compaction).toMatchObject({ status: "completed", sequence: 4, detail: { restartsFromSummary: true } });
+			expect(snapshot.compactedAt).toBe("2026-12-10T10:00:00.000Z");
+		});
+	});
+
 	it("shows a message with recorded quotes as typed, with its quotes beside it", () => {
 		const snapshot = toSnapshot(session, [{
 			sessionId: session.id, sequence: 1, type: "chat.user_message",
@@ -811,19 +1087,21 @@ describe("CloudSessionChatSurface", () => {
 			message(4, "theirs", { text: "theirs", authorUserId: "teammate" }),
 			// A thread "Also send to agent" sent: its text is the thread, drawn as its card.
 			message(5, "thread", { text: "Comment thread on: x", authorUserId: "user-1", fromAside: { asideId: "c-1", comments: [{ authorName: "Mohak", text: "Do it" }] } }),
+			// A Continue: its words are the marker, and the agent also gets the hidden task context.
+			message(6, "continue", { text: "Continue from where you stopped.", continuation: true, authorUserId: "user-1" }),
 		];
-		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 5, hasOlder: false, nextBefore: 1 });
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 6, hasOlder: false, nextBefore: 1 });
 		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
 		cloudMocks.chatProps.mockClear();
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
-		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items.filter((item: { kind: string }) => item.kind === "message")).toHaveLength(4));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items.filter((item: { kind: string }) => item.kind === "message")).toHaveLength(5));
 		const props = cloudMocks.chatProps.mock.lastCall?.[0];
 		expect(props.onEditQueuedTurn).toEqual(expect.any(Function));
 		const editable = Object.fromEntries(props.snapshot.items
 			.filter((item: { kind: string }) => item.kind === "message")
 			.map((item: { turnId: string }) => [item.turnId, props.canEditQueuedMessage(item)]));
-		expect(editable).toEqual({ plain: true, quoted: false, theirs: false, thread: false });
+		expect(editable).toEqual({ plain: true, quoted: false, theirs: false, thread: false, continue: false });
 	});
 
 	// Delete stops a queued message's turn before the agent starts on it
@@ -940,6 +1218,139 @@ describe("CloudSessionChatSurface", () => {
 		const partial = toSnapshot(session, events.slice(4), undefined, { partial: true });
 		expect(partial.items).toEqual([]);
 		expect(partial.turns.find((turn) => turn.id === "turn-ended")?.state).toBe("cancelled");
+	});
+
+	// Continue after a Stop, as local offers it: only for the latest turn that
+	// ran, once a Stop ended it, and never while a turn runs or is queued.
+	it("offers Continue for the latest stopped turn only", () => {
+		const at = (sequence: number, type: string, payload: Record<string, unknown>) =>
+			({ sessionId: session.id, sequence, type, payload, createdAt: `2026-12-09T09:0${sequence}:00Z` });
+		const stopped = [
+			at(1, "chat.user_message", { text: "fix the test", turnId: "turn-run" }),
+			at(2, "chat.turn_started", { turnId: "turn-run", attempt: 1 }),
+			at(3, "chat.assistant_delta", { turnId: "turn-run", itemId: "a", text: "Looking" }),
+			at(4, "chat.turn_interrupted", { turnId: "turn-run", attempt: 1 }),
+		];
+		expect(toSnapshot(session, stopped).continueTurnId).toBe("turn-run");
+		// A message deleted from the queue, or one a Stop ended before it ran, does not count.
+		expect(toSnapshot(session, [...stopped,
+			at(5, "chat.user_message", { text: "never mind", turnId: "turn-deleted" }),
+			at(6, "chat.turn_interrupted", { turnId: "turn-deleted", attempt: 0, reason: "deleted" }),
+			at(7, "chat.user_message", { text: "swept", turnId: "turn-swept" }),
+			at(8, "chat.turn_interrupted", { turnId: "turn-swept", attempt: 0 }),
+		]).continueTurnId).toBe("turn-run");
+		// A turn running, or a completed or failed one after it.
+		expect(toSnapshot(session, stopped.slice(0, 3)).continueTurnId).toBe("");
+		expect(toSnapshot(session, [...stopped, at(5, "chat.user_message", { text: "next", turnId: "turn-next" })]).continueTurnId).toBe("");
+		expect(toSnapshot(session, [...stopped,
+			at(5, "chat.user_message", { text: "next", turnId: "turn-next" }),
+			at(6, "chat.turn_started", { turnId: "turn-next", attempt: 1 }),
+			at(7, "chat.turn_completed", { turnId: "turn-next", attempt: 1 }),
+		]).continueTurnId).toBe("");
+		// The Continue itself reads as a Continued marker, and once it runs nothing is left to continue.
+		const continued = toSnapshot(session, [...stopped,
+			at(5, "chat.user_message", { text: "Continue from where you stopped.", turnId: "turn-continue", continuation: true, continuationContext: "Interrupted task context (JSON):\n{}" }),
+		]);
+		expect(continued.items.find((item) => item.kind === "message" && item.turnId === "turn-continue")).toMatchObject({ continuation: true, text: "Continue from where you stopped." });
+		expect(continued.continueTurnId).toBe("");
+		// A page that starts inside A, with B queued before A's end, orders turns by their last event: B ran last.
+		expect(toSnapshot(session, [
+			at(5, "chat.user_message", { text: "then this", turnId: "turn-b" }),
+			at(6, "chat.assistant_delta", { turnId: "turn-a", itemId: "a", text: "partial" }),
+			at(7, "chat.turn_interrupted", { turnId: "turn-a", attempt: 1 }),
+			at(8, "chat.turn_started", { turnId: "turn-b", attempt: 1 }),
+			at(9, "chat.turn_completed", { turnId: "turn-b", attempt: 1 }),
+		], undefined, { partial: true }).continueTurnId).toBe("");
+		// A steer of A that failed after B ran does not make A the latest turn again.
+		expect(toSnapshot(session, [...stopped,
+			at(5, "chat.user_message", { text: "next", turnId: "turn-next" }),
+			at(6, "chat.turn_started", { turnId: "turn-next", attempt: 1 }),
+			at(7, "chat.turn_completed", { turnId: "turn-next", attempt: 1 }),
+			at(8, "chat.turn_steer_failed", { turnId: "turn-run", clientMessageId: "steer-1", code: "TURN_ENDED" }),
+		]).continueTurnId).toBe("");
+	});
+
+	it("continues a stopped turn through the control plane only when it offers turn-continue", async () => {
+		const at = (sequence: number, type: string, payload: Record<string, unknown>) =>
+			({ sessionId: session.id, sequence, type, payload, createdAt: `2026-12-09T09:0${sequence}:00Z` });
+		const events = [
+			at(1, "chat.user_message", { text: "fix the test", turnId: "turn-run" }),
+			at(2, "chat.turn_started", { turnId: "turn-run", attempt: 1 }),
+			at(3, "chat.turn_interrupted", { turnId: "turn-run", attempt: 1 }),
+		];
+		let queryClient = new QueryClient();
+		const mount = async (features: string[], ended = false) => {
+			cloudSetup.features = features;
+			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 3, hasOlder: false, nextBefore: 0 });
+			cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+			cloudMocks.chatProps.mockClear();
+			queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const view = render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, isTerminated: ended, cloud: { orgId: "org-1", createdByUserId: "user-1" } }} /></QueryClientProvider>);
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.continueTurnId).toBe("turn-run"));
+			return view;
+		};
+		const offered = () => cloudMocks.chatProps.mock.lastCall?.[0].onContinueTurn as (() => Promise<unknown>) | undefined;
+
+		(await mount([])).unmount();
+		expect(offered()).toBeUndefined();
+		(await mount(["turn-continue"], true)).unmount();
+		expect(offered()).toBeUndefined();
+
+		await mount(["turn-continue"]);
+		cloudMocks.sendSessionMessage.mockReset().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue({ event: {} });
+		await act(async () => { await offered()!().catch(() => undefined); });
+		await act(async () => { await offered()!(); });
+		await act(async () => { await offered()!(); });
+		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(3);
+		const [first, second, third] = cloudMocks.sendSessionMessage.mock.calls;
+		expect(first.slice(0, 3)).toEqual(["org-1", session.id, expect.objectContaining({ text: "Continue from where you stopped.", continuation: true })]);
+		// A retry of an unanswered Continue keeps its idempotency key, so it cannot continue twice.
+		expect(second[3].idempotencyKey).toBe(first[3].idempotencyKey);
+		// Once accepted, a later Continue of the same Stop (its continuation deleted from the queue) is a new message.
+		expect(third[3].idempotencyKey).not.toBe(second[3].idempotencyKey);
+
+		// An answer lost after the control plane took the Continue: history shows it queued, then the person deletes it.
+		// The next Continue is a new message, not a replay of the deleted one.
+		cleanup();
+		await mount(["turn-continue"]);
+		cloudMocks.sendSessionMessage.mockReset().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue({ event: {} });
+		await act(async () => { await offered()!().catch(() => undefined); });
+		const reread = async (more: ReturnType<typeof at>[]) => {
+			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [...events, ...more], hasMore: false, nextAfter: events.length + more.length, hasOlder: false, nextBefore: 0 });
+			await act(async () => { await queryClient.invalidateQueries({ queryKey: ["cloud-chat-events", "org-1", session.id] }); });
+		};
+		const queuedContinue = at(4, "chat.user_message", { text: "Continue from where you stopped.", turnId: "turn-c", continuation: true });
+		await reread([queuedContinue]);
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.continueTurnId).toBe(""));
+		await reread([queuedContinue, at(5, "chat.turn_interrupted", { turnId: "turn-c", attempt: 0, reason: "deleted" })]);
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.continueTurnId).toBe("turn-run"));
+		await act(async () => { await offered()!(); });
+		const [lost, fresh] = cloudMocks.sendSessionMessage.mock.calls;
+		expect(fresh[3].idempotencyKey).not.toBe(lost[3].idempotencyKey);
+
+		// The same when one read holds both the continuation and its deletion (another person deleted it):
+		// the stopped turn never stops being offered, yet the next Continue is still a new message.
+		cleanup();
+		await mount(["turn-continue"]);
+		cloudMocks.sendSessionMessage.mockReset().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue({ event: {} });
+		await act(async () => { await offered()!().catch(() => undefined); });
+		await reread([queuedContinue, at(5, "chat.turn_interrupted", { turnId: "turn-c", attempt: 0, reason: "deleted" })]);
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.latestSequence).toBe(5));
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.continueTurnId).toBe("turn-run");
+		await act(async () => { await offered()!(); });
+		const [lostAgain, freshAgain] = cloudMocks.sendSessionMessage.mock.calls;
+		expect(freshAgain[3].idempotencyKey).not.toBe(lostAgain[3].idempotencyKey);
+
+		// With another agent picked, the next message goes to it: Send, not a Continue to the running agent.
+		cleanup();
+		cloudSetup.agentSwitchHarnesses = ["claude-code", "codex"];
+		cloudMocks.listUserProviderConnections.mockResolvedValue({ providerConnections: [{ provider: "claude-code", label: "default", validationState: "valid" }] });
+		await mount(["turn-continue"]);
+		expect(offered()).toEqual(expect.any(Function));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch?.agents.map((agent: { id: string }) => agent.id)).toContain("claude-code"));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.onPendingChange({ harness: "claude-code", model: "sonnet", effort: "high" }));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.pending).toMatchObject({ harness: "claude-code" }));
+		expect(offered()).toBeUndefined();
 	});
 
 	// A turn its session's end cut off (an orchestrator's ao kill, a person's
@@ -1246,7 +1657,7 @@ describe("CloudSessionChatSurface", () => {
 			return (thrown as Error).message;
 		};
 		expect(await outcome(new TypeError("Failed to fetch")))
-			.toBe("Couldn't steer: AO Cloud could not be reached. It's back in the queue; select Steer to try again.");
+			.toBe("Couldn't steer: Orchestrator Cloud could not be reached. It's back in the queue; select Steer to try again.");
 		expect(await outcome(new CloudCpError("The agent is not running a turn it can take guidance in.", { status: 409, code: "TURN_NOT_STEERABLE" })))
 			.toBe("Couldn't steer: the agent's running turn can't take guidance. It's back in the queue; select Steer to try again.");
 		expect(await outcome(new CloudCpError("The request could not be completed.", { status: 500, code: "internal_error" })))
@@ -1293,6 +1704,32 @@ describe("CloudSessionChatSurface", () => {
 		const other = toSnapshot(session, [...events.slice(0, 2), { sessionId: session.id, sequence: 3, type: "chat.turn_aborted", payload: { turnId: "turn-1", attempt: 1, error: "boom" }, createdAt: "2026-11-27T07:00:05Z" }]);
 		expect(other.turns[0]).toMatchObject({ state: "failed", errorMessage: "boom" });
 		expect(other.turns[0].usageLimit).toBeUndefined();
+	});
+
+	// A control plane that holds a turn at its agent's usage limit offers it for
+	// Resume and auto-resume, and the queue behind it waits: nothing reads as Thinking.
+	it("offers a turn the control plane holds at its agent's usage limit, with the queue behind it waiting", () => {
+		const events: CloudCpClientEvent[] = [
+			{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "review it", turnId: "turn-1" }, createdAt: "2026-11-27T07:00:00Z" },
+			{ sessionId: session.id, sequence: 2, type: "chat.turn_started", payload: { turnId: "turn-1" }, createdAt: "2026-11-27T07:00:01Z" },
+			{ sessionId: session.id, sequence: 3, type: "chat.turn_aborted", payload: { turnId: "turn-1", attempt: 1, error: "Usage limit exceeded", reason: "usage_limit", resetsAt: "2026-11-27T11:00:00Z" }, createdAt: "2026-11-27T07:00:05Z" },
+			{ sessionId: session.id, sequence: 4, type: "chat.user_message", payload: { text: "and then this", turnId: "turn-2" }, createdAt: "2026-11-27T07:01:00Z" },
+		];
+		const unheld = toSnapshot(session, events);
+		expect(unheld.turns[0]).toMatchObject({ state: "failed", usageLimit: { autoResume: false, resetsAt: "2026-11-27T11:00:00Z" } });
+		// It started, so a turn retry may send it again, as for any failed turn a worker took.
+		expect(unheld.turns[0].providerTurnId).toBe("turn-1");
+		const hold = { turnId: "turn-1", heldAt: "2026-11-27T07:00:05Z", resetsAt: "2026-11-27T11:00:00Z", autoResume: true };
+		const held = toSnapshot({ ...session, cloud: { orgId: "org-1", agentUsageLimit: hold } }, events);
+		expect(held.turns[0]).toMatchObject({ state: "failed", providerTurnId: "turn-1", usageLimit: { autoResume: true, resetsAt: "2026-11-27T11:00:00Z" } });
+		expect(held.turns[1].state).toBe("queued");
+		expect(held.controller.state).toBe("ready");
+		// The reset belongs to the account that hit it: after a move, Resume.
+		const moved = toSnapshot({ ...session, cloud: { orgId: "org-1", agentUsageLimit: { ...hold, resetsAt: undefined, accountChanged: true } } }, events);
+		expect(moved.turns[0].usageLimit).toEqual({ autoResume: false });
+		const resumed = toSnapshot({ ...session, cloud: { orgId: "org-1", agentUsageLimit: hold } }, [...events, { sessionId: session.id, sequence: 5, type: "chat.turn_started", payload: { turnId: "turn-1" }, createdAt: "2026-11-27T11:00:20Z" }]);
+		expect(resumed.turns[0].state).toBe("running");
+		expect(resumed.turns[0].usageLimit).toBeUndefined();
 	});
 
 	// A queued message the control plane refused when its turn came never ran:
@@ -1446,7 +1883,7 @@ describe("CloudSessionChatSurface", () => {
 		expect(items).toHaveLength(1);
 		expect(items[0]).toMatchObject({
 			kind: "activity", activityKind: "system", status: "completed",
-			summary: "claude-opus-5-5 isn't available to your Claude Code account on Cloud, so this session uses the default model.",
+			summary: "claude-opus-5-5 isn't available to your Claude Code account in the cloud, so this session uses the default model.",
 			detail: { event: "session.model_unavailable" },
 		});
 		expect(items[0]?.turnId).toBeUndefined();
@@ -1454,7 +1891,11 @@ describe("CloudSessionChatSurface", () => {
 		const fallback = toSnapshot({ ...session, provider: "codex" }, [
 			{ sessionId: session.id, sequence: 1, type: "session.model_unavailable", payload: { model: "gpt-6.1-sol" }, createdAt: "2026-10-01T00:00:00Z" },
 		]).items[0];
-		expect(fallback).toMatchObject({ summary: "gpt-6.1-sol isn't available to your Codex account on Cloud, so this session uses the default model." });
+		expect(fallback).toMatchObject({ summary: "gpt-6.1-sol isn't available to your Codex account in the cloud, so this session uses the default model." });
+		const plan = toSnapshot({ ...session, provider: "agy" }, [
+			{ sessionId: session.id, sequence: 1, type: "session.model_unavailable", payload: { model: "Gemini 4 Neon", harness: "agy", usedModel: "Gemini 4 Hydrogen", reason: "plan" }, createdAt: "2026-10-01T00:00:00Z" },
+		]).items[0];
+		expect(plan).toMatchObject({ summary: "Gemini 4 Neon isn't on your Google plan. Running Gemini 4 Hydrogen instead." });
 	});
 
 	it("shows a project setup outcome as a system row outside any turn", () => {
@@ -1720,6 +2161,91 @@ describe("CloudSessionChatSurface", () => {
 			</QueryClientProvider>,
 		);
 		await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-agent-models", cloudSetup.baseUrl, "user-1", "org-1", "claude-code"] }));
+	});
+
+	it("asks an AGY worker for its chat models and invalidates the AGY catalog when accountListed is true", async () => {
+		cloudMocks.listChatModels.mockResolvedValue({ accountListed: true, models: [
+			{ id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", default: true },
+		] });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		render(
+			<QueryClientProvider client={queryClient}>
+				<CloudSessionChatSurface session={{ ...session, provider: "agy", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(cloudMocks.listChatModels).toHaveBeenCalledWith("org-1", session.id, expect.any(Object)));
+		await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-agent-models", cloudSetup.baseUrl, "user-1", "org-1", "agy"] }));
+	});
+
+	it("shows the models an AGY plan lacks, and names the default once the account lacks the picked one", async () => {
+		const hydrogen = { id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true };
+		const neon = { id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", default: false, description: "Needs Google AI Pro or Ultra" };
+		cloudMocks.listChatModels.mockResolvedValue({ accountListed: true, model: neon.id, models: [hydrogen] });
+		cloudMocks.listUserAgentModels.mockResolvedValue({ source: "worker", models: [hydrogen], unavailableModels: [neon] });
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<CloudSessionChatSurface session={{ ...session, provider: "agy", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		await waitFor(() => expect(props().models).toEqual([
+			expect.objectContaining({ id: hydrogen.id, default: true }),
+			{ id: neon.id, displayName: neon.displayName, default: false, unavailableReason: "Needs Google AI Pro or Ultra" },
+		]));
+		expect(props().snapshot.settings.model).toBeUndefined();
+	});
+
+	it("keeps a saved AGY account model on a release fallback only when the account catalog lists it", async () => {
+		const key = `cloud-chat-settings:org-1:${session.id}:agy`;
+		const hydrogen = { id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true };
+		const neon = { id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", default: false };
+		localStorage.setItem(key, JSON.stringify({ model: "gemini-4-neon-high" }));
+		cloudMocks.listChatModels.mockResolvedValue({ accountListed: false, models: [hydrogen] });
+		let resolveCatalog!: (value: { models: typeof neon[] }) => void;
+		cloudMocks.listUserAgentModels.mockImplementationOnce(() => new Promise((resolve) => { resolveCatalog = resolve; }));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const kept = render(
+			<QueryClientProvider client={queryClient}>
+				<CloudSessionChatSurface session={{ ...session, provider: "agy", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(queryClient.getQueryState(["cloud-chat-models", "org-1", session.id, "agy", ""])?.status).toBe("success"));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toEqual({ model: "gemini-4-neon-high" });
+		resolveCatalog({ models: [neon] });
+		await waitFor(() => expect(queryClient.getQueryState(["cloud-agent-models", cloudSetup.baseUrl, "user-1", "org-1", "agy"])?.status).toBe("success"));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toEqual({ model: "gemini-4-neon-high" });
+		const keptProps = cloudMocks.chatProps.mock.calls.at(-1)?.[0] as { models: { id: string }[]; snapshot: { settings: { model?: string } } };
+		expect(keptProps.snapshot.settings.model).toBe("gemini-4-neon-high");
+		expect(keptProps.models.map((model) => model.id)).toContain("gemini-4-neon-high");
+		kept.unmount();
+
+		cloudMocks.listChatModels.mockResolvedValue({ accountListed: true, model: "gemini-4-hydrogen-high", models: [hydrogen] });
+		const verifiedClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		verifiedClient.setQueryData(["cloud-agent-models", cloudSetup.baseUrl, "user-1", "org-1", "agy"], {
+			models: [{ id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", default: false }],
+		});
+		const verified = render(
+			<QueryClientProvider client={verifiedClient}>
+				<CloudSessionChatSurface session={{ ...session, provider: "agy", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(verifiedClient.getQueryState(["cloud-chat-models", "org-1", session.id, "agy", ""])?.status).toBe("success"));
+		await waitFor(() => expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toEqual({ model: "gemini-4-hydrogen-high" }));
+		verified.unmount();
+
+		localStorage.setItem(key, JSON.stringify({ model: "gemini-4-neon-high" }));
+		cloudMocks.listChatModels.mockResolvedValue({ accountListed: false, models: [hydrogen] });
+		const emptyClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={emptyClient}>
+				<CloudSessionChatSurface session={{ ...session, provider: "agy", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(emptyClient.getQueryState(["cloud-chat-models", "org-1", session.id, "agy", ""])?.status).toBe("success"));
+		await waitFor(() => expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toEqual({}));
 	});
 
 	it("leaves the Cloud model lists alone when the session's list is the CLI's built-in one", async () => {
@@ -2108,6 +2634,30 @@ describe("CloudSessionChatSurface", () => {
 		});
 	});
 
+	it("frames a page the control plane recorded only when it names a render of this session", () => {
+		const turnId = "11111111-1111-4111-8111-111111111111";
+		const path = (org: string, id: string, render: string) => `/api/cloud/v1/orgs/${org}/sessions/${id}/renders/${render}`;
+		const row = (sequence: number, renderPath: string, renderId = "r-1"): CloudCpClientEvent => ({
+			sessionId: session.id, sequence, type: "chat.activity", createdAt: "2026-10-01T00:00:00Z",
+			payload: { turnId, attempt: 1, activity: { id: `render:${renderId}-${sequence}`, kind: "system", status: "completed", summary: "Chart",
+				detail: { event: "render", render: { id: renderId, title: "Chart", height: 420, path: renderPath } } } },
+		});
+		const items = toSnapshot({ ...session, cloud: { orgId: "org-1" } }, [
+			{ sessionId: session.id, sequence: 1, type: "chat.turn_started", payload: { turnId, attempt: 1 }, createdAt: "2026-10-01T00:00:00Z" },
+			row(2, path("org-1", session.id, "r-1")),
+			// The worker writes its own rows: another session's page, another
+			// organization's, a mismatched id, or a daemon route on this computer is not framed.
+			row(3, path("org-1", "session-2", "r-1")),
+			row(4, path("org-2", session.id, "r-1")),
+			row(5, path("org-1", session.id, "r-2")),
+			row(6, "/api/v1/sessions/session-1/renders/r-1"),
+		]).items;
+		expect(items).toEqual([expect.objectContaining({
+			kind: "activity", turnId, activityKind: "system", status: "completed", summary: "Chart",
+			detail: { event: "render", render: { id: "r-1", title: "Chart", height: 420, path: path("org-1", session.id, "r-1") } },
+		})]);
+	});
+
 	it("shows a failed Setup the way a failed local Chat start does, and Retry asks the worker again", async () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
@@ -2206,6 +2756,96 @@ describe("CloudSessionChatSurface", () => {
 			provisionState: "failed",
 			provisionSteps: [{ id: "worktree", status: "done" }, { id: "setup", status: "done" }, { id: "agent", status: "running" }],
 		});
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.controller.state).not.toBe("stopped");
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].settingsReady).toBe(true);
+	});
+
+	it("keeps the controller connected and settings available when agent_start_failed holds a live session's queue", async () => {
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({
+			events: [
+				{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "Fix conflicts", turnId: "turn-1" }, createdAt: "2026-10-20T16:00:00Z" },
+				{ sessionId: session.id, sequence: 2, type: "chat.turn_aborted", payload: { turnId: "turn-1", error: "Codex turn failed: You've hit your usage limit." }, createdAt: "2026-10-20T16:00:10Z" },
+				{ sessionId: session.id, sequence: 3, type: "chat.user_message", payload: { text: "Check CI", turnId: "turn-2" }, createdAt: "2026-10-20T16:01:00Z" },
+			],
+			hasMore: false,
+			nextAfter: 3,
+		});
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+		const startupError = {
+			code: "agent_start_failed",
+			message: "The coding agent failed several messages in a row, so AO stopped sending it this session's queued messages.",
+			at: "2026-10-20T16:02:02Z",
+		};
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<CloudSessionChatSurface session={{ ...session, runtimeConnected: true, cloud: { orgId: "org-1", startupError } }} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		await waitFor(() => expect(props().snapshot.turns).toHaveLength(2));
+		expect(props().snapshot.controller.state).toBe("ready");
+		expect(props().settingsReady).toBe(true);
+		expect(props().session.provisionState).not.toBe("failed");
+	});
+
+	it("shows a failed retry's reason only for the session and failure it retried", async () => {
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+		cloudMocks.requestWorkspaceCheckout.mockReset().mockRejectedValue(new CloudCpError("The worker refused the retry.", { status: 500, code: "internal_error" }));
+		const first = { code: "project_setup_failed", message: "Setup step 1 failed: exit status 1.", at: "2026-10-20T10:00:00Z" };
+		const failed = (id: string, startupError: typeof first) => ({ ...session, id, runtimeConnected: true, cloud: { orgId: "org-1", startupError } });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const view = render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={failed(session.id, first)} /></QueryClientProvider>);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		const retryError = "Couldn't retry: The worker refused the retry.";
+		act(() => props().onResumeAgent());
+		await waitFor(() => expect(props().resumeError).toBe(retryError));
+		// A newer failure of the session shows its own reason, not the earlier retry's.
+		const second = { ...first, message: "Setup step 2 failed: exit status 2.", at: "2026-10-20T10:05:00Z" };
+		view.rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={failed(session.id, second)} /></QueryClientProvider>);
+		expect(props().session.provisionError).toBe(second.message);
+		expect(props().resumeError).toBeUndefined();
+		// A retry of that failure that fails says so, and another session's failure does not take it.
+		act(() => props().onResumeAgent());
+		await waitFor(() => expect(props().resumeError).toBe(retryError));
+		view.rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={failed("session-2", second)} /></QueryClientProvider>);
+		expect(props().session.id).toBe("session-2");
+		expect(props().resumeError).toBeUndefined();
+	});
+
+	it("shows a failed Retry's reason in the held queue's notice only until a newer failure replaces it", async () => {
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({
+			events: [
+				{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "Fix conflicts", turnId: "turn-1" }, createdAt: "2026-10-20T16:00:00Z" },
+				{ sessionId: session.id, sequence: 2, type: "chat.turn_aborted", payload: { turnId: "turn-1", error: "Codex turn failed: You've hit your usage limit." }, createdAt: "2026-10-20T16:00:10Z" },
+				{ sessionId: session.id, sequence: 3, type: "chat.user_message", payload: { text: "Check CI", turnId: "turn-2" }, createdAt: "2026-10-20T16:01:00Z" },
+			],
+			hasMore: false,
+			nextAfter: 3,
+		});
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+		cloudMocks.requestWorkspaceCheckout.mockReset().mockRejectedValue(new CloudCpError("The worker refused the retry.", { status: 500, code: "internal_error" }));
+		const first = {
+			code: "agent_start_failed",
+			message: "The coding agent failed several messages in a row, so AO stopped sending it this session's queued messages.",
+			at: "2026-10-20T16:02:02Z",
+		};
+		const held = (startupError: typeof first) => ({ ...session, runtimeConnected: true, cloud: { orgId: "org-1", startupError } });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const view = render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={held(first)} /></QueryClientProvider>);
+		const retryError = "Couldn't retry: The worker refused the retry.";
+		fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+		expect(await screen.findByText(retryError)).toBeInTheDocument();
+		// A newer failure shows its own reason, not the earlier retry's.
+		const second = { ...first, message: "The coding agent stopped taking this session's messages again.", at: "2026-10-20T16:20:00Z" };
+		view.rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={held(second)} /></QueryClientProvider>);
+		expect(await screen.findByText(second.message)).toBeInTheDocument();
+		expect(screen.queryByText(retryError)).not.toBeInTheDocument();
+		// A retry of that failure that fails is shown again, even after the notice was dismissed.
+		fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+		expect(screen.queryByText(second.message)).not.toBeInTheDocument();
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onResumeAgent());
+		expect(await screen.findByText(retryError)).toBeInTheDocument();
 	});
 
 	it("keeps only the Setup that passed once a retry recovers, as a local start keeps no failed attempts", async () => {
@@ -2625,7 +3265,7 @@ describe("CloudSessionChatSurface", () => {
 
 		await cloudMocks.chatProps.mock.lastCall?.[0].onSend("hello", [], "message-1");
 		expect(restoreSession).toHaveBeenCalledTimes(2);
-		expect(restoreSession).toHaveBeenLastCalledWith(session.id);
+		expect(restoreSession).toHaveBeenLastCalledWith(session.id, undefined, "org-1");
 		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledOnce();
 		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledWith("org-1", session.id, expect.objectContaining({ text: "hello" }), { idempotencyKey: "message-1" });
 		expect(restoreSession.mock.invocationCallOrder[1]).toBeLessThan(cloudMocks.sendSessionMessage.mock.invocationCallOrder[0]!);
@@ -3114,6 +3754,22 @@ describe("CloudSessionChatSurface", () => {
 		});
 	});
 
+	it.each([
+		[409, "WORKER_STARTING", "The session is still starting. Try again shortly."],
+		[429, "WEEKLY_LIMIT_REACHED", "Your weekly limit is reached."],
+		[409, "NEW_CODE", "This action is not available yet."],
+	])("shows the real send refusal for %s %s in the composer", async (status, code, message) => {
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.sendSessionMessage.mockReset().mockRejectedValue(new CloudCpError(message as string, { status: status as number, code: code as string }));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].onSend).toBeTypeOf("function"));
+		await act(async () => {
+			await expect(cloudMocks.chatProps.mock.lastCall?.[0].onSend("hello", [], "message-1")).rejects.toThrow(message as string);
+		});
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].commandError).toBe(message));
+	});
+
 	it("appends only newer events without duplicating replayed pages", () => {
 		const event = (sequence: number): CloudCpClientEvent => ({
 			sessionId: session.id,
@@ -3126,6 +3782,64 @@ describe("CloudSessionChatSurface", () => {
 		const merged = appendCloudEvents(existing, [event(500), event(501)]);
 		expect(merged.map((item) => item.sequence)).toEqual([1, 500, 501]);
 		expect(merged.at(-1)?.sequence).toBe(501);
+	});
+
+	it("reads the worker's subagent rows as local Chat's: a launch, its steps, its words and its report", () => {
+		const activity = (sequence: number, value: Record<string, unknown>): CloudCpClientEvent => ({
+			sessionId: session.id, sequence, type: "chat.activity", createdAt: session.updatedAt,
+			payload: { turnId: "turn-1", attempt: 1, activity: value },
+		});
+		const parent = { parentProviderItemId: "agent-1" };
+		const snapshot = toSnapshot(session, [
+			{ sessionId: session.id, sequence: 1, type: "chat.turn_started", payload: { turnId: "turn-1" }, createdAt: session.updatedAt },
+			activity(2, { id: "agent-1", kind: "reasoning", status: "running", summary: "Find the bug", detail: { providerToolName: "Agent", input: { description: "Find the bug", subagent_type: "Explore" } } }),
+			activity(3, { id: "acp-subagent-1", kind: "mcp_tool", status: "running", summary: "Subagent response", detail: { ...parent, nestedAgent: true, textDelta: "Reading " } }),
+			activity(4, { id: "acp-subagent-1", kind: "mcp_tool", status: "running", summary: "Subagent response", detail: { ...parent, nestedAgent: true, textDelta: "the parser." } }),
+			activity(5, { id: "acp-subagent-1", kind: "mcp_tool", status: "completed", summary: "Subagent response", detail: { ...parent, nestedAgent: true } }),
+			activity(6, { id: "grep-1", kind: "command", status: "completed", summary: "grep parse", detail: { ...parent, command: "grep parse" } }),
+			activity(7, { id: "agent-1", kind: "reasoning", status: "completed", summary: "Find the bug", detail: { providerToolName: "Agent", input: { description: "Find the bug", subagent_type: "Explore" }, output: "It is in parse.go." } }),
+		]);
+		const { items, steps } = partitionSubagentSteps(snapshot.items);
+		const launch = items.find(isSubagentLaunch);
+		expect(launch).toBeDefined();
+		const agent = readSubagent(launch!, steps.get(launch!.id) ?? [], true);
+		expect(agent).toMatchObject({ title: "Find the bug", agentType: "Explore", state: "done", report: "It is in parse.go." });
+		expect(agent.steps.map((step) => step.detail?.text ?? step.detail?.command)).toEqual(["Reading the parser.", "grep parse"]);
+		expect(items.some((item) => item.kind === "message")).toBe(false);
+	});
+
+	it("reads a Codex subagent from its spawn and hand-back, and a stopped one as stopped", () => {
+		const activity = (sequence: number, value: Record<string, unknown>): CloudCpClientEvent => ({
+			sessionId: session.id, sequence, type: "chat.activity", createdAt: session.updatedAt,
+			payload: { turnId: "turn-1", attempt: 1, activity: value },
+		});
+		const spawn = (id: string) => ({ id, kind: "mcp_tool", status: "completed", summary: "Check the build", detail: { providerToolName: "spawnAgent", background: true, input: { prompt: "Check the build" } } });
+		const handback = (id: string, parent: string, status: string) => ({ id, kind: "mcp_tool", status, summary: "SubagentHandback", detail: { providerToolName: "SubagentHandback", parentProviderItemId: parent, input: { message: "Build passes." } } });
+		const snapshot = toSnapshot(session, [
+			{ sessionId: session.id, sequence: 1, type: "chat.turn_started", payload: { turnId: "turn-1" }, createdAt: session.updatedAt },
+			activity(2, spawn("spawn-1")),
+			activity(3, { id: "cmd-1", kind: "command", status: "completed", summary: "make", detail: { command: "make", parentProviderItemId: "spawn-1" } }),
+			activity(4, handback("report-1", "spawn-1", "completed")),
+			activity(5, spawn("spawn-2")),
+			activity(6, handback("report-2", "spawn-2", "cancelled")),
+		]);
+		const { items, steps } = partitionSubagentSteps(snapshot.items);
+		const [done, stopped] = items.filter(isSubagentLaunch).map((launch) => readSubagent(launch, steps.get(launch.id) ?? [], true));
+		expect(done).toMatchObject({ title: "Check the build", state: "done", report: "Build passes." });
+		expect(done!.steps.map((step) => step.id)).toEqual(["cloud-activity-turn-1:cmd-1"]);
+		expect(stopped!.state).toBe("stopped");
+	});
+
+	it("gives the chat the inspector's Subagents tab and reports whether it has any", async () => {
+		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, hasOlder: false, nextAfter: 0 });
+		const container = document.createElement("div");
+		const reveal = vi.fn();
+		const report = vi.fn();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }}
+			subagentContainer={container} onRevealSubagents={reveal} onSubagentsAvailableChange={report} /></QueryClientProvider>);
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].subagentPanel).toMatchObject({ container, reveal, onAvailableChange: report }));
 	});
 
 	it("explains a plan refusal in the chat only for a tool that fails with one while the chat is open", async () => {
@@ -4294,5 +5008,101 @@ describe("toSnapshot turns waiting for their agent", () => {
 		const rewoken = [...page.slice(0, 3), event(13, "worker.connected", { workerId: "w2", epoch: 4 }),
 			event(14, "chat.user_message", { text: "Next", turnId: "turn-2" })];
 		expect(pending(toSnapshot({ ...session, runtimeConnected: true }, rewoken, undefined, { partial: true }))).toEqual(["turn-2"]);
+	});
+});
+
+describe("Cloud side chats", () => {
+	const sideChat = { id: "side-1", sessionId: session.id, label: "Side chat 1", manualLabel: false, state: "draft", contextMode: "fresh", hasWork: false, createdAt: session.updatedAt, updatedAt: session.updatedAt };
+	beforeEach(() => {
+		cloudSetup.meUserId = "user-1";
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: {} });
+		cloudMocks.listSideChats.mockReset().mockResolvedValue({ sideChats: [] });
+		cloudMocks.createSideChat.mockReset().mockResolvedValue({ sideChat });
+		cloudMocks.listSideChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.sendSideChatMessage.mockReset().mockResolvedValue({ turn: { id: "turn-1", sideChatId: "side-1", clientMessageId: "btw-1", state: "queued", createdAt: session.updatedAt }, event: {} });
+		cloudMocks.chatProps.mockClear();
+		useUiStore.setState({ inspectorSessions: {} });
+	});
+	const renderSurface = (sideChats?: { available: boolean }, options: { shared?: boolean; onSideChatsChange?: (state: SideChatsState) => void } = {}) => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const container = document.createElement("div");
+		const cloudSession = { ...session, cloud: { orgId: "org-1", createdByUserId: "user-1", ...(options.shared ? { shared: true } : {}), ...(sideChats ? { sideChats } : {}) } } as WorkspaceSession;
+		return render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={cloudSession} sideChatContainer={container} onSideChatsChange={options.onSideChatsChange} /></QueryClientProvider>);
+	};
+
+	it("tells the inspector to hide its Side chat tab while this person cannot compose", async () => {
+		const reported = vi.fn();
+		// A shared session gives no role until the server names it, so its reader cannot compose yet.
+		renderSurface({ available: true }, { shared: true, onSideChatsChange: reported });
+		await waitFor(() => expect(reported).toHaveBeenCalledWith({ present: false, creating: false, unavailable: true }));
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].onAddToSideChat).toBeUndefined();
+	});
+
+	it("does not report the previous session's side chats to the next session's inspector", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const container = document.createElement("div");
+		const cloudSession = (id: string) => ({ ...session, id, cloud: { orgId: "org-1", createdByUserId: "user-1", sideChats: { available: true } } }) as WorkspaceSession;
+		const surface = (id: string, report: (state: SideChatsState) => void) =>
+			<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={cloudSession(id)} sideChatContainer={container} onSideChatsChange={report} /></QueryClientProvider>;
+		const reportA = vi.fn();
+		const view = render(surface("session-a", reportA));
+		await waitFor(() => expect(reportA).toHaveBeenCalledWith({ present: false, creating: false }));
+		let listB!: (value: { sideChats: unknown[] }) => void;
+		cloudMocks.listSideChats.mockImplementation(() => new Promise((resolve) => { listB = resolve; }));
+		const reportB = vi.fn();
+		view.rerender(surface("session-b", reportB));
+		await waitFor(() => expect(listB).toBeTypeOf("function"));
+		expect(reportB).not.toHaveBeenCalledWith(expect.objectContaining({ present: false }));
+		await act(async () => { listB({ sideChats: [{ ...sideChat, sessionId: "session-b" }] }); });
+		await waitFor(() => expect(reportB).toHaveBeenCalledWith({ present: true, creating: false }));
+		expect(reportB).not.toHaveBeenCalledWith(expect.objectContaining({ present: false }));
+	});
+
+	it("reports its side chats to the inspector for a person who can compose", async () => {
+		const reported = vi.fn();
+		renderSurface({ available: true }, { onSideChatsChange: reported });
+		await waitFor(() => expect(reported).toHaveBeenCalledWith({ present: false, creating: false }));
+		expect(reported).not.toHaveBeenCalledWith(expect.objectContaining({ unavailable: true }));
+	});
+
+	it("opens /btw as a side chat in the session's sandbox, not as a message to its agent", async () => {
+		renderSurface({ available: true });
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].onAddToSideChat).toBeTypeOf("function"));
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].skills).toEqual([expect.objectContaining({ name: "btw" })]);
+		let result: unknown;
+		await act(async () => { result = await cloudMocks.chatProps.mock.lastCall?.[0].onSend("/btw what does main.go do?", undefined, "btw-1"); });
+		expect(result).toBe(SENT_OUTSIDE_TRANSCRIPT);
+		expect(cloudMocks.createSideChat).toHaveBeenCalledWith("org-1", session.id, {}, { idempotencyKey: "btw-1" });
+		expect(cloudMocks.sendSideChatMessage).toHaveBeenCalledWith("org-1", session.id, "side-1", { text: "what does main.go do?" }, { idempotencyKey: "btw-1" });
+		expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+		expect(useUiStore.getState().inspectorSessions[sessionUiKey(session.id)]?.view).toBe("sideChat");
+	});
+
+	it("sends a /btw's files and file selections with its question", async () => {
+		renderSurface({ available: true });
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].onAddToSideChat).toBeTypeOf("function"));
+		const file = cloudAttachmentReference({ id: "9b1c2f0e-0000-4000-8000-000000000001", fileName: "log.txt" });
+		const display = `/btw why?\n\nAttached files (read these files in the workspace):\n- ${file}`;
+		const reference = captureFileReference({ path: "src/main.go", side: "file", line: 1, endLine: 1, lines: [{ kind: "context", oldNo: 1, newNo: 1, text: "package main" }] }, session.id);
+		await act(async () => { await cloudMocks.chatProps.mock.lastCall?.[0].onSend(display + formatCapturedFileReferences("", [reference]), undefined, "btw-2", undefined, [reference], display); });
+		const body = cloudMocks.sendSideChatMessage.mock.lastCall?.[3];
+		expect(body.attachmentIds).toEqual(["9b1c2f0e-0000-4000-8000-000000000001"]);
+		expect(body.displayText).toBe("why?");
+		expect(body.text).toContain("package main");
+		expect(body.content).toEqual([expect.objectContaining({ type: "file_reference" })]);
+		expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+	});
+
+	it("offers no side chats where the control plane does not, so /btw reaches the agent as typed", async () => {
+		renderSurface();
+		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].onAddToSideChat).toBeUndefined();
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].skills ?? []).not.toContainEqual(expect.objectContaining({ name: "btw" }));
+		await act(async () => { await cloudMocks.chatProps.mock.lastCall?.[0].onSend("/btw hello", undefined, "plain-1"); });
+		expect(cloudMocks.createSideChat).not.toHaveBeenCalled();
+		expect(cloudMocks.listSideChats).not.toHaveBeenCalled();
+		expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ text: "/btw hello" });
 	});
 });

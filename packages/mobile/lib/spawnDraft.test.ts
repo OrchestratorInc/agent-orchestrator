@@ -25,7 +25,7 @@ vi.mock("expo-file-system", () => {
 		get uri() { return `file://${this.path}`; }
 		get name() { return this.path.slice(this.path.lastIndexOf("/") + 1); }
 		get exists() { return store.files.has(this.path); }
-		write(content: string) {
+		writeSync(content: string) {
 			if (store.failWrite !== null && content === store.failWrite) throw new Error("disk full");
 			store.files.set(this.path, content);
 		}
@@ -38,6 +38,7 @@ vi.mock("expo-file-system", () => {
 vi.mock("./account", () => ({ loadAccount: async () => store.account ? { id: store.account, email: "a@example.com" } : null }));
 vi.mock("./hosts", () => ({ loadHosts: async () => store.hosts.map((id) => ({ id })) }));
 
+import { CloudTaskFilesUncertainError } from "./cloud/actions";
 import { CloudError } from "./cloud/errors";
 import { attachmentsKey, clearSpawnDraft, clearStartedSpawnDraft, createSpawnDraftSaver, forgetSpawnDraftFor, loadSpawnDraft, requestMatches, saveBeforeStart, saveSpawnDraft, SPAWN_DRAFT_KEEP_MS, SPAWN_DRAFT_KEY, startRefused } from "./spawnDraft";
 
@@ -230,12 +231,12 @@ describe("the New task draft", () => {
 
 	// What was picked goes into the Start: restored without it (a model
 	// override), the next Start would send another request under a new id.
-	it("keeps what was picked: project, agent, model override, level, approval, mode, agent account", async () => {
-		const selections = { projectId: "web-app", harness: "codex", model: "gpt-5", effort: "high", approvalMode: "auto", mode: "tui", accountId: "work", accountHarness: "codex" };
+	it("keeps what was picked: project, agent, model override, level, Fast mode, Ultracode, approval, mode, agent account", async () => {
+		const selections = { projectId: "web-app", harness: "codex", model: "gpt-5", effort: "high", fastMode: true, ultracode: true, approvalMode: "auto", mode: "tui", accountId: "work", accountHarness: "codex" };
 		await saveSpawnDraft({ prompt: "Ship it", attachments: [], selections });
 		expect((await loadSpawnDraft())?.selections).toEqual(selections);
 		// Anything not shaped as written is left out, not handed to the page.
-		store.items.set(SPAWN_DRAFT_KEY, JSON.stringify({ v: 1, savedAt: Date.now(), prompt: "x", attachments: [], selections: { model: 3, mode: "chat" }, request: { id: "r" } }));
+		store.items.set(SPAWN_DRAFT_KEY, JSON.stringify({ v: 1, savedAt: Date.now(), prompt: "x", attachments: [], selections: { model: 3, fastMode: "yes", ultracode: 1, mode: "chat" }, request: { id: "r" } }));
 		const odd = await loadSpawnDraft();
 		expect(odd?.selections).toEqual({ mode: "chat" });
 		expect(odd?.request).toBeUndefined();
@@ -551,6 +552,8 @@ describe("the New task draft", () => {
 		for (const status of [408, 409, 429, 500, 502]) expect(startRefused(apiError(status))).toBe(false);
 		expect(startRefused(new CloudError("unreachable", { status: 0 }))).toBe(false);
 		expect(startRefused(new Error("network request failed"))).toBe(false);
+		// A Cloud start with files that may have left a task behind (a refusal after an unanswered create, say).
+		expect(startRefused(new CloudTaskFilesUncertainError("Sign in again."))).toBe(false);
 		expect(startRefused(undefined)).toBe(false);
 	});
 });

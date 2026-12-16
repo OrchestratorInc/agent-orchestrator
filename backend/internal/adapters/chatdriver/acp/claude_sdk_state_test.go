@@ -71,7 +71,7 @@ func TestClaudeStartMessageReportsItsToolServers(t *testing.T) {
 		}
 	}
 	event := <-conv.events
-	want := []ports.ChatMCPServer{{Name: "ao", Status: "ready"}, {Name: "linear", Status: "starting"}, {Name: "claude.ai Notion", Status: "needs-auth"}, {Name: "plugin:docs:docs", Status: "failed"}}
+	want := []ports.ChatMCPServer{{Name: "ao", Status: "ready"}, {Name: "linear", Status: "starting"}, {Name: "claude.ai Notion", Status: "needs-auth", FailureReason: "signInElsewhere"}, {Name: "plugin:docs:docs", Status: "failed"}}
 	if event.Kind != ports.ChatEventMCPServers || len(event.MCPServers) != len(want) {
 		t.Fatalf("event = %+v", event)
 	}
@@ -100,5 +100,81 @@ func TestClaudeStartMessageReportsItsToolServers(t *testing.T) {
 	conv.handleNotification(claudeSDKMessageMethod, []byte(`{"sessionId":"claude-session","message":{"type":"system","subtype":"init","mcp_servers":[{"name":"claude_agent_acp","status":"connected"}]}}`))
 	if event := <-conv.events; len(event.MCPServers) != 2 || event.MCPServers[0].Status != "disabled" || event.MCPServers[1].Status != "disabled" {
 		t.Fatalf("an empty list = %+v", event)
+	}
+}
+
+func TestClaudeSignedInServerIsReported(t *testing.T) {
+	conv := &conversation{
+		log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		sessionID: "claude-session",
+		events:    make(chan ports.ChatEvent, 8),
+	}
+	conv.handleNotification(claudeSDKMessageMethod, []byte(`{"sessionId":"claude-session","message":{"type":"system","subtype":"init","mcp_servers":[{"name":"tracker","status":"needs-auth"}]}}`))
+	if event := <-conv.events; event.MCPServers[0] != (ports.ChatMCPServer{Name: "tracker", Status: "needs-auth"}) {
+		t.Fatalf("before sign-in = %+v", event)
+	}
+	for _, params := range []string{
+		`{"sessionId":"other-session","mcp_servers":[{"name":"tracker","status":"connected"}]}`,
+		`{"sessionId":"claude-session","mcp_servers":[{"name":"tracker","status":"connected"}]}`,
+	} {
+		if !conv.handleNotification(claudeMCPServersMethod, []byte(params)) {
+			t.Fatalf("%s was not handled", claudeMCPServersMethod)
+		}
+	}
+	if event := <-conv.events; len(event.MCPServers) != 1 || event.MCPServers[0] != (ports.ChatMCPServer{Name: "tracker", Status: "ready"}) {
+		t.Fatalf("after sign-in = %+v", event)
+	}
+	conv.handleNotification(claudeMCPServersMethod, []byte(`{"sessionId":"claude-session","mcp_servers":[{"name":"tracker","status":"failed","error":"token exchange failed"}]}`))
+	if event := <-conv.events; event.MCPServers[0] != (ports.ChatMCPServer{Name: "tracker", Status: "failed", Error: "token exchange failed"}) {
+		t.Fatalf("a failed sign-in = %+v", event)
+	}
+	retried := []byte(`{"sessionId":"claude-session","mcp_servers":[{"name":"tracker","status":"failed","error":"invalid_grant"}]}`)
+	conv.handleNotification(claudeMCPServersMethod, retried)
+	if event := <-conv.events; event.MCPServers[0] != (ports.ChatMCPServer{Name: "tracker", Status: "failed", Error: "invalid_grant"}) {
+		t.Fatalf("a new error = %+v", event)
+	}
+	conv.handleNotification(claudeMCPServersMethod, retried)
+	timedOut := []byte(`{"sessionId":"claude-session","mcp_servers":[{"name":"tracker","status":"needs-auth","error":"The sign-in timed out. Start again.","failureReason":"signInFailed"}]}`)
+	conv.handleNotification(claudeMCPServersMethod, timedOut)
+	if event := <-conv.events; event.MCPServers[0] != (ports.ChatMCPServer{Name: "tracker", Status: "needs-auth", Error: "The sign-in timed out. Start again.", FailureReason: "signInFailed"}) {
+		t.Fatalf("an expired sign-in = %+v", event)
+	}
+	conv.handleNotification(claudeMCPServersMethod, []byte(`{"sessionId":"claude-session","mcp_servers":[{"name":"tracker","status":"pending"}]}`))
+	if event := <-conv.events; event.MCPServers[0] != (ports.ChatMCPServer{Name: "tracker", Status: "starting"}) {
+		t.Fatalf("a new attempt = %+v", event)
+	}
+	conv.handleNotification(claudeMCPServersMethod, timedOut)
+	if event := <-conv.events; event.MCPServers[0].Error != "The sign-in timed out. Start again." {
+		t.Fatalf("a second expired sign-in = %+v", event)
+	}
+	select {
+	case extra := <-conv.events:
+		t.Fatalf("an unchanged or foreign list was reported: %+v", extra)
+	default:
+	}
+}
+
+func TestClaudePromptSuggestionBecomesChatEvent(t *testing.T) {
+	conv := &conversation{
+		log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		sessionID: "claude-session",
+		events:    make(chan ports.ChatEvent, 8),
+	}
+	for _, params := range []string{
+		`{"sessionId":"other-session","message":{"type":"prompt_suggestion","suggestion":"not ours"}}`,
+		`{"sessionId":"claude-session","message":{"type":"prompt_suggestion","suggestion":"   "}}`,
+		`{"sessionId":"claude-session","message":{"type":"prompt_suggestion","suggestion":" Run the tests \n"}}`,
+	} {
+		if !conv.handleNotification(claudeSDKMessageMethod, []byte(params)) {
+			t.Fatalf("%s was not handled", claudeSDKMessageMethod)
+		}
+	}
+	if event := <-conv.events; event.Kind != ports.ChatEventPromptSuggestion || event.Text != "Run the tests" {
+		t.Fatalf("event = %+v", event)
+	}
+	select {
+	case event := <-conv.events:
+		t.Fatalf("unexpected event %+v", event)
+	default:
 	}
 }

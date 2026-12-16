@@ -53,7 +53,7 @@ export function ConversationContentItems({
 					return (
 						<li key={key} title={item.uri || label} className={ATTACHMENT_TILE_CLASS}>
 							<span className="line-clamp-2 text-foreground">{label}</span>
-							<Icon aria-hidden="true" className="size-3.5 shrink-0" />
+							<Icon aria-hidden="true" className="size-icon-sm shrink-0" />
 						</li>
 					);
 				})}

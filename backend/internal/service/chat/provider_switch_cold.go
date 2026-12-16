@@ -38,6 +38,7 @@ type providerSwitchSource struct {
 	autoCompactWindow string
 	permissions       ports.PermissionMode
 	chatPermissions   ports.PermissionMode
+	planMode          bool
 	// recordMarker records a provider_switch timeline activity when the chat
 	// already had conversation to hand over. Switching on an untouched chat
 	// starts cleanly on the new agent without a "Switched" banner.
@@ -102,6 +103,10 @@ func (s *Service) commitProviderSwitch(
 		if source.chatPermissions != source.permissions {
 			marker.ChatPermissionMode = source.chatPermissions
 		}
+		if request.ResetContext {
+			marker.Event = "context_reset"
+			marker.Silent = false
+		}
 		detail, _ := json.Marshal(marker)
 		switchActivity := domain.ConversationActivity{
 			ID: started.ProviderBoundary.ID + ":provider-switch", Kind: domain.ActivityKindSystem,
@@ -110,8 +115,14 @@ func (s *Service) commitProviderSwitch(
 			Detail:  detail, RequestID: strings.TrimSpace(request.IdempotencyKey),
 			ProviderItemID: started.ProviderBoundary.ID + ":provider-switch",
 		}
+		if request.ResetContext {
+			switchActivity.Summary = "New session"
+		}
 		// The target's settings are saved with the switch, so the source never
 		// resumes with them, whether the target fails or the daemon dies first.
+		if request.ResetContext {
+			started.Conversation.Settings.PlanMode = source.planMode
+		}
 		if err := s.store.CommitProviderSwitch(ctx, targetRecord, *started.ProviderBoundary, started.ControllerGeneration, started.Conversation.Settings, switchActivity); err != nil {
 			return ControllerCommit{}, err
 		}
@@ -167,7 +178,7 @@ func (s *Service) coldSwitchProvider(
 		if record.IsTerminated {
 			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "terminated sessions must be restored before switching"}
 		}
-		if record.Harness == request.TargetHarness {
+		if record.Harness == request.TargetHarness && !request.ResetContext {
 			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalAlreadyActive, Detail: "target provider is already active", Cause: domain.ErrProviderAlreadyActive}
 		}
 		conversation, err := s.store.ConversationForSession(ctx, id)
@@ -182,6 +193,9 @@ func (s *Service) coldSwitchProvider(
 		}
 		// base.Permissions is the mode the source chat launches with, as the live
 		// path reads its source's launched mode, never the target's defaults.
+		if request.ResetContext && record.Harness == request.TargetHarness {
+			preserveResetSettings(&request, conversation.Settings)
+		}
 		mode := ports.NormalizePermissionMode(cmp.Or(conversation.Settings.ApprovalMode, base.Permissions, ports.PermissionModeAuto))
 		permissions, chatPermissions := s.switchPermissionsFrom(ctx, conversation.ID, record.Harness, mode, request)
 		if err := s.PreflightChat(ctx, request.TargetHarness, permissions); err != nil {
@@ -200,9 +214,12 @@ func (s *Service) coldSwitchProvider(
 		operationCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
 		defer cancel()
 		started := time.Now()
-		noteInput, err := s.handoffNoteInput(operationCtx, record, request.TargetHarness, strings.TrimSpace(request.IdempotencyKey))
-		if err != nil {
-			return err
+		var noteInput domain.HandoffNoteInput
+		if !request.ResetContext {
+			noteInput, err = s.handoffNoteInput(operationCtx, record, request.TargetHarness, strings.TrimSpace(request.IdempotencyKey), time.Time{})
+			if err != nil {
+				return err
+			}
 		}
 		// A request that is no longer the chat's latest refuses the switch before the new agent starts.
 		if noteInput.UnfinishedRequest, err = s.unfinishedRequest(operationCtx, conversation.ID, request.ResumeTurnID); err != nil {
@@ -213,7 +230,7 @@ func (s *Service) coldSwitchProvider(
 			return err
 		}
 		var handoffNote string
-		if hasPrior {
+		if hasPrior && !request.ResetContext {
 			noteInput.ChangedFiles = handoffChangedFiles(operationCtx, record.Metadata.WorkspacePath, record.Metadata.DiffBaseSHA)
 			handoffNote = domain.BuildHandoffNote(noteInput)
 		}
@@ -228,7 +245,7 @@ func (s *Service) coldSwitchProvider(
 		targetCfg.ReconnectOnly = false
 		targetCfg.ProviderSwitch = &domain.ChatProviderSwitch{
 			ConversationID: conversation.ID, SourceBranchID: activeBranch.ID,
-			SourceSequence: conversation.LatestSequence, Bootstrap: handoffNote,
+			SourceSequence: conversation.LatestSequence, Bootstrap: handoffNote, ResetContext: request.ResetContext,
 			KeepQueue: keepQueue,
 		}
 		if request.TargetHarness == domain.HarnessClaudeCode || domain.CanTurnOffAutoCompact(request.TargetHarness) {
@@ -280,6 +297,11 @@ func (s *Service) coldSwitchProvider(
 // new agent. The switch of a live chat reads the same hold through its source
 // controller; here there is none. Without a hold, queued messages are work the
 // stopped controller left, and the start settles them as before.
+//
+// Queued messages are still there only when the daemon died with the chat
+// behind the hold. An agent that exited while the daemon ran had its queue
+// failed when its controller stopped (SettleStoppedControllerTurns), so there
+// is nothing left to keep.
 func (s *Service) heldQueueMayStay(ctx context.Context, conversationID string) (bool, error) {
 	holds, ok := s.store.(queueHoldStore)
 	if !ok {
@@ -295,6 +317,13 @@ func (s *Service) heldQueueMayStay(ctx context.Context, conversationID string) (
 	held, err := holds.ConversationQueueHeld(ctx, conversationID, s.now())
 	if err != nil {
 		return false, errors.Errorf("check queue hold before provider switch: %w", err)
+	}
+	if !held {
+		// A failed latest turn holds the queue too, with no stored hold when an
+		// automation wrote its prompt (#9794).
+		if held, err = queueHeldByFailedTurn(ctx, s.store, conversationID); err != nil {
+			return false, errors.Errorf("check failed turn before provider switch: %w", err)
+		}
 	}
 	return held, nil
 }

@@ -25,6 +25,7 @@ type devicePlatformDTO struct {
 	Platform  string `json:"platform"`
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`
+	Phones    bool   `json:"phones,omitempty"`
 }
 
 type deviceSummaryDTO struct {
@@ -33,6 +34,12 @@ type deviceSummaryDTO struct {
 	Platform string `json:"platform"`
 	Version  string `json:"version,omitempty"`
 	Booted   bool   `json:"booted"`
+	// Physical is a phone connected to this machine, not a simulator or
+	// emulator.
+	Physical bool `json:"physical,omitempty"`
+	// Problem is why a connected phone cannot be used right now
+	// (unauthorized, offline, disconnected).
+	Problem string `json:"problem,omitempty"`
 }
 
 type deviceLeaseDTO struct {
@@ -59,22 +66,38 @@ type deviceStatusDTO struct {
 }
 
 type sessionDeviceDTO struct {
-	Lease *deviceLeaseDTO `json:"lease"`
+	Lease  *deviceLeaseDTO  `json:"lease"`
+	Leases []deviceLeaseDTO `json:"leases,omitempty"`
 }
 
 func newDeviceCommand(ctx *commandContext) *cobra.Command {
 	var jsonOutput bool
 	cmd := &cobra.Command{
 		Use:   "device",
-		Short: "Open and drive an iOS Simulator or Android Emulator for this AO session",
-		Long: "Open an iOS Simulator or Android Emulator for the current AO session. The user\n" +
-			"watches and taps it in the desktop Device tab and on the AO phone app.\n\n" +
+		Short: "Open and drive an iOS Simulator or Android Emulator for this Orchestrator session",
+		Long: "Open an iOS Simulator or Android Emulator for the current Orchestrator session. The user\n" +
+			"watches and taps it in the desktop Device tab and on the Orchestrator phone app.\n\n" +
 			"Build the app with the project's own tools, then install it with `ao device install`\n" +
 			"(or let `expo run:ios` / `react-native run-android` install it), and drive it with the\n" +
-			"agent-device command that `ao device open` prints.",
+			"agent-device command that `ao device open` prints.\n\n" +
+			"A session can hold one iOS and one Android device at once: `ao device open --platform\n" +
+			"android` adds an emulator beside a simulator. With both open, name the one you mean\n" +
+			"with --platform on install, launch and close.",
 		Args: noArgs,
 	}
-	cmd.PersistentFlags().BoolVar(&jsonOutput, "json", false, "print the structured response as JSON")
+	var platform string
+	ctx.bindJSON(cmd, &jsonOutput)
+	cmd.PersistentFlags().StringVar(&platform, "platform", "", "ios or android: which of this session's devices (open: default picked from the project and this machine)")
+	// withPlatform adds --platform to a request body, refusing any other value.
+	withPlatform := func(body map[string]any) (map[string]any, error) {
+		if platform != "" && platform != "ios" && platform != "android" {
+			return nil, usageError{errors.New("--platform must be ios or android")}
+		}
+		if platform != "" {
+			body["platform"] = platform
+		}
+		return body, nil
+	}
 
 	cmd.AddCommand(&cobra.Command{
 		Use:   "setup",
@@ -109,21 +132,19 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 		},
 	})
 
-	var platform, deviceID string
+	var deviceID string
 	open := &cobra.Command{
 		Use:   "open",
 		Short: "Pick, boot and lease a device to this session, and print how to drive it",
-		Long: "Pick, boot and lease a simulator or emulator to this session. Without flags AO\n" +
-			"picks the platform from the project and this machine. Reopening returns the\n" +
-			"session's existing device.",
+		Long: "Pick, boot and lease a simulator or emulator to this session. Without flags\n" +
+			"Orchestrator picks the platform from the project and this machine. Reopening returns the\n" +
+			"session's existing device of that platform; opening the other platform adds a\n" +
+			"second device, so the session holds one of each.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if platform != "" && platform != "ios" && platform != "android" {
-				return usageError{errors.New("--platform must be ios or android")}
-			}
-			body := map[string]string{}
-			if platform != "" {
-				body["platform"] = platform
+			body, err := withPlatform(map[string]any{})
+			if err != nil {
+				return err
 			}
 			if deviceID != "" {
 				body["deviceId"] = deviceID
@@ -135,8 +156,7 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 			return writeDeviceLease(cmd.OutOrStdout(), out, jsonOutput, true)
 		},
 	}
-	open.Flags().StringVar(&platform, "platform", "", "ios or android (default: picked from the project and this machine)")
-	open.Flags().StringVar(&deviceID, "device", "", "simulator UDID, emulator serial, or device name")
+	open.Flags().StringVar(&deviceID, "device", "", "simulator UDID, emulator or connected phone serial, or device name")
 	cmd.AddCommand(open)
 
 	cmd.AddCommand(&cobra.Command{
@@ -148,8 +168,12 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 			if err != nil {
 				return usageError{err}
 			}
+			body, err := withPlatform(map[string]any{"path": path})
+			if err != nil {
+				return err
+			}
 			var out sessionDeviceDTO
-			if err := ctx.sessionDeviceCall(cmd.Context(), "install", map[string]string{"path": path}, &out); err != nil {
+			if err := ctx.sessionDeviceCall(cmd.Context(), "install", body, &out); err != nil {
 				return err
 			}
 			if jsonOutput {
@@ -165,14 +189,18 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 		Short: "Launch an installed app by bundle id (iOS) or package name (Android)",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			body, err := withPlatform(map[string]any{"appId": args[0]})
+			if err != nil {
+				return err
+			}
 			var out sessionDeviceDTO
-			if err := ctx.sessionDeviceCall(cmd.Context(), "launch", map[string]string{"appId": args[0]}, &out); err != nil {
+			if err := ctx.sessionDeviceCall(cmd.Context(), "launch", body, &out); err != nil {
 				return err
 			}
 			if jsonOutput {
 				return writeJSON(cmd.OutOrStdout(), out)
 			}
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Launched %s on %s\n", args[0], deviceName(out))
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Launched %s on %s\n", args[0], deviceName(out))
 			return err
 		},
 	})
@@ -180,22 +208,35 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 	var shutdown bool
 	closeCmd := &cobra.Command{
 		Use:   "close",
-		Short: "Release this session's device",
+		Short: "Release this session's device (with --platform, its device of that platform)",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			body, err := withPlatform(map[string]any{"shutdown": shutdown})
+			if err != nil {
+				return err
+			}
 			// Say so rather than claim a release when there was nothing to release.
 			var held sessionDeviceDTO
-			if err := ctx.sessionDeviceGet(cmd.Context(), &held); err == nil && held.Lease == nil {
+			if err := ctx.sessionDeviceGet(cmd.Context(), platform, &held); err == nil && held.Lease == nil {
+				if platform != "" && !jsonOutput {
+					// The session may still hold its device of the other platform.
+					_, err := fmt.Fprintf(cmd.OutOrStdout(), "This session has no %s device.\n", map[string]string{"ios": "iOS", "android": "Android"}[platform])
+					return err
+				}
 				return writeDeviceLease(cmd.OutOrStdout(), held, jsonOutput, false)
 			}
 			var out sessionDeviceDTO
-			if err := ctx.sessionDeviceCall(cmd.Context(), "close", map[string]bool{"shutdown": shutdown}, &out); err != nil {
+			if err := ctx.sessionDeviceCall(cmd.Context(), "close", body, &out); err != nil {
 				return err
 			}
 			if jsonOutput {
 				return writeJSON(cmd.OutOrStdout(), out)
 			}
-			_, err := fmt.Fprintln(cmd.OutOrStdout(), "Released this session's device")
+			released := "Released this session's device"
+			if held.Lease != nil {
+				released = "Released " + held.Lease.Device.Name
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), released)
 			return err
 		},
 	}
@@ -218,8 +259,9 @@ func (c *commandContext) sessionDeviceCall(ctx context.Context, action string, b
 	return c.doJSONPathWithHeadersAndTimeout(ctx, http.MethodPost, path, body, out, headers, deviceCallTimeout)
 }
 
-// sessionDeviceGet reads this session's lease (null when it holds no device).
-func (c *commandContext) sessionDeviceGet(ctx context.Context, out *sessionDeviceDTO) error {
+// sessionDeviceGet reads this session's lease of platform (its only one, or
+// the most recently opened, when empty; null when it holds none).
+func (c *commandContext) sessionDeviceGet(ctx context.Context, platform string, out *sessionDeviceDTO) error {
 	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
 	if sessionID == "" {
 		return usageError{errors.New("ao device must run inside an AO session (AO_SESSION_ID is not set)")}
@@ -229,6 +271,9 @@ func (c *commandContext) sessionDeviceGet(ctx context.Context, out *sessionDevic
 		headers[browserCapabilityHeader] = capability
 	}
 	path := "/api/v1/sessions/" + url.PathEscape(sessionID) + "/device"
+	if platform != "" {
+		path += "?platform=" + url.QueryEscape(platform)
+	}
 	return c.doJSONPathWithHeadersAndTimeout(ctx, http.MethodGet, path, nil, out, headers, commandTimeout)
 }
 
@@ -254,6 +299,12 @@ func writeDeviceLease(w io.Writer, out sessionDeviceDTO, jsonOutput, howTo bool)
 	}
 	if _, err := fmt.Fprintf(w, "Opened %s%s via %s: %s.\nThe user is watching it in the Device tab.\n", l.Device.Name, version, l.Provider, l.Reason); err != nil {
 		return err
+	}
+	if l.Device.Physical {
+		// Not a throwaway emulator: the user's own phone, with their apps and data.
+		if _, err := fmt.Fprintln(w, "This is the user's own phone, connected to this machine. Install and test your app on it, but do not uninstall other apps, clear their data, or change its settings."); err != nil {
+			return err
+		}
 	}
 	// Builds must aim at this device: other sessions' devices may be running.
 	aim := "--device " + l.Device.ID + " or -destination id=" + l.Device.ID
@@ -300,7 +351,10 @@ func writeDeviceStatus(w io.Writer, s deviceStatusDTO, jsonOutput bool) error {
 	}
 	for _, p := range s.Platforms {
 		line := "available"
-		if !p.Available {
+		switch {
+		case !p.Available && p.Phones:
+			line = "connected phones only (open one with --device <serial>): " + p.Reason
+		case !p.Available:
 			line = "unavailable: " + p.Reason
 		}
 		if _, err := fmt.Fprintf(w, "  %-8s %s\n", p.Platform, line); err != nil {
@@ -323,7 +377,10 @@ func writeDeviceStatus(w io.Writer, s deviceStatusDTO, jsonOutput bool) error {
 	}
 	for _, d := range s.Devices {
 		state := "off"
-		if d.Booted {
+		switch {
+		case d.Problem != "":
+			state = d.Problem
+		case d.Booted:
 			state = "booted"
 		}
 		l, ok := held[d.ID]

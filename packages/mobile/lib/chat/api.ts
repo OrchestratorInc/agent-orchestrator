@@ -1,5 +1,5 @@
 import { fetch as expoFetch } from "expo/fetch";
-import { ApiError, ATTACHMENT_REQUEST_TIMEOUT_MS, apiRequest, type RequestLaneOptions } from "../api";
+import { ApiError, ATTACHMENT_REQUEST_TIMEOUT_MS, apiRequest, type RequestLaneOptions, SESSION_SWITCH_TIMEOUT_MS } from "../api";
 import { authHeaders, httpBase, type ServerConfig } from "../config";
 import { resolveDefaultChoices } from "./turnSettingsModel";
 import type {
@@ -44,6 +44,12 @@ export type SessionInterfaceTransition = {
 	/** Set when the transition moves the session to another subscription account. */
 	sourceAccountId?: string;
 	targetAccountId?: string;
+	/** Set (by Cloud) when the transition switches the session's agent; absent on a switch of interface only. */
+	sourceHarness?: string;
+	targetHarness?: string;
+	sourceModel?: string;
+	targetModel?: string;
+	targetReasoningEffort?: string;
 	phase:
 		| "requested"
 		| "preflighting"
@@ -89,7 +95,7 @@ export async function startSessionInterfaceTransition(
 	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/interface-transition`, {
 		method: "POST",
 		body: JSON.stringify({ targetMode, policy }),
-	});
+	}, SESSION_SWITCH_TIMEOUT_MS);
 	const body = (await res.json()) as { transition: SessionInterfaceTransition };
 	return body.transition;
 }
@@ -185,8 +191,13 @@ export async function sendConversationMessage(
 	return (await res.json()) as SendMessageResult;
 }
 
-/** Which agent the next message switches to, and on which model. */
-export type ProviderSwitchInput = { targetHarness: string; model?: string };
+/**
+ * Which agent the next message switches to, and on which model. `resumeTurnId`
+ * names the usage-limited turn a Resume hands over: the daemon puts that request
+ * in the switch's handoff note, which leaves a failed turn out otherwise.
+ */
+// `ultracode` stays on the phone: whether the switch asked for Ultracode, for a retry's completion.
+export type ProviderSwitchInput = { targetHarness: string; model?: string; fastMode?: boolean; permissionMode?: ApprovalMode; resumeTurnId?: string; ultracode?: boolean };
 
 /**
  * Switch the chat's agent and send the message to the new one, in one request
@@ -206,6 +217,9 @@ export async function switchProviderAndSend(
 		body: JSON.stringify({
 			targetHarness: providerSwitch.targetHarness,
 			...(providerSwitch.model ? { model: providerSwitch.model } : {}),
+			...(providerSwitch.fastMode ? { fastMode: true } : {}),
+			...(providerSwitch.permissionMode ? { permissionMode: providerSwitch.permissionMode } : {}),
+			...(providerSwitch.resumeTurnId ? { resumeTurnId: providerSwitch.resumeTurnId } : {}),
 			idempotencyKey: message.clientMessageId,
 			message,
 		}),
@@ -239,6 +253,27 @@ export async function recoverSentConversationMessage(cfg: ServerConfig, sessionI
 	});
 	const result = (await res.json()) as { outcome: "sent" | "steered" };
 	if (result.outcome !== "sent") throw new Error("Could not confirm this message was delivered. Check history, then discard and reattach the files before sending again.");
+}
+
+/**
+ * What the machine holds under a send's id: "received" (as a message or a
+ * steer), "missing" when it never arrived, so sending it again cannot deliver
+ * it twice, and "unknown" when the machine cannot say (an older one answers
+ * every miss as uncertain). Never sends anything.
+ */
+export async function conversationMessageStatus(cfg: ServerConfig, sessionId: string, clientMessageId: string): Promise<"received" | "missing" | "unknown"> {
+	try {
+		await apiRequest(cfg, conversationPath(sessionId, "/steer-or-send"), {
+			method: "POST",
+			body: JSON.stringify({ clientMessageId, recoverOnly: true }),
+		});
+		return "received";
+	} catch (cause) {
+		if (!(cause instanceof ApiError)) throw cause;
+		if (cause.code === "CHAT_MESSAGE_NOT_RECEIVED") return "missing";
+		if (cause.code === "CHAT_STEER_UNCERTAIN") return "unknown";
+		throw cause;
+	}
 }
 
 export async function steerConversation(cfg: ServerConfig, sessionId: string, text: string, clientMessageId: string) {
@@ -492,6 +527,9 @@ const STREAM_YIELD_EVERY = 256;
 
 const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
+/** Asks the daemon to gzip the event stream. The native HTTP stack decodes it; older daemons ignore it. */
+const EVENT_STREAM_COMPRESSION_HEADER = "X-AO-Event-Stream-Compression";
+
 export async function streamGlobalConversationEvents(
 	cfg: ServerConfig,
 	after: number,
@@ -501,7 +539,7 @@ export async function streamGlobalConversationEvents(
 	options?: ConversationStreamOptions,
 ): Promise<number> {
 	const res = await expoFetch(`${httpBase(cfg)}${API}/events?after=${Math.max(0, after)}`, {
-		headers: { ...authHeaders(cfg), Accept: "text/event-stream" },
+		headers: { ...authHeaders(cfg), Accept: "text/event-stream", [EVENT_STREAM_COMPRESSION_HEADER]: "1" },
 		signal,
 	});
 	if (!res.ok) throw await streamError(res);
@@ -605,6 +643,13 @@ function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 			model: wire.settings?.model || undefined,
 			reasoningEffort: wire.settings?.reasoningEffort || undefined,
 			approvalMode: (wire.settings?.approvalMode as ApprovalMode | undefined) || undefined,
+			// Fast mode, where the model has one: dropped here, it always read Off,
+			// and the bolt fell back to Off once its save went unconfirmed.
+			fastMode: wire.settings?.fastMode === true || undefined,
+			// Not shown on the phone, but carried into every save: the daemon
+			// replaces the whole set, and leaving these out cleared them.
+			planMode: wire.settings?.planMode === true || undefined,
+			autoCompactWindow: wire.settings?.autoCompactWindow || undefined,
 		},
 		turns: (wire.turns ?? []).map(toTurn),
 		items: [...messages, ...activities].sort((a, b) => a.sequence - b.sequence),

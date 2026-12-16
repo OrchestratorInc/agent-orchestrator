@@ -25,6 +25,7 @@ export const UI_SURFACES = [
 	"inspector_side_chat",
 	"inspector_subagents",
 	"inspector_background_tasks",
+	"inspector_pull_requests",
 	"cmdk",
 	"notifications_panel",
 	"archive_modal",
@@ -42,6 +43,7 @@ export const UI_SURFACES = [
 	"settings_browser",
 	"settings_computer_use",
 	"settings_coder",
+	"settings_compute",
 	"settings_remote_hosts",
 	"settings_mobile",
 	"settings_shortcuts",
@@ -91,6 +93,8 @@ export function settingsSurface(section: string): UiSurface {
 			return "settings_computer_use";
 		case "coder":
 			return "settings_coder";
+		case "compute":
+			return "settings_compute";
 		case "remoteHosts":
 			return "settings_remote_hosts";
 		case "mobile":

@@ -17,31 +17,33 @@
 .shortcut-empty p { font-size: var(--font-size-md); font-weight: 500; }
 .shortcut-empty > span { max-width: 40ch; font-size: var(--font-size-base); line-height: 20px; }
 
-/* Match Harness: the page supplies the height; only the list scrolls. */
-.settings-thin-scrollbar:has([data-shortcuts-layout]) {
+/* Match Harness: the page supplies the height; only the list scrolls.
+   Ancestors carry [data-shortcuts-layout-ancestor] from KeyboardShortcutsContent
+   instead of `:has()`, avoiding global `div:has(...)` invalidations across the app. */
+.settings-thin-scrollbar[data-shortcuts-layout-ancestor] {
 	display: flex;
 	flex-direction: column;
 	overflow: hidden;
 }
 
-.settings-dialog-body:has([data-shortcuts-layout]),
-.settings-dialog-body > div:has([data-shortcuts-layout]),
+.settings-dialog-body[data-shortcuts-layout-ancestor],
+.settings-dialog-body > div[data-shortcuts-layout-ancestor],
 .shortcuts-settings[data-shortcuts-layout],
 .shortcuts-settings[data-shortcuts-layout] > [data-section="keyboard-shortcuts"],
-.shortcuts-settings[data-shortcuts-layout] [data-section="keyboard-shortcuts"] div:has([data-shortcuts-list]) {
+.shortcuts-settings[data-shortcuts-layout] [data-section="keyboard-shortcuts"] div[data-shortcuts-layout-ancestor] {
 	min-width: 0;
 	min-height: 0;
 	flex: 1;
 }
 
-.settings-dialog-body > div:has([data-shortcuts-layout]),
+.settings-dialog-body > div[data-shortcuts-layout-ancestor],
 .shortcuts-settings[data-shortcuts-layout],
 .shortcuts-settings[data-shortcuts-layout] [data-section="keyboard-shortcuts"],
-.shortcuts-settings[data-shortcuts-layout] [data-section="keyboard-shortcuts"] div:has([data-shortcuts-list]) {
+.shortcuts-settings[data-shortcuts-layout] [data-section="keyboard-shortcuts"] div[data-shortcuts-layout-ancestor] {
 	max-width: 100%;
 }
 
-.settings-dialog-body:has([data-shortcuts-layout]) {
+.settings-dialog-body[data-shortcuts-layout-ancestor] {
 	padding-bottom: 18px;
 }
 
