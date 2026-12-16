@@ -2094,6 +2094,24 @@ describe("CloudSessionChatSurface", () => {
 		await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-agent-models", cloudSetup.baseUrl, "user-1", "org-1", "agy"] }));
 	});
 
+	it("shows the models an AGY plan lacks, and names the default once the account lacks the picked one", async () => {
+		const hydrogen = { id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true };
+		const neon = { id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", default: false, description: "Needs Google AI Pro or Ultra" };
+		cloudMocks.listChatModels.mockResolvedValue({ accountListed: true, model: neon.id, models: [hydrogen] });
+		cloudMocks.listUserAgentModels.mockResolvedValue({ source: "worker", models: [hydrogen], unavailableModels: [neon] });
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<CloudSessionChatSurface session={{ ...session, provider: "agy", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		await waitFor(() => expect(props().models).toEqual([
+			expect.objectContaining({ id: hydrogen.id, default: true }),
+			{ id: neon.id, displayName: neon.displayName, default: false, unavailableReason: "Needs Google AI Pro or Ultra" },
+		]));
+		expect(props().snapshot.settings.model).toBeUndefined();
+	});
+
 	it("keeps a saved AGY account model on a release fallback only when the account catalog lists it", async () => {
 		const key = `cloud-chat-settings:org-1:${session.id}:agy`;
 		const hydrogen = { id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true };

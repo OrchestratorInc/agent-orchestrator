@@ -190,7 +190,7 @@ export function ReviewerPicker({
 			{/* As in the chat model menu: the reason sits under the name. */}
 			{row.unavailableReason ? (
 				<span className="min-w-0">
-					<span className="block truncate">{row.label}</span>
+					<span className="block truncate text-muted-foreground">{row.label}</span>
 					<span className="block whitespace-normal text-caption text-muted-foreground">{row.unavailableReason}</span>
 				</span>
 			) : <span className="min-w-0 truncate">{row.label}</span>}
