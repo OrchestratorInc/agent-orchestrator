@@ -255,6 +255,13 @@ describe("useOrchestratorReplyState", () => {
 		await waitFor(() => expect(hook.result.current).toBe("unread"));
 	});
 
+	it("lights up when worker traffic leaves a reply that asks before its closing line", async () => {
+		fetchRecentConversation.mockResolvedValue(workerTurn("Found the cause. Should I open a PR? Nothing is pushed yet."));
+		const hook = afterYourReply();
+		hook.rerender({ orchestrator: orchestrator("idle", "2026-11-08T10:05:30Z"), viewing: false, projectId: "project-a" });
+		await waitFor(() => expect(hook.result.current).toBe("unread"));
+	});
+
 	it("lights up when the turn that just ended is not recorded yet", async () => {
 		const quiet = workerTurn("Noted.");
 		fetchRecentConversation.mockResolvedValue({ ...quiet, turns: [...quiet.turns, { id: "t2", state: "running", requestedAt: "2026-11-08T10:05:40Z" }] });
