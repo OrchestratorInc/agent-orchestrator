@@ -62,14 +62,15 @@ function set(key: string, entry: PRMergeEntry | undefined) {
  * merged or failed. A second call while one runs joins the first. The returned
  * promise settles as the merge does, rejecting with its error.
  */
-export function trackPRMerge(key: string, merge: () => Promise<void>): Promise<void> {
+export function trackPRMerge(key: string, merge: () => Promise<void | { queued: boolean }>): Promise<void> {
 	const running = inFlight.get(key);
 	if (running) return running;
 	set(key, { status: "merging" });
 	const run = (async () => {
 		try {
-			await merge();
-			set(key, { status: "merged", at: Date.now() });
+			const outcome = await merge();
+			// Joined the merge queue: the PR isn't merged yet, and its page shows its place.
+			set(key, outcome && outcome.queued ? undefined : { status: "merged", at: Date.now() });
 		} catch (error) {
 			set(key, { status: "failed", error, at: Date.now() });
 			throw error;

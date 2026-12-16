@@ -23,6 +23,11 @@ describe("trackPRMerge", () => {
 		expect(prMergeEntry(KEY)).toMatchObject({ status: "merged" });
 	});
 
+	it("lets a PR that joined the merge queue go rather than calling it merged", async () => {
+		await trackPRMerge(KEY, async () => ({ queued: true }));
+		expect(prMergeEntry(KEY)).toBeUndefined();
+	});
+
 	it("keeps a failure, with its error, for a page opened after the call failed", async () => {
 		const error = new Error("head changed");
 		await expect(trackPRMerge(KEY, () => Promise.reject(error))).rejects.toBe(error);
