@@ -65,3 +65,6 @@ UPDATE app_settings SET notifications_revamp = ?, updated_at = ? WHERE id = 1;
 UPDATE app_settings
 SET orchestrator_needs_you_notifications = ?, orchestrator_routine_notifications = ?, updated_at = ?
 WHERE id = 1;
+
+-- name: SetLimitAgentFallback :exec
+UPDATE app_settings SET limit_agent_fallback = ?, updated_at = ? WHERE id = 1;

@@ -73,6 +73,7 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Patch("/settings/session-retention", c.setSessionRetention)
 	r.Patch("/settings/account-handoff", c.setAccountHandoff)
 	r.Patch("/settings/archive-on-merge", c.setArchiveOnMerge)
+	r.Patch("/settings/limit-agent-fallback", c.setLimitAgentFallback)
 	r.Patch("/settings/harness-defaults/{agent}", c.setHarnessDefault)
 	r.Put("/settings/standalone-default", c.setStandaloneDefault)
 }
@@ -501,6 +502,34 @@ func (c *SettingsController) setArchiveOnMerge(w http.ResponseWriter, r *http.Re
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
 }
 
+// LimitAgentFallbackSettings sets the agent a usage-limited Chat session switches to.
+type LimitAgentFallbackSettings interface {
+	SetLimitAgentFallback(ctx context.Context, harness domain.AgentHarness) (settingssvc.Snapshot, error)
+}
+
+func (c *SettingsController) setLimitAgentFallback(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(LimitAgentFallbackSettings)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/limit-agent-fallback")
+		return
+	}
+	var req UpdateLimitAgentFallbackRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if req.Agent == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"LIMIT_AGENT_FALLBACK_INVALID", "agent must be an agent id or an empty string", nil)
+		return
+	}
+	snapshot, err := svc.SetLimitAgentFallback(r.Context(), domain.AgentHarness(*req.Agent))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
 func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsResponse {
 	// Reported so the client can warn that choosing chat narrows which agents are
 	// available, instead of letting the user discover it at spawn time.
@@ -534,6 +563,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		CloudEnabled:         offering.CloudEnabled(),
 		AccountHandoff:       snapshot.AccountHandoff,
 		ArchiveOnMerge:       snapshot.ArchiveOnMerge,
+		LimitAgentFallback:   string(snapshot.LimitAgentFallback),
 		CloudControlPlaneURL: offering.CloudControlPlaneURL,
 		TrackerIntakeEnabled: offering.TrackerIntakeEnabled,
 	}

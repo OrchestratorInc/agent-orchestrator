@@ -32,7 +32,8 @@ import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machi
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
 import { OrchestratorModeRow } from "./OrchestratorModeRow";
-import { useSettings, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
+import { useSettings, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateLimitAgentFallback, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
+import { agentLabel } from "../../lib/agent-options";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
 import { OpenTargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
@@ -234,6 +235,38 @@ function SessionRetentionRow() {
 				value={String(days)}
 				options={options}
 				onChange={(next) => update(Number(next))}
+				disabled={isLoading || saving}
+			/>
+		</SettingsRow>
+	);
+}
+
+/**
+ * The agent a Chat session switches to when its agent hits a usage limit and no
+ * other signed-in account has room. Hidden on a daemon that predates the setting.
+ */
+function LimitAgentFallbackRow() {
+	const { t } = useTranslation();
+	const { settings, isLoading } = useSettings();
+	const { update, saving, error } = useUpdateLimitAgentFallback();
+	const current = settings?.limitAgentFallback;
+	if (current === undefined) return null;
+	const agents = settings?.chatHarnesses ?? [];
+	const choices = current && !agents.includes(current) ? [...agents, current] : agents;
+	const options: SettingsOption<string>[] = [
+		{ value: "", label: t("settings.limitAgentFallback.off") },
+		...choices.map((agent) => ({ value: agent, label: agentLabel(agent) })),
+	];
+	return (
+		<SettingsRow
+			label={t("settings.limitAgentFallback.label")}
+			description={error ? <span role="alert" className="text-error">{error}</span> : t("settings.limitAgentFallback.description")}
+		>
+			<SettingsOptionMenu
+				aria-label={t("settings.limitAgentFallback.label")}
+				value={current}
+				options={options}
+				onChange={update}
 				disabled={isLoading || saving}
 			/>
 		</SettingsRow>
@@ -561,6 +594,7 @@ export function GeneralSettingsSection({
 				<VersionRefreshRow />
 				<SkillSharingRow />
 				<ArchiveOnMergeRow />
+				<LimitAgentFallbackRow />
 				<SessionRetentionRow />
 				<TerminalShellRows />
 				<SettingsRow label={t("settings.terminalCopyOnSelect")}>
