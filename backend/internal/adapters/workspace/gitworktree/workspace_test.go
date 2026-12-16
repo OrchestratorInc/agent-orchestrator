@@ -1343,7 +1343,7 @@ func TestSubmodulesDirtyDetectsContentAndCommitChanges(t *testing.T) {
 					switch {
 					case strings.Contains(joined, "status --porcelain"):
 						return []byte(tt.status), nil
-					case strings.Contains(joined, "rev-list --all --not --remotes"):
+					case strings.Contains(joined, "rev-list --all --reflog --not --remotes"):
 						return []byte(tt.unpushed), nil
 					case strings.Contains(joined, "for-each-ref refs/stash"):
 						return []byte(tt.stash), nil

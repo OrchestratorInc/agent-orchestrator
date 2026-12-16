@@ -1078,9 +1078,12 @@ func (w *Workspace) submodulesDirty(ctx context.Context, movedPath string, submo
 		}
 
 		// Pruning deletes .git/worktrees/<id>/modules/<name> along with the
-		// submodule's object store, local branches, and stashes. Refuse when
-		// any commit is not reachable from a remote or when a stash exists.
-		unpushed, err := w.run(ctx, w.binary, "--git-dir", sm.gitdir, "--work-tree", worktree, "rev-list", "--all", "--not", "--remotes")
+		// submodule's object store, local branches, reflogs, and stashes.
+		// Refuse when any commit is not reachable from a remote (including
+		// reflog-only commits left on a detached HEAD) or when a stash exists.
+		// A gitlink fetched directly by SHA and absent from every remote
+		// tracking branch is also refused; failing safe is fine.
+		unpushed, err := w.run(ctx, w.binary, "--git-dir", sm.gitdir, "--work-tree", worktree, "rev-list", "--all", "--reflog", "--not", "--remotes")
 		if err != nil {
 			return false, false
 		}
