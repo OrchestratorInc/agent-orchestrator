@@ -30,7 +30,7 @@ func (m *Manager) ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAg
 		return ErrInterfaceTransitionInProgress
 	}
 	if m.chat == nil {
-		return ports.ErrChatUnsupported
+		return errors.WithStack(ports.ErrChatUnsupported)
 	}
 	if m.chat.HasLiveChatController(rec.ID) {
 		return nil
@@ -43,7 +43,11 @@ func (m *Manager) ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAg
 	if m.isBotSession(rec) {
 		return m.reconnectBot(ctx, "awake reconnect", rec, &target)
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	if rec.BorrowsWorkspace() {
+		_, err := m.resumeSubagent(ctx, "awake reconnect", rec, false, true, "", target)
+		return err
+	}
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
 	}

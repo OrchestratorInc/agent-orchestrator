@@ -7,7 +7,11 @@ import type { HostSnapshot } from "./otherHosts";
 const fixtures = vi.hoisted(() => {
 	const push = vi.fn(), navigate = vi.fn();
 	return {
+		scrollToOffset: vi.fn(),
 		platform: "ios",
+		back: new Set<() => boolean>(),
+		focused: true,
+		keyboardUp: false,
 		headerHeight: 155,
 		navigation: { setOptions: vi.fn() },
 		hostStates: [] as HostSnapshot[],
@@ -26,6 +30,7 @@ const fixtures = vi.hoisted(() => {
 		cloudSessionsError: null as string | null,
 		cloud: null as null | { hostId: string; name: string; appearance: { symbol: string }; connection: "open"; projects: []; sessions: []; orchestrators: [] },
 		notificationsUnread: 0,
+		stripOrderLoaded: true,
 		sharedEntries: [] as unknown[],
 		theme: new Proxy({}, { get: (_, key) => `#${String(key)}` }),
 	};
@@ -38,7 +43,7 @@ vi.mock("expo-router", async () => {
 		useRouter: () => fixtures.router,
 		useNavigation: () => fixtures.navigation,
 		// Focused for the whole of a test: the effect runs once, as on mount.
-		useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(effect, [effect]),
+		useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(() => fixtures.focused ? effect() : undefined, [effect, fixtures.focused]),
 		Stack: {
 			SearchBar: host("StackSearchBar"),
 			Toolbar: Object.assign(host("StackToolbar"), {
@@ -52,8 +57,9 @@ vi.mock("expo-router", async () => {
 });
 vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => fixtures.headerHeight }));
 vi.mock("react-native", () => ({
-	ActivityIndicator: "ActivityIndicator", FlatList: "FlatList", ScrollView: "ScrollView", View: "View", Text: "Text", Pressable: "Pressable", Platform: { get OS() { return fixtures.platform; } },
-	Keyboard: { dismiss: vi.fn() }, StyleSheet: { create: (styles: object) => styles },
+	ActivityIndicator: "ActivityIndicator", FlatList: "FlatList", ScrollView: "ScrollView", View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", Platform: { get OS() { return fixtures.platform; } },
+	Keyboard: { dismiss: vi.fn(), isVisible: () => fixtures.keyboardUp }, StyleSheet: { create: (styles: object) => styles },
+	BackHandler: { addEventListener: (_event: string, handler: () => boolean) => { fixtures.back.add(handler); return { remove: () => fixtures.back.delete(handler) }; } },
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 // The board's expired-session banner is under test in AccountExpiredBanner.test.tsx.
@@ -94,6 +100,7 @@ vi.mock("./store", () => ({ useApp: () => ({
 }) }));
 vi.mock("./FreshnessLine", () => ({ FreshnessLine: "FreshnessLine" }));
 vi.mock("./orchestrator-strip", () => ({ OrchestratorStrip: "OrchestratorStrip" }));
+vi.mock("./stripOrder", () => ({ useStripOrderLoaded: () => fixtures.stripOrderLoaded }));
 vi.mock("./useOrchestratorLauncher", () => ({ useOrchestratorLauncher: () => ({ busyProjects: new Set(), openOrchestrator: vi.fn(), openSession: vi.fn() }) }));
 vi.mock("./useMachineFreshness", () => ({ useMachineFreshness: () => new Map() }));
 vi.mock("./useBoardFailure", () => ({ useBoardFailure: () => ({ icon: "wifi-off", title: "Can't connect", hint: "Try again" }), useBoardFailureKind: () => "unreachable" }));
@@ -112,8 +119,10 @@ vi.mock("./ui", async () => {
 });
 vi.mock("./worker-board-list", async () => {
 	const React = await import("react");
-	return { WorkerBoardList: ({ ListHeaderComponent, ListEmptyComponent, ...props }: { ListHeaderComponent: React.ReactNode; ListEmptyComponent: React.ReactNode; sessions: unknown[] }) =>
-		React.createElement("WorkerBoardList", props, ListHeaderComponent, props.sessions.length === 0 ? ListEmptyComponent : null) };
+	return { WorkerBoardList: ({ ListHeaderComponent, ListEmptyComponent, ...props }: { ListHeaderComponent: React.ReactNode; ListEmptyComponent: React.ReactNode; sessions: unknown[]; listRef?: { current: unknown } }) => {
+		if (props.listRef) props.listRef.current = { scrollToOffset: fixtures.scrollToOffset };
+		return React.createElement("WorkerBoardList", props, ListHeaderComponent, props.sessions.length === 0 ? ListEmptyComponent : null);
+	} };
 });
 // The real one draws nothing on iOS; this stands in for Android's FAB on both.
 vi.mock("./workers-idle-state", () => ({ WorkersIdleState: "WorkersIdleState" }));
@@ -134,6 +143,7 @@ vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
 import { startNewTask } from "./newTaskAction";
 import FleetScreen from "../app/(tabs)/(workers)/index";
 import { WorkerBoardList } from "./worker-board-list";
+import { SEARCH_KEYBOARD_RETRY_MS } from "./worker-search-bar";
 import { WorkerEnvironmentFilter } from "./worker-environment-filter";
 import { ALL_WORKER_ENVIRONMENTS } from "./worker-controls";
 
@@ -159,7 +169,18 @@ function chooseMachine(name: string) {
 	act(() => strip.props.onSelectEnvironment(id));
 }
 function choices(menu: ReactTestInstance): ReactTestInstance[] {
-	return menu.findAllByType("StackToolbarMenuAction" as never);
+	return menu.findAllByType("StackToolbarMenuAction" as never).filter((node) => node.props.children !== "Search");
+}
+/** The board's search field, there only while a search is open. */
+function searchField(): ReactTestInstance | undefined {
+	return renderer.root.findAllByType("TextInput" as never).find((node) => node.props.testID === "worker-search-field");
+}
+/** The open search's field laying out, as it does once it has its place on the page. */
+function layOutSearch() {
+	act(() => renderer.root.findByProps({ testID: "worker-search" }).props.onLayout());
+}
+function searchAction(): ReactTestInstance {
+	return filterMenu().findAllByType("StackToolbarMenuAction" as never).find((node) => node.props.children === "Search")!;
 }
 function choose(menu: ReactTestInstance, label: string) {
 	const action = choices(menu).find((node) => node.props.children === label);
@@ -207,9 +228,12 @@ function project(id: string, name: string, hostId: string, hostName: string): Ho
 
 beforeEach(() => {
 	fixtures.platform = "ios";
+	fixtures.focused = true;
+	fixtures.keyboardUp = false;
 	fixtures.configured = true;
 	fixtures.connection = "open";
 	fixtures.cloud = null;
+	fixtures.stripOrderLoaded = true;
 	fixtures.cloudSessionsLoaded = false;
 	fixtures.cloudSessionsError = null;
 	fixtures.notificationsUnread = 0;
@@ -217,6 +241,7 @@ beforeEach(() => {
 	fixtures.sharedEntries = [];
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixtures.refreshAll.mockClear();
+	fixtures.scrollToOffset.mockClear();
 	fixtures.refreshHost.mockClear();
 	fixtures.select.mockClear();
 	fixtures.showMenu.mockClear();
@@ -324,13 +349,125 @@ describe("Workers filter menu", () => {
 		expect(filterMenu().props.accessibilityLabel).toBe("Filter workers, filtered to AO");
 	});
 
-	// Machines are filtered by the chips alone; with one project there is
-	// nothing left for the filter to narrow.
-	it("leaves the filter out with one project, however many machines", () => {
+	it("holds Search alone with one project, however many machines", () => {
 		fixtures.projects = [project("ao", "AO", "mac", "Mac")];
 		act(() => { renderer = create(<FleetScreen />); });
-		expect(renderer.root.findAllByType("StackToolbarMenu" as never)).toHaveLength(0);
+		expect(filterMenu().findAllByType("StackToolbarMenuAction" as never).map((node) => node.props.children)).toEqual(["Search"]);
+		expect(filterMenu().findAllByType("StackToolbarMenu" as never).filter((node) => node.props.title)).toHaveLength(0);
 		expect(renderer.root.findAllByType(WorkerEnvironmentFilter)).toHaveLength(1);
+	});
+
+	// Nothing of the search is on the board until Search is chosen: no header
+	// search bar on either platform, and Cancel takes the field and its query away.
+	it.each(["ios", "android"] as const)("shows the %s search field only once Search is chosen, and takes it away on Cancel", (platform) => {
+		fixtures.platform = platform;
+		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
+		const focus = vi.fn();
+		act(() => { renderer = create(<FleetScreen />, { createNodeMock: (element) => element.type === "TextInput" ? { focus } : null }); });
+		expect(renderer.root.findAllByType("StackSearchBar" as never)).toHaveLength(0);
+		expect(searchField()).toBeUndefined();
+		act(() => searchAction().props.onPress());
+		expect(searchField()!.props.autoFocus).toBe(platform === "ios");
+		// The board scrolls to the field once it has its height, and only then.
+		expect(fixtures.scrollToOffset).not.toHaveBeenCalled();
+		layOutSearch();
+		layOutSearch();
+		expect(fixtures.scrollToOffset).toHaveBeenCalledTimes(1);
+		expect(fixtures.scrollToOffset).toHaveBeenCalledWith({ offset: 0, animated: true });
+		// Search again with the field open brings it back into view at once.
+		act(() => searchAction().props.onPress());
+		expect(fixtures.scrollToOffset).toHaveBeenCalledTimes(2);
+		if (platform === "ios") expect(focus).toHaveBeenCalledTimes(1);
+		act(() => searchField()!.props.onChangeText("fix"));
+		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("fix");
+		act(() => renderer.root.findByProps({ testID: "worker-search-cancel" }).props.onPress());
+		expect(searchField()).toBeUndefined();
+		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
+		// Opened again, it starts empty.
+		act(() => searchAction().props.onPress());
+		expect(searchField()!.props.value).toBe("");
+	});
+
+	// The filter menu's popup drops a keyboard asked for before it has gone.
+	it("raises the Android keyboard once the menu has gone, and again only if it isn't up", () => {
+		vi.useFakeTimers();
+		try {
+			fixtures.platform = "android";
+			fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
+			const focus = vi.fn();
+			const blur = vi.fn();
+			act(() => { renderer = create(<FleetScreen />, { createNodeMock: (element) => element.type === "TextInput" ? { focus, blur } : null }); });
+			act(() => searchAction().props.onPress());
+			expect(focus).not.toHaveBeenCalled();
+			act(() => { vi.advanceTimersByTime(SEARCH_KEYBOARD_RETRY_MS[0]); });
+			expect(blur).toHaveBeenCalledTimes(1);
+			expect(focus).toHaveBeenCalledTimes(1);
+			act(() => { vi.advanceTimersByTime(SEARCH_KEYBOARD_RETRY_MS[1]); });
+			expect(focus).toHaveBeenCalledTimes(2);
+			// Chosen again with the field open and the keys already up, nothing more is asked.
+			act(() => searchAction().props.onPress());
+			fixtures.keyboardUp = true;
+			act(() => { vi.advanceTimersByTime(SEARCH_KEYBOARD_RETRY_MS[1]); });
+			expect(focus).toHaveBeenCalledTimes(2);
+			// Cancelled before the menu has gone, nothing is asked for.
+			fixtures.keyboardUp = false;
+			act(() => searchAction().props.onPress());
+			act(() => renderer.root.findByProps({ testID: "worker-search-cancel" }).props.onPress());
+			act(() => { vi.advanceTimersByTime(SEARCH_KEYBOARD_RETRY_MS[1]); });
+			expect(focus).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("closes the Android search on Back", () => {
+		fixtures.platform = "android";
+		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(fixtures.back.size).toBe(0);
+		act(() => searchAction().props.onPress());
+		act(() => searchField()!.props.onChangeText("fix"));
+		let handled = false;
+		act(() => { handled = [...fixtures.back].some((handler) => handler()); });
+		expect(handled).toBe(true);
+		expect(searchField()).toBeUndefined();
+		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
+		expect(fixtures.back.size).toBe(0);
+	});
+
+	// A worker opened from the results keeps Back for itself, and the board it
+	// returns to still shows the query it is filtered by.
+	it("leaves Back to a screen pushed over an open Android search", () => {
+		fixtures.platform = "android";
+		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
+		act(() => { renderer = create(<FleetScreen />); });
+		act(() => searchAction().props.onPress());
+		act(() => searchField()!.props.onChangeText("pitstop"));
+		fixtures.focused = false;
+		act(() => { renderer.update(<FleetScreen />); });
+		expect(fixtures.back.size).toBe(0);
+		fixtures.focused = true;
+		act(() => { renderer.update(<FleetScreen />); });
+		expect(fixtures.back.size).toBe(1);
+		expect(searchField()!.props.value).toBe("pitstop");
+		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("pitstop");
+	});
+
+	it("ends the search when the board is unpaired", () => {
+		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
+		act(() => { renderer = create(<FleetScreen />); });
+		act(() => searchAction().props.onPress());
+		act(() => searchField()!.props.onChangeText("fix"));
+		const { configured, hostStates } = fixtures;
+		fixtures.configured = false;
+		fixtures.hostStates = [];
+		act(() => { renderer.update(<FleetScreen />); });
+		expect(searchField()).toBeUndefined();
+		fixtures.configured = configured;
+		fixtures.hostStates = hostStates;
+		act(() => { renderer.update(<FleetScreen />); });
+		expect(searchField()).toBeUndefined();
+		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
 	});
 
 	// A project filter can put every row on one machine while All machines stays
@@ -447,22 +584,35 @@ describe("Workers spawn action", () => {
 		expect(fixtures.push).toHaveBeenLastCalledWith({ pathname: "/spawn", params: { hostId: "orchestrator-cloud" } });
 	});
 
-	it("narrows the orchestrator strip to the filtered project, and shows it for that one square", () => {
+	it("narrows the orchestrator strip to the filtered project", () => {
 		fixtures.hostStates = [
 			snapshot({ hostId: "mac", name: "Mac", ...CONNECTED, error: null, projects: [{ id: "ao", name: "AO" }, { id: "web", name: "Web" }] as never }),
 			snapshot({ hostId: "windows", name: "Windows", ...CONNECTED, error: null, projects: [{ id: "game", name: "Game" }] as never }),
 		];
 		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("web", "Web", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
 		act(() => { renderer = create(<FleetScreen />); });
-		const strip = () => renderer.root.findByType("OrchestratorStrip" as never).props as { rows: { project: { id: string } }[]; minRows: number; selectedProjectKey?: string };
+		const strip = () => renderer.root.findByType("OrchestratorStrip" as never).props as { rows: { project: { id: string } }[]; selectedProjectKey?: string };
 		expect(strip().rows.map((row) => row.project.id).sort()).toEqual(["ao", "game", "web"]);
-		expect(strip().minRows).toBe(2);
 		choose(filterMenu(), "Game · Windows");
 		expect(strip().rows.map((row) => row.project.id)).toEqual(["game"]);
-		expect(strip().minRows).toBe(1);
 		expect(strip().selectedProjectKey).toBe(hostedProjectKey({ id: "game", hostId: "windows" }));
 		choose(filterMenu(), "All projects");
 		expect(strip().rows).toHaveLength(3);
+	});
+
+	it("shows the strip for a Cloud user's one project, keeping the title until it can draw", () => {
+		fixtures.configured = false;
+		fixtures.hostStates = [];
+		fixtures.projects = [];
+		fixtures.cloud = { hostId: "orchestrator-cloud", name: "Cloud", appearance: { symbol: "cloud" }, connection: "open", projects: [{ id: "site", name: "Site" }] as never, sessions: [], orchestrators: [] };
+		fixtures.stripOrderLoaded = false;
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(fixtures.navigation.setOptions).toHaveBeenLastCalledWith(expect.objectContaining({ headerLargeTitleEnabled: true }));
+		fixtures.stripOrderLoaded = true;
+		act(() => renderer.update(<FleetScreen />));
+		const strip = renderer.root.findByType("OrchestratorStrip" as never).props as { rows: { project: { id: string; hostId: string } }[] };
+		expect(strip.rows.map((row) => [row.project.hostId, row.project.id])).toEqual([["orchestrator-cloud", "site"]]);
+		expect(fixtures.navigation.setOptions).toHaveBeenLastCalledWith(expect.objectContaining({ headerLargeTitleEnabled: false }));
 	});
 
 	it("carries the project filter into the spawn sheet", () => {

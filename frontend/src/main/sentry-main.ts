@@ -231,8 +231,8 @@ function errorFingerprint(identity: ReturnType<typeof sentryMessageIdentity>, fa
 // bundle paths, and line and column numbers only.
 function safeExceptionValues(event: Sentry.ErrorEvent, renderer: boolean) {
 	return (event.exception?.values ?? []).map((value) => ({ type: safeSentryExceptionType(value.type), frames: (value.stacktrace?.frames ?? [])
-		.filter((frame) => frame.in_app !== false && typeof frame.function === "string" && frame.function.length <= 128 && SAFE_FUNCTION.test(frame.function))
-		.map((frame) => ({ function: safeSentryFunctionName(frame.function, renderer ? "renderer_frame" : "main_frame"), ...(renderer && typeof frame.filename === "string" && SAFE_APP_ASSET.test(frame.filename) ? { filename: frame.filename } : {}), ...absPathOf(frame, renderer), ...(typeof frame.lineno === "number" && Number.isSafeInteger(frame.lineno) && frame.lineno >= 1 && frame.lineno <= 1_000_000 ? { lineno: frame.lineno } : {}), ...(typeof frame.colno === "number" && Number.isSafeInteger(frame.colno) && frame.colno >= 1 && frame.colno <= 10_000_000 ? { colno: frame.colno } : {}), in_app: true })) }));
+		.filter((frame) => frame.in_app !== false && typeof frame.function === "string" && frame.function.length <= 128)
+		.map((frame) => ({ function: SAFE_FUNCTION.test(frame.function as string) ? safeSentryFunctionName(frame.function, renderer ? "renderer_frame" : "main_frame") : renderer ? "renderer_frame" : "main_frame", ...(renderer && typeof frame.filename === "string" && SAFE_APP_ASSET.test(frame.filename) ? { filename: frame.filename } : {}), ...absPathOf(frame, renderer), ...(typeof frame.lineno === "number" && Number.isSafeInteger(frame.lineno) && frame.lineno >= 1 && frame.lineno <= 1_000_000 ? { lineno: frame.lineno } : {}), ...(typeof frame.colno === "number" && Number.isSafeInteger(frame.colno) && frame.colno >= 1 && frame.colno <= 10_000_000 ? { colno: frame.colno } : {}), in_app: true })) }));
 }
 
 function scrubMainSentryEvent(event: Sentry.ErrorEvent, installId: string, version: string, environment: string, originalException?: unknown): Sentry.ErrorEvent | null {
@@ -272,18 +272,23 @@ function scrubMainSentryEvent(event: Sentry.ErrorEvent, installId: string, versi
 		// Like target, a tag to filter by: the issue stays grouped by action and reason.
 		const cause = onboarding.reason === "install_failed" ? onboardingFailureCause(event.tags?.["ao.cause"]) : undefined;
 		const installMethod = onboardingInstallMethod(event.tags?.["ao.install_method"]);
+		const message = `Onboarding ${onboarding.action} failed (${onboarding.reason})`;
+		const callerFrames = safeExceptionValues(event, true).at(-1)?.frames ?? [];
+		const debugImages = callerFrames.length ? safeDebugImages(event, true) : [];
 		return {
 			type: undefined,
 			platform: "javascript",
 			event_id: event.event_id,
 			timestamp: event.timestamp,
 			level: event.level === "warning" ? "warning" : "error",
-			message: `Onboarding ${onboarding.action} failed (${onboarding.reason})`,
+			message,
 			fingerprint: ["electron", "onboarding", onboarding.action, onboarding.reason, "renderer"],
 			tags: { surface: "renderer", kind, category: "onboarding", code: safeCode, action: onboarding.action, reason: onboarding.reason, ...(target ? { target } : {}), ...(cause ? { cause } : {}), ...(installMethod ? { install_method: installMethod } : {}), flow: "onboarding" },
 			user: { id: installId },
 			release: version,
 			environment,
+			...(callerFrames.length ? { exception: { values: [{ type: "Error", value: message, mechanism: { type: "generic", handled: true, synthetic: true }, stacktrace: { frames: callerFrames } }] } } : {}),
+			...(debugImages.length ? { debug_meta: { images: debugImages } } : {}),
 		};
 	}
 	const exceptionType = safeSentryExceptionType(event.exception?.values?.at(-1)?.type);
@@ -307,7 +312,8 @@ function scrubMainSentryEvent(event: Sentry.ErrorEvent, installId: string, versi
 	const rendererLocation = renderer && topFrame && "lineno" in topFrame && typeof topFrame.lineno === "number"
 		? topLocation ?? `renderer:${topFrame.lineno}${"colno" in topFrame && typeof topFrame.colno === "number" ? `:${topFrame.colno}` : ""}`
 		: undefined;
-	const topFunction = topFrame?.function === "renderer_frame" ? rendererLocation ?? "renderer_frame"
+	const topFunction = kind === "message" ? "unknown"
+		: topFrame?.function === "renderer_frame" ? rendererLocation ?? "renderer_frame"
 		: topFrame?.function === "main_frame" ? mainLocation ?? "main_frame" : topFrame?.function ?? "unknown";
 	const rendererLabel = safeCode !== "unknown" ? safeCode : safeCategory;
 	const debugImages = values.some((value) => value.frames.length) ? safeDebugImages(event, renderer) : [];
@@ -483,10 +489,17 @@ export async function initMainSentry(version: string, dataDir: string, cacheRoot
 			const safe = sanitizeMainErrorCapture(request);
 			if (!safe) return;
 			const code = sentryErrorCode(safe.error);
+			const values = mainExceptionValues(safe.error);
+			if (!values.some((value) => value.stacktrace?.frames.some((frame) => frame.in_app !== false))) {
+				const site: { stack?: string } = {};
+				Error.captureStackTrace(site);
+				const frames = Sentry.defaultStackParser(safe.callSite ?? site.stack ?? "", 0, 1);
+				if (frames.length) values[values.length - 1] = { ...values[values.length - 1], stacktrace: { frames } };
+			}
 			Sentry.captureEvent({
 				message: "Electron main handled error",
 				level: "error",
-				exception: { values: mainExceptionValues(safe.error) },
+				exception: { values },
 				tags: {
 					"ao.origin": "main_handled",
 					"ao.category": safe.category,
@@ -526,7 +539,7 @@ export function sanitizeRendererCapture(request: unknown): RendererTelemetryCapt
 	if (input.level !== undefined && (typeof input.level !== "string" || !CAPTURE_LEVELS.has(input.level as NonNullable<RendererTelemetryCapture["level"]>))) return null;
 	let exception: RendererTelemetryCapture["exception"];
 	if (input.exception !== undefined) {
-		if (input.kind !== "exception" || !input.exception || typeof input.exception !== "object" || Array.isArray(input.exception)) return null;
+		if (input.kind === "breadcrumb" || !input.exception || typeof input.exception !== "object" || Array.isArray(input.exception)) return null;
 		const value = input.exception as Record<string, unknown>;
 		if (Object.keys(value).some((key) => key !== "type" && key !== "frames" && key !== "causes")) return null;
 		if (typeof value.type !== "string" || safeSentryExceptionType(value.type) !== value.type) return null;

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
@@ -134,7 +135,7 @@ func (d daemonClient) sendReader(ctx context.Context, method, path string, body 
 		req.Header.Set(caller.Header, id)
 	} else if token := agentToken(); token != "" {
 		if !strings.HasPrefix(token, access.TokenPrefix) {
-			return nil, fmt.Errorf("%s is not an agent token: it must start with %s", agentTokenEnv, access.TokenPrefix)
+			return nil, errors.Errorf("%s is not an agent token: it must start with %s", agentTokenEnv, access.TokenPrefix)
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -158,7 +159,7 @@ func (d daemonClient) sendReader(ctx context.Context, method, path string, body 
 	}
 	resp, err := client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
 	if err != nil {
-		return nil, fmt.Errorf("call daemon: %w", err)
+		return nil, errors.Errorf("call daemon: %w", err)
 	}
 	return resp, nil
 }
@@ -185,7 +186,7 @@ func decodeDaemonResponse(resp *http.Response, out any) error {
 		return nil
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-		return fmt.Errorf("decode response: %w", err)
+		return errors.Errorf("decode response: %w", err)
 	}
 	return nil
 }

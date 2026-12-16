@@ -13,7 +13,7 @@ import { useResolvedTheme } from "../../stores/ui-store";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import type { InstallJob } from "./installState";
-import { RemoteComputerUseSection } from "./RemoteComputerUseSection";
+import { OtherComputersSection } from "./OtherComputersSection";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 
@@ -323,7 +323,10 @@ export function ComputerUseSection({ titleHidden }: { titleHidden?: boolean }) {
 				</div>
 			) : null}
 
-			<RemoteComputerUseSection installed={installed} titleHidden={titleHidden} />
+			{current?.runsOn ? (
+				<p className="px-(--settings-row-inset) text-xs text-settings-muted">{t("settings.computerUse.runsOnElsewhere", { name: current.runsOn })}</p>
+			) : null}
+			<OtherComputersSection kind="screen" titleHidden={titleHidden} />
 
 			{/* Agents' own computer use (Claude Code's, Codex's) runs as Orchestrator,
 			    so macOS checks Orchestrator's grants, not Cua Driver's. */}

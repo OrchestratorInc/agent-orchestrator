@@ -14,6 +14,8 @@ import {
 	subscribeLiveCloudNotificationEvents,
 } from "../lib/cloud-notifications";
 import { mentionOpenTarget, prefetchMentionedSession, requestMentionFocus, type MentionOpenTarget } from "../lib/cloud-mention-open";
+import { isNotificationAllowed } from "../lib/notification-preferences";
+import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import { invalidateCommentThreads, openAside, openThreadInView } from "../lib/cloud-asides";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
@@ -99,8 +101,8 @@ export function useOpenThreadInSession(): (target: ThreadSessionTarget) => void 
  * Mentions and aside replies as they arrive on the live /me stream: the
  * session each points at, and its aside, are read into the cache at once (so
  * opening it is instant), and a desktop alert shows when the person's
- * preference allows it, unless that session is on screen in the focused
- * window. It alerts even while AO is focused on another session. A newer one
+ * preference and this device's notification settings allow it, unless that
+ * session is on screen in the focused window. It alerts even while AO is focused on another session. A newer one
  * in the same session replaces its alert. Nothing alerts while the offering
  * does not list mentions (MENTIONS_FEATURE). Lives in the shell, beside
  * NotificationRuntime.
@@ -131,6 +133,10 @@ export function CloudMentionRuntime() {
 		if (event.kind === "notification_created") void prefetchMentionedSession(queryClient, client, baseUrl, target);
 		if (!shouldAlertCloudNotification(event, preferencesRef.current ?? DEFAULT_NOTIFICATION_PREFERENCES)) return;
 		const row = event.notification;
+		// This device's Notifications switch and Cloud machine (Settings > Notifications)
+		// apply as they do to every other Cloud row; nothing alerts before they load.
+		const device = useNotificationPreferencesStore.getState();
+		if (!device.loaded || !isNotificationAllowed(device, row.type, "cloud")) return;
 		const key = cloudAlertKey(row);
 		if (alerted.current.has(key)) return;
 		remember(alerted.current, key, true);
