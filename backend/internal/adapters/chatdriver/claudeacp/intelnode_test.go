@@ -354,8 +354,7 @@ func TestJITCapableNodeCanceledFirstCallerLeavesTheCheckRunning(t *testing.T) {
 	}
 }
 
-// waitingCtx closes waiting on the first Done call. jitCapableNode reads Done
-// only when it waits for a check, so a test can tell when a caller waits.
+// waitingCtx signals when jitCapableNode starts waiting on a running check.
 type waitingCtx struct {
 	context.Context
 	waiting chan struct{}
@@ -456,5 +455,24 @@ func TestJITCapableNodeStagingCleanupReadsRootLiterally(t *testing.T) {
 	}
 	if _, err := os.Stat(sibling); err != nil {
 		t.Fatalf("staging dir outside the configured root was removed: %v", err)
+	}
+}
+
+func TestJITCapableNodeLeavesNodeThatAborts(t *testing.T) {
+	// SIGABRT, which darwin names "abort trap", is not the JIT crash.
+	_, calls := withIntelMac(t, fixingCodesign)
+	node := writeFakeNode(t, "#!/bin/sh\necho 'dyld: Library not loaded' >&2\nkill -s ABRT $$\n")
+	got, err := jitCapableNode(context.Background(), node)
+	if err != nil || got != node || *calls != 0 {
+		t.Fatalf("jitCapableNode = %q, %v with %d codesign calls; want bundled Node unchanged", got, err, *calls)
+	}
+}
+
+func TestJITCapableNodeRepairsSIGTRAPWithoutMarker(t *testing.T) {
+	_, calls := withIntelMac(t, fixingCodesign)
+	node := writeFakeNode(t, "#!/bin/sh\nkill -s TRAP $$\n")
+	got, err := jitCapableNode(context.Background(), node)
+	if err != nil || got == node || *calls != 1 {
+		t.Fatalf("jitCapableNode = %q, %v with %d codesign calls; want a repaired copy", got, err, *calls)
 	}
 }

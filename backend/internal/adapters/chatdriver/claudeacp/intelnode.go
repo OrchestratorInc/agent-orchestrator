@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -90,8 +91,7 @@ func jitCapableNode(ctx context.Context, node string) (string, error) {
 		if run == nil {
 			run, started = &jitCheckRun{done: make(chan struct{})}, true
 			jitCheck = run
-			// The check ignores the caller's cancellation, so a canceled Chat
-			// start cannot abort a re-sign that other callers are waiting on.
+			// WithoutCancel: a canceled caller must not abort a shared re-sign.
 			go run.check(context.WithoutCancel(ctx), node)
 		}
 		jitNodesMu.Unlock()
@@ -106,12 +106,9 @@ func jitCapableNode(ctx context.Context, node string) (string, error) {
 	}
 }
 
-// jitCheckTimeout bounds the shared check. No caller can cancel it, so this
-// limit is what stops a hung codesign or smoke test.
+// jitCheckTimeout stops a hung codesign, since no caller can cancel the check.
 const jitCheckTimeout = 5 * time.Minute
 
-// jitCheckRun is the one check in flight. resolved and err are set before
-// done is closed.
 type jitCheckRun struct {
 	done     chan struct{}
 	resolved string
@@ -262,11 +259,7 @@ func repairNodeJIT(ctx context.Context, node string) (string, error) {
 	return finalNode, nil
 }
 
-// removeStaleJITStages deletes staging dirs left by a daemon that stopped
-// mid-repair. Each is a full Node copy (about 115 MB). Only one check runs per
-// daemon and the daemon holds the data dir lock, so no live repair owns them.
-// It lists root rather than globbing it, so a data dir path that contains
-// glob characters such as [ ] is never read as a pattern.
+// Safe: one check runs per daemon, and the data dir lock excludes other daemons.
 func removeStaleJITStages(root string) {
 	entries, _ := os.ReadDir(root)
 	for _, entry := range entries {
@@ -328,9 +321,9 @@ func defaultRunNodeSmoke(ctx context.Context, node string) (int, string, error) 
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
 		code := exitErr.ExitCode()
-		if code < 0 && strings.Contains(exitErr.String(), "trap") {
-			// Killed by SIGTRAP without a shell to translate it into 133.
-			code = 133
+		if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			// Match the signal number: darwin also names SIGABRT "abort trap".
+			code = 128 + int(ws.Signal())
 		}
 		return code, stderr.String(), nil
 	}
