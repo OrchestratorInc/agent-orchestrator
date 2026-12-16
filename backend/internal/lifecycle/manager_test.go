@@ -3892,6 +3892,40 @@ func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
 	}
 }
 
+func TestArchiveMergedWorkers_ArchivesASessionAbandonedAfterItsMerge(t *testing.T) {
+	const day = 24 * time.Hour
+	for name, tc := range map[string]struct {
+		lastUse func(*domain.SessionMetadata, time.Time)
+		idle    time.Duration
+		want    int
+	}{
+		"message a week ago":        {func(md *domain.SessionMetadata, at time.Time) { md.LatestUserPromptAt = at }, 7*day + time.Minute, 1},
+		"message six days ago":      {func(md *domain.SessionMetadata, at time.Time) { md.LatestUserPromptAt = at }, 6 * day, 0},
+		"restored six days ago":     {func(md *domain.SessionMetadata, at time.Time) { md.EngagedAt = at }, 6 * day, 0},
+		"orchestrator six days ago": {func(md *domain.SessionMetadata, at time.Time) { md.LatestInteractionAt = at }, 6 * day, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, st, _ := newManager()
+			terminator := &fakeCompletionTerminator{}
+			m.SetCompletionTerminator(terminator)
+			now := time.Now()
+			rec := exited("mer-1")
+			rec.Kind = domain.KindWorker
+			rec.TerminateOnPRMerge = true
+			rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}
+			rec.Metadata.LatestUserPromptAt = now.Add(-20 * day)
+			tc.lastUse(&rec.Metadata, now.Add(-tc.idle))
+			st.sessions["mer-1"] = rec
+			st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true, StateChangedAt: now.Add(-30 * day)}}
+
+			m.ArchiveMergedWorkers(ctx, []domain.SessionRecord{rec})
+			if terminator.calls != tc.want {
+				t.Fatalf("kills = %d, want %d", terminator.calls, tc.want)
+			}
+		})
+	}
+}
+
 func TestMarkSpawned_RestoringOpenPRSessionKeepsAutoArchive(t *testing.T) {
 	m, st, _ := newManager()
 	terminator := &fakeCompletionTerminator{}

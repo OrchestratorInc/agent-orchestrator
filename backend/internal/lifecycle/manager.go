@@ -1350,12 +1350,17 @@ func (m *Manager) mergeTeardownReady(ctx context.Context, id domain.SessionID) (
 	return err == nil && !used, err != nil, err
 }
 
+// abandonedAfter ends the hold on a session used after its merge. Activity times
+// do not count: waking an idle session moves them.
+const abandonedAfter = 7 * 24 * time.Hour
+
 func (m *Manager) usedSinceMerge(ctx context.Context, rec domain.SessionRecord) (bool, error) {
 	used := rec.Metadata.LatestUserPromptAt
 	if rec.Metadata.EngagedAt.After(used) {
 		used = rec.Metadata.EngagedAt
 	}
-	if used.IsZero() {
+	cutoff := m.clock().Add(-abandonedAfter)
+	if used.IsZero() || used.Before(cutoff) && rec.Metadata.LatestInteractionAt.Before(cutoff) {
 		return false, nil
 	}
 	prs, err := m.store.ListPRsBySession(ctx, rec.ID)
