@@ -172,8 +172,9 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 		return row?.failureReason === "signInFailed" ? row.error : undefined;
 	};
 	const label = t("chat.connectors.chip", { count: total });
-	const summary = t("chat.connectors.connectedCount", { count: connected.length });
-	const sidebarLabel = [label, summary, ...connected.map(({ name }) => name), sidebarAttention && t("shell.activityAttention")].filter(Boolean).join(" · ");
+	// Until the agent reports its servers, "0 connected" would claim more than is known.
+	const summary = servers.length > 0 ? t("chat.connectors.connectedCount", { count: connected.length }) : label;
+	const sidebarLabel = [...new Set([label, summary]), ...connected.map(({ name }) => name), sidebarAttention && t("shell.activityAttention")].filter(Boolean).join(" · ");
 	const fromOrchestrator = t("chat.connectors.fromOrchestrator");
 	const fromAgent = t("chat.connectors.fromAgent", { agent: agentName });
 

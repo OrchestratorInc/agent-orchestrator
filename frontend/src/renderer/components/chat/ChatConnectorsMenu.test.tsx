@@ -68,6 +68,23 @@ describe("ChatConnectorsMenu", () => {
 		expect(within(screen.getByRole("list", { name: "From Claude Code's own settings" })).getByRole("listitem")).toHaveTextContent("GitHubLoaded");
 	});
 
+	it("counts connections in Quick Details only once the agent reports them", async () => {
+		vi.spyOn(apiClient, "GET").mockResolvedValue(three as never);
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const sidebar = document.body.appendChild(document.createElement("div"));
+		const menu = (servers: McpServer[]) => (
+			<QueryClientProvider client={client}>
+				<ChatConnectorsMenu quickDetailsContainer={sidebar} sessionId="mer-1" agentName="Claude Code" servers={servers} />
+			</QueryClientProvider>
+		);
+		const view = render(menu([]));
+		expect(await within(sidebar).findByRole("button")).toHaveTextContent("3 connectors in this chat");
+		view.rerender(menu([{ name: "linear", status: "ready" }]));
+		expect(within(sidebar).getByRole("button")).toHaveTextContent("1 connected");
+		view.unmount();
+		sidebar.remove();
+	});
+
 	it("lists each connector with its calls and its state, and opens Settings", async () => {
 		vi.spyOn(apiClient, "GET").mockResolvedValue(three as never);
 		const user = userEvent.setup();
