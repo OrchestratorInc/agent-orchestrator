@@ -285,8 +285,14 @@ func shareSignInWithACP(home string) error {
 			continue
 		}
 		if _, err := os.Lstat(acp); errors.Is(err, fs.ErrNotExist) {
-			if err := os.Symlink(cli, acp); err != nil {
-				errs = append(errs, err)
+			// Another launch preparing the account may have made it first.
+			err := os.Symlink(cli, acp)
+			switch {
+			case err == nil, errors.Is(err, fs.ErrExist):
+			case needsDeveloperMode(err):
+				errs = append(errs, errors.Errorf("link %s: %w: %w", name, ports.ErrAgentAccountNeedsDeveloperMode, err))
+			default:
+				errs = append(errs, errors.Errorf("link %s: %w", name, err))
 			}
 		}
 	}
