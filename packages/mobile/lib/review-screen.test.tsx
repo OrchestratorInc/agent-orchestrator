@@ -17,7 +17,10 @@ const fixtures = vi.hoisted(() => ({
 	loadPRDetails: vi.fn(async (): Promise<void> => {}),
 	sendMessage: vi.fn(async () => {}),
 	triggerSessionReview: vi.fn(async () => ({ created: true })),
-	mergeSessionPR: vi.fn(async () => {}),
+	mergeSessionPR: vi.fn(async (): Promise<unknown> => ({ queued: false })),
+	changePRState: vi.fn(async () => {}),
+	dequeuePR: vi.fn(async () => {}),
+	openPage: vi.fn(),
 	requestSessionRereview: vi.fn(async () => {}),
 	runs: [] as object[],
 	// The machine's verified connection; false while it is being re-raced (after an app switch).
@@ -75,20 +78,23 @@ vi.mock("./api", () => ({
 	loadPRDetails: fixtures.loadPRDetails,
 	getSession: fixtures.getSession,
 	sessionTitle: (session: DashboardSession) => session.displayName ?? session.id,
-	cancelSessionReview: vi.fn(), killSessionReviewer: vi.fn(), mergeSessionPR: fixtures.mergeSessionPR, requestSessionRereview: fixtures.requestSessionRereview, restoreSessionReviewer: vi.fn(), sendMessage: fixtures.sendMessage, triggerSessionReview: fixtures.triggerSessionReview,
+	cancelSessionReview: vi.fn(), changePRState: fixtures.changePRState, dequeuePR: fixtures.dequeuePR, killSessionReviewer: vi.fn(), mergeSessionPR: fixtures.mergeSessionPR, requestSessionRereview: fixtures.requestSessionRereview, restoreSessionReviewer: vi.fn(), sendMessage: fixtures.sendMessage, triggerSessionReview: fixtures.triggerSessionReview,
 }));
 vi.mock("./store", () => ({
 	HostScope: ({ children }: { children: unknown }) => children,
 	useApp: () => ({ config: fixtures.hostId === "dev" && fixtures.connected ? fixtures.config : null, sessions: fixtures.sessions, currentHostId: fixtures.hostId, restore: fixtures.restore, refresh: fixtures.refresh }),
 }));
-vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedStyles: (factory: (theme: object) => object) => factory(fixtures.theme) }));
+vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemeState: () => ({ scheme: "light" }), useThemedStyles: (factory: (theme: object) => object) => factory(fixtures.theme) }));
 vi.mock("./ui", () => ({ Button: "Button", Dot: "Dot", EmptyState: "EmptyState", ListSectionHeader: "ListSectionHeader" }));
 vi.mock("./AgentLogo", () => ({ AgentLogo: "AgentLogo" }));
 vi.mock("./SwipeToMerge", () => ({ SwipeToMerge: "SwipeToMerge" }));
 vi.mock("./item-actions-menu", () => ({ ItemActionsMenu: "ItemActionsMenu" }));
-vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn() } }));
+vi.mock("@expo/ui/community/menu", () => ({ MenuView: "MenuView" }));
+vi.mock("./chat/ChatMarkdown", () => ({ ChatMarkdown: "ChatMarkdown" }));
+vi.mock("./files/SegmentedChoice", () => ({ SegmentedChoice: "SegmentedChoice" }));
+vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), select: vi.fn() } }));
 vi.mock("./openGitHub", () => ({ openGitHub: vi.fn() }));
-vi.mock("./pageNavigation", () => ({ useOpenPage: () => vi.fn() }));
+vi.mock("./pageNavigation", () => ({ useOpenPage: () => fixtures.openPage }));
 vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
 const cloudState = vi.hoisted(() => ({ client: {} as unknown, org: null as null | { id: string }, status: "signed-out", shared: [], sharedAccess: {} }));
 vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => cloudState }));
@@ -114,7 +120,10 @@ beforeEach(() => {
 	fixtures.hostId = "dev";
 	fixtures.sendMessage.mockReset().mockResolvedValue(undefined);
 	fixtures.triggerSessionReview.mockReset().mockResolvedValue({ created: true });
-	fixtures.mergeSessionPR.mockReset().mockResolvedValue(undefined);
+	fixtures.mergeSessionPR.mockReset().mockResolvedValue({ queued: false });
+	fixtures.changePRState.mockReset().mockResolvedValue(undefined);
+	fixtures.dequeuePR.mockReset().mockResolvedValue(undefined);
+	fixtures.openPage.mockReset();
 	fixtures.requestSessionRereview.mockReset().mockResolvedValue(undefined);
 	fixtures.runs = [];
 	fixtures.connected = true;
@@ -134,10 +143,12 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-async function render() {
+async function render(section?: "comments") {
 	await act(async () => { renderer = create(<ReviewDetailScreen />); });
 	// Let the reviews load and the worker read settle.
 	await act(async () => { await Promise.resolve(); });
+	// The page opens on its Overview; the reviewer and comments are a segment away.
+	if (section) await act(async () => { renderer!.root.find((node) => (node.type as unknown) === "SegmentedChoice").props.onChange(section); });
 }
 const pill = (label: string) => renderer!.root.findAll((node) => (node.type as unknown) === "ReviewActionButton" && node.props.accessibilityLabel === label);
 // The row's own label goes on to name the worker; the button's stops at "Open worker".
@@ -218,6 +229,7 @@ it("opens the reviewer from its row or its menu, beside the worker's own Open", 
 	fixtures.sessions = [worker()];
 	await render();
 	expect(pill("Open worker")).toHaveLength(1);
+	await act(async () => { renderer!.root.find((node) => (node.type as unknown) === "SegmentedChoice").props.onChange("comments"); });
 	expect(reviewerMenu().props.actions.map((action: { id: string; label: string }) => [action.id, action.label])).toEqual([["open", "Open reviewer chat"]]);
 	const row = renderer!.root.findAll((node) => (node.type as unknown) === "Pressable" && String(node.props.accessibilityLabel).startsWith("Open reviewer chat. "));
 	expect(row).toHaveLength(1);
@@ -227,7 +239,7 @@ it("opens the reviewer from its row or its menu, beside the worker's own Open", 
 // Automatic review no longer locks the button, as on desktop.
 it("keeps Review now available while automatic review is on", async () => {
 	fixtures.sessions = [worker({ autoReviewEnabled: true })];
-	await render();
+	await render("comments");
 	const reviewNow = renderer!.root.find((node) => (node.type as unknown) === "ReviewActionButton" && node.props.label === "Review now");
 	expect(reviewNow.props.disabled).toBe(false);
 });
@@ -248,7 +260,7 @@ it("finishes the details read even when the page reloads while it is out", async
 	fixtures.loadPRDetails.mockImplementation(() => new Promise<void>((resolve, reject) => { finish = (failed) => failed ? reject(new Error("forge down")) : resolve(); }));
 	const spinner = () => renderer!.root.findAll((node) => (node.type as unknown) === "Spinner" && node.props.accessibilityLabel === "Loading comments");
 	const text = (value: string) => renderer!.root.findAll((node) => (node.type as unknown) === "Text" && node.props.children === value);
-	await render();
+	await render("comments");
 	expect(fixtures.loadPRDetails).toHaveBeenCalledTimes(1);
 	expect(spinner()).toHaveLength(1);
 
@@ -286,7 +298,7 @@ it("keeps the Comments section and its view while the machine reconnects", async
 	}];
 	const filter = () => renderer!.root.findAll((node) => (node.type as unknown) === "ReviewCommentFilter");
 	const reconnecting = () => renderer!.root.findAll((node) => (node.type as unknown) === "Text" && node.props.children === RECONNECTING_ACTION_COPY);
-	await render();
+	await render("comments");
 	expect(filter()).toHaveLength(1);
 	await act(async () => { filter()[0]!.props.onChange("resolved"); });
 
@@ -323,7 +335,7 @@ it("says it is reconnecting when Review now or the merge runs before the machine
 		ci: { state: "passing", failingChecks: [] }, review: { decision: "approved", hasUnresolvedHumanComments: false, unresolvedBy: [] },
 		mergeability: { state: "mergeable", reasons: [] },
 	}]);
-	await render();
+	await render("comments");
 	const merge = () => renderer!.root.find((node) => (node.type as unknown) === "SwipeToMerge");
 	expect(merge()).toBeDefined();
 
@@ -356,7 +368,7 @@ it("sends the open comments once when Send all is tapped twice in a row", async 
 	}];
 	let finish!: () => void;
 	fixtures.sendMessage.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
-	await render();
+	await render("comments");
 	const sendAll = renderer!.root.find((node) => (node.type as unknown) === "ReviewActionButton" && node.props.accessibilityLabel === "Send all open comments to the agent");
 	await act(async () => { void sendAll.props.onPress(); void sendAll.props.onPress(); });
 	expect(fixtures.sendMessage).toHaveBeenCalledTimes(1);
@@ -372,7 +384,7 @@ it("keeps the same comment list when a reload brings nothing new", async () => {
 		id: "run-reload", prUrl: "https://github.com/acme/repo/pull/12", status: "completed", body: "Fix the sum.", createdAt: "2026-11-08T21:00:00Z",
 		harness: "claude-code", verdict: "changes_requested", githubReviewId: "", autoInjectReview: false, triggerSource: "manual", targetSha: "abcdef123456",
 	}];
-	await render();
+	await render("comments");
 	const section = () => renderer!.root.find((node) => node.props.sentScope !== undefined && node.props.block !== undefined);
 	const before = section().props.block;
 	const scroll = renderer!.root.find((node) => (node.type as unknown) === "ScrollView");
@@ -398,7 +410,7 @@ it("offers Ask again once the reviewer has answered the request", async () => {
 	const offered = () => renderer!.root.findAll((node) => (node.type as unknown) === "ItemActionsMenu" && String(node.props.accessibilityLabel).startsWith("Actions for maya"))
 		.some((menu) => menu.props.actions.some((action: { id: string }) => action.id === "ask"));
 	const reload = async () => { await act(async () => { await renderer!.root.find((node) => (node.type as unknown) === "ScrollView").props.refreshControl.props.onRefresh(); }); };
-	await render();
+	await render("comments");
 	expect(offered()).toBe(true);
 
 	const menu = renderer!.root.find((node) => (node.type as unknown) === "ItemActionsMenu" && String(node.props.accessibilityLabel).startsWith("Actions for maya"));
@@ -433,7 +445,7 @@ it("marks only the comments that fit in the message as sent", async () => {
 		mergeability: { state: "mergeable", reasons: [] }, requestedReviewers: [],
 	}]);
 	const sendAll = () => renderer!.root.find((node) => (node.type as unknown) === "ReviewActionButton" && node.props.accessibilityLabel === "Send all open comments to the agent");
-	await render();
+	await render("comments");
 	expect(sendAll().props.label).toBe("Send 60 open to agent");
 
 	await act(async () => { await sendAll().props.onPress(); });
@@ -528,7 +540,7 @@ describe("a Cloud worker's pull request", () => {
 
 	it("says when the head commit was already reviewed", async () => {
 		const client = signedIn();
-		await render();
+		await render("comments");
 		const start = renderer!.root.find((node) => (node.type as unknown) === "ReviewActionButton" && node.props.label === "Review now");
 		await act(async () => { start.props.onPress(); });
 		expect(client.triggerSessionReviews).toHaveBeenCalledWith("org-1", "worker-1");
@@ -538,7 +550,7 @@ describe("a Cloud worker's pull request", () => {
 	// Cloud reviewers run as conversations: no reviewer session to restore or stop.
 	it("opens the reviewer's conversation and offers nothing a Cloud reviewer cannot do", async () => {
 		signedIn({ reviewerSurface: { mode: "chat", reviewId: "run-1", harness: "codex" } });
-		await render();
+		await render("comments");
 		expect(reviewerMenu().props.actions.map((action: { id: string }) => action.id)).toEqual(["open"]);
 	});
 
@@ -549,7 +561,7 @@ describe("a Cloud worker's pull request", () => {
 			sendReviewToWorker: vi.fn(async () => ({ event: {} })),
 			sendMessage: vi.fn(),
 		});
-		await render();
+		await render("comments");
 		// The Orchestrator's review is the Comments section's first row, open with Send to agent in reach.
 		const sendButton = renderer!.root.find((node) => (node.type as unknown) === "ReviewActionButton" && node.props.label === "Send to agent");
 		const send = { onPress: sendButton.props.onPress as () => void };
@@ -562,5 +574,198 @@ describe("a Cloud worker's pull request", () => {
 		fixtures.hostId = "orchestrator-cloud";
 		await render();
 		expect(renderer!.root.findAll((node) => (node.type as unknown) === "EmptyState" && node.props.title === "Signed out of Orchestrator Cloud")).toHaveLength(1);
+	});
+});
+
+describe("the PR page", () => {
+	const PR_URL = "https://github.com/acme/repo/pull/12";
+	const daemonPR = (over: Record<string, unknown> = {}) => ({
+		url: PR_URL, htmlUrl: PR_URL, number: 12, title: "Improve mobile review", state: "open", provider: "github",
+		repo: "acme/repo", author: "ana", sourceBranch: "ao/fix", targetBranch: "main", additions: 12, deletions: 3, changedFiles: 4,
+		detailsObservedAt: "2026-11-08T21:00:00Z", updatedAt: "2026-11-08T21:00:00Z", createdAt: "2026-11-05T21:00:00Z", commitCount: 4, headSha: "abcdef123456",
+		ci: { state: "passing", failingChecks: [], checks: [{ name: "build", status: "passed" }] },
+		review: { decision: "approved", hasUnresolvedHumanComments: false, unresolvedBy: [] },
+		mergeability: { state: "mergeable", reasons: [] },
+		...over,
+	});
+	const texts = () => renderer!.root.findAll((node) => (node.type as unknown) === "Text").map((node) => flat(node.props.children)).filter(Boolean);
+	const flat = (children: unknown): string => Array.isArray(children) ? children.map(flat).join("") : typeof children === "string" || typeof children === "number" ? String(children) : children && typeof children === "object" && "props" in (children as object) ? flat((children as { props: { children?: unknown } }).props.children) : "";
+	const byType = (name: string) => renderer!.root.findAll((node) => (node.type as unknown) === name);
+	const segments = () => byType("SegmentedChoice")[0];
+	async function show(section: "overview" | "comments") {
+		await act(async () => { segments().props.onChange(section); });
+	}
+	beforeEach(() => { fixtures.getSession.mockRejectedValue(new Error("not found")); });
+
+	it("heads the page with the PR's state, repository, title and facts", async () => {
+		fixtures.getSessionPR.mockResolvedValue([daemonPR()]);
+		await render();
+		const all = texts();
+		expect(all).toContain("Open");
+		expect(all).toContain("acme/repo #12");
+		expect(all).toContain("Improve mobile review");
+		expect(all).toContain("ao/fix");
+		expect(all.some((text) => text.startsWith("ana · ") && text.endsWith("4 commits"))).toBe(true);
+	});
+
+	it("changes the state from the pill's menu, asking before it closes", async () => {
+		fixtures.getSessionPR.mockResolvedValue([daemonPR()]);
+		await render();
+		const menu = () => renderer!.root.find((node) => (node.type as unknown) === "MenuView" && node.props.testID === "pr-state-menu");
+		expect(menu().props.actions.map((action: { id: string }) => action.id)).toEqual(["draft", "close"]);
+		const { Alert } = await import("react-native");
+		await act(async () => { menu().props.onPressAction({ nativeEvent: { event: "close" } }); });
+		expect(fixtures.changePRState).not.toHaveBeenCalled();
+		const [title, , buttons] = vi.mocked(Alert.alert).mock.calls.at(-1)!;
+		expect(title).toBe("Close PR #12?");
+		await act(async () => { (buttons as { style?: string; onPress: () => void }[]).find((button) => button.style === "destructive")!.onPress(); });
+		expect(fixtures.changePRState).toHaveBeenCalledWith(fixtures.config, { number: 12, url: PR_URL }, "close");
+		await act(async () => { menu().props.onPressAction({ nativeEvent: { event: "draft" } }); });
+		expect(fixtures.changePRState).toHaveBeenLastCalledWith(fixtures.config, { number: 12, url: PR_URL }, "draft");
+	});
+
+	it("shows the merged state as a label with no menu", async () => {
+		fixtures.getSessionPR.mockResolvedValue([daemonPR({ state: "merged" })]);
+		await render();
+		expect(byType("MenuView").filter((node) => node.props.testID === "pr-state-menu")).toHaveLength(0);
+		expect(texts()).toContain("Merged");
+	});
+
+	it("opens on the Overview, with the comments a segment away", async () => {
+		fixtures.getSessionPR.mockResolvedValue([daemonPR({ description: "Fixes **the** page." })]);
+		await render();
+		expect(segments().props.value).toBe("overview");
+		expect(segments().props.options.map((option: { key: string }) => option.key)).toEqual(["overview", "comments"]);
+		expect(byType("ChatMarkdown")[0]?.props.text).toBe("Fixes **the** page.");
+		expect(byType("ReviewCommentsSection")).toHaveLength(0);
+		await show("comments");
+		expect(byType("ChatMarkdown").filter((node) => node.props.text === "Fixes **the** page.")).toHaveLength(0);
+		expect(pill("Review now").length + renderer!.root.findAll((node) => (node.type as unknown) === "ReviewActionButton" && node.props.label === "Review now").length).toBeGreaterThan(0);
+	});
+
+	it("leaves the Description out when the PR has none, and links a shortened one", async () => {
+		fixtures.getSessionPR.mockResolvedValue([daemonPR()]);
+		await render();
+		expect(byType("ChatMarkdown")).toHaveLength(0);
+		expect(texts()).not.toContain("Open on GitHub");
+	});
+
+	it("opens the PR's changed files pinned to the PR", async () => {
+		fixtures.getSessionPR.mockResolvedValue([daemonPR()]);
+		await render();
+		const files = renderer!.root.find((node) => (node.type as unknown) === "Pressable" && String(node.props.accessibilityLabel).startsWith("Files changed"));
+		await act(async () => { files.props.onPress(); });
+		expect(fixtures.openPage).toHaveBeenCalledWith(expect.objectContaining({ pathname: "/files/[sessionId]", params: expect.objectContaining({ sessionId: "worker-1", pr: "12", prUrl: PR_URL, prBranch: "ao/fix" }) }));
+	});
+
+	it("opens a comment's file on the PR's diff", async () => {
+		fixtures.getSessionPR.mockResolvedValue([daemonPR()]);
+		await render();
+		await show("comments");
+		const section = renderer!.root.find((node) => typeof node.props.onViewInFile === "function");
+		await act(async () => { section.props.onViewInFile("src/a.ts", 7); });
+		expect(fixtures.openPage).toHaveBeenCalledWith(expect.objectContaining({ pathname: "/files/[sessionId]/file", params: expect.objectContaining({ path: "src/a.ts", line: "7", pr: "12" }) }));
+	});
+
+	it("says details are still coming rather than showing nothing", async () => {
+		fixtures.getSessionPR.mockResolvedValue([daemonPR({ detailsObservedAt: undefined })]);
+		await render();
+		expect(texts()).toContain("Details load on the next sync.");
+	});
+
+	it("names failing checks and how many passed", async () => {
+		fixtures.getSessionPR.mockResolvedValue([daemonPR({ ci: { state: "failing", failingChecks: [], checks: [{ name: "build", status: "failed", url: "https://ci/build" }, { name: "lint", status: "passed" }, { name: "docs", status: "skipped" }] } })]);
+		await render();
+		expect(texts()).toContain("1/2 passed");
+		expect(renderer!.root.findAll((node) => (node.type as unknown) === "Pressable" && node.props.accessibilityLabel === "build, failed")).toHaveLength(1);
+		expect(texts()).toContain("Checks failing");
+	});
+
+	it("re-renders when the no-checks window ends", async () => {
+		vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+		vi.setSystemTime(Date.parse("2026-11-08T21:00:30Z"));
+		try {
+			fixtures.getSessionPR.mockResolvedValue([daemonPR({ ci: { state: "unknown", failingChecks: [], checks: [] } })]);
+			await render();
+			expect(texts()).toContain("Checks running");
+			await act(async () => { vi.advanceTimersByTime(120_000); });
+			expect(texts()).toContain("Ready to merge");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	describe("the next step", () => {
+		const dockText = () => texts();
+
+		it("marks a draft ready for review", async () => {
+			fixtures.getSessionPR.mockResolvedValue([daemonPR({ state: "draft" })]);
+			await render();
+			const ready = renderer!.root.find((node) => (node.type as unknown) === "Button" && node.props.title === "Ready for review");
+			await act(async () => { ready.props.onPress(); });
+			expect(fixtures.changePRState).toHaveBeenCalledWith(fixtures.config, { number: 12, url: PR_URL }, "ready");
+		});
+
+		it("shows a queued PR's place and takes it out of the queue", async () => {
+			fixtures.getSessionPR.mockResolvedValue([daemonPR({ mergeQueue: { state: "queued", position: 2 } })]);
+			await render();
+			expect(dockText()).toContain("Queued · #2");
+			await act(async () => { pill("Remove from queue")[0].props.onPress(); });
+			expect(fixtures.dequeuePR).toHaveBeenCalledWith(fixtures.config, { number: 12, url: PR_URL });
+		});
+
+		it("says why a blocked PR can't merge, in the swipe's place", async () => {
+			fixtures.getSessionPR.mockResolvedValue([daemonPR({ ci: { state: "failing", failingChecks: [], checks: [{ name: "build", status: "failed" }] } })]);
+			await render();
+			expect(byType("SwipeToMerge")).toHaveLength(0);
+			expect(dockText()).toContain("Merging opens once the failing checks pass.");
+		});
+
+		it("merges with the method remembered for the repository", async () => {
+			const storage = (await import("@react-native-async-storage/async-storage")).default;
+			vi.mocked(storage.getItem).mockImplementation(async (key: string) => key === "ao.prMergeMethod" ? JSON.stringify({ "acme/repo": "rebase" }) : null);
+			fixtures.getSessionPR.mockResolvedValue([daemonPR()]);
+			await render();
+			await act(async () => { await Promise.resolve(); });
+			const swipe = byType("SwipeToMerge")[0];
+			expect(swipe.props.label).toBe("Swipe to rebase and merge");
+			await act(async () => { await swipe.props.onMerge(); });
+			expect(fixtures.mergeSessionPR).toHaveBeenCalledWith(fixtures.config, expect.objectContaining({ number: 12, headSha: "abcdef123456" }), { method: "rebase" });
+			vi.mocked(storage.getItem).mockImplementation(async () => null);
+		});
+
+		it("adds the PR to the merge queue a repository requires", async () => {
+			fixtures.mergeSessionPR.mockResolvedValue({ queued: true });
+			fixtures.getSessionPR.mockResolvedValue([daemonPR({ mergeQueueRequired: true })]);
+			await render();
+			const swipe = byType("SwipeToMerge")[0];
+			expect(swipe.props.label).toBe("Swipe to add to merge queue");
+			expect(byType("MenuView").filter((node) => node.props.testID === "pr-merge-method")).toHaveLength(0);
+			await act(async () => { await swipe.props.onMerge(); });
+			expect(byType("SwipeToMerge")[0]?.props.merged).not.toBe(true);
+		});
+
+		it("keeps the swipe and says why when the head moved", async () => {
+			fixtures.mergeSessionPR.mockRejectedValue(Object.assign(new Error("head commit changed"), { status: 409 }));
+			fixtures.getSessionPR.mockResolvedValue([daemonPR()]);
+			await render();
+			let merged: boolean | undefined;
+			await act(async () => { merged = await byType("SwipeToMerge")[0].props.onMerge(); });
+			expect(merged).toBe(false);
+			expect(byType("SwipeToMerge")[0].props.merged).toBe(false);
+			expect(alerts().join(" ")).toMatch(/head commit changed|Could not merge PR #12/i);
+		});
+
+		it("gives the bottom to the reply box while a reply is written", async () => {
+			fixtures.getSessionPR.mockResolvedValue([daemonPR()]);
+			await render();
+			await show("comments");
+			const section = renderer!.root.find((node) => typeof node.props.onReply === "function");
+			await act(async () => { section.props.onReply({ comment: { key: "c1", kind: "conversation" } }); });
+			expect(byType("SwipeToMerge")).toHaveLength(0);
+			expect(byType("ReviewReplyDock")).toHaveLength(1);
+			await act(async () => { byType("ReviewReplyDock")[0].props.onClose(); });
+			expect(byType("SwipeToMerge")).toHaveLength(1);
+		});
 	});
 });

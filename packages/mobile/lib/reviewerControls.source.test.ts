@@ -155,11 +155,11 @@ describe("reviewer control integration", () => {
 	});
 
 	it("merges like desktop: only when ready, fenced to the head commit, after confirmation", () => {
-		expect(detail).toContain("const merge = pr ? mergeReadiness(pr) : undefined;");
-		expect(detail).toContain("await trackPRMerge(mergeKey, async () => { await live.merge(sessionId, pr); })");
+		expect(detail).toContain("const merge = pr ? mergeReadiness(pr, now) : undefined;");
+		expect(detail).toContain("await trackPRMerge(mergeKey, async () => { queued = (await live.merge(sessionId, pr, { method: mergeMethod })).queued; return { queued }; })");
 		expect(backend).toContain("merge: (_sessionId, pr, options) => mergeSessionPR(config, pr, options),");
 		expect(backend).toContain("await client.mergePullRequest(orgId, sessionId, pr.number, pr.url, pr.headSha);");
-		expect(detail).toContain("This will squash-merge PR #${pr.number} in the remote repository.");
+		expect(detail).toContain('This will ${cloudHost || mergeMethod === "squash" ? "squash-merge" : mergeMethod === "rebase" ? "rebase and merge" : "merge"} PR #${pr.number} in the remote repository.');
 	});
 
 	// A raw message can be an engine string or a bare HTTP status; the shared
