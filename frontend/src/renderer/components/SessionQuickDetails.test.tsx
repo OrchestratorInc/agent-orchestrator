@@ -576,6 +576,39 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(onOpenSession).toHaveBeenLastCalledWith("w2");
 	});
 
+	it("folds a bot's extra artifacts under the same Show more row as its sessions", () => {
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				botSessions={[]}
+				heading={{ icon: <span />, label: "Juno" }}
+				onOpenInspectorView={vi.fn()}
+				orchestrator
+				session={makeSession({
+					kind: "orchestrator",
+					prs: [],
+					artifactFiles: Array.from({ length: 4 }, (_, index) => ({
+						id: `art-${index}`,
+						kind: "markdown" as const,
+						name: `note-${index}.md`,
+						path: `note-${index}.md`,
+						size: 120,
+						updatedAt: "2026-11-23T08:00:00Z",
+						registered: true,
+					})),
+				})}
+				subagentsAvailable={false}
+			/>,
+		);
+
+		expect(screen.getAllByTestId("quick-details-artifact-preview")).toHaveLength(2);
+		const toggle = screen.getByTestId("quick-details-artifact-overflow-toggle");
+		expect(toggle).toHaveTextContent("Show more");
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		fireEvent.click(toggle);
+		expect(screen.getAllByTestId("quick-details-artifact-preview")).toHaveLength(4);
+		expect(toggle).toHaveTextContent("Show less");
+	});
+
 	it("pauses and resumes a bot's routine from the switch beside its row", () => {
 		const onRoutinePaused = vi.fn();
 		renderWithProviders(
