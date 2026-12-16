@@ -179,6 +179,7 @@
 	"chat.connectors.noCalls": "Aucun appel pour l'instant",
 	"chat.connectors.loaded": "Chargé",
 	"chat.connectors.starting": "Démarrage",
+	"chat.connectors.servers": "Serveurs MCP",
 	"chat.connectors.connectedCount": "Connexions : {{count}}",
 	"chat.connectors.commandNotFound": "Commande introuvable",
 	"chat.connectors.failed": "Échec",

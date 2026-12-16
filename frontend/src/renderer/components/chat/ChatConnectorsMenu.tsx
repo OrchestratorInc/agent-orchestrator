@@ -190,11 +190,9 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 						className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=open]:bg-interactive-hover"
 					>
 						<span className="flex min-w-0 items-center gap-2">
-							<span className="relative shrink-0" aria-hidden="true">
-								<Plug className="size-icon-sm text-muted-foreground group-hover:text-foreground" />
-								{sidebarAttention ? <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-caution ring-1 ring-background" /> : null}
-							</span>
-							<span className="truncate font-medium">{summary}</span>
+							<Plug aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />
+							<span className="truncate font-medium">{t("chat.connectors.servers")}</span>
+							{sidebarAttention ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-caution" /> : null}
 						</span>
 						{connected.length > 0 ? (
 							<span className="flex shrink-0 items-center gap-2" aria-hidden="true">
