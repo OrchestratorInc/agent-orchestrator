@@ -135,6 +135,12 @@ type FollowUpDuePayload struct {
 	// WatchState is set when a watch timed out: the state it waited for.
 	WatchState string    `json:"watchState,omitempty"`
 	DueAt      time.Time `json:"dueAt,omitzero"`
+	// User is set on a follow-up with the user; Event is the event it waited for.
+	User        bool          `json:"user,omitempty"`
+	Event       FollowUpEvent `json:"event,omitempty"`
+	Unless      bool          `json:"unless,omitempty"`
+	Attempt     int           `json:"attempt,omitempty"`
+	MaxAttempts int           `json:"maxAttempts,omitempty"`
 }
 
 // FollowUpDueEvent is the event of a timer follow-up that is due.
@@ -160,6 +166,14 @@ func WorkersIdleEvent(projectID ProjectID, lastReportID string, doneReports int,
 		DedupeKey: "health:idle:" + lastReportID, Payload: payload, OccurredAt: now,
 	}
 }
+
+// Filter reasons of a V2 done report.
+const (
+	ReportReasonWatchFired     = "watch fired"
+	ReportReasonTimerSatisfied = "timer satisfied early"
+	ReportReasonNoWatch        = "no watch, ride along"
+	ReportReasonDigest         = "sent to the digest"
+)
 
 // ReportHeldPaused is the filter reason of a report held while its orchestrator is paused.
 const ReportHeldPaused = "held: paused"
@@ -263,10 +277,18 @@ func UnpausedEvent(projectID ProjectID, p UnpausedPayload, now time.Time) Orches
 
 // FollowUpDuePayloadOf is the payload a due timer or timed-out watch wakes with.
 func FollowUpDuePayloadOf(f OrchestratorFollowUp) FollowUpDuePayload {
-	return FollowUpDuePayload{
+	p := FollowUpDuePayload{
 		FollowUpID: f.ID, TargetSessionID: f.TargetSessionID, Instruction: f.Instruction, CreatedAt: f.CreatedAt,
-		WatchState: f.MatchState, DueAt: f.DueAt,
+		DueAt: f.DueAt,
 	}
+	if f.Kind == FollowUpEventWatch {
+		p.WatchState = f.MatchState
+	}
+	if f.ForUser() {
+		p.User, p.Event, p.Unless = true, f.MatchEvent, f.FireMode == FollowUpUnlessEventBy
+		p.Attempt, p.MaxAttempts = f.Attempts+1, f.MaxAttempts
+	}
+	return p
 }
 
 // Reasons a routine.worker event wakes the orchestrator.

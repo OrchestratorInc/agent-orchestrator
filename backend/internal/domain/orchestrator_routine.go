@@ -20,8 +20,10 @@ type OrchestratorRoutine struct {
 	// RunAs says who does the work: a hidden worker the daemon starts (the default) or the orchestrator itself.
 	RunAs RoutineRunAs `json:"runAs,omitempty"`
 	// CatchUp is how late a missed run may still happen, such as "2h"; empty or "next" means until the next scheduled time.
-	CatchUp   string    `json:"catchUp,omitempty"`
-	CreatedAt time.Time `json:"createdAt,omitzero"`
+	CatchUp string `json:"catchUp,omitempty"`
+	// DeliversDigest makes each run of this routine (a brief) first deliver the waiting digest to the user.
+	DeliversDigest bool      `json:"deliversDigest,omitempty"`
+	CreatedAt      time.Time `json:"createdAt,omitzero"`
 }
 
 // RoutineCatchUpNext lets a missed run happen any time before the next scheduled one.

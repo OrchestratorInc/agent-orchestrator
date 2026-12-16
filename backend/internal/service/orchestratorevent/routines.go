@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -191,6 +192,9 @@ func (h *HealthLoop) runRoutines(ctx context.Context, t *tickState) error {
 			default:
 				wake = append(wake, d)
 			}
+		}
+		if h.digest != nil && slices.ContainsFunc(append(slices.Clone(workers), wake...), func(d dueRoutine) bool { return d.routine.DeliversDigest }) {
+			errs = append(errs, h.digest(ctx, projectID, "brief routine"))
 		}
 		if len(workers) > 0 {
 			errs = append(errs, h.startRoutineWorkers(ctx, projectID, workers, t))

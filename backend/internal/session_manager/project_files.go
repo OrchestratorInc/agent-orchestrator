@@ -28,9 +28,39 @@ func (m *Manager) WriteProjectFiles(ctx context.Context, projectID domain.Projec
 		m.writeIdentityFile(project.ID, identity)
 	}
 	m.refreshOrchestratorPromptsInBackground(projectID)
+	return m.writeLiveReposFiles(ctx, project)
+}
+
+// RefreshReposFiles rewrites REPOS.md in every live session folder of every
+// project, so a folder that missed a repo change while the daemon was down,
+// or before this was fixed, is current again. It restarts nothing.
+func (m *Manager) RefreshReposFiles(ctx context.Context) error {
+	recs, err := m.store.ListAllSessions(ctx)
+	if err != nil {
+		return err
+	}
+	seen := map[domain.ProjectID]bool{}
+	var errs []error
+	for _, rec := range recs {
+		if rec.ProjectID == "" || rec.IsTerminated || seen[rec.ProjectID] {
+			continue
+		}
+		seen[rec.ProjectID] = true
+		project, err := m.loadProject(ctx, rec.ProjectID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		errs = append(errs, m.writeLiveReposFiles(ctx, project))
+	}
+	return errors.Join(errs...)
+}
+
+func (m *Manager) writeLiveReposFiles(ctx context.Context, project domain.ProjectRecord) error {
 	if !project.RootManaged {
 		return nil
 	}
+	projectID := domain.ProjectID(project.ID)
 	repos, err := m.store.ListWorkspaceRepos(ctx, project.ID)
 	if err != nil {
 		return errors.Errorf("list repos for %s: %w", projectID, err)
@@ -50,10 +80,33 @@ func (m *Manager) WriteProjectFiles(ctx context.Context, projectID domain.Projec
 	return nil
 }
 
-// checkedOutFrom reports a session whose root checkout came from root.
+// checkedOutFrom reports a session whose root checkout came from root. A nested
+// session made fresh records no source, so its checkout's git link decides.
 func checkedOutFrom(rec domain.SessionRecord, root string) bool {
-	source := rec.Metadata.WorkspaceRepoPath
-	return source != "" && root != "" && filepath.Clean(source) == filepath.Clean(root)
+	if root == "" {
+		return false
+	}
+	if source := rec.Metadata.WorkspaceRepoPath; source != "" {
+		return filepath.Clean(source) == filepath.Clean(root)
+	}
+	return worktreeOf(rec.Metadata.WorkspacePath, root)
+}
+
+// worktreeOf reports a git worktree at dir whose repository is the one at root.
+func worktreeOf(dir, root string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, ".git"))
+	if err != nil {
+		return false
+	}
+	gitdir, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: ")
+	if !ok {
+		return false
+	}
+	if !filepath.IsAbs(gitdir) {
+		gitdir = filepath.Join(dir, gitdir)
+	}
+	sep := string(filepath.Separator)
+	return strings.HasPrefix(filepath.Clean(gitdir)+sep, filepath.Join(root, ".git")+sep)
 }
 
 // writeSessionReposFile writes REPOS.md into a new session's root checkout.

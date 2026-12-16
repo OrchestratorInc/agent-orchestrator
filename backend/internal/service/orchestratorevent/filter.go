@@ -24,12 +24,15 @@ type FilterStore interface {
 	ListPendingReportsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReportRecord, error)
 	AbsorbRepeatReport(ctx context.Context, kept, repeat domain.ReportRecord, reason string, at time.Time) (bool, error)
 	ListOpenOrchestratorWatches(ctx context.Context, id domain.SessionID) ([]domain.OrchestratorFollowUp, error)
+	ListOpenOrchestratorTimers(ctx context.Context, id domain.SessionID) ([]domain.OrchestratorFollowUp, error)
 	FireReportWatches(ctx context.Context, reportID string, followUpIDs []string, reason string, at time.Time) (bool, error)
 	SetReportFilterDecision(ctx context.Context, id string, decision domain.ReportFilterDecision, reason string, availableAt time.Time) (bool, error)
 	RetireFilteredReport(ctx context.Context, id string, decision domain.ReportFilterDecision, reason string, at time.Time) (bool, error)
 	ListDueOrchestratorTimers(ctx context.Context, now time.Time) ([]domain.OrchestratorFollowUp, error)
 	ListTimedOutOrchestratorWatches(ctx context.Context, now time.Time) ([]domain.OrchestratorFollowUp, error)
 	CloseOrchestratorFollowUp(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
+	CloseOrchestratorFollowUpAttempt(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
+	RearmOrchestratorFollowUp(ctx context.Context, id string, dueAt time.Time) (bool, error)
 	RecentDeliveredReport(ctx context.Context, id domain.SessionID, state domain.ReportState, since time.Time) (domain.ReportRecord, bool, error)
 	HoldRepeatReport(ctx context.Context, report domain.ReportRecord, repeats int64, replaced []string, reason string, availableAt, at time.Time) (bool, error)
 	ListReportsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReportRecord, error)
@@ -41,7 +44,7 @@ const StuckCooldown = 15 * time.Minute
 // Waker delivers what the filter decided to wake for.
 type Waker interface {
 	Wake()
-	DeliverEvent(ctx context.Context, projectID domain.ProjectID, message, idempotencyKey string) error
+	DeliverWake(ctx context.Context, projectID domain.ProjectID, trigger reportsvc.WakeTrigger, idempotencyKey string) error
 }
 
 // Filter decides, with no model call, whether an event wakes the orchestrator now.
@@ -65,13 +68,65 @@ func (f *Filter) Handle(ctx context.Context, event domain.OrchestratorEvent) err
 		return f.report(ctx, event)
 	}
 	if event.Kind == domain.OrchestratorEventFollowUpDue {
-		return f.waker.DeliverEvent(ctx, event.ProjectID, "", "orchestrator-event:"+event.DedupeKey)
+		var p domain.FollowUpDuePayload
+		_ = json.Unmarshal(event.Payload, &p)
+		return f.waker.DeliverWake(ctx, event.ProjectID, reportsvc.WakeTrigger{Kind: domain.WakeTriggerFollowUp, Ref: p.FollowUpID}, "orchestrator-event:"+event.DedupeKey)
 	}
-	message, err := f.render(ctx, event)
+	trigger, err := f.trigger(ctx, event)
 	if err != nil {
 		return err
 	}
-	return f.waker.DeliverEvent(ctx, event.ProjectID, message, "orchestrator-event:"+event.DedupeKey)
+	return f.waker.DeliverWake(ctx, event.ProjectID, trigger, "orchestrator-event:"+event.DedupeKey)
+}
+
+// trigger is an event's wake trigger: its kind, why it woke the orchestrator, its text, and what the user must hear if the wake ends without an outcome.
+func (f *Filter) trigger(ctx context.Context, event domain.OrchestratorEvent) (reportsvc.WakeTrigger, error) {
+	text, err := f.render(ctx, event)
+	if err != nil {
+		return reportsvc.WakeTrigger{}, err
+	}
+	t := reportsvc.WakeTrigger{Text: text, Ref: event.DedupeKey}
+	switch event.Kind {
+	case domain.OrchestratorEventWorkersIdle:
+		t.Kind, t.Why = domain.WakeTriggerHealth, "No worker is running and done reports are waiting."
+	case domain.OrchestratorEventScheduledTick:
+		var p domain.ScheduledTickPayload
+		_ = json.Unmarshal(event.Payload, &p)
+		names := make([]string, len(p.Routines))
+		for i, r := range p.Routines {
+			names[i] = "'" + r.Name + "'"
+		}
+		t.Kind, t.Why = domain.WakeTriggerRoutine, "Routine "+strings.Join(names, ", ")+" is due."
+	case domain.OrchestratorEventRoutineWorker:
+		var p domain.RoutineWorkerPayload
+		_ = json.Unmarshal(event.Payload, &p)
+		t.Kind, t.Ref = domain.WakeTriggerRoutine, string(p.SessionID)
+		if p.Reason == domain.RoutineWorkerTimedOut {
+			t.Why = "Routine run " + p.Name + " ran too long and is being stopped."
+		} else {
+			t.Why = "Routine run " + p.Name + " is waiting for an approval or an answer."
+		}
+	case domain.OrchestratorEventUnpaused:
+		var p domain.UnpausedPayload
+		_ = json.Unmarshal(event.Payload, &p)
+		t.Kind, t.Why = domain.WakeTriggerUnpause, "You were unpaused; this is what was held."
+		for _, r := range p.Reports {
+			if r.State == domain.ReportNeedsInput {
+				t.Facts = append(t.Facts, f.plainName(ctx, r.SessionID)+" needs your input.")
+			}
+		}
+	default:
+		t.Kind = domain.WakeTriggerHealth
+	}
+	return t, nil
+}
+
+func (f *Filter) plainName(ctx context.Context, id domain.SessionID) string {
+	rec, ok, err := f.store.GetSession(ctx, id)
+	if err == nil && ok && strings.TrimSpace(rec.DisplayName) != "" {
+		return strings.TrimSpace(rec.DisplayName)
+	}
+	return string(id)
 }
 
 // DueEvents renders the project's follow-ups due by at; each closes once its message is sent.
@@ -89,6 +144,13 @@ func (f *Filter) DueEvents(ctx context.Context, projectID domain.ProjectID, at t
 		if fu.ProjectID != projectID {
 			continue
 		}
+		if fu.ForUser() {
+			if UserFollowUpExhausted(fu) {
+				continue
+			}
+			out = append(out, f.userDueEvent(fu, at))
+			continue
+		}
 		if fu.Kind == domain.FollowUpEventWatch {
 			reports, err := f.store.ListReportsBySession(ctx, fu.TargetSessionID)
 			if err != nil {
@@ -103,16 +165,81 @@ func (f *Filter) DueEvents(ctx context.Context, projectID domain.ProjectID, at t
 			return nil, err
 		}
 		status := domain.FollowUpFired
+		why := "Timer '" + fu.Instruction + "' fired."
 		if fu.Kind == domain.FollowUpEventWatch {
 			status = domain.FollowUpTimedOut
+			why = "Watch " + fu.ID + " on " + f.plainName(ctx, fu.TargetSessionID) + " timed out."
 		}
 		id := fu.ID
-		out = append(out, reportsvc.DueEvent{Key: "follow_up:" + id, Text: text, Commit: func(ctx context.Context) error {
+		out = append(out, reportsvc.DueEvent{Key: "follow_up:" + id, Text: text, Why: why, Commit: func(ctx context.Context) error {
 			_, err := f.store.CloseOrchestratorFollowUp(ctx, id, status, f.now().UTC())
 			return err
 		}})
 	}
 	return out, nil
+}
+
+// UserFollowUpExhausted reports a nudge that has used its attempts; the health loop moves it to the digest.
+func UserFollowUpExhausted(fu domain.OrchestratorFollowUp) bool {
+	return fu.ForUser() && fu.FireMode == domain.FollowUpUnlessEventBy && fu.Attempts >= fu.MaxAttempts
+}
+
+// UserFollowUpInterval is how far apart a nudge's attempts are.
+func UserFollowUpInterval(fu domain.OrchestratorFollowUp) time.Duration {
+	return max(fu.DueAt.Sub(fu.CreatedAt)/time.Duration(fu.Attempts+1), 10*time.Minute)
+}
+
+func (f *Filter) userDueEvent(fu domain.OrchestratorFollowUp, at time.Time) reportsvc.DueEvent {
+	waited := shortDuration(at.Sub(fu.CreatedAt))
+	var why, text string
+	switch {
+	case fu.FireMode == domain.FollowUpUnlessEventBy:
+		why = fmt.Sprintf("Follow-up with you: no answer on \"%s\" after %s.", fu.Instruction, waited)
+		text = fmt.Sprintf("Follow-up %s with the user is due: %s\nThe user has not %s since you set it %s ago (nudge %d of %d).",
+			fu.ID, fu.Instruction, userEventText(fu.MatchEvent), waited, fu.Attempts+1, fu.MaxAttempts)
+	case fu.Kind == domain.FollowUpEventWatch:
+		why = fmt.Sprintf("Follow-up with you: the user %s.", userEventDoneText(fu.MatchEvent))
+		text = fmt.Sprintf("Follow-up %s with the user fired because the user %s: %s", fu.ID, userEventDoneText(fu.MatchEvent), fu.Instruction)
+	default:
+		why = fmt.Sprintf("Follow-up with you is due: \"%s\".", fu.Instruction)
+		text = fmt.Sprintf("Follow-up %s with the user is due: %s", fu.ID, fu.Instruction)
+	}
+	if fu.RelatedRef != "" {
+		text += "\nIt is about " + fu.RelatedRef + "."
+	}
+	id, rearm := fu.ID, fu.FireMode == domain.FollowUpUnlessEventBy
+	interval := UserFollowUpInterval(fu)
+	return reportsvc.DueEvent{Key: "follow_up:" + id + fmt.Sprintf(":%d", fu.Attempts), Text: text, Why: why, Commit: func(ctx context.Context) error {
+		now := f.now().UTC()
+		if rearm {
+			_, err := f.store.RearmOrchestratorFollowUp(ctx, id, now.Add(interval))
+			return err
+		}
+		_, err := f.store.CloseOrchestratorFollowUpAttempt(ctx, id, domain.FollowUpFired, now)
+		return err
+	}}
+}
+
+func userEventText(e domain.FollowUpEvent) string {
+	switch e {
+	case domain.FollowUpQuestionAnswered:
+		return "answered"
+	case domain.FollowUpUserReturned:
+		return "come back"
+	default:
+		return "replied"
+	}
+}
+
+func userEventDoneText(e domain.FollowUpEvent) string {
+	switch e {
+	case domain.FollowUpQuestionAnswered:
+		return "answered"
+	case domain.FollowUpUserReturned:
+		return "came back"
+	default:
+		return "replied"
+	}
 }
 
 func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) error {
@@ -155,6 +282,10 @@ func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) err
 		return err
 	}
 	if fired, err := f.fireWatches(ctx, self, now); err != nil || fired {
+		f.waker.Wake()
+		return err
+	}
+	if satisfied, err := f.satisfyTimers(ctx, self, now); err != nil || satisfied {
 		f.waker.Wake()
 		return err
 	}
@@ -279,7 +410,28 @@ func (f *Filter) fireWatches(ctx context.Context, self domain.ReportRecord, now 
 	if len(ids) == 0 {
 		return false, nil
 	}
-	return f.store.FireReportWatches(ctx, self.ID, ids, "follow-up "+strings.Join(ids, ", "), now)
+	return f.store.FireReportWatches(ctx, self.ID, ids, domain.ReportReasonWatchFired, now)
+}
+
+// satisfyTimers closes early the open timers a report satisfies, and wakes now for them.
+func (f *Filter) satisfyTimers(ctx context.Context, self domain.ReportRecord, now time.Time) (bool, error) {
+	if self.TargetSessionID != "" {
+		return false, nil
+	}
+	timers, err := f.store.ListOpenOrchestratorTimers(ctx, self.SessionID)
+	if err != nil {
+		return false, err
+	}
+	var ids []string
+	for _, timer := range timers {
+		if timer.TimerMatches(self) {
+			ids = append(ids, timer.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return false, nil
+	}
+	return f.store.FireReportWatches(ctx, self.ID, ids, domain.ReportReasonTimerSatisfied, now)
 }
 
 // hold keeps a report of a paused project for the unpause wake; watches it matches fire then.
@@ -317,6 +469,15 @@ func (f *Filter) matchesWatch(ctx context.Context, self domain.ReportRecord) (bo
 	}
 	for _, watch := range watches {
 		if watch.Matches(self) {
+			return true, nil
+		}
+	}
+	timers, err := f.store.ListOpenOrchestratorTimers(ctx, self.SessionID)
+	if err != nil {
+		return false, err
+	}
+	for _, timer := range timers {
+		if timer.TimerMatches(self) {
 			return true, nil
 		}
 	}
@@ -362,7 +523,7 @@ func (f *Filter) applyDefault(ctx context.Context, self domain.ReportRecord, ear
 	}
 	reason := "rides along on the next wake"
 	if kind == domain.OrchestratorEventDone {
-		reason = "rides along on the next wake, or wakes once no worker is running"
+		reason = domain.ReportReasonNoWatch
 	}
 	if _, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterRideAlong, reason, self.CreatedAt.Add(RideAlongLimit+time.Hour)); err != nil {
 		return err

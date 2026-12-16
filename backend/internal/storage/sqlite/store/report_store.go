@@ -398,7 +398,7 @@ func reportFromGen(r gen.Report) domain.ReportRecord {
 		DeliveryBatchID: r.DeliveryBatchID, TargetSessionID: domain.SessionID(r.TargetSessionID),
 		DeliveredTurnID: r.DeliveredTurnID,
 		FilterDecision:  domain.ReportFilterDecision(r.FilterDecision.String), FilterReason: r.FilterReason.String,
-		FollowUpID: r.FollowUpID,
+		FollowUpID: r.FollowUpID, WakeKey: r.WakeKey.String,
 	}
 }
 

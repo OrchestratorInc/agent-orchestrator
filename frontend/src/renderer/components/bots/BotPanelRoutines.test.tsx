@@ -39,9 +39,9 @@ describe("BotPanel routines", () => {
 		expect(list).toHaveTextContent("Missed: Orchestrator wasn't running in time");
 	});
 
-	it("says when a routine runs in a hidden worker", () => {
+	it("keeps how a routine runs out of the panel", () => {
 		show([{ ...dance, runAs: "worker", lastResult: "woke", lastRunAt: "2026-12-14T13:00:00Z" }]);
-		expect(screen.getByRole("list", { name: "Routines" })).toHaveTextContent("Runs in a hidden worker");
+		expect(screen.getByRole("list", { name: "Routines" })).not.toHaveTextContent(/hidden worker/i);
 	});
 
 	it("hides the section when there are no routines", () => {

@@ -163,18 +163,39 @@ type projectConfig struct {
 	SilentWorkers string                `json:"silentWorkers,omitempty"`
 	Paused        bool                  `json:"paused,omitempty"`
 	Routines      []routineConfig       `json:"routines,omitempty"`
+	Digest        *digestConfig         `json:"digest,omitempty"`
+	Tell          *tellConfig           `json:"tell,omitempty"`
+	Retention     *retentionConfig      `json:"retention,omitempty"`
+}
+
+// digestConfig mirrors domain.DigestConfig.
+type digestConfig struct {
+	MaxItems   int    `json:"maxItems,omitempty"`
+	MaxAge     string `json:"maxAge,omitempty"`
+	DoneMaxAge string `json:"doneMaxAge,omitempty"`
+}
+
+// tellConfig mirrors domain.TellConfig.
+type tellConfig struct {
+	MaxPerHour int `json:"maxPerHour,omitempty"`
+}
+
+// retentionConfig mirrors domain.RetentionConfig.
+type retentionConfig struct {
+	ReportsDays int `json:"reportsDays,omitempty"`
 }
 
 // routineConfig mirrors domain.OrchestratorRoutine.
 type routineConfig struct {
-	ID            string     `json:"id"`
-	Name          string     `json:"name"`
-	Schedule      string     `json:"schedule"`
-	Instruction   string     `json:"instruction"`
-	OnlyIfChanged *bool      `json:"onlyIfChanged,omitempty"`
-	RunAs         string     `json:"runAs,omitempty"`
-	CatchUp       string     `json:"catchUp,omitempty"`
-	CreatedAt     *time.Time `json:"createdAt,omitempty"`
+	ID             string     `json:"id"`
+	Name           string     `json:"name"`
+	Schedule       string     `json:"schedule"`
+	Instruction    string     `json:"instruction"`
+	OnlyIfChanged  *bool      `json:"onlyIfChanged,omitempty"`
+	RunAs          string     `json:"runAs,omitempty"`
+	CatchUp        string     `json:"catchUp,omitempty"`
+	DeliversDigest bool       `json:"deliversDigest,omitempty"`
+	CreatedAt      *time.Time `json:"createdAt,omitempty"`
 }
 
 // orchestratorIdentity mirrors domain.OrchestratorIdentity.

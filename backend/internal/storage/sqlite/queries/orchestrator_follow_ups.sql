@@ -1,9 +1,9 @@
 -- name: CreateOrchestratorFollowUp :one
 INSERT INTO orchestrator_follow_ups (
     id, project_id, kind, target_session_id, due_at, match_state, instruction,
-    created_by_session_id, created_at
+    created_by_session_id, created_at, target_kind, match_event, fire_mode, related_ref, max_attempts
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: GetOrchestratorFollowUp :one
@@ -44,3 +44,23 @@ SELECT due_at FROM orchestrator_follow_ups
 WHERE status = 'open' AND due_at IS NOT NULL
 ORDER BY due_at
 LIMIT 1;
+
+-- name: ListOpenOrchestratorTimersBySession :many
+SELECT * FROM orchestrator_follow_ups
+WHERE status = 'open' AND kind = 'timer' AND target_kind = 'worker' AND target_session_id = ?
+ORDER BY created_at, id;
+
+-- name: ListOpenUserFollowUps :many
+SELECT * FROM orchestrator_follow_ups
+WHERE status = 'open' AND target_kind = 'user'
+ORDER BY created_at, id;
+
+-- name: RearmOrchestratorFollowUp :execrows
+UPDATE orchestrator_follow_ups
+SET attempts = attempts + 1, due_at = sqlc.arg(due_at)
+WHERE id = sqlc.arg(id) AND status = 'open';
+
+-- name: CountOrchestratorFollowUpAttempt :execrows
+UPDATE orchestrator_follow_ups
+SET attempts = attempts + 1
+WHERE id = sqlc.arg(id);

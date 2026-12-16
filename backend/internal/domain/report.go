@@ -164,6 +164,8 @@ type ReportRecord struct {
 	FilterReason   string
 	// FollowUpID is the conditional watch this report answers, sent with ao report --follow-up.
 	FollowUpID string
+	// WakeKey is the V2 wake that delivered the report.
+	WakeKey string
 }
 
 // SubagentOutcome is one of a subagent's turns and the last thing it said in it.

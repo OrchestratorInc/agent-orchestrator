@@ -585,6 +585,19 @@ type Notification struct {
 	SourceKey   string
 }
 
+type OrchestratorDigestItem struct {
+	ID          string
+	ProjectID   string
+	WakeKey     string
+	WakeID      sql.NullString
+	ReportID    string
+	FollowUpID  string
+	Text        string
+	CreatedAt   time.Time
+	DeliveredAt sql.NullTime
+	DeliveredIn string
+}
+
 type OrchestratorFollowUp struct {
 	ID                 string
 	ProjectID          string
@@ -598,6 +611,12 @@ type OrchestratorFollowUp struct {
 	CreatedAt          time.Time
 	ClosedAt           sql.NullTime
 	FiredReportID      string
+	TargetKind         string
+	MatchEvent         string
+	FireMode           string
+	RelatedRef         string
+	Attempts           int64
+	MaxAttempts        int64
 }
 
 type OrchestratorRoutineRun struct {
@@ -771,6 +790,7 @@ type Report struct {
 	FilterDecision         sql.NullString
 	FilterReason           sql.NullString
 	FollowUpID             string
+	WakeKey                sql.NullString
 }
 
 type ReportOutput struct {

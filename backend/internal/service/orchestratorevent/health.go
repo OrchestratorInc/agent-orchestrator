@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -42,6 +43,21 @@ type HealthStore interface {
 	ListReportIDsByProjectSince(ctx context.Context, projectID domain.ProjectID, since time.Time) ([]string, error)
 	ListOrchestratorRoutineRuns(ctx context.Context) ([]domain.OrchestratorRoutineRun, error)
 	PutOrchestratorRoutineRun(ctx context.Context, run domain.OrchestratorRoutineRun) error
+	PushReportToDigest(ctx context.Context, item domain.OrchestratorDigestItem, reason string, at time.Time) (bool, error)
+	CreateOrchestratorDigestItem(ctx context.Context, item domain.OrchestratorDigestItem) (bool, error)
+	ListOpenUserFollowUps(ctx context.Context) ([]domain.OrchestratorFollowUp, error)
+	CloseOrchestratorFollowUpAttempt(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
+	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+}
+
+// TickHook runs on every V2 health pass after the regular checks, such as the wake outcome sweep and report retention.
+type TickHook interface {
+	HealthTick(ctx context.Context, projects []domain.ProjectRecord, sessions []domain.SessionRecord, now time.Time) error
+}
+
+// AddTickHook runs hook on every V2 pass. Set it before Start.
+func (h *HealthLoop) AddTickHook(hook TickHook) {
+	h.hooks = append(h.hooks, hook)
 }
 
 // HealthLoop turns silent stops, idle projects, due follow-ups, due routines and unpauses into events for the filter.
@@ -57,7 +73,15 @@ type HealthLoop struct {
 	poke      chan struct{}
 	workers   RoutineWorkers
 	// told holds, per routine worker, the waiting spell the orchestrator was woken for.
-	told map[domain.SessionID]time.Time
+	told  map[domain.SessionID]time.Time
+	hooks []TickHook
+	// digest delivers a project's waiting digest before a routine that is a brief runs.
+	digest func(ctx context.Context, projectID domain.ProjectID, why string) error
+}
+
+// SetDigestDelivery lets a routine marked deliversDigest send the waiting digest. Set it before Start.
+func (h *HealthLoop) SetDigestDelivery(deliver func(ctx context.Context, projectID domain.ProjectID, why string) error) {
+	h.digest = deliver
 }
 
 // NewHealthLoop constructs a HealthLoop. now defaults to time.Now; logger to slog.Default.
@@ -188,7 +212,94 @@ func (h *HealthLoop) Tick(ctx context.Context) error {
 	for id := range h.wasPaused {
 		keep[id] = true
 	}
-	return errors.Join(silentErr, unpauseErr, h.sweepRideAlong(ctx, keep, now), h.fireDeliveredPausedWatches(ctx, t), h.fireTimers(ctx, t), h.checkWorkersIdle(ctx, t), h.runRoutines(ctx, t), h.checkRoutineWorkers(ctx, t))
+	errs := []error{silentErr, unpauseErr, h.sweepRideAlong(ctx, keep, now), h.fireDeliveredPausedWatches(ctx, t), h.exhaustUserFollowUps(ctx, t), h.fireTimers(ctx, t), h.checkWorkersIdle(ctx, t), h.pushStaleDone(ctx, t), h.runRoutines(ctx, t), h.checkRoutineWorkers(ctx, t)}
+	for _, hook := range h.hooks {
+		errs = append(errs, hook.HealthTick(ctx, projects, sessions, now))
+	}
+	return errors.Join(errs...)
+}
+
+// pushStaleDone sends each ride-along done report no wake picked up within the project's doneMaxAge to the digest, so it is never lost.
+func (h *HealthLoop) pushStaleDone(ctx context.Context, t *tickState) error {
+	waiting, err := h.store.ListWaitingDoneReports(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, rec := range waiting {
+		project, ok := t.project(rec.ProjectID)
+		if !ok || t.skip[rec.ProjectID] || rec.FilterReason == domain.ReportHeldPaused || rec.TargetSessionID != "" {
+			continue
+		}
+		maxAge := project.Config.Digest.DoneMaxAgeOrDefault()
+		if t.now.Sub(rec.CreatedAt) < maxAge {
+			continue
+		}
+		item := domain.OrchestratorDigestItem{
+			ID: newDigestID(), ProjectID: rec.ProjectID, ReportID: rec.ID, CreatedAt: t.now,
+			Text: h.workerName(ctx, rec.SessionID) + " finished" + noteSuffix(rec.Note, rec.Message),
+		}
+		pushed, err := h.store.PushReportToDigest(ctx, item, domain.ReportReasonDigest, t.now)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if pushed {
+			h.logger.Warn("orchestrator done report waited past doneMaxAge; sent to the digest", "reportID", rec.ID, "projectID", rec.ProjectID, "age", t.now.Sub(rec.CreatedAt).Round(time.Second).String())
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// exhaustUserFollowUps moves each nudge that has used its attempts to the digest instead of waking again.
+func (h *HealthLoop) exhaustUserFollowUps(ctx context.Context, t *tickState) error {
+	open, err := h.store.ListOpenUserFollowUps(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, fu := range open {
+		if !UserFollowUpExhausted(fu) || fu.DueAt.After(t.now) || t.skip[fu.ProjectID] {
+			continue
+		}
+		closed, err := h.store.CloseOrchestratorFollowUpAttempt(ctx, fu.ID, domain.FollowUpTimedOut, t.now)
+		if err != nil || !closed {
+			errs = append(errs, err)
+			continue
+		}
+		_, err = h.store.CreateOrchestratorDigestItem(ctx, domain.OrchestratorDigestItem{
+			ID: newDigestID(), ProjectID: fu.ProjectID, FollowUpID: fu.ID, CreatedAt: t.now,
+			Text: "Still waiting on you: " + fu.Instruction,
+		})
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+func (h *HealthLoop) workerName(ctx context.Context, id domain.SessionID) string {
+	rec, ok, err := h.store.GetSession(ctx, id)
+	if err == nil && ok && strings.TrimSpace(rec.DisplayName) != "" {
+		return strings.TrimSpace(rec.DisplayName)
+	}
+	return string(id)
+}
+
+func noteSuffix(note, message string) string {
+	text := strings.TrimSpace(note)
+	if text == "" {
+		text = strings.TrimSpace(message)
+	}
+	if text == "" {
+		return "."
+	}
+	if i := strings.IndexByte(text, '\n'); i >= 0 {
+		text = text[:i]
+	}
+	return ": " + text
+}
+
+func newDigestID() string {
+	return "dg_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
 }
 
 // sweepRideAlong retires waiting checkpoints no wake picked up within a day, except in projects in keep.
@@ -336,7 +447,7 @@ func (h *HealthLoop) checkWorkersIdle(ctx context.Context, t *tickState) error {
 		if !t.orchestrated[projectID] || t.skip[projectID] || working[projectID] || t.now.Sub(last.CreatedAt) < domain.ReportEarlyFlushDebounce {
 			continue
 		}
-		scheduled, err := h.timerSet(ctx, projectID)
+		scheduled, err := h.timerOnWorkers(ctx, projectID, done)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -351,14 +462,20 @@ func (h *HealthLoop) checkWorkersIdle(ctx context.Context, t *tickState) error {
 	return errors.Join(errs...)
 }
 
-func (h *HealthLoop) timerSet(ctx context.Context, projectID domain.ProjectID) (bool, error) {
+// timerOnWorkers reports an open timer about one of the workers whose done reports wait; other timers do not hold the idle wake.
+func (h *HealthLoop) timerOnWorkers(ctx context.Context, projectID domain.ProjectID, done []domain.ReportRecord) (bool, error) {
 	followUps, err := h.store.ListOrchestratorFollowUps(ctx, projectID)
 	if err != nil {
 		return false, err
 	}
 	for _, f := range followUps {
-		if f.Kind == domain.FollowUpTimer && f.Status == domain.FollowUpOpen {
-			return true, nil
+		if f.Kind != domain.FollowUpTimer || f.Status != domain.FollowUpOpen || f.ForUser() || f.TargetSessionID == "" {
+			continue
+		}
+		for _, rec := range done {
+			if rec.SessionID == f.TargetSessionID {
+				return true, nil
+			}
 		}
 	}
 	return false, nil

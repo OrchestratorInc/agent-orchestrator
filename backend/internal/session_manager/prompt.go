@@ -129,7 +129,7 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 			break
 		}
 		orchestratorID := strings.TrimSpace(cfg.OrchestratorSessionID)
-		sections = append(sections, workerSystemPrompt(cfg.Project, orchestratorID != "", strings.TrimSpace(cfg.ParentSessionID)))
+		sections = append(sections, workerSystemPrompt(cfg.Project, orchestratorID != "", strings.TrimSpace(cfg.ParentSessionID), cfg.V2))
 		if orchestratorID != "" {
 			sections = append(sections, workerOrchestratorPrompt(orchestratorID))
 		}
@@ -286,6 +286,10 @@ type orchestratorScope struct {
 	// says where those IDs come from, and sessionsOwner names whose local
 	// sessions a worker moved to the cloud leaves.
 	linkOwner, linkIDs, sessionsOwner string
+	// noProjectLinks leaves out the project board and settings links, which V2 orchestrators do not have.
+	noProjectLinks bool
+	// workersStopThemselves drops asking a finished worker to stop its monitors: V2 workers stop them on their own.
+	workersStopThemselves bool
 }
 
 func projectOrchestratorScope(project promptProject) orchestratorScope {
@@ -341,6 +345,20 @@ func orchestratorSystemPrompt(project promptProject) string {
 
 // orchestratorPromptText renders the orchestrator role, rules, commands and
 // workflows for a scope.
+func (s orchestratorScope) afterDone() string {
+	if s.workersStopThemselves {
+		return "A worker stops its own monitors and background tasks after its final report (`--done`); don't message it to do so. "
+	}
+	return "After a worker's final report (`--done`), ask it with `ao send` to stop its monitors and background tasks. "
+}
+
+func (s orchestratorScope) placeLinks() string {
+	if s.noProjectLinks {
+		return ""
+	}
+	return ", `ao://projects/{project-id}` (its board), or `ao://projects/{project-id}/settings`"
+}
+
 func orchestratorPromptText(s orchestratorScope) string {
 	var b strings.Builder
 	b.WriteString(s.heading + `
@@ -430,7 +448,7 @@ Your job is to coordinate work, not to perform implementation. `)
 - Only link a local artifact if a worker attached it to a report or `+"`"+`ao artifact ls <session> --json`+"`"+` shows `+"`"+`registered: true`+"`"+` for that file. Use `+"`"+`ao://sessions/{project-id}/{session-id}/artifacts/{path}`+"`"+`, where `+"`"+`{session-id}`+"`"+` owns that directory (`+"`"+`artifacts/{session-id}/`+"`"+` under the Orchestrator data directory) and `+"`"+`{path}`+"`"+` is relative to it. Use the file name as the link text. Worker reports give artifact paths, not links; build the link only in what you tell the human.
 `+s.linkIDs+`
 - Percent-encode each ID and artifact path segment when necessary. Session and artifact links take no query strings, fragments, action routes, or path segments beyond these two forms; the place links below follow their own rules.
-- To point the human at a place in the app instead of describing where to click, link it: `+"`"+`ao://settings/{section}`+"`"+` (for example `+"`"+`agents`+"`"+`, `+"`"+`mobile`+"`"+`, `+"`"+`general`+"`"+`), `+"`"+`ao://artifacts`+"`"+`, `+"`"+`ao://automations`+"`"+`, `+"`"+`ao://projects/{project-id}`+"`"+` (its board), or `+"`"+`ao://projects/{project-id}/settings`+"`"+`. Add `+"`"+`#{section-name}`+"`"+` (a heading or setting label, lowercase with hyphens) to scroll to and outline one section of that page. The using-ao skill's `+"`"+`commands/links.md`+"`"+` lists every section.
+- To point the human at a place in the app instead of describing where to click, link it: `+"`"+`ao://settings/{section}`+"`"+` (for example `+"`"+`agents`+"`"+`, `+"`"+`mobile`+"`"+`, `+"`"+`general`+"`"+`), `+"`"+`ao://artifacts`+"`"+`, `+"`"+`ao://automations`+"`"+``+s.placeLinks()+`. Add `+"`"+`#{section-name}`+"`"+` (a heading or setting label, lowercase with hyphens) to scroll to and outline one section of that page. The using-ao skill's `+"`"+`commands/links.md`+"`"+` lists every section.
 - These links navigate only inside the running Orchestrator desktop app. Do not present them as operating-system deep links or use them to imply an action will execute.
 
 `, "{project-id}", s.linkOwner))
@@ -448,7 +466,7 @@ Your job is to coordinate work, not to perform implementation. `)
 	if s.reports {
 		b.WriteString(`
 - Workers may watch CI or a long job with a Monitor or a background command, and so may you. Never end a turn promising to check on something later unless something will bring it back to you: ` + s.bringsBack + `.
-- After a worker's final report (` + "`" + `--done` + "`" + `), ask it with ` + "`" + `ao send` + "`" + ` to stop its monitors and background tasks. That does not end the worker: a report is not a reason to ` + "`" + `ao session kill` + "`" + ` it.`)
+- ` + s.afterDone() + `That does not end the worker: a report is not a reason to ` + "`" + `ao session kill` + "`" + ` it.`)
 	} else {
 		b.WriteString(`
 - Workers may watch CI or a long job with a Monitor or a background command, and so may you. Never end a turn promising to check on something later unless a monitor or background task you started is still running.
@@ -507,10 +525,13 @@ type workerScope struct {
 	projectID string
 }
 
-func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID string) string {
+func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID string, v2 bool) string {
 	finalReport, stopWhen := "tell the human the outcome", "after you have told the human the outcome"
 	if hasOrchestrator {
 		finalReport, stopWhen = "send your final report (`ao report --done`)", "when the orchestrator asks, and on your own after your final report"
+		if v2 {
+			stopWhen = "on your own after your final report"
+		}
 	}
 	reportsTo := "the active project orchestrator"
 	if parentID != "" {

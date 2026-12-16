@@ -212,11 +212,11 @@ func summarizeHeld(held []domain.ReportRecord) []domain.HeldReportSummary {
 func matchedWatches(followUps []domain.OrchestratorFollowUp, held []domain.ReportRecord) []domain.FiredWatch {
 	var out []domain.FiredWatch
 	for _, f := range followUps {
-		if f.Kind != domain.FollowUpEventWatch || f.Status != domain.FollowUpOpen {
+		if f.Status != domain.FollowUpOpen || f.ForUser() || (f.Kind != domain.FollowUpEventWatch && f.Kind != domain.FollowUpTimer) {
 			continue
 		}
 		for _, rec := range held {
-			if rec.SessionID == f.TargetSessionID && f.Matches(rec) {
+			if rec.SessionID == f.TargetSessionID && (f.Matches(rec) && f.Kind == domain.FollowUpEventWatch || f.TimerMatches(rec)) {
 				out = append(out, domain.FiredWatch{
 					FollowUpID: f.ID, SessionID: rec.SessionID, ReportID: rec.ID, ReportState: rec.State,
 					Instruction: f.Instruction, Conditional: f.Conditional(),
