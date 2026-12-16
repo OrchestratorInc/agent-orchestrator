@@ -691,6 +691,8 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 		_, err = c.HandleExtensionMethod(context.Background(), method, params)
 	case claudeSDKMessageMethod:
 		err = c.handleClaudeSDKMessage(params)
+	case "_ao/session/background_tasks_changed":
+		err = c.handleBackgroundTasksChanged(params)
 	case claudeMCPServersMethod:
 		err = c.handleClaudeMCPServers(params)
 	case openCodeChildUpdateMethod:
@@ -805,13 +807,15 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 			Subtype    string             `json:"subtype"`
 			State      string             `json:"state"`
 			MCPServers []claudeToolServer `json:"mcp_servers"`
+			Suggestion string             `json:"suggestion"`
 		} `json:"message"`
 		Meta map[string]any `json:"_meta"`
 	}
 	if err := json.Unmarshal(params, &payload); err != nil {
 		return err
 	}
-	if payload.Message.Type != "system" || (payload.Message.Subtype != "session_state_changed" && payload.Message.Subtype != "init") {
+	suggestion := payload.Message.Type == "prompt_suggestion"
+	if !suggestion && (payload.Message.Type != "system" || (payload.Message.Subtype != "session_state_changed" && payload.Message.Subtype != "init")) {
 		return nil
 	}
 	c.mu.Lock()
@@ -825,6 +829,12 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 	loadingHistory := c.history != nil
 	c.historyMu.Unlock()
 	if loadingHistory {
+		return nil
+	}
+	if suggestion {
+		if text := strings.TrimSpace(payload.Message.Suggestion); text != "" {
+			c.emit(ports.ChatEvent{Kind: ports.ChatEventPromptSuggestion, Text: text})
+		}
 		return nil
 	}
 	if payload.Message.Subtype == "init" {
@@ -1118,7 +1128,10 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 	case update.ConfigOptionUpdate != nil:
 		// The update is a complete replacement, not a delta. Model changes can
 		// rebuild effort and fast-mode choices, including removing an option.
-		c.replaceConfigOptions(update.ConfigOptionUpdate.ConfigOptions)
+		changed := c.replaceConfigOptions(update.ConfigOptionUpdate.ConfigOptions)
+		if changed && !c.historyReplayActive() {
+			emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
+		}
 	case update.AvailableCommandsUpdate != nil:
 		// Like config options, ACP command updates replace the entire catalog. The
 		// provider may discover project commands after session setup or remove one

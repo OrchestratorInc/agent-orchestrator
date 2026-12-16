@@ -12,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -1281,4 +1282,9 @@ func TestAuthStatusUsesCustomModelProviderKey(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/codex")
 }

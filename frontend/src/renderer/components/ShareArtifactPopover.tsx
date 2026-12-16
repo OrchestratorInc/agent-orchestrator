@@ -16,6 +16,7 @@ import {
 	artifactShareUrl,
 	isPrivateShare,
 	isUnplayableShareVideo,
+	MAX_SCANNED_PAGE,
 	sameShareFingerprint,
 } from "../../shared/cloud-share";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
@@ -39,6 +40,7 @@ import { shareAccessIcon } from "./ArtifactShareMark";
 import { type ArtifactAudience, ArtifactGeneralAccess, accessName, accessSentence } from "./share/artifact/ArtifactGeneralAccess";
 import { type ArtifactPerson, type ArtifactTeam, ArtifactPeopleList, teamRemovingKey } from "./share/artifact/ArtifactPeopleList";
 import { type ArtifactRecipients, ArtifactRecipientField, dialogOverSharePopover } from "./share/artifact/ArtifactRecipientField";
+import { LibraryPageFiles, LimitedVideoPageFiles, OutsidePageFiles, SkippedPageFiles } from "./share/artifact/SkippedPageFiles";
 import { isPersonalWorkspace, workspaceDisplayName } from "./share/linkAccess";
 import { Button } from "./ui/button";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -78,6 +80,8 @@ type Phase =
 	| { kind: "error"; message: string };
 
 const COPIED_MS = 2_000;
+/** The largest page whose files are looked for, in MiB, as the popover says it. */
+const MAX_SCANNED_PAGE_MIB = MAX_SCANNED_PAGE / (1 << 20);
 
 /**
  * A publish still running. It outlives the popover: closing the popover
@@ -286,8 +290,28 @@ function shareAccessOf(links: CloudShareLinks): ShareAccessByUrl {
 	return access;
 }
 
+/** A store subscription that listens to nothing, for a surface that is off. */
+function subscribeNothing(): () => void {
+	return () => undefined;
+}
+
 /** Link-list reads that have already had the artifact list read again after them. */
 const reconciledReads = new WeakSet<Promise<CloudShareLinks>>();
+
+/**
+ * How long a list that was read and reconciled is taken as is. Within it, a
+ * surface that mounts again (the composer's artifact picker, Cmd+K) neither
+ * reads the list nor has the artifact lists read again.
+ */
+const RECONCILED_FRESH_MS = 60_000;
+/** Link lists the artifact lists were read again after. */
+const reconciledLists = new WeakSet<CloudShareLinks>();
+
+/** Whether this scope's cached list was reconciled under a minute ago, with no link changed since. */
+function recentlyReconciled(scope: ShareScope): boolean {
+	const cached = shareLinksCache.get(scopeKey(scope));
+	return Boolean(cached && cached.revision === shareLinksRevision && Date.now() - cached.at < RECONCILED_FRESH_MS && reconciledLists.has(cached.links));
+}
 
 /**
  * Brings this computer's publish records up to date with the person's link
@@ -301,26 +325,29 @@ const reconciledReads = new WeakSet<Promise<CloudShareLinks>>();
  * read. Returns who each link opens for, so a private link is not marked
  * public: the last list read, and empty until one is.
  */
-export function useReconciledShareLinks(): ShareAccessByUrl {
+export function useReconciledShareLinks(enabled = true): ShareAccessByUrl {
 	const available = useShareAvailable();
 	const { signedIn, scope } = useShareAccess();
 	const queryClient = useQueryClient();
-	const revision = useSyncExternalStore(subscribeShareLinks, () => shareLinksRevision);
-	const cached = useSyncExternalStore(subscribeShareLinks, () => shareLinksCache.get(scopeKey(scope)));
+	// Off, the snapshot is still read (fresh each render) but no change re-renders the caller.
+	const subscribe = enabled ? subscribeShareLinks : subscribeNothing;
+	const revision = useSyncExternalStore(subscribe, () => shareLinksRevision);
+	const cached = useSyncExternalStore(subscribe, () => shareLinksCache.get(scopeKey(scope)));
 	useEffect(() => {
-		if (!available || !signedIn) return;
+		if (!enabled || !available || !signedIn) return;
+		if (recentlyReconciled(scope)) return;
 		const read = readShareLinks(scope);
 		if (reconciledReads.has(read)) return;
 		reconciledReads.add(read);
 		read
-			.then(() => Promise.all([
+			.then((links) => Promise.all([
 				queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost() }),
 				queryClient.invalidateQueries({ queryKey: keptArtifactsQueryKey }),
 				queryClient.invalidateQueries({ queryKey: HOST_SHARE_LINKS_KEY }),
-			]))
+			]).then(() => reconciledLists.add(links)))
 			// Offline or signed out: the records stay as they are until the next list.
 			.catch(() => undefined);
-	}, [available, signedIn, scope, queryClient, revision]);
+	}, [enabled, available, signedIn, scope, queryClient, revision]);
 	return available && signedIn && cached ? shareAccessOf(cached.links) : NO_SHARE_ACCESS;
 }
 
@@ -332,14 +359,15 @@ const NO_HOST_SHARE_LINKS: readonly HostShareLink[] = [];
  * Published marks: a remote daemon has no copy of the records, so its list
  * carries no link. Read again whenever a panel changes a link.
  */
-export function useHostShareLinks(): readonly HostShareLink[] {
+export function useHostShareLinks(enabled = true): readonly HostShareLink[] {
 	const available = useShareAvailable();
 	const { baseUrl, signedIn } = useShareAccess();
-	const revision = useSyncExternalStore(subscribeShareLinks, () => shareLinksRevision);
+	const revision = useSyncExternalStore(enabled ? subscribeShareLinks : subscribeNothing, () => shareLinksRevision);
 	const query = useQuery({
 		queryKey: [...HOST_SHARE_LINKS_KEY, baseUrl, revision],
 		queryFn: () => aoBridge.cloudShare.hostLinks(baseUrl),
-		enabled: Boolean(available) && signedIn,
+		enabled: enabled && Boolean(available) && signedIn,
+		subscribed: enabled,
 		staleTime: 60_000,
 	});
 	return available && signedIn ? query.data ?? NO_HOST_SHARE_LINKS : NO_HOST_SHARE_LINKS;
@@ -523,7 +551,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	const available = useShareAvailable();
 	const { baseUrl, signedIn, scope } = useShareAccess();
 	// A video browsers cannot play is never published. Any other video is
-	// offered: a control plane that does not serve videos yet refuses it.
+	// offered: a control plane whose video CDN is off refuses it.
 	const video = isUnplayableShareVideo(file.path);
 	const publishing = usePublishing(pendingKey(baseUrl, file));
 	const { share, outdated, checked } = usePublishedShare(available && signedIn && !video ? { ...file, baseUrl } : null, scope, `${revision}:${checks}:${publishing}`);
@@ -1063,13 +1091,17 @@ function SharePanel({
 	// What a published page left out of the files it uses, if anything.
 	const pageFilesStatus = (files: CloudSharePageFiles | undefined) => {
 		if (files?.unsupported) return status(t("artifacts.share.pageFiles.unsupported"), "status");
-		if (!files?.skipped) return null;
-		const left = t("artifacts.share.pageFiles.skipped", { count: files.skipped });
-		const why = [
-			files.videos > 0 ? t("artifacts.share.pageFiles.videos") : "",
-			files.hostOutdated ? t("artifacts.share.pageFiles.hostOutdated") : "",
-		].filter(Boolean);
-		return status([left, ...why].join(" "), "status");
+		if (files?.unscanned) return status(t("artifacts.share.pageFiles.unscanned", { size: MAX_SCANNED_PAGE_MIB }), "status");
+		if (!files) return null;
+		if (!files.skipped && !files.outside && !files.libraries && !files.limitedVideos) return null;
+		return (
+			<>
+				{files.skipped ? <SkippedPageFiles files={files} /> : null}
+				{files.outside ? <OutsidePageFiles outside={files.outside} /> : null}
+				{files.libraries ? <LibraryPageFiles libraries={files.libraries} /> : null}
+				{files.limitedVideos ? <LimitedVideoPageFiles videos={files.limitedVideos} /> : null}
+			</>
+		);
 	};
 	const note = (text: string) => (
 		<p role="status" className="rounded-md bg-status-in-review/10 px-2.5 py-2 text-caption leading-4 text-status-in-review" data-share-note="">{text}</p>
@@ -1106,7 +1138,7 @@ function SharePanel({
 				</>
 			);
 		case "unsupported":
-			return <>{titled(t("artifacts.share.title.publish"))}{status(t(isUnplayableShareVideo(name) ? "artifacts.share.videoFormat" : "artifacts.share.videoSoon"))}</>;
+			return <>{titled(t("artifacts.share.title.publish"))}{status(t(isUnplayableShareVideo(name) ? "artifacts.share.videoFormat" : "artifacts.share.videoUnserved"))}</>;
 		case "notOwner":
 			return <>{titled(t("artifacts.share.title.publish"))}{status(t("artifacts.share.notOwner"))}</>;
 		case "limit":

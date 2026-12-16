@@ -320,7 +320,7 @@ describe("SubagentPanel", () => {
 		rerender(view());
 		expect(screen.getByTestId("subagent-prompt")).toHaveTextContent("Add the two numbers");
 		expect(screen.getAllByTestId("subagent-follow-up").map((bubble) => bubble.textContent)).toEqual(["A later note"]);
-		expect(screen.getByText("Spawned an agent")).toBeInTheDocument();
+		expect(screen.getByTestId("spawned-agent")).toHaveTextContent("gk-helper");
 		expect(screen.queryByText("Rolled back ask")).not.toBeInTheDocument();
 
 		Object.assign(child, { items: undefined, unavailable: { code: "SESSION_MODE_MISMATCH", message: "This session runs in a terminal." } });

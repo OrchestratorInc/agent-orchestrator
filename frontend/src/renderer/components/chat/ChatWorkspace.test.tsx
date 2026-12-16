@@ -1729,7 +1729,32 @@ describe("ChatWorkspace timeline", () => {
 		);
 		expect(screen.queryByText(/Worked for/)).toBeNull();
 		expect(document.querySelectorAll("[data-chat-focus-id] [data-testid=face]")).toHaveLength(1);
-		expect(screen.getByText("Two PRs are in review.").closest("[data-chat-message-body]")).toHaveClass("chat-bubble");
+		expect(screen.getByText("Two PRs are in review.").closest("[data-bubble-part]")).toHaveClass("chat-bubble");
+	});
+
+	it("numbers a split reply's later bubbles from where they start in the message, so a comment quotes them", () => {
+		const turnId = "turn-split";
+		const text = "Here is the plan.\n\n```yaml\na:\n  b: 1\n```\nThen restart the app.";
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			latestSequence: 2,
+			turns: [{ id: turnId, state: "completed", requestedAt: "2026-08-11T10:01:00Z", startedAt: "2026-08-11T10:01:01Z", completedAt: "2026-08-11T10:01:09Z" }],
+			items: [
+				{ kind: "message", id: "ask", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Plan?", streaming: false, createdAt: "2026-08-11T10:01:00Z" },
+				{ kind: "message", id: "reply", turnId, sequence: 2, revision: 0, role: "assistant", origin: "provider", text, streaming: false, createdAt: "2026-08-11T10:01:09Z" },
+			],
+		};
+		render(
+			<BubbleReplies.Provider value>
+				<ChatWorkspace snapshot={snapshot} />
+			</BubbleReplies.Provider>,
+		);
+		const span = (element: Element | null) => text.slice(Number(element?.getAttribute("data-excerpt-start")), Number(element?.getAttribute("data-excerpt-end")));
+		// The text under the code block is a bubble of its own, and reads as its own stretch of the message.
+		expect(span(screen.getByText("Then restart the app.").closest("[data-excerpt-start]"))).toBe("Then restart the app.");
+		// The code's cards quote the whole block, and keep the indentation.
+		expect(span(screen.getByText("a:").closest("[data-excerpt-start]"))).toBe("```yaml\na:\n  b: 1\n```");
+		expect(screen.getByText("  b: 1", { normalizer: (value) => value })).toBeInTheDocument();
 	});
 
 	// A turn that ended before the agent started on it (a Cloud message refused
@@ -1944,11 +1969,13 @@ describe("ChatWorkspace timeline", () => {
 		expect(faces[0].closest("[data-chat-focus-id]")).toHaveAttribute("data-chat-focus-id", "between");
 		expect(screen.queryByText("go build ./...")).toBeNull();
 		expect(screen.queryByText("go vet ./...")).toBeNull();
-		expect(screen.getByText("Starting two workers.").closest("[data-chat-message-body]")).toHaveClass("chat-bubble");
-		expect(screen.getByTestId("live-working-timer")).toBeInTheDocument();
+		expect(screen.getByText("Starting two workers.").closest("[data-bubble-part]")).toHaveClass("chat-bubble");
+		// The live edge is the bot's working bubble: no timer and no step.
+		expect(screen.getByTestId("bot-working-bubble")).toBeInTheDocument();
+		expect(screen.queryByTestId("live-working-timer")).toBeNull();
 	});
 
-	it("keeps a settled bubbles turn's mid-turn replies, with one face and Copy beside the last bubble", () => {
+	it("keeps a settled bubbles turn's mid-turn replies, with one face and Copy beside each bubble", () => {
 		const turnId = "settled-bubbles";
 		const at = "2026-08-11T10:01:00Z";
 		const call = (id: string, sequence: number, summary: string) => ({
@@ -1975,12 +2002,13 @@ describe("ChatWorkspace timeline", () => {
 		const faces = document.querySelectorAll("[data-chat-focus-id] [data-testid=face]");
 		expect(faces).toHaveLength(1);
 		expect(faces[0].closest("[data-chat-focus-id]")).toHaveAttribute("data-chat-focus-id", "between");
-		// Copy sits beside the closing bubble, not on a row under it.
+		// Each bubble is a message of its own: Copy sits beside every one, not on a row under the last.
 		const copies = document.querySelectorAll("[data-bubble-copy]");
-		expect(copies).toHaveLength(1);
-		expect(copies[0].previousElementSibling).toHaveTextContent("Both are up.");
+		expect(copies).toHaveLength(2);
+		expect(copies[0].previousElementSibling).toHaveTextContent("Starting two workers.");
+		expect(copies[1].previousElementSibling).toHaveTextContent("Both are up.");
 		// Its time comes with it, as it does on the row under an answer that is not a bubble.
-		expect(copies[0].querySelector('[aria-label^="Sent "]')).not.toBeNull();
+		for (const copy of copies) expect(copy.querySelector('[aria-label^="Sent "]')).not.toBeNull();
 		expect(document.querySelector("[data-turn-actions]")).toBeNull();
 		unmount();
 
@@ -2025,6 +2053,43 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
 		expect(screen.queryByText("Built project")).not.toBeInTheDocument();
 		expect(screen.getByText("Search issues")).toBeInTheDocument();
+	});
+
+	it.each(["completed", "running"] as const)("shows no failed call in a bubbles chat (%s turn)", (state) => {
+		const turnId = "bubbles-failure";
+		const at = "2026-08-11T10:01:00Z";
+		const call = (id: string, sequence: number, activity: Pick<ConversationActivity, "activityKind" | "status" | "summary" | "detail">) => ({
+			kind: "activity" as const, id, turnId, sequence, revision: 0, createdAt: at, ...activity,
+		});
+		const say = (id: string, sequence: number, text: string) => ({
+			kind: "message" as const, id, turnId, sequence, revision: 0, role: "assistant" as const, origin: "provider" as const, text, streaming: false, createdAt: at,
+		});
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			...(state === "running" ? { controller: { state: "busy" as const } } : {}),
+			latestSequence: 6,
+			turns: [{ id: turnId, state, requestedAt: at, startedAt: at, ...(state === "completed" ? { completedAt: "2026-08-11T10:01:30Z" } : {}) }],
+			items: [
+				{ kind: "message", id: "prompt", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Look it up", streaming: false, createdAt: at },
+				call("build", 2, { activityKind: "command", status: "failed", summary: "go build ./...", detail: { command: "go build ./...", exitCode: 1, output: "undefined: Foo" } }),
+				say("note", 3, "Now the tracker."),
+				call("lookup", 4, { activityKind: "mcp_tool", status: "failed", summary: "search_issues", detail: { server: "github", toolName: "search_issues", error: "rate limited" } }),
+				say("reply", 5, "The tracker was unavailable."),
+			],
+		};
+		render(
+			<LiveWorkingMarkOverride.Provider value={<i data-testid="face" />}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={snapshot} />
+				</BubbleReplies.Provider>
+			</LiveWorkingMarkOverride.Provider>,
+		);
+		expect(screen.getByText("Now the tracker.")).toBeVisible();
+		expect(screen.getByText("The tracker was unavailable.")).toBeVisible();
+		expect(screen.queryByText("Search issues")).toBeNull();
+		expect(screen.queryByText(/go build/)).toBeNull();
+		expect(screen.queryByText(/rate limited|undefined: Foo/)).toBeNull();
+		expect(screen.queryByText(/Worked for/)).toBeNull();
 	});
 
 	it("names the running step once, on the live row under the steps, with the plan under it", async () => {
@@ -3314,6 +3379,58 @@ describe("ChatWorkspace timeline", () => {
 		await waitFor(() => expect(within(screen.getByRole("log", { name: "Conversation" })).getByText("Choose a direction")).toBeVisible());
 	});
 
+	// Claude Code woken by its own background work (a CI watch) asks between AO
+	// turns: the question, its tool call and the work before it carry no turn id.
+	function questionBetweenTurns() {
+		const snapshot = withUserInput("pending");
+		snapshot.controller = { state: "ready" };
+		snapshot.turns = snapshot.turns.map((turn) => ({ ...turn, state: "completed" as const }));
+		const input = snapshot.items.find((item) => item.id === "input-1");
+		if (!input || input.kind !== "activity") throw new Error("missing input activity");
+		input.turnId = undefined;
+		input.summary = codexInput.detail.message;
+		input.detail = { ...codexInput.detail, inputMode: "form", schema: { ...codexInput.detail.schema, type: "object" } };
+		snapshot.items.push(
+			{
+				kind: "activity", id: "ci-check", sequence: 101, revision: 0,
+				activityKind: "command", status: "completed", summary: "gh run list --branch feature",
+				detail: { command: "gh run list --branch feature" }, createdAt: "2026-08-24T00:00:00Z",
+			},
+			{
+				kind: "activity", id: "ask-tool", sequence: 102, revision: 0,
+				activityKind: "mcp_tool", status: "pending", summary: codexInput.detail.message,
+				detail: { providerToolName: "AskUserQuestion" }, createdAt: "2026-08-24T00:00:00Z",
+			},
+		);
+		return snapshot;
+	}
+
+	it("docks a question the agent asks between turns and delivers the answer", async () => {
+		const user = userEvent.setup();
+		const onResolveInput = vi.fn();
+		render(<ChatWorkspace snapshot={questionBetweenTurns()} onResolveInput={onResolveInput} />);
+
+		const dock = within(screen.getByTestId("elicitation-composer-dock"));
+		expect(dock.getAllByText(codexInput.detail.message).length).toBeGreaterThan(0);
+		expect(within(screen.getByRole("log", { name: "Conversation" })).queryByText(codexInput.detail.message)).not.toBeInTheDocument();
+		await user.click(dock.getByRole("radio", { name: /Native/ }));
+		await user.click(dock.getByRole("button", { name: "Continue" }));
+		expect(onResolveInput).toHaveBeenCalledExactlyOnceWith("input-1", "accept", { first_value: "Native" });
+	});
+
+	// The agent's process holding the question is gone; the next start closes it.
+	// Its tool row stays, so the question is still readable. Alone, the row is not
+	// folded into a "Ran N tool calls" group with the work before it.
+	it.each(["stopped", "hibernated"] as const)("does not dock a question asked between turns once the agent is %s", async (state) => {
+		const snapshot = questionBetweenTurns();
+		snapshot.items = snapshot.items.filter((item) => item.id !== "ci-check");
+		snapshot.controller = { state };
+		render(<ChatWorkspace snapshot={snapshot} onResolveInput={vi.fn()} />);
+
+		expect(screen.queryByTestId("elicitation-composer-dock")).not.toBeInTheDocument();
+		await waitFor(() => expect(within(screen.getByRole("log", { name: "Conversation" })).getByText(codexInput.detail.message)).toBeVisible());
+	});
+
 	it("does not interrupt while an elicitation is open", () => {
 		const onInterrupt = vi.fn();
 		const snapshot = structuredClone(chatFixture);
@@ -3560,6 +3677,41 @@ describe("ChatWorkspace timeline", () => {
 		expect(onDecide).toHaveBeenCalledWith("question-request", "3");
 	});
 
+	it("asks a plan exit with the plan and the agent's own options, not as a command", async () => {
+		const user = userEvent.setup();
+		const onDecide = vi.fn();
+		const snapshot = structuredClone(chatFixture);
+		snapshot.items.push({
+			kind: "activity",
+			id: "approval-plan",
+			sequence: 102,
+			revision: 1,
+			turnId: "turn-2",
+			activityKind: "approval",
+			status: "pending",
+			summary: "Ready to code?",
+			requestId: "plan-request",
+			decisions: [
+				{ id: "acceptEdits", label: "Yes, and auto-accept edits", kind: "allow_always" },
+				{ id: "default", label: "Yes, and manually approve edits", kind: "allow_once" },
+				{ id: "plan", label: "No, keep planning", kind: "reject_once" },
+			],
+			detail: { toolKind: "switch_mode", input: { plan: "## Plan\n\n1. Update the approval card" } },
+			createdAt: "2026-08-08T00:00:00Z",
+		});
+
+		render(<ChatWorkspace snapshot={snapshot} onDecide={onDecide} onInterrupt={vi.fn()} />);
+
+		const approval = screen.getByRole("group", { name: "Approval request plan-request" });
+		expect(within(approval).getByText("Ready to code?")).toBeInTheDocument();
+		expect(within(approval).getByText("Update the approval card")).toBeInTheDocument();
+		expect(within(approval).queryByText("Do you want to run this command?")).not.toBeInTheDocument();
+		expect(within(approval).getByRole("button", { name: "Copy plan" })).toBeInTheDocument();
+		expect(within(approval).getByRole("button", { name: /No, keep planning/ })).toBeInTheDocument();
+		await user.click(within(approval).getByRole("button", { name: /Yes, and manually approve edits/ }));
+		expect(onDecide).toHaveBeenCalledWith("plan-request", "default");
+	});
+
 	it("requires an explicit click for decisions without a semantic kind", () => {
 		const onDecide = vi.fn();
 		const snapshot = structuredClone(chatFixture);
@@ -3747,16 +3899,13 @@ describe("ChatWorkspace timeline", () => {
 		expect(openShell).toHaveBeenCalledOnce();
 	});
 
-	it("keeps the stopped notice when the chat box is hidden", async () => {
-		const user = userEvent.setup();
-		const resume = vi.fn();
-		render(<ChatWorkspace snapshot={{ ...chatFixtureSettled, controller: { state: "stopped" } }} onResumeAgent={resume} hideComposer />);
+	it("shows no stopped notice when the chat box is hidden", () => {
+		render(<ChatWorkspace snapshot={{ ...chatFixtureSettled, controller: { state: "stopped" } }} onResumeAgent={vi.fn()} hideComposer />);
 
-		// A bot's setup hides the chat box; the notice and its Resume stay reachable.
-		expect(screen.getByRole("alert")).toHaveTextContent("The agent controller stopped");
-		expect(screen.getByRole("alert").closest(".chat-composer-band-tray")).toBeNull();
-		await user.click(screen.getByRole("button", { name: "Resume agent" }));
-		expect(resume).toHaveBeenCalledOnce();
+		// A bot's setup hides the chat box, and what blocks the chat goes with it.
+		// It stays in the hidden chat box, so it is back as soon as the box is.
+		expect(screen.getByText("The agent controller stopped")).not.toBeVisible();
+		expect(screen.queryByRole("button", { name: "Resume agent" })).not.toBeInTheDocument();
 	});
 
 	// #7759: the controller died mid-turn, so the durable turn is still "running" — but
@@ -6158,6 +6307,215 @@ describe("ChatWorkspace timeline", () => {
 	});
 });
 
+describe("a quote note whose source scrolls away (#10230)", () => {
+	let restoreSpies: (() => void) | undefined;
+	afterEach(() => {
+		restoreSpies?.();
+		restoreSpies = undefined;
+		window.getSelection()?.removeAllRanges();
+		document.querySelectorAll("[data-test-outside]").forEach((element) => element.remove());
+	});
+
+	/** Turn 20 also shows a rendered page, for selections made inside a frame. */
+	function longSnapshot(): ConversationSnapshot {
+		const snapshot = chatFixtureLongHistory(60);
+		const at = snapshot.items.findIndex((item) => item.id === "ha-20-0");
+		snapshot.items[at] = {
+			kind: "activity", id: "page-20", turnId: "turn-h20", sequence: snapshot.items[at]!.sequence, revision: 1, activityKind: "system",
+			status: "completed", summary: "Lantern page", createdAt: snapshot.items[at]!.createdAt,
+			detail: { event: "render", render: { id: "r20", title: "Lantern page", height: 300, path: "/api/v1/sessions/proj-1/renders/r20" } },
+		} as ConversationActivity;
+		return snapshot;
+	}
+
+	async function longChat(snapshot = longSnapshot()) {
+		stubVirtualTimelineGeometry();
+		const view = render(<ChatWorkspace snapshot={snapshot} excerptsEnabled />);
+		const log = screen.getByRole("log", { name: "Conversation" });
+		// A selection sits where its row is: off screen when the row scrolls away.
+		const rect = (range: Range) => {
+			const node = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
+			const row = node?.closest<HTMLElement>("[data-index]");
+			return new DOMRect(40, (row ? row.getBoundingClientRect().top : -10_000) + 10, 100, 20);
+		};
+		const spies = [
+			vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) { return [rect(this)] as unknown as DOMRectList; }),
+			vi.spyOn(Range.prototype, "getBoundingClientRect").mockImplementation(function (this: Range) { return rect(this); }),
+			vi.spyOn(window, "innerHeight", "get").mockReturnValue(800),
+		];
+		// The geometry stub already spies on every element's box: give the log its
+		// own box on top of it (spying on the log alone would reuse that one spy).
+		const boxes = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+		const rows = boxes.getMockImplementation()!;
+		boxes.mockImplementation(function (this: HTMLElement) { return this === log ? new DOMRect(0, 0, 768, 800) : rows.call(this); });
+		restoreSpies = () => spies.forEach((spy) => spy.mockRestore());
+		const row = (index: number) => log.querySelector<HTMLElement>(`[data-index="${index}"]`);
+		const jumpTo = async (index: number) => {
+			// The stub places rows 618px apart: this puts the row at the top of the view.
+			log.scrollTop = index * 618;
+			fireEvent.scroll(log);
+			await waitFor(() => expect(row(index)).toBeInTheDocument());
+		};
+		const selectIn = (index: number) => {
+			// Pressing on the text to select it moves focus off any note box first.
+			if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+			const body = row(index)!.querySelector('[data-chat-message-role="assistant"] [data-chat-message-body]')!;
+			const range = document.createRange(); range.selectNodeContents(body);
+			const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+			fireEvent.pointerUp(log);
+		};
+		const selectOutside = () => {
+			const outside = document.createElement("div");
+			outside.dataset.testOutside = ""; outside.textContent = "text outside the transcript";
+			document.body.append(outside);
+			const range = document.createRange(); range.selectNodeContents(outside);
+			const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+			return outside;
+		};
+		const box = () => screen.queryByRole("textbox", { name: "Comment on the selected text" });
+		const toolbar = () => document.querySelector<HTMLElement>("[data-chat-selection-actions]");
+		await jumpTo(20);
+		return { view, log, row, jumpTo, select: () => selectIn(20), selectIn, selectOutside, box, toolbar };
+	}
+
+	it("keeps the source mounted while a note has text: hidden away, back with the note and focus", async () => {
+		const user = userEvent.setup();
+		const { view, row, jumpTo, select, box, toolbar } = await longChat();
+		select();
+		await user.type(box()!, "Ask about the lantern");
+		await jumpTo(50);
+		expect(row(20)).toBeInTheDocument();
+		await waitFor(() => expect(toolbar()).toHaveClass("invisible"));
+		await waitFor(() => expect(box()).not.toHaveFocus());
+		await jumpTo(5);
+		expect(row(20)).toBeInTheDocument();
+		await jumpTo(20);
+		await waitFor(() => expect(toolbar()).not.toHaveClass("invisible"));
+		expect(box()).toHaveValue("Ask about the lantern");
+		expect(box()).toHaveFocus();
+		// Escape closes it: the row is no longer held and unmounts once off screen.
+		await user.type(box()!, "{Escape}");
+		expect(box()).not.toBeInTheDocument();
+		await jumpTo(50);
+		await waitFor(() => expect(row(20)).not.toBeInTheDocument());
+		view.unmount();
+	});
+
+	it("lets an untouched or emptied selection go when its source scrolls away", async () => {
+		const user = userEvent.setup();
+		const { view, row, jumpTo, select, box } = await longChat();
+		select();
+		await user.type(box()!, "draft");
+		await user.clear(box()!);
+		await jumpTo(50);
+		await waitFor(() => expect(row(20)).not.toBeInTheDocument());
+		expect(box()).not.toBeInTheDocument();
+		view.unmount();
+	});
+
+	it("keeps a note through a selection that is not a quote, and frees its row for a new quote", async () => {
+		const user = userEvent.setup();
+		const { view, log, row, jumpTo, select, selectIn, selectOutside, box } = await longChat();
+		select();
+		await user.type(box()!, "keep me");
+		// Ctrl+A or Shift+Arrow in the composer or a sidebar selects text outside the transcript.
+		selectOutside();
+		fireEvent.keyUp(document.body, { key: "a", ctrlKey: true });
+		fireEvent.pointerUp(log);
+		expect(box()).toHaveValue("keep me");
+		// A quote in another reply replaces it, and the old row is no longer held.
+		await jumpTo(21);
+		selectIn(21);
+		expect(box()).toHaveValue("");
+		await jumpTo(50);
+		await waitFor(() => expect(row(20)).not.toBeInTheDocument());
+		view.unmount();
+	});
+
+	it("dismisses a held note whose source is gone, and a conversation switch releases it", async () => {
+		const user = userEvent.setup();
+		const snapshot = longSnapshot();
+		const { view, row, jumpTo, select, box } = await longChat(snapshot);
+		select();
+		await user.type(box()!, "about to vanish");
+		const without = {
+			...snapshot,
+			items: snapshot.items.filter((item) => item.turnId !== "turn-h20"),
+			turns: snapshot.turns.filter((turn) => turn.id !== "turn-h20"),
+		};
+		view.rerender(<ChatWorkspace snapshot={without} excerptsEnabled />);
+		await waitFor(() => expect(box()).not.toBeInTheDocument());
+		view.rerender(<ChatWorkspace snapshot={snapshot} excerptsEnabled />);
+		await jumpTo(20);
+		select();
+		await user.type(box()!, "switching away");
+		view.rerender(<ChatWorkspace snapshot={{ ...snapshot, conversationId: "another-conversation" }} excerptsEnabled />);
+		await waitFor(() => expect(box()).not.toBeInTheDocument());
+		await jumpTo(50);
+		await waitFor(() => expect(row(20)).not.toBeInTheDocument());
+		view.unmount();
+	});
+
+	it("keeps a page selected in a frame mounted while its note has text", async () => {
+		const user = userEvent.setup();
+		const { view, row, jumpTo, box } = await longChat();
+		const frame = within(row(20)!).getByTitle("Lantern page") as HTMLIFrameElement;
+		const at = { left: 10, top: 10, width: 80, height: 20 };
+		act(() => frame.focus());
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data: { jsonrpc: "2.0", method: "ao/selection", params: { text: "A lantern", first: at, extent: at } } }));
+		});
+		await user.type(box()!, "about this page");
+		await jumpTo(50);
+		expect(row(20)).toBeInTheDocument();
+		expect(within(row(20)!).getByTitle("Lantern page")).toBe(frame);
+		await jumpTo(20);
+		expect(box()).toHaveValue("about this page");
+		view.unmount();
+	});
+
+	it("keeps an edited marker note through clicks, its own badge and a scroll; closes it when the quote is gone", async () => {
+		const user = userEvent.setup();
+		const snapshot = longSnapshot();
+		const { view, log, row, jumpTo, select, selectOutside, box } = await longChat(snapshot);
+		select();
+		fireEvent.click(screen.getByRole("button", { name: "Add to chat" }));
+		window.getSelection()!.removeAllRanges();
+		const marker = () => screen.findByRole("button", { name: "Annotation 1" });
+		fireEvent.click(await marker());
+		expect(box()).toHaveValue("");
+		// An untouched marker editor still closes on a plain click, and its badge toggles it.
+		fireEvent.pointerUp(log);
+		expect(box()).not.toBeInTheDocument();
+		fireEvent.click(await marker());
+		fireEvent.click(await marker());
+		expect(box()).not.toBeInTheDocument();
+		fireEvent.click(await marker());
+		await user.type(box()!, "keep this edit");
+		// A scrollbar drag or a click elsewhere ends in a pointerup on the log.
+		fireEvent.pointerUp(log);
+		expect(box()).toHaveValue("keep this edit");
+		// Text selected outside the transcript opens no quote, so it replaces nothing.
+		selectOutside();
+		fireEvent.pointerUp(document.body);
+		expect(box()).toHaveValue("keep this edit");
+		window.getSelection()!.removeAllRanges();
+		// Its own badge leaves an unsaved edit open.
+		fireEvent.click(await marker());
+		expect(box()).toHaveValue("keep this edit");
+		await jumpTo(50);
+		expect(row(20)).toBeInTheDocument();
+		await jumpTo(20);
+		expect(box()).toHaveValue("keep this edit");
+		// The quote is sent or removed elsewhere: its editor closes and the row is freed.
+		act(() => { writeChatExcerptReferences(snapshot.sessionId, []); });
+		await waitFor(() => expect(box()).not.toBeInTheDocument());
+		await jumpTo(50);
+		await waitFor(() => expect(row(20)).not.toBeInTheDocument());
+		view.unmount();
+	});
+});
+
 describe("automation reports", () => {
 	it("keeps queued browser feedback visible while the agent is busy", () => {
 		const snapshot: ConversationSnapshot = {
@@ -8007,9 +8365,9 @@ describe("ChatWorkspace reviewer tabs", () => {
 
 		const chatTab = screen.getByRole("tab", { name: /^Reviewer chat/ });
 		const reviewerTab = screen.getByRole("tab", { name: "Reviewer" });
-		expect(chatTab).toHaveClass("px-2", "cursor-pointer");
+		expect(chatTab).toHaveClass("px-2");
 		expect(chatTab.closest("[data-terminal-tab-frame]")).toHaveClass("self-stretch");
-		expect(reviewerTab).toHaveClass("h-full", "px-2", "cursor-pointer");
+		expect(reviewerTab).toHaveClass("h-full", "px-2");
 		expect(reviewerTab.closest("[data-terminal-tab-frame]")).toHaveClass("self-stretch");
 		expect(reviewerTab.querySelector('img, [style*="mask"]')).toBeInTheDocument();
 

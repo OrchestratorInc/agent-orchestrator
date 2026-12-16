@@ -6,14 +6,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"runtime"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // FileName is the policy file the desktop app writes into the data dir.
@@ -45,14 +45,14 @@ func (r *Reader) Read(ctx context.Context) (Snapshot, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return Snapshot{}, nil
 		}
-		return Snapshot{}, fmt.Errorf("inspect telemetry policy authority: %w", err)
+		return Snapshot{}, errors.Errorf("inspect telemetry policy authority: %w", err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0) {
 		return Snapshot{}, errors.New("telemetry policy authority is unsafe")
 	}
 	file, err := os.Open(r.path)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("open telemetry policy authority: %w", err)
+		return Snapshot{}, errors.Errorf("open telemetry policy authority: %w", err)
 	}
 	defer func() { _ = file.Close() }()
 	decoder := json.NewDecoder(io.LimitReader(file, 4097))
@@ -66,7 +66,7 @@ func (r *Reader) Read(ctx context.Context) (Snapshot, error) {
 	}
 	raw, err := json.Marshal(keys)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("normalize telemetry policy authority: %w", err)
+		return Snapshot{}, errors.Errorf("normalize telemetry policy authority: %w", err)
 	}
 	decoder = json.NewDecoder(io.LimitReader(bytes.NewReader(raw), 4097))
 	decoder.DisallowUnknownFields()

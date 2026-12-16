@@ -34,8 +34,15 @@ export type RestoreSessionResult =
 function findCloudSession(
 	queryClient: QueryClient,
 	sessionId: string,
+	cloudOrgId: string | undefined,
 ): { orgId: string; workerEpoch: number; kind: "orchestrator" | "worker" } | undefined {
-	for (const [key, sessions] of queryClient.getQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey })) {
+	const lookups = cloudOrgId
+		? queryClient.getQueriesData<CloudCpSession>({ queryKey: ["cloud-session"], predicate: ({ queryKey }) => queryKey[2] === cloudOrgId })
+		: [];
+	for (const [key, sessions] of [
+		...queryClient.getQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey }),
+		...lookups.map(([key, session]) => [key, session && [session]] as const),
+	]) {
 		const session = sessions?.find((entry) => entry.id === sessionId);
 		if (session) {
 			const orgId = key[2];
@@ -48,13 +55,13 @@ function findCloudSession(
 	return undefined;
 }
 
-export function useRestoreSession(): (sessionId: string, hostId?: string) => Promise<RestoreSessionResult> {
+export function useRestoreSession(): (sessionId: string, hostId?: string, cloudOrgId?: string) => Promise<RestoreSessionResult> {
 	const queryClient = useQueryClient();
 	const { t } = useTranslation();
 
 	return useCallback(
-		async (sessionId: string, hostId?: string) => {
-			const cloudSession = hostId ? undefined : findCloudSession(queryClient, sessionId);
+		async (sessionId: string, hostId?: string, cloudOrgId?: string) => {
+			const cloudSession = hostId ? undefined : findCloudSession(queryClient, sessionId, cloudOrgId);
 			const role = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId))
 				?.flatMap((workspace) => workspace.sessions)
 				.find((session) => session.id === sessionId)?.kind;
@@ -74,6 +81,7 @@ export function useRestoreSession(): (sessionId: string, hostId?: string) => Pro
 					// The session flips to reviving on the next fetch; refresh the cloud
 					// listing (and the merged board) so the UI reflects it immediately.
 					await queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
+					await queryClient.invalidateQueries({ queryKey: ["cloud-session"] });
 					await queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
 					// Restore re-provisions a fresh sandbox under the same session id but
 					// a NEW worker epoch, so the old terminal is dead. Bump the reset nonce
@@ -95,6 +103,7 @@ export function useRestoreSession(): (sessionId: string, hostId?: string) => Pro
 					// next read marks it moved away, which stops offering Restore.
 					if (err instanceof CloudCpError && err.code === "SESSION_MOVED_AWAY") {
 						await queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
+						await queryClient.invalidateQueries({ queryKey: ["cloud-session"] });
 						return { status: "error", message: t("restoreUnavailable.movedAway"), code: err.code };
 					}
 					const failure = describeCloudError(err, t, t("cloudError.restoreFailed"));

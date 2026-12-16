@@ -222,6 +222,12 @@ var safeErrorCodes = map[string]struct{}{
 	"NOT_IMPLEMENTED":                           {},
 	"PROJECTS_LIST_FAILED":                      {},
 	"PROJECT_ADD_FAILED":                        {},
+	"PROJECT_REPO_ADD_FAILED":                   {},
+	"PROJECT_REPO_REMOVE_FAILED":                {},
+	"PROJECT_REPO_UPDATE_FAILED":                {},
+	"PROJECT_ROOT_CREATE_FAILED":                {},
+	"PROJECT_ROOT_UNAVAILABLE":                  {},
+	"ORCHESTRATOR_ENSURE_CHAT_FAILED":           {},
 	"PROJECT_CONFIG_UPDATE_FAILED":              {},
 	"PROJECT_INSTRUCTIONS_UPDATE_FAILED":        {},
 	"PROJECT_LOAD_FAILED":                       {},
@@ -298,6 +304,7 @@ var safeErrorCodes = map[string]struct{}{
 	"PANE_COMMAND_TIMEOUT":                {},
 	"PANE_LAYOUT_INVALID":                 {},
 	"PR_OPERATION_FAILED":                 {},
+	"PROJECT_MOVE_UNAVAILABLE":            {},
 	"PR_PREVIEW_FETCH_FAILED":             {},
 	"PUSH_REGISTER":                       {},
 	"PUSH_UNREGISTER":                     {},
@@ -307,7 +314,11 @@ var safeErrorCodes = map[string]struct{}{
 	"SESSION_FORK_FAILED":                 {},
 	"SESSION_IMPORT_RESUME_FAILED":        {},
 	"SSE_UNSUPPORTED":                     {},
+	"TASK_STATUS_UNREADABLE":              {},
+	"TASK_STATUS_UNSUPPORTED":             {},
 	"TELEMETRY_IDENTITY_NOT_PERSISTED":    {},
+	"TRANSFER_FAILED":                     {},
+	"TRANSFER_UNAVAILABLE":                {},
 }
 
 // Config configures the daemon Sentry client.
@@ -582,11 +593,30 @@ func safeSentryTag(key, value string) bool {
 		return ok
 	case "cause":
 		return telemetrymeta.IsSpawnFailureCause(value)
+	case "request_id":
+		return safeRequestID.MatchString(value)
 	}
 	if ok, handled := safeBackgroundTag(key, value); handled {
 		return ok
 	}
 	return false
+}
+
+// safeRequestID is the random-counter suffix of a chi request id. The
+// hostname prefix and client-supplied ids never pass.
+var safeRequestID = regexp.MustCompile(`^[A-Za-z0-9]{10}-\d{6,}$`)
+
+// RequestIDTag returns the part of a daemon request id that may be sent to
+// Sentry, or "" when the id did not come from the daemon. The desktop app tags
+// its API-error events with the same value, so the two can be linked.
+func RequestIDTag(id string) string {
+	if i := strings.LastIndexByte(id, '/'); i >= 0 {
+		id = id[i+1:]
+	}
+	if !safeRequestID.MatchString(id) {
+		return ""
+	}
+	return id
 }
 
 func safeErrorCode(code string) bool {

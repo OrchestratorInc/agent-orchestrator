@@ -63,7 +63,7 @@ func (m *Manager) importReplayedThrough(ctx context.Context, id domain.SessionID
 }
 
 // ErrSessionOpenElsewhere requires the other writer to close; AO never takes it over.
-var ErrSessionOpenElsewhere = errors.New("this is open elsewhere; close it there to continue here")
+var ErrSessionOpenElsewhere = ports.ErrSessionOpenElsewhere
 
 // applyImportedConfigEnv points a launch at the provider home that owns the
 // imported conversation. It leaves a launch alone when that home already holds
@@ -606,7 +606,7 @@ func (m *Manager) prepareImportedWorkspace(ctx context.Context, rec domain.Sessi
 				copyFrom = nativeRoot
 			} else {
 				for _, repo := range repos {
-					repoPath := filepath.Join(project.Path, filepath.FromSlash(repo.RelativePath))
+					repoPath := repo.SourcePathUnder(project.Path)
 					if sessionimport.SameRepository(ctx, nativeRoot, repoPath) {
 						overrides[filepath.FromSlash(repo.RelativePath)] = nativeRoot
 					}
@@ -758,7 +758,7 @@ func (m *Manager) prepareImportedWorkspace(ctx context.Context, rec domain.Sessi
 		// Like a native spawn, give the post-create steps their own limits on
 		// top of the resume request's budget, so a long install is not cut
 		// short and rerun from the start on every retry.
-		setupCtx, cancelSetup := ports.ExtendSpawnRequestBudget(ctx, postCreateBudget(0, project.Config.PostCreate))
+		setupCtx, cancelSetup := ports.ExtendSpawnRequestBudget(ctx, postCreateBudget(0, m.setupSteps(ctx, project)))
 		err := m.provisionWorkspace(setupCtx, project, rec.ID, ws.Path)
 		cancelSetup()
 		if err != nil {

@@ -4,6 +4,8 @@ Use `ao browser` to control the configured remote Chromium browser shown in
 Orchestrator's Browser panel. The browser service and app must already be running; open
 the app's actual runtime URL with `ao browser open`.
 
+Orchestrator's `browser` MCP tool sends the same commands, e.g. `{"action":"get","args":["url"]}`.
+
 In the current remote-host setup, sessions share tabs, cookies, and logins in
 one browser. Coordinate browser use with other agents.
 

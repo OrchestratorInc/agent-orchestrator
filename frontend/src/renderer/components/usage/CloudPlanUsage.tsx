@@ -38,7 +38,7 @@ import {
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { Button } from "../ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
+import { ConfirmDialog } from "../ConfirmDialog";
 
 const DISMISSED_STORAGE_KEY = "ao.cloudPlanUsage.dismissed";
 const CHART_RANGES = [7, 30] as const;
@@ -187,22 +187,16 @@ function PlanUsage({ summary, orgId, canManage, now, className }: {
 					<p className="mt-3 text-pretty text-xs text-muted-foreground">{t("settings.billing.usageNote")}</p>
 				</>
 			) : null}
-			<Dialog open={confirmReset} onOpenChange={(open) => { if (pending !== "reset") setConfirmReset(open); }}>
-				<DialogContent showCloseButton={false}>
-					<DialogHeader>
-						<DialogTitle>{t("settings.billing.resetConfirmTitle")}</DialogTitle>
-						<DialogDescription>{t("settings.billing.resetConfirmBody")}</DialogDescription>
-					</DialogHeader>
-					{actionError ? <p role="alert" className="text-xs text-destructive">{actionError}</p> : null}
-					<DialogFooter>
-						<Button variant="ghost" size="sm" disabled={pending === "reset"} onClick={() => setConfirmReset(false)}>{t("settings.billing.cancel")}</Button>
-						<Button size="sm" disabled={pending === "reset"} onClick={() => void reset()}>
-							{pending === "reset" ? spinner : null}
-							{t("settings.billing.resetConfirm")}
-						</Button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
+			<ConfirmDialog
+				open={confirmReset}
+				onOpenChange={setConfirmReset}
+				title={t("settings.billing.resetConfirmTitle")}
+				description={t("settings.billing.resetConfirmBody")}
+				confirmLabel={t("settings.billing.resetConfirm")}
+				busy={pending === "reset"}
+				error={actionError}
+				onConfirm={() => void reset()}
+			/>
 		</section>
 	);
 }

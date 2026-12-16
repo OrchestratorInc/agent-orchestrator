@@ -387,7 +387,7 @@ function ChatRow({
 }) {
 	const { t } = useTranslation();
 	return (
-		<label className="flex cursor-pointer items-center gap-3 border-b border-border px-3 py-2.5 last:border-0">
+		<label data-pointer-control={disabled ? undefined : ""} className="flex items-center gap-3 border-b border-border px-3 py-2.5 last:border-0">
 			<Checkbox
 				aria-label={t("sessionImport.selectConversation", { title: chat.title })}
 				checked={checked}
@@ -420,7 +420,7 @@ function FolderRow({
 }) {
 	const { t } = useTranslation();
 	return (
-		<label className="flex cursor-pointer items-center gap-3 border-b border-border px-3 py-2.5 last:border-0">
+		<label data-pointer-control={disabled ? undefined : ""} className="flex items-center gap-3 border-b border-border px-3 py-2.5 last:border-0">
 			<Checkbox
 				aria-label={t("sessionImport.selectFolder", { name: folder.name })}
 				checked={checked}

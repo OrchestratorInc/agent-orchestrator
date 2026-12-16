@@ -1151,9 +1151,7 @@ const NotificationItem = memo(function NotificationItem({
 				className={cn(
 					"group grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 pl-3.5 pr-3 py-3 text-left transition-none hover:bg-interactive-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
 					highlighted && "bg-interactive-hover",
-					canOpenSession
-						? "cursor-pointer active:bg-interactive-active"
-						: "cursor-default",
+					canOpenSession && "active:bg-interactive-active",
 				)}
 				onClick={openRow}
 				onKeyDown={(event) => {
@@ -1340,9 +1338,7 @@ const CloudNotificationItem = memo(function CloudNotificationItem({
 				className={cn(
 					"group grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 pl-3.5 pr-3 py-3 text-left transition-none hover:bg-interactive-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
 					highlighted && "bg-interactive-hover",
-					canOpenSession
-						? "cursor-pointer active:bg-interactive-active"
-						: "cursor-default",
+					canOpenSession && "active:bg-interactive-active",
 				)}
 				onClick={openRow}
 				onKeyDown={(event) => {
