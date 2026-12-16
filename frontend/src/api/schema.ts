@@ -8367,6 +8367,7 @@ export interface components {
             nativeOptions?: string[];
             /** @enum {string} */
             nativePrompt?: "waiting" | "menu" | "terminal_required";
+            panelOpensLink?: boolean;
             selectedOption?: string;
             /** @enum {string} */
             status: "running" | "succeeded" | "failed" | "cancelled" | "timed_out";
