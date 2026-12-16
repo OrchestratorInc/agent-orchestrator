@@ -134,7 +134,7 @@ export function CloudSkillsPage({ onBack }: { onBack: () => void }) {
 				return;
 			}
 			setAdd({ kind: "adding", folder });
-			await uploadCloudPersonalSkill(baseUrl, folder, { source: "cloud" }, bundle, sha256, signal);
+			await uploadCloudPersonalSkill(baseUrl, folder, { source: "cloud" }, bundle, sha256, signal, startedBy);
 			if (signal.aborted) return;
 			setAdd({ kind: "idle" });
 			await refresh();

@@ -113,7 +113,7 @@ export function useSyncPersonalSkillsToCloud() {
 			try {
 				return await syncPersonalSkillsToCloud({
 					cloud: client,
-					upload: (folder, device, bundle, sha256, uploadSignal) => uploadCloudPersonalSkill(baseUrl, folder, { source: "laptop", device }, bundle, sha256, uploadSignal),
+					upload: (folder, device, bundle, sha256, uploadSignal) => uploadCloudPersonalSkill(baseUrl, folder, { source: "laptop", device }, bundle, sha256, uploadSignal, userId),
 				}, signal);
 			} finally {
 				const libraryKey = [...cloudSkillLibraryQueryKey, baseUrl, userId];

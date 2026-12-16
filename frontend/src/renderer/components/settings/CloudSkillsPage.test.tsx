@@ -161,8 +161,9 @@ describe("CloudSkillsPage", () => {
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Choose a folder" }));
 		await waitFor(() => expect(mocks.upload).toHaveBeenCalledOnce());
 		expect(mocks.post).toHaveBeenCalledWith("/api/v1/settings/cloud-skills/pack", { body: { path: "/home/me/skills/triage" }, parseAs: "arrayBuffer", signal: expect.any(AbortSignal) });
-		const [baseUrl, folder, origin, bundle, sha, signal] = mocks.upload.mock.calls[0];
+		const [baseUrl, folder, origin, bundle, sha, signal, account] = mocks.upload.mock.calls[0];
 		expect(signal).toBeInstanceOf(AbortSignal);
+		expect(account).toBe("u1");
 		expect([baseUrl, folder, origin, (bundle as Uint8Array).byteLength, sha]).toEqual(["https://cp", "triage", { source: "cloud" }, 2048, "f".repeat(64)]);
 	});
 
