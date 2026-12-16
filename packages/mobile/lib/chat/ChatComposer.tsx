@@ -5,7 +5,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useIsFocused } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { switchOffersFast } from "../agentSwitch";
-import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance, type ViewInstance } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import Animated, { FadeIn, FadeOut, interpolate, measure, useAnimatedReaction, useAnimatedRef, useAnimatedStyle, useFrameCallback, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { useReanimatedFocusedInput, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
@@ -46,13 +46,16 @@ import { ChatTurnSettingsControl } from "./ChatTurnSettingsControl";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
 import { ComposerField } from "../composer-field";
 import { EffortSliderHost } from "../effort-slider-host";
+import { useExperiment } from "../experiments/store";
 import { effortGaugeToggles } from "../effort-gauge";
+import { ModelWheelHost } from "../model-wheel";
 import { PermissionPickerHost } from "../permission-picker";
 import { PullRequestPickerOverlay } from "../pull-request-picker";
 import type { SessionPullRequests } from "../sessionPullRequests";
 import { usePullRequestPickerOpen } from "../usePullRequestPicker";
 import { useChatEffort } from "./useChatEffort";
 import { isSentDraft, ULTRACODE_HARNESS, ultracodeKey, withUltracode } from "./ultracode";
+import { useChatModelWheel } from "./useChatModelWheel";
 import { useChatPermissions } from "./useChatPermissions";
 import { compactCount } from "../files/model";
 import { composerDeliveryPresentation, composerDeliveryRoute, composerPrimaryAction, hardwareReturnIntent, type ComposerDeliveryIntent } from "./composerDeliveryModel";
@@ -363,8 +366,8 @@ function Composer({
 	const dockRise = useComposerDockRise(restingInset, dockRiseOverride);
 	const [text, setText] = useState("");
 	const [quotes, setQuotes] = useState<ResponseQuote[]>([]);
-	const inputRef = useRef<TextInput>(null);
-	const pillRef = useRef<View>(null);
+	const inputRef = useRef<TextInputInstance>(null);
+	const pillRef = useRef<ViewInstance>(null);
 	const chatFocused = useIsFocused();
 	// A blocking request takes the pill's place (requestCard), and the editor
 	// would sit over it: it closes, its edits already the composer's. So does a
@@ -912,9 +915,16 @@ function Composer({
 	// The gauge shows the switches that are on, and opens the slider for them
 	// even on a model with no levels.
 	const effortToggles = effortGaugeToggles(effortFast, effortUltracode);
+	// Fast mode is the effort slider's bolt wherever offered, so the wheels leave it out.
+	const modelWheel = useChatModelWheel({ ...settingsProps, otherAgents, fastOnEffort: Boolean(effortFast) });
+	const modelSlider = modelWheel.slider;
+	useEffect(() => {
+		if (!chatFocused) modelSlider.setOpen(false);
+	}, [chatFocused, modelSlider]);
+	const modelPickerOn = useExperiment("model-picker");
 	// A picker opened with the keyboard down brings it up with it (useKeysWithPickers).
-	useKeysWithPickers(inputRef, [effort.slider, permissions.slider]);
-	const overlays = useMemo(() => [effort.slider, permissions.slider], [effort.slider, permissions.slider]);
+	useKeysWithPickers(inputRef, [effort.slider, permissions.slider, modelWheel.slider]);
+	const overlays = useMemo(() => [effort.slider, permissions.slider, modelWheel.slider], [effort.slider, permissions.slider, modelWheel.slider]);
 	// The PR list floats over the composer as the pickers do; each closes the others.
 	const prList = usePullRequestPickerOpen(onOpenPullRequest ? pullRequests?.rows.length ?? 0 : 0, Boolean(requestCard));
 	// The pill's height for the PR list, read when it opens and as the pill
@@ -933,6 +943,7 @@ function Composer({
 	// The slider and the picker open through their switches: the PR list goes as either does.
 	useEffect(() => effort.slider.subscribe(() => { if (effort.slider.isOpen()) closePRList(); }), [effort.slider, closePRList]);
 	useEffect(() => permissions.slider.subscribe(() => { if (permissions.slider.isOpen()) closePRList(); }), [permissions.slider, closePRList]);
+	useEffect(() => modelWheel.slider.subscribe(() => { if (modelWheel.slider.isOpen()) closePRList(); }), [modelWheel.slider, closePRList]);
 	const openPullRequests = () => {
 		if (!pullRequests || !onOpenPullRequest) return;
 		if (pullRequests.rows.length < 2) return onOpenPullRequest(pullRequests.lead);
@@ -940,6 +951,7 @@ function Composer({
 		Keyboard.dismiss();
 		closeEffort();
 		closePermissions();
+		modelWheel.slider.setOpen(false);
 		showPRList();
 	};
 	// The screen's ⋯ menu asks for the list by bumping the request; the value it
@@ -951,8 +963,9 @@ function Composer({
 		handledListRequest.current = pullRequestListRequest;
 		closeEffort();
 		closePermissions();
+		modelWheel.slider.setOpen(false);
 		showPRList();
-	}, [pullRequestListRequest, closeEffort, closePermissions, showPRList]);
+	}, [pullRequestListRequest, closeEffort, closePermissions, modelWheel.slider, showPRList]);
 	const placeholder = lockedPlaceholder !== undefined ? lockedPlaceholder : stopped ? "Agent is stopped" : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
 	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
 	const sendBlocked = Boolean(disabled || stopped || pending || submitting || (draftKey && !draftLoaded));
@@ -1041,6 +1054,9 @@ function Composer({
 	// The field row's layout, read where both go: `pillBase` here, and
 	// `fieldGrowth` for the conversation over the composer.
 	const fieldRow = useAnimatedRef<Animated.View>();
+	const pillShown = !requestCard;
+	const pillShownKept = useSharedValue(pillShown);
+	useEffect(() => { pillShownKept.value = pillShown; }, [pillShownKept, pillShown]);
 	const fieldMinHeight = fieldSize.field.minHeight;
 	const takeFieldRow = (y: number, height: number) => {
 		"worklet";
@@ -1058,10 +1074,8 @@ function Composer({
 		// Not while the keyboard moves: nothing is typed then.
 		const progress = keyboard.progress.value;
 		if (progress > 0 && progress < 1) return;
-		// Nor while a request card stands in for the row. The unmounted row reads
-		// null here, and measure() passes that to the native side (it only checks
-		// for -1), which throws on the UI thread and takes the whole app down.
-		if (!fieldRow()) return;
+		// Checked here because calling the ref on the UI thread crashes the app.
+		if (!pillShownKept.value) return;
 		const layout = measure(fieldRow);
 		if (layout) takeFieldRow(layout.y, layout.height);
 	}, false);
@@ -1080,7 +1094,6 @@ function Composer({
 	useEffect(() => { watchFieldBriefly(); }, [text, quotes.length, trayItems.length, expanded, dictating, watchFieldBriefly]);
 	// How much shorter the pill is than open. The closed pill stands on a floor
 	// (COMPOSER_HEIGHT) the controls row fills first.
-	const pillShown = !requestCard;
 	// A request card unmounts the field row, which then no longer reports its
 	// growth; the row's layout restores it when the card goes.
 	useEffect(() => { if (!pillShown && fieldGrowth && fieldGrowth.value !== 0) fieldGrowth.value = 0; }, [pillShown, fieldGrowth]);
@@ -1321,7 +1334,9 @@ function Composer({
 				    drawn when the row opens rather than appearing partway through. */}
 				<Animated.View pointerEvents={expanded ? "box-none" : "none"} style={[styles.controlsRow, { paddingLeft: CORNER_CONTROL, paddingRight: CORNER_CONTROL }, controlsOpening]}>
 					<View style={styles.settingsSlot}>
-						<ChatTurnSettingsControl {...settingsProps} otherAgents={otherAgents} effort={{ choices: effort.choices, slider: effort.slider, toggles: effortToggles }} permissions={{ choices: permissions.choices, slider: permissions.slider }} />
+						{/* With no agent or model to roll, the wheels have nothing to show:
+						    the capsule keeps its menu, so the provider's settings stay reachable. */}
+						<ChatTurnSettingsControl {...settingsProps} otherAgents={otherAgents} effort={{ choices: effort.choices, slider: effort.slider, toggles: effortToggles }} permissions={{ choices: permissions.choices, slider: permissions.slider }} modelWheel={modelPickerOn && modelWheel.listsRunning ? { slider: modelWheel.slider } : undefined} />
 					</View>
 					{steerAction}
 				</Animated.View>
@@ -1343,6 +1358,20 @@ function Composer({
 			{requestCard ? null : <>
 				<EffortSliderHost slider={effort.slider} choices={effort.choices} busy={effort.busy} onChoose={effort.choose} onRelease={effort.commit} onClose={effort.commit} fast={effortFast} ultracode={effortUltracode} overKeyboard />
 				<PermissionPickerHost slider={permissions.slider} choices={permissions.choices} busy={permissions.busy} onChoose={permissions.choose} note={permissions.note} />
+				{modelPickerOn ? <ModelWheelHost
+					slider={modelWheel.slider}
+					busy={modelWheel.busy}
+					settingsLocked={settingsLocked}
+					agents={modelWheel.agents}
+					chosenAgent={modelWheel.chosenAgent}
+					chosenModel={modelWheel.chosenModel}
+					runningAgent={modelWheel.runningAgent}
+					runningModel={modelWheel.runningModel}
+					settings={modelWheel.settings}
+					agentsLocked={modelWheel.agentsLocked}
+					choose={modelWheel.choose}
+					toggleSetting={modelWheel.toggleSetting}
+				/> : null}
 			</>}
 		</Animated.View>
 	);

@@ -250,9 +250,12 @@ export const SessionInspector = memo(function SessionInspector({
 	view: viewProp,
 	onViewChange,
 	standaloneAgent = false,
+	summaryTab,
 }: {
 	/** An orchestrator's rail has Summary, Browser, and contextual Artifacts. */
 	orchestrator?: boolean;
+	/** A bot's page makes Summary the bot's: its name and face in the strip and the + menu, its details (`lead`) above the tab's own sections. */
+	summaryTab?: { label: string; icon: ReactNode; lead: ReactNode };
 	session?: WorkspaceSession;
 	/** The session is a Cloud standalone agent's, alone in its own project. */
 	standaloneAgent?: boolean;
@@ -545,6 +548,8 @@ export const SessionInspector = memo(function SessionInspector({
 	// opened one. Its chat accepts /btw, so Side chat must be able to open here.
 	const availableViewDefs = orchestrator ? VIEW_DEFS.filter((entry) =>
 		entry.id === "summary" || entry.id === "browser"
+		// A bot's rail brings its own Files, which its chat's Changes card opens.
+		|| (entry.id === "files" && Boolean(filesView))
 		|| (entry.id === "computerUse" && hasComputerUse)
 		|| (entry.id === "sideChat" && sideChatView !== undefined)
 		|| (entry.id === "subagents" && subagentsView !== undefined)
@@ -657,10 +662,13 @@ export const SessionInspector = memo(function SessionInspector({
 	const startSidebarTabDrag = useCallback<InspectorTabDragStart>((event, id, element, settle) => {
 		beginPaneTabDrag(event, sidebarDragKey(id), element, settle);
 	}, []);
+	const labelOf = (entry: (typeof VIEW_DEFS)[number]) => (entry.id === "summary" && summaryTab ? summaryTab.label : t(entry.labelKey));
+	const iconOf = (entry: (typeof VIEW_DEFS)[number]) => (entry.id === "summary" && summaryTab ? summaryTab.icon : entry.icon);
 	const buildTab = (entry: (typeof VIEW_DEFS)[number]) => {
-		const label = t(entry.labelKey);
+		const label = labelOf(entry);
 		return {
 			...entry,
+			icon: iconOf(entry),
 			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "canvas" && canvasUnseen) || (entry.id === "computerUse" && computerUseUnseen) || (entry.id === "device" && deviceOn),
 			closable: modularSidebar,
 			count: entry.id === "files" ? filesChangedCount : undefined,
@@ -784,10 +792,10 @@ export const SessionInspector = memo(function SessionInspector({
 						: entry.id === "pullRequests"
 							? sidebarPRs.length
 							: undefined,
-			icon: entry.icon,
+			icon: iconOf(entry),
 			id: entry.id,
 			isOpen: entry.id === "pr" ? launcherPROpen : openTabSet.has(entry.id),
-			label: t(entry.labelKey),
+			label: labelOf(entry),
 			shortcut: entry.id === "files" ? diffShortcutLabel : undefined,
 		}));
 	// Opens the panel's tab, or goes to it when it is already open.
@@ -810,8 +818,10 @@ export const SessionInspector = memo(function SessionInspector({
 		<div className="browser-panel__topbar-host min-w-0 flex-1" ref={setBrowserTopbarHost} />
 	) : view === "files" && filesView ? (
 		<>
-			<div className="files-panel__topbar-host min-w-0 flex-1" ref={setFilesTopbarHost} />
-			<div className="session-inspector__trailing flex shrink-0 items-center">
+			{/* The row is the Files header: SessionFileExplorer lays its whole header out in it. */}
+			<div className="files-panel__topbar-host min-w-0 flex-1" data-files-toolbar-row="" ref={setFilesTopbarHost} />
+			{/* No trailing reserve: that keeps the top bar clear of its floating controls, and this second row sits under them. */}
+			<div className="session-inspector__trailing flex shrink-0 items-center pr-0!">
 				<div className="flex items-center gap-1" ref={setFilesActionsHost} />
 			</div>
 		</>
@@ -835,6 +845,7 @@ export const SessionInspector = memo(function SessionInspector({
 							canOpenReviews={reviewsAvailable}
 							hostId={hostId}
 							key={sessionUiKey(session.id, hostId)}
+							lead={summaryTab?.lead}
 							onOpenArtifact={onOpenArtifact}
 							onOpenFiles={openFilesView}
 							onOpenReviews={openReviews}
@@ -998,6 +1009,7 @@ function reviewsTabVisible(session: WorkspaceSession | undefined): boolean {
 
 const SummaryView = memo(function SummaryView({
 	canOpenReviews,
+	lead,
 	onOpenArtifact,
 	hostId,
 	onOpenFiles,
@@ -1008,6 +1020,8 @@ const SummaryView = memo(function SummaryView({
 	standaloneAgent = false,
 }: {
 	canOpenReviews: boolean;
+	/** Drawn above the workers: a bot's details on its page. */
+	lead?: ReactNode;
 	onOpenArtifact?: (target: { feedback?: boolean; path: string }) => void;
 	hostId?: string;
 	onOpenFiles: () => void;
@@ -1077,8 +1091,9 @@ const SummaryView = memo(function SummaryView({
 	const conflictStepPR = session.cloud ? (session.cloud.shared ? undefined : focusedPR) : focusedIsBranchPR ? undefined : focusedPR;
 	const otherPRConflict = useOtherPRConflictStep(session, hostId, conflictStepPR);
 	// CI, review, and merge policies act on a PR. Standalone sessions, local or
-	// a Cloud standalone agent, keep the row for Archive.
-	const scratchpadSession = session.workspaceId === STANDALONE_WORKSPACE_ID || standaloneAgent;
+	// a Cloud standalone agent, keep the row for Archive, except on a bot's page
+	// (its details lead Summary): that session is the bot, and archiving it would end it.
+	const scratchpadSession = (session.workspaceId === STANDALONE_WORKSPACE_ID || standaloneAgent) && lead === undefined;
 	const stopEligible = canStopTurn(session);
 	const agentsQuery = useAgentReadinessQuery(stopEligible, hostId);
 	const stopTurn = stopEligible && agentsQuery.data?.agents.some((agent) => agent.id === session.provider && agent.canStopTurn) === true;
@@ -1194,7 +1209,7 @@ const SummaryView = memo(function SummaryView({
 			)}
 			completion={showSessionControls && !guest ? <SessionControls hostId={hostId} policies={hasPRs} scratchpad={scratchpadSession} session={session} stopTurn={stopTurn} /> : undefined}
 			scripts={session.cloud ? <CloudScriptRunSections cloud={session.cloud} sessionId={session.id} /> : undefined}
-			workers={showWorkers ? <OrchestratorChildrenSection session={session} /> : <SessionForksSection session={session} />}
+			workers={<>{lead}{showWorkers ? <OrchestratorChildrenSection session={session} /> : <SessionForksSection session={session} />}</>}
 		/>
 	);
 });
@@ -1414,6 +1429,32 @@ function AutoInjectReviewPolicyControl({ session, hostId }: { session: Workspace
 	);
 }
 
+function PRSettingsHint({ session, hostId }: { session: WorkspaceSession; hostId?: string }) {
+	const { t } = useTranslation();
+	const seen = useUiStore((state) => state.prSettingsHintSeen);
+	const markSeen = useUiStore((state) => state.markPrSettingsHintSeen);
+	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
+	if (seen) return null;
+	return (
+		<div className="my-1 rounded-md bg-muted px-3 pt-2 pb-1" data-testid="pr-settings-hint" role="note">
+			<p className="text-xs leading-normal text-muted-foreground">{t("inspector.prSettingsHint")}</p>
+			<div className="-ms-2 mt-1 flex items-center gap-1">
+				<Button
+					size="sm"
+					type="button"
+					variant="quiet"
+					onClick={() => openProjectSettings(session.workspaceId, session.cloud ? { cloudOrgId: session.cloud.orgId } : { hostId })}
+				>
+					{t("inspector.prSettingsHintSettings")}
+				</Button>
+				<Button size="sm" type="button" variant="quiet" onClick={markSeen}>
+					{t("inspector.prSettingsHintDismiss")}
+				</Button>
+			</div>
+		</div>
+	);
+}
+
 function updateSessionAutoInjectCI(
 	workspaces: WorkspaceSummary[] | undefined,
 	sessionId: string,
@@ -1574,6 +1615,7 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 			{interruptAction}
 			<AutoInjectCIPolicyControl hostId={hostId} session={session} />
 			<AutoInjectReviewPolicyControl hostId={hostId} session={session} />
+			<PRSettingsHint hostId={hostId} session={session} />
 			{session.kind === "orchestrator" ? null : canTerminateNow ? (
 				terminateAction
 			) : ownMergePolicy ? (
@@ -3681,7 +3723,7 @@ function BrowserView({
 			active={isActive}
 			annotationQueue={browserAnnotationQueue}
 			browserView={browserView}
-			onTogglePopOut={togglePopOut}
+			onTogglePopOut={onTogglePopOut ? togglePopOut : undefined}
 			poppedOut={false}
 			session={session}
 			topbarHost={topbarHost}

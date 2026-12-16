@@ -2,6 +2,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetCloudAccountCaches } from "./accountCaches";
 import type { ConversationSnapshot } from "../chat/types";
+import { turnSettingsRows } from "../chat/turnSettingsModel";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES } from "./chatHistory";
 import type { CloudClient } from "./client";
 import { cachedAgentCatalog } from "./modelCatalog";
@@ -483,6 +484,51 @@ describe("a shared session's owner-set settings", () => {
 		expect(sendMessage.mock.calls[0]?.[2]).not.toHaveProperty("reasoningEffort", "default");
 	});
 
+	it("shows the account default and keeps locked models before and after the AGY worker answers", async () => {
+		const reason = "Needs Google AI Pro or Ultra";
+		const model = "gemini-4-neon-high";
+		const models = [
+			{ id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true },
+			{ id: "gemini-4-hydrogen-low", displayName: "Gemini 4 Hydrogen (Low)", default: false },
+		];
+		const unavailableModels = [model, "gemini-4-neon-low"].map((id) => ({ id, displayName: "Gemini 4 Neon", default: false, description: reason }));
+		let answerWorker!: () => void;
+		const worker = new Promise<void>((resolve) => { answerWorker = resolve; });
+		const client = Object.assign(cloud(), {
+			getSession: async () => ({ session: { ...SESSION, harness: "agy", currentModel: model } }),
+			listChatModels: async () => { await worker; return { models, model, accountListed: true }; },
+			listAgentModels: vi.fn(async () => ({ models, unavailableModels }))
+				.mockResolvedValueOnce({ models, unavailableModels: unavailableModels.slice(0, 1) }),
+			sendMessage: vi.fn(async () => ({})),
+		});
+		await open(client);
+		await settle();
+		const rows = () => turnSettingsRows(chat.snapshot!, chat.models, []);
+		for (const stage of ["waking", "ready"]) {
+			if (stage === "ready") {
+				await act(async () => { answerWorker(); });
+				await settle();
+			}
+			const controls = rows();
+			const button = controls.find((row) => row.id === "model");
+			const effort = controls.find((row) => row.id === "variant-effort");
+			expect(button?.value, stage).toBe("Gemini 4 Hydrogen");
+			expect(button?.choices, stage).toContainEqual(expect.objectContaining({ label: "Gemini 4 Neon", unavailableReason: reason, selected: false }));
+			expect(effort?.value, stage).toBe("High");
+			expect(effort?.choices.map((choice) => choice.value).sort(), stage).toEqual(models.map((item) => item.id));
+			expect(chat.session?.currentModel).toBe(model);
+			await act(async () => { await chat.send(stage); });
+			expect(client.sendMessage).toHaveBeenCalledWith("org", "s1", { text: stage });
+		}
+		await act(async () => { await chat.chooseSettings({ model }); });
+		await act(async () => { await chat.chooseSettings({ ...chat.snapshot!.settings, approvalMode: "auto" }); });
+		expect(chat.settings).toMatchObject({ model, approvalMode: "auto" });
+		expect(rows().find((row) => row.id === "model")?.value).toBe("Gemini 4 Hydrogen");
+		await expect(chat.chooseSettings({ model: "gemini-4-neon-low" })).rejects.toThrow(reason);
+		await act(async () => { await chat.chooseSettings({ model: models[1].id }); });
+		expect(rows().find((row) => row.id === "variant-effort")?.value).toBe("Low");
+	});
+
 	// The new agent answers a message sent with an agent switch, on the model the
 	// switch named: Claude's "opus" went to Codex before.
 	it("sends none of the old agent's picks with a message sent after an agent switch", async () => {
@@ -624,7 +670,7 @@ describe("a shared session's owner-set settings", () => {
 		await switchTo("agy");
 		expect(chat.models.map((item) => item.id)).toEqual(["gemini-4-neon-high", "gemini-4-neon-low"]);
 		expect(client.listChatModels).toHaveBeenCalledTimes(3);
-		expect(cachedAgentCatalog("org", "agy")).toBeUndefined();
+		expect(cachedAgentCatalog("org", "agy")?.models.map((item) => item.id)).toEqual(catalogs.agy);
 	});
 
 	// The old agent's move, still before its claim when the session switched, let the new agent's read copy the same choice.
@@ -797,13 +843,14 @@ describe("queued messages", () => {
 	});
 
 	it("puts a message back in the queue when its steer goes unanswered, with no event to say so", async () => {
+		vi.useFakeTimers();
 		const { client, log } = queuedCloud(() => []);
 		const expiresSoon = new Date(Date.now() - QUEUED_STEER_STALE_MS + 1_000).toISOString();
 		log.push({ ...at(5, "chat.turn_steer_requested", { turnId: "run", queuedTurnId: "later", text: "Use staging" }), createdAt: expiresSoon });
 		await open(client);
-		await settle();
+		await act(async () => { await vi.advanceTimersByTimeAsync(999); });
 		expect(chat.snapshot!.turns.find((turn) => turn.id === "later")?.steering).toBe(true);
-		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1_300)); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(1); });
 		expect(chat.snapshot!.turns.find((turn) => turn.id === "later")?.steering).toBeUndefined();
 		expect(queuedIds()).toEqual(["later"]);
 	});

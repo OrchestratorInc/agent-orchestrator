@@ -18,10 +18,11 @@ import {
 	type NativeScrollEvent,
 	type NativeSyntheticEvent,
 	type ScrollViewProps,
+	type ViewInstance,
 } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { FadeIn, FadeOut, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
-import { usePreventRemove } from "expo-router/build/react-navigation/core";
+import { usePreventRemove } from "expo-router/react-navigation";
 import { AppSymbol } from "../AppSymbol";
 import { authHeaders, httpBase } from "../config";
 import { rowDividerWidth } from "../divider";
@@ -39,6 +40,7 @@ import { ChatMarkdown } from "./ChatMarkdown";
 import { FirstLineMarker } from "./FirstLineMarker";
 import { ProviderSwitchMarker } from "./ProviderSwitchMarker";
 import { RenderFrame } from "./RenderFrame";
+import { useCloudChat } from "./cloudRenderSource";
 import { notifyRenderViewport, readArtifactRef, readRenderRef } from "./renderFrameModel";
 import { ReportedArtifactRow } from "./ReportedArtifactRow";
 import { HighlightedCodeText } from "./HighlightedCodeText";
@@ -897,8 +899,8 @@ function Timeline({
 	// cancelled, so it never scrolls back to that field once another took focus.
 	const [fieldReveals] = useState(() => createFieldReveals(Keyboard, FIELD_REVEAL_WAIT_MS));
 	useEffect(() => fieldReveals.cancel, [fieldReveals]);
-	const revealField = useCallback((field: View | null, input?: View | null) => {
-		const scroll = listRef.current?.getNativeScrollRef() as (View & { getInnerViewRef?(): View | null }) | null | undefined;
+	const revealField = useCallback((field: ViewInstance | null, input?: ViewInstance | null) => {
+		const scroll = listRef.current?.getNativeScrollRef() as (ViewInstance & { getInnerViewRef?(): ViewInstance | null }) | null | undefined;
 		if (!field || !scroll?.measureInWindow) {
 			fieldReveals.cancel();
 			return;
@@ -1117,8 +1119,8 @@ function Timeline({
 								listRef.current?.scrollToOffset({ offset: Math.max(0, index * averageItemLength), animated: true });
 								setTimeout(() => listRef.current?.scrollToIndex({ index, animated: true, viewPosition: jumpViewPosition }), 120);
 							}}
-							ListHeaderComponent={olderControl}
-							ListFooterComponent={standaloneStartup}
+							ListHeaderComponent={olderControl ?? undefined}
+							ListFooterComponent={standaloneStartup ?? undefined}
 							renderItem={({ item: group }) => <ConversationTurnGroup
 								group={group}
 								sessionId={snapshot.sessionId}
@@ -1357,6 +1359,8 @@ const TimelineItem = memo(function TimelineItem({
 	answeredBelow?: number;
 }) {
 	const styles = useThemedStyles(makeStyles);
+	// A cloud session's chat frames its control plane's pages; no other chat does.
+	const cloudChat = useCloudChat();
 	// The long-press menu hosts the bubble in a SwiftUI view sized to its
 	// content, which gives the bubble no width to wrap against: a percentage
 	// there resolves against nothing and the message runs out as one line past
@@ -1443,7 +1447,7 @@ const TimelineItem = memo(function TimelineItem({
 		</View>;
 	}
 	// A page the agent published with html_render / ao render.
-	const render = item.activityKind === "system" ? readRenderRef(item.detail) : undefined;
+	const render = item.activityKind === "system" ? readRenderRef(item.detail, cloudChat ? "cloud" : "machine") : undefined;
 	if (render) return <RenderFrame render={render} />;
 	// An HTML page the agent reported with ao report --artifact: named, not framed.
 	const artifact = item.activityKind === "system" ? readArtifactRef(item.detail) : undefined;
@@ -1701,7 +1705,7 @@ function GenericActivityRow({ activity }: { activity: ConversationActivity }) {
 				style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}
 			>
 				<Feather name={meta.icon} size={iconSize.xs} color={meta.color(t)} />
-				<Text numberOfLines={open ? undefined : 2} style={[styles.activitySummary, activity.status === "failed" && { color: t.red }]}>
+				<Text numberOfLines={open || activity.detail?.event === "session.model_unavailable" ? undefined : 2} style={[styles.activitySummary, activity.status === "failed" && { color: t.red }]}>
 					{meta.prefix ? `${meta.prefix} ` : ""}{detail.command || detail.toolName || activity.summary}
 				</Text>
 				{activity.status === "running" ? <Spinner size={iconSize.sm} color={t.orange} /> : null}

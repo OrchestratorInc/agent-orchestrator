@@ -2,7 +2,7 @@ import { hashKey, useQueryClient, type QueryClient } from "@tanstack/react-query
 import { useCallback, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { hasTrustedApiBaseUrl } from "../lib/api-client";
 import { savedConversationQueryKey } from "../lib/local-chat-cache";
-import type { WorkspaceSummary } from "../types/workspace";
+import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import {
 	conversationQueryKey,
 	conversationQueryOptions,
@@ -13,12 +13,17 @@ import {
 import { workspaceQueryKey } from "./useWorkspaceQuery";
 
 /** A local chat whose history can be read before its view renders (the sidebar's hover prefetch, on a switch). */
-function readsChatHistory(queryClient: QueryClient, sessionId: string): boolean {
-	if (!hasTrustedApiBaseUrl()) return false;
+export function readsChatHistory(queryClient: QueryClient, sessionId: string): boolean {
 	const session = queryClient
 		.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)
 		?.flatMap((workspace) => workspace.sessions)
 		.find((candidate) => candidate.id === sessionId);
+	return readsSessionChatHistory(session);
+}
+
+/** The same check for a session already in hand, such as one just read by its id. */
+export function readsSessionChatHistory(session: WorkspaceSession | undefined): boolean {
+	if (!hasTrustedApiBaseUrl()) return false;
 	// An imported chat has no conversation to read until it resumes on open.
 	return session?.mode === "chat" && !session.cloud && !session.needsResume;
 }

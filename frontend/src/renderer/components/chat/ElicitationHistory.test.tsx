@@ -1,7 +1,13 @@
-import { render, screen } from "@testing-library/react";
+import { render as rtlRender, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { describe, expect, it } from "vitest";
+import { TooltipProvider } from "../ui/tooltip";
 import type { ConversationActivity } from "../../types/conversation";
+import { BubbleReplies } from "./ChatTimelineItems";
 import { ElicitationHistory } from "./ElicitationDock";
+
+// A bubble's Copy button has a tooltip, which needs its provider.
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: TooltipProvider });
 
 function question(overrides: Partial<ConversationActivity> = {}): ConversationActivity {
 	return {
@@ -142,5 +148,45 @@ describe("ElicitationHistory", () => {
 		expect(screen.getByText("Connect the account")).toBeVisible();
 		expect(screen.getByText("https://example.com/connect")).toBeVisible();
 		expect(screen.queryByText("Answer unavailable")).not.toBeInTheDocument();
+	});
+
+	it("draws the question as the bot's bubble and the answer as the user's in a bubbles chat", () => {
+		const { container } = render(
+			<BubbleReplies.Provider value>
+				<ElicitationHistory harness="claude-code" activity={question({
+					detail: { inputMode: "form", message: "How should I proceed?", schema: { properties: {
+						question_0: { type: "string", title: "Next step", oneOf: [{ const: "skip", title: "Skip the review for now" }, { const: "fix", title: "Fix origin" }] },
+					} } },
+					inputResponse: { action: "accept", content: { question_0: "skip" } },
+				})} />
+			</BubbleReplies.Provider>,
+		);
+		expect(container.querySelector("[data-history-question]")).toHaveClass("chat-reply-bubble");
+		expect(container.querySelector("[data-history-answer] .cursor-chat-human-message")).toHaveTextContent("Skip the review for now");
+		// Both bubbles copy on hover; the question also says when it was asked.
+		expect(screen.getByRole("button", { name: "Copy message as markdown" })).toBeInTheDocument();
+		expect(container.querySelector("[data-bubble-copy] [aria-label^='Sent ']")).not.toBeNull();
+		expect(container.querySelector("[data-history-answer]")!.contains(screen.getByRole("button", { name: "Copy user message" }))).toBe(true);
+		expect(screen.queryByText("Fix origin")).not.toBeInTheDocument();
+	});
+
+	it("says a skipped question was skipped under its bubble, not in the user's bubble", () => {
+		const { container } = render(
+			<BubbleReplies.Provider value>
+				<ElicitationHistory activity={question({ inputResponse: { action: "decline" } })} />
+			</BubbleReplies.Provider>,
+		);
+		expect(screen.getByText("Skipped")).toHaveClass("chat-reply-bubble");
+		expect(container.querySelector("[data-history-answer]")).toBeNull();
+	});
+
+	it("says a question that closed unanswered was not answered, in a bubble of the bot's", () => {
+		render(
+			<BubbleReplies.Provider value>
+				<ElicitationHistory activity={question({ inputResponse: undefined })} />
+			</BubbleReplies.Provider>,
+		);
+		expect(screen.queryByText("Question closed")).toBeNull();
+		expect(screen.getByText("This question was not answered.")).toHaveClass("chat-reply-bubble");
 	});
 });
