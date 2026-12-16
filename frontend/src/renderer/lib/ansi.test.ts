@@ -75,6 +75,26 @@ describe("stripAnsi", () => {
 		expect(stripAnsi("a\u0007b\u0000c\td\ne")).toBe("abc\td\ne");
 	});
 
+	it("turns form feeds and vertical tabs into line breaks", () => {
+		expect(stripAnsi("page 1\fpage 2")).toBe("page 1\npage 2");
+		expect(stripAnsi("row 1\vrow 2")).toBe("row 1\nrow 2");
+	});
+
+	it("turns form feeds and vertical tabs into line breaks after colour is stripped", () => {
+		expect(stripAnsi(`${ESC}[32mpage 1${ESC}[0m\fpage 2`)).toBe("page 1\npage 2");
+		expect(stripAnsi(`${ESC}[31mrow 1${ESC}[0m\vrow 2`)).toBe("row 1\nrow 2");
+	});
+
+	it("keeps each consecutive vertical control as its own line break", () => {
+		expect(stripAnsi("a\f\fb")).toBe("a\n\nb");
+		expect(stripAnsi("a\v\v\fb")).toBe("a\n\n\nb");
+		expect(stripAnsi(`${ESC}[32ma${ESC}[0m\f\v${ESC}[32mb${ESC}[0m`)).toBe("a\n\nb");
+	});
+
+	it("turns vertical controls into line breaks alongside carriage-return overwrites", () => {
+		expect(stripAnsi("row 1\rrow 2\vrow 3\frow 4")).toBe("row 2\nrow 3\nrow 4");
+	});
+
 	it("handles the empty string", () => {
 		expect(stripAnsi("")).toBe("");
 	});
