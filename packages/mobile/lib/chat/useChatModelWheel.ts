@@ -56,7 +56,7 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 		const own: WheelAgent = {
 			id: current,
 			label: agentName(current),
-			models: choices.map((choice) => ({ key: choice.value, label: choice.label, starred: catalogDefault ? choice.value === catalogDefault : choice.value === "default" })),
+			models: choices.map((choice) => ({ key: choice.value, label: choice.label, unavailableReason: choice.unavailableReason, starred: catalogDefault ? choice.value === catalogDefault : choice.value === "default" })),
 		};
 		const others = (otherAgents?.agents ?? []).map((agent) => {
 			const list = modelsOf(otherAgents, agent.id);
@@ -67,7 +67,7 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 				label: agentName(agent.id, agent.label),
 				models: [
 					...(starredId ? [] : [{ key: AUTOMATIC_MODEL, label: list?.defaultLabel ?? "Default", starred: true, modelId: list?.defaultId }]),
-					...listed.map((model) => ({ key: model.id, label: model.label, starred: model.id === starredId })),
+					...listed.map((model) => ({ key: model.id, label: model.label, unavailableReason: model.unavailableReason, starred: model.id === starredId })),
 				],
 			};
 		});
@@ -98,6 +98,7 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 
 	const choose = useCallback((agentId: string, modelKey: string) => {
 		const { snapshot: snap, modelRow: row, pending: held, otherAgents: switching, agents: list } = latest.current;
+		if (list.find((agent) => agent.id === agentId)?.models.find((item) => item.key === modelKey)?.unavailableReason) return;
 		if (agentId === snap.harness) {
 			if (held) switching?.onPick(undefined);
 			if (row && !row.choices.find((choice) => choice.value === modelKey)?.selected) write(row, modelKey);
@@ -105,7 +106,7 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 		}
 		const model = list.find((agent) => agent.id === agentId)?.models.find((item) => item.key === modelKey);
 		// A switch to the agent's default stands on its starred model; that is not a pick of that model.
-		if (!model || (held?.harness === agentId && (held.model ?? defaultModelOf(switching, agentId) ?? AUTOMATIC_MODEL) === modelKey)) return;
+		if (!model || model.unavailableReason || (held?.harness === agentId && (held.model ?? defaultModelOf(switching, agentId) ?? AUTOMATIC_MODEL) === modelKey)) return;
 		const defaultLabel = switching?.models[agentId]?.defaultLabel;
 		switching?.onPick(repickedSwitch({
 			harness: agentId,

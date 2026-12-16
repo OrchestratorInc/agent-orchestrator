@@ -1705,7 +1705,7 @@ function GenericActivityRow({ activity }: { activity: ConversationActivity }) {
 				style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}
 			>
 				<Feather name={meta.icon} size={iconSize.xs} color={meta.color(t)} />
-				<Text numberOfLines={open ? undefined : 2} style={[styles.activitySummary, activity.status === "failed" && { color: t.red }]}>
+				<Text numberOfLines={open || activity.detail?.event === "session.model_unavailable" ? undefined : 2} style={[styles.activitySummary, activity.status === "failed" && { color: t.red }]}>
 					{meta.prefix ? `${meta.prefix} ` : ""}{detail.command || detail.toolName || activity.summary}
 				</Text>
 				{activity.status === "running" ? <Spinner size={iconSize.sm} color={t.orange} /> : null}

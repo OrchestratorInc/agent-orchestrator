@@ -108,10 +108,10 @@ export function SpawnComposerControls({
 	// default by name, and the agent's name only when the catalog names none.
 	const agentTitle = usesDefaultModel ? agentModels[harness]?.defaultLabel ?? harnessLabel : modelLabel;
 	// One model in an agent's menu, ticked when it is the one the task runs.
-	const modelRow = (agentId: string) => (model: { id: string; label: string }) => (
+	const modelRow = (agentId: string) => (model: { id: string; label: string; unavailableReason?: string }) => (
 		<MenuRow
 			key={model.id}
-			label={model.label}
+			label={model.label} unavailableReason={model.unavailableReason}
 			selected={agentId === harness && model.id === modelSelection}
 			onClick={() => {
 				close();

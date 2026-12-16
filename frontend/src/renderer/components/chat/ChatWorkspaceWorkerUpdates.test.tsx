@@ -11,13 +11,15 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
+import { daemonTurnIds } from "./background-turns";
+import { botChatItems } from "../../lib/bot-chat";
 import { ChatLinkProvider, useChatLinkWorkspaces } from "./ChatMarkdown";
 import { BotEraLook, BubbleReplies, ChatBotIdentity } from "./ChatTimelineItems";
 import { usePlainReferences } from "./WorkerUpdates";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { chatFixtureEmpty } from "../../lib/chat-fixture";
 import { clientForSessionHost } from "../../lib/host-clients";
-import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot } from "../../types/conversation";
+import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot, OrchestratorMessageDetail } from "../../types/conversation";
 import type { WorkspaceSummary } from "../../types/workspace";
 import { TooltipProvider } from "../ui/tooltip";
 
@@ -1592,5 +1594,127 @@ describe("the V1 → V2 marker", () => {
 		again.unmount();
 		renderBotChat(withLine({ ...marker, id: "v2-ahead", createdAt: new Date(Date.now() + 60_000).toISOString() }));
 		expect(reveal()).toHaveClass("grid-cols-[1fr]");
+	});
+});
+
+describe("Orchestrator V2 chat", () => {
+	const human = (turnId: string, minute: number, text: string): ConversationMessage => ({ ...automation(turnId, minute, text), id: `${turnId}-ask`, origin: "human" });
+	const items: ConversationItem[] = [
+		human("t1", 1, "What is happening?"), reply("t1", 1, "All quiet so far."),
+		report("t2", 2, "[done] [Audit usage](ao://sessions/proj/proj-288)\nusage audit merged"), reply("t2", 2, "Noted the merge."),
+		automation("t3", 3, "Your follow-up fu_1 is due: check CI"), reply("t3", 3, "CI is green."),
+	];
+	function renderInMode(orchestratorMode: "v1" | "v2", list: ConversationItem[] = items, bubbles = false) {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<BubbleReplies.Provider value={bubbles}>
+						<ChatWorkspace snapshot={snapshot(list)} sessionRole="orchestrator" orchestratorV2={orchestratorMode === "v2"} />
+					</BubbleReplies.Provider>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+	}
+
+	it("shows only the user's turns: no reports, wakes or replies to them", () => {
+		renderInMode("v2");
+		expect(screen.getByText("All quiet so far.")).toBeInTheDocument();
+		for (const hidden of ["Noted the merge.", "usage audit merged", "Your follow-up fu_1 is due: check CI", "CI is green."]) {
+			expect(screen.queryByText(hidden)).not.toBeInTheDocument();
+		}
+	});
+
+	it("never shows a wake turn's own reply, even one that asks or concerns a worker needing the user; a turn that failed on the user's account still shows", () => {
+		const needing: ConversationItem[] = [
+			report("t4", 4, "[done] [Audit usage](ao://sessions/proj/proj-288)\nmerged"), reply("t4", 4, "Merged. Should I start the release now?"),
+			report("t5", 5, "[needs_input] [Checkout](ao://sessions/proj/proj-290)\nwhich region?"), reply("t5", 5, "Checkout is waiting on a region."),
+			automation("t6", 6, "Your follow-up fu_2 is due: check the deploy"), reply("t6", 6, "Looked at the deploy."),
+			automation("t7", 7, "Your follow-up fu_3 is due: nothing to say"), reply("t7", 7, "Nothing new."),
+		];
+		const value = snapshot(needing);
+		value.turns = value.turns.map((turn) => turn.id === "t6" ? { ...turn, state: "failed", failureCode: "auth_required", error: "Sign in again" } : turn);
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<ChatWorkspace snapshot={value} sessionRole="orchestrator" orchestratorV2 />
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		expect(screen.queryByText("Merged. Should I start the release now?")).not.toBeInTheDocument();
+		expect(screen.queryByText("Checkout is waiting on a region.")).not.toBeInTheDocument();
+		expect(screen.getByText("Looked at the deploy.")).toBeInTheDocument();
+		expect(screen.queryByText("Nothing new.")).not.toBeInTheDocument();
+	});
+
+	it("shows a wake turn that told the user, as the message alone, and keeps silent wakes hidden", () => {
+		const told = (turnId: string, minute: number, message: OrchestratorMessageDetail): ConversationActivity => ({
+			kind: "activity", id: `${turnId}-told`, turnId, sequence: minute * 10 + 3, revision: 0, activityKind: "system",
+			status: "completed", summary: message.text, detail: { event: "orchestrator_message", orchestratorMessage: message }, createdAt: at(minute),
+		});
+		renderInMode("v2", [
+			...items,
+			automation("t4", 4, "Why you woke: B needs input.\nWake key: wk_1"), reply("t4", 4, "Telling the user."),
+			told("t4", 4, { kind: "tell", text: "B needs a database choice. I recommend Postgres.", detail: "The schema needs JSON columns.", wakeKey: "wk_1" }),
+			automation("t5", 5, "Why you woke: Timer 'check CI' fired.\nWake key: wk_2"), reply("t5", 5, "CI is still green."),
+			automation("t6", 6, "Why you woke: Routine 'brief' is due.\nWake key: wk_3"),
+			told("t6", 6, { kind: "digest", text: "While you were away", items: ["A merged the schema", "C started on the API"] }),
+		]);
+		expect(screen.getByText("B needs a database choice. I recommend Postgres.")).toBeInTheDocument();
+		expect(screen.getByText(/The schema needs JSON columns/)).toBeInTheDocument();
+		for (const told of ["B needs a database choice. I recommend Postgres.", "While you were away"]) {
+			expect(screen.getByText(told).closest("[data-chat-message-role='assistant']")).not.toBeNull();
+		}
+		expect(screen.getByText("While you were away")).toBeInTheDocument();
+		expect(screen.getByText("A merged the schema")).toBeInTheDocument();
+		for (const hidden of ["Telling the user.", "CI is still green.", "Why you woke: B needs input.", "Why you woke: Timer 'check CI' fired."]) {
+			expect(screen.queryByText(hidden, { exact: false })).not.toBeInTheDocument();
+		}
+	});
+
+	it.each([false, true])("hides the reply of a wake turn that started a worker and ended in a digest (bubbles %s)", (bubbles) => {
+		const turn = "t9";
+		renderInMode("v2", [
+			...items,
+			automation(turn, 9, "Why you woke: Allow seconds finished. Your watch on Allow seconds was waiting for this.\nWake key: wk_9\n\nWhat's new:\n\n[Allow seconds](ao://sessions/proj/proj-8):\n- [done] Fixed run duration seconds bug.\n  pr_created: https://github.com/o/r/pull/28\n\nStatus:\n- [Allow seconds](ao://sessions/proj/proj-8): working; last report done 1m ago\nRepos: web\n\nFinish this wake by running `ao wake done --outcome <silent|digest|tell|act> --reason \"<short why>\"` with one outcome."),
+			{ kind: "activity", id: "t9-spawn-cmd", turnId: turn, sequence: 91, revision: 0, activityKind: "command", status: "completed", summary: "ao spawn --orchestrator proj --name 'Green preview'", detail: { command: "ao spawn --orchestrator proj --name 'Green preview'", output: "spawned session proj-9" }, createdAt: at(9) },
+			{ kind: "activity", id: "ao-action:session.spawned:proj-9", turnId: turn, sequence: 92, revision: 0, activityKind: "ao_action", status: "completed", summary: "Spawned an agent", detail: { action: "session.spawned", operationId: "proj-9", targetSessionId: "proj-9" }, createdAt: at(9) },
+			{ ...reply(turn, 9, "The seconds fix is ready for review in PR #28. Phone keypads have no colon key."), sequence: 93 },
+			{ kind: "activity", id: "t9-told", turnId: turn, sequence: 94, revision: 0, activityKind: "system", status: "completed", summary: "While you were away", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "digest", text: "While you were away", items: ["Seconds fix is up for review."] } }, createdAt: at(10) },
+		], bubbles);
+		expect(screen.getByText("Seconds fix is up for review.")).toBeInTheDocument();
+		expect(screen.queryByText(/The seconds fix is ready for review/)).not.toBeInTheDocument();
+	});
+
+	it("hides a wake's reply in the orchestrator page's chat, which drops AO's prompts before grouping", () => {
+		const turn = "t8";
+		const all: ConversationItem[] = [
+			...items,
+			automation(turn, 8, "Why you woke: Green preview finished. Your watch was waiting for this.\nWake key: wk_8"),
+			{ kind: "activity", id: "t8-told", turnId: turn, sequence: 82, revision: 0, activityKind: "system", status: "completed", summary: "Green preview is ready.", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Green preview is ready. Add more colors?" } }, createdAt: at(8) },
+			{ ...reply(turn, 8, "The green preview is ready to compare with the current blue."), sequence: 83 },
+		];
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<BubbleReplies.Provider value>
+						<ChatWorkspace snapshot={snapshot(botChatItems(all))} wakeTurnIds={daemonTurnIds(all)} sessionRole="orchestrator" orchestratorV2 />
+					</BubbleReplies.Provider>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		expect(screen.getByText("Green preview is ready. Add more colors?")).toBeInTheDocument();
+		expect(screen.queryByText(/ready to compare with the current blue/)).not.toBeInTheDocument();
+	});
+
+	it("keeps today's view in V1", () => {
+		renderInMode("v1");
+		expect(screen.getByText("All quiet so far.")).toBeInTheDocument();
+		expect(screen.getByText("Your follow-up fu_1 is due: check CI")).toBeInTheDocument();
 	});
 });

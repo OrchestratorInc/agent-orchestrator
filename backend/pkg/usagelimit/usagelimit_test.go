@@ -28,6 +28,10 @@ func TestParse(t *testing.T) {
 		{"Claude individual spend", "You've hit your individual spend limit · run /usage-credits to ask your admin for a higher limit", "", true},
 		{"Claude no quota", "The Claude account has no available quota.", "", true},
 		{"Agy model quota exhausted", "You have exhausted your quota on this model.", "", true},
+		{"Agy capacity exhausted", "You have exhausted your capacity on this model. Your quota will reset after 4h.", "", true},
+		{"Agy 5-hour limit", "5-hour usage limit reached", "", true},
+		{"Agy 5-hour third-party limit", "5-hour third-party usage limit reached", "", true},
+		{"Agy weekly quota limit", "You've reached your weekly quota limit. Resets Dec 20, 3:22 AM.", "", true},
 		{"Agy prepaid wallet empty", "Your organization's prepaid balance is insufficient. Contact your administrator to add funds.", "", true},
 		{"quoted Agy quota", "The tool says You have exhausted your quota on this model.", "", false},
 		{"no timezone", "You've hit your session limit · resets 10:20pm", "", true},
@@ -136,9 +140,15 @@ func TestSentenceReadsTheRefusalOutOfAWorkerFailure(t *testing.T) {
 			"You’ve hit your weekly limit · resets 9pm (Asia/Kolkata)", "2026-10-15T15:30:00Z"},
 		{"Codex", "You've hit your usage limit. Upgrade to Pro or try again in 2 hours 5 minutes.",
 			"You've hit your usage limit. Upgrade to Pro or try again in 2 hours 5 minutes.", ""},
+		{"Codex prefixed", "Codex turn failed: You've hit your usage limit. Upgrade to Pro or try again in 2 hours 5 minutes.",
+			"You've hit your usage limit. Upgrade to Pro or try again in 2 hours 5 minutes.", ""},
 		{"Codex without words", "Usage limit exceeded", "Usage limit exceeded", ""},
+		{"Codex prefixed without words", "Codex turn failed: Usage limit exceeded", "Usage limit exceeded", ""},
 		{"Cursor or opencode", "usage limit reached", "usage limit reached", ""},
 		{"agy", `ACP prompt: {"message":"You have exhausted your quota on this model."}`, "You have exhausted your quota on this model.", ""},
+		{"agy in data error", `ACP session/prompt: {"code":-32603,"message":"Internal error","data":{"error":"rpc error: code = ResourceExhausted desc = You have exhausted your quota on this model."}}`, "You have exhausted your quota on this model.", ""},
+		{"agy unwrapped grpc", "rpc error: code = ResourceExhausted desc = You have exhausted your quota on this model.", "You have exhausted your quota on this model.", ""},
+		{"agy 5-hour limit", `ACP session/prompt: {"code":-32603,"message":"5-hour third-party usage limit reached"}`, "5-hour third-party usage limit reached", ""},
 		{"absolute reset", "Usage limit reached. Resets at 2026-10-15T12:00:00Z", "Usage limit reached. Resets at 2026-10-15T12:00:00Z", "2026-10-15T12:00:00Z"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -163,6 +173,27 @@ func TestSentenceReadsTheRefusalOutOfAWorkerFailure(t *testing.T) {
 	} {
 		if sentence, _, ok := Sentence(failure, &failedAt); ok {
 			t.Errorf("Sentence(%q) = %q, want no refusal", failure, sentence)
+		}
+	}
+}
+
+func TestKind(t *testing.T) {
+	for _, tc := range []struct{ message, kind string }{
+		{"You've hit your session limit · resets 10:20pm (Asia/Calcutta)", "session"},
+		{"You've hit your 5-hour limit · resets 10:20pm (Asia/Calcutta)", "session"},
+		{"You've hit your Opus limit · resets 10:20pm (Asia/Calcutta)", "model"},
+		{"You've reached your Fable limit. Switch to another model to continue.", "model"},
+		{"You have exhausted your quota on this model.", "model"},
+		{"You've hit your weekly limit · resets Oct 20, 5am (Asia/Calcutta)", "weekly"},
+		{"You're out of usage credits. /model to switch models.", "credits"},
+		{"Your org is out of usage · contact your admin", "credits"},
+		{"You've hit your individual spend limit · run /usage-credits to ask your admin for a higher limit", "credits"},
+		{"Your organization's prepaid balance is insufficient. Contact your administrator to add funds.", "credits"},
+		{"The Claude account has no available quota.", "usage"},
+		{"You've hit your usage limit · resets 12am (Asia/Kolkata)", "usage"},
+	} {
+		if got := Kind(tc.message); got != tc.kind {
+			t.Errorf("Kind(%q) = %q, want %q", tc.message, got, tc.kind)
 		}
 	}
 }
