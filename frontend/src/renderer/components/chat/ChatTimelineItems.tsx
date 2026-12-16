@@ -2544,7 +2544,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 			<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel)}>
 				{/* Away, it keeps its room: the chat under it does not jump as it leaves and returns. */}
 				<div aria-hidden={typing ? undefined : true} className="bot-typing-presence" data-away={typing ? undefined : ""}>
-					<BotWorkingBubble face={markOverride} label={said} phrase={phrase} />
+					<BotWorkingBubble away={!typing} face={markOverride} label={said} phrase={phrase} />
 				</div>
 			</div>
 		);
