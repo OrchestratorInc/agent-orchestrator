@@ -7696,6 +7696,8 @@ export interface components {
         };
         ChatModelsResponse: {
             models: components["schemas"]["ChatModel"][];
+            /** @description Models this agent runs that the user's account lacks, each with a description that says what it needs. Present only beside an account's own list. Clients may show them, but cannot pick them. */
+            unavailableModels?: components["schemas"]["ChatModel"][];
             /**
              * @description Where the list came from. worker: reported by a Cloud worker running this CLI version with the user's current credential. release: the models the control plane's pinned CLI version supports.
              * @enum {string}

@@ -351,6 +351,7 @@ var shippedMigrations = map[int64]string{
 	20261214200400000: "20261214200400000_worker_silent_stops.sql",
 	20261214200500000: "20261214200500000_orchestrator_routine_runs.sql",
 	20261214200600000: "20261214200600000_orchestrator_routine_missed.sql",
+	20261215065337461: "20261215065337461_reviewer_workspace_checkout.sql",
 	20261215102110633: "20261215102110633_orchestrator_wake_outcomes.sql",
 }
 

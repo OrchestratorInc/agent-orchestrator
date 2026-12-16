@@ -175,6 +175,7 @@ type EventPayload = {
 	model?: unknown;
 	/** session.model_unavailable: the agent whose account lacks the model. */
 	harness?: unknown;
+	usedModel?: unknown;
 	reasoningEffort?: unknown;
 	origin?: unknown;
 	senderLabel?: unknown;
@@ -807,10 +808,13 @@ function modelUnavailableActivity(event: CloudCpClientEvent, sessionAgent: strin
 	const model = typeof payload.model === "string" ? payload.model.trim() : "";
 	if (!model) return undefined;
 	const harness = typeof payload.harness === "string" && payload.harness ? payload.harness : sessionAgent;
+	const used = payload.reason === "plan" && typeof payload.usedModel === "string" ? payload.usedModel : "";
 	return {
 		kind: "activity", id: `cloud-model-unavailable-${event.sequence}`, sequence: event.sequence, revision: 1,
 		activityKind: "system", status: "completed",
-		summary: appI18n.t("chat.cloudModelUnavailableNotice", { model, agent: agentLabel(harness) }),
+		summary: used
+			? appI18n.t("chat.cloudModelNotOnGooglePlanNotice", { model, used })
+			: appI18n.t("chat.cloudModelUnavailableNotice", { model, agent: agentLabel(harness) }),
 		detail: { event: "session.model_unavailable" },
 		createdAt: event.createdAt,
 	};
@@ -3629,7 +3633,7 @@ export function CloudSessionChatSurface({
 				if (session.isTerminated !== true || readOnly || cloud?.shared) return deliver();
 				const restoring = session.id;
 				setRestoringId(restoring);
-				return restoreSession(restoring).then((restored) => {
+				return restoreSession(restoring, undefined, cloud?.orgId).then((restored) => {
 					if (restored.status !== "success") {
 						throw Object.assign(new Error(restored.message), { code: "SESSION_RESTORE_FAILED" });
 					}
