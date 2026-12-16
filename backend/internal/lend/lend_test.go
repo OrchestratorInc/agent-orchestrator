@@ -208,6 +208,7 @@ func TestReconnectWithoutTakeoverLosesToATakeoverThatFinishedFirst(t *testing.T)
 	pro := dialMac(t, server, "h-pro", "MacBook Pro", "0")
 	pro.hello(t, KindBrowser)
 	waitServing(t, l, KindBrowser, "MacBook Pro")
+	waitConnected(t, l)
 
 	proClosed := pro.closeStatusAsync(t)
 	late := dialMac(t, server, "h-pro", "MacBook Pro", "0")
