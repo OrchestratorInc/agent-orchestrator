@@ -431,4 +431,29 @@ func TestDualNamedDeviceIgnoresUnavailableProjectPreference(t *testing.T) {
 			t.Fatalf("open unknown named device error = %q, want unavailable platform reason", err.Error())
 		}
 	})
+
+	t.Run("named_phone_in_ios_only_project_with_only_adb", func(t *testing.T) {
+		var lists atomic.Int32
+		p := &fakeProvider{
+			platforms: []ports.DevicePlatformAvailability{
+				{Platform: ports.DevicePlatformIOS, Reason: "no Xcode"},
+				{Platform: ports.DevicePlatformAndroid, Reason: "missing avdmanager", Phones: true},
+			},
+			devices: []ports.DeviceInfo{
+				{ID: "69101XEA33V537", Name: "Google Pixel 10a", Platform: ports.DevicePlatformAndroid, Booted: true, Physical: true},
+			},
+		}
+		p.listHook = func() { lists.Add(1) }
+		svc := newSvc(t, p)
+		got, err := svc.Open(context.Background(), "s-1", OpenRequest{DeviceID: "69101XEA33V537"})
+		if err != nil {
+			t.Fatalf("open named phone: %v (apiCode=%s)", err, apiCode(err))
+		}
+		if got.Device.ID != "69101XEA33V537" || !got.Device.Physical {
+			t.Fatalf("opened %+v, want the phone", got.Device)
+		}
+		if n := lists.Load(); n != 1 {
+			t.Fatalf("listed devices %d times, want 1", n)
+		}
+	})
 }
