@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
+import { useDelayedLoading } from "../../hooks/useDelayedLoading";
 import { cn } from "../../lib/utils";
 import { ButtonWidthTransition } from "./button-width-transition";
 import { Spinner } from "./spinner";
@@ -85,9 +86,18 @@ const buttonVariants = cva(
 	},
 );
 
+/** Keeps what it last drew while `hold` is set, so a caller that swaps its own label on click does not change the button before the spinner arrives. */
+const HeldContent = React.memo(
+	function HeldContent({ children }: { children: React.ReactNode; hold: boolean }) {
+		return <>{children}</>;
+	},
+	(_previous, next) => next.hold,
+);
+
 export interface ButtonProps
 	extends React.ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonVariants> {
 	asChild?: boolean;
+	/** The action is running. Blocks clicks at once; the working state shows after a short delay. */
 	loading?: boolean;
 	loadingLabel?: string;
 }
@@ -103,14 +113,15 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 			},
 			[ref],
 		);
+		const working = useDelayedLoading(loading === true);
 		const resolvedSize = variant === "link" ? "none" : size;
 		const classes = buttonVariants({ variant, size: resolvedSize, shape, className });
 		if (asChild) return <Slot className={cn(classes)} ref={ref} {...props}>{children}</Slot>;
-		const standardLoading = loading && (resolvedSize ?? "default") === "default";
-		let content = children;
-		if (loading) {
+		const standardLoading = working && (resolvedSize ?? "default") === "default";
+		let content = loading === undefined ? children : <HeldContent hold={loading && !working}>{children}</HeldContent>;
+		if (working) {
 			const label = loadingLabel ?? children;
-			const working = (
+			const spinnerAndLabel = (
 				<>
 					<Spinner className={standardLoading ? "size-icon-md" : "size-icon-sm"} />
 					{typeof label === "string" ? label.replace(/(?:…|\.{3})\s*$/u, "") : label}
@@ -118,13 +129,13 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 			);
 			content = loadingLabel && typeof children === "string" ? (
 				<span className="button-loading-width" data-rest-label={children}>
-					<span>{working}</span>
+					<span>{spinnerAndLabel}</span>
 				</span>
-			) : working;
+			) : spinnerAndLabel;
 		}
 		return (
 			<button
-				className={cn(classes, loading && "button-loading disabled:opacity-100", standardLoading && "gap-2")}
+				className={cn(classes, loading && "disabled:opacity-100", working && "button-loading", standardLoading && "gap-2")}
 				ref={loading === undefined ? ref : buttonRef}
 				{...props}
 				disabled={loading || props.disabled}
@@ -132,7 +143,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 			>
 				{content}
 				{/* Only a button that passes `loading` can change width, so the rest skip the measuring. */}
-				{loading === undefined ? null : <ButtonWidthTransition button={button} loading={loading} />}
+				{loading === undefined ? null : <ButtonWidthTransition button={button} loading={working} />}
 			</button>
 		);
 	},

@@ -403,7 +403,7 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 					type="button"
 					variant={primary.tone === "go" ? "primary" : "secondary"}
 				>
-					<span className="inline-flex min-w-0 items-center gap-1 group-disabled/button:opacity-50">
+					<span className="inline-flex min-w-0 items-center gap-1 group-[:disabled:not([aria-busy=true])]/button:opacity-50">
 						<primary.icon aria-hidden="true" className="size-icon-sm" />
 						<span className="truncate">{primary.label}</span>
 					</span>
