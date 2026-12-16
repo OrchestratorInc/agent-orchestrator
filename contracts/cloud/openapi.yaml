@@ -15989,6 +15989,14 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ChatModel"
+        unavailableModels:
+          description: >-
+            Models this agent runs that the user's account lacks, each with a
+            description that says what it needs. Present only beside an
+            account's own list. Clients may show them, but cannot pick them.
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatModel"
         source:
           description: >-
             Where the list came from. worker: reported by a Cloud worker
