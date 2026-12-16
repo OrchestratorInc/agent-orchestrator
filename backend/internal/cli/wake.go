@@ -95,6 +95,8 @@ func (c *commandContext) wakeDone(ctx context.Context, out io.Writer, req wakeDo
 	switch {
 	case res.Held:
 		line += " (held until the user stops writing)"
+	case res.DowngradedBy == string(domain.WakeDowngradePingCap):
+		line += " (shown in the chat without a notification: over the hourly ping limit)"
 	case res.DowngradedBy != "" && res.DowngradedBy != string(domain.WakeDowngradeNone):
 		line += " (tell downgraded: " + strings.ReplaceAll(res.DowngradedBy, "_", " ") + ")"
 	}

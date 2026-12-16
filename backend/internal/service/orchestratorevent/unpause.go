@@ -34,6 +34,15 @@ func (h *HealthLoop) unpause(ctx context.Context, t *tickState) error {
 	for _, rec := range held {
 		candidates[rec.ProjectID] = true
 	}
+	if h.external != nil {
+		events, err := h.external.ListHeldExternalEvents(ctx)
+		if err != nil {
+			return err
+		}
+		for _, e := range events {
+			candidates[e.ProjectID] = true
+		}
+	}
 	for _, project := range t.projects {
 		for _, r := range project.Config.Routines {
 			// A held run counts only while it would still run: not paused since, and a slot still due.
@@ -126,9 +135,25 @@ func (h *HealthLoop) unpauseProject(ctx context.Context, project domain.ProjectR
 	if len(workers) > 0 {
 		workerErr = h.startRoutineWorkers(ctx, projectID, workers, t)
 	}
+	if h.external != nil {
+		if _, err := h.external.HoldPendingProjectExternalEvents(ctx, projectID); err != nil {
+			return errors.Join(err, workerErr)
+		}
+		events, err := h.external.ListHeldExternalEvents(ctx)
+		if err != nil {
+			return errors.Join(err, workerErr)
+		}
+		payload.External = summarizeHeldExternal(events, projectID)
+	}
 	if payload.Empty() {
 		delete(h.wasPaused, projectID)
 		return workerErr
+	}
+	if len(payload.External) > 0 {
+		// Released held events wake now, so the unpause wake carries them; if it fails they still go out on their own.
+		if _, err := h.external.ReleaseHeldExternalEvents(ctx, projectID, "held while paused", t.now); err != nil {
+			return errors.Join(err, workerErr)
+		}
 	}
 	if err := h.handle(ctx, domain.UnpausedEvent(projectID, payload, t.now)); err != nil {
 		return errors.Join(err, workerErr)
@@ -171,7 +196,7 @@ func (h *HealthLoop) fireDeliveredPausedWatches(ctx context.Context, t *tickStat
 			continue
 		}
 		for _, f := range followUps {
-			if f.Kind != domain.FollowUpEventWatch || f.Status != domain.FollowUpOpen {
+			if f.Kind != domain.FollowUpEventWatch || f.Status != domain.FollowUpOpen || f.External() {
 				continue
 			}
 			reports, err := h.store.ListReportsBySession(ctx, f.TargetSessionID)
@@ -225,6 +250,24 @@ func matchedWatches(followUps []domain.OrchestratorFollowUp, held []domain.Repor
 				break
 			}
 		}
+	}
+	return out
+}
+
+// summarizeHeldExternal counts a project's held external events per item.
+func summarizeHeldExternal(events []domain.ExternalEvent, projectID domain.ProjectID) []domain.HeldExternalSummary {
+	var out []domain.HeldExternalSummary
+	index := map[string]int{}
+	for _, e := range events {
+		if e.ProjectID != projectID {
+			continue
+		}
+		if i, ok := index[e.Subject]; ok {
+			out[i].Count++
+			continue
+		}
+		index[e.Subject] = len(out)
+		out = append(out, domain.HeldExternalSummary{Subject: e.Subject, Count: 1})
 	}
 	return out
 }

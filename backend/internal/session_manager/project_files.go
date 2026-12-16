@@ -10,7 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// WriteProjectFiles rewrites orchestrator.yaml, restarts V2 orchestrators whose
+// WriteProjectFiles keeps a V1 orchestrator's OBJECTIVE.md current, restarts V2 orchestrators whose
 // prompt is now stale, and rewrites REPOS.md in every live session folder checked out
 // from a project's owned root, so running agents see repo changes without a
 // restart.
@@ -22,13 +22,9 @@ func (m *Manager) WriteProjectFiles(ctx context.Context, projectID domain.Projec
 	if err != nil {
 		return err
 	}
-	if identity, err := m.orchestratorIdentity(ctx, project); err != nil {
-		m.logger.Warn("render orchestrator.yaml", "projectID", project.ID, "error", err)
-	} else {
-		m.writeIdentityFile(project.ID, identity)
-	}
-	// Both modes point the orchestrator at OBJECTIVE.md for its current objective.
-	m.writeObjectiveFile(project)
+	m.removeIdentityFile(project.ID)
+	// Only V1 reads OBJECTIVE.md; a V2 orchestrator gets its objective in its prompt and restarts when it changes.
+	m.writeObjectiveFile(project, m.orchestratorMode(ctx) != domain.OrchestratorModeV2)
 	m.refreshOrchestratorPromptsInBackground(projectID)
 	return m.writeLiveReposFiles(ctx, project)
 }

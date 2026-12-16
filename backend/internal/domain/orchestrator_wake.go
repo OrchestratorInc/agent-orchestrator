@@ -133,6 +133,8 @@ const (
 	WakeTriggerHealth        WakeTriggerKind = "health"
 	WakeTriggerUnpause       WakeTriggerKind = "unpause"
 	WakeTriggerUserPiggyback WakeTriggerKind = "user_piggyback"
+	WakeTriggerExternal      WakeTriggerKind = "external"
+	WakeTriggerObjective     WakeTriggerKind = "objective"
 )
 
 // WakeDowngrade is the guardrail that changed a tell.

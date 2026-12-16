@@ -25,9 +25,11 @@ type RetentionStore interface {
 	ListOrchestratorFollowUps(ctx context.Context, projectID domain.ProjectID) ([]domain.OrchestratorFollowUp, error)
 	ListSessions(ctx context.Context, projectID domain.ProjectID) ([]domain.SessionRecord, error)
 	GetLatestReportBySession(ctx context.Context, id domain.SessionID) (domain.ReportRecord, bool, error)
+	ListRetainableExternalEventIDs(ctx context.Context, projectID domain.ProjectID, cutoff time.Time, limit int) ([]string, error)
+	DeleteDeliveredExternalEvents(ctx context.Context, ids []string) (int, error)
 }
 
-// Retention deletes delivered V2 reports and digest items older than each project's retention.reportsDays, once a day.
+// Retention deletes delivered V2 reports, digest items and external events older than each project's retention.reportsDays, once a day.
 type Retention struct {
 	store RetentionStore
 	// exclusive runs each delete with report delivery paused, so a delete never races a claim.
@@ -67,9 +69,13 @@ func (r *Retention) Run(ctx context.Context, projects []domain.ProjectRecord, no
 		if err != nil {
 			errs = append(errs, errors.Errorf("retention of project %s: %w", project.ID, err))
 		}
-		if reports > 0 || digest > 0 {
+		external, err := r.runExternal(ctx, project, now)
+		if err != nil {
+			errs = append(errs, errors.Errorf("external event retention of project %s: %w", project.ID, err))
+		}
+		if reports > 0 || digest > 0 || external > 0 {
 			r.logger.Info("orchestrator retention", "projectID", project.ID, "reportsDeleted", reports, "digestItemsDeleted", digest,
-				"reportsDays", project.Config.Retention.ReportsDaysOrDefault())
+				"externalEventsDeleted", external, "reportsDays", project.Config.Retention.ReportsDaysOrDefault())
 		}
 	}
 	return errors.Join(errs...)
@@ -164,4 +170,30 @@ func (r *Retention) kept(ctx context.Context, projectID domain.ProjectID) (map[s
 		}
 	}
 	return keep, nil
+}
+
+// runExternal deletes a project's delivered or retired external events older than the reports window; pending and held ones stay.
+func (r *Retention) runExternal(ctx context.Context, project domain.ProjectRecord, now time.Time) (int, error) {
+	projectID := domain.ProjectID(project.ID)
+	cutoff := now.Add(-time.Duration(project.Config.Retention.ReportsDaysOrDefault()) * 24 * time.Hour)
+	deleted := 0
+	for range retentionMaxBatches {
+		ids, err := r.store.ListRetainableExternalEventIDs(ctx, projectID, cutoff, r.batch)
+		if err != nil || len(ids) == 0 {
+			return deleted, err
+		}
+		var n int
+		var deleteErr error
+		if err := r.exclusive(ctx, func() { n, deleteErr = r.store.DeleteDeliveredExternalEvents(ctx, ids) }); err != nil {
+			return deleted, err
+		}
+		if deleteErr != nil {
+			return deleted, deleteErr
+		}
+		deleted += n
+		if len(ids) < r.batch {
+			break
+		}
+	}
+	return deleted, nil
 }

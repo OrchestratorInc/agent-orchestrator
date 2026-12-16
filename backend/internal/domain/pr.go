@@ -384,3 +384,13 @@ func MergeReadinessOf(pr PullRequest, hasUnresolvedComments bool) MergeReadiness
 		UnresolvedComments: hasUnresolvedComments,
 	}
 }
+
+// PROwner is the session a pull request is attached to, and which of Orchestrator's own reactions that session gets.
+type PROwner struct {
+	SessionID     SessionID
+	ProjectID     ProjectID
+	Live          bool
+	Worker        bool
+	AutoFixCI     bool
+	AutoFixReview bool
+}

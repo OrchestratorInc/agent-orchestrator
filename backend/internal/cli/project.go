@@ -166,6 +166,7 @@ type projectConfig struct {
 	Digest        *digestConfig         `json:"digest,omitempty"`
 	Tell          *tellConfig           `json:"tell,omitempty"`
 	Retention     *retentionConfig      `json:"retention,omitempty"`
+	External      *externalConfig       `json:"external,omitempty"`
 }
 
 // digestConfig mirrors domain.DigestConfig.
@@ -184,6 +185,19 @@ type tellConfig struct {
 // retentionConfig mirrors domain.RetentionConfig.
 type retentionConfig struct {
 	ReportsDays int `json:"reportsDays,omitempty"`
+}
+
+// externalConfig mirrors domain.ExternalConfig.
+type externalConfig struct {
+	Enabled            *bool    `json:"enabled,omitempty"`
+	DisabledConnectors []string `json:"disabledConnectors,omitempty"`
+	MaxSubscriptions   int      `json:"maxSubscriptions,omitempty"`
+	MinPollInterval    string   `json:"minPollInterval,omitempty"`
+	DetailPollInterval string   `json:"detailPollInterval,omitempty"`
+	MaxEventsPerHour   int      `json:"maxEventsPerHour,omitempty"`
+	WakeKinds          []string `json:"wakeKinds,omitempty"`
+	CatchUpOnStart     *bool    `json:"catchUpOnStart,omitempty"`
+	MaxQueryResults    int      `json:"maxQueryResults,omitempty"`
 }
 
 // routineConfig mirrors domain.OrchestratorRoutine.

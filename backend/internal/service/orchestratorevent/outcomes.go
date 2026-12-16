@@ -62,6 +62,10 @@ type OutcomeDeps struct {
 	Now    func() time.Time
 	Logger *slog.Logger
 	NewKey func() string
+	// External records which wake carried external events; optional.
+	External interface {
+		SetExternalEventsWakeKey(ctx context.Context, ids []string, wakeKey string) error
+	}
 }
 
 // Outcomes builds every V2 wake, tracks it until the orchestrator says how it ended, and applies that outcome.
@@ -308,6 +312,12 @@ func followUpSummary(f domain.OrchestratorFollowUp) string {
 		return fmt.Sprintf("%s: with the user, when they %s: %s", f.ID, strings.TrimSuffix(userEventDoneText(f.MatchEvent), "d"), f.Instruction)
 	case f.ForUser():
 		return fmt.Sprintf("%s: with the user%s: %s", f.ID, due, f.Instruction)
+	case f.External():
+		due := ""
+		if !f.DueAt.IsZero() {
+			due = ", times out at " + f.DueAt.Local().Format("15:04 Jan 2")
+		}
+		return fmt.Sprintf("%s: watch on %s for %s%s: %s", f.ID, f.MatchSubject, f.MatchKind, due, f.Instruction)
 	case f.Kind == domain.FollowUpEventWatch:
 		return fmt.Sprintf("%s: watch on %s for %s: %s", f.ID, f.TargetSessionID, f.MatchState, f.Instruction)
 	case f.TargetSessionID != "":
@@ -340,8 +350,19 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 			wake.Facts = append(wake.Facts, plainReportName(r)+" is stuck"+factSuffix(note))
 		}
 	}
+	var externalIDs []string
 	for _, e := range in.Events {
+		if ids := ExternalEventIDs(e.Key); ids != nil {
+			externalIDs = append(externalIDs, ids...)
+			wake.EventIDs = append(wake.EventIDs, ids...)
+			continue
+		}
 		wake.EventIDs = append(wake.EventIDs, e.Key)
+	}
+	if len(externalIDs) > 0 && o.d.External != nil {
+		if err := o.d.External.SetExternalEventsWakeKey(ctx, externalIDs, wake.Key); err != nil {
+			o.d.Logger.Warn("orchestrator wake: record wake key of external events", "wakeKey", wake.Key, "error", err)
+		}
 	}
 	if wake.TriggerRef == "" && len(wake.ReportIDs) > 0 {
 		wake.TriggerRef = wake.ReportIDs[0]
@@ -430,7 +451,8 @@ func (o *Outcomes) Done(ctx context.Context, sessionID domain.SessionID, in doma
 	case domain.WakeOutcomeTell:
 		err = o.tell(ctx, *wake, in.Message, false, &res)
 	}
-	undelivered := err == nil && res.Outcome != domain.WakeOutcomeSilent && res.NotificationID == "" && res.DigestItemID == "" && !res.Held
+	undelivered := err == nil && res.Outcome != domain.WakeOutcomeSilent && res.NotificationID == "" && res.DigestItemID == "" && !res.Held &&
+		res.DowngradedBy != domain.WakeDowngradePingCap
 	if err != nil {
 		// Still open, so a retry or the end-of-turn fallback can apply it.
 		if taken {
@@ -487,8 +509,11 @@ func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, must
 	switch {
 	case project.Config.Paused:
 		res.Outcome, res.DowngradedBy = domain.WakeOutcomeDigest, domain.WakeDowngradePaused
-	case !mustAct && o.tellsSince(wake.ProjectID, now.Add(-time.Hour)) >= project.Config.Tell.MaxPerHourOrDefault():
-		res.Outcome, res.DowngradedBy = domain.WakeOutcomeDigest, domain.WakeDowngradePingCap
+	case !capExempt(wake, mustAct) && o.tellsSince(wake.ProjectID, now.Add(-time.Hour)) >= project.Config.Tell.MaxPerHourOrDefault():
+		// The cap limits pings, never what the user can see: the tell still shows in the chat.
+		res.DowngradedBy = domain.WakeDowngradePingCap
+		o.quietTell(ctx, wake, message)
+		return nil
 	case o.userActive(ctx, wake, now):
 		res.DowngradedBy, res.Held = domain.WakeDowngradeQuietWindow, true
 		// Its stand-in row is written even with the digest off, so a restart cannot lose it.
@@ -507,6 +532,22 @@ func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, must
 	}
 	res.NotificationID, err = o.sendTell(ctx, wake, message)
 	return err
+}
+
+// capExempt reports a tell the hourly ping cap never holds: one that needs the user, or the result of a routine the user set up.
+func capExempt(wake openWake, mustAct bool) bool {
+	return mustAct || wake.TriggerKind == domain.WakeTriggerRoutine
+}
+
+// quietTell shows a tell in the orchestrator's chat without a notification, so it neither pings nor counts toward the cap.
+func (o *Outcomes) quietTell(ctx context.Context, wake openWake, message string) {
+	if o.d.Record == nil {
+		return
+	}
+	text, detail := domain.SplitTell(message)
+	if err := o.d.Record(ctx, wake.SessionID, domain.OrchestratorMessage{Kind: domain.OrchestratorMessageTell, Text: text, Detail: detail, WakeKey: wake.Key}); err != nil {
+		o.d.Logger.Warn("orchestrator tell: show in chat", "wakeKey", wake.Key, "error", err)
+	}
 }
 
 func (o *Outcomes) tellsSince(projectID domain.ProjectID, since time.Time) int {
@@ -1019,9 +1060,17 @@ func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {
 			errs = append(errs, err)
 			continue
 		}
-		if project.Config.Paused ||
-			!h.mustAct && o.tellsSince(h.wake.ProjectID, now.Add(-time.Hour)) >= project.Config.Tell.MaxPerHourOrDefault() {
-			o.d.Logger.Info("orchestrator held tell not sent: paused or ping cap reached", "wakeKey", h.wake.Key, "paused", project.Config.Paused)
+		if !project.Config.Paused && !capExempt(h.wake, h.mustAct) && o.tellsSince(h.wake.ProjectID, now.Add(-time.Hour)) >= project.Config.Tell.MaxPerHourOrDefault() {
+			o.quietTell(ctx, h.wake, h.message)
+			if h.digestID != "" {
+				if _, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, []string{h.digestID}, "chat:"+h.wake.Key, now); err != nil {
+					errs = append(errs, err)
+				}
+			}
+			continue
+		}
+		if project.Config.Paused {
+			o.d.Logger.Info("orchestrator held tell not sent: paused", "wakeKey", h.wake.Key)
 			// With the digest off its stand-in shows nowhere, so it is retired rather than sent later.
 			if !project.Config.Digest.Enabled {
 				if _, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, []string{h.digestID}, "digest-off", now); err != nil {

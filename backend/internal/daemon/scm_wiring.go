@@ -14,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	scmobserve "github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/external"
 	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
@@ -184,4 +185,13 @@ func closedDone() <-chan struct{} {
 	done := make(chan struct{})
 	close(done)
 	return done
+}
+
+// newConnectorRegistry registers the connectors subscriptions can use; GitHub when a GitHub provider can be built.
+func newConnectorRegistry(owners scmgithub.PROwners, logger *slog.Logger) *external.Registry {
+	registry := external.NewRegistry()
+	if gh, err := newGitHubSCMProvider(logger); err == nil {
+		registry.Register(scmgithub.NewConnector(gh, owners, nil, logger))
+	}
+	return registry
 }

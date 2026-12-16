@@ -52,3 +52,4 @@ Natural-language-to-command mappings for common Orchestrator tasks.
 | Bring a repository's Conductor scripts, env, or prompt over | Read [commands/conductor.md](commands/conductor.md); then `ao project set-config` |
 | Import or continue an existing Claude Code, Codex, or other supported agent session from a terminal | Read [commands/import.md](commands/import.md). Use **Settings → Harness → agent → Import** |
 | Import projects from a legacy Orchestrator install | `ao import --dry-run` (preview), then `ao import -y` |
+| Keep track of something in an outside tool, such as GitHub PRs (V2 orchestrator) | `ao subscribe connectors`, then `ao subscribe <connector> --query "<query>"`; watch one item with `ao follow-up watch --external`; see [commands/subscribe.md](commands/subscribe.md) |

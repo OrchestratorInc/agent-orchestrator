@@ -107,8 +107,10 @@ type DueEvent struct {
 	Key  string
 	Text string
 	// Why says in one line why this event woke the orchestrator.
-	Why    string
-	Commit func(context.Context) error
+	Why string
+	// UserTurn lets the event also go out with the user's next message, not only with a wake.
+	UserTurn bool
+	Commit   func(context.Context) error
 }
 
 // WakeTrigger is what opened a wake that is not a report batch.
@@ -724,6 +726,8 @@ type PreparedBatch struct {
 	FailureCheckpoint  int
 	// FollowUps holds, by report id, instructions of the watches each report fired.
 	FollowUps map[string][]domain.OrchestratorFollowUp
+	// Events are due events that ride along on a user's message; they are committed when it is accepted.
+	Events []DueEvent
 	// wake is set when a V2 composer rendered the batch for a user's message.
 	wake *Wake
 }
@@ -882,22 +886,39 @@ func (c *Coordinator) PreparePiggyback(ctx context.Context, target domain.Sessio
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	batch, err := c.claim(ctx, domain.ReportLane{ProjectID: rec.ProjectID})
-	if err != nil || len(batch.Reports) == 0 {
+	if err != nil {
 		return batch, err
 	}
-	if wake, ok := c.composeWake(ctx, WakeInput{ProjectID: rec.ProjectID, Trigger: WakeTrigger{Kind: domain.WakeTriggerUserPiggyback}, Batch: batch, UserTurn: true}); ok {
+	for _, e := range c.dueEvents(ctx, domain.ReportLane{ProjectID: rec.ProjectID}) {
+		if e.UserTurn {
+			batch.Events = append(batch.Events, e)
+		}
+	}
+	if batch.empty() {
+		return batch, nil
+	}
+	if wake, ok := c.composeWake(ctx, WakeInput{ProjectID: rec.ProjectID, Trigger: WakeTrigger{Kind: domain.WakeTriggerUserPiggyback}, Batch: batch, Events: batch.Events, UserTurn: true}); ok {
 		wake.Target = target
 		batch.wake = &wake
 	}
 	return batch, nil
 }
 
+func (b PreparedBatch) empty() bool {
+	return len(b.Reports) == 0 && len(b.Events) == 0
+}
+
 // AcceptPiggyback acknowledges reports after the combined user turn is accepted.
 func (c *Coordinator) AcceptPiggyback(ctx context.Context, batch PreparedBatch, turnID string) error {
-	if len(batch.Reports) == 0 {
+	if batch.empty() {
 		return nil
 	}
-	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID)
+	commitDueEvents(ctx, batch.Events)
+	var nAcked int
+	var err error
+	if len(batch.Reports) > 0 {
+		nAcked, err = c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID)
+	}
 	if err == nil {
 		c.mu.Lock()
 		if nAcked > 0 && batch.UndeliveredReports > 0 && batch.FailureCheckpoint > c.failureAckedSeq[batch.lane()] {
@@ -1030,10 +1051,17 @@ const (
 // The envelope lets AO's Chat UI hide daemon-authored context while preserving
 // the exact prompt accepted by the provider for retry and recovery.
 func (b PreparedBatch) AppendToUserMessage(message string) string {
-	if len(b.Reports) == 0 {
+	if b.empty() {
 		return message
 	}
-	text := b.Render()
+	var parts []string
+	for _, e := range b.Events {
+		parts = append(parts, e.Text)
+	}
+	if len(b.Reports) > 0 {
+		parts = append(parts, b.Render())
+	}
+	text := strings.Join(parts, "\n\n")
 	if b.wake != nil {
 		text = b.wake.Text
 	}
