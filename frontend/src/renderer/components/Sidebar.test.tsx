@@ -3694,6 +3694,26 @@ describe("Sidebar", () => {
 		expect(glyph("merged task")?.querySelector(".animate-spin")).toBeNull();
 	});
 
+	// A research or local task reported done lands in Finished with no PR; it
+	// must not read as a merged PR.
+	it("draws the merge only for a finished session whose PR merged", () => {
+		const idle = { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" } as const;
+		renderSidebar({
+			workspaces: [{
+				...workspace,
+				sessions: [
+					{ ...session, id: "proj-1-merged", title: "merged task", status: "idle", scmStatus: "merged", kanbanColumn: "finished", displayStatus: "Merged", activity: idle, prs: [sidebarPR({ state: "merged" })] },
+					{ ...session, id: "proj-1-done", title: "done task", status: "idle", kanbanColumn: "finished", displayStatus: "Done", activity: idle, prs: [] },
+				],
+			}],
+		});
+		const glyph = (title: string) => screen.getByLabelText(`Open ${title}`).querySelector<HTMLElement>("[data-kanban-glyph]");
+		expect(glyph("merged task")).toHaveAttribute("data-kanban-glyph", "finished");
+		expect(glyph("merged task")?.querySelector("svg")).toHaveClass("icon-git-merge");
+		expect(glyph("done task")).toHaveAttribute("data-kanban-glyph", "finished");
+		expect(glyph("done task")?.querySelector("svg")).toHaveClass("icon-circle-check");
+	});
+
 	// A session waiting on its person sits in its lane like any other; the
 	// tooltip says it waits on them.
 	// A decision for the user outranks the lane: the row shows the question

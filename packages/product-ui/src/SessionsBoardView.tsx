@@ -372,6 +372,7 @@ export function SessionCardView({
 				column={column.column}
 				data-testid="session-status-glyph"
 				nextStep={session.nextStep}
+				prs={prs}
 				translate={translate}
 			/>
 			<span className="min-w-0 truncate" title={statusDetail ? `${renderedStatusLabel} · ${statusDetail}` : undefined}>
