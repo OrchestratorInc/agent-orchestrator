@@ -4671,7 +4671,8 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
    shows in every theme: a fill taken from the theme's popover colour lands on
    the page colour in some of them. */
 .chat-reply-bubble {
-	background: color-mix(in srgb, var(--foreground) 7%, var(--background));
+	background: var(--color-chat-reply-bubble, color-mix(in srgb, var(--foreground) 7%, var(--background)));
+	box-shadow: 0 0 0 1px var(--color-chat-reply-bubble-line);
 }
 
 :root[data-theme="light"] .chat-reply-bubble {
@@ -5015,6 +5016,16 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 :root[data-theme="light"] .cursor-chat-human-message[data-queued] {
 	background: transparent;
 	border-color: color-mix(in oklch, var(--color-text-primary) 22%, transparent);
+}
+
+/* There the user's bubble takes the theme's own colour, so the two sides read
+   apart. It follows light theme's neutral fill, which is as specific, to win over it. A queued
+   one keeps its dashed outline. */
+:root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]),
+:root [data-orchestrator-v2-intro] .cursor-chat-human-message:not([data-queued]) {
+	background: var(--color-chat-user-bubble);
+	border-color: transparent;
+	color: var(--color-chat-user-bubble-foreground);
 }
 
 :root[data-theme="light"] .cursor-chat-origin-message,
