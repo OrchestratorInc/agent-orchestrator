@@ -34,14 +34,15 @@ const duoBook: LayoutMetrics = { width: 960, height: 560, hasHinge: true, horizo
 const phone: LayoutMetrics = { width: 393, height: 852, hasHinge: false, horizontalSizeClass: "compact", safeArea: { left: 0, right: 0 }, divisions: [] };
 
 let renderer: ReactTestRenderer | undefined;
-const seen: { deviceType?: string; contentWidth?: number } = {};
+const seen: { deviceType?: string; contentWidth?: number; windowInsets?: { left: number; right: number } | null } = {};
 
 async function mount() {
 	vi.resetModules();
-	const { DuoScreen, LayoutMetricsProvider, useContentWidth, useDeviceType } = await import("./LayoutMetricsProvider");
+	const { DuoScreen, LayoutMetricsProvider, useContentWidth, useDeviceType, useDuoWindowInsets } = await import("./LayoutMetricsProvider");
 	function Probe() {
 		seen.deviceType = useDeviceType();
 		seen.contentWidth = useContentWidth();
+		seen.windowInsets = useDuoWindowInsets();
 		return null;
 	}
 	act(() => {
@@ -86,6 +87,7 @@ describe("DuoScreen", () => {
 		expect(observers()).toHaveLength(1);
 		expect(screenMargins()).toEqual({ marginLeft: 0, marginRight: 0 });
 		expect(seen.contentWidth).toBe(466);
+		expect(seen.windowInsets).toBeNull();
 	});
 
 	it("keeps a folded Duo's page clear of the vertical bar, then follows what the page itself measures", async () => {
@@ -101,6 +103,14 @@ describe("DuoScreen", () => {
 		report(page, { ...duoFolded, safeArea: { left: 0, right: 0 } });
 		expect(screenMargins()).toEqual({ marginLeft: 0, marginRight: 0 });
 		report(page, { ...duoFolded, width: 960, height: 560, horizontalSizeClass: "regular", safeArea: { left: 8, right: 72 }, divisions: [{ x: 456, y: 0, width: 48, height: 560 }] });
+		expect(screenMargins()).toEqual({ marginLeft: 8, marginRight: 504 });
+	});
+
+	// The draft editor is drawn over the window, outside any page's inset.
+	it("keeps a window overlay on the page's side of a crease", async () => {
+		await mount();
+		report(windowObserver(), { ...duoBook, divisions: [{ x: 456, y: 0, width: 48, height: 560 }] });
+		expect(seen.windowInsets).toEqual({ left: 8, right: 504 });
 		expect(screenMargins()).toEqual({ marginLeft: 8, marginRight: 504 });
 	});
 
