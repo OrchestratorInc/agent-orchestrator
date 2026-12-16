@@ -2,6 +2,7 @@ package report
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -165,5 +166,86 @@ func TestCreateTargetsTheSessionThatStartedTheWorkerUnlessItIsAnOrchestrator(t *
 				t.Fatalf("target = %q, want %q", st.created.TargetSessionID, tt.want)
 			}
 		})
+	}
+}
+
+type insideStore struct {
+	fakeStore
+	inside   *bool
+	outsides int
+}
+
+func (s *insideStore) CreateReport(ctx context.Context, r domain.ReportRecord) (domain.ReportRecord, error) {
+	if !*s.inside {
+		s.outsides++
+	}
+	return s.fakeStore.CreateReport(ctx, r)
+}
+
+func TestCreateInsertsAndClassifiesInsideOneSerializedStep(t *testing.T) {
+	inside := false
+	st := &insideStore{fakeStore: fakeStore{session: domain.SessionRecord{ID: "w", ProjectID: "p", Kind: domain.KindWorker}, ok: true}, inside: &inside}
+	classified, classifiedOutside, serialized := 0, 0, 0
+	svc := New(Deps{
+		Store: st,
+		OnCreated: func(context.Context, domain.ReportRecord) {
+			classified++
+			if !inside {
+				classifiedOutside++
+			}
+		},
+		Serialize: func(_ context.Context, fn func()) error {
+			serialized++
+			inside = true
+			fn()
+			inside = false
+			return nil
+		},
+	})
+	if _, err := svc.Create(context.Background(), CreateInput{SessionID: "w", State: domain.ReportStuck, Note: "blocked"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.FileForSubagent(context.Background(), domain.SessionRecord{ID: "w", ProjectID: "p", Kind: domain.KindSubagent}, SubagentReport{ID: "rpt_sub", State: domain.ReportDone, Note: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	if serialized != 2 || classified != 2 || st.outsides != 0 || classifiedOutside != 0 {
+		t.Fatalf("serialized %d, classified %d; outside: inserts %d, classifications %d", serialized, classified, st.outsides, classifiedOutside)
+	}
+}
+
+type watchStore struct {
+	insideStore
+	reads, outsideReads int
+}
+
+func (s *watchStore) GetOrchestratorFollowUp(_ context.Context, id string) (domain.OrchestratorFollowUp, bool, error) {
+	s.reads++
+	if !*s.inside {
+		s.outsideReads++
+	}
+	return domain.OrchestratorFollowUp{ID: id, ProjectID: "p", TargetSessionID: "w", Kind: domain.FollowUpEventWatch,
+		MatchState: "checkpoint", Instruction: "it runs", Status: domain.FollowUpOpen}, true, nil
+}
+
+func TestWatchConfirmationIsCheckedInsideTheSerializedStep(t *testing.T) {
+	inside := false
+	st := &watchStore{insideStore: insideStore{fakeStore: fakeStore{session: domain.SessionRecord{ID: "w", ProjectID: "p", Kind: domain.KindWorker}, ok: true}, inside: &inside}}
+	svc := New(Deps{Store: st, Serialize: func(_ context.Context, fn func()) error { inside = true; fn(); inside = false; return nil }})
+	if _, err := svc.Create(context.Background(), CreateInput{SessionID: "w", State: domain.ReportCheckpoint, Note: "it runs", FollowUpID: "fu_1"}); err != nil {
+		t.Fatal(err)
+	}
+	if st.reads == 0 || st.outsideReads != 0 {
+		t.Fatalf("watch read %d times, %d outside the serialized step", st.reads, st.outsideReads)
+	}
+}
+
+func TestCreateStoresNothingWhenTheSerializedStepCannotStart(t *testing.T) {
+	st := &fakeStore{session: domain.SessionRecord{ID: "w", ProjectID: "p", Kind: domain.KindWorker}, ok: true}
+	svc := New(Deps{Store: st, Serialize: func(context.Context, func()) error { return context.Canceled }})
+	if _, err := svc.Create(context.Background(), CreateInput{SessionID: "w", State: domain.ReportStuck, Note: "blocked"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Create = %v, want context.Canceled", err)
+	}
+	if st.created.ID != "" {
+		t.Fatalf("stored %+v", st.created)
 	}
 }

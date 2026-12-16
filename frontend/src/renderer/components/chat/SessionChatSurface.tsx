@@ -26,6 +26,8 @@ import { AlertTriangle, Loader2 } from "@/components/app-icons";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
+import { daemonTurnIds } from "./background-turns";
+import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
@@ -288,6 +290,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		: undefined;
 	// Set only when this task was started from the new chat page.
 	const queryClient = useQueryClient();
+	const orchestratorMode = useOrchestratorMode(session.kind === "orchestrator");
 	// Whether the project has a setup script, so a start lists that step only when it
 	// runs something. Remote and cloud projects are not read here and keep the step.
 	const plansSetup = Boolean(session.provisionSteps?.some((step) => step.id === "setup"));
@@ -727,6 +730,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		() => (itemFilter && renderSnapshot ? { ...renderSnapshot, items: itemFilter(renderSnapshot.items) } : renderSnapshot),
 		[itemFilter, renderSnapshot],
 	);
+	// A filtered view can drop the messages that open AO's turns, so they are read before it.
+	const wakeTurnIds = useMemo(() => (itemFilter && renderSnapshot ? daemonTurnIds(renderSnapshot.items) : undefined), [itemFilter, renderSnapshot]);
 	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";
 	const sendWhenReady = (input: Parameters<typeof commands.send>[0]) => startupHold
 		? commands.send(input, whenSessionRecovered(queryClient, session, hostId))
@@ -1024,6 +1029,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				assetBaseUrl={assetBaseUrl}
 				remoteHostId={hostId}
 				snapshot={itemFilter && shownSnapshot ? shownSnapshot : renderSnapshot}
+				wakeTurnIds={wakeTurnIds}
 				promptSuggestion={promptSuggestion}
 				timelineEnd={hostId ? null : <CloudSuggestionChatCard sessionId={session.id} />}
 				newWorkDisabled={newWorkDisabled || savedCopy}
@@ -1044,6 +1050,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				timelineStartWithOlder={timelineStartWithOlder}
 				hideComposer={hideComposer}
 				sessionRole={session.kind}
+				orchestratorV2={orchestratorMode === "v2"}
 				session={session}
 				onSessionRenamed={onSessionRenamed}
 				reviewerTerminal={reviewerTerminal}

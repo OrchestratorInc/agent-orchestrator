@@ -2209,7 +2209,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const renderedSessionMode = interfaceUi.renderedMode;
 	const showChatSurface =
 		session !== undefined &&
-		(renderedSessionMode === "chat" || session.needsResume) &&
+		(renderedSessionMode === "chat" || session.needsResume || (session.cloud && session.isTerminated)) &&
 		(chatTargetKind === "worker" || chatTargetKind === "reviewer" || chatTargetKind === "shell");
 	const chatViewActive =
 		session?.mode === "chat" &&
@@ -3286,6 +3286,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		transitionInspectorView("subagents");
 		setInspectorOpenForSession(uiSessionId, true);
 	}, [setInspectorOpenForSession, transitionInspectorView, uiSessionId]);
+	const reportSubagentsAvailable = useCallback(
+		(available: boolean) => useUiStore.getState().setSubagentsAvailable(uiSessionId, available),
+		[uiSessionId],
+	);
 
 	const revealBrowserPanel = useCallback(() => {
 		setBrowserContentRevealed(uiSessionId, true);
@@ -3857,6 +3861,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									reviewerChatSelected={Boolean(mainReviewerChatId)}
 									onOpenReviewerChat={(target) => selectReviewerChat(target.reviewId)}
 									onOpenLinkInBrowser={browserView.openLink}
+									subagentContainer={subagentContainer}
+									onRevealSubagents={revealSubagentsPanel}
+									onSubagentsAvailableChange={reportSubagentsAvailable}
 								/>
 								</>
 							) : null}

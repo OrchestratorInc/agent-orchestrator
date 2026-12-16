@@ -1250,6 +1250,7 @@ function setupTabHost(
 		agentIdleReleaseMs?: number;
 		openInUserBrowser?: (url: string) => Promise<{ name: string; chrome: boolean }>;
 		routeBrowserPartition?: (partition: string, hostId: string) => Promise<void>;
+		openSessionLink?: (url: string) => void;
 		/** Flip `destroyed` to model the BaseWindow closing under the host. */
 		window?: { destroyed: boolean };
 	},
@@ -1524,6 +1525,7 @@ function setupTabHost(
 		isProjectBrowserTemporary: overrides?.isProjectBrowserTemporary,
 		openInUserBrowser: overrides?.openInUserBrowser,
 		routeBrowserPartition: overrides?.routeBrowserPartition,
+		openSessionLink: overrides?.openSessionLink,
 		// Real hosts show a never-shown agent tab for 300 ms before parking it.
 		agentTabPrimeMs: overrides?.agentTabPrimeMs ?? 0,
 		agentIdleReleaseMs: overrides?.agentIdleReleaseMs,
@@ -4841,6 +4843,96 @@ describe("agent browser runtime", () => {
 		}
 		expect(usage().slice(before)).toEqual(expected);
 		expect(JSON.stringify(usage())).not.toContain("private.example");
+	});
+
+	it("hands a session link to the app only from the tab on screen, not one the agent's command opens", async () => {
+		const openSessionLink = vi.fn();
+		const { emit, host, invoke, runtime, sent, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { openSessionLink });
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await invoke("browser:navigate", { viewId, url: "https://orchestrator.inc/open/session/proj-1/sess-2" });
+		const willNavigate = views.find((view) => view.listeners.has("will-navigate"))!.listeners.get("will-navigate") as (event: { preventDefault(): void }, url: string) => void;
+		const open = (url: string) => {
+			const preventDefault = vi.fn();
+			willNavigate({ preventDefault }, url);
+			expect(preventDefault).toHaveBeenCalled();
+		};
+
+		const errors = () => sent.filter(({ channel, payload }) => channel === "browser:navState" && (payload as BrowserNavState).error);
+		const rect = { x: 0, y: 0, width: 400, height: 300 };
+
+		open("ao-app://sessions/proj-1/sess-2");
+		expect(openSessionLink).not.toHaveBeenCalled();
+		emit("browser:setBounds", { viewId, revision: 1, rect, visible: true });
+		open("ao-app://sessions/proj-1/sess-2");
+		expect(openSessionLink.mock.calls).toEqual([["ao-app://sessions/proj-1/sess-2"]]);
+		await invoke("browser:openTab", { viewId, url: "https://example.com" });
+		open("ao-app://sessions/proj-1/sess-2");
+		expect(openSessionLink).toHaveBeenCalledTimes(1);
+		expect(errors()).toEqual([]);
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+
+		open("ao-app://callback?code=1");
+		const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
+		const original = runAction.getMockImplementation()! as (...args: unknown[]) => Promise<unknown>;
+		runAction.mockImplementation(async (...call: unknown[]) => {
+			if (call[1] === "snapshot") open("ao-app://sessions/proj-1/sess-3");
+			return original(...call);
+		});
+		await host.execute("sess-1", "snapshot");
+		expect(openSessionLink).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(["person", "preview", "agent"])("follows a %s-loaded page's redirect to a session only when a person asked for it", async (loadedBy) => {
+		const openSessionLink = vi.fn();
+		const url = "https://orchestrator.inc/open/session/proj-1/sess-2";
+		const fire = (event: string, ...args: unknown[]) =>
+			(views.find((view) => view.listeners.has("will-navigate"))!.listeners.get(event) as unknown as (...args: unknown[]) => void)(...args);
+		const load = () => {
+			fire("did-start-navigation", { isMainFrame: true, initiator: null }, url);
+			fire("did-navigate", {}, url);
+		};
+		const { emit, host, invoke, runtime, views } = setupTabHost(undefined, false, async (_view, loaded) => {
+			if (loaded === url) load();
+		}, undefined, undefined, { openSessionLink });
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 0, y: 0, width: 400, height: 300 }, visible: true });
+		if (loadedBy === "agent") {
+			const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
+			const original = runAction.getMockImplementation()! as (...args: unknown[]) => Promise<unknown>;
+			runAction.mockImplementation(async (...call: unknown[]) => {
+				if (call[1] === "snapshot") load();
+				return original(...call);
+			});
+			await host.execute("sess-1", "snapshot");
+		} else await invoke("browser:navigate", { viewId, url, preview: loadedBy === "preview" });
+		const follow = async () => {
+			fire("will-navigate", { preventDefault: vi.fn() }, "ao-app://sessions/proj-1/sess-2");
+			await new Promise((resolve) => setImmediate(resolve));
+		};
+
+		await follow();
+		expect(openSessionLink).toHaveBeenCalledTimes(loadedBy === "person" ? 1 : 0);
+
+		openSessionLink.mockClear();
+		for (const view of views) view.webContents.executeJavaScript.mockResolvedValue(true);
+		await follow();
+		expect(openSessionLink).toHaveBeenCalledExactlyOnceWith("ao-app://sessions/proj-1/sess-2");
+	});
+
+	it("keeps a session link in the first tab the agent opens, from before its page loads", async () => {
+		const openSessionLink = vi.fn();
+		const preventDefault = vi.fn();
+		const { emit, host, invoke, views } = setupTabHost(undefined, false, async (viewIndex, url) => {
+			if (!url.includes("/open/session/")) return;
+			(views[viewIndex]!.listeners.get("will-navigate") as (event: { preventDefault(): void }, url: string) => void)({ preventDefault }, "ao-app://sessions/proj-1/sess-2");
+		}, undefined, undefined, { openSessionLink });
+		const { viewId } = (await invoke("browser:ensure", "sess-1", false)) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 0, y: 0, width: 400, height: 300 }, visible: true });
+
+		await host.execute("sess-1", "tab-new", { url: "https://orchestrator.inc/open/session/proj-1/sess-2" });
+
+		expect(preventDefault).toHaveBeenCalledOnce();
+		expect(openSessionLink).not.toHaveBeenCalled();
 	});
 
 	it("keeps the panel's address bar on the person's tab while the agent's new tab loads behind it", async () => {

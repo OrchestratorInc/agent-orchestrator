@@ -87,7 +87,7 @@ export type AgentCommandContext = {
     commandId: string,
     phase: "started" | "finished",
   ) => void;
-  openUserTab: (session: BrowserSessionEntry, url?: string) => Promise<BrowserTabsState>;
+  openUserTab: (session: BrowserSessionEntry, url?: string, preview?: boolean, forAgent?: boolean) => Promise<BrowserTabsState>;
   openTab: (
     session: BrowserSessionEntry,
     url: string | undefined,
@@ -232,8 +232,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
         const url = typeof args.url === "string" && args.url.trim()
           ? normalizeAgentBrowserURL(args.url)
           : undefined;
-        await openUserTab(session, url);
-        session.agentTargetTabId = session.activeTabId;
+        await openUserTab(session, url, false, true);
         return agentTabResult(agentEntry(session), true);
       }
       await openTab(session, undefined, true);

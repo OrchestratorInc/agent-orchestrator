@@ -28,6 +28,10 @@ type NotificationIntent struct {
 	Provider           string
 	Repo               string
 
+	// Title and Body are an orchestrator_message's text, written by Orchestrator from the orchestrator's message.
+	Title string
+	Body  string
+
 	ChatRequestID string
 	BotOnly       bool
 }

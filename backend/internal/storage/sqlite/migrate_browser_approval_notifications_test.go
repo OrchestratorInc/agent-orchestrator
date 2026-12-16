@@ -7,8 +7,8 @@ import "testing"
 const (
 	beforeBrowserApprovalNotifications       = 20261121120000000
 	browserApprovalNotifications             = 20261123180000000
-	beforeRetireBrowserApprovalNotifications = 20261208193803682
-	retireBrowserApprovalNotifications       = 20261211201920090
+	beforeRetireBrowserApprovalNotifications = 20261215102110633
+	retireBrowserApprovalNotifications       = 20261216132855659
 )
 
 func TestMigrationBrowserApprovalNotificationsRoundTrip(t *testing.T) {
@@ -79,21 +79,26 @@ VALUES ('standalone-1', 1, 'worker', ?, ?, ?);
 INSERT INTO notifications (id, session_id, pr_url, type, title, body, status, created_at, source_key)
 VALUES ('notice-1', 'standalone-1', 'https://github.com/acme/app/pull/42', 'review_completed', 'Done', 'Body', 'read', ?, 'review:1');
 INSERT INTO notifications (id, session_id, type, title, body, status, created_at, source_key)
+VALUES ('orch-1', 'standalone-1', 'orchestrator_message', 'Update', 'Body', 'unread', ?, 'orchestrator_message:1');
+INSERT INTO notifications (id, session_id, type, title, body, status, created_at, source_key)
 VALUES ('approval-1', 'standalone-1', 'browser_approval', 'Approval', 'Body', 'unread', ?, 'browser_approval:apr_1');`,
-		timestamp, timestamp, timestamp, timestamp, timestamp); err != nil {
+		timestamp, timestamp, timestamp, timestamp, timestamp, timestamp); err != nil {
 		t.Fatal(err)
 	}
 
 	upTo(t, db, retireBrowserApprovalNotifications)
-	var approvals, kept int
+	var approvals, kept, orchKept int
 	if err := db.QueryRow(`SELECT count(*) FROM notifications WHERE type = 'browser_approval'`).Scan(&approvals); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.QueryRow(`SELECT count(*) FROM notifications WHERE id = 'notice-1' AND source_key = 'review:1'`).Scan(&kept); err != nil {
 		t.Fatal(err)
 	}
-	if approvals != 0 || kept != 1 {
-		t.Fatalf("after retire approvals=%d kept=%d", approvals, kept)
+	if err := db.QueryRow(`SELECT count(*) FROM notifications WHERE id = 'orch-1' AND type = 'orchestrator_message'`).Scan(&orchKept); err != nil {
+		t.Fatal(err)
+	}
+	if approvals != 0 || kept != 1 || orchKept != 1 {
+		t.Fatalf("after retire approvals=%d kept=%d orchKept=%d", approvals, kept, orchKept)
 	}
 	if _, err := db.Exec(`
 INSERT INTO notifications (id, session_id, type, title, body, status, created_at, source_key)

@@ -9,7 +9,7 @@ CREATE TABLE notifications_next (
     pr_url TEXT NOT NULL DEFAULT '',
     type TEXT NOT NULL CHECK (type IN (
         'needs_input', 'ready_to_merge', 'pr_merged', 'pr_closed_unmerged',
-        'review_completed', 'review_changes_requested'
+        'review_completed', 'review_changes_requested', 'orchestrator_message'
     )),
     title TEXT NOT NULL,
     body TEXT NOT NULL DEFAULT '',
@@ -56,7 +56,7 @@ CREATE TABLE notifications_previous (
     type TEXT NOT NULL CHECK (type IN (
         'needs_input', 'ready_to_merge', 'pr_merged', 'pr_closed_unmerged',
         'review_completed', 'review_changes_requested',
-        'browser_approval'
+        'browser_approval', 'orchestrator_message'
     )),
     title TEXT NOT NULL,
     body TEXT NOT NULL DEFAULT '',

@@ -241,3 +241,23 @@ func TestUnreadableConfigIsRefusedAndLeftAlone(t *testing.T) {
 		})
 	}
 }
+
+func TestReplaceProjectConfigAtRefusesAStaleRevision(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	seedProject(t, s, "web")
+	read, _, _ := s.GetProject(ctx, "web")
+	if _, err := s.ReplaceProjectConfigAt(ctx, "web", read.ConfigRevision, domain.ProjectConfig{Paused: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReplaceProjectConfigAt(ctx, "web", read.ConfigRevision, domain.ProjectConfig{AgentRules: "stale"}); !errors.Is(err, domain.ErrProjectConfigChanged) {
+		t.Fatalf("write at a stale revision = %v, want ErrProjectConfigChanged", err)
+	}
+	fresh, _, _ := s.GetProject(ctx, "web")
+	if !fresh.Config.Paused || fresh.Config.AgentRules != "" || fresh.ConfigRevision == read.ConfigRevision {
+		t.Fatalf("after the refused write: %+v (revision %s)", fresh.Config, fresh.ConfigRevision)
+	}
+	if _, err := s.ReplaceProjectConfigAt(ctx, "web", fresh.ConfigRevision, domain.ProjectConfig{Paused: true, AgentRules: "fresh"}); err != nil {
+		t.Fatalf("write at the current revision: %v", err)
+	}
+}

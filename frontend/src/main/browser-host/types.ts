@@ -359,6 +359,7 @@ export type BrowserViewHostOptions = {
   openInUserBrowser?: (url: string) => Promise<UserBrowser>;
   /** Which browser openInUserBrowser would use, to name the action. */
   describeUserBrowser?: () => Promise<UserBrowser>;
+  openSessionLink?: (url: string) => void;
   // Configures a browser partition's session before its first page exists.
   prepareBrowserPartition?: (partition: string) => void;
   routeBrowserPartition?: (partition: string, hostId: string) => Promise<void>;
