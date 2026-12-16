@@ -1080,9 +1080,11 @@ function DeviceScreen({
 			}
 			clearTimeout(leadLimit.current);
 			setLeading(undefined);
-			// The first word on a device shows at once; later ones once they hold.
+			// The first word on a device shows at once, dark no longer (a device opened
+			// in place of a Duo mid-fold); later ones once they hold.
 			if (!screenInfo) {
 				setHubScreen(next);
+				setScreenChanging(false);
 				return;
 			}
 			setScreenChanging(screenShape(next.config) !== screenShape(screenInfo));

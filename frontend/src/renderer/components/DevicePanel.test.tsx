@@ -802,6 +802,27 @@ describe("DevicePanel", () => {
 		expect(screen.getByRole("button", { name: "Unfold" })).toBeEnabled();
 	});
 
+	it("shows the picture of an iPhone an agent opens in place of a Duo caught mid-fold", async () => {
+		const duoLease = { ...iosLease, device: { ...iosLease.device, id: "DUO-1", name: "AO Duo", version: "iOS 27.1" } };
+		vi.stubGlobal("fetch", vi.fn(async () => Response.json({ devices: [{ device: "DUO-1", chrome: { ...duoCover, displayVariants: { "1": duoCover, "3": duoInner } } }] })));
+		mockApi({ lease: duoLease });
+		const { container } = renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await waitFor(() => expect(container.querySelector('[data-device-chrome="phone15"]')).not.toBeNull());
+		const socket = await liveSocket();
+		act(() => socket.receive(130, { width: 1100, height: 1600, orientation: "portrait", screenId: 1, supportsHingeAngle: true, hingeAngle: 0 }));
+		// The hinge opens: the Duo's screen goes dark until the inner display lights.
+		act(() => socket.receive(130, { width: 1100, height: 1600, orientation: "portrait", screenId: 1, supportsHingeAngle: true, hingeAngle: 180 }));
+
+		// An agent opens an iPhone in its place before that happens.
+		mockApi({ lease: iosLease });
+		await waitFor(() => expect(FakeSocket.instances.at(-1)?.url).toContain("device=UDID-1"), { timeout: 2500 });
+		const next = await liveSocket();
+		act(() => next.receive(130, { width: 1206, height: 2622, orientation: "portrait", screenId: 1 }));
+		await waitFor(() => expect(playMjpeg.mock.calls.some((call) => String((call as unknown[])[0]).includes("/UDID-1/"))).toBe(true));
+		act(() => ((playMjpeg.mock.calls.at(-1) as unknown[])[2] as () => void)());
+		expect(screen.getByRole("img", { name: "iPhone 17 Pro screen", hidden: true })).not.toHaveClass("invisible");
+	});
+
 	const duoPanel = async () => {
 		const duoLease = { ...iosLease, device: { ...iosLease.device, id: "DUO-1", name: "AO Duo", version: "iOS 27.1" } };
 		vi.stubGlobal("fetch", vi.fn(async () => Response.json({ devices: [{ device: "DUO-1", chrome: { ...duoCover, displayVariants: { "1": duoCover, "3": duoInner } } }] })));
