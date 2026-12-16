@@ -443,8 +443,10 @@ func TestDualNamedDeviceIgnoresUnavailableProjectPreference(t *testing.T) {
 				{ID: "69101XEA33V537", Name: "Google Pixel 10a", Platform: ports.DevicePlatformAndroid, Booted: true, Physical: true},
 			},
 		}
-		p.listHook = func() { lists.Add(1) }
 		svc := newSvc(t, p)
+		p.mu.Lock()
+		p.listHook = func() { lists.Add(1) }
+		p.mu.Unlock()
 		got, err := svc.Open(context.Background(), "s-1", OpenRequest{DeviceID: "69101XEA33V537"})
 		if err != nil {
 			t.Fatalf("open named phone: %v (apiCode=%s)", err, apiCode(err))
