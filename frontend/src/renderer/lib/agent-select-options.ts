@@ -21,6 +21,20 @@ export const DEFAULT_AGENT_PRIORITY_RANK = new Map<string, number>(
 	DEFAULT_AGENT_PRIORITY.map((agent, index) => [agent, index]),
 );
 
+/**
+ * Harnesses AO ships but cannot start sessions on yet. Freebuff has no private
+ * channel for AO's standing instructions, so every spawn is refused
+ * (STANDING_INSTRUCTIONS_UNSUPPORTED). Pickers show it disabled with this
+ * status instead of offering a launch that always fails.
+ */
+export const SESSION_UNAVAILABLE_AGENTS: ReadonlyMap<string, string> = new Map([
+	["freebuff", "Can't start yet"],
+]);
+
+export function canStartSessions(agentId: string): boolean {
+	return !SESSION_UNAVAILABLE_AGENTS.has(agentId);
+}
+
 export type AgentStatusTone = "success" | "warning" | "muted";
 
 export type RankedAgentOption = AgentInfo & {
@@ -138,6 +152,10 @@ export function defaultProjectAgents(agents: readonly AgentInfo[]): ProjectAgent
 }
 
 function agentStatus(agent: AgentInfo): Pick<RankedAgentOption, "status" | "statusTone"> {
+	const unavailable = SESSION_UNAVAILABLE_AGENTS.get(agent.id);
+	if (unavailable) {
+		return { status: unavailable, statusTone: "muted" };
+	}
 	if (agent.installation.state === "not_installed") {
 		return { status: "Needs install", statusTone: "muted" };
 	}
@@ -163,13 +181,13 @@ function agentStatus(agent: AgentInfo): Pick<RankedAgentOption, "status" | "stat
 
 /** Cached known-good agents remain usable while the daemon refreshes them. */
 export function isReadyAgent(agent: AgentInfo): boolean {
-	return agent.installation.state === "installed" &&
+	return canStartSessions(agent.id) && agent.installation.state === "installed" &&
 		(agent.authentication.state === "authorized" || agent.authentication.state === "not_applicable");
 }
 
 /** Unknown readiness is not a rejection; only definite failures block launch. */
 export function isLaunchableAgent(agent: AgentInfo): boolean {
-	return agent.installation.state !== "not_installed" && agent.authentication.state !== "unauthorized";
+	return canStartSessions(agent.id) && agent.installation.state !== "not_installed" && agent.authentication.state !== "unauthorized";
 }
 
 /**
@@ -203,11 +221,12 @@ export function buildRankedAgentOptions({
 				agent.authentication.state === "unknown" || agent.authentication.state === "configured";
 			const isAuthorized =
 				agent.authentication.state === "authorized" || agent.authentication.state === "not_applicable";
-			const isDefinitelyUnavailable =
+			const isDefinitelyUnavailable = !canStartSessions(agent.id) ||
 				agent.installation.state === "not_installed" || agent.authentication.state === "unauthorized";
 			const isSelectable = !isDefinitelyUnavailable;
-			const rank =
-				isAuthorized && agent.installation.state === "installed"
+			const rank = !canStartSessions(agent.id)
+				? 3
+				: isAuthorized && agent.installation.state === "installed"
 					? 0
 					: !isDefinitelyUnavailable && (isInstallationUnknown || isAuthUnknown)
 						? 1
