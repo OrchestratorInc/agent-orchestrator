@@ -251,13 +251,13 @@ func TestStartCompletesHandshakeAndOpensThread(t *testing.T) {
 
 	start := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/start" })
 	var params struct {
-		Cwd                   string            `json:"cwd"`
-		ApprovalPolicy        string            `json:"approvalPolicy"`
-		Sandbox               string            `json:"sandbox"`
-		DeveloperInstructions string            `json:"developerInstructions"`
-		Model                 string            `json:"model"`
-		Config                map[string]string `json:"config"`
-		Ephemeral             bool              `json:"ephemeral"`
+		Cwd                   string         `json:"cwd"`
+		ApprovalPolicy        string         `json:"approvalPolicy"`
+		Sandbox               string         `json:"sandbox"`
+		DeveloperInstructions string         `json:"developerInstructions"`
+		Model                 string         `json:"model"`
+		Config                map[string]any `json:"config"`
+		Ephemeral             bool           `json:"ephemeral"`
 	}
 	if err := json.Unmarshal(start.Params, &params); err != nil {
 		t.Fatalf("thread/start params: %v", err)
@@ -886,11 +886,11 @@ func TestResumeReappliesWorkspaceAndStandingInstructions(t *testing.T) {
 
 	resume := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
 	var params struct {
-		ThreadID              string            `json:"threadId"`
-		Cwd                   string            `json:"cwd"`
-		Model                 string            `json:"model"`
-		Config                map[string]string `json:"config"`
-		DeveloperInstructions string            `json:"developerInstructions"`
+		ThreadID              string         `json:"threadId"`
+		Cwd                   string         `json:"cwd"`
+		Model                 string         `json:"model"`
+		Config                map[string]any `json:"config"`
+		DeveloperInstructions string         `json:"developerInstructions"`
 	}
 	if err := json.Unmarshal(resume.Params, &params); err != nil {
 		t.Fatalf("thread/resume params: %v", err)
@@ -902,7 +902,7 @@ func TestResumeReappliesWorkspaceAndStandingInstructions(t *testing.T) {
 		t.Fatalf("thread resume model = %q, want selected-resume-model", params.Model)
 	}
 	if params.Config["model_reasoning_effort"] != "high" {
-		t.Fatalf("thread resume effort config = %q, want high", params.Config["model_reasoning_effort"])
+		t.Fatalf("thread resume effort config = %v, want high", params.Config["model_reasoning_effort"])
 	}
 	var rawParams map[string]json.RawMessage
 	if err := json.Unmarshal(resume.Params, &rawParams); err != nil {
@@ -1914,7 +1914,7 @@ func TestStartAndResumePassAOToolServersInThreadConfig(t *testing.T) {
 	}}
 	// Only AO's own server is pre-approved, and given time for a
 	// computer-use batch.
-	want := `{"mcp_servers":{"ao":{"args":["mcp"],"command":"/opt/ao/bin/ao",` +
+	want := `{"features.async_compaction":true,"mcp_servers":{"ao":{"args":["mcp"],"command":"/opt/ao/bin/ao",` +
 		`"default_tools_approval_mode":"approve","env":{"AO_SESSION_ID":"ao-1"},"env_vars":["AO_BROWSER_CAPABILITY","AO_AGENT_BROWSER_URL"],"tool_timeout_sec":210},` +
 		`"docs":{"url":"http://127.0.0.1:9/mcp"}},"model_reasoning_effort":"high"}`
 	for _, method := range []string{"thread/start", "thread/resume"} {

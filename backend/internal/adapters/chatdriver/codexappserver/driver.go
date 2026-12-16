@@ -632,7 +632,9 @@ const aoToolTimeoutSec = 210
 // run_steps batch, which may run the driver's full 60 s before its report and
 // closing read; the daemon allows that call two minutes.
 func (c *conversation) threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string]any {
-	config := map[string]any{}
+	// Codex then writes the compaction summary while the turn keeps running.
+	// Versions without the feature ignore the key.
+	config := map[string]any{"features.async_compaction": true}
 	for key, value := range c.shellEnv {
 		config["shell_environment_policy.set."+key] = value
 	}
