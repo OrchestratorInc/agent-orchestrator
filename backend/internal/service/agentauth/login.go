@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
@@ -919,6 +920,15 @@ func (s *Service) hasLoginCommand(ctx context.Context, plan Plan) bool {
 	if !resolved.Available {
 		return false
 	}
+	key, cacheable := newLoginCommandKey(resolved.command[0], plan.loginCommand)
+	if cacheable {
+		s.loginCommandsMu.Lock()
+		has, ok := s.loginCommands[key]
+		s.loginCommandsMu.Unlock()
+		if ok {
+			return has
+		}
+	}
 	probeCtx, cancel := context.WithTimeout(ctx, loginCommandProbeTimeout)
 	defer cancel()
 	cmd := s.commandContext(probeCtx, resolved.command[0], plan.loginCommand[0], "--help")
@@ -929,12 +939,42 @@ func (s *Service) hasLoginCommand(ctx context.Context, plan Plan) bool {
 	// Help may exit non-zero; only its text matters.
 	out, _ := cmd.CombinedOutput()
 	help := string(out)
+	has := true
 	for _, flag := range plan.loginCommand[1:] {
 		if !strings.Contains(help, flag) {
-			return false
+			has = false
+			break
 		}
 	}
-	return true
+	// A probe cut short says nothing about the CLI, so it is asked again.
+	if cacheable && probeCtx.Err() == nil {
+		s.loginCommandsMu.Lock()
+		if s.loginCommands == nil {
+			s.loginCommands = map[loginCommandKey]bool{}
+		}
+		s.loginCommands[key] = has
+		s.loginCommandsMu.Unlock()
+	}
+	return has
+}
+
+// loginCommandKey names one build of a CLI binary and the login command asked
+// of it: an update rewrites the file, which changes its size or time.
+type loginCommandKey struct {
+	path    string
+	size    int64
+	modTime time.Time
+	command string
+}
+
+// newLoginCommandKey keys binary's current file. A binary that cannot be
+// read is not cached.
+func newLoginCommandKey(binary string, command []string) (loginCommandKey, bool) {
+	info, err := os.Stat(binary)
+	if err != nil {
+		return loginCommandKey{}, false
+	}
+	return loginCommandKey{path: binary, size: info.Size(), modTime: info.ModTime(), command: strings.Join(command, "\x00")}, true
 }
 
 // loginCommandProbeTimeout bounds the login command's help check.
@@ -1062,9 +1102,11 @@ func printedLoginURL(agentID, output string) string {
 	lines := strings.Split(terminalui.PlainTerminalText(output), "\n")
 	// The widest row stands in for the terminal's width: a row that reaches
 	// it was wrapped by the terminal when the link on it goes on.
+	// Widths count characters, not bytes: TUI rows carry spinners, arrows
+	// and box borders that take one column but several bytes.
 	screenWidth := 0
 	for _, row := range lines {
-		screenWidth = max(screenWidth, len(strings.TrimRight(row, " ")))
+		screenWidth = max(screenWidth, utf8.RuneCountInString(strings.TrimRight(row, " ")))
 	}
 	found := ""
 	for i := 0; i < len(lines); i++ {
@@ -1078,7 +1120,7 @@ func printedLoginURL(agentID, output string) string {
 		if start < 0 {
 			continue
 		}
-		link, width, rawWidth, wrapped := line[start:], len(line), len(raw), false
+		link, width, rawWidth, wrapped := line[start:], utf8.RuneCountInString(line), utf8.RuneCountInString(raw), false
 		if !urlTextLine.MatchString(link) {
 			link = strings.Fields(link)[0]
 		} else {
@@ -1098,13 +1140,13 @@ func printedLoginURL(agentID, output string) string {
 					}
 					break
 				}
-				fullWidth := len(next) == width || len(nextRaw) == rawWidth
+				fullWidth := utf8.RuneCountInString(next) == width || utf8.RuneCountInString(nextRaw) == rawWidth
 				// A link wrapped only once has a full-width first row and a
 				// shorter last one, so neither rule above joins them: a row
 				// that reaches the screen's edge with its link still
 				// incomplete goes on in the next row of link text. A complete
 				// link never takes the next row this way.
-				atEdge := len(raw) == screenWidth && !safeLoginURL(agentID, link)
+				atEdge := utf8.RuneCountInString(raw) == screenWidth && !safeLoginURL(agentID, link)
 				if !fullWidth && !wrapped && !atEdge {
 					break
 				}

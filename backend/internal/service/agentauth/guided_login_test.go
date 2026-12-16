@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -1033,6 +1034,9 @@ func TestPrintedLoginURL(t *testing.T) {
 		// AO's hidden terminal is 220 columns wide: the same link wraps once,
 		// a full-width first row then a shorter last one.
 		{"stitches a link the terminal wrapped once", "Open this URL in a browser to sign in with Google:\n\n  " + agyLink[:218] + "\n" + agyLink[218:] + "\n\nPaste the authorization code (or full callback URL) and press Enter:\n", agyLink},
+		// A TUI border of multibyte characters is as wide as the link's row
+		// in columns, though three times as long in bytes.
+		{"measures a multibyte border in columns", strings.Repeat("─", 220) + "\n  " + agyLink[:218] + "\n" + agyLink[218:] + "\n" + strings.Repeat("─", 220) + "\n", agyLink},
 		{"leaves a complete widest link's next word alone", agyShortLink + "\nCopy\nshort\n", agyShortLink},
 		{"keeps the rest of a state wrapped onto a tail line with trailing text", splitState, agyLink + stateFill + "B9z"},
 		{"stitches a wrapped link", "If not:\n" + wrapped + "\n(1–20 of 29 lines)\n", agyLink},
@@ -1056,5 +1060,44 @@ func TestPrintedLoginURL(t *testing.T) {
 	}
 	if got := printedLoginURL("goose", "https://accounts.google.com/o/oauth2/auth?x=1\n"); got != "" {
 		t.Errorf("a harness without link rules got %q", got)
+	}
+}
+
+// TestHasLoginCommandAsksEachAgyBuildOnce: the help check runs once per
+// binary file, again once the binary is updated, and a missing binary file is
+// not cached.
+func TestHasLoginCommandAsksEachAgyBuildOnce(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "agy")
+	if err := os.WriteFile(binary, []byte("v1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewWithAgentResolver(executableFinderFunc(func(string) (string, error) { return binary, nil }), nil, nil, "")
+	t.Cleanup(svc.Close)
+	ran := agyHelpAnswers(svc, "agy-login-help")
+	plan := planByAgentID["agy"]
+
+	for range 3 {
+		if !svc.hasLoginCommand(t.Context(), plan) {
+			t.Fatal("agy login --no-browser not found in 1.5.30's help")
+		}
+	}
+	if got := len(ran()); got != 1 {
+		t.Fatalf("help ran %d times for one build, want 1", got)
+	}
+
+	if err := os.WriteFile(binary, []byte("v2, a longer build"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !svc.hasLoginCommand(t.Context(), plan) || len(ran()) != 2 {
+		t.Fatalf("help ran %d times after an update, want 2", len(ran()))
+	}
+
+	if err := os.Remove(binary); err != nil {
+		t.Fatal(err)
+	}
+	svc.hasLoginCommand(t.Context(), plan)
+	svc.hasLoginCommand(t.Context(), plan)
+	if got := len(ran()); got != 4 {
+		t.Fatalf("help ran %d times for a binary that cannot be read, want 4", got)
 	}
 }

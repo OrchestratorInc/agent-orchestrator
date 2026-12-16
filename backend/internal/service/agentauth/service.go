@@ -216,6 +216,10 @@ type Service struct {
 	closed         bool
 	commandContext func(context.Context, string, ...string) *exec.Cmd
 	loginTimeout   time.Duration
+	// loginCommands caches hasLoginCommand's answer per binary file, so a
+	// sign-in does not wait for the CLI's help each time it starts.
+	loginCommandsMu sync.Mutex
+	loginCommands   map[loginCommandKey]bool
 }
 
 // New creates an authentication-plan service.
