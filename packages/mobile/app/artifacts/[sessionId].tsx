@@ -18,6 +18,7 @@ import { ToastHost } from "../../lib/Toast";
 import { fontScaleCap, press, radius, space, type } from "../../lib/tokens";
 import { Button, EmptyState } from "../../lib/ui";
 import { useSessionArtifacts } from "../../lib/useSessionArtifacts";
+import { MINUTE_MS, useNow } from "../../lib/useNow";
 
 /** Session-scoped counterpart of the desktop's Artifacts inspector tab. */
 export default function SessionArtifactsScreen() {
@@ -92,6 +93,7 @@ function SessionArtifactsContent() {
 			onHistory: () => openHistory(artifact),
 		});
 	}, [ask, open, openHistory, openMenu, openPublish]);
+	const now = useNow(MINUTE_MS);
 	const renderArtifactCard = useCallback(({ item }: { item: (typeof listedArtifacts)[number] }) => (
 		<View style={{ width: `${100 / columns}%`, paddingHorizontal: space.xs }}>
 			<ArtifactCard
@@ -100,12 +102,13 @@ function SessionArtifactsContent() {
 				sessionId={sessionId}
 				visible={visiblePaths.has(item.path)}
 				refreshes={refreshes}
+				now={now}
 				versionOf={versionOf}
 				onOpen={open}
 				onMenu={item.bundle ? undefined : openCardMenu}
 			/>
 		</View>
-	), [backend, columns, open, openCardMenu, refreshes, sessionId, versionOf, visiblePaths]);
+	), [backend, columns, now, open, openCardMenu, refreshes, sessionId, versionOf, visiblePaths]);
 
 	const onRefresh = useCallback(async () => {
 		haptics.tap();
@@ -152,7 +155,7 @@ function SessionArtifactsContent() {
 	);
 }
 
-const ArtifactCard = memo(function ArtifactCard({ artifact, backend, sessionId, visible, refreshes, versionOf, onOpen, onMenu }: {
+const ArtifactCard = memo(function ArtifactCard({ artifact, backend, sessionId, visible, refreshes, now, versionOf, onOpen, onMenu }: {
 	artifact: SessionArtifact;
 	backend: ArtifactsBackend | null;
 	sessionId: string;
@@ -160,12 +163,13 @@ const ArtifactCard = memo(function ArtifactCard({ artifact, backend, sessionId, 
 	visible: boolean;
 	/** Pulls to refresh so far; a failed preview is tried again after one. */
 	refreshes: number;
+	now: number;
 	versionOf(path: string): string | undefined;
 	onOpen(artifact: SessionArtifact): void;
 	onMenu?(artifact: SessionArtifact): void;
 }) {
 	const styles = useThemedStyles(makeStyles);
-	const age = relativeTime(artifact.updatedAt);
+	const age = relativeTime(artifact.updatedAt, now);
 	const visibility = artifact.shareUrl ? (artifact.shareAccess === "restricted" ? "Private" : "Public") : "";
 	const meta = [visibility, age, formatArtifactSize(artifact.size)].filter(Boolean).join(" · ");
 	const handlePress = useCallback(() => onOpen(artifact), [artifact, onOpen]);
