@@ -458,9 +458,9 @@ Play Store** checks on demand.
 ## iPhone Duo
 
 The same iOS binary serves iPhone, iPad and iPhone Duo. Duo support is native, so it needs a
-binary built with the iOS 27.1 SDK; an update cannot add it to an older build. Every profile in
-`eas.json` builds on the `macos-tahoe-26.6-xcode-27.1` image. On Xcode 27.0 and earlier the hinge
-code compiles out and the app behaves as on any iPhone.
+binary built with the iOS 27.1 SDK; an update cannot add it to an older build. EAS builds SDK 58
+on its `sdk-58` image, which has Xcode 27.1, so `eas.json` names no image. On Xcode 27.0 and
+earlier the hinge code compiles out and the app behaves as on any iPhone.
 
 - `modules/layout-metrics` reports each observed view's size, size class, side safe area, fold
   crease (`UIView` reserved regions) and whether the window is on a hinged device. Its app delegate

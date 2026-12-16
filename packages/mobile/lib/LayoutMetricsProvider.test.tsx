@@ -53,9 +53,11 @@ const observers = () => renderer!.root.findAllByType("AOLayoutMetrics" as never)
 // The window's observer comes after the page it wraps.
 const windowObserver = () => observers().at(-1)!;
 const report = (observer: ReactTestInstance, metrics: LayoutMetrics) => act(() => observer.props.onMetricsChange({ nativeEvent: metrics }));
-const screenPadding = () => {
-	const { paddingLeft, paddingRight } = Object.assign({}, ...renderer!.root.findByType("View" as never).props.style);
-	return { paddingLeft, paddingRight };
+// The page sits in the inner view; its observer measures the outer one, bar and all.
+const pageView = () => renderer!.root.findAllByType("View" as never)[1];
+const screenMargins = () => {
+	const { marginLeft, marginRight } = Object.assign({}, ...pageView().props.style);
+	return { marginLeft, marginRight };
 };
 
 beforeEach(() => {
@@ -82,7 +84,7 @@ describe("DuoScreen", () => {
 		report(windowObserver(), phone);
 		expect(seen.deviceType).toBe("phone");
 		expect(observers()).toHaveLength(1);
-		expect(screenPadding()).toEqual({ paddingLeft: 0, paddingRight: 0 });
+		expect(screenMargins()).toEqual({ marginLeft: 0, marginRight: 0 });
 		expect(seen.contentWidth).toBe(466);
 	});
 
@@ -90,15 +92,16 @@ describe("DuoScreen", () => {
 		await mount();
 		report(windowObserver(), duoFolded);
 		expect(seen.deviceType).toBe("duo-folded");
-		expect(screenPadding()).toEqual({ paddingLeft: 0, paddingRight: 84 });
+		expect(screenMargins()).toEqual({ marginLeft: 0, marginRight: 84 });
 		expect(seen.contentWidth).toBe(382);
 		// A sheet beside the bar has none of it inside.
 		expect(observers()).toHaveLength(2);
+		expect(pageView().findAllByType("AOLayoutMetrics" as never)).toHaveLength(0);
 		const page = observers()[0]!;
 		report(page, { ...duoFolded, safeArea: { left: 0, right: 0 } });
-		expect(screenPadding()).toEqual({ paddingLeft: 0, paddingRight: 0 });
+		expect(screenMargins()).toEqual({ marginLeft: 0, marginRight: 0 });
 		report(page, { ...duoFolded, width: 960, height: 560, horizontalSizeClass: "regular", safeArea: { left: 8, right: 72 }, divisions: [{ x: 456, y: 0, width: 48, height: 560 }] });
-		expect(screenPadding()).toEqual({ paddingLeft: 8, paddingRight: 504 });
+		expect(screenMargins()).toEqual({ marginLeft: 8, marginRight: 504 });
 	});
 
 	it("tracks the Duo unfolding", async () => {
@@ -113,7 +116,7 @@ describe("DuoScreen", () => {
 		await mount();
 		expect(observers()).toHaveLength(0);
 		expect(seen.deviceType).toBe("phone");
-		expect(screenPadding()).toEqual({ paddingLeft: 0, paddingRight: 0 });
+		expect(screenMargins()).toEqual({ marginLeft: 0, marginRight: 0 });
 	});
 
 	it("reads an iPad as an iPad and leaves its pages alone", async () => {
@@ -121,7 +124,7 @@ describe("DuoScreen", () => {
 		await mount();
 		report(windowObserver(), { ...duoFolded, hasHinge: false, horizontalSizeClass: "regular" });
 		expect(seen.deviceType).toBe("pad");
-		expect(screenPadding()).toEqual({ paddingLeft: 0, paddingRight: 0 });
+		expect(screenMargins()).toEqual({ marginLeft: 0, marginRight: 0 });
 	});
 });
 
@@ -176,16 +179,6 @@ describe("iPhone Duo build configuration", () => {
 		expect(expo.ios.infoPlist?.["UISupportedInterfaceOrientations~ipad"]).toBeUndefined();
 		const module = JSON.parse(source("../modules/layout-metrics/expo-module.config.json"));
 		expect(module.apple.appDelegateSubscribers).toEqual(["LayoutOrientationSubscriber"]);
-	});
-
-	// The hinge and reserved-region APIs exist only in the iOS 27.1 SDK.
-	it("builds every iOS profile with Xcode 27.1 or later", () => {
-		const profiles = JSON.parse(source("../eas.json")).build as Record<string, { ios?: { image?: string } }>;
-		for (const [name, profile] of Object.entries(profiles)) {
-			const xcode = /xcode-(\d+)\.(\d+)$/.exec(profile.ios?.image ?? "");
-			expect(xcode, name).not.toBeNull();
-			expect(Number(xcode![1]) * 100 + Number(xcode![2]), name).toBeGreaterThanOrEqual(2701);
-		}
 	});
 
 	// Xcode 27.0 and earlier have no such APIs, so an ungated use breaks every local build on them.
