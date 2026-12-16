@@ -104,6 +104,7 @@ func TestBatchFollowerRetainsProviderAcceptance(t *testing.T) {
 }
 
 func TestQueuedReviewTurnsCancelledWhenAutoInjectDisabled(t *testing.T) {
+	clientID := domain.PRNudgeClientID("comment:https://github.com/org/repo/pull/1:42", "0123456789abcdef:0")
 	ctx := context.Background()
 	h := newHarness(t)
 
@@ -118,7 +119,7 @@ func TestQueuedReviewTurnsCancelledWhenAutoInjectDisabled(t *testing.T) {
 	}
 	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
 		Text:            "queued review feedback",
-		ClientMessageID: "review-feedback:abc:0",
+		ClientMessageID: clientID,
 		Origin:          domain.MessageOriginAutomation,
 	}); err != nil {
 		t.Fatal(err)
@@ -158,6 +159,7 @@ func TestQueuedReviewTurnsCancelledWhenAutoInjectDisabled(t *testing.T) {
 }
 
 func TestSteeringDoesNotDeliverQueuedReviewFeedbackAfterDisable(t *testing.T) {
+	clientID := domain.PRNudgeClientID("comment:https://github.com/org/repo/pull/1:42", "0123456789abcdef:0")
 	for _, path := range []string{"steer", "fallback"} {
 		t.Run(path, func(t *testing.T) {
 			ctx := context.Background()
@@ -167,7 +169,7 @@ func TestSteeringDoesNotDeliverQueuedReviewFeedbackAfterDisable(t *testing.T) {
 			}
 			queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
 				Text:            "private queued review feedback",
-				ClientMessageID: "review-feedback:steer-check:0",
+				ClientMessageID: clientID,
 				Origin:          domain.MessageOriginAutomation,
 			})
 			if err != nil || queued.State != domain.TurnStateQueued {
@@ -201,7 +203,7 @@ func TestSteeringDoesNotDeliverQueuedReviewFeedbackAfterDisable(t *testing.T) {
 				}
 			}
 
-			message, found, err := h.st.ConversationMessageByClientID(ctx, h.ctrl.ConversationID(), "review-feedback:steer-check:0")
+			message, found, err := h.st.ConversationMessageByClientID(ctx, h.ctrl.ConversationID(), clientID)
 			if err != nil || !found {
 				t.Fatalf("load queued feedback: found=%v err=%v", found, err)
 			}

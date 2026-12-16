@@ -164,11 +164,10 @@ export function SessionBranchSummary({
 		</InspectorSection> : null;
 	}
 
-	const commitsRow = commitsRowView(facts, t);
-	// The daemon names the base it counted against; without one, behind is unknown.
+	const commitsRow = commitsRowView(facts, t, openPRConflicting);
+	// The base the daemon counted against names the update and conflict actions.
 	const behindBase = facts.branch?.base;
-	const behind = behindBase ? (facts.branch?.behind ?? 0) : 0;
-	const hasWork = facts.uncommitted.length > 0 || commitsRow !== null || behind > 0;
+	const hasWork = facts.uncommitted.length > 0 || commitsRow !== null;
 	const { branch, naming } = sessionBranchPresentation(session);
 	const checkoutBranch = facts.branch?.branch ?? branch;
 	if (!issue && !checkoutBranch && !naming && !pullRequests && !hasWork) return null;
@@ -231,13 +230,6 @@ export function SessionBranchSummary({
 					onOpenFile={onOpenFile ? (path) => onOpenFile({ path }) : undefined}
 				/>
 			) : null}
-			{behind > 0 ? (
-				<BranchFactRow
-					icon={<GitMerge aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
-					label={t("inspector.git.behind", { base: behindBase, count: behind })}
-					note={facts.branch?.conflicts ? t("inspector.git.conflicts") : undefined}
-				/>
-			) : null}
 		</>
 	);
 	// Without a PR to hold it, the branch keeps its own git button under the rows.
@@ -265,8 +257,9 @@ export function SessionBranchSummary({
 
 	if (pullRequests) {
 		// A merged session keeps its branch commits as history, not as work: only
-		// new uncommitted, unpushed, or behind-branch work earns a working tree.
-		const newWork = facts.uncommitted.length > 0 || (facts.branch?.unpushed ?? 0) > 0 || behind > 0;
+		// new uncommitted or unpushed work earns a working tree. Being behind the
+		// base is not work, as for hasWork above.
+		const newWork = facts.uncommitted.length > 0 || (facts.branch?.unpushed ?? 0) > 0;
 		const showWorkingTree = !workInPR && ((merged ? newWork : hasWork) || action !== null || sendError !== null || (openPRNumber === undefined && !merged && (checkoutBranch || naming)));
 		const workingTreeTitle = checkoutBranch
 			? t("inspector.workingTreeBranch", { branch: branchTopic(checkoutBranch) })
@@ -394,19 +387,6 @@ function GitStatusRow({
 	);
 }
 
-/** A fact about the branch with nothing to open; lines up with GitStatusRow. */
-function BranchFactRow({ icon, label, note }: { icon: ReactNode; label: string; note?: string }) {
-	return (
-		<div className="-mx-1.5 flex min-h-8 items-center gap-2 px-1.5 text-sm">
-			{icon}
-			<span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-				<span className="truncate">{label}</span>
-				{note ? <span className="shrink-0 text-xs text-status-in-review">{note}</span> : null}
-			</span>
-		</div>
-	);
-}
-
 function GitActionButton({
 	menu,
 	onRun,
@@ -473,14 +453,24 @@ function menuIcon(kind: SessionGitActionKind) {
 	return <ArrowUpFromLine aria-hidden="true" className={className} />;
 }
 
-function commitsRowView(facts: GitFacts, t: TFunction): { label: string; note?: string; noteTone?: "warn" | "muted" } | null {
+function commitsRowView(facts: GitFacts, t: TFunction, prConflicting = false): { label: string; note?: string; noteTone?: "warn" | "muted" } | null {
 	const branch = facts.branch;
 	if (!branch) {
 		// Not observed yet: still say the branch carries committed work.
 		return facts.committed.length > 0 ? { label: t("inspector.git.committedFiles", { count: facts.committed.length }) } : null;
 	}
 	if (branch.commits === 0) return null;
-	return { label: t("inspector.git.commits", { count: branch.commits }), ...branchPushNote(branch, t) };
+	const label = t("inspector.git.commits", { count: branch.commits });
+	const push = branchPushNote(branch, t);
+	// Conflicts with the base are a note on this row, not a row of their own.
+	// They outrank "pushed"; a push warning stays beside them. A conflicting
+	// PR's card already shows them on its Conflicts row, which this row sits
+	// under.
+	if (branch.conflicts && branch.base && !prConflicting) {
+		const conflicts = t("inspector.git.conflictsWith", { base: branch.base });
+		return { label, note: push.noteTone === "warn" ? `${conflicts} · ${push.note}` : conflicts, noteTone: "warn" };
+	}
+	return { label, ...push };
 }
 
 /**
@@ -510,16 +500,13 @@ export function gitActionPlan(facts: GitFacts, openPRNumber: number | undefined,
 	// A squash or rebase merge leaves the branch "ahead" of its base for good, so
 	// a tip that is a merged or closed PR's head has nothing new to ship or update.
 	const shipped = merged || Boolean(head && shippedHeadShas.includes(head));
-	// Behind is only known against a named base. Conflicts turn the update into
-	// resolving them; it waits behind committing and pushing the work at hand.
-	// The provider's word on the open PR counts too: the checkout's base can be
-	// stale (nothing fetched it) while the PR already conflicts.
+	// Only conflicts call for touching the base: being behind alone blocks no
+	// merge, and the base moves constantly. Resolving waits behind committing
+	// and pushing the work at hand. The provider's word on the open PR counts
+	// too: the checkout's base can be stale (nothing fetched it) while the PR
+	// already conflicts.
 	const behind = Boolean(facts.branch?.base && (facts.branch.behind ?? 0) > 0);
-	const update: SessionGitActionKind[] = shipped
-		? []
-		: prConflicting || (behind && facts.branch?.conflicts)
-			? ["resolveConflicts"]
-			: behind ? ["updateBase"] : [];
+	const update: SessionGitActionKind[] = !shipped && (prConflicting || (behind && facts.branch?.conflicts)) ? ["resolveConflicts"] : [];
 	// The remote copy has commits this branch lacks: a plain push would be
 	// refused (or, forced, would drop them), so taking them in comes before
 	// anything that ends in a push: push, commit-and-push, a PR, and updating
