@@ -2,10 +2,11 @@ package mcpserver
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const (
@@ -64,7 +65,7 @@ func callConnectorList(ctx context.Context, s *server, _ map[string]any) (any, e
 	}
 	out := make([]any, 0, len(all.Connectors))
 	for _, one := range all.Connectors {
-		row := keep(one, "key", "name", "transport", "status", "enabled", "projectId")
+		row := keep(one, "key", "name", "transport", "status", "enabled", "projectId", "projectIds", "excludedProjectIds")
 		key, _ := one["key"].(string)
 		row["inThisSession"] = here[key]
 		out = append(out, row)

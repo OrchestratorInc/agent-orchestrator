@@ -33,7 +33,7 @@ func RequireOriginStack(t testing.TB, err error, pkg string) {
 func RequireStackless(t testing.TB, sentinel error) {
 	t.Helper()
 	var stacked interface{ StackTrace() []uintptr }
-	if errors.As(sentinel, &stacked) {
+	if errors.As(sentinel, &stacked) && len(stacked.StackTrace()) > 0 {
 		t.Fatalf("sentinel %q carries an initialization stack", sentinel)
 	}
 }

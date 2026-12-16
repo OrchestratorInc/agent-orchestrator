@@ -20,7 +20,7 @@ func (p *Plugin) NativeConversationExists(ctx context.Context, ref ports.Session
 	if err != nil {
 		return false, err
 	}
-	home, err := DataHome(ctx)
+	home, err := sessionDataHome(ctx, binary, nativeID, env)
 	if err != nil {
 		return false, err
 	}
@@ -28,7 +28,7 @@ func (p *Plugin) NativeConversationExists(ctx context.Context, ref ports.Session
 	if probeEnv == nil {
 		probeEnv = map[string]string{}
 	}
-	probeEnv["XDG_DATA_HOME"] = home
+	SetDataHome(probeEnv, home)
 	return agentbase.NativeJSONSessionExists(ctx, binary, []string{"session", "export", nativeID, "--standalone"}, ref, nativeID, probeEnv)
 }
 

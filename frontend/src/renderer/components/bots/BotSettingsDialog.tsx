@@ -20,6 +20,7 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { BotMascot } from "./BotMascot";
 import { BotReposSection } from "./BotPanel";
+import { StandaloneBotOpsProvider, standaloneBotView } from "./bot-ops";
 import { DeleteBotDialog } from "./DeleteBotDialog";
 
 /**
@@ -299,6 +300,15 @@ function ApprovalsSection({ bot, update }: { bot: Bot; update: SettingsSave }) {
  * settings, and how many sessions it starts before asking. The bot's look stays
  * in its side panel. Every change saves through the bots API.
  */
+/** A standalone bot's repos, as the settings group lists them. */
+function StandaloneBotRepos({ bot }: { bot: Bot }) {
+	return (
+		<StandaloneBotOpsProvider bot={bot}>
+			<BotReposSection bot={standaloneBotView(bot)} hideTitle grouped />
+		</StandaloneBotOpsProvider>
+	);
+}
+
 export function BotSettingsDialog({ bot, open, onOpenChange }: {
 	bot: Bot;
 	open: boolean;
@@ -384,7 +394,7 @@ export function BotSettingsDialog({ bot, open, onOpenChange }: {
 								) : section === "objective" ? (
 									<ObjectiveSection bot={bot} update={settingsSave} />
 								) : section === "repos" ? (
-									<BotReposSection bot={bot} hideTitle grouped />
+									<StandaloneBotRepos bot={bot} />
 								) : section === "pullRequests" ? (
 									<PullRequestsSection bot={bot} update={settingsSave} />
 								) : (

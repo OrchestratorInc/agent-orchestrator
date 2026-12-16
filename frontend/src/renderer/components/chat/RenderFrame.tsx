@@ -1,11 +1,14 @@
 import { apiErrorException } from "../../lib/api-error-exception";
 import { Code2, Download, ExternalLink, FilePlus, Loader2, Maximize2, WrapText } from "@/components/app-icons";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { apiClient, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
+import { cloudCpFetch, useCloudCp } from "../../hooks/useCloudCp";
 import {
 	clampRenderHeight,
+	cloudRenderTarget,
 	handleRenderClipboardWrite,
 	measuredRenderHeight,
 	readRenderContentHeight,
@@ -41,7 +44,10 @@ interface FramePage {
 	heights?: Array<[number, number]>;
 	/** The file Save writes. */
 	fileName: string;
-	/** A remote host's render on its proxy's render origin; framed with the same sandbox as the daemon's route. */
+	/**
+	 * A remote host's render on its proxy's render origin, or a cloud session's
+	 * on its control plane; framed with the same sandbox as the daemon's route.
+	 */
 	remoteUrl?: string;
 }
 
@@ -80,12 +86,19 @@ function RenderDocument({
 	wrapContent,
 	onOpenImage,
 	className,
+	keepLoadedSrc = false,
 }: {
 	page: FramePage;
 	displayMode: RenderDisplayMode;
 	wrapContent: boolean;
 	onOpenImage: (image: RenderImage) => void;
 	className?: string;
+	/**
+	 * Once the page has loaded, keep its src when the page's URL changes: a
+	 * cloud render's access URL is renewed while the frame stays, and a new
+	 * src would reload the page and lose its state.
+	 */
+	keepLoadedSrc?: boolean;
 }) {
 	const theme = useRenderTheme();
 	const frameRef = useRef<HTMLIFrameElement>(null);
@@ -104,6 +117,8 @@ function RenderDocument({
 		() => `${page.remoteUrl ?? `${baseUrl}${page.path}`}${renderThemeFragment(themeRef.current, displayMode, wrapContentRef.current)}`,
 		[baseUrl, page.path, page.remoteUrl, displayMode],
 	);
+	const [loadedSrc, setLoadedSrc] = useState<string>();
+	const shownSrc = keepLoadedSrc && loadedSrc !== undefined ? loadedSrc : src;
 	const [contentHeight, setContentHeight] = useState<number>();
 	// The frame's width picks its measured first height; read before the first
 	// paint, so the frame opens at that height rather than the agent's.
@@ -149,12 +164,15 @@ function RenderDocument({
 	return (
 		<iframe
 			ref={frameRef}
-			src={src}
+			src={shownSrc}
 			title={page.title}
 			allow="clipboard-write *"
 			sandbox="allow-scripts allow-forms"
 			loading="lazy"
-			onLoad={postTheme}
+			onLoad={() => {
+				postTheme();
+				if (keepLoadedSrc) setLoadedSrc((current) => current ?? shownSrc);
+			}}
 			className={cn("block w-full border-0", className)}
 			style={{ height: clampRenderHeight(contentHeight ?? (heights && width ? measuredRenderHeight(heights, width) : page.height)) }}
 		/>
@@ -175,14 +193,21 @@ function RenderAction({ label, children, ...props }: ButtonProps & { label: stri
 	);
 }
 
-/** Where the render is served: its remote host's render origin, or this computer's daemon. */
+/** Where the render is served: its remote host's render origin, its control plane, or this computer's daemon. */
 function renderUrl(page: FramePage): string {
 	return page.remoteUrl ?? `${getApiBaseUrl()}${page.path}`;
 }
 
+/**
+ * How a render is fetched: plain fetch from the daemon or a remote host, and
+ * through the main process for a cloud render, as the control plane sends no
+ * CORS headers.
+ */
+type RenderFetch = typeof fetch;
+
 /** The render as the daemon serves it; `?source=1` is the page as the agent wrote it. */
-async function fetchRender(url: string, signal?: AbortSignal): Promise<Response> {
-	const response = await fetch(url, { signal });
+async function fetchRender(url: string, signal?: AbortSignal, fetcher: RenderFetch = fetch): Promise<Response> {
+	const response = await fetcher(url, { signal });
 	if (!response.ok) throw new Error(`render ${url}: HTTP ${response.status}`);
 	return response;
 }
@@ -222,12 +247,124 @@ function useRemoteRenderUrl(path: string | undefined): string | null | undefined
 	return lookup?.key === key ? lookup.url : undefined;
 }
 
+/** How long before a cloud render's access path expires it is asked for again. */
+const CLOUD_RENDER_ACCESS_MARGIN_MS = 2 * 60_000;
+/** How often a mounted row checks, by the wall clock, whether its path needs renewing. */
+const CLOUD_RENDER_RENEW_CHECK_MS = 30_000;
+/** A path closer than this to expiring is not framed first: the page might not load in time. */
+const CLOUD_RENDER_MIN_LIFE_MS = 10_000;
+/** How long the control plane grants an access path for. */
+const CLOUD_RENDER_ACCESS_TTL_MS = 10 * 60_000;
+
+/** A granted access path, and when it expires by this computer's clock. */
+type CloudRenderAccess = { url: string; expiresAt: number };
+
+/**
+ * When a path granted to a request sent at sentAt expires by this computer's
+ * clock. The grant's lifetime is measured against the send time, so a clock
+ * that runs ahead or behind the control plane's still sees it live; a lifetime
+ * no grant has (already over, or longer than granted) is taken as the TTL.
+ */
+function cloudRenderAccessExpiry(serverExpiresAt: string, sentAt: number): number {
+	const lifetime = Date.parse(serverExpiresAt) - sentAt;
+	return sentAt + (lifetime > 0 && lifetime <= CLOUD_RENDER_ACCESS_TTL_MS ? lifetime : CLOUD_RENDER_ACCESS_TTL_MS);
+}
+
+/** How long a cloud render's access path is used before it is asked for again. */
+function cloudRenderAccessFreshFor(access: CloudRenderAccess | undefined, now = Date.now()): number {
+	return access ? Math.max(0, access.expiresAt - now - CLOUD_RENDER_ACCESS_MARGIN_MS) : 0;
+}
+
+/**
+ * A cloud session's render on its control plane, through a short-lived path
+ * that names only this page (createSessionRenderAccess), so a frame needs no
+ * bearer header and a page that reads its own URL learns nothing it could
+ * not already read. While the row is mounted the path is renewed before it
+ * expires, checked by the wall clock (a sleeping computer's timers stop, its
+ * clock does not) every half minute and whenever the window comes back, and
+ * on demand (fresh) when it has gone stale, so Expand, Open, Save and View
+ * source never use a dead one.
+ */
+function useCloudRenderUrl(path: string): CloudRenderUrl {
+	const target = cloudRenderTarget(path);
+	const { client, ready, loading, baseUrl } = useCloudCp(target !== undefined);
+	const queryClient = useQueryClient();
+	const queryKey = ["cloud-render-access", baseUrl, target?.orgId, target?.sessionId, target?.renderId];
+	const queryFn = async ({ signal }: { signal?: AbortSignal }): Promise<CloudRenderAccess> => {
+		const sentAt = Date.now();
+		const access = await client.createSessionRenderAccess(target!.orgId, target!.sessionId, target!.renderId, { signal });
+		return { url: `${baseUrl.replace(/\/+$/, "")}${access.url}`, expiresAt: cloudRenderAccessExpiry(access.expiresAt, sentAt) };
+	};
+	const staleTime = (current: { state: { data?: CloudRenderAccess } }) => cloudRenderAccessFreshFor(current.state.data);
+	const query = useQuery<CloudRenderAccess>({
+		queryKey,
+		enabled: target !== undefined && ready,
+		// A frame mounted later gets a path that has not expired.
+		staleTime,
+		// Renewal is the effect below's, by the wall clock; a loaded frame keeps
+		// the page it loaded whatever these would fetch.
+		refetchOnWindowFocus: false,
+		refetchOnReconnect: false,
+		retry: 1,
+		queryFn,
+	});
+	const { refetch } = query;
+	const hasAccess = query.data !== undefined;
+	useEffect(() => {
+		if (!hasAccess) return;
+		const renewIfStale = () => {
+			const state = queryClient.getQueryState<CloudRenderAccess>(queryKey);
+			if (state?.fetchStatus === "idle" && cloudRenderAccessFreshFor(state.data) === 0) void refetch();
+		};
+		const onVisible = () => {
+			if (document.visibilityState === "visible") renewIfStale();
+		};
+		const timer = setInterval(renewIfStale, CLOUD_RENDER_RENEW_CHECK_MS);
+		window.addEventListener("focus", renewIfStale);
+		window.addEventListener("online", renewIfStale);
+		document.addEventListener("visibilitychange", onVisible);
+		return () => {
+			clearInterval(timer);
+			window.removeEventListener("focus", renewIfStale);
+			window.removeEventListener("online", renewIfStale);
+			document.removeEventListener("visibilitychange", onVisible);
+		};
+		// queryKey is rebuilt each render; these name it.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [hasAccess, refetch, queryClient, baseUrl, target?.orgId, target?.sessionId, target?.renderId]);
+	const fresh = async (): Promise<string> => (await queryClient.fetchQuery({ queryKey, queryFn, staleTime })).url;
+	// A path a remounted row finds in the cache may have expired: it is not
+	// framed first, and the stale query asks for a new one on mount. A row
+	// already showing its page keeps it (RenderFrameView).
+	const usable = query.data && query.data.expiresAt - Date.now() > CLOUD_RENDER_MIN_LIFE_MS ? query.data : undefined;
+	const state: CloudRenderUrl["state"] = usable
+		? "ready"
+		: !target || (!ready && !loading)
+			? "signedOut"
+			: query.isError
+				? "error"
+				: "loading";
+	return { url: usable?.url, state, fresh, retry: () => void query.refetch() };
+}
+
+/**
+ * A cloud render's framed URL once it is known, and its state: loading,
+ * ready, signed out of Cloud, or refused. fresh resolves to a URL that has
+ * not expired, for an action taken now.
+ */
+type CloudRenderUrl = {
+	url?: string;
+	state: "loading" | "ready" | "signedOut" | "error";
+	fresh: () => Promise<string>;
+	retry: () => void;
+};
+
 /** The served page, bootstrap included, so the saved file renders on its own. */
-async function saveRender(page: FramePage) {
-	const url = URL.createObjectURL(await (await fetchRender(renderUrl(page))).blob());
+async function saveRender(pageUrl: string, fileName: string, fetcher?: RenderFetch) {
+	const url = URL.createObjectURL(await (await fetchRender(pageUrl, undefined, fetcher)).blob());
 	const link = document.createElement("a");
 	link.href = url;
-	link.download = page.fileName;
+	link.download = fileName;
 	link.click();
 	setTimeout(() => URL.revokeObjectURL(url), 0);
 }
@@ -245,19 +382,19 @@ async function saveRenderAsArtifact(render: RenderRef): Promise<string> {
 }
 
 /** The page's HTML as plain text. No highlighting: a page can run to 25 MiB. */
-function RenderSource({ url }: { url: string }) {
+function RenderSource({ url, fetcher }: { url: string; fetcher?: RenderFetch }) {
 	const { t } = useTranslation();
 	// undefined while loading, null when the fetch failed.
 	const [source, setSource] = useState<string | null>();
 	useEffect(() => {
 		const controller = new AbortController();
-		fetchRender(`${url}?source=1`, controller.signal)
+		fetchRender(`${url}?source=1`, controller.signal, fetcher)
 			.then((response) => response.text())
 			.then(setSource, () => {
 				if (!controller.signal.aborted) setSource(null);
 			});
 		return () => controller.abort();
-	}, [url]);
+	}, [url, fetcher]);
 	if (source === undefined) {
 		return (
 			<div aria-busy="true" className="flex h-20 items-center justify-center">
@@ -282,10 +419,28 @@ function RenderSource({ url }: { url: string }) {
  * A reported artifact is not framed in the thread: see ReportedArtifactRow.
  */
 export function RenderFrame({ render }: { render: RenderRef }) {
+	return cloudRenderTarget(render.path) ? <CloudRenderFrame render={render} /> : <RenderFrameView render={render} />;
+}
+
+/** A cloud session's render, framed from its control plane. */
+function CloudRenderFrame({ render }: { render: RenderRef }) {
+	return <RenderFrameView render={render} cloudRender={useCloudRenderUrl(render.path)} />;
+}
+
+function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRender?: CloudRenderUrl }) {
 	const { t } = useTranslation();
 	const remoteHost = useChatRemoteHost();
-	const remoteUrl = useRemoteRenderUrl(render.path);
-	const page: FramePage = { title: render.title, path: render.path, height: render.height, heights: render.heights, fileName: renderFileName(render.title), remoteUrl: remoteUrl ?? undefined };
+	const remoteUrl = useRemoteRenderUrl(cloudRender ? undefined : render.path);
+	// A cloud row's latest live path. Once it has had one, it keeps showing its
+	// page whatever happens to the access after (expiry, a failed renewal, a
+	// sleep): the loaded page needs no path any more, and actions get a fresh one.
+	const [cloudUrl, setCloudUrl] = useState<string>();
+	if (cloudRender?.url && cloudRender.url !== cloudUrl) setCloudUrl(cloudRender.url);
+	const cloudShown = cloudUrl !== undefined;
+	const page: FramePage = {
+		title: render.title, path: render.path, height: render.height, heights: render.heights, fileName: renderFileName(render.title),
+		remoteUrl: (cloudRender ? cloudUrl : remoteUrl) ?? undefined,
+	};
 	const [expanded, setExpanded] = useState(false);
 	const [wrapContent, setWrapContent] = useState(false);
 	const [showSource, setShowSource] = useState(false);
@@ -306,9 +461,33 @@ export function RenderFrame({ render }: { render: RenderRef }) {
 		);
 	}
 	if (remoteHost && !remoteUrl) return <div aria-busy="true" style={{ height: clampRenderHeight(page.height) }} />;
+	if (cloudRender && !cloudShown && cloudRender.state === "signedOut") {
+		return (
+			<p className="text-xs text-muted-foreground">
+				{page.title} · {t("chat.render.cloudUnavailable")}
+			</p>
+		);
+	}
+	if (cloudRender && !cloudShown && cloudRender.state === "error") {
+		return (
+			<p className="flex items-center gap-1 text-xs text-muted-foreground">
+				<span className="min-w-0 truncate">
+					{page.title} · {t("chat.render.cloudError")}
+				</span>
+				<Button variant="ghost" size="xs" onClick={cloudRender.retry}>
+					{t("chat.render.retry")}
+				</Button>
+			</p>
+		);
+	}
+	if (cloudRender && !cloudShown) return <div aria-busy="true" style={{ height: clampRenderHeight(page.height) }} />;
+	// The page's URL for an action taken now: a cloud render's is renewed if it has gone stale.
+	const currentUrl = (): Promise<string> => (cloudRender ? cloudRender.fresh() : Promise.resolve(renderUrl(page)));
+	const fetcher = cloudRender ? cloudCpFetch : undefined;
 	const save = () => {
 		setSaving(true);
-		saveRender(page)
+		currentUrl()
+			.then((url) => saveRender(url, page.fileName, fetcher))
 			.catch((error: unknown) => {
 				console.error("save render", error);
 				useUiStore.getState().showGlobalToast(t("chat.render.saveError"), undefined, "error");
@@ -336,11 +515,19 @@ export function RenderFrame({ render }: { render: RenderRef }) {
 		</RenderAction>
 	);
 	// The page on its own, as a tab opens it: from its render route, whose
-	// sandbox CSP keeps it off the daemon wherever it is opened. A remote host's
-	// render opens only in its frame here.
+	// sandbox CSP keeps it off the daemon (or the control plane) wherever it is
+	// opened. A remote host's render opens only in its frame here.
 	const opensStandalone = !remoteHost;
-	const openStandalone = (open: (url: string) => void) =>
-		open(`${getApiBaseUrl()}${page.path}${renderThemeFragment(readRenderTheme(), "fullscreen", wrapContent)}`);
+	const openStandalone = (open: (url: string) => void) => {
+		const fragment = renderThemeFragment(readRenderTheme(), "fullscreen", wrapContent);
+		currentUrl().then(
+			(url) => open(`${url}${fragment}`),
+			(error: unknown) => {
+				console.error("open render", error);
+				useUiStore.getState().showGlobalToast(t("chat.render.cloudError"), undefined, "error");
+			},
+		);
+	};
 	const browserPanelAction = openInBrowserPanel && opensStandalone ? (
 		<RenderAction
 			label={t("inspector.openInAOBrowser")}
@@ -354,7 +541,7 @@ export function RenderFrame({ render }: { render: RenderRef }) {
 	) : null;
 	return (
 		<div className="group/render relative min-w-0">
-			<RenderDocument page={page} displayMode="inline" wrapContent={wrapContent} onOpenImage={openImage} />
+			<RenderDocument page={page} displayMode="inline" wrapContent={wrapContent} onOpenImage={openImage} keepLoadedSrc={cloudRender !== undefined} />
 			<div className="absolute end-1 top-1 flex gap-1">
 				{wrapAction}
 				{browserPanelAction}
@@ -362,7 +549,18 @@ export function RenderFrame({ render }: { render: RenderRef }) {
 					label={t("chat.render.expand")}
 					onClick={() => {
 						setShowSource(false);
-						setExpanded(true);
+						// The dialog frames the page anew, so a cloud render's from a path that has not expired.
+						if (!cloudRender) {
+							setExpanded(true);
+							return;
+						}
+						cloudRender.fresh().then(
+							() => setExpanded(true),
+							(error: unknown) => {
+								console.error("expand render", error);
+								useUiStore.getState().showGlobalToast(t("chat.render.cloudError"), undefined, "error");
+							},
+						);
 					}}
 				>
 					<Maximize2 className="size-icon-sm" />
@@ -399,7 +597,7 @@ export function RenderFrame({ render }: { render: RenderRef }) {
 						>
 							<Download className="size-icon-sm" />
 						</RenderAction>
-						{!remoteHost ? (
+						{!remoteHost && !cloudRender ? (
 							<RenderAction label={t("chat.render.saveAsArtifact")} disabled={savingArtifact} onClick={() => saveArtifact(render)}>
 								<FilePlus className="size-icon-sm" />
 							</RenderAction>
@@ -415,9 +613,9 @@ export function RenderFrame({ render }: { render: RenderRef }) {
 						) : null}
 					</div>
 					{!expanded ? null : showSource ? (
-						<RenderSource url={renderUrl(page)} />
+						<RenderSource url={renderUrl(page)} fetcher={fetcher} />
 					) : (
-						<RenderDocument page={page} displayMode="fullscreen" wrapContent={wrapContent} onOpenImage={openImage} className="max-h-[calc(100svh-8rem)]" />
+						<RenderDocument page={page} displayMode="fullscreen" wrapContent={wrapContent} onOpenImage={openImage} className="max-h-[calc(100svh-8rem)]" keepLoadedSrc={cloudRender !== undefined} />
 					)}
 				</DialogContent>
 			</Dialog>
