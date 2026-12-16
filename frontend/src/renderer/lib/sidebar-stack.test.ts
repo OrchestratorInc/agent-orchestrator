@@ -93,3 +93,10 @@ it("keeps all six pins above the cap when a pinned child has an unpinned base", 
 	const { ordered } = nestStackedSessions([...pins, session("base", [pr(1)])]);
 	expect(ordered.slice(0, 6)).toEqual(pins);
 });
+
+it("moves a base above the target stack when dropped on its child", () => {
+	const rows = [session("A", [pr(1)]), session("a", [pr(2, 1)]), session("B", [pr(3)]), session("b", [pr(4, 3)])];
+	const { placement } = nestStackedSessions(rows);
+	expect(reorderById(ids(rows), "B", "a", placement)).toEqual(["B", "b", "A", "a"]);
+	expect(reorderById(ids(rows), "b", "a", placement)).toEqual(["A", "b", "a", "B"]);
+});

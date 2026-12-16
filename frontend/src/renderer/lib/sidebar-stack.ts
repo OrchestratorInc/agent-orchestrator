@@ -118,8 +118,12 @@ export function reorderById(ids: string[], activeId: string, overId: string, pla
 		while (end < ids.length && placement?.get(ids[end])?.depth) end++;
 		return end;
 	};
-	const count = placement?.get(activeId)?.base ? endOfStack(from) - from : 1;
-	if (to > from) {
+	const movingBase = placement?.get(activeId)?.base;
+	const count = movingBase ? endOfStack(from) - from : 1;
+	if (movingBase && to < from) {
+		while (to > 0 && placement?.get(ids[to])?.depth) to--;
+	}
+	if (movingBase && to > from) {
 		if (to < from + count) return null;
 		to = endOfStack(to) - count;
 	}

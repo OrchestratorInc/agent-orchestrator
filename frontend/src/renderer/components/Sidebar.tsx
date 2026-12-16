@@ -3212,7 +3212,12 @@ const SessionRow = memo(function SessionRow({
 }) {
 	const { t } = useTranslation();
 	const stackLabel = stack?.base ? t("shell.stackBase") : stack?.onNumber ? t("shell.stackedOn", { number: stack.onNumber }) : undefined;
-	const stackDepth = Math.min(stack?.depth ?? 0, 3);
+	const indent = [
+		undefined,
+		{ row: "pl-3.5", rename: "pl-5", elbow: "left-2.25" },
+		{ row: "pl-7", rename: "pl-8.5", elbow: "left-5.75" },
+		{ row: "pl-10.5", rename: "pl-12", elbow: "left-9.25" },
+	][Math.min(stack?.depth ?? 0, 3)];
 	const isDragging = Boolean(dragHandle?.isDragging);
 	// The open row keeps a full-contrast title, so it gets the spinner without
 	// the shimmer.
@@ -3313,11 +3318,10 @@ const SessionRow = memo(function SessionRow({
 			<div
 				className={cn(
 					"group/nav-row relative flex h-8 w-full items-center gap-1.5 rounded-lg py-0 pr-1",
-					tree ? "pl-0.5" : "pl-1.5",
+					indent?.rename ?? (tree ? "pl-0.5" : "pl-1.5"),
 					active && "text-foreground",
 				)}
 				data-session-row=""
-				style={stackDepth > 0 ? { paddingLeft: `${stackDepth * 14 + 6}px` } : undefined}
 			>
 				<NavRowHighlight active={active} />
 				<SessionStatusDot indicator={indicator} session={session} />
@@ -3356,13 +3360,13 @@ const SessionRow = memo(function SessionRow({
 		<div
 			className={cn(
 				"group/session-row group/nav-row relative flex h-8 w-full items-center rounded-lg",
+				indent?.row,
 				"hover:text-foreground",
 				active && "text-foreground",
 			)}
 			data-session-row=""
 			data-dragging={isDragging ? "true" : undefined}
 			data-preview-open={preview.open ? "" : undefined}
-			style={stackDepth > 0 ? { paddingLeft: `${stackDepth * 14}px` } : undefined}
 			ref={preview.rowRef}
 			{...(insideSortableItem ? preview.triggerProps : undefined)}
 			onFocusCapture={prefetchMenu}
@@ -3389,8 +3393,8 @@ const SessionRow = memo(function SessionRow({
 			}}
 		>
 			<NavRowHighlight active={active} disabled={isDragging} />
-			{stackDepth > 0 ? (
-				<span aria-hidden="true" className="pointer-events-none absolute top-0 z-[1] h-4 w-2.5 rounded-bl-sm border-b border-l border-border" data-testid="sidebar-stack-elbow" style={{ left: `${(stackDepth - 1) * 14 + 9}px` }} />
+			{indent ? (
+				<span aria-hidden="true" className={cn("pointer-events-none absolute top-0 z-1 h-4 w-2.5 rounded-bl-sm border-b border-l border-border", indent.elbow)} data-testid="sidebar-stack-elbow" />
 			) : null}
 			<div className={cn("relative z-[1] flex min-w-0 flex-1", isDragging && "cursor-grabbing")}>
 				<Pressable
