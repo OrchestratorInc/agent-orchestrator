@@ -1142,20 +1142,49 @@ describe("buildArtifactCommands", () => {
 });
 
 describe("session search recency", () => {
-	it("ranks recent conversations first only at equal match quality", () => {
+	it("ranks session tiers before recency and title position", () => {
 		const rows = workspaces();
 		rows[0].sessions = [
-			session({ id: "old", title: "archive old", lastInteractionAt: "2026-06-01T00:00:00Z" }),
-			session({ id: "missing", title: "archive missing", updatedAt: "2026-12-16T00:00:00Z" }),
-			session({ id: "weak", title: "a really cool historical item very easy", lastInteractionAt: "2026-12-16T00:00:00Z" }),
-			session({ id: "recent", title: "archive recent", lastUserMessageAt: "2026-06-10T00:00:00Z" }),
-			session({ id: "invalid", title: "archive invalid", lastInteractionAt: "invalid" }),
+			session({ id: "old", title: "Keep the full archive extension when numbering duplicate browser downloads", lastInteractionAt: "2026-06-01T00:00:00Z" }),
+			session({ id: "recent", title: "Use singular and plural day labels for local archived session retention", lastUserMessageAt: "2026-12-16T00:00:00Z" }),
+			session({ id: "weak", title: "Hide the live artifact's comment chip while viewing an older version", lastInteractionAt: "2026-12-16T01:00:00Z" }),
+			session({ id: "missing", title: "Fix archive retention", updatedAt: "2026-12-16T02:00:00Z" }),
+			session({ id: "prefix", title: "Archive sessions", lastInteractionAt: "2026-01-01T00:00:00Z" }),
+			session({ id: "exact", title: "archive", lastInteractionAt: "2026-01-01T00:00:00Z" }),
 		];
-		const items = buildCommands({ workspaces: rows }).filter((item) => item.group === "sessions").reverse();
-		const expected = ["session:recent", "session:old", "session:invalid", "session:missing", "session:weak"];
-		expect(filterCommands(items, "archive").map((item) => item.id)).toEqual(expected);
-		expect(displayGroups(items, "archive")[0].items.map((item) => item.id)).toEqual(expected);
-		expect(bestMatch(items, "archive")?.id).toBe("session:recent");
-		expect(items.find((item) => item.id === "session:invalid")?.lastInteractionAt).toBeUndefined();
+		const items = buildCommands({ workspaces: rows }).filter((item) => item.group === "sessions");
+		const expected = ["session:exact", "session:prefix", "session:recent", "session:old", "session:missing", "session:weak"];
+		for (const group of ["sessions", "attention"] as const) {
+			const grouped = items.map((item) => ({ ...item, group }));
+			expect(filterCommands(grouped, "archive").map((item) => item.id)).toEqual(expected);
+			expect(displayGroups(grouped, "archive")[0].items.map((item) => item.id)).toEqual(expected);
+		}
+		const wordMatches = items.filter((item) => ["session:old", "session:recent", "session:weak"].includes(item.id));
+		expect(bestMatch(wordMatches, "archive")?.id).toBe("session:recent");
+		const projects = wordMatches.map((item) => ({ ...item, group: "projects" as const }));
+		expect(filterCommands(projects, "archive").map((item) => item.id)).toEqual(["session:old", "session:recent", "session:weak"]);
+		expect(bestMatch(projects, "archive")?.id).toBe("session:old");
+		const equalDates = wordMatches.map((item) => ({ ...item, lastInteractionAt: "2026-12-16T00:00:00Z" }));
+		expect(filterCommands(equalDates, "archive").map((item) => item.id)).toEqual(["session:old", "session:recent", "session:weak"]);
+	});
+
+	it("uses recency before position for matches inside title words", () => {
+		const items: CommandItem[] = [
+			{ id: "old", group: "sessions", title: "unarchive old", lastInteractionAt: "2026-06-01T00:00:00Z" },
+			{ id: "recent", group: "sessions", title: "Please unarchive recent", lastInteractionAt: "2026-12-16T00:00:00Z" },
+		];
+		expect(filterCommands(items, "archive").map((item) => item.id)).toEqual(["recent", "old"]);
+		expect(bestMatch(items, "archive")?.id).toBe("recent");
+	});
+
+	it("keeps equal-coverage chat relevance when either conversation date is missing", () => {
+		const items: CommandItem[] = [
+			{ id: "undated", group: "messages", title: "Earlier result", contentMatch: true, snippet: { text: "archive", highlights: [{ start: 0, end: 7 }] } },
+			{ id: "dated", group: "messages", title: "Recent result", contentMatch: true, snippet: { text: "archive", highlights: [{ start: 0, end: 7 }] }, lastInteractionAt: "2026-12-16T00:00:00Z" },
+		];
+		for (const ranked of [items, [...items].reverse()]) {
+			expect(displayGroups(ranked, "archive")[0].items).toEqual(ranked);
+			expect(bestMatch(ranked, "archive")).toBe(ranked[0]);
+		}
 	});
 });

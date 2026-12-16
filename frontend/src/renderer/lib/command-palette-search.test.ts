@@ -28,10 +28,23 @@ describe("buildSessionSearchCommands", () => {
 		})) as WorkspaceSummary[];
 		const items = buildSessionSearchCommands([hit, { ...hit, hostId: "h_remote" }, { ...hit, sessionId: "unloaded" }], "login", undefined, workspaces);
 		expect(items.map((item) => [item.action?.kind === "open-search-result" ? item.action.hostId : undefined, item.lastInteractionAt])).toEqual([
-			["h_remote", "2026-12-10T00:00:00Z"],
 			[undefined, "2026-06-10T00:00:00Z"],
+			["h_remote", "2026-12-10T00:00:00Z"],
 			[undefined, undefined],
 		]);
+	});
+
+	it("preserves daemon relevance for transcript hits with incomplete dates", () => {
+		const hits = [
+			{ ...hit, sessionId: "undated", sessionName: "Older transcript match" },
+			{ ...hit, sessionId: "dated", sessionName: "flaky login test" },
+			{ ...hit, sessionId: "also-undated", sessionName: "Login notes" },
+		];
+		const workspaces = [{ id: "proj", sessions: [{ id: "dated", lastInteractionAt: "2026-12-16T00:00:00Z" }] }] as WorkspaceSummary[];
+		for (const query of ["flaky", "flaky login"]) {
+			expect(buildSessionSearchCommands(hits, query, undefined, workspaces).map((item) => item.title))
+				.toEqual(hits.map((item) => item.sessionName));
+		}
 	});
 
 	it("labels a reviewer-chat match and carries its review to the open action", () => {

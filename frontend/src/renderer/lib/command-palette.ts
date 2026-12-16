@@ -1007,7 +1007,7 @@ export function matchScore(query: string, item: CommandItem): number {
 	return item.group === "artifacts" && score <= 0 && query.trim() ? 1 : score;
 }
 
-function commandMatchScore(query: string, item: CommandItem): number {
+function commandMatchScore(query: string, item: CommandItem, ignorePosition = false): number {
 	const q = query.trim().toLowerCase();
 	if (!q) return 1;
 	if (item.contentMatch) return contentMatchScore(q, item);
@@ -1024,13 +1024,13 @@ function commandMatchScore(query: string, item: CommandItem): number {
 	if (title === q) return 1100;
 	if (title.startsWith(q)) return 1000;
 	const wordAt = wordStartIndex(title, q);
-	if (wordAt > 0) return 900 - wordAt;
+	if (wordAt > 0) return ignorePosition ? 900 : 900 - wordAt;
 	if (item.keywords?.some((keyword) => keyword.toLowerCase() === q)) return 650;
 	const extraWords = wordsOf(extras);
 	if (extraWords.includes(q)) return 600;
 	if (wordStartIndex(extras, q) >= 0) return 500;
 	const titleIdx = title.indexOf(q);
-	if (titleIdx > 0) return 400 - Math.min(titleIdx, 50);
+	if (titleIdx > 0) return ignorePosition ? 450 : 400 - Math.min(titleIdx, 50);
 	// Every word somewhere, in any order: "add codex account", "hide sidebar",
 	// "toggle sidbar".
 	const words = q.split(/\s+/);
@@ -1053,10 +1053,16 @@ function attentionRank(item: CommandItem): number {
 	return item.zone ? attentionZoneOrder.indexOf(item.zone) : attentionZoneOrder.length;
 }
 
-function compareSessionRecency(a: CommandItem, b: CommandItem): number {
+function compareCommandMatches(query: string, a: CommandItem, b: CommandItem): number {
+	const byScore = matchScore(query, b) - matchScore(query, a);
 	const groups = ["attention", "sessions", "search", "messages"];
-	if (!groups.includes(a.group) || !groups.includes(b.group)) return 0;
-	return (Date.parse(b.lastInteractionAt ?? "") || 0) - (Date.parse(a.lastInteractionAt ?? "") || 0);
+	if (!groups.includes(a.group) || !groups.includes(b.group)) return byScore;
+	const byTier = commandMatchScore(query, b, true) - commandMatchScore(query, a, true);
+	if (byTier) return byTier;
+	const aAt = Date.parse(a.lastInteractionAt ?? "") || 0;
+	const bAt = Date.parse(b.lastInteractionAt ?? "") || 0;
+	if (a.contentMatch && b.contentMatch && (!aAt || !bAt)) return 0;
+	return bAt - aAt || byScore;
 }
 
 export function filterCommands(items: CommandItem[], query: string): CommandItem[] {
@@ -1064,7 +1070,7 @@ export function filterCommands(items: CommandItem[], query: string): CommandItem
 	return items
 		.map((item, index) => ({ item, index, score: matchScore(query, item) }))
 		.filter((entry) => entry.score > 0)
-		.sort((a, b) => b.score - a.score || compareSessionRecency(a.item, b.item) || attentionRank(a.item) - attentionRank(b.item) || a.index - b.index)
+		.sort((a, b) => compareCommandMatches(query, a.item, b.item) || attentionRank(a.item) - attentionRank(b.item) || a.index - b.index)
 		.map((entry) => entry.item);
 }
 
@@ -1151,7 +1157,7 @@ export function displayGroups(
 	const searched = items
 		.filter((item) => SEARCH_GROUPS.has(item.group))
 		.map((item, index) => ({ item, index, score: matchScore(query, item) }))
-		.sort((a, b) => b.score - a.score || compareSessionRecency(a.item, b.item) || a.index - b.index)
+		.sort((a, b) => compareCommandMatches(query, a.item, b.item) || a.index - b.index)
 		.map((entry) => entry.item);
 	const searchGroups = groupCommands(searched, t, searchGroupRows);
 	// Keep matches under their category headings (Cursor-style), including while typing.
@@ -1162,7 +1168,7 @@ export function displayGroups(
 		.map((group) => {
 			const ranked = group.items
 				.map((item, index) => ({ item, index, score: matchScore(query, item) }))
-				.sort((a, b) => Number(Boolean(a.item.disabled)) - Number(Boolean(b.item.disabled)) || b.score - a.score || compareSessionRecency(a.item, b.item) || a.index - b.index);
+				.sort((a, b) => Number(Boolean(a.item.disabled)) - Number(Boolean(b.item.disabled)) || compareCommandMatches(query, a.item, b.item) || a.index - b.index);
 			const topScore = ranked[0] && !ranked[0].item.disabled ? ranked[0].score : 0;
 			return { group: { ...group, items: ranked.map((entry) => entry.item) }, topScore };
 		})
@@ -1181,13 +1187,8 @@ function searchGroupRank(id: string): number {
 /** The row Enter should run for a search: the best match, first on a tie. */
 export function bestMatch(items: readonly CommandItem[], query: string): CommandItem | undefined {
 	let best: CommandItem | undefined;
-	let bestScore = 0;
 	for (const item of items) {
-		const score = matchScore(query, item);
-		if (score > bestScore || (score === bestScore && best && compareSessionRecency(item, best) < 0)) {
-			best = item;
-			bestScore = score;
-		}
+		if (matchScore(query, item) > 0 && (!best || compareCommandMatches(query, item, best) < 0)) best = item;
 	}
 	return best;
 }
@@ -1278,7 +1279,7 @@ export function buildSessionSearchCommands(
 	t: TFunction = appI18n.t,
 	workspaces: readonly WorkspaceSummary[] = [],
 ): CommandItem[] {
-	const items = hits.map((hit, index): CommandItem => {
+	return hits.map((hit, index): CommandItem => {
 		const sessionName = hit.sessionName || hit.sessionId;
 		const workspace = workspaces.find((workspace) => workspace.kind !== CLOUD_PROJECT_KIND && workspace.hostId === hit.hostId
 			&& (workspace.id === hit.projectId || (!hit.projectId && workspace.id === STANDALONE_WORKSPACE_ID)));
@@ -1339,9 +1340,6 @@ export function buildSessionSearchCommands(
 			},
 		};
 	});
-	return query.trim()
-		? items.sort((a, b) => matchScore(query, b) - matchScore(query, a) || compareSessionRecency(a, b))
-		: items;
 }
 
 /**
