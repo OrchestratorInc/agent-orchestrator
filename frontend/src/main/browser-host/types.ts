@@ -40,6 +40,7 @@ export type BrowserRect = Pick<Rectangle, "x" | "y" | "width" | "height">;
 
 export type BrowserNavState = {
   viewId: string;
+  instanceId?: number;
   url: string;
   title: string;
   canGoBack: boolean;
@@ -373,6 +374,7 @@ export type BrowserViewHostOptions = {
   openInUserBrowser?: (url: string) => Promise<UserBrowser>;
   /** Which browser openInUserBrowser would use, to name the action. */
   describeUserBrowser?: () => Promise<UserBrowser>;
+  openSessionLink?: (url: string) => void;
   // Configures a browser partition's session before its first page exists.
   prepareBrowserPartition?: (partition: string) => void;
   routeBrowserPartition?: (partition: string, hostId: string) => Promise<void>;
@@ -566,6 +568,7 @@ export type BrowserEntry = {
 export type BrowserSessionEntry = {
   sessionId: string;
   viewId: string;
+  instanceId: number;
   hostId?: string;
   previewTabId?: string;
   profileId: BrowserProfileId | null;
@@ -602,6 +605,7 @@ export type BrowserSessionEntry = {
   // may still open and close tabs; profileSwitching refuses only new work.
   profileReplacing: boolean;
   profileSwitchTargetId: BrowserProfileId | null;
+  pendingAgentTabDetach?: boolean;
   // The tab agent commands act on, apart from the tab the person has in front
   // (activeTabId): selecting or opening a tab in the panel never moves it.
   // Bound to the tab in front by the agent's first command; only the agent's

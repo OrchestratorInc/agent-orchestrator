@@ -13,7 +13,6 @@ var SCMRequestStages = []string{
 	"fetch_pull_requests",
 	"fetch_review_threads",
 	"list_open_prs",
-	"reconcile_terminal_pull_requests",
 	"refresh_session_pull_requests",
 	"repo_pr_list_guard",
 }

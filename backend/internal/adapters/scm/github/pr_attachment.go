@@ -38,7 +38,7 @@ func (p *Provider) AttachmentAccess(ctx context.Context, ref ports.SCMPRRef) (po
 		return ports.SCMAttachmentAccess{}, err
 	}
 	location := ref.Repo.Owner + "/" + ref.Repo.Name
-	resp, err := p.client.doRESTWithETag(ctx, repoPath(ref.Repo.Owner, ref.Repo.Name), nil, "")
+	resp, err := p.client.doRESTWithETag(ctx, http.MethodGet, repoPath(ref.Repo.Owner, ref.Repo.Name), nil, "")
 	if err != nil {
 		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusForbidden {
 			return ports.SCMAttachmentAccess{Location: location, Reason: ports.SCMAttachmentNoWriteAccess}, nil
