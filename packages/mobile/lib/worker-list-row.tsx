@@ -209,7 +209,7 @@ export const WorkerListRow = memo(
 		hasPr: Boolean(reviewRoute),
 		cloud: cloudRow,
 		shared,
-		readable: !cloudRow && typeof session.unread === "boolean",
+		readable: !cloudRow && typeof session.unread === "boolean" && (session.unread || Boolean(session.replyAt)),
 		unread: workerUnread(session),
 	});
 

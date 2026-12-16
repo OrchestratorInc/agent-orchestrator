@@ -825,6 +825,13 @@ describe("an unread worker row", () => {
 		act(() => renderer.unmount());
 	});
 
+	it("offers no read action on a worker that has no reply yet", () => {
+		const h = handlers();
+		const renderer = render({ unread: false, replyAt: undefined }, h);
+		expect(vi.mocked(workerContextActions)).toHaveBeenLastCalledWith(expect.objectContaining({ readable: false }));
+		act(() => renderer.unmount());
+	});
+
 	it("offers no read action on a session the machine has no read state for", () => {
 		const h = handlers();
 		const renderer = render({ unread: undefined }, h);
