@@ -81,6 +81,20 @@ describe("ToolImageThumbsRow", () => {
 		expect(sources).toEqual(["a.png", "b.png", "c.png"]);
 	});
 
+	it("asks for the file a step read when its name holds URL characters", () => {
+		const names = ["shots/build#12.png", "shots/what?.png", "shots/build%23.png", "shot:1.png"];
+		const { container } = render(
+			<ChatImageSourceProvider sessionId="shop-1" assetBaseUrl="http://daemon.test">
+				<ToolImageThumbsRow activities={names.map((name) => read(`${WT}/${name}`))} max={4}>
+					{() => null}
+				</ToolImageThumbsRow>
+			</ChatImageSourceProvider>,
+		);
+		const sources = [...container.querySelectorAll("img")].map((img) => new URL(img.getAttribute("src") ?? "").searchParams.get("path"));
+		expect(sources).toEqual(names);
+		expect(screen.getByRole("button", { name: /build#12\.png/ })).toHaveAttribute("title", "build#12.png");
+	});
+
 	it("asks the local daemon for each image as the app does, which a plain image request is refused", () => {
 		const { container } = render(
 			<ChatImageSourceProvider sessionId="shop-1" assetBaseUrl="http://127.0.0.1:3002">
