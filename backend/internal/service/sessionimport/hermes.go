@@ -113,7 +113,7 @@ func readHermesTranscript(ctx context.Context, root string, paths ...string) (tr
 		return t, err
 	}
 	defer func() { _ = rows.Close() }()
-	var items []tagged
+	var visible visibleWindow
 	hasUser := false
 	for rows.Next() {
 		var role string
@@ -145,10 +145,7 @@ func readHermesTranscript(ctx context.Context, root string, paths ...string) (tr
 				t.title = text
 			}
 		}
-		items = append(items, tagged{Message: Message{Role: domain.MessageRole(role), Text: text, At: at}})
-		before := len(items)
-		items = trimVisible(items)
-		t.shortened = t.shortened || len(items) < before
+		visible.add(Message{Role: domain.MessageRole(role), Text: text, At: at})
 	}
 	if err := rows.Err(); err != nil {
 		return t, err
@@ -156,12 +153,8 @@ func readHermesTranscript(ctx context.Context, root string, paths ...string) (tr
 	if !hasUser {
 		return t, errors.New("no readable native conversation")
 	}
-	before := len(items)
-	items = trimVisible(items)
-	t.shortened = t.shortened || len(items) < before
-	for _, item := range items {
-		t.messages = append(t.messages, item.Message)
-	}
+	t.shortened = t.shortened || visible.shortened
+	t.messages = visible.messages()
 	if strings.TrimSpace(title) != "" {
 		t.title = title
 	}

@@ -200,3 +200,24 @@ func TestAutohandPreservesLiteralPromptTextWithCodexDelimiter(t *testing.T) {
 		t.Fatalf("title = %q", got.title)
 	}
 }
+
+func TestVisibleWindowKeepsOpeningAndNewestMessagesWithinBudget(t *testing.T) {
+	var w visibleWindow
+	var items []tagged
+	chunk := strings.Repeat("a", maxVisibleBytes/5)
+	for i := range 200 {
+		msg := Message{Role: domain.MessageRoleUser, Text: chunk + string(rune('0'+(i%10)))}
+		w.add(msg)
+		items = append(items, tagged{Message: msg})
+	}
+	expected := trimVisible(items)
+	got := w.messages()
+	if !w.shortened || len(got) != len(expected) {
+		t.Fatalf("shortened=%v len=%d, want %d", w.shortened, len(got), len(expected))
+	}
+	for i := range expected {
+		if got[i] != expected[i].Message {
+			t.Fatalf("message[%d] = %+v, want %+v", i, got[i], expected[i].Message)
+		}
+	}
+}

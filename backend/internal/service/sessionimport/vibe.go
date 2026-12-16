@@ -134,7 +134,7 @@ func readVibeTranscript(ctx context.Context, root string, paths ...string) (tran
 	if info, err := provider.Stat(rel); err == nil && info.ModTime().After(t.last) {
 		t.last = info.ModTime()
 	}
-	var items []tagged
+	var visible visibleWindow
 	err = readOne(provider, root, paths[0], func(line []byte) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -158,22 +158,20 @@ func readVibeTranscript(ctx context.Context, root string, paths ...string) (tran
 			t.shortened, text = true, strings.ReplaceAll(text, omittedText, "")
 		}
 		if strings.TrimSpace(text) != "" {
-			items = append(items, tagged{Message: Message{Role: domain.MessageRole(message.Role), Text: text, At: t.last}, kind: "vibe"})
-			before := len(items)
-			items = trimVisible(items)
-			t.shortened = t.shortened || len(items) < before
+			visible.add(Message{Role: domain.MessageRole(message.Role), Text: text, At: t.last})
 		}
 		return nil
 	})
 	if err != nil {
 		return t, err
 	}
+	t.shortened = t.shortened || visible.shortened
+	t.messages = visible.messages()
 	hasUser := false
-	for _, item := range items {
-		hasUser = hasUser || item.Role == domain.MessageRoleUser
-		t.messages = append(t.messages, item.Message)
-		if t.title == "" && item.Role == domain.MessageRoleUser {
-			t.title = item.Text
+	for _, msg := range t.messages {
+		hasUser = hasUser || msg.Role == domain.MessageRoleUser
+		if t.title == "" && msg.Role == domain.MessageRoleUser {
+			t.title = msg.Text
 		}
 	}
 	if !hasUser {

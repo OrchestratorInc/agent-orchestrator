@@ -106,3 +106,43 @@ func importTitle(text string) string {
 }
 
 func kimiRoot(home string) string { return envOr("KIMI_CODE_HOME", filepath.Join(home, ".kimi-code")) }
+
+// visibleWindow keeps the opening message and the newest messages within
+// maxVisibleBytes in amortized O(1) time per append.
+type visibleWindow struct {
+	first     Message
+	hasFirst  bool
+	tail      []Message
+	head      int
+	total     int
+	shortened bool
+}
+
+func (w *visibleWindow) add(msg Message) {
+	if !w.hasFirst {
+		w.first, w.hasFirst, w.total = msg, true, len(msg.Text)
+		return
+	}
+	w.tail = append(w.tail, msg)
+	w.total += len(msg.Text)
+	for len(w.tail)-w.head > 1 && w.total > maxVisibleBytes {
+		w.total -= len(w.tail[w.head].Text)
+		w.tail[w.head] = Message{}
+		w.head++
+		w.shortened = true
+	}
+	if w.head >= 64 && w.head*2 >= len(w.tail) {
+		n := copy(w.tail, w.tail[w.head:])
+		clear(w.tail[n:])
+		w.tail, w.head = w.tail[:n], 0
+	}
+}
+
+func (w *visibleWindow) messages() []Message {
+	if !w.hasFirst {
+		return nil
+	}
+	out := make([]Message, 0, 1+len(w.tail)-w.head)
+	out = append(out, w.first)
+	return append(out, w.tail[w.head:]...)
+}

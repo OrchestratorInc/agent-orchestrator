@@ -117,7 +117,7 @@ func readAutohandTranscript(ctx context.Context, root string, paths ...string) (
 	if meta.Last.After(t.last) && meta.Last.Before(now) {
 		t.last = meta.Last
 	}
-	var items []tagged
+	var visible visibleWindow
 	first := true
 	err = readOne(provider, t.root, paths[1], func(line []byte) error {
 		if err := ctx.Err(); err != nil {
@@ -153,15 +153,9 @@ func readAutohandTranscript(ctx context.Context, root string, paths ...string) (
 			return nil
 		}
 		if t.title == "" && message.Role == "user" {
-			t.title = strings.Join(strings.Fields(text), " ")
-			if runes := []rune(t.title); len(runes) > 100 {
-				t.title = string(runes[:100]) + "…"
-			}
+			t.title = importTitle(text)
 		}
-		items = append(items, tagged{Message: Message{Role: domain.MessageRole(message.Role), Text: text, At: message.At}})
-		before := len(items)
-		items = trimVisible(items)
-		t.shortened = t.shortened || len(items) < before
+		visible.add(Message{Role: domain.MessageRole(message.Role), Text: text, At: message.At})
 		return nil
 	})
 	if err != nil {
@@ -170,10 +164,9 @@ func readAutohandTranscript(ctx context.Context, root string, paths ...string) (
 	if t.title == "" {
 		return t, errors.New("no readable autohand prompt")
 	}
+	t.shortened = t.shortened || visible.shortened
 	t.path, t.paths = paths[1], append([]string(nil), paths...)
-	for _, item := range items {
-		t.messages = append(t.messages, item.Message)
-	}
+	t.messages = visible.messages()
 	finishErr := finishTranscript(&t)
 	return t, finishErr
 }
