@@ -119,12 +119,9 @@ export class ProviderSwitchFailed extends Error {
 	}
 }
 
-/**
- * A remote daemon's gateway answers 502–504 while the daemon may still finish the switch.
- * The daemon's own refusal (a PROVIDER_SWITCH_ code, 503 for "not installed") is definite.
- */
-const switchOutcomeUnknown = (status: number, error: unknown) =>
-	(status === 502 || status === 503 || status === 504) &&
+// A reset can queue a message before a server error. Explicit switch refusals precede intake.
+const switchOutcomeUnknown = (status: number, error: unknown, resetContext = false) =>
+	(resetContext ? status >= 500 : status >= 502 && status <= 504) &&
 	!String((error as { code?: unknown } | undefined)?.code ?? "").startsWith("PROVIDER_SWITCH_");
 
 interface ConversationSendMutationInput {
@@ -1542,7 +1539,7 @@ export function useConversationCommands(
 					throw failure;
 				});
 				const switched = !error || response.headers.get("X-AO-Provider-Switched") === "1";
-				const refused = Boolean(error) && !switched && !switchOutcomeUnknown(response.status, error);
+				const refused = Boolean(error) && !switched && !switchOutcomeUnknown(response.status, error, resetContext);
 				if (error) {
 					if (!refused) refresh();
 					if (refused && resetContext) throw Object.assign(apiErrorException(error), { code: "CHAT_SESSION_RESET_FAILED" });

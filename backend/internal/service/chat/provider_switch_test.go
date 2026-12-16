@@ -1421,9 +1421,15 @@ func TestProviderSwitchNamesAPendingApprovalOverAWorkingTurn(t *testing.T) {
 }
 
 func TestForcedProviderSwitchStopsASendStuckInTheProvider(t *testing.T) {
+	t.Run("switch", func(t *testing.T) { checkForcedHandoff(t, domain.HarnessClaudeCode, false) })
+	t.Run("reset", func(t *testing.T) { checkForcedHandoff(t, domain.HarnessCodex, true) })
+}
+
+func checkForcedHandoff(t *testing.T, target domain.AgentHarness, reset bool) {
 	t.Cleanup(chatsvc.SetForcedHandoffInterruptLimit(50 * time.Millisecond))
 	h, _, _ := newEditHarness(t, false)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	h.conv.mu.Lock()
 	h.conv.closeStarted = make(chan struct{})
 	released := h.conv.closeStarted
@@ -1439,7 +1445,7 @@ func TestForcedProviderSwitchStopsASendStuckInTheProvider(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
-			TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "forced", Force: true,
+			TargetHarness: target, IdempotencyKey: "forced", Force: true, ResetContext: reset,
 		})
 	}()
 	select {
@@ -1451,8 +1457,8 @@ func TestForcedProviderSwitchStopsASendStuckInTheProvider(t *testing.T) {
 		t.Fatal("forced switch waited on the stuck send")
 	}
 	<-sent
-	if record, found, err := h.st.GetSession(ctx, testSession); err != nil || !found || record.Harness != domain.HarnessClaudeCode {
-		t.Fatalf("session = %+v found=%v err=%v, want it on Claude", record, found, err)
+	if record, found, err := h.st.GetSession(ctx, testSession); err != nil || !found || record.Harness != target {
+		t.Fatalf("session = %+v found=%v err=%v, want %s", record, found, err, target)
 	}
 }
 

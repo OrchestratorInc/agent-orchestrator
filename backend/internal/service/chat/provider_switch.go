@@ -649,24 +649,13 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalAlreadyActive, Detail: "target provider is already active", Cause: domain.ErrProviderAlreadyActive}
 	}
 	if request.ResetContext {
-		for {
-			if !lockWithin(ctx, &source.configMu, nativeEditHandoffLimit) {
-				return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalBusy, Detail: "the agent's settings are still changing"}
-			}
-			source.mu.Lock()
-			operations := source.operations
-			source.mu.Unlock()
-			if operations == 0 {
-				break
-			}
-			source.configMu.Unlock()
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(10 * time.Millisecond):
-			}
+		settingsCtx, cancel := context.WithTimeout(ctx, nativeEditHandoffLimit)
+		err := source.settingsGate.lock(settingsCtx)
+		cancel()
+		if err != nil {
+			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalBusy, Detail: "the agent's settings are still changing"}
 		}
-		defer source.configMu.Unlock()
+		defer source.settingsGate.unlock()
 	}
 	if request.ResetContext && source.harness == request.TargetHarness {
 		settings := source.Settings()

@@ -3350,7 +3350,7 @@ export const ChatComposer = memo(function ChatComposer({
 					{resetContext && offersClearCommand ? (
 						<div className="mx-4 mb-2 flex items-center justify-between gap-2 text-xs text-muted-foreground" role="status">
 							<div><p>Your next message starts a fresh session.</p><p>Earlier messages stay visible, but the agent will not receive them.</p></div>
-							<Button variant="ghost" size="sm" disabled={submitting} onClick={() => {
+							<Button variant="ghost" size="sm" disabled={submitting || Boolean(durableDelivery?.resetContext && !durableDelivery.draft)} onClick={() => {
 								if (!draftScope) return;
 								const saved = writeChatComposerResetContext(draftScope, false);
 								if (saved.ok) { composerRevision.current = saved.draft.composer.revision; setResetContext(false); }
