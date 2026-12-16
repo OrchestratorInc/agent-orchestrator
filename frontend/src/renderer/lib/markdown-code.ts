@@ -86,12 +86,23 @@ export function replaceMarkdownFences(text: string, replacement: string): string
 	return out + text.slice(last);
 }
 
+const UNDERSCORE_EMPHASIS = /(?<![_\\])(?<![^\s\p{P}\p{S}])(_{1,3})(?![_\s])(?:(?!\n[ \t]*\n)[^])+?(?<![_\\\s])\1(?!_|[^\s\p{P}\p{S}])/gu;
+
 /** Unwrap paired underscore emphasis at word boundaries, not in identifiers or code. */
 export function unwrapUnderscoreEmphasis(text: string): string {
 	if (!text.includes("_")) return text;
-	return mapOutsideMarkdownCode(text, (prose) =>
-		prose.replace(/(?<![_\\])(?<![^\s\p{P}\p{S}])(_{1,3})(?![_\s])(.+?)(?<![_\\\s])\1(?!_|[^\s\p{P}\p{S}])/gu, "$2"),
-	);
+	let masked = "";
+	for (const [start, end] of markdownCodeRanges(text)) masked += text.slice(masked.length, start) + "`".repeat(end - start);
+	masked += text.slice(masked.length);
+	let out = "";
+	let last = 0;
+	for (const match of masked.matchAll(UNDERSCORE_EMPHASIS)) {
+		const end = match.index + match[0].length;
+		const size = match[1].length;
+		out += text.slice(last, match.index) + text.slice(match.index + size, end - size);
+		last = end;
+	}
+	return out + text.slice(last);
 }
 
 /** Where a code span opened by a run of size backticks ends: after the next run of exactly size, before a blank line. */

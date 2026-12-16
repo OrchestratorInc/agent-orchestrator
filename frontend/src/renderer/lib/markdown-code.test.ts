@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { mapOutsideMarkdownCode, markdownCodeRanges } from "./markdown-code";
+import { mapOutsideMarkdownCode, markdownCodeRanges, unwrapUnderscoreEmphasis } from "./markdown-code";
 
 const code = (text: string) => markdownCodeRanges(text).map(([start, end]) => text.slice(start, end));
 
@@ -27,5 +27,18 @@ describe("markdownCodeRanges", () => {
 describe("mapOutsideMarkdownCode", () => {
 	it("changes only the prose", () => {
 		expect(mapOutsideMarkdownCode("a ``<b>`` c `<d>` e", (prose) => prose.toUpperCase())).toBe("A ``<b>`` C `<d>` E");
+	});
+});
+
+describe("unwrapUnderscoreEmphasis", () => {
+	it.each([
+		["around a code span", "_Updated `foo_bar.ts` now_", "Updated `foo_bar.ts` now"],
+		["around only a code span", "__`a_b`__ done", "`a_b` done"],
+		["across a line break", "_hello\nworld_", "hello\nworld"],
+		["not across a paragraph", "_hello\n\nworld_", "_hello\n\nworld_"],
+		["not in an identifier", "APP__DATABASE__URL and snake_case_name", "APP__DATABASE__URL and snake_case_name"],
+		["not inside code", "`_a_` _b_", "`_a_` b"],
+	])("%s", (_name, text, want) => {
+		expect(unwrapUnderscoreEmphasis(text)).toBe(want);
 	});
 });
