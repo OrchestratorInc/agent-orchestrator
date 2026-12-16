@@ -191,9 +191,9 @@ describe("spawn Fast mode", () => {
 	// A new agent or project starts with Fast mode off, as with its effort; a
 	// new model keeps it only where it has it too, as desktop's New chat does.
 	it("turns Fast mode off for a new agent or project, and for a model without it", () => {
-		expect(spawn).toContain("const clearModelOverride = () => { setModel(\"\"); setModelTouched(false); setEffort(undefined); setFast(false); };");
+		expect(spawn).toContain("const clearModelOverride = () => { setModel(\"\"); setEffort(undefined); setFast(false); };");
 		expect(between(spawn, "const resetModelSource = () => {", "};")).toContain("clearModelOverride();");
-		const select = between(spawn, "const selectModel = (nextModel: string) => {", "const selectEffort =");
+		const select = between(spawn, "const selectModel = (nextModel: string, models = currentModels) => {", "const selectEffort =");
 		expect(select).toContain("if (!spawnKeepsFast(currentModels, nextModel, resolvedModel, fastLearnedFor)) setFast(false);");
 		expect(select).not.toContain("clearModelOverride()");
 		expect(spawn).toContain("if (picked.fastMode) setFast(true);");
@@ -449,9 +449,9 @@ describe("spawn draft", () => {
 	// A model picked for the Start comes back with the draft, so the next Start
 	// sends the same request and reuses its id instead of starting another task.
 	it("saves and restores what was picked, a model override included", () => {
-		expect(spawn).toContain("...(modelTouched && model ? { model } : {}),");
+		expect(spawn).toContain("...(model ? { model } : {}),");
 		expect(spawn).toContain("...(agentTouched && harness ? { harness } : {}),");
-		expect(spawn).toContain("if (picked.model) { setModel(picked.model); setModelTouched(true); }");
+		expect(spawn).toContain("if (picked.model) setModel(picked.model);");
 		expect(spawn).toContain("if (picked.harness) { setHarness(picked.harness); setAgentTouched(true); }");
 		expect(spawn).toContain("if (picked.projectId) setProjectId(picked.projectId);");
 		expect(spawn).toContain("if (isApprovalMode(picked.approvalMode)) setApprovalChoice(picked.approvalMode);");

@@ -240,7 +240,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 						disabled={false}
 					/>
 				) : null}
-				{connectedHere || github.busy ? <CloudGitHubConnectionStatus connection={github} /> : null}
+				{connectedHere || github.busy ? <CloudGitHubConnectionStatus connection={github} cardShown={Boolean(error && installationNeeded)} /> : null}
 				<div className="mt-1 flex items-center gap-1.5 border-t border-border px-0.5 pt-2">
 					<Button
 						size="sm"
