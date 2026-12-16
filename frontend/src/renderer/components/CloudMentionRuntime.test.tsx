@@ -6,6 +6,7 @@ import { clearMentionFocus, peekMentionFocus } from "../lib/cloud-mention-open";
 import { closeThreadInView, peekOpenAside, peekThreadInView, resetOpenAsides } from "../lib/cloud-asides";
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import { publishLiveCloudNotificationEvent } from "../lib/cloud-notifications";
+import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import { CloudMentionRuntime, useOpenThreadInSession } from "./CloudMentionRuntime";
 
 const mocks = vi.hoisted(() => ({
@@ -76,6 +77,7 @@ beforeEach(() => {
 	mocks.prefetch.mockClear();
 	mocks.params = { sessionId: undefined, hostId: undefined };
 	mocks.preferences = undefined;
+	useNotificationPreferencesStore.setState({ enabled: true, filters: { mutedKinds: [], mutedSources: [] }, loaded: true });
 	const pending = peekMentionFocus();
 	if (pending) clearMentionFocus(pending.sessionId, pending.nonce);
 	resetOpenAsides();
@@ -126,6 +128,27 @@ describe("CloudMentionRuntime", () => {
 		expect(mocks.show).toHaveBeenCalledTimes(1);
 		act(() => publishLiveCloudNotificationEvent(event(row({ eventId: "e-2", body: "And the cap?" }))));
 		expect(mocks.show).toHaveBeenCalledTimes(2);
+	});
+
+	it("follows this device's Notifications switch and Cloud machine, and waits for them to load", () => {
+		const view = renderRuntime();
+		useNotificationPreferencesStore.setState({ loaded: false });
+		act(() => publishLiveCloudNotificationEvent(event(row({ id: "n-early", eventId: "e-early" }))));
+		useNotificationPreferencesStore.setState({ loaded: true, filters: { mutedKinds: [], mutedSources: ["cloud"] } });
+		act(() => publishLiveCloudNotificationEvent(event(row({ id: "n-muted", eventId: "e-muted" }))));
+		act(() => publishLiveCloudNotificationEvent(event(replyRow({ id: "n-muted-reply", eventId: "e-muted-reply" }))));
+		useNotificationPreferencesStore.setState({ enabled: false, filters: { mutedKinds: [], mutedSources: [] } });
+		act(() => publishLiveCloudNotificationEvent(event(row({ id: "n-off", eventId: "e-off" }))));
+		expect(mocks.show).not.toHaveBeenCalled();
+		// The session is still read into the cache, so opening it from the bell is instant.
+		expect(mocks.prefetch).toHaveBeenCalledTimes(4);
+
+		// "Everything else" covers no mention: their own switches decide.
+		useNotificationPreferencesStore.setState({ enabled: true, filters: { mutedKinds: ["other"], mutedSources: ["local"] } });
+		act(() => publishLiveCloudNotificationEvent(event(row({ id: "n-on", eventId: "e-on" }))));
+		expect(mocks.show).toHaveBeenCalledTimes(1);
+		expect(mocks.show).toHaveBeenCalledWith(expect.objectContaining({ id: "cloud-mention:n-on" }));
+		view.unmount();
 	});
 
 	it("follows the person's two switches; the session is still read into the cache", () => {

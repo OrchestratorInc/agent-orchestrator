@@ -6,6 +6,7 @@ import type { EffortChoice } from "./modelEffort";
 import type { VoiceState } from "./voice/types";
 
 export type SpawnComposerOption = {
+	unavailableReason?: string;
 	id: string;
 	label: string;
 	/**
@@ -31,6 +32,8 @@ export type SpawnAgentModels = {
 	total: number;
 	/** The model the catalog marks as its default, when it names one. */
 	defaultLabel?: string;
+	defaultId?: string;
+	allowCustom?: boolean;
 };
 
 export type SpawnComposerVoice = {

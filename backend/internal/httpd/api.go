@@ -29,6 +29,7 @@ import (
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 // APIDeps bundles every service the API layer's controllers depend on.
@@ -42,15 +43,17 @@ type APIDeps struct {
 	// SessionStatesQuit sends ao.sessions.state_snapshot and the open
 	// ao.sessions.state_rollup for a desktop quit, or for a close to the menu
 	// bar when hidden is true. Nil sends nothing.
-	SessionStatesQuit  func(ctx context.Context, method string, hidden bool)
-	Awake              controllers.AwakeService
-	Agents             controllers.AgentCatalog
-	CodexAccounts      controllers.CodexAccountService
-	AgentAccounts      controllers.AgentAccountService
-	Projects           projectsvc.Manager
-	Sessions           controllers.SessionService
-	SessionMoves       controllers.SessionMover
-	ArtifactVersions   controllers.ArtifactVersionService
+	SessionStatesQuit func(ctx context.Context, method string, hidden bool)
+	Awake             controllers.AwakeService
+	Agents            controllers.AgentCatalog
+	CodexAccounts     controllers.CodexAccountService
+	AgentAccounts     controllers.AgentAccountService
+	Projects          projectsvc.Manager
+	Sessions          controllers.SessionService
+	SessionMoves      controllers.SessionMover
+	ArtifactVersions  controllers.ArtifactVersionService
+	// ShareLinks is the session service's record of published artifact links.
+	ShareLinks         *sessionartifacts.ShareLinks
 	Automations        controllers.AutomationService
 	DesktopWorkspaces  controllers.DesktopWorkspaceService
 	Activity           controllers.ActivityRecorder
@@ -71,6 +74,9 @@ type APIDeps struct {
 	Reviews            reviewsvc.Manager
 	Notifications      controllers.NotificationService
 	Reports            controllers.ReportService
+	FollowUps          controllers.FollowUpService
+	Wake               controllers.WakeService
+	Routines           controllers.RoutineStatusService
 	NotificationStream controllers.NotificationStream
 	Push               controllers.PushRegistry
 	// Attention records whether the person is at a desktop app; nil answers 501.
@@ -82,6 +88,7 @@ type APIDeps struct {
 	ShellTerminals controllers.ShellTerminalService
 	Bots           controllers.BotService
 	BotFolders     controllers.BotFolderService
+	RepoSetup      controllers.RepoSetupService
 	Connectors     controllers.ConnectorService
 	// Conversations is nil until a Chat driver is wired; the controller then
 	// answers 501 rather than panicking, matching the other optional surfaces.
@@ -97,6 +104,7 @@ type APIDeps struct {
 	DevImport      controllers.DevImportService
 	CDC            cdc.Source
 	Events         cdcSubscriber
+	TaskChanges    taskSubscription
 	Telemetry      ports.EventSink
 	// TelemetryIdentity is the live telemetry identity, served to the phone by
 	// GET /api/v1/telemetry/identity and updated by the desktop over loopback.
@@ -215,6 +223,9 @@ type API struct {
 	reviews       *controllers.ReviewsController
 	notifications *controllers.NotificationsController
 	reports       *controllers.ReportsController
+	followUps     *controllers.FollowUpsController
+	wake          *controllers.WakeController
+	routines      *controllers.RoutinesController
 	push          *controllers.PushController
 	webhook       *controllers.WebhookController
 	attention     *controllers.AttentionController
@@ -225,6 +236,7 @@ type API struct {
 	shellTerms    *controllers.ShellTerminalsController
 	bots          *controllers.BotsController
 	botFolders    *controllers.BotFoldersController
+	repoSetup     *controllers.RepoSetupController
 	connectors    *controllers.ConnectorsController
 	conversations *controllers.ConversationsController
 	settings      *controllers.SettingsController
@@ -290,6 +302,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			ArtifactVersions:         deps.ArtifactVersions,
 			Canvas:                   canvas.NewStore(cfg.DataDir),
 			Snapshots:                artifactSnapshots(cfg.DataDir),
+			ShareLinks:               deps.ShareLinks,
 			ShellPreviewCapabilities: deps.ShellPreviewCapabilities,
 			AgentBrowser:             agentBrowserURL(cfg.AgentBrowserURL),
 			AgentBrowserToken:        cfg.AgentBrowserToken,
@@ -303,6 +316,9 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		reviews:       &controllers.ReviewsController{Svc: deps.Reviews},
 		notifications: &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
+		followUps:     &controllers.FollowUpsController{Svc: deps.FollowUps},
+		wake:          &controllers.WakeController{Svc: deps.Wake},
+		routines:      &controllers.RoutinesController{Svc: deps.Routines, Pauser: routinePauser(deps.Projects)},
 		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
 		webhook:       &controllers.WebhookController{Svc: deps.Webhook, Owners: sessionOwners(deps.Sessions)},
 		attention:     &controllers.AttentionController{Tracker: deps.Attention},
@@ -313,9 +329,10 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		shellTerms:    &controllers.ShellTerminalsController{Svc: deps.ShellTerminals},
 		bots:          &controllers.BotsController{Svc: deps.Bots},
 		botFolders:    &controllers.BotFoldersController{Svc: deps.BotFolders},
+		repoSetup:     &controllers.RepoSetupController{Svc: deps.RepoSetup},
 		connectors:    &controllers.ConnectorsController{Svc: deps.Connectors},
 		conversations: &controllers.ConversationsController{Svc: deps.Conversations, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions), Models: deps.Agents, Tasks: deps.TaskStatus},
-		settings:      &controllers.SettingsController{Svc: deps.Settings, ClaudeInChrome: deps.ClaudeInChrome},
+		settings:      &controllers.SettingsController{Svc: deps.Settings, ClaudeInChrome: deps.ClaudeInChrome, DataDir: cfg.DataDir, Orchestrators: orchestratorModeMarker(deps.Sessions)},
 		access:        &controllers.AccessController{Registry: deps.Access},
 		dev:           &controllers.DevController{Import: deps.DevImport},
 		browser:       &controllers.BrowserController{Svc: deps.Browser, Chrome: deps.BrowserChrome},
@@ -336,7 +353,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		prPreview:     &controllers.PRPreviewController{Svc: deps.PRPreview},
 		sessionSearch: &controllers.SessionSearchController{Svc: deps.SessionSearch},
 		github:        &controllers.GitHubController{Svc: deps.GitHub, Repos: deps.GitHubRepos},
-		events:        &EventsController{Source: deps.CDC, Live: deps.Events},
+		events:        &EventsController{Source: deps.CDC, Live: deps.Events, TaskChanges: deps.TaskChanges},
 	}
 }
 
@@ -425,8 +442,9 @@ func (a *API) Register(root chi.Router) {
 					// which takes minutes for a large repository.
 					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/projects/clone" ||
 						pattern == "/api/v1/projects/clone/prepare" || pattern == "/api/v1/projects/clone/prepare/stream" ||
-						// Setting up a bot repo pushes the whole folder to GitHub.
-						pattern == "/api/v1/bots/repos/apply" || pattern == "/api/v1/bots/repos/apply/stream" {
+						// Setting up a repo pushes the whole folder to GitHub.
+						pattern == "/api/v1/bots/repos/apply" || pattern == "/api/v1/bots/repos/apply/stream" ||
+						pattern == "/api/v1/repo-setup/apply" || pattern == "/api/v1/repo-setup/apply/stream" {
 						clone.ServeHTTP(w, req)
 						return
 					}
@@ -533,6 +551,9 @@ func (a *API) Register(root chi.Router) {
 			a.reviews.Register(r)
 			a.notifications.Register(r)
 			a.reports.Register(r)
+			a.followUps.Register(r)
+			a.wake.Register(r)
+			a.routines.Register(r)
 			a.push.Register(r)
 			a.webhook.Register(r)
 			a.attention.Register(r)
@@ -543,6 +564,7 @@ func (a *API) Register(root chi.Router) {
 			a.shellTerms.Register(r)
 			a.bots.Register(r)
 			a.botFolders.Register(r)
+			a.repoSetup.Register(r)
 			a.connectors.Register(r)
 			a.conversations.Register(r)
 			a.settings.Register(r)
@@ -672,6 +694,11 @@ func agentBrowserURL(raw string) *url.URL {
 
 // userMessageRecorder reuses the session service, which owns session telemetry,
 // to report human chat sends. Nil when the service cannot record.
+func orchestratorModeMarker(sessions any) controllers.OrchestratorModeMarker {
+	marker, _ := sessions.(controllers.OrchestratorModeMarker)
+	return marker
+}
+
 func userMessageRecorder(sessions any) controllers.UserMessageRecorder {
 	recorder, _ := sessions.(controllers.UserMessageRecorder)
 	return recorder
@@ -734,4 +761,11 @@ func artifactSnapshots(dataDir string) *artifactsnapshot.Store {
 func sessionOwners(sessions controllers.SessionService) controllers.SessionOwners {
 	owners, _ := sessions.(controllers.SessionOwners)
 	return owners
+}
+
+func routinePauser(projects any) controllers.RoutinePauser {
+	if p, ok := projects.(controllers.RoutinePauser); ok {
+		return p
+	}
+	return nil
 }

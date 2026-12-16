@@ -212,6 +212,10 @@ function DevicePicker({ config, sessionID, onOpened }: {
 	);
 }
 
+// iOS takes the status bar from the native screen, not from <StatusBar hidden>.
+const hiddenStatusBar = (statusBarHidden: boolean) =>
+	Platform.OS === "ios" ? { statusBarHidden, statusBarAnimation: "fade" as const } : {};
+
 function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, onReleased, onShow, releases, sessionID }: {
 	config: NonNullable<ReturnType<typeof useApp>["config"]>;
 	/** In the background the stream and touch socket close, and reopen on return. */
@@ -272,8 +276,8 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 	// A swipe from the screen's edge belongs to the device (iOS's back swipe
 	// inside the app, Android's drawers), not to the stack: Done leaves.
 	useLayoutEffect(() => {
-		navigation.setOptions({ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false });
-		return () => navigation.setOptions({ headerShown: true, gestureEnabled: true, fullScreenGestureEnabled: true });
+		navigation.setOptions({ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, ...hiddenStatusBar(true) });
+		return () => navigation.setOptions({ headerShown: true, gestureEnabled: true, fullScreenGestureEnabled: true, ...hiddenStatusBar(false) });
 	}, [navigation]);
 	// The stream's quality follows the connection and how the stream arrives.
 	const { report: reportStream } = useDeviceQuality(config, sessionID, target);

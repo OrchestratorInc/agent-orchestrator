@@ -519,6 +519,9 @@ func TestReportStoreListsEachSessionsLatestClaim(t *testing.T) {
 		{State: domain.ReportCheckpoint, Note: "half way", CreatedAt: now.Add(-3 * time.Hour)},
 		{State: domain.ReportDone, Note: "shipped it", CreatedAt: now.Add(-2 * time.Hour), SettlementDeadline: now},
 		{Message: "fyi", CreatedAt: now.Add(-time.Hour)},
+		// Orchestrator files a silent report for a worker that stopped without
+		// one: it says nothing for the worker, so it is no claim either.
+		{State: domain.ReportSilent, Note: "Stopped mid-task without reporting", CreatedAt: now.Add(-30 * time.Minute)},
 	} {
 		rec.ID = fmt.Sprintf("rpt_claim_%d", i)
 		rec.SessionID, rec.ProjectID = sess.ID, sess.ProjectID

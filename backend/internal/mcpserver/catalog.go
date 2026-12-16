@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -12,6 +11,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -96,7 +97,7 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 	args := map[string]any{}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &args); err != nil {
-			return mcpToolError(fmt.Errorf("invalid arguments: %w", err))
+			return mcpToolError(errors.Errorf("invalid arguments: %w", err))
 		}
 	}
 	if args == nil {
@@ -118,7 +119,7 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 				continue
 			}
 			if allowed, ok := prop["enum"].([]string); ok && valid && !slices.Contains(allowed, text) {
-				return mcpToolError(fmt.Errorf("%s must be one of: %s", name, strings.Join(allowed, ", ")))
+				return mcpToolError(errors.Errorf("%s must be one of: %s", name, strings.Join(allowed, ", ")))
 			}
 		case "integer":
 			var number float64
@@ -127,7 +128,7 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 			minimum, _ := prop["minimum"].(int)
 			maximum, _ := prop["maximum"].(int)
 			if valid && (number < float64(minimum) || number > float64(maximum)) {
-				return mcpToolError(fmt.Errorf("%s must be %d to %d", name, minimum, maximum))
+				return mcpToolError(errors.Errorf("%s must be %d to %d", name, minimum, maximum))
 			}
 		case "boolean":
 			_, valid = value.(bool)
@@ -137,12 +138,12 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 			_, valid = value.(map[string]any)
 		}
 		if !valid {
-			return mcpToolError(fmt.Errorf("%s must be of type %s", name, kind))
+			return mcpToolError(errors.Errorf("%s must be of type %s", name, kind))
 		}
 	}
 	for _, name := range t.required {
 		if _, ok := args[name]; !ok {
-			return mcpToolError(fmt.Errorf("%s is required", name))
+			return mcpToolError(errors.Errorf("%s is required", name))
 		}
 	}
 	if t.notSelf && args["sessionId"] == callerSession() {
@@ -219,7 +220,7 @@ func (s *server) callerSettings(ctx context.Context) (settings callerSettings, s
 		return callerSettings{}, false, errors.New("this tool must run inside an Orchestrator session, or with an agent token in " + agentTokenEnv)
 	}
 	if err := s.daemon.DoJSON(ctx, http.MethodGet, "sessions/"+url.PathEscape(caller)+"/conversation?limit=1", nil, &settings); err != nil {
-		return callerSettings{}, false, fmt.Errorf("could not read this session's permission mode: %w", err)
+		return callerSettings{}, false, errors.Errorf("could not read this session's permission mode: %w", err)
 	}
 	return settings, true, nil
 }
@@ -248,7 +249,7 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 		if mode == "" {
 			mode = "not set"
 		}
-		return fmt.Errorf("this session's permission mode is %q. Tools that start or change sessions need full access (%s). "+
+		return errors.Errorf("this session's permission mode is %q. Tools that start or change sessions need full access (%s). "+
 			"Ask the user to set this session to full access in its mode picker, or to do this step in Orchestrator", mode, fullAccessMode)
 	}
 	if conversation.Settings.PlanMode {
@@ -270,7 +271,7 @@ func (r routeTool) call(ctx context.Context, s *server, args map[string]any) (an
 			value = caller
 		}
 		if value == "" {
-			return nil, fmt.Errorf("%s is required", name)
+			return nil, errors.Errorf("%s is required", name)
 		}
 		path = strings.ReplaceAll(path, placeholder, url.PathEscape(value))
 		delete(args, name)

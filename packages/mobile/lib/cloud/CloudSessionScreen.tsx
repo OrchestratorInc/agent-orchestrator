@@ -8,11 +8,14 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
 import { backOr } from "../backNavigation";
+import { CloudChatScope } from "../chat/cloudRenderSource";
 import { ChatComposer, CHIP_PERSON_SIZE } from "../chat/ChatComposer";
 import { sessionLink } from "../chat/automationMessages";
 import { ChatLinkProvider } from "../chat/ChatMarkdown";
 import { SwitchModelSourceContext, type SwitchModelSource } from "../chat/ProviderSwitchMarker";
 import { ChatTimeline, type TimelineStartup } from "../chat/ChatTimeline";
+import { TurnRecoveryContext, type TurnRecovery } from "../chat/UsageLimitNotice";
+import { usageLimitedTurn } from "../chat/usageLimit";
 import { composerOpening } from "../chat/composerOpening";
 import { useFlag } from "../chat/flag";
 import { useComposerPadding } from "../chat/useComposerPadding";
@@ -60,7 +63,7 @@ import { pendingSwitchFor, requestedSwitchModel, type PendingAgentSwitch } from 
 import { cloudAgentLabel } from "./agents";
 import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, withRunningAgentSwitch } from "./agentSwitch";
 import { useCloudAgentSwitchMenu } from "./useCloudAgentSwitchMenu";
-import { agentModelCatalog } from "./modelCatalog";
+import { agentModelCatalog, cloudCatalogModels } from "./modelCatalog";
 import { cloudModelCatalog } from "./spawnSource";
 import { cloudAttachmentUri, cloudUploadDeps } from "./attachmentFiles";
 import { composerUploadSources, sessionAttachmentLimit, MAX_CLOUD_ATTACHMENTS, uploadCloudSource } from "./attachments";
@@ -294,6 +297,20 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		await Promise.all([refreshConversation(), refreshSessions()]);
 	}, [refreshConversation, refreshSessions]);
 	const interfaceSwitch = useInterfaceTransitionWith(interfaceBackend, sessionId, readSwitchedSession);
+	// The turn its agent's own usage limit holds: Resume runs it now, auto-resume at the reset.
+	const heldLimit = Boolean(session?.agentUsageLimit) && !readOnly && !terminated;
+	const turnRecovery = useMemo<TurnRecovery | null>(() => heldLimit && orgId && snapshot ? {
+		limitedTurnId: usageLimitedTurn(snapshot)?.id,
+		resume: async (turnId) => {
+			await client.resumeAgentUsageLimit(orgId, sessionId, turnId);
+			await readSwitchedSession();
+		},
+		setAutoResume: async (turnId, enabled) => {
+			await client.setAgentUsageLimitAutoResume(orgId, sessionId, turnId, enabled);
+			await readSwitchedSession();
+		},
+		accountLabel: () => undefined,
+	} : null, [client, heldLimit, orgId, readSwitchedSession, sessionId, snapshot]);
 	const switchTarget = tui ? "tui" as const : "chat" as const;
 	const switchTo = tui ? "chat" as const : "tui" as const;
 	// The same route switches the session's agent (a transition naming a
@@ -414,7 +431,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	);
 	const startAgentSwitch = useCallback(async (pick: PendingAgentSwitch) => {
 		try {
-			await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, model: requestedSwitchModel(pick.model) });
+			const model = requestedSwitchModel(pick.model);
+			const catalog = model && orgId ? await agentModelCatalog(client, orgId, pick.harness).catch(() => undefined) : undefined;
+			const unavailable = catalog && cloudCatalogModels(catalog).find((item) => item.id === model)?.unavailableReason;
+			if (unavailable) throw new Error(unavailable);
+			await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, model });
 			setSwitchedTo(pick.harness);
 		} catch (error) {
 			// Nothing was sent: the composer keeps the draft and says why.
@@ -422,7 +443,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		} finally {
 			setChosenSwitch(undefined);
 		}
-	}, [interfaceSwitch]);
+	}, [client, interfaceSwitch, orgId]);
 	// A finished switch reads the session again: its agent, and that agent's models.
 	const runningSwitchId = agentSwitchRunning?.id;
 	const watchedSwitch = useRef<string | undefined>(undefined);
@@ -951,6 +972,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					<ChatLinkProvider onLinkOpen={openLink} sessionName={nameOfSession}>
 					<SwitchModelSourceContext.Provider value={switchModels}>
 						<MessageFileSourceContext.Provider value={fileSource}>
+							<TurnRecoveryContext.Provider value={turnRecovery}>
+							<CloudChatScope value>
 							<ChatTimeline
 								snapshot={shownSnapshot ?? snapshot}
 								loadingOlder={conversation.loadingOlder}
@@ -974,6 +997,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 								composerDeficit={composerDeficit}
 								jumpHidden={composerOpen}
 							/>
+							</CloudChatScope>
+							</TurnRecoveryContext.Provider>
 						</MessageFileSourceContext.Provider>
 					</SwitchModelSourceContext.Provider>
 					</ChatLinkProvider>

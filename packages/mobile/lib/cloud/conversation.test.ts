@@ -54,6 +54,48 @@ describe("cloud conversation projection", () => {
 		expect(other.turns[0].usageLimit).toBeUndefined();
 	});
 
+	// A turn the control plane holds at its agent's usage limit offers Resume
+	// and auto-resume at the reset; after an account move, Resume only.
+	it("offers a turn held at its agent's usage limit, with the queue behind it waiting", () => {
+		sequence = 0;
+		const events = [
+			event("chat.user_message", { turnId: "t1", text: "Review it" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			event("chat.turn_aborted", { turnId: "t1", error: "Usage limit exceeded", reason: "usage_limit", resetsAt: "2026-11-27T11:00:00Z" }),
+			event("chat.user_message", { turnId: "t2", text: "Then this" }),
+		];
+		const hold = { turnId: "t1", heldAt: "2026-11-27T07:00:05Z", resetsAt: "2026-11-27T11:00:00Z", autoResume: true };
+		const held = cloudConversationSnapshot(session({ agentUsageLimit: hold }), events);
+		expect(held.turns[0]).toMatchObject({ state: "failed", providerTurnId: "t1", usageLimit: { autoResume: true, resetsAt: "2026-11-27T11:00:00Z" } });
+		expect(held.turns[1].state).toBe("queued");
+		expect(held.controller.state).not.toBe("busy");
+		const moved = cloudConversationSnapshot(session({ agentUsageLimit: { ...hold, resetsAt: undefined, accountChanged: true } }), events);
+		expect(moved.turns[0].usageLimit).toEqual({ autoResume: false });
+	});
+
+	it("shows a page the control plane recorded only when it names a render of this session", () => {
+		sequence = 0;
+		const path = (org: string, id: string, render: string) => `/api/cloud/v1/orgs/${org}/sessions/${id}/renders/${render}`;
+		const row = (renderPath: string, renderId = "r1") => event("chat.activity", { turnId: "t1", activity: {
+			id: `render:${renderId}-${sequence + 1}`, kind: "system", status: "completed", summary: "Chart",
+			detail: { event: "render", render: { id: renderId, title: "Chart", height: 420, path: renderPath } },
+		} });
+		const snapshot = cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "t1", text: "Chart it" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			row(path("o", "s1", "r1")),
+			// The sandbox writes its own rows: none naming another page is loaded.
+			row(path("o", "s2", "r1")),
+			row(path("o2", "s1", "r1")),
+			row(path("o", "s1", "r2")),
+			row("/api/v1/sessions/s1/renders/r1"),
+		]);
+		expect(snapshot.items.filter((item) => item.kind === "activity")).toEqual([expect.objectContaining({
+			activityKind: "system", status: "completed", summary: "Chart", turnId: "t1",
+			detail: { event: "render", render: { id: "r1", title: "Chart", height: 420, path: path("o", "s1", "r1") } },
+		})]);
+	});
+
 	it("keeps a message queued until a worker takes it, as the control plane records", () => {
 		sequence = 0;
 		const sent = [event("chat.user_message", { turnId: "t1", text: "Go" })];
@@ -419,4 +461,16 @@ describe("queued messages", () => {
 		expect(queuedMessageActions({ ...input, canWrite: false })).toEqual({ steer: false, delete: false });
 		expect(queuedMessageActions({ ...input, shared: true })).toEqual({ steer: false, delete: false });
 	});
+});
+
+it("shows the Cloud model fallback as a system notice, with plan and general wording", () => {
+	const notice = (payload: Record<string, unknown>) => cloudConversationSnapshot(session({ harness: "agy" }), [event("session.model_unavailable", payload)]);
+	const plan = notice({ model: "Gemini 4 Neon", usedModel: "Gemini 4 Hydrogen", harness: "agy", reason: "plan" });
+	expect(plan.items).toEqual([expect.objectContaining({ kind: "activity", activityKind: "system", status: "completed",
+		summary: "Gemini 4 Neon isn't on your Google plan. Running Gemini 4 Hydrogen instead.", detail: { event: "session.model_unavailable" } })]);
+	for (const payload of [{ model: "Gemini 4 Neon", reason: "plan" }, { model: "Gemini 4 Neon", usedModel: "Gemini 4 Hydrogen" }]) {
+		expect(notice(payload).items[0]).toMatchObject({ summary: "Gemini 4 Neon isn't available to your AGY account in the cloud, so this session uses the default model." });
+	}
+	expect(notice({ model: " ", usedModel: "Gemini 4 Hydrogen", reason: "plan" }).items).toEqual([]);
+	expect(cloudConversationSnapshot(session(), []).items).toEqual([]);
 });

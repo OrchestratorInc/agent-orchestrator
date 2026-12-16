@@ -1047,6 +1047,58 @@ describe("SessionsBoard", () => {
 		expect(within(validating!).getByText("silent fixer")).toBeInTheDocument();
 	});
 
+	it.each([
+		["building", "building"],
+		["validating", "validating"],
+		// An older cloud's needs_review is no longer a lane: a pending review validates.
+		["needs_review", "validating"],
+		["ready", "ready"],
+		[undefined, "validating"],
+	] as const)("places a silent cloud session with lane %s in %s", (kanbanColumn, expectedColumn) => {
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				boardSession({
+					id: "cloud-no-signal-review",
+					title: "silent cloud reviewer",
+					status: "review_pending",
+					kanbanColumn,
+					displayStatus: "No signal",
+					cloud: { orgId: "org-mine" },
+				}),
+			])],
+			isError: false,
+		});
+
+		renderBoard("p1");
+		const card = screen.getByText("silent cloud reviewer").closest('[data-testid="board-session-card"]') as HTMLElement;
+		expect(within(card).getByText("No signal").parentElement).toHaveAttribute("data-kanban-column", expectedColumn);
+		expect(card.closest('[data-testid="board-column"]')).toHaveAttribute("data-column", expectedColumn);
+	});
+
+	it.each([
+		[undefined, "building"],
+		// ...and a silent one needs attention.
+		["needs_review", "needs_attention"],
+	] as const)("places a cloud no_signal status with lane %s in %s", (kanbanColumn, expectedColumn) => {
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				boardSession({
+					id: "cloud-legacy-no-signal",
+					title: "silent cloud worker",
+					status: "no_signal",
+					kanbanColumn,
+					cloud: { orgId: "org-mine" },
+				}),
+			])],
+			isError: false,
+		});
+
+		renderBoard("p1");
+		const card = screen.getByText("silent cloud worker").closest('[data-testid="board-session-card"]') as HTMLElement;
+		expect(within(card).getByText("No signal").parentElement).toHaveAttribute("data-kanban-column", expectedColumn);
+		expect(card.closest('[data-testid="board-column"]')).toHaveAttribute("data-column", expectedColumn);
+	});
+
 	it("keeps a PR-less exited session in Needs attention with an Exited badge", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [
