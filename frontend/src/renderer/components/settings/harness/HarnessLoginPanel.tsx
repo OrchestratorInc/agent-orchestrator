@@ -136,6 +136,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	// screen hands straight off to the terminal instead of asking.
 	const nativeAnswered = useRef(false);
 	const [stalled, setStalled] = useState(false);
+	const [stoppingOperation, setStoppingOperation] = useState<string>();
 	const promptedOperation = useRef<string | undefined>(undefined);
 	const [promptMissing, setPromptMissing] = useState<string | undefined>(undefined);
 	const verifyRef = useRef(onVerify);
@@ -163,7 +164,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	useEffect(() => { setDevice(selectedKey?.device ?? false); }, [selectedKey?.name, selectedKey?.device]);
 	const needsModel = providerKeyNeedsModel(agentId, selectedMethodId);
 	const running = operation?.status === "running";
-	const locked = busy || running || verifying;
+	const locked = busy || running || verifying || Boolean(stoppingOperation);
 	const updateOperation = (next: AgentLoginSnapshot | undefined) => {
 		operationRef.current = next;
 		setOperation(next);
@@ -444,35 +445,42 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		setPromptMissing(id);
 		updateOperation({ ...operationRef.current!, status: "failed", loginUrl: undefined, deviceCode: undefined, acceptsCode: false });
 	};
+	const stopForDeadline = async (id: string) => {
+		if (!stoppedByDeadline(id) || promptedOperation.current === id) {
+			if (mounted.current) setStoppingOperation((current) => current === id ? undefined : current);
+			return;
+		}
+		setStoppingOperation(id);
+		if (pending.current) {
+			setTimeout(() => void stopForDeadline(id), REMOTE_PROMPT_RETRY_MS);
+			return;
+		}
+		pending.current = true;
+		setBusy(true);
+		let stopped = false;
+		try {
+			await runAgentLoginTask(agentId, hostId, () => settleWithin(cancelAgentUILogin(agentId, id, hostId), REMOTE_CANCEL_TIMEOUT_MS, t("settings.harness.authFailed")));
+			stopped = true;
+		} catch (err) {
+			if (mounted.current) setError(err instanceof Error ? err.message : t("settings.harness.authFailed"));
+		} finally {
+			pending.current = false;
+			if (mounted.current) setBusy(false);
+		}
+		if (!stopped) {
+			setTimeout(() => void stopForDeadline(id), REMOTE_PROMPT_RETRY_MS);
+			return;
+		}
+		if (mounted.current) setStoppingOperation((current) => current === id ? undefined : current);
+		await reconcileDeadlineStop(id);
+	};
 	useEffect(() => {
 		if (!awaitingPrompt || !operation) return;
 		const id = operation.id;
-		let active = true;
-		let timer: ReturnType<typeof setTimeout>;
-		const retry = () => { if (active) timer = setTimeout(() => void expire(), REMOTE_PROMPT_RETRY_MS); };
-		const expire = async () => {
-			if (!active || operationRef.current?.id !== id || operationRef.current.status !== "running") return;
-			if (pending.current) return retry();
-			pending.current = true;
-			setBusy(true);
-			let stopped = false;
-			try {
-				await runAgentLoginTask(agentId, hostId, () => settleWithin(cancelAgentUILogin(agentId, id, hostId), REMOTE_CANCEL_TIMEOUT_MS, t("settings.harness.authFailed")));
-				stopped = true;
-			} catch (err) {
-				if (stoppedByDeadline(id) && operationRef.current?.status !== "running") stopped = true;
-				else {
-					if (mounted.current) setError(err instanceof Error ? err.message : t("settings.harness.authFailed"));
-					retry();
-				}
-			} finally {
-				pending.current = false;
-				if (mounted.current) setBusy(false);
-			}
-			if (stopped) await reconcileDeadlineStop(id);
-		};
-		timer = setTimeout(() => void expire(), REMOTE_PROMPT_MS);
-		return () => { active = false; clearTimeout(timer); };
+		const timer = setTimeout(() => {
+			if (operationRef.current?.id === id && operationRef.current.status === "running") void stopForDeadline(id);
+		}, REMOTE_PROMPT_MS);
+		return () => clearTimeout(timer);
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [awaitingPrompt, operation?.id]);
 	const toggleEndpoint = () => {

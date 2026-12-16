@@ -620,6 +620,33 @@ describe("HarnessLoginPanel", () => {
 		}
 	});
 
+	it("keeps retrying a deadline stop the daemon has not acknowledged, even once a poll saw it cancelled", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			const silent: AgentLoginSnapshot = { ...snapshot, loginUrl: undefined, deviceCode: undefined };
+			vi.mocked(startAgentUILogin).mockResolvedValue(silent);
+			vi.mocked(getAgentUILogin).mockResolvedValue(silent);
+			vi.mocked(cancelAgentUILogin).mockImplementationOnce(async () => {
+				vi.mocked(getAgentUILogin).mockResolvedValue({ ...silent, status: "cancelled" });
+				await new Promise((resolve) => setTimeout(resolve, 2_000));
+				throw new Error("Could not stop sign-in.");
+			});
+			const { user } = setup("remote-1");
+			await user.click(screen.getByRole("button", { name: "Device code" }));
+			await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
+			expect(await screen.findByRole("alert")).toHaveTextContent("Could not stop sign-in.");
+			expect(screen.getByRole("button", { name: "Device code" })).toBeDisabled();
+			expect(screen.queryByText("The sign-in did not show a code or link. Try again or use the terminal login.")).toBeNull();
+			await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+			expect(cancelAgentUILogin).toHaveBeenCalledTimes(2);
+			expect(await screen.findByText("The sign-in did not show a code or link. Try again or use the terminal login.")).toBeVisible();
+			expect(screen.getByRole("button", { name: "Device code" })).toBeEnabled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("keeps following a remote Claude sign-in after its code was submitted", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		try {
