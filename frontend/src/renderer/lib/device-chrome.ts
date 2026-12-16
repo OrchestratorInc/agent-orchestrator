@@ -5,6 +5,9 @@
 
 export type ChromeRect = { x: number; y: number; width: number; height: number };
 
+export const SLICE_PARTS = ["topLeft", "top", "topRight", "right", "bottomRight", "bottom", "bottomLeft", "left"] as const;
+export type SlicePart = (typeof SLICE_PARTS)[number];
+
 export type DeviceChrome = {
 	identifier: string;
 	frame: { width: number; height: number };
@@ -12,7 +15,8 @@ export type DeviceChrome = {
 	body: ChromeRect;
 	screen: ChromeRect;
 	screenCornerRadii: { topLeft: number; topRight: number; bottomRight: number; bottomLeft: number };
-	compositeImage: string;
+	/** The body as one image, or (iPads) as corners and edges to stretch between them. */
+	art: { image: string } | { slices: Record<SlicePart, string>; corner: { width: number; height: number } };
 	/** Side buttons, drawn behind the body unless onTop. */
 	buttons: { image: string; onTop: boolean; frame: ChromeRect }[];
 };
@@ -33,16 +37,28 @@ function rect(value: unknown): ChromeRect | undefined {
 	return x === undefined || y === undefined || !width || !height ? undefined : { x, y, width, height };
 }
 
+function bodyArt(c: Record<string, unknown> | undefined): DeviceChrome["art"] | undefined {
+	const image = name(c?.compositeImage);
+	if (image) return { image };
+	const slice = record(c?.slice);
+	const corner = record(c?.corner);
+	const width = size(corner?.width);
+	const height = size(corner?.height);
+	const slices: Partial<Record<SlicePart, string>> = {};
+	for (const part of SLICE_PARTS) slices[part] = name(slice?.[part]);
+	return width && height && SLICE_PARTS.every((part) => slices[part]) ? { slices: slices as Record<SlicePart, string>, corner: { width, height } } : undefined;
+}
+
 function chrome(value: unknown): DeviceChrome | undefined {
 	const c = record(value);
 	const frame = record(c?.frame);
 	const width = size(frame?.width);
 	const height = size(frame?.height);
 	const identifier = name(c?.identifier);
-	const compositeImage = name(c?.compositeImage);
 	const body = rect(c?.body);
 	const screen = rect(c?.screen);
-	if (!c || !width || !height || !identifier || !compositeImage || !body || !screen) return undefined;
+	const art = bodyArt(c);
+	if (!c || !width || !height || !identifier || !art || !body || !screen) return undefined;
 	const radii = record(c.screenCornerRadii);
 	const radius = (corner: string) => size(radii?.[corner]) ?? size(c.screenRadius) ?? 0;
 	const buttons = (Array.isArray(c.buttons) ? c.buttons : []).flatMap((value) => {
@@ -57,9 +73,41 @@ function chrome(value: unknown): DeviceChrome | undefined {
 		body,
 		screen,
 		screenCornerRadii: { topLeft: radius("topLeft"), topRight: radius("topRight"), bottomRight: radius("bottomRight"), bottomLeft: radius("bottomLeft") },
-		compositeImage,
+		art,
 		buttons,
 	};
+}
+
+/** How far an edge runs under the corners beside it, so no seam shows between them at any scale. */
+const SLICE_OVERLAP = 1;
+
+/**
+ * Where each image of a frame's body goes, in drawing order: the one image
+ * over the whole body, or the edges stretched between the corners, then the
+ * corners at their size over the edges' ends.
+ */
+export function bodyParts(chrome: DeviceChrome): { at: ChromeRect; image: string }[] {
+	const { art, body } = chrome;
+	if ("image" in art) return [{ at: body, image: art.image }];
+	const { width: cw, height: ch } = art.corner;
+	const o = SLICE_OVERLAP;
+	const midW = Math.max(0, body.width - 2 * cw) + 2 * o;
+	const midH = Math.max(0, body.height - 2 * ch) + 2 * o;
+	const left = body.x;
+	const right = body.x + body.width - cw;
+	const top = body.y;
+	const bottom = body.y + body.height - ch;
+	const at: Record<SlicePart, ChromeRect> = {
+		top: { x: left + cw - o, y: top, width: midW, height: ch },
+		right: { x: right, y: top + ch - o, width: cw, height: midH },
+		bottom: { x: left + cw - o, y: bottom, width: midW, height: ch },
+		left: { x: left, y: top + ch - o, width: cw, height: midH },
+		topLeft: { x: left, y: top, width: cw, height: ch },
+		topRight: { x: right, y: top, width: cw, height: ch },
+		bottomRight: { x: right, y: bottom, width: cw, height: ch },
+		bottomLeft: { x: left, y: bottom, width: cw, height: ch },
+	};
+	return (Object.keys(at) as SlicePart[]).map((part) => ({ at: at[part], image: art.slices[part] }));
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chromeForScreen, chromeFromCatalog, deviceChromeRoutes } from "./device-chrome";
+import { bodyParts, chromeForScreen, chromeFromCatalog, deviceChromeRoutes } from "./device-chrome";
 
 const cover = {
 	identifier: "phone15",
@@ -32,6 +32,18 @@ const catalog = {
 	],
 };
 
+// An iPad's frame, as Xcode keeps it: corners and edges, no single image.
+const ipad = {
+	identifier: "tablet5",
+	frame: { width: 936, height: 1311 },
+	body: { x: 0, y: 9, width: 926, height: 1302 },
+	screen: { x: 46, y: 55, width: 834, height: 1210 },
+	screenRadius: 30,
+	compositeImage: null,
+	slice: { topLeft: "iPadTL", top: "iPadTop", topRight: "iPadTR", right: "iPadRight", bottomRight: "iPadBR", bottom: "iPadBase", bottomLeft: "iPadBL", left: "iPadLeft" },
+	corner: { width: 96, height: 96 },
+};
+
 describe("device chrome", () => {
 	it("reads a simulator's frames from the hub's catalog, its own display first", () => {
 		const chromes = chromeFromCatalog(catalog, "DUO");
@@ -43,11 +55,32 @@ describe("device chrome", () => {
 		expect(chromes?.[1].buttons).toHaveLength(2);
 	});
 
+	it("builds an iPad's body from its corners and stretched edges", () => {
+		const [chrome] = chromeFromCatalog({ devices: [{ device: "IPAD", chrome: ipad }] }, "IPAD")!;
+		// The edges first, each running 1 point under its corners, then the corners over them.
+		expect(bodyParts(chrome)).toEqual([
+			{ image: "iPadTop", at: { x: 95, y: 9, width: 736, height: 96 } },
+			{ image: "iPadRight", at: { x: 830, y: 104, width: 96, height: 1112 } },
+			{ image: "iPadBase", at: { x: 95, y: 1215, width: 736, height: 96 } },
+			{ image: "iPadLeft", at: { x: 0, y: 104, width: 96, height: 1112 } },
+			{ image: "iPadTL", at: { x: 0, y: 9, width: 96, height: 96 } },
+			{ image: "iPadTR", at: { x: 830, y: 9, width: 96, height: 96 } },
+			{ image: "iPadBR", at: { x: 830, y: 1215, width: 96, height: 96 } },
+			{ image: "iPadBL", at: { x: 0, y: 1215, width: 96, height: 96 } },
+		]);
+		// A phone's body stays one image.
+		expect(bodyParts(chromeFromCatalog(catalog, "DUO")![0])).toEqual([{ at: cover.body, image: "PhoneComposite" }]);
+	});
+
 	it("has none for a device the catalog does not frame", () => {
 		expect(chromeFromCatalog(catalog, "BARE")).toBeUndefined();
 		expect(chromeFromCatalog(catalog, "MISSING")).toBeUndefined();
 		expect(chromeFromCatalog({ devices: [{ device: "X", chrome: { ...cover, compositeImage: "../etc/passwd" } }] }, "X")).toBeUndefined();
 		expect(chromeFromCatalog("<html>", "X")).toBeUndefined();
+		// Corners and edges only count when every one is there and safely named.
+		expect(chromeFromCatalog({ devices: [{ device: "X", chrome: { ...ipad, slice: { ...ipad.slice, left: undefined } } }] }, "X")).toBeUndefined();
+		expect(chromeFromCatalog({ devices: [{ device: "X", chrome: { ...ipad, slice: { ...ipad.slice, top: "../x" } } }] }, "X")).toBeUndefined();
+		expect(chromeFromCatalog({ devices: [{ device: "X", chrome: { ...ipad, corner: null } }] }, "X")).toBeUndefined();
 	});
 
 	it("wears the frame of the display the stream shows, and none for a shape no display has", () => {

@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
-import type { ChromeRect, DeviceChrome } from "../lib/device-chrome";
+import { bodyParts, type ChromeRect, type DeviceChrome } from "../lib/device-chrome";
 import { cn } from "../lib/utils";
 
 export type DeviceFrameKind = "iphone" | "ipad" | "android-phone" | "android-tablet";
@@ -256,7 +256,7 @@ function AppleFrame({
 }) {
 	const { frame, screen, screenCornerRadii: radii } = chrome;
 	const corner = (radius: number) => `${(radius / screen.width) * 100}% ${(radius / screen.height) * 100}%`;
-	const art = (at: ChromeRect, name: string, key?: number) => (
+	const art = (at: ChromeRect, name: string, key?: string) => (
 		<ChromePart at={at} frame={frame} key={key}>
 			{/* Asked for with the app's origin: the daemon refuses a cross-site request without one. */}
 			<img alt="" aria-hidden="true" className="block size-full select-none" crossOrigin="anonymous" draggable={false} onError={onBroken} src={image(chrome.identifier, name)} />
@@ -280,12 +280,12 @@ function AppleFrame({
 				} as CSSProperties
 			}
 		>
-			{chrome.buttons.map((b, index) => (b.onTop ? null : art(b.frame, b.image, index)))}
-			{art(chrome.body, chrome.compositeImage)}
+			{chrome.buttons.map((b, index) => (b.onTop ? null : art(b.frame, b.image, `button-${index}`)))}
+			{bodyParts(chrome).map((part, index) => art(part.at, part.image, `body-${index}`))}
 			<ChromePart at={screen} className="overflow-hidden rounded-tl-(--chrome-tl) rounded-tr-(--chrome-tr) rounded-br-(--chrome-br) rounded-bl-(--chrome-bl) bg-black" frame={frame}>
 				{children}
 			</ChromePart>
-			{chrome.buttons.map((b, index) => (b.onTop ? art(b.frame, b.image, index) : null))}
+			{chrome.buttons.map((b, index) => (b.onTop ? art(b.frame, b.image, `button-${index}`) : null))}
 		</div>
 	);
 }
