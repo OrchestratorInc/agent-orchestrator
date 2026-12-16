@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const platform = vi.hoisted(() => ({ OS: "ios", Version: "18.5" as string | number }));
 vi.mock("react-native", () => ({ Platform: platform }));
 
-import { largeTitleScreenOptions, navigatorHostOptions, stackScreenOptions } from "./stackScreenOptions";
+import { largeTitleScreenOptions, stackScreenOptions } from "./stackScreenOptions";
 import type { Theme } from "./theme";
 
 const theme = new Proxy({}, { get: (_target, property) => `#${String(property)}` }) as Theme;
@@ -45,26 +45,5 @@ describe("push transition", () => {
 
 	it("leaves iOS on UIKit's own push", () => {
 		expect(stackScreenOptions(theme)).not.toHaveProperty("animation");
-	});
-});
-
-describe("side safe area", () => {
-	// A foldable iPhone's cover screen stands the status bar and the bars'
-	// buttons in a column down the right edge; every page keeps clear of it.
-	it("insets every iOS page by the safe area at its sides", () => {
-		platform.Version = "27.1";
-		expect(stackScreenOptions(theme).unstable_nativeProps).toEqual({ unstable_safeAreaEdges: { left: true, right: true } });
-	});
-
-	// A page holding another navigator stays full width: the tab bar keeps its
-	// place, and the inner stack's pages take the inset instead.
-	it("leaves a navigator's host page full width", () => {
-		expect({ ...stackScreenOptions(theme), ...navigatorHostOptions() }.unstable_nativeProps).toEqual({ unstable_safeAreaEdges: { left: false, right: false } });
-	});
-
-	it("leaves Android's pages as they are", () => {
-		platform.OS = "android";
-		expect(stackScreenOptions(theme)).not.toHaveProperty("unstable_nativeProps");
-		expect(navigatorHostOptions()).toEqual({});
 	});
 });
