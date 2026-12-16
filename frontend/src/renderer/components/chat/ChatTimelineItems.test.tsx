@@ -95,7 +95,7 @@ function drain(from = 0, limitMs = 5000) {
 describe("SteerMessage in a bubbles chat", () => {
 	const steer = (createdAt: string) => ({
 		kind: "activity" as const, id: "steer-1", turnId: "t", sequence: 2, revision: 0,
-		activityKind: "system" as const, status: "completed" as const, summary: "go left", detail: { event: "steer", text: "go left" }, createdAt,
+		activityKind: "system" as const, status: "completed" as const, summary: "go left", detail: { event: "steer" as const, text: "go left" }, createdAt,
 	});
 
 	it("shows no Steered mark: one just sent gets Delivered, one from history gets nothing", () => {
