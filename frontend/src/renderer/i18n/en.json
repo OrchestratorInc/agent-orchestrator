@@ -174,7 +174,7 @@
 	"chat.connectors.noCalls": "No calls yet",
 	"chat.connectors.loaded": "Loaded",
 	"chat.connectors.starting": "Starting",
-	"chat.connectors.servers": "MCP servers",
+	"chat.connectors.integrations": "Integrations",
 	"chat.connectors.connectedCount": "{{count}} connected",
 	"chat.connectors.commandNotFound": "Command not found",
 	"chat.connectors.failed": "Failed",

@@ -191,7 +191,7 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 					>
 						<span className="flex min-w-0 items-center gap-2">
 							<Plug aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />
-							<span className="truncate font-medium">{t("chat.connectors.servers")}</span>
+							<span className="truncate font-medium">{t("chat.connectors.integrations")}</span>
 							{sidebarAttention ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-caution" /> : null}
 						</span>
 						{connected.length > 0 ? (
