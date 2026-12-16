@@ -8,19 +8,21 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
 import { backOr } from "../backNavigation";
+import { CloudChatScope } from "../chat/cloudRenderSource";
 import { ChatComposer, CHIP_PERSON_SIZE } from "../chat/ChatComposer";
 import { sessionLink } from "../chat/automationMessages";
 import { ChatLinkProvider } from "../chat/ChatMarkdown";
 import { SwitchModelSourceContext, type SwitchModelSource } from "../chat/ProviderSwitchMarker";
 import { ChatTimeline, type TimelineStartup } from "../chat/ChatTimeline";
+import { TurnRecoveryContext, type TurnRecovery } from "../chat/UsageLimitNotice";
+import { usageLimitedTurn } from "../chat/usageLimit";
 import { composerOpening } from "../chat/composerOpening";
 import { useFlag } from "../chat/flag";
 import { useComposerPadding } from "../chat/useComposerPadding";
 import { chatSheetRoute } from "../chat/chatSheetRegistry";
 import type { ConversationMenuAction, ConversationMenuGroup } from "../chat/conversationMenuModel";
 import { ConversationTitle } from "../chat/ConversationTitle";
-import { KeyboardFollower } from "../chat/KeyboardFollower";
-import { KeyboardMotionScope } from "../chat/keyboardMotion";
+import { FloatingComposerLayout } from "../chat/FloatingComposerLayout";
 import { MessageFileSourceContext } from "../chat/messageFiles";
 import { requestDockModel } from "../chat/requestDockModel";
 import { SessionStartupStatus } from "../chat/SessionStartup";
@@ -61,7 +63,7 @@ import { pendingSwitchFor, requestedSwitchModel, type PendingAgentSwitch } from 
 import { cloudAgentLabel } from "./agents";
 import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, withRunningAgentSwitch } from "./agentSwitch";
 import { useCloudAgentSwitchMenu } from "./useCloudAgentSwitchMenu";
-import { agentModelCatalog } from "./modelCatalog";
+import { agentModelCatalog, cloudCatalogModels } from "./modelCatalog";
 import { cloudModelCatalog } from "./spawnSource";
 import { cloudAttachmentUri, cloudUploadDeps } from "./attachmentFiles";
 import { composerUploadSources, sessionAttachmentLimit, MAX_CLOUD_ATTACHMENTS, uploadCloudSource } from "./attachments";
@@ -77,6 +79,7 @@ import { cloudSessionNotice } from "../../../shared/cloud/session-lifecycle";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { cloudChatStageTitle, cloudLifecycleStage } from "./lifecycle";
 import { CLOUD_HOST_ID, cloudSessionRow } from "./mapping";
+import { queuedMessageActions } from "./queuedMessages";
 import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups, SHARE_FEATURE } from "./sessionMenu";
 import { useCloudStartup } from "./startup";
 import { cloudTurnLifecycle } from "./turnLifecycle";
@@ -88,6 +91,7 @@ import { readSessionPeople, useSessionPeople } from "./peopleStore";
 import { listedWriterPlaceholder, sessionPeopleFromLive, sessionPeopleFromParticipants, sessionPeopleLabel } from "./sessionPeople";
 import { useCloudPRSummaries } from "./useCloudPRSummaries";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
+import { isAbortError } from "../request";
 
 /** A Terminal UI session shows its agent's terminal or its conversation; the sandbox shell is its own page. */
 type SessionView = "chat" | "agent";
@@ -293,6 +297,20 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		await Promise.all([refreshConversation(), refreshSessions()]);
 	}, [refreshConversation, refreshSessions]);
 	const interfaceSwitch = useInterfaceTransitionWith(interfaceBackend, sessionId, readSwitchedSession);
+	// The turn its agent's own usage limit holds: Resume runs it now, auto-resume at the reset.
+	const heldLimit = Boolean(session?.agentUsageLimit) && !readOnly && !terminated;
+	const turnRecovery = useMemo<TurnRecovery | null>(() => heldLimit && orgId && snapshot ? {
+		limitedTurnId: usageLimitedTurn(snapshot)?.id,
+		resume: async (turnId) => {
+			await client.resumeAgentUsageLimit(orgId, sessionId, turnId);
+			await readSwitchedSession();
+		},
+		setAutoResume: async (turnId, enabled) => {
+			await client.setAgentUsageLimitAutoResume(orgId, sessionId, turnId, enabled);
+			await readSwitchedSession();
+		},
+		accountLabel: () => undefined,
+	} : null, [client, heldLimit, orgId, readSwitchedSession, sessionId, snapshot]);
 	const switchTarget = tui ? "tui" as const : "chat" as const;
 	const switchTo = tui ? "chat" as const : "tui" as const;
 	// The same route switches the session's agent (a transition naming a
@@ -413,7 +431,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	);
 	const startAgentSwitch = useCallback(async (pick: PendingAgentSwitch) => {
 		try {
-			await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, model: requestedSwitchModel(pick.model) });
+			const model = requestedSwitchModel(pick.model);
+			const catalog = model && orgId ? await agentModelCatalog(client, orgId, pick.harness).catch(() => undefined) : undefined;
+			const unavailable = catalog && cloudCatalogModels(catalog).find((item) => item.id === model)?.unavailableReason;
+			if (unavailable) throw new Error(unavailable);
+			await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, model });
 			setSwitchedTo(pick.harness);
 		} catch (error) {
 			// Nothing was sent: the composer keeps the draft and says why.
@@ -421,7 +443,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		} finally {
 			setChosenSwitch(undefined);
 		}
-	}, [interfaceSwitch]);
+	}, [client, interfaceSwitch, orgId]);
 	// A finished switch reads the session again: its agent, and that agent's models.
 	const runningSwitchId = agentSwitchRunning?.id;
 	const watchedSwitch = useRef<string | undefined>(undefined);
@@ -470,6 +492,27 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		leaseRef.current.sent();
 		return `${Date.now()}`;
 	}, [agentSwitchRunning, attachmentLimit, client, orgId, pendingSwitch, sendMessage, sessionId, startAgentSwitch, switchedTo]);
+	const queuedActions = queuedMessageActions({ shared: isShared, orgId, activeOrg: org, organizations: cloud.me?.organizations, canWrite: !readOnly && !terminated });
+	const { promoteQueuedTurn: steerQueued, cancelQueuedTurn: deleteQueued } = conversation;
+	const promoteQueuedTurn = useCallback(async (turnId: string) => {
+		try {
+			await steerQueued(turnId, leaseGrant(leaseRef.current));
+			leaseRef.current.sent();
+		} catch (error) {
+			// A wait the chat's closing ended is no failure.
+			if (!isAbortError(error)) Alert.alert("Couldn't steer the message", cloudErrorMessage(error));
+			throw error;
+		}
+	}, [steerQueued]);
+	const cancelQueuedTurn = useCallback(async (turnId: string) => {
+		try {
+			await deleteQueued(turnId);
+		} catch (error) {
+			// A wait the chat's closing ended is no failure.
+			if (!isAbortError(error)) Alert.alert("Couldn't delete the message", cloudErrorMessage(error));
+			throw error;
+		}
+	}, [deleteQueued]);
 	const steer = useCallback(async (text: string) => {
 		// A picked agent takes the next message, so it starts the switch as a send does.
 		if (pendingSwitch) return send(text);
@@ -915,10 +958,13 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// One keyboard handler for the composer, its follower and the conversation
 	// (see KeyboardMotionScope).
 	return (
-		<KeyboardMotionScope>
-		<View style={styles.screen}>
-			{/* Not padded for the keyboard: the timeline makes its own room, as a local chat's does. */}
-			<View style={[styles.screen, chatKeyboard.floatingRootStyle]}>
+		// Not padded for the keyboard: the timeline makes its own room, and the
+		// composer floats and rides the keys, as a local chat's do (FloatingComposerLayout).
+		<FloatingComposerLayout
+			keyboard={chatKeyboard}
+			style={styles.screen}
+			onComposerLayout={measureComposer}
+			content={<>
 				{headerItems}
 				{CLEAR_HEADER ? null : banners}
 				<View style={styles.conversation}>
@@ -926,9 +972,12 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					<ChatLinkProvider onLinkOpen={openLink} sessionName={nameOfSession}>
 					<SwitchModelSourceContext.Provider value={switchModels}>
 						<MessageFileSourceContext.Provider value={fileSource}>
+							<TurnRecoveryContext.Provider value={turnRecovery}>
+							<CloudChatScope value>
 							<ChatTimeline
 								snapshot={shownSnapshot ?? snapshot}
 								loadingOlder={conversation.loadingOlder}
+								olderError={conversation.olderError}
 								onLoadOlder={conversation.loadOlder}
 								approvalPending={deciding}
 								inputPending={false}
@@ -948,6 +997,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 								composerDeficit={composerDeficit}
 								jumpHidden={composerOpen}
 							/>
+							</CloudChatScope>
+							</TurnRecoveryContext.Provider>
 						</MessageFileSourceContext.Provider>
 					</SwitchModelSourceContext.Provider>
 					</ChatLinkProvider>
@@ -961,9 +1012,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 						</View>
 					) : null}
 				</View>
-			</View>
-			{/* The composer floats over the conversation and rides the keyboard, as a local chat's does. */}
-			<KeyboardFollower lift={chatKeyboard.composerLift} style={styles.floatingComposer} onLayout={measureComposer}>
+			</>}
+			composer={
 				<ChatComposer
 					key={session.id}
 					onExpandedChange={composerOpen.set}
@@ -971,6 +1021,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					// Keys the unsent draft and attachments, as a machine's does, so a
 					// cloud chat keeps what was typed across leaving it.
 					machine={CLOUD_HOST_ID}
+					// Desktop offers Ultracode on a machine's own chats only.
+					cloud
 					config={null}
 					snapshot={shownSnapshot ?? snapshot}
 					// The starting session's brief, else the message the worker takes
@@ -1012,8 +1064,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					onSteer={steer}
 					// Steer acts on a turn a worker took; a waiting message has none to steer.
 					steerUnavailable={!turnLifecycle?.runningTurnId}
-					// Cloud can't steer with or delete a queued message, so the
-					// queue beside the composer offers neither.
+					onPromoteQueuedTurn={queuedActions.steer ? promoteQueuedTurn : undefined}
+					onCancelQueuedTurn={queuedActions.delete ? cancelQueuedTurn : undefined}
 					// Only a turn a worker took can be stopped: cancelling a queued one
 					// would withdraw the message, so a waiting message offers no Stop.
 					onInterrupt={turnLifecycle?.runningTurnId && !readOnly ? () => void conversation.stop().catch((error: unknown) => Alert.alert("Couldn't stop the turn", cloudErrorMessage(error))) : undefined}
@@ -1034,10 +1086,9 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					onOpenPullRequest={(pr) => openPage(reviewRouteForPR(session.id, pr, CLOUD_HOST_ID))}
 					pullRequestListRequest={pullRequestList.request}
 				/>
-			</KeyboardFollower>
-			{switchCard}
-		</View>
-		</KeyboardMotionScope>
+			}
+			overlay={switchCard}
+		/>
 	);
 }
 
@@ -1058,7 +1109,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	screen: { flex: 1, backgroundColor: t.bgBase },
 	center: { flex: 1, justifyContent: "center", backgroundColor: t.bgBase },
 	conversation: { flex: 1 },
-	floatingComposer: { position: "absolute", left: 0, right: 0, bottom: 0 },
 	floatingBanners: { position: "absolute", left: 0, right: 0, backgroundColor: t.bgBase },
 	headerFrost: { position: "absolute", top: 0, left: 0, right: 0 },
 	// Where the timeline will draw the checklist, so the handoff to it does not move it.

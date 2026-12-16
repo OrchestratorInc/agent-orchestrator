@@ -315,7 +315,7 @@ describe("jump to latest", () => {
 	// followed. It must not count against coming to rest at the end, and a
 	// follow that resumes catches up on it.
 	it("keeps the release's verdict through Android's still momentum and catches up when the follow resumes", () => {
-		expect(source).toContain("onScrollBeginDrag={() => { dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
+		expect(source).toContain("onScrollBeginDrag={() => { olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
 		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
 		// Only momentum after the person's drag is theirs: Android's for the list's
 		// own send scroll stopped the follow and offered the jump unasked.
@@ -620,7 +620,7 @@ describe("following the newest message", () => {
 	});
 
 	it("stops following on the person's own drag and resumes only at rest at the end", () => {
-		expect(source).toContain("onScrollBeginDrag={() => { dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
+		expect(source).toContain("onScrollBeginDrag={() => { olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
 		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
 		expect(source).toContain("onMomentumScrollEnd={settle}");
 		expect(source).toContain("if (!dragging.current && resting) setFollowsTail(true);");
@@ -681,7 +681,7 @@ describe("keyboard frames on Android", () => {
 	});
 
 	it("keeps the keyboard from Compose hosts that ignore it", () => {
-		const patch = read("../../patches/@expo+ui+57.0.26.patch");
+		const patch = read("../../patches/@expo+ui+58.1.2.patch");
 		expect(patch).toContain("+    if (previous != null && previous != insets && sameButKeyboard(previous, insets)) {");
 		expect(patch).toContain("+    return super.dispatchApplyWindowInsets(withoutKeyboard(insets))");
 		expect(patch).toContain("+    if (heldInsetsAnimations.remove(animation)) return");
@@ -707,5 +707,16 @@ describe("conversation list row motion", () => {
 		const motion = readFileSync(new URL("./TurnFoldMotion.tsx", import.meta.url), "utf8");
 		expect(motion).toContain("entering={FadeIn.duration(CROSSFADE_MS)}");
 		expect(motion).not.toContain("exiting=");
+	});
+});
+
+describe("rendered pages", () => {
+	// A cloud session's chat frames its control plane's pages; a machine's chat never does.
+	it("reads a cloud render route only inside a cloud session's chat", () => {
+		expect(source).toContain("const cloudChat = useCloudChat();");
+		expect(source).toContain('readRenderRef(item.detail, cloudChat ? "cloud" : "machine")');
+		for (const screen of ["../cloud/CloudSessionScreen.tsx", "../cloud/CloudReviewerScreen.tsx"]) {
+			expect(readFileSync(new URL(screen, import.meta.url), "utf8"), screen).toMatch(/<CloudChatScope value>\s*<ChatTimeline/);
+		}
 	});
 });

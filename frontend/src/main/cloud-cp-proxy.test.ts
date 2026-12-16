@@ -233,7 +233,7 @@ describe("cloud control-plane requests while unreachable", () => {
 	});
 });
 
-// The free first hour's public read works signed out, and never carries the token.
+// The public reads (the free first hour, the plans) work signed out, and never carry the token.
 describe("public control-plane reads", () => {
 	const publicRead = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/public/free-cloud", method: "GET" };
 	const answer = () => new Response(JSON.stringify({ enabled: true, minutesTotal: 60 }), { status: 200, headers: { "content-type": "application/json" } });
@@ -246,6 +246,15 @@ describe("public control-plane reads", () => {
 		expect(response.status).toBe(200);
 		expect(JSON.parse(response.body)).toEqual({ enabled: true, minutesTotal: 60 });
 		expect(fetchImpl).toHaveBeenCalledWith("https://cp.example.com/api/cloud/v1/public/free-cloud", expect.anything());
+		expect(new Headers((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].headers).get("authorization")).toBeNull();
+		expect(tokenMock).not.toHaveBeenCalled();
+	});
+
+	it("reads the public plans signed out, without a token", async () => {
+		tokenMock.mockResolvedValue(null);
+		const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ enabled: true, plans: [] }), { status: 200, headers: { "content-type": "application/json" } }));
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
+		expect((await proxy.request({ ...publicRead, path: "/api/cloud/v1/public/plans" })).status).toBe(200);
 		expect(new Headers((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].headers).get("authorization")).toBeNull();
 		expect(tokenMock).not.toHaveBeenCalled();
 	});

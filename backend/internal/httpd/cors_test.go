@@ -259,9 +259,9 @@ func TestComputerUseOriginBoundaryBlocksPreviewAndAllowsRenderers(t *testing.T) 
 			wantStatus: http.StatusForbidden,
 		},
 		{
-			name:       "preview cannot choose where computer use runs",
+			name:       "preview cannot let another computer use this one",
 			method:     http.MethodPut,
-			path:       "/api/v1/computer-use/remote/target",
+			path:       "/api/v1/computer-use/remote/devices/dev-1",
 			origin:     preview,
 			wantStatus: http.StatusForbidden,
 		},

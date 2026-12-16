@@ -1,5 +1,5 @@
 import { createContext } from "react";
-import type { View } from "react-native";
+import type { ViewInstance } from "react-native";
 
 /**
  * Brings a focused request-form field into view above the keyboard and the
@@ -8,7 +8,7 @@ import type { View } from "react-native";
  * nudging the conversation), so a field asks for itself when it takes focus.
  * `field` is the whole field (label, hint and input), `input` the input alone.
  */
-export const RevealFocusedField = createContext<((field: View | null, input?: View | null) => void) | undefined>(undefined);
+export const RevealFocusedField = createContext<((field: ViewInstance | null, input?: ViewInstance | null) => void) | undefined>(undefined);
 
 /** Window-coordinate spans, in points. */
 export type FieldRevealSpans = {

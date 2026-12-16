@@ -6,6 +6,7 @@ import { accessibilityAddTraits, disabled as disabledModifier, font, foregroundS
 import { type ReactElement, type ReactNode } from "react";
 import { FlatList, Platform, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { AppSymbol } from "./AppSymbol";
+import { keyboardClearance } from "./keyboardClearance";
 import { refreshControlColors } from "./refreshControlColors";
 import { secondaryForeground } from "./swiftUIStyles";
 import type { Theme } from "./theme";
@@ -67,7 +68,7 @@ export function NativePickerList({ header, options, selected, onSelect, refreshi
 			<View style={styles.screen}>
 				<View style={styles.header}>{header}</View>
 				<Host style={styles.form} colorScheme={scheme}>
-					<FieldGroup modifiers={[scrollContentBackground("hidden"), refreshable(onRefresh)]}>
+					<FieldGroup modifiers={[scrollContentBackground("hidden"), refreshable(onRefresh), keyboardClearance()]}>
 						{options.length === 0 ? (
 							<FieldGroup.Section>
 								{empty ? <SwiftUIText modifiers={[secondaryForeground]}>{empty}</SwiftUIText> : null}
@@ -98,8 +99,8 @@ export function NativePickerList({ header, options, selected, onSelect, refreshi
 			contentContainerStyle={styles.content}
 			refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} {...refreshControlColors(t)} />}
 			ListHeaderComponent={<View style={styles.header}>{header}</View>}
-			ListEmptyComponent={empty ? <Text style={styles.empty}>{empty}</Text> : null}
-			ListFooterComponent={footer ? <View style={styles.footer}>{footer}</View> : null}
+			ListEmptyComponent={empty ? <Text style={styles.empty}>{empty}</Text> : undefined}
+			ListFooterComponent={footer ? <View style={styles.footer}>{footer}</View> : undefined}
 			renderItem={({ item, index }) => {
 				const row = (
 					<Host matchContents={{ vertical: true }} style={styles.row} colorScheme={scheme}>

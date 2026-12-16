@@ -362,6 +362,7 @@ func validateBrowserBatchStep(step []string, checkTree bool) error {
 		return nil
 	}
 	tree := newBrowserCommand(&commandContext{})
+	tree.PersistentFlags().Bool("json", false, "")
 	target, rest, err := tree.Find(step)
 	if err != nil {
 		return err

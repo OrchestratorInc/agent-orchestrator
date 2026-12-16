@@ -28,6 +28,7 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
+import { Pressable } from "./ui/pressable";
 
 type PRMergeMethod = "squash" | "merge" | "rebase";
 type PRStateAction = "close" | "reopen" | "ready" | "draft";
@@ -228,13 +229,12 @@ export function usePRMerge(pr: SessionPRSummary, sessionId: string, hostId?: str
 
 /**
  * Whether the signed-in account may merge the PR past its branch's rules, as
- * an admin merge does. Asked once per PR and kept for ten minutes; it reads as
- * false until it answers, and when it can't.
+ * an admin merge does. Cache each head, review and check state for ten minutes.
  */
-export function usePRMergeAccess(pr: SessionPRSummary, hostId: string | undefined, enabled: boolean): boolean {
+export function usePRMergeAccess(pr: SessionPRSummary, hostId: string | undefined, enabled: boolean) {
 	const asked = enabled && Boolean(pr.url);
 	const access = useQuery({
-		queryKey: ["pr-merge-access", hostId ?? "", pr.url],
+		queryKey: ["pr-merge-access", hostId ?? "", pr.url, pr.headSha, pr.review?.decision, pr.ci?.state],
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/prs/{id}/merge-access", {
 				params: { path: { id: String(pr.number) }, query: { prUrl: pr.url } },
@@ -248,7 +248,10 @@ export function usePRMergeAccess(pr: SessionPRSummary, hostId: string | undefine
 	});
 	// A cached answer from when the question applied says nothing now: a PR that
 	// has since hit a conflict, or can merge normally, never offers bypass.
-	return asked && access.data?.canMergeAsAdmin === true;
+	return {
+		canBypass: asked && access.isSuccess && access.data?.canMergeAsAdmin === true,
+		loading: asked && access.isFetching,
+	};
 }
 
 /** Removes a PR from its base branch's merge queue. */
@@ -561,9 +564,9 @@ export function PRStateMenu({ hostId, pr, sessionId }: { hostId?: string; pr: Se
 		<>
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
-					<button
+					<Pressable
 						aria-label={t("pr.tab.state.menu", { number: pr.number, state: label })}
-						className={cn(pill, "transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-60")}
+						className={cn("text-center", pill, "transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-60")}
 						data-testid="pr-state"
 						disabled={change.isPending}
 						type="button"
@@ -571,7 +574,7 @@ export function PRStateMenu({ hostId, pr, sessionId }: { hostId?: string; pr: Se
 						{change.isPending ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /> : <Icon aria-hidden="true" className="size-icon-sm" />}
 						{label}
 						<ChevronDown aria-hidden="true" className="size-icon-xs" />
-					</button>
+					</Pressable>
 				</DropdownMenuTrigger>
 				<DropdownMenuContent align="start" className="min-w-44">
 					{actions.map(({ key, label: actionLabel, icon: ActionIcon, destructive }) => (

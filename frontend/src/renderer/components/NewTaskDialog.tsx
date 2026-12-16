@@ -5,6 +5,7 @@ import { useUiStore } from "../stores/ui-store";
 import { useTranslation } from "react-i18next";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
+import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { labelForHost } from "../lib/host-clients";
 import { ProjectIcon } from "./ProjectIcon";
 import { TaskComposer } from "./TaskComposer";
@@ -22,6 +23,7 @@ type NewTaskDialogProps = {
 
 export function NewTaskDialog({ open, projectId, hostId, onProjectChange, onCreated, onOpenChange }: NewTaskDialogProps) {
 	const { t } = useTranslation();
+	const orchestrators = useOrchestratorMode() === "v2";
 	// Settings opens as a page in the center pane; step aside so it is not hidden behind this modal.
 	const settingsOpen = useUiStore((state) => state.settingsModal?.scope === "global");
 	const localWorkspaces = useWorkspaceQuery({ subscribed: open }).data ?? [];
@@ -45,7 +47,7 @@ export function NewTaskDialog({ open, projectId, hostId, onProjectChange, onCrea
 				<DialogTitle className="settings-dialog-title flex flex-wrap items-center gap-x-1.5 ps-3 pe-12 pt-3">
 					<SettingsOptionMenu
 						triggerVariant="ghost"
-						aria-label={t("newTask.project")}
+						aria-label={t(orchestrators ? "newTask.orchestrator" : "newTask.project")}
 						value={selectedProjectId}
 						options={projectOptions}
 						onChange={(value) => onProjectChange?.(value)}

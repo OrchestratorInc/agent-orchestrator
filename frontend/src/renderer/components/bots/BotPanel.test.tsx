@@ -15,7 +15,11 @@ vi.mock("../../hooks/useBots", async (importOriginal) => ({
 		isError: sessionsState.isError,
 		errorUpdateCount: sessionsState.isError || sessionsState.retrying ? 1 : 0,
 	}),
-	checkBotRepo: checkRepo,
+	useBots: () => ({ data: [] }),
+}));
+vi.mock("../../hooks/useRepoSetup", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../hooks/useRepoSetup")>()),
+	checkRepo,
 }));
 vi.mock("./BotSessionList", () => ({ BotSessionList: () => <p>sessions</p> }));
 vi.mock("./BotRepoAdder", () => ({
@@ -24,8 +28,10 @@ vi.mock("./BotRepoAdder", () => ({
 
 import { TooltipProvider } from "../ui/tooltip";
 import { BotPanel } from "./BotPanel";
+import { BotOpsProvider, StandaloneBotOpsProvider, useStandaloneBotOps } from "./bot-ops";
 
-const render = (ui: ReactElement) => renderRaw(<TooltipProvider>{ui}</TooltipProvider>);
+// A standalone bot's panel, changing it through the bots API (mocked above).
+const render = (ui: ReactElement<{ bot: Bot }>) => renderRaw(<TooltipProvider><StandaloneBotOpsProvider bot={ui.props.bot}>{ui}</StandaloneBotOpsProvider></TooltipProvider>);
 
 const bot: Bot = {
 	id: "b1",
@@ -45,6 +51,18 @@ describe("BotPanel", () => {
 		update.mockReset();
 		replace.mockReset().mockResolvedValue(undefined);
 		checkRepo.mockReset().mockImplementation(async (path: string) => ({ path, name: path.split("/").pop(), ready: true }));
+	});
+
+	it("shows no Objective for a project's orchestrator, though it has one to edit", () => {
+		const setObjective = vi.fn();
+		function OrchestratorOps({ children }: { children: ReactElement }) {
+			const ops = useStandaloneBotOps(bot);
+			return <BotOpsProvider ops={{ ...ops, setObjective }}>{children}</BotOpsProvider>;
+		}
+		renderRaw(<TooltipProvider><OrchestratorOps><BotPanel bot={{ ...bot, objective: "Ship it", orchestrator: true }} /></OrchestratorOps></TooltipProvider>);
+		expect(screen.queryByText("Objective")).toBeNull();
+		expect(screen.queryByRole("textbox", { name: "Objective" })).toBeNull();
+		expect(document.getElementById("bot-panel-objective")).toBeNull();
 	});
 
 	it("renames the bot when the name field is left", async () => {
@@ -104,7 +122,7 @@ describe("BotPanel", () => {
 	});
 
 	it("has no role to choose or edit: every bot is an orchestrator", () => {
-		render(<BotPanel bot={{ ...bot, settings: { version: 1, role: "orchestrator" } }} />);
+		render(<BotPanel bot={{ ...bot, settings: { version: 1, role: "orchestrator" } } as Bot} />);
 		expect(screen.queryByRole("region", { name: "Role" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /Choose a role|Edit/ })).not.toBeInTheDocument();
 		expect(screen.queryByText(/Orchestrator/)).not.toBeInTheDocument();
@@ -139,7 +157,7 @@ describe("BotPanel", () => {
 		// The retry puts the query back to pending: no error and still no list.
 		sessionsState.isError = false;
 		sessionsState.retrying = true;
-		rerender(<TooltipProvider><BotPanel bot={bot} /></TooltipProvider>);
+		rerender(<TooltipProvider><StandaloneBotOpsProvider bot={bot}><BotPanel bot={bot} /></StandaloneBotOpsProvider></TooltipProvider>);
 		expect(screen.getByRole("region", { name: "Sessions" })).toBeInTheDocument();
 		sessionsState.retrying = false;
 	});
