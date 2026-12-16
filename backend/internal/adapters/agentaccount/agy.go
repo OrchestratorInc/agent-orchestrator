@@ -99,6 +99,13 @@ func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountPr
 		probe.LimitsErr = usage.IdentityErr
 	case !usage.Identity.SignedIn:
 		probe.LimitsErr = ports.ErrAgentAccountSignedOut
+		// agy asking for a sign-in (not a metered key, which stays logged in) means
+		// the saved login is rejected, so the account needs signing in again. The
+		// email stays so the row keeps its name.
+		if !usage.Identity.LoggedIn {
+			probe.Identity.SignedIn = false
+			probe.Identity.LoggedIn = false
+		}
 	default:
 		if probe.Identity.Email == "" {
 			probe.Identity.Email = usage.Identity.Email
