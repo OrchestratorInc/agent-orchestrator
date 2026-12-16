@@ -9,7 +9,7 @@ export function commandOutputText(raw: unknown): string {
 	const value = raw as Record<string, unknown>;
 	for (const key of ["output", "text", "error", "metadata"]) {
 		const text = commandOutputText(value[key]);
-		if (text) return text;
+		if (text.trim()) return text;
 	}
 	try {
 		return JSON.stringify(raw, null, 2);

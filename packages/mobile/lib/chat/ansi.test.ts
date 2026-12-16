@@ -11,6 +11,12 @@ describe("mobile Chat terminal text", () => {
 		expect(commandOutputText(null)).toBe("");
 	});
 
+	it.each(["\f", "\v"])("keeps a later diagnostic when the preferred field only breaks lines (%j)", (separator) => {
+		expect(commandOutputText({ output: "\x1b[32m" + separator + "\x1b[0m", error: "\fcommand failed\v" })).toBe(
+			"\ncommand failed\n",
+		);
+	});
+
 	it("keeps terminal input meaningful", () => {
 		expect(caretNotation("\x03\n")).toBe("^C\n");
 	});
