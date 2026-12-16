@@ -172,7 +172,7 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 		return row?.failureReason === "signInFailed" ? row.error : undefined;
 	};
 	const label = t("chat.connectors.chip", { count: total });
-	const summary = connected.length ? t("chat.connectors.connectedCount", { count: connected.length }) : t("devices.notConnected");
+	const summary = t("chat.connectors.connectedCount", { count: connected.length });
 	const sidebarLabel = [label, summary, ...connected.map(({ name }) => name), sidebarAttention && t("shell.activityAttention")].filter(Boolean).join(" · ");
 	const fromOrchestrator = t("chat.connectors.fromOrchestrator");
 	const fromAgent = t("chat.connectors.fromAgent", { agent: agentName });
@@ -191,7 +191,7 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 					>
 						<span className="flex min-w-0 items-center gap-2">
 							<Plug aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />
-							<span className="truncate font-medium">{t("chat.connectors.integrations")}</span>
+							<span className="truncate font-medium">{summary}</span>
 							{sidebarAttention ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-caution" /> : null}
 						</span>
 						{connected.length > 0 ? (

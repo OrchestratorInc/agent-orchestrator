@@ -174,7 +174,6 @@
 	"chat.connectors.noCalls": "Henüz çağrı yok",
 	"chat.connectors.loaded": "Yüklendi",
 	"chat.connectors.starting": "Başlatılıyor",
-	"chat.connectors.integrations": "Entegrasyonlar",
 	"chat.connectors.connectedCount": "{{count}} bağlı",
 	"chat.connectors.commandNotFound": "Komut bulunamadı",
 	"chat.connectors.failed": "Başarısız",

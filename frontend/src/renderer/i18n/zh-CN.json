@@ -174,7 +174,6 @@
 	"chat.connectors.noCalls": "尚无调用",
 	"chat.connectors.loaded": "已加载",
 	"chat.connectors.starting": "正在启动",
-	"chat.connectors.integrations": "集成",
 	"chat.connectors.connectedCount": "已连接 {{count}} 个",
 	"chat.connectors.commandNotFound": "找不到命令",
 	"chat.connectors.failed": "失败",

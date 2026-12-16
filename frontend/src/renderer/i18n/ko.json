@@ -174,7 +174,6 @@
 	"chat.connectors.noCalls": "아직 호출 없음",
 	"chat.connectors.loaded": "로드됨",
 	"chat.connectors.starting": "시작 중",
-	"chat.connectors.integrations": "연동",
 	"chat.connectors.connectedCount": "{{count}}개 연결됨",
 	"chat.connectors.commandNotFound": "명령어를 찾을 수 없음",
 	"chat.connectors.failed": "실패",
