@@ -2606,3 +2606,6 @@ func claudeModelGate(ctx context.Context, agentID string, catalog ports.AgentMod
 var _ interface {
 	SetComposerDraft(domain.SessionID, bool)
 } = sessionConversationService{}
+
+// The routines controller finds the pause route's service by its interface.
+var _ controllers.RoutinePauser = (*projectsvc.Service)(nil)

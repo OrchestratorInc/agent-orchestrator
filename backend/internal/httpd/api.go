@@ -318,7 +318,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		followUps:     &controllers.FollowUpsController{Svc: deps.FollowUps},
 		wake:          &controllers.WakeController{Svc: deps.Wake},
-		routines:      &controllers.RoutinesController{Svc: deps.Routines},
+		routines:      &controllers.RoutinesController{Svc: deps.Routines, Pauser: routinePauser(deps.Projects)},
 		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
 		webhook:       &controllers.WebhookController{Svc: deps.Webhook, Owners: sessionOwners(deps.Sessions)},
 		attention:     &controllers.AttentionController{Tracker: deps.Attention},
@@ -761,4 +761,11 @@ func artifactSnapshots(dataDir string) *artifactsnapshot.Store {
 func sessionOwners(sessions controllers.SessionService) controllers.SessionOwners {
 	owners, _ := sessions.(controllers.SessionOwners)
 	return owners
+}
+
+func routinePauser(projects any) controllers.RoutinePauser {
+	if p, ok := projects.(controllers.RoutinePauser); ok {
+		return p
+	}
+	return nil
 }

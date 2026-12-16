@@ -1422,6 +1422,19 @@ func routineOperations() []operation {
 			{http.StatusInternalServerError, envelope.APIError{}},
 			{http.StatusNotImplemented, envelope.APIError{}},
 		},
+	}, {
+		method: http.MethodPost, path: "/api/v1/projects/{id}/routines/{routineId}/pause", id: "setProjectRoutinePaused", tag: "projects",
+		summary:    "Pause or resume one of a project's orchestrator routines (V2)",
+		pathParams: []any{controllers.ProjectIDParam{}, controllers.RoutineIDParam{}},
+		reqBody:    controllers.SetRoutinePausedRequest{},
+		resps: []respUnit{
+			{http.StatusOK, controllers.SetRoutinePausedResponse{}},
+			{http.StatusBadRequest, envelope.APIError{}},
+			{http.StatusNotFound, envelope.APIError{}},
+			{http.StatusConflict, envelope.APIError{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		},
 	}}
 }
 

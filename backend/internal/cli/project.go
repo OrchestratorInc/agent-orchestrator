@@ -196,6 +196,8 @@ type routineConfig struct {
 	CatchUp        string     `json:"catchUp,omitempty"`
 	DeliversDigest bool       `json:"deliversDigest,omitempty"`
 	CreatedAt      *time.Time `json:"createdAt,omitempty"`
+	Paused         bool       `json:"paused,omitempty"`
+	ResumedAt      *time.Time `json:"resumedAt,omitempty"`
 }
 
 // orchestratorIdentity mirrors domain.OrchestratorIdentity.

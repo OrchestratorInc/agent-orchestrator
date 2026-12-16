@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -50,6 +51,7 @@ func OrchestratorIdentityYAML(project ProjectRecord, repos []WorkspaceRepoRecord
 		if r.CatchUp == "" {
 			r.CatchUp = RoutineCatchUpNext
 		}
+		r.ResumedAt = time.Time{}
 		settings.Routines[i] = r
 	}
 	config, err := jsonAsYAML(settings)

@@ -7445,6 +7445,8 @@
 	"projectBots.routines.held": "일시정지 해제를 기다리는 중",
 	"projectBots.routines.failed": "실행하지 못했습니다. 다시 시도합니다",
 	"projectBots.routines.missed": "놓침: Orchestrator가 제때 실행 중이 아니었습니다",
+	"projectBots.routines.paused": "일시 중지됨",
+	"projectBots.routines.toggle": "{{name}} 실행",
 	"projectBots.create.title": "새 오케스트레이터",
 	"projectBots.create.placementQuestion": "에이전트가 어디서 작업할까요?",
 	"projectBots.create.identityTitle": "오케스트레이터를 소개합니다",

@@ -7445,6 +7445,8 @@
 	"projectBots.routines.held": "再開まで待機中",
 	"projectBots.routines.failed": "実行できませんでした。再試行します",
 	"projectBots.routines.missed": "未実行: 時間内に Orchestrator が動いていませんでした",
+	"projectBots.routines.paused": "一時停止中",
+	"projectBots.routines.toggle": "{{name}} を実行",
 	"projectBots.create.title": "新しいオーケストレーター",
 	"projectBots.create.placementQuestion": "エージェントの作業場所は？",
 	"projectBots.create.identityTitle": "オーケストレーターを紹介します",

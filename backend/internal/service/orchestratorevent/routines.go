@@ -46,6 +46,9 @@ func (h *HealthLoop) dueRoutines(ctx context.Context, project domain.ProjectReco
 	var errs []error
 	fingerprint := ""
 	for _, r := range project.Config.Routines {
+		if r.Paused {
+			continue
+		}
 		schedule, err := r.Cron()
 		if err != nil {
 			errs = append(errs, errors.Errorf("routine %s: %w", r.ID, err))
@@ -55,6 +58,9 @@ func (h *HealthLoop) dueRoutines(ctx context.Context, project domain.ProjectReco
 		since := run.LastRunAt
 		if since.IsZero() {
 			since = r.CreatedAt
+		}
+		if r.ResumedAt.After(since) {
+			since = r.ResumedAt
 		}
 		if since.IsZero() {
 			since = t.now.Add(-HealthInterval)

@@ -9620,6 +9620,70 @@ paths:
         (V2)
       tags:
       - projects
+  /api/v1/projects/{id}/routines/{routineId}/pause:
+    post:
+      operationId: setProjectRoutinePaused
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Routine id (rt_...).
+        in: path
+        name: routineId
+        required: true
+        schema:
+          description: Routine id (rt_...).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersSetRoutinePausedRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersSetRoutinePausedResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Pause or resume one of a project's orchestrator routines (V2)
+      tags:
+      - projects
   /api/v1/projects/{id}/tasks/prepare:
     post:
       operationId: prepareTask
@@ -30913,6 +30977,23 @@ components:
       required:
       - enabled
       type: object
+    ControllersSetRoutinePausedRequest:
+      properties:
+        paused:
+          type: boolean
+      required:
+      - paused
+      type: object
+    ControllersSetRoutinePausedResponse:
+      properties:
+        id:
+          type: string
+        paused:
+          type: boolean
+      required:
+      - id
+      - paused
+      type: object
     ControllersSetSecurePairingRequest:
       properties:
         enabled:
@@ -35111,6 +35192,11 @@ components:
           type:
           - "null"
           - boolean
+        paused:
+          type: boolean
+        resumedAt:
+          format: date-time
+          type: string
         runAs:
           type: string
         schedule:
@@ -37158,6 +37244,8 @@ components:
           - string
         onlyIfChanged:
           type: boolean
+        paused:
+          type: boolean
         runAs:
           enum:
           - worker
@@ -37177,6 +37265,7 @@ components:
       - onlyIfChanged
       - catchUp
       - missedCount
+      - paused
       type: object
     SaveMediaArtifactRequest:
       properties:

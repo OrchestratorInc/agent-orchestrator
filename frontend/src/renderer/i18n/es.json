@@ -7690,6 +7690,8 @@
 	"projectBots.routines.held": "En espera hasta que reanudes",
 	"projectBots.routines.failed": "No se pudo ejecutar; reintentando",
 	"projectBots.routines.missed": "Perdida: Orchestrator no estaba en marcha a tiempo",
+	"projectBots.routines.paused": "En pausa",
+	"projectBots.routines.toggle": "Ejecutar {{name}}",
 	"projectBots.create.title": "Nuevo orquestador",
 	"projectBots.create.placementQuestion": "¿Dónde deben trabajar sus agentes?",
 	"projectBots.create.identityTitle": "Conoce a tu orquestador",

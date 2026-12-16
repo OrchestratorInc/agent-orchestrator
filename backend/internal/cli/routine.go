@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -155,7 +156,58 @@ func newRoutineCommandFor(ctx *commandContext, path, noun, short, long string) *
 	aliasOrchestratorFlag(remove.Flags())
 	ctx.bindJSON(remove, &removeJSON)
 
-	cmd.AddCommand(add, list, remove)
+	cmd.AddCommand(add, list, remove, newRoutinePauseCommand(ctx, noun, true), newRoutinePauseCommand(ctx, noun, false))
+	return cmd
+}
+
+// newRoutinePauseCommand builds `pause <id>` (paused) or `resume <id>`; a resumed routine skips the runs it missed.
+func newRoutinePauseCommand(ctx *commandContext, noun string, paused bool) *cobra.Command {
+	verb, short := "resume", "Resume a paused routine; it skips the runs it missed and runs at its next time"
+	if paused {
+		verb, short = "pause", "Pause a routine until it is resumed"
+	}
+	var project string
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   verb + " <id>",
+		Short: short,
+		Args:  usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id := strings.TrimSpace(args[0])
+			owner := strings.TrimSpace(project)
+			if owner == "" {
+				entries, err := ctx.listRoutines(cmd.Context(), nil)
+				if err != nil {
+					return err
+				}
+				i := slices.IndexFunc(entries, func(e routineListEntry) bool { return e.ID == id })
+				if i < 0 {
+					return fmt.Errorf("no routine %s", id)
+				}
+				owner = entries[i].ProjectID
+			}
+			var res struct {
+				ID     string `json:"id"`
+				Paused bool   `json:"paused"`
+			}
+			path := "projects/" + url.PathEscape(owner) + "/routines/" + url.PathEscape(id) + "/pause"
+			if err := ctx.postJSON(cmd.Context(), path, map[string]bool{"paused": paused}, &res); err != nil {
+				return err
+			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), map[string]any{"id": id, "projectId": owner, "paused": res.Paused})
+			}
+			done := "resumed"
+			if paused {
+				done = "paused"
+			}
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s routine %s of %s %s\n", done, id, noun, owner)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&project, "project", "", "Project the routine belongs to; --orchestrator is an alias (default: find it)")
+	aliasOrchestratorFlag(cmd.Flags())
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 

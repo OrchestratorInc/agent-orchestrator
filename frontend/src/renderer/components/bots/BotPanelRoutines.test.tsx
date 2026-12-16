@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("./BotSessionList", () => ({ BotSessionList: () => <p>sessions</p> }));
@@ -10,23 +10,23 @@ import { type BotOps, BotOpsProvider, type BotView, type ProjectRoutine } from "
 
 const bot: BotView = { id: "proj", name: "Orchestrator", color: "blue", repos: [], orchestrator: true };
 
-function ops(routines?: ProjectRoutine[]): BotOps {
+function ops(routines?: ProjectRoutine[], setPaused?: (id: string, paused: boolean) => void): BotOps {
 	return {
 		saveRepos: vi.fn(), savingRepos: false, reposError: null,
 		update: vi.fn(), updating: false, updateError: null,
 		recentRepos: [], sessions: { data: [], isLoading: false, failed: false },
-		routines: { data: routines, failed: false },
+		routines: { data: routines, failed: false, setPaused },
 	};
 }
 
 const dance: ProjectRoutine = {
 	id: "rt_dance", name: "Dance reminder", schedule: "30 18 * * *", scheduleText: "Every day at 6:30 pm",
 	instruction: "Tell me it's time to dance", runAs: "orchestrator", onlyIfChanged: false, catchUp: "2h",
-	nextRunAt: "2026-12-15T13:00:00Z", lastResult: "missed", missedCount: 1,
+	nextRunAt: "2026-12-15T13:00:00Z", lastResult: "missed", missedCount: 1, paused: false,
 };
 
-function show(routines?: ProjectRoutine[]) {
-	render(<TooltipProvider><BotOpsProvider ops={ops(routines)}><BotPanel bot={bot} /></BotOpsProvider></TooltipProvider>);
+function show(routines?: ProjectRoutine[], setPaused?: (id: string, paused: boolean) => void) {
+	render(<TooltipProvider><BotOpsProvider ops={ops(routines, setPaused)}><BotPanel bot={bot} /></BotOpsProvider></TooltipProvider>);
 }
 
 describe("BotPanel routines", () => {
@@ -42,6 +42,32 @@ describe("BotPanel routines", () => {
 	it("keeps how a routine runs out of the panel", () => {
 		show([{ ...dance, runAs: "worker", lastResult: "woke", lastRunAt: "2026-12-14T13:00:00Z" }]);
 		expect(screen.getByRole("list", { name: "Routines" })).not.toHaveTextContent(/hidden worker/i);
+	});
+
+	it("pauses a routine from its switch", () => {
+		const setPaused = vi.fn();
+		show([dance], setPaused);
+		const toggle = screen.getByRole("switch", { name: "Run Dance reminder" });
+		expect(toggle).toBeChecked();
+		fireEvent.click(toggle);
+		expect(setPaused).toHaveBeenCalledWith("rt_dance", true);
+	});
+
+	it("shows a paused routine as paused, with no next run, and resumes it", () => {
+		const setPaused = vi.fn();
+		show([{ ...dance, paused: true, nextRunAt: undefined }], setPaused);
+		const list = screen.getByRole("list", { name: "Routines" });
+		expect(list).toHaveTextContent("Paused");
+		expect(list).not.toHaveTextContent("Next");
+		const toggle = screen.getByRole("switch", { name: "Run Dance reminder" });
+		expect(toggle).not.toBeChecked();
+		fireEvent.click(toggle);
+		expect(setPaused).toHaveBeenCalledWith("rt_dance", false);
+	});
+
+	it("hides the switch where routines can't be changed", () => {
+		show([dance]);
+		expect(screen.queryByRole("switch")).toBeNull();
 	});
 
 	it("hides the section when there are no routines", () => {

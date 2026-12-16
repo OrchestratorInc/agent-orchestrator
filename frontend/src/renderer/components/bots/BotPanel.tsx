@@ -6,6 +6,7 @@ import { cn } from "../../lib/utils";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Switch } from "../ui/switch";
 import { BotLookPopover } from "./BotLookPopover";
 import { BotRepoAdder } from "./BotRepoAdder";
 import { CloudRepoAddRow } from "./CloudRepoSources";
@@ -154,7 +155,8 @@ const LAST_RUN_KEYS = {
 /** A project orchestrator's routines, once it has any: what each does, when it runs next, and how its last run went. */
 function RoutinesSection() {
 	const { t } = useTranslation();
-	const routines = useBotOps().routines?.data;
+	const ops = useBotOps().routines;
+	const routines = ops?.data;
 	if (!routines?.length) return null;
 	return (
 		<Section id="bot-panel-routines" title={t("projectBots.routines.title")}>
@@ -163,13 +165,26 @@ function RoutinesSection() {
 					const lastKey = routine.lastResult ? LAST_RUN_KEYS[routine.lastResult] : undefined;
 					const last = lastKey ? t(lastKey, { time: routine.lastRunAt ? routineTimeText(routine.lastRunAt) : "" }) : undefined;
 					return (
-						<li key={routine.id} className="flex min-w-0 flex-col gap-0.5 px-3 py-2" title={routine.instruction}>
-							<span className="truncate text-sm text-foreground">{routine.name}</span>
-							<span className="text-xs text-muted-foreground">
-								{routine.scheduleText}
-								{routine.nextRunAt ? ` · ${t("projectBots.routines.next", { time: routineTimeText(routine.nextRunAt) })}` : null}
-							</span>
-							{last ? <span className={cn("text-xs", routine.lastResult === "missed" || routine.lastResult === "failed" ? "text-warning" : "text-muted-foreground")}>{last}</span> : null}
+						<li key={routine.id} className="flex min-w-0 items-start gap-3 px-3 py-2" title={routine.instruction}>
+							<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+								<span className={cn("truncate text-sm", routine.paused ? "text-muted-foreground" : "text-foreground")}>{routine.name}</span>
+								<span className="text-xs text-muted-foreground">
+									{routine.scheduleText}
+									{routine.paused
+										? ` · ${t("projectBots.routines.paused")}`
+										: routine.nextRunAt ? ` · ${t("projectBots.routines.next", { time: routineTimeText(routine.nextRunAt) })}` : null}
+								</span>
+								{last && !routine.paused ? <span className={cn("text-xs", routine.lastResult === "missed" || routine.lastResult === "failed" ? "text-warning" : "text-muted-foreground")}>{last}</span> : null}
+							</div>
+							{ops?.setPaused ? (
+								<Switch
+									className="mt-0.5 shrink-0"
+									checked={!routine.paused}
+									disabled={ops.pausing === routine.id}
+									aria-label={t("projectBots.routines.toggle", { name: routine.name })}
+									onCheckedChange={(on) => ops.setPaused?.(routine.id, !on)}
+								/>
+							) : null}
 						</li>
 					);
 				})}

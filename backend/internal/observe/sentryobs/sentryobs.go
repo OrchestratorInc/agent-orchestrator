@@ -240,6 +240,8 @@ var safeErrorCodes = map[string]struct{}{
 	"FOLLOW_UP_CREATE_FAILED":                   {},
 	"FOLLOW_UP_LIST_FAILED":                     {},
 	"ROUTINE_LIST_FAILED":                       {},
+	"ROUTINE_PAUSE_FAILED":                      {},
+	"ROUTINE_UPDATE_FAILED":                     {},
 	"WAKE_DONE_FAILED":                          {},
 	"REVIEW_OPERATION_FAILED":                   {},
 	"CHAT_DELIVERY_FAILED":                      {},

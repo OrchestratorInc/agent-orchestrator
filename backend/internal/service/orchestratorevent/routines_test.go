@@ -287,3 +287,43 @@ func TestRoutineStatusesShowScheduleNextRunAndLastResult(t *testing.T) {
 		t.Fatal("an unknown project listed routines")
 	}
 }
+
+func (f *flow) pauseRoutine(id string, paused bool) {
+	f.editConfig(func(c *domain.ProjectConfig) {
+		for i := range c.Routines {
+			if c.Routines[i].ID == id {
+				c.Routines[i].SetPaused(paused, f.now)
+			}
+		}
+	})
+}
+
+func TestPausedRoutineSkipsRunsAndResumesWithoutCatchingUp(t *testing.T) {
+	f := newFlow(t)
+	f.addRoutine("rt_brief", "Morning brief", "0 9 * * *", false)
+	h := f.routineLoop()
+	f.at(h, 14, 9, 0)
+	if run := f.routineRun("rt_brief"); run.LastRunAt.Day() != 14 {
+		t.Fatalf("first run = %+v, want day 14", run)
+	}
+	f.pauseRoutine("rt_brief", true)
+	f.at(h, 15, 9, 0)
+	f.at(h, 16, 9, 0)
+	if run := f.routineRun("rt_brief"); run.LastRunAt.Day() != 14 {
+		t.Fatalf("ran while paused: %+v", run)
+	}
+	statuses, err := NewRoutineStatuses(f.store, func() time.Time { return f.now }, time.UTC).List(f.ctx, "proj")
+	if err != nil || len(statuses) != 1 || !statuses[0].Routine.Paused || !statuses[0].NextRunAt.IsZero() {
+		t.Fatalf("status while paused = %+v, %v; want paused with no next run", statuses, err)
+	}
+	f.now = time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	f.pauseRoutine("rt_brief", false)
+	f.at(h, 16, 10, 1)
+	if run := f.routineRun("rt_brief"); run.LastRunAt.Day() != 14 {
+		t.Fatalf("caught up a run missed while paused: %+v", run)
+	}
+	f.at(h, 17, 9, 0)
+	if run := f.routineRun("rt_brief"); run.LastRunAt.Day() != 17 {
+		t.Fatalf("after resuming = %+v, want the next scheduled run on day 17", run)
+	}
+}

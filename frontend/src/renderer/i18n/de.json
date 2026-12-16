@@ -7445,6 +7445,8 @@
 	"projectBots.routines.held": "Wartet, bis du fortsetzt",
 	"projectBots.routines.failed": "Konnte nicht laufen; neuer Versuch",
 	"projectBots.routines.missed": "Verpasst: Orchestrator lief nicht rechtzeitig",
+	"projectBots.routines.paused": "Pausiert",
+	"projectBots.routines.toggle": "{{name}} ausführen",
 	"projectBots.create.title": "Neuer Orchestrator",
 	"projectBots.create.placementQuestion": "Wo sollen seine Agents arbeiten?",
 	"projectBots.create.identityTitle": "Lerne deinen Orchestrator kennen",

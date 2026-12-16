@@ -16,7 +16,7 @@ func TestOrchestratorV2PromptUsesOrchestratorCommands(t *testing.T) {
 		`ao spawn --orchestrator mer --name "<label>" --prompt "<clear worker task>"`,
 		`ao spawn --orchestrator mer --name "<label>" --issue <issue-id>`,
 		`ao orchestrator set-config mer --orchestrator-rules "<text>" --agent-rules "<text>"`,
-		"`ao orchestrator routine add|list|remove`",
+		"`ao orchestrator routine add|list|remove|pause|resume`",
 		"`ao orchestrator pause|unpause <id>`",
 		"`ao://sessions/{orchestrator-id}/{session-id}`",
 		"`{orchestrator-id}` is your ID",

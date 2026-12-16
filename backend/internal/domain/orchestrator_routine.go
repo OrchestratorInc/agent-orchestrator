@@ -24,6 +24,21 @@ type OrchestratorRoutine struct {
 	// DeliversDigest makes each run of this routine (a brief) first deliver the waiting digest to the user.
 	DeliversDigest bool      `json:"deliversDigest,omitempty"`
 	CreatedAt      time.Time `json:"createdAt,omitzero"`
+	// Paused stops the routine from running until it is resumed.
+	Paused bool `json:"paused,omitempty"`
+	// ResumedAt is when it was last resumed: runs it missed while paused are not caught up.
+	ResumedAt time.Time `json:"resumedAt,omitzero"`
+}
+
+// SetPaused pauses or resumes the routine; resuming marks the time so the runs it missed are skipped.
+func (r *OrchestratorRoutine) SetPaused(paused bool, now time.Time) {
+	if r.Paused == paused {
+		return
+	}
+	r.Paused = paused
+	if !paused {
+		r.ResumedAt = now.UTC()
+	}
 }
 
 // RoutineCatchUpNext lets a missed run happen any time before the next scheduled one.

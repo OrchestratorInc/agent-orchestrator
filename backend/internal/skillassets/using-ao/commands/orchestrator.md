@@ -76,6 +76,7 @@ Same as `ao routine`; see commands/routine.md.
 ao orchestrator routine add <id> --name <name> --schedule "<cron>" <instruction>
 ao orchestrator routine list [id]
 ao orchestrator routine remove <routine-id> [--orchestrator <id>]
+ao orchestrator routine pause|resume <routine-id> [--orchestrator <id>]
 ```
 
 ## Examples
