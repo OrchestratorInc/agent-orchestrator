@@ -62,7 +62,16 @@ vi.mock("./ThemeProvider", () => ({
 	useThemeState: () => ({ scheme: "dark" }),
 }));
 
+vi.mock("./haptics", () => ({ haptics: { select() {} } }));
+vi.mock("./ui", () => ({ SheetHeader: "SheetHeader" }));
+vi.mock("./Spinner", () => ({ Spinner: "Spinner" }));
+vi.mock("./chat/ComposerSearchField", () => ({ ComposerSearchField: "ComposerSearchField" }));
+
+import { ModelPickerSheet } from "./ModelPickerSheet";
 import { NativePickerList, pickerSections, type PickerOption } from "./NativePickerList";
+
+import { cloudModelCatalog } from "./cloud/spawnSource";
+import { menuModels, modelOverride, modelVariantAtEffort, variantEffortModel } from "./spawnModel";
 
 let renderer: ReactTestRenderer | undefined;
 beforeEach(() => {
@@ -179,4 +188,41 @@ describe("picker sections", () => {
 		const headers = renderer!.root.findAll((node) => (node.type as unknown) === "Text" && node.props.accessibilityRole === "header");
 		expect(headers.map((node) => node.props.children)).toEqual(["Working tree", "Commits"]);
 	});
+});
+
+it("shows a locked Cloud model's reason and never sends it through saved or effort choices", () => {
+	const reason = "Needs Google AI Pro or Ultra";
+	const catalog = cloudModelCatalog("agy", {
+		models: [{ id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true },
+			{ id: "gemini-4-carbon-low", displayName: "Gemini 4 Carbon (Low)", default: false }],
+		unavailableModels: [{ id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", default: false, description: reason },
+			{ id: "gemini-4-neon-low", displayName: "Gemini 4 Neon (Low)", default: false, description: reason },
+			{ id: "gemini-4-carbon-high", displayName: "Gemini 4 Carbon (High)", default: false, description: reason }],
+	});
+	const menu = menuModels(catalog.models, "", Infinity, "agy");
+	expect(menu.models.map((model) => model.label)).toEqual(["Gemini 4 Carbon", "Gemini 4 Neon"]);
+	const locked = menu.models.find((model) => model.unavailableReason)!;
+	for (const os of ["ios", "android"]) {
+		platform.OS = os;
+		const onSelect = vi.fn();
+		act(() => { renderer = create(<ModelPickerSheet catalog={catalog} selected="" onSelect={onSelect} onClose={() => {}} onRefresh={async () => {}} />); });
+		if (os === "ios") {
+			const row = byType("ListItem").find((node) => node.props.children === locked.label)!;
+			expect(row.props.supportingText.props.children).toBe(reason);
+			expect(row.props.onPress).toBeUndefined();
+		} else {
+			expect(byType("ComposeText").some((node) => node.props.children === reason)).toBe(true);
+			byType("Surface")[0].props.onClick();
+		}
+		act(() => renderer!.root.findByType(NativePickerList).props.onSelect(locked.id));
+		expect(onSelect).not.toHaveBeenCalled();
+		act(() => renderer?.unmount());
+		renderer = undefined;
+	}
+	for (const model of catalog.models.filter((model) => model.unavailableReason)) {
+		expect(modelOverride(model.id, true, undefined, catalog.models)).toBeUndefined();
+		expect(modelVariantAtEffort(catalog.models, model.id, "high")).toBeUndefined();
+		expect(variantEffortModel("agy", catalog.models, model.id)).toBeUndefined();
+	}
+	expect(modelVariantAtEffort(catalog.models, "gemini-4-carbon-low", "high")).toBe("gemini-4-carbon-low");
 });

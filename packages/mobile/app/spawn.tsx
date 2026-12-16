@@ -963,7 +963,8 @@ function SpawnPage() {
 		setMode(nextMode);
 		setHarness(nextHarness);
 	};
-	const selectModel = (nextModel: string) => {
+	const selectModel = (nextModel: string, models = currentModels) => {
+		if (models.find((item) => item.id === nextModel)?.unavailableReason) return;
 		// Fast mode carries over only to a model that has it too (spawnKeepsFast).
 		if (!spawnKeepsFast(currentModels, nextModel, resolvedModel, fastLearnedFor)) setFast(false);
 		if (nextModel === "__auto__") {
@@ -990,8 +991,9 @@ function SpawnPage() {
 	};
 	// The agent menu picks an agent and one of its models together.
 	const selectAgentModel = (nextHarness: string, nextModel: string) => {
+		if ((nextHarness === harness ? currentModels : agentModelLists[nextHarness])?.find((item) => item.id === nextModel)?.unavailableReason) return;
 		selectAgent(nextHarness);
-		selectModel(nextModel);
+		selectModel(nextModel, nextHarness === harness ? currentModels : agentModelLists[nextHarness] ?? []);
 	};
 	// An agent's whole catalog, searchable, for one too long for its menu.
 	const browseModels = (agentId: string) => {
@@ -1130,6 +1132,8 @@ function SpawnPage() {
 	}, [incomingShare, draftRestored, busy, attachmentsSettled]);
 
 	const onSpawn = async () => {
+		const unavailable = currentModels.find((item) => item.id === displayedModel)?.unavailableReason;
+		if (cloudSelected && unavailable) { setError(unavailable); return; }
 		if (!selectedHostId || (!config && !cloudSelected)) {
 			setError("Choose a connected machine before starting this task.");
 			return;
@@ -1154,7 +1158,7 @@ function SpawnPage() {
 				// request a retry is matched by, so a retried draft sends the same text.
 				prompt: prompt.trim() ? (ultracodeToSend ? withUltracode(prompt.trim()) : prompt.trim()) : undefined,
 				harness: harness || undefined,
-				model: modelOverride(displayedModel, modelTouched, defaultRowModel),
+				model: modelOverride(displayedModel, modelTouched, defaultRowModel, currentModels),
 				// Only a level picked here; otherwise the model's default applies.
 				effort: chosenEffort,
 				// Only where the task can start in it, and only when on.

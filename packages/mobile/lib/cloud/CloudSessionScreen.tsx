@@ -63,7 +63,7 @@ import { pendingSwitchFor, requestedSwitchModel, type PendingAgentSwitch } from 
 import { cloudAgentLabel } from "./agents";
 import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, withRunningAgentSwitch } from "./agentSwitch";
 import { useCloudAgentSwitchMenu } from "./useCloudAgentSwitchMenu";
-import { agentModelCatalog } from "./modelCatalog";
+import { agentModelCatalog, cloudCatalogModels } from "./modelCatalog";
 import { cloudModelCatalog } from "./spawnSource";
 import { cloudAttachmentUri, cloudUploadDeps } from "./attachmentFiles";
 import { composerUploadSources, sessionAttachmentLimit, MAX_CLOUD_ATTACHMENTS, uploadCloudSource } from "./attachments";
@@ -386,7 +386,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	const recheckSwitch = useCallback(async () => {
 		setRecheckingSwitch(true);
 		try { await interfaceSwitch.refresh(); } finally { setRecheckingSwitch(false); }
-	}, [interfaceSwitch]);
+	}, [client, interfaceSwitch, orgId]);
 	// Switching the session's agent from the composer's model menu ("Other
 	// agents"), as the desktop's Cloud chat does: only for its creator, to the
 	// agents Cloud can switch to that run in Chat and that this person is signed
@@ -431,6 +431,9 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	);
 	const startAgentSwitch = useCallback(async (pick: PendingAgentSwitch) => {
 		try {
+			const catalog = orgId ? await agentModelCatalog(client, orgId, pick.harness).catch(() => undefined) : undefined;
+			const unavailable = catalog && cloudCatalogModels(catalog).find((model) => model.id === pick.model)?.unavailableReason;
+			if (unavailable) throw new Error(unavailable);
 			await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, model: requestedSwitchModel(pick.model) });
 			setSwitchedTo(pick.harness);
 		} catch (error) {
@@ -439,7 +442,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		} finally {
 			setChosenSwitch(undefined);
 		}
-	}, [interfaceSwitch]);
+	}, [client, interfaceSwitch, orgId]);
 	// A finished switch reads the session again: its agent, and that agent's models.
 	const runningSwitchId = agentSwitchRunning?.id;
 	const watchedSwitch = useRef<string | undefined>(undefined);

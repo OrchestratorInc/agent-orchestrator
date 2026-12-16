@@ -193,7 +193,7 @@ describe("spawn Fast mode", () => {
 	it("turns Fast mode off for a new agent or project, and for a model without it", () => {
 		expect(spawn).toContain("const clearModelOverride = () => { setModel(\"\"); setModelTouched(false); setEffort(undefined); setFast(false); };");
 		expect(between(spawn, "const resetModelSource = () => {", "};")).toContain("clearModelOverride();");
-		const select = between(spawn, "const selectModel = (nextModel: string) => {", "const selectEffort =");
+		const select = between(spawn, "const selectModel = (nextModel: string, models = currentModels) => {", "const selectEffort =");
 		expect(select).toContain("if (!spawnKeepsFast(currentModels, nextModel, resolvedModel, fastLearnedFor)) setFast(false);");
 		expect(select).not.toContain("clearModelOverride()");
 		expect(spawn).toContain("if (picked.fastMode) setFast(true);");

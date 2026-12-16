@@ -11,7 +11,7 @@ import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, mergeC
 import { followCloudSessionEvents } from "./eventStream";
 import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
 import { userFacingError } from "../connectionError";
-import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, namedCloudModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
+import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, namedCloudModels, cloudCatalogModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
 import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
 import { ALREADY_DELIVERED, DELETE_UNCONFIRMED, nextQueuedSteerDeadline, QUEUED_STEER_STALE_MS, queuedDeleteOutcome, queuedDeleteRefusal, queuedSteerOutcome, queuedSteerRefusal, STEER_UNCONFIRMED } from "./queuedMessages";
 import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
@@ -269,7 +269,7 @@ export function useCloudConversation(input: {
 	// Only the running agent's: a session switched to another agent never offers the old one's models.
 	const shown = heldCatalog && heldCatalog.harness === session?.harness ? heldCatalog : undefined;
 	// Named as New task names them ("Opus 5.5", not Claude's bare "Opus"), as the desktop's chat does.
-	const listedModels: CloudChatModel[] = useMemo(() => namedCloudModels(session?.harness, shown?.catalog.models ?? []), [session?.harness, shown]);
+	const listedModels: CloudChatModel[] = useMemo(() => namedCloudModels(session?.harness, shown ? cloudCatalogModels(shown.catalog) : []), [session?.harness, shown]);
 	const modes: string[] = shown?.catalog.modes ?? [];
 	const [modelsLoading, setModelsLoading] = useState(false);
 	const [ownSettings, setSettings] = useState<CloudTurnSettings>({});
@@ -720,6 +720,8 @@ export function useCloudConversation(input: {
 	const send = useCallback(async (text: string, attachmentIds: readonly string[] = [], sendOptions: CloudSendOptions = {}) => {
 		const body = text.trim();
 		if (!orgId || !session || (!body && !attachmentIds.length)) return;
+		const unavailable = !sendOptions.afterSwitch && models.find((model) => model.id === (settings.model ?? cloudSessionModel(session)))?.unavailableReason;
+		if (unavailable) throw new Error(unavailable);
 		setSending(true);
 		try {
 			await client.sendMessage(orgId, sessionId, {
@@ -846,6 +848,8 @@ export function useCloudConversation(input: {
 	const sessionKey = `${orgId}/${sessionId}`;
 	const chooseSettings = useCallback(async (next: CloudTurnSettings) => {
 		if (!orgId || lockedSettings) return;
+		const unavailable = models.find((model) => model.id === next.model)?.unavailableReason;
+		if (unavailable) throw new Error(unavailable);
 		const merged = { ...ownSettings, ...next };
 		choices.current++;
 		setSettings(merged);
@@ -854,7 +858,7 @@ export function useCloudConversation(input: {
 		// The owner's choice becomes the session's, so everyone in it runs with it;
 		// not once the session moved to another agent while it was saved.
 		if (canConfigure && settingsHarness.current === harness) setUnshared({ key: `${orgId}/${sessionId}`, settings: toSessionChatSettings(merged) });
-	}, [canConfigure, harnessNow, lockedSettings, orgId, ownSettings, sessionId]);
+	}, [canConfigure, harnessNow, lockedSettings, models, orgId, ownSettings, sessionId]);
 
 	// Shares the owner's choice until the server takes it: a refused write
 	// leaves everyone else on the old settings, so it is offered again, and the
