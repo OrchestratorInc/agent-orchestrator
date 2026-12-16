@@ -2387,6 +2387,7 @@ export interface CloudCpPersonalSkillLibrary {
 
 export interface CloudCpChatModelsResponse {
 	modes?: string[];
+	unavailableModels?: CloudCpChatModelsResponse["models"];
 	model?: string;
 	reasoningEffort?: string;
 	models: Array<{
