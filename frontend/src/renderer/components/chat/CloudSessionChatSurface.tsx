@@ -39,6 +39,7 @@ import { openCloudUpgrade } from "../../lib/cloud-upgrade";
 import { forgetCloudOpening, useCloudOpening } from "../../lib/cloud-opening";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
+import { narrowComposerFiles, searchComposerFiles, type ComposerFileList } from "../../lib/cloud-composer-files";
 import { describeCloudError } from "../../lib/cloud-error-copy";
 import { withMoveStateText } from "../../lib/cloud-move-state";
 import { reportPlanRefusal } from "../../lib/cloud-telemetry";
@@ -1894,6 +1895,8 @@ function modelsRetryDelay(failures: number, error: unknown): number {
 	return isWorkerOperationFailed(error) ? Math.min(2_000 * 2 ** failures, 15_000) : Math.min(1_000 * 2 ** failures, 30_000);
 }
 
+const COMPOSER_FILES_STALE_MS = 30_000;
+
 export function CloudSessionChatSurface({
 	session,
 	headerActions,
@@ -3046,13 +3049,13 @@ export function CloudSessionChatSurface({
 		return () => window.clearTimeout(timer);
 	}, [fileQuery]);
 	const listedFolder = debouncedFileQuery?.query ? undefined : debouncedFileQuery?.folder || undefined;
-	const filesQuery = useQuery<{ paths: string[]; truncated: boolean }>({
+	const filesQuery = useQuery<ComposerFileList>({
 		queryKey: ["cloud-composer-files", cloud?.orgId ?? "", session.id, debouncedFileQuery?.query ?? "", ...(listedFolder ? [listedFolder] : [])],
 		// A worker still preparing its workspace is not asked (useCloudWorkspaceReady),
 		// and a "still starting" answer is asked again after the session's
 		// backoff, so the list shows what it had rather than an error.
 		enabled: Boolean(cloud && ready && workspaceReady && session.isTerminated !== true && debouncedFileQuery !== undefined),
-		staleTime: 30_000,
+		staleTime: COMPOSER_FILES_STALE_MS,
 		...cloudWorkerReadRetry(cloud?.orgId ?? "", session.id, () => false),
 		placeholderData: (previous) => previous,
 		queryFn: async ({ signal }) => {
@@ -3069,8 +3072,12 @@ export function CloudSessionChatSurface({
 					truncated: tree.truncated,
 				};
 			}
-			const found = await cloudWorkerRequest(cloud!.orgId, session.id, () => client.searchWorkspaceReview(cloud!.orgId, session.id, { query, limit: 100 }, { signal }));
-			return { paths: found.results.filter((result) => !result.binary).map((result) => result.path), truncated: found.truncated || Boolean(found.nextCursor) };
+			for (let length = query.length - 1; length > 0; length--) {
+				const key = ["cloud-composer-files", cloud?.orgId ?? "", session.id, query.slice(0, length)];
+				const narrowed = narrowComposerFiles(queryClient.getQueryData<ComposerFileList>(key), query, COMPOSER_FILES_STALE_MS);
+				if (narrowed) return narrowed;
+			}
+			return cloudWorkerRequest(cloud!.orgId, session.id, () => searchComposerFiles(client, cloud!.orgId, session.id, query, signal));
 		},
 	});
 	// The composer's agent and model picker, with the agent's mark, as a local
