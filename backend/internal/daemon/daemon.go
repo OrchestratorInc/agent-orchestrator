@@ -97,6 +97,7 @@ import (
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	linkpreviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/linkpreview"
 	notificationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/notification"
+	orchestratorevent "github.com/aoagents/agent-orchestrator/backend/internal/service/orchestratorevent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/panes"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
@@ -432,6 +433,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	})
 	cohort, hasCohort := telemetryadapter.ReadExperimentCohort(cfg.DataDir)
 	notificationTelemetry := notifytelemetry.New(telemetrySink, cohort, hasCohort)
+	desktopAttention := attention.NewTracker()
 	notificationWriter := notify.New(notify.Deps{Store: store, Publisher: notificationHub, Barrier: notificationBarrier, Telemetry: notificationTelemetry, Owner: func(ctx context.Context, id domain.SessionID) (domain.SessionID, string) {
 		rec, ok, err := store.GetSession(ctx, id)
 		for err == nil && ok && rec.Kind == domain.KindSubagent && rec.ParentSessionID != "" {
@@ -439,7 +441,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			rec, ok, err = store.GetSession(ctx, id)
 		}
 		return id, rec.DisplayName
-	}})
+	}, Hidden: routineWorkerSession(store)})
 	// Resolution transitions that happened while the daemon was down never
 	// reached lifecycle, so re-check open notifications against the durable
 	// session/PR facts before serving. Best-effort: a failure here only leaves
@@ -1042,16 +1044,23 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if err != nil {
 		return err
 	}
-	var reportCoordinator *reportsvc.Coordinator
-	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: func(domain.ReportRecord) {
-		if reportCoordinator != nil {
-			reportCoordinator.Wake()
-		}
-	}})
-	reportCoordinator = reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{
+	reportCoordinator := reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{
 		Store:    store,
 		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store},
+		Held:     orchestratorevent.PausedCheck(store, settingsSvc.OrchestratorMode),
 	})
+	wakeFilter := orchestratorevent.NewFilter(store, reportCoordinator, nil)
+	reportCoordinator.SetEventSource(wakeFilter)
+	orchestratorEvents := orchestratorevent.New(orchestratorevent.Deps{
+		Mode:     settingsSvc.OrchestratorMode,
+		Sink:     wakeFilter.Handle,
+		V1Report: func(context.Context, domain.ReportRecord) { reportCoordinator.Wake() },
+		Logger:   log,
+	})
+	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: orchestratorEvents.ReportCreated, Serialize: reportCoordinator.Exclusive})
+	followUpSvc := orchestratorevent.NewFollowUps(store, settingsSvc.OrchestratorMode, func(ctx context.Context, id domain.SessionID, message string) error {
+		return sessionSvc.Send(ctx, id, message, nil)
+	}, nil)
 	chatSvc.SetReportCoordinator(reportCoordinator)
 	// The user's messages to a bot reach it on current repo copies and a
 	// current REPOS.md, as an invocation does.
@@ -1068,12 +1077,26 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	subagents := subagentsvc.New(subagentsvc.Deps{Store: store, Chat: chatSvc, Sessions: subagentSessions, Reports: reportSvc, Logger: log})
 	unsubscribeSubagents := cdcPipe.Broadcaster.Subscribe(subagents.Observe)
 	subagentsDone := subagents.Start(ctx)
+	healthLoop := orchestratorevent.NewHealthLoop(store, wakeFilter.Handle, settingsSvc.OrchestratorMode, nil, log)
+	followUpSvc.OnCreated(healthLoop.Poke)
+	healthLoop.SetRoutineWorkers(routineWorkers{sessions: sessionSvc})
+	wakeOutcomes := orchestratorevent.NewOutcomes(orchestratorevent.OutcomeDeps{
+		Store: store, Mode: settingsSvc.OrchestratorMode, Notify: notificationWriter.NotifyRecord,
+		Record: chatSvc.RecordOrchestratorMessage, Attended: desktopAttention.Attended, Poke: healthLoop.Poke, Logger: log,
+	})
+	reportCoordinator.SetWakeComposer(wakeOutcomes)
+	chatSvc.SetOrchestratorUserMessage(wakeOutcomes.UserMessage)
+	healthLoop.SetDigestDelivery(wakeOutcomes.DeliverDigest)
+	healthLoop.AddTickHook(wakeOutcomes)
+	healthLoop.AddTickHook(orchestratorevent.NewRetention(store, reportCoordinator.Exclusive, wakeOutcomes.OpenWakeReports, log))
+	healthDone := healthLoop.Start(ctx)
 	defer func() {
 		unsubscribeReportActivity()
 		unsubscribeSubagents()
 		stop()
 		<-reportDeliveryDone
 		<-subagentsDone
+		<-healthDone
 	}()
 	lcStack.trackerDone = startTrackerIntake(ctx, cfg, store, sessionSvc, tracker, log)
 
@@ -1144,6 +1167,16 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return settingsSvc.ComputerUseEnabled(ctx) || hostID != ""
 	})
 	sessMgr.SetComputerUseRemote(computerUse.CurrentTarget)
+	sessMgr.SetOrchestratorMode(settingsSvc.OrchestratorMode)
+	settingsSvc.SetOrchestratorModeChanged(func(context.Context, domain.OrchestratorMode) {
+		go func() {
+			refreshCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			defer cancel()
+			if err := sessMgr.RefreshOrchestratorPrompts(refreshCtx, ""); err != nil {
+				log.Warn("refresh orchestrator prompts after a mode switch", "err", err)
+			}
+		}()
+	})
 	sessMgr.SetComputerUseBinding(computerUse.BindSession)
 	// A restored chat keeps the computer its history names.
 	sessMgr.SetComputerUseSessionTarget(computerUse.SessionBinding)
@@ -1433,6 +1466,12 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return errors.Errorf("reconcile sessions on boot: %w", reconcileErr)
 	}
 	steps.done(stepStartupReconcile)
+	go func() {
+		defer sentryobs.RecoverBackground()
+		if err := sessMgr.RefreshReposFiles(ctx); err != nil {
+			log.Warn("refresh REPOS.md on boot", "error", err)
+		}
+	}()
 	// Bot deletes left from the last run kill sessions; they wait for the
 	// reconcile above so they never race it.
 	botDeletes.Resume()
@@ -1529,7 +1568,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// same-numbered sessions on another machine. No identity means no push.
 	// Desktops report while the person is using them, so a phone is not buzzed
 	// for a notification the desktop is already showing.
-	desktopAttention := attention.NewTracker()
 	if pushDevices != nil && hostIdentity.HostID != "" {
 		dispatcher := push.NewDispatcher(notificationHub, pushDevices, push.NewExpoClient(os.Getenv("EXPO_ACCESS_TOKEN")), hostIdentity.HostID, log).
 			WithAttention(desktopAttention)
@@ -1600,6 +1638,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Reviews:            reviewSvc,
 		Notifications:      notifier,
 		Reports:            reportSvc,
+		FollowUps:          followUpSvc,
+		Wake:               wakeOutcomes,
+		Routines:           orchestratorevent.NewRoutineStatuses(store, nil, nil),
 		NotificationStream: notificationHub,
 		Push:               pushRegistry,
 		Webhook:            webhooks,
@@ -2565,3 +2606,6 @@ func claudeModelGate(ctx context.Context, agentID string, catalog ports.AgentMod
 var _ interface {
 	SetComposerDraft(domain.SessionID, bool)
 } = sessionConversationService{}
+
+// The routines controller finds the pause route's service by its interface.
+var _ controllers.RoutinePauser = (*projectsvc.Service)(nil)

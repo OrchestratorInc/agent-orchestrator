@@ -215,7 +215,7 @@ func TestDeleteExpiredKeepsArtifactsOfTheSessionsItDeletes(t *testing.T) {
 	f := newKeptFixture(t)
 	withFiles := f.archivedSession(t, "Report", "report.md")
 	without := f.archivedSession(t, "Nothing")
-	// The store stamps archived_at with the real time, not the fixture's clock.
+	// The store stamps archived_at with the wall clock, so expiry is measured from it, not from the fixture's date.
 	f.svc.clock = func() time.Time { return time.Now().AddDate(0, 0, 60) }
 
 	if err := f.svc.DeleteExpired(ctx, 30); err != nil {
