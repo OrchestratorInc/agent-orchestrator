@@ -2773,6 +2773,8 @@
 	"settings.harness.tabAbilities": "Yetenekler",
 	"settings.harness.tabPlugins": "Eklentiler",
 	"settings.codexPlugins.installed": "Yüklü eklentiler",
+	"settings.codexPlugins.codexOnly": "Eklentiler yalnızca Codex için geçerlidir. Orchestrator bağlayıcıları tüm ajanlarla çalışır.",
+	"settings.codexPlugins.alsoConnector": "Orchestrator bağlayıcısı olarak da ayarlı",
 	"settings.codexPlugins.loading": "Codex eklentileri okunuyor…",
 	"settings.codexPlugins.retry": "Tekrar dene",
 	"settings.codexPlugins.refresh": "Yenile",

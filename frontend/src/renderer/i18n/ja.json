@@ -3977,6 +3977,8 @@
 	"settings.harness.tabAbilities": "機能",
 	"settings.harness.tabPlugins": "プラグイン",
 	"settings.codexPlugins.installed": "インストール済みプラグイン",
+	"settings.codexPlugins.codexOnly": "プラグインは Codex にのみ適用されます。Orchestrator のコネクタはすべてのエージェントで使えます。",
+	"settings.codexPlugins.alsoConnector": "Orchestrator のコネクタとしても設定済み",
 	"settings.codexPlugins.loading": "Codex のプラグインを読み込み中…",
 	"settings.codexPlugins.retry": "再試行",
 	"settings.codexPlugins.refresh": "更新",

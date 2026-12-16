@@ -4066,6 +4066,8 @@
 	"settings.harness.tabAbilities": "Capacidades",
 	"settings.harness.tabPlugins": "Plugins",
 	"settings.codexPlugins.installed": "Plugins instalados",
+	"settings.codexPlugins.codexOnly": "Los plugins solo se aplican a Codex. Los conectores de Orchestrator funcionan con todos los agentes.",
+	"settings.codexPlugins.alsoConnector": "También configurado como conector de Orchestrator",
 	"settings.codexPlugins.loading": "Leyendo los plugins de Codex…",
 	"settings.codexPlugins.retry": "Reintentar",
 	"settings.codexPlugins.refresh": "Actualizar",

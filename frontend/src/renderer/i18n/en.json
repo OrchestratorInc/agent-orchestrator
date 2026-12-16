@@ -2773,6 +2773,8 @@
 	"settings.harness.tabAbilities": "Abilities",
 	"settings.harness.tabPlugins": "Plugins",
 	"settings.codexPlugins.installed": "Installed plugins",
+	"settings.codexPlugins.codexOnly": "Plugins apply to Codex only. Orchestrator connectors work with every agent.",
+	"settings.codexPlugins.alsoConnector": "Also set up as an Orchestrator connector",
 	"settings.codexPlugins.loading": "Reading Codex plugins…",
 	"settings.codexPlugins.retry": "Try again",
 	"settings.codexPlugins.refresh": "Refresh",

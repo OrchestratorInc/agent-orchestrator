@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../../api/schema";
+import { connectorsApi, connectorsQueryKey, type Connector } from "../../../hooks/useConnectors";
 import { apiClient, apiErrorMessage } from "../../../lib/api-client";
 import { apiErrorException } from "../../../lib/api-error-exception";
 import { aoBridge } from "../../../lib/bridge";
@@ -55,6 +56,21 @@ export const codexPluginsApi = {
 	},
 };
 
+const serviceKey = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+function connectorServices(connectors: Connector[]): Set<string> {
+	const services = new Set<string>();
+	for (const connector of connectors) {
+		services.add(serviceKey(connector.key));
+		services.add(serviceKey(connector.name));
+		const host = connector.url && URL.canParse(connector.url) ? new URL(connector.url).hostname.split(".") : [];
+		const domain = host.length >= 2 ? host[host.length - 2] : undefined;
+		if (domain && /[a-z]/.test(domain)) services.add(serviceKey(domain));
+	}
+	services.delete("");
+	return services;
+}
+
 function ErrorLine({ error }: { error: unknown }) {
 	if (!error) return null;
 	return <p role="alert" className="px-1 text-xs leading-4 text-error">{apiErrorMessage(error)}</p>;
@@ -79,6 +95,7 @@ export function HarnessPluginsTab() {
 	}, [typed]);
 
 	const overview = useQuery({ queryKey: overviewKey, queryFn: () => codexPluginsApi.overview(false) });
+	const connectors = useQuery({ queryKey: connectorsQueryKey, queryFn: connectorsApi.list });
 	const search = useQuery({ queryKey: searchKey(query), queryFn: () => codexPluginsApi.search(query), placeholderData: (previous) => previous });
 	const changed = () => void queryClient.invalidateQueries({ queryKey: ["codex-plugins"] });
 	const refresh = useMutation({
@@ -127,8 +144,10 @@ export function HarnessPluginsTab() {
 	}
 
 	const { installed, marketplaces, loadErrors } = overview.data;
+	const services = connectorServices(connectors.data ?? []);
+	const alsoConnector = (plugin: CodexPlugin) => services.has(serviceKey(plugin.name)) || services.has(serviceKey(plugin.displayName));
 	const pluginDescription = (plugin: CodexPlugin) =>
-		[plugin.shortDescription, plugin.developer].filter(Boolean).join(" · ") || undefined;
+		[plugin.shortDescription, plugin.developer, alsoConnector(plugin) ? t("settings.codexPlugins.alsoConnector") : undefined].filter(Boolean).join(" · ") || undefined;
 	const marketplaceLabels = new Map(marketplaces.map((marketplace) => [marketplace.name, marketplace.displayName || marketplace.name]));
 	const sharedNames = new Set(installed.map((plugin) => plugin.displayName).filter((name, index, names) => names.indexOf(name) !== index));
 	const installedDescription = (plugin: CodexPlugin) => sharedNames.has(plugin.displayName)
@@ -136,6 +155,7 @@ export function HarnessPluginsTab() {
 		: pluginDescription(plugin);
 
 	return <div className="flex min-w-0 flex-col gap-5">
+		<p className="px-1 text-xs leading-4 text-settings-muted">{t("settings.codexPlugins.codexOnly")}</p>
 		<HarnessDetailGroup
 			title={t("settings.codexPlugins.installed")}
 			action={<Button type="button" variant="quiet" size="sm" disabled={refresh.isPending} onClick={() => refresh.mutate()}>

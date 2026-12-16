@@ -3977,6 +3977,8 @@
 	"settings.harness.tabAbilities": "기능",
 	"settings.harness.tabPlugins": "플러그인",
 	"settings.codexPlugins.installed": "설치된 플러그인",
+	"settings.codexPlugins.codexOnly": "플러그인은 Codex에만 적용됩니다. Orchestrator 커넥터는 모든 에이전트에서 작동합니다.",
+	"settings.codexPlugins.alsoConnector": "Orchestrator 커넥터로도 설정됨",
 	"settings.codexPlugins.loading": "Codex 플러그인을 읽는 중…",
 	"settings.codexPlugins.retry": "다시 시도",
 	"settings.codexPlugins.refresh": "새로고침",

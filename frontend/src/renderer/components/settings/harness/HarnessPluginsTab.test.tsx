@@ -74,6 +74,20 @@ describe("Codex › Plugins", () => {
 		expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
 	});
 
+	it("says plugins are Codex-only and marks a plugin an Orchestrator connector already covers", async () => {
+		const plugins = apiMocks.get.getMockImplementation();
+		apiMocks.get.mockImplementation(async (path: string, init?: unknown) => path === "/api/v1/connectors"
+			? { data: { connectors: [{ id: "c1", key: "issues", name: "Issues", transport: "http", url: "https://mcp.linear.app/mcp" }] } }
+			: plugins?.(path, init));
+		renderTab();
+
+		expect(await screen.findByText("Issue tracking · Also set up as an Orchestrator connector")).toBeTruthy();
+		expect(screen.getByText("Plugins apply to Codex only. Orchestrator connectors work with every agent.")).toBeTruthy();
+		await userEvent.type(await screen.findByRole("searchbox", { name: "Search plugins" }), "git");
+		expect((await screen.findAllByText("GitHub")).length).toBeGreaterThan(0);
+		expect(screen.queryByText(/GitHub · Also set up/)).toBeNull();
+	});
+
 	it("names the marketplace when two installed plugins share a name", async () => {
 		const bundled = plugin("visualize@bundled", "Visualize", { installed: true, enabled: true, shortDescription: "Create visuals" });
 		const remote = plugin("visualize@remote", "Visualize", { installed: true, enabled: true, shortDescription: "Create visuals" });
