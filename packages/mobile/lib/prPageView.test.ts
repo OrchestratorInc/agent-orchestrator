@@ -103,11 +103,15 @@ describe("PR checks view", () => {
 describe("PR merge line", () => {
 	const line = (p: SessionPRSummary) => prMergeLine(p, mergeReadiness(p, NOW));
 
-	it("hides for merged, closed and draft PRs, and while mergeability is unknown", () => {
+	it("hides for merged and closed PRs, and while an open PR's mergeability is unknown", () => {
 		expect(line(pr({ state: "merged" }))).toBeUndefined();
 		expect(line(pr({ state: "closed" }))).toBeUndefined();
-		expect(line(pr({ state: "draft" }))).toBeUndefined();
 		expect(line(pr({ mergeability: { state: "unknown", reasons: [] } }))).toBeUndefined();
+	});
+
+	it("says Draft for a draft, whatever GitHub has worked out about merging it", () => {
+		expect(line(pr({ state: "draft" }))).toEqual({ label: "Draft", tone: "muted" });
+		expect(line(pr({ state: "draft", mergeability: { state: "unknown", reasons: [] } }))).toEqual({ label: "Draft", tone: "muted" });
 	});
 
 	it("reads queued, ready and blocked like desktop", () => {

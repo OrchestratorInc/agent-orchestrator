@@ -80,11 +80,12 @@ export function prChecksView(pr: SessionPRSummary): PRChecksView {
 }
 
 /**
- * The merge status line under the checks, as desktop's PR tab draws it:
- * nothing once the PR is merged, closed or a draft, or while GitHub hasn't
- * said whether it can merge.
+ * The merge status line above the checks: "Draft" for a draft, then as
+ * desktop's PR tab draws it, nothing once the PR is merged or closed, or while
+ * GitHub hasn't said whether an open PR can merge.
  */
 export function prMergeLine(pr: SessionPRSummary, readiness: MergeReadiness): { label: string; tone: MergeTone } | undefined {
+	if (pr.state === "draft") return { label: readiness.label, tone: readiness.tone };
 	if (pr.state !== "open") return undefined;
 	if (pr.mergeQueue) return { label: readiness.label, tone: readiness.tone };
 	if (pr.mergeability.state === "unknown") return undefined;
