@@ -2328,6 +2328,19 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	if err != nil || !savedCatalogCovers(catalog, modelID, resolved.Effort) {
 		m.refreshModelCatalogInBackground(cfg.Harness, cfg.ProjectID)
 	}
+	if cfg.Harness == domain.HarnessFreebuff && resolved.Effort != "" && !freebuffCatalogConfirmsEffort(catalog, err, modelID, resolved.Effort) {
+		// Freebuff has no CLI that judges effort later: AO applies it in the
+		// native picker, so only a current catalog listing the model may
+		// confirm it. An explicit request fails; inherited effort is cleared.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ports.AgentConfig{}, errors.Errorf("model catalog: %w", ctxErr)
+		}
+		if cfg.EffortOverride || strings.TrimSpace(requested.Effort) != "" {
+			return ports.AgentConfig{}, errors.Errorf("%w: cannot confirm reasoning effort %q for Freebuff model %q", ports.ErrModelCapabilitiesUnavailable, resolved.Effort, modelID)
+		}
+		resolved.Effort = ""
+		return resolved, nil
+	}
 	if err != nil {
 		// Only the spawn's own cancellation stops the launch here.
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -10033,6 +10046,21 @@ func firstNonEmptyString(values ...string) string {
 
 // savedCatalogCovers reports whether a saved model catalog can answer a launch's
 // model and effort checks without a live rediscovery.
+// freebuffCatalogConfirmsEffort reports whether a readable, current catalog
+// lists the selected model (or its default) with a known effort list. Whether
+// that list contains effort is checked by the caller.
+func freebuffCatalogConfirmsEffort(catalog ports.AgentModelCatalog, err error, modelID, effort string) bool {
+	if err != nil || catalog.Stale || effort == "" {
+		return false
+	}
+	for _, item := range catalog.Models {
+		if (modelID == "" && item.IsDefault) || (modelID != "" && item.ID == modelID) {
+			return true
+		}
+	}
+	return false
+}
+
 func savedCatalogCovers(catalog ports.AgentModelCatalog, modelID, effort string) bool {
 	if catalog.Stale || len(catalog.Models) == 0 || (catalog.RefreshState != "" && catalog.RefreshState != "idle") {
 		return false

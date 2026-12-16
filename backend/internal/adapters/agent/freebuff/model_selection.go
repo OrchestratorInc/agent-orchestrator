@@ -15,11 +15,10 @@ import (
 
 const modelPickerHeading = "↑↓ choose model · Tab reasoning · Enter select · Esc cancel"
 
-// InitializeTerminal pins the startup seed through the native picker's
-// process-local selection. BeginStartup keeps the canonical seed unchanged
-// until this process has resolved it against its own server catalog. The
-// native label can differ from the compiled name (e.g. a dated model release),
-// so we reselect the row Freebuff itself resolved, then confirm its footer.
+// InitializeTerminal picks the requested model in the running session's native
+// /model picker, as a user would, then confirms the footer. AO never edits
+// Freebuff's settings file. The native label can differ from the compiled name
+// (e.g. a dated model release), so rows are matched by compatible label.
 func (p *Plugin) InitializeTerminal(ctx context.Context, cfg ports.LaunchConfig, terminal ports.AgentStartupTerminal) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -54,9 +53,9 @@ func (p *Plugin) InitializeTerminal(ctx context.Context, cfg ports.LaunchConfig,
 	if err != nil {
 		return err
 	}
-	nativeLabel, _ := focusedNativeModel(output)
-	if !compatibleNativeModelLabel(model.Label, nativeLabel) {
-		return errors.Errorf("freebuff: canonical model %q resolved to unexpected native model %q", modelID, nativeLabel)
+	nativeLabel, err := focusNativeModel(selectionCtx, terminal, output, model.Label)
+	if err != nil {
+		return errors.Errorf("freebuff: select model %q: %w", modelID, err)
 	}
 	if effort != "" {
 		if err := selectNativeEffort(selectionCtx, terminal, nativeLabel, effort); err != nil {
@@ -128,6 +127,57 @@ func openNativeModelPicker(ctx context.Context, terminal ports.AgentStartupTermi
 			return "", errors.Errorf("freebuff: native model picker was not confirmed: %w", err)
 		}
 	}
+}
+
+// nativeModelNavigationSteps bounds picker navigation. The native picker lists
+// a handful of models; anything longer is an unknown surface.
+const nativeModelNavigationSteps = 24
+
+// nativeModelMoveSettle is how long a focus move may take to render before the
+// picker is treated as being at its first or last row.
+var nativeModelMoveSettle = 1500 * time.Millisecond
+
+// focusNativeModel moves the open picker's focus to the row whose label is
+// compatible with want. It walks down, then up, without wrapping, and stops at
+// a repeated row, so it fails rather than cycling when want is not offered.
+// It never presses Enter.
+func focusNativeModel(ctx context.Context, terminal ports.AgentStartupTerminal, output, want string) (string, error) {
+	focused, ok := focusedNativeModel(output)
+	if !ok {
+		return "", errors.New("native model picker changed while selecting a model")
+	}
+	seen := map[string]bool{}
+	for _, key := range []string{"\x1b[B", "\x1b[A"} {
+		for steps := 0; steps < nativeModelNavigationSteps; steps++ {
+			if compatibleNativeModelLabel(want, focused) {
+				return focused, nil
+			}
+			seen[focused] = true
+			if err := terminal.SendInput(ctx, key); err != nil {
+				return "", errors.Errorf("navigate native model picker: %w", err)
+			}
+			moveCtx, cancel := context.WithTimeout(ctx, nativeModelMoveSettle)
+			next, err := waitStartupOutput(moveCtx, terminal, func(output string) bool {
+				label, ok := focusedNativeModel(output)
+				return ok && label != focused
+			})
+			cancel()
+			if err != nil {
+				if ctx.Err() != nil {
+					return "", errors.Errorf("native model navigation was not confirmed: %w", err)
+				}
+				break // first or last row: try the other direction
+			}
+			focused, _ = focusedNativeModel(next)
+			if seen[focused] && key == "\x1b[B" {
+				break
+			}
+		}
+	}
+	if compatibleNativeModelLabel(want, focused) {
+		return focused, nil
+	}
+	return "", errors.Errorf("native picker does not offer %q", want)
 }
 
 func pendingModelCommand(output string) bool {

@@ -2523,6 +2523,15 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 		}
 		needsMastraCode = true
 	}
+	if !needsFreebuff {
+		// Freebuff's migration runs after Mastra Code's, so it is last before
+		// 'fake' on a fresh database. Remove it the same way and append it
+		// again after Mastra Code.
+		if _, err := db.Exec(`UPDATE sqlite_master SET sql = replace(sql, '''freebuff'', ', '') WHERE type = 'table' AND name = 'sessions'`); err != nil {
+			return errors.Errorf("schema repair: normalize Freebuff constraint: %w", err)
+		}
+		needsFreebuff = true
+	}
 	type replacement struct {
 		old string
 		new string
@@ -2710,7 +2719,7 @@ WHERE type = 'table' AND name = 'sessions'`,
 		return errors.Errorf("schema repair: sessions harness constraint is missing Unreal Agent and did not match known pre-Unreal-Agent schema")
 	}
 	if !strings.Contains(schema, "'mimo-code'") {
-		return errors.Errorf("schema repair: sessions harness constraint is missing MiMo Code and did not match known pre-MiMo-Code schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing MiMo Code and did not match known pre-MiMo-Code schema: %s", schema)
 	}
 	if !strings.Contains(schema, "'deepseek-harness'") {
 		return errors.Errorf("schema repair: sessions harness constraint is missing DeepSeek Harness and did not match known pre-DeepSeek schema")
