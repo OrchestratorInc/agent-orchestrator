@@ -6,7 +6,7 @@ import { useChatModelChoices } from "../../hooks/useChatModelChoices";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudMeUserId } from "../../hooks/useCloudMeUserId";
 import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
-import { invalidateCloudModelCatalogs } from "../../hooks/useCloudModelCatalog";
+import { invalidateCloudModelCatalogs, unavailableCloudModels } from "../../hooks/useCloudModelCatalog";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
 import { useCloudChatControls } from "./useCloudChatControls";
@@ -59,6 +59,7 @@ import { cloudModelLabel } from "../../lib/agent-model-choices";
 import { useCloudSessionAccountSwitch } from "../SessionAccountSummary";
 import { ComposerErrorNotice, switchEffort, type AgentSwitchProps, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
+import { uiUsage } from "../../lib/ui-usage-telemetry";
 import { useCloudAgentSwitch, type AgentSwitchTransition } from "../../hooks/useCloudAgentSwitch";
 import { apiErrorMessage } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
@@ -174,6 +175,7 @@ type EventPayload = {
 	model?: unknown;
 	/** session.model_unavailable: the agent whose account lacks the model. */
 	harness?: unknown;
+	usedModel?: unknown;
 	reasoningEffort?: unknown;
 	origin?: unknown;
 	senderLabel?: unknown;
@@ -809,10 +811,13 @@ function modelUnavailableActivity(event: CloudCpClientEvent, sessionAgent: strin
 	const model = typeof payload.model === "string" ? payload.model.trim() : "";
 	if (!model) return undefined;
 	const harness = typeof payload.harness === "string" && payload.harness ? payload.harness : sessionAgent;
+	const used = payload.reason === "plan" && typeof payload.usedModel === "string" ? payload.usedModel : "";
 	return {
 		kind: "activity", id: `cloud-model-unavailable-${event.sequence}`, sequence: event.sequence, revision: 1,
 		activityKind: "system", status: "completed",
-		summary: appI18n.t("chat.cloudModelUnavailableNotice", { model, agent: agentLabel(harness) }),
+		summary: used
+			? appI18n.t("chat.cloudModelNotOnGooglePlanNotice", { model, used })
+			: appI18n.t("chat.cloudModelUnavailableNotice", { model, agent: agentLabel(harness) }),
 		detail: { event: "session.model_unavailable" },
 		createdAt: event.createdAt,
 	};
@@ -2256,7 +2261,7 @@ export function CloudSessionChatSurface({
 	const catalogQuery = useQuery({
 		queryKey: ["cloud-agent-models", baseUrl, userId, cloud?.orgId ?? "", session.provider],
 		enabled: Boolean(cloud && ready && catalogAgent && session.isTerminated !== true &&
-			(!modelsQuery.data || (session.provider === "agy" && !modelsQuery.data.accountListed))),
+			(!modelsQuery.data || session.provider === "agy")),
 		staleTime: 5 * 60_000,
 		refetchOnWindowFocus: false,
 		refetchOnReconnect: false,
@@ -2290,11 +2295,13 @@ export function CloudSessionChatSurface({
 			: lastChosen ?? (catalogQuery.data && { model: catalogQuery.data.models.find((model) => model.default)?.id });
 	const pendingModel = pendingSettings?.model;
 	const pendingEffort = pendingSettings?.reasoningEffort;
-	const shownSettings = useMemo<CloudTurnSettings>(() => settings.model ? settings : {
+	const accountLacksPick = session.provider === "agy" && Boolean(modelsQuery.data?.accountListed) &&
+		!listedModels.some((model) => model.id === settings.model);
+	const shownSettings = useMemo<CloudTurnSettings>(() => settings.model && !accountLacksPick ? settings : {
 		...settings,
 		model: pendingModel,
 		reasoningEffort: settings.reasoningEffort ?? pendingEffort,
-	}, [pendingEffort, pendingModel, settings]);
+	}, [accountLacksPick, pendingEffort, pendingModel, settings]);
 	listedModelsRef.current = { models: listedModels, pendingModel };
 	const fastModel = fastLeftOut === settingsKey && settings.fastMode && live?.canConfigure && live.chatSettings?.fastMode !== true
 		? (listedModels.find((model) => model.id === (settings.model ?? pendingModel)) ?? listedModels.find((model) => model.default))
@@ -2659,6 +2666,9 @@ export function CloudSessionChatSurface({
 		if (chosenSwitch && (chosenSwitch.harness === session.provider || !chatInFront)) setChosenSwitch(undefined);
 	}, [chatInFront, chosenSwitch, session.provider]);
 	const [switchError, setSwitchError] = useState<unknown>();
+	useEffect(() => {
+		if (switchError) uiUsage.errorShown("composer_send_failed", "inline", "composer", AGENT_SWITCH_FAILED);
+	}, [switchError]);
 	const runningSwitch = cloudSwitch.running;
 	// The agent runs on its creator's login, so only the creator can fix a refused
 	// one from here; a teammate in a shared session sees the failure as it is.
@@ -3097,8 +3107,14 @@ export function CloudSessionChatSurface({
 		harnessView: "cloud",
 		account,
 	}), [account, activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, pendingSwitch, session.provider, session.workspaceId]);
+	const pickerModels = useMemo(() => [
+		...listedModels,
+		...(catalogQuery.data ? unavailableCloudModels(session.provider, catalogQuery.data) : [])
+			.filter((model) => !listedModels.some((listed) => listed.id === model.id))
+			.map(({ id, label, unavailableReason }) => ({ id, displayName: label, default: false, unavailableReason })),
+	], [catalogQuery.data, listedModels, session.provider]);
 	// The worker runs its own Claude Code, so this computer's CLI version gates nothing here.
-	const { models: choiceModels, configOptions } = useChatModelChoices(session.provider, listedModels, providerOptions.length ? providerOptions : undefined, shownSettings.model, undefined, true, false);
+	const { models: choiceModels, configOptions } = useChatModelChoices(session.provider, pickerModels, providerOptions.length ? providerOptions : undefined, shownSettings.model, undefined, true, false);
 	// With no list of the session's own yet, Claude's choices come from the device's
 	// own catalog, which marks its own default: not the session's either until its
 	// messages have loaded.
@@ -3670,7 +3686,7 @@ export function CloudSessionChatSurface({
 				if (session.isTerminated !== true || readOnly || cloud?.shared) return deliver();
 				const restoring = session.id;
 				setRestoringId(restoring);
-				return restoreSession(restoring).then((restored) => {
+				return restoreSession(restoring, undefined, cloud?.orgId).then((restored) => {
 					if (restored.status !== "success") {
 						throw Object.assign(new Error(restored.message), { code: "SESSION_RESTORE_FAILED" });
 					}
