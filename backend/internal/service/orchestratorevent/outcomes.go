@@ -600,25 +600,15 @@ func (o *Outcomes) deliverDigest(ctx context.Context, projectID domain.ProjectID
 	for i, item := range items {
 		lines[i], ids[i] = item.Text, item.ID
 	}
-	sourceKey := "orchestrator_digest:" + items[0].ID
-	deliveredIn := sourceKey
-	if o.d.Notify != nil {
-		rec, _, err := o.d.Notify(ctx, ports.NotificationIntent{
-			Type: domain.NotificationOrchestratorMessage, SessionID: orchestrator.ID, ProjectID: projectID,
-			SourceKey: sourceKey, Title: "While you were away", Body: "- " + strings.Join(lines, "\n- "),
-		})
-		if err != nil {
-			return err
-		}
-		deliveredIn = cmp.Or(rec.ID, sourceKey)
-	}
+	// The digest is only a chat message: it batches what didn't need the user, so it never notifies.
+	deliveredIn := "orchestrator_digest:" + items[0].ID
 	n, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, ids, deliveredIn, o.d.Now().UTC())
 	if err != nil {
 		return err
 	}
 	if n > 0 && o.d.Record != nil {
 		if err := o.d.Record(ctx, orchestrator.ID, domain.OrchestratorMessage{
-			Kind: domain.OrchestratorMessageDigest, Text: "While you were away", Items: lines, NotificationID: deliveredIn,
+			Kind: domain.OrchestratorMessageDigest, Text: "While you were away", Items: lines,
 		}); err != nil {
 			o.d.Logger.Warn("orchestrator digest: show in chat", "projectID", projectID, "error", err)
 		}

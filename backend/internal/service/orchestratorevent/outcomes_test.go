@@ -94,6 +94,17 @@ func (r *outcomeRig) userWrites() {
 	r.userSends(rec)
 }
 
+// digests are the "While you were away" messages shown in the orchestrator's chat.
+func (r *outcomeRig) digests() []domain.OrchestratorMessage {
+	var out []domain.OrchestratorMessage
+	for _, m := range r.shown {
+		if m.Kind == domain.OrchestratorMessageDigest {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 // userSends is a message the user sent and the chat accepted, with the note going along.
 func (r *outcomeRig) userSends(orchestrator domain.SessionRecord) string {
 	note, accepted := r.o.UserMessage(r.ctx, orchestrator)
@@ -172,16 +183,16 @@ func TestUnwatchedDoneRidesAlongAndReachesTheDigestWithinDoneMaxAge(t *testing.T
 		t.Fatalf("report = %+v, want still riding along", got)
 	}
 	r.userWrites()
-	if len(r.notes) != 1 || r.notes[0].Type != domain.NotificationOrchestratorMessage || !strings.Contains(r.notes[0].Body, "docs updated") {
-		t.Fatalf("notifications = %+v", r.notes)
-	}
-	if len(r.shown) != 1 || r.shown[0].Kind != domain.OrchestratorMessageDigest {
+	if digests := r.digests(); len(digests) != 1 || !strings.Contains(strings.Join(digests[0].Items, " "), "docs updated") {
 		t.Fatalf("chat = %+v", r.shown)
+	}
+	if len(r.notes) != 0 {
+		t.Fatalf("notifications = %+v, want the digest in the chat only", r.notes)
 	}
 	r.userWrites()
 	r.tick(r.h)
-	if len(r.notes) != 1 || len(r.delivery.sent) != 0 {
-		t.Fatalf("delivered twice or woke: %+v %+v", r.notes, r.delivery.sent)
+	if len(r.digests()) != 1 || len(r.delivery.sent) != 0 {
+		t.Fatalf("delivered twice or woke: %+v %+v", r.shown, r.delivery.sent)
 	}
 	r.report(busy, domain.ReportNeedsInput, "which region?")
 	r.afterGather()
@@ -211,8 +222,8 @@ func TestHeldDoneReachesTheDigestOnceAcrossARestart(t *testing.T) {
 	}
 	r.userWrites()
 	r.userWrites()
-	if len(r.notes) != 1 {
-		t.Fatalf("notifications = %+v, want the done delivered once", r.notes)
+	if len(r.digests()) != 1 {
+		t.Fatalf("chat = %+v, want the done delivered once", r.shown)
 	}
 }
 
@@ -415,22 +426,22 @@ func TestDigestDeliveryTriggers(t *testing.T) {
 		r.attended = true
 		r.tick(r.h)
 		r.tick(r.h)
-		if len(r.notes) != 1 || r.notes[0].Title != "While you were away" {
-			t.Fatalf("notes = %+v", r.notes)
+		if d := r.digests(); len(d) != 1 || d[0].Text != "While you were away" || len(r.notes) != 0 {
+			t.Fatalf("chat = %+v notes = %+v", r.shown, r.notes)
 		}
 	})
 	t.Run("max items", func(t *testing.T) {
 		r := newOutcomeRig(t)
 		queue(r, domain.DefaultDigestMaxItems-1)
 		r.tick(r.h)
-		if len(r.notes) != 0 {
+		if len(r.digests()) != 0 {
 			t.Fatal("delivered before max items")
 		}
 		queue(r, 1)
 		r.tick(r.h)
 		r.tick(r.h)
-		if len(r.notes) != 1 || len(r.pendingDigestTexts()) != 0 {
-			t.Fatalf("notes = %+v", r.notes)
+		if len(r.digests()) != 1 || len(r.pendingDigestTexts()) != 0 {
+			t.Fatalf("chat = %+v", r.shown)
 		}
 	})
 	t.Run("max age", func(t *testing.T) {
@@ -438,14 +449,14 @@ func TestDigestDeliveryTriggers(t *testing.T) {
 		queue(r, 1)
 		r.now = r.now.Add(domain.DefaultDigestMaxAge - time.Minute)
 		r.tick(r.h)
-		if len(r.notes) != 0 {
+		if len(r.digests()) != 0 {
 			t.Fatal("delivered before max age")
 		}
 		r.now = r.now.Add(2 * time.Minute)
 		r.tick(r.h)
 		r.tick(r.h)
-		if len(r.notes) != 1 {
-			t.Fatalf("notes = %+v", r.notes)
+		if len(r.digests()) != 1 {
+			t.Fatalf("chat = %+v", r.shown)
 		}
 	})
 	t.Run("brief routine", func(t *testing.T) {
@@ -454,8 +465,8 @@ func TestDigestDeliveryTriggers(t *testing.T) {
 		if err := r.o.DeliverDigest(r.ctx, "proj", "brief routine"); err != nil {
 			t.Fatal(err)
 		}
-		if len(r.notes) != 1 {
-			t.Fatalf("notes = %+v", r.notes)
+		if len(r.digests()) != 1 {
+			t.Fatalf("chat = %+v", r.shown)
 		}
 	})
 }
