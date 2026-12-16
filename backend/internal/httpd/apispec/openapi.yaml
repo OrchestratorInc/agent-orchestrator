@@ -32017,6 +32017,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - qodercli
           - fake
           type: string
         approvalMode:
@@ -33294,6 +33295,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - qodercli
           - cloudflared
           - cua-driver
           type: string
@@ -39625,6 +39627,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - qodercli
           type: string
         isolation:
           enum:

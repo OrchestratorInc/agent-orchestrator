@@ -67,6 +67,8 @@ import piDarkLogo from "../assets/agents/pi-dark.svg";
 import piLightLogo from "../assets/agents/pi-light.svg";
 import primeAgentDarkLogo from "../assets/agents/prime-agent-dark.svg";
 import primeAgentLightLogo from "../assets/agents/prime-agent-light.svg";
+// Qoder-AI/qoder-community (MIT): public/images/qoder-logo.png at 9d67b44c.
+import qoderCLILogo from "../assets/agents/qodercli.png";
 import qwenDarkLogo from "../assets/agents/qwen-dark.svg";
 import qwenLightLogo from "../assets/agents/qwen-light.svg";
 // stakpak/agent (Apache-2.0): the mark from assets/stakpak-dark.png.
@@ -98,6 +100,7 @@ const LOGOS: AgentLogoSources = {
 	droid: { light: droidLightLogo, dark: droidDarkLogo },
 	fx: { light: fxLightLogo, dark: fxDarkLogo },
 	crush: crushLogo,
+	qodercli: qoderCLILogo,
 	qwen: { light: qwenLightLogo, dark: qwenDarkLogo },
 	goose: { light: gooseLightLogo, dark: gooseDarkLogo },
 	continue: { light: continueLightLogo, dark: continueDarkLogo },

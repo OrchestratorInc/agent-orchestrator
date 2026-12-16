@@ -44,6 +44,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/pi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/primeagent"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/qodercli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/qwen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/stakpak"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/tau"
@@ -104,6 +105,7 @@ func Constructors() []adapters.Adapter {
 		deepseekharness.New(),
 		dockeragent.New(),
 		stakpak.New(),
+		qodercli.New(),
 	}
 }
 

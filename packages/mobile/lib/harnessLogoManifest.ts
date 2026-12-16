@@ -45,6 +45,7 @@ export const HARNESS_LOGO_MANIFEST: Readonly<Record<string, { light: HarnessLogo
 	openhands: { light: { asset: "openhands-light", source: "openhands-light.svg", hash: "5bfa4796952edb49" }, dark: { asset: "openhands-dark", source: "openhands-dark.svg", hash: "0ec3ff7486b598bc" } },
 	pi: { light: { asset: "pi-light", source: "pi-light.svg", hash: "cbdb6d1d4867efda" }, dark: { asset: "pi-dark", source: "pi-dark.svg", hash: "e40249787d5fbf6b" } },
 	"prime-agent": { light: { asset: "prime-agent-light", source: "prime-agent-light.svg", hash: "b54e705bea12e86e" }, dark: { asset: "prime-agent-dark", source: "prime-agent-dark.svg", hash: "de3138c88b04d0f9" } },
+	qodercli: { light: { asset: "qodercli", source: "qodercli.png", hash: "2ced4b58c22a6003" } },
 	qwen: { light: { asset: "qwen-light", source: "qwen-light.svg", hash: "122d2e57859a324b" }, dark: { asset: "qwen-dark", source: "qwen-dark.svg", hash: "a9d34b07129628ab" } },
 	stakpak: { light: { asset: "stakpak", source: "stakpak.png", hash: "498b90baae39baa5" } },
 	tau: { light: { asset: "tau", source: "tau.png", hash: "ff41098a54802f44" } },

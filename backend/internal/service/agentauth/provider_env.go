@@ -49,6 +49,7 @@ var providerEnvironment = map[string][]LoginMethod{
 	"docker-agent": {{"env_ANTHROPIC_API_KEY", "Anthropic API key", true}, {"env_OPENAI_API_KEY", "OpenAI API key", true}, {"env_GEMINI_API_KEY", "Gemini API key", true}},
 	"hermes":       {{"env_ANTHROPIC_API_KEY", "Anthropic API key", true}, {"env_OPENAI_API_KEY", "OpenAI API key", true}, {"env_GEMINI_API_KEY", "Gemini API key", true}, {"env_OPENROUTER_API_KEY", "OpenRouter API key", true}, {"env_DEEPSEEK_API_KEY", "DeepSeek API key", true}},
 	"openhands":    {{"env_LLM_API_KEY", "OpenHands LLM API key", true}},
+	"qodercli":     {{"env_QODER_PERSONAL_ACCESS_TOKEN", "Qoder personal access token", true}},
 	"stakpak":      {{"env_STAKPAK_API_KEY", "Stakpak API key", true}, {"env_ANTHROPIC_API_KEY", "Anthropic API key", true}, {"env_OPENAI_API_KEY", "OpenAI API key", true}, {"env_GEMINI_API_KEY", "Gemini API key", true}},
 	// MiniMax Code reads these as credentials (minimaxcode authCredentialEnvNames);
 	// its account login stays the visible terminal /login.
