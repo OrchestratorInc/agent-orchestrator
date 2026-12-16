@@ -2713,7 +2713,8 @@ type sessionAutoInjectStore interface {
 }
 
 func isAutoInjectReviewClientMessage(clientMessageID string) bool {
-	return strings.HasPrefix(clientMessageID, "review-feedback:")
+	key, ok := domain.PRNudgeKeyFromClientID(clientMessageID)
+	return strings.HasPrefix(clientMessageID, "review-feedback:") || (ok && strings.HasPrefix(key, "comment:"))
 }
 
 func reviewDoneRunID(clientMessageID string) (string, bool) {

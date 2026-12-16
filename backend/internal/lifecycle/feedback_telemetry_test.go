@@ -88,7 +88,7 @@ func TestCIFailureDeliveryReportsWhereTheTimeWent(t *testing.T) {
 	}
 	// A CI nudge is a PR reaction, so it carries the pr-nudge id that names
 	// its reaction key; the pickup report is keyed by that same id.
-	if len(msg.msgs) != 1 || !strings.HasPrefix(msg.clientIDs[0], prNudgeClientIDPrefix) {
+	if len(msg.msgs) != 1 || !strings.HasPrefix(msg.clientIDs[0], domain.PRNudgeClientIDPrefix) {
 		t.Fatalf("want one CI nudge carrying a pr-nudge client id, got %v %v", msg.msgs, msg.clientIDs)
 	}
 	got := sink.named("ao.pr_feedback.delivered")

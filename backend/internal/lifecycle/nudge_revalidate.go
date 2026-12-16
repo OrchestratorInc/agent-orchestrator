@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"strings"
@@ -24,34 +23,6 @@ import (
 // message. The answer comes from stored PR facts only: Chat dispatch must not
 // wait on the provider, and the SCM observer keeps those facts fresh, including
 // re-reading unresolved review threads on a bounded interval.
-
-// prNudgeClientIDPrefix marks a client message id minted for a PR reaction
-// nudge. Chat only revalidates queued automation messages carrying it.
-const prNudgeClientIDPrefix = "pr-nudge:"
-
-// prNudgeClientID is the client message id a PR reaction nudge is sent under:
-// the prefix, the reaction key (base64url, so URLs and colons survive), and a
-// discriminator that keeps distinct sends distinct.
-func prNudgeClientID(key, discriminator string) string {
-	return prNudgeClientIDPrefix + base64.RawURLEncoding.EncodeToString([]byte(key)) + ":" + discriminator
-}
-
-// prNudgeKeyFromClientID returns the reaction key a prNudgeClientID carries.
-func prNudgeKeyFromClientID(clientMessageID string) (string, bool) {
-	rest, ok := strings.CutPrefix(clientMessageID, prNudgeClientIDPrefix)
-	if !ok {
-		return "", false
-	}
-	encoded, _, ok := strings.Cut(rest, ":")
-	if !ok || encoded == "" {
-		return "", false
-	}
-	key, err := base64.RawURLEncoding.DecodeString(encoded)
-	if err != nil || len(key) == 0 {
-		return "", false
-	}
-	return string(key), true
-}
 
 // uniqueNudgeDiscriminator makes each CI or merge-conflict send its own Chat
 // message. Their dedup state can be re-armed (a conflict cleared and came
@@ -76,12 +47,12 @@ func nudgeSigTag(sig string) string {
 // sendOnceNudgeClientID is the id of a CI, merge-conflict or changes-requested
 // nudge: its signature tag, then a random part that keeps re-armed sends apart.
 func sendOnceNudgeClientID(key, sig string) string {
-	return prNudgeClientID(key, nudgeSigTag(sig)+"."+uniqueNudgeDiscriminator())
+	return domain.PRNudgeClientID(key, nudgeSigTag(sig)+"."+uniqueNudgeDiscriminator())
 }
 
 // sigTagFromClientID returns the signature tag a sendOnceNudgeClientID carries.
 func sigTagFromClientID(clientMessageID string) (string, bool) {
-	rest, ok := strings.CutPrefix(clientMessageID, prNudgeClientIDPrefix)
+	rest, ok := strings.CutPrefix(clientMessageID, domain.PRNudgeClientIDPrefix)
 	if !ok {
 		return "", false
 	}
@@ -108,7 +79,7 @@ func sigTagFromClientID(clientMessageID string) (string, bool) {
 // Review-comment nudges are left alone: their Chat delivery is read back by a
 // deterministic id, which already treats a cancelled message as settled.
 func (m *Manager) QueuedNudgeDropped(ctx context.Context, _ domain.SessionID, clientMessageID string) error {
-	key, ok := prNudgeKeyFromClientID(clientMessageID)
+	key, ok := domain.PRNudgeKeyFromClientID(clientMessageID)
 	if !ok {
 		return nil
 	}
@@ -148,7 +119,7 @@ func (m *Manager) QueuedNudgeDropped(ctx context.Context, _ domain.SessionID, cl
 // under; the comment relay reads that exact message's Chat delivery back.
 func reviewFeedbackClientID(key, sig string, attempt int) string {
 	sum := sha256.Sum256([]byte(key + "\x00" + sig))
-	return prNudgeClientID(key, fmt.Sprintf("%x:%d", sum[:8], attempt))
+	return domain.PRNudgeClientID(key, fmt.Sprintf("%x:%d", sum[:8], attempt))
 }
 
 // legacyReviewFeedbackClientID is the id review-comment nudges were sent under
@@ -192,7 +163,7 @@ func parseNudgeKey(key string) (nudgeTarget, bool) {
 // delivering it. Anything that is not a PR nudge, or a PR AO no longer knows,
 // is never stale: an unknown is delivered as before.
 func (m *Manager) QueuedNudgeStale(ctx context.Context, id domain.SessionID, clientMessageID string) (bool, string, error) {
-	key, ok := prNudgeKeyFromClientID(clientMessageID)
+	key, ok := domain.PRNudgeKeyFromClientID(clientMessageID)
 	if !ok {
 		return false, "", nil
 	}

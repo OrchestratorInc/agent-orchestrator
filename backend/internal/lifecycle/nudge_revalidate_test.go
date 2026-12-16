@@ -17,22 +17,22 @@ func TestPRNudgeClientIDRoundTripsItsKey(t *testing.T) {
 		"review:https://github.com/o/r/pull/7:PRR_kwDO",
 		"comment:https://gitlab.example.com:8443/g/sub/app/-/merge_requests/3:note_99",
 	} {
-		id := prNudgeClientID(key, uniqueNudgeDiscriminator())
-		if !strings.HasPrefix(id, prNudgeClientIDPrefix) {
+		id := domain.PRNudgeClientID(key, uniqueNudgeDiscriminator())
+		if !strings.HasPrefix(id, domain.PRNudgeClientIDPrefix) {
 			t.Fatalf("id %q lacks the PR nudge prefix", id)
 		}
-		got, ok := prNudgeKeyFromClientID(id)
+		got, ok := domain.PRNudgeKeyFromClientID(id)
 		if !ok || got != key {
-			t.Fatalf("prNudgeKeyFromClientID(%q) = %q, %v; want %q", id, got, ok, key)
+			t.Fatalf("domain.PRNudgeKeyFromClientID(%q) = %q, %v; want %q", id, got, ok, key)
 		}
 	}
-	first, second := prNudgeClientID("ci:x", uniqueNudgeDiscriminator()), prNudgeClientID("ci:x", uniqueNudgeDiscriminator())
+	first, second := domain.PRNudgeClientID("ci:x", uniqueNudgeDiscriminator()), domain.PRNudgeClientID("ci:x", uniqueNudgeDiscriminator())
 	if first == second {
 		t.Fatal("two CI sends share a client message id; Chat would drop the second as a duplicate")
 	}
 	for _, id := range []string{"", "review-done:run-1:0", "review-feedback:abc:0", "pr-nudge:", "pr-nudge:%%%:x", "pr-nudge::x"} {
-		if key, ok := prNudgeKeyFromClientID(id); ok {
-			t.Fatalf("prNudgeKeyFromClientID(%q) = %q, want no key", id, key)
+		if key, ok := domain.PRNudgeKeyFromClientID(id); ok {
+			t.Fatalf("domain.PRNudgeKeyFromClientID(%q) = %q, want no key", id, key)
 		}
 	}
 }
@@ -46,7 +46,7 @@ func TestReviewFeedbackClientIDIsDeterministicPerAttempt(t *testing.T) {
 	if reviewFeedbackClientID(key, "sig", 0) == reviewFeedbackClientID(key, "sig", 1) {
 		t.Fatal("a retry must not reuse the previous attempt's id")
 	}
-	if got, ok := prNudgeKeyFromClientID(reviewFeedbackClientID(key, "sig", 0)); !ok || got != key {
+	if got, ok := domain.PRNudgeKeyFromClientID(reviewFeedbackClientID(key, "sig", 0)); !ok || got != key {
 		t.Fatalf("review feedback id names key %q, %v; want %q", got, ok, key)
 	}
 }
@@ -135,7 +135,7 @@ func TestQueuedNudgeStaleRevalidatesAgainstStoredPRFacts(t *testing.T) {
 			if tc.threadSeen {
 				m.react.resolvedThreads[donePR] = map[string]bool{"T1": true}
 			}
-			stale, reason, err := m.QueuedNudgeStale(context.Background(), "w-1", prNudgeClientID(tc.key, "d"))
+			stale, reason, err := m.QueuedNudgeStale(context.Background(), "w-1", domain.PRNudgeClientID(tc.key, "d"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -181,7 +181,7 @@ func TestCIFailureNudgeCarriesAnIDTheQueueCanRevalidate(t *testing.T) {
 	if len(relay.ids) != 1 {
 		t.Fatalf("sends = %v, want one CI nudge", relay.ids)
 	}
-	key, ok := prNudgeKeyFromClientID(relay.ids[0])
+	key, ok := domain.PRNudgeKeyFromClientID(relay.ids[0])
 	if !ok || key != "ci:"+donePR {
 		t.Fatalf("CI nudge id %q names key %q, %v; want ci:%s", relay.ids[0], key, ok, donePR)
 	}
