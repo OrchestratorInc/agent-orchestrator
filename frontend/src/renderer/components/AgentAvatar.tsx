@@ -55,6 +55,7 @@ import museLogo from "../assets/agents/muse.svg";
 import mastraCodeLogo from "../assets/agents/mastra-code.svg";
 import mimoCodeLogo from "../assets/agents/mimo-code.svg";
 import minimaxCodeLogo from "../assets/agents/minimax-code.svg";
+import freebuffLogo from "../assets/agents/freebuff.png";
 import memcodeLogo from "../assets/agents/memcode.png";
 import ompLogo from "../assets/agents/omp.svg";
 import openInterpreterDarkLogo from "../assets/agents/open-interpreter-dark.svg";
@@ -107,6 +108,7 @@ const LOGOS: AgentLogoSources = {
 	muse: museLogo,
 	memcode: memcodeLogo,
 	stakpak: stakpakLogo,
+	freebuff: freebuffLogo,
 	omp: ompLogo,
 	openhands: { light: openhandsLightLogo, dark: openhandsDarkLogo },
 	"open-interpreter": { light: openInterpreterLogo, dark: openInterpreterDarkLogo },

@@ -35,6 +35,7 @@ in [gemini-cli.md](gemini-cli.md).
 | [harnesses/openhands.md](harnesses/openhands.md)         | OpenHands CLI TUI setup and current limits.                                                                      |
 | [harnesses/pi.md](harnesses/pi.md)                       | Pi TUI and Chat (through pi-acp) setup, the bypass-permissions requirement, and current limits.                 |
 | [harnesses/model-catalogs.md](harnesses/model-catalogs.md) | How each harness's model list is discovered, refreshed, and shared across pickers.                            |
+| [harnesses/freebuff.md](harnesses/freebuff.md)           | Freebuff TUI setup, login, model and effort picker, first-turn delivery, exact restore, and current limits.      |
 | [STATUS.md](STATUS.md)                                 | What is shipped on `main` today and what is still in flight.                                                          |
 | [stack.md](stack.md)                                   | Accepted library/runtime choices, pending stack decisions, and dependencies explicitly avoided for V1.                |
 | [onboarding.md](onboarding.md)                         | The chat-first onboarding after setup: the split setting, the agent guide, `ao app highlight`.                          |

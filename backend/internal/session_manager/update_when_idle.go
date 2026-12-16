@@ -159,6 +159,12 @@ func (m *Manager) terminalResumesNatively(ctx context.Context, rec domain.Sessio
 		return false
 	}
 	m.augmentAgentRuntimeEnv(agent, env)
+	_, ok, err = agent.GetRestoreCommand(ctx, ports.RestoreConfig{
+		Env: env, Session: ref, Kind: rec.Kind, DataDir: m.dataDir, Config: agentConfig, Permissions: agentConfig.Permissions,
+	})
+	if err != nil || !ok {
+		return false
+	}
 	return !nativeConversationMissing(ctx, agent, ref, rec.Metadata.AgentSessionID, env)
 }
 
