@@ -68,9 +68,11 @@ type conversation struct {
 	providerScopeID string
 	// codexHome is the CODEX_HOME the app-server runs under, naming the Codex
 	// account its refusals belong to. Empty is the computer's own.
-	codexHome      string
-	readOnly       bool
-	disableNetwork bool
+	codexHome string
+	// asyncCompactionUnsafe keeps async_compaction off for this Codex version.
+	asyncCompactionUnsafe bool
+	readOnly              bool
+	disableNetwork        bool
 	// launchMode is the permission mode the thread started or resumed with;
 	// a turn without its own approval setting runs under it.
 	launchMode ports.PermissionMode

@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
@@ -39,6 +40,8 @@ const (
 	// extension. initialize plus model/list alone cannot prove those mutating
 	// methods without creating provider state during preflight.
 	minimumCodexVersion = "0.146.0"
+	// 0.163 has async_compaction but panics when a background summary fails.
+	asyncCompactionCodexVersion = "0.164.0"
 )
 
 // handshakeTimeout bounds initialize and thread open. These are local IPC calls
@@ -107,6 +110,8 @@ type Driver struct {
 	versionProbe versionProbeFunc
 	persistent   bool
 	connectHost  persistentConnectFunc
+	// asyncCompactionUnsafe is set by Probe, which runs before any chat opens.
+	asyncCompactionUnsafe atomic.Bool
 }
 
 // New builds a Chat driver over the existing Codex agent plugin.
@@ -215,6 +220,8 @@ func (d *Driver) Probe(ctx context.Context) (ports.ChatCapabilities, error) {
 		return nil, errors.Errorf("%w: Codex %s is older than Orchestrator's tested minimum %s",
 			ports.ErrChatDriverIncompatible, installed, minimumCodexVersion)
 	}
+	asyncCompaction, _ := parseCodexVersion(asyncCompactionCodexVersion)
+	d.asyncCompactionUnsafe.Store(installed.less(asyncCompaction))
 
 	// Binary presence is not protocol compatibility. Complete the same initialize
 	// handshake a real controller uses, then exercise model/list: it is part of
@@ -632,9 +639,11 @@ const aoToolTimeoutSec = 210
 // run_steps batch, which may run the driver's full 60 s before its report and
 // closing read; the daemon allows that call two minutes.
 func (c *conversation) threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string]any {
-	// Codex then writes the compaction summary while the turn keeps running.
-	// Versions without the feature ignore the key.
-	config := map[string]any{"features.async_compaction": true}
+	config := map[string]any{}
+	if !c.asyncCompactionUnsafe {
+		// Codex then writes the compaction summary while the turn keeps running.
+		config["features.async_compaction"] = true
+	}
 	for key, value := range c.shellEnv {
 		config["shell_environment_policy.set."+key] = value
 	}
@@ -692,6 +701,7 @@ func (d *Driver) connect(ctx context.Context, workdir string, env map[string]str
 
 	conv := newConversation(proc, d.log, providerScopeID)
 	conv.codexHome = env["CODEX_HOME"]
+	conv.asyncCompactionUnsafe = d.asyncCompactionUnsafe.Load()
 	if err := d.initialize(ctx, conv); err != nil {
 		_ = conv.Close()
 		return nil, err
@@ -805,6 +815,7 @@ func (d *Driver) connectSession(
 	}
 	conv := newConversation(proc, d.log, providerScopeID)
 	conv.codexHome = env["CODEX_HOME"]
+	conv.asyncCompactionUnsafe = d.asyncCompactionUnsafe.Load()
 	conv.workspace = workdir
 	conv.shellEnv = shellEnv
 	conv.shared = transport.SharedCodex

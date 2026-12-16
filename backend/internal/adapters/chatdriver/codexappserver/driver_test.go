@@ -984,6 +984,30 @@ func TestProbeAcceptsNewerCodexVersion(t *testing.T) {
 	}
 }
 
+func TestStartTurnsOnAsyncCompactionOnlyWhereCodexSurvivesAFailedSummary(t *testing.T) {
+	for version, want := range map[string]bool{"0.163.0": false, "0.164.0": true} {
+		t.Run(version, func(t *testing.T) {
+			// The scripted server serves one connection, and Probe uses it up.
+			probed, _ := newTestDriver(t)
+			probed.versionProbe = func(context.Context, string) (string, error) { return "codex-cli " + version, nil }
+			if _, err := probed.Probe(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			d, srv := newTestDriver(t)
+			d.asyncCompactionUnsafe.Store(probed.asyncCompactionUnsafe.Load())
+			conv, err := d.Start(context.Background(), ports.ChatStartConfig{SessionID: "ao-1", WorkspacePath: "/tmp/ws"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conv.Close() }()
+			start := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/start" })
+			if got := strings.Contains(string(start.Params), `"features.async_compaction":true`); got != want {
+				t.Fatalf("async_compaction sent = %v, want %v: %s", got, want, start.Params)
+			}
+		})
+	}
+}
+
 func TestInstalledCodexVersionAugmentsNodePATHForNPMLauncher(t *testing.T) {
 	launcher, _ := npmCodexLauncherWithNodeOutsidePATH(t)
 
