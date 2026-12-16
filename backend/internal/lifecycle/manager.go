@@ -1137,7 +1137,7 @@ retryProjection:
 	// is exempt — it is either a genuine late-delivered question or the
 	// existing behavior's landing.
 	lateSignal := false
-	if s.Valid && !isFamilyNeedsInput && !s.Timestamp.IsZero() &&
+	if s.Valid && !isFamilyNeedsInput && s.State != domain.ActivityExited && !s.Timestamp.IsZero() &&
 		rec.Activity.State == domain.ActivityIdle && !rec.FirstSignalAt.IsZero() &&
 		s.Timestamp.Before(rec.Activity.LastActivityAt) {
 		s.Valid, lateSignal = false, true
@@ -1145,18 +1145,29 @@ retryProjection:
 	if s.Valid {
 		s = m.applyToolPrecedenceLocked(id, rec.Harness, rec.Activity.State, s)
 	}
-	if s.Valid {
+	if s.Valid && s.SubagentID == "" {
+		// Only MAIN-TURN facts may move the parent's turn stamps: child events
+		// carry their own SubagentID and describe a child's turn, not this one.
 		switch s.Event {
-		case "stop":
-			// An accepted stop is this launch's affirmative turn-end evidence:
-			// the needs-input gate above keys on it, never on the bare receipt.
+		case "stop", "stop-failure":
+			// An accepted stop — including a FAILED stop, which upstream's own
+			// completedIdleTurn already counts as a turn end — is this
+			// launch's affirmative turn-end evidence: the needs-input gate
+			// above keys on it, never on the bare receipt. Without the
+			// failed-stop stamp a timer notification arriving after the failed
+			// turn would restore sticky waiting_input.
 			m.turnEnds[id] = timeOr(s.Timestamp, now)
 		case "user-prompt-submit":
 			// An accepted prompt is the current turn's activity boundary,
 			// whatever its checkpoint provenance: coordination prompts
 			// deliberately leave LatestUserPromptAt alone (last-human
-			// high-water), so the gate keys on this stamp instead.
-			m.turnStarts[id] = timeOr(s.Timestamp, now)
+			// high-water), so the gate keys on this stamp instead. A delayed
+			// older callback must not move the boundary backward — first
+			// stamp wins, only newer ones refresh.
+			stamp := timeOr(s.Timestamp, now)
+			if current, ok := m.turnStarts[id]; !ok || !stamp.Before(current) {
+				m.turnStarts[id] = stamp
+			}
 		}
 	}
 	// A late prompt was still submitted: its metadata-only projection is what

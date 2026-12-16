@@ -736,6 +736,84 @@ func TestNeedsInput_StalePhantomAfterCoordinationPromptDropped(t *testing.T) {
 	}
 }
 
+func TestNeedsInput_FailedStopEndStampsTurnEnd(t *testing.T) {
+	// A failed stop (stop-failure) is still a turn end — upstream's own
+	// completedIdleTurn counts it — so it must stamp the same turn-end
+	// evidence: the idle timer's notification arriving after the failed turn
+	// stays dropped, while a question the turn asked before the failed stop
+	// still lands when delivered late. Without the stamp the notification
+	// restores sticky waiting_input.
+	base := time.Unix(1700000000, 0)
+	for _, harness := range []domain.AgentHarness{
+		domain.HarnessClaudeCode, domain.HarnessGrok, domain.HarnessContinue, domain.HarnessKimchi,
+	} {
+		t.Run(string(harness), func(t *testing.T) {
+			m, st, _ := newManager()
+			seedSignaled(st, "mer-1", domain.ActivityActive)
+			seeded := st.sessions["mer-1"]
+			seeded.Harness = harness
+			seeded.Activity.LastActivityAt = base
+			st.sessions["mer-1"] = seeded
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityIdle, "stop-failure", base.Add(time.Second)))
+
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(61*time.Second)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityIdle {
+				t.Fatalf("state after phantom following failed stop = %q, want idle", got)
+			}
+
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(500*time.Millisecond)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityWaitingInput {
+				t.Fatalf("state after genuine question before failed stop = %q, want waiting_input", got)
+			}
+		})
+	}
+}
+
+func TestNeedsInput_TurnStartStampIgnoresStaleAndChildPrompts(t *testing.T) {
+	// The activity boundary only moves forward, and only MAIN-TURN prompts
+	// move it: a delayed older prompt callback and a child's prompt must not
+	// open a window where an earlier idle period's phantom reads as genuine or
+	// a real mid-turn question gets suppressed.
+	base := time.Unix(1700000000, 0)
+	for _, harness := range []domain.AgentHarness{
+		domain.HarnessClaudeCode, domain.HarnessGrok, domain.HarnessContinue, domain.HarnessKimchi,
+	} {
+		t.Run(string(harness), func(t *testing.T) {
+			m, st, _ := newManager()
+			seedSignaled(st, "mer-1", domain.ActivityActive)
+			seeded := st.sessions["mer-1"]
+			seeded.Harness = harness
+			seeded.Activity.LastActivityAt = base
+			st.sessions["mer-1"] = seeded
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityIdle, "stop", base.Add(time.Second)))
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityActive, "user-prompt-submit", base.Add(62*time.Second)))
+
+			// A delayed older prompt callback (t=5s) must not move the
+			// boundary: the t=61 phantom stays stale against t=62.
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityActive, "user-prompt-submit", base.Add(5*time.Second)))
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(61*time.Second)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityActive {
+				t.Fatalf("state after stale phantom following a delayed old prompt = %q, want active", got)
+			}
+
+			// A child's prompt (SubagentID set) must not move the boundary
+			// either: a genuine parent question stamped between the parent's
+			// prompt and the child event still lands.
+			mustApply(t, m, "mer-1", ports.ActivitySignal{
+				Valid:      true,
+				State:      domain.ActivityActive,
+				Event:      "user-prompt-submit",
+				Timestamp:  base.Add(70 * time.Second),
+				SubagentID: "child-1",
+			})
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(65*time.Second)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityWaitingInput {
+				t.Fatalf("state after genuine mid-turn question beside child prompt = %q, want waiting_input", got)
+			}
+		})
+	}
+}
+
 func TestNeedsInput_MidTurnAskSurvivesLateDelivery(t *testing.T) {
 	// Hook delivery is best-effort, so a question asked mid-turn can arrive
 	// after the Stop that ended its turn. Emission order, not arrival order,
