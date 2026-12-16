@@ -103,6 +103,17 @@ func waitServing(t *testing.T, l *Lender, kind, wantMac string) {
 	}
 }
 
+// waitConnected waits for the broker to publish the admitted Mac's
+// connection, which it does just after replying hello-ok.
+func waitConnected(t *testing.T, l *Lender) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !l.Status().Connected; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("lending Mac never connected")
+		}
+	}
+}
+
 func TestRecordPersistsAcrossNew(t *testing.T) {
 	dir := t.TempDir()
 	l := New(dir, nil)
@@ -169,6 +180,7 @@ func TestTakeoverWaitsForAValidHelloWithRows(t *testing.T) {
 	pro := dialMac(t, server, "h-pro", "MacBook Pro", "0")
 	pro.hello(t, KindBrowser)
 	waitServing(t, l, KindBrowser, "MacBook Pro")
+	waitConnected(t, l)
 
 	dropped := dialMac(t, server, "h-air", "MacBook Air", "1")
 	_ = dropped.conn.Close()
@@ -196,12 +208,14 @@ func TestReconnectWithoutTakeoverLosesToATakeoverThatFinishedFirst(t *testing.T)
 	pro := dialMac(t, server, "h-pro", "MacBook Pro", "0")
 	pro.hello(t, KindBrowser)
 	waitServing(t, l, KindBrowser, "MacBook Pro")
+	waitConnected(t, l)
 
 	proClosed := pro.closeStatusAsync(t)
 	late := dialMac(t, server, "h-pro", "MacBook Pro", "0")
 	air := dialMac(t, server, "h-air", "MacBook Air", "1")
 	air.hello(t, KindBrowser)
 	waitServing(t, l, KindBrowser, "MacBook Air")
+	waitConnected(t, l)
 	if code, _ := proClosed(); code != CloseMoved {
 		t.Fatalf("pro closed with %d; want moved", code)
 	}
