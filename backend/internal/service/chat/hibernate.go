@@ -755,11 +755,11 @@ func (s *Service) wakeWithRetry(ctx context.Context, id domain.SessionID) error 
 // refusal.
 func wakeTimedOut(wakeCtx context.Context, err error) bool {
 	switch {
-	case err == nil, errors.Is(err, ports.ErrChatAuthRequired):
+	case err == nil, errors.Is(err, ports.ErrChatAuthRequired), errors.Is(err, context.Canceled), wakeCtx.Err() == context.Canceled:
 		return false
 	case errors.Is(err, context.DeadlineExceeded):
 		return true
-	case wakeCtx.Err() == nil, agentAnswered(err):
+	case wakeCtx.Err() != context.DeadlineExceeded, agentAnswered(err):
 		return false
 	}
 	return !errors.Is(err, ports.ErrChatHistoryLoadFailed) || errors.Is(err, errNativeHistoryLoadAttemptTimeout)

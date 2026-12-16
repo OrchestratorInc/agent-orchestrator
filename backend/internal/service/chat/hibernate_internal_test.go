@@ -42,8 +42,8 @@ func TestOpenChatsSkipsClosedViews(t *testing.T) {
 }
 
 func TestWakeTimedOutRetriesAHistoryLoadThatHitItsAttemptLimit(t *testing.T) {
-	expired, cancel := context.WithCancel(context.Background())
-	cancel()
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
 	attemptTimeout := fmt.Errorf("%w: %w after %v: %w",
 		ports.ErrChatHistoryLoadFailed, errNativeHistoryLoadAttemptTimeout, nativeHistoryLoadAttemptLimit, errors.New("load"))
 	if !wakeTimedOut(expired, attemptTimeout) {
@@ -62,13 +62,38 @@ type agentAnswer struct{ error }
 func (agentAnswer) FailureCause() string { return "agent_error" }
 
 func TestWakeTimedOutKeepsAnAgentAnswerPastTheDeadline(t *testing.T) {
-	expired, cancel := context.WithCancel(context.Background())
-	cancel()
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
 	answer := fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, agentAnswer{errors.New("invalid params")})
 	if wakeTimedOut(expired, answer) {
 		t.Fatal("an answer the agent sent back was retried once the wake deadline passed")
 	}
 	if !wakeTimedOut(expired, fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, errors.New("peer disconnected"))) {
 		t.Fatal("a failure the agent did not answer was not retried past the wake deadline")
+	}
+}
+
+func TestWakeTimedOutDistinguishesInitializeDeadlineFromCancellation(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	expired, expire := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer expire()
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		err  error
+		want bool
+	}{
+		{"inner deadline", context.Background(), context.DeadlineExceeded, true},
+		{"inner cancellation with time left", context.Background(), context.Canceled, false},
+		{"inner cancellation when wake deadline passes", expired, context.Canceled, false},
+		{"cancelled wake", cancelled, errors.New("peer disconnected"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := fmt.Errorf("%w: initialize: %w", ports.ErrChatResumeFailed, tc.err)
+			if got := wakeTimedOut(tc.ctx, err); got != tc.want {
+				t.Fatalf("wakeTimedOut() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
