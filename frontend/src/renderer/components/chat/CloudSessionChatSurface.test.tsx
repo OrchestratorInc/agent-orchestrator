@@ -1808,6 +1808,10 @@ describe("CloudSessionChatSurface", () => {
 			{ sessionId: session.id, sequence: 1, type: "session.model_unavailable", payload: { model: "gpt-6.1-sol" }, createdAt: "2026-10-01T00:00:00Z" },
 		]).items[0];
 		expect(fallback).toMatchObject({ summary: "gpt-6.1-sol isn't available to your Codex account in the cloud, so this session uses the default model." });
+		const plan = toSnapshot({ ...session, provider: "agy" }, [
+			{ sessionId: session.id, sequence: 1, type: "session.model_unavailable", payload: { model: "Gemini 4 Neon", harness: "agy", usedModel: "Gemini 4 Hydrogen", reason: "plan" }, createdAt: "2026-10-01T00:00:00Z" },
+		]).items[0];
+		expect(plan).toMatchObject({ summary: "Gemini 4 Neon isn't on your Google plan. Running Gemini 4 Hydrogen instead." });
 	});
 
 	it("shows a project setup outcome as a system row outside any turn", () => {
