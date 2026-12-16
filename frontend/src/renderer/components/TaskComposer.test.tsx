@@ -1032,18 +1032,18 @@ describe("TaskComposer", () => {
 	});
 
 	it("replaces a stale Freebuff effort when its model catalog changes", async () => {
-		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({ __standalone__: {
-			lastAgent: "freebuff", agents: { freebuff: { model: "z-ai/glm-5.3-flash", mode: "", effort: "max" } },
-		} }));
-		h.agentCatalog = { agents: [agentReadiness("freebuff", "Freebuff")] };
+		// Freebuff cannot be picked while it cannot start sessions; a project
+		// whose configured worker is Freebuff still uses its effort ladder.
 		h.get.mockImplementation(async (path: string) => path.includes("/models")
 			? { data: { agent: "freebuff", selectionMode: "catalog", models: [
 				{ id: "z-ai/glm-5.3-flash", label: "GLM 5.3 Flash", isDefault: true, efforts: ["low", "high", "max"], defaultEffort: "high" },
 			], allowCustom: false } }
-			: { data: { defaultSessionMode: "tui", status: "ok", project: { config: {} } } });
-		h.post.mockResolvedValueOnce({ data: { session: { id: "freebuff-worker" } } });
+			: { data: { defaultSessionMode: "tui", status: "ok", project: { config: { worker: {
+				agent: "freebuff", agentConfig: { model: "z-ai/glm-5.3-flash" },
+			} } } } });
+		h.post.mockResolvedValueOnce({ data: { workerId: "freebuff-worker" } });
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		render(<Wrap queryClient={queryClient}><TaskComposer projectId="__standalone__" onCreated={vi.fn()} /></Wrap>);
+		render(<Wrap queryClient={queryClient}><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
 		await userEvent.click(await screen.findByRole("button", { name: "Effort" }));
 		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Max" }));
 		await waitFor(() => expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("Max"));
@@ -1054,9 +1054,12 @@ describe("TaskComposer", () => {
 		}));
 		await waitFor(() => expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("High"));
 		fireEvent.click(startTask());
-		await waitFor(() => expect(h.post).toHaveBeenCalledWith("/api/v1/sessions", expect.objectContaining({
-			body: expect.objectContaining({ model: "z-ai/glm-5.3-flash", effort: "high" }),
+		await waitFor(() => expect(h.post).toHaveBeenCalledWith("/api/v1/orchestrators/delegate", expect.objectContaining({
+			body: expect.objectContaining({ agent: "freebuff" }),
 		})));
+		// The stale "max" is dropped; the model default ("high") needs no override.
+		const body = h.post.mock.calls.at(-1)?.[1]?.body as { effort?: string };
+		expect(body.effort === undefined || body.effort === "high").toBe(true);
 	});
 
 	it("explicitly clears inherited Freebuff effort when the selected model has no effort settings", async () => {
