@@ -3358,11 +3358,21 @@ func listModels(ctx context.Context, controller *Controller) ([]ports.ChatModel,
 	if !ok {
 		return nil, controller.Settings(), ErrModelsUnsupported
 	}
+	models, err := listChatModels(ctx, controller.harness, lister)
+	return models, controller.Settings(), err
+}
+
+// listChatModels is a conversation's model list as its pickers show it, with
+// Cursor's per-effort ids folded into models with efforts.
+func listChatModels(ctx context.Context, harness domain.AgentHarness, lister ports.ChatModelLister) ([]ports.ChatModel, error) {
 	models, err := lister.ListModels(ctx)
 	if err != nil {
-		return nil, controller.Settings(), err
+		return nil, err
 	}
-	return models, controller.Settings(), nil
+	if ports.FoldsChatModelEffortVariants(string(harness)) {
+		models = ports.CollapseChatModelEffortVariants(models)
+	}
+	return models, nil
 }
 
 // ConfigOptions reports the provider's live session controls. Unlike AO's

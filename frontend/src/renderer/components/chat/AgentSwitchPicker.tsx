@@ -26,6 +26,7 @@ import {
 	listsModelVariants,
 	modelGroupLabel,
 	pickModelVariant,
+	sameModelVariant,
 	readableModelLabel,
 	type ModelVariant,
 } from "../../lib/model-variants";
@@ -153,6 +154,9 @@ export interface PickerModel {
 	aliases?: string[];
 	/** Why the row cannot be picked now (the installed agent CLI is too old); shown under its name. */
 	unavailableReason?: string;
+	/** The reasoning levels a model the daemon folded from per-effort entries offers. */
+	efforts?: string[];
+	defaultEffort?: string;
 }
 
 /** A row of the model list: a model, or an agent that is not set up, with why. */
@@ -203,6 +207,7 @@ function variantSource(
 	fallbackLabel: string,
 	onPick: ((variant: ModelVariant, label: string) => void) | undefined,
 	t: TFunction,
+	savedEffort?: string,
 ): PickerSource {
 	const listed = collapseModelVariants(models);
 	const offered = new Map(collapseModelVariants(models.filter((model) => !model.unavailableReason)).map((entry) => [entry.id, entry]));
@@ -210,9 +215,13 @@ function variantSource(
 	// Families drop each variant's availability, so the variants that cannot run now are kept apart.
 	const reasons = new Map(models.flatMap((model) => (model.unavailableReason ? [[model.id, model.unavailableReason] as const] : [])));
 	const unavailable = (id: string) => reasons.has(id);
-	const familyReason = (entry: (typeof families)[number]) => entry.variants.every((candidate) => unavailable(candidate.id)) ? reasons.get(entry.defaultVariant.id) : undefined;
-	const selected = findModelVariant(listed, selectedId);
-	const family = families.find((entry) => entry.id === selected?.family.id);
+	const familyReason = (entry: (typeof families)[number]) => entry.variants.every((candidate) => unavailable(candidate.source)) ? reasons.get(entry.defaultVariant.source) : undefined;
+	const found = findModelVariant(listed, selectedId);
+	const family = families.find((entry) => entry.id === found?.family.id);
+	// A folded model saved with its effort apart shows at that effort; a variant id keeps its own.
+	const selected = found && family && savedEffort && found.variant.source === selectedId && family.efforts.includes(savedEffort)
+		? { family, variant: pickModelVariant(family, { ...found.variant, effort: savedEffort }) }
+		: found;
 	const variant = selected?.variant;
 	const choose = onPick && family
 		? (want: Partial<ModelVariant>) => onPick(pickModelVariant(family, { ...variant, ...want }), family.label)
@@ -222,7 +231,7 @@ function variantSource(
 		// unless that variant cannot run now.
 		models: families.map((entry) => ({
 			id: entry.id, label: entry.label, group: entry.group, sendId: entry.defaultVariant.id,
-			aliases: entry.variants.map((candidate) => candidate.id).filter((id) => !unavailable(id)),
+			aliases: entry.variants.filter((candidate) => !unavailable(candidate.source)).map((candidate) => candidate.id),
 			unavailableReason: familyReason(entry),
 		})),
 		modelId: family?.id,
@@ -234,7 +243,7 @@ function variantSource(
 			if (next) return onPick(next.defaultVariant, next.label);
 			// A variant's own id picks that variant, where it can run.
 			const found = unavailable(id) ? undefined : findModelVariant(families, id);
-			if (found) onPick(found.variant, found.family.label);
+			if (found && !unavailable(found.variant.source)) onPick(found.variant, found.family.label);
 		}),
 		efforts: (family?.efforts ?? []).map((value) => ({ value, label: formatEffortLabel(value, t) })),
 		effort: variant?.effort,
@@ -360,7 +369,7 @@ export function AgentModelPicker({
 	const keepCurrent = () => { if (pending) onPendingChange(undefined); };
 	// Cursor's command-line ids fold settings into the model; a running Cursor chat reports its own, kept as is.
 	const live = listsModelVariants(currentHarness) && current.efforts.length === 0 && current.thinking === undefined
-		? variantSource(current.models, current.modelId, current.modelLabel, current.onPickModel && ((variant) => current.onPickModel?.(variant.id)), t)
+		? variantSource(current.models, current.modelId, current.modelLabel, current.onPickModel && ((variant) => current.onPickModel?.(variant.id)), t, current.effort)
 		: listsModelVariants(currentHarness) ? { ...current, models: groupModelsByVendor(current.models) }
 		: nameSharedModels(current);
 	// The agent's list is shared by every session, so it names the saved model at once.
@@ -419,7 +428,7 @@ export function AgentModelPicker({
 		// A Cursor or Agy variant remembered by its own id is listed under its family.
 		if (model) {
 			// A model it no longer offers starts it on its defaults, the effort too.
-			if (!bare.models.some((row) => (row.id === model || Boolean(row.aliases?.includes(model))) && !row.unavailableReason)) return picked.next;
+			if (!bare.models.some((row) => (row.id === model || Boolean(row.aliases?.some((alias) => sameModelVariant(alias, model)))) && !row.unavailableReason)) return picked.next;
 			bare.onPickModel?.(model);
 		}
 		return withRememberedEffort(picked.next);
@@ -1146,6 +1155,8 @@ function otherAgentSource(
 			group: modelGroupLabel(model.provider, harness),
 			hint: model.isDefault ? "default" : undefined,
 			unavailableReason: model.unavailableReason,
+			efforts: model.efforts,
+			defaultEffort: model.defaultEffort,
 		})));
 	if (listsModelVariants(harness)) {
 		// With no model picked, the agent's default is shown as chosen; it is what starts.

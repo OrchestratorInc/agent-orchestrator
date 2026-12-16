@@ -5,11 +5,11 @@ import { useTranslation } from "react-i18next";
 import { setAgentEndpoint, useRefreshAfterEndpointChange, type AgentEndpointStatus } from "../../../hooks/useAgentEndpoint";
 import { agentModelsQueryOptions } from "../../../hooks/useAgentModelsQuery";
 import { useSettings, useUpdateHarnessDefault } from "../../../hooks/useSettings";
-import { acceptsLocalModelID, agentModelDisplayLabel, isConcreteModelID, splitClaudeModels } from "../../../lib/agent-model-choices";
+import { acceptsLocalModelID, agentModelDisplayLabel, isConcreteModelID, splitClaudeModels, withFoldedDisabledModels } from "../../../lib/agent-model-choices";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { LOCAL_HOST } from "../../../lib/hosts";
 import { groupModelProviders } from "../../../lib/model-providers";
-import { collapseModelVariants, listsModelVariants } from "../../../lib/model-variants";
+import { collapseModelVariants, listsModelVariants, splitVariantEffort } from "../../../lib/model-variants";
 import { cn } from "../../../lib/utils";
 import { modelFilterEscapeProps } from "./modelFilterEscape";
 import { Button } from "../../ui/button";
@@ -65,7 +65,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 	const savedDisabledIds = disabledDraft?.scope === scope ? disabledDraft.ids : settings?.harnessDefaults?.[agentId]?.disabledModels ?? [];
 	const allModelIds = useMemo(() => (allModels ?? []).map((model) => model.id).filter(isConcreteModelID), [allModels]);
 	// A list that switches off every catalog model filters nothing, like the pickers.
-	const savedDisabledSet = new Set(savedDisabledIds);
+	const savedDisabledSet = new Set(withFoldedDisabledModels(allModels ?? [], savedDisabledIds));
 	const allDisabled = allModelIds.length > 0 && allModelIds.every((id) => savedDisabledSet.has(id));
 	const disabledIds = allDisabled ? [] : savedDisabledIds;
 	const disabledSet = allDisabled ? new Set<string>() : savedDisabledSet;
@@ -77,6 +77,10 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 		const next = new Set(disabledIds);
 		for (const id of ids) {
 			if (on) next.delete(id); else next.add(id);
+			// A folded model switched back on clears the per-effort ids saved before it was folded.
+			if (on && listsModelVariants(agentId)) {
+				for (const saved of next) if (splitVariantEffort(saved).base === id && saved !== id) next.delete(saved);
+			}
 		}
 		if (keepOn) next.delete(keepOn);
 		// Pickers need a model, so keep at least one on.
@@ -182,10 +186,10 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 	const claude = agentId === "claude-code" ? splitClaudeModels(catalogModels.filter((model) => isConcreteModelID(model.id))) : undefined;
 	// Cursor lists one id per model setting; each model shows once and switches all its variants.
 	const families = listsModelVariants(agentId) ? collapseModelVariants(catalogModels.filter((model) => isConcreteModelID(model.id))) : undefined;
-	const familyIds = new Map(families?.map((family) => [family.id, family.variants.map((variant) => variant.id)]));
+	const familyIds = new Map(families?.map((family) => [family.id, [...new Set(family.variants.map((variant) => variant.source))]]));
 	const idsOf = (id: string) => familyIds.get(id) ?? [id];
 	const providerModels = families
-		? families.map((family) => ({ ...catalogModels.find((model) => model.id === family.defaultVariant.id)!, id: family.id, label: family.label, efforts: family.efforts }))
+		? families.map((family) => ({ ...catalogModels.find((model) => model.id === family.defaultVariant.source)!, id: family.id, label: family.label, efforts: family.efforts }))
 		: claude ? [...claude.current, ...claude.other] : catalogModels;
 	const normalizedModelSearch = modelSearch.trim().toLocaleLowerCase();
 	const models = normalizedModelSearch

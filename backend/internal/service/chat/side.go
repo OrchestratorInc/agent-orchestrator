@@ -471,7 +471,7 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 		return domain.SideConversation{}, ErrSideProviderUnsupported
 	}
 	if lister, ok := source.conv.(ports.ChatModelLister); ok {
-		models, err := lister.ListModels(ctx)
+		models, err := listChatModels(ctx, cfg.Harness, lister)
 		if err != nil {
 			s.log.Warn("side model catalog unavailable", "side", draft.ID, "error", err)
 			return domain.SideConversation{}, errors.Errorf("%w: model catalog could not be read", ErrSideSettingsUnavailable)

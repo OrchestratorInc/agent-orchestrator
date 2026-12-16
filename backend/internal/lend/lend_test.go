@@ -219,6 +219,12 @@ func TestReconnectWithoutTakeoverLosesToATakeoverThatFinishedFirst(t *testing.T)
 	if code, _ := proClosed(); code != CloseMoved {
 		t.Fatalf("pro closed with %d; want moved", code)
 	}
+	// Admitting Air saves the record before the broker publishes its connection.
+	for deadline := time.Now().Add(5 * time.Second); !l.Status().Connected; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("MacBook Air never connected")
+		}
+	}
 
 	lateClosed := late.closeStatusAsync(t)
 	_ = late.enc.Encode(map[string]any{"type": "hello", "version": browserruntime.ProtocolVersion, "rows": []string{KindBrowser}})

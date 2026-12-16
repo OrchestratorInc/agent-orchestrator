@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { modelFamilies } from "./modelAvailability";
 import { claudeAliasModel, defaultEffortModel, defaultRowModelToSend, listedModels, MENU_MODEL_LIMIT, menuModelName, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelSourceChanged, variantEffortModel } from "./spawnModel";
 
 describe("spawn agent resolution", () => {
@@ -337,5 +338,25 @@ describe("menus of agents that list a model per effort", () => {
 		expect(variantEffortModel("codex", AGY, "claude-opus-5-5-medium")).toBeUndefined();
 		expect(modelVariantAtEffort(AGY, "claude-opus-5-5-medium", "low")).toBe("claude-opus-5-5-low");
 		expect(modelVariantAtEffort(AGY, "gemini-4-neon-high", "xhigh")).toBe("gemini-4-neon-xhigh");
+	});
+
+	it("reads a list the daemon already folded the same way", () => {
+		const folded = [
+			{ id: "gemini-4-neon", label: "Gemini 4 Neon", isDefault: true, efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high" },
+			{ id: "claude-opus-5-5", label: "Claude Opus 5.5", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+		];
+		expect(variantEffortModel("agy", folded, "gemini-4-neon-low")).toEqual({ id: "gemini-4-neon-low", label: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "low" });
+		expect(modelVariantAtEffort(folded, "gemini-4-neon-high", "xhigh")).toBe("gemini-4-neon-xhigh");
+		expect(menuModels(folded, "claude-opus-5-5-low", MENU_MODEL_LIMIT, "agy").models.map((model) => model.id)).toEqual(["claude-opus-5-5-low"]);
+	});
+});
+
+describe("model availability", () => {
+	it("marks a model the daemon folded unavailable by its own reason", () => {
+		const [neon] = modelFamilies([
+			{ id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: ["low", "high"], defaultEffort: "high", unavailableReason: "Needs Pro" },
+		]);
+		expect(neon).toMatchObject({ id: "gemini-4-neon", unavailableReason: "Needs Pro" });
+		expect(neon?.efforts).toEqual(["low", "high"]);
 	});
 });
