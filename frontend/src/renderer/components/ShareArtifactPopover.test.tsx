@@ -125,11 +125,91 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 		expect(await screen.findByRole("button", { name: "Published: report.html" })).toBeTruthy();
 	});
 
-	it("says what a published page left out of the files it uses", async () => {
+	it("says how many files a published page left out when the main process names none", async () => {
 		stub(inspection, links, { status: "published", replaced: false, share, pageFiles: { included: 2, skipped: 3, videos: 1, unsupported: false } });
 		const popover = await openPopover(cloudFile);
 		await within(popover).findByText("Published");
-		expect(popover.textContent).toContain("3 files this page uses weren't included, so the shared page won't show them. Videos can't be shared with a page yet.");
+		expect(popover.textContent).toContain("3 files this page uses weren't included, so the shared page won't show them.");
+		expect(within(popover).queryByRole("button", { name: /weren't included/ })).toBeNull();
+	});
+
+	it("names each file a published page left out and why, once opened", async () => {
+		stub(inspection, links, { status: "published", replaced: false, share, pageFiles: {
+			included: 2, skipped: 4, videos: 1, unsupported: false,
+			left: [{ reference: "clip.webm", reason: "video" }, { reference: "../shared/logo.svg", reason: "cloud_outdated" }, { reference: "gone.png", reason: "missing" }],
+		} });
+		const popover = await openPopover(cloudFile);
+		await within(popover).findByText("Published");
+		const toggle = within(popover).getByRole("button", { name: "4 files this page uses weren't included, so the shared page won't show them." });
+		expect(toggle.getAttribute("aria-expanded")).toBe("false");
+		expect(popover.textContent).not.toContain("../shared/logo.svg");
+		await userEvent.click(toggle);
+		expect(toggle.getAttribute("aria-expanded")).toBe("true");
+		const list = popover.querySelector(`[id="${toggle.getAttribute("aria-controls")}"]`) as HTMLElement;
+		const rows = within(list).getAllByRole("listitem").map((row) => row.textContent);
+		expect(rows).toEqual([
+			"clip.webmVideos not served",
+			"../shared/logo.svgNeeds a newer Orchestrator Cloud",
+			"gone.pngFile not found",
+			"and 1 more",
+		]);
+	});
+
+	it("names the files a published page included from outside its folder, once opened", async () => {
+		stub(inspection, links, { status: "published", replaced: false, share, pageFiles: {
+			included: 3, skipped: 0, videos: 0, unsupported: false, outside: { count: 2, files: ["shared/theme.css"] },
+		} });
+		const popover = await openPopover(cloudFile);
+		await within(popover).findByText("Published");
+		expect(popover.textContent).not.toContain("weren't included");
+		const toggle = within(popover).getByRole("button", { name: "2 files from outside this page's folder were included." });
+		expect(popover.querySelector("[data-share-outside-files]")).toBeTruthy();
+		await userEvent.click(toggle);
+		const list = popover.querySelector(`[id="${toggle.getAttribute("aria-controls")}"]`) as HTMLElement;
+		expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["shared/theme.css", "and 1 more"]);
+	});
+
+	it("names the libraries a published page had copied from CDNs, and those it could not, once opened", async () => {
+		stub(inspection, links, { status: "published", replaced: false, share, pageFiles: {
+			included: 4, skipped: 1, videos: 0, unsupported: false,
+			left: [{ reference: "https://evil.example/x.js", reason: "library_host" }],
+			libraries: { count: 3, hosts: ["cdn.jsdelivr.net", "fonts.gstatic.com"], files: ["https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.js", "https://fonts.gstatic.com/s/inter/a.woff2"] },
+		} });
+		const popover = await openPopover(cloudFile);
+		await within(popover).findByText("Published");
+		const toggle = within(popover).getByRole("button", { name: "3 files copied from cdn.jsdelivr.net, fonts.gstatic.com into the link." });
+		expect(popover.querySelector("[data-share-library-files]")).toBeTruthy();
+		await userEvent.click(toggle);
+		const list = popover.querySelector(`[id="${toggle.getAttribute("aria-controls")}"]`) as HTMLElement;
+		expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+			"https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.js",
+			"https://fonts.gstatic.com/s/inter/a.woff2",
+			"and 1 more",
+		]);
+		const skipped = within(popover).getByRole("button", { name: "1 file this page uses wasn't included, so the shared page won't show it." });
+		await userEvent.click(skipped);
+		expect(popover.textContent).toContain("On a site that can't be copied");
+	});
+
+	it("names the videos a published page includes that some browsers can't play", async () => {
+		stub(inspection, links, { status: "published", replaced: false, share, pageFiles: {
+			included: 2, skipped: 0, videos: 0, unsupported: false, left: [],
+			limitedVideos: { count: 1, files: ["docs/drone.mov"] },
+		} });
+		const popover = await openPopover(cloudFile);
+		await within(popover).findByText("Published");
+		const toggle = within(popover).getByRole("button", { name: "1 video uses HEVC or ProRes, which some browsers can't play. Export it as an H.264 MP4 to play everywhere." });
+		expect(popover.querySelector("[data-share-limited-videos]")).toBeTruthy();
+		await userEvent.click(toggle);
+		const list = popover.querySelector(`[id="${toggle.getAttribute("aria-controls")}"]`) as HTMLElement;
+		expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["docs/drone.mov"]);
+	});
+
+	it("says a page too large to look in was published without its files", async () => {
+		stub(inspection, links, { status: "published", replaced: false, share, pageFiles: { included: 0, skipped: 0, videos: 0, unsupported: false, left: [], unscanned: true } });
+		const popover = await openPopover(cloudFile);
+		await within(popover).findByText("Published");
+		expect(popover.textContent).toContain("This page is over 32 MB, so the files it uses weren't looked for or included.");
 	});
 
 	it("says a page's images were not included when Orchestrator Cloud cannot share them yet", async () => {
@@ -831,9 +911,14 @@ describe("ShareArtifactButton states", () => {
 		expect(screen.getByRole("button", { name: "Publish: report.html" })).toBeTruthy();
 	});
 
-	it("disables Publish for a video", async () => {
+	it.each(["clip.mkv", "clip.avi", "clip.ogv"])("disables Publish for %s, a video browsers cannot play", async (name) => {
+		renderButton({ ...localFile, path: name }, name);
+		expect(await screen.findByRole("button", { name: `Publish: ${name}` })).toBeDisabled();
+	});
+
+	it("offers Publish for a video browsers play", async () => {
 		renderButton({ ...localFile, path: "clip.mp4" }, "clip.mp4");
-		expect(await screen.findByRole("button", { name: "Publish: clip.mp4" })).toBeDisabled();
+		expect(await screen.findByRole("button", { name: "Publish: clip.mp4" })).toBeEnabled();
 	});
 });
 
@@ -934,7 +1019,32 @@ describe("useReconciledShareLinks", () => {
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["host-share-links"] });
 	});
 
-	it("asks for nothing while signed out", async () => {
+	it("takes a list reconciled under a minute ago as is when a surface mounts again", async () => {
+		mocks.baseUrl = "https://reconcile-fresh.test";
+		vi.spyOn(aoBridge.cloudShare, "available").mockResolvedValue(true);
+		const list = vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
+		const client = new QueryClient();
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+		const first = renderHook(() => useReconciledShareLinks(), { wrapper });
+		await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(3));
+		first.unmount();
+		// Opened again straight away (the + menu's artifacts, Cmd+K): no new read, no reload.
+		const second = renderHook(() => useReconciledShareLinks(), { wrapper });
+		expect(second.result.current.get("https://viewer.test/artifact/abc")).toBe("restricted");
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(list).toHaveBeenCalledTimes(1);
+		expect(invalidate).toHaveBeenCalledTimes(3);
+		second.unmount();
+		// A minute later it reads and reconciles again.
+		const now = Date.now();
+		const later = vi.spyOn(Date, "now").mockReturnValue(now + 61_000);
+		renderHook(() => useReconciledShareLinks(), { wrapper });
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+		later.mockRestore();
+	});
+
+		it("asks for nothing while signed out", async () => {
 		mocks.baseUrl = "https://reconcile-signed-out.test";
 		mocks.status = "unauthenticated";
 		const available = vi.spyOn(aoBridge.cloudShare, "available").mockResolvedValue(true);
@@ -995,6 +1105,28 @@ describe("publish telemetry", () => {
 		await openPopover(cloudFile);
 		await waitFor(() => expect(sent("ao.artifacts.publish_blocked")).toEqual([{ reason: "limit", is_republish: false }]));
 		expect(sent("ao.artifacts.publish_failed")).toEqual([]);
+		expect(publishSpy).not.toHaveBeenCalled();
+	});
+
+	it("says Orchestrator Cloud is not serving videos when it refuses a playable one", async () => {
+		const video = { ...cloudFile, path: "docs/clip.mp4" };
+		stub({ ...inspection, name: "clip.mp4" }, links, { status: "unsupported", message: "Sharing videos is coming soon." });
+		const dialog = await openPopover(video, "clip.mp4");
+		expect(await within(dialog).findByText("Orchestrator Cloud isn't serving videos right now.")).toBeInTheDocument();
+	});
+
+	it("says why a video format browsers cannot play is not published", async () => {
+		const video = { ...cloudFile, path: "docs/clip.mkv" };
+		const { publishSpy } = stub({ ...inspection, name: "clip.mkv", unsupported: true }, links);
+		render(
+			<QueryClientProvider client={new QueryClient()}><TooltipProvider>
+				<ShareArtifactMenuPopover file={video} intent="publish" name="clip.mkv" open onOpenChange={() => undefined}>
+					<button type="button">menu</button>
+				</ShareArtifactMenuPopover>
+			</TooltipProvider></QueryClientProvider>,
+		);
+		const dialog = await screen.findByRole("dialog");
+		expect(await within(dialog).findByText("This video format can't be played in a browser. Use MP4, MOV or WebM.")).toBeInTheDocument();
 		expect(publishSpy).not.toHaveBeenCalled();
 	});
 

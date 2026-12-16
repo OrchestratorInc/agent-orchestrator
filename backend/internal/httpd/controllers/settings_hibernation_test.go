@@ -1,15 +1,24 @@
 package controllers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/skillbridge"
 )
 
 type hibernationSettingsService struct {
@@ -48,6 +57,168 @@ func TestSettingsChatHibernationRequiresBoolean(t *testing.T) {
 		var got SettingsResponse
 		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK || got.ChatHibernationEnabled != enabled {
 			t.Fatalf("body=%s status=%d response=%+v err=%v", body, w.Code, got, err)
+		}
+	}
+}
+
+type skillSharingSettingsService struct {
+	hibernationSettingsService
+	sharing bool
+}
+
+func (s *skillSharingSettingsService) SetSkillSharing(_ context.Context, enabled bool) (settingssvc.Snapshot, error) {
+	s.sharing = enabled
+	s.calls++
+	return settingssvc.Snapshot{}, nil
+}
+
+func TestSettingsSkillSharingRequiresBoolean(t *testing.T) {
+	svc := &skillSharingSettingsService{}
+	c := &SettingsController{Svc: svc}
+	patch := func(body string) int {
+		w := httptest.NewRecorder()
+		c.setSkillSharing(w, httptest.NewRequest(http.MethodPatch, "/api/v1/settings/skill-sharing", strings.NewReader(body)))
+		return w.Code
+	}
+	for _, body := range []string{`{}`, `{"enabled":null}`, `{"enabled":"true"}`} {
+		if code := patch(body); code != http.StatusBadRequest || svc.calls != 0 {
+			t.Fatalf("body=%s status=%d calls=%d", body, code, svc.calls)
+		}
+	}
+	for _, enabled := range []bool{true, false} {
+		if code := patch(`{"enabled":` + strconv.FormatBool(enabled) + `}`); code != http.StatusOK || svc.sharing != enabled {
+			t.Fatalf("enabled=%v status=%d stored=%v", enabled, code, svc.sharing)
+		}
+	}
+}
+
+func (s *skillSharingSettingsService) Get(context.Context) (settingssvc.Snapshot, error) {
+	return settingssvc.Snapshot{SkillSharing: s.sharing}, nil
+}
+
+func TestLocalSkillsListWhatTheyPackAndKeepUnreadableOnes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	skills := filepath.Join(home, ".claude", "skills")
+	for folder, doc := range map[string]string{
+		"deploy": "---\nname: deploy\ndescription: Deploys.\n---\nRun it.\n",
+		"broken": "no frontmatter",
+	} {
+		if err := os.MkdirAll(filepath.Join(skills, folder), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(skills, folder, "SKILL.md"), []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(skills, "deploy", ".env"), []byte("TOKEN=x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linked := runtime.GOOS != "windows"
+	if linked {
+		plugin := filepath.Join(home, ".claude", "plugins", "cache", "aws", "skills", "aws-cdk")
+		for path, body := range map[string]string{
+			filepath.Join(plugin, "SKILL.md"):                             "---\nname: aws-cdk\ndescription: CDK.\n---\nSee references/cdk.md.\n",
+			filepath.Join(plugin, "references", "cdk.md"):                 "cdk",
+			filepath.Join(home, ".codex", "skills", "locked", "SKILL.md"): "---\nname: locked\ndescription: Locked.\n---\nRun it.\n",
+			filepath.Join(home, ".codex", "skills", "locked", "run.sh"):   "#!/bin/sh\n",
+		} {
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.MkdirAll(filepath.Join(home, ".agents", "skills"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(plugin, filepath.Join(home, ".agents", "skills", "aws-cdk")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join("..", "..", ".agents", "skills", "aws-cdk"), filepath.Join(skills, "aws-cdk")); err != nil {
+			t.Fatal(err)
+		}
+		if os.Geteuid() != 0 {
+			if err := os.Chmod(filepath.Join(home, ".codex", "skills", "locked", "run.sh"), 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	router := chi.NewRouter()
+	(&SettingsController{Svc: &skillSharingSettingsService{}, DataDir: t.TempDir()}).Register(router)
+	get := func(target string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
+		return w
+	}
+	var list LocalSkillsResponse
+	w := get("/settings/cloud-skills/local")
+	if json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Device) != 32 || strings.Contains(w.Body.String(), home) {
+		t.Fatalf("list = %s", w.Body.String())
+	}
+	files, hashes := map[string]int{}, map[string]string{}
+	for _, skill := range list.Skills {
+		files[skill.Folder], hashes[skill.Folder] = skill.Files, skill.Hash
+	}
+	reasons := map[string]string{}
+	for _, skill := range list.Unreadable {
+		reasons[skill.Folder] = skill.Reason
+	}
+	if files["deploy"] != 1 || reasons["broken"] == "" {
+		t.Fatalf("skills = %v, unreadable = %v", files, reasons)
+	}
+	if linked && files["aws-cdk"] != 2 {
+		t.Fatalf("a skill linked in from a plugin folder: skills = %v, unreadable = %v", files, reasons)
+	}
+	if linked && os.Geteuid() != 0 && reasons["locked"] != "run.sh: permission denied" {
+		t.Fatalf("locked reason = %q, want the file and why", reasons["locked"])
+	}
+	var again LocalSkillsResponse
+	if w := get("/settings/cloud-skills/local"); json.Unmarshal(w.Body.Bytes(), &again) != nil || again.Device != list.Device {
+		t.Fatalf("device changed: %s", w.Body.String())
+	}
+	w = get("/settings/cloud-skills/local/deploy/bundle")
+	info, err := skillbridge.ReadBundle(bytes.NewReader(w.Body.Bytes()), skillbridge.BundleLimits)
+	if w.Code != http.StatusOK || err != nil || info.Hash != hashes["deploy"] || w.Header().Get(localSkillHashHeader) != info.Hash {
+		t.Fatalf("bundle = %d %v %+v", w.Code, err, info)
+	}
+	if !slices.Contains(w.Header().Values("Access-Control-Expose-Headers"), localSkillHashHeader) {
+		t.Fatalf("Access-Control-Expose-Headers = %q, want the renderer allowed to read the hash", w.Header().Values("Access-Control-Expose-Headers"))
+	}
+	if w := get("/settings/cloud-skills/local/broken/bundle"); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), home) {
+		t.Fatalf("broken bundle = %d %s", w.Code, w.Body.String())
+	}
+}
+
+type canvasSettingsService struct {
+	hibernationSettingsService
+	canvas bool
+}
+
+func (s *canvasSettingsService) SetCanvas(_ context.Context, enabled bool) (settingssvc.Snapshot, error) {
+	s.canvas = enabled
+	s.calls++
+	return settingssvc.Snapshot{Canvas: enabled}, nil
+}
+
+func TestSettingsCanvasRequiresBoolean(t *testing.T) {
+	svc := &canvasSettingsService{}
+	c := &SettingsController{Svc: svc}
+	patch := func(body string) int {
+		w := httptest.NewRecorder()
+		c.setCanvas(w, httptest.NewRequest(http.MethodPatch, "/api/v1/settings/canvas", strings.NewReader(body)))
+		return w.Code
+	}
+	for _, body := range []string{`{}`, `{"enabled":null}`, `{"enabled":"true"}`} {
+		if code := patch(body); code != http.StatusBadRequest || svc.calls != 0 {
+			t.Fatalf("body=%s status=%d calls=%d", body, code, svc.calls)
+		}
+	}
+	for _, enabled := range []bool{true, false} {
+		if code := patch(`{"enabled":` + strconv.FormatBool(enabled) + `}`); code != http.StatusOK || svc.canvas != enabled {
+			t.Fatalf("enabled=%v status=%d stored=%v", enabled, code, svc.canvas)
 		}
 	}
 }
@@ -135,6 +306,35 @@ func TestSettingsSessionRetentionRequiresDays(t *testing.T) {
 	c.setSessionRetention(w, httptest.NewRequest(http.MethodPatch, "/api/v1/settings/session-retention", strings.NewReader(`{"days":30}`)))
 	var got SettingsResponse
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK || got.SessionRetentionDays != 30 || svc.days != 30 {
+		t.Fatalf("status=%d response=%+v err=%v", w.Code, got, err)
+	}
+}
+
+type commitAttributionSettingsService struct {
+	hibernationSettingsService
+	commitAttribution bool
+}
+
+func (s *commitAttributionSettingsService) SetCommitAttribution(_ context.Context, enabled bool) (settingssvc.Snapshot, error) {
+	s.commitAttribution = enabled
+	s.calls++
+	return settingssvc.Snapshot{CommitAttribution: enabled}, nil
+}
+
+func TestSettingsCommitAttributionRequiresBoolean(t *testing.T) {
+	svc := &commitAttributionSettingsService{}
+	c := &SettingsController{Svc: svc}
+	for _, body := range []string{`{}`, `{"enabled":null}`, `{"enabled":"true"}`} {
+		w := httptest.NewRecorder()
+		c.setCommitAttribution(w, httptest.NewRequest(http.MethodPatch, "/api/v1/settings/commit-attribution", strings.NewReader(body)))
+		if w.Code != http.StatusBadRequest || svc.calls != 0 {
+			t.Fatalf("body=%s status=%d calls=%d", body, w.Code, svc.calls)
+		}
+	}
+	w := httptest.NewRecorder()
+	c.setCommitAttribution(w, httptest.NewRequest(http.MethodPatch, "/api/v1/settings/commit-attribution", strings.NewReader(`{"enabled":true}`)))
+	var got SettingsResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK || !got.CommitAttribution || !svc.commitAttribution {
 		t.Fatalf("status=%d response=%+v err=%v", w.Code, got, err)
 	}
 }

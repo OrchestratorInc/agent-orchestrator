@@ -8,6 +8,7 @@ import (
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -159,4 +160,13 @@ func TestSessionMetaPreservesNativeReviewAndSystemRules(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	_, _, err := configure(t.Context(), acpdriver.LaunchConfig{DisableTools: true})
+	if !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
+		t.Fatalf("error = %v, want wrapped cause", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/grokacp")
+	errorstest.RequireStackless(t, errTaskMethodMissing)
 }

@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"math"
 	"os"
 	"os/exec"
@@ -18,8 +16,10 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 )
 
 // claudeShared are the parts of the computer's own Claude folder every account
@@ -94,19 +94,19 @@ func (*Claude) SaveSetupToken(home, token string) error {
 	// CreateTemp makes the file readable by the user only (0600).
 	tmp, err := os.CreateTemp(home, claudeTokenFile+".*")
 	if err != nil {
-		return fmt.Errorf("save setup token: %w", err)
+		return errors.Errorf("save setup token: %w", err)
 	}
 	// Gone after the rename; removed here only when saving failed.
 	defer func() { _ = os.Remove(tmp.Name()) }()
 	if _, err := tmp.WriteString(token); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("save setup token: %w", err)
+		return errors.Errorf("save setup token: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("save setup token: %w", err)
+		return errors.Errorf("save setup token: %w", err)
 	}
 	if err := os.Rename(tmp.Name(), filepath.Join(home, claudeTokenFile)); err != nil {
-		return fmt.Errorf("save setup token: %w", err)
+		return errors.Errorf("save setup token: %w", err)
 	}
 	return nil
 }
@@ -145,8 +145,46 @@ func (c *Claude) Logout(ctx context.Context, home string) error {
 	return err
 }
 
+// errClaudeRenewalPending skips a check of a stored login whose access token
+// expired. The service keeps the last reading it had, so the account does not
+// read as signed out while its next session renews the token.
+var errClaudeRenewalPending = errors.Errorf("%w; Claude Code renews it the next time it runs", ports.ErrAgentAccountRenewalPending)
+
+// claudeNow is the clock renewal checks read, replaced in tests.
+var claudeNow = time.Now
+
+// renewalPending reports whether home's stored login has an expired access
+// token that Claude Code can still renew. Any Claude Code process that finds it
+// so tries the renewal, and a refused one wipes the login. The refresh token is
+// single-use, so a check that races the account's sessions can sign it out
+// about eight hours after sign-in (#8724). Checks therefore leave such a login
+// to the next session, which renews it once.
+func (c *Claude) renewalPending(ctx context.Context, home string) bool {
+	env := map[string]string{}
+	for _, entry := range os.Environ() {
+		if key, value, ok := strings.Cut(entry, "="); ok {
+			env[key] = value
+		}
+	}
+	for key, value := range c.LaunchEnv(home) {
+		env[key] = value
+	}
+	if home == "" && c.DeviceEnv != nil {
+		for key, value := range c.DeviceEnv(ctx) {
+			env[key] = value
+		}
+	}
+	credential, found := agentcreds.ResolveLocal(ctx, agentcreds.ProviderFirstParty, agentcreds.ResolveOptions{
+		ConfigDir: home, AllowKeychain: true, Env: func(key string) string { return env[key] },
+	})
+	return found && credential.ExpiredButRenewable(claudeNow())
+}
+
 // Identity asks `claude auth status --json` who home is signed in to.
 func (c *Claude) Identity(ctx context.Context, home string) (domain.AgentAccountIdentityCheck, error) {
+	if c.renewalPending(ctx, home) {
+		return domain.AgentAccountIdentityCheck{}, errClaudeRenewalPending
+	}
 	bin, err := c.Binary(ctx)
 	if err != nil {
 		return domain.AgentAccountIdentityCheck{}, err
@@ -165,7 +203,7 @@ func (c *Claude) Identity(ctx context.Context, home string) (domain.AgentAccount
 		if runErr != nil {
 			return domain.AgentAccountIdentityCheck{}, runErr
 		}
-		return domain.AgentAccountIdentityCheck{}, fmt.Errorf("read claude auth status: %w", err)
+		return domain.AgentAccountIdentityCheck{}, errors.Errorf("read claude auth status: %w", err)
 	}
 	// A subscription sign-in: claude.ai in the keychain, or the long-lived
 	// token from `claude setup-token` exported as CLAUDE_CODE_OAUTH_TOKEN (a
@@ -184,6 +222,9 @@ func (c *Claude) Identity(ctx context.Context, home string) (domain.AgentAccount
 // Limits sends Claude Code's own `get_usage` control request over stream-json.
 // The CLI reads the limits with its own login; AO only sees the answer.
 func (c *Claude) Limits(ctx context.Context, home string) (domain.AgentAccountLimits, error) {
+	if c.renewalPending(ctx, home) {
+		return domain.AgentAccountLimits{}, errClaudeRenewalPending
+	}
 	bin, err := c.Binary(ctx)
 	if err != nil {
 		return domain.AgentAccountLimits{}, err
@@ -201,7 +242,7 @@ func (c *Claude) Limits(ctx context.Context, home string) (domain.AgentAccountLi
 		return domain.AgentAccountLimits{}, err
 	}
 	if err := cmd.Start(); err != nil {
-		return domain.AgentAccountLimits{}, fmt.Errorf("start claude: %w", err)
+		return domain.AgentAccountLimits{}, errors.Errorf("start claude: %w", err)
 	}
 	defer func() {
 		_ = stdin.Close()
@@ -228,7 +269,7 @@ func (c *Claude) Limits(ctx context.Context, home string) (domain.AgentAccountLi
 			continue
 		}
 		if line.Response.Subtype != "success" {
-			return domain.AgentAccountLimits{}, fmt.Errorf("claude get_usage: %s", strings.TrimSpace(line.Response.Error))
+			return domain.AgentAccountLimits{}, errors.Errorf("claude get_usage: %s", strings.TrimSpace(line.Response.Error))
 		}
 		body := line.Response.Response
 		if body.RateLimitsAvailable && body.RateLimits == nil {
@@ -288,8 +329,15 @@ func (b claudeUsageBody) limits(now time.Time) domain.AgentAccountLimits {
 		return out
 	}
 	add := func(id, label, scope string, w *claudeUsageWindow) {
-		if w == nil || w.Utilization == nil {
+		if w == nil {
 			return
+		}
+		if w.Utilization == nil {
+			out.Incomplete = true
+			return
+		}
+		if *w.Utilization < 0 || *w.Utilization > 100 {
+			out.Incomplete = true
 		}
 		window := domain.AgentAccountLimitWindow{ID: id, Label: label, UsedPercent: min(max(*w.Utilization, 0), 100), DurationMinutes: 7 * 24 * 60, Scope: scope}
 		if id == "five_hour" {

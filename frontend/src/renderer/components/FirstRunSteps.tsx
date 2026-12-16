@@ -1,4 +1,4 @@
-import * as Dialog from "@radix-ui/react-dialog";
+import { DialogDescription, DialogTitle } from "./ui/dialog";
 import { ChevronLeft, FolderClosed, MessageSquarePlus } from "@/components/app-icons";
 import { motion, useReducedMotion } from "motion/react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -32,6 +32,7 @@ import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 import { Input } from "./ui/input";
 import { Pressable } from "./ui/pressable";
+import { MOTION_S } from "@/lib/motion";
 
 /** Header shared by the steps after the welcome screen: back, title and subtext, close. */
 function FirstRunHeader({ onBack, onClose, disabled, title, description }: { onBack: () => void; onClose: () => void; disabled?: boolean; title: string; description: string }) {
@@ -39,11 +40,11 @@ function FirstRunHeader({ onBack, onClose, disabled, title, description }: { onB
 	return (
 		<div className="relative flex shrink-0 items-center gap-3 px-4 pt-3">
 			<Button type="button" variant="secondary" size="icon" aria-label={t("createProject.cloneBack")} disabled={disabled} onClick={onBack}>
-				<ChevronLeft className="size-4" aria-hidden="true" />
+				<ChevronLeft className="size-icon-md" aria-hidden="true" />
 			</Button>
 			<div className="min-w-0 flex-1 pr-8">
-				<Dialog.Title className="text-balance text-[18px] font-semibold text-[var(--color-text-import-title)]">{title}</Dialog.Title>
-				<Dialog.Description className="mt-1 text-[13px] leading-5 text-muted-foreground">{description}</Dialog.Description>
+				<DialogTitle className="text-balance text-dialog-title font-semibold text-[var(--color-text-import-title)]">{title}</DialogTitle>
+				<DialogDescription className="mt-1 text-control leading-5 text-muted-foreground">{description}</DialogDescription>
 			</div>
 			<CloseButton aria-label={t("createProject.cloneClose")} disabled={disabled} onClick={onClose} />
 		</div>
@@ -60,8 +61,8 @@ export function FirstRunWelcome({ disabled, onNext }: { disabled?: boolean; onNe
 	return (
 		<div className="flex flex-col items-center px-6 pb-6 pt-8 text-center">
 			<img alt="" className="size-16" draggable={false} src={aoMascot} />
-			<Dialog.Title className="mt-5 text-balance text-[18px] font-semibold text-[var(--color-text-import-title)]">{t("firstRun.welcomeTitle")}</Dialog.Title>
-			<Dialog.Description className="mt-2 max-w-[34ch] text-pretty text-[13px] leading-5 text-muted-foreground">{t("firstRun.welcomeBody")}</Dialog.Description>
+			<DialogTitle className="mt-5 text-balance text-dialog-title font-semibold text-[var(--color-text-import-title)]">{t("firstRun.welcomeTitle")}</DialogTitle>
+			<DialogDescription className="mt-2 max-w-[34ch] text-pretty text-control leading-5 text-muted-foreground">{t("firstRun.welcomeBody")}</DialogDescription>
 			<Button type="button" variant="primary" className="mt-6 w-full" autoFocus disabled={disabled} onClick={onNext}>{t("firstRun.getStarted")}</Button>
 		</div>
 	);
@@ -338,7 +339,7 @@ export function FirstRunImport({
 								))}
 							</span>
 						) : null}
-						<p className="min-w-0 text-pretty text-[13px] leading-5 text-foreground">
+						<p className="min-w-0 text-pretty text-control leading-5 text-foreground">
 							{preview.isPending
 								? t("sessionImport.reading")
 								: t("firstRun.importFound", { count: chats.length, agents: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agents.map(agentLabel)) })}
@@ -399,8 +400,8 @@ export function FirstRunSources({
 		>
 			<span className="flex shrink-0 text-muted-foreground group-hover:text-foreground">{icon}</span>
 			<span className="min-w-0">
-				<span className="block text-[14px] font-medium text-foreground">{label}</span>
-				<span className="mt-1 block text-pretty text-[12px] leading-5 text-muted-foreground">{hint}</span>
+				<span className="block text-body font-medium text-foreground">{label}</span>
+				<span className="mt-1 block text-pretty text-label leading-5 text-muted-foreground">{hint}</span>
 			</span>
 		</Pressable>
 	);
@@ -408,7 +409,7 @@ export function FirstRunSources({
 		<div>
 			<FirstRunHeader onBack={onBack} onClose={onClose} disabled={disabled} title={t("firstRun.startProject")} description={t("firstRun.description")} />
 			<div className="space-y-2 px-4 pb-4 pt-4">
-				<p className="text-[13px] font-semibold text-[var(--color-text-import-title)]">{t(gh.hasGitHub ? "firstRun.pickRepo" : "createProject.cloneRepositoryUrl")}</p>
+				<p className="text-control font-semibold text-[var(--color-text-import-title)]">{t(gh.hasGitHub ? "firstRun.pickRepo" : "createProject.cloneRepositoryUrl")}</p>
 				{gh.hasGitHub ? (
 					<GitHubRepoPicker disabled={disabled} value="" onChange={onPickRepo} />
 				) : !gh.known ? (
@@ -424,7 +425,7 @@ export function FirstRunSources({
 						<Input
 							autoCapitalize="none"
 							autoComplete="off"
-							className="bg-[var(--color-bg-import-card)] text-[13px]"
+							className="bg-[var(--color-bg-import-card)] text-control"
 							disabled={disabled}
 							placeholder={t("createProject.cloneRepositoryUrlPlaceholder")}
 							spellCheck={false}
@@ -435,10 +436,10 @@ export function FirstRunSources({
 					</form>
 				)}
 			</div>
-			<p className="px-4 pb-2 text-[13px] font-semibold text-[var(--color-text-import-title)]">{t("firstRun.orStart")}</p>
+			<p className="px-4 pb-2 text-control font-semibold text-[var(--color-text-import-title)]">{t("firstRun.orStart")}</p>
 			<div className="grid grid-cols-2 gap-3 px-4 pb-4 max-[520px]:grid-cols-1">
-				{tile(<FolderClosed className="size-6" aria-hidden="true" />, t("createProject.openLocal"), t("createProject.openLocalDesc"), onOpenLocalFolder)}
-				{tile(<MessageSquarePlus className="size-6" aria-hidden="true" />, t("home.newStandaloneAgent"), t("createProject.standaloneDesc"), onStartStandaloneAgent)}
+				{tile(<FolderClosed className="size-icon-display" aria-hidden="true" />, t("createProject.openLocal"), t("createProject.openLocalDesc"), onOpenLocalFolder)}
+				{tile(<MessageSquarePlus className="size-icon-display" aria-hidden="true" />, t("home.newStandaloneAgent"), t("createProject.standaloneDesc"), onStartStandaloneAgent)}
 			</div>
 		</div>
 	);
@@ -463,7 +464,7 @@ export function AnimatedStepBody({ children }: { children: ReactNode }) {
 			className="relative min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain"
 			initial={false}
 			animate={{ height }}
-			transition={reduceMotion ? { duration: 0 } : { type: "spring", duration: 0.25, bounce: 0 }}
+			transition={reduceMotion ? { duration: 0 } : { type: "spring", duration: MOTION_S.slow, bounce: 0 }}
 		>
 			<div ref={bodyRef} className="flow-root">{children}</div>
 		</motion.div>

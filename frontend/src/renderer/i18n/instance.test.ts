@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { APP_LOCALES, coerceLocale, DEFAULT_LOCALE } from "./locales";
 import { createAppI18n as createBaseAppI18n, createLazyAppI18n, loadLocaleCatalog, type TranslationCatalogs } from "./instance";
@@ -70,6 +71,42 @@ describe("app i18next instance", () => {
 			for (const key of ["agentSelector.manage", "agentSelector.noneReady", "agentSelector.needsSetup"]) {
 				expect(catalog[key], `${locale} is missing ${key}`).toBeTruthy();
 			}
+		}
+	});
+
+	it("names Settings agent setup and account management by user task in every locale", () => {
+		const agentLabels = {
+			en: "Agents",
+			"zh-CN": "智能体",
+			ja: "エージェント",
+			ko: "에이전트",
+			es: "Agentes",
+			fr: "Agents",
+			de: "Agenten",
+			"pt-BR": "Agentes",
+			ru: "Агенты",
+			tr: "Ajanlar",
+		} as const;
+		for (const locale of APP_LOCALES) {
+			const catalog = allCatalogs[locale] as unknown as Record<string, string>;
+			expect(catalog["settings.harness"], locale).toBe(agentLabels[locale]);
+			expect(catalog["settings.agents"], locale).toBe(catalog["settings.codexAccounts.title"]);
+			expect(catalog["settings.cloudAgents.connect"], locale).not.toContain("Harness");
+			expect(catalog["settings.cloudAgents.description"], locale).not.toContain("Harness");
+			for (const key of ["settings.harness.viewLabel", "agentSelector.manageCloud"]) {
+				expect(catalog[key], `${locale}: ${key}`).not.toMatch(/harness|ハーネス|하네스/i);
+			}
+		}
+		expect(enMessages["settings.agents"]).toBe("Accounts");
+		expect(enMessages["settings.harness.viewLabel"]).toBe("Agent logins");
+		expect(enMessages["agentSelector.manageCloud"]).toBe("Manage agent connections…");
+		expect(enMessages["newTask.openHarnessSettings"]).toBe("Open Agents settings");
+		expect(enMessages["createProject.openHarnessSettings"]).toBe("Go to Agents settings");
+		const turkish = allCatalogs.tr as unknown as Record<string, string>;
+		const chinese = allCatalogs["zh-CN"] as unknown as Record<string, string>;
+		for (const key of ["settings.harness.viewLabel", "agentSelector.manage", "agentSelector.manageCloud", "newTask.openHarnessSettings", "createProject.openHarnessSettings", "usage.limits.emptyBody", "usage.limits.openSettings", "artifacts.noAgent.action", "inspector.resumeAuthRequired", "newTask.agentNotInstalled"]) {
+			expect(turkish[key], `tr: ${key}`).toMatch(/ajan/i);
+			expect(chinese[key], `zh-CN: ${key}`).toContain("智能体");
 		}
 	});
 
@@ -219,6 +256,43 @@ describe("app i18next instance", () => {
 				expect(key in catalog, `${locale} is missing ${key}`).toBe(true);
 				expect(String(catalog[key as keyof typeof catalog] ?? "").length, `${locale}.${key} empty`).toBeGreaterThan(
 					0,
+				);
+			}
+		}
+	});
+
+	it("provides 15 distinct, full-stop-free chat and orchestrator welcome headings and the audit chip in every locale", () => {
+		const chatKeys = ["chat.welcome.heading", ...Array.from({ length: 14 }, (_, i) => `chat.welcome.heading.${i + 2}`)];
+		const orchestratorKeys = [
+			"chat.welcome.orchestratorHeading",
+			...Array.from({ length: 14 }, (_, i) => `chat.welcome.orchestratorHeading.${i + 2}`),
+		];
+		const enCatalog = allCatalogs.en as unknown as Record<string, string>;
+		const enChatSet = new Set(chatKeys.map((key) => enCatalog[key]));
+		const enOrchestratorSet = new Set(orchestratorKeys.map((key) => enCatalog[key]));
+		for (const locale of APP_LOCALES) {
+			const catalog = allCatalogs[locale] as unknown as Record<string, string>;
+			const chatHeadings = chatKeys.map((key) => catalog[key]);
+			const orchestratorHeadings = orchestratorKeys.map((key) => catalog[key]);
+			expect(new Set(chatHeadings).size, `${locale} duplicate chat welcome headings`).toBe(15);
+			expect(new Set(orchestratorHeadings).size, `${locale} duplicate orchestrator welcome headings`).toBe(15);
+			for (const heading of [...chatHeadings, ...orchestratorHeadings]) {
+				expect(heading, `${locale} empty heading`).toBeTruthy();
+				expect(heading, `${locale} trailing full stop: ${heading}`).not.toMatch(/[.。]$/);
+			}
+			for (const heading of orchestratorHeadings) {
+				expect(chatHeadings, `${locale} overlapping chat/orchestrator heading: ${heading}`).not.toContain(heading);
+			}
+			if (locale !== "en") {
+				for (const heading of chatHeadings) {
+					expect(enChatSet.has(heading), `${locale} untranslated chat heading: ${heading}`).toBe(false);
+				}
+				for (const heading of orchestratorHeadings) {
+					expect(enOrchestratorSet.has(heading), `${locale} untranslated orchestrator heading: ${heading}`).toBe(false);
+				}
+				expect(catalog["chat.welcome.chip.audit"], `${locale} audit chip`).not.toBe(enCatalog["chat.welcome.chip.audit"]);
+				expect(catalog["chat.welcome.orchestratorPrompt.audit"], `${locale} audit prompt`).not.toBe(
+					enCatalog["chat.welcome.orchestratorPrompt.audit"],
 				);
 			}
 		}

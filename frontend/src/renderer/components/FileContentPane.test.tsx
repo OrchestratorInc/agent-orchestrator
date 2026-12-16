@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -9,8 +9,9 @@ import { FileContentPane } from "./FileContentPane";
 import type { FileAnnotationModel } from "./WorkspaceDiffView";
 import { TooltipProvider } from "./ui/tooltip";
 
-const { getMock, putMock, subscribeMock, highlightReadyMock } = vi.hoisted(() => ({ getMock: vi.fn(), putMock: vi.fn(), subscribeMock: vi.fn((_sessionId: string, _client: QueryClient, _hostId?: string) => vi.fn()), highlightReadyMock: vi.fn(() => true) }));
+const { artifactEventsMock, getMock, putMock, subscribeMock, highlightReadyMock } = vi.hoisted(() => ({ artifactEventsMock: vi.fn((_sessionId: string, _client: QueryClient) => vi.fn()), getMock: vi.fn(), putMock: vi.fn(), subscribeMock: vi.fn((_sessionId: string, _client: QueryClient, _hostId?: string) => vi.fn()), highlightReadyMock: vi.fn(() => true) }));
 
+vi.mock("../lib/artifact-file-events", () => ({ subscribeArtifactFileChanges: artifactEventsMock }));
 vi.mock("../lib/workspace-file-events", () => ({ subscribeWorkspaceFileChanges: subscribeMock }));
 
 vi.mock("../hooks/usePierreFileHighlight", () => ({
@@ -53,6 +54,7 @@ describe("FileContentPane", () => {
 		getMock.mockReset();
 		putMock.mockReset();
 		subscribeMock.mockClear();
+		artifactEventsMock.mockClear();
 		highlightReadyMock.mockReturnValue(true);
 		useUiStore.setState({ inspectorSessions: {} });
 	});
@@ -249,7 +251,9 @@ describe("FileContentPane", () => {
 		renderWithQuery(<FileContentPane annotation={noopAnnotation()} initialMode="file" path={path} sessionId="sess-1" split={false} />);
 		const media = await screen.findByLabelText(path);
 		expect(media).toHaveAttribute("src", expect.stringContaining(`/api/v1/sessions/sess-1/preview/files/${path}?raw=true`));
-		expect(media).toHaveAttribute("controls");
+		// Videos play under the app's own controls; audio keeps the native ones.
+		if (media.tagName === "VIDEO") expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+		else expect(media).toHaveAttribute("controls");
 		expect(getMock.mock.calls.some(([route]) => route.endsWith("/revision"))).toBe(false);
 	});
 
@@ -277,6 +281,31 @@ describe("FileContentPane", () => {
 		expect(getMock).toHaveBeenCalledTimes(3);
 		expect(replacement).not.toHaveAttribute("src", src);
 		expect(replacement.currentTime).toBe(0);
+	});
+
+	it.each([
+		{ path: "recording.mp4", hostId: undefined, reads: 1, follows: true },
+		{ path: "notes.txt", hostId: undefined, reads: 2, follows: false },
+		{ path: "recording.mp4", hostId: "host-a", reads: 2, follows: false },
+	])("reads the artifact $path (host $hostId) $reads time(s) across a window focus", async ({ path, hostId, reads, follows }) => {
+		const fetchMock = vi.fn(async () => new Response("text", { headers: { etag: '"v1"' } }));
+		vi.stubGlobal("fetch", fetchMock);
+		onTestFinished(() => {
+			focusManager.setFocused(undefined);
+			vi.unstubAllGlobals();
+		});
+		const view = renderWithQuery(<FileContentPane annotation={noopAnnotation()} hostId={hostId} initialMode="file" path={path} sessionId="sess-1" source={{ kind: "artifact", rawUrl: `http://127.0.0.1:3001/${path}` }} split={false} />);
+		await (path === "notes.txt" ? screen.findByText("text") : screen.findByLabelText(path));
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		await act(async () => {
+			focusManager.setFocused(false);
+			focusManager.setFocused(true);
+		});
+		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(reads));
+		// Without focus refetches, artifact events are what refresh it while it is open.
+		expect(artifactEventsMock.mock.calls.map(([session]) => session)).toEqual(follows ? ["sess-1"] : []);
+		view.unmount();
+		if (follows) expect(artifactEventsMock.mock.results[0]!.value).toHaveBeenCalledOnce();
 	});
 
 	it("previews a workspace SVG while keeping its source editable", async () => {
@@ -370,6 +399,42 @@ describe("FileContentPane", () => {
 		expect(screen.getByText("This file is outside the session's workspace, so it can't be opened here.")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
 		expect(getMock).not.toHaveBeenCalled();
+	});
+
+	it("loads a memory file from the memory endpoint without showing the outside-workspace message", async () => {
+		getMock.mockResolvedValue({
+			data: {
+				sessionId: "sess-1",
+				path: "no-artifacts-use-repo.md",
+				status: "unmodified",
+				additions: 0,
+				deletions: 0,
+				size: 16,
+				binary: false,
+				deleted: false,
+				content: "# Memory Rule\n",
+				contentTruncated: false,
+				diff: "",
+				diffTruncated: false,
+				editable: true,
+				fileFingerprint: "fp-mem-1",
+			},
+		});
+
+		const cancel = vi.fn();
+		const annotation = {
+			...noopAnnotation(),
+			cancel,
+			targets: [{ path: "no-artifacts-use-repo.md", side: "file" as const, scope: "combined" as const, surface: "focused" as const }],
+		};
+		renderWithQuery(<FileContentPane annotation={annotation} initialMode="file" path="no-artifacts-use-repo.md" sessionId="sess-1" source={{ kind: "memory", rootId: "root-1" }} split={false} />);
+		expect(await screen.findByText(/# Memory Rule/)).toBeInTheDocument();
+		expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/memory/file", {
+			params: { path: { sessionId: "sess-1" }, query: { path: "no-artifacts-use-repo.md", rootId: "root-1" } },
+		});
+		expect(screen.queryByText("This file is outside the session's workspace, so it can't be opened here.")).toBeNull();
+		expect(screen.queryByRole("button", { name: /add feedback/i })).toBeNull();
+		expect(cancel).not.toHaveBeenCalled();
 	});
 
 	it("renders the diff view for a changed file", async () => {

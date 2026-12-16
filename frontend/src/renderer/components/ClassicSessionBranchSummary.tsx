@@ -15,11 +15,14 @@ import {
 	Loader2,
 	Pencil,
 } from "@/components/app-icons";
+import { useCloudBranchFacts } from "../hooks/useCloudBranchFacts";
 import { sessionWorkspaceFilesQueryOptions, type WorkspaceFileSummary } from "../hooks/useSessionWorkspaceFiles";
 import { clientForSessionHost } from "../lib/host-clients";
 import { sessionUiKey } from "../lib/hosts";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { BranchNamingLabel } from "./BranchNamingLabel";
+import { branchPushNote, branchRemoteAhead, SessionIssueLine, syncRemoteMessage } from "./SessionBranchSummary";
+import { useSessionIssueLink } from "../hooks/useSessionIssueLink";
 import { usesPreviewWorkspaceData as usePreviewData } from "../lib/preview-mode";
 import { useSessionGitActionStore, type SessionGitActionKind } from "../stores/session-git-action-store";
 import { type SessionBranchState, type WorkspaceSession, sessionWorkspaceReady } from "../types/workspace";
@@ -36,6 +39,7 @@ const SETTLE_MS: Record<SessionGitActionKind, number> = {
 	commit: 10_000,
 	commitPush: 15_000,
 	push: 15_000,
+	syncRemote: 20_000,
 	// Only the PR view offers these; one started there can still be pending here.
 	updateBase: 20_000,
 	resolveConflicts: 30_000,
@@ -77,20 +81,28 @@ export function ClassicSessionBranchSummary({
 	title: string;
 }) {
 	const { t } = useTranslation();
+	const issue = useSessionIssueLink(session, hostId);
 	const key = sessionUiKey(session.id, hostId);
 	const pending = useSessionGitActionStore((state) => state.pending[key]);
 	const startPending = useSessionGitActionStore((state) => state.start);
 	const updatePending = useSessionGitActionStore((state) => state.update);
 	const clearPending = useSessionGitActionStore((state) => state.clear);
-	// Cloud sessions have no local workspace facts; orchestrators coordinate
-	// workers rather than shipping a branch of their own. An imported chat has
-	// no branch until it is opened.
-	const showGit = !session.cloud && session.kind !== "orchestrator" && !session.needsResume;
+	// Orchestrators coordinate workers rather than shipping a branch of their
+	// own. An imported chat has no branch until it is opened. A Cloud worker's
+	// work comes from its worker's review summary, not this computer.
+	const showGit = session.kind !== "orchestrator" && !session.needsResume;
+	const localGit = showGit && !session.cloud;
 	// No worktree yet means a guaranteed 404; read it once the start publishes one.
-	const manifest = useQuery({ ...sessionWorkspaceFilesQueryOptions(session.id, undefined, hostId), enabled: showGit && sessionWorkspaceReady(session) });
+	const manifest = useQuery({ ...sessionWorkspaceFilesQueryOptions(session.id, undefined, hostId), enabled: localGit && sessionWorkspaceReady(session) });
+	const cloudFacts = useCloudBranchFacts(session, showGit && Boolean(session.cloud));
 
 	const sections = manifest.data?.sections;
-	const facts: GitFacts = {
+	const facts: GitFacts = cloudFacts ? {
+		loaded: cloudFacts.loaded,
+		uncommitted: cloudFacts.uncommitted,
+		committed: cloudFacts.committed,
+		base: displayBaseRef(cloudFacts.baseRef),
+	} : {
 		loaded: manifest.data !== undefined,
 		uncommitted: sections ? uniqueByPath([...sections.staged, ...sections.unstaged, ...sections.untracked]) : [],
 		committed: sections?.committed ?? [],
@@ -98,14 +110,15 @@ export function ClassicSessionBranchSummary({
 		// head_fallback compares against HEAD because the base is unknown.
 		base: manifest.data?.compareMode === "head_fallback" ? undefined : displayBaseRef(manifest.data?.compareBaseRef),
 	};
-	const plan = gitActionPlan(facts, openPRNumber, merged);
+	// A Cloud branch has no push facts to plan a git step from; its rows only report the work.
+	const plan = cloudFacts ? null : gitActionPlan(facts, openPRNumber, merged);
 
 	const send = useMutation({
 		mutationFn: async (kind: SessionGitActionKind) => {
 			if (usePreviewData) return;
 			const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/send", {
 				params: { path: { sessionId: session.id } },
-				body: { message: gitActionMessage(kind, facts.base, openPRNumber) },
+				body: { message: gitActionMessage(kind, facts.base, openPRNumber, facts.branch?.remoteBranch) },
 			});
 			if (error) throw apiErrorException(error, t("inspector.git.actionFailed"));
 		},
@@ -138,12 +151,15 @@ export function ClassicSessionBranchSummary({
 	}, [clearPending, key, pending]);
 
 	const cards = pullRequests ? <div className="flex flex-col gap-2 pb-3 last:pb-0">{pullRequests}</div> : null;
-	if (!showGit) return cards ? <InspectorSection surface={false} title={title}>{cards}</InspectorSection> : null;
+	if (!showGit) return issue || cards ? <InspectorSection surface={false} title={title}>
+		{issue ? <section aria-label={t("inspector.branch")} data-testid="inspector-branch"><SessionIssueLine issue={issue} /></section> : null}
+		{cards}
+	</InspectorSection> : null;
 
 	const commitsRow = commitsRowView(facts, t);
 	const hasWork = facts.uncommitted.length > 0 || commitsRow !== null;
 	const { branch, naming } = sessionBranchPresentation(session);
-	if (!branch && !naming && !pullRequests && !hasWork) return null;
+	if (!issue && !branch && !naming && !pullRequests && !hasWork) return null;
 
 	const sendError = send.error instanceof Error ? send.error.message : null;
 	let action: ReactNode = null;
@@ -168,6 +184,7 @@ export function ClassicSessionBranchSummary({
 	return (
 		<InspectorSection surface={false} title={title}>
 			<section aria-label={t("inspector.branch")} className="flex flex-col" data-testid="inspector-branch">
+				{issue ? <SessionIssueLine issue={issue} /> : null}
 				{branch || naming ? <BranchLine base={facts.base} branch={branch} naming={naming} /> : null}
 				{cards}
 				{facts.uncommitted.length > 0 ? (
@@ -204,7 +221,7 @@ export function ClassicSessionBranchSummary({
 function BranchLine({ base, branch, naming }: { base?: string; branch?: string; naming: boolean }) {
 	return (
 		<div className="flex min-w-0 items-center gap-1.5 pb-3 font-mono last:pb-0 text-xs text-muted-foreground">
-			<GitBranch aria-hidden="true" className="size-icon-2xs shrink-0" />
+			<GitBranch aria-hidden="true" className="size-icon-xs shrink-0" />
 			{naming ? <BranchNamingLabel /> : <span className="min-w-0 truncate" title={branch}>
 				{branch}
 			</span>}
@@ -322,16 +339,16 @@ function commitsRowView(facts: GitFacts, t: TFunction): { label: string; note?: 
 		return facts.committed.length > 0 ? { label: t("inspector.git.committedFiles", { count: facts.committed.length }) } : null;
 	}
 	if (branch.commits === 0) return null;
-	const label = t("inspector.git.commits", { count: branch.commits });
-	if (!branch.remoteBranch) return { label, note: t("inspector.git.notPushed"), noteTone: "warn" };
-	if (branch.unpushed > 0) return { label, note: t("inspector.git.someNotPushed", { count: branch.unpushed }), noteTone: "warn" };
-	return { label, note: t("inspector.git.pushed"), noteTone: "muted" };
+	return { label: t("inspector.git.commits", { count: branch.commits }), ...branchPushNote(branch, t) };
 }
 
 function gitActionPlan(facts: GitFacts, openPRNumber: number | undefined, merged = false): GitActionPlan | null {
 	if (!facts.loaded) return null;
 	const dirty = facts.uncommitted.length > 0;
 	const unpushed = facts.branch?.unpushed ?? 0;
+	// A plain push would be refused while the remote copy has commits this
+	// branch lacks; taking them in comes first.
+	if (branchRemoteAhead(facts.branch) > 0) return { primary: "syncRemote", menu: dirty ? ["commit"] : [] };
 	if (openPRNumber !== undefined) {
 		if (dirty) return { primary: "commitPush", menu: ["commit"] };
 		if (unpushed > 0) return { primary: "push", menu: [] };
@@ -354,6 +371,8 @@ function gitActionDone(kind: SessionGitActionKind, facts: GitFacts, openPRNumber
 			return facts.loaded && facts.uncommitted.length === 0 && isPushed(facts.branch);
 		case "push":
 			return isPushed(facts.branch);
+		case "syncRemote":
+			return branchRemoteAhead(facts.branch) === 0 && isPushed(facts.branch);
 		// Only the PR view offers these, and only its summary follows them.
 		case "updateBase":
 		case "resolveConflicts":
@@ -362,7 +381,7 @@ function gitActionDone(kind: SessionGitActionKind, facts: GitFacts, openPRNumber
 }
 
 // Instructions for the session's agent, delivered through AO's automation relay.
-function gitActionMessage(kind: SessionGitActionKind, base: string | undefined, openPRNumber: number | undefined): string {
+function gitActionMessage(kind: SessionGitActionKind, base: string | undefined, openPRNumber: number | undefined, remoteBranch?: string): string {
 	const target = base ? `\`${base}\`` : "the default branch";
 	const toPR = openPRNumber === undefined ? "" : ` to update PR #${openPRNumber}`;
 	switch (kind) {
@@ -375,6 +394,8 @@ function gitActionMessage(kind: SessionGitActionKind, base: string | undefined, 
 			return `Commit all uncommitted changes with a clear message and push this branch${toPR}.`;
 		case "push":
 			return `Push this branch${toPR}.`;
+		case "syncRemote":
+			return syncRemoteMessage(remoteBranch, toPR);
 		// Never offered here: only the PR view's summary sends these.
 		case "updateBase":
 		case "resolveConflicts":
@@ -385,6 +406,7 @@ function gitActionMessage(kind: SessionGitActionKind, base: string | undefined, 
 function primaryLabel(kind: SessionGitActionKind, facts: GitFacts, openPRNumber: number | undefined, t: TFunction): string {
 	if (kind === "commitPush") return t("inspector.git.commitAndPushToPR", { number: openPRNumber });
 	if (kind === "push") return t("inspector.git.pushToPR", { number: openPRNumber });
+	if (kind === "syncRemote") return t("inspector.git.syncRemote");
 	if (facts.uncommitted.length > 0) return t("inspector.git.commitAndCreatePR");
 	if (!isPushed(facts.branch)) return t("inspector.git.pushAndCreatePR");
 	return t("inspector.git.createPR");
@@ -402,6 +424,8 @@ function menuLabel(kind: SessionGitActionKind, t: TFunction): string {
 			return t("inspector.git.commitAndPush");
 		case "push":
 			return t("inspector.git.push");
+		case "syncRemote":
+			return t("inspector.git.syncRemote");
 		case "createDraftPR":
 			return t("inspector.git.createDraftPR");
 		case "createPR":
@@ -424,6 +448,8 @@ function pendingLabel(kind: SessionGitActionKind, t: TFunction): string {
 			return t("inspector.git.committingAndPushing");
 		case "push":
 			return t("inspector.git.pushing");
+		case "syncRemote":
+			return t("inspector.git.syncingRemote");
 		case "updateBase":
 			return t("inspector.git.updatingFromBase", { base: "main" });
 		case "resolveConflicts":

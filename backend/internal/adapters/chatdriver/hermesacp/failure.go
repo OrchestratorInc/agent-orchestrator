@@ -2,10 +2,10 @@ package hermesacp
 
 import (
 	"encoding/json"
-	"errors"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 

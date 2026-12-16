@@ -1,9 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { darkTheme, lightTheme } from "../theme";
 import {
-	ARTIFACT_FRAME_HEIGHT,
 	RENDER_BRIDGE_SCRIPT,
-	artifactRenderRef,
 	readArtifactRef,
 	RENDER_MAX_HEIGHT,
 	REPORT_SETTLE_LIMIT_MS,
@@ -24,6 +22,10 @@ import {
 	isRenderPageLoad,
 	readRenderBridgeMessage,
 	readRenderRef,
+	cloudRenderTarget,
+	isRenderPath,
+	isLoadableRenderPath,
+	readCloudRenderRef,
 	renderTheme,
 	renderThemeFragment,
 	renderThemeRule,
@@ -61,16 +63,37 @@ describe("readRenderRef", () => {
 	});
 });
 
+describe("cloud render paths", () => {
+	it("reads a cloud session's render route only in a cloud chat, and nothing that only resembles it", () => {
+		const path = "/api/cloud/v1/orgs/org-1/sessions/s-1/renders/r1";
+		expect(isRenderPath(path)).toBe(false);
+		expect(readRenderRef({ event: "render", render: { id: "r1", title: "T", height: 400, path } }, "cloud")?.path).toBe(path);
+		// A machine's chat never frames a cloud page, nor a cloud chat a machine's.
+		expect(readRenderRef({ event: "render", render: { id: "r1", title: "T", height: 400, path } })).toBeUndefined();
+		expect(readRenderRef({ event: "render", render: { id: "r1", title: "T", height: 400, path: "/api/v1/sessions/s-1/renders/r1" } }, "cloud")).toBeUndefined();
+		expect(cloudRenderTarget(path)).toEqual({ orgId: "org-1", sessionId: "s-1", renderId: "r1" });
+		expect(cloudRenderTarget("/api/v1/sessions/s-1/renders/r1")).toBeUndefined();
+		for (const bad of ["/api/cloud/v1/orgs/o/sessions/s/renders/r/access", "/api/cloud/v1/render-pages/token", "https://evil.example/api/cloud/v1/orgs/o/sessions/s/renders/r"]) {
+			expect(readRenderRef({ event: "render", render: { id: "r", title: "T", height: 400, path: bad } }, "cloud"), bad).toBeUndefined();
+		}
+	});
+
+	it("loads a cloud page only once its own session's conversation named it", () => {
+		const path = "/api/cloud/v1/orgs/org-2/sessions/s-2/renders/r2";
+		expect(isLoadableRenderPath(path)).toBe(false);
+		// Another session's row naming it vouches for nothing.
+		expect(readCloudRenderRef({ event: "render", render: { id: "r2", title: "T", height: 400, path } }, "org-2", "s-other")).toBeUndefined();
+		expect(isLoadableRenderPath(path)).toBe(false);
+		expect(readCloudRenderRef({ event: "render", render: { id: "r2", title: "T", height: 400, path } }, "org-2", "s-2")?.path).toBe(path);
+		expect(isLoadableRenderPath(path)).toBe(true);
+		expect(isLoadableRenderPath("/api/v1/sessions/s-1/renders/r1")).toBe(true);
+	});
+});
+
 describe("readArtifactRef", () => {
-	it("reads the HTML page an agent reported, and builds the phone's own URL for it", () => {
+	it("reads the HTML page an agent reported by its path and name", () => {
 		const ref = readArtifactRef({ event: "artifact", artifact: { path: "site/report.html", name: "report.html", url: "/api/v1/sessions/ao-1/artifact-files/site/report.html" } } as never);
 		expect(ref).toEqual({ path: "site/report.html", name: "report.html" });
-		expect(artifactRenderRef("ao-1", ref!)).toEqual({
-			id: "artifact:site/report.html",
-			title: "report.html",
-			height: ARTIFACT_FRAME_HEIGHT,
-			path: "/api/v1/sessions/ao-1/preview/files/__ao_artifacts__/site/report.html",
-		});
 	});
 
 	it("ignores other events and paths that could leave the artifact folder", () => {

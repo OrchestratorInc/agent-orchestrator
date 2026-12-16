@@ -2,12 +2,12 @@ package chat
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
@@ -59,7 +59,7 @@ func (s *Service) SessionForkSource(ctx context.Context, rec domain.SessionRecor
 	}
 	conversation, err := s.store.ConversationForSession(ctx, rec.ID)
 	if err != nil {
-		return sessionfork.Source{}, fmt.Errorf("session fork: load conversation: %w", err)
+		return sessionfork.Source{}, errors.Errorf("session fork: load conversation: %w", err)
 	}
 	anyTurn := forksOlderTurns(rec.Harness)
 	plan := sessionForkPlan{
@@ -92,7 +92,7 @@ func (s *Service) SessionForkSource(ctx context.Context, rec domain.SessionRecor
 	}
 	rows, err := s.reader.LoadConversationSnapshot(ctx, conversation.ID)
 	if err != nil {
-		return sessionfork.Source{}, fmt.Errorf("session fork: load turns: %w", err)
+		return sessionfork.Source{}, errors.Errorf("session fork: load turns: %w", err)
 	}
 	turn, next, ok := olderForkPoint(rows, turnID)
 	if !ok {
@@ -170,7 +170,7 @@ func (s *Service) latestForkTurn(ctx context.Context, conversationID string, mod
 			return domain.ConversationTurn{}, false, nil
 		}
 		if err != nil {
-			return domain.ConversationTurn{}, false, fmt.Errorf("session fork: load latest turn: %w", err)
+			return domain.ConversationTurn{}, false, errors.Errorf("session fork: load latest turn: %w", err)
 		}
 		if !settledForkTurn(latest) {
 			return domain.ConversationTurn{}, false, nil
@@ -184,7 +184,7 @@ func (s *Service) latestForkTurn(ctx context.Context, conversationID string, mod
 	}
 	rows, err := s.reader.LoadConversationSnapshot(ctx, conversationID)
 	if err != nil {
-		return domain.ConversationTurn{}, false, fmt.Errorf("session fork: load turns: %w", err)
+		return domain.ConversationTurn{}, false, errors.Errorf("session fork: load turns: %w", err)
 	}
 	turn, ok := latestFinishedTurn(rows)
 	return turn, ok, nil
@@ -285,7 +285,7 @@ func (p sessionForkPlan) prepare(ctx context.Context, target ports.ForkTarget) (
 		if upTo == "" && p.cutTurnID != "" && p.reader != nil {
 			rows, err := p.reader.LoadConversationSnapshot(ctx, p.conversationID)
 			if err != nil {
-				return "", fmt.Errorf("session fork: load turns: %w", err)
+				return "", errors.Errorf("session fork: load turns: %w", err)
 			}
 			// Without an id for the turn's last reply, the whole session is
 			// copied, as before.
@@ -338,7 +338,7 @@ func (s *Service) textHandoffForkSource(ctx context.Context, rec domain.SessionR
 		return sessionfork.Source{}, nil
 	}
 	if err != nil {
-		return sessionfork.Source{}, fmt.Errorf("session fork: load conversation: %w", err)
+		return sessionfork.Source{}, errors.Errorf("session fork: load conversation: %w", err)
 	}
 	latest, ok, err := s.latestForkTurn(ctx, conversation.ID, forkIntoWorkspace)
 	if err != nil {

@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity, ConversationItem, ConversationMessage } from "../../types/conversation";
+import { humanVisibleText } from "./ChatTimelineItems";
 import {
 	isWorkerLead,
-	isDuplicateSpawnAction,
 	piggybackedUpdates,
 	placeBatchedReports,
 	renamedTitle,
+	spawnedBy,
 	spawnedSessionIds,
 	splitHeadline,
+	terminatedBy,
 	workerUpdatesOf,
 } from "./WorkerUpdates";
 
@@ -91,6 +93,16 @@ describe("worker updates", () => {
 		expect(piggybackedUpdates(message({ origin: "human", text: "How is it going?" }))).toEqual([]);
 	});
 
+	it("hides a bot's settings from the user's message and reads no reports from them", () => {
+		const settings = "\n\n<ao-bot-context>\nYour settings changed since your last turn.\n</ao-bot-context>";
+		const human = message({ origin: "human", text: `Add the docs repo${settings}` });
+		expect(humanVisibleText(human.text)).toBe("Add the docs repo");
+		expect(piggybackedUpdates(human)).toEqual([]);
+		const withReports = message({ origin: "human", text: `How is it going?\n\n<ao-worker-reports>\n${batch}\n</ao-worker-reports>${settings}` });
+		expect(humanVisibleText(withReports.text)).toBe("How is it going?");
+		expect(piggybackedUpdates(withReports).map((update) => update.sessionId)).toEqual(["proj-286", "proj-288"]);
+	});
+
 	it("takes a short first line as the headline, else the first sentence", () => {
 		expect(splitHeadline("Fixed the menu\nIt now renders in a portal.")).toEqual({ headline: "Fixed the menu", detail: "It now renders in a portal." });
 		expect(splitHeadline("Rebased **#5051**; disk full during validation. Retrying.").headline).toBe("Rebased #5051");
@@ -105,18 +117,20 @@ describe("worker updates", () => {
 		expect(spawnedSessionIds(items)).toEqual(["proj-288", "proj-285"]);
 	});
 
-	it("matches only the completed action for the worker shown by a spawn command", () => {
-		const spawned = new Set(spawnedSessionIds([command("ao spawn --prompt audit", 'spawned session proj-288 "Audit" (idle)')]));
+	it("reads the worker a recorded spawn started or termination ended, and nothing from a failed or other action", () => {
 		const action: ConversationActivity = {
 			kind: "activity", id: "ao-action:session.spawned:proj-288", sequence: 3, revision: 0,
 			activityKind: "ao_action", status: "completed", summary: "Spawned an agent", createdAt,
 			detail: { action: "session.spawned", operationId: "proj-288", targetSessionId: "proj-288" },
 		};
-		expect(isDuplicateSpawnAction(action, spawned)).toBe(true);
-		expect(isDuplicateSpawnAction({ ...action, detail: { ...action.detail, targetSessionId: "proj-285" } }, spawned)).toBe(false);
-		expect(isDuplicateSpawnAction({ ...action, detail: { ...action.detail, operationId: "another-operation" } }, spawned)).toBe(false);
-		expect(isDuplicateSpawnAction({ ...action, status: "failed" }, spawned)).toBe(false);
-		expect(isDuplicateSpawnAction(command("ao spawn --prompt audit"), spawned)).toBe(false);
+		expect(spawnedBy(action)).toBe("proj-288");
+		expect(spawnedBy({ ...action, status: "failed" })).toBeUndefined();
+		expect(spawnedBy({ ...action, detail: { action: "session.spawned", operationId: "x" } })).toBeUndefined();
+		expect(spawnedBy(command("ao spawn --prompt audit"))).toBeUndefined();
+		const ended = { ...action, detail: { ...action.detail, action: "session.terminated" } };
+		expect(spawnedBy(ended)).toBeUndefined();
+		expect(terminatedBy(ended)).toBe("proj-288");
+		expect(terminatedBy(action)).toBeUndefined();
 		expect(spawnedSessionIds([{ ...command("ao spawn --prompt audit", 'spawned session proj-288 "Audit" (idle)'), status: "failed" }])).toEqual([]);
 	});
 });

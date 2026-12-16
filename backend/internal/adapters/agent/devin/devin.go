@@ -21,9 +21,9 @@
 package devin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -213,7 +214,7 @@ func appendApprovalFlags(cmd *[]string, permissions ports.PermissionMode) {
 func devinClaudeConfigPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("devin: resolve home directory: %w", err)
+		return "", errors.Errorf("devin: resolve home directory: %w", err)
 	}
 	return filepath.Join(home, ".claude.json"), nil
 }
@@ -221,7 +222,7 @@ func devinClaudeConfigPath() (string, error) {
 func devinTrustedWorkspacesPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("devin: resolve home directory: %w", err)
+		return "", errors.Errorf("devin: resolve home directory: %w", err)
 	}
 	return filepath.Join(home, ".local", "share", "devin", "cli", "trusted_workspaces.json"), nil
 }
@@ -241,15 +242,18 @@ func ensureDevinNativeWorkspaceTrusted(configPath, workspacePath string) error {
 	data, err := os.ReadFile(configPath)
 	switch {
 	case err == nil:
-		if len(data) > 0 {
-			if err := json.Unmarshal(data, &root); err != nil {
-				return fmt.Errorf("devin: parse %s: %w", configPath, err)
-			}
+		// An existing empty file may be another writer's incomplete config.
+		// Refuse to replace it with a document containing only this workspace.
+		if len(bytes.TrimSpace(data)) == 0 {
+			return errors.Errorf("devin: %s is empty; refusing to overwrite", configPath)
+		}
+		if err := json.Unmarshal(data, &root); err != nil {
+			return errors.Errorf("devin: parse %s: %w", configPath, err)
 		}
 	case os.IsNotExist(err):
 		// Treat as empty config; we'll create it.
 	default:
-		return fmt.Errorf("devin: read %s: %w", configPath, err)
+		return errors.Errorf("devin: read %s: %w", configPath, err)
 	}
 
 	for _, path := range root.TrustedPaths {
@@ -261,7 +265,7 @@ func ensureDevinNativeWorkspaceTrusted(configPath, workspacePath string) error {
 
 	out, err := json.MarshalIndent(root, "", "  ")
 	if err != nil {
-		return fmt.Errorf("devin: encode %s: %w", configPath, err)
+		return errors.Errorf("devin: encode %s: %w", configPath, err)
 	}
 	return writeDevinTrustFile(configPath, out)
 }
@@ -274,15 +278,18 @@ func ensureDevinWorkspaceTrusted(configPath, workspacePath string) error {
 	data, err := os.ReadFile(configPath)
 	switch {
 	case err == nil:
-		if len(data) > 0 {
-			if err := json.Unmarshal(data, &root); err != nil {
-				return fmt.Errorf("devin: parse %s: %w", configPath, err)
-			}
+		// Match Claude Code's guard: a transient empty read must not wipe the
+		// user's account and project history with a trust-only replacement.
+		if len(bytes.TrimSpace(data)) == 0 {
+			return errors.Errorf("devin: %s is empty; refusing to overwrite", configPath)
+		}
+		if err := json.Unmarshal(data, &root); err != nil {
+			return errors.Errorf("devin: parse %s: %w", configPath, err)
 		}
 	case os.IsNotExist(err):
 		// Treat as empty config; we'll create it.
 	default:
-		return fmt.Errorf("devin: read %s: %w", configPath, err)
+		return errors.Errorf("devin: read %s: %w", configPath, err)
 	}
 
 	projects, _ := root["projects"].(map[string]any)
@@ -304,7 +311,7 @@ func ensureDevinWorkspaceTrusted(configPath, workspacePath string) error {
 
 	out, err := json.MarshalIndent(root, "", "  ")
 	if err != nil {
-		return fmt.Errorf("devin: encode %s: %w", configPath, err)
+		return errors.Errorf("devin: encode %s: %w", configPath, err)
 	}
 
 	return writeDevinTrustFile(configPath, out)
@@ -313,24 +320,24 @@ func ensureDevinWorkspaceTrusted(configPath, workspacePath string) error {
 func writeDevinTrustFile(configPath string, out []byte) error {
 	dir := filepath.Dir(configPath)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("devin: create config dir: %w", err)
+		return errors.Errorf("devin: create config dir: %w", err)
 	}
 	tmp, err := os.CreateTemp(dir, ".claude.json.tmp-*")
 	if err != nil {
-		return fmt.Errorf("devin: create temp config: %w", err)
+		return errors.Errorf("devin: create temp config: %w", err)
 	}
 	tmpName := tmp.Name()
 	defer func() { _ = os.Remove(tmpName) }()
 
 	if _, err := tmp.Write(out); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("devin: write temp config: %w", err)
+		return errors.Errorf("devin: write temp config: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("devin: close temp config: %w", err)
+		return errors.Errorf("devin: close temp config: %w", err)
 	}
 	if err := os.Rename(tmpName, configPath); err != nil {
-		return fmt.Errorf("devin: replace config: %w", err)
+		return errors.Errorf("devin: replace config: %w", err)
 	}
 	return nil
 }

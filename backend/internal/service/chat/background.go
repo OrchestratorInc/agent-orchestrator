@@ -3,9 +3,9 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -22,7 +22,7 @@ func (s *Service) RunBackgroundTask(ctx context.Context, harness domain.AgentHar
 	}
 	driver, err := s.drivers.Driver(harness)
 	if err != nil {
-		return "", fmt.Errorf("background task driver for %s: %w", harness, err)
+		return "", errors.Errorf("background task driver for %s: %w", harness, err)
 	}
 
 	cfg.SessionID = domain.SessionID("background-" + s.newID())
@@ -35,11 +35,11 @@ func (s *Service) RunBackgroundTask(ctx context.Context, harness domain.AgentHar
 	cfg.DisableTools = true
 	conversation, err := driver.Start(ctx, cfg)
 	if err != nil {
-		return "", fmt.Errorf("start background %s task: %w", harness, err)
+		return "", errors.Errorf("start background %s task: %w", harness, err)
 	}
 	defer func() {
 		if cleanupErr := cleanupUnpublishedConversation(conversation, true); err == nil && cleanupErr != nil {
-			err = fmt.Errorf("stop background %s task: %w", harness, cleanupErr)
+			err = errors.Errorf("stop background %s task: %w", harness, cleanupErr)
 		}
 	}()
 
@@ -55,7 +55,7 @@ func (s *Service) RunBackgroundTask(ctx context.Context, harness domain.AgentHar
 func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, conversation ports.ChatConversation, prompt string) (string, error) {
 	settings, err := backgroundTaskSettings(ctx, conversation)
 	if err != nil {
-		return "", fmt.Errorf("configure background %s task: %w", harness, err)
+		return "", errors.Errorf("configure background %s task: %w", harness, err)
 	}
 	turn, err := conversation.SendTurn(ctx, ports.ChatUserMessage{
 		Text:     prompt,
@@ -63,15 +63,18 @@ func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, convers
 		Settings: settings,
 	})
 	if err != nil {
-		return "", fmt.Errorf("send background %s task: %w", harness, err)
+		return "", errors.Errorf("send background %s task: %w", harness, err)
 	}
 	if deferred, ok := conversation.(ports.ChatDeferredTurnStarter); ok {
 		if err := deferred.StartDeferredTurn(turn.ProviderTurnID); err != nil {
-			return "", fmt.Errorf("start deferred background %s task: %w", harness, err)
+			return "", errors.Errorf("start deferred background %s task: %w", harness, err)
 		}
 	}
 
-	var answer string
+	// The answer is the message the agent started last, with its latest text: an
+	// earlier message that reopens can complete after it.
+	order := map[string]int{}
+	texts := map[string]string{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -84,9 +87,16 @@ func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, convers
 				continue
 			}
 			switch event.Kind {
+			case ports.ChatEventMessageDelta:
+				if _, seen := order[event.ProviderItemID]; !seen {
+					order[event.ProviderItemID] = len(order)
+				}
 			case ports.ChatEventMessageCompleted:
+				if _, seen := order[event.ProviderItemID]; !seen {
+					order[event.ProviderItemID] = len(order)
+				}
 				if text := strings.TrimSpace(event.Text); text != "" {
-					answer = text
+					texts[event.ProviderItemID] = text
 				}
 			case ports.ChatEventApprovalRequested, ports.ChatEventInputRequested:
 				return "", errors.New("background task requested user interaction")
@@ -97,7 +107,13 @@ func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, convers
 				return "", errors.New("background task provider reported an error")
 			case ports.ChatEventTurnCompleted:
 				if event.TurnState != domain.TurnStateCompleted {
-					return "", fmt.Errorf("background task ended with %s", event.TurnState)
+					return "", errors.Errorf("background task ended with %s", event.TurnState)
+				}
+				answer, last := "", -1
+				for item, text := range texts {
+					if order[item] > last {
+						answer, last = text, order[item]
+					}
 				}
 				if answer == "" {
 					return "", errors.New("background task returned no text")

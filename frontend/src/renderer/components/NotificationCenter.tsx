@@ -1,3 +1,4 @@
+import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { AppLink } from "./AppLink";
 import { CloudMark } from "./CloudMark";
 import { useQueryClient } from "@tanstack/react-query";
@@ -5,8 +6,10 @@ import { useTranslation } from "react-i18next";
 import { useParams } from "@tanstack/react-router";
 import {
 	ArrowUpRight,
+	AtSign,
 	Bell,
 	BellRing,
+	CalendarClock,
 	CheckCheck,
 	CircleAlert,
 	GitMerge,
@@ -16,9 +19,11 @@ import {
 	LoaderCircle,
 	MessageSquareDiff,
 	MessageSquareDot,
+	MessageSquare,
+	ShieldAlert,
 	X,
 } from "@/components/app-icons";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
 	useClearAllNotificationsMutation,
 	useClearNotificationMutation,
@@ -26,6 +31,8 @@ import {
 	useNotificationsQuery,
 } from "../hooks/useNotificationsQuery";
 import { useAppMenuAction, useAppMenuAvailable } from "../hooks/useAppMenuCommand";
+import { useRemoteComputerUseAlerts } from "../hooks/useRemoteComputerUseAlerts";
+import { useDesktopAttentionReporter } from "../hooks/useDesktopAttentionReporter";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { useSwipeToDismiss } from "../hooks/useSwipeToDismiss";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
@@ -46,6 +53,14 @@ import {
 	unreadNotificationsQueryKey,
 } from "../lib/notifications";
 import { useUiStore } from "../stores/ui-store";
+import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
+import {
+	allowsEveryNotification,
+	isNotificationAllowed,
+	remoteNotificationSource,
+	type NotificationPreferences,
+	type NotificationSource,
+} from "../lib/notification-preferences";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { captureRendererEvent } from "../lib/telemetry";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
@@ -60,6 +75,9 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { clearRemoteNotification, clearRemoteNotifications, connectRemoteNotificationStreams, fetchRemoteNotificationsPage, markRemoteNotificationsRead, remoteNotificationsQueryKey, useRemoteNotificationHosts } from "../hooks/useRemoteNotifications";
 import type { CloudCpNotification } from "../lib/cloud-cp/types";
+import { ASIDE_REPLY, MENTIONED, sessionRowMetadata } from "../lib/cloud-notifications";
+import { mentionOpenTarget } from "../lib/cloud-mention-open";
+import { CloudMentionRuntime, useOpenMention } from "./CloudMentionRuntime";
 
 type SessionMeta = { projectId: string; projectName: string; sessionName: string };
 
@@ -68,31 +86,112 @@ type NotificationCenterProps = {
 };
 
 const REMOTE_NOTIFICATION_PREFIX = "remote-notification:";
+// Pages of local history the panel loads on its own, per open, to fill a list
+// the preferences leave short; past that, the person asks for more.
+const AUTO_LOCAL_PAGES = 5;
 const CLOUD_NOTIFICATION_PREFIX = "cloud-notification:";
 const EMPTY_CLOUD_NOTIFICATIONS: CloudCpNotification[] = [];
 const notificationKey = (hostId: HostId, id: string) => refKey({ host: hostId, id });
 
+/** This device's notification settings (Settings > Notifications), not the Cloud mention switches. */
+function useDeliveryPreferences(): NotificationPreferences {
+	const enabled = useNotificationPreferencesStore((state) => state.enabled);
+	const filters = useNotificationPreferencesStore((state) => state.filters);
+	return useMemo(() => ({ enabled, filters }), [enabled, filters]);
+}
+
+/**
+ * The bell's count: what the servers report unread, less the unread rows the
+ * person's preferences ignore. Only the first unread page is loaded, and
+ * nothing loads the rest into it, so with more than a page of unread ignored
+ * rows on one machine the count stays high by the ignored rows past that page.
+ */
+function bellUnreadCount(
+	preferences: NotificationPreferences,
+	local: NotificationsCache | undefined,
+	remote: { hosts: readonly { hostId: HostId; data?: NotificationsPage }[]; totalUnreadCount: number },
+	cloud: { unreadCount: number; items: readonly CloudCpNotification[] } | undefined,
+): number {
+	if (!preferences.enabled) return 0;
+	if (allowsEveryNotification(preferences)) {
+		return getCachedUnreadCount(local) + remote.totalUnreadCount + (cloud?.unreadCount ?? 0);
+	}
+	const count = (unread: number, items: readonly { status: string; type: string }[], source: NotificationSource) => {
+		if (preferences.filters.mutedSources.includes(source)) return 0;
+		const ignored = items.filter((item) => item.status === "unread" && !isNotificationAllowed(preferences, item.type, source)).length;
+		return Math.max(0, unread - ignored);
+	};
+	let total = count(getCachedUnreadCount(local), getCachedNotifications(local), "local");
+	for (const host of remote.hosts) {
+		if (host.data) total += count(host.data.unreadCount, host.data.notifications, remoteNotificationSource(host.hostId));
+	}
+	if (cloud) total += count(cloud.unreadCount, cloud.items, "cloud");
+	return total;
+}
+
+function notificationTimestamp(value: string): bigint | undefined {
+	const millis = Date.parse(value);
+	// BigInt(NaN) throws; an unparsable remote timestamp must not break the runtime.
+	if (Number.isNaN(millis)) return undefined;
+	// The daemon cursor retains nanoseconds; Date.parse alone truncates them.
+	const fraction = (value.match(/\.(\d+)/)?.[1] ?? "").padEnd(9, "0");
+	return BigInt(millis) * 1_000_000n + BigInt(fraction.slice(3, 9));
+}
+
+type NotificationPageBoundary = { createdAt: bigint; id: string };
+
+function oldestNotificationBoundary(notifications: NotificationDTO[]): NotificationPageBoundary | undefined {
+	let oldest: NotificationPageBoundary | undefined;
+	for (const item of notifications) {
+		const createdAt = notificationTimestamp(item.createdAt);
+		if (createdAt === undefined) return undefined;
+		if (!oldest || createdAt < oldest.createdAt || (createdAt === oldest.createdAt && item.id < oldest.id)) {
+			oldest = { createdAt, id: item.id };
+		}
+	}
+	return oldest;
+}
+
+type NotificationOpenChannel = "in_app" | "desktop_os";
+
+/**
+ * ao.notifications.opened facts: the sanitizer hashes the ID. Only this
+ * machine's notifications carry the join keys; a remote host's ID can never
+ * match a sent event from this install, so it keeps the target alone.
+ */
+function notificationOpenedProperties(notification: NotificationDTO, target: "session" | "pr", channel: NotificationOpenChannel, local = true) {
+	if (!local) return { target };
+	const sentAt = Date.parse(notification.createdAt);
+	return {
+		target,
+		type: notification.type,
+		channel,
+		notification_id: notification.id,
+		...(Number.isNaN(sentAt) ? {} : { ms_since_sent: Math.max(0, Date.now() - sentAt) }),
+	};
+}
+
 function useNotificationTargetNavigation() {
 	const navigateToSession = useNavigateToSession();
 	const openSession = useCallback(
-		(notification: NotificationDTO, hostId: HostId = LOCAL_HOST) => {
+		(notification: NotificationDTO, hostId: HostId = LOCAL_HOST, channel: NotificationOpenChannel = "in_app") => {
 			const sessionId = notification.target.sessionId || notification.sessionId;
 			if (!sessionId) return;
 			recordManualWorkerOpen(sessionId);
-			void captureRendererEvent("ao.notifications.opened", { target: "session" });
+			void captureRendererEvent("ao.notifications.opened", notificationOpenedProperties(notification, "session", channel, hostId === LOCAL_HOST));
 			navigateToSession(notification.projectId, sessionId, hostId);
 		},
 		[navigateToSession],
 	);
 
 	const openPrimary = useCallback(
-		(notification: NotificationDTO, hostId: HostId = LOCAL_HOST) => {
+		(notification: NotificationDTO, hostId: HostId = LOCAL_HOST, channel: NotificationOpenChannel = "in_app") => {
 			if (notification.target.kind === "pr" && notification.target.prUrl) {
-				void captureRendererEvent("ao.notifications.opened", { target: "pr" });
+				void captureRendererEvent("ao.notifications.opened", notificationOpenedProperties(notification, "pr", channel, hostId === LOCAL_HOST));
 				window.open(notification.target.prUrl, "_blank", "noopener,noreferrer");
 				return;
 			}
-			openSession(notification, hostId);
+			openSession(notification, hostId, channel);
 		},
 		[openSession],
 	);
@@ -190,6 +289,10 @@ function NotificationWorkspaceState({
 
 export function NotificationRuntime() {
 	const queryClient = useQueryClient();
+	// Another computer's agent starting to use this one raises its own OS notification.
+	useRemoteComputerUseAlerts();
+	// While the person is using this desktop, its daemons hold back phone pushes.
+	useDesktopAttentionReporter();
 	const { openPrimary } = useNotificationTargetNavigation();
 	const navigateToSession = useNavigateToSession();
 	const unreadQuery = useNotificationsQuery("unread");
@@ -204,12 +307,30 @@ export function NotificationRuntime() {
 	const { org: cloudOrg } = useCloudOrg();
 	// Whose Cloud inbox is loaded; a new account or organization is a new inbox.
 	const cloudScope = cloudAll.data ? `${cloudUserId}:${cloudOrg?.id ?? ""}` : undefined;
-	// The same count as the bell's.
-	const unreadCount = getCachedUnreadCount(unreadQuery.data) + remoteUnread.totalUnreadCount + (cloudAll.data?.unreadCount ?? 0);
+	const preferences = useDeliveryPreferences();
+	const preferencesLoaded = useNotificationPreferencesStore((state) => state.loaded);
+	// Read by the long-lived streams and effects below, which need the current
+	// value. Nothing alerts until the saved preferences have loaded, so a muted
+	// notification cannot slip through on startup.
+	const preferencesRef = useRef({ preferences, loaded: preferencesLoaded });
+	preferencesRef.current = { preferences, loaded: preferencesLoaded };
+	const shouldAlert = useCallback((type: string, source: NotificationSource) => {
+		const { preferences: current, loaded } = preferencesRef.current;
+		return loaded && isNotificationAllowed(current, type, source);
+	}, []);
+	// The same count as the bell's: nothing until the saved preferences load, so
+	// a count they would hide never reaches the launcher badge.
+	const unreadCount = preferencesLoaded ? bellUnreadCount(
+		preferences,
+		unreadQuery.data,
+		remoteUnread,
+		{ unreadCount: cloudAll.unreadCount, items: cloudItems },
+	) : 0;
 	const params = useParams({ strict: false }) as { hostId?: string; sessionId?: string };
 	const routeRef = useRef(params);
 	routeRef.current = params;
 	const seenRemoteIds = useRef(new Map<HostId, Set<string>>());
+	const remoteUnreadPageBoundary = useRef(new Map<HostId, { createdAt: bigint; id: string }>());
 	const shownRemoteNotifications = useRef(new Map<string, NotificationDTO>());
 	const seenCloudIds = useRef<{ scope: string; ids: Set<string> } | undefined>(undefined);
 	const shownCloudNotifications = useRef(new Map<string, CloudCpNotification>());
@@ -225,9 +346,13 @@ export function NotificationRuntime() {
 		return useUiStore.getState().visibleTerminalKindBySession[sessionId] === "worker" ? sessionId : undefined;
 	}, []);
 
+	const shouldAlertLocal = useCallback(
+		(notification: NotificationDTO) => shouldAlert(notification.type, "local"),
+		[shouldAlert],
+	);
 	useEffect(
-		() => createNotificationsTransport(queryClient, getVisibleAgentSessionId).connect(),
-		[getVisibleAgentSessionId, queryClient],
+		() => createNotificationsTransport(queryClient, getVisibleAgentSessionId, shouldAlertLocal).connect(),
+		[getVisibleAgentSessionId, queryClient, shouldAlertLocal],
 	);
 	useEffect(() => connectRemoteNotificationStreams(queryClient), [queryClient]);
 
@@ -242,12 +367,25 @@ export function NotificationRuntime() {
 			if (!host.data) continue;
 			const currentIds = new Set(host.data.notifications.map((item) => item.id));
 			const previousIds = seenRemoteIds.current.get(host.hostId);
+			const previousBoundary = remoteUnreadPageBoundary.current.get(host.hostId);
+			const boundary = host.data.nextCursor ? oldestNotificationBoundary(host.data.notifications) : undefined;
+			if (boundary) {
+				remoteUnreadPageBoundary.current.set(host.hostId, boundary);
+			} else {
+				remoteUnreadPageBoundary.current.delete(host.hostId);
+			}
 			if (!previousIds) {
 				seenRemoteIds.current.set(host.hostId, currentIds);
 				continue; // Reconnecting to a host must not replay its existing inbox.
 			}
 			for (const notification of host.data.notifications) {
 				if (previousIds.has(notification.id)) continue;
+				if (!shouldAlert(notification.type, remoteNotificationSource(host.hostId))) continue;
+				// Only a paginated result can hide older history behind a read.
+				// New rows inside the previous page can arrive out of timestamp order.
+				const createdAt = notificationTimestamp(notification.createdAt);
+				if (previousBoundary !== undefined && createdAt !== undefined && (createdAt < previousBoundary.createdAt ||
+					(createdAt === previousBoundary.createdAt && notification.id <= previousBoundary.id))) continue;
 				const id = `${REMOTE_NOTIFICATION_PREFIX}${notificationKey(host.hostId, notification.id)}`;
 				shownRemoteNotifications.current.set(id, notification);
 				if (shownRemoteNotifications.current.size > 256) {
@@ -271,7 +409,7 @@ export function NotificationRuntime() {
 				if (previousIds.size > 512) previousIds.delete(previousIds.values().next().value!);
 			}
 		}
-	}, [remoteUnread.hosts]);
+	}, [remoteUnread.hosts, shouldAlert]);
 
 	// A Cloud row that arrives while the list is loaded raises an OS
 	// notification, as a local one does; the list as first loaded (or after
@@ -288,6 +426,10 @@ export function NotificationRuntime() {
 			previous.add(notification.id);
 			if (previous.size > 512) previous.delete(previous.values().next().value!);
 			if (notification.status !== "unread" || notification.resolvedAt) continue;
+			// CloudMentionRuntime alerts mentions and aside replies, as the person's
+			// settings allow, and opens them at the message; one alert each.
+			if (notification.type === MENTIONED || notification.type === ASIDE_REPLY) continue;
+			if (!shouldAlert(notification.type, "cloud")) continue;
 			const id = `${CLOUD_NOTIFICATION_PREFIX}${notification.id}`;
 			shownCloudNotifications.current.set(id, notification);
 			if (shownCloudNotifications.current.size > 256) {
@@ -305,7 +447,7 @@ export function NotificationRuntime() {
 				watched,
 			});
 		}
-	}, [cloudItems, cloudScope]);
+	}, [cloudItems, cloudScope, shouldAlert]);
 
 	useEffect(() => {
 		return aoBridge.notifications.onClick((id) => {
@@ -326,7 +468,7 @@ export function NotificationRuntime() {
 					const unread = queryClient.getQueryData<NotificationsPage>(remoteNotificationsQueryKey(host, "unread"));
 					const all = queryClient.getQueryData<NotificationsPage>(remoteNotificationsQueryKey(host, "all"));
 					const notification = shownRemoteNotifications.current.get(id) ?? [...(unread?.notifications ?? []), ...(all?.notifications ?? [])].find((item) => item.id === notificationId);
-					if (notification) openPrimary(notification, host);
+					if (notification) openPrimary(notification, host, "desktop_os");
 				} catch { /* Ignore malformed or obsolete OS notification IDs. */ }
 				return;
 			}
@@ -335,11 +477,12 @@ export function NotificationRuntime() {
 			const notification = [...getCachedNotifications(unread), ...getCachedNotifications(recent)].find(
 				(item) => item.id === id,
 			);
-			if (notification) openPrimary(notification);
+			if (notification) openPrimary(notification, LOCAL_HOST, "desktop_os");
 		});
 	}, [navigateToSession, openPrimary, queryClient]);
 
-	return null;
+	// Cloud mentions: read into the cache as they arrive, and alerted on the desktop.
+	return <CloudMentionRuntime />;
 }
 
 export function NotificationCenter({ style }: NotificationCenterProps) {
@@ -351,6 +494,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 	// when visibleUnreadKey is unchanged (removing ids from the ref alone does not).
 	const [ackRetryNonce, setAckRetryNonce] = useState(0);
 	const [open, setOpen] = useState(false);
+	const markNotificationPick = useTelemetrySurface("notifications_panel", open, { choice: true });
 	// Opening marks unread as read, which would drop the highlight under the
 	// cursor. Keep the open-time unread ids highlighted until the panel closes.
 	const [highlightedIds, setHighlightedIds] = useState<Set<string>>(() => new Set());
@@ -369,24 +513,43 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 	// CloudNotificationRuntime keeps this list live; the panel only reads it.
 	// Its response also carries the server's total unread count for the badge.
 	const cloudAll = useCloudNotifications("all", { live: false });
-	const cloudItems = cloudAll.items ?? [];
+	const preferences = useDeliveryPreferences();
+	const preferencesLoaded = useNotificationPreferencesStore((state) => state.loaded);
+	// Until the saved preferences load, nothing is shown, so nothing a saved
+	// mute hides can be acknowledged (marked read) by opening the panel.
+	const allowed = useCallback(
+		(type: string, source: NotificationSource) => preferencesLoaded && isNotificationAllowed(preferences, type, source),
+		[preferences, preferencesLoaded],
+	);
+	const allCloudItems = cloudAll.items ?? EMPTY_CLOUD_NOTIFICATIONS;
+	// Rows the person's preferences ignore never reach the panel, so they are
+	// neither shown nor acknowledged.
+	const cloudItems = useMemo(
+		() => allCloudItems.filter((item) => allowed(item.type, "cloud")),
+		[allCloudItems, allowed],
+	);
 	const markAllRead = useMarkAllNotificationsReadMutation();
 	const clearAll = useClearAllNotificationsMutation();
 	const clearOne = useClearNotificationMutation();
 	const restoreSession = useRestoreSession();
-	const notifications = useMemo(() => getCachedNotifications(allQuery.data), [allQuery.data]);
+	const loadedNotifications = useMemo(() => getCachedNotifications(allQuery.data), [allQuery.data]);
+	const notifications = useMemo(
+		() => loadedNotifications.filter((item) => allowed(item.type, "local")),
+		[allowed, loadedNotifications],
+	);
 	const remoteItems = useMemo(() => remoteAll.hosts.map((host) => {
 		const seen = new Set<string>();
 		const unread = remoteUnread.hosts.find((item) => item.hostId === host.hostId)?.data;
+		const source = remoteNotificationSource(host.hostId);
 		const items = [unread, host.data, ...(remoteOlderPages[host.hostId] ?? [])].filter((page): page is NotificationsPage => Boolean(page)).flatMap((page) =>
 			page.notifications.filter((notification) => {
-				if (seen.has(notification.id)) return false;
+				if (seen.has(notification.id) || !allowed(notification.type, source)) return false;
 				seen.add(notification.id);
 				return true;
 			}),
 		);
 		return { ...host, notifications: items };
-	}), [remoteAll.hosts, remoteOlderPages, remoteUnread.hosts]);
+	}), [allowed, remoteAll.hosts, remoteOlderPages, remoteUnread.hosts]);
 	useEffect(() => {
 		for (const host of remoteAll.hosts) {
 			if (!host.data) continue;
@@ -402,22 +565,31 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 		}
 	}, [remoteAll.hosts, remoteLoadingEarlierHost, remoteOlderPages]);
 	// Hold older Cloud rows until the local pagination window reaches them.
-	const localHasMore = Boolean(allQuery.hasNextPage);
+	// With "This computer" muted no local row can show, so local history is
+	// neither paged nor used to window the Cloud rows.
+	const localMuted = preferences.filters.mutedSources.includes("local");
+	const localHasMore = Boolean(allQuery.hasNextPage) && !localMuted;
 	const visibleCloudItems = useMemo(() => {
 		if (!localHasMore) return cloudItems;
-		const oldestLocal = notifications.reduce(
+		const oldestLocal = loadedNotifications.reduce(
 			(min, item) => Math.min(min, Date.parse(item.createdAt)),
 			Number.POSITIVE_INFINITY,
 		);
 		return cloudItems.filter((item) => Date.parse(item.createdAt) >= oldestLocal);
-	}, [cloudItems, localHasMore, notifications]);
+	}, [cloudItems, loadedNotifications, localHasMore]);
 	const entries = useMemo(() => [
 		...notifications.map((notification) => ({ hostId: LOCAL_HOST, label: "", notification })),
 		...remoteItems.flatMap((host) => host.notifications.map((notification) => ({
 			hostId: host.hostId, label: host.label, notification,
 		}))),
 	].sort((a, b) => b.notification.createdAt.localeCompare(a.notification.createdAt)), [notifications, remoteItems]);
-	const unreadCount = getCachedUnreadCount(unreadQuery.data) + remoteUnread.totalUnreadCount + (cloudAll.data?.unreadCount ?? 0);
+	// No count until the saved preferences load, as the runtime's badge.
+	const unreadCount = preferencesLoaded ? bellUnreadCount(
+		preferences,
+		unreadQuery.data,
+		remoteUnread,
+		{ unreadCount: cloudAll.unreadCount, items: allCloudItems },
+	) : 0;
 	const confirmedClearSnapshot = isNotificationsCacheFromClear(queryClient);
 	const { openSession } = useNotificationTargetNavigation();
 	const navigateToSession = useNavigateToSession();
@@ -435,18 +607,17 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 	).join("|");
 	const visibleUnreadIds = useMemo(() => {
 		const ids = new Set<string>();
-		for (const item of getCachedNotifications(unreadQuery.data)) {
-			if (item.status === "unread") ids.add(item.id);
-		}
+		// Only displayed history rows count as seen. Refreshing the badge's
+		// unread query can load older rows that the panel has not shown yet.
 		for (const item of notifications) {
 			if (item.status === "unread") ids.add(item.id);
 		}
 		return [...ids];
-	}, [notifications, unreadQuery.data]);
+	}, [notifications]);
 	const visibleUnreadKey = visibleUnreadIds.join("|");
 
-	// Opening the panel acknowledges what has actually been loaded. Later unread
-	// rows are acknowledged as they appear, keeping the unread pagination cursor.
+	// Opening the panel acknowledges displayed history rows. Later unread rows
+	// are acknowledged when history pagination brings them into the panel.
 	useEffect(() => {
 		if (!open) {
 			setHighlightedIds(new Set());
@@ -454,7 +625,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 			acknowledgedIdsRef.current = new Set();
 			return;
 		}
-		if (unreadQuery.isLoading) return;
+		if (allQuery.isLoading) return;
 
 		const visibleIds = visibleUnreadKey === "" ? [] : visibleUnreadKey.split("|");
 		const newly = visibleIds.filter((id) => !acknowledgedIdsRef.current.has(id));
@@ -481,7 +652,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 				for (const id of newly) acknowledgedIdsRef.current.delete(id);
 				setMarkReadError(error instanceof Error ? error.message : t("notify.couldNotMarkAllRead"));
 			});
-	}, [ackRetryNonce, markAllMutate, open, t, unreadQuery.isLoading, visibleUnreadKey]);
+	}, [ackRetryNonce, allQuery.isLoading, markAllMutate, open, t, visibleUnreadKey]);
 	useEffect(() => {
 		if (!open) {
 			acknowledgedRemoteIdsRef.current.clear();
@@ -577,9 +748,10 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 	};
 
 	const openSessionAndDismiss = useCallback((notification: NotificationDTO, hostId: HostId) => {
+		markNotificationPick();
 		openSession(notification, hostId);
 		setPanelOpen(false);
-	}, [openSession, setPanelOpen]);
+	}, [markNotificationPick, openSession, setPanelOpen]);
 
 	const restoreThenOpen = useCallback(async (
 		sessionId: string,
@@ -595,6 +767,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 				? await restoreSession(sessionId, hostId)
 				: await restoreSession(sessionId);
 			if (result.status === "success") {
+				markNotificationPick();
 				openAfterRestore();
 				setPanelOpen(false);
 				return;
@@ -603,7 +776,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 		} finally {
 			setRestoringSessionId(undefined);
 		}
-	}, [restoreSession, restoringSessionId, setPanelOpen, t]);
+	}, [markNotificationPick, restoreSession, restoringSessionId, setPanelOpen, t]);
 
 	const restoreAndOpen = useCallback((notification: NotificationDTO, hostId: HostId) => {
 		const sessionId = notification.target.sessionId || notification.sessionId;
@@ -619,10 +792,15 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 		navigateToSession(projectId, sessionId);
 	}, [navigateToSession]);
 
-	const openCloudSessionAndDismiss = useCallback((projectId: string, sessionId: string) => {
-		openCloudSession(projectId, sessionId);
+	// A mention or aside reply opens at its message, with the aside open, drawn
+	// from the cache its arrival filled.
+	const openMention = useOpenMention();
+	const openCloudSessionAndDismiss = useCallback((projectId: string, sessionId: string, notification: CloudCpNotification) => {
+		markNotificationPick();
+		const mention = mentionOpenTarget(notification);
+		if (!mention || !openMention(mention, projectId)) openCloudSession(projectId, sessionId);
 		setPanelOpen(false);
-	}, [openCloudSession, setPanelOpen]);
+	}, [markNotificationPick, openCloudSession, openMention, setPanelOpen]);
 
 	const restoreCloudAndOpen = useCallback((projectId: string, sessionId: string) => {
 		void restoreThenOpen(sessionId, undefined, cloudRowKey(sessionId), () => openCloudSession(projectId, sessionId));
@@ -632,7 +810,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 	const clearCloudOne = cloudAll.clearOne;
 	// Clear local history unless it is confirmed empty. A failed local load still
 	// clears server-side: the daemon's clear-all does not need rows loaded.
-	const clearLocal = notifications.length > 0 || !allQuery.isSuccess;
+	const clearLocal = loadedNotifications.length > 0 || !allQuery.isSuccess;
 	const handleClearAll = useCallback(() => {
 		if (clearingAll) return;
 		setActionError(null);
@@ -707,7 +885,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 	const loadEarlierOnScroll = (event: React.UIEvent<HTMLDivElement>) => {
 		const list = event.currentTarget;
 		const remaining = list.scrollHeight - list.scrollTop - list.clientHeight;
-		if (remaining > 80 || !allQuery.hasNextPage || allQuery.isFetchingNextPage) return;
+		if (remaining > 80 || !localHasMore || allQuery.isFetchingNextPage) return;
 		void allQuery.fetchNextPage();
 	};
 	const loadRemoteEarlier = async (hostId: string, cursor: string) => {
@@ -731,7 +909,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 	// Local history only loads once the panel opens, while cloud rows are cached
 	// in the background. Hold the list until local arrives so rows don't pop in,
 	// and keep a local load failure visible even when cloud rows exist.
-	const localEmpty = notifications.length === 0;
+	const localEmpty = loadedNotifications.length === 0;
 	const localLoadFailed = allQuery.isError && localEmpty && !confirmedClearSnapshot;
 	const localLoading = allQuery.isLoading && localEmpty;
 	const remoteLoadFailed = remoteAll.hosts.some((host) => host.isError);
@@ -745,6 +923,47 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 		return merged.sort((a, b) => Date.parse(b.kind === "cloud" ? b.item.createdAt : b.notification.createdAt) - Date.parse(a.kind === "cloud" ? a.item.createdAt : a.notification.createdAt));
 	}, [entries, visibleCloudItems]);
 	const isEmpty = rows.length === 0;
+	// Clear all also clears the rows the preferences hide, so it counts them too.
+	const nothingToClear = localEmpty && allCloudItems.length === 0 &&
+		[...remoteAll.hosts, ...remoteUnread.hosts].every((host) => !host.data?.notifications.length);
+	const remoteEarlierCursor = (host: (typeof remoteAll.hosts)[number]) => {
+		const older = remoteOlderPages[host.hostId] ?? [];
+		if (!host.data) return undefined;
+		return older.length > 0 ? older[older.length - 1].nextCursor : host.data.nextCursor;
+	};
+	// Loaded rows can all be ones the preferences hide while older ones remain,
+	// so the list (and its way to load more) stays up until history runs out.
+	const hasEarlier = localHasMore || remoteAll.hosts.some((host) => Boolean(remoteEarlierCursor(host)));
+	// A list that cannot scroll never asks for more: an empty one, or one whose
+	// preferences hid most of a page, leaving too few rows to fill it. Local
+	// history keeps loading on its own until the rows fill the list or it ends.
+	const listRef = useRef<HTMLDivElement | null>(null);
+	const [listUnfilled, setListUnfilled] = useState(false);
+	const measureList = useCallback(() => {
+		const list = listRef.current;
+		// Unmeasured (no layout yet) counts as filled, so nothing loads on a guess.
+		setListUnfilled(Boolean(list && list.clientHeight > 0 && list.scrollHeight <= list.clientHeight));
+	}, []);
+	// The list mounts with the panel's portal, after the panel opens, so it is
+	// measured as it attaches and again whenever the rows change.
+	const attachList = useCallback((list: HTMLDivElement | null) => {
+		listRef.current = list;
+		measureList();
+	}, [measureList]);
+	useLayoutEffect(measureList, [measureList, rows]);
+	const [autoLocalPages, setAutoLocalPages] = useState(0);
+	useEffect(() => {
+		if (!open) setAutoLocalPages(0);
+	}, [open]);
+	const localShort = open && preferencesLoaded && preferences.enabled && (isEmpty || listUnfilled) && localHasMore;
+	const seekLocal = localShort && autoLocalPages < AUTO_LOCAL_PAGES;
+	const offerLocalEarlier = localShort && !seekLocal;
+	const fetchNextLocalPage = allQuery.fetchNextPage;
+	useEffect(() => {
+		if (!seekLocal || allQuery.isFetchingNextPage || allQuery.isFetchNextPageError) return;
+		setAutoLocalPages((pages) => pages + 1);
+		void fetchNextLocalPage();
+	}, [allQuery.isFetchNextPageError, allQuery.isFetchingNextPage, fetchNextLocalPage, seekLocal]);
 
 	return (
 		<Popover onOpenChange={setPanelOpen} open={open}>
@@ -753,18 +972,19 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 				<span className="inline-flex shrink-0" ref={anchorRef}>
 					<PopoverTrigger asChild>
 						<Button type="button" size="icon-sm"
+							data-telemetry-id="topbar.notifications"
 							aria-label={unreadCount > 0 ? t("notify.unreadCount", { count: unreadCount }) : t("notify.bell")}
 							className="relative"
 							style={style}
 							variant="quiet"
 						>
 							{unreadCount > 0 ? (
-								<BellRing className="size-icon-base fill-current text-foreground" aria-hidden="true" />
+								<BellRing className="size-icon-md fill-current text-foreground" aria-hidden="true" />
 							) : (
-								<Bell className="size-icon-base" aria-hidden="true" />
+								<Bell className="size-icon-md" aria-hidden="true" />
 							)}
 							{unreadCount > 0 ? (
-								<span className="pointer-events-none absolute right-px top-px grid h-3 min-w-3 place-items-center rounded-full bg-accent-strong px-0.5 font-mono text-[7px] font-semibold leading-none text-accent-foreground shadow-sm ring-1 ring-background">
+								<span className="pointer-events-none absolute right-px top-px grid h-3 min-w-3 place-items-center rounded-full bg-accent-strong px-0.5 font-mono text-glyph-xs font-semibold leading-none text-accent-foreground shadow-sm ring-1 ring-background">
 									{unreadCount > 99 ? "99+" : unreadCount}
 								</span>
 							) : null}
@@ -775,12 +995,13 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 			<PopoverContent
 				align="end"
 				aria-label={t("notify.title")}
+				data-telemetry-surface="notifications_panel"
 				className="flex max-h-[calc(100dvh-5rem)] w-notification-width max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg p-0 [&_button]:transition-none [&_a]:transition-none"
 				sideOffset={6}
 			>
 				<div className="flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-3">
 					<div className="flex min-w-0 items-center gap-2">
-						<Bell className="size-icon-md shrink-0 text-muted-foreground" aria-hidden="true" />
+						<Bell className="size-icon-sm shrink-0 text-muted-foreground" aria-hidden="true" />
 						<h2 className="truncate text-control font-medium text-foreground">{t("notify.title")}</h2>
 						{!isEmpty ? (
 							<span aria-hidden="true" className="rounded-sm bg-interactive-active px-1.5 py-0.5 font-mono text-caption leading-none tabular-nums text-muted-foreground">
@@ -790,7 +1011,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 					</div>
 					<div className="flex shrink-0 items-center gap-1">
 						<Button
-							disabled={isEmpty || localLoading || clearingAll || clearAll.isPending}
+							disabled={!preferencesLoaded || !preferences.enabled || nothingToClear || localLoading || clearingAll || clearAll.isPending}
 							onClick={handleClearAll}
 							size="sm"
 							type="button"
@@ -861,16 +1082,21 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 						</Button>
 					</div>
 				) : null}
-				{(localLoadFailed || remoteLoadFailed) && isEmpty ? (
+				{!preferencesLoaded ? (
+					<NotificationEmpty icon={LoaderCircle} message={t("notify.loading")} />
+				) : !preferences.enabled ? (
+					<NotificationEmpty icon={Bell} message={t("notify.off")} />
+				) : (localLoadFailed || remoteLoadFailed) && isEmpty ? (
 					<NotificationEmpty icon={CircleAlert} message={t("notify.loadFailed")} />
 				) : localLoading || (remoteLoading && isEmpty) ? (
 					<NotificationEmpty icon={LoaderCircle} message={t("notify.loading")} />
-				) : isEmpty ? (
+				) : isEmpty && !hasEarlier ? (
 					<NotificationEmpty icon={CheckCheck} message={t("notify.emptyAll")} />
 					) : (
 						<>
 						<div
 						aria-busy={allQuery.isFetchingNextPage || remoteLoadingEarlierHost !== null}
+						ref={attachList}
 						className="board-scrollbar min-h-0 max-h-notification-max-height overflow-x-hidden overflow-y-auto overscroll-contain"
 						onScroll={loadEarlierOnScroll}
 						role="list"
@@ -884,6 +1110,9 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 								const cloudTerminated = Boolean(cloudMeta) && Boolean(cloudSessionKey && terminatedIds.has(cloudSessionKey));
 								const cloudOfferRestore = cloudTerminated && cloud.type === "needs_input";
 								const clearingKey = cloudRowKey(cloud.id);
+								// A mention or aside reply names its own session and project, so it opens
+								// (and reads) before the session lists have it: a guest's session in another workspace.
+								const mention = sessionRowMetadata(cloud);
 								return (
 									<CloudNotificationItem
 										highlighted={highlightedIds.has(clearingKey) || cloud.status === "unread"}
@@ -896,10 +1125,10 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 										clearDisabled={clearingNotificationIds.has(clearingKey) || clearingAll || clearAll.isPending}
 										restoring={Boolean(cloudSessionId) && restoringSessionId === cloudRowKey(cloudSessionId)}
 										restoreDisabled={restoringSessionId !== undefined}
-										projectId={cloudMeta?.projectId}
-										projectName={cloudMeta?.projectName}
-										sessionName={cloudMeta?.sessionName}
-										sessionsReady={sessionsReady}
+										projectId={cloudMeta?.projectId ?? (mention ? cloud.projectId : undefined)}
+										projectName={cloudMeta?.projectName ?? mention?.projectName}
+										sessionName={cloudMeta?.sessionName ?? mention?.sessionTitle}
+										sessionsReady={sessionsReady || Boolean(mention)}
 										terminated={cloudTerminated}
 										offerRestore={cloudOfferRestore}
 									/>
@@ -931,6 +1160,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 									restoring={restoringSessionId === sessionKey}
 									restoreDisabled={restoringSessionId !== undefined}
 									hostLabel={label}
+									local={hostId === LOCAL_HOST}
 									projectName={meta?.projectName}
 									sessionName={meta?.sessionName}
 									sessionsReady={sessionReady}
@@ -959,14 +1189,21 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 								aria-live="polite"
 								className="flex items-center justify-center gap-2 border-t border-border bg-surface px-3 py-3 text-caption text-muted-foreground"
 							>
-								<LoaderCircle className="size-icon-md animate-spin" aria-hidden="true" />
+								<LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />
 								{t("notify.loadingEarlier")}
 							</div>
+						) : offerLocalEarlier ? (
+							<Pressable
+								className="block w-full border-t border-border bg-surface px-3 py-3 text-center text-caption font-medium text-muted-foreground transition-none hover:bg-interactive-hover hover:text-foreground"
+								onClick={() => void allQuery.fetchNextPage()}
+								type="button"
+							>
+								{t("notify.loadEarlier")}
+							</Pressable>
 						) : null}
 						{remoteAll.hosts.map((host) => {
-							const older = remoteOlderPages[host.hostId] ?? [];
-							const cursor = older.length > 0 ? older[older.length - 1].nextCursor : host.data?.nextCursor;
-							if (!cursor || !host.data) return null;
+							const cursor = remoteEarlierCursor(host);
+							if (!cursor) return null;
 							return (
 								<Pressable
 									className="block w-full border-t border-border bg-surface px-3 py-3 text-center text-caption font-medium text-muted-foreground transition-none hover:bg-interactive-hover hover:text-foreground disabled:opacity-50"
@@ -996,7 +1233,7 @@ function NotificationEmpty({ icon: Icon, message }: { icon: typeof Bell; message
 	return (
 		<div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
 			<div className="grid size-control-xl place-items-center rounded-lg bg-surface text-muted-foreground">
-				<Icon className={cn("size-icon-base", Icon === LoaderCircle && "animate-spin")} aria-hidden="true" />
+				<Icon className={cn("size-icon-md", Icon === LoaderCircle && "animate-spin")} aria-hidden="true" />
 			</div>
 			<p className="text-control text-muted-foreground">{message}</p>
 		</div>
@@ -1019,6 +1256,7 @@ const NotificationItem = memo(function NotificationItem({
 	onRestore,
 	onClear,
 	hostLabel,
+	local,
 	projectName,
 	clearing,
 	clearDisabled,
@@ -1035,6 +1273,8 @@ const NotificationItem = memo(function NotificationItem({
 	onRestore: (notification: NotificationDTO) => void;
 	onClear: (notification: NotificationDTO) => Promise<boolean>;
 	hostLabel?: string;
+	/** This machine's notification (a remote host's opens carry no join keys). */
+	local?: boolean;
 	projectName?: string;
 	clearing: boolean;
 	clearDisabled: boolean;
@@ -1062,9 +1302,7 @@ const NotificationItem = memo(function NotificationItem({
 				className={cn(
 					"group grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 pl-3.5 pr-3 py-3 text-left transition-none hover:bg-interactive-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
 					highlighted && "bg-interactive-hover",
-					canOpenSession
-						? "cursor-pointer active:bg-interactive-active"
-						: "cursor-default",
+					canOpenSession && "active:bg-interactive-active",
 				)}
 				onClick={openRow}
 				onKeyDown={(event) => {
@@ -1084,7 +1322,7 @@ const NotificationItem = memo(function NotificationItem({
 						notificationIconClass(notification.type),
 					)}
 				>
-					<Icon className="size-icon-base" aria-hidden="true" />
+					<Icon className="size-icon-md" aria-hidden="true" />
 				</div>
 				<div className="min-w-0">
 					<div className="flex min-h-5 items-start">
@@ -1104,13 +1342,13 @@ const NotificationItem = memo(function NotificationItem({
 										href={titleLink.url}
 										onClick={(event) => {
 											event.stopPropagation();
-											void captureRendererEvent("ao.notifications.opened", { target: "pr" });
+											void captureRendererEvent("ao.notifications.opened", notificationOpenedProperties(notification, "pr", "in_app", local !== false));
 										}}
 										rel="noopener noreferrer"
 										target="_blank"
 									>
 										{titleLink.label}
-										<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" strokeWidth={2} />
+										<ArrowUpRight aria-hidden="true" className="size-icon-xs shrink-0" strokeWidth={2} />
 									</AppLink>
 									{titleLink.after}
 								</>
@@ -1222,7 +1460,7 @@ const CloudNotificationItem = memo(function CloudNotificationItem({
 	highlighted: boolean;
 	notification: CloudCpNotification;
 	offerRestore: boolean;
-	onOpenSession: (projectId: string, sessionId: string) => void;
+	onOpenSession: (projectId: string, sessionId: string, notification: CloudCpNotification) => void;
 	onRestore: (projectId: string, sessionId: string) => void;
 	onClear: (notification: CloudCpNotification) => Promise<boolean>;
 	projectId?: string;
@@ -1241,7 +1479,7 @@ const CloudNotificationItem = memo(function CloudNotificationItem({
 	const canOpenSession = Boolean(sessionId && projectId) && sessionsReady && (!terminated || !offerRestore);
 	const showSessionMeta = Boolean(sessionName) && !notificationMentions(notification, sessionName ?? "");
 	const openRow = () => {
-		if (canOpenSession && projectId) onOpenSession(projectId, sessionId);
+		if (canOpenSession && projectId) onOpenSession(projectId, sessionId, notification);
 	};
 	const rowRef = useRef<HTMLDivElement>(null);
 	useSwipeToDismiss(rowRef, () => onClear(notification), !clearDisabled);
@@ -1251,9 +1489,7 @@ const CloudNotificationItem = memo(function CloudNotificationItem({
 				className={cn(
 					"group grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 pl-3.5 pr-3 py-3 text-left transition-none hover:bg-interactive-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
 					highlighted && "bg-interactive-hover",
-					canOpenSession
-						? "cursor-pointer active:bg-interactive-active"
-						: "cursor-default",
+					canOpenSession && "active:bg-interactive-active",
 				)}
 				onClick={openRow}
 				onKeyDown={(event) => {
@@ -1273,7 +1509,7 @@ const CloudNotificationItem = memo(function CloudNotificationItem({
 						notificationIconClass(notification.type),
 					)}
 				>
-					<Icon className="size-icon-base" aria-hidden="true" />
+					<Icon className="size-icon-md" aria-hidden="true" />
 				</div>
 				<div className="min-w-0">
 					<div className="flex min-h-5 items-start gap-1.5">
@@ -1418,8 +1654,15 @@ function notificationMentions(notification: NotificationCopy, value: string): bo
 
 function notificationIcon(type: string) {
 	switch (type) {
+		case "mentioned":
+			return AtSign;
+		case "aside_reply":
+		case "orchestrator_message":
+			return MessageSquare;
 		case "needs_input":
 			return MessageSquareDot;
+		case "browser_approval":
+			return ShieldAlert;
 		case "review_feedback":
 		case "review_changes_requested":
 			return MessageSquareDiff;
@@ -1437,6 +1680,10 @@ function notificationIcon(type: string) {
 			return GitMerge;
 		case "pr_closed_unmerged":
 			return GitPullRequestClosed;
+		case "automation_run_completed":
+		case "automation_run_failed":
+		case "automation_run_skipped":
+			return CalendarClock;
 		default:
 			return Bell;
 	}
@@ -1445,7 +1692,13 @@ function notificationIcon(type: string) {
 // Match the semantic status colors used by the board and inspector.
 function notificationIconClass(type: string): string {
 	switch (type) {
+		case "mentioned":
+			return "text-status-needs-you";
+		case "aside_reply":
+		case "orchestrator_message":
+			return "text-status-working";
 		case "needs_input":
+		case "browser_approval":
 		case "review_feedback":
 		case "review_changes_requested":
 			return "text-warning";
@@ -1459,7 +1712,12 @@ function notificationIconClass(type: string): string {
 		case "pr_merged":
 			return "text-[var(--color-status-merged)]";
 		case "pr_closed_unmerged":
+		case "automation_run_failed":
 			return "text-error";
+		case "automation_run_completed":
+			return "text-success";
+		case "automation_run_skipped":
+			return "text-warning";
 		default:
 			return "text-muted-foreground";
 	}

@@ -18,6 +18,7 @@ import { cloudArtifactFileUrl, useCloudArtifactAccess } from "../hooks/useCloudA
 import { aoBridge } from "../lib/bridge";
 import type { CloudCpClient } from "../lib/cloud-cp";
 import { artifactChangeError, artifactKey, canChangeSessionArtifacts, findHostShareLink } from "../lib/artifacts";
+import { evictArtifactFramesForArtifact } from "../lib/artifact-frame-cache";
 import { fileMediaKind } from "../lib/file-media";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { captureRendererEvent } from "../lib/telemetry";
@@ -28,8 +29,8 @@ import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Button } from "./ui/button";
-import { ShareArtifactMenuPopover, VIDEO_FILE, useHostShareLinks, useShareAccess, useShareAvailable } from "./ShareArtifactPopover";
-import type { CloudShareFile } from "../../shared/cloud-share";
+import { ShareArtifactMenuPopover, useHostShareLinks, useShareAccess, useShareAvailable } from "./ShareArtifactPopover";
+import { isUnplayableShareVideo, type CloudShareFile } from "../../shared/cloud-share";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
@@ -140,7 +141,7 @@ export function ArtifactActionsMenu({
 	const published = Boolean(artifact.shareUrl);
 	const sharing = useRef(false);
 	const shareAvailable = useShareAvailable();
-	const canShare = Boolean(share) && iconOnly && shareAvailable && !VIDEO_FILE.test(artifact.path);
+	const canShare = Boolean(share) && iconOnly && shareAvailable && !isUnplayableShareVideo(artifact.path);
 	const actionClassName = cn(className, (menuOpen || shareOpen) && "opacity-100 [@media(hover:hover)]:opacity-100");
 	// The artifact directory is on this machine only for a local session.
 	const local = !hostId && !session.cloud;
@@ -176,6 +177,7 @@ export function ArtifactActionsMenu({
 		onSuccess: async (linksLive) => {
 			setConfirmingDelete(false);
 			warnLinksStillLive(t, linksLive);
+			evictArtifactFramesForArtifact(session.id, artifact.path, hostId);
 			useArtifactsViewStore.getState().unpinArtifact(artifactKey({ sessionId: session.id, path: artifact.path, hostId }));
 			onDeleted?.();
 			await Promise.all([

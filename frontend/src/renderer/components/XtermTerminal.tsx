@@ -38,6 +38,7 @@ import { TERMINAL_FONT_SIZE_DEFAULT } from "../lib/design-tokens";
 import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { findSessionLinks } from "../lib/session-links";
 import { droppedPathsText } from "../lib/terminal-drop";
+import { terminalUrlRegex } from "../lib/terminal-web-link";
 import {
 	forcesTerminalSelection,
 	isForwardableMouseReport,
@@ -62,6 +63,7 @@ import {
 import { buildTerminalThemes } from "../lib/terminal-themes";
 import { leaseWebglRenderer, type WebglLease } from "../lib/terminal-webgl-pool";
 import { useUiStore, type Theme, type ThemeStyle } from "../stores/ui-store";
+import { applyNewDesktopUi } from "../lib/new-desktop-ui";
 import { TerminalSearch } from "./TerminalSearch";
 import { useLinkPreview } from "../hooks/useLinkPreview";
 import { LinkPreviewHoverCard } from "./LinkPreviewCard";
@@ -129,6 +131,8 @@ export type XtermTerminalProps = {
 	isVisible?: boolean;
 	/** Cursor Agent understands AO's terminal color protocol; generic terminals do not. */
 	supportsCursorColorScheme?: boolean;
+	/** Keep Cline's device-auth instructions readable across theme changes. */
+	suppressLoginDim?: boolean;
 	/** Move keyboard focus into xterm when a controller needs human input. */
 	focusRequested?: boolean;
 	/**
@@ -569,6 +573,8 @@ export function XtermTerminal(props: XtermTerminalProps) {
 	const webglLeaseRef = useRef<WebglLease | null>(null);
 	// Whether the live terminal's grid has been measured from its laid-out slot.
 	const gridMeasuredRef = useRef(false);
+	// Geometry of the last settled fit while visible; cleared when parked.
+	const settledGeometryRef = useRef<string | null>(null);
 	const notifyCursorSchemeRef = useRef<(scheme: Theme, force?: boolean, retry?: boolean) => void>(() => {});
 	const announcedCursorSchemeRef = useRef<Theme | null>(null);
 	const searchAddonRef = useRef<SearchAddon | null>(null);
@@ -776,6 +782,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		// A theme preview owns data-style-theme while it lasts: re-applying the
 		// saved theme here would end it, so the palette is rebuilt once it ends.
 		applyDocumentTheme(props.theme);
+		applyNewDesktopUi();
 		const previewing = isThemeStylePreviewActive();
 		if (!previewing) applyDocumentThemeStyle(themeStyle);
 		const syncPalette = () => {
@@ -939,7 +946,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		// passed to it (main.ts setWindowOpenHandler), so the default handlers'
 		// empty open is dropped and clicks silently no-op. Pass the matched URL to
 		// window.open directly so the main process routes it to shell.openExternal.
-		term.loadAddon(new WebLinksAddon(activateLink, { hover: trackHover, leave: clearHover }));
+		term.loadAddon(new WebLinksAddon(activateLink, { hover: trackHover, leave: clearHover, urlRegex: terminalUrlRegex }));
 		term.registerLinkProvider(
 			sessionLinkProvider(term, activateLink, {
 				hover: () => {
@@ -956,6 +963,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 
 		term.open(host);
 		gridMeasuredRef.current = false;
+		settledGeometryRef.current = null;
 		let visibleContentReported = false;
 		const reportVisibleContent = () => {
 			if (visibleContentReported || !callbacksRef.current.onVisibleContent) return;
@@ -1144,6 +1152,14 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		const hasCsiMode = (params: (number | number[])[], mode: number) =>
 			params.some((param) => param === mode);
 		colorSchemeReporterRef.current = reportColorScheme;
+		// Cline 3.0.75 wraps its device code and URL in standalone SGR 2. xterm
+		// renders that as 50% opacity, which drops the light terminal's default
+		// text below 4.5:1. Parse-time attributes survive theme changes, so
+		// consume it in either theme for the Cline login pane only.
+		const readableLoginDim = term.parser.registerCsiHandler({ final: "m" }, (params) =>
+			callbacksRef.current.suppressLoginDim === true &&
+			params.length === 1 && params[0] === 2,
+		);
 		const setColorSchemeUpdates = term.parser.registerCsiHandler(
 			{ prefix: "?", final: "h" },
 			(params) => {
@@ -1436,6 +1452,13 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		let fitAllowsHidden = false;
 		let disposed = false;
 		const fitSettledListeners = new Set<() => void>();
+		const currentGeometry = (): string | null => {
+			const width = host.clientWidth;
+			const height = host.clientHeight;
+			const cell = term.dimensions?.css.cell;
+			if (width <= 0 || height <= 0 || !cell || !(cell.width > 0) || !(cell.height > 0)) return null;
+			return `${width}x${height}:${cell.width}x${cell.height}@${window.devicePixelRatio}:${term.cols}x${term.rows}`;
+		};
 		const flushScheduledFit = () => {
 			if (disposed) return;
 			if (fitQuietTimer !== null) {
@@ -1455,6 +1478,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 					// unmeasurable (for example while entering fullscreen).
 				}
 			}
+			settledGeometryRef.current = callbacksRef.current.isVisible !== false ? currentGeometry() : null;
 			fitAllowsHidden = false;
 			for (const listener of [...fitSettledListeners]) listener();
 			fitSettledListeners.clear();
@@ -1647,6 +1671,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 			const observed = entries.find((entry) => entry.target === host)?.contentRect;
 			if (observed) observedBox = { width: observed.width, height: observed.height };
 			if (callbacksRef.current.isVisible === false) {
+				settledGeometryRef.current = null;
 				waitingForResizeOutput = false;
 				hasResizeFrame = false;
 				resizeCover.remove();
@@ -2008,6 +2033,19 @@ export function XtermTerminal(props: XtermTerminalProps) {
 						});
 					});
 				};
+				// Unchanged since the last settled fit: nothing left to settle.
+				const geometry = currentGeometry();
+				if (
+					geometry !== null &&
+					geometry === settledGeometryRef.current &&
+					callbacksRef.current.isVisible !== false &&
+					!inspectorSliding() &&
+					!document.body.classList.contains("is-resizing-x")
+				) {
+					fitSettledListeners.add(finishAcrossPaintFrames);
+					flushScheduledFit();
+					return;
+				}
 				// The container is in its real slot but remains hidden. Wait for its
 				// dimensions to settle (including fullscreen/sidebar transitions), fit
 				// once, and avoid the old unconditional full-grid refresh.
@@ -2164,6 +2202,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 			clearSuppressNativePaste();
 			if (colorSchemeReporterRef.current === reportColorScheme) colorSchemeReporterRef.current = null;
 			setColorSchemeUpdates.dispose();
+			readableLoginDim.dispose();
 			resetColorSchemeUpdates.dispose();
 			queryColorSchemeCapability.dispose();
 			queryColorScheme.dispose();
@@ -2244,6 +2283,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 
 	useLayoutEffect(() => {
 		if (props.isVisible === false) {
+			settledGeometryRef.current = null;
 			setSearchOpen(false);
 			searchAddonRef.current?.clearDecorations();
 			setContextMenuOpen(false);
@@ -2332,7 +2372,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 							className="pointer-events-none absolute left-1/2 top-3 z-10 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-md border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)] px-3 py-1.5 text-xs text-[var(--color-text-import-title)] shadow-[var(--shadow-import-modal)]"
 							role="status"
 						>
-							<LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 motion-safe:animate-spin" />
+							<LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 motion-safe:animate-spin" />
 							<span className="truncate">
 								{dropNotice.names.length === 1
 									? t("terminal.drop.attachingOne", { name: dropNotice.names[0] })
@@ -2344,7 +2384,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 							className="absolute left-1/2 top-3 z-10 flex w-max max-w-[min(36rem,calc(100%-1.5rem))] -translate-x-1/2 items-start gap-2 rounded-md border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)] py-1.5 pl-3 pr-1.5 text-xs text-[var(--color-text-import-title)] shadow-[var(--shadow-import-modal)]"
 							role="alert"
 						>
-							<TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-error" />
+							<TriangleAlert aria-hidden="true" className="mt-px size-icon-sm shrink-0 text-error" />
 							<ul className="min-w-0 space-y-0.5">
 								{dropNotice.failures.map((failure, index) => (
 									<li key={`${failure.name}-${index}`} className="break-words">

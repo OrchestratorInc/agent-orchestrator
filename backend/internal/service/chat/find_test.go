@@ -94,7 +94,7 @@ func TestFindPagesAreCompleteAndRevisionBound(t *testing.T) {
 
 func TestFindExcludesHiddenMessageBodies(t *testing.T) {
 	messages := []domain.ConversationMessage{
-		{ID: "human", Role: domain.MessageRoleUser, Origin: domain.MessageOriginHuman, Text: "needle\n\n<ao-worker-reports>\nsecret\n</ao-worker-reports>"},
+		{ID: "human", Role: domain.MessageRoleUser, Origin: domain.MessageOriginHuman, Text: "needle\n\n<ao-worker-reports>\nsecret\n</ao-worker-reports>\n\n<ao-bot-context>\nsecret settings\n</ao-bot-context>"},
 		{ID: "automation", Role: domain.MessageRoleUser, Origin: domain.MessageOriginAutomation, Text: "needle secret"},
 		{ID: "daemon", Role: domain.MessageRoleAssistant, Origin: domain.MessageOriginDaemon, Text: "needle secret"},
 		{ID: "continue", Role: domain.MessageRoleUser, Continuation: true, Text: "needle secret"},

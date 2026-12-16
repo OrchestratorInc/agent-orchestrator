@@ -1,0 +1,204 @@
+package integration
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+)
+
+type gitStack struct {
+	git, repo string
+	store     *sqlite.Store
+	manager   *sessionmanager.Manager
+	prs       *prsvc.Manager
+}
+
+// newGitStack wires the session manager, lifecycle and PR service over a real
+// git repository and the real worktree adapter.
+func newGitStack(t *testing.T) gitStack {
+	t.Helper()
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not available")
+	}
+	tmp := t.TempDir()
+	repo := seedOriginClone(t, git, tmp)
+	workspace, err := gitworktree.New(gitworktree.Options{
+		Binary:       git,
+		ManagedRoot:  filepath.Join(tmp, "managed"),
+		RepoResolver: gitworktree.StaticRepoResolver{"mer": repo},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.UpsertProject(context.Background(), domain.ProjectRecord{
+		ID: "mer", Path: repo, RegisteredAt: time.Now(),
+		Config: domain.ProjectConfig{
+			Worker:       domain.RoleOverride{Harness: domain.HarnessClaudeCode},
+			Orchestrator: domain.RoleOverride{Harness: domain.HarnessClaudeCode},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	messenger := &captureMessenger{}
+	lcm := lifecycle.New(store, messenger)
+	manager := sessionmanager.New(sessionmanager.Deps{
+		Runtime: &stubRuntime{}, Agents: stubAgents{}, Workspace: workspace, Store: store,
+		Messenger: messenger, Lifecycle: lcm,
+		LookPath: func(string) (string, error) { return "/usr/bin/true", nil },
+	})
+	lcm.SetCompletionTerminator(manager)
+	return gitStack{git: git, repo: repo, store: store, manager: manager, prs: prsvc.New(prsvc.Deps{Writer: store, Lifecycle: lcm})}
+}
+
+// spawnWorker starts a worker and returns its record with the worktree path and branch.
+func (s gitStack) spawnWorker(t *testing.T) domain.SessionRecord {
+	t.Helper()
+	ctx := context.Background()
+	sess, _, _, err := s.manager.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "do it"})
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	rec, _, err := s.store.GetSession(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Metadata.WorkspacePath == "" || rec.Metadata.Branch == "" {
+		t.Fatalf("spawned worker has no worktree or branch: %+v", rec.Metadata)
+	}
+	return rec
+}
+
+// commit writes name in the worktree and commits it on the session branch,
+// without pushing, and returns the commit.
+func (s gitStack) commit(t *testing.T, worktree, name, content string) string {
+	t.Helper()
+	writeFile(t, filepath.Join(worktree, name), content)
+	runGit(t, s.git, worktree, "add", name)
+	runGit(t, s.git, worktree, "commit", "-m", "add "+name)
+	return gitOutput(t, s.git, worktree, "rev-parse", "HEAD")
+}
+
+// requireBranchAt fails unless the repository's branch still points at sha.
+func (s gitStack) requireBranchAt(t *testing.T, branch, sha string) {
+	t.Helper()
+	if got := gitOutput(t, s.git, s.repo, "rev-parse", "refs/heads/"+branch); got != sha {
+		t.Fatalf("branch %s = %s, want %s", branch, got, sha)
+	}
+}
+
+func gitOutput(t *testing.T, git, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command(git, args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func requireGone(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("%s after archive: %v, want it removed", path, err)
+	}
+}
+
+// Archiving removes the worktree, never the session branch: commits that were
+// never pushed stay reachable in the project repository.
+func TestKillKeepsTheSessionBranchAndItsUnpushedCommits(t *testing.T) {
+	s := newGitStack(t)
+	rec := s.spawnWorker(t)
+	sha := s.commit(t, rec.Metadata.WorkspacePath, "work.txt", "unpushed\n")
+
+	freed, err := s.manager.Kill(context.Background(), rec.ID)
+	if err != nil || !freed {
+		t.Fatalf("Kill = freed %v, err %v; want the clean worktree freed", freed, err)
+	}
+	requireGone(t, rec.Metadata.WorkspacePath)
+	s.requireBranchAt(t, rec.Metadata.Branch, sha)
+	if remote := gitOutput(t, s.git, s.repo, "branch", "-r", "--contains", sha); remote != "" {
+		t.Fatalf("commit %s is on %q, want it unpushed", sha, remote)
+	}
+}
+
+// Archive on merge against real git: a clean worktree is removed with its
+// ignored files, a dirty one is kept and recorded as preserved, and both
+// session branches keep their commits.
+func TestArchiveOnMergeAgainstRealGit(t *testing.T) {
+	ctx := context.Background()
+	s := newGitStack(t)
+
+	clean := s.spawnWorker(t)
+	cleanSHA := s.commit(t, clean.Metadata.WorkspacePath, ".gitignore", ".env\n")
+	envFile := filepath.Join(clean.Metadata.WorkspacePath, ".env")
+	writeFile(t, envFile, "TOKEN=local-only\n")
+	if status := gitOutput(t, s.git, clean.Metadata.WorkspacePath, "status", "--porcelain"); status != "" {
+		t.Fatalf("clean worktree status = %q, want clean with .env ignored", status)
+	}
+
+	dirty := s.spawnWorker(t)
+	dirtySHA := s.commit(t, dirty.Metadata.WorkspacePath, "done.txt", "merged work\n")
+	notes := filepath.Join(dirty.Metadata.WorkspacePath, "notes.txt")
+	writeFile(t, notes, "not committed\n")
+
+	for i, rec := range []domain.SessionRecord{clean, dirty} {
+		if !rec.TerminateOnPRMerge {
+			t.Fatalf("worker %s spawned without archive on merge", rec.ID)
+		}
+		url := "https://github.com/o/r/pull/" + strconv.Itoa(i+1)
+		if err := s.prs.ApplyObservation(ctx, rec.ID, ports.PRObservation{Fetched: true, URL: url, Number: i + 1, Merged: true}); err != nil {
+			t.Fatalf("merge observation for %s: %v", rec.ID, err)
+		}
+	}
+
+	for _, rec := range []domain.SessionRecord{clean, dirty} {
+		if got, _, _ := s.store.GetSession(ctx, rec.ID); !got.IsTerminated {
+			t.Fatalf("session %s not archived after its PR merged", rec.ID)
+		}
+	}
+
+	requireGone(t, envFile)
+	requireGone(t, clean.Metadata.WorkspacePath)
+	s.requireBranchAt(t, clean.Metadata.Branch, cleanSHA)
+
+	if _, err := os.Stat(notes); err != nil {
+		t.Fatalf("uncommitted file in the dirty worktree: %v, want it kept", err)
+	}
+	facts, err := s.store.ListSessionCleanupFactsForSessions(ctx, []domain.SessionID{dirty.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := facts[dirty.ID].WorkspaceDisposition; got != domain.DispositionPreservedDirty {
+		t.Fatalf("dirty worktree disposition = %q, want %q", got, domain.DispositionPreservedDirty)
+	}
+	s.requireBranchAt(t, dirty.Metadata.Branch, dirtySHA)
+}

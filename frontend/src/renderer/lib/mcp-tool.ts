@@ -18,6 +18,8 @@ export interface McpToolName {
 
 const CLAUDE_MCP_NAME = /^mcp__(.+?)__(.+)$/;
 const CODEX_MCP_SUMMARY = /^Called (\S+?)\/(\S+)$/;
+/** Antigravity titles an MCP call `Run mcp_<server>_<tool>` and sends no tool name. */
+const AGY_MCP_SUMMARY = /^Run mcp_([A-Za-z0-9-]+)_(\S+)$/;
 
 export function mcpToolName(activity: ConversationActivity): McpToolName {
 	const detail = activity.detail;
@@ -27,7 +29,7 @@ export function mcpToolName(activity: ConversationActivity): McpToolName {
 		const match = name ? CLAUDE_MCP_NAME.exec(name.trim()) : null;
 		if (match) return { server: match[1], tool: match[2] };
 	}
-	const called = CODEX_MCP_SUMMARY.exec(activity.summary.trim());
+	const called = CODEX_MCP_SUMMARY.exec(activity.summary.trim()) ?? AGY_MCP_SUMMARY.exec(activity.summary.trim());
 	if (called) return { server: called[1], tool: called[2] };
 	return { tool: detail?.toolName ?? activity.summary, server };
 }
@@ -123,6 +125,8 @@ export function aoToolView(activity: ConversationActivity): AOToolView | undefin
 
 	if (tool === "html_preview") return pageCheckView(state, texts, error);
 	if (tool === "html_render") return pageShowView(state, texts, error);
+	if (tool === "media_post") return mediaPostView(state, texts, error);
+	if (tool.startsWith("canvas_")) return canvasView(tool, state, args, texts, error);
 
 	const copy = computerUseCopy(tool, args);
 	if (!copy) return undefined;
@@ -282,9 +286,37 @@ function pageShowView(state: AOToolState, texts: string[], error: string | undef
 	};
 }
 
+/**
+ * media_post. A posted photo or video needs no tool row once shown: AO records
+ * the inline media row right after, and the tool's answer is a note to the agent.
+ */
+function mediaPostView(state: AOToolState, texts: string[], error: string | undefined): AOToolView {
+	const copy = { running: "Posting media", done: "Posted media", failed: "Couldn't post media" };
+	if (state === "completed" && texts.length > 0 && !texts.some((text) => /\(media [^)\s]+\)/.test(text))) {
+		return { label: copy.failed, state: "failed", error };
+	}
+	return {
+		label: labelFor(copy, state),
+		state,
+		hidden: state === "completed",
+		error: state === "failed" ? error : undefined,
+	};
+}
+
 /** Whether a call is a page AO already shows as its own row. */
 export function isShownAORender(activity: ConversationActivity): boolean {
 	return aoToolView(activity)?.hidden === true;
+}
+
+/**
+ * One step of the Computer Use timeline, in the words the chat uses for the
+ * same call. A tool the chat has no words for reads as its name.
+ */
+export function computerUseStep(tool: string, args: unknown, failed: boolean, error?: string): { label: string; error?: string } {
+	const copy = computerUseCopy(tool, asRecord(args));
+	const name = tool.replace(/_/g, " ");
+	const label = copy ? (failed ? copy.failed : copy.done) : name.charAt(0).toUpperCase() + name.slice(1);
+	return { label, error: failed ? readableError(error) : undefined };
 }
 
 function computerUseCopy(tool: string, args: Record<string, unknown>): Copy | undefined {
@@ -409,4 +441,350 @@ function parsePageCheckReport(value: string): PageCheckReport | undefined {
 		? record.missingImages.filter((path): path is string => typeof path === "string")
 		: [];
 	return { consoleMessages, missingImages };
+}
+
+/* -------------------------------------------------------------------------- */
+/* The design canvas                                                           */
+/* -------------------------------------------------------------------------- */
+
+/** What a canvas call did, as a verb and the thing it did it to. */
+interface CanvasAction {
+	verb: string;
+	running: string;
+	subject: string;
+}
+
+/**
+ * A canvas call says what happened to which frame: "Drew “Home”", "Edited
+ * “Home”", "Checked “Home”". The answers are for the agent (sizes, JSON, a
+ * screenshot it looks at), so the row only opens onto an error.
+ */
+function canvasView(
+	tool: string,
+	state: AOToolState,
+	args: Record<string, unknown>,
+	texts: string[],
+	error: string | undefined,
+): AOToolView | undefined {
+	const action = canvasAction(tool, args, texts, canvasTitles(texts));
+	if (!action) return undefined;
+	const label =
+		state === "running"
+			? `${action.running} ${action.subject}`
+			: state === "failed"
+				? `Couldn't ${CANVAS_BASE_VERBS[tool] ?? "use"} ${action.subject}`
+				: `${action.verb} ${action.subject}`;
+	const errors = texts
+		.map(parsePageCheckReport)
+		.flatMap((report) => report?.consoleMessages.filter((message) => message.level === "error") ?? []);
+	return {
+		label,
+		note: state === "completed" && errors.length > 0 ? plural(errors.length, "console error") : undefined,
+		state,
+		error: state === "failed" ? error : undefined,
+		lines: state === "completed" && errors.length > 0 ? errors.map((message) => ({ tone: "error" as const, text: message.text })) : undefined,
+	};
+}
+
+const CANVAS_BASE_VERBS: Record<string, string> = {
+	canvas_read: "read",
+	canvas_put_frames: "draw",
+	canvas_edit_frame: "edit",
+	canvas_screenshot: "check",
+	canvas_delete_frames: "remove",
+	canvas_resolve_comments: "resolve",
+	canvas_export: "keep",
+};
+
+function canvasAction(
+	tool: string,
+	args: Record<string, unknown>,
+	texts: string[],
+	titles: Map<string, string>,
+): CanvasAction | undefined {
+	const name = (id: unknown) => {
+		const key = text(id);
+		return key ? `“${titles.get(key) ?? key}”` : "a frame";
+	};
+	const ids = (value: unknown) => (Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : []);
+	switch (tool) {
+		case "canvas_read":
+			return { verb: "Looked at", running: "Looking at", subject: "the canvas" };
+		case "canvas_put_frames": {
+			// AO drops a call's arguments past its size cap, which a whole page
+			// usually is: then the frames are read from the answer, and a dropped
+			// page means one was drawn.
+			const frames = Array.isArray(args.frames) ? args.frames.map(asRecord) : [];
+			const written = frames.length > 0 ? frames.map((frame) => text(frame.title) ?? text(frame.id)) : (writtenIds(texts) ?? []);
+			const named = written.map((key) => (key ? `“${titles.get(key) ?? key}”` : "a frame"));
+			const subject = named.length === 1 ? named[0] : named.length > 1 ? plural(named.length, "frame") : "a frame";
+			const drawn = args.truncated === true || frames.length === 0 || frames.some((frame) => typeof frame.html === "string");
+			return drawn
+				? { verb: "Drew", running: "Drawing", subject }
+				: { verb: "Arranged", running: "Arranging", subject };
+		}
+		case "canvas_edit_frame":
+			return { verb: "Edited", running: "Editing", subject: name(args.id) };
+		case "canvas_screenshot":
+			return { verb: "Checked", running: "Checking", subject: name(args.id) };
+		case "canvas_delete_frames": {
+			const list = ids(args.ids);
+			return { verb: "Removed", running: "Removing", subject: list.length === 1 ? name(list[0]) : plural(list.length, "frame") };
+		}
+		case "canvas_resolve_comments":
+			return { verb: "Resolved", running: "Resolving", subject: plural(ids(args.ids).length || 1, "comment") };
+		case "canvas_export": {
+			const list = ids(args.ids);
+			return {
+				verb: "Kept",
+				running: "Keeping",
+				subject: `${list.length === 1 ? name(list[0]) : plural(list.length, "frame")} as ${list.length === 1 ? "an artifact" : "artifacts"}`,
+			};
+		}
+		default:
+			return undefined;
+	}
+}
+
+/** The frames a write answered it wrote, from its `{"canvas":…,"ids":[…]}` answer. */
+function writtenIds(texts: string[]): string[] | undefined {
+	for (const value of texts) {
+		if (!value.startsWith("{")) continue;
+		try {
+			const ids = asRecord(JSON.parse(value)).ids;
+			if (Array.isArray(ids)) return ids.filter((id): id is string => typeof id === "string");
+		} catch {
+			// Not the canvas answer.
+		}
+	}
+	return undefined;
+}
+
+/** Frame titles by id, from a canvas the tool answered with. */
+function canvasTitles(texts: string[]): Map<string, string> {
+	const titles = new Map<string, string>();
+	for (const value of texts) {
+		if (!value.startsWith("{")) continue;
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(value);
+		} catch {
+			continue;
+		}
+		const record = asRecord(parsed);
+		// A screenshot report names its one frame; a canvas lists them all.
+		if (typeof record.id === "string" && typeof record.title === "string") titles.set(record.id, record.title);
+		const frames = asRecord(record.canvas).frames ?? record.frames;
+		if (!Array.isArray(frames)) continue;
+		for (const frame of frames.map(asRecord)) {
+			if (typeof frame.id === "string" && typeof frame.title === "string") titles.set(frame.id, frame.title);
+		}
+	}
+	return titles;
+}
+
+function isCanvasCall(activity: ConversationActivity): boolean {
+	if (activity.activityKind !== "mcp_tool") return false;
+	const { tool, server } = mcpToolName(activity);
+	return server === "ao" && tool.startsWith("canvas_");
+}
+
+/** The tools a ToolSearch `select:` query loads, by their full names. */
+export function selectedToolNames(query: string | undefined): string[] {
+	if (!query || !/^select:/i.test(query)) return [];
+	return query.slice("select:".length).split(",").map((name) => name.trim()).filter(Boolean);
+}
+
+/** Whether a call only loaded AO's own tools, which says nothing to the reader on its own. */
+function isAOToolLoad(activity: ConversationActivity): boolean {
+	if (activity.activityKind !== "mcp_tool" || mcpToolName(activity).tool !== "ToolSearch") return false;
+	const names = selectedToolNames(text(asRecord(mcpToolArguments(activity)).query));
+	return names.length > 0 && names.every((name) => name.startsWith("mcp__ao__"));
+}
+
+/** A canvas call, or the load of AO's tools that comes before one: they read as one group. */
+export function isCanvasActivity(activity: ConversationActivity): boolean {
+	return isCanvasCall(activity) || isAOToolLoad(activity);
+}
+
+/**
+ * A run made only of canvas calls, in one line: "Drew and checked “Home”".
+ * Undefined when the run holds anything else.
+ */
+export function summarizeCanvasRun(activities: ConversationActivity[]): string | undefined {
+	const calls = activities.filter((activity) => !isAOToolLoad(activity));
+	if (calls.length === 0 || !calls.every(isCanvasCall)) return undefined;
+	// A frame drawn in one call and checked in the next is named the same in both.
+	const titles = canvasTitles(calls.flatMap(mcpResultTexts));
+	const actions = calls.flatMap((activity) => {
+		const { tool } = mcpToolName(activity);
+		const action = canvasAction(tool, asRecord(mcpToolArguments(activity)), mcpResultTexts(activity), titles);
+		return action ? [action] : [];
+	});
+	if (actions.length === 0) return undefined;
+	// Looking around is implied once something was drawn or changed.
+	const doing = actions.some((action) => action.verb !== "Looked at") ? actions.filter((action) => action.verb !== "Looked at") : actions;
+	const verbs = [...new Set(doing.map((action) => action.verb))];
+	const subjects = new Set(doing.map((action) => action.subject));
+	const subject = subjects.size === 1 ? [...subjects][0] : "the canvas";
+	const said = verbs.map((verb, index) => (index === 0 ? verb : verb.toLowerCase()));
+	const phrase = said.length === 1 ? said[0] : `${said.slice(0, -1).join(", ")} and ${said.at(-1)}`;
+	return `${phrase} ${subject}`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* External MCP tool display formatting                                        */
+/* -------------------------------------------------------------------------- */
+
+export type McpIconKind = "pr" | "issue" | "database" | "search" | "delete" | "edit" | "web" | "read" | "git" | "tool";
+
+export interface McpToolDisplay {
+	label: string;
+	serverLabel?: string;
+	target?: string;
+	targetTitle?: string;
+	iconKind: McpIconKind;
+}
+
+const MCP_ACRONYMS = new Set(["pr", "prs", "mr", "mrs", "url", "urls", "id", "ids", "sql", "api", "ci", "ui", "html", "json", "mcp", "http", "https", "ssh", "db", "ai"]);
+
+const MCP_SERVER_BRANDS = new Map<string, string>([
+	["github", "GitHub"],
+	["gitlab", "GitLab"],
+	["linear", "Linear"],
+	["slack", "Slack"],
+	["notion", "Notion"],
+	["figma", "Figma"],
+	["jira", "Jira"],
+	["confluence", "Confluence"],
+	["postgres", "Postgres"],
+	["postgresql", "Postgres"],
+	["sqlite", "SQLite"],
+	["mysql", "MySQL"],
+	["supabase", "Supabase"],
+	["sentry", "Sentry"],
+	["vercel", "Vercel"],
+	["stripe", "Stripe"],
+	["playwright", "Playwright"],
+	["context7", "Context7"],
+	["datadog", "Datadog"],
+	["cloudflare", "Cloudflare"],
+	["aws", "AWS"],
+	["gcp", "GCP"],
+]);
+
+/** Humanize a raw MCP tool identifier (`create_issue`, `getPullRequest` → `Create issue`, `Get pull request`). */
+export function humanizeMcpTool(raw: string): string {
+	const trimmed = raw.trim();
+	if (!trimmed) return "Use tool";
+	// Already prose with spaces: keep as written.
+	if (/\s/.test(trimmed)) return trimmed;
+	const words = trimmed
+		.replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+		.replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+		.replace(/[_-]+/g, " ")
+		.trim()
+		.split(/\s+/)
+		.filter(Boolean);
+	if (words.length === 0) return trimmed;
+	return words
+		.map((word, index) => {
+			const lower = word.toLowerCase();
+			if (MCP_ACRONYMS.has(lower)) return lower.toUpperCase();
+			if (index === 0) return lower[0]!.toUpperCase() + lower.slice(1);
+			return lower;
+		})
+		.join(" ");
+}
+
+/** Humanize an MCP server identifier (`claude_ai_Claude_Docs` → `Claude Docs`, `linear` → `Linear`). */
+export function humanizeMcpServer(raw: string): string {
+	const stripped = raw
+		.trim()
+		.replace(/^(?:claude_ai_|mcp[_-])+/i, "")
+		.replace(/(?:[_-]mcp|[_-]server)+$/i, "")
+		.trim();
+	const source = stripped || raw.trim();
+	const brand = MCP_SERVER_BRANDS.get(source.toLowerCase());
+	if (brand) return brand;
+	const words = source.replace(/[_-]+/g, " ").trim().split(/\s+/).filter(Boolean);
+	if (words.length === 0) return raw.trim();
+	return words
+		.map((word) => {
+			const known = MCP_SERVER_BRANDS.get(word.toLowerCase());
+			if (known) return known;
+			if (MCP_ACRONYMS.has(word.toLowerCase())) return word.toUpperCase();
+			return word[0]!.toUpperCase() + word.slice(1);
+		})
+		.join(" ");
+}
+
+function mcpIconKind(tool: string, server?: string): McpIconKind {
+	const name = tool
+		.replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+		.replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+		.toLowerCase();
+	const srv = (server ?? "").toLowerCase();
+	if (/(?:^|[_-])(?:pr|pull.?request|merge.?request)(?:$|[_-])/.test(name)) return "pr";
+	if (/(?:^|[_-])(?:issue|issues|ticket|tickets|bug)(?:$|[_-])/.test(name)) return "issue";
+	if (/(?:^|[_-])(?:sql|database|db|table|tables|schema|postgres|sqlite|mysql)(?:$|[_-])/.test(name) || /(?:postgres|sqlite|mysql|supabase)/.test(srv)) return "database";
+	if (/(?:^|[_-])(?:search|find|grep|query|lookup)(?:$|[_-])/.test(name)) return "search";
+	if (/(?:^|[_-])(?:delete|remove|drop|destroy|archive|close)(?:$|[_-])/.test(name)) return "delete";
+	if (/(?:^|[_-])(?:create|add|new|write|edit|update|post|send|comment|reply|set|patch)(?:$|[_-])/.test(name)) return "edit";
+	if (/(?:^|[_-])(?:fetch|browse|navigate|open.?url|scrape|web)(?:$|[_-])/.test(name)) return "web";
+	if (/(?:^|[_-])(?:get|read|list|view|show|describe|guide|doc|docs|info|status)(?:$|[_-])/.test(name)) return "read";
+	if (/(?:^|[_-])(?:branch|commit|repo|repository|diff|git)(?:$|[_-])/.test(name)) return "git";
+	return "tool";
+}
+
+const MCP_REF_KEYS = ["pull_number", "pullNumber", "pr_number", "prNumber", "issue_number", "issueNumber"] as const;
+const MCP_URL_KEYS = ["url", "href"] as const;
+const MCP_PATH_KEYS = ["file_path", "path", "file"] as const;
+const MCP_TEXT_KEYS = ["title", "query", "q", "pattern", "search", "repo", "repository", "channel", "subject", "name", "topic", "table", "identifier"] as const;
+
+function extractMcpTarget(args: Record<string, unknown>): { target?: string; targetTitle?: string } {
+	for (const key of MCP_REF_KEYS) {
+		const value = args[key];
+		if (typeof value === "number" && Number.isFinite(value)) return { target: `#${value}` };
+		if (typeof value === "string" && /^\d+$/.test(value.trim())) return { target: `#${value.trim()}` };
+	}
+	for (const key of MCP_URL_KEYS) {
+		const value = text(args[key]);
+		if (value && /^https?:\/\//i.test(value)) {
+			try {
+				return { target: new URL(value).host, targetTitle: value };
+			} catch {
+				// fall through
+			}
+		}
+	}
+	for (const key of MCP_PATH_KEYS) {
+		const value = text(args[key]);
+		if (value && !value.includes("\n")) {
+			const base = value.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || value;
+			return base === value ? { target: base } : { target: base, targetTitle: value };
+		}
+	}
+	for (const key of MCP_TEXT_KEYS) {
+		const value = text(args[key]);
+		if (value && !value.includes("\n") && value.length <= 80) {
+			return { target: value };
+		}
+	}
+	return {};
+}
+
+export function formatMcpToolDisplay(activity: ConversationActivity): McpToolDisplay {
+	const name = mcpToolName(activity);
+	const label = humanizeMcpTool(name.tool);
+	const serverLabel = name.server ? humanizeMcpServer(name.server) : undefined;
+	const args = asRecord(mcpToolArguments(activity));
+	const { target, targetTitle } = extractMcpTarget(args);
+	return {
+		label,
+		serverLabel,
+		target,
+		targetTitle,
+		iconKind: mcpIconKind(name.tool, name.server),
+	};
 }

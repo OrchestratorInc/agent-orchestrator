@@ -8,7 +8,6 @@ import { CloudCpError, type CloudCpTeam, type CloudCpTeamDetail } from "../../li
 import { Button } from "../ui/button";
 import {
 	Dialog,
-	DialogClose,
 	DialogContent,
 	DialogTitle,
 	settingsDialogBodyClass,
@@ -20,7 +19,6 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { listNames } from "../share/accessLabels";
 import { PeopleField, type Recipient } from "./PeopleField";
-import { CloseButton } from "../ui/close-button";
 
 /** A readable message for a failed team request. */
 export function teamErrorMessage(error: unknown, fallback: string): string {
@@ -80,10 +78,7 @@ export function NewTeamDialog({ orgId, open, onOpenChange, onCreated, initialPeo
 				onClick={(event) => event.stopPropagation()}
 				data-new-team-dialog=""
 			>
-				<DialogClose asChild>
-					<CloseButton floating aria-label={t("confirm.close")} />
-				</DialogClose>
-				<div className={cn(settingsDialogHeaderClass, "border-b-0 p-5 pr-12 pb-0")}>
+				<div className={cn(settingsDialogHeaderClass, "border-b-0 p-5 pb-0")}>
 					<DialogTitle className="settings-dialog-title text-subtitle">{t("teams.newTeam")}</DialogTitle>
 				</div>
 				<form
@@ -131,7 +126,7 @@ export function NewTeamDialog({ orgId, open, onOpenChange, onCreated, initialPeo
 					<Button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />
 				</form>
 				<div className={cn(settingsDialogFooterClass, "px-5 py-3.5")}>
-					<Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>{t("confirm.cancel")}</Button>
+					<Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>{t("confirm.cancel")}</Button>
 					<Button type="button" variant="primary" onClick={submit} disabled={!ready || !trimmed || create.isPending} data-new-team-create="">
 						{create.isPending ? t("teams.creating") : t("teams.create")}
 					</Button>

@@ -1,11 +1,11 @@
-import { branchKey } from "../lib/files-review-selection";
+import { annotationSource, branchKey } from "../lib/files-review-selection";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
-	FolderTree,
 	Folders,
+	FolderTree,
 	GitCompareArrows,
 	Maximize2,
 	Minimize2,
@@ -13,6 +13,7 @@ import {
  Rows3,
  ListChevronsDownUp,
  ListChevronsUpDown,
+ SlidersHorizontal,
 	Search,
 } from "@/components/app-icons";
 import {
@@ -20,7 +21,7 @@ import {
 	sessionWorkspaceFilesQueryOptions,
 	clearMissingWorkspace,
 	isMissingWorkspaceError,
-	type FilesBranchTarget,
+	isWorkspaceNotFoundError,
 	type FilesSource,
 	type WorkspaceFilesResponse,
 	useWorkspaceFileConnectionState,
@@ -30,14 +31,20 @@ import { useFilesReviewSelection } from "../hooks/useFilesReviewSelection";
 import { subscribeWorkspaceFileChanges } from "../lib/workspace-file-events";
 import { buildChangedOnlyTree, buildWorkspaceFileTree, sessionWorkspaceTreeQueryOptions, type TreeNode } from "../hooks/useSessionWorkspaceTree";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
+import { setDiffViewOption, useDiffViewOptions } from "../lib/diff-view-options";
+import { usePRViewEnabled } from "../lib/pr-view";
+import type { WorkspaceSession } from "../types/workspace";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSwitchItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { useUiStore } from "../stores/ui-store";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./ui/resizable";
 
 import { useFilesActionsHost, useFilesTopbarHost } from "./files-topbar-host";
+import { DiffLayoutIcon } from "./icons/DiffLayoutIcon";
 import { FileTree, FileTreeSkeleton } from "./FileTree";
 import { FileContentPane, type FileOpenOptions, type FileViewMode } from "./FileContentPane";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
@@ -50,13 +57,6 @@ import { isSvgPath } from "../lib/image-files";
 import type { ProjectKind } from "../types/workspace";
 
 const WORKSPACE_SOURCE: FilesSource = { kind: "workspace" };
-
-// The agent reads which branch a comment is about from this.
-function annotationSource(branch: FilesBranchTarget): string {
-	if (branch.kind === "branch") return `Branch ${branch.name}`;
-	if (branch.kind === "pull_request") return `PR #${branch.number} (${branch.url})`;
-	return "Workspace";
-}
 
 function hasReviewableChanges(manifest: WorkspaceFilesResponse): boolean {
 	const { sections } = manifest;
@@ -75,10 +75,30 @@ type SessionFileExplorerProps = {
 	projectKind?: ProjectKind;
 	/** The session's branch, shown on the branch picker before its list loads. */
 	checkedOutBranch?: string;
+	/** For the PR comments drawn on their lines; without it the review shows none. */
+	session?: WorkspaceSession;
 	split?: boolean;
+	/** The session's worktree is still being made, so there is nothing to read yet. */
+	workspacePending?: boolean;
+	/** "View in diff": the review thread to bring into view. */
+	threadRequest?: { threadId: string; key: number };
+	onThreadRequestHandled?: () => void;
+	/** The review can't show the requested thread; the caller opens its file at its line instead. */
+	onThreadRequestMissed?: (key: number) => void;
 };
 
-export function SessionFileExplorer({
+/**
+ * Until a starting session publishes its worktree, every workspace read
+ * answers 404, so the explorer and its queries wait instead of showing it as
+ * a failure. They mount once the worktree exists.
+ */
+export function SessionFileExplorer({ workspacePending = false, ...props }: SessionFileExplorerProps) {
+	const { t } = useTranslation();
+	if (workspacePending) return <PanelMessage>{t("files.workspacePending")}</PanelMessage>;
+	return <SessionFileExplorerContent {...props} />;
+}
+
+function SessionFileExplorerContent({
 	sessionId,
 	hostId,
 	isMaximized = false,
@@ -87,10 +107,15 @@ export function SessionFileExplorer({
 	onToggleMaximized,
 	projectKind,
 	checkedOutBranch,
+	session,
 	split: controlledSplit,
-}: SessionFileExplorerProps) {
+	threadRequest,
+	onThreadRequestHandled,
+	onThreadRequestMissed,
+}: Omit<SessionFileExplorerProps, "workspacePending">) {
 	const { t } = useTranslation();
 	const [filter, setFilter] = useState("");
+	const [filterOpen, setFilterOpen] = useState(false);
  const filtersBySource=useRef(new Map<string,string>());
 	const [internalSplit, setInternalSplit] = useState(() => window.localStorage.getItem("ao.files.diffStyle") === "split");
 	const split = controlledSplit ?? internalSplit;
@@ -154,6 +179,16 @@ export function SessionFileExplorer({
 		setSelectedPath(null);
 		setFilter("");
 	}, [uiKey]);
+	// Nothing to review on the checked-out branch (its PR merged, say): no review
+	// draws to show a requested thread, so the caller opens its file at its line.
+	const noReview = Boolean(filesData) && !hasChanges && !onOtherBranch;
+	const missedThreadKey = useRef<number | undefined>(undefined);
+	useEffect(() => {
+		if (!noReview || !threadRequest || threadRequest.key === missedThreadKey.current) return;
+		missedThreadKey.current = threadRequest.key;
+		onThreadRequestHandled?.();
+		onThreadRequestMissed?.(threadRequest.key);
+	}, [noReview, onThreadRequestHandled, onThreadRequestMissed, threadRequest]);
 
 	useEffect(() => subscribeWorkspaceFileChanges(sessionId, queryClient, hostId), [queryClient, sessionId, hostId]);
 	useEffect(() => {
@@ -262,54 +297,131 @@ export function SessionFileExplorer({
 	// the tree toggle, so the header doesn't carry two file-tree buttons.
 	const allFilesTabLabel = !showChanges && splitView ? (treeOpen ? t("files.hideFileTree") : t("files.showFileTree")) : t("files.allFiles");
 
+	// Docked in the inspector's own toolbar row, the whole header shares that one
+	// row, so the filter waits behind a search button until it is asked for or
+	// already holds text.
+	const toolbarRow = !isMaximized && Boolean(filesTopbarHost?.hasAttribute("data-files-toolbar-row"));
+	const setFilterValue = (value: string) => { setFilter(value); filtersBySource.current.set(filterKey, value); };
+	const filterShown = !toolbarRow || filterOpen || filter !== "";
+	// Escape unmounts the focused field; focus moves to the search button that replaces it.
+	const filterButtonRef = useRef<HTMLButtonElement>(null);
+	const refocusFilterButton = useRef(false);
+	useLayoutEffect(() => {
+		if (filterShown || !refocusFilterButton.current) return;
+		refocusFilterButton.current = false;
+		filterButtonRef.current?.focus();
+	}, [filterShown]);
 	const filterField = (
-		<label className={cn("relative min-w-0", filesTopbarHost ? "block w-full" : "w-64 shrink")}>
+		<label className={cn("relative min-w-0", toolbarRow ? "w-52 shrink" : filesTopbarHost ? "files-popout-titlebar__filter block w-full" : "w-64 shrink")}>
 			<Search className="pointer-events-none absolute left-2.5 top-1/2 size-icon-sm -translate-y-1/2 text-passive" />
 			<Input
 				aria-label={t("files.explorer.filter")}
-				className="inspector-field-input pl-8"
-				onChange={(event) => {setFilter(event.target.value);filtersBySource.current.set(filterKey,event.target.value);}}
+				autoFocus={toolbarRow && filterOpen}
+				className={cn("inspector-field-input pl-8", toolbarRow && "h-control-sm! text-xs!")}
+				onBlur={toolbarRow ? () => setFilterOpen(false) : undefined}
+				onChange={(event) => setFilterValue(event.target.value)}
+				onKeyDown={toolbarRow ? (event) => {
+					if (event.key !== "Escape") return;
+					event.stopPropagation();
+					refocusFilterButton.current = true;
+					setFilterValue("");
+					setFilterOpen(false);
+				} : undefined}
 				placeholder={t("files.explorer.filterPlaceholder")}
 				value={filter}
 			/>
 		</label>
 	);
+	const filterButton = (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button aria-label={t("files.explorer.filter")} className="shrink-0" onClick={() => setFilterOpen(true)} ref={filterButtonRef} size="icon-sm" type="button" variant="ghost">
+					<Search aria-hidden="true" className="size-icon-md" />
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent side="bottom">{t("files.explorer.filter")}</TooltipContent>
+		</Tooltip>
+	);
 
-	const viewMenu = (
+	const prView = usePRViewEnabled();
+	const viewOptions = useDiffViewOptions();
+	// Everything about how the diff reads, in one menu. The preview beside the
+	// tree has no review under it, so there it is only the layout and wrapping.
+	const layoutToggle = showLayout ? (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button
+					aria-label={split ? t("files.unifiedDiff") : t("files.splitDiff")}
+					aria-pressed={split}
+					onClick={() => setLayout(!split)}
+					size="icon-sm"
+					type="button"
+					variant="ghost"
+				>
+					<DiffLayoutIcon aria-hidden="true" className="size-icon-md" split={split} />
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent side="bottom">{split ? t("files.unifiedDiff") : t("files.splitDiff")}</TooltipContent>
+		</Tooltip>
+	) : null;
+	// A button only where there is no View options menu to hold it.
+	const collapseButton = showCollapse ? (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button
+					aria-label={t(reviewAllCollapsed ? "files.expandAll" : "files.collapseAll")}
+					onClick={() => setCollapseRequest((current) => ({ expand: reviewAllCollapsed, key: (current?.key ?? 0) + 1 }))}
+					size="icon-sm"
+					type="button"
+					variant="ghost"
+				>
+					{reviewAllCollapsed ? <ListChevronsUpDown aria-hidden="true" className="size-icon-md" /> : <ListChevronsDownUp aria-hidden="true" className="size-icon-md" />}
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent side="bottom">{t(reviewAllCollapsed ? "files.expandAll" : "files.collapseAll")}</TooltipContent>
+		</Tooltip>
+	) : null;
+	const viewMenu = prView ? (showLayout ? (
 		<>
-			{showLayout ? (
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<Button
-							aria-label={split ? t("files.unifiedDiff") : t("files.splitDiff")}
-							aria-pressed={split}
-							onClick={() => setLayout(!split)}
-							size="icon-sm"
-							type="button"
-							variant="ghost"
-						>
-							{split ? <Columns2 aria-hidden="true" className="size-icon-base" /> : <Rows3 aria-hidden="true" className="size-icon-base" />}
+		<DropdownMenu>
+			<Tooltip>
+				{/* A closing menu hands focus back here, and a tooltip that opens on
+				    that focus would stay over the summary line. The button is named. */}
+				<TooltipTrigger asChild onFocus={(event) => event.preventDefault()}>
+					<DropdownMenuTrigger asChild>
+						<Button aria-label={t("files.viewOptions")} size="icon-sm" type="button" variant="ghost">
+							<SlidersHorizontal aria-hidden="true" className="size-icon-md" />
 						</Button>
-					</TooltipTrigger>
-					<TooltipContent side="bottom">{split ? t("files.unifiedDiff") : t("files.splitDiff")}</TooltipContent>
-				</Tooltip>
-			) : null}
-			{showCollapse ? (
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<Button
-							aria-label={t(reviewAllCollapsed ? "files.expandAll" : "files.collapseAll")}
-							onClick={() => setCollapseRequest((current) => ({ expand: reviewAllCollapsed, key: (current?.key ?? 0) + 1 }))}
-							size="icon-sm"
-							type="button"
-							variant="ghost"
-						>
-							{reviewAllCollapsed ? <ListChevronsUpDown aria-hidden="true" className="size-icon-base" /> : <ListChevronsDownUp aria-hidden="true" className="size-icon-base" />}
-						</Button>
-					</TooltipTrigger>
-					<TooltipContent side="bottom">{t(reviewAllCollapsed ? "files.expandAll" : "files.collapseAll")}</TooltipContent>
-				</Tooltip>
-			) : null}
+					</DropdownMenuTrigger>
+				</TooltipTrigger>
+				<TooltipContent side="bottom">{t("files.viewOptions")}</TooltipContent>
+			</Tooltip>
+			<DropdownMenuContent align="end" className="min-w-56">
+				<DropdownMenuRadioGroup onValueChange={(value) => setLayout(value === "split")} value={split ? "split" : "unified"}>
+					<DropdownMenuRadioItem className="gap-2" value="unified"><Rows3 aria-hidden="true" className="size-icon-sm text-passive" />{t("files.layoutUnified")}</DropdownMenuRadioItem>
+					<DropdownMenuRadioItem className="gap-2" value="split"><Columns2 aria-hidden="true" className="size-icon-sm text-passive" />{t("files.layoutSplit")}</DropdownMenuRadioItem>
+				</DropdownMenuRadioGroup>
+				<DropdownMenuSeparator />
+				<DropdownMenuSwitchItem checked={viewOptions.wrap} onCheckedChange={(next) => setDiffViewOption("wrap", next)}>{t("files.wrapLines")}</DropdownMenuSwitchItem>
+				<DropdownMenuSwitchItem checked={viewOptions.words} onCheckedChange={(next) => setDiffViewOption("words", next)}>{t("files.highlightWords")}</DropdownMenuSwitchItem>
+				{showChanges ? <DropdownMenuSwitchItem checked={viewOptions.ignoreWhitespace} onCheckedChange={(next) => setDiffViewOption("ignoreWhitespace", next)}>{t("files.ignoreWhitespace")}</DropdownMenuSwitchItem> : null}
+				{showChanges && session ? <DropdownMenuSwitchItem checked={viewOptions.resolvedComments} onCheckedChange={(next) => setDiffViewOption("resolvedComments", next)}>{t("files.showResolvedComments")}</DropdownMenuSwitchItem> : null}
+				{showCollapse ? (
+					<>
+						<DropdownMenuSeparator />
+						<DropdownMenuItem className="gap-2" onSelect={() => setCollapseRequest((current) => ({ expand: reviewAllCollapsed, key: (current?.key ?? 0) + 1 }))}>
+							{reviewAllCollapsed ? <ListChevronsUpDown aria-hidden="true" className="size-icon-sm text-passive" /> : <ListChevronsDownUp aria-hidden="true" className="size-icon-sm text-passive" />}
+							{t(reviewAllCollapsed ? "files.expandAll" : "files.collapseAll")}
+						</DropdownMenuItem>
+					</>
+				) : null}
+			</DropdownMenuContent>
+		</DropdownMenu>
+		</>
+	) : null) : (
+		<>
+			{layoutToggle}
+			{collapseButton}
 		</>
 	);
 
@@ -329,9 +441,9 @@ export function SessionFileExplorer({
 					variant="quiet"
 				>
 					{isMaximized ? (
-						<Minimize2 className="size-icon-md" aria-hidden="true" />
+						<Minimize2 className="size-icon-sm" aria-hidden="true" />
 					) : (
-						<Maximize2 className="size-icon-md" aria-hidden="true" />
+						<Maximize2 className="size-icon-sm" aria-hidden="true" />
 					)}
 				</Button>
 			</TooltipTrigger>
@@ -339,84 +451,89 @@ export function SessionFileExplorer({
 		</Tooltip>
 	) : null;
 
+	// `contents` wrappers name a part of the tab for dead-click telemetry
+	// without adding a box to the layout.
 	const reviewPane = (
-		<WorkspaceReviewPane
-			annotation={annotation}
-			target={review.target}
-			onRetry={review.retryTarget}
-			hostId={hostId}
-			filter={filter}
-			onBrowseAll={() => handleViewChange(false)}
-			// Maximized, the overlay already fills the window, so the review opens
-			// files in place and has no "open diff in center" action.
-			canOpenInCenter={Boolean(onOpenFile) && !isMaximized}
-			onOpenFile={(path, options) => {
-				if (isMaximized) openInMaximizedPreview(path, options);
-				else onOpenFile?.(path, options);
-			}}
-			onIncludeCommitsBetween={review.includeCommitsBetween}
-			onShowAllCommits={review.showAllCommits}
-			sessionId={sessionId}
-			split={split}
-			collapseRequest={collapseRequest}
-			onAllCollapsedChange={setReviewAllCollapsed}
-			scrollRequest={reviewScrollRequest}
-		/>
+		<div className="contents" data-telemetry-zone="files.review">
+			<WorkspaceReviewPane
+				annotation={annotation}
+				target={review.target}
+				onRetry={review.retryTarget}
+				hostId={hostId}
+				filter={filter}
+				onBrowseAll={() => handleViewChange(false)}
+				// Maximized, the overlay already fills the window, so the review opens
+				// files in place and has no "open diff in center" action.
+				canOpenInCenter={Boolean(onOpenFile) && !isMaximized}
+				onOpenFile={(path, options) => {
+					if (isMaximized) openInMaximizedPreview(path, options);
+					else onOpenFile?.(path, options);
+				}}
+				onIncludeCommitsBetween={review.includeCommitsBetween}
+				onShowAllCommits={review.showAllCommits}
+				sessionId={sessionId}
+				split={split}
+				collapseRequest={collapseRequest}
+				onAllCollapsedChange={setReviewAllCollapsed}
+				scrollRequest={reviewScrollRequest}
+				session={session}
+				threadRequest={threadRequest}
+				onThreadRequestHandled={onThreadRequestHandled}
+				onThreadRequestMissed={onThreadRequestMissed}
+			/>
+		</div>
 	);
 
 	// Maximized, the overlay's titlebar band carries the header too: the
 	// pickers at its start, the filter centred, the view controls and minimize
 	// at its end, so the review needs no row of its own.
 	const headerInTitlebar = isMaximized && Boolean(filesTopbarHost) && !filesActionsHost;
-	const headerInFrame = showHeader && !headerInTitlebar;
+	const headerInFrame = showHeader && !headerInTitlebar && !toolbarRow;
 
 	// What to review, then which branch: the changes picker truncates last,
 	// the branch picker first. -ml-1.5 cancels the first trigger's own 6px
 	// inline padding so its label starts on the 12px gutter.
 	const pickers = showChangesTrigger || branchMenu ? (
-		<div className="-ml-1.5 flex min-w-0 shrink items-center gap-1">
-			{showChangesTrigger ? <ReviewChangesMenu {...review.changesMenu} /> : null}
+		<div className={cn("flex min-w-0 shrink items-center gap-1", toolbarRow ? "ml-1" : "-ml-1.5")}>
+			{/* In the row the picker gives way in full: its default barely shrinks, and ran under the buttons. */}
+			{showChangesTrigger ? <ReviewChangesMenu {...review.changesMenu} className={toolbarRow ? "min-w-12 shrink" : undefined} /> : null}
 			{branchMenu ? <ReviewBranchMenu {...branchMenu} /> : null}
+		</div>
+	) : null;
+
+	// Changes or Files, as two icons named by tooltip: the row has no room for words. In the preview + tree split the (already
+	// selected) Files segment doubles as the tree toggle and is named for that.
+	const viewTab = "inline-flex h-5 w-6 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[active=true]:bg-secondary data-[active=true]:text-foreground";
+	const viewTabs = hasViewTabs ? (
+		<div aria-label={t("files.viewMode")} className="inline-flex h-6 shrink-0 items-center rounded-(--radius-control) bg-interactive-active p-0.5" role="tablist">
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Pressable aria-label={t("files.reviewChanges")} aria-selected={showChanges} className={viewTab} data-active={showChanges} onClick={() => handleViewChange(true)} role="tab" type="button">
+						<GitCompareArrows aria-hidden="true" className="size-icon-sm" />
+					</Pressable>
+				</TooltipTrigger>
+				<TooltipContent side="bottom">{t("files.reviewChanges")}</TooltipContent>
+			</Tooltip>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Pressable
+						aria-label={allFilesTabLabel}
+						aria-selected={!showChanges} className={viewTab} data-active={!showChanges} role="tab"
+						onClick={() => (!showChanges && splitView ? setTreeOpen((open) => !open) : handleViewChange(false))}
+						type="button"
+					>
+						<Folders aria-hidden="true" className="size-icon-sm" />
+					</Pressable>
+				</TooltipTrigger>
+				<TooltipContent side="bottom">{allFilesTabLabel}</TooltipContent>
+			</Tooltip>
 		</div>
 	) : null;
 
 	const viewControls = (
 		<>
 			{viewMenu}
-			{hasViewTabs ? (
-				<div aria-label={t("files.viewMode")} className="flex shrink-0 items-center gap-1" role="tablist">
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Button
-								aria-label={t("files.reviewChanges")}
-								aria-selected={showChanges} data-active={showChanges} role="tab"
-								onClick={() => handleViewChange(true)}
-								size="icon-sm"
-								type="button"
-								variant="quiet"
-							>
-								<GitCompareArrows aria-hidden="true" className="size-icon-base" />
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent side="bottom">{t("files.reviewChanges")}</TooltipContent>
-					</Tooltip>
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Button
-								aria-label={allFilesTabLabel}
-								aria-selected={!showChanges} data-active={!showChanges} role="tab"
-								onClick={() => (!showChanges && splitView ? setTreeOpen((open) => !open) : handleViewChange(false))}
-								size="icon-sm"
-								type="button"
-								variant="quiet"
-							>
-								<Folders aria-hidden="true" className="size-icon-base" />
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent side="bottom">{allFilesTabLabel}</TooltipContent>
-					</Tooltip>
-				</div>
-			) : null}
+			{toolbarRow ? null : viewTabs}
 			{showTreeToggle ? (
 				<Tooltip>
 					<TooltipTrigger asChild>
@@ -429,7 +546,7 @@ export function SessionFileExplorer({
 							type="button"
 							variant="ghost"
 						>
-							<FolderTree className="size-icon-base" aria-hidden="true" />
+							<FolderTree className="size-icon-md" aria-hidden="true" />
 						</Button>
 					</TooltipTrigger>
 					<TooltipContent side="bottom">{treeOpen ? t("files.hideFileTree") : t("files.showFileTree")}</TooltipContent>
@@ -444,7 +561,16 @@ export function SessionFileExplorer({
 			    filter, and maximize sits at the top bar's trailing edge; the
 			    overlay's titlebar also takes the pickers and view controls. Without
 			    hosts they all stay in this header. */}
-			{filesTopbarHost ? createPortal(filterField, filesTopbarHost) : null}
+			{toolbarRow && filesTopbarHost ? createPortal(
+				<div className="@container/files-header flex min-w-0 items-center gap-1" data-telemetry-zone="files.header">
+					{showHeader ? viewTabs : null}
+					{showHeader ? pickers : null}
+					<span aria-hidden="true" className="min-w-0 flex-1" />
+					{filterShown ? filterField : filterButton}
+					{showHeader ? viewControls : null}
+				</div>,
+				filesTopbarHost,
+			) : filesTopbarHost ? createPortal(filterField, filesTopbarHost) : null}
 			{headerInTitlebar && filesTopbarHost ? (
 				<>
 					{createPortal(<div className="files-popout-titlebar__start">{showHeader ? pickers : null}</div>, filesTopbarHost)}
@@ -457,7 +583,7 @@ export function SessionFileExplorer({
 				/* The header is a size container so the pickers can drop their icons
 				   and stats as it narrows. Its trailing controls sit 4px from the right
 				   edge with 4px gaps, like the pinned top-bar buttons above them. */
-				<header className="@container/files-header flex shrink-0 items-center gap-1 pb-3 pl-3 pr-1 pt-2">
+				<header className="@container/files-header flex shrink-0 items-center gap-1 pb-3 pl-3 pr-1 pt-2" data-telemetry-zone="files.header">
 					{pickers}
 					{filesTopbarHost ? null : <span aria-hidden="true" className="flex-1" />}
 					{filesTopbarHost ? null : filterField}
@@ -469,11 +595,11 @@ export function SessionFileExplorer({
 			{/* The branch already shows in its picker; this row only appears to
 			    explain an automatic fall back to the checked-out branch. */}
 			{review.notice ? (
-				<p className="shrink-0 border-b border-border px-3 py-1 text-2xs text-muted-foreground" role="status">
+				<p className="shrink-0 border-b border-border px-3 py-1 text-caption text-muted-foreground" role="status">
 					{review.notice}
 				</p>
 			) : null}
-   {!showChanges && source.kind === "snapshot" && review.target.state === "pending" ? <PanelMessage>{t("files.loading")}</PanelMessage> : showChanges ? (
+   {!showChanges && source.kind === "snapshot" && (review.target.state === "pending" || review.sourcePending) ? <PanelMessage>{t("files.loading")}</PanelMessage> : showChanges ? (
 				filesQuery.isPending ? (
 					<PanelMessage>{t("files.loading")}</PanelMessage>
 				) : filesQuery.isError ? (
@@ -481,8 +607,9 @@ export function SessionFileExplorer({
 						clearMissingWorkspace(sessionId, hostId);
 						void filesQuery.refetch();
 					}} />}>
-						{isMissingWorkspaceError(filesQuery.error)
-							? t("files.error.workspaceMissing") : filesQuery.error.message || t("files.error.loadWorkspace")}
+						{isMissingWorkspaceError(filesQuery.error) ? t("files.error.workspaceMissing")
+							: isWorkspaceNotFoundError(filesQuery.error) ? t("files.workspaceGone")
+							: filesQuery.error.message || t("files.error.loadWorkspace")}
 					</PanelMessage>
 				) : filesData ? (
 					isMaximized ? (
@@ -568,6 +695,7 @@ function ContentScrollArea({ children }: { children: ReactNode }) {
 		<div
 			className="board-scrollbar h-full min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-background"
 			data-files-scroll-root=""
+			data-telemetry-zone="files.preview"
 		>
 			<div className="flex h-full min-h-0 w-full flex-col px-0">{children}</div>
 		</div>

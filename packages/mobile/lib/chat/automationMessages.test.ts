@@ -16,6 +16,8 @@ import {
 	inlineRuns,
 	latestWorkerUpdateKeys,
 	piggybackedUpdates,
+	pullRequestFeedbackOf,
+	pullRequestFeedbackSummary,
 	readAutomation,
 	sessionLink,
 	splitArtifacts,
@@ -165,6 +167,23 @@ describe("reading AO's automation messages", () => {
 		expect(automationOf(message(ciFailing))).toMatchObject({ kind: "ciFailing" });
 	});
 
+	it("reads the pull request event AO Cloud sends with its message, not the text", () => {
+		const pr = { number: 8717, url: "https://github.com/acme/app/pull/8717", title: "fix(settings): keep tabs" };
+		const pullRequestEvent = { kind: "mergeConflict" as const, pr };
+		expect(automationOf(message("Cloud's own wording", { senderLabel: "GitHub", pullRequestEvent }))).toEqual(pullRequestEvent);
+		// A person's message, or an agent's, is never one.
+		expect(automationOf(message("Cloud's own wording", { origin: "human", pullRequestEvent }))).toBeNull();
+		expect(automationOf(message("Cloud's own wording", { senderSessionId: "w-1", pullRequestEvent }))).toBeNull();
+		// Without the event, Cloud's wording is left to the card.
+		expect(automationOf(message("Cloud's own wording", { senderLabel: "GitHub" }))).toBeNull();
+	});
+
+	it("reads AO Cloud's feedback wording, for a session moved here from AO Cloud, and only from AO", () => {
+		const text = "There are merge conflicts on acme/app#9. Rebase onto the base branch and resolve them.\nPR: https://github.com/acme/app/pull/9";
+		expect(automationOf(message(text))).toEqual({ kind: "mergeConflict", pr: { number: 9, repository: "acme/app", url: "https://github.com/acme/app/pull/9" } });
+		expect(automationOf(message(text, { origin: "human" }))).toBeNull();
+	});
+
 	it("links only to the forges", () => {
 		expect(forgeURL(URL)).toBe(URL);
 		expect(forgeURL("https://evil.example/pull/1")).toBeUndefined();
@@ -305,5 +324,52 @@ describe("making agent and reviewer Markdown safe to draw", () => {
 		const fenced = "Before\n```\ncurl https://evil.example/x\n[a](https://evil.example)\n```\nAfter https://evil.example/z";
 		expect(safeMarkdown(fenced)).toBe("Before\n```\ncurl https://evil.example/x\n[a](https://evil.example)\n```\nAfter `https://evil.example/z`");
 		expect(safeMarkdown("run `curl https://evil.example/x`")).toBe("run `curl https://evil.example/x`");
+	});
+});
+
+describe("a PR's review comments and failing CI as one line", () => {
+	const comment = (author: string, at: string, path = "a.ts", line = 1) => reviewComment
+		.replace("need additional context.\n", `need additional context. Newest comment posted at ${at}.\n`)
+		.replace("frontend/src/ThisComputerAccess.tsx:97 (@illegalcall)", `${path}:${line} (@${author})`);
+
+	it("counts only AO's own nudges", () => {
+		expect(pullRequestFeedbackOf(message(reviewComment))).toMatchObject({ number: 6974, url: URL });
+		expect(pullRequestFeedbackOf(message(ciFailing))).toMatchObject({ number: 6974 });
+		expect(pullRequestFeedbackOf(message(reviewComment, { origin: "human" }))).toBeUndefined();
+		expect(pullRequestFeedbackOf(message(changesRequested))).toBeUndefined();
+	});
+
+	it("gathers every comment file by file, people before bots, at the newest forge time", () => {
+		const summary = pullRequestFeedbackSummary([
+			message(comment("coderabbitai[bot]", "2026-11-16T07:54:42Z", "b.ts", 4), { id: "1" }),
+			message(comment("Prasad-D-Ware", "2026-11-16T08:10:00Z", "a.ts", 9), { id: "2" }),
+			message(comment("coderabbitai[bot]", "2026-11-16T08:01:00Z", "a.ts", 2), { id: "3" }),
+		]);
+		expect(summary).toMatchObject({
+			pr: { number: 6974 },
+			at: "2026-11-16T08:10:00Z",
+			authors: ["Prasad-D-Ware", "coderabbitai[bot]"],
+			checks: [],
+		});
+		expect(summary!.comments.map((entry) => `${entry.path}:${entry.line}`)).toEqual(["a.ts:2", "a.ts:9", "b.ts:4"]);
+		// Each comment keeps its own key, its message's, wherever sorting puts it.
+		expect(summary!.comments.map((entry) => entry.key)).toEqual(["3:0", "2:0", "1:0"]);
+	});
+
+	it("keeps the PR's link when newer feedback names none", () => {
+		// AO Cloud's CI feedback names the PR's repository and number, not its link.
+		const cloudCI = message("CI failed on o/r#6974.", { id: "2", pullRequestEvent: { kind: "ciFailing", pr: { number: 6974, repository: "o/r" }, checks: [{ name: "lint" }] } });
+		const summary = pullRequestFeedbackSummary([message(reviewComment, { id: "1" }), cloudCI]);
+		expect(summary!.pr).toEqual({ number: 6974, title: "feat: link this computer", url: URL, repository: "o/r" });
+		expect(summary!.checks.map((check) => check.name)).toEqual(["lint"]);
+	});
+
+	it("lists the newest CI report's checks once each", () => {
+		const older = ciFailing.replace("Failed: lint (failed)", "Failed: typecheck (failed)");
+		const twice = ciFailing.replace("Failed: lint (failed)\n", "Failed: lint (failed)\n\nFailed: lint (failed)\n");
+		const summary = pullRequestFeedbackSummary([message(older, { id: "1" }), message(reviewComment, { id: "2" }), message(twice, { id: "3", createdAt: "2026-10-20T12:40:00Z" })]);
+		expect(summary!.checks.map((check) => check.name)).toEqual(["renderer-smoke", "lint"]);
+		expect(summary!.comments).toHaveLength(1);
+		expect(summary!.at).toBe("2026-10-20T12:40:00Z");
 	});
 });

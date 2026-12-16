@@ -4,9 +4,14 @@ package browser
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -20,8 +25,17 @@ var actions = map[string]struct{}{
 	"uncheck": {}, "get": {}, "wait": {}, "screenshot": {}, "network-start": {},
 	"network-status": {}, "network-list": {}, "network-stop": {}, "network-clear": {},
 	"console": {}, "errors": {}, "frame": {}, "dialog": {},
-	"devtools-open": {}, "devtools-close": {}, "target": {},
+	"devtools-open": {}, "devtools-close": {}, "target": {}, "profile": {},
+	"fill-secret": {}, "login": {}, "app-highlight": {},
 }
+
+// AppHighlightTargets are the parts of the desktop app `ao app highlight` can
+// outline. Named, not CSS selectors, so a redesign cannot break an agent's
+// prompt; each is a data-ao-target attribute in the renderer.
+var AppHighlightTargets = []string{"add-project", "new-session", "new-chat", "board", "settings-agents", "mobile-pair", "cloud-sign-in"}
+
+// AppHighlightNoteMax caps the note shown beside the outline, in characters.
+const AppHighlightNoteMax = 80
 
 type sessionReader interface {
 	Get(ctx context.Context, id domain.SessionID) (domain.Session, error)
@@ -30,6 +44,12 @@ type sessionReader interface {
 type runtime interface {
 	Status() browserruntime.Status
 	Execute(ctx context.Context, sessionID domain.SessionID, action string, args map[string]interface{}) (browserruntime.Result, error)
+}
+
+// Lender is the runtime a lending Mac serves while its browser row is on.
+type Lender interface {
+	runtime
+	Serving(kind string) (mac string, on bool)
 }
 
 // Service validates worker ownership and lifecycle state before dispatching to
@@ -43,6 +63,17 @@ type Service struct {
 	chrome  runtime
 	targets *TargetStore
 	log     *slog.Logger
+
+	approvals       approvalGate
+	approvalTimeout time.Duration
+	// describeTimeout caps how long a runtime may take to describe a target,
+	// so a stuck read (a hidden tab's capture) never delays the prompt.
+	describeTimeout time.Duration
+	remote          RemoteBrowser
+	lender          Lender
+	// approvalsErr is why the gate could not load. While set, actions that
+	// may need approval are refused rather than run unasked.
+	approvalsErr error
 }
 
 // New creates a browser service.
@@ -61,13 +92,31 @@ func (s *Service) UseChrome(chrome runtime, targets *TargetStore, log *slog.Logg
 	s.log = log
 }
 
+// UseLender runs this computer's browser steps on a lending Mac while its
+// browser row is on.
+func (s *Service) UseLender(l Lender) {
+	s.lender = l
+}
+
+func (s *Service) lent() (string, bool) {
+	if s.lender == nil {
+		return "", false
+	}
+	return s.lender.Serving("browser")
+}
+
 // Status returns transport state after validating the session owner.
 func (s *Service) Status(ctx context.Context, sessionID domain.SessionID, capability string) (browserruntime.Status, error) {
 	if err := s.authorize(ctx, sessionID, capability); err != nil {
 		return browserruntime.Status{}, err
 	}
 	target := s.targetFor(sessionID)
-	status := s.runtimeFor(target).Status()
+	var status browserruntime.Status
+	if _, on := s.lent(); on {
+		status = s.lender.Status()
+	} else {
+		status = s.runtimeFor(target).Status()
+	}
 	status.Target = target
 	return status, nil
 }
@@ -95,7 +144,8 @@ func (s *Service) Execute(
 	args map[string]interface{},
 ) (browserruntime.Result, string, error) {
 	action = strings.ToLower(strings.TrimSpace(action))
-	if err := s.authorize(ctx, sessionID, capability); err != nil {
+	session, err := s.authorizedSession(ctx, sessionID, capability)
+	if err != nil {
 		return browserruntime.Result{}, action, err
 	}
 	if _, ok := actions[action]; !ok {
@@ -109,14 +159,70 @@ func (s *Service) Execute(
 		result, err := s.target(sessionID, args)
 		return result, action, err
 	}
+	if action == "app-highlight" {
+		if session.RequestedOutput != domain.RequestedOutputOnboarding {
+			return browserruntime.Result{}, action, apierr.Forbidden("APP_HIGHLIGHT_FORBIDDEN", "Only onboarding chat sessions can highlight the desktop app")
+		}
+		// Outlines part of the desktop app itself, never a page: always the
+		// desktop runtime, whichever browser the session drives, and nothing
+		// to approve since it only draws.
+		if err := validateAppHighlight(args); err != nil {
+			return browserruntime.Result{}, action, err
+		}
+		result, err := s.runtime.Execute(ctx, sessionID, action, args)
+		return result, action, err
+	}
+	if mac, on := s.lent(); on {
+		if _, ok := credentialActions[action]; ok {
+			return browserruntime.Result{}, action, browserruntime.CommandError{Code: "LEND_ACTION_REFUSED", Message: action + " can't run while " + mac + " lends its browser."}
+		}
+		result, err := s.lender.Execute(ctx, sessionID, action, args)
+		return result, action, err
+	}
 	target := s.targetFor(sessionID)
+	if action == "profile" && target == TargetChrome {
+		// Chrome mode drives the user's own Chrome, signed in as they are.
+		return browserruntime.Result{Value: map[string]interface{}{
+			"profileId": nil, "profileName": "your Chrome", "persistent": true,
+		}}, action, nil
+	}
+	if _, ok := credentialActions[action]; ok && target == TargetChrome {
+		return browserruntime.Result{}, action, apierr.Invalid(
+			"BROWSER_VAULT_CHROME_UNSUPPORTED",
+			"Saved credentials fill only in the Orchestrator Browser panel for now",
+			nil,
+		)
+	}
 	if target == TargetChrome {
 		// Chrome mode acts with the user's real identity; keep an audit line
 		// per command (never arguments, which can hold typed text).
 		s.log.Info("browser chrome command", "session", sessionID, "action", action)
 	}
-	result, err := s.runtimeFor(target).Execute(ctx, sessionID, action, args)
+	rt := s.runtimeFor(target)
+	// Consequential actions (pay, send, post, delete...) wait for the user.
+	args, err = s.preflight(ctx, sessionID, rt, action, args)
+	if err != nil {
+		return browserruntime.Result{}, action, err
+	}
+	if _, ok := credentialActions[action]; ok {
+		stamped, final, err := s.credentialPreflight(ctx, session, rt, action, args)
+		if err != nil || final != nil {
+			if final == nil {
+				final = &browserruntime.Result{}
+			}
+			return *final, action, err
+		}
+		args = stamped
+	}
+	result, err := rt.Execute(ctx, sessionID, action, args)
 	return result, action, err
+}
+
+// ApprovalsUnavailable records that the approval gate could not load. Until a
+// gate is installed, consequential actions fail with
+// BROWSER_APPROVAL_UNAVAILABLE instead of running unasked.
+func (s *Service) ApprovalsUnavailable(err error) {
+	s.approvalsErr = err
 }
 
 // target reads or changes which browser the session's commands go to.
@@ -151,41 +257,80 @@ type sessionDestroyer interface {
 	DestroySession(ctx context.Context, sessionID domain.SessionID) error
 }
 
+type forceSessionDestroyer interface {
+	ForceDestroySession(ctx context.Context, sessionID domain.SessionID) error
+}
+
 // Lifecycle tears down a session's browser state in every runtime and forgets
 // its target. It implements the session manager's browser lifecycle hook.
 type Lifecycle struct {
 	Panel   sessionDestroyer
 	Chrome  sessionDestroyer
+	Lender  sessionDestroyer
 	Targets *TargetStore
 }
 
-// DestroySession releases the session in both runtimes.
+// DestroySession releases the session in every runtime that may hold it.
 func (l Lifecycle) DestroySession(ctx context.Context, sessionID domain.SessionID) error {
-	var errs []error
-	if l.Panel != nil {
-		errs = append(errs, l.Panel.DestroySession(ctx, sessionID))
-	}
-	if l.Chrome != nil {
-		errs = append(errs, l.Chrome.DestroySession(ctx, sessionID))
+	return l.destroy(ctx, sessionID, false)
+}
+
+// ForceDestroySession tears down the session in every runtime without retaining visible panel views.
+func (l Lifecycle) ForceDestroySession(ctx context.Context, sessionID domain.SessionID) error {
+	return l.destroy(ctx, sessionID, true)
+}
+
+func (l Lifecycle) destroy(ctx context.Context, sessionID domain.SessionID, force bool) error {
+	errs := make([]error, 0, 4)
+	for _, destroyer := range []sessionDestroyer{l.Panel, l.Chrome, l.Lender} {
+		if destroyer == nil {
+			continue
+		}
+		if force {
+			if forced, ok := destroyer.(forceSessionDestroyer); ok {
+				errs = append(errs, forced.ForceDestroySession(ctx, sessionID))
+				continue
+			}
+		}
+		errs = append(errs, destroyer.DestroySession(ctx, sessionID))
 	}
 	errs = append(errs, l.Targets.Delete(sessionID))
 	return errors.Join(errs...)
 }
 
 func (s *Service) authorize(ctx context.Context, sessionID domain.SessionID, capability string) error {
+	_, err := s.authorizedSession(ctx, sessionID, capability)
+	return err
+}
+
+func (s *Service) authorizedSession(ctx context.Context, sessionID domain.SessionID, capability string) (domain.Session, error) {
 	session, err := s.sessions.Get(ctx, sessionID)
 	if err != nil {
-		return err
+		return domain.Session{}, err
 	}
 	if session.IsTerminated {
-		return apierr.Conflict("SESSION_TERMINATED", "Session is terminated", nil)
+		return domain.Session{}, apierr.Conflict("SESSION_TERMINATED", "Session is terminated", nil)
 	}
 	if s.authority == nil || !s.authority.Valid(
 		sessionID,
 		strings.TrimSpace(capability),
 		session.Metadata.BrowserCapabilityVerifier,
 	) {
-		return apierr.Forbidden("BROWSER_CAPABILITY_INVALID", "Browser capability is invalid")
+		return domain.Session{}, apierr.Forbidden("BROWSER_CAPABILITY_INVALID", "Browser capability is invalid")
+	}
+	return session, nil
+}
+
+func validateAppHighlight(args map[string]interface{}) error {
+	target, _ := args["target"].(string)
+	if !slices.Contains(AppHighlightTargets, target) {
+		return apierr.Invalid("INVALID_ARGUMENT", "target must be one of: "+strings.Join(AppHighlightTargets, ", "), nil)
+	}
+	if note, ok := args["note"]; ok {
+		text, isString := note.(string)
+		if !isString || utf8.RuneCountInString(text) > AppHighlightNoteMax {
+			return apierr.Invalid("INVALID_ARGUMENT", fmt.Sprintf("note must be text of at most %d characters", AppHighlightNoteMax), nil)
+		}
 	}
 	return nil
 }

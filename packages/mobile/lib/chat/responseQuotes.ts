@@ -17,7 +17,6 @@ export function responseReplyText(text: string, quotes: readonly ResponseQuote[]
 }
 
 export function responseExcerpts(quotes: readonly ResponseQuote[]): ChatExcerpt[] {
-	if (quotes.length > 8) throw new Error("Attach at most 8 selections to one message.");
 	return quotes.map((quote) => {
 		if (!isChatExcerpt({ ...quote.source, text: quote.text })) throw new Error("Reselect this older quote before sending so its source can be verified.");
 		return { ...quote.source!, text: quote.text };

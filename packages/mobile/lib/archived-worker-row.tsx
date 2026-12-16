@@ -1,6 +1,7 @@
 import { memo, useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { DashboardSession } from "./api";
+import { canRestore } from "./sessionStatus";
 import { AgentLogo } from "./AgentLogo";
 import { AppSymbol } from "./AppSymbol";
 import { sessionMachineIdentity } from "./hostedRows";
@@ -81,8 +82,18 @@ export const ArchivedWorkerRow = memo(function ArchivedWorkerRow({
 				</Text>
 				{details || machine ? (
 					<View style={styles.metadata}>
-						{details ? (
-							<Text style={[styles.details, prs?.tone && { color: toneColor(t, prs.tone) }]} numberOfLines={1}>
+						{prs ? (
+							// One Text of nested spans, each lifecycle group in its own
+							// color, so the line still truncates with a single ellipsis.
+							<Text style={styles.details} numberOfLines={1}>
+								{prs.segments.map((segment, index) => (
+									<Text key={index} style={segment.tone ? { color: toneColor(t, segment.tone) } : undefined}>
+										{segment.text}
+									</Text>
+								))}
+							</Text>
+						) : details ? (
+							<Text style={styles.details} numberOfLines={1}>
 								{details}
 							</Text>
 						) : <View style={styles.metadataSpacer} />}
@@ -91,7 +102,7 @@ export const ArchivedWorkerRow = memo(function ArchivedWorkerRow({
 				) : null}
 				{restoreError ? <Text accessibilityRole="alert" style={styles.restoreError}>{restoreError}</Text> : null}
 			</View>
-			<Pressable
+			{canRestore(session) ? <Pressable
 				accessibilityRole="button"
 				accessibilityLabel={`Restore ${row.title}`}
 				accessibilityHint={offline ? "Unavailable while this machine is offline." : undefined}
@@ -104,7 +115,7 @@ export const ArchivedWorkerRow = memo(function ArchivedWorkerRow({
 				{restoring
 					? <Spinner size={iconSize.lg} color={t.textPrimary} />
 					: <AppSymbol name={workerActionSymbol("restore")} size={iconSize.lg} color={t.textSecondary} />}
-			</Pressable>
+			</Pressable> : null}
 		</View>
 	);
 });

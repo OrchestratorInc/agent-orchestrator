@@ -169,7 +169,7 @@ export function GitHubLoginActions({ login }: { login: GitHubLogin }) {
 					disabled={login.checkPending}
 					onClick={() => void login.checkAgain()}
 				>
-					<RefreshCw className={cn("size-icon-md", login.checkPending && "animate-spin")} aria-hidden="true" />
+					<RefreshCw className={cn("size-icon-sm", login.checkPending && "animate-spin")} aria-hidden="true" />
 				</Button>
 			)}
 			<Button
@@ -204,12 +204,12 @@ export function GitHubLoginTerminal({ login }: { login: GitHubLogin }) {
 					<div className="flex min-h-9 items-center justify-between gap-3 border-b border-[var(--color-border-import-modal)] bg-[var(--color-bg-import-modal)] px-3 py-1.5">
 						<div className="min-w-0">
 							<p className="truncate text-xs font-medium text-[var(--color-text-import-title)]">{terminal.title}</p>
-							<p className="truncate text-[11px] text-[var(--color-text-import-muted)]">
+							<p className="truncate text-caption text-[var(--color-text-import-muted)]">
 								{t(login.loginEnded ? "startup.githubLoginStopped" : "startup.githubLoginRunning")}
 							</p>
 						</div>
 						<Button type="button" size="icon-sm" variant="quiet" aria-label={t("common.close")} className="!size-7 shrink-0" onClick={login.close}>
-							<X className="size-4" aria-hidden="true" />
+							<X className="size-icon-md" aria-hidden="true" />
 						</Button>
 					</div>
 					<div className="h-[240px] min-h-0">

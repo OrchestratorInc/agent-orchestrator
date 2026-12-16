@@ -16,9 +16,9 @@ package chat
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -26,6 +26,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
@@ -77,6 +79,7 @@ type Store interface {
 	AppendReviewUserMessage(ctx context.Context, conversationID string, session domain.SessionID, reviewID, generation string, msg domain.ConversationMessage, turnID string, now time.Time) (bool, error)
 	ConversationMessageByClientID(ctx context.Context, conversationID, clientMessageID string) (domain.ConversationMessage, bool, error)
 	ConversationMessages(ctx context.Context, conversationID string) ([]domain.ConversationMessage, error)
+	ConversationActivities(ctx context.Context, conversationID string) ([]domain.ConversationActivity, error)
 	AppendRetryUserMessage(ctx context.Context, conversationID string, session domain.SessionID, generation string, msg domain.ConversationMessage, turnID, retryOfTurnID string, now time.Time) (bool, error)
 	AppendReviewRetryUserMessage(ctx context.Context, conversationID string, session domain.SessionID, reviewID, generation string, msg domain.ConversationMessage, turnID, retryOfTurnID string, now time.Time) (bool, error)
 	MarkTurnDispatching(ctx context.Context, turnID string) error
@@ -88,6 +91,7 @@ type Store interface {
 	SettleOrphanedTurns(ctx context.Context, session domain.SessionID, now time.Time) error
 	SettleUnboundRunningTurn(ctx context.Context, conversationID string, session domain.SessionID, turnID string, now time.Time) error
 	CleanupOwnedControllerWork(ctx context.Context, session domain.SessionID, conversationID, generation string, now time.Time) (bool, error)
+	CleanupOwnedControllerWorkForQuit(ctx context.Context, session domain.SessionID, conversationID, generation string, now time.Time) (bool, error)
 	CleanupOwnedReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time) (bool, error)
 	ListVisibleRunningTurnProviderIDs(ctx context.Context, conversationID string) ([]string, error)
 
@@ -100,6 +104,7 @@ type Store interface {
 	RecordRateLimits(ctx context.Context, conversationID string, limits domain.ConversationRateLimits) error
 
 	NextQueuedTurn(ctx context.Context, conversationID string) (domain.QueuedTurn, error)
+	ClearQueuedTurnProviderSwitch(ctx context.Context, conversationID, turnID string) error
 	ListQueuedBatch(ctx context.Context, conversationID string, limit int) ([]domain.QueuedTurn, error)
 	ClaimQueuedBatch(ctx context.Context, conversationID string, dispatch bool, limit int, now time.Time) ([]domain.QueuedTurn, error)
 	MarkQueuedBatchStarted(ctx context.Context, conversationID string, turnIDs []string, now time.Time) error
@@ -122,6 +127,7 @@ type Store interface {
 	CompleteEditDelivery(ctx context.Context, conversationID, clientMessageID, sourceBranchID, activeBranchID string, turn domain.ConversationTurn, now time.Time) error
 	RejectEditDelivery(ctx context.Context, conversationID, clientMessageID string, kind domain.ConversationEditRejectionKind, message string, now time.Time) error
 	CancelQueuedTurns(ctx context.Context, conversationID string, cutoff, now time.Time) error
+	DropQueuedTurns(ctx context.Context, conversationID string, cutoff, now time.Time) (int64, error)
 	CancelAllQueuedTurns(ctx context.Context, conversationID string, now time.Time) (int, error)
 	CancelQueuedTurnByID(ctx context.Context, conversationID, turnID string, now time.Time) error
 	QueuedTurnMessage(ctx context.Context, conversationID, turnID string) (domain.ConversationMessage, error)
@@ -162,6 +168,7 @@ type Store interface {
 	ReconcileConversationAuthentication(ctx context.Context, conversationID, generation, providerTurnID string, now time.Time) (*domain.ConversationAccount, error)
 	RecordThreadState(ctx context.Context, conversationID string, state domain.ConversationThreadState) error
 	RecordMCPServers(ctx context.Context, conversationID string, servers []domain.ConversationMCPServer) error
+	NoteConfigOptionsChanged(ctx context.Context, conversationID string, now time.Time) error
 
 	UpsertActivity(ctx context.Context, conversationID, providerTurnID string, activity domain.ConversationActivity, now time.Time) error
 	ReconcileSpanningPlans(ctx context.Context, conversationID string, now time.Time) error
@@ -222,7 +229,11 @@ type Controller struct {
 	// workspacePath is the worktree whose files are snapshotted before each turn
 	// and restored by a rollback.
 	workspacePath string
-	started       time.Time
+	// dataDir holds the session's shared skills; a review's controller has none.
+	dataDir string
+	// skillSharing reports the skill sharing setting; nil is off.
+	skillSharing func(context.Context) bool
+	started      time.Time
 
 	conv                   ports.ChatConversation
 	backgroundMu           sync.Mutex
@@ -232,16 +243,31 @@ type Controller struct {
 	backgroundSampledAt    time.Time
 	backgroundPartial      bool
 	backgroundErr          error
-	store                  Store
-	continuationReader     SnapshotReader
-	activity               ActivityRecorder
-	log                    *slog.Logger
-	newID                  IDFactory
-	now                    Clock
-	onAccountChanged       func(domain.SessionID, string, domain.AgentHarness)
-	recheckAccount         func(domain.SessionID, domain.AgentHarness)
-	prChanged              func(domain.SessionID)
+	backgroundCommands     map[string]backgroundCommand
+	backgroundCommandOrder []string
+	// backgroundRuns hands out run tokens: never reused, so a log read for an
+	// evicted entry can't land in a later entry for the same task ID.
+	backgroundRuns     uint64
+	store              Store
+	continuationReader SnapshotReader
+	activity           ActivityRecorder
+	log                *slog.Logger
+	newID              IDFactory
+	now                Clock
+	onAccountChanged   func(domain.SessionID, string, domain.AgentHarness)
+	recheckAccount     func(domain.SessionID, domain.AgentHarness)
+	prChanged          func(domain.SessionID)
+	prCreated          func(domain.SessionID, []string)
+	// turnsDispatched is Options.TurnsDispatched; set after construction.
+	turnsDispatched        func(domain.SessionID, []string)
+	telemetry              *chatTelemetry
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
+	// queuedSwitch asks for the switch the message at the head of the queue waits
+	// for. It returns at once; the switch drains the queue again when it is done.
+	queuedSwitch             func(domain.SessionID)
+	onUsageLimitResetMissing func(context.Context, string, string)
+	bgCtx                    context.Context
+	bgWG                     sync.WaitGroup
 
 	// sendMu serializes command dispatch so only one operation mutates the
 	// provider conversation at a time.
@@ -256,6 +282,10 @@ type Controller struct {
 	configMu sync.Mutex
 
 	mu sync.Mutex
+	// nativeSuggestions: the provider writes its own next-message suggestion
+	// after each turn. nativeSuggestion is the one for the latest settled turn.
+	nativeSuggestions bool
+	nativeSuggestion  string
 	// suppressStoppedActivity marks a deliberate branch-controller retirement.
 	// The replacement generation owns lifecycle state; publishing an exited fact
 	// from the source would make that replacement unable to report active work.
@@ -295,6 +325,10 @@ type Controller struct {
 	// artifactDir is the session's artifact directory, empty for a review or a
 	// session without one. Set once, before the controller is published.
 	artifactDir string
+	// workspaceDir is the session worktree, empty for a review. A turn-diff
+	// path outside it and artifactDir is marked so clients do not offer it as
+	// a workspace file. Set once, before the controller is published.
+	workspaceDir string
 	// artifactBaseline is the artifact directory as the turn in flight started,
 	// compared when it ends to record which artifacts it created or edited. Nil
 	// when no turn is being watched.
@@ -308,20 +342,31 @@ type Controller struct {
 	// queue that interrupt cancels. Zero means nothing is being cancelled.
 	cancelQueuedAt time.Time
 	// handoff closes source-controller intake while ownership is being changed.
-	// Interface drain keeps dispatching accepted rows; interface interrupt and an
-	// idle branch mutation stop dispatch entirely. The target controller is not
-	// started until this controller reports quiescent and is closed.
+	// Interface drain keeps dispatching accepted rows, except a held queue during
+	// an account move; interface interrupt and an idle branch mutation stop
+	// dispatch entirely. The target controller is not started until this
+	// controller reports quiescent and is closed.
 	handoff controllerHandoff
 	// handoffInterrupted is the provider turn an interrupt-policy handoff
 	// stopped, so the move can say on that exact turn why it ended.
 	handoffInterrupted string
 	branchHandoffDone  chan struct{}
+	// keepQueuedThroughHandoff is set when an idle provider switch found queued
+	// messages waiting on a failed turn's queue hold. They go on with the chat, so
+	// this controller's end must not settle them as work it left behind. Edits and
+	// branch activation never set it: they refuse a chat with queued messages.
+	keepQueuedThroughHandoff bool
+	// queuedSwitchAsked is set when the last drain asked for the switch the head of
+	// the queue waits for. A child turn that ends later asks again.
+	queuedSwitchAsked bool
 	// preserveProviderOnStop is set before deliberate daemon detach. It prevents
 	// the closing controller from projecting a false provider exit or failing work
 	// that the detached host continues to run.
 	preserveProviderOnStop bool
 	transportInterrupted   bool
 	explicitClose          bool
+	quitStop               bool
+	failedWorkOnStop       bool
 
 	// account, threadState and mcpServers are merged here before being written,
 	// because the provider reports each of them in pieces: account/updated carries
@@ -337,12 +382,18 @@ type Controller struct {
 	// turnlessPlanItemID keys the plan row of the agent's current run of work
 	// outside any turn; see planItemID. Cleared when an event names a turn.
 	turnlessPlanItemID string
+	// planWorked holds, per plan row, the steps of a list that spans turns that the
+	// row's turn or run has seen unfinished; see ConversationPlanStep.Worked. Only
+	// the latest few rows are kept: a turn's plan stops changing once it ends.
+	planWorked     map[string]map[string]bool
+	planWorkedKeys []string
 	// mcpServers is keyed by name; mcpServerOrder preserves first-seen order so the
 	// list a client renders does not reshuffle on every turn.
 	mcpServers            map[string]domain.ConversationMCPServer
 	mcpServerOrder        []string
 	mcpServerRevision     uint64
 	mcpServerSeenRevision map[string]uint64
+	mcpSignIns            map[string]string
 	// mcpPersistMu orders durable MCP replacements with individual notification
 	// writes. Reload runs outside the event pump, so c.mu alone cannot prevent an
 	// older notification write from landing after an authoritative replacement.
@@ -372,6 +423,9 @@ func (c *Controller) beginOperation() func() {
 // ErrNoActiveTurn reports an interrupt with nothing to cancel.
 var ErrNoActiveTurn = errors.New("no active turn")
 
+// ErrTurnAlreadyStopped reports a Stop for a turn an earlier Stop ended.
+var ErrTurnAlreadyStopped = errors.New("turn already stopped")
+
 // ErrControllerHandoff reports a send attempted after a controller handoff has
 // closed source intake. The client should retain the draft and retry after the
 // session_updated event announces the target mode.
@@ -381,9 +435,8 @@ var ErrControllerHandoff = errors.New("chat controller is switching interfaces")
 var ErrForcedHandoffStoppedSource = errors.New("the forced handoff stopped the source")
 
 // ErrTurnNotRetryable reports a turn that cannot be retried: it is not part of
-// this conversation, not failed, was rolled back, or carries no durable prompt
-// the user authored. A retry is only ever offered for an eligible failed human
-// turn.
+// this conversation, not failed, was rolled back, or carries no durable human or
+// event prompt to send again.
 var ErrTurnNotRetryable = errors.New("turn is not retryable")
 
 // ErrRetryStaleBranch reports a durable failed turn that is no longer visible
@@ -424,7 +477,9 @@ func newController(
 	onAccountChanged func(domain.SessionID, string, domain.AgentHarness),
 	recheckAccount func(domain.SessionID, domain.AgentHarness),
 	prChanged func(domain.SessionID),
+	prCreated func(domain.SessionID, []string),
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation),
+	queuedSwitch func(domain.SessionID),
 	reader SnapshotReader,
 ) *Controller {
 	c := &Controller{
@@ -444,7 +499,9 @@ func newController(
 		onAccountChanged:       onAccountChanged,
 		recheckAccount:         recheckAccount,
 		prChanged:              prChanged,
+		prCreated:              prCreated,
 		onCodexCapacityChanged: onCodexCapacityChanged,
+		queuedSwitch:           queuedSwitch,
 		state:                  ports.ChatControllerReady,
 		settings:               conversation.Settings,
 		mcpServers:             map[string]domain.ConversationMCPServer{},
@@ -930,7 +987,7 @@ func (c *Controller) readNativeHistory(
 	checkpoint nativeHistoryCheckpoint,
 ) ([]ports.ChatEvent, error) {
 	if required && len(checkpoint.hardMismatches) > 0 {
-		return nil, fmt.Errorf("native conversation history cannot satisfy durable checkpoint: %w",
+		return nil, errors.Errorf("native conversation history cannot satisfy durable checkpoint: %w",
 			&ports.ChatHistoryUnsettledError{
 				Dimensions: append([]ports.ChatHistoryMismatchDimension(nil), checkpoint.hardMismatches...),
 			})
@@ -938,7 +995,7 @@ func (c *Controller) readNativeHistory(
 	reader, ok := c.conv.(ports.ChatHistoryReader)
 	if !ok {
 		if required {
-			return nil, fmt.Errorf("%w: provider does not implement typed history replay",
+			return nil, errors.Errorf("%w: provider does not implement typed history replay",
 				ports.ErrChatHistoryUnavailable)
 		}
 		return nil, nil
@@ -968,26 +1025,26 @@ func (c *Controller) readNativeHistory(
 			// the settle budget was still live. Another identical load cannot
 			// settle anything, and this must not read as the settle wait's own
 			// deadline even though the bounded attempt carries a context error.
-			return nil, fmt.Errorf("read native conversation history: %w", err)
+			return nil, errors.Errorf("read native conversation history: %w", err)
 		}
 		if sawUnsettled && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-			return nil, fmt.Errorf("wait for settled native conversation history: %w: %w",
+			return nil, errors.Errorf("wait for settled native conversation history: %w: %w",
 				lastUnsettled, err)
 		}
 		if !errors.Is(err, ports.ErrChatHistoryUnsettled) {
-			return nil, fmt.Errorf("read native conversation history: %w", err)
+			return nil, errors.Errorf("read native conversation history: %w", err)
 		}
 		sawUnsettled = true
 		lastUnsettled = err
 		if !refreshable {
-			return nil, fmt.Errorf("native conversation history snapshot is incomplete and cannot be refreshed: %w", err)
+			return nil, errors.Errorf("native conversation history snapshot is incomplete and cannot be refreshed: %w", err)
 		}
 
 		timer := time.NewTimer(nativeHistorySettleDelay(refresh))
 		select {
 		case <-historyCtx.Done():
 			timer.Stop()
-			return nil, fmt.Errorf("wait for settled native conversation history: %w: %w",
+			return nil, errors.Errorf("wait for settled native conversation history: %w: %w",
 				lastUnsettled, historyCtx.Err())
 		case <-timer.C:
 		}
@@ -995,7 +1052,7 @@ func (c *Controller) readNativeHistory(
 	}
 	for _, event := range events {
 		if event.ProviderEventID == "" {
-			return nil, fmt.Errorf("native history event %s has no stable identity", event.Kind)
+			return nil, errors.Errorf("native history event %s has no stable identity", event.Kind)
 		}
 	}
 	return events, nil
@@ -1016,7 +1073,7 @@ func refreshNativeHistoryAttempt(
 	events, err := refresher.RefreshHistory(attemptCtx)
 	if err != nil && parent.Err() == nil &&
 		errors.Is(context.Cause(attemptCtx), errNativeHistoryLoadAttemptTimeout) {
-		return nil, fmt.Errorf("%w: %w after %v: %w",
+		return nil, errors.Errorf("%w: %w after %v: %w",
 			ports.ErrChatHistoryLoadFailed, errNativeHistoryLoadAttemptTimeout,
 			nativeHistoryLoadAttemptLimit, err)
 	}
@@ -1044,13 +1101,19 @@ func nativeHistorySettleDelay(refresh int) time.Duration {
 // Re-running it is safe because history events carry stable identities and
 // ProjectProviderEvent deduplicates archive+projection together.
 func (c *Controller) projectNativeHistory(ctx context.Context, events []ports.ChatEvent) error {
+	ctx = context.WithValue(ctx, nativeHistoryImportKey{}, true)
 	for _, event := range events {
 		if _, _, err := c.projectEvent(ctx, event); err != nil {
-			return fmt.Errorf("import native history event %s: %w", event.Kind, err)
+			return errors.Errorf("import native history event %s: %w", event.Kind, err)
 		}
 	}
 	return nil
 }
+
+// nativeHistoryImportKey marks the context of a provider's replay of earlier
+// history. Its commands ran before this import, perhaps in another session, so
+// they must not act as though the agent had just run them.
+type nativeHistoryImportKey struct{}
 
 // nativeHistoryTurn is the durable identity AO already assigned to one native
 // turn. ProviderTurnID is the value every replay event must use before it reaches
@@ -1066,6 +1129,20 @@ type nativeHistoryTurn struct {
 	activities     map[string]int
 	// steers counts the user-message fingerprints of inputs steered into this turn.
 	steers map[string]int
+	// assistantText holds the turn's assistant messages, in order.
+	assistantText []string
+}
+
+// nativeHistoryReplyText is a turn's whole reply without whitespace, so it
+// compares the same however the reply was divided into messages.
+func nativeHistoryReplyText(parts []string) string {
+	var text strings.Builder
+	for _, part := range parts {
+		for _, field := range strings.Fields(part) {
+			text.WriteString(field)
+		}
+	}
+	return text.String()
 }
 
 func nativeHistoryMessageFingerprint(role domain.MessageRole, text string) string {
@@ -1133,7 +1210,8 @@ func nativeHistoryMessageText(message domain.ConversationMessage) string {
 	}
 	internal := make([]ports.ChatContent, 0, len(content))
 	for _, block := range content {
-		if block.Type == "file_reference" || block.Type == "excerpt" || (message.Continuation && block.Internal && block.Type == "text") {
+		if block.Type == "file_reference" || block.Type == "excerpt" || (message.Continuation && block.Internal && block.Type == "text") ||
+			(block.Internal && block.Type == "text" && strings.HasPrefix(block.Text, unansweredRequestNote)) {
 			internal = append(internal, block)
 		}
 	}
@@ -1205,6 +1283,9 @@ func indexNativeHistoryTurnsForHarness(
 			continue
 		}
 		candidate.messages[nativeHistoryFingerprintForHarness(harness, message.Role, nativeHistoryMessageText(message))]++
+		if message.Role == domain.MessageRoleAssistant {
+			candidate.assistantText = append(candidate.assistantText, message.Text)
+		}
 		rememberProviderItem(message.ProviderItemID, candidate)
 		if message.Role == domain.MessageRoleUser && candidate.text == "" {
 			candidate.text = nativeHistoryMessageText(message)
@@ -1475,6 +1556,21 @@ func reconcileNativeHistoryForHarness(
 		}
 		return match
 	}
+	// A steer taken mid-reply ends AO's live message where it arrived. The
+	// provider's own history keeps that reply whole, or divides it elsewhere, so
+	// no replayed message equals a recorded one. When the turn's whole replayed
+	// reply is the reply AO recorded in parts, all of it is already projected.
+	replayedReply := make(map[*nativeHistoryTurn][]string)
+	for _, event := range events {
+		if candidate := mapped[event.ProviderTurnID]; candidate != nil && event.Kind == ports.ChatEventMessageCompleted {
+			replayedReply[candidate] = append(replayedReply[candidate], event.Text)
+		}
+	}
+	sameReply := make(map[*nativeHistoryTurn]bool)
+	for candidate, parts := range replayedReply {
+		sameReply[candidate] = len(candidate.steers) > 0 && len(candidate.assistantText) > 1 &&
+			nativeHistoryReplyText(parts) == nativeHistoryReplyText(candidate.assistantText)
+	}
 	// A native provider may omit persisted item ids even though its live stream
 	// supplied them. Codex does this today: a live assistant message can be
 	// `msg_...`, while thread/read later calls the same item `item-2`. Stable turn
@@ -1504,6 +1600,9 @@ func reconcileNativeHistoryForHarness(
 		}
 		if fingerprint, ok := nativeHistoryEventFingerprintForHarness(harness, event); ok && candidate.messages[fingerprint] > 0 {
 			candidate.messages[fingerprint]--
+			matched = true
+		}
+		if event.Kind == ports.ChatEventMessageCompleted && sameReply[candidate] {
 			matched = true
 		}
 		if event.Kind == ports.ChatEventActivityCompleted {
@@ -1601,11 +1700,33 @@ func (c *Controller) readRateLimits() {
 // ProviderConversationID is the handle to persist for resume.
 func (c *Controller) ProviderConversationID() string { return c.conv.ProviderConversationID() }
 
+// providerConversationID is the live provider thread, or empty before one exists.
+func (c *Controller) providerConversationID() string {
+	if c.conv == nil {
+		return ""
+	}
+	return c.conv.ProviderConversationID()
+}
+
 // ConversationID is the durable conversation this controller writes to.
 func (c *Controller) ConversationID() string { return c.conversation.ID }
 
 // Generation fences events from a controller that has been replaced.
 func (c *Controller) Generation() string { return c.generation }
+
+// writesSuggestions reports whether the provider writes its own next-message suggestion.
+func (c *Controller) writesSuggestions() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.nativeSuggestions
+}
+
+// promptSuggestion is the provider's suggestion for the latest settled turn.
+func (c *Controller) promptSuggestion() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.nativeSuggestion
+}
 
 // State reports controller health.
 func (c *Controller) State() ports.ChatControllerState {
@@ -1634,15 +1755,18 @@ func (c *Controller) Capabilities() ports.ChatCapabilities {
 func (c *Controller) Send(ctx context.Context, msg ports.ChatUserMessage) (domain.ConversationTurn, error) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	return c.sendLocked(ctx, msg, true, nil, nil)
+	return c.sendLocked(ctx, msg, true, nil, nil, nil)
 }
 
+// followerClientIDs are the client message ids of the queued followers, which
+// the provider's acceptance reports along with msg's (see reportDispatched).
 func (c *Controller) sendLocked(
 	ctx context.Context,
 	msg ports.ChatUserMessage,
 	queueWhenBusy bool,
 	providerOverride *ports.ChatUserMessage,
 	followers []string,
+	followerClientIDs []string,
 ) (domain.ConversationTurn, error) {
 	if msg.ClientPayloadHash == "" {
 		var err error
@@ -1656,6 +1780,14 @@ func (c *Controller) sendLocked(
 	c.mu.Unlock()
 	if handoff {
 		return domain.ConversationTurn{}, ErrControllerHandoff
+	}
+	// A retry of a message AO already recorded gets its usual answer; anything
+	// new is refused here, before it is recorded, while the provider cannot
+	// take it. sendMu, held here, is what a rollback holds too.
+	if msg.ClientMessageID == "" || !messageAlreadyRecorded(ctx, c.store, c.conversation.ID, msg.ClientMessageID) {
+		if err := c.sendBlocked(ctx); err != nil {
+			return domain.ConversationTurn{}, err
+		}
 	}
 
 	// Bind retries to the client request before adding durable continuation context.
@@ -1674,8 +1806,16 @@ func (c *Controller) sendLocked(
 		} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
 			return domain.ConversationTurn{}, err
 		}
+		if !queuedAhead && !domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) {
+			if queuedAhead, err = c.queueHeld(ctx); err != nil {
+				return domain.ConversationTurn{}, err
+			}
+		}
 	}
-	shouldQueue := queueWhenBusy && (c.busy() || queuedAhead)
+	// A message sent to another agent waits in the queue even with nothing running:
+	// drain runs its switch first.
+	waitsForSwitch := queueWhenBusy && msg.QueuedProviderSwitch != "" && c.reviewID == ""
+	shouldQueue := queueWhenBusy && (c.busy() || queuedAhead || waitsForSwitch || msg.Parked)
 	markedSending := false
 	if !shouldQueue {
 		c.setSendingTurn(turnID)
@@ -1694,7 +1834,7 @@ func (c *Controller) sendLocked(
 	if len(msg.Content) > 0 {
 		encoded, err := json.Marshal(msg.Content)
 		if err != nil {
-			return domain.ConversationTurn{}, fmt.Errorf("encode chat delivery content: %w", err)
+			return domain.ConversationTurn{}, errors.Errorf("encode chat delivery content: %w", err)
 		}
 		deliveryContent = string(encoded)
 	}
@@ -1712,6 +1852,10 @@ func (c *Controller) sendLocked(
 		SpawnOpeningPrompt:  msg.SpawnOpeningPrompt,
 		Continuation:        msg.Continuation,
 		InteractionAt:       msg.InteractionAt,
+		ExpectedOwnerID:     msg.ExpectedOwnerID,
+	}
+	if waitsForSwitch {
+		record.ProviderSwitchJSON = msg.QueuedProviderSwitch
 	}
 
 	var created bool
@@ -1721,7 +1865,7 @@ func (c *Controller) sendLocked(
 		created, err = c.store.AppendReviewUserMessage(ctx, c.conversation.ID, c.sessionID, c.reviewID, c.generation, record, turnID, now)
 	}
 	if err != nil {
-		return domain.ConversationTurn{}, fmt.Errorf("record user message: %w", err)
+		return domain.ConversationTurn{}, errors.Errorf("record user message: %w", err)
 	}
 	if !created {
 		// Already delivered under this client message id. Returning the empty turn
@@ -1747,7 +1891,7 @@ func (c *Controller) sendLocked(
 			State:              domain.TurnStateQueued,
 			RequestedAt:        now,
 		}
-		if queuedAhead && !c.busy() {
+		if (queuedAhead || waitsForSwitch) && !c.busy() && !msg.Parked {
 			if err := c.drainLocked(ctx, true); err != nil {
 				return queuedTurn, err
 			}
@@ -1759,7 +1903,7 @@ func (c *Controller) sendLocked(
 	if providerOverride != nil {
 		providerMessage = *providerOverride
 	}
-	turn, err := c.dispatch(ctx, turnID, providerMessage, now, false, followers)
+	turn, err := c.dispatch(ctx, turnID, providerMessage, now, false, followers, append([]string{msg.ClientMessageID}, followerClientIDs...))
 	dispatched = err == nil
 	return turn, err
 }
@@ -1780,10 +1924,52 @@ func (c *Controller) sendLocked(
 func (c *Controller) RetryTurn(ctx context.Context, turnID string) (domain.ConversationTurn, error) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	return c.retryTurnLocked(ctx, turnID, false)
+	return c.retryTurnLocked(ctx, turnID, false, LimitResolvedRetried)
 }
 
-func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoResume bool) (domain.ConversationTurn, error) {
+// sendBlocked is why the provider cannot take a prompt now, such as a rollback
+// it has not settled, naming that rollback's turn; nil when it can.
+func (c *Controller) sendBlocked(ctx context.Context) error {
+	gate, ok := c.conv.(ports.ChatSendGate)
+	if !ok {
+		return nil
+	}
+	err := gate.SendBlocked()
+	if err != nil && c.finishRecordedRollback(ctx, err) {
+		err = gate.SendBlocked()
+	}
+	if err != nil {
+		return c.withPendingRollback(ctx, classify(err))
+	}
+	return nil
+}
+
+// finishRecordedRollback tells the provider again of a rollback AO already
+// recorded, which it still holds as unconfirmed because it was never told: the
+// daemon stopped between AO's write and the telling, or the provider could not
+// drop its record then. AO records a rollback only once the provider reported it
+// done, so a pending rollback whose turn AO holds as rolled back is settled and
+// needs no second revert. One whose turn AO still holds is left to block.
+func (c *Controller) finishRecordedRollback(ctx context.Context, err error) bool {
+	var pending *ports.ChatRollbackPending
+	if !errors.As(err, &pending) || !errors.Is(err, ports.ErrChatRollbackUnconfirmed) || errors.Is(err, ports.ErrChatRollbackDiverged) {
+		return false
+	}
+	recorder, ok := c.conv.(ports.ChatRollbackRecorder)
+	if !ok {
+		return false
+	}
+	turn, _, found := c.pendingRollbackTurn(ctx, pending.Target)
+	if !found || turn.RolledBackAt == nil {
+		return false
+	}
+	c.log.Info("chat rollback: finishing a rollback AO recorded but the provider was not told of",
+		"session", c.sessionID, "turn", turn.ID)
+	recorder.RollbackRecorded(context.WithoutCancel(ctx), pending.Target)
+	return true
+}
+
+func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoResume bool, resolution string) (domain.ConversationTurn, error) {
 	if c.handoffActive() {
 		return domain.ConversationTurn{}, ErrControllerHandoff
 	}
@@ -1793,24 +1979,29 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 		return domain.ConversationTurn{}, err
 	}
 	if source.ConversationID != c.conversation.ID {
-		return domain.ConversationTurn{}, fmt.Errorf("%w: %s", domain.ErrNoConversationTurn, turnID)
+		return domain.ConversationTurn{}, errors.Errorf("%w: %s", domain.ErrNoConversationTurn, turnID)
 	}
 	if source.State != domain.TurnStateFailed || source.RolledBackAt != nil {
-		return domain.ConversationTurn{}, fmt.Errorf("%w: %s", ErrTurnNotRetryable, turnID)
+		return domain.ConversationTurn{}, errors.Errorf("%w: %s", ErrTurnNotRetryable, turnID)
 	}
 
 	prompt, err := c.store.RetryPrompt(ctx, c.conversation.ID, turnID)
 	if errors.Is(err, domain.ErrNoConversationTurn) {
-		return domain.ConversationTurn{}, fmt.Errorf("%w: %s", ErrTurnNotRetryable, turnID)
+		return domain.ConversationTurn{}, errors.Errorf("%w: %s", ErrTurnNotRetryable, turnID)
 	}
 	if err != nil {
-		return domain.ConversationTurn{}, fmt.Errorf("read retry prompt %s: %w", turnID, err)
+		return domain.ConversationTurn{}, errors.Errorf("read retry prompt %s: %w", turnID, err)
 	}
 	if !prompt.ActiveLineage {
-		return domain.ConversationTurn{}, fmt.Errorf("%w: %s", ErrRetryStaleBranch, turnID)
+		return domain.ConversationTurn{}, errors.Errorf("%w: %s", ErrRetryStaleBranch, turnID)
 	}
-	if prompt.Origin != domain.MessageOriginHuman {
-		return domain.ConversationTurn{}, fmt.Errorf("%w: %s", ErrTurnNotRetryable, turnID)
+	// An event's prompt (a review comment, a CI failure, an orchestrator message)
+	// is sent again as it was, like a human one: a turn it started that failed on
+	// a timeout or a dropped connection is otherwise stuck with no way to finish.
+	// A limited one resumes through its continuation below instead.
+	limitedEvent := prompt.Origin == domain.MessageOriginAutomation && source.UsageLimit != nil
+	if prompt.Origin != domain.MessageOriginHuman && prompt.Origin != domain.MessageOriginAutomation {
+		return domain.ConversationTurn{}, errors.Errorf("%w: %s", ErrTurnNotRetryable, turnID)
 	}
 
 	// A dispatch the provider never acknowledged may still have been accepted:
@@ -1818,7 +2009,7 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 	// Re-dispatching such a prompt could run the work twice, which is the one
 	// outcome a retry must never have. Refuse until the caller confirms.
 	if source.ProviderTurnID == "" {
-		return domain.ConversationTurn{}, fmt.Errorf("%w: %s", ErrRetryDeliveryUncertain, turnID)
+		return domain.ConversationTurn{}, errors.Errorf("%w: %s", ErrRetryDeliveryUncertain, turnID)
 	}
 
 	// The replay check comes before the busy check on purpose: returning an
@@ -1836,7 +2027,18 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 	if c.busy() {
 		return domain.ConversationTurn{}, ErrTurnRunning
 	}
+	// A new attempt is refused before it is recorded while the provider cannot
+	// take it, so the retry stays available for once it can.
+	if err := c.sendBlocked(ctx); err != nil {
+		return domain.ConversationTurn{}, err
+	}
 
+	relayed := prompt.AuthoredByUser && cmp.Or(prompt.ProviderInputText, prompt.Text) == prompt.Text
+	if limitedEvent && !relayed {
+		if prompt, err = c.usageLimitEventContinuation(ctx, source); err != nil {
+			return domain.ConversationTurn{}, err
+		}
+	}
 	content, err := retryPromptContent(prompt.DeliveryContentJSON, c.Capabilities())
 	if err != nil {
 		return domain.ConversationTurn{}, err
@@ -1855,6 +2057,7 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 		ClientMessageID:     key,
 		DeliveryContentJSON: prompt.DeliveryContentJSON,
 		Continuation:        prompt.Continuation,
+		AuthoredByUser:      prompt.AuthoredByUser,
 	}
 	var created bool
 	if autoResume {
@@ -1869,7 +2072,7 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 		created, err = c.store.AppendReviewRetryUserMessage(ctx, c.conversation.ID, c.sessionID, c.reviewID, c.generation, retryMessage, newTurnID, turnID, now)
 	}
 	if err != nil {
-		return domain.ConversationTurn{}, fmt.Errorf("record retried message: %w", err)
+		return domain.ConversationTurn{}, errors.Errorf("record retried message: %w", err)
 	}
 	if !created {
 		// Lost a race with a concurrent identical click. Report the turn it
@@ -1881,14 +2084,18 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 		}
 		return domain.ConversationTurn{}, ErrTurnNotRetryable
 	}
-
-	return c.dispatch(ctx, newTurnID, ports.ChatUserMessage{
+	turn, err := c.dispatch(ctx, newTurnID, ports.ChatUserMessage{
 		Text:            prompt.Text,
 		Continuation:    prompt.Continuation,
 		Content:         content,
 		Origin:          prompt.Origin,
+		AuthoredByUser:  prompt.AuthoredByUser,
 		ClientMessageID: key,
-	}, now, false, nil)
+	}, now, false, nil, nil)
+	if err == nil {
+		c.reportLimitResolved(source, resolution)
+	}
+	return turn, err
 }
 
 // retryPromptContent reconstructs provider-neutral durable prompt blocks and
@@ -1900,51 +2107,51 @@ func retryPromptContent(raw string, capabilities ports.ChatCapabilities) ([]port
 	}
 	var content []ports.ChatContent
 	if err := json.Unmarshal([]byte(raw), &content); err != nil {
-		return nil, fmt.Errorf("%w: attachments are not valid JSON", ErrRetryContentInvalid)
+		return nil, errors.Errorf("%w: attachments are not valid JSON", ErrRetryContentInvalid)
 	}
 	if len(content) == 0 {
-		return nil, fmt.Errorf("%w: attachment data contains no content blocks", ErrRetryContentInvalid)
+		return nil, errors.Errorf("%w: attachment data contains no content blocks", ErrRetryContentInvalid)
 	}
 	for _, item := range content {
 		switch item.Type {
 		case "text":
 			if !item.Internal || strings.TrimSpace(item.Text) == "" {
-				return nil, fmt.Errorf("%w: text context must be Orchestrator-owned and nonempty", ErrRetryContentInvalid)
+				return nil, errors.Errorf("%w: text context must be Orchestrator-owned and nonempty", ErrRetryContentInvalid)
 			}
 		case "image":
 			if item.Data == "" || !strings.HasPrefix(strings.ToLower(item.MIMEType), "image/") {
-				return nil, fmt.Errorf("%w: image attachments require data and an image MIME type", ErrRetryContentInvalid)
+				return nil, errors.Errorf("%w: image attachments require data and an image MIME type", ErrRetryContentInvalid)
 			}
 			if !capabilities.Has(ports.ChatCapabilityImages) {
-				return nil, fmt.Errorf("%w: image attachments are unsupported", ErrRetryUnsupported)
+				return nil, errors.Errorf("%w: image attachments are unsupported", ErrRetryUnsupported)
 			}
 		case "file_reference":
 			if item.FileReference == nil {
-				return nil, fmt.Errorf("%w: missing file reference", ErrRetryContentInvalid)
+				return nil, errors.Errorf("%w: missing file reference", ErrRetryContentInvalid)
 			}
 			if err := ValidateFileReference(*item.FileReference); err != nil {
-				return nil, fmt.Errorf("%w: %w", ErrRetryContentInvalid, err)
+				return nil, errors.Errorf("%w: %w", ErrRetryContentInvalid, err)
 			}
 		case "excerpt":
 			if item.Excerpt == nil {
-				return nil, fmt.Errorf("%w: chat excerpts require verified context", ErrRetryContentInvalid)
+				return nil, errors.Errorf("%w: chat excerpts require verified context", ErrRetryContentInvalid)
 			}
 		case "resource":
 			if item.URI == "" {
-				return nil, fmt.Errorf("%w: embedded resources require a URI", ErrRetryContentInvalid)
+				return nil, errors.Errorf("%w: embedded resources require a URI", ErrRetryContentInvalid)
 			}
 			if !capabilities.Has(ports.ChatCapabilityEmbeddedContext) {
-				return nil, fmt.Errorf("%w: embedded resources are unsupported", ErrRetryUnsupported)
+				return nil, errors.Errorf("%w: embedded resources are unsupported", ErrRetryUnsupported)
 			}
 		case "resource_link":
 			if item.URI == "" || item.Name == "" {
-				return nil, fmt.Errorf("%w: resource links require a URI and name", ErrRetryContentInvalid)
+				return nil, errors.Errorf("%w: resource links require a URI and name", ErrRetryContentInvalid)
 			}
 			if !capabilities.Has(ports.ChatCapabilityResourceLinks) {
-				return nil, fmt.Errorf("%w: resource links are unsupported", ErrRetryUnsupported)
+				return nil, errors.Errorf("%w: resource links are unsupported", ErrRetryUnsupported)
 			}
 		default:
-			return nil, fmt.Errorf("%w: unsupported attachment type %q", ErrRetryContentInvalid, item.Type)
+			return nil, errors.Errorf("%w: unsupported attachment type %q", ErrRetryContentInvalid, item.Type)
 		}
 	}
 	return content, nil
@@ -1963,7 +2170,7 @@ func (c *Controller) Settings() domain.ConversationSettings {
 // restart would silently revert a choice the user watched take effect.
 func (c *Controller) SetSettings(ctx context.Context, settings domain.ConversationSettings) error {
 	if err := c.store.SetConversationSettings(ctx, c.conversation.ID, settings, c.now()); err != nil {
-		return fmt.Errorf("record conversation settings: %w", err)
+		return errors.Errorf("record conversation settings: %w", err)
 	}
 	c.mu.Lock()
 	c.settings = settings
@@ -2047,6 +2254,9 @@ func (c *Controller) busy() bool {
 }
 
 // dispatch hands a recorded turn to the provider. Callers must hold sendMu.
+// clientIDs are the client message ids the turn carries, reported through
+// reportDispatched once the provider accepts it, even if a later store write
+// fails.
 func (c *Controller) dispatch(
 	ctx context.Context,
 	turnID string,
@@ -2054,13 +2264,14 @@ func (c *Controller) dispatch(
 	requestedAt time.Time,
 	claimed bool,
 	followers []string,
+	clientIDs []string,
 ) (domain.ConversationTurn, error) {
 	// Every dispatch carries the conversation's choices, including one AO makes on
 	// the user's behalf: a queued message draining, or a relay from `ao send`. A
 	// setting that only applied when the user pressed send would silently stop
 	// applying exactly when they were not watching.
 	msg.Settings = c.turnSettings()
-	msg = excerptDeliveryMessage(msg)
+	msg = excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, msg))
 	deferred, hasDeferredStart := c.conv.(ports.ChatDeferredTurnStarter)
 	if err := c.store.RecordProviderInput(ctx, turnID, msg.Text); err != nil {
 		if len(followers) > 0 {
@@ -2073,7 +2284,7 @@ func (c *Controller) dispatch(
 			domain.TurnStateFailed, "provider input could not be recorded: "+err.Error(), c.now()); settleErr != nil {
 			c.log.Error("failed to settle unrecorded provider input", "error", settleErr)
 		}
-		return domain.ConversationTurn{}, fmt.Errorf("record provider input: %w", err)
+		return domain.ConversationTurn{}, errors.Errorf("record provider input: %w", err)
 	}
 	providerAccepted := false
 	failFollowers := func(reason string) {
@@ -2090,7 +2301,7 @@ func (c *Controller) dispatch(
 	// deferred start crosses the provider boundary only after binding succeeds.
 	if !hasDeferredStart && !claimed {
 		if err := c.store.MarkTurnDispatching(ctx, turnID); err != nil {
-			return domain.ConversationTurn{}, fmt.Errorf("mark turn dispatching: %w", err)
+			return domain.ConversationTurn{}, errors.Errorf("mark turn dispatching: %w", err)
 		}
 	}
 
@@ -2117,8 +2328,13 @@ func (c *Controller) dispatch(
 		// provider id, so looking one up by the empty string would hit whichever
 		// undispatched turn the database returned first.
 		completedAt := c.now()
-		if settleErr := c.store.SettleTurnByID(
-			ctx, turnID, domain.TurnStateFailed, err.Error(), completedAt); settleErr != nil {
+		var settleErr error
+		if holds, ok := c.store.(queueHoldStore); ok {
+			settleErr = holds.SettleRefusedBatchLead(ctx, turnID, followers, err.Error(), completedAt)
+		} else {
+			settleErr = c.store.SettleTurnByID(ctx, turnID, domain.TurnStateFailed, err.Error(), completedAt)
+		}
+		if settleErr != nil {
 			c.log.Error("failed to settle turn after send error", "error", settleErr)
 		}
 		return domain.ConversationTurn{
@@ -2129,11 +2345,12 @@ func (c *Controller) dispatch(
 			ErrorMessage:       err.Error(),
 			RequestedAt:        requestedAt,
 			CompletedAt:        &completedAt,
-		}, fmt.Errorf("send turn: %w", err)
+		}, errors.Errorf("send turn: %w", err)
 	}
 
 	if !hasDeferredStart {
 		providerAccepted = true
+		c.reportDispatched(clientIDs...)
 		if err := c.store.MarkQueuedBatchStarted(context.WithoutCancel(ctx), c.conversation.ID, followers, c.now()); err != nil {
 			c.log.Error("failed to record queued batch acceptance", "error", err)
 		}
@@ -2148,7 +2365,7 @@ func (c *Controller) dispatch(
 		if hasDeferredStart {
 			deferred.DiscardDeferredTurn(ref.ProviderTurnID)
 		}
-		return domain.ConversationTurn{}, fmt.Errorf("bind turn: %w", err)
+		return domain.ConversationTurn{}, errors.Errorf("bind turn: %w", err)
 	}
 
 	c.mu.Lock()
@@ -2175,13 +2392,15 @@ func (c *Controller) dispatch(
 				ctx, turnID, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
 				c.log.Error("failed to settle turn after deferred start error", "error", settleErr)
 			}
-			return domain.ConversationTurn{}, fmt.Errorf("start turn: %w", err)
+			return domain.ConversationTurn{}, errors.Errorf("start turn: %w", err)
 		}
+		// ACP reports no separate acceptance, so its pickup ends at this start.
+		c.reportDispatched(clientIDs...)
 	}
 	if len(followers) > 0 {
 		if err := c.store.CompleteQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, followers, ref.ProviderTurnID, "", c.now()); err != nil {
 			failFollowers("batch provider acceptance could not be recorded: " + err.Error())
-			return domain.ConversationTurn{}, fmt.Errorf("complete queued batch: %w", err)
+			return domain.ConversationTurn{}, errors.Errorf("complete queued batch: %w", err)
 		}
 	}
 
@@ -2341,6 +2560,35 @@ func (c *Controller) drainOne(ctx context.Context) error {
 	return c.drainLockedWithLimit(ctx, true, 1)
 }
 
+// drainAfterQueuedSwitch drains once the switch the queued message turnID waited
+// for has run. The switch is marked as run only while that message is still next:
+// one moved back in the queue meanwhile keeps it for when its turn comes.
+func (c *Controller) drainAfterQueuedSwitch(ctx context.Context, turnID string) error {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	if next, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil && next.TurnID == turnID {
+		if err := c.store.ClearQueuedTurnProviderSwitch(ctx, c.conversation.ID, turnID); err != nil {
+			return err
+		}
+	}
+	return c.drainLocked(ctx, true)
+}
+
+// failQueuedSwitch fails the queued message turnID, whose switch cannot run, and
+// drains the rest. It takes the lock a cancel or a reorder takes and fails the
+// message only while it is still next, so one the user cancelled or moved
+// meanwhile is left as it is.
+func (c *Controller) failQueuedSwitch(ctx context.Context, turnID, reason string) error {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	if next, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil && next.TurnID == turnID {
+		if err := c.store.SettleTurnByID(ctx, turnID, domain.TurnStateFailed, reason, c.now()); err != nil {
+			return err
+		}
+	}
+	return c.drainLocked(ctx, true)
+}
+
 // drainLocked is drain with the dispatch lock already held. Turn completion
 // uses it so committing the completion, clearing primary ownership, and claiming
 // the next queued request are one serialized lifecycle transition.
@@ -2357,6 +2605,7 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 	c.cancelQueuedAt = time.Time{}
 	busy := c.pendingTurnID != ""
 	handoff := c.handoff
+	c.queuedSwitchAsked = false
 	c.mu.Unlock()
 
 	if busy {
@@ -2379,6 +2628,16 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 	if !allowDispatch {
 		return nil
 	}
+	if held, err := c.queueHeld(ctx); err != nil || held {
+		return err
+	}
+	// The provider cannot take a prompt while a rollback is unsettled. Queued work
+	// waits for it rather than being claimed and failed; asking again here, at the
+	// next drain, is also what lets the provider settle the rollback.
+	if err := c.sendBlocked(ctx); err != nil {
+		c.log.Info("chat: queued messages wait for an unsettled rollback", "session", c.sessionID, "error", err)
+		return nil
+	}
 
 	take := limit
 	for {
@@ -2389,9 +2648,30 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 		if err != nil {
 			return err
 		}
+		if preview[0].ProviderSwitchJSON != "" {
+			// The message was sent to another agent. A chat that is moving to another
+			// interface cannot switch agents on the way, so the message fails where
+			// the user can send it again.
+			if handoff == controllerHandoffInterfaceDrain || c.queuedSwitch == nil {
+				if err := c.store.SettleTurnByID(ctx, preview[0].TurnID, domain.TurnStateFailed, queuedSwitchInterrupted, c.now()); err != nil {
+					return err
+				}
+				continue
+			}
+			c.mu.Lock()
+			c.queuedSwitchAsked = true
+			c.mu.Unlock()
+			c.queuedSwitch(c.sessionID)
+			return nil
+		}
 		if limit == 0 {
 			preview = preview[:drainRun(preview)]
 			take = len(preview)
+		}
+		if cancelled, err := c.cancelDisabledReviewTurnsInPreview(ctx, preview); err != nil {
+			return err
+		} else if cancelled {
+			continue
 		}
 		if _, err := c.queuedBatchInput(ctx, preview, nil); err != nil {
 			if id, ok := invalidBatchTurn(err); ok {
@@ -2420,13 +2700,152 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 		return err
 	}
 	followers := queuedBatchIDs(batch[1:])
-	if _, err := c.dispatch(ctx, batch[0].TurnID, msg, c.now(), true, followers); err != nil {
+	if _, err := c.dispatch(ctx, batch[0].TurnID, msg, c.now(), true, followers, queuedClientIDs(batch)); err != nil {
 		c.log.Error("failed to dispatch queued batch", "session", c.sessionID,
 			"firstTurn", batch[0].TurnID, "count", len(batch), "error", err)
 		return err
 	}
 	return nil
 }
+
+type sessionAutoInjectStore interface {
+	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+}
+
+func isAutoInjectReviewClientMessage(clientMessageID string) bool {
+	return strings.HasPrefix(clientMessageID, domain.ReviewFeedbackClientIDPrefix)
+}
+
+func reviewDoneRunID(clientMessageID string) (string, bool) {
+	value, ok := strings.CutPrefix(clientMessageID, domain.ReviewDoneClientIDPrefix)
+	if !ok {
+		return "", false
+	}
+	separator := strings.LastIndexByte(value, ':')
+	if separator <= 0 || separator == len(value)-1 {
+		return "", false
+	}
+	return value[:separator], true
+}
+
+func hasAutoInjectReviewTurn(batch []domain.QueuedTurn) bool {
+	for _, q := range batch {
+		if isAutoInjectReviewClientMessage(q.ClientMessageID) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Controller) autoInjectReviewDisabled(ctx context.Context, batch []domain.QueuedTurn) (bool, error) {
+	if !hasAutoInjectReviewTurn(batch) {
+		return false, nil
+	}
+	ps, ok := c.store.(sessionAutoInjectStore)
+	if !ok {
+		return false, nil
+	}
+	rec, found, err := ps.GetSession(ctx, c.sessionID)
+	if err != nil {
+		return false, err
+	}
+	return found && !rec.AutoInjectReview, nil
+}
+
+type reviewRunReader interface {
+	GetReviewRun(ctx context.Context, id string) (domain.ReviewRun, bool, error)
+}
+
+func (c *Controller) reviewDoneNoticeDisabled(ctx context.Context, q domain.QueuedTurn) (bool, error) {
+	runID, ok := reviewDoneRunID(q.ClientMessageID)
+	if !ok {
+		return false, nil
+	}
+	runs, ok := c.store.(reviewRunReader)
+	if !ok {
+		return false, nil
+	}
+	run, found, err := runs.GetReviewRun(ctx, runID)
+	if err != nil || !found {
+		return false, err
+	}
+	if run.WorkerNotice != domain.ReviewWorkerNoticePending ||
+		(run.Status == domain.ReviewRunCompleted && !run.AutoInjectReview) {
+		return true, nil
+	}
+	sessions, ok := c.store.(sessionAutoInjectStore)
+	if !ok {
+		return false, nil
+	}
+	worker, found, err := sessions.GetSession(ctx, run.SessionID)
+	if err != nil {
+		return false, err
+	}
+	return !found || !worker.AutoInjectReview, nil
+}
+
+func (c *Controller) cancelDisabledReviewTurnsInPreview(ctx context.Context, preview []domain.QueuedTurn) (bool, error) {
+	feedbackDisabled, err := c.autoInjectReviewDisabled(ctx, preview)
+	if err != nil {
+		return false, err
+	}
+	cancelled := false
+	for _, q := range preview {
+		disabled := feedbackDisabled && isAutoInjectReviewClientMessage(q.ClientMessageID)
+		if !disabled {
+			disabled, err = c.reviewDoneNoticeDisabled(ctx, q)
+			if err != nil {
+				return false, err
+			}
+		}
+		if !disabled {
+			continue
+		}
+		if err := c.store.CancelQueuedTurnByID(ctx, c.conversation.ID, q.TurnID, c.now()); err != nil {
+			return false, err
+		}
+		cancelled = true
+	}
+	return cancelled, nil
+}
+
+func (c *Controller) claimSteerBatch(ctx context.Context) ([]domain.QueuedTurn, error) {
+	for {
+		preview, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, 0)
+		if err != nil {
+			return nil, err
+		}
+		cancelled, err := c.cancelDisabledReviewTurnsInPreview(ctx, preview)
+		if err != nil {
+			return nil, err
+		}
+		if !cancelled {
+			break
+		}
+	}
+	return c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
+}
+
+// queuedClientIDs returns the client message ids of a claimed queued batch.
+func queuedClientIDs(batch []domain.QueuedTurn) []string {
+	ids := make([]string, 0, len(batch)+1)
+	for _, q := range batch {
+		ids = append(ids, q.ClientMessageID)
+	}
+	return ids
+}
+
+// reportDispatched tells Options.TurnsDispatched which client messages the
+// provider just accepted: a dispatched turn, a drained queue, or a steer.
+func (c *Controller) reportDispatched(clientMessageIDs ...string) {
+	if c.turnsDispatched != nil {
+		c.turnsDispatched(c.sessionID, clientMessageIDs)
+	}
+}
+
+// queuedSwitchInterrupted is why a message sent to another agent failed when the
+// chat moved to another interface before its switch could run.
+const queuedSwitchInterrupted = "The chat moved before this message could switch agents. Send it again."
 
 // ArmHandoff is the linearization point for an interface transition. It closes
 // source intake and queue dispatch synchronously while sendMu makes promotion
@@ -2441,7 +2860,7 @@ func (c *Controller) ArmHandoff(
 	policy domain.SessionInterfaceTransitionPolicy,
 ) error {
 	if !policy.Valid() {
-		return fmt.Errorf("invalid interface handoff policy %q", policy)
+		return errors.Errorf("invalid interface handoff policy %q", policy)
 	}
 	want := interfaceHandoff(policy)
 
@@ -2489,7 +2908,7 @@ func (c *Controller) BeginHandoff(
 		c.sendMu.Unlock()
 		if err != nil {
 			c.AbortHandoff()
-			return fmt.Errorf("prepare interrupt handoff: cancel queued turns: %w", err)
+			return errors.Errorf("prepare interrupt handoff: cancel queued turns: %w", err)
 		}
 		if active {
 			if err := c.interruptForHandoff(ctx); err != nil {
@@ -2512,7 +2931,7 @@ func (c *Controller) BeginHandoff(
 		// report quiescent while accepted work is still waiting.
 		if err := c.drain(ctx); err != nil {
 			c.AbortHandoff()
-			return fmt.Errorf("drain queued turns before handoff: %w", err)
+			return errors.Errorf("drain queued turns before handoff: %w", err)
 		}
 	}
 
@@ -2536,12 +2955,28 @@ func (c *Controller) BeginHandoff(
 			case err != nil:
 				c.sendMu.Unlock()
 				c.AbortHandoff()
-				return fmt.Errorf("check queued turns before handoff: %w", err)
+				return errors.Errorf("check queued turns before handoff: %w", err)
 			case policy == domain.SessionInterfaceTransitionDrain:
-				if err := c.drainLocked(ctx, true); err != nil {
+				held, err := c.queueHeld(ctx)
+				if err == nil && held {
+					var transition domain.SessionInterfaceTransition
+					var active bool
+					transition, active, err = activeTransition(ctx, c.store, c.sessionID)
+					if err == nil && transition.AccountMove() {
+						c.sendMu.Unlock()
+						return nil
+					}
+					if err == nil && active {
+						err = releaseHeldQueue(ctx, c.store, c.conversation.ID)
+					}
+				}
+				if err == nil {
+					err = c.drainLocked(ctx, true)
+				}
+				if err != nil {
 					c.sendMu.Unlock()
 					c.AbortHandoff()
-					return fmt.Errorf("drain queued turns during handoff: %w", err)
+					return errors.Errorf("drain queued turns during handoff: %w", err)
 				}
 			}
 		}
@@ -2559,9 +2994,33 @@ func (c *Controller) BeginHandoff(
 
 // BeginIdleBranchHandoff installs a persistent intake fence only when the
 // controller is already quiescent. Unlike an interface handoff it never drains
-// or interrupts accepted work: branch changes are refused until the user stops
-// the active turn and the durable queue is empty.
+// or interrupts accepted work: branch changes (an edit, a branch activation) are
+// refused until the user stops the active turn and the durable queue is empty.
 func (c *Controller) BeginIdleBranchHandoff(ctx context.Context) error {
+	return c.beginIdleBranchHandoff(ctx, false, "")
+}
+
+// BeginIdleProviderSwitchHandoff is BeginIdleBranchHandoff for a switch to another
+// agent, the one move that lets queued messages through. With nothing running, a
+// queued message may only be waiting on the hold a failed turn puts on the queue
+// (a usage limit). That is not work in flight, so it must not keep the user on the
+// agent that failed: the rows belong to the conversation, stay queued through the
+// switch, and the next message sent to the new agent releases them. Queued
+// messages the queue hold does not explain are work the source would still do, and
+// refuse the switch as they do any other branch change.
+//
+// forQueuedTurn names the queued message the switch runs for, when it runs for
+// one. The queue can change while that switch is prepared, so it is refused with
+// errQueuedSwitchMoved unless the message is still next.
+func (c *Controller) BeginIdleProviderSwitchHandoff(ctx context.Context, forQueuedTurn string) error {
+	return c.beginIdleBranchHandoff(ctx, true, forQueuedTurn)
+}
+
+// errQueuedSwitchMoved refuses a switch run for a queued message that is no
+// longer next in the queue.
+var errQueuedSwitchMoved = errors.New("the queue changed before the switch for a queued message")
+
+func (c *Controller) beginIdleBranchHandoff(ctx context.Context, queueHoldMayStay bool, forQueuedTurn string) error {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 
@@ -2573,14 +3032,58 @@ func (c *Controller) BeginIdleBranchHandoff(ctx context.Context) error {
 	if c.pendingTurnID != "" {
 		return ErrTurnRunning
 	}
-	if _, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil {
-		return ErrTurnRunning
-	} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
-		return fmt.Errorf("check queue before branch handoff: %w", err)
+	keepQueued := false
+	next, err := c.store.NextQueuedTurn(ctx, c.conversation.ID)
+	if forQueuedTurn != "" && (errors.Is(err, domain.ErrNoQueuedTurn) || (err == nil && next.TurnID != forQueuedTurn)) {
+		return errQueuedSwitchMoved
 	}
+	if err == nil {
+		// Read the hold itself, not just that messages wait: queued rows with
+		// nothing holding them are about to dispatch. A failed latest turn holds
+		// them too, with or without the stored usage-limit hold.
+		held := false
+		if queueHoldMayStay {
+			// A turn can still run with nothing pending here: a Codex child keeps
+			// working after its parent completes. Closing the source for the switch
+			// would kill it, so neither hold, stored or failed-turn, counts while a
+			// turn runs, as heldQueueMayStay requires for the cold switch.
+			running, err := c.store.ListVisibleRunningTurnProviderIDs(ctx, c.conversation.ID)
+			if err != nil {
+				return errors.Errorf("read running chat turns before provider switch: %w", err)
+			}
+			// A message sent to another agent is waiting for a switch itself, and
+			// goes on with the chat as a held queue does.
+			held = len(running) == 0 && next.ProviderSwitchJSON != ""
+			if len(running) == 0 && !held {
+				if held, err = c.queueHeld(ctx); err != nil {
+					return errors.Errorf("check queue hold before provider switch: %w", err)
+				}
+				if !held {
+					if held, err = queueHeldByFailedTurn(ctx, c.store, c.conversation.ID); err != nil {
+						return errors.Errorf("check failed turn before provider switch: %w", err)
+					}
+				}
+			}
+		}
+		if !held {
+			return ErrTurnRunning
+		}
+		keepQueued = true
+	} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
+		return errors.Errorf("check queue before branch handoff: %w", err)
+	}
+	c.keepQueuedThroughHandoff = keepQueued
 	c.handoff = controllerHandoffIdleBranch
 	c.branchHandoffDone = make(chan struct{})
 	return nil
+}
+
+// queueKeptThroughHandoff reports whether the switch begun on this controller
+// found a held queue it carries over to the next agent.
+func (c *Controller) queueKeptThroughHandoff() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.keepQueuedThroughHandoff
 }
 
 // BeginForcedBranchHandoff fences intake even mid-turn, cancelling the queue and interrupting the turn.
@@ -2636,7 +3139,7 @@ func (c *Controller) BeginForcedBranchHandoff(ctx context.Context) (domain.Provi
 	}
 	c.sendMu.Unlock()
 	if err != nil {
-		return fail(fmt.Errorf("stop turns before forced handoff: %w", err))
+		return fail(errors.Errorf("stop turns before forced handoff: %w", err))
 	}
 	if active {
 		result.StoppedTurn = true
@@ -2671,6 +3174,7 @@ func (c *Controller) AbortHandoff() {
 	branchHandoffDone := c.branchHandoffDone
 	c.branchHandoffDone = nil
 	c.handoff = controllerHandoffNone
+	c.keepQueuedThroughHandoff = false
 	c.mu.Unlock()
 	if branchHandoffDone != nil {
 		close(branchHandoffDone)
@@ -2711,12 +3215,12 @@ func (c *Controller) waitForBranchHandoff() {
 // the decision, AO must not have already recorded the approval as answered.
 func (c *Controller) Resolve(ctx context.Context, requestID string, decision ports.ChatDecision) error {
 	if err := c.conv.ResolveRequest(ctx, requestID, decision); err != nil {
-		return fmt.Errorf("resolve request %s: %w", requestID, err)
+		return errors.Errorf("resolve request %s: %w", requestID, err)
 	}
 	detail, _ := json.Marshal(map[string]string{"decision": decision.ID})
 	if err := c.store.ResolveApproval(
 		ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
-		return fmt.Errorf("record approval %s: %w", requestID, err)
+		return errors.Errorf("record approval %s: %w", requestID, err)
 	}
 	c.reportInteractionResolved(ctx, "chat.approval.resolved", c.now())
 	return nil
@@ -2732,10 +3236,10 @@ func (c *Controller) ResolveInput(
 ) error {
 	responder, ok := c.conv.(ports.ChatInputResponder)
 	if !ok {
-		return fmt.Errorf("%w: structured input", ports.ErrChatUnsupported)
+		return errors.Errorf("%w: structured input", ports.ErrChatUnsupported)
 	}
 	if err := responder.ResolveInput(ctx, requestID, response); err != nil {
-		return fmt.Errorf("resolve input %s: %w", requestID, err)
+		return errors.Errorf("resolve input %s: %w", requestID, err)
 	}
 	detail, _ := json.Marshal(map[string]any{
 		"action":  response.Action,
@@ -2743,7 +3247,7 @@ func (c *Controller) ResolveInput(
 	})
 	if err := c.store.ResolveApproval(
 		ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
-		return fmt.Errorf("record input %s: %w", requestID, err)
+		return errors.Errorf("record input %s: %w", requestID, err)
 	}
 	c.reportInteractionResolved(ctx, "chat.input.resolved", c.now())
 	return nil
@@ -2829,7 +3333,7 @@ func (c *Controller) interruptForHandoff(ctx context.Context) error {
 			// already terminal, so there is no remaining source work to release.
 			return nil
 		}
-		return fmt.Errorf("interrupt turn %s for handoff: %w", turn, err)
+		return errors.Errorf("interrupt turn %s for handoff: %w", turn, err)
 	}
 	c.mu.Lock()
 	c.handoffInterrupted = turn
@@ -2875,17 +3379,16 @@ func (c *Controller) Interrupt(ctx context.Context) error {
 // turn ended and a later one started: a slow request, a retry, a second click.
 // Following "whatever runs now" would cancel work nobody asked to stop, so a
 // Stop for a turn that is no longer the running one is refused with
-// ErrNoActiveTurn, and one for a turn that already stopped answers nil without
-// reaching the provider. An empty expectedTurnID keeps the untargeted behaviour
+// ErrNoActiveTurn, and one for a turn that already stopped with
+// ErrTurnAlreadyStopped, without reaching the provider. An empty expectedTurnID keeps the untargeted behaviour
 // for internal callers (handoffs, provider switches) that mean "the current turn".
 func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) error {
 	var aimed domain.ConversationTurn
 	if expectedTurnID != "" {
 		// Answer the common stale case before cancelling forks or withdrawing steers
 		// that belong to a later turn. The check is repeated under sendMu below.
-		var stopped bool
 		var err error
-		if aimed, stopped, err = c.stopTarget(ctx, expectedTurnID); err != nil || stopped {
+		if aimed, err = c.stopTarget(ctx, expectedTurnID); err != nil {
 			return err
 		}
 	}
@@ -2924,10 +3427,9 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 		// Read again now that dispatch is complete: no turn can start while sendMu
 		// is held, so a target still running here is the turn in flight, not one a
 		// later turn replaced.
-		var stopped bool
 		var err error
-		target, stopped, err = c.stopTarget(ctx, expectedTurnID)
-		if err != nil || stopped {
+		target, err = c.stopTarget(ctx, expectedTurnID)
+		if err != nil {
 			c.sendMu.Unlock()
 			restoreSteering()
 			return err
@@ -2958,11 +3460,18 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 		if err != nil {
 			c.sendMu.Unlock()
 			restoreSteering()
-			return fmt.Errorf("check running turns: %w", err)
+			return errors.Errorf("check running turns: %w", err)
 		}
 		if len(providerTurnIDs) == 0 {
+			var dropped int64
+			if expectedTurnID != "" {
+				dropped, err = c.store.DropQueuedTurns(ctx, c.conversation.ID, cutoff, c.now())
+			}
 			c.sendMu.Unlock()
-			return ErrNoActiveTurn
+			if err == nil && dropped == 0 {
+				err = ErrNoActiveTurn
+			}
+			return err
 		}
 		// The list uses the snapshot's visibility and ordering rules, so its first
 		// row is the same running turn whose Working bar the user pressed Stop on.
@@ -3014,7 +3523,7 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 			}
 			providerTurnIDs, listErr := c.store.ListVisibleRunningTurnProviderIDs(ctx, c.conversation.ID)
 			if listErr != nil {
-				return fmt.Errorf("check running turns after provider refusal: %w", listErr)
+				return errors.Errorf("check running turns after provider refusal: %w", listErr)
 			}
 			return c.reconcileDurableTurnsLocked(ctx, turn, providerTurnIDs, cutoff)
 		}
@@ -3024,7 +3533,7 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 		c.cancelQueuedAt = time.Time{}
 		c.mu.Unlock()
 		restoreSteering()
-		return fmt.Errorf("interrupt turn %s: %w", turn, err)
+		return errors.Errorf("interrupt turn %s: %w", turn, err)
 	}
 	return nil
 }
@@ -3033,21 +3542,21 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 // already ended by being stopped, which answers a repeated Stop without reaching
 // the provider. A turn that ended any other way is ErrNoActiveTurn: there is
 // nothing left to stop, and the client should show the turn's real outcome.
-func (c *Controller) stopTarget(ctx context.Context, turnID string) (domain.ConversationTurn, bool, error) {
+func (c *Controller) stopTarget(ctx context.Context, turnID string) (domain.ConversationTurn, error) {
 	target, err := c.store.TurnByID(ctx, turnID)
 	if err != nil {
-		return domain.ConversationTurn{}, false, err
+		return domain.ConversationTurn{}, err
 	}
 	if target.ConversationID != c.conversation.ID {
-		return domain.ConversationTurn{}, false, domain.ErrNoConversationTurn
+		return domain.ConversationTurn{}, domain.ErrNoConversationTurn
 	}
 	switch target.State {
 	case domain.TurnStateRunning, domain.TurnStateQueued:
-		return target, false, nil
+		return target, nil
 	case domain.TurnStateInterrupted, domain.TurnStateCancelled:
-		return target, true, nil
+		return target, ErrTurnAlreadyStopped
 	default:
-		return target, false, ErrNoActiveTurn
+		return target, ErrNoActiveTurn
 	}
 }
 
@@ -3077,7 +3586,7 @@ func (c *Controller) reconcileDurableTurnsLocked(
 	for _, providerTurnID := range providerTurnIDs {
 		if err := c.store.SettleTurn(ctx, c.conversation.ID, providerTurnID,
 			domain.TurnStateInterrupted, "", now); err != nil {
-			return fmt.Errorf("reconcile durable turn %s: %w", providerTurnID, err)
+			return errors.Errorf("reconcile durable turn %s: %w", providerTurnID, err)
 		}
 	}
 
@@ -3162,8 +3671,7 @@ func (c *Controller) awaitTurnAcknowledged(ctx context.Context, turn string) boo
 // cannot start between the check and the provider call. That is the difference
 // between refusing a rollback and racing one.
 func (c *Controller) Rollback(ctx context.Context, turnID, filePlanID string) (int, error) {
-	rollbacker, ok := c.conv.(ports.ChatRollbacker)
-	if !ok {
+	if !ports.SupportsRollback(c.conv) {
 		return 0, ErrRollbackUnsupported
 	}
 
@@ -3184,19 +3692,19 @@ func (c *Controller) Rollback(ctx context.Context, turnID, filePlanID string) (i
 		return 0, err
 	}
 	if turn.ConversationID != c.conversation.ID {
-		return 0, fmt.Errorf("%w: turn %s is not in this session's conversation",
+		return 0, errors.Errorf("%w: turn %s is not in this session's conversation",
 			ErrTurnNotRollbackable, turnID)
 	}
 	if turn.BranchID != "" {
 		turnBranch, branchErr := c.store.ConversationBranch(
 			ctx, c.conversation.ID, turn.BranchID)
 		if branchErr != nil {
-			return 0, fmt.Errorf("load rollback turn branch: %w", branchErr)
+			return 0, errors.Errorf("load rollback turn branch: %w", branchErr)
 		}
 		activeBranch, branchErr := c.store.ConversationBranch(
 			ctx, c.conversation.ID, c.conversation.ActiveBranchID)
 		if branchErr != nil {
-			return 0, fmt.Errorf("load active rollback branch: %w", branchErr)
+			return 0, errors.Errorf("load active rollback branch: %w", branchErr)
 		}
 		if turnBranch.ProviderScopeID != activeBranch.ProviderScopeID {
 			return 0, ErrTurnProviderMismatch
@@ -3206,7 +3714,15 @@ func (c *Controller) Rollback(ctx context.Context, turnID, filePlanID string) (i
 		// The provider never accepted this turn, so it holds no history to discard.
 		// Hiding AO's rows anyway would leave the agent remembering more than the
 		// timeline shows, which is the failure this whole operation exists to avoid.
-		return 0, fmt.Errorf("%w: %s", ErrTurnNotRollbackable, turnID)
+		return 0, errors.Errorf("%w: %s", ErrTurnNotRollbackable, turnID)
+	}
+
+	// A rollback AO recorded but the provider was not told of would otherwise
+	// read as unfinished and refuse this one.
+	if gate, ok := c.conv.(ports.ChatSendGate); ok {
+		if blocked := gate.SendBlocked(); blocked != nil {
+			c.finishRecordedRollback(ctx, blocked)
+		}
 	}
 
 	var restore filesnapshot.Restore
@@ -3216,18 +3732,35 @@ func (c *Controller) Rollback(ctx context.Context, turnID, filePlanID string) (i
 		}
 	}
 
-	if err := rollbacker.Rollback(ctx, turn.ProviderTurnID); err != nil {
-		return 0, c.undoFileRestore(ctx, restore, classify(fmt.Errorf("roll back turn %s: %w", turnID, err)))
+	recorded, err := c.rollbackProvider(ctx, turn)
+	if err != nil {
+		return 0, c.undoFileRestore(ctx, restore, c.withPendingRollback(ctx, classify(errors.Errorf("roll back turn %s: %w", turnID, err))))
 	}
 
-	discarded, err := c.store.RollbackTurns(ctx, c.conversation.ID, turnID, c.now())
+	// The provider has discarded the history, so AO records it even if the
+	// client that asked has gone: a timeline left showing turns the agent forgot
+	// is the disagreement a rollback exists to prevent.
+	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), rollbackRecordTimeout)
+	defer cancelRecord()
+	discarded, err := c.store.RollbackTurns(recordCtx, c.conversation.ID, turnID, c.now())
 	if err != nil {
 		c.log.Error("chat rollback: provider discarded history but AO rows did not follow",
 			"session", c.sessionID, "turn", turnID, "error", err)
-		return 0, fmt.Errorf("record rollback of %s: %w", turnID, err)
+		return 0, errors.Errorf("record rollback of %s: %w", turnID, err)
+	}
+	recorded()
+	if _, gated := c.conv.(ports.ChatSendGate); gated {
+		// Queued work this rollback kept may have waited for it to settle.
+		if err := c.drainLocked(recordCtx, true); err != nil {
+			c.log.Warn("chat rollback: queued messages could not be sent after it", "session", c.sessionID, "error", err)
+		}
 	}
 	return discarded, nil
 }
+
+// rollbackRecordTimeout bounds AO's write of a rollback the provider already
+// performed, which outlives the request that asked for it.
+const rollbackRecordTimeout = 30 * time.Second
 
 // Close detaches this daemon's controller. Persistent provider hosts keep the
 // native connection and any in-flight turn alive; non-persistent drivers retain
@@ -3314,6 +3847,13 @@ func (c *Controller) reportFailedBranchHandoff(ctx context.Context) {
 	c.reportActivity(reportCtx, domain.ActivityExited, "chat.controller.stopped", c.now())
 }
 
+func stoppedEvent(explicitClose bool) string {
+	if explicitClose {
+		return "chat.controller.stopped"
+	}
+	return "chat.controller.failed"
+}
+
 // Wait blocks until the controller's event stream has ended.
 func (c *Controller) Wait() { <-c.stopped }
 
@@ -3326,6 +3866,12 @@ func (c *Controller) project(flushInterval time.Duration) {
 	// Detached from any request context: this outlives the call that started the
 	// controller, and must keep persisting until the provider stream ends.
 	ctx := context.WithoutCancel(context.Background())
+	bgCtx, cancelBg := context.WithCancel(ctx)
+	c.bgCtx = bgCtx
+	defer func() {
+		cancelBg()
+		c.bgWG.Wait()
+	}()
 	acknowledger, persistent := c.conv.(ports.ChatProviderEventAcknowledger)
 
 	if !pumpProviderEvents(c.conv.Events(), c.flushRequests, flushInterval, func(unit []ports.ChatEvent) bool {
@@ -3339,6 +3885,7 @@ func (c *Controller) project(flushInterval time.Duration) {
 	suppressStoppedActivity := c.suppressStoppedActivity
 	preserveProvider := c.preserveProviderOnStop
 	hibernating := c.handoff == controllerHandoffHibernate
+	explicitClose := c.explicitClose
 	c.mu.Unlock()
 	// Hibernate admitted no running work, but Send can append an optimistic
 	// message during shutdown. Keep that queue for the replacement controller.
@@ -3362,7 +3909,7 @@ func (c *Controller) project(flushInterval time.Duration) {
 	// does not remain durably active, idle, or blocked after its controller died.
 	// ControllerGeneration fences this write from a replacement controller.
 	if !suppressStoppedActivity {
-		c.reportActivity(ctx, domain.ActivityExited, "chat.controller.stopped", now)
+		c.reportActivity(ctx, domain.ActivityExited, stoppedEvent(explicitClose), now)
 	}
 	if err := c.cleanupOwnedControllerWork(ctx, now); err != nil {
 		c.log.Error("failed to clean up stopped controller work", "session", c.sessionID, "error", err)
@@ -3458,13 +4005,64 @@ func (c *Controller) projectUnit(
 	return true
 }
 
+func (c *Controller) markQuitStop() {
+	c.mu.Lock()
+	c.quitStop = true
+	c.mu.Unlock()
+}
+
 func (c *Controller) cleanupOwnedControllerWork(ctx context.Context, now time.Time) error {
 	if c.reviewID != "" {
 		_, err := c.store.CleanupOwnedReviewControllerWork(ctx, c.reviewID, c.conversation.ID, c.generation, now)
 		return err
 	}
-	_, err := c.store.CleanupOwnedControllerWork(ctx, c.sessionID, c.conversation.ID, c.generation, now)
+	c.mu.Lock()
+	keepQueued := c.keepQueuedThroughHandoff
+	quitStop := c.quitStop
+	c.mu.Unlock()
+	if keepQueued {
+		// An idle provider switch admitted nothing running; what is queued behind a failed
+		// turn's hold moves on with the chat, even if the desktop quits meanwhile.
+		return nil
+	}
+	if quitStop {
+		_, err := c.store.CleanupOwnedControllerWorkForQuit(ctx, c.sessionID, c.conversation.ID, c.generation, now)
+		return err
+	}
+	hadRunningWork := c.hasUnexpectedRunningWorkOnStop(ctx)
+	owned, err := c.store.CleanupOwnedControllerWork(ctx, c.sessionID, c.conversation.ID, c.generation, now)
+	if err == nil && owned && hadRunningWork {
+		c.mu.Lock()
+		c.failedWorkOnStop = true
+		c.mu.Unlock()
+	}
 	return err
+}
+
+// hasUnexpectedRunningWorkOnStop reports whether an unplanned stop is ending
+// active work (tracked on this controller or still running in the store, such
+// as a Codex child turn) so the exited signal bumps updated_at and surfaces
+// the failure as unread instead of preserving an older read timestamp.
+func (c *Controller) hasUnexpectedRunningWorkOnStop(ctx context.Context) bool {
+	c.mu.Lock()
+	if c.failedWorkOnStop {
+		c.mu.Unlock()
+		return true
+	}
+	if c.explicitClose || c.quitStop || c.keepQueuedThroughHandoff {
+		c.mu.Unlock()
+		return false
+	}
+	inFlight := c.pendingTurnID != "" || c.dispatchingTurnID != "" || c.compactionPending
+	c.mu.Unlock()
+	if inFlight {
+		return true
+	}
+	if c.store == nil || c.reviewID != "" {
+		return false
+	}
+	running, err := c.store.ListVisibleRunningTurnProviderIDs(ctx, c.conversation.ID)
+	return err == nil && len(running) > 0
 }
 
 // projectEvent archives one normalized provider event and applies its durable
@@ -3473,6 +4071,9 @@ func (c *Controller) projectEvent(ctx context.Context, event ports.ChatEvent) (b
 	projected, err := c.archive(ctx, event, func(txCtx context.Context) error { return c.apply(txCtx, event) })
 	if err != nil || !projected {
 		return projected, false, err
+	}
+	if event.Kind == ports.ChatEventTurnCompleted && settledTurnState(event) == domain.TurnStateFailed {
+		c.reportUsageLimited(ctx, event.ProviderTurnID)
 	}
 	return true, c.applyCommittedTurnLifecycle(event), nil
 }
@@ -3531,7 +4132,7 @@ func (c *Controller) archive(ctx context.Context, event ports.ChatEvent, project
 	}
 	payload, err := json.Marshal(record)
 	if err != nil {
-		return false, fmt.Errorf("encode provider event archive: %w", err)
+		return false, errors.Errorf("encode provider event archive: %w", err)
 	}
 	if c.reviewID != "" {
 		return c.store.ProjectReviewProviderEvent(ctx, c.conversation.ID, c.sessionID,
@@ -3599,12 +4200,13 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 	case ports.ChatEventTurnStarted:
 		c.mu.Lock()
 		dispatchingTurnID := c.dispatchingTurnID
+		c.nativeSuggestion = ""
 		c.mu.Unlock()
 		if event.ProviderTurnID != "" {
 			rootConversation := event.ProviderConversationID == "" || event.ProviderConversationID == c.conv.ProviderConversationID()
 			if dispatchingTurnID != "" && rootConversation {
 				if err := c.store.BindTurnToProvider(ctx, dispatchingTurnID, event.ProviderTurnID, now); err != nil {
-					return fmt.Errorf("bind early provider-started turn %s: %w", event.ProviderTurnID, err)
+					return errors.Errorf("bind early provider-started turn %s: %w", event.ProviderTurnID, err)
 				}
 			} else {
 				// A turn AO dispatched already has a row, bound in dispatch. This covers
@@ -3619,7 +4221,7 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 					adoptErr = c.store.AdoptReviewProviderTurn(ctx, c.conversation.ID, c.sessionID, c.reviewID, c.generation, c.newID(), event.ProviderTurnID, now)
 				}
 				if adoptErr != nil {
-					return fmt.Errorf("adopt provider-started turn %s: %w", event.ProviderTurnID, adoptErr)
+					return errors.Errorf("adopt provider-started turn %s: %w", event.ProviderTurnID, adoptErr)
 				}
 				if rootConversation {
 					// AO did not dispatch this turn, so its start is the earliest point to look.
@@ -3633,15 +4235,34 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		if event.ProviderTurnID == "" || event.Text == "" {
 			return nil
 		}
-		return c.store.AppendImportedUserMessage(ctx, c.conversation.ID, event.ProviderTurnID,
+		// A transcript records no sender. A prompt that is, whole, AO Cloud's
+		// pull request feedback (a session moved here from AO Cloud) is AO's,
+		// and reads as the event it reports, not as the person's message.
+		origin := domain.MessageOriginHuman
+		if domain.IsCloudPullRequestFeedback(event.Text) {
+			origin = domain.MessageOriginAutomation
+		}
+		err := c.store.AppendImportedUserMessage(ctx, c.conversation.ID, event.ProviderTurnID,
 			domain.ConversationMessage{
 				ID:              c.newID(),
 				Role:            domain.MessageRoleUser,
-				Origin:          domain.MessageOriginHuman,
+				Origin:          origin,
 				Text:            event.Text,
 				ProviderItemID:  event.ProviderItemID,
 				ClientMessageID: event.ClientMessageID,
 			}, now)
+		if errors.Is(err, domain.ErrNoConversationTurn) {
+			// The turn's start was already archived under this replay identity by
+			// an earlier import that matched it to another AO turn. ACP agents
+			// without message ids (agy) number replay turns by position, and a
+			// later replay can match the same position differently. The earlier
+			// import already showed this prompt, so skip it: failing here would
+			// fail every resume of the session.
+			c.log.Warn("skipped imported user message: its provider turn was never recorded",
+				"session", c.sessionID, "providerTurn", event.ProviderTurnID, "event", event.ProviderEventID)
+			return nil
+		}
+		return err
 
 	case ports.ChatEventTurnCompleted:
 		message := ""
@@ -3658,6 +4279,12 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		if err := c.store.SettleTurnWithFailureCode(
 			ctx, c.conversation.ID, event.ProviderTurnID, state, message, failureCode, event.UsageLimitResetsAt, now); err != nil {
 			return err
+		}
+		if holds, ok := c.store.(queueHoldStore); ok && (state == domain.TurnStateCompleted || errors.Is(event.Err, ports.ErrChatPromptStalled)) &&
+			(event.ProviderConversationID == "" || event.ProviderConversationID == c.conv.ProviderConversationID()) {
+			if err := holds.ReleaseConversationQueueAfterTurn(ctx, c.conversation.ID, event.ProviderTurnID); err != nil {
+				return err
+			}
 		}
 		if event.ProviderConversationID == "" || event.ProviderConversationID == c.conv.ProviderConversationID() {
 			// Best effort: a turn that ends without its artifact list still ended.
@@ -3723,6 +4350,8 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 				Deletions: file.Deletions,
 				Status:    file.Status,
 				OldPath:   file.OldPath,
+
+				OutsideWorkspace: pathOutsideSession(c.workspaceDir, c.artifactDir, file.Path),
 			})
 		}
 		found, err := c.store.SetTurnDiff(ctx, c.conversation.ID, event.ProviderTurnID, diff, now)
@@ -3769,9 +4398,18 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 			}, now); err != nil {
 			return err
 		}
-		if event.Kind == ports.ChatEventActivityCompleted && event.ActivityStatus == domain.ActivityStatusCompleted &&
-			event.ActivityKind == domain.ActivityKindCommand && c.prChanged != nil && commandDetailMayChangePR(event.Detail) {
-			c.prChanged(c.sessionID)
+		if event.Kind == ports.ChatEventActivityCompleted && event.ActivityKind == domain.ActivityKindCommand &&
+			ctx.Value(nativeHistoryImportKey{}) == nil {
+			// A worktree merge like `gh pr merge --delete-branch` can succeed on
+			// the provider before exiting non-zero on local branch cleanup.
+			if c.prChanged != nil && event.ActivityStatus != domain.ActivityStatusCancelled && commandDetailMayChangePR(event.Detail) {
+				c.prChanged(c.sessionID)
+			}
+			if c.prCreated != nil && event.ActivityStatus == domain.ActivityStatusCompleted && c.reviewID == "" {
+				if urls := commandDetailCreatedPRs(event.Detail); len(urls) > 0 {
+					c.prCreated(c.sessionID, urls)
+				}
+			}
 		}
 		// After the upsert, so the row exists to settle. Only when the provider
 		// actually settled something: an empty settle would erase an accumulation the
@@ -3792,6 +4430,10 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		if event.Plan == nil {
 			return nil
 		}
+		itemID := c.planItemID(event.ProviderTurnID)
+		if event.Plan.SpansTurns {
+			c.markWorkedSteps(itemID, event.Plan)
+		}
 		found, err := c.store.SetTurnPlan(ctx, c.conversation.ID, event.ProviderTurnID, *event.Plan)
 		if err != nil {
 			return err
@@ -3807,14 +4449,13 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		// which the column cannot. The compaction projection already sets this
 		// precedent, and the two cannot disagree because both are written from one
 		// event.
-		itemID := c.planItemID(event.ProviderTurnID)
 		if err := c.store.UpsertActivity(ctx, c.conversation.ID, event.ProviderTurnID,
 			domain.ConversationActivity{
 				ID:             c.newID(),
 				Kind:           domain.ActivityKindPlan,
 				Status:         planActivityStatus(*event.Plan),
 				Summary:        event.Summary,
-				Detail:         planDetail(*event.Plan, now),
+				Detail:         withSubagentLink(planDetail(*event.Plan, now), event.Detail),
 				ProviderItemID: itemID,
 			}, now); err != nil {
 			return err
@@ -3882,6 +4523,12 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		}
 		return c.applyMCPServers(ctx, event.MCPServers)
 
+	case ports.ChatEventConfigOptions:
+		if err := c.NoteConfigOptionsChanged(ctx, now); err != nil {
+			c.log.Warn("config options refresh hint not recorded", "session", c.sessionID, "error", err)
+		}
+		return nil
+
 	case ports.ChatEventCompacted:
 		// A fact about the conversation, emitted from a provider-owned turn that AO
 		// did not dispatch. Keep that native turn correlation even though the UI
@@ -3892,20 +4539,26 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		// row: after a restart the reclaim figures are gone from memory, and a
 		// conversation that silently lost half its history with nothing to mark where
 		// reads as if the agent simply forgot.
+		status := compactionStatus(event)
 		if err := c.store.UpsertActivity(ctx, c.conversation.ID, event.ProviderTurnID,
 			domain.ConversationActivity{
 				ID:     c.newID(),
 				Kind:   domain.ActivityKindSystem,
-				Status: domain.ActivityStatusCompleted,
+				Status: status,
 				// Falls back to a plain label rather than an empty row: a driver that
 				// reports a compaction without a summary still happened.
-				Summary: firstNonEmpty(event.Summary, "Compacted the conversation history"),
+				Summary: compactionSummary(event, status),
 				Detail:  compactionDetail(event),
 				// The provider's own item id, so a compaction replayed across a
-				// reconnect updates the existing row instead of adding a second.
+				// reconnect, or settling after it was reported running, updates the
+				// existing row instead of adding a second.
 				ProviderItemID: event.ProviderItemID,
 			}, now); err != nil {
 			return err
+		}
+		if status != domain.ActivityStatusCompleted {
+			// Running or failed: the history is still what it was.
+			return nil
 		}
 		return c.store.MarkCompacted(ctx, c.conversation.ID, now)
 
@@ -3924,6 +4577,12 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 
 	case ports.ChatEventThreadRenamed:
 		return c.applyThreadTitle(ctx, event.Title, now)
+
+	case ports.ChatEventPromptSuggestion:
+		c.mu.Lock()
+		c.nativeSuggestion = event.Text
+		c.mu.Unlock()
+		return nil
 
 	case ports.ChatEventApprovalResolved:
 		// The provider resolved it, possibly through another client. Mark it so a
@@ -4017,7 +4676,7 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 				Kind:    domain.ActivityKindError,
 				Status:  domain.ActivityStatusFailed,
 				Summary: message,
-				Detail:  detail,
+				Detail:  withSubagentLink(detail, event.Detail),
 			}, now)
 
 	default:
@@ -4051,10 +4710,24 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 			c.onAccountChanged(c.sessionID, c.generation, c.harness)
 		}
 		if !primaryTurn {
+			// A switch refused while a child turn ran is asked for again when the
+			// child ends: its completion releases nothing else.
+			c.mu.Lock()
+			asked := c.queuedSwitchAsked
+			c.mu.Unlock()
+			if asked {
+				_ = c.drainLocked(ctx, true) // drain logs failures.
+			}
 			return
 		}
 		activityState := domain.ActivityIdle
 		activityEvent := "chat.turn.completed"
+		switch settledTurnState(event) {
+		case domain.TurnStateFailed:
+			activityEvent = "chat.turn.failed"
+		case domain.TurnStateInterrupted:
+			activityEvent = "chat.turn.interrupted"
+		}
 		if reauthRequired {
 			activityState = domain.ActivityWaitingInput
 			activityEvent = "chat.account.reauth"
@@ -4067,18 +4740,30 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		releaseQueue := settledTurnState(event) == domain.TurnStateCompleted ||
 			errors.Is(event.Err, ports.ErrChatPromptStalled)
 		_ = c.drainLocked(ctx, releaseQueue) // drain logs failures.
+		if settledTurnState(event) == domain.TurnStateFailed && event.UsageLimitResetsAt.IsZero() && event.Err != nil && c.onUsageLimitResetMissing != nil {
+			if limit := domain.ParseConversationUsageLimit(event.Err.Error(), &now); limit != nil && limit.ResetsAt == nil {
+				providerTurnID := event.ProviderTurnID
+				c.bgWG.Go(func() {
+					c.onUsageLimitResetMissing(c.bgCtx, c.conversation.ID, providerTurnID)
+				})
+			}
+		}
 	case ports.ChatEventProviderState:
 		c.reportProviderState(ctx, event.ThreadState, now)
 	case ports.ChatEventApprovalRequested:
-		c.reportActivity(ctx, domain.ActivityWaitingInput, "chat.approval.requested", now)
+		c.reportActivityRequest(ctx, domain.ActivityWaitingInput, "chat.approval.requested", now, event.RequestID)
 	case ports.ChatEventApprovalResolved:
 		c.reportInteractionResolved(ctx, "chat.approval.resolved", now)
 	case ports.ChatEventInputRequested:
-		c.reportActivity(ctx, domain.ActivityWaitingInput, "chat.input.requested", now)
+		c.reportActivityRequest(ctx, domain.ActivityWaitingInput, "chat.input.requested", now, event.RequestID)
 	case ports.ChatEventInputResolved:
 		c.reportInteractionResolved(ctx, "chat.input.resolved", now)
 	case ports.ChatEventCompacted:
 		if event.ProviderConversationID != "" && event.ProviderConversationID != c.conv.ProviderConversationID() {
+			return
+		}
+		if compactionStatus(event) == domain.ActivityStatusRunning {
+			// Under way, not settled: sends stay queued behind it.
 			return
 		}
 		c.mu.Lock()
@@ -4104,9 +4789,10 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 			c.state = event.ControllerState
 		}
 		suppressStoppedActivity := c.suppressStoppedActivity
+		explicitClose := c.explicitClose
 		c.mu.Unlock()
 		if event.ControllerState == ports.ChatControllerStopped && !suppressStoppedActivity {
-			c.reportActivity(ctx, domain.ActivityExited, "chat.controller.stopped", now)
+			c.reportActivity(ctx, domain.ActivityExited, stoppedEvent(explicitClose), now)
 		}
 	case ports.ChatEventAccountChanged:
 		if event.Account != nil && event.Account.ReauthRequired {
@@ -4312,7 +4998,15 @@ func (c *Controller) applyThreadState(
 	update ports.ChatThreadState,
 	now time.Time,
 ) error {
+	// A conversation outlives its provider thread. What another agent or an
+	// earlier thread reported is not merged into this thread's state. Read before
+	// taking c.mu: a driver may guard its handle with its own lock.
+	thread := c.providerConversationID()
 	c.mu.Lock()
+	if !c.threadState.AppliesTo(c.harness, thread) {
+		c.threadState = domain.ConversationThreadState{}
+	}
+	c.threadState.Harness, c.threadState.ProviderConversationID = c.harness, thread
 	if update.Status != "" {
 		c.threadState.Status = update.Status
 		// The flags belong to the status report that carried them: an active thread
@@ -4337,6 +5031,11 @@ func (c *Controller) applyThreadState(
 	c.mu.Unlock()
 
 	return c.store.RecordThreadState(ctx, c.conversation.ID, state)
+}
+
+// NoteConfigOptionsChanged tells clients with the chat open to reread the agent's options.
+func (c *Controller) NoteConfigOptionsChanged(ctx context.Context, now time.Time) error {
+	return c.store.NoteConfigOptionsChanged(ctx, c.conversation.ID, now)
 }
 
 // applyMCPServers merges one server's report into the list and records it.
@@ -4503,6 +5202,40 @@ func (c *Controller) planItemID(providerTurnID string) string {
 	return c.turnlessPlanItemID
 }
 
+// planWorkedRows is how many plan rows markWorkedSteps remembers.
+const planWorkedRows = 8
+
+// markWorkedSteps sets Worked on each step of a cross-turn list that the plan row
+// itemID has seen unfinished at this or any earlier revision. Steps are keyed by
+// text and occurrence, since a list can hold two steps of the same name.
+func (c *Controller) markWorkedSteps(itemID string, plan *domain.ConversationPlan) {
+	if c.planWorked == nil {
+		c.planWorked = map[string]map[string]bool{}
+	}
+	worked, ok := c.planWorked[itemID]
+	if !ok {
+		worked = map[string]bool{}
+		c.planWorked[itemID] = worked
+		c.planWorkedKeys = append(c.planWorkedKeys, itemID)
+		if len(c.planWorkedKeys) > planWorkedRows {
+			delete(c.planWorked, c.planWorkedKeys[0])
+			c.planWorkedKeys = c.planWorkedKeys[1:]
+		}
+	}
+	seen := map[string]int{}
+	steps := make([]domain.ConversationPlanStep, len(plan.Steps))
+	for index, step := range plan.Steps {
+		key := fmt.Sprintf("%d\x00%s", seen[step.Text], step.Text)
+		seen[step.Text]++
+		if step.Status != domain.PlanStepCompleted {
+			worked[key] = true
+		}
+		step.Worked = worked[key]
+		steps[index] = step
+	}
+	plan.Steps = steps
+}
+
 // rerouteItemID keys a reroute notice the same way, for the same reason.
 func rerouteItemID(providerTurnID string) string {
 	if providerTurnID == "" {
@@ -4526,6 +5259,32 @@ func planActivityStatus(plan domain.ConversationPlan) domain.ActivityStatus {
 	return domain.ActivityStatusCompleted
 }
 
+// withSubagentLink keeps the launch a subagent's plan or fatal error belongs to. A
+// driver that files a child's work under its launch names it on the event, and the
+// row then reads as one of that child's steps rather than as the parent's.
+func withSubagentLink(detail, from []byte) []byte {
+	var link struct {
+		Parent    string `json:"parentProviderItemId"`
+		ChildTurn bool   `json:"childTurn"`
+	}
+	if len(from) == 0 || json.Unmarshal(from, &link) != nil || link.Parent == "" {
+		return detail
+	}
+	fields := map[string]any{}
+	if json.Unmarshal(detail, &fields) != nil {
+		return detail
+	}
+	fields["parentProviderItemId"] = link.Parent
+	if link.ChildTurn {
+		fields["childTurn"] = true
+	}
+	encoded, err := json.Marshal(fields)
+	if err != nil {
+		return detail
+	}
+	return encoded
+}
+
 // planDetail is the plan's typed payload. The steps go in as structure rather than
 // as rendered text: a client that wants checkboxes needs the per-step status, and a
 // client that wants prose can join them, but the reverse is not recoverable.
@@ -4536,7 +5295,11 @@ func planActivityStatus(plan domain.ConversationPlan) domain.ActivityStatus {
 func planDetail(plan domain.ConversationPlan, writtenAt time.Time) []byte {
 	steps := make([]map[string]any, 0, len(plan.Steps))
 	for _, step := range plan.Steps {
-		steps = append(steps, map[string]any{"text": step.Text, "status": string(step.Status)})
+		entry := map[string]any{"text": step.Text, "status": string(step.Status)}
+		if step.Worked {
+			entry["worked"] = true
+		}
+		steps = append(steps, entry)
 	}
 	detail := map[string]any{"event": "plan", "steps": steps}
 	if plan.Explanation != "" {
@@ -4616,12 +5379,44 @@ func normalizeOrigin(origin domain.MessageOrigin) domain.MessageOrigin {
 // because the choice of kind is this projection's, not the provider's — and a
 // compaction rendered as a generic notice would lose the one thing that matters
 // about it: that the history above it is no longer what the agent sees.
+// compactionStatus is where a reported compaction stands. Drivers that only see
+// the finished compaction leave the status empty, which has always meant done.
+func compactionStatus(event ports.ChatEvent) domain.ActivityStatus {
+	switch event.ActivityStatus {
+	case domain.ActivityStatusRunning, domain.ActivityStatusFailed:
+		return event.ActivityStatus
+	default:
+		return domain.ActivityStatusCompleted
+	}
+}
+
+// compactionSummary is the row's one-line label. A failed compaction's Summary
+// is the provider's reason, which reads only after the label it explains.
+func compactionSummary(event ports.ChatEvent, status domain.ActivityStatus) string {
+	switch status {
+	case domain.ActivityStatusRunning:
+		return firstNonEmpty(event.Summary, "Compacting the conversation history")
+	case domain.ActivityStatusFailed:
+		if reason := strings.TrimSpace(event.Summary); reason != "" {
+			return "Could not compact the conversation history: " + reason
+		}
+		return "Could not compact the conversation history"
+	default:
+		return firstNonEmpty(event.Summary, "Compacted the conversation history")
+	}
+}
+
 func compactionDetail(event ports.ChatEvent) []byte {
 	merged := map[string]any{}
 	if len(event.Detail) > 0 {
 		_ = json.Unmarshal(event.Detail, &merged)
 	}
 	merged["event"] = "compaction"
+	if reason := strings.TrimSpace(event.Summary); compactionStatus(event) == domain.ActivityStatusFailed && reason != "" {
+		// The provider's reason, apart from the summary, so a client can show it
+		// under its own label.
+		merged["error"] = reason
+	}
 	encoded, err := json.Marshal(merged)
 	if err != nil {
 		return event.Detail
@@ -4660,8 +5455,16 @@ func (c *Controller) reportActivity(
 	event string,
 	now time.Time,
 ) {
+	c.reportActivityRequest(ctx, state, event, now, "")
+}
+
+func (c *Controller) reportActivityRequest(ctx context.Context, state domain.ActivityState, event string, now time.Time, requestID string) {
 	if c.activity == nil || c.reviewID != "" {
 		return
+	}
+	preserveUpdatedAt := false
+	if state == domain.ActivityExited {
+		preserveUpdatedAt = event == "chat.controller.disconnected" || !c.hasUnexpectedRunningWorkOnStop(ctx)
 	}
 	if err := c.activity.ApplyActivitySignal(ctx, c.sessionID, ports.ActivitySignal{
 		Valid:                true,
@@ -4669,6 +5472,8 @@ func (c *Controller) reportActivity(
 		Timestamp:            now,
 		Event:                event,
 		ControllerGeneration: c.generation,
+		PreserveUpdatedAt:    preserveUpdatedAt,
+		ChatRequestID:        requestID,
 	}); err != nil {
 		c.log.Debug("chat activity signal rejected",
 			"session", c.sessionID, "event", event, "error", err)
@@ -4685,4 +5490,23 @@ func commandDetailMayChangePR(detail []byte) bool {
 		return false
 	}
 	return domain.CommandMayChangePR(d.Command)
+}
+
+// commandDetailCreatedPRs returns the pull requests a finished command activity
+// opened, read from the output in its normalized detail. The caller passes only
+// an activity the provider reported as completed; an exit code the detail
+// carries must also be zero, and one that cannot be read counts as a failure.
+func commandDetailCreatedPRs(detail []byte) []string {
+	var d struct {
+		Command  string `json:"command"`
+		Output   string `json:"output"`
+		ExitCode any    `json:"exitCode"`
+	}
+	if json.Unmarshal(detail, &d) != nil {
+		return nil
+	}
+	if code, ok := d.ExitCode.(float64); d.ExitCode != nil && (!ok || code != 0) {
+		return nil
+	}
+	return domain.CreatedPRURLs(d.Command, d.Output)
 }

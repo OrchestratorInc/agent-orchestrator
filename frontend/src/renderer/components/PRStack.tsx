@@ -9,7 +9,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { sessionUiKey } from "../lib/hosts";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { canStackOn, stackLayerToRebase, stackRebaseMessage, type PRStack, type PRStackInfo, type PRStackLayer } from "../lib/pr-stack";
-import { openPRTab } from "../lib/pr-tabs";
+import { openPR } from "../lib/pr-tabs";
 import { cn } from "../lib/utils";
 import type { WorkspaceSession } from "../types/workspace";
 import { AppLink } from "./AppLink";
@@ -17,6 +17,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { prStateIcon } from "./PRPills";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { Button } from "./ui/button";
+import { Pressable } from "./ui/pressable";
 
 export type PRStackSectionData = {
 	info: PRStackInfo;
@@ -54,7 +55,8 @@ function LayerName({ layer }: { layer: PRStackLayer }) {
 
 /**
  * One layer of the stack. This PR is plain text, a layer with an AO session opens
- * as a tab in that session, and the rest open on GitHub.
+ * in that session (its right sidebar with the modular sidebar on, else a tab), and
+ * the rest open on GitHub.
  */
 function LayerRow({ current, hostId, layer, session }: { current: boolean; hostId?: string; layer: PRStackLayer; session: WorkspaceSession }) {
 	const { t } = useTranslation();
@@ -64,7 +66,7 @@ function LayerRow({ current, hostId, layer, session }: { current: boolean; hostI
 	const open = () => {
 		const owner = layer.sessionId;
 		if (!owner) return;
-		openPRTab(sessionUiKey(owner, hostId), layer.url);
+		openPR(sessionUiKey(owner, hostId), layer.url);
 		if (owner !== session.id) navigateToSession(session.workspaceId, owner, hostId);
 	};
 	return (
@@ -74,7 +76,7 @@ function LayerRow({ current, hostId, layer, session }: { current: boolean; hostI
 			{current ? (
 				<span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground"><LayerName layer={layer} /></span>
 			) : layer.sessionId ? (
-				<button className={linkClass} onClick={open} type="button"><LayerName layer={layer} /></button>
+				<Pressable className={cn("text-center", linkClass)} onClick={open} type="button"><LayerName layer={layer} /></Pressable>
 			) : layer.url ? (
 				<AppLink className={linkClass} href={layer.url} noHoverPreview rel="noopener noreferrer" target="_blank"><LayerName layer={layer} /></AppLink>
 			) : (
@@ -83,7 +85,7 @@ function LayerRow({ current, hostId, layer, session }: { current: boolean; hostI
 			{/* How far behind, in the words and mark of the branch's own "commits behind main". */}
 			{(layer.behindParent ?? 0) > 0 ? (
 				<span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground" title={t("pr.stack.behindTitle", { count: layer.behindParent })}>
-					<GitMerge aria-hidden="true" className="size-3 shrink-0" />
+					<GitMerge aria-hidden="true" className="size-icon-xs shrink-0" />
 					{t("pr.stack.behindCount", { count: layer.behindParent })}
 					<span className="sr-only">{t("pr.stack.needsRebase")}</span>
 				</span>
@@ -197,6 +199,7 @@ function StackTaskDialog({ hostId, onOpenChange, open, pr, session }: {
 		>
 			<textarea
 				aria-label={t("pr.stack.newTaskPlaceholder")}
+				data-field="textarea"
 				className="min-h-24 w-full resize-none rounded-lg border border-border bg-transparent px-3 py-2 text-sm text-foreground outline-none placeholder:text-passive focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
 				onChange={(event) => setBrief(event.target.value)}
 				onKeyDown={onKeyDown}
@@ -262,10 +265,10 @@ export function PRStackSection({ hostId, pr, section, session }: {
 			{add.error instanceof Error ? <p className="m-0 text-xs leading-normal text-error" role="status">{add.error.message}</p> : null}
 			{section.canStartTask ? (
 				<>
-					<button className={cn(rowClass, linkClass, "w-fit")} onClick={() => setComposing(true)} type="button">
+					<Pressable className={cn("text-center", rowClass, linkClass, "w-fit")} onClick={() => setComposing(true)} type="button">
 						<Plus aria-hidden="true" className={markClass} />
 						{t("pr.stack.newTask")}
-					</button>
+					</Pressable>
 					<StackTaskDialog hostId={hostId} onOpenChange={setComposing} open={composing} pr={pr} session={session} />
 				</>
 			) : null}

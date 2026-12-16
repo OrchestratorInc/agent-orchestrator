@@ -3,7 +3,7 @@ import { createRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { handOffComposerDraft, takeComposerHandoff } from "../../lib/chat-context-bus";
 import { readChatSessionDraft, writeChatComposerText } from "../../lib/chat-drafts";
-import { typeInLexicalEditor } from "../../test/lexical";
+import { lexicalEditorText, typeInLexicalEditor } from "../../test/lexical";
 import { TooltipProvider } from "../ui/tooltip";
 import { ChatComposer, type ChatComposerHandle } from "./ChatComposer";
 
@@ -177,5 +177,23 @@ describe("handing a follow-up from the new chat page to its session", () => {
 		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.text).toBe("My own words\n\nAlso add tests"));
 		await act(async () => {});
 		expect(onSend).not.toHaveBeenCalled();
+	});
+
+	it("keeps a follow-up that arrives while a sent message is recalled, for Down to bring back", async () => {
+		const sessionId = "handoff-session-recall";
+		renderComposer({ draftSessionId: sessionId, onSend: vi.fn().mockResolvedValue(undefined), sentMessages: ["latest question"] });
+		const field = screen.getByLabelText("Message the agent");
+		await typeInLexicalEditor(field, "");
+		fireEvent.keyDown(field, { key: "ArrowUp" });
+		expect(lexicalEditorText(field)).toBe("latest question");
+
+		act(() => handOffComposerDraft(sessionId, { text: "Also add tests", send: false }));
+		expect(lexicalEditorText(field)).toBe("latest question");
+		expect(readChatSessionDraft(sessionId).composer.text).toBe("Also add tests");
+
+		fireEvent.keyDown(field, { key: "ArrowDown" });
+		expect(lexicalEditorText(field)).toBe("Also add tests");
+		expect(readChatSessionDraft(sessionId).composer.text).toBe("Also add tests");
+		expect(takeComposerHandoff(sessionId)).toBeUndefined();
 	});
 });

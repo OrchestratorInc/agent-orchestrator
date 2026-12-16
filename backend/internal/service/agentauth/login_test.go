@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -34,6 +35,7 @@ type guidedTerminalFake struct {
 	closed     bool
 	closeErr   error
 	closeCalls int
+	opens      int
 }
 
 func (f *guidedTerminalFake) OpenCommandTerminal(_ context.Context, input shellterm.OpenCommandTerminalInput) (shellterm.ShellTerminal, error) {
@@ -41,6 +43,10 @@ func (f *guidedTerminalFake) OpenCommandTerminal(_ context.Context, input shellt
 	defer f.mu.Unlock()
 	f.input = input
 	f.alive = true
+	if f.opens > 0 {
+		f.output = "" // A reopened terminal starts without the old output.
+	}
+	f.opens++
 	return shellterm.ShellTerminal{HandleID: "private-auth-pty"}, nil
 }
 func (f *guidedTerminalFake) ObserveAuthTerminal(_ context.Context, _ string) (shellterm.AuthTerminalObservation, error) {
@@ -261,7 +267,7 @@ func (f *signInProberFake) ResolveAgentBinary(_ context.Context, agentID string)
 }
 func (f *signInProberFake) InvalidateAgentAuthentication(string) {}
 func (f *signInProberFake) EnsureAgentReadiness(context.Context, string, domain.AgentReadinessPurpose) (domain.AgentReadinessSnapshot, error) {
-	return domain.AgentReadinessSnapshot{Authentication: domain.AgentAuthenticationObservation{State: f.state}}, nil
+	return domain.AgentReadinessSnapshot{Authentication: domain.AgentAuthenticationObservation{State: f.state, Freshness: domain.AgentReadinessFresh}}, nil
 }
 
 // The hidden PTY reports no exit status: Esc, Ctrl+C or a CLI error also end
@@ -465,9 +471,9 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 		{"opencode", "anthropic_key", nil, true},
 		{"opencode", "openai_key", nil, true},
 		{"opencode", "openrouter_key", nil, true},
-		{"opencode-v2", "anthropic_key", []string{"auth", "import", "--standalone"}, true},
-		{"opencode-v2", "openai_key", []string{"auth", "import", "--standalone"}, true},
-		{"opencode-v2", "openrouter_key", []string{"auth", "import", "--standalone"}, true},
+		{"opencode-v2", "anthropic_key", nil, true},
+		{"opencode-v2", "openai_key", nil, true},
+		{"opencode-v2", "openrouter_key", nil, true},
 		{"codewhale", "codewhale_deepseek_key", []string{"auth", "set", "--provider", "deepseek", "--api-key-stdin"}, true},
 		{"codewhale", "codewhale_openai_key", []string{"auth", "set", "--provider", "openai", "--api-key-stdin"}, true},
 		{"codewhale", "codewhale_openrouter_key", []string{"auth", "set", "--provider", "openrouter", "--api-key-stdin"}, true},
@@ -560,24 +566,21 @@ func TestUILoginHelper(t *testing.T) {
 			os.Exit(3)
 		}
 		fmt.Println("test-secret https://auth.openai.com/oauth/authorize?secret=test-secret")
-	case "opencode-v2":
-		var credentials []struct {
-			ID            string `json:"id"`
-			IntegrationID string `json:"integrationID"`
-			Value         struct {
-				Type string `json:"type"`
-				Key  string `json:"key"`
-			} `json:"value"`
-		}
-		if err := json.NewDecoder(os.Stdin).Decode(&credentials); err != nil || len(credentials) != 1 || credentials[0].ID == "" || credentials[0].IntegrationID != "anthropic" || credentials[0].Value.Type != "key" || credentials[0].Value.Key != "test-secret" || !strings.HasSuffix(os.Getenv("XDG_DATA_HOME"), "opencode-v2-home") {
-			os.Exit(3)
-		}
 	case "fail":
 		fmt.Println("private failure details")
 		os.Exit(4)
 	case "wait":
 		fmt.Println("https://auth.openai.com/codex/device\nABCD-EFGHI")
 		time.Sleep(time.Minute)
+	case "agy-login-help":
+		// Agy 1.5.30's `agy login --help`.
+		fmt.Println("Usage: agy login [flags]\n\nSign in to your account\n\nFlags:\n  -h            Show help\n  --help        Show help\n" +
+			"  --no-browser  Print the sign-in URL and paste the authorization code instead of opening a browser\n" +
+			"  --status      Check current authentication status and exit (0 if signed in, 1 otherwise)")
+	case "agy-old-help":
+		// An Agy without a login subcommand.
+		fmt.Println("Error: unknown command \"login\"")
+		os.Exit(2)
 	}
 	os.Exit(0)
 }
@@ -658,36 +661,47 @@ func TestCodewhaleProviderKeyUsesNativeStdinWithoutExposingOutput(t *testing.T) 
 	t.Fatal("Codewhale credential import did not finish")
 }
 
-func TestOpenCodeV2ImportUsesStdinAndIsolatedNativeHome(t *testing.T) {
+func TestOpenCodeV2KeyIsImportedAndSelectedInIsolatedNativeHome(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("needs /bin/sh")
+	}
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	t.Setenv("AO_TEST_UI_LOGIN", "opencode-v2")
-	svc := New(foundExecutable("opencode"), nil)
-	svc.commandContext = func(ctx context.Context, _ string, args ...string) *exec.Cmd {
-		if !reflect.DeepEqual(args, []string{"auth", "import", "--standalone"}) {
-			t.Fatalf("unexpected OpenCode 2 import args: %v", args)
-		}
-		return process.CommandContext(ctx, os.Args[0], "-test.run=^TestUILoginHelper$")
-	}
+	t.Setenv("OPENCODE_DB", filepath.Join(t.TempDir(), "external.db"))
+	t.Setenv("AO_OPENCODE_V2_AUTH_SOURCE_HOME", t.TempDir())
+	svc := NewWithAgentResolver(foundExecutable("opencode"), nil, nil, t.TempDir())
 	t.Cleanup(svc.Close)
-	started, err := svc.StartLogin(t.Context(), "opencode-v2", "anthropic_key", "test-secret")
-	if err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		result, err := svc.Login(t.Context(), "opencode-v2", started.ID)
-		if err != nil {
-			t.Fatal(err)
+	calls, capture := fakeOpenCodeV2Auth(t, svc, 0)
+	command := svc.commandContext
+	var syncErr error
+	svc.commandContext = func(ctx context.Context, bin string, args ...string) *exec.Cmd {
+		if args[1] == "switch" {
+			// A simultaneous launch after import must not switch the old
+			// account back before the user's explicit selection commits.
+			probe, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+			defer cancel()
+			syncErr = opencode.SyncV2Credentials(probe, bin, filepath.Join(os.Getenv("XDG_DATA_HOME"), "opencode-v2-home"), "", nil)
 		}
-		if result.Status != "running" {
-			if result.Status != "succeeded" || result.LoginURL != "" {
-				t.Fatalf("result=%+v", result)
-			}
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+		return command(ctx, bin, args...)
 	}
-	t.Fatal("OpenCode 2 import did not finish")
+	login, err := svc.StartLogin(t.Context(), "opencode-v2", "anthropic_key", "test-secret")
+	if err != nil || login.Status != "succeeded" {
+		t.Fatalf("login = %+v, %v", login, err)
+	}
+	checkOpenCodeV2Import(t, *calls, capture, "anthropic", "test-secret")
+	if !errors.Is(syncErr, context.DeadlineExceeded) {
+		t.Fatalf("credential sync entered during sign-in: %v", syncErr)
+	}
+
+	// A key OpenCode 2 stored but could not select is not reported as saved:
+	// the provider's earlier credential stays in use.
+	calls, _ = fakeOpenCodeV2Auth(t, svc, 1)
+	_, err = svc.StartLogin(t.Context(), "opencode-v2", "openai_key", "other-secret")
+	if err == nil || !strings.Contains(err.Error(), "could not switch") || !strings.Contains(err.Error(), "no such credential") || strings.Contains(err.Error(), "other-secret") {
+		t.Fatalf("failed switch = %v", err)
+	}
+	if len(*calls) != 2 {
+		t.Fatalf("calls = %v", *calls)
+	}
 }
 
 func TestUILoginFailureDoesNotExposeProcessOutput(t *testing.T) {

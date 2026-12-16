@@ -4,8 +4,8 @@ package opencodev2acp
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -15,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeidentity"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -27,6 +28,7 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		Configure:            configure,
 		SessionMode:          sessionMode,
 		SessionOptions:       sessionOptions,
+		SplitModelVariant:    splitModelVariant,
 		PermissionPolicy:     permissionPolicy,
 		ValidateTurnSettings: validateTurnSettings,
 		EncodeProviderConversationID: func(providerID string) string {
@@ -39,17 +41,45 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 }
 
 func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
-	content, err := opencodev2.PrepareACPConfigContent(
-		cfg.Env["OPENCODE_CONFIG_CONTENT"], cfg.SystemPrompt, cfg.Permissions)
+	config, ok := cfg.Env["OPENCODE_CONFIG_CONTENT"]
+	if !ok {
+		config = os.Getenv("OPENCODE_CONFIG_CONTENT")
+	}
+	content, err := opencodev2.PrepareACPConfigContent(config, cfg.SystemPrompt, cfg.Permissions)
 	if err != nil {
 		return nil, nil, err
 	}
-	dataHome, err := opencodev2.DataHome(ctx)
+	dataHome, err := opencodev2.LaunchDataHome(ctx, cfg.ResolvedBinary, cfg.WorkspacePath, cfg.ProviderConversationID, cfg.Env)
 	if err != nil {
-		return nil, nil, fmt.Errorf("opencode-v2 ACP: prepare data home: %w", err)
+		return nil, nil, errors.Errorf("opencode-v2 ACP: prepare data home: %w", err)
 	}
-	env := map[string]string{"OPENCODE_CONFIG_CONTENT": content, "XDG_DATA_HOME": dataHome}
+	env := map[string]string{"OPENCODE_CONFIG_CONTENT": content}
+	opencodev2.SetDataHome(env, dataHome)
 	return []string{"acp"}, env, nil
+}
+
+// DiscoverConfigOptions uses Chat's inline config and isolated data home so
+// discovery sees the providers the launched ACP session will accept. The probe
+// session is deleted afterwards so it never shows in OpenCode's history.
+func DiscoverConfigOptions(ctx context.Context, request ports.AgentModelDiscoveryRequest, log *slog.Logger) ([]ports.ChatConfigOption, error) {
+	args, overrides, err := configure(ctx, acpdriver.LaunchConfig{Env: request.Env, WorkspacePath: request.WorkingDir, ResolvedBinary: request.Binary})
+	if err != nil {
+		return nil, err
+	}
+	env := make(map[string]string, len(request.Env)+len(overrides))
+	for key, value := range request.Env {
+		env[key] = value
+	}
+	for key, value := range overrides {
+		env[key] = value
+	}
+	launch := acpdriver.Launch{Command: request.Binary, Args: args, Env: env}
+	return acpdriver.DiscoverConfigOptionsWithoutHistory(ctx, launch, request.WorkingDir,
+		acpdriver.CommandProbeCleanup(launch, request.WorkingDir, deleteSessionArgs), log)
+}
+
+func deleteSessionArgs(sessionID string) []string {
+	return []string{"session", "delete", sessionID, "--standalone"}
 }
 
 // OpenCode 2's ACP bridge advertises the built-in modes before custom agents
@@ -75,6 +105,15 @@ func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
 	return options
 }
 
+// splitModelVariant maps provider/model#high to the base model plus an effort option.
+func splitModelVariant(model string) (string, acpdriver.SessionOption, bool) {
+	base, variant, found := strings.Cut(model, "#")
+	if !found || base == "" || variant == "" || strings.Contains(variant, "#") {
+		return "", acpdriver.SessionOption{}, false
+	}
+	return base, acpdriver.SessionOption{ID: "effort", Value: variant}, true
+}
+
 func validateTurnSettings(_ ports.PermissionMode, settings ports.ChatTurnSettings) error {
 	if settings.Model == "" {
 		return nil
@@ -82,7 +121,7 @@ func validateTurnSettings(_ ports.PermissionMode, settings ports.ChatTurnSetting
 	provider, model, found := strings.Cut(settings.Model, "/")
 	if !found || provider == "" || model == "" ||
 		strings.TrimSpace(provider) != provider || strings.TrimSpace(model) != model {
-		return fmt.Errorf("%w: OpenCode 2 model %q must use provider/model format (for example, anthropic/claude-sonnet); select a full model ID from `opencode models`, or clear the model override to use agent settings", ports.ErrChatConfigOptionInvalid, settings.Model)
+		return errors.Errorf("%w: OpenCode 2 model %q must use provider/model format (for example, anthropic/claude-sonnet); select a full model ID from `opencode models`, or clear the model override to use agent settings", ports.ErrChatConfigOptionInvalid, settings.Model)
 	}
 	return nil
 }

@@ -3,7 +3,6 @@ package chat
 import (
 	"encoding/json"
 	"encoding/json/jsontext"
-	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -11,15 +10,13 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-var (
-	// ErrFileReferenceInvalid rejects invalid or foreign-session captured context.
-	ErrFileReferenceInvalid = errors.New("invalid captured file reference")
-	// ErrAnnotationLimit rejects more than eight combined chat/file annotations.
-	ErrAnnotationLimit = errors.New("at most eight annotations may be attached")
-)
+// ErrFileReferenceInvalid rejects invalid or foreign-session captured context.
+var ErrFileReferenceInvalid = errors.New("invalid captured file reference")
 
 // FileReferenceQuotedPath marks the prompt format in the existing content text
 // field, not in the public reference DTO.
@@ -75,21 +72,16 @@ func fileReferenceTextFormat(ref ports.ChatFileReference, quoted bool) string {
 }
 
 func validateFileReferenceContent(msg ports.ChatUserMessage, sessionID string) error {
-	count := len(msg.Excerpts)
 	for _, block := range msg.Content {
 		if block.Type != "file_reference" {
 			continue
 		}
-		count++
 		if block.FileReference == nil || block.FileReference.SessionID != sessionID {
-			return fmt.Errorf("%w: file reference belongs to another session", ErrFileReferenceInvalid)
+			return errors.Errorf("%w: file reference belongs to another session", ErrFileReferenceInvalid)
 		}
 		if err := ValidateFileReference(*block.FileReference); err != nil {
-			return fmt.Errorf("%w: %w", ErrFileReferenceInvalid, err)
+			return errors.Errorf("%w: %w", ErrFileReferenceInvalid, err)
 		}
-	}
-	if count > 8 {
-		return ErrAnnotationLimit
 	}
 	return nil
 }

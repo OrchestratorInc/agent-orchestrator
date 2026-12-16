@@ -3,13 +3,13 @@ package grokacp
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"strings"
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -22,10 +22,15 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		Capabilities: ports.ChatCapabilities{
 			ports.ChatCapabilityHistory: true,
 		},
-		Configure:            configure,
-		SessionOptions:       sessionOptions,
-		SessionMeta:          sessionMeta,
+		Configure:      configure,
+		SessionOptions: sessionOptions,
+		SessionMeta:    sessionMeta,
+		// Subagents are announced over ACP; see subagents.go.
+		AnnouncedSubagents:   announcedSubagents(),
 		ValidateTurnSettings: validateTurnSettings,
+		// Grok lists and kills its own tasks; see background_tasks.go.
+		BackgroundTasks:    backgroundTasks,
+		StopBackgroundTask: stopBackgroundTask,
 	}, log)
 }
 
@@ -34,7 +39,7 @@ func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[str
 		// Grok ACP has no verified way to remove every native tool. In
 		// particular, an empty agent-profile tool list still enables defaults.
 		// Refuse text-only background calls before starting a native process.
-		return nil, nil, fmt.Errorf("%w: Grok ACP cannot disable native tools", ports.ErrChatCapabilityUnavailable)
+		return nil, nil, errors.Errorf("%w: Grok ACP cannot disable native tools", ports.ErrChatCapabilityUnavailable)
 	}
 	if err := validateTurnSettings(cfg.Permissions, ports.ChatTurnSettings{Approval: cfg.Permissions}); err != nil {
 		return nil, nil, err
@@ -57,10 +62,10 @@ func validateTurnSettings(initial ports.PermissionMode, settings ports.ChatTurnS
 	switch requested {
 	case ports.PermissionModeDefault, ports.PermissionModeAuto, ports.PermissionModeBypassPermissions:
 	default:
-		return fmt.Errorf("%w: Grok ACP does not offer permission mode %q", ports.ErrChatPermissionModeUnsupported, requested)
+		return errors.Errorf("%w: Grok ACP does not offer permission mode %q", ports.ErrChatPermissionModeUnsupported, requested)
 	}
 	if requested != initial {
-		return fmt.Errorf("%w: changing Grok ACP permissions from %q to %q requires restarting Chat",
+		return errors.Errorf("%w: changing Grok ACP permissions from %q to %q requires restarting Chat",
 			ports.ErrChatPermissionModeUnsupported, initial, requested)
 	}
 	return nil

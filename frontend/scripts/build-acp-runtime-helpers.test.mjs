@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { execFileSync } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
@@ -20,7 +21,9 @@ import {
 	patchClaudeContextWindowProbe,
 	patchClaudeFoldedPromptSettlement,
 	patchClaudeHibernationCheck,
+	patchClaudeMcpServers,
 	patchClaudeBackgroundTasks,
+	patchClaudeCompactionStatus,
 	patchClaudeRetryDetails,
 	patchClaudeStaleIdleDebt,
 	patchClaudeSteerSettlement,
@@ -51,6 +54,7 @@ describe("runtimeSourceFiles", () => {
 		expect(runtimeSourceFiles()).toEqual([
 			"package.json",
 			"package-lock.json",
+			"claude-host.mjs",
 		]);
 	});
 });
@@ -120,9 +124,11 @@ describe("patchClaudeRetryDetails", () => {
 describe("patchClaudeBackgroundTasks", () => {
 	function harness() {
 		const path = join(temporaryDirectory(), "tasks.js");
-		writeFileSync(path, `function dispatch(session, message) { switch(message.subtype) {
+		writeFileSync(path, `function dispatch(session, message) { switch(message.subtype ?? message.type) {
 			case "task_started": break; case "task_updated": break;
 			case "task_notification": break; case "background_tasks_changed": break;
+			case "user":
+			case "assistant": { break; }
 		} }
 		connection.onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params));`);
 		expect(patchClaudeBackgroundTasks(path)).toBe(true);
@@ -130,11 +136,13 @@ describe("patchClaudeBackgroundTasks", () => {
 		const handlers = new Map();
 		const connection = { onRequest(method, _parser, handler) { handlers.set(method, handler); return connection; } };
 		const session = {};
+		const notifications = [];
+		const client = { async extNotification(method, params) { notifications.push({ method, params }); } };
 		const dispatch = new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", `${readFileSync(path, "utf8")}\nreturn dispatch;`)(
-			connection, { sessions: { native: session } }, "goal", p => p,
+			connection, { client, sessions: { native: session } }, "goal", p => p,
 			{ invalidParams: () => new Error("invalid session"), methodNotFound: () => new Error("unavailable"), internalError: (data, message) => Object.assign(new Error(message), { code: -32603, data }) },
 		);
-		return { emit: message => dispatch(session, message), read: () => handlers.get("_ao/session/background_tasks")({ params: { sessionId: "native" } }), session, handlers };
+		return { emit: message => dispatch(session, message), read: (watch = false) => handlers.get("_ao/session/background_tasks")({ params: { sessionId: "native", watch } }), session, handlers, notifications };
 	}
 
 	it("reports an unacknowledged live stop and keeps retry available", async () => {
@@ -215,9 +223,22 @@ describe("patchClaudeBackgroundTasks", () => {
 		} finally { vi.useRealTimers(); }
 	});
 
+	it("notifies a watching client about membership and completion without sending task contents", () => {
+		const h = harness();
+		expect(h.read(true)).toEqual({ watching: true, ready: false });
+		const method = "_ao/session/background_tasks_changed";
+		h.emit({ subtype: "task_started", task_id: "foreground" });
+		expect(h.notifications).toEqual([]);
+		h.emit({ subtype: "background_tasks_changed", tasks: [{ task_id: "job", task_type: "local_bash" }] });
+		h.emit({ subtype: "task_updated", task_id: "job", patch: { status: "failed" } });
+		h.emit({ subtype: "task_notification", task_id: "job", status: "failed" });
+		expect(h.notifications).toEqual(Array(2).fill({ method, params: { sessionId: "native" } }));
+		expect(h.read().tasks).toMatchObject([{ id: "job", state: "failed" }]);
+	});
+
 	it("counts only the complete native background set, not foreground starts", () => {
 		const h = harness();
-		expect(h.read).toThrow("unavailable");
+		expect(h.read()).toEqual({ watching: false, ready: false });
 		h.emit({ subtype: "task_started", task_id: "foreground", task_type: "local_bash" });
 		h.emit({ subtype: "background_tasks_changed", tasks: [{ task_id: "server", task_type: "local_bash", description: "Dev server" }] });
 		expect(h.read().tasks).toMatchObject([{ id: "server", kind: "shell", description: "Dev server", state: "running" }]);
@@ -225,7 +246,7 @@ describe("patchClaudeBackgroundTasks", () => {
 		expect(h.read().tasks).toHaveLength(1);
 		// A missed completion bookend cannot wedge the count.
 		h.emit({ subtype: "background_tasks_changed", tasks: [] });
-		expect(h.read()).toEqual({ tasks: [] });
+		expect(h.read()).toEqual({ watching: false, tasks: [] });
 	});
 
 	it("keeps completion once, expires history, and rejects an older run", () => {
@@ -322,6 +343,307 @@ describe("patchClaudeBackgroundTasks", () => {
 			await expect(stop("server", "__proto__")).rejects.toThrow("invalid session");
 			expect(stopped).toEqual(["server"]);
 		} finally { vi.useRealTimers(); }
+	});
+});
+
+describe("patchClaudeBackgroundTasks output", () => {
+	function harness() {
+		const path = join(temporaryDirectory(), "tasks.js");
+		writeFileSync(path, `function dispatch(session, message) { switch(message.subtype ?? message.type) {
+			case "task_started": break; case "task_updated": break;
+			case "task_notification": break; case "background_tasks_changed": break;
+			case "user":
+			case "assistant": { break; }
+		} }
+		connection.onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params));`);
+		patchClaudeBackgroundTasks(path);
+		const handlers = new Map();
+		const connection = { onRequest(method, _parser, handler) { handlers.set(method, handler); return connection; } };
+		const session = { toolUseCache: {} };
+		const dispatch = new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", `${readFileSync(path, "utf8")}\nreturn dispatch;`)(
+			connection, { sessions: { native: session } }, "goal", p => p,
+			{ invalidParams: (_data, message) => new Error(message ?? "invalid session"), methodNotFound: () => new Error("unavailable") },
+		);
+		const emit = message => dispatch(session, message);
+		const output = (taskId, params = {}) => handlers.get("_ao/session/background_task_output")({ params: { sessionId: "native", taskId, ...params } });
+		const read = () => handlers.get("_ao/session/background_tasks")({ params: { sessionId: "native" } });
+		return { emit, output, read, session };
+	}
+
+	/** What Claude Code sends when a Bash call goes to the background (2.1.323). */
+	function launch(h, { taskId, toolUseId, command, file, text }) {
+		h.session.toolUseCache[toolUseId] = { name: "Bash", input: { command, run_in_background: true } };
+		h.emit({
+			type: "user",
+			tool_use_result: { stdout: "", stderr: "", interrupted: false, backgroundTaskId: taskId },
+			message: { role: "user", content: [{ type: "tool_result", tool_use_id: toolUseId, content: text ?? `Command running in background with ID: ${taskId}. Output is being written to: ${file}.` }] },
+		});
+		delete h.session.toolUseCache[toolUseId];
+	}
+
+	it("reports a background shell's command and reads the tail of its output file", async () => {
+		const h = harness();
+		const dir = join(temporaryDirectory(), "session", "tasks");
+		mkdirSync(dir, { recursive: true });
+		const file = join(dir, "server.output");
+		writeFileSync(file, "> vite\n  Local: http://localhost:3000/\n");
+		h.emit({ subtype: "background_tasks_changed", tasks: [{ task_id: "server", task_type: "local_bash", description: "Start the dev server" }] });
+		launch(h, { taskId: "server", toolUseId: "toolu_1", command: "npm run dev", file });
+		expect(h.read().tasks).toMatchObject([{ id: "server", description: "Start the dev server", command: "npm run dev" }]);
+		await expect(h.output("server")).resolves.toEqual({ output: "> vite\n  Local: http://localhost:3000/\n", truncated: false });
+
+		// Past the byte cap, the read starts on the next whole line.
+		writeFileSync(file, `${"x".repeat(1500)}\nlast line\n`);
+		await expect(h.output("server", { maxBytes: 1024 })).resolves.toEqual({ output: "last line\n", truncated: true });
+
+		// With no complete line after the cut, the read keeps the bounded tail.
+		writeFileSync(file, `${"x".repeat(1500)}end\n`);
+		await expect(h.output("server", { maxBytes: 1024 })).resolves.toEqual({ output: `${"x".repeat(1020)}end\n`, truncated: true });
+	});
+
+	/** What Claude Code sends when a Monitor starts (2.1.330): a task id, and no file. */
+	function monitor(h, { taskId, toolUseId, command, name = "Monitor" }) {
+		h.session.toolUseCache[toolUseId] = { name, input: { description: "Watch CI", command, timeout_ms: 600000, persistent: false } };
+		h.emit({
+			type: "user",
+			tool_use_result: { taskId, timeoutMs: 600000, persistent: false },
+			message: { role: "user", content: [{ type: "tool_result", tool_use_id: toolUseId, content: `Monitor started (task ${taskId}, expires in 600s unless the source ends first).` }] },
+		});
+		delete h.session.toolUseCache[toolUseId];
+	}
+
+	it("reports a Monitor's command and reads its output from the session's tasks folder", async () => {
+		const h = harness();
+		const dir = join(temporaryDirectory(), "session", "tasks");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "server.output"), "ready\n");
+		h.emit({ subtype: "background_tasks_changed", tasks: [
+			{ task_id: "server", task_type: "local_bash", description: "Start the dev server" },
+			{ task_id: "ci", task_type: "local_bash", description: "CI on PR #9027" },
+		] });
+		// The shell's launch names the folder the Monitor writes to.
+		launch(h, { taskId: "server", toolUseId: "toolu_s", command: "npm run dev", file: join(dir, "server.output") });
+		monitor(h, { taskId: "ci", toolUseId: "toolu_m", command: "gh pr checks 9027 --watch" });
+		expect(h.read().tasks).toMatchObject([
+			{ id: "server", command: "npm run dev" },
+			{ id: "ci", description: "CI on PR #9027", command: "gh pr checks 9027 --watch" },
+		]);
+		writeFileSync(join(dir, "ci.output"), "check 1: macos pending\n");
+		await expect(h.output("ci")).resolves.toEqual({ output: "check 1: macos pending\n", truncated: false });
+	});
+
+	it("reads a Monitor's output once its end notice names the file", async () => {
+		const h = harness();
+		const dir = join(temporaryDirectory(), "tasks");
+		mkdirSync(dir, { recursive: true });
+		h.emit({ subtype: "background_tasks_changed", tasks: [{ task_id: "ci", task_type: "local_bash", description: "CI on PR #9027" }] });
+		monitor(h, { taskId: "ci", toolUseId: "toolu_m", command: "gh pr checks 9027 --watch" });
+		// No file named yet for this session: the command shows, the output can't.
+		expect(h.read().tasks).toMatchObject([{ id: "ci", command: "gh pr checks 9027 --watch" }]);
+		await expect(h.output("ci")).rejects.toThrow("no output file");
+
+		writeFileSync(join(dir, "ci.output"), "check 1: passed\n\n[exited with code 0]\n");
+		h.emit({ subtype: "background_tasks_changed", tasks: [] });
+		h.emit({ subtype: "task_notification", task_id: "ci", status: "completed", output_file: join(dir, "ci.output"), summary: "stream ended" });
+		await expect(h.output("ci")).resolves.toEqual({ output: "check 1: passed\n\n[exited with code 0]\n", truncated: false });
+		expect(h.read().tasks).toMatchObject([{ id: "ci", state: "completed", command: "gh pr checks 9027 --watch" }]);
+
+		// The notice named the folder, so a later Monitor reads while it runs.
+		h.emit({ subtype: "background_tasks_changed", tasks: [{ task_id: "logs", task_type: "local_bash", description: "Tail the log" }] });
+		monitor(h, { taskId: "logs", toolUseId: "toolu_l", command: "tail -f app.log" });
+		writeFileSync(join(dir, "logs.output"), "GET / 200\n");
+		await expect(h.output("logs")).resolves.toEqual({ output: "GET / 200\n", truncated: false });
+	});
+
+	it("keeps the file of a Monitor that ended before its launch result", async () => {
+		const h = harness();
+		const dir = join(temporaryDirectory(), "tasks");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "wait.output"), "main fix landed\n");
+		h.emit({ subtype: "background_tasks_changed", tasks: [{ task_id: "wait", task_type: "local_bash", description: "Wait for the fix" }] });
+		h.emit({ subtype: "background_tasks_changed", tasks: [] });
+		h.emit({ subtype: "task_notification", task_id: "wait", status: "completed", output_file: join(dir, "wait.output"), summary: "stream ended" });
+		monitor(h, { taskId: "wait", toolUseId: "toolu_w", command: "until true; do sleep 30; done" });
+		expect(h.read().tasks).toMatchObject([{ id: "wait", state: "completed", command: "until true; do sleep 30; done" }]);
+		await expect(h.output("wait")).resolves.toEqual({ output: "main fix landed\n", truncated: false });
+	});
+
+	it("never reads a file a notice names for another task, or for another tool's task", async () => {
+		const h = harness();
+		const dir = join(temporaryDirectory(), "tasks");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "other.output"), "not this task\n");
+		h.emit({ subtype: "background_tasks_changed", tasks: [
+			{ task_id: "ci", task_type: "local_bash", description: "CI" },
+			{ task_id: "agent", task_type: "local_agent", description: "Research" },
+		] });
+		monitor(h, { taskId: "ci", toolUseId: "toolu_m", command: "gh pr checks 9027 --watch" });
+		h.emit({ subtype: "task_notification", task_id: "ci", status: "completed", output_file: join(dir, "other.output"), summary: "" });
+		await expect(h.output("ci")).rejects.toThrow("no output file");
+		// An agent's notice keeps no file, and a non-Monitor taskId is no launch.
+		h.emit({ subtype: "task_notification", task_id: "agent", status: "completed", output_file: join(dir, "agent.output"), summary: "" });
+		monitor(h, { taskId: "stopper", toolUseId: "toolu_x", command: "kill 1", name: "TaskStop" });
+		for (const id of ["agent", "stopper"]) await expect(h.output(id)).rejects.toThrow("no output file");
+		expect(h.session.aoBackgroundTaskDir).toBeUndefined();
+	});
+
+	it("reads only the file Claude Code named for that task", async () => {
+		const h = harness();
+		const file = join(temporaryDirectory(), "watch.output");
+		writeFileSync(file, "tick\n");
+		launch(h, { taskId: "watch", toolUseId: "toolu_2", command: "npm test -- --watch", file });
+		await expect(h.output("watch", { path: "/etc/hosts" })).resolves.toEqual({ output: "tick\n", truncated: false });
+		// Unknown tasks and a result that named a different file have no output.
+		launch(h, { taskId: "other", toolUseId: "toolu_3", command: "make", file: join(temporaryDirectory(), "unrelated.txt") });
+		for (const id of ["missing", "other", 7]) await expect(h.output(id)).rejects.toThrow("no output file");
+		rmSync(file);
+		await expect(h.output("watch")).rejects.toThrow("is gone");
+		h.session.queryClosed = true;
+		await expect(h.output("watch")).rejects.toThrow("Live Claude session unavailable");
+	});
+
+	it("keeps an output path that contains spaces", async () => {
+		const h = harness();
+		const dir = join(temporaryDirectory(), "Jane Doe", "tasks");
+		mkdirSync(dir, { recursive: true });
+		const file = join(dir, "spaced.output");
+		writeFileSync(file, "tick\n");
+		launch(h, { taskId: "spaced", toolUseId: "toolu_4", command: "npm run dev", file });
+		await expect(h.output("spaced")).resolves.toEqual({ output: "tick\n", truncated: false });
+		for (const [taskId, path] of [
+			["win", "C:\\Users\\Jane Doe\\AppData\\Local\\Temp\\claude\\tasks\\win.output"],
+			["unc", "\\\\server\\share\\Jane Doe\\unc.output"],
+		]) {
+			launch(h, { taskId, toolUseId: `toolu_${taskId}`, command: "make", file: path });
+			expect(h.session.aoBackgroundLaunches.get(taskId).outputPath).toBe(path);
+		}
+		// A network share is never read.
+		await expect(h.output("unc")).rejects.toThrow("is gone");
+	});
+
+	it("takes the path nearest the file name, ending at its first mention", () => {
+		const h = harness();
+		for (const [taskId, text, path] of [
+			["near", "Output (see /docs) at /tmp/t/near.output", "/tmp/t/near.output"],
+			["first", "Output is being written to: /tmp/x/first.output. Use /tmp/y/first.output", "/tmp/x/first.output"],
+		]) {
+			launch(h, { taskId, toolUseId: `toolu_${taskId}`, command: "make", text });
+			expect(h.session.aoBackgroundLaunches.get(taskId).outputPath).toBe(path);
+		}
+	});
+
+	it.skipIf(process.platform === "win32")("refuses a symlink or a FIFO in place of the output file", async () => {
+		const h = harness();
+		const dir = temporaryDirectory();
+		const target = join(dir, "secret.txt");
+		writeFileSync(target, "not task output\n");
+		const link = join(dir, "link.output");
+		symlinkSync(target, link);
+		launch(h, { taskId: "link", toolUseId: "toolu_5", command: "make", file: link });
+		await expect(h.output("link")).rejects.toThrow("is gone");
+		const fifo = join(dir, "fifo.output");
+		execFileSync("mkfifo", [fifo]);
+		launch(h, { taskId: "fifo", toolUseId: "toolu_6", command: "make", file: fifo });
+		await expect(h.output("fifo")).rejects.toThrow("is gone");
+	});
+});
+
+describe("patchClaudeMcpServers", () => {
+	const marker = "connection.onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params));";
+
+	it("returns Claude's sign-in page and reports the servers once it connects", async () => {
+		vi.useFakeTimers();
+		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(adapterPath, marker);
+		expect(patchClaudeMcpServers(adapterPath)).toBe(true);
+		expect(patchClaudeMcpServers(adapterPath)).toBe(false);
+		const handlers = new Map();
+		const connection = { onRequest: (method, parser, handler) => {
+			handlers.set(method, (ctx) => handler({ params: parser.parse(ctx.params) }));
+			return connection;
+		} };
+		let status = "needs-auth";
+		const query = {
+			mcpAuthenticate: vi.fn(async (server) => ({ requiresUserAction: true, authUrl: `https://auth.example/${server}` })),
+			mcpServerStatus: vi.fn(async () => [{ name: "tracker", status, scope: "user" }]),
+		};
+		const notifications = [];
+		const agent = {
+			sessions: { native: { query } },
+			client: { extNotification: async (method, params) => { notifications.push({ method, params }); } },
+		};
+		new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", readFileSync(adapterPath, "utf8"))(
+			connection, agent, "goal", params => params, { invalidParams: (_, message) => new Error(message) },
+		);
+		const signIn = handlers.get("_ao/session/mcp_sign_in");
+		const servers = (...mcp_servers) => ({ method: "_ao/session/mcp_servers", params: { sessionId: "native", mcp_servers } });
+		const pending = servers({ name: "tracker", status: "pending" });
+		const timedOut = servers({ name: "tracker", status: "needs-auth", error: "The sign-in timed out. Start again.", failureReason: "signInFailed" });
+		await expect(signIn({ params: { sessionId: "native", server: "tracker" } })).resolves.toEqual({ authorizationUrl: "https://auth.example/tracker" });
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(notifications).toEqual([pending]);
+		status = "connected";
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(notifications).toEqual([pending, servers({ name: "tracker", status: "connected" })]);
+		query.mcpAuthenticate.mockResolvedValueOnce({ requiresUserAction: false });
+		await expect(signIn({ params: { sessionId: "native", server: "tracker" } })).resolves.toEqual({ authorizationUrl: "" });
+		expect(notifications).toHaveLength(3);
+		expect(notifications.at(-1)).toEqual(servers({ name: "tracker", status: "connected" }));
+		status = "needs-auth";
+		for (let attempt = 0; attempt < 2; attempt++) {
+			await signIn({ params: { sessionId: "native", server: "tracker" } });
+			await vi.advanceTimersByTimeAsync(600000);
+			expect(notifications.slice(-2)).toEqual([pending, timedOut]);
+		}
+		expect(notifications).toHaveLength(7);
+		await signIn({ params: { sessionId: "native", server: "tracker" } });
+		query.mcpServerStatus.mockRejectedValueOnce(new Error("query ended"));
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(notifications.slice(-2)).toEqual([pending,
+			servers({ name: "tracker", status: "needs-auth", error: "Could not check the sign-in. Start again.", failureReason: "signInFailed" })]);
+		for (const sessionId of [undefined, "missing", "__proto__"]) {
+			await expect(signIn({ params: { sessionId, server: "tracker" } })).rejects.toThrow("Live Claude session unavailable.");
+		}
+		await expect(signIn({ params: { sessionId: "native" } })).rejects.toThrow("Name the server");
+		vi.useRealTimers();
+	});
+
+	it("turns a server off through Claude and reports the servers it now has", async () => {
+		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(adapterPath, marker);
+		patchClaudeMcpServers(adapterPath);
+		const handlers = new Map();
+		const connection = { onRequest: (method, parser, handler) => {
+			handlers.set(method, (ctx) => handler({ params: parser.parse(ctx.params) }));
+			return connection;
+		} };
+		const query = {
+			toggleMcpServer: vi.fn(async () => {}),
+			mcpServerStatus: vi.fn(async () => [{ name: "tracker", status: "disabled", scope: "user" }]),
+		};
+		const notifications = [];
+		const agent = {
+			sessions: { native: { query } },
+			client: { extNotification: async (method, params) => { notifications.push({ method, params }); } },
+		};
+		new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", readFileSync(adapterPath, "utf8"))(
+			connection, agent, "goal", params => params, { invalidParams: (_, message) => new Error(message) },
+		);
+		const toggle = handlers.get("_ao/session/mcp_toggle");
+		await expect(toggle({ params: { sessionId: "native", server: "tracker", enabled: false } })).resolves.toEqual({});
+		expect(query.toggleMcpServer).toHaveBeenCalledWith("tracker", false);
+		expect(notifications).toEqual([{ method: "_ao/session/mcp_servers", params: { sessionId: "native", mcp_servers: [{ name: "tracker", status: "disabled" }] } }]);
+		query.mcpServerStatus.mockRejectedValueOnce(new Error("status unavailable"));
+		await expect(toggle({ params: { sessionId: "native", server: "tracker", enabled: true } })).resolves.toEqual({});
+		expect(notifications).toHaveLength(1);
+		await expect(toggle({ params: { sessionId: "native", server: "tracker", enabled: "no" } })).rejects.toThrow("Name the server");
+		await expect(toggle({ params: { sessionId: "missing", server: "tracker", enabled: true } })).rejects.toThrow("Live Claude session unavailable.");
+	});
+
+	it("fails packaging if the pinned extension registration changes", () => {
+		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(adapterPath, "connection.connect(stream);");
+		expect(() => patchClaudeMcpServers(adapterPath)).toThrow("MCP server patch");
 	});
 });
 
@@ -822,6 +1144,159 @@ describe("patchClaudeStaleIdleDebt", () => {
 		writeFileSync(adapterPath, 'case "session_state_changed": {\n');
 
 		expect(() => patchClaudeStaleIdleDebt(adapterPath)).toThrow(/idle-debt patch/);
+	});
+});
+
+describe("patchClaudeCompactionStatus", () => {
+	// claude-agent-acp 0.70's status case, as compiled.
+	const statusCase = `
+                            case "status": {
+                                if (message.status === "compacting") {
+                                    compactionInProgress = true;
+                                    await sendUpdate({
+                                        sessionId: message.session_id,
+                                        update: {
+                                            sessionUpdate: "agent_message_chunk",
+                                            content: { type: "text", text: "Compacting..." },
+                                        },
+                                    });
+                                }
+                                else if (message.compact_result === "success" && compactionInProgress) {
+                                    compactionInProgress = false;
+                                    await sendUpdate({
+                                        sessionId: message.session_id,
+                                        update: {
+                                            sessionUpdate: "agent_message_chunk",
+                                            content: { type: "text", text: "\\n\\nCompacting completed." },
+                                        },
+                                    });
+                                }
+                                else if (message.compact_result === "failed" && compactionInProgress) {
+                                    compactionInProgress = false;
+                                    const reason = message.compact_error ? \`: \${message.compact_error}\` : ".";
+                                    await sendUpdate({
+                                        sessionId: message.session_id,
+                                        update: {
+                                            sessionUpdate: "agent_message_chunk",
+                                            content: { type: "text", text: \`\\n\\nCompacting failed\${reason}\` },
+                                        },
+                                    });
+                                }
+                                break;
+                            }
+                            case "compact_boundary": {
+                                const usedTokens = await fetchContextUsedTokens(session.query, this.logger);
+                                lastAssistantUsage = null;
+                                lastAssistantTotalUsage = usedTokens ?? 0;
+                                await sendUpdate({
+                                    sessionId: message.session_id,
+                                    update: {
+                                        sessionUpdate: "usage_update",
+                                        used: lastAssistantTotalUsage,
+                                        size: session.contextWindowSize,
+                                    },
+                                });
+                                break;
+                            }
+`;
+
+	function boundaryHandler(usedTokens) {
+		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(adapterPath, statusCase);
+		patchClaudeCompactionStatus(adapterPath);
+		const patched = readFileSync(adapterPath, "utf8");
+		const start = patched.indexOf("const usedTokens = await fetchContextUsedTokens");
+		const body = patched.slice(start, patched.indexOf("break;", start));
+		const sent = [];
+		const AsyncFunction = (async () => {}).constructor;
+		const run = new AsyncFunction("message", "session", "sendUpdate", "fetchContextUsedTokens", `
+			let lastAssistantUsage, lastAssistantTotalUsage;
+			${body}
+		`);
+		const onBoundary = (message) => run(
+			{ session_id: "s1", ...message },
+			{ query: {}, contextWindowSize: 200000 },
+			async (update) => { sent.push(update.update); },
+			async () => usedTokens,
+		);
+		return { onBoundary, sent };
+	}
+
+	function statusHandler() {
+		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(adapterPath, statusCase);
+		expect(patchClaudeCompactionStatus(adapterPath)).toBe(true);
+		expect(patchClaudeCompactionStatus(adapterPath)).toBe(false);
+		const patched = readFileSync(adapterPath, "utf8");
+		const start = patched.indexOf('if (message.status === "compacting")');
+		const body = patched.slice(start, patched.indexOf("break;", start));
+		const sent = [];
+		const session = { emittedAssistantText: false };
+		const AsyncFunction = (async () => {}).constructor;
+		const run = new AsyncFunction("message", "session", "sendUpdate", "state", `
+			let compactionInProgress = state.inProgress;
+			${body}
+			state.inProgress = compactionInProgress;
+		`);
+		const state = { inProgress: false };
+		const onStatus = (message) => run({ session_id: "s1", ...message }, session, async (update) => { sent.push(update); }, state);
+		return { onStatus, sent, session };
+	}
+
+	it("reports a compaction that runs and settles as status, never as reply text", async () => {
+		const { onStatus, sent, session } = statusHandler();
+
+		await onStatus({ status: "compacting" });
+		await onStatus({ status: "compacting" });
+		await onStatus({ status: null, compact_result: "success" });
+		// The SDK repeats the terminal status; only the first one is reported.
+		await onStatus({ status: null, compact_result: "success" });
+
+		expect(sent.map((update) => update.update)).toEqual([
+			{ sessionUpdate: "session_info_update", _meta: { "ao/compaction": { status: "started" } } },
+			{ sessionUpdate: "session_info_update", _meta: { "ao/compaction": { status: "started" } } },
+			{ sessionUpdate: "session_info_update", _meta: { "ao/compaction": { status: "completed" } } },
+		]);
+		expect(sent.every((update) => update.sessionId === "s1")).toBe(true);
+		expect(session.emittedAssistantText).toBe(true);
+	});
+
+	it("carries the SDK's reason when compaction fails", async () => {
+		const { onStatus, sent } = statusHandler();
+
+		await onStatus({ status: "compacting" });
+		await onStatus({ status: null, compact_result: "failed", compact_error: "Conversation too long" });
+
+		expect(sent.at(-1).update).toEqual({
+			sessionUpdate: "session_info_update",
+			_meta: { "ao/compaction": { status: "failed", error: { message: "Conversation too long" } } },
+		});
+	});
+
+	it("reports what the compaction freed at its boundary, before the usage it publishes", async () => {
+		const { onBoundary, sent } = boundaryHandler(56805);
+
+		await onBoundary({ compact_metadata: { trigger: "auto", pre_tokens: 73559, post_tokens: 19805 } });
+
+		expect(sent).toEqual([
+			{ sessionUpdate: "session_info_update", _meta: { "ao/compaction": { status: "completed", tokensBefore: 110559, tokensAfter: 56805 } } },
+			{ sessionUpdate: "usage_update", used: 56805, size: 200000 },
+		]);
+	});
+
+	it("falls back to the SDK's own scale when the context usage is unknown", async () => {
+		const { onBoundary, sent } = boundaryHandler(null);
+
+		await onBoundary({ compact_metadata: { pre_tokens: 73559, post_tokens: 19805 } });
+
+		expect(sent[0]._meta["ao/compaction"]).toEqual({ status: "completed", tokensBefore: 73559, tokensAfter: 19805 });
+	});
+
+	it("fails packaging when the adapter's compaction banners change", () => {
+		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(adapterPath, statusCase.replace("Compacting...", "Compacting…"));
+
+		expect(() => patchClaudeCompactionStatus(adapterPath)).toThrow(/compaction status patch/);
 	});
 });
 

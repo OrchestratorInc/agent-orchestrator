@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChromeApi, Tab } from "./chrome-api";
 import { ConsentManager } from "./consent";
-import { handleContentRequest } from "./content";
+import { handleContentRequest, inputEvents } from "./content";
 import { Executor, POLICY_KEY } from "./executor";
 import { NetworkCapture } from "./network";
 import { DEFAULT_SITE_POLICY } from "./policy";
@@ -10,6 +10,16 @@ import { SessionTabRegistry } from "./sessions";
 import { RefRegistry } from "./snapshot";
 import { TrustedInput } from "./trusted-input";
 import { Bridge } from "./background";
+
+// jsdom marks no event trusted: the events these tests deliver stand for the
+// browser's input.
+const trustedInput = inputEvents.trusted;
+beforeEach(() => {
+	inputEvents.trusted = () => true;
+});
+afterEach(() => {
+	inputEvents.trusted = trustedInput;
+});
 
 type Callback = (...args: never[]) => unknown;
 
@@ -88,6 +98,10 @@ class FakeChrome {
 	captures: number[] = [];
 	/** Runs during a capture, for example a user switching tabs. */
 	duringCapture?: () => void;
+	// Runs just before a CDP key event reaches the page, as a page could.
+	beforeKey?: () => void;
+	// Runs as a CDP mouse event reaches the page.
+	onMouse?: (params: Record<string, unknown>) => void;
 
 	activate(tabId: number) {
 		const tab = this.tabs.get(tabId)!;
@@ -178,6 +192,12 @@ class FakeChrome {
 					if (!self.injected.has(tabId)) throw new Error("Could not establish connection. Receiving end does not exist.");
 					try {
 						const value = await handleContentRequest(document, self.registries.get(tabId)!, message as never);
+						// jsdom's document lives at its own address; in Chrome a top
+						// frame's document is at the tab's, so report that.
+						if ((options?.frameId ?? 0) === 0 && value && typeof value === "object" && "documentId" in value) {
+							const tab = self.tabs.get(tabId);
+							return { ok: true, value: { ...value, url: tab?.url ?? "", title: tab?.title ?? "" } };
+						}
 						return { ok: true, value };
 					} catch (error) {
 						const bridge = error as BridgeError;
@@ -223,10 +243,15 @@ class FakeChrome {
 				onRemoved: self.events.windowsRemoved,
 			},
 			scripting: {
-				executeScript: async ({ target }) => {
+				executeScript: async (injection) => {
+					const { target } = injection;
 					const url = self.tabs.get(target.tabId)?.url ?? "";
 					if (url.startsWith("chrome://")) throw new Error("Cannot access a chrome:// URL");
 					self.injected.add(target.tabId);
+					// Mouse capture cleanup: one tracked pointer that releases cleanly.
+					const capture = "args" in injection ? injection.args[0] : undefined;
+					if (capture === "observed") return [{ result: 1 }];
+					if (capture === "release") return [{ result: true }];
 					return [];
 				},
 			},
@@ -235,6 +260,16 @@ class FakeChrome {
 				detach: async () => undefined,
 				sendCommand: async (target, method, params) => {
 					self.debuggerCalls.push({ method, params, tabId: target.tabId });
+					if (method === "Input.dispatchMouseEvent") self.onMouse?.(params as Record<string, unknown>);
+					if (method === "Input.dispatchKeyEvent") {
+						// Like Chrome, a CDP key event goes to whatever has focus.
+						const key = params as { type?: string; key?: string };
+						const type = key.type === "keyUp" ? "keyup" : key.type === "keyDown" || key.type === "rawKeyDown" ? "keydown" : undefined;
+						if (type) {
+							if (type === "keydown") self.beforeKey?.();
+							(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent(type, { key: key.key, bubbles: true, cancelable: true }));
+						}
+					}
 					if (method === "Page.captureScreenshot") {
 						if (self.hangingScreenshots > 0) {
 							self.hangingScreenshots--;
@@ -551,6 +586,849 @@ describe("Executor", () => {
 		expect(synthetic).toBe(1);
 	});
 
+	it("forgets a closed tab's frame commits", async () => {
+		const { fake, executor } = setup();
+		fake.events.navCommitted.fire({ tabId: 999, frameId: 0 });
+		fake.events.navCommitted.fire({ tabId: 999, frameId: 3 });
+		fake.events.navCommitted.fire({ tabId: 1000, frameId: 3 });
+		const internals = executor as unknown as { frameCommits: Map<string, number>; pendingReleaseDisarms: Map<number, unknown> };
+		internals.pendingReleaseDisarms.set(999, { guards: [] });
+		fake.events.tabsRemoved.fire(999, {});
+		expect([...internals.frameCommits.keys()]).toEqual(["1000:3"]);
+		expect(internals.pendingReleaseDisarms.has(999)).toBe(false);
+	});
+
+	it("describes an action's target for the approval gate without dispatching input", async () => {
+		const { fake, run, approve } = setup();
+		await approve();
+		await run("open", { url: "https://shop.test/" });
+		const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+		const buy = Object.entries(refs).find(([, info]) => info.name === "Buy now")![0];
+		let clicks = 0;
+		document.getElementById("buy")!.addEventListener("click", () => clicks++);
+		const before = fake.debuggerCalls.length;
+
+		expect(await run("describe", { action: "click", ref: buy })).toMatchObject({
+			target: { role: "button", name: "Buy now", tag: "button", pageUrl: "https://shop.test/", pageTitle: "Shop" },
+			untrustedExternalContent: true,
+		});
+		expect(await run("describe", { action: "act", instruction: "the buy now button" })).toMatchObject({
+			target: { role: "button", name: "Buy now", instruction: "the buy now button" },
+		});
+		expect(await run("describe", { action: "act", instruction: "the checkout button" })).toEqual({
+			target: { pageUrl: "https://shop.test/", pageTitle: "Shop", instruction: "the checkout button" },
+			binding: { tabId: "t1", document: expect.any(String) },
+			untrustedExternalContent: true,
+		});
+		(document.getElementById("q") as HTMLInputElement).focus();
+		expect(await run("describe", { action: "press", key: "Enter" })).toMatchObject({
+			target: { role: "textbox", name: "Search", isSubmit: false },
+		});
+		expect(clicks).toBe(0);
+		expect(fake.debuggerCalls.slice(before).some((call) => call.method.startsWith("Input."))).toBe(false);
+	});
+
+	it("describes without capturing the tab unless an image is asked for", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", false);
+		await run("open", { url: "https://shop.test/" });
+		const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+		const buy = Object.entries(refs).find(([, info]) => info.name === "Buy now")![0];
+		const shots = () => fake.captures.length + fake.debuggerCalls.filter((call) => call.method === "Page.captureScreenshot").length;
+		const before = shots();
+		const plain = await run("describe", { action: "click", ref: buy });
+		expect(plain).toMatchObject({ target: { name: "Buy now" } });
+		expect(plain).not.toHaveProperty("image");
+		expect(shots()).toBe(before);
+		await run("describe", { action: "click", ref: buy, image: true });
+		expect(shots()).toBeGreaterThan(before);
+	});
+
+	it("drags an approved drag only onto the drop target the user approved", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+		const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+		const help = refOf("Help");
+		const buy = refOf("Buy now");
+		const { binding } = (await run("describe", { action: "drag", ref: buy })) as { binding: Record<string, unknown> };
+		const moves = () => fake.debuggerCalls.filter((call) => call.method === "Input.dispatchMouseEvent").length;
+		const before = moves();
+		for (const stale of [{ ...binding, ref: help }, { ...binding, document: "older-document" }, { ...binding, tabId: "t2" }]) {
+			await expect(run("drag", { ref: help, targetRef: buy, approvalBinding: stale })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		}
+		expect(moves()).toBe(before);
+		// Chrome delivers the release to the approved target under the pointer.
+		const target = document.getElementById("buy")!;
+		Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => target });
+		Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => [target, document.body] });
+		fake.onMouse = (params) => {
+			if (params.type === "mouseReleased") target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, clientX: Number(params.x), clientY: Number(params.y) }));
+		};
+		try {
+			await run("drag", { ref: help, targetRef: buy, approvalBinding: binding });
+		} finally {
+			delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+			delete (document as { elementsFromPoint?: unknown }).elementsFromPoint;
+		}
+		expect(moves()).toBeGreaterThan(before);
+	});
+
+	it("refuses an approved drag whose page is replaced after the first binding check, before any input", async () => {
+		const { fake, chrome, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+		const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+		const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+		// The page navigates while the drag reads geometry; Chrome has not
+		// reported the commit yet.
+		let replaced = false;
+		fake.frameResponder = (_frameId, message) => (replaced && message.op === "ping" ? { documentId: "replacement-document" } : undefined);
+		const original = chrome.tabs.sendMessage;
+		const ops: string[] = [];
+		vi.spyOn(chrome.tabs, "sendMessage").mockImplementation(async (tabId, message, options) => {
+			ops.push(String((message as { op?: string }).op));
+			const result = await original(tabId, message, options);
+			if ((message as { op?: string }).op === "geometry") replaced = true;
+			return result;
+		});
+		const before = fake.debuggerCalls.length;
+
+		await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		expect(fake.debuggerCalls.slice(before).some((call) => call.method.startsWith("Input."))).toBe(false);
+		// Refused before arming a guard, so it has none to disarm.
+		expect(ops.filter((op) => op.endsWith("-release"))).toEqual([]);
+	});
+
+	it("stops an approved drag before the drop once the page commits another document mid-gesture", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+		const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+		const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+		const tabId = [...fake.tabs.values()].find((tab) => tab.url === "https://shop.test/")!.id!;
+		let held = 0;
+		fake.onMouse = (params) => {
+			if (params.type === "mouseMoved" && params.buttons === 1 && ++held === 3) fake.events.navCommitted.fire({ tabId, frameId: 0, url: "https://shop.test/done" });
+		};
+		const before = fake.debuggerCalls.length;
+
+		await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		const mouse = fake.debuggerCalls.slice(before).filter((call) => call.method === "Input.dispatchMouseEvent").map((call) => call.params!);
+		expect(mouse.filter((params) => params.type === "mouseMoved" && params.buttons === 1)).toHaveLength(3);
+		// Nothing is released over the page: no drop reaches the new document.
+		expect(mouse.some((params) => params.type === "mouseReleased" && Number(params.x) >= 0)).toBe(false);
+		// The held button is released outside the viewport instead.
+		expect(mouse.some((params) => params.type === "mouseReleased" && params.x === -1 && params.y === -1)).toBe(true);
+	});
+
+	describe("approved drag release", () => {
+		// jsdom has no layout: the test says what is under the release point.
+		let under: Element[] = [];
+		beforeEach(() => {
+			under = [];
+			Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => under });
+			Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => under[0] ?? null });
+		});
+		afterEach(() => {
+			delete (document as { elementsFromPoint?: unknown }).elementsFromPoint;
+			delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+		});
+		// Chrome delivers the trusted release to whatever is under the pointer.
+		const release = (target: Element, params: Record<string, unknown>) =>
+			target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, clientX: Number(params.x), clientY: Number(params.y) }));
+
+		it("holds back an approved drag's release when the page swaps the drop target in place", async () => {
+			const { fake, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+			const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+			const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+			let dropped = 0;
+			fake.onMouse = (params) => {
+				if (params.type !== "mouseReleased") return;
+				// Same document, no navigation: the approved button is replaced
+				// by another at the same place just before the release lands.
+				const replacement = document.createElement("button");
+				replacement.textContent = "Buy now";
+				replacement.addEventListener("mouseup", () => dropped++);
+				document.getElementById("buy")!.replaceWith(replacement);
+				under = [replacement, document.body];
+				release(replacement, params);
+			};
+
+			await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+			expect(dropped).toBe(0);
+		});
+
+		it("refuses an approved drag whose release never reaches the approved frame", async () => {
+			const { fake, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+			const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+			const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+			// An iframe now covers the drop point: Chrome delivers the release
+			// into it, and this document sees nothing.
+			fake.onMouse = () => undefined;
+
+			await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		});
+
+		it("drops nothing onto the page once an approved drag's guards could have run out", async () => {
+			const { fake, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+			const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+			const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+			const start = Date.now();
+			let elapsed = 0;
+			const clock = vi.spyOn(Date, "now").mockImplementation(() => start + elapsed);
+			// The page holds the drag for longer than the guards' window.
+			fake.onMouse = (params) => {
+				if (params.type === "mousePressed") elapsed = 9_000;
+			};
+			const before = fake.debuggerCalls.length;
+			try {
+				await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+			} finally {
+				clock.mockRestore();
+			}
+			const mouse = fake.debuggerCalls.slice(before).filter((call) => call.method === "Input.dispatchMouseEvent").map((call) => call.params!);
+			expect(mouse.some((params) => params.type === "mouseReleased" && Number(params.x) >= 0)).toBe(false);
+		});
+
+		it("completes an approved drag whose dragged element follows the pointer onto the target", async () => {
+			const { fake, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+			const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+			const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+			const source = document.querySelector("a")!;
+			const buy = document.getElementById("buy")!;
+			fake.onMouse = (params) => {
+				if (params.type !== "mouseReleased") return;
+				// The dragged element sits under the pointer, over the target.
+				under = [source, buy, document.body];
+				release(source, params);
+			};
+
+			await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).resolves.toMatchObject({ dragged: true });
+		});
+
+		it("fails closed when the approved frame does not answer whether the drop landed", async () => {
+			const { fake, chrome, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+			const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+			const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+			const buy = document.getElementById("buy")!;
+			fake.onMouse = (params) => {
+				if (params.type !== "mouseReleased") return;
+				under = [buy, document.body];
+				release(buy, params);
+			};
+			// The page stops answering before the guard can report.
+			const original = chrome.tabs.sendMessage;
+			vi.spyOn(chrome.tabs, "sendMessage").mockImplementation((tabId, message, options) =>
+				(message as { op?: string }).op === "disarm-release"
+					? Promise.reject(new BridgeError("BROWSER_PAGE_UNRESPONSIVE", "The page did not respond"))
+					: original(tabId, message, options),
+			);
+
+			await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_PAGE_UNRESPONSIVE" });
+		});
+
+		it("does not let a frame that never answers hold up an approved drag", async () => {
+			const { fake, chrome, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+			const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+			const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+			// An ad frame on the page never answers the extension.
+			fake.frames = [
+				{ frameId: 0, parentFrameId: -1, url: "https://shop.test/" },
+				{ frameId: 5, parentFrameId: 0, url: "https://ads.test/slot" },
+			];
+			const original = chrome.tabs.sendMessage;
+			vi.spyOn(chrome.tabs, "sendMessage").mockImplementation((tabId, message, options) =>
+				options?.frameId === 5 ? new Promise(() => undefined) : original(tabId, message, options),
+			);
+			const buy = document.getElementById("buy")!;
+			fake.onMouse = (params) => {
+				if (params.type !== "mouseReleased") return;
+				under = [buy, document.body];
+				release(buy, params);
+			};
+
+			await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).resolves.toMatchObject({ dragged: true });
+		});
+
+		it("does not wait on a frame that stalls while letting go of its guard", async () => {
+			const { fake, chrome, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+			const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+			const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+			// An ad frame arms its guard in time, then is busy when asked to let go.
+			fake.frames = [
+				{ frameId: 0, parentFrameId: -1, url: "https://shop.test/" },
+				{ frameId: 5, parentFrameId: 0, url: "https://ads.test/slot" },
+			];
+			const original = chrome.tabs.sendMessage;
+			vi.spyOn(chrome.tabs, "sendMessage").mockImplementation((tabId, message, options) => {
+				if (options?.frameId !== 5) return original(tabId, message, options);
+				return (message as { op?: string }).op === "arm-release" ? Promise.resolve({ ok: true, value: { token: "token-5" } }) : new Promise(() => undefined);
+			});
+			const buy = document.getElementById("buy")!;
+			fake.onMouse = (params) => {
+				if (params.type !== "mouseReleased") return;
+				under = [buy, document.body];
+				release(buy, params);
+			};
+
+			const started = Date.now();
+			await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).resolves.toMatchObject({ dragged: true });
+			// Not the page's full answer time for the stalled frame.
+			expect(Date.now() - started).toBeLessThan(5_000);
+		});
+
+		it("completes an approved drag onto an unchanged target, even when the dragged element captures the pointer", async () => {
+			const { fake, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+			const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+			const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+			const source = document.querySelector("a")!;
+			let released = 0;
+			source.addEventListener("mouseup", () => released++);
+			fake.onMouse = (params) => {
+				if (params.type !== "mouseReleased") return;
+				// Pointer capture sends the release to the dragged element, though
+				// the approved target is what is under the pointer.
+				under = [document.getElementById("buy")!, document.body];
+				release(source, params);
+			};
+
+			await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).resolves.toMatchObject({ dragged: true });
+			expect(released).toBe(1);
+		});
+	});
+
+	it("describes a drag's drop target for the approval gate", async () => {
+		const { run, approve } = setup();
+		await approve("s1", false);
+		await run("open", { url: "https://shop.test/" });
+		const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+		const buy = Object.entries(refs).find(([, info]) => info.name === "Buy now")![0];
+		// The daemon asks about the drop target (the drag's targetRef) as ref.
+		expect(await run("describe", { action: "drag", ref: buy })).toMatchObject({
+			target: { role: "button", name: "Buy now", pageUrl: "https://shop.test/" },
+			binding: { ref: buy },
+		});
+	});
+
+	it("refuses an approved trusted click whose page is replaced after the first binding check, before any input", async () => {
+		const { fake, chrome, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		const { binding } = (await run("describe", { action: "act", instruction: "the buy now button" })) as { binding: Record<string, unknown> };
+		// The page navigates while the click reads geometry; Chrome has not
+		// reported the commit yet.
+		let replaced = false;
+		fake.frameResponder = (_frameId, message) => (replaced && message.op === "ping" ? { documentId: "replacement-document" } : undefined);
+		const original = chrome.tabs.sendMessage;
+		const ops: string[] = [];
+		vi.spyOn(chrome.tabs, "sendMessage").mockImplementation(async (tabId, message, options) => {
+			ops.push(String((message as { op?: string }).op));
+			const result = await original(tabId, message, options);
+			if ((message as { op?: string }).op === "geometry") replaced = true;
+			return result;
+		});
+		const before = fake.debuggerCalls.length;
+
+		await expect(run("click", { ref: binding.ref, approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		expect(fake.debuggerCalls.slice(before).some((call) => call.method.startsWith("Input."))).toBe(false);
+		// Refused before arming a guard, so it has none to disarm.
+		expect(ops.filter((op) => op.endsWith("-release"))).toEqual([]);
+	});
+
+	it("stops an approved trusted click before the release once the page commits another document", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		const { binding } = (await run("describe", { action: "act", instruction: "the buy now button" })) as { binding: Record<string, unknown> };
+		const tabId = [...fake.tabs.values()].find((tab) => tab.url === "https://shop.test/")!.id!;
+		fake.onMouse = (params) => {
+			if (params.type === "mousePressed") fake.events.navCommitted.fire({ tabId, frameId: 0, url: "https://shop.test/done" });
+		};
+		const before = fake.debuggerCalls.length;
+
+		await expect(run("click", { ref: binding.ref, approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		const mouse = fake.debuggerCalls.slice(before).filter((call) => call.method === "Input.dispatchMouseEvent").map((call) => call.params!);
+		expect(mouse.some((params) => params.type === "mousePressed")).toBe(true);
+		// The press is not completed into a click on the new document.
+		expect(mouse.some((params) => params.type === "mouseReleased" && Number(params.x) >= 0)).toBe(false);
+		// The held button is released outside the viewport instead.
+		expect(mouse.some((params) => params.type === "mouseReleased" && params.x === -1 && params.y === -1)).toBe(true);
+	});
+
+	describe("approved click release", () => {
+		// jsdom has no layout: the test says what is under the pointer.
+		let under: Element[] = [];
+		beforeEach(() => {
+			under = [];
+			Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => under });
+			Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => under[0] ?? null });
+		});
+		afterEach(() => {
+			delete (document as { elementsFromPoint?: unknown }).elementsFromPoint;
+			delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+		});
+		// Chrome delivers the trusted press and release to whatever is under
+		// the pointer, then the click.
+		const deliver = (target: Element, type: string, params: Record<string, unknown>) =>
+			target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: Number(params.x), clientY: Number(params.y) }));
+
+		it("holds back an approved click when the page swaps the button in place", async () => {
+			const { fake, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { binding } = (await run("describe", { action: "act", instruction: "the buy now button" })) as { binding: Record<string, unknown> };
+			let clicks = 0;
+			const buy = document.getElementById("buy")!;
+			under = [buy, document.body];
+			fake.onMouse = (params) => {
+				if (params.type === "mousePressed") deliver(buy, "mousedown", params);
+				if (params.type !== "mouseReleased") return;
+				// Same document, no navigation: another button takes the approved
+				// one's place just before the release lands.
+				const replacement = document.createElement("button");
+				replacement.textContent = "Buy now";
+				replacement.addEventListener("click", () => clicks++);
+				buy.replaceWith(replacement);
+				under = [replacement, document.body];
+				deliver(replacement, "mouseup", params);
+				deliver(replacement, "click", params);
+			};
+
+			await expect(run("click", { ref: binding.ref, approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+			expect(clicks).toBe(0);
+		});
+
+		it("sends nothing more of an approved click once its guards could have run out", async () => {
+			const { fake, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { binding } = (await run("describe", { action: "act", instruction: "the buy now button" })) as { binding: Record<string, unknown> };
+			const start = Date.now();
+			let elapsed = 0;
+			const clock = vi.spyOn(Date, "now").mockImplementation(() => start + elapsed);
+			// The page holds the press for longer than the guards' window.
+			fake.onMouse = (params) => {
+				if (params.type === "mousePressed") elapsed = 9_000;
+			};
+			const before = fake.debuggerCalls.length;
+			try {
+				await expect(run("click", { ref: binding.ref, approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+			} finally {
+				clock.mockRestore();
+			}
+			const mouse = fake.debuggerCalls.slice(before).filter((call) => call.method === "Input.dispatchMouseEvent").map((call) => call.params!);
+			expect(mouse.some((params) => params.type === "mouseReleased" && Number(params.x) >= 0)).toBe(false);
+		});
+
+		it("refuses an approved click whose release never reaches the approved frame", async () => {
+			const { fake, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { binding } = (await run("describe", { action: "act", instruction: "the buy now button" })) as { binding: Record<string, unknown> };
+			// An iframe now covers the button: Chrome delivers the click into it,
+			// and this document sees nothing.
+			fake.onMouse = () => undefined;
+
+			await expect(run("click", { ref: binding.ref, approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		});
+
+		it("fails closed when the approved frame does not answer whether the click landed", async () => {
+			const { fake, chrome, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { binding } = (await run("describe", { action: "act", instruction: "the buy now button" })) as { binding: Record<string, unknown> };
+			const buy = document.getElementById("buy")!;
+			under = [buy, document.body];
+			fake.onMouse = (params) => {
+				if (params.type === "mousePressed") deliver(buy, "mousedown", params);
+				if (params.type !== "mouseReleased") return;
+				deliver(buy, "mouseup", params);
+				deliver(buy, "click", params);
+			};
+			// The page stops answering before the guard can report.
+			const original = chrome.tabs.sendMessage;
+			vi.spyOn(chrome.tabs, "sendMessage").mockImplementation((tabId, message, options) =>
+				(message as { op?: string }).op === "disarm-release"
+					? Promise.reject(new BridgeError("BROWSER_PAGE_UNRESPONSIVE", "The page did not respond"))
+					: original(tabId, message, options),
+			);
+
+			await expect(run("click", { ref: binding.ref, approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_PAGE_UNRESPONSIVE" });
+		});
+
+		it("does not let a frame that never answers hold up an approved click", async () => {
+			const { fake, chrome, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { binding } = (await run("describe", { action: "act", instruction: "the buy now button" })) as { binding: Record<string, unknown> };
+			// An ad frame on the page never answers the extension.
+			fake.frames = [
+				{ frameId: 0, parentFrameId: -1, url: "https://shop.test/" },
+				{ frameId: 5, parentFrameId: 0, url: "https://ads.test/slot" },
+			];
+			const original = chrome.tabs.sendMessage;
+			vi.spyOn(chrome.tabs, "sendMessage").mockImplementation((tabId, message, options) =>
+				options?.frameId === 5 ? new Promise(() => undefined) : original(tabId, message, options),
+			);
+			const buy = document.getElementById("buy")!;
+			under = [buy, document.body];
+			fake.onMouse = (params) => {
+				if (params.type === "mousePressed") deliver(buy, "mousedown", params);
+				if (params.type !== "mouseReleased") return;
+				deliver(buy, "mouseup", params);
+				deliver(buy, "click", params);
+			};
+
+			await expect(run("click", { ref: binding.ref, approvalBinding: binding })).resolves.toMatchObject({ clicked: true });
+		});
+
+		it("does not wait on a frame that stalls while letting go of its guard", async () => {
+			const { fake, chrome, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { binding } = (await run("describe", { action: "act", instruction: "the buy now button" })) as { binding: Record<string, unknown> };
+			// An ad frame arms its guard in time, then is busy when asked to let go.
+			fake.frames = [
+				{ frameId: 0, parentFrameId: -1, url: "https://shop.test/" },
+				{ frameId: 5, parentFrameId: 0, url: "https://ads.test/slot" },
+			];
+			const original = chrome.tabs.sendMessage;
+			vi.spyOn(chrome.tabs, "sendMessage").mockImplementation((tabId, message, options) => {
+				if (options?.frameId !== 5) return original(tabId, message, options);
+				return (message as { op?: string }).op === "arm-release" ? Promise.resolve({ ok: true, value: { token: "token-5" } }) : new Promise(() => undefined);
+			});
+			const buy = document.getElementById("buy")!;
+			under = [buy, document.body];
+			fake.onMouse = (params) => {
+				if (params.type === "mousePressed") deliver(buy, "mousedown", params);
+				if (params.type !== "mouseReleased") return;
+				deliver(buy, "mouseup", params);
+				deliver(buy, "click", params);
+			};
+
+			const started = Date.now();
+			await expect(run("click", { ref: binding.ref, approvalBinding: binding })).resolves.toMatchObject({ clicked: true });
+			// Not the page's full answer time for the stalled frame.
+			expect(Date.now() - started).toBeLessThan(5_000);
+		});
+
+		it("completes an approved click on an unchanged button", async () => {
+			const { fake, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { binding } = (await run("describe", { action: "act", instruction: "the buy now button" })) as { binding: Record<string, unknown> };
+			let clicks = 0;
+			const buy = document.getElementById("buy")!;
+			buy.addEventListener("click", () => clicks++);
+			under = [buy, document.body];
+			fake.onMouse = (params) => {
+				if (params.type === "mousePressed") deliver(buy, "mousedown", params);
+				if (params.type !== "mouseReleased") return;
+				deliver(buy, "mouseup", params);
+				deliver(buy, "click", params);
+			};
+
+			await expect(run("click", { ref: binding.ref, approvalBinding: binding })).resolves.toMatchObject({ clicked: true });
+			expect(clicks).toBe(1);
+		});
+	});
+
+	it("refuses an approved action once the page, tab, or element is not the one approved", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", false);
+		await run("open", { url: "https://shop.test/" });
+		let clicks = 0;
+		document.getElementById("buy")!.addEventListener("click", () => clicks++);
+		const { binding } = (await run("describe", { action: "act", instruction: "the buy now button" })) as { binding: Record<string, unknown> };
+		expect(binding).toMatchObject({ tabId: "t1", ref: expect.any(String), document: expect.any(String) });
+
+		// Another element.
+		await expect(run("act", { instruction: "the buy now button", approvalBinding: { ...binding, ref: "e999" } })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		// Another document with the same refs (the page navigated while waiting).
+		await expect(run("click", { ref: binding.ref, approvalBinding: { ...binding, document: "older-document" } })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		// Another tab.
+		await expect(run("press", { key: "Enter", approvalBinding: { ...binding, tabId: "t2" } })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		expect(clicks).toBe(0);
+		expect(fake.debuggerCalls.some((call) => call.method.startsWith("Input."))).toBe(false);
+
+		expect(await run("act", { instruction: "the buy now button", approvalBinding: binding })).toMatchObject({ outcome: "matched" });
+		expect(clicks).toBe(1);
+	});
+
+	it("refuses an approved line-break type once the page, tab, or element is not the one approved", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", false);
+		await run("open", { url: "https://shop.test/" });
+		const field = document.getElementById("q") as HTMLInputElement;
+		const { binding } = (await run("describe", { action: "act", instruction: "the search box" })) as { binding: Record<string, unknown> };
+		expect(binding).toMatchObject({ ref: expect.any(String) });
+		const ref = binding.ref as string;
+		await expect(run("type", { ref, text: "shoes\n", approvalBinding: { ...binding, ref: "e999" } })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		await expect(run("type", { ref, text: "shoes\n", approvalBinding: { ...binding, document: "older-document" } })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		await expect(run("type", { ref, text: "shoes\n", approvalBinding: { ...binding, tabId: "t2" } })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		expect(field.value).toBe("");
+		// Chrome mode inserts text without key events, so the line break
+		// itself never presses Enter here.
+		const keys: string[] = [];
+		field.addEventListener("keydown", (event) => keys.push(event.key));
+		await run("type", { ref, text: "shoes\n", approvalBinding: binding });
+		expect(field.value).toContain("shoes");
+		expect(keys).not.toContain("Enter");
+		expect(fake.debuggerCalls.some((call) => call.method === "Input.dispatchKeyEvent")).toBe(false);
+	});
+
+	it("refuses an approved synthetic Enter if focus moves after the binding check", async () => {
+		const { chrome, run, approve } = setup();
+		await approve("s1", false);
+		await run("open", { url: "https://shop.test/" });
+		const field = document.getElementById("q") as HTMLInputElement;
+		const buy = document.getElementById("buy") as HTMLButtonElement;
+		field.focus();
+		const { binding } = (await run("describe", { action: "press", key: "Enter" })) as { binding: Record<string, unknown> };
+		const keys: string[] = [];
+		buy.addEventListener("keydown", (event) => keys.push(event.key));
+		// The page moves focus between the binding check and the key.
+		const original = chrome.tabs.sendMessage;
+		vi.spyOn(chrome.tabs, "sendMessage").mockImplementation(async (tabId, message, options) => {
+			const result = await original(tabId, message, options);
+			if ((message as { op?: string }).op === "ping") buy.focus();
+			return result;
+		});
+		await expect(run("press", { key: "Enter", approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		expect(keys).toEqual([]);
+	});
+
+	it("refuses an approved trusted Enter if focus moves before the CDP key lands", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		const field = document.getElementById("q") as HTMLInputElement;
+		const buy = document.getElementById("buy") as HTMLButtonElement;
+		field.focus();
+		const { binding } = (await run("describe", { action: "press", key: "Enter" })) as { binding: Record<string, unknown> };
+		const fieldKeys: string[] = [];
+		const buyKeys: string[] = [];
+		field.addEventListener("keydown", (event) => fieldKeys.push(event.key));
+		buy.addEventListener("keydown", (event) => buyKeys.push(event.key));
+		// Focus is where it was approved: the trusted Enter goes through.
+		expect(await run("press", { key: "Enter", approvalBinding: binding })).toMatchObject({ pressed: "Enter" });
+		expect(fieldKeys).toEqual(["Enter"]);
+		expect(fake.debuggerCalls.some((call) => call.method === "Input.dispatchKeyEvent")).toBe(true);
+		// The page moves focus after every check, just before the key lands.
+		fake.beforeKey = () => buy.focus();
+		await expect(run("press", { key: "Enter", approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		expect(buyKeys).toEqual([]);
+	});
+
+	it("leaves no key guard behind when an approved trusted Enter opens a dialog", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		const field = document.getElementById("q") as HTMLInputElement;
+		const buy = document.getElementById("buy") as HTMLButtonElement;
+		field.focus();
+		const { binding } = (await run("describe", { action: "press", key: "Enter" })) as { binding: Record<string, unknown> };
+		const tabId = [...fake.tabs.keys()][0]!;
+		// The page answers the Enter with a confirm dialog.
+		const opensDialog = () => fake.events.debuggerEvent.fire({ tabId }, "Page.javascriptDialogOpening", { type: "confirm", message: "Sure?" });
+		field.addEventListener("keydown", opensDialog, { once: true });
+		expect(await run("press", { key: "Enter", approvalBinding: binding })).toMatchObject({ pressed: "Enter", dialogOpened: true });
+		fake.events.debuggerEvent.fire({ tabId }, "Page.javascriptDialogClosed", {});
+		// Later keys on other controls are the page's own and must not be held.
+		const later = new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true });
+		buy.dispatchEvent(later);
+		expect(later.defaultPrevented).toBe(false);
+		expect(await run("get", { property: "title" })).toBeDefined();
+	});
+
+	it("disarms an approved drag's release guards once the dialog its drop opened closes", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+		const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+		const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+		const tabId = [...fake.tabs.keys()][0]!;
+		const buy = document.getElementById("buy")!;
+		const help = document.querySelector("a")!;
+		let under: Element = buy;
+		Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => under });
+		Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => [under, document.body] });
+		// The drop lands on the approved target, and the page answers it with a
+		// confirm dialog.
+		fake.onMouse = (params) => {
+			if (params.type !== "mouseReleased") return;
+			buy.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, clientX: Number(params.x), clientY: Number(params.y) }));
+			fake.events.debuggerEvent.fire({ tabId }, "Page.javascriptDialogOpening", { type: "confirm", message: "Sure?" });
+		};
+		try {
+			expect(await run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).toMatchObject({ dragged: true, dialogOpened: true });
+			fake.onMouse = undefined;
+			fake.events.debuggerEvent.fire({ tabId }, "Page.javascriptDialogClosed", {});
+			// Once the dialog is gone, the page's own releases elsewhere are not held back.
+			under = help;
+			await vi.waitFor(() => {
+				const later = new MouseEvent("mouseup", { bubbles: true, cancelable: true });
+				help.dispatchEvent(later);
+				expect(later.defaultPrevented).toBe(false);
+			});
+		} finally {
+			delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+			delete (document as { elementsFromPoint?: unknown }).elementsFromPoint;
+		}
+	});
+
+	it("reports a held-back trusted Enter once its dialog closes", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		const field = document.getElementById("q") as HTMLInputElement;
+		const buy = document.getElementById("buy") as HTMLButtonElement;
+		field.focus();
+		const { binding } = (await run("describe", { action: "press", key: "Enter" })) as { binding: Record<string, unknown> };
+		const tabId = [...fake.tabs.keys()][0]!;
+		// Focus moves and the page opens a dialog before the key lands: the
+		// guard holds the key back, but the page cannot report it yet.
+		fake.beforeKey = () => {
+			buy.focus();
+			fake.events.debuggerEvent.fire({ tabId }, "Page.javascriptDialogOpening", { type: "alert", message: "Hi" });
+		};
+		await run("press", { key: "Enter", approvalBinding: binding }).catch(() => undefined);
+		fake.beforeKey = undefined;
+		fake.events.debuggerEvent.fire({ tabId }, "Page.javascriptDialogClosed", {});
+		// The next command learns that the approved Enter never went through.
+		await expect(run("snapshot", { interactive: true })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		// Reported once; later commands run.
+		expect(await run("snapshot", { interactive: true })).toBeDefined();
+	});
+
+	it("disarms an approved click's release guards once the dialog it opened closes", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		const { binding } = (await run("describe", { action: "act", instruction: "the buy now button" })) as { binding: Record<string, unknown> };
+		const tabId = [...fake.tabs.keys()][0]!;
+		const buy = document.getElementById("buy")!;
+		const help = document.querySelector("a")!;
+		let under: Element = buy;
+		Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => under });
+		const deliver = (target: Element, type: string, params: Record<string, unknown>) =>
+			target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: Number(params.x), clientY: Number(params.y) }));
+		// The click lands on the approved button, whose click handler opens a
+		// confirm dialog.
+		fake.onMouse = (params) => {
+			if (params.type === "mousePressed") deliver(buy, "mousedown", params);
+			if (params.type !== "mouseReleased") return;
+			deliver(buy, "mouseup", params);
+			deliver(buy, "click", params);
+			fake.events.debuggerEvent.fire({ tabId }, "Page.javascriptDialogOpening", { type: "confirm", message: "Sure?" });
+		};
+		try {
+			expect(await run("click", { ref: binding.ref, approvalBinding: binding })).toMatchObject({ clicked: true, dialogOpened: true });
+			fake.onMouse = undefined;
+			fake.events.debuggerEvent.fire({ tabId }, "Page.javascriptDialogClosed", {});
+			// Once the dialog is gone, the page's own presses elsewhere are not held back.
+			under = help;
+			await vi.waitFor(() => {
+				const later = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+				help.dispatchEvent(later);
+				expect(later.defaultPrevented).toBe(false);
+			});
+		} finally {
+			delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+		}
+	});
+
+	it("answers an approved dialog only on the tab the user approved", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		const tabId = [...fake.tabs.keys()][0]!;
+		// A dialog follows an action, which starts the debugger listener.
+		await run("press", { key: "Tab" });
+		fake.events.debuggerEvent.fire({ tabId }, "Page.javascriptDialogOpening", { type: "confirm", message: "Are you sure?" });
+		const answered = () => fake.debuggerCalls.filter((call) => call.method === "Page.handleJavaScriptDialog").length;
+		// Approved on another tab: refused, the dialog stays unanswered.
+		await expect(run("dialog", { operation: "accept", dialogTab: "t-other" })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		expect(answered()).toBe(0);
+		const { target } = (await run("dialog", { operation: "status" })) as { target: { tabId: string } };
+		expect(await run("dialog", { operation: "accept", dialogTab: target.tabId })).toMatchObject({ handled: "accept" });
+		expect(answered()).toBe(1);
+	});
+
+	it("describes with the URL and title of the document it read", async () => {
+		const { chrome, run, approve } = setup();
+		await approve("s1", false);
+		await run("open", { url: "https://shop.test/" });
+		// The tab navigated between reading the tab and the content reply.
+		const original = chrome.tabs.sendMessage;
+		vi.spyOn(chrome.tabs, "sendMessage").mockImplementation(async (tabId, message, options) => {
+			const result = (await original(tabId, message, options)) as { ok: boolean; value?: Record<string, unknown> };
+			if ((message as { op?: string }).op === "describe" && result?.ok && result.value) {
+				return { ...result, value: { ...result.value, url: "https://other.test/after", title: "After" } };
+			}
+			return result;
+		});
+		(document.getElementById("q") as HTMLInputElement).focus();
+		expect(await run("describe", { action: "press", key: "Enter" })).toMatchObject({
+			target: { pageUrl: "https://other.test/after", pageTitle: "After" },
+		});
+	});
+
+	it("refuses an approved act whose description found no element", async () => {
+		const { run, approve } = setup();
+		await approve("s1", false);
+		await run("open", { url: "https://shop.test/" });
+		let clicks = 0;
+		document.getElementById("buy")!.addEventListener("click", () => clicks++);
+		// Nothing matched when the user was asked, so they approved no element.
+		const { binding } = (await run("describe", { action: "act", instruction: "the checkout button" })) as { binding: Record<string, unknown> };
+		expect(binding.ref).toBeUndefined();
+		await expect(run("act", { instruction: "the buy now button", approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		expect(clicks).toBe(0);
+	});
+
+	it("refuses an approved Enter once focus has moved", async () => {
+		const { run, approve } = setup();
+		await approve("s1", false);
+		await run("open", { url: "https://shop.test/" });
+		(document.getElementById("q") as HTMLInputElement).focus();
+		const { binding } = (await run("describe", { action: "press", key: "Enter" })) as { binding: Record<string, unknown> };
+		expect(binding.focus).toEqual(expect.any(String));
+		(document.getElementById("buy") as HTMLButtonElement).focus();
+		await expect(run("press", { key: "Enter", approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		(document.getElementById("q") as HTMLInputElement).focus();
+		expect(await run("press", { key: "Enter", approvalBinding: binding })).toMatchObject({ pressed: "Enter" });
+	});
+
 	it("resolves act instructions and reports unmatched ones with the snapshot", async () => {
 		const { run, approve } = setup();
 		await approve("s1", false);
@@ -603,6 +1481,83 @@ describe("Executor", () => {
 		expect([...fake.tabs.values()].find((tab) => tab.url === "https://shop.test/")).toMatchObject({ groupId: -1 });
 	});
 
+	it("guards the documents around a selected frame, and refuses an approved drag that drops in one", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		fake.frames = [
+			{ frameId: 0, parentFrameId: -1, url: "https://shop.test/" },
+			{ frameId: 1, parentFrameId: 0, url: "https://shop.test/outer" },
+			{ frameId: 2, parentFrameId: 1, url: "https://shop.test/inner" },
+		];
+		const guards: { frameId: number; message: Record<string, unknown> }[] = [];
+		fake.frameResponder = (frameId, message) => {
+			if (String(message.op).endsWith("-release")) guards.push({ frameId, message });
+			if (message.op === "frameOffset" && frameId === 0 && message.ref === "eOuter") return { x: 100, y: 200, src: "https://shop.test/outer", name: "Outer" };
+			if (message.op === "frameOffset" && frameId === 1 && message.ref === "eInner") return { x: 20, y: 30, src: "https://shop.test/inner", name: "Inner" };
+			if (message.op === "geometry" && frameId === 2) return { x: 10, y: 15, width: 4, height: 4, inViewport: true };
+			if (message.op === "ping") return { visibility: "visible", documentId: `doc-${frameId}` };
+			if (message.op === "arm-release") return { token: `token-${frameId}` };
+			// The page moved the frame: the drop landed in its own document.
+			if (message.op === "disarm-release") return { mismatch: frameId === 0 };
+			return undefined;
+		};
+		await run("frame", { target: "eOuter" });
+		await run("frame", { target: "eInner" });
+
+		await expect(
+			run("drag", { ref: "eSource", targetRef: "eTarget", approvalBinding: { tabId: "t1", document: "doc-2", ref: "eTarget" } }),
+		).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		expect(guards.filter((guard) => guard.message.op === "arm-release").map((guard) => [guard.frameId, guard.message.outside === true])).toEqual([
+			[2, false],
+			[0, true],
+			[1, true],
+		]);
+		// Each guard is disarmed by its own token (in parallel, so in any order).
+		expect(
+			guards
+				.filter((guard) => guard.message.op === "disarm-release")
+				.map((guard) => [guard.frameId, guard.message.token])
+				.sort(([a], [b]) => Number(a) - Number(b)),
+		).toEqual([
+			[0, "token-0"],
+			[1, "token-1"],
+			[2, "token-2"],
+		]);
+	});
+
+	it("guards a sibling frame too, and refuses an approved drag that drops in it", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		fake.frames = [
+			{ frameId: 0, parentFrameId: -1, url: "https://shop.test/" },
+			{ frameId: 1, parentFrameId: 0, url: "https://shop.test/outer" },
+			{ frameId: 3, parentFrameId: 0, url: "https://shop.test/ad" },
+		];
+		const guards: { frameId: number; message: Record<string, unknown> }[] = [];
+		fake.frameResponder = (frameId, message) => {
+			if (String(message.op).endsWith("-release")) guards.push({ frameId, message });
+			if (message.op === "frameOffset" && frameId === 0 && message.ref === "eOuter") return { x: 100, y: 200, src: "https://shop.test/outer", name: "Outer" };
+			if (message.op === "geometry" && frameId === 1) return { x: 10, y: 15, width: 4, height: 4, inViewport: true };
+			if (message.op === "ping") return { visibility: "visible", documentId: `doc-${frameId}` };
+			if (message.op === "arm-release") return { token: `token-${frameId}` };
+			// A layout change put the sibling frame under the drop point.
+			if (message.op === "disarm-release") return frameId === 3 ? { mismatch: true } : { mismatch: false, released: frameId === 1 };
+			return undefined;
+		};
+		await run("frame", { target: "eOuter" });
+
+		await expect(
+			run("drag", { ref: "eSource", targetRef: "eTarget", approvalBinding: { tabId: "t1", document: "doc-1", ref: "eTarget" } }),
+		).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		expect(guards.filter((guard) => guard.message.op === "arm-release").map((guard) => [guard.frameId, guard.message.outside === true])).toEqual([
+			[1, false],
+			[0, true],
+			[3, true],
+		]);
+	});
+
 	it("adds every enclosing frame's offset to trusted pointer coordinates", async () => {
 		const { fake, run, approve } = setup();
 		await approve();
@@ -632,6 +1587,83 @@ describe("Executor", () => {
 			message.op === "geometry" && frameId === 0 ? { x: 10, y: 15, width: 4, height: 4, inViewport: true } : message.op === "ping" ? { visibility: "visible" } : undefined;
 		await run("click", { ref: "eButton" });
 		expect(fake.debuggerCalls.find((call) => call.params?.type === "mousePressed")?.params).toMatchObject({ x: 10, y: 15 });
+	});
+
+	it("guards a sibling frame too, and refuses an approved click that lands in it", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		fake.frames = [
+			{ frameId: 0, parentFrameId: -1, url: "https://shop.test/" },
+			{ frameId: 1, parentFrameId: 0, url: "https://shop.test/outer" },
+			{ frameId: 3, parentFrameId: 0, url: "https://shop.test/ad" },
+		];
+		const guards: { frameId: number; message: Record<string, unknown> }[] = [];
+		fake.frameResponder = (frameId, message) => {
+			if (String(message.op).endsWith("-release")) guards.push({ frameId, message });
+			if (message.op === "frameOffset" && frameId === 0 && message.ref === "eOuter") return { x: 100, y: 200, src: "https://shop.test/outer", name: "Outer" };
+			if (message.op === "geometry" && frameId === 1) return { x: 10, y: 15, width: 4, height: 4, inViewport: true };
+			if (message.op === "ping") return { visibility: "visible", documentId: `doc-${frameId}` };
+			if (message.op === "arm-release") return { token: `token-${frameId}` };
+			// A layout change put the sibling frame under the button.
+			if (message.op === "disarm-release") return frameId === 3 ? { mismatch: true } : { mismatch: false, released: frameId === 1 };
+			return undefined;
+		};
+		await run("frame", { target: "eOuter" });
+
+		await expect(run("click", { ref: "eButton", approvalBinding: { tabId: "t1", document: "doc-1", ref: "eButton" } })).rejects.toMatchObject({
+			code: "BROWSER_TARGET_CHANGED",
+		});
+		expect(guards.filter((guard) => guard.message.op === "arm-release").map((guard) => [guard.frameId, guard.message.outside === true])).toEqual([
+			[1, false],
+			[0, true],
+			[3, true],
+		]);
+	});
+
+	it("guards the documents around a selected frame, and refuses an approved click that lands in one", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		fake.frames = [
+			{ frameId: 0, parentFrameId: -1, url: "https://shop.test/" },
+			{ frameId: 1, parentFrameId: 0, url: "https://shop.test/outer" },
+			{ frameId: 2, parentFrameId: 1, url: "https://shop.test/inner" },
+		];
+		const guards: { frameId: number; message: Record<string, unknown> }[] = [];
+		fake.frameResponder = (frameId, message) => {
+			if (String(message.op).endsWith("-release")) guards.push({ frameId, message });
+			if (message.op === "frameOffset" && frameId === 0 && message.ref === "eOuter") return { x: 100, y: 200, src: "https://shop.test/outer", name: "Outer" };
+			if (message.op === "frameOffset" && frameId === 1 && message.ref === "eInner") return { x: 20, y: 30, src: "https://shop.test/inner", name: "Inner" };
+			if (message.op === "geometry" && frameId === 2) return { x: 10, y: 15, width: 4, height: 4, inViewport: true };
+			if (message.op === "ping") return { visibility: "visible", documentId: `doc-${frameId}` };
+			if (message.op === "arm-release") return { token: `token-${frameId}` };
+			// The page moved the frame: the click landed in its own document.
+			if (message.op === "disarm-release") return { mismatch: frameId === 0 };
+			return undefined;
+		};
+		await run("frame", { target: "eOuter" });
+		await run("frame", { target: "eInner" });
+
+		await expect(run("click", { ref: "eButton", approvalBinding: { tabId: "t1", document: "doc-2", ref: "eButton" } })).rejects.toMatchObject({
+			code: "BROWSER_TARGET_CHANGED",
+		});
+		expect(guards.filter((guard) => guard.message.op === "arm-release").map((guard) => [guard.frameId, guard.message.outside === true])).toEqual([
+			[2, false],
+			[0, true],
+			[1, true],
+		]);
+		// Each guard is disarmed by its own token (in parallel, so in any order).
+		expect(
+			guards
+				.filter((guard) => guard.message.op === "disarm-release")
+				.map((guard) => [guard.frameId, guard.message.token])
+				.sort(([a], [b]) => Number(a) - Number(b)),
+		).toEqual([
+			[0, "token-0"],
+			[1, "token-1"],
+			[2, "token-2"],
+		]);
 	});
 
 	it("never returns another session's tab when sessions capture the same window at once", async () => {
@@ -839,6 +1871,33 @@ describe("Executor", () => {
 			await outcome;
 			expect(fake.windowUpdates).toEqual([]);
 		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("describes for the approval gate without waiting on a capture that never finishes", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const box = Element.prototype.getBoundingClientRect;
+		Element.prototype.getBoundingClientRect = () => ({ x: 10, y: 10, width: 80, height: 20, left: 10, top: 10, right: 90, bottom: 30, toJSON() {} }) as DOMRect;
+		try {
+			const { fake, run, approve } = setup();
+			await approve();
+			await run("open", { url: "https://shop.test/" });
+			const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+			const buy = Object.entries(refs).find(([, info]) => info.name === "Buy now")![0];
+			fake.hangingScreenshots = 1;
+			let settled = false;
+			const pending = run("describe", { action: "click", ref: buy }).finally(() => {
+				settled = true;
+			});
+			await vi.advanceTimersByTimeAsync(2_500);
+			// Settled by the prompt's own 2 s bound, not by any later screenshot timeout.
+			expect(settled).toBe(true);
+			const described = (await pending) as { target: { name: string }; image?: string };
+			expect(described.target.name).toBe("Buy now");
+			expect(described.image).toBeUndefined();
+		} finally {
+			Element.prototype.getBoundingClientRect = box;
 			vi.useRealTimers();
 		}
 	});

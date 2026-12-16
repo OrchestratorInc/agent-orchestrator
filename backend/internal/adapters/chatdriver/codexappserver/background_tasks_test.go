@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -31,7 +33,7 @@ func TestBackgroundTasksReadsNativeCodexInventory(t *testing.T) {
 		{name: "missing identity", response: `{"data":[{"command":"sleep"}]}`, wantErr: true},
 		{name: "duplicate identity", response: `{"data":[{"processId":"1"},{"processId":"1"}]}`, wantErr: true},
 		{name: "repeated cursor", response: `{"data":[],"nextCursor":"again"}`, wantErr: true},
-		{name: "unsupported", unsupported: true, wantErr: true},
+		{name: "unsupported", unsupported: true, wantErr: true, partial: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d, srv := newTestDriver(t)
@@ -47,7 +49,7 @@ func TestBackgroundTasksReadsNativeCodexInventory(t *testing.T) {
 			defer func() { _ = conv.Close() }()
 			completeCodexBackgroundLaunch(conv.(*conversation), "cmd-1")
 			tasks, err := conv.(ports.ChatBackgroundTaskInspector).BackgroundTasks(context.Background())
-			if (err != nil) != tc.wantErr || errors.Is(err, ports.ErrBackgroundTasksUnsupported) != tc.unsupported || errors.Is(err, ports.ErrBackgroundTasksPartial) != tc.partial || len(tasks) != tc.count {
+			if (err != nil) != tc.wantErr || errors.Is(err, ports.ErrBackgroundTasksPartial) != tc.partial || len(tasks) != tc.count {
 				t.Fatalf("tasks=%+v err=%v", tasks, err)
 			}
 			if tc.count > 0 && (tasks[0].ID != "63962" || tasks[0].Kind != "shell" || tasks[0].Description != "sleep 1800" || !tasks[0].Stoppable) {
@@ -136,10 +138,25 @@ func TestBackgroundTasksPreservesObservedAgentsWhenShellInventoryUnsupported(t *
 	}
 	defer func() { _ = conv.Close() }()
 	c := conv.(*conversation)
+	// An agent first seen after the refusal must still show.
+	if tasks, err := c.BackgroundTasks(context.Background()); !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 0 {
+		t.Fatalf("tasks=%+v err=%v", tasks, err)
+	}
 	c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: "agent:child", Kind: "agent", State: "running"}, time.Now())
 	tasks, err := c.BackgroundTasks(context.Background())
 	if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 1 || tasks[0].ID != "agent:child" {
 		t.Fatalf("tasks=%+v err=%v", tasks, err)
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	lists := 0
+	for _, f := range srv.seen {
+		if f.Method == "thread/backgroundTerminals/list" {
+			lists++
+		}
+	}
+	if lists != 1 {
+		t.Fatalf("unsupported inventory asked %d times, want 1", lists)
 	}
 }
 
@@ -738,5 +755,219 @@ func TestBackgroundTasksCodexReconnectBracketsAllInventoryPages(t *testing.T) {
 	srv.mu.Unlock()
 	if got := strings.Join(methods, ","); got != "thread/read,thread/backgroundTerminals/list,thread/backgroundTerminals/list,thread/read" {
 		t.Fatal(got)
+	}
+}
+
+func TestBackgroundTasksCodexKeepsTerminalOutputAfterTheTurn(t *testing.T) {
+	d, srv := newTestDriver(t)
+	srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"93667","itemId":"exec-1","command":"for i in $(seq 1 40); do echo tick-$i; sleep 1; done"}],"nextCursor":null}`)
+	conv, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conv.Close() }()
+	c := conv.(*conversation)
+	delta := func(thread, item, text string) {
+		params, _ := json.Marshal(map[string]string{"threadId": thread, "itemId": item, "turnId": "turn-1", "delta": text})
+		c.observeBackgroundNotification(notification{Method: "item/commandExecution/outputDelta", Params: params})
+	}
+	commandStarted(c, "exec-1")
+	commandStarted(c, "exec-2")
+	// The launch call returned while the process kept running.
+	completeCodexBackgroundLaunch(c, "exec-1")
+	// Measured on codex-cli 0.158.0: deltas keep coming on the exec item after turn/completed.
+	delta(c.threadID, "exec-1", "tick-1\n")
+	delta(c.threadID, "exec-1", "tick-2\n")
+	delta("child-thread", "exec-1", "not ours\n")
+	delta(c.threadID, "exec-2", "a foreground command\n")
+
+	reader := conv.(ports.ChatBackgroundTaskOutputReader)
+	if _, err := reader.BackgroundTaskOutput(context.Background(), "93667"); !errors.Is(err, ports.ErrBackgroundTaskOutputUnavailable) {
+		t.Fatalf("read output before the terminal was listed: %v", err)
+	}
+	tasks, _ := conv.(ports.ChatBackgroundTaskInspector).BackgroundTasks(context.Background())
+	if len(tasks) != 1 || tasks[0].Command != "for i in $(seq 1 40); do echo tick-$i; sleep 1; done" || tasks[0].RunID != "exec-1" {
+		t.Fatalf("tasks=%+v", tasks)
+	}
+	got, err := reader.BackgroundTaskOutput(context.Background(), "93667")
+	if err != nil || got.Text != "tick-1\ntick-2" || got.Truncated {
+		t.Fatalf("output=%+v err=%v", got, err)
+	}
+	if _, err := reader.BackgroundTaskOutput(context.Background(), "unknown"); !errors.Is(err, ports.ErrBackgroundTaskOutputUnavailable) {
+		t.Fatalf("unknown task err=%v", err)
+	}
+	if c.backgroundOutput.MaxDeltas != codexMaxOutputDeltas {
+		t.Fatalf("delta cap=%d", c.backgroundOutput.MaxDeltas)
+	}
+}
+
+func commandStarted(c *conversation, item string) {
+	c.observeBackgroundNotification(notification{Method: "item/started", Params: []byte(`{"item":{"id":"` + item + `","type":"commandExecution","command":"x"}}`)})
+}
+
+func commandOutput(c *conversation, item, text string) {
+	params, _ := json.Marshal(map[string]string{"itemId": item, "delta": text})
+	c.observeBackgroundNotification(notification{Method: "item/commandExecution/outputDelta", Params: params})
+}
+
+// Reproduced with real Codex on Windows: a quiet dev server, then 18 pings.
+func TestBackgroundTaskOutputCodexKeepsAListedTerminalPastForegroundCommands(t *testing.T) {
+	c := &conversation{}
+	commandStarted(c, "server")
+	commandOutput(c, "server", "QUIET-START server on http://localhost:4000\n")
+	// What a listing records for a terminal it reports.
+	c.backgroundOutput.Pin([]string{"server"})
+	c.rememberBackgroundRun("4000", "server")
+	c.backgroundObserved.ReconcileShells([]ports.ChatBackgroundTask{{ID: "4000", RunID: "server", Kind: "shell", State: "running"}}, time.Now())
+	for i := range 18 {
+		item := fmt.Sprintf("ping-%d", i)
+		commandStarted(c, item)
+		commandOutput(c, item, "Reply from 127.0.0.1\n")
+	}
+	got, err := c.BackgroundTaskOutput(context.Background(), "4000")
+	if err != nil || got.Text != "QUIET-START server on http://localhost:4000" || got.Truncated {
+		t.Fatalf("output=%+v err=%v", got, err)
+	}
+}
+
+func TestBackgroundTaskOutputCodexStaysReadableAfterTheTaskEnds(t *testing.T) {
+	c := &conversation{}
+	commandStarted(c, "late")
+	commandOutput(c, "late", "LATE2 starting\n")
+	// It ends before any listing saw it, and the stream missed its last line.
+	c.observeBackgroundNotification(notification{Method: "item/completed", Params: []byte(`{"item":{"id":"late","type":"commandExecution","processId":"70001","exitCode":5,"aggregatedOutput":"LATE2 starting\nLATE2 FATAL: exit 5\n"}}`)})
+	// Once settled tasks leave the reading (30 s), the output is still buffered.
+	c.backgroundObserved = backgroundtasks.Tracker{}
+	got, err := c.BackgroundTaskOutput(context.Background(), "70001")
+	if err != nil || got.Text != "LATE2 starting\nLATE2 FATAL: exit 5" {
+		t.Fatalf("output=%+v err=%v", got, err)
+	}
+	// Evicted by later commands: unavailable is honest, empty-and-ready is not.
+	for i := range 3 * 16 {
+		commandOutput(c, fmt.Sprintf("fg-%d", i), "x\n")
+	}
+	if got, err := c.BackgroundTaskOutput(context.Background(), "70001"); err != nil || got.Text != "" || !got.Truncated {
+		t.Fatalf("evicted output=%+v err=%v", got, err)
+	}
+}
+
+// Reproduced with real Codex after a daemon restart: a quiet terminal that
+// printed before this controller attached.
+func TestBackgroundTaskOutputCodexMarksAQuietTerminalFromBeforeAttach(t *testing.T) {
+	c := &conversation{}
+	c.backgroundObserved.ReconcileShells([]ports.ChatBackgroundTask{{ID: "4000", RunID: "server", Kind: "shell", State: "running"}}, time.Now())
+	if got, err := c.BackgroundTaskOutput(context.Background(), "4000"); err != nil || got.Text != "" || !got.Truncated {
+		t.Fatalf("output=%+v err=%v", got, err)
+	}
+	// One whose start this controller saw has simply printed nothing yet.
+	commandStarted(c, "fresh")
+	c.backgroundObserved.ReconcileShells([]ports.ChatBackgroundTask{{ID: "4001", RunID: "fresh", Kind: "shell", State: "running"}}, time.Now())
+	if got, err := c.BackgroundTaskOutput(context.Background(), "4001"); err != nil || got.Text != "" || got.Truncated {
+		t.Fatalf("output=%+v err=%v", got, err)
+	}
+	// One that printed, then lost its output and its eviction record, is missing output.
+	commandOutput(c, "fresh", "ready\n")
+	for i := range 128 {
+		commandOutput(c, fmt.Sprintf("fg-%d", i), "x\n")
+	}
+	if _, kept := c.backgroundOutput.Read("fresh"); kept {
+		t.Fatal("output still buffered")
+	}
+	if got, err := c.BackgroundTaskOutput(context.Background(), "4001"); err != nil || got.Text != "" || !got.Truncated {
+		t.Fatalf("evicted output=%+v err=%v", got, err)
+	}
+}
+
+func TestBackgroundTaskOutputCodexMarksAMissedStart(t *testing.T) {
+	c := &conversation{}
+	// Attached part way through: no item/started for this command.
+	commandOutput(c, "running", "tick-9\n")
+	c.rememberBackgroundRun("9", "running")
+	got, err := c.BackgroundTaskOutput(context.Background(), "9")
+	if err != nil || got.Text != "tick-9" || !got.Truncated {
+		t.Fatalf("output=%+v err=%v", got, err)
+	}
+}
+
+func TestBackgroundTasksCodexRestoresStartTimeAcrossRestartAndReconnect(t *testing.T) {
+	dataDir := t.TempDir()
+	sessionID := "ses-reconnect-test"
+	store := backgroundtasks.NewFileStore(dataDir)
+
+	d, srv := newTestDriver(t)
+	srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"proc-1","itemId":"cmd-1","command":"python serve.py"}]}`)
+
+	opened, err := d.Start(t.Context(), ports.ChatStartConfig{
+		SessionID:     domain.SessionID(sessionID),
+		DataDir:       dataDir,
+		WorkspacePath: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	c1 := opened.(*conversation)
+	c1.backgroundObserved.SessionID = sessionID
+	c1.backgroundObserved.Store = store
+
+	startMs := time.Now().Add(-15 * time.Minute).UnixMilli()
+	wantStart := time.UnixMilli(startMs).UTC()
+
+	c1.observeBackgroundNotification(notification{
+		Method: "item/started",
+		Params: []byte(fmt.Sprintf(`{"startedAtMs":%d,"item":{"id":"cmd-1","type":"commandExecution","command":"python serve.py"}}`, startMs)),
+	})
+	completeCodexBackgroundLaunch(c1, "cmd-1")
+
+	tasks1, err := c1.BackgroundTasks(t.Context())
+	if err != nil && !errors.Is(err, ports.ErrBackgroundTasksPartial) {
+		t.Fatal(err)
+	}
+	if len(tasks1) != 1 || tasks1[0].StartedAt == nil || !tasks1[0].StartedAt.Equal(wantStart) {
+		t.Fatalf("first conversation start time = %+v, err = %v, want %v", tasks1, err, wantStart)
+	}
+
+	// Simulate restart / reconnect: fresh driver and conversation attaching to same session & data dir.
+	d2, srv2 := newTestDriver(t)
+	srv2.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"proc-1","itemId":"cmd-1","command":"python serve.py"}]}`)
+
+	opened2, err := d2.Start(t.Context(), ports.ChatStartConfig{
+		SessionID:     domain.SessionID(sessionID),
+		DataDir:       dataDir,
+		WorkspacePath: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened2.Close()
+	c2 := opened2.(*conversation)
+	c2.backgroundObserved.SessionID = sessionID
+	c2.backgroundObserved.Store = backgroundtasks.NewFileStore(dataDir)
+	completeCodexBackgroundLaunch(c2, "cmd-1")
+
+	tasks2, err := c2.BackgroundTasks(t.Context())
+	if err != nil && !errors.Is(err, ports.ErrBackgroundTasksPartial) {
+		t.Fatal(err)
+	}
+	if len(tasks2) != 1 || tasks2[0].StartedAt == nil || !tasks2[0].StartedAt.Equal(wantStart) {
+		t.Fatalf("reconnected conversation did not preserve start time: %+v, err = %v, want %v", tasks2, err, wantStart)
+	}
+
+	// A new run of the same process/task id with a new item ID resets elapsed time.
+	newStartMs := time.Now().UnixMilli()
+	wantNewStart := time.UnixMilli(newStartMs).UTC()
+	srv2.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"proc-1","itemId":"cmd-2","command":"python serve.py"}]}`)
+	c2.observeBackgroundNotification(notification{
+		Method: "item/started",
+		Params: []byte(fmt.Sprintf(`{"startedAtMs":%d,"item":{"id":"cmd-2","type":"commandExecution","command":"python serve.py"}}`, newStartMs)),
+	})
+	completeCodexBackgroundLaunch(c2, "cmd-2")
+
+	tasks3, err := c2.BackgroundTasks(t.Context())
+	if err != nil && !errors.Is(err, ports.ErrBackgroundTasksPartial) {
+		t.Fatal(err)
+	}
+	if len(tasks3) != 1 || tasks3[0].StartedAt == nil || !tasks3[0].StartedAt.Equal(wantNewStart) {
+		t.Fatalf("new run did not start from zero / its own start time: %+v, want %v", tasks3, wantNewStart)
 	}
 }

@@ -3,10 +3,16 @@
 package opencodev2
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 )
 
 // Plugin is the OpenCode 2 TUI agent adapter.
@@ -29,6 +36,7 @@ var _ ports.Agent = (*Plugin)(nil)
 var _ ports.AgentAuthChecker = (*Plugin)(nil)
 var _ ports.AgentBinaryResolver = (*Plugin)(nil)
 var _ ports.SemanticMessageAcceptanceSignaler = (*Plugin)(nil)
+var _ ports.AgentPromptReadinessProvider = (*Plugin)(nil)
 
 // Manifest describes the adapter.
 func (p *Plugin) Manifest() adapters.Manifest {
@@ -73,37 +81,177 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if err != nil {
 		return nil, false, err
 	}
-	cmd, err := command(ctx, binary, ports.LaunchConfig{Config: cfg.Config, SessionID: cfg.Session.ID, Permissions: cfg.Permissions, Prompt: cfg.Prompt, SystemPrompt: cfg.SystemPrompt, SystemPromptFile: cfg.SystemPromptFile}, nativeID)
+	cmd, err := command(ctx, binary, ports.LaunchConfig{
+		Config: cfg.Config, SessionID: cfg.Session.ID, Permissions: cfg.Permissions, Prompt: cfg.Prompt,
+		SystemPrompt: cfg.SystemPrompt, SystemPromptFile: cfg.SystemPromptFile, WorkspacePath: cfg.Session.WorkspacePath, Env: cfg.Env,
+	}, nativeID)
 	return cmd, err == nil, err
+}
+
+// GetPromptDeliveryStrategy types the first task into the TUI once AO's agent
+// is active whenever AO selects one. OpenCode 2 loads config agents and
+// providers in the background, and its TUI submits --prompt as soon as any
+// agent is listed, so a --prompt task can start on the built-in build agent
+// and the fallback model (#9067). Without an AO agent, build is the intended
+// agent and --prompt stays.
+func (p *Plugin) GetPromptDeliveryStrategy(ctx context.Context, cfg ports.LaunchConfig) (ports.PromptDeliveryStrategy, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	prompt, err := systemPrompt(cfg)
+	if err != nil {
+		return "", err
+	}
+	if selectsAOAgent(prompt, cfg.Config.Model, cfg.Permissions) {
+		return ports.PromptDeliveryAfterStart, nil
+	}
+	return ports.PromptDeliveryInCommand, nil
+}
+
+// PromptReadinessHints holds the first task until the TUI footer names AO's
+// agent ("Ao-W-1 · model", or "Ao-W-1 auto · model" in auto mode), which shows
+// the inline config has loaded for the session the task creates. While
+// starting, the footer can name AO's agent before any provider has loaded
+// ("No provider selected"); Enter then opens the connect dialog instead of
+// sending, so that state holds delivery. Delivery requires the marker: typing
+// without it could start the task on build, which is the bug this avoids, so
+// a launch whose agent never appears fails instead.
+func (p *Plugin) PromptReadinessHints(ctx context.Context, cfg ports.LaunchConfig) (ports.PromptReadinessHints, error) {
+	if err := ctx.Err(); err != nil {
+		return ports.PromptReadinessHints{}, err
+	}
+	return ports.PromptReadinessHints{
+		RequireReady:     true,
+		InitialDelay:     500 * time.Millisecond,
+		Patterns:         []string{agentLabel(aoAgentName(cfg.SessionID))},
+		BlockingPatterns: []string{noProviderSelected},
+		PollInterval:     250 * time.Millisecond,
+		Timeout:          45 * time.Second,
+		Lines:            200,
+		// The footer never ends with a newline, so only the rendered screen shows it.
+		RenderedScreen: true,
+	}, nil
+}
+
+// noProviderSelected is the TUI footer's model label before any provider loads.
+const noProviderSelected = "No provider selected"
+
+// agentLabel is how the TUI footer names an agent: Locale.titlecase, which
+// upper-cases each word character that follows a non-word character.
+func agentLabel(name string) string {
+	word := func(b byte) bool {
+		return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_'
+	}
+	label := []byte(name)
+	for i := range label {
+		if word(label[i]) && (i == 0 || !word(label[i-1])) && label[i] >= 'a' && label[i] <= 'z' {
+			label[i] -= 'a' - 'A'
+		}
+	}
+	return string(label)
+}
+
+func systemPrompt(cfg ports.LaunchConfig) (string, error) {
+	if cfg.SystemPrompt != "" || cfg.SystemPromptFile == "" {
+		return cfg.SystemPrompt, nil
+	}
+	data, err := os.ReadFile(cfg.SystemPromptFile)
+	if err != nil {
+		return "", errors.Errorf("opencode-v2: read system prompt: %w", err)
+	}
+	return string(data), nil
+}
+
+// selectsAOAgent reports whether prepareConfigContent selects AO's agent.
+func selectsAOAgent(prompt, model string, mode ports.PermissionMode) bool {
+	mode = ports.NormalizePermissionMode(mode)
+	return prompt != "" || strings.TrimSpace(model) != "" || mode == ports.PermissionModeAcceptEdits || mode == ports.PermissionModeBypassPermissions
+}
+
+// cliConfigEnv carries OpenCode 2's TUI settings, merged over the user's
+// cli.json. After an OpenCode update the first TUI opens a "What's new" dialog
+// that hides the agent marker and takes the typed task, so AO turns release
+// highlights off whenever it types the task itself.
+const cliConfigEnv = "OPENCODE_CLI_CONFIG_CONTENT"
+
+// launchEnv reads key as the launched process will see it: env overrides
+// the daemon's environment, and a key set to "" there is unset.
+func launchEnv(env map[string]string, key string) string {
+	if value, ok := env[key]; ok {
+		return value
+	}
+	return os.Getenv(key)
+}
+
+// The OpenCode 2 reviewer types its task after start the same way, so it
+// shares these instead of keeping its own copies.
+const (
+	// NoProviderSelected is noProviderSelected for other adapters.
+	NoProviderSelected = noProviderSelected
+	// CLIConfigEnv is cliConfigEnv for other adapters.
+	CLIConfigEnv = cliConfigEnv
+)
+
+// AgentLabel is how the TUI footer names the agent called name.
+func AgentLabel(name string) string { return agentLabel(name) }
+
+// SessionAgentLabel is the displayed name of the configured session agent.
+func SessionAgentLabel(sessionID string) string { return agentLabel(aoAgentName(sessionID)) }
+
+// CLIConfigContent returns OPENCODE_CLI_CONFIG_CONTENT with release highlights
+// off, keeping the other settings from env (falling back to the daemon's
+// environment), as a launch that types its own task gets it.
+func CLIConfigContent(env map[string]string) (string, error) {
+	return prepareCLIConfigContent(launchEnv(env, cliConfigEnv))
+}
+
+func prepareCLIConfigContent(existing string) (string, error) {
+	config := map[string]json.RawMessage{}
+	if strings.TrimSpace(existing) != "" {
+		if err := json.Unmarshal([]byte(existing), &config); err != nil || config == nil {
+			return "", errors.Errorf("opencode-v2: %s must be a JSON object", cliConfigEnv)
+		}
+	}
+	config["highlights"] = json.RawMessage("false")
+	data, err := json.Marshal(config)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
 }
 
 // The v2 root TUI has no --model/--agent flags. Select the AO agent through
 // default_agent in the highest-precedence inline config. --prompt=<value>
 // keeps even leading-dash prompts a single string value in the Effect CLI.
 func command(ctx context.Context, binary string, cfg ports.LaunchConfig, nativeID string) ([]string, error) {
-	prompt := cfg.SystemPrompt
-	if prompt == "" && cfg.SystemPromptFile != "" {
-		data, err := os.ReadFile(cfg.SystemPromptFile)
-		if err != nil {
-			return nil, fmt.Errorf("opencode-v2: read system prompt: %w", err)
-		}
-		prompt = string(data)
+	prompt, err := systemPrompt(cfg)
+	if err != nil {
+		return nil, err
 	}
-	content, err := prepareConfigContent(os.Getenv("OPENCODE_CONFIG_CONTENT"), cfg.SessionID, prompt, cfg.Config.Model, cfg.Permissions)
+	content, err := prepareConfigContent(launchEnv(cfg.Env, "OPENCODE_CONFIG_CONTENT"), cfg.SessionID, prompt, cfg.Config.Model, cfg.Permissions)
 	if err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	dataHome, err := DataHome(ctx)
+	dataHome, err := LaunchDataHome(ctx, binary, cfg.WorkspacePath, nativeID, cfg.Env)
 	if err != nil {
-		return nil, fmt.Errorf("opencode-v2: prepare data home: %w", err)
+		return nil, errors.Errorf("opencode-v2: prepare data home: %w", err)
 	}
-	var envArgs []string
-	envArgs = append(envArgs, "XDG_DATA_HOME="+dataHome)
+	envArgs := opencode.V2StoreEnv(dataHome)
 	if content != "" {
 		envArgs = append(envArgs, "OPENCODE_CONFIG_CONTENT="+content)
+	}
+	// A fresh launch with an AO agent gets its task typed by AO, so the manager
+	// has cleared cfg.Prompt (see GetPromptDeliveryStrategy); a launch with no
+	// task looks the same and gets the same setting.
+	if content != "" && cfg.Prompt == "" && nativeID == "" {
+		cliContent, err := prepareCLIConfigContent(launchEnv(cfg.Env, cliConfigEnv))
+		if err != nil {
+			return nil, err
+		}
+		envArgs = append(envArgs, cliConfigEnv+"="+cliContent)
 	}
 	var cmd []string
 	if len(envArgs) > 0 {
@@ -144,20 +292,20 @@ func prepareConfigContent(existing, sessionID, prompt, model string, mode ports.
 	config := map[string]json.RawMessage{}
 	if strings.TrimSpace(existing) != "" {
 		if err := json.Unmarshal([]byte(existing), &config); err != nil || config == nil {
-			return "", fmt.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT must be a JSON object")
+			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT must be a JSON object")
 		}
 	}
 	agents := map[string]json.RawMessage{}
 	if raw, ok := config["agents"]; ok {
 		if err := json.Unmarshal(raw, &agents); err != nil || agents == nil {
-			return "", fmt.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agents must be an object")
+			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agents must be an object")
 		}
 	}
 	name := aoAgentName(sessionID)
 	agent := map[string]any{}
 	if raw, ok := agents[name]; ok {
 		if err := json.Unmarshal(raw, &agent); err != nil || agent == nil {
-			return "", fmt.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agent %q must be an object", name)
+			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agent %q must be an object", name)
 		}
 	}
 	// agents.build.permissions is left untouched: inline config replaces arrays on
@@ -207,20 +355,20 @@ func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMo
 	config := map[string]json.RawMessage{}
 	if strings.TrimSpace(existing) != "" {
 		if err := json.Unmarshal([]byte(existing), &config); err != nil || config == nil {
-			return "", fmt.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT must be a JSON object")
+			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT must be a JSON object")
 		}
 	}
 	agents := map[string]json.RawMessage{}
 	if raw, ok := config["agents"]; ok {
 		if err := json.Unmarshal(raw, &agents); err != nil || agents == nil {
-			return "", fmt.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agents must be an object")
+			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agents must be an object")
 		}
 	}
 	const name = "build"
 	agent := map[string]any{}
 	if raw, ok := agents[name]; ok {
 		if err := json.Unmarshal(raw, &agent); err != nil || agent == nil {
-			return "", fmt.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agent %q must be an object", name)
+			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agent %q must be an object", name)
 		}
 	}
 	// agents.build.permissions is left untouched: inline config replaces arrays on
@@ -244,7 +392,7 @@ func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMo
 	}
 	data, err := json.Marshal(config)
 	if err != nil {
-		return "", fmt.Errorf("opencode-v2: encode ACP agent config: %w", err)
+		return "", errors.Errorf("opencode-v2: encode ACP agent config: %w", err)
 	}
 	return string(data), nil
 }
@@ -272,9 +420,112 @@ func (p *Plugin) SessionInfo(ctx context.Context, session ports.SessionRef) (por
 	return info, ok, nil
 }
 
+// AuthConfigFingerprint keeps environment changes visible when a config file cannot be read.
+func AuthConfigFingerprint(ctx context.Context) (environment, files string) {
+	environment = authFingerprint(ctx, os.Environ(), nil, 0)
+	config := os.Getenv("XDG_CONFIG_HOME")
+	if config == "" {
+		user, err := os.UserHomeDir()
+		if err != nil {
+			return environment, ""
+		}
+		config = filepath.Join(user, ".config")
+	}
+	paths := []string{os.Getenv("OPENCODE_CONFIG")}
+	for _, dir := range []string{filepath.Join(config, "opencode"), os.Getenv("OPENCODE_CONFIG_DIR")} {
+		if dir != "" {
+			for _, name := range []string{"config.json", "opencode.json", "opencode.jsonc"} {
+				paths = append(paths, filepath.Join(dir, name))
+			}
+		}
+	}
+	return environment, authFingerprint(ctx, nil, paths, 1<<20)
+}
+
+// AuthStoreFingerprint tracks login metadata without reading tokens or hashing session writes.
+func AuthStoreFingerprint(ctx context.Context) string {
+	if ctx.Err() != nil {
+		return ""
+	}
+	home, err := opencode.V2DataHome()
+	if err != nil {
+		return ""
+	}
+	path := filepath.Join(home, "opencode", opencode.V2DatabaseName)
+	metadata := "[]"
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		if err != nil {
+			return ""
+		}
+		ctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+		defer cancel()
+		db, err := sql.Open("sqlite", opencode.ReadOnlyDSN(path, 100))
+		if err != nil {
+			return ""
+		}
+		defer func() { _ = db.Close() }()
+		const query = `SELECT json_group_array(json_array(source, id, active, updated)) FROM (
+			SELECT 1 AS source, id, active, time_updated AS updated FROM credential
+			UNION ALL SELECT 2, id, NULL, time_updated FROM account
+			UNION ALL SELECT 3, rowid, active, time_updated FROM control_account
+			UNION ALL SELECT 4, active_account_id, active_org_id, NULL FROM account_state
+			ORDER BY 1, 2
+		)`
+		if err := db.QueryRowContext(ctx, query).Scan(&metadata); err != nil {
+			return ""
+		}
+	}
+	return authFingerprint(ctx, []string{metadata}, []string{filepath.Join(home, "opencode", "auth.json")}, 0)
+}
+
+func authFingerprint(ctx context.Context, env, paths []string, contentLimit int64) string {
+	h := sha256.New()
+	for _, entry := range env {
+		h.Write([]byte(entry))
+		h.Write([]byte{0})
+	}
+	for _, path := range paths {
+		if ctx.Err() != nil {
+			return ""
+		}
+		if path == "" {
+			continue
+		}
+		info, err := os.Stat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return ""
+		}
+		_, _ = fmt.Fprintf(h, "%s\x00%d:%d\x00", path, info.Size(), info.ModTime().UnixNano())
+		if contentLimit == 0 {
+			continue
+		}
+		if !info.Mode().IsRegular() || info.Size() > contentLimit {
+			return ""
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return ""
+		}
+		n, err := io.Copy(h, io.LimitReader(file, contentLimit+1))
+		_ = file.Close()
+		if err != nil || n != info.Size() {
+			return ""
+		}
+	}
+	return string(h.Sum(nil))
+}
+
 // AuthStatus reports authenticated integrations, including environment connections.
 // Keep this probe private so readiness never starts/replaces a shared service.
 func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) {
+	return p.AuthStatusWithStore(ctx, nil)
+}
+
+// AuthStatusWithStore lets readiness sample the migrated store before the CLI runs.
+func (p *Plugin) AuthStatusWithStore(ctx context.Context, record func()) (ports.AgentAuthStatus, error) {
 	binary, err := opencode.ResolveBinaryForMajor(ctx, 2)
 	if err != nil {
 		return ports.AgentAuthStatusUnknown, err
@@ -283,29 +534,42 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 	if err != nil {
 		return ports.AgentAuthStatusUnknown, err
 	}
+	if record != nil {
+		record()
+	}
 	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cmd := aoprocess.CommandContext(probeCtx, binary, "auth", "list", "--standalone", "--format", "json")
-	cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+dataHome)
+	cmd.Env = append(providerkeys.EnvList(os.Environ(), ports.AuthEnvironmentOverrides(ctx)), opencode.V2StoreEnv(dataHome)...)
 	cmd.WaitDelay = 100 * time.Millisecond
 	out, err := cmd.Output()
-	if ctx.Err() != nil {
-		return ports.AgentAuthStatusUnknown, ctx.Err()
+	if probeCtx.Err() != nil {
+		return ports.AgentAuthStatusUnknown, probeCtx.Err()
 	}
 	if err != nil {
-		return ports.AgentAuthStatusUnknown, nil
+		return ports.AgentAuthStatusUnknown, errors.Errorf("opencode-v2: auth list failed: %w", err)
 	}
 	var integrations []struct {
-		Connections []json.RawMessage `json:"connections"`
+		Connections []map[string]json.RawMessage `json:"connections"`
 	}
-	if err := json.Unmarshal(out, &integrations); err != nil {
-		return ports.AgentAuthStatusUnknown, nil
+	if err := json.Unmarshal(out, &integrations); err != nil || integrations == nil {
+		return ports.AgentAuthStatusUnknown, errors.New("opencode-v2: invalid auth list")
 	}
+	connected := false
 	for _, integration := range integrations {
-		if len(integration.Connections) > 0 {
-			ports.RecordAuthEvidence(ctx, domain.CommandSource(binary, "auth", "list"))
-			return ports.AgentAuthStatusAuthorized, nil
+		if integration.Connections == nil {
+			return ports.AgentAuthStatusUnknown, errors.New("opencode-v2: missing connections")
 		}
+		for _, connection := range integration.Connections {
+			if len(connection) == 0 {
+				return ports.AgentAuthStatusUnknown, errors.New("opencode-v2: invalid connection")
+			}
+			connected = true
+		}
+	}
+	if connected {
+		ports.RecordAuthEvidence(ctx, domain.CommandSource(binary, "auth", "list"))
+		return ports.AgentAuthStatusAuthorized, nil
 	}
 	return ports.AgentAuthStatusUnknown, nil
 }

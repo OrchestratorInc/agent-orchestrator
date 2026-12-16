@@ -85,6 +85,37 @@ func TestSnapshotCarriesBatchedDeliveries(t *testing.T) {
 
 // Rolling back does not undo a spawn or a kill, so an AO action filed under a
 // rolled-back turn stays in the snapshot while that turn's own work leaves it.
+// A steer takes the queue into the running turn. A message sent to another
+// agent, and those behind it, are not the running agent's to take.
+func TestClaimStopsAtAMessageSentToAnotherAgent(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	for i, queued := range []domain.ConversationMessage{
+		{ID: "message-ahead", Text: "ahead", ClientMessageID: "ahead", Origin: domain.MessageOriginHuman},
+		{ID: "message-switch", Text: "for the other agent", ClientMessageID: "switch", Origin: domain.MessageOriginHuman, ProviderSwitchJSON: `{"targetHarness":"codex"}`},
+		{ID: "message-behind", Text: "behind", ClientMessageID: "behind", Origin: domain.MessageOriginHuman},
+	} {
+		if created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", queued, queued.ClientMessageID, histClock.Add(time.Duration(i+1)*time.Second)); err != nil || !created {
+			t.Fatalf("append %s: created=%v err=%v", queued.ClientMessageID, created, err)
+		}
+	}
+	steered, err := s.ClaimQueuedBatch(ctx, conversation, false, 0, histClock.Add(time.Minute))
+	if err != nil || len(steered) != 1 || steered[0].TurnID != "ahead" {
+		t.Fatalf("claim = %+v, %v, want only the message ahead of the switch", steered, err)
+	}
+	next, err := s.NextQueuedTurn(ctx, conversation)
+	if err != nil || next.TurnID != "switch" || next.ProviderSwitchJSON != `{"targetHarness":"codex"}` {
+		t.Fatalf("next queued = %+v, %v, want the message waiting on its switch", next, err)
+	}
+	if err := s.ClearQueuedTurnProviderSwitch(ctx, conversation, "switch"); err != nil {
+		t.Fatal(err)
+	}
+	released, err := s.ClaimQueuedBatch(ctx, conversation, false, 0, histClock.Add(2*time.Minute))
+	if err != nil || len(released) != 2 || released[0].TurnID != "switch" || released[1].TurnID != "behind" {
+		t.Fatalf("claim after the switch = %+v, %v, want the message and the one behind it", released, err)
+	}
+}
+
 func TestAOActionOutlivesItsRolledBackTurn(t *testing.T) {
 	s, session, conversation := conversationFixture(t)
 	ctx := context.Background()
