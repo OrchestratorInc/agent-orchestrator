@@ -75,6 +75,7 @@ export const materialDrawableNames = [
 	"qr_code_scanner",
 	"rate_review",
 	"refresh",
+	"science",
 	"search",
 	"send",
 	"sensors",

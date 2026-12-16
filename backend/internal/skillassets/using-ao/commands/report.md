@@ -27,25 +27,30 @@ Use reports for meaningful transitions, decisions, blockers, required input,
 outputs, and terminal judgment. Do not file a report for routine commands. Outputs do not
 imply completion, and `--done` does not terminate the session.
 
-Attach a reviewable deliverable as soon as it is ready, not only at `--done`:
-use `--artifact <absolute-path>` on the report for the milestone that produced it,
-one flag per deliverable, not its supporting files. Examples include a requested
-document, a rendered dashboard, or another output the orchestrator or human
-needs to open directly. `--artifact` takes only a path to a file in the session
+Attach finished files the human asked for or needs to review to make a decision,
+such as a preview clip, demo or comparison page. An orchestrator instruction
+counts as a user request only when it says the human asked for that output.
+An instruction like "register each still" alone does not override these rules.
+
+Use `--artifact <absolute-path>` on the report for the milestone that produced
+the deliverable. Attach only its entry file. The path must be in the session
 artifact directory; mention issues, links, and other URLs in the note.
-`--artifact` does not make a file appear as a session artifact: run
-[`ao artifact add`](artifact.md) for that, before you report it.
+Attaching a file does not register it. For a deliverable, run
+[`ao artifact add`](artifact.md) before attaching it.
 In a chat session, an HTML file from the artifact directory that you attach
 with `--artifact` shows in the thread as a row naming it, not as the page
 itself; the reader opens it in the Artifacts tab. If the reader should read the
 page in the thread, use `ao render`.
 
 Routine test logs, command output, scratch notes, and intermediate diagnostics
-are working material, not deliverables. Do not attach them unless requested or
-needed to explain an actionable failure. Summarize validation in the report note;
-when a separate deliverable is useful, prefer one consolidated report over
-individual logs. Ordinary progress updates and concise final answers do not
-need separate artifact files.
+are working material, not deliverables. Register evidence only when the
+user explicitly requests it as a deliverable. Otherwise, leave diagnostics unattached
+unless a file is needed to explain an actionable failure. First check
+`ao artifact ls <session> --json` for a file with `"registered": true`.
+Only if confirmed, place the essential diagnostic in
+the session artifact directory and attach it with `--artifact` without
+registering it. If registration is absent or uncertain, keep diagnostics in temporary
+storage because the artifact list can otherwise show them by default.
 
 Saving a local artifact or attaching its reference to an Orchestrator report is not
 external publishing authorization. Publish externally only within the

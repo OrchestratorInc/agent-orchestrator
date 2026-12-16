@@ -582,7 +582,11 @@ export interface RenderRef {
 	id: string;
 	title: string;
 	height: number;
-	/** Daemon-relative route, `/api/v1/sessions/{id}/renders/{renderId}`. */
+	/**
+	 * Daemon-relative route, `/api/v1/sessions/{id}/renders/{renderId}`, or a
+	 * cloud session's control-plane route,
+	 * `/api/cloud/v1/orgs/{orgId}/sessions/{id}/renders/{renderId}`.
+	 */
 	path: string;
 	/** `[width, height]` pairs measured when the page was published, sorted by width. */
 	heights?: Array<[number, number]>;
@@ -650,6 +654,8 @@ export interface SystemEventDetail {
 		| "steer"
 		| "plan"
 		| "context.reset"
+		| "orchestrator.v2"
+		| "orchestrator.v1"
 		| "context.boundary"
 		| "provider_switch"
 		| "render"
@@ -770,6 +776,8 @@ export interface CompactionDetail {
 	tokensAfter?: number;
 	tokensReclaimed?: number;
 	contextWindow?: number;
+	/** The agent was started over from a summary rather than compacting its own history (a Cloud chat). */
+	restartsFromSummary?: boolean;
 }
 
 /**
@@ -795,6 +803,21 @@ export function isCompaction(item: ConversationItem): boolean {
  */
 export function isSteer(item: ConversationItem): boolean {
 	return item.kind === "activity" && item.detail?.event === "steer";
+}
+
+/** Whether a timeline item is the line where a project's orchestrator became a bot (Orchestrator V2). */
+export function isOrchestratorV2Marker(item: ConversationItem): boolean {
+	return item.kind === "activity" && item.activityKind === "system" && item.detail?.event === "orchestrator.v2";
+}
+
+/** Whether a timeline item is the line where a bot's chat went back to the project's orchestrator (Orchestrator V2 turned off). */
+export function isOrchestratorV1Marker(item: ConversationItem): boolean {
+	return item.kind === "activity" && item.activityKind === "system" && item.detail?.event === "orchestrator.v1";
+}
+
+/** Which side a switch line opens: the bot's chat ("v2") or the orchestrator's ("v1"); undefined for any other item. */
+export function orchestratorModeMarker(item: ConversationItem): "v1" | "v2" | undefined {
+	return isOrchestratorV2Marker(item) ? "v2" : isOrchestratorV1Marker(item) ? "v1" : undefined;
 }
 
 /** The structured changed files on a `file_change`, or none. */

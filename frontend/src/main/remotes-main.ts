@@ -528,6 +528,27 @@ export function registerRemotesIpc(
 		await accountHosts("PUT", `/${encodeURIComponent(issued.hostId)}`, { body: issued.registration });
 	});
 	ipcMain.handle("remotes:setLend", (_event, hostId: string, kind: LendKind, on: boolean) => ordered(() => setLend(hostId, kind, on === true)));
+	ipcMain.handle("remotes:startMove", async (_event, hostId: string, sessionId: string, input: { projectId?: unknown; transferId?: unknown; stopTurn?: unknown }) => {
+		const entry = (await owned()).find((saved) => saved.hostId === hostId);
+		if (!entry?.hostId) throw new ExpectedIpcError("That computer is not one of your remote hosts.");
+		if (!entry.password) throw new ExpectedIpcError(`Connect to ${entry.label} again before moving a session to it.`);
+		refuseSelf(entry.hostId, await requireLocalIdentity());
+		const base = localDaemonBase();
+		if (!base) throw new LocalIdentityUnavailableError();
+		const response = await daemonFetch(`${base}/api/v1/sessions/${encodeURIComponent(sessionId)}/move`, {
+			method: "POST",
+			redirect: "error",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				destination: { hostId: entry.hostId, label: entry.label, url: entry.url, token: entry.password },
+				projectId: typeof input?.projectId === "string" ? input.projectId : "",
+				...(typeof input?.transferId === "string" && input.transferId ? { transferId: input.transferId } : {}),
+				...(input?.stopTurn === true ? { stopTurn: true } : {}),
+			}),
+			signal: AbortSignal.timeout(15_000),
+		});
+		return { ok: response.ok, status: response.status, body: await response.json().catch(() => ({})) as unknown };
+	});
 	const updatableHost = async (url: string) => {
 		const account = await accountID();
 		const entry = (await owned()).find((saved) => saved.url === url);
@@ -571,6 +592,19 @@ export function registerRemotesIpc(
 	ipcMain.handle("remotes:agentBrowserUrl", async (_event, hostId: string, sessionId: string) => {
 		await requireAccount();
 		return registry.agentBrowserUrl(hostId, sessionId);
+	});
+	// Every artifact a remote session list names, in one call with one account
+	// check: a call per artifact on every poll stalls a busy main process.
+	ipcMain.handle("remotes:previewUrls", async (_event, hostId: string, requests: unknown) => {
+		if (!Array.isArray(requests)) throw new ExpectedIpcError("preview addresses must be a list");
+		const account = await accountID();
+		refuseSelf(hostId, await localIdentity());
+		if (await accountID() !== account) throw new ExpectedIpcError("Account changed during remote connection.");
+		return requests.map((request: unknown) => {
+			const { sessionId, sourceUrl } = (request ?? {}) as { sessionId?: unknown; sourceUrl?: unknown };
+			if (typeof sessionId !== "string" || typeof sourceUrl !== "string") throw new ExpectedIpcError("each preview address needs a session and a source URL");
+			return registry.previewUrl(hostId, sessionId, sourceUrl);
+		});
 	});
 	ipcMain.handle("remotes:resolvePreviewUrl", async (_event, hostId: string, sessionId: string, viewedUrl: string) => {
 		const account = await accountID();

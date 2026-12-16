@@ -78,7 +78,9 @@ export type AgentCommandContext = {
   options: BrowserViewHostOptions;
   sessionTeardowns: Map<string, number>;
   viewIdsBySessionId: Map<string, string>;
-  destroy: (viewId: string) => void;
+  getSession: (viewId: string) => BrowserSessionEntry | undefined;
+  destroySession: (viewId: string, closeRuntime?: boolean) => void;
+  teardownRetainedSession: (session: BrowserSessionEntry) => void;
   resolveProjectTemporary: (sessionId: string) => Promise<void>;
   agentProfileResult: (sessionId: string) => Record<string, unknown>;
   ensureSessionReady: (
@@ -95,7 +97,7 @@ export type AgentCommandContext = {
     commandId: string,
     phase: "started" | "finished",
   ) => void;
-  openUserTab: (session: BrowserSessionEntry, url?: string) => Promise<BrowserTabsState>;
+  openUserTab: (session: BrowserSessionEntry, url?: string, preview?: boolean, forAgent?: boolean) => Promise<BrowserTabsState>;
   openTab: (
     session: BrowserSessionEntry,
     url: string | undefined,
@@ -133,7 +135,9 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     options,
     sessionTeardowns,
     viewIdsBySessionId,
-    destroy,
+    getSession,
+    destroySession,
+    teardownRetainedSession,
     resolveProjectTemporary,
     agentProfileResult,
     ensureSessionReady,
@@ -161,9 +165,27 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
   if (action === "__destroy-session") {
     sessionTeardowns.set(sessionId, (sessionTeardowns.get(sessionId) ?? 0) + 1);
     const viewId = viewIdsBySessionId.get(sessionId);
-    await options.agentBrowserRuntime?.closeSession(sessionId);
-    options.credentialFiller?.forget(sessionId);
-    if (viewId) destroy(viewId);
+    const session = viewId ? getSession(viewId) : undefined;
+    const retain = Boolean(
+      args.force !== true &&
+      viewId &&
+      session?.visible &&
+      session.profileId !== null &&
+      [...session.tabs.values()].some((entry) => entry.agentTab === undefined),
+    );
+    const closeRuntime = options.agentBrowserRuntime?.closeSession(sessionId);
+    if (retain && session) {
+      teardownRetainedSession(session);
+      await closeRuntime;
+      if (getSession(viewId!) === session) {
+        session.nativeActiveTabId = undefined;
+        session.snapshotDeltaBaseline = undefined;
+      }
+      return { destroyed: false };
+    }
+    if (viewId) destroySession(viewId, false);
+    else options.credentialFiller?.forget(sessionId);
+    await closeRuntime;
     return { destroyed: Boolean(viewId) };
   }
   if (action === "profile") {
@@ -220,8 +242,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
         const url = typeof args.url === "string" && args.url.trim()
           ? normalizeAgentBrowserURL(args.url)
           : undefined;
-        await openUserTab(session, url);
-        session.agentTargetTabId = session.activeTabId;
+        await openUserTab(session, url, false, true);
         return agentTabResult(agentEntry(session), true);
       }
       await openTab(session, undefined, true);

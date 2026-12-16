@@ -21,6 +21,7 @@ import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
 import { useConversation } from "../../hooks/useConversation";
 import { ActivityTransition, ChatHostId, ResponseSpinner } from "./ChatTimelineItems";
+import { STARTED_AGENT_MARK_CLASS, STARTED_AGENT_NAME_CLASS, StartedAgentsBubble } from "./StartedAgentsBubble";
 import { SubagentTranscript } from "./SubagentTranscript";
 import {
 	isUnfinished,
@@ -34,6 +35,7 @@ import {
 } from "./subagent-team";
 import type { ConversationActivity } from "../../types/conversation";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
+import { Pressable } from "../ui/pressable";
 
 /** At most this many avatars stack in the header; the count says the rest. */
 const STACKED_AVATARS = 3;
@@ -48,6 +50,36 @@ const DEFAULT_AGENT_TYPE = "general-purpose";
  * has no panel; rows there open inline instead.
  */
 export const OpenSubagentContext = createContext<((launchId: string) => void) | undefined>(undefined);
+
+/**
+ * The subagents a turn launched, in a bubbles chat (a bot's): the bot says it in
+ * a reply bubble, "I started a subagent: A." Where the chat has a Subagents
+ * panel, a name opens that child there.
+ */
+export function SubagentsBubble({ launches, harness, onOpen }: {
+	launches: ConversationActivity[];
+	/** Whose agents these are, for the mark. */
+	harness?: string;
+	onOpen?: (launchId: string) => void;
+}) {
+	const { t } = useTranslation();
+	const names = useMemo(
+		() => launches.map((launch) => (
+			<span key={launch.id}>
+				<AgentAvatar decorative provider={harness ?? "claude-code"} className={STARTED_AGENT_MARK_CLASS} />
+				{onOpen ? (
+					<button type="button" className={cn("inline text-left", STARTED_AGENT_NAME_CLASS)} onClick={() => onOpen(launch.id)}>
+						{readSubagent(launch, [], false).title}
+					</button>
+				) : (
+					<span className="font-medium">{readSubagent(launch, [], false).title}</span>
+				)}
+			</span>
+		)),
+		[launches, harness, onOpen],
+	);
+	return <StartedAgentsBubble data-testid="subagent-team" createdAt={launches[0]?.createdAt} names={names} sentence={(list) => t("bots.chat.startedSubagents", { count: launches.length, list })} />;
+}
 
 export function SubagentTeam({
 	launches,
@@ -102,7 +134,7 @@ export function SubagentTeam({
 			transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 			className="flex min-w-0 flex-col"
 		>
-			<button
+			<Pressable
 				type="button"
 				onClick={() => setOpen(teamKey, !open)}
 				aria-expanded={open}
@@ -140,7 +172,7 @@ export function SubagentTeam({
 						open && "rotate-90",
 					)}
 				/>
-			</button>
+			</Pressable>
 
 			<AnimatePresence initial={false}>
 				{open ? (
@@ -260,7 +292,7 @@ export function SubagentRowButton({
 	}) {
 	const elapsed = elapsedLabel(agent, now);
 	return (
-		<button
+		<Pressable
 			type="button"
 			onClick={onClick}
 			aria-expanded={expanded}
@@ -293,7 +325,7 @@ export function SubagentRowButton({
 					)}
 				/>
 			</span>
-		</button>
+		</Pressable>
 	);
 }
 

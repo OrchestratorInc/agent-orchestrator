@@ -58,7 +58,7 @@ describe("startup harness update notice", () => {
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
 		localStorage.clear();
-		useUiStore.setState({ settingsModal: null, projectClickOrchestratorNoticeOpen: false });
+		useUiStore.setState({ settingsModal: null, projectClickOrchestratorNoticeOpen: false, archiveOnMergeNoticeOpen: false });
 		const readiness = { agents: [agentReadiness("claude-code", "Claude Code")] };
 		vi.spyOn(apiClient, "GET").mockImplementation(async (path) => {
 			if (path === "/api/v1/agents/readiness") return { data: readiness } as never;
@@ -87,6 +87,16 @@ describe("startup harness update notice", () => {
 		expect(screen.queryByRole("region", { name: "Agent updates available" })).toBeNull();
 
 		act(() => useUiStore.setState({ projectClickOrchestratorNoticeOpen: false }));
+		expect(await screen.findByRole("region", { name: "Agent updates available" })).toBeInTheDocument();
+	});
+
+	it("stays hidden while the one-time archive-on-merge notice modal is open and appears after it closes", async () => {
+		useUiStore.setState({ archiveOnMergeNoticeOpen: true });
+		mountNotice();
+		await waitFor(() => expect(apiClient.GET).toHaveBeenCalledWith("/api/v1/agents/{agent}/update-advisory", expect.anything()));
+		expect(screen.queryByRole("region", { name: "Agent updates available" })).toBeNull();
+
+		act(() => useUiStore.setState({ archiveOnMergeNoticeOpen: false }));
 		expect(await screen.findByRole("region", { name: "Agent updates available" })).toBeInTheDocument();
 	});
 
@@ -602,7 +612,7 @@ describe("harness updates while sessions run", () => {
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
 		localStorage.clear();
-		useUiStore.setState({ settingsModal: null, projectClickOrchestratorNoticeOpen: false });
+		useUiStore.setState({ settingsModal: null, projectClickOrchestratorNoticeOpen: false, archiveOnMergeNoticeOpen: false });
 		advisories = { "claude-code": claudeAdvisory };
 		installs = [];
 		installResponse = (agent) => ({ data: { target: agent, status: "installing" } });

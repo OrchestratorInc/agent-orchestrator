@@ -18,7 +18,7 @@ import { getApiBaseUrl } from "../lib/api-client";
 import { consumeFreshTerminalHandle } from "../lib/fresh-terminal-handles";
 import { captureRendererEvent } from "../lib/telemetry";
 import { LOCAL_ECHO_ENABLED, withLineBufferedLocalInput } from "../lib/terminal-local-echo";
-import { createTerminalMux, muxUrlFromApiBase, type TerminalMux } from "../lib/terminal-mux";
+import { createTerminalMux, muxUrlFromApiBase, type TerminalMux, type TerminalOpenedInfo } from "../lib/terminal-mux";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import { sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
@@ -163,6 +163,7 @@ const OPEN_TIMEOUT_MS = 3_000;
 // batches behind one cover. QUIET_MS or CAP_MS ends that coalesced phase; xterm
 // then consumes late tail frames in order behind the same cover. The tail
 // quiet/cap below decides when to reveal at the bottom.
+// A promised `replay-end` replaces both quiet windows; the caps stay.
 const REPLAY_QUIET_MS = 60;
 const REPLAY_CAP_MS = 750;
 // After the coalesced replay batches land, keep the cover up while late replay
@@ -575,7 +576,8 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 
 		let pendingReplayWrites = 0;
 		let replayRevealDeadlineReached = false;
-		const postReplayWriteQueue: Uint8Array[] = [];
+		// "reveal" marks where the replay ended, so the pane reveals before the live backlog drains.
+		const postReplayWriteQueue: Array<{ bytes: Uint8Array; source: TerminalWriteSource } | "reveal"> = [];
 		let postReplayWriteActive = false;
 		let replayBatchBytes: Uint8Array | null = null;
 		let replayBatchOffset = 0;
@@ -587,6 +589,10 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		// Only a newly created handle can have live initial output. Component
 		// mounts, including the first mount after app startup, can replay history.
 		const initialWriteSource: TerminalWriteSource = consumeFreshTerminalHandle(handle) ? "live" : "replay";
+		// Until a promised `replay-end` arrives every byte is history.
+		const boundarySubscribed = typeof mux.onReplayEnd === "function";
+		let replayBoundaryPending = false;
+		let replayRevealedAtBoundary = false;
 
 		// Every decrement of pendingReplayWrites sits inside a write callback, and
 		// each of those callbacks returns early when the attachment has been
@@ -687,6 +693,8 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				revealReplayTail();
 				return;
 			}
+			// A pause in promised history is not its end.
+			if (replayBoundaryPending) return;
 			if (r.replayTailQuietTimer) clearTimeout(r.replayTailQuietTimer);
 			r.replayTailQuietTimer = setTimeout(revealReplayTail, REPLAY_TAIL_QUIET_MS);
 		};
@@ -759,8 +767,12 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			replayBatchBytes = null;
 			replayBatchOffset = 0;
 			replayBatchDone = null;
-			for (const bytes of postReplayWriteQueue) {
-				writeToTerminal(bytes, undefined, tailHoldsHistory ? initialWriteSource : "live");
+			for (const queued of postReplayWriteQueue) {
+				// A queued boundary reveal is superseded: recovery itself lifts the
+				// cover below. The entry's own source classification (made at push
+				// time via tailWriteSource) decides history vs live.
+				if (queued === "reveal") continue;
+				writeToTerminal(queued.bytes, undefined, queued.source);
 			}
 			postReplayWriteQueue.length = 0;
 			postReplayWriteActive = false;
@@ -799,7 +811,11 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			replayBatchBytes = null;
 			replayBatchOffset = 0;
 			replayBatchDone = null;
-			for (const bytes of postReplayWriteQueue) writeToTerminal(bytes, undefined, initialWriteSource);
+			for (const queued of postReplayWriteQueue) {
+				// Teardown keeps the wire order and the history classification;
+				// a boundary reveal is moot once the pane is going away.
+				if (queued !== "reveal") writeToTerminal(queued.bytes, undefined, initialWriteSource);
+			}
 			postReplayWriteQueue.length = 0;
 			postReplayWriteActive = false;
 			pendingReplayWrites = 0;
@@ -809,6 +825,8 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		};
 		const settleAfterReplayWrites = () => {
 			if (pendingReplayWrites > 0 || postReplayWriteActive || postReplayWriteQueue.length > 0) return;
+			// Revealed at the boundary already: no second jump to the bottom.
+			if (replayRevealedAtBoundary) return;
 			if (r.replayTailPending) {
 				scheduleReplayTailReveal();
 				return;
@@ -816,28 +834,68 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			terminal.showLatestOutput();
 			setReplaySettled(true);
 		};
+		const revealAtBoundary = () => {
+			if (replayRevealedAtBoundary || !isCurrentAttachment(generation, handle, mux)) return;
+			replayRevealedAtBoundary = true;
+			if (r.replayTailQuietTimer) {
+				clearTimeout(r.replayTailQuietTimer);
+				r.replayTailQuietTimer = null;
+			}
+			if (r.replayTailCapTimer) {
+				clearTimeout(r.replayTailCapTimer);
+				r.replayTailCapTimer = null;
+			}
+			r.replayTailPending = false;
+			replayRevealDeadlineReached = false;
+			terminal.showLatestOutput();
+			setReplaySettled(true);
+		};
 		// Frames after the replay went quiet are the agent's live output, so a colour
 		// query in them is answered. Only a replay cut short by its size cap leaves
 		// history in the tail.
 		let tailHoldsHistory = false;
+		const tailWriteSource = (): TerminalWriteSource =>
+			tailHoldsHistory || replayBoundaryPending ? initialWriteSource : "live";
 		const drainPostReplayWrites = () => {
 			if (!isCurrentAttachment(generation, handle, mux)) return;
 			if (pendingReplayWrites > 0 || postReplayWriteActive) return;
-			const bytes = postReplayWriteQueue.shift();
-			if (!bytes) {
+			const next = postReplayWriteQueue.shift();
+			if (!next) {
 				settleAfterReplayWrites();
+				return;
+			}
+			if (next === "reveal") {
+				revealAtBoundary();
+				drainPostReplayWrites();
 				return;
 			}
 			postReplayWriteActive = true;
 			beginReplayWrite();
-			writeToTerminal(bytes, () => {
+			writeToTerminal(next.bytes, () => {
 				if (replayWritesPreserved || replayWritesAbandoned) return;
 				if (!isCurrentAttachment(generation, handle, mux)) return;
 				postReplayWriteActive = false;
 				endReplayWrite();
 				writeStallEscalations = 0;
 				drainPostReplayWrites();
-			}, tailHoldsHistory ? initialWriteSource : "live");
+			}, next.source);
+		};
+		const onReplayBoundary = () => {
+			if (!isCurrentAttachment(generation, handle, mux) || !replayBoundaryPending) return;
+			replayBoundaryPending = false;
+			tailHoldsHistory = false;
+			if (r.replayBuffering) {
+				// A pane waiting for its first output keeps waiting through an empty replay.
+				if (r.replayChunks.length === 0 && optionsRef.current.waitForInitialOutput) return;
+				// Queued before the flush so its write drains into the mark, even if it completes synchronously.
+				if (r.replayChunks.length > 0) postReplayWriteQueue.push("reveal");
+				flushReplay();
+				return;
+			}
+			// A cap already ended the coalesced phase; reveal after the queued history.
+			if (!r.replayTailPending) return;
+			postReplayWriteQueue.push("reveal");
+			drainPostReplayWrites();
 		};
 
 		// End the buffered part of the initial replay: concatenate what arrived so
@@ -911,6 +969,8 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 						flushReplay(true);
 						return;
 					}
+					// The boundary, not a pause, ends a promised replay.
+					if (replayBoundaryPending) return;
 					// Each frame restarts the quiet window: the burst is over only
 					// once the stream actually goes idle.
 					if (r.replayQuietTimer) clearTimeout(r.replayQuietTimer);
@@ -926,16 +986,17 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 						r.replayTailQuietTimer = null;
 					}
 					drainLiveOutput();
-					postReplayWriteQueue.push(bytes);
+					postReplayWriteQueue.push({ bytes, source: tailWriteSource() });
 					drainPostReplayWrites();
 					return;
 				}
 				writeLiveOutput(bytes);
 			}),
 			drainLiveOutput,
-			mux.onOpened(handle, () => {
+			mux.onOpened(handle, (info?: TerminalOpenedInfo) => {
 				if (!isCurrentAttachment(generation, handle, mux)) return;
 				clearOpenTimer(generation);
+				if (info?.replayBoundary && boundarySubscribed && r.replayBuffering) replayBoundaryPending = true;
 				r.inputReady = true;
 				r.attempts = 0;
 				r.cloudConnectFailures = 0;
@@ -1017,6 +1078,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				}
 			}),
 		);
+		if (mux.onReplayEnd) r.disposers.push(mux.onReplayEnd(handle, onReplayBoundary));
 		const flushQueuedProtocolInputs = () => {
 			if (!isCurrentAttachment(generation, handle, mux) || !r.inputReady) return;
 			for (const queued of r.queuedProtocolInputs) {

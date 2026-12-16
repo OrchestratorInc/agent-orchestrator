@@ -36,6 +36,19 @@ func (s *Service) SetAgentChoiceRecorder(recorder AgentChoiceRecorder) {
 	s.agentChoices = recorder
 }
 
+// TargetEnvPreparer builds the launch environment of a chat as the given agent
+// would start it: that agent's endpoint and credential policy, then its own
+// runtime environment (an AO-saved Claude setup token). A switch needs it
+// because the source's prepared environment follows the source agent's policy.
+type TargetEnvPreparer interface {
+	PrepareChatEnvForHarness(context.Context, domain.SessionID, domain.AgentHarness, domain.SessionControllerOwner) (map[string]string, error)
+}
+
+// SetTargetEnvPreparer gives the service where to build a switch target's env.
+func (s *Service) SetTargetEnvPreparer(preparer TargetEnvPreparer) {
+	s.targetEnv = preparer
+}
+
 type providerSwitchActivityDetail struct {
 	Event         string              `json:"event"`
 	SourceHarness domain.AgentHarness `json:"sourceHarness"`
@@ -78,7 +91,7 @@ func (s *Service) SwitchProviderReport(ctx context.Context, id domain.SessionID,
 	}
 	defer unlock()
 	var result domain.ProviderSwitchResult
-	err = s.switchProvider(ctx, id, request, &result)
+	err = s.switchProvider(ctx, id, request, &result, false)
 	if !errors.Is(err, domain.ErrProviderAlreadyActive) || (request.Model == "" && request.Effort == "" && request.PermissionMode == "") {
 		return result, err
 	}
@@ -130,7 +143,7 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 		// A retry after the switch went through finds the target already active,
 		// and so does a window that picked the agent another one already brought
 		// in. Either way the message runs with what its sender picked.
-		if err := s.switchProvider(ctx, id, request, &domain.ProviderSwitchResult{}); errors.Is(err, domain.ErrProviderAlreadyActive) {
+		if err := s.switchProvider(ctx, id, request, &domain.ProviderSwitchResult{}, true); errors.Is(err, domain.ErrProviderAlreadyActive) {
 			if request.QueueWhenBusy && request.ResumeTurnID == "" && len(s.queuedForSwitch(ctx, id)) > 0 {
 				// A message queued ahead takes the chat to another agent before this one
 				// runs, so it queues with the switch back to the agent it was sent to.
@@ -314,7 +327,7 @@ func (s *Service) switchForQueuedMessage(ctx context.Context, id domain.SessionI
 		}
 		// The agent may be the picked one by now: another window switched to it, or
 		// the daemon restarted after the switch and before the message was released.
-		if err = s.switchProvider(ctx, id, request, &domain.ProviderSwitchResult{}); errors.Is(err, domain.ErrProviderAlreadyActive) {
+		if err = s.switchProvider(context.WithValue(ctx, queuedSwitchKey{}, true), id, request, &domain.ProviderSwitchResult{}, true); errors.Is(err, domain.ErrProviderAlreadyActive) {
 			_, err = s.applyPicksToActiveTarget(ctx, id, request, &domain.ProviderSwitchResult{})
 		}
 	}
@@ -492,12 +505,20 @@ func (s *Service) messageDelivered(ctx context.Context, id domain.SessionID, cli
 
 // switchProvider moves the session to request's agent and, when that changed
 // the agent, records the choice. A failed record is logged, not the switch's error.
-func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, result *domain.ProviderSwitchResult) error {
+func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, result *domain.ProviderSwitchResult, withMessage bool) error {
 	var before domain.AgentHarness
+	var report *agentSwitchReport
 	if stored, found, err := s.sessions.GetSession(ctx, id); err == nil && found {
 		before = stored.Harness
+		report = s.beginAgentSwitch(ctx, id, stored, request, withMessage)
 	}
-	if err := s.switchProviderAgent(ctx, id, request, result); err != nil {
+	err := s.switchProviderAgent(ctx, id, request, result)
+	if request.QueueWhenBusy && withMessage && ctx.Value(queuedSwitchKey{}) == nil && s.switchWaitsForAgent(ctx, id, err) {
+		report.queued()
+	} else {
+		report.finish(err)
+	}
+	if err != nil {
 		return err
 	}
 	if s.agentChoices != nil && before != request.TargetHarness {
@@ -724,6 +745,11 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	// The source may have been rejoined after a daemon restart. The target is a
 	// new provider with no host to rejoin, so it must be allowed to start one.
 	targetCfg.ReconnectOnly = false
+	// The prepared env follows the source agent's endpoint and credential
+	// policy. Without the target's own, an agent signed in through AO (Claude
+	// Code's saved setup token) reads as signed out and the start fails as an
+	// unavailable driver.
+	s.useTargetEnv(id, &targetCfg)
 	targetCfg.ProviderSwitch = &domain.ChatProviderSwitch{
 		ConversationID: conversation.ID, SourceBranchID: activeBranch.ID,
 		SourceSequence: conversation.LatestSequence, Bootstrap: handoffNote,
@@ -864,5 +890,18 @@ func (s *Service) adoptTargetsLiveModel(ctx context.Context, id domain.SessionID
 			s.log.Warn("save the switch target's own model", "session", id, "error", err)
 		}
 		return
+	}
+}
+
+// useTargetEnv makes the target's launch env come from the target agent's own
+// policy instead of the source's. It replaces, never wraps, the saved
+// preparation, so repeated switches do not stack layers.
+func (s *Service) useTargetEnv(id domain.SessionID, cfg *StartConfig) {
+	if s.targetEnv == nil || cfg.PrepareControllerEnv == nil {
+		return
+	}
+	preparer, harness := s.targetEnv, cfg.Harness
+	cfg.PrepareControllerEnv = func(ctx context.Context, owner domain.SessionControllerOwner) (map[string]string, error) {
+		return preparer.PrepareChatEnvForHarness(ctx, id, harness, owner)
 	}
 }
