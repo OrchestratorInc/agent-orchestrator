@@ -36,6 +36,8 @@ const devicesQueryKey = ["devices"] as const;
 // an iPhone Duo opens, the hub passes through the cover turned on its side for
 // about 0.3 s; waiting it out makes the fold one motion instead of two.
 const SCREEN_SETTLE_MS = 500;
+/** What decides the frame and the picture's way up: the lit display, its size and its orientation. */
+const screenShape = (screen: ScreenConfig) => `${screen.screenId} ${screen.orientation} ${screen.width}x${screen.height}`;
 // Under devicesQueryKey, so invalidating the status refreshes it too.
 const deviceSupportQueryKey = ["devices", "support"] as const;
 const sessionDeviceQueryKey = (sessionId: string) => ["session-device", sessionId] as const;
@@ -873,6 +875,9 @@ function DeviceScreen({
 	const screenInfo = platform === "ios" && hubScreen?.deviceId === device.id ? hubScreen.config : undefined;
 	const screenSettle = useRef<ReturnType<typeof setTimeout>>(undefined);
 	useEffect(() => () => clearTimeout(screenSettle.current), []);
+	// A new display or way up the frame has not taken yet: its picture would show
+	// sideways in the old frame, so the screen stays dark, as Simulator's does.
+	const [screenChanging, setScreenChanging] = useState(false);
 	const chrome = chromes && brokenArt !== device.id ? chromeForScreen(chromes, screenAspect, screenInfo?.screenId) : undefined;
 	// Only Xcode's frame turns with the screen; the drawn frame shows the stream as it comes.
 	const turn = chrome ? screenTurn(screenInfo) : 0;
@@ -1034,8 +1039,15 @@ function DeviceScreen({
 			const next = { deviceId: device.id, config: message.config };
 			clearTimeout(screenSettle.current);
 			// The first word on a device shows at once; later ones once they hold.
-			if (!screenInfo) setHubScreen(next);
-			else screenSettle.current = setTimeout(() => setHubScreen(next), SCREEN_SETTLE_MS);
+			if (!screenInfo) {
+				setHubScreen(next);
+				return;
+			}
+			setScreenChanging(screenShape(next.config) !== screenShape(screenInfo));
+			screenSettle.current = setTimeout(() => {
+				setHubScreen(next);
+				setScreenChanging(false);
+			}, SCREEN_SETTLE_MS);
 			return;
 		}
 		if (message.requestId !== foldRequest.current) return;
@@ -1087,7 +1099,7 @@ function DeviceScreen({
 				>
 					<canvas
 						aria-label={t("device.screenAlt", { name: device.name })}
-						className={cn("block size-full touch-none select-none", (!hasFrame || !device.booted) && "invisible")}
+						className={cn("block size-full touch-none select-none", (!hasFrame || !device.booted || screenChanging) && "invisible")}
 						role="img"
 						onPointerCancel={(event) => {
 							if (!pointerDown.current) return;
