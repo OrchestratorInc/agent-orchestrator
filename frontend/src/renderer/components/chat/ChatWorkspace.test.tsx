@@ -9533,6 +9533,28 @@ describe("ChatWorkspace elicitation draft lifecycle", () => {
 		});
 	});
 
+	it("preserves a live elicitation draft while older history is still paginated", async () => {
+		const sessionId = "elicitation-preserve-has-older";
+		writeChatElicitationDraft(sessionId, {
+			requestId: "input-1",
+			values: { question_0: "acp" },
+			activeQuestion: 0,
+		});
+		const settledWithoutPending = idleSnapshot({ ...chatFixtureSettled, sessionId });
+
+		const view = render(
+			<ChatWorkspace snapshot={settledWithoutPending} hasOlder settingsReady onResolveInput={vi.fn()} />,
+		);
+		expect(readChatElicitationDraft(sessionId, "input-1")).toBeDefined();
+
+		view.rerender(
+			<ChatWorkspace snapshot={settledWithoutPending} hasOlder={false} settingsReady onResolveInput={vi.fn()} />,
+		);
+		await waitFor(() => {
+			expect(readChatElicitationDraft(sessionId, "input-1")).toBeUndefined();
+		});
+	});
+
 	it("preserves a live elicitation draft while a turn is running", () => {
 		const sessionId = "elicitation-preserve-running-turn";
 		writeChatElicitationDraft(sessionId, {
