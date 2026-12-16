@@ -6301,6 +6301,178 @@ describe("SessionInspector summary reviews", () => {
     expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(0);
   });
 
+  it("shows and updates the latest auto-review coordinator decision and distinguishes trigger failures", async () => {
+    const evaluatedAt = new Date(Date.now() - 120_000).toISOString();
+    let currentDecision: Record<string, unknown> | undefined = {
+      code: "not_idle",
+      reason: "Waiting for worker to become idle",
+      isError: false,
+      evaluatedAt,
+    };
+
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        return {
+          data: {
+            reviewerHandleId: "",
+            reviews: [reviewState(3, "needs_review", "sha-1")],
+            runs: [],
+            activeReviewers: [],
+            ...(currentDecision ? { autoReviewDecision: currentDecision } : {}),
+          },
+        };
+      }
+      if (path === "/api/v1/projects/{id}/config") {
+        return { data: { config: { reviewerHarness: "codex" } } };
+      }
+      return { data: {} };
+    });
+
+    const session = { ...sessionWithProvider([pr(3, "open")], "codex"), autoReviewEnabled: true };
+    const { queryClient } = renderWithQuery(<SessionInspector session={session} />);
+    await openReviewsSection();
+
+    // 1. Policy skip: not_idle
+    const decisionEl = await screen.findByText("Waiting for worker to become idle");
+    const statusRow = decisionEl.closest("[data-auto-review-decision]");
+    expect(statusRow).toHaveAttribute("data-auto-review-decision", "not_idle");
+    expect(statusRow).toHaveClass("text-muted-foreground");
+    expect(statusRow?.querySelector("time")).toHaveAttribute("dateTime", evaluatedAt);
+
+    // 2. Updates after review run completes: already_approved
+    currentDecision = {
+      code: "already_approved",
+      reason: "Current commit is already approved",
+      isError: false,
+      evaluatedAt,
+    };
+    await queryClient.invalidateQueries({ queryKey: ["session-reviews"] });
+    const approvedEl = await screen.findByText("Current commit is already approved");
+    expect(approvedEl.closest("[data-auto-review-decision]")).toHaveAttribute("data-auto-review-decision", "already_approved");
+    expect(approvedEl.closest("[data-auto-review-decision]")).toHaveClass("text-muted-foreground");
+
+    // 3. Trigger failure is visually distinct (text-error) and wraps instead of truncating
+    currentDecision = {
+      code: "trigger_failed",
+      reason: "Automatic review failed to start: reviewer agent binary not found",
+      isError: true,
+      evaluatedAt,
+    };
+    await queryClient.invalidateQueries({ queryKey: ["session-reviews"] });
+    const errorEl = await screen.findByText("Automatic review failed to start: reviewer agent binary not found");
+    expect(errorEl).not.toHaveClass("truncate");
+    expect(errorEl.closest("[data-auto-review-decision]")).toHaveAttribute("data-auto-review-decision", "trigger_failed");
+    expect(errorEl.closest("[data-auto-review-decision]")).toHaveClass("text-error");
+
+    // 4. Empty state renders cleanly without stale decision text
+    currentDecision = undefined;
+    await queryClient.invalidateQueries({ queryKey: ["session-reviews"] });
+    await waitFor(() => {
+      expect(document.querySelector("[data-auto-review-decision]")).toBeNull();
+    });
+  });
+
+  it("fetches and displays no_pr auto-review decision when auto-review is enabled without a PR", async () => {
+    const evaluatedAt = new Date(Date.now() - 60_000).toISOString();
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        return {
+          data: {
+            reviewerHandleId: "",
+            reviews: [],
+            runs: [],
+            activeReviewers: [],
+            autoReviewDecision: {
+              code: "no_pr",
+              reason: "No open pull request to review",
+              isError: false,
+              evaluatedAt,
+            },
+          },
+        };
+      }
+      return { data: {} };
+    });
+
+    const session = { ...sessionWithProvider([], "codex"), autoReviewEnabled: true };
+    renderWithQuery(<SessionInspector session={session} />);
+    await openReviewsSection();
+
+    const noPrEl = await screen.findByText("No open pull request to review");
+    expect(noPrEl.closest("[data-auto-review-decision]")).toHaveAttribute("data-auto-review-decision", "no_pr");
+  });
+
+  it("invalidates reviews and updates autoReviewDecision immediately when toggling Auto-review, and falls back to reason for unknown codes", async () => {
+    const evaluatedAt = new Date(Date.now() - 10_000).toISOString();
+    let enabled = false;
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        return {
+          data: {
+            reviewerHandleId: "",
+            reviews: [],
+            runs: [],
+            activeReviewers: [],
+            autoReviewDecision: enabled
+              ? { code: "not_idle", reason: "backend fallback", isError: false, evaluatedAt }
+              : { code: "disabled", reason: "Auto-review is off", isError: false, evaluatedAt },
+          },
+        };
+      }
+      return { data: {} };
+    });
+    putMock.mockImplementation(async (path: string, init?: { body?: { enabled?: boolean } }) => {
+      if (path === "/api/v1/sessions/{sessionId}/auto-review") {
+        enabled = Boolean(init?.body?.enabled);
+      }
+      return { data: {} };
+    });
+
+    const user = userEvent.setup();
+    const session = { ...sessionWithProvider([], "codex"), autoReviewEnabled: false };
+    const { rerender, queryClient } = renderWithQuery(<SessionInspector session={session} />);
+    await openReviewsSection();
+
+    expect(document.querySelector("[data-auto-review-decision]")).toBeNull();
+
+    await user.click(screen.getByRole("switch", { name: "Auto-review" }));
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <SessionInspector session={{ ...session, autoReviewEnabled: true }} />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      const el = screen.getByText("Waiting for worker to become idle");
+      expect(el.closest("[data-auto-review-decision]")).toHaveAttribute("data-auto-review-decision", "not_idle");
+    });
+
+    // Unknown decision codes fall back to the backend's reason string.
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        return {
+          data: {
+            reviewerHandleId: "",
+            reviews: [],
+            runs: [],
+            activeReviewers: [],
+            autoReviewDecision: {
+              code: "future_policy_code",
+              reason: "Custom backend reason",
+              isError: false,
+              evaluatedAt,
+            },
+          },
+        };
+      }
+      return { data: {} };
+    });
+    await queryClient.invalidateQueries({ queryKey: ["session-reviews"] });
+    expect(await screen.findByText("Custom backend reason")).toBeInTheDocument();
+  });
+
   it("keeps an explicit reviewer visible and lets it return to the resolved default", async () => {
     mockCommonGets([], "reviewer-pane", [
       reviewState(3, "needs_review", "sha-1"),
