@@ -129,6 +129,11 @@ export function HarnessPluginsTab() {
 	const { installed, marketplaces, loadErrors } = overview.data;
 	const pluginDescription = (plugin: CodexPlugin) =>
 		[plugin.shortDescription, plugin.developer].filter(Boolean).join(" · ") || undefined;
+	const marketplaceLabels = new Map(marketplaces.map((marketplace) => [marketplace.name, marketplace.displayName || marketplace.name]));
+	const sharedNames = new Set(installed.map((plugin) => plugin.displayName).filter((name, index, names) => names.indexOf(name) !== index));
+	const installedDescription = (plugin: CodexPlugin) => sharedNames.has(plugin.displayName)
+		? [pluginDescription(plugin), marketplaceLabels.get(plugin.marketplace) ?? plugin.marketplace].filter(Boolean).join(" · ")
+		: pluginDescription(plugin);
 
 	return <div className="flex min-w-0 flex-col gap-5">
 		<HarnessDetailGroup
@@ -139,7 +144,7 @@ export function HarnessPluginsTab() {
 		>
 			{installed.length === 0 ? <HarnessDetailRow label={<span className="text-settings-muted">{t("settings.codexPlugins.noneInstalled")}</span>} /> : null}
 			{installed.map((plugin) => (
-				<HarnessDetailRow key={plugin.id} label={plugin.displayName} description={pluginDescription(plugin)}>
+				<HarnessDetailRow key={plugin.id} label={plugin.displayName} description={installedDescription(plugin)}>
 					<Button type="button" variant="quiet" size="sm" disabled={busy} onClick={() => uninstall.mutate(plugin)}>
 						{t("settings.codexPlugins.uninstall")}
 					</Button>

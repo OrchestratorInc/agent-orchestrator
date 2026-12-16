@@ -74,6 +74,26 @@ describe("Codex › Plugins", () => {
 		expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
 	});
 
+	it("names the marketplace when two installed plugins share a name", async () => {
+		const bundled = plugin("visualize@bundled", "Visualize", { installed: true, enabled: true, shortDescription: "Create visuals" });
+		const remote = plugin("visualize@remote", "Visualize", { installed: true, enabled: true, shortDescription: "Create visuals" });
+		apiMocks.get.mockImplementation(async (path: string) => path === "/api/v1/agents/codex/plugins"
+			? { data: {
+				installed: [linear, bundled, remote],
+				marketplaces: [
+					{ name: "remote", displayName: "OpenAI", remote: true, pluginCount: 2, installed: 2 },
+					{ name: "bundled", displayName: "OpenAI Bundled", remote: false, pluginCount: 1, installed: 1 },
+				],
+				loadErrors: [],
+			} }
+			: { data: { plugins: [], total: 0 } });
+		renderTab();
+
+		expect(await screen.findByText("Create visuals · OpenAI Bundled")).toBeTruthy();
+		expect(screen.getByText("Create visuals · OpenAI")).toBeTruthy();
+		expect(screen.getByText("Issue tracking")).toBeTruthy();
+	});
+
 	it("installs a plugin from search and offers to connect the apps it needs", async () => {
 		apiMocks.post.mockImplementation(async (path: string) =>
 			path === "/api/v1/agents/codex/plugins/install"
