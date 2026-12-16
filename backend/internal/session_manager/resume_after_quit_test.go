@@ -580,3 +580,82 @@ func TestStopAgentsForQuitRecordsMarkersBeforeStopping(t *testing.T) {
 		t.Fatalf("stopped=%v; want the agent stopped and both markers kept", stopped)
 	}
 }
+
+// An agent the sweep started this launch that stops again, because it did not
+// stay up or a person quit it from its terminal, is left stopped instead of
+// being relaunched on every sweep. One a crash stopped after an earlier
+// launch resumed it is still resumed.
+func TestResumedAgentThatStopsAgainIsNotRelaunched(t *testing.T) {
+	for name, nextLaunch := range map[string]bool{"same launch": false, "next launch": true} {
+		t.Run(name, func(t *testing.T) {
+			runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+			agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
+			m, st, _ := newExitedResumeManagerWith(t, runtime, agent, &fakeMessenger{})
+			if err := m.NoteInterruptedWork(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.noteResumeAfterQuit("mer-1"); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.ResumeAfterQuit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := st.sessions["mer-1"].Activity.State; got != domain.ActivityIdle {
+				t.Fatalf("agent is %q, want it resumed", got)
+			}
+			agentsFoundGone(st)
+			runtime.aliveByHandle[st.sessions["mer-1"].Metadata.RuntimeHandleID] = false
+			if nextLaunch {
+				m.clock = func() time.Time { return time.Now().Add(time.Minute) }
+				if err := m.NoteInterruptedWork(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := m.ResumeAfterQuit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if resumed := st.sessions["mer-1"].Activity.State == domain.ActivityIdle; resumed != nextLaunch {
+				t.Fatalf("resumed again = %v, want %v", resumed, nextLaunch)
+			}
+			if !nextLaunch && resumeMarked(t, m, "mer-1") {
+				t.Fatal("the marker outlived the agent stopping again")
+			}
+		})
+	}
+}
+
+// A chat whose startup reattach is still retrying reads as it was before the
+// launch. Its marker waits for the check: if the host turns out gone, the
+// agent is resumed (or the orchestrator started) on the next sweep.
+func TestRestartMarkersWaitForAPendingChatReattach(t *testing.T) {
+	// A worker mid-turn has a resume marker; an idle orchestrator, a start one.
+	for kind, state := range map[domain.SessionKind]domain.ActivityState{
+		domain.KindWorker: domain.ActivityActive, domain.KindOrchestrator: domain.ActivityIdle,
+	} {
+		t.Run(string(kind), func(t *testing.T) {
+			m, st, _ := crashedResumeManager(t, func(rec *domain.SessionRecord) {
+				rec.Kind = kind
+				rec.Activity = domain.Activity{State: state, LastActivityAt: time.Now().Add(-time.Minute)}
+			})
+			if err := m.NoteInterruptedWork(ctx); err != nil {
+				t.Fatal(err)
+			}
+			marked := func() bool { return resumeMarked(t, m, "mer-1") || startMarked(t, m, "mer-1") }
+			m.beginStatusRecovery("mer-1")
+			if err := m.ResumeAfterQuit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if !marked() {
+				t.Fatal("the marker was dropped while the chat was still reattaching")
+			}
+			agentsFoundGone(st)
+			m.finishStatusRecovery(ctx, st.sessions["mer-1"], nil)
+			if err := m.ResumeAfterQuit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := st.sessions["mer-1"].Activity.State; got != domain.ActivityIdle {
+				t.Fatalf("agent is %q, want it resumed once the reattach found it gone", got)
+			}
+		})
+	}
+}

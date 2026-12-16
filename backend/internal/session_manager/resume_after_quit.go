@@ -66,9 +66,10 @@ func (m *Manager) noteResumeAfterQuit(id domain.SessionID) error {
 	return nil
 }
 
-// noteResumedAfterQuit records in the marker when the sweep started the agent.
-// The marker keeps its time, so markerExpired still counts from the quit or
-// this launch: an agent that keeps exiting is not resumed for ever.
+// noteResumedAfterQuit records in the marker when the sweep started the agent:
+// one that stops again in the same launch is not started a second time. The
+// marker keeps its time, so markerExpired still counts from the quit or this
+// launch.
 func (m *Manager) noteResumedAfterQuit(id domain.SessionID) error {
 	path := m.resumeAfterQuitPath(id)
 	if path == "" {
@@ -262,12 +263,25 @@ func (m *Manager) resumeAfterQuitSession(ctx context.Context, id domain.SessionI
 		m.clearResumeAfterQuit(id)
 		return nil
 	}
+	// A chat still reattaching reads as it was before the launch, working or
+	// idle; it may yet turn out gone, so look again once the check settles.
+	if m.statusRecoveryPending(id) {
+		return nil
+	}
 	switch rec.Activity.State {
 	case domain.ActivityExited:
 		// A move to AO Cloud that is still pending is a person's to finish or
 		// roll back; resuming here would end it.
 		if rec.MoveStarted != "" {
 			m.logResume("skipped: interrupted turn not resumed, its move to AO Cloud is pending", "sessionID", id)
+			m.clearResumeAfterQuit(id)
+			return nil
+		}
+		// The sweep started it already this launch and it stopped again: it
+		// did not stay up, or a person quit it from its terminal. Starting it
+		// on every sweep would relaunch it each minute until markerExpired.
+		if resumedAt, ok := m.resumedAfterQuitAt(id); ok && !resumedAt.Before(time.Unix(0, m.launchedAt.Load())) {
+			m.logResume("skipped: agent stopped again after this launch resumed it", "sessionID", id)
 			m.clearResumeAfterQuit(id)
 			return nil
 		}
@@ -357,6 +371,9 @@ func (m *Manager) startOrchestratorAfterRestart(ctx context.Context, id domain.S
 	switch {
 	case !ok || rec.IsTerminated || rec.Kind != domain.KindOrchestrator:
 		m.clearStartAfterRestart(id)
+		return nil
+	case m.statusRecoveryPending(id):
+		// Still reattaching: it may yet turn out gone.
 		return nil
 	case rec.Activity.State != domain.ActivityExited:
 		// Running already, or not reported since the launch: nothing to start.
