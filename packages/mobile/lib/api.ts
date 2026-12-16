@@ -1639,14 +1639,48 @@ export type SessionPRSummary = {
 	updatedAt?: string;
 	/** Its place in the base branch's merge queue, while it waits there. */
 	mergeQueue?: PRMergeQueueEntry | null;
+	/** The base branch merges through a queue: merging adds the PR to it. */
+	mergeQueueRequired?: boolean;
+	/** The PR's body as the forge has it, markdown; cut short when descriptionTruncated. */
+	description?: string;
+	descriptionTruncated?: boolean;
+	createdAt?: string;
+	commitCount?: number;
 };
 
-/** Squash-merges a session PR the way desktop does, fenced to the head commit on screen. */
-export async function mergeSessionPR(cfg: ServerConfig, pr: Pick<SessionPRSummary, "number" | "url" | "headSha">): Promise<void> {
+export type PRMergeMethod = "squash" | "merge" | "rebase";
+
+/**
+ * Merges a session PR the way desktop does, fenced to the head commit on
+ * screen: squash unless told otherwise. A PR whose repository needs a merge
+ * queue joins it instead, and `queued` says so. allowNoChecks lets the daemon
+ * merge a PR nothing checks, which the page only offers once it has settled.
+ */
+export async function mergeSessionPR(cfg: ServerConfig, pr: Pick<SessionPRSummary, "number" | "url" | "headSha">, options: { method?: PRMergeMethod } = {}): Promise<{ queued: boolean }> {
 	if (!pr.headSha) throw new Error(`PR #${pr.number} has no head commit yet; refresh and try again.`);
-	await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/merge`, {
+	const res = await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/merge`, {
 		method: "POST",
-		body: JSON.stringify({ prUrl: pr.url, expectedHeadSha: pr.headSha }),
+		body: JSON.stringify({ prUrl: pr.url, expectedHeadSha: pr.headSha, method: options.method ?? "squash", allowNoChecks: true }),
+	});
+	const data = await res.json().catch(() => undefined);
+	return { queued: Boolean(data?.queue) };
+}
+
+export type PRStateAction = "close" | "reopen" | "ready" | "draft";
+
+/** Closes, reopens, marks ready or converts to draft, as desktop's state menu does. */
+export async function changePRState(cfg: ServerConfig, pr: { number: number; url: string }, action: PRStateAction): Promise<void> {
+	await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/state`, {
+		method: "POST",
+		body: JSON.stringify({ prUrl: pr.url, action }),
+	});
+}
+
+/** Takes the PR out of its base branch's merge queue. */
+export async function dequeuePR(cfg: ServerConfig, pr: { number: number; url: string }): Promise<void> {
+	await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/dequeue`, {
+		method: "POST",
+		body: JSON.stringify({ prUrl: pr.url }),
 	});
 }
 

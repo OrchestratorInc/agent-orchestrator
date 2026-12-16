@@ -338,7 +338,7 @@ function ReviewDetailContent() {
 		const live = connection();
 		if (!live) return false;
 		setError("");
-		try { await trackPRMerge(mergeKey, () => live.merge(sessionId, pr)); }
+		try { await trackPRMerge(mergeKey, async () => { await live.merge(sessionId, pr); }); }
 		catch { return false; }
 		haptics.success();
 		// The board, and the PR list and worker rows drawn from it, show the merge now.
