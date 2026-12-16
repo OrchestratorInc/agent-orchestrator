@@ -107,10 +107,13 @@ describe("spawn composer", () => {
 	it("forgets a load once what it loaded is cleared", () => {
 		expect(spawn).toContain("const resetModelSource = () => { clearModelOverride(); loadedFor.current.models = undefined; setModelCatalog(undefined); setModelError(undefined); };");
 		expect(spawn).toContain("if (!requestedHostId || !projectId || projectId === STANDALONE_PROJECT) { loadedFor.current.project = undefined; setProjectDetail(undefined); setProjectDetailLoadedFor(null); return; }");
-		const changeProject = between(spawn, "const changeProject = ", "const selectAgent = ");
-		expect(changeProject.indexOf("loadedFor.current.project = undefined;")).toBeGreaterThan(0);
-		expect(changeProject.indexOf("setProjectDetail(undefined);")).toBeGreaterThan(0);
-		expect(changeProject.indexOf("loadedFor.current.project = undefined;")).toBeLessThan(changeProject.indexOf("setProjectDetail(undefined);"));
+		// Every project move, the page's own or a pick by hand, goes through moveToProject.
+		const moveToProject = between(spawn, "const moveToProject = ", "const changeProject = ");
+		expect(moveToProject.indexOf("loadedFor.current.project = undefined;")).toBeGreaterThan(0);
+		expect(moveToProject.indexOf("setProjectDetail(undefined);")).toBeGreaterThan(0);
+		expect(moveToProject.indexOf("loadedFor.current.project = undefined;")).toBeLessThan(moveToProject.indexOf("setProjectDetail(undefined);"));
+		expect(between(spawn, "const changeProject = ", "const pickProject = ")).toContain("moveToProject(nextProjectId);");
+		expect(between(spawn, "const pickProject = ", "const selectAgent = ")).toContain("moveToProject(nextProjectId);");
 		// Leaving a machine, by hand or by the page's own choice, clears its loads.
 		const resetHostChoice = between(spawn, "const resetHostChoice = ", "const chooseHost = ");
 		expect(resetHostChoice).toContain("loadedFor.current.catalog = undefined;");
@@ -360,7 +363,7 @@ describe("spawn draft", () => {
 			const controls = between(spawn, "<SpawnComposerControls", "onSpawn={() => { void onSpawn(); }}");
 			for (const prop of [
 				"onSelectHost={edited(chooseHost)}",
-				"onSelectProject={edited(changeProject)}",
+				"onSelectProject={edited(pickProject)}",
 				"onSelectHarness={edited(selectAgent)}",
 				"onSelectModel={edited(selectModel)}",
 				"onSelectAgentModel={edited(selectAgentModel)}",
@@ -482,7 +485,7 @@ describe("spawn draft", () => {
 	it("stops choosing its machine once the form is edited by hand", () => {
 		const edited = between(spawn, "const edited = <A extends unknown[]>", "const clearModelOverride = ");
 		expectBefore(edited, "formEdited.current = true;", "change(...args);");
-		for (const control of ["onSelectProject={edited(changeProject)}", "onSelectHarness={edited(selectAgent)}", "onSelectModel={edited(selectModel)}", "onChangePrompt={edited(setPrompt)}"]) {
+		for (const control of ["onSelectProject={edited(pickProject)}", "onSelectHarness={edited(selectAgent)}", "onSelectModel={edited(selectModel)}", "onChangePrompt={edited(setPrompt)}"]) {
 			expect(spawn).toContain(control);
 		}
 		// Dictation writes the prompt without `edited`, and its callback never
