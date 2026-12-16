@@ -3,6 +3,7 @@ package project
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -83,7 +84,8 @@ func (m *Service) SetIdentity(ctx context.Context, id domain.ProjectID, in SetId
 	}
 	m.ensureOrchestratorID(ctx, row.ID)
 	row.Config.Identity = &identity
-	if in.Objective != nil {
+	// The name and objective are in orchestrator.yaml and the prompt, so the orchestrator restarts with them once idle.
+	if in.Name != nil || in.Objective != nil {
 		m.refreshProjectFiles(ctx, row)
 	}
 	return m.projectWithRepos(ctx, row)
@@ -220,4 +222,36 @@ func identities(rows []domain.ProjectRecord) map[string]IdentityView {
 		out[row.ID] = view
 	}
 	return out
+}
+
+// SetRoutinePaused pauses or resumes one of the project's routines. A resumed routine skips the runs it missed.
+func (m *Service) SetRoutinePaused(ctx context.Context, id domain.ProjectID, routineID string, paused bool) (Project, error) {
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
+	row, err := m.activeProject(ctx, id)
+	if err != nil {
+		return Project{}, err
+	}
+	cfg := row.Config
+	cfg.Routines = slices.Clone(cfg.Routines)
+	i := slices.IndexFunc(cfg.Routines, func(r domain.OrchestratorRoutine) bool { return r.ID == routineID })
+	if i < 0 {
+		return Project{}, apierr.NotFound("ROUTINE_NOT_FOUND", "No routine with that id in this project")
+	}
+	if cfg.Routines[i].Paused == paused {
+		return m.projectFromRow(ctx, row), nil
+	}
+	cfg.Routines[i].SetPaused(paused, m.clock())
+	if _, err := m.store.ReplaceProjectConfigAt(ctx, row.ID, row.ConfigRevision, cfg); err != nil {
+		if errors.Is(err, domain.ErrProjectConfigChanged) {
+			return Project{}, apierr.Conflict("PROJECT_CONFIG_CHANGED", "The config changed while the routine was being updated; try again", nil)
+		}
+		return Project{}, configWriteError(err, "ROUTINE_UPDATE_FAILED", "Failed to update the routine")
+	}
+	fresh, ok, err := m.store.GetProject(ctx, row.ID)
+	if err != nil || !ok {
+		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+	}
+	m.refreshProjectFiles(ctx, fresh)
+	return m.projectFromRow(ctx, fresh), nil
 }

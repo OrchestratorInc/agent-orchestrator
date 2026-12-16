@@ -1,7 +1,6 @@
 import type { CloudErrorCopy } from "../lib/cloud-error-copy";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clearQuickDetailsEntry, quickDetailsEntryPending } from "../lib/quick-details-entry";
-import { SessionApprovalDock } from "./approvals/ApprovalHost";
 import { DeviceRevealWatcher } from "./DeviceRevealWatcher";
 import { useDevicesEnabled } from "../lib/devices-enabled";
 import { getApiBaseUrl } from "../lib/api-client";
@@ -2210,7 +2209,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const renderedSessionMode = interfaceUi.renderedMode;
 	const showChatSurface =
 		session !== undefined &&
-		(renderedSessionMode === "chat" || session.needsResume) &&
+		(renderedSessionMode === "chat" || session.needsResume || (session.cloud && session.isTerminated)) &&
 		(chatTargetKind === "worker" || chatTargetKind === "reviewer" || chatTargetKind === "shell");
 	const chatViewActive =
 		session?.mode === "chat" &&
@@ -2390,13 +2389,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const reviewerInPane = Boolean(reviewerPaneKey && shownLayout?.leaves.has(reviewerPaneKey));
 	const reviewerVisible = reviewerInPane || Boolean(retainedReviewerChatId && mainReviewerChatId === retainedReviewerChatId);
 	const sessionPaneHidden = Boolean(shownLayout && !shownLayout.leaves.has(SESSION_TAB_KEY));
-	// A visible worker chat shows the session's browser approval at its end;
-	// anything else (a terminal, a file, PR or reviewer tab over it) gets the dock.
-	const chatShowsApprovals =
-		showChatSurface &&
-		!session?.cloud &&
-		chatTargetKind === "worker" &&
-		!(mainActiveFilePath || mainReviewerChatId || sessionPaneHidden || activePRUrl);
 	const paneCreateMux = useMemo(
 		() => (remoteBase ? () => createTerminalMux(muxUrlFromApiBase(remoteBase)) : undefined),
 		[remoteBase],
@@ -3294,6 +3286,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		transitionInspectorView("subagents");
 		setInspectorOpenForSession(uiSessionId, true);
 	}, [setInspectorOpenForSession, transitionInspectorView, uiSessionId]);
+	const reportSubagentsAvailable = useCallback(
+		(available: boolean) => useUiStore.getState().setSubagentsAvailable(uiSessionId, available),
+		[uiSessionId],
+	);
 
 	const revealBrowserPanel = useCallback(() => {
 		setBrowserContentRevealed(uiSessionId, true);
@@ -3782,7 +3778,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						{/* Offers Orchestrator Cloud to a long local task on a low battery, and, in the
 						    terminal, to an orchestrator's worker plan (Chat draws that card in the chat). */}
 						{session && !session.cloud && !hostId ? <CloudSuggestionSessionBanner sessionId={session.id} terminal={session.mode !== "chat"} /> : null}
-						{!session?.cloud && !chatShowsApprovals ? <SessionApprovalDock sessionId={sessionId} hostId={hostId} /> : null}
 						{session && freeCloudReason ? <FreeCloudUsedDock session={session} reason={freeCloudReason} /> : null}
 						<div
 							className="relative flex min-h-0 flex-1 overflow-hidden"
@@ -3866,6 +3861,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									reviewerChatSelected={Boolean(mainReviewerChatId)}
 									onOpenReviewerChat={(target) => selectReviewerChat(target.reviewId)}
 									onOpenLinkInBrowser={browserView.openLink}
+									subagentContainer={subagentContainer}
+									onRevealSubagents={revealSubagentsPanel}
+									onSubagentsAvailableChange={reportSubagentsAvailable}
 								/>
 								</>
 							) : null}
@@ -3885,7 +3883,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									key={uiSessionId}
 									assetBaseUrl={remoteBase}
 									hostId={hostId}
-									showApprovals={chatShowsApprovals}
 									session={chatSession}
 									reviewerTerminal={reviewerTerminal}
 									reviewerChat={reviewerChat}

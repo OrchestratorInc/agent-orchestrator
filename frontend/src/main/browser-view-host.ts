@@ -738,8 +738,16 @@ export function createBrowserViewHost(
         frameInitiated: details.initiator != null,
       });
     });
+    let loadedByAgent = false;
+    const openSessionLink = async (url: string): Promise<void> => {
+      if (!session.visible || session.activeTabId !== entry.tabId || agentActiveHere()) return;
+      if (loadedByAgent && !(await view.webContents.executeJavaScript("navigator.userActivation.hasBeenActive").catch(() => false))) return;
+      options.openSessionLink?.(url);
+    };
     view.webContents.on("did-navigate", () => {
       if (entry.agentTab !== undefined) return;
+      const { inFlight } = navigationUsage;
+      loadedByAgent = inFlight === "agent" || (inFlight === "none" && session.previewTabId === entry.tabId);
       sendNavigationUsage(
         navigationCommitted(navigationUsage, { agentActive: agentActiveHere(), frameInitiated: false }),
       );
@@ -795,6 +803,7 @@ export function createBrowserViewHost(
       options,
       entry,
       () => isCurrentEntry() && !session.profileReplacing,
+      (url) => void openSessionLink(url),
       webPreferences,
       (windowOptions, details) => {
         // Adopt Electron's exact guest, rather than creating an unrelated
@@ -2028,9 +2037,10 @@ export function createBrowserViewHost(
     session: BrowserSessionEntry,
     url?: string,
     preview = false,
+    forAgent = false,
   ): Promise<BrowserTabsState> => {
     if (!options.agentBrowserRuntime) {
-      await openTab(session, url, true, "opened", false, preview);
+      await openTab(session, url, true, "opened", false, preview, forAgent);
       return listTabs(session);
     }
     return queueNativeOperation(session, async () => {
@@ -2044,7 +2054,7 @@ export function createBrowserViewHost(
       // tab. Creating it directly also keeps a first tab from racing the
       // bootstrap page agent-browser makes when it connects to zero targets.
       // A preview tab is the agent's (openTab): its next command acts there.
-      await openTab(session, url, true, "opened", false, preview);
+      await openTab(session, url, true, "opened", false, preview, forAgent);
       session.nativeActiveTabId = undefined;
       session.snapshotDeltaBaseline = undefined;
       options.agentBrowserRuntime!.reconcileTargets(session.sessionId);
