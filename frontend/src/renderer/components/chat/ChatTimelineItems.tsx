@@ -653,6 +653,9 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 		return () => { cancelAnimationFrame(outer); cancelAnimationFrame(inner); };
 	}, [switching, open]);
 	const revealed = !switching && open;
+	if (activity.detail?.event === "context_reset") {
+		return <div role="separator" className="flex items-center gap-3 py-3 text-xs text-muted-foreground"><span className="h-px flex-1 bg-border" /><span>New session</span><span className="h-px flex-1 bg-border" /></div>;
+	}
 	const label = switching
 		? t("agentSwitch.switching")
 		: named

@@ -303,6 +303,10 @@ func (c *Controller) PromoteQueuedTurn(
 		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotQueued, turnID)
 	}
 
+	if QueuedSwitchResetsContext(source.ProviderSwitchJSON) {
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: this message must wait for a fresh session", ErrSteerUnsupported)
+	}
+
 	target, ok := c.awaitAcknowledgedTurn(ctx)
 	if !ok {
 		return PromoteQueuedTurnResult{}, ErrNoActiveTurn
