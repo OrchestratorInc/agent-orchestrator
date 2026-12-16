@@ -16,8 +16,8 @@ import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { DeviceFrame, deviceFrameKind } from "./DeviceFrame";
-import { chromeForScreen, deviceChromeRoutes } from "../lib/device-chrome";
-import { encodeFold, foldPose, rawPoint, readHubMessage, screenTurn, type FoldPose, type HubMessage, type ScreenConfig } from "../lib/device-screen";
+import { chromeForScreen, deviceChromeRoutes, type DeviceChrome } from "../lib/device-chrome";
+import { encodeFold, foldPose, rawPoint, readHubMessage, screenTurn, type FoldPose, type HubMessage, type ScreenConfig, type ScreenTurn } from "../lib/device-screen";
 import { useDeviceChrome } from "../hooks/useDeviceChrome";
 import { DevicePairDialog } from "./DevicePairDialog";
 import { AOMascot } from "./AOMascot";
@@ -32,10 +32,12 @@ type DeviceSummary = components["schemas"]["DeviceSummary"];
 type DevicePlatformStatus = components["schemas"]["DevicePlatformStatus"];
 
 const devicesQueryKey = ["devices"] as const;
-// How long a screen the hub reports must hold before the frame takes it. While
-// an iPhone Duo opens, the hub passes through the cover turned on its side for
-// about 0.3 s; waiting it out makes the fold one motion instead of two.
+// How long a screen the hub reports must hold before the frame takes it, so a
+// screen the hub only passes through is never drawn. A Duo's fold does not wait:
+// its hinge leads (see hubMessageRef).
 const SCREEN_SETTLE_MS = 500;
+// The longest a Duo's frame leads the display its hinge promised; past it, the hub's word shows.
+const FOLD_LEAD_MS = 3000;
 /** What decides the frame and the picture's way up: the lit display, its size and its orientation. */
 const screenShape = (screen: ScreenConfig) => `${screen.screenId} ${screen.orientation} ${screen.width}x${screen.height}`;
 // Under devicesQueryKey, so invalidating the status refreshes it too.
@@ -878,9 +880,19 @@ function DeviceScreen({
 	// A new display or way up the frame has not taken yet: its picture would show
 	// sideways in the old frame, so the screen stays dark, as Simulator's does.
 	const [screenChanging, setScreenChanging] = useState(false);
-	const chrome = chromes && brokenArt !== device.id ? chromeForScreen(chromes, screenAspect, screenInfo?.screenId) : undefined;
+	// A Duo's two displays: the cover is the smaller.
+	const displays = chromes?.filter((c) => c.screenId !== undefined).sort((a, b) => a.frame.width * a.frame.height - b.frame.width * b.frame.height) ?? [];
+	const foldDisplays = displays.length >= 2 ? { cover: displays[0], inner: displays[displays.length - 1] } : undefined;
+	// The display a Duo's hinge has just promised, drawn ahead of the hub's switch to it (about a second later).
+	const [leading, setLeading] = useState<{ deviceId: string; chrome: DeviceChrome; turn: ScreenTurn }>();
+	const lead = leading?.deviceId === device.id ? leading : undefined;
+	const leadLimit = useRef<ReturnType<typeof setTimeout>>(undefined);
+	useEffect(() => () => clearTimeout(leadLimit.current), []);
+	// Which way up each display last stood, so the frame a hinge promises is drawn turned as it will be.
+	const displayTurns = useRef(new Map<number, ScreenTurn>());
+	const chrome = chromes && brokenArt !== device.id ? (lead?.chrome ?? chromeForScreen(chromes, screenAspect, screenInfo?.screenId)) : undefined;
 	// Only Xcode's frame turns with the screen; the drawn frame shows the stream as it comes.
-	const turn = chrome ? screenTurn(screenInfo) : 0;
+	const turn = chrome ? (lead?.turn ?? screenTurn(screenInfo)) : 0;
 	// The stream waits for the frame to be known: a change between the two
 	// frames puts the screen in a new canvas, and the stream starts again in it.
 	const frameLook = chromes === undefined ? undefined : chrome ? "apple" : "drawn";
@@ -1038,6 +1050,33 @@ function DeviceScreen({
 		if (message.kind === "config") {
 			const next = { deviceId: device.id, config: message.config };
 			clearTimeout(screenSettle.current);
+			const { screenId } = message.config;
+			if (screenId !== undefined) displayTurns.current.set(screenId, screenTurn(message.config));
+			// A Duo's hinge leads, as in Simulator: the frame folds as soon as the hinge
+			// moves, and the picture stays dark until the hub lights the display it
+			// promised, about a second later, passing over any screen in between.
+			const pose = foldPose(message.config);
+			const promised = pose && foldDisplays ? foldDisplays[pose === "closed" ? "cover" : "inner"] : undefined;
+			if (promised) {
+				clearTimeout(leadLimit.current);
+				setHubScreen(next);
+				if (promised.screenId === screenId) {
+					setLeading(undefined);
+					setScreenChanging(false);
+					return;
+				}
+				// Closed, the cover stands upright; open, the inner display as it last stood (on its side, as Simulator shows it, if never seen).
+				const promisedTurn = pose === "closed" ? 0 : (displayTurns.current.get(promised.screenId ?? -1) ?? 90);
+				setLeading({ deviceId: device.id, chrome: promised, turn: promisedTurn });
+				setScreenChanging(true);
+				leadLimit.current = setTimeout(() => {
+					setLeading(undefined);
+					setScreenChanging(false);
+				}, FOLD_LEAD_MS);
+				return;
+			}
+			clearTimeout(leadLimit.current);
+			setLeading(undefined);
 			// The first word on a device shows at once; later ones once they hold.
 			if (!screenInfo) {
 				setHubScreen(next);

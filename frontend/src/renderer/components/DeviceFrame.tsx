@@ -240,8 +240,8 @@ function ChromePart({ at, children, className, frame }: { at: ChromeRect; childr
 /** A device as drawn: Xcode's frame for a model, and how far it is turned. */
 type Look = { chrome: DeviceChrome; turn: ScreenTurn };
 
-/** A Duo folding or opening, about as long as Simulator's own. A hinge keeps its own rhythm, longer than a panel's, as illustrations may. */
-const FOLD_MS = MOTION_MS.slow * 2;
+/** A Duo folding or opening: Simulator's own takes about a third of a second, a little longer than a panel settling. */
+const FOLD_MS = MOTION_MS.panel + MOTION_MS.quick;
 
 /**
  * A simulator in the frame Xcode's Simulator draws for its model, from

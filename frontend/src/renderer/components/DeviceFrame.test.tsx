@@ -133,9 +133,9 @@ describe("an iPhone Duo moving between its displays", () => {
 		expect(live()).toHaveClass("invisible");
 		// The cover fills the right half (200 of the open 400) and grows onto the 300-wide closed frame.
 		expect(calls()).toEqual([
-			{ name: "flap", from: { transform: "rotateY(0deg)" }, to: { transform: "rotateY(180deg)" }, duration: MOTION_MS.slow * 2 },
-			{ name: "whole", from: { transform: "none" }, to: { transform: "translateX(-150px) scale(1.5)" }, duration: MOTION_MS.slow * 2 },
-			{ name: "under", from: { opacity: 1 }, to: { opacity: 0 }, duration: MOTION_MS.slow * 2 },
+			{ name: "flap", from: { transform: "rotateY(0deg)" }, to: { transform: "rotateY(180deg)" }, duration: MOTION_MS.panel + MOTION_MS.quick },
+			{ name: "whole", from: { transform: "none" }, to: { transform: "translateX(-150px) scale(1.5)" }, duration: MOTION_MS.panel + MOTION_MS.quick },
+			{ name: "under", from: { opacity: 1 }, to: { opacity: 0 }, duration: MOTION_MS.panel + MOTION_MS.quick },
 		]);
 		await act(async () => finish());
 		expect(container.querySelector("[data-device-fold]")).toBeNull();
@@ -148,9 +148,9 @@ describe("an iPhone Duo moving between its displays", () => {
 		rerender(frame(inner, 90));
 		expect(container.querySelector("[data-device-fold]")).toHaveAttribute("data-device-fold", "opening");
 		expect(calls()).toEqual([
-			{ name: "flap", from: { transform: "rotateY(180deg)" }, to: { transform: "rotateY(0deg)" }, duration: MOTION_MS.slow * 2 },
-			{ name: "whole", from: { transform: "translateX(-150px) scale(1.5)" }, to: { transform: "none" }, duration: MOTION_MS.slow * 2 },
-			{ name: "under", from: { opacity: 0 }, to: { opacity: 1 }, duration: MOTION_MS.slow * 2 },
+			{ name: "flap", from: { transform: "rotateY(180deg)" }, to: { transform: "rotateY(0deg)" }, duration: MOTION_MS.panel + MOTION_MS.quick },
+			{ name: "whole", from: { transform: "translateX(-150px) scale(1.5)" }, to: { transform: "none" }, duration: MOTION_MS.panel + MOTION_MS.quick },
+			{ name: "under", from: { opacity: 0 }, to: { opacity: 1 }, duration: MOTION_MS.panel + MOTION_MS.quick },
 		]);
 	});
 

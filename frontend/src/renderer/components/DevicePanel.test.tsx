@@ -781,42 +781,65 @@ describe("DevicePanel", () => {
 		expect(playMjpeg).toHaveBeenCalledTimes(1);
 	});
 
-	it("opens a Duo in one motion, never drawing the in-between screens the hub passes through", async () => {
+	const duoPanel = async () => {
 		const duoLease = { ...iosLease, device: { ...iosLease.device, id: "DUO-1", name: "AO Duo", version: "iOS 27.1" } };
 		vi.stubGlobal("fetch", vi.fn(async () => Response.json({ devices: [{ device: "DUO-1", chrome: { ...duoCover, displayVariants: { "1": duoCover, "3": duoInner } } }] })));
 		mockApi({ lease: duoLease });
 		const { container } = renderPanel(<DevicePanel isActive sessionId="ao-1" />);
 		await waitFor(() => expect(container.querySelector('[data-device-chrome="phone15"]')).not.toBeNull());
 		const socket = await liveSocket();
-		act(() => socket.receive(130, { width: 1398, height: 2034, orientation: "portrait", screenId: 1, supportsHingeAngle: true, hingeAngle: 0 }));
-		await screen.findByRole("button", { name: "Unfold" });
-		const drawn: string[] = [];
 		const frameNow = () => {
 			const frame = container.querySelector('[data-device-frame="apple"]');
 			return `${frame?.getAttribute("data-device-chrome")} ${frame?.getAttribute("data-device-turn")}`;
 		};
+		const drawn: string[] = [];
 		const watch = new MutationObserver(() => drawn.push(frameNow()));
-		watch.observe(container, { attributes: true, subtree: true, attributeFilter: ["data-device-chrome", "data-device-turn"] });
-		// What the hub sends while the Duo opens (agent-device fold open), a few hundred ms apart.
 		const canvas = screen.getByRole("img", { name: "AO Duo screen", hidden: true });
-		// The first picture arrives.
-		await waitFor(() => expect(playMjpeg).toHaveBeenCalled());
-		act(() => ((playMjpeg.mock.calls.at(-1) as unknown[])[2] as () => void)());
-		expect(canvas).not.toHaveClass("invisible");
+		const firstPicture = async () => {
+			await waitFor(() => expect(playMjpeg).toHaveBeenCalled());
+			act(() => ((playMjpeg.mock.calls.at(-1) as unknown[])[2] as () => void)());
+			expect(canvas).not.toHaveClass("invisible");
+			watch.observe(container, { attributes: true, subtree: true, attributeFilter: ["data-device-chrome", "data-device-turn"] });
+		};
+		return { canvas, drawn, firstPicture, frameNow, socket, watch };
+	};
+
+	it("opens a Duo as soon as its hinge moves, never drawing the in-between screens, and shows the picture once the inner display is lit", async () => {
+		const { canvas, drawn, firstPicture, frameNow, socket, watch } = await duoPanel();
+		act(() => socket.receive(130, { width: 1398, height: 2034, orientation: "portrait", screenId: 1, supportsHingeAngle: true, hingeAngle: 0 }));
+		await screen.findByRole("button", { name: "Unfold" });
+		await firstPicture();
+		// What the hub sends while the Duo opens (agent-device fold open), a few hundred ms apart.
 		act(() => socket.receive(130, { width: 1398, height: 2034, orientation: "portrait", screenId: 1, supportsHingeAngle: true, hingeAngle: 180 }));
-		// Only the hinge moved: the picture stays.
-		expect(canvas).not.toHaveClass("invisible");
+		// The hinge leads: the open frame, on its side, at once; the cover's picture goes dark.
+		expect(frameNow()).toBe("phone14 90");
+		expect(canvas).toHaveClass("invisible");
+		expect(screen.getByRole("button", { name: "Fold" })).toBeEnabled();
+		// The cover on its side, which the hub only passes through, changes nothing.
 		act(() => socket.receive(130, { width: 1398, height: 2034, orientation: "landscape_left", screenId: 1, supportsHingeAngle: true, hingeAngle: 180 }));
-		// The screen is changing: dark until the new frame takes it, never sideways in the old one.
 		expect(canvas).toHaveClass("invisible");
-		await new Promise((resolve) => setTimeout(resolve, 280));
+		// The inner display is lit: its picture shows in the frame already there.
 		act(() => socket.receive(130, { width: 2007, height: 2853, orientation: "landscape_left", screenId: 3, supportsHingeAngle: true, hingeAngle: 180 }));
-		expect(canvas).toHaveClass("invisible");
-		await waitFor(() => expect(frameNow()).toBe("phone14 90"), settled);
 		expect(canvas).not.toHaveClass("invisible");
 		watch.disconnect();
 		expect(drawn.filter((d) => d !== "phone14 90")).toEqual([]);
-		expect(screen.getByRole("button", { name: "Fold" })).toBeEnabled();
+	});
+
+	it("folds a Duo as soon as its hinge closes, the cover upright and dark until the hub lights it", async () => {
+		const { canvas, drawn, firstPicture, frameNow, socket, watch } = await duoPanel();
+		act(() => socket.receive(130, { width: 1126, height: 1600, orientation: "landscape_left", screenId: 3, supportsHingeAngle: true, hingeAngle: 180 }));
+		await screen.findByRole("button", { name: "Fold" });
+		expect(frameNow()).toBe("phone14 90");
+		await firstPicture();
+		// The hinge closes about a second before the hub switches to the cover display.
+		act(() => socket.receive(130, { width: 1126, height: 1600, orientation: "landscape_left", screenId: 3, supportsHingeAngle: true, hingeAngle: 0 }));
+		expect(frameNow()).toBe("phone15 0");
+		expect(canvas).toHaveClass("invisible");
+		expect(screen.getByRole("button", { name: "Unfold" })).toBeEnabled();
+		act(() => socket.receive(130, { width: 1100, height: 1600, orientation: "portrait", screenId: 1, supportsHingeAngle: true, hingeAngle: 0 }));
+		expect(canvas).not.toHaveClass("invisible");
+		watch.disconnect();
+		expect(drawn.filter((d) => d !== "phone15 0")).toEqual([]);
 	});
 
 	it("leaves an iPhone that does not fold as it was: upright, no fold control, taps where they land", async () => {
