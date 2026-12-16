@@ -445,6 +445,9 @@ func TestClaudeSessionMetaKeepsBackgroundTasksToolless(t *testing.T) {
 	if !reflect.DeepEqual(options["disallowedTools"], []string{"mcp__*"}) {
 		t.Fatalf("background disallowedTools = %#v", options["disallowedTools"])
 	}
+	if title, _ := options["title"].(string); title == "" {
+		t.Fatal("a background task without a title makes Claude Code name it with a model call")
+	}
 }
 
 func TestClaudeReadOnlySessionPinsDefaultMode(t *testing.T) {
