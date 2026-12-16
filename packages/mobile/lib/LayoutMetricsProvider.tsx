@@ -41,6 +41,12 @@ export function useContentWidth(): number {
 	return width - insets.left - insets.right;
 }
 
+/** A window overlay's sides on a Duo, clear of the vertical bar and a crease down the screen; null elsewhere. */
+export function useDuoWindowInsets(): SideInsets | null {
+	const metrics = useContext(WindowMetrics);
+	return isDuo(deriveDeviceType(IS_PAD, metrics)) ? contentSideInsets(metrics) : null;
+}
+
 /**
  * Keeps a page clear of the iPhone Duo's vertical bar and fold, measured where
  * the page is: a sheet is not the window. Other devices lay the page out as before.
