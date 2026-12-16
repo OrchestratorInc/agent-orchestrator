@@ -21,7 +21,7 @@ const (
 // Kind returns the kind t is muted under.
 func (t NotificationType) Kind() string {
 	switch t {
-	case NotificationNeedsInput:
+	case NotificationNeedsInput, NotificationBrowserApproval:
 		return NotificationKindNeedsInput
 	case NotificationReadyToMerge:
 		return NotificationKindReadyToMerge

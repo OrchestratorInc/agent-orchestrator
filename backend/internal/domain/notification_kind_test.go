@@ -15,8 +15,8 @@ func TestNotificationKind(t *testing.T) {
 		NotificationPRClosedUnmerged:       "pr_closed",
 		NotificationReviewCompleted:        "review_completed",
 		NotificationReviewChangesRequested: "review_changes",
-		// No kind of its own on the desktop, so it is muted with "other".
-		NotificationBrowserApproval: "other",
+		// An agent's browser action waiting for approval: "Agent needs you" in the apps.
+		NotificationBrowserApproval: "needs_input",
 		"added_later":               "other",
 	}
 	for typ, want := range cases {

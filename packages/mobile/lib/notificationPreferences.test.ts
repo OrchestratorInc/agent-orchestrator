@@ -102,7 +102,7 @@ describe("notification kinds", () => {
 		expect(notificationKind("review_changes_requested")).toBe("review_changes");
 		expect(notificationKind("review_feedback")).toBe("review_changes");
 		expect(notificationKind("pr_closed_unmerged")).toBe("pr_closed");
-		expect(notificationKind("browser_approval")).toBe("other");
+		expect(notificationKind("browser_approval")).toBe("needs_input");
 		expect(notificationKind("added_later")).toBe("other");
 	});
 
