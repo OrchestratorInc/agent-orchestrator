@@ -347,10 +347,11 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		"/api/v1/computer-use/status",
 		"/api/v1/computer-use/call",
 		"/api/v1/computer-use/remote",
-		"/api/v1/computer-use/remote/target",
-		"/api/v1/computer-use/remote/allow",
+		"/api/v1/computer-use/remote/devices/dev-1",
 		"/api/v1/settings/computer-use",
 		"/api/v1/sessions/ao-1/preview/server",
+		"/api/v1/sessions/ao-1/move",
+		"/api/v1/projects/web/move",
 		"/api/v1/agents/codex/accounts",
 		"/api/v1/agents/codex/accounts/login-terminal",
 		"/api/v1/agents/codex/accounts/login-operations/op-1/verify",
@@ -697,9 +698,10 @@ func TestLANServesOnlyTheRemoteComputerUseRoutes(t *testing.T) {
 		"/api/v1/remote-computer-use/agent-tools": false,
 		"/api/v1/remote-computer-use/call":        false,
 		"/api/v1/computer-use/remote":             true,
-		"/api/v1/computer-use/remote/allow":       true,
-		"/api/v1/computer-use/remote/target":      true,
+		"/api/v1/computer-use/remote/devices/d1":  true,
 		"/api/v1/computer-use/call":               true,
+		"/api/v1/computer-use/lent/tools":         true,
+		"/api/v1/computer-use/lent/call":          true,
 	} {
 		reached = false
 		recorder := httptest.NewRecorder()

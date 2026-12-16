@@ -45,7 +45,11 @@ import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
 import type { Processor } from "unified";
 import { Markdown as WordsMarkdown, type ReactiveIslands } from "@pierre/words/react";
-import { WrapText } from "@/components/app-icons";
+import { ChevronRight, FileText, WrapText } from "@/components/app-icons";
+import { artifactAtPath } from "../../../../../packages/shared/artifacts/deliverables";
+import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
+import { HoverCard, HoverCardTrigger } from "../ui/hover-card";
+import { parseArtifactLink } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
 import { useLatestCallback } from "../../hooks/useStable";
 import { Button } from "../ui/button";
@@ -59,7 +63,7 @@ import { ChatEntrance, isChatQuiet } from "./chat-entrance";
 import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/remark-math";
 import { useUiStore } from "../../stores/ui-store";
 import { isAppLink } from "../../lib/app-links";
-import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, isWebSessionLink, remarkSessionLinks, sessionArtifactPath, sessionLinkForWebLink } from "../../lib/session-links";
+import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, isWebSessionLink, parseSessionLink, remarkSessionLinks, sessionArtifactPath, sessionLinkForWebLink } from "../../lib/session-links";
 import { useSessionLinkSource } from "../../lib/use-session-link-navigation";
 import type { WorkspaceSummary } from "../../types/workspace";
 import {
@@ -139,6 +143,12 @@ const InertImages = createContext(false);
 /** Web links fetch their site icon on render and their preview on hover or focus. */
 const LinkPreviews = createContext(true);
 const REMOTE_PREVIEW_UNAVAILABLE = "This link points to the remote host. Preview is unavailable on this device.";
+/**
+ * Set by a reply drawn as bubbles (a bot's): each link to an artifact in its text
+ * reports itself here, so the reply can show that artifact as a card under its bubbles.
+ */
+export const ArtifactLinkReport = createContext<((href: string) => void) | undefined>(undefined);
+
 const OpenChatLink = createContext<{
 	sessionId?: string;
 	open?: (url: string) => void;
@@ -168,6 +178,21 @@ export function ChatLinkSessionScope({ sessionId, children }: { sessionId?: stri
 	return <ChatPathMenuContext.Provider value={menu}>
 		<OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>
 	</ChatPathMenuContext.Provider>;
+}
+/** Opens the links to this chat's subagents in its Subagents tab; `open` says whether it took one. */
+export function ChatSubagentLinks({ open, children }: { open: (sessionId: string) => boolean; children: ReactNode }) {
+	const parent = useContext(OpenChatLink);
+	const value = useMemo(
+		() => ({
+			...parent,
+			openSession: (url: string) => {
+				const target = parseSessionLink(url);
+				if (!target || !open(target.sessionId)) parent.openSession?.(url);
+			},
+		}),
+		[parent, open],
+	);
+	return <OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>;
 }
 const EMPTY_WORKSPACE_PATHS: string[] = [];
 const EMPTY_LINK_WORKSPACES: WorkspaceSummary[] = [];
@@ -293,6 +318,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	linkPreviews = true,
 	remarkPlugins,
 	rehypePlugins,
+	sourceOffset = 0,
 }: {
 	text: string;
 	streaming?: boolean;
@@ -315,6 +341,8 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	/** Run after the built-in plugins; keep the array stable, a new one re-parses the text. */
 	remarkPlugins?: Options["remarkPlugins"];
 	rehypePlugins?: Options["rehypePlugins"];
+	/** Where `text` begins in the message it is a part of, so a comment on it quotes the right stretch of the message. */
+	sourceOffset?: number;
 }) {
 	const renderMath = useUiStore((state) => state.renderMath);
 	const plugins = useMemo(() => {
@@ -322,8 +350,8 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 		return remarkPlugins ? [...base, ...remarkPlugins] : base;
 	}, [renderMath, remarkPlugins]);
 	const settledPlugins = useMemo<NonNullable<Options["rehypePlugins"]>>(
-		() => [...(rehypePlugins ?? []), [rehypeExcerptSource, { offset: 0 }]],
-		[rehypePlugins],
+		() => [...(rehypePlugins ?? []), [rehypeExcerptSource, { offset: sourceOffset }]],
+		[rehypePlugins, sourceOffset],
 	);
 
 	return (
@@ -671,6 +699,11 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	const sessionLink = Boolean(route && isAoLink(route));
 	// A place in the app (Settings, a project's board) has no hover card and is not an artifact.
 	const placeLink = Boolean(href && isAppLink(href));
+	const reportArtifact = useContext(ArtifactLinkReport);
+	const artifactHref = href && sessionLink && !placeLink && parseArtifactLink(href) ? href : undefined;
+	useEffect(() => {
+		if (artifactHref) reportArtifact?.(artifactHref);
+	}, [artifactHref, reportArtifact]);
 	if (safeOriginContent && !sessionLink) return <>{children}</>;
 	if (otherWorkspace && href && !sessionLink && !isWebLink(href) && isPotentialWorkspaceFileLink(href)) return <>{children}</>;
 	// An HTML file opens as a page in the Browser, except one in this session's
@@ -1289,3 +1322,52 @@ export const UserMarkdown = memo(function UserMarkdown({ text, renderText }: {
 		</UserTextRenderer.Provider>
 	);
 });
+
+/**
+ * The artifacts a reply links to, as preview cards under its bubbles in a bubbles
+ * chat: the artifact's picture, then its name. A card opens the artifact as its
+ * link does, and hovering shows the link's own preview. A link whose artifact is
+ * not listed (yet) gets no card; the link in the text still stands.
+ */
+export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
+	const { openSession, sessionLinkHostId, sessionLinkSourceKind } = useContext(OpenChatLink);
+	const source = useSessionLinkSource(sessionLinkHostId, sessionLinkSourceKind);
+	const cards = hrefs.flatMap((href) => {
+		const target = parseArtifactLink(href);
+		const session = target && source.workspaces.find((workspace) => workspace.id === target.projectId)?.sessions.find((candidate) => candidate.id === target.sessionId);
+		const artifact = target && session ? artifactAtPath(session.artifactFiles, target.path) : undefined;
+		return session && artifact ? [{ href, session, artifact }] : [];
+	});
+	if (cards.length === 0) return null;
+	return (
+		// Small cards: a pointer to the artifact, not a preview to read. Hovering shows the larger one.
+		<ul className="flex min-w-0 flex-wrap gap-2" data-reply-artifacts="">
+			{cards.map(({ href, session, artifact }) => {
+				const row = { ...artifact, sessionId: session.id, sessionTitle: "", cloud: session.cloud, hostId: session.hostId };
+				return (
+					<li key={href} className="w-40 min-w-0">
+						<HoverCard>
+							<HoverCardTrigger asChild>
+								<button
+									type="button"
+									onClick={() => openSession?.(href)}
+									className="group flex w-full min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface text-left transition-colors hover:bg-interactive-hover"
+								>
+									<span className="relative block aspect-[5/4] w-full overflow-hidden border-b border-border bg-[var(--solid-muted,var(--muted))]">
+										<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
+									</span>
+									<span className="flex min-w-0 items-center gap-1.5 px-2 py-1.5">
+										<FileText aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
+										<span className="min-w-0 flex-1 truncate text-xs text-foreground">{artifact.name}</span>
+										<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
+									</span>
+								</button>
+							</HoverCardTrigger>
+							<ArtifactLinkPreviewCard href={href} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
+						</HoverCard>
+					</li>
+				);
+			})}
+		</ul>
+	);
+}

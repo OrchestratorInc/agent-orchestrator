@@ -47,11 +47,13 @@ function debugIdsByAsset(): Map<string, string> {
 // kept when the location is an app asset. Function text crosses only when it is
 // an allowlisted name; anything else becomes "renderer_frame", and Electron
 // main titles the event by bundle file and line instead.
-function safeRendererFrames(error: unknown, event?: ErrorEvent): RendererFrame[] {
+function safeRendererFrames(error: unknown, event?: ErrorEvent, skipFrames = 0): RendererFrame[] {
 	const frames: RendererFrame[] = [];
 	const debugIds = debugIdsByAsset();
-	const stack = (error instanceof Error || error instanceof DOMException) && typeof error.stack === "string" ? error.stack : "";
-	for (const line of stack.split("\n")) {
+	const stack = typeof error === "string" ? error : (error instanceof Error || error instanceof DOMException) && typeof error.stack === "string" ? error.stack : "";
+	const lines = stack.split("\n");
+	const firstFrame = lines.findIndex((line) => /^\s*at\s/.test(line));
+	for (const line of firstFrame < 0 ? [] : lines.slice(firstFrame + skipFrames)) {
 		const match = /^\s*at\s+(?:(.+?)\s+\((\S+)\)|((?:async )?\S+))\s*$/.exec(line);
 		if (!match) continue;
 		const name = match[1]?.replace(/^(?:async|new)\s+/, "");
@@ -79,6 +81,16 @@ function safeRendererFrames(error: unknown, event?: ErrorEvent): RendererFrame[]
 		}
 	}
 	return frames.reverse();
+}
+
+function currentStack(): string {
+	const site: { stack?: string } = {};
+	(Error as { captureStackTrace?: (target: object, omitAbove?: unknown) => void }).captureStackTrace?.(site, currentStack);
+	return site.stack ?? "";
+}
+
+function callerException(): { type: string; frames: RendererFrame[] } {
+	return { type: "Error", frames: safeRendererFrames(currentStack(), undefined, 2) };
 }
 
 export function captureExceptionToSentry(error: unknown, meta: CaptureMeta = {}, event?: ErrorEvent): void {
@@ -115,7 +127,7 @@ export function captureApiErrorToSentry(operation: string, category: string, sta
 	// never a raw URL. Main's operation tag only takes short identifiers, so the
 	// route travels as its own tag; without it every failing endpoint is one
 	// anonymous "Renderer API error (http_5xx)" issue.
-	forwardCapture({ kind: triage.report ? "message" : "breadcrumb", message: typeof message === "string" && message.length <= 4096 ? message : "", level: triage.level, tags: { ...tagsFor(meta, triage), ...(operation && operation.length <= 120 ? { route: operation } : {}) } });
+	forwardCapture({ kind: triage.report ? "message" : "breadcrumb", message: typeof message === "string" && message.length <= 4096 ? message : "", level: triage.level, tags: { ...tagsFor(meta, triage), ...(operation && operation.length <= 120 ? { route: operation } : {}) }, ...(triage.report ? { exception: callerException() } : {}) });
 }
 
 /**
@@ -131,5 +143,5 @@ export function captureOnboardingFailureToSentry(action: OnboardingAction, reaso
 	const meta: CaptureMeta = { category: "onboarding", code: onboardingFailureCode(action, reason) };
 	const triage = classifyError(meta);
 	const tags = { ...tagsFor(meta, triage), flow: "onboarding", ...(target ? { target } : {}), ...(reason === "install_failed" && cause ? { cause } : {}), ...(installMethod ? { install_method: installMethod } : {}) };
-	forwardCapture({ kind: "message", message: "Onboarding action failed", level: triage.level, tags });
+	forwardCapture({ kind: "message", message: "Onboarding action failed", level: triage.level, tags, exception: callerException() });
 }

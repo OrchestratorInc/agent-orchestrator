@@ -67,7 +67,7 @@ export function usePRDetailsLoad(pr: SessionPRSummary | undefined, sessionId: st
 			const [scope, host] = sessionScmSummaryQueryKey(sessionId, hostId);
 			await queryClient.invalidateQueries({
 				predicate: ({ queryKey, state }) => queryKey[0] === scope && queryKey[1] === host && (queryKey[2] === sessionId || showsPR(state.data, pr!.url)),
-			});
+			}, { throwOnError: true });
 			return true;
 		},
 	});
