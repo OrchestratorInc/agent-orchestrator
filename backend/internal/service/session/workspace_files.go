@@ -688,7 +688,8 @@ var workspaceImageMediaTypes = map[string]string{
 // workspaceImageMediaType reports the image media type for a path, or "" when
 // the extension is not a previewable image.
 func workspaceImageMediaType(rel string) string {
-	return workspaceImageMediaTypes[strings.ToLower(path.Ext(rel))]
+	// The name keeps its spaces; only the extension lookup ignores them.
+	return workspaceImageMediaTypes[strings.ToLower(strings.TrimSpace(path.Ext(rel)))]
 }
 
 // workspaceImageDetailMediaType reports the media type the diff viewer should
@@ -2667,11 +2668,13 @@ func cleanWorkspaceRelativePath(raw string) (string, error) {
 	if runtime.GOOS == "windows" {
 		normalized = strings.ReplaceAll(raw, "\\", "/")
 	}
+	// Spaces at either end are part of a real name (`notes.txt ` is not
+	// `notes.txt`), so they are only checked, never trimmed.
 	trimmed := strings.TrimSpace(normalized)
 	if trimmed == "" || path.IsAbs(trimmed) || filepath.IsAbs(raw) || filepath.VolumeName(raw) != "" {
 		return "", apierr.Invalid("INVALID_WORKSPACE_PATH", "workspace path must be relative", nil)
 	}
-	clean := path.Clean(trimmed)
+	clean := path.Clean(normalized)
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
 		return "", apierr.Invalid("INVALID_WORKSPACE_PATH", "path escapes session workspace", nil)
 	}

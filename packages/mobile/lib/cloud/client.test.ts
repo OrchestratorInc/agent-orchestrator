@@ -57,6 +57,40 @@ describe("cloud client", () => {
 		]);
 	});
 
+	it("shares a session of the person's own on the desktop's routes", async () => {
+		const { client, calls } = harness(() => ok({ entries: [], links: [], candidates: [], entry: {}, link: { id: "l1" } }));
+		await client.getShareAccess("o1", "p 1", "s1");
+		await client.getShareAccess("o1", "p1", undefined);
+		await client.listShareCandidates("o1", "ann b");
+		await client.createShareGrants("o1", "p1", { sessionId: "s1", subjects: [{ email: "ann@example.com" }, { teamId: "t1" }], role: "editor", modeCap: "standard" });
+		await client.updateShareEntry("o1", "p1", "g/1", { role: "viewer", modeCap: "read-only" });
+		await client.createShareLink("o1", "p1", { sessionId: "s1", role: "viewer", accessScope: "anyone", interaction: "view", modeCap: "read-only", expiresInHours: 168 });
+		await client.listShareLinks("o1", "p1");
+		expect(calls.map((call) => `${call.init.method} ${call.url}`)).toEqual([
+			"GET https://api.example.test/api/cloud/v1/orgs/o1/projects/p%201/shares/access?sessionId=s1",
+			"GET https://api.example.test/api/cloud/v1/orgs/o1/projects/p1/shares/access",
+			"GET https://api.example.test/api/cloud/v1/orgs/o1/share-candidates?q=ann%20b",
+			"POST https://api.example.test/api/cloud/v1/orgs/o1/projects/p1/shares/direct",
+			"PATCH https://api.example.test/api/cloud/v1/orgs/o1/projects/p1/shares/access/g%2F1",
+			"POST https://api.example.test/api/cloud/v1/orgs/o1/projects/p1/shares",
+			"GET https://api.example.test/api/cloud/v1/orgs/o1/projects/p1/shares",
+		]);
+		expect(JSON.parse(String(calls[3]!.init.body))).toEqual({ sessionId: "s1", subjects: [{ email: "ann@example.com" }, { teamId: "t1" }], role: "editor", modeCap: "standard" });
+	});
+
+	// A plain revoke, or an older control plane, answers 204; removing who joined says how many grants that changed.
+	it("turns a link off, removing who joined only when asked", async () => {
+		const { client, calls } = harness((call) => (call.init.body ? ok({ removedGrants: 3 }) : new Response(null, { status: 204 })));
+		await expect(client.revokeShareLink("o1", "p1", "l1")).resolves.toEqual({});
+		await expect(client.revokeShareLink("o1", "p1", "l2", true)).resolves.toEqual({ removedGrants: 3 });
+		await expect(client.revokeShareGrant("o1", "p1", "g1")).resolves.toBeUndefined();
+		expect(calls.map((call) => `${call.init.method} ${call.url} ${call.init.body ?? ""}`.trim())).toEqual([
+			"POST https://api.example.test/api/cloud/v1/orgs/o1/projects/p1/shares/l1/revoke",
+			"POST https://api.example.test/api/cloud/v1/orgs/o1/projects/p1/shares/l2/revoke {\"removeJoined\":true}",
+			"POST https://api.example.test/api/cloud/v1/orgs/o1/projects/p1/shares/grants/g1/revoke",
+		]);
+	});
+
 	it("drives a shared session's composer lease, settings and merge requests on the desktop's routes", async () => {
 		const { client, calls } = harness(() => ok({ composer: { holder: null, epoch: 1, waitlist: [], expiresInMs: 0 }, granted: true }));
 		await client.acquireComposer("o", "s");
@@ -142,6 +176,26 @@ describe("cloud client", () => {
 		await client.sendMessage("o", "s", { text: "hi" }, "msg-1");
 		await client.sendMessage("o", "s", { text: "hi" }, "msg-1");
 		expect(calls.map((call) => (call.init.headers as Record<string, string>)["Idempotency-Key"])).toEqual(["msg-1", "msg-1"]);
+	});
+
+	// As the desktop since #10161: Google's token exchange needs agy's client
+	// secret, which only the control plane holds, so it finishes the sign-in.
+	it("asks the control plane to finish agy's Google sign-in and returns the sign-in to save", async () => {
+		const { client, calls } = harness(() => ok({ credentialType: "google_oauth", secret: "{\"token\":{}}" }));
+		const redirectUri = "http://127.0.0.1:51234/oauth-callback";
+		await expect(client.exchangeAgyGoogleSignIn({ code: "the-code", codeVerifier: "v1", redirectUri })).resolves.toBe("{\"token\":{}}");
+		expect(calls[0].url).toBe("https://api.example.test/api/cloud/v1/me/providers/agy/google-sign-in");
+		expect(calls[0].init.method).toBe("POST");
+		expect(JSON.parse(String(calls[0].init.body))).toEqual({ code: "the-code", codeVerifier: "v1", redirectUri });
+	});
+
+	it("refuses an agy sign-in answer with no sign-in in it, and ends with the sign-in", async () => {
+		const { client } = harness(() => ok({ credentialType: "google_oauth", secret: "" }));
+		const input = { code: "c", codeVerifier: "v", redirectUri: "http://127.0.0.1:1/oauth-callback" };
+		await expect(client.exchangeAgyGoogleSignIn(input)).rejects.toMatchObject({ code: "AGY_SIGNIN_EXCHANGE_FAILED" });
+		const cancelled = new AbortController();
+		cancelled.abort();
+		await expect(client.exchangeAgyGoogleSignIn(input, cancelled.signal)).rejects.toMatchObject({ name: "AbortError" });
 	});
 
 	it("surfaces the control plane's error envelope", async () => {

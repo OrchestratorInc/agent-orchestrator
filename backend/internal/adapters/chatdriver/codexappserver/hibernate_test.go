@@ -49,3 +49,49 @@ func TestCanHibernateRequiresAnEmptyBackgroundTerminalInventory(t *testing.T) {
 		})
 	}
 }
+
+func TestLateTurnRepliesDoNotBlockHibernation(t *testing.T) {
+	ctx := t.Context()
+	d, srv := newTestDriver(t)
+	srv.mu.Lock()
+	delete(srv.responses, "turn/start")
+	srv.mu.Unlock()
+	const inventory = "thread/backgroundTerminals/list"
+	srv.reply(inventory, `{"data":[]}`)
+	opened, err := d.Start(ctx, ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = opened.Close() }()
+	conv := opened.(*conversation)
+	started := make(chan error, 1)
+	go func() {
+		_, err := conv.SendTurn(ctx, ports.ChatUserMessage{Text: "start"})
+		started <- err
+	}()
+	start := srv.awaitFrame(func(f frame) bool { return f.Method == "turn/start" })
+	srv.push(`{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress","items":[]}}}`)
+	nextEvent(t, conv.Events(), ports.ChatEventTurnStarted)
+	if ready, err := conv.CanHibernate(ctx); ready || err != nil || srv.sentMethod(inventory) {
+		t.Fatalf("live turn: CanHibernate = %v, %v", ready, err)
+	}
+	steered := make(chan error, 1)
+	go func() {
+		_, err := conv.Steer(ctx, "turn-1", ports.ChatUserMessage{Text: "steer"})
+		steered <- err
+	}()
+	steer := srv.awaitFrame(func(f frame) bool { return f.Method == "turn/steer" })
+	srv.push(`{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed","items":[]}}}`)
+	nextEvent(t, conv.Events(), ports.ChatEventTurnCompleted)
+	srv.push(`{"id":` + string(*start.ID) + `,"result":{"turn":{"id":"turn-1"}}}`)
+	if err := <-started; err != nil {
+		t.Fatal(err)
+	}
+	srv.push(`{"id":` + string(*steer.ID) + `,"result":{"turnId":"turn-1"}}`)
+	if err := <-steered; err != nil {
+		t.Fatal(err)
+	}
+	if ready, err := conv.CanHibernate(ctx); !ready || err != nil || !srv.sentMethod(inventory) {
+		t.Fatalf("completed turn: CanHibernate = %v, %v", ready, err)
+	}
+}

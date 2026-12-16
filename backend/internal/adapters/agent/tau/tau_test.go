@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -356,4 +357,9 @@ func TestNativeProbesUseSessionEnvironment(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("restore = %v, %v", ok, err)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/tau")
 }

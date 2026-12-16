@@ -55,7 +55,7 @@ export function SharedComposerNotice({ live, lease, userId }: {
 			className="flex min-w-0 flex-col rounded-t-(--radius-chat-composer) border-b border-border bg-surface text-xs"
 		>
 			<div role="status" className="flex min-w-0 items-center gap-2 px-3 py-1.5">
-				<Users aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+				<Users aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 				<p className="min-w-0 flex-1 truncate">
 					<span className="text-foreground">{status}</span>
 					{detail ? <span className="text-muted-foreground"> · {detail}</span> : null}
@@ -97,7 +97,7 @@ export function RemoteDraft({ text, cursor, name }: { text: string; cursor: numb
 				<span aria-hidden="true" className="absolute inset-y-0 left-0 w-[2px] rounded-full bg-foreground motion-safe:animate-pulse" />
 				<span
 					aria-hidden="true"
-					className="absolute bottom-full left-0 mb-0.5 rounded-xs bg-foreground px-1 text-micro leading-4 font-medium whitespace-nowrap text-background"
+					className="absolute bottom-full left-0 mb-0.5 rounded-xs bg-foreground px-1 text-caption leading-4 font-medium whitespace-nowrap text-background"
 				>
 					{name}
 				</span>

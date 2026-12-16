@@ -88,6 +88,7 @@ export function NewTaskNavigator() {
 			setDialog((current) => current.open ? current : { open: true, projectId, hostId });
 			return;
 		}
+		useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 }));
 		void navigate({
 			to: "/new",
 			search: {

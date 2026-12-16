@@ -67,8 +67,8 @@ type cliLogin struct {
 }
 
 var (
-	errNotSignedIn   = errors.New("not signed in; run `ao login`")
-	errSignInExpired = errors.New("your sign-in expired; run `ao login`")
+	errNotSignedIn   = hintedError{errors.New("not signed in"), "run `ao login`"}
+	errSignInExpired = hintedError{errors.New("your sign-in expired"), "run `ao login`"}
 )
 
 // errTunnelNotReady means the wait ran out before the daemon reported an
@@ -106,15 +106,15 @@ func newLoginCommand(ctx *commandContext) *cobra.Command {
 			"Signing in does not add this machine to your account; `ao remote on` does.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return ctx.runLogin(cmd.Context(), cmd.OutOrStdout(), !noQR)
+			return ctx.runLogin(cmd, !noQR)
 		},
 	}
 	cmd.Flags().BoolVar(&noQR, "no-qr", false, "Do not print a QR code for the sign-in link")
-	return cmd
+	return markJSON(cmd)
 }
 
-func newLogoutCommand(*commandContext) *cobra.Command {
-	return &cobra.Command{
+func newLogoutCommand(ctx *commandContext) *cobra.Command {
+	return markJSON(&cobra.Command{
 		Use:   "logout",
 		Short: "Forget this machine's sign-in to your Orchestrator account",
 		Args:  noArgs,
@@ -132,10 +132,9 @@ func newLogoutCommand(*commandContext) *cobra.Command {
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), "Signed out. If this machine is on your account, it stays there; `ao remote devices revoke` removes it.")
-			return err
+			return ctx.printResult(cmd.OutOrStdout(), map[string]bool{"signedOut": true}, "Signed out. If this machine is on your account, it stays there; `ao remote devices revoke` removes it.")
 		},
-	}
+	})
 }
 
 type accountLink struct {
@@ -144,12 +143,14 @@ type accountLink struct {
 	directory accountHostDirectory
 }
 
-func (c *commandContext) runLogin(ctx context.Context, out io.Writer, showQR bool) error {
-	if _, err := c.signIn(ctx, out, showQR); err != nil {
+func (c *commandContext) runLogin(cmd *cobra.Command, showQR bool) error {
+	ctx := cmd.Context()
+	account, err := c.signIn(ctx, c.humanOut(cmd), showQR)
+	if err != nil {
 		return err
 	}
 	var status remoteHostStatus
-	err := c.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status)
+	err = c.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status)
 	if err != nil && !errors.Is(err, errDaemonNotRunning) {
 		return remoteHostDaemonError(err)
 	}
@@ -157,8 +158,7 @@ func (c *commandContext) runLogin(ctx context.Context, out io.Writer, showQR boo
 	if err == nil && (!status.Enabled || !status.AccountLinked || status.AccountLinkRefused) {
 		hint += " To reach this machine from your other devices too, run `ao remote on`."
 	}
-	_, err = fmt.Fprintln(out, hint)
-	return err
+	return c.printResult(cmd.OutOrStdout(), map[string]any{"signedIn": true, "email": account.session.User.Email, "hosts": len(account.directory.Hosts)}, hint)
 }
 
 func (c *commandContext) signIn(ctx context.Context, out io.Writer, showQR bool) (accountLink, error) {
@@ -265,7 +265,7 @@ func (c *commandContext) linkThisMachine(ctx context.Context, out io.Writer, acc
 	// No time limit: AO Cloud may first make or retire the machine's tunnel,
 	// which can take more than a minute, and finishes either way.
 	putClient := &http.Client{}
-	err := cloudJSON(ctx, putClient, http.MethodPut, put, session.AccessToken, registration, nil)
+	err := cloudJSON(ctx, putClient, http.MethodPut, put, session.AccessToken, "", registration, nil)
 	var refused *cloudError
 	if errors.As(err, &refused) && noFixedAddressNow(refused.status) && registration["url"] == "" {
 		// AO Cloud could not make the fixed address: list the machine at its
@@ -276,7 +276,7 @@ func (c *commandContext) linkThisMachine(ctx context.Context, out io.Writer, acc
 			return "", waitErr
 		}
 		registration["url"] = address
-		err = cloudJSON(ctx, putClient, http.MethodPut, put, session.AccessToken, registration, nil)
+		err = cloudJSON(ctx, putClient, http.MethodPut, put, session.AccessToken, "", registration, nil)
 	}
 	if err != nil {
 		return "", fmt.Errorf("add this machine to your Orchestrator account: %w; run `ao remote on` again", err)
@@ -443,7 +443,7 @@ func (c *commandContext) refreshAccountHosts(ctx context.Context) (*cliLogin, er
 func readAccountHosts(ctx context.Context, cloudBase, accessToken string) (accountHostDirectory, error) {
 	var directory accountHostDirectory
 	client := &http.Client{Timeout: 30 * time.Second}
-	if err := cloudJSON(ctx, client, http.MethodGet, cloudBase+"/api/cloud/v1/me/hosts", accessToken, nil, &directory); err != nil {
+	if err := cloudJSON(ctx, client, http.MethodGet, cloudBase+"/api/cloud/v1/me/hosts", accessToken, "", nil, &directory); err != nil {
 		return directory, fmt.Errorf("read your Orchestrator account's machines: %w", err)
 	}
 	return directory, nil
@@ -591,8 +591,9 @@ func workOSPost(ctx context.Context, client *http.Client, path, contentType stri
 }
 
 type cloudError struct {
-	status int
-	code   string
+	status  int
+	code    string
+	message string
 }
 
 func (e *cloudError) Error() string {
@@ -602,7 +603,7 @@ func (e *cloudError) Error() string {
 	return fmt.Sprintf("Orchestrator Cloud answered %d", e.status)
 }
 
-func cloudJSON(ctx context.Context, client *http.Client, method, target, bearer string, body, out any) error {
+func cloudJSON(ctx context.Context, client *http.Client, method, target, bearer, idempotencyKey string, body, out any) error {
 	var reader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -620,26 +621,34 @@ func cloudJSON(ctx context.Context, client *http.Client, method, target, bearer 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if idempotencyKey != "" {
+		req.Header.Set("Idempotency-Key", idempotencyKey)
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = res.Body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxRawResponseBytes))
 	if err != nil {
 		return err
 	}
 	if res.StatusCode >= 300 {
-		var envelope struct {
-			Code string `json:"code"`
-		}
-		_ = json.Unmarshal(data, &envelope)
-		return &cloudError{status: res.StatusCode, code: envelope.Code}
+		return newCloudError(res.StatusCode, data)
 	}
 	if out == nil || len(data) == 0 {
 		return nil
 	}
 	return json.Unmarshal(data, out)
+}
+
+func newCloudError(status int, data []byte) *cloudError {
+	var envelope struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(data, &envelope)
+	return &cloudError{status: status, code: envelope.Code, message: envelope.Message}
 }
 
 func fitHostLabel(name string) string {

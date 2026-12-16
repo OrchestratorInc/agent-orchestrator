@@ -4,11 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/klauspost/compress/zstd"
 
@@ -31,7 +31,7 @@ func (r *LegacyRepairer) repairEventTimes(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			r.config.OnError(fmt.Errorf("replay times for usage source %d: %w", source.Source.ID, err))
+			r.config.OnError(errors.Errorf("replay times for usage source %d: %w", source.Source.ID, err))
 			continue
 		}
 		if _, err := r.store.SetUsageEventTimes(ctx, source.Source.BindingID, times); err != nil {
@@ -71,7 +71,7 @@ func (r *LegacyRepairer) repairServiceTiers(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			r.config.OnError(fmt.Errorf("replay tiers for usage source %d: %w", source.Source.ID, err))
+			r.config.OnError(errors.Errorf("replay tiers for usage source %d: %w", source.Source.ID, err))
 			continue
 		}
 		n, err := r.store.CompleteUsageTierRepair(ctx, source.Source.ID, source.Source.BindingID, tiers)

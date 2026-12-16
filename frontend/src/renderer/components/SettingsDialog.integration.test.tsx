@@ -50,7 +50,7 @@ async function openAgentManagement(label: string) {
 	await userEvent.click(await screen.findByLabelText(label));
 	const action = screen.queryByRole("menuitem", { name: /^Manage agents(?:…)?$/ }) ?? screen.getByRole("option", { name: /^Manage agents(?:…)?$/ });
 	await userEvent.click(action);
-	await screen.findByRole("textbox", { name: "Search harnesses" });
+	await screen.findByRole("textbox", { name: "Search agents" });
 }
 
 function requireCodexLogin(client?: QueryClient) {
@@ -180,10 +180,10 @@ describe("Settings recovery modal integration", () => {
 		// The create sheet has no agent fields; Settings opens above it from the
 		// rest of the app, the same way agent management opens it.
 		act(() => useUiStore.getState().openGlobalSettings("harness", { focusAgentId: "codex", preserveProject: true }));
-		await screen.findByRole("textbox", { name: "Search harnesses" });
+		await screen.findByRole("textbox", { name: "Search agents" });
 
 		await userEvent.click(await screen.findByRole("button", { name: "All harnesses" }));
-		const search = await screen.findByRole("textbox", { name: "Search harnesses" });
+		const search = await screen.findByRole("textbox", { name: "Search agents" });
 		await userEvent.type(search, "Claude");
 		expect(search).toHaveValue("Claude");
 		await userEvent.click(screen.getByRole("button", { name: "Back" }));

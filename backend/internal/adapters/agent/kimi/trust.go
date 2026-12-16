@@ -5,8 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,6 +12,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -91,25 +90,25 @@ type kimiWorkspaceTrust struct {
 func ensureKimiWorkspaceTrusted(kimiHome, workspacePath string) error {
 	absWorkspace, err := filepath.Abs(workspacePath)
 	if err != nil {
-		return fmt.Errorf("kimi: resolve workspace: %w", err)
+		return errors.Errorf("kimi: resolve workspace: %w", err)
 	}
 	trustPath := filepath.Join(kimiHome, kimiTrustDirName, kimiWorkdirKey(absWorkspace))
 	if _, err := os.Stat(trustPath); err == nil {
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("kimi: stat %s: %w", trustPath, err)
+		return errors.Errorf("kimi: stat %s: %w", trustPath, err)
 	}
 
 	trust := kimiWorkspaceTrust{Root: absWorkspace, TrustedAt: time.Now().UnixMilli()}
 	data, err := json.Marshal(trust)
 	if err != nil {
-		return fmt.Errorf("kimi: encode trust record: %w", err)
+		return errors.Errorf("kimi: encode trust record: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(trustPath), 0o750); err != nil {
-		return fmt.Errorf("kimi: create trust dir: %w", err)
+		return errors.Errorf("kimi: create trust dir: %w", err)
 	}
 	if err := hookutil.AtomicWriteFile(trustPath, data, 0o600); err != nil {
-		return fmt.Errorf("kimi: write %s: %w", trustPath, err)
+		return errors.Errorf("kimi: write %s: %w", trustPath, err)
 	}
 	return nil
 }

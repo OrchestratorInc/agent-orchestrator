@@ -3,13 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
@@ -23,7 +22,7 @@ func (s *Store) CreateSessionInterfaceTransition(
 ) (domain.SessionInterfaceTransition, bool, error) {
 	if !rec.HistoryPolicy.Valid() {
 		return domain.SessionInterfaceTransition{}, false,
-			fmt.Errorf("create interface transition: history policy %q is invalid", rec.HistoryPolicy)
+			errors.Errorf("create interface transition: history policy %q is invalid", rec.HistoryPolicy)
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -46,11 +45,11 @@ func (s *Store) CreateSessionInterfaceTransition(
 		return transitionRowToDomain(row), true, nil
 	}
 	if !isSQLiteUnique(err) {
-		return domain.SessionInterfaceTransition{}, false, fmt.Errorf("create interface transition for %s: %w", rec.SessionID, err)
+		return domain.SessionInterfaceTransition{}, false, errors.Errorf("create interface transition for %s: %w", rec.SessionID, err)
 	}
 	existing, lookupErr := s.qw.GetActiveSessionInterfaceTransition(ctx, rec.SessionID)
 	if lookupErr != nil {
-		return domain.SessionInterfaceTransition{}, false, fmt.Errorf("read winning interface transition for %s: %w", rec.SessionID, lookupErr)
+		return domain.SessionInterfaceTransition{}, false, errors.Errorf("read winning interface transition for %s: %w", rec.SessionID, lookupErr)
 	}
 	return transitionRowToDomain(existing), false, nil
 }
@@ -65,11 +64,11 @@ func (s *Store) CreateSessionInterfaceTransitionAfter(
 ) (transition domain.SessionInterfaceTransition, created, predecessorMatched bool, err error) {
 	if !rec.HistoryPolicy.Valid() {
 		return domain.SessionInterfaceTransition{}, false, false,
-			fmt.Errorf("create interface transition: history policy %q is invalid", rec.HistoryPolicy)
+			errors.Errorf("create interface transition: history policy %q is invalid", rec.HistoryPolicy)
 	}
 	if expectedPredecessorID == "" {
 		return domain.SessionInterfaceTransition{}, false, false,
-			fmt.Errorf("create interface transition: expected predecessor is empty")
+			errors.Errorf("create interface transition: expected predecessor is empty")
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -79,7 +78,7 @@ func (s *Store) CreateSessionInterfaceTransitionAfter(
 			return nil
 		}
 		if lookupErr != nil {
-			return fmt.Errorf("read latest interface transition for %s: %w", rec.SessionID, lookupErr)
+			return errors.Errorf("read latest interface transition for %s: %w", rec.SessionID, lookupErr)
 		}
 		if latest.ID != expectedPredecessorID {
 			return nil
@@ -98,11 +97,11 @@ func (s *Store) CreateSessionInterfaceTransitionAfter(
 			return nil
 		}
 		if !isSQLiteUnique(insertErr) {
-			return fmt.Errorf("create interface transition for %s: %w", rec.SessionID, insertErr)
+			return errors.Errorf("create interface transition for %s: %w", rec.SessionID, insertErr)
 		}
 		existing, activeErr := q.GetActiveSessionInterfaceTransition(ctx, rec.SessionID)
 		if activeErr != nil {
-			return fmt.Errorf("read winning interface transition for %s: %w", rec.SessionID, activeErr)
+			return errors.Errorf("read winning interface transition for %s: %w", rec.SessionID, activeErr)
 		}
 		transition = transitionRowToDomain(existing)
 		return nil
@@ -120,7 +119,7 @@ func (s *Store) GetSessionInterfaceTransition(
 		return domain.SessionInterfaceTransition{}, false, nil
 	}
 	if err != nil {
-		return domain.SessionInterfaceTransition{}, false, fmt.Errorf("get interface transition %s: %w", id, err)
+		return domain.SessionInterfaceTransition{}, false, errors.Errorf("get interface transition %s: %w", id, err)
 	}
 	return transitionRowToDomain(row), true, nil
 }
@@ -135,7 +134,7 @@ func (s *Store) GetActiveSessionInterfaceTransition(
 		return domain.SessionInterfaceTransition{}, false, nil
 	}
 	if err != nil {
-		return domain.SessionInterfaceTransition{}, false, fmt.Errorf("get active interface transition for %s: %w", id, err)
+		return domain.SessionInterfaceTransition{}, false, errors.Errorf("get active interface transition for %s: %w", id, err)
 	}
 	return transitionRowToDomain(row), true, nil
 }
@@ -150,7 +149,7 @@ func (s *Store) GetLatestSessionInterfaceTransition(
 		return domain.SessionInterfaceTransition{}, false, nil
 	}
 	if err != nil {
-		return domain.SessionInterfaceTransition{}, false, fmt.Errorf("get latest interface transition for %s: %w", id, err)
+		return domain.SessionInterfaceTransition{}, false, errors.Errorf("get latest interface transition for %s: %w", id, err)
 	}
 	return transitionRowToDomain(row), true, nil
 }
@@ -159,7 +158,7 @@ func (s *Store) GetLatestSessionInterfaceTransition(
 func (s *Store) ListActiveSessionInterfaceTransitions(ctx context.Context) ([]domain.SessionInterfaceTransition, error) {
 	rows, err := s.qr.ListActiveSessionInterfaceTransitions(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list active interface transitions: %w", err)
+		return nil, errors.Errorf("list active interface transitions: %w", err)
 	}
 	out := make([]domain.SessionInterfaceTransition, 0, len(rows))
 	for _, row := range rows {
@@ -174,7 +173,7 @@ func (s *Store) ListActiveSessionInterfaceTransitions(ctx context.Context) ([]do
 func (s *Store) ListDeliverableSessionInterfaceTransitions(ctx context.Context) ([]domain.SessionInterfaceTransition, error) {
 	rows, err := s.qr.ListDeliverableSessionInterfaceTransitions(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list deliverable interface transitions: %w", err)
+		return nil, errors.Errorf("list deliverable interface transitions: %w", err)
 	}
 	out := make([]domain.SessionInterfaceTransition, 0, len(rows))
 	for _, row := range rows {
@@ -209,7 +208,7 @@ func (s *Store) AdvanceSessionInterfaceTransition(
 		Phase_2:              expected,
 	})
 	if err != nil {
-		return false, fmt.Errorf("advance interface transition %s: %w", id, err)
+		return false, errors.Errorf("advance interface transition %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -285,7 +284,7 @@ func (s *Store) AcknowledgeSessionInterfaceTransitionNotice(
 	}
 	if err != nil {
 		return domain.SessionInterfaceTransition{}, false,
-			fmt.Errorf("acknowledge interface transition notice %s: %w", transitionID, err)
+			errors.Errorf("acknowledge interface transition notice %s: %w", transitionID, err)
 	}
 	return transitionRowToDomain(row), true, nil
 }
@@ -344,7 +343,7 @@ func (s *Store) commitSessionControllerEpoch(
 	defer s.writeMu.Unlock()
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
-		return false, fmt.Errorf("begin controller epoch for %s: %w", id, err)
+		return false, errors.Errorf("begin controller epoch for %s: %w", id, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.txQueries(tx)
@@ -371,7 +370,7 @@ func (s *Store) commitSessionControllerEpoch(
 		})
 	}
 	if err != nil {
-		return false, fmt.Errorf("commit controller epoch for %s: %w", id, err)
+		return false, errors.Errorf("commit controller epoch for %s: %w", id, err)
 	}
 	if rows == 0 {
 		return false, nil
@@ -388,7 +387,7 @@ func (s *Store) commitSessionControllerEpoch(
 			ProviderScopeID: uuid.NewString(),
 		})
 		if err != nil {
-			return false, fmt.Errorf("release untouched Chat provider for %s: %w", id, err)
+			return false, errors.Errorf("release untouched Chat provider for %s: %w", id, err)
 		}
 		if released == 0 {
 			// A Chat whose controller never started (its start failed, or it
@@ -397,7 +396,7 @@ func (s *Store) commitSessionControllerEpoch(
 			if _, lookupErr := q.SelectConversationBySession(ctx, &id); errors.Is(lookupErr, sql.ErrNoRows) {
 				released = 1
 			} else if lookupErr != nil {
-				return false, fmt.Errorf("release untouched Chat provider for %s: %w", id, lookupErr)
+				return false, errors.Errorf("release untouched Chat provider for %s: %w", id, lookupErr)
 			} else if archivedChat {
 				// The proof refused, so the Chat conversation holds real
 				// content (activity or turns). A degraded identity-reset
@@ -410,11 +409,11 @@ func (s *Store) commitSessionControllerEpoch(
 			}
 		}
 		if released != 1 {
-			return false, fmt.Errorf("release untouched Chat provider for %s: empty root proof changed", id)
+			return false, errors.Errorf("release untouched Chat provider for %s: empty root proof changed", id)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("commit controller epoch transaction for %s: %w", id, err)
+		return false, errors.Errorf("commit controller epoch transaction for %s: %w", id, err)
 	}
 	return true, nil
 }
@@ -437,7 +436,7 @@ func (s *Store) ReplaceUnpersistedChatProvider(
 			ExpectedProviderConversationID: expectedProviderConversationID,
 		})
 		if err != nil {
-			return fmt.Errorf("move session provider: %w", err)
+			return errors.Errorf("move session provider: %w", err)
 		}
 		if moved != 1 {
 			return errors.New("controller owner changed")
@@ -448,7 +447,7 @@ func (s *Store) ReplaceUnpersistedChatProvider(
 			ExpectedProviderConversationID: expectedProviderConversationID,
 		})
 		if err != nil {
-			return fmt.Errorf("rebind root branch: %w", err)
+			return errors.Errorf("rebind root branch: %w", err)
 		}
 		if rebound != 1 {
 			return errors.New("empty root proof changed")
@@ -491,7 +490,7 @@ func (s *Store) ListPendingSessionInterfaceTransitionMessages(
 ) ([]domain.SessionInterfaceTransitionMessage, error) {
 	rows, err := s.qr.ListPendingSessionInterfaceTransitionMessages(ctx, transitionID)
 	if err != nil {
-		return nil, fmt.Errorf("list interface transition messages: %w", err)
+		return nil, errors.Errorf("list interface transition messages: %w", err)
 	}
 	out := make([]domain.SessionInterfaceTransitionMessage, 0, len(rows))
 	for _, row := range rows {
@@ -518,7 +517,7 @@ func (s *Store) MarkSessionInterfaceTransitionMessageDelivered(
 		ID:          id,
 	})
 	if err != nil {
-		return fmt.Errorf("mark interface transition message delivered: %w", err)
+		return errors.Errorf("mark interface transition message delivered: %w", err)
 	}
 	return nil
 }

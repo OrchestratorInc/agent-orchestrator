@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { evaluateSuggestions, OPEN_SUGGESTION_TTL_MS, runRule } from "../engine";
 import { instanceKey } from "../gates";

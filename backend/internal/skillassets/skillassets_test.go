@@ -98,6 +98,34 @@ func TestEmbeddedBrowserGuidanceKeepsNetworkCaptureOptional(t *testing.T) {
 	}
 }
 
+func TestEmbeddedLinksGuidanceDocumentsPlaceLinks(t *testing.T) {
+	catalog, err := files.ReadFile("using-ao/SKILL.md")
+	if err != nil {
+		t.Fatalf("read embedded catalog: %v", err)
+	}
+	if !strings.Contains(string(catalog), "[commands/links.md](commands/links.md)") {
+		t.Fatal("using-ao catalog must point at commands/links.md")
+	}
+	body, err := files.ReadFile("using-ao/commands/links.md")
+	if err != nil {
+		t.Fatalf("read embedded links guidance: %v", err)
+	}
+	for _, required := range []string{
+		"ao://settings/{section}",
+		"ao://artifacts",
+		"ao://automations",
+		"ao://projects/{project-id}",
+		"ao://projects/{project-id}/settings/{section}",
+		"#{section-name}",
+		"`agents`",
+		"`mobile`",
+	} {
+		if !strings.Contains(string(body), required) {
+			t.Fatalf("links guidance missing %q:\n%s", required, body)
+		}
+	}
+}
+
 func TestEmbeddedSessionGuidanceDocumentsCanonicalInAppLinks(t *testing.T) {
 	body, err := files.ReadFile("using-ao/commands/session.md")
 	if err != nil {
@@ -138,7 +166,9 @@ func TestEmbeddedSetupGuidanceStartsOrchestratorAndHandsOffInApp(t *testing.T) {
 		"Resume one marked `[exited]`",
 		"ao project set-config <project-id> --default-branch <branch>",
 		"ao session resume-agent <id>",
-		"do not give them `ao` commands to run",
+		"give them an `ao` command only when `command -v ao` finds one",
+		"run `ao skills install`",
+		"Run `ao login`",
 		"ao://sessions/{project-id}/{session-id}",
 	} {
 		if !strings.Contains(text, required) {
@@ -287,8 +317,11 @@ func TestEmbeddedReportGuidanceDistinguishesDeliverablesFromDiagnostics(t *testi
 	guidance := strings.Join(strings.Fields(string(body)), " ")
 	for _, want := range []string{
 		"working material, not deliverables",
-		"Do not attach them unless requested or needed to explain an actionable failure",
-		"Summarize validation in the report note",
+		"Register evidence only when the user explicitly requests it as a deliverable",
+		"An orchestrator instruction counts as a user request only when it says the human asked",
+		"needed to explain an actionable failure",
+		"`ao artifact ls <session> --json` for a file with",
+		"attach it with `--artifact` without registering it",
 		"not external publishing authorization",
 		"In a chat session, an HTML file from the artifact directory that you attach with `--artifact` shows in the thread as a row naming it, not as the page itself",
 	} {
@@ -334,7 +367,7 @@ func TestArtifactGuidanceTreatsIterationAsRevision(t *testing.T) {
 		"register it once, and add each round to it",
 		"A before/after the user asked to see but not keep goes in the chat thread",
 		"A terminal session has no thread, so it uses the one comparison page above.",
-		"Review visuals nobody asked to see go in the system temp directory",
+		"Keep internal review visuals in the system temp directory",
 	} {
 		if !strings.Contains(guidance, want) {
 			t.Fatalf("artifact guidance missing %q", want)
@@ -353,7 +386,7 @@ func TestArtifactGuidanceUsesPathsThatWorkInLocalSessions(t *testing.T) {
 		t.Fatal("artifact guidance names a variable local sessions do not set")
 	}
 	guidance := strings.Join(strings.Fields(string(body)), " ")
-	for _, want := range []string{"ao artifact add report.html", "`artifact: true` in `html_render`"} {
+	for _, want := range []string{"embed small assets and use relative links for large media", "ao artifact add report.html", "`artifact: true` in `html_render`"} {
 		if !strings.Contains(guidance, want) {
 			t.Fatalf("artifact guidance missing %q", want)
 		}

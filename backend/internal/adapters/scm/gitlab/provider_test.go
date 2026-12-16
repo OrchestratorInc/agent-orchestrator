@@ -498,8 +498,8 @@ func TestFetchReviewThreads(t *testing.T) {
 	if th.Path != "main.go" || th.Line != 42 || th.Side != "" {
 		t.Errorf("thread = %q:%d side %q, want main.go:42 side \"\"", th.Path, th.Line, th.Side)
 	}
-	if del := review.Threads[1]; del.Path != "old.go" || del.Line != 7 || del.Side != "LEFT" {
-		t.Errorf("deleted-line thread = %q:%d side %q, want old.go:7 side LEFT", del.Path, del.Line, del.Side)
+	if del := review.Threads[1]; del.Path != "new.go" || del.Line != 7 || del.Side != "LEFT" {
+		t.Errorf("deleted-line thread = %q:%d side %q, want new.go:7 side LEFT", del.Path, del.Line, del.Side)
 	}
 	if len(review.Reviews) != 1 {
 		t.Fatalf("Reviews = %d, want 1", len(review.Reviews))

@@ -21,6 +21,7 @@ import { discordFeatureRequestURL } from "../../lib/discord";
 import { isEmulatedHost, setEmulatedMachines, useEmulatedMachines } from "../../lib/emulatedMachines";
 import { takeEnvironmentNotice } from "../../lib/environmentNotice";
 import { environmentStatus } from "../../lib/environmentView";
+import { useExperimentsState } from "../../lib/experiments/store";
 import { haptics } from "../../lib/haptics";
 import { activeHost, loadHosts, type Host as PairedHost } from "../../lib/hosts";
 import { checkStore, openOrStartUpdate } from "../../lib/inAppUpdates";
@@ -318,6 +319,7 @@ export default function SettingsScreen() {
 					<AppearanceRow />
 					<ColorThemeRow />
 					{notificationsRow}
+					<ExperimentalRow />
 				</SettingsSection>
 
 				<SettingsSection title="Updates">
@@ -399,6 +401,24 @@ function ColorThemeRow() {
 			value={getThemeDefinition(style).label}
 			onPress={() => router.push("/settings/theme")}
 			testID="settings-theme"
+		/>
+	);
+}
+
+/**
+ * The row that opens Settings › Experimental. Everyone sees it; nothing
+ * experimental runs until they turn the master switch on there.
+ */
+function ExperimentalRow() {
+	const router = useRouter();
+	const { enabled } = useExperimentsState();
+	return (
+		<SettingsLinkRow
+			icon="experimental"
+			label="Experimental"
+			value={enabled ? "On" : "Off"}
+			onPress={() => router.push("/settings/experimental")}
+			testID="settings-experimental"
 		/>
 	);
 }

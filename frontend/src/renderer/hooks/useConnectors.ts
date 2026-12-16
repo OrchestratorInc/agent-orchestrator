@@ -55,6 +55,10 @@ export const connectorsApi = {
 		const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/conversation/mcp/sign-in/finish", { params: { path: { sessionId } }, body: { server, callbackUrl } });
 		if (error) throw apiErrorException(error);
 	},
+	async setOwnEnabled(sessionId: string, server: string, enabled: boolean, hostId?: string): Promise<void> {
+		const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/conversation/mcp/enabled", { params: { path: { sessionId } }, body: { server, enabled } });
+		if (error) throw apiErrorException(error);
+	},
 	finishSignIn: (connectorId: string, callbackUrl: string, hostId?: string) =>
 		one(clientForSessionHost(hostId).POST("/api/v1/connectors/{connectorId}/connect/finish", { params: { path: { connectorId } }, body: { callbackUrl } })),
 	async remove(connectorId: string): Promise<void> {

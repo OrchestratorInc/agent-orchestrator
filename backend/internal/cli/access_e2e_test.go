@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -246,7 +247,7 @@ func TestSessionWaitExitCodes(t *testing.T) {
 		}
 		state := sequence[min(polls[id], len(sequence)-1)]
 		polls[id]++
-		session := map[string]any{"id": id, "status": "working", "createdAt": created, "activity": map[string]any{"state": state}}
+		session := map[string]any{"id": id, "url": "https://orchestrator.inc/open/session/p/" + id, "status": "working", "createdAt": created, "activity": map[string]any{"state": state}}
 		switch {
 		case id == "broken":
 			session["provisionState"] = "failed"
@@ -295,11 +296,11 @@ func TestSessionWaitExitCodes(t *testing.T) {
 	}
 	clock = created.Add(time.Hour)
 	if out, _, err = executeCLI(t, deps(), "session", "wait", "api-3", "--timeout", "3s", "--interval", "1h", "--json"); ExitCode(err) != exitTimedOut ||
-		json.Unmarshal([]byte(out), &result) != nil || !result.TimedOut || result.WaitedSeconds != 3 {
+		json.Unmarshal([]byte(out), &result) != nil || !result.TimedOut || result.WaitedSeconds != 3 || result.URL != "https://orchestrator.inc/open/session/p/api-3" {
 		t.Errorf("an interval above the timeout must not outlast it: exit %d, out %s", ExitCode(err), out)
 	}
 	if out, _, err = executeCLI(t, deps(), "session", "wait", "api-3", "api-4", "--timeout", "6s", "--json"); ExitCode(err) != exitTimedOut ||
-		json.Unmarshal([]byte(out), &result) != nil || result.SessionID != "api-3, api-4" {
+		json.Unmarshal([]byte(out), &result) != nil || result.SessionID != "api-3, api-4" || strings.Contains(out, `"url"`) {
 		t.Errorf("a timeout on two sessions must name both: exit %d, out %s", ExitCode(err), out)
 	}
 	if out, _, err = executeCLI(t, deps(), "session", "wait", "broken"); ExitCode(err) != 1 || !strings.Contains(out, "broken: failed") {
@@ -334,6 +335,167 @@ func TestSessionWaitExitCodes(t *testing.T) {
 	}
 	if _, _, err = executeCLI(t, deps(), "session", "wait"); ExitCode(err) != 2 {
 		t.Errorf("no session id: exit %d, want 2", ExitCode(err))
+	}
+}
+
+func TestSessionWaitWakesOnASessionChange(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "")
+	var mu sync.Mutex
+	polls := 0
+	changed := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/events":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			select {
+			case <-changed:
+				_, _ = io.WriteString(w, "id: 9\nevent: session_updated\ndata: {\"seq\":9,\"sessionId\":\"api-1\",\"type\":\"session_updated\",\"payload\":{\"activity\":\"idle\"}}\n\n")
+				w.(http.Flusher).Flush()
+			case <-r.Context().Done():
+			}
+			<-r.Context().Done()
+		case "/api/v1/sessions/api-1":
+			mu.Lock()
+			polls++
+			first := polls == 1
+			mu.Unlock()
+			state := "idle"
+			if first {
+				state = "active"
+				time.AfterFunc(50*time.Millisecond, func() { close(changed) })
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"session": map[string]any{"id": "api-1", "status": "working", "activity": map[string]any{"state": state}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	writeRunFileFor(t, cfg, server)
+	started := time.Now()
+	polled := func(time.Duration) { t.Error("the wait polled instead of reading the change stream") }
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, Sleep: polled}, "session", "wait", "api-1", "--interval", "1h")
+	mu.Lock()
+	defer mu.Unlock()
+	if err != nil || !strings.Contains(out, "api-1: idle") || time.Since(started) > 5*time.Second || polls != 2 {
+		t.Errorf("out %q, err %v, %d checks in %s: want the change to wake the wait, with no interval or fallback check", out, err, polls, time.Since(started))
+	}
+}
+
+func TestSessionWaitReadsSessionsWhileTheStreamHangs(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/events":
+			<-r.Context().Done()
+		case "/api/v1/sessions/api-1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"session": map[string]any{"id": "api-1", "status": "idle", "activity": map[string]any{"state": "idle"}}})
+		case "/api/v1/sessions/api-1/history":
+			_ = json.NewEncoder(w).Encode(map[string]any{"total": 1})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	writeRunFileFor(t, cfg, server)
+	for _, limits := range [][]string{{"--interval", "100ms", "--timeout", "30s"}, {"--interval", "1h", "--timeout", "3s"}} {
+		started := time.Now()
+		out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"session", "wait", "api-1"}, limits...)...)
+		if err != nil || !strings.Contains(out, "api-1: idle") || time.Since(started) > 5*time.Second {
+			t.Errorf("%v: out %q, err %v after %s: a stream that never answers must not hold the first check", limits, out, err, time.Since(started))
+		}
+	}
+}
+
+func TestSessionWaitRechecksWhatTheStreamDoesNotReportAtTheInterval(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "")
+	var mu sync.Mutex
+	reads, histories := 0, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/events":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "/api/v1/sessions/api-1/history":
+			mu.Lock()
+			histories++
+			total := min(histories-1, 1)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"total": total})
+		case "/api/v1/sessions/api-1":
+			mu.Lock()
+			reads++
+			n := reads
+			mu.Unlock()
+			readiness := "ready"
+			switch n {
+			case 1:
+				readiness = "checking"
+			case 2:
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, `{"error":"internal","code":"STORE_FAILED","message":"the store failed"}`)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"session": map[string]any{"id": "api-1", "status": "idle", "statusReadiness": readiness, "activity": map[string]any{"state": "idle"}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	writeRunFileFor(t, cfg, server)
+	polled := func(time.Duration) { t.Error("the wait polled instead of reading the change stream") }
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, Sleep: polled}, "session", "wait", "api-1", "--interval", "100ms", "--timeout", "5s")
+	if err != nil || !strings.Contains(out, "api-1: idle") {
+		t.Errorf("out %q, err %v: a status check, a failed read and a first turn filling an empty history send no stream event, so the wait must re-check them at --interval", out, err)
+	}
+}
+
+func TestSendWaitRechecksATurnThatEndsWithoutAnActivityChange(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "")
+	var mu sync.Mutex
+	sent, reads := false, 0
+	idleSince := time.Now().Add(-time.Hour).UTC()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/events":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "POST /api/v1/sessions/api-1/send":
+			mu.Lock()
+			sent = true
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		case "GET /api/v1/sessions/api-1/history":
+			_ = json.NewEncoder(w).Encode(map[string]any{"total": 1})
+		case "GET /api/v1/sessions/api-1":
+			mu.Lock()
+			at := idleSince
+			if sent {
+				if reads++; reads > 1 {
+					at = time.Now().UTC()
+				}
+			}
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"session": map[string]any{
+				"id": "api-1", "status": "idle", "statusReadiness": "ready",
+				"activity": map[string]any{"state": "idle", "lastActivityAt": at},
+			}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	writeRunFileFor(t, cfg, server)
+	polled := func(time.Duration) { t.Error("the wait polled instead of reading the change stream") }
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, Sleep: polled}, "send", "--session", "api-1", "--message", "run the tests", "--wait", "--timeout", "5s")
+	if err != nil || !strings.Contains(out, "api-1: idle") {
+		t.Errorf("out %q, err %v: a turn that only moves the activity time sends no stream event, so send --wait must re-check it at the interval", out, err)
 	}
 }
 
@@ -433,6 +595,68 @@ func TestSendWaitIgnoresTheStateFromBeforeTheMessage(t *testing.T) {
 	}
 	if _, _, err := executeCLI(t, deps, "send", "--session", "api-1", "--steer", "--recover-only", "--client-message-id", "m-1", "--wait"); ExitCode(err) != 2 {
 		t.Errorf("--wait with --recover-only: exit %d, want 2", ExitCode(err))
+	}
+}
+
+func TestSendWaitExitsOneWhenTheTurnFails(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "")
+	created := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
+	before, picksUp, fails := created.Add(time.Hour), created.Add(time.Hour+time.Minute), created.Add(time.Hour+2*time.Minute)
+	type observed struct {
+		state, turnError string
+		at               time.Time
+	}
+	afterSend := []observed{{"idle", "old failure", before}, {"active", "", picksUp}, {"idle", "Insufficient balance", fails}}
+	sent, polls := false, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /api/v1/sessions/api-1/send":
+			sent, polls = true, 0
+			w.WriteHeader(http.StatusNoContent)
+		case "GET /api/v1/sessions/api-1/history":
+			_ = json.NewEncoder(w).Encode(map[string]any{"total": 1, "turns": []any{map[string]any{
+				"userRequest": "run the tests", "agentResponse": "(turn failed: Insufficient balance)", "unfinished": true}}})
+		case "GET /api/v1/sessions/api-1":
+			now := observed{"idle", "old failure", before}
+			if sent {
+				now = afterSend[min(polls, len(afterSend)-1)]
+				polls++
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"session": map[string]any{
+				"id": "api-1", "status": "idle", "createdAt": created, "lastTurnError": now.turnError,
+				"activity": map[string]any{"state": now.state, "lastActivityAt": now.at},
+			}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	writeRunFileFor(t, cfg, server)
+	clock := created.Add(2 * time.Hour)
+	deps := Deps{
+		ProcessAlive: func(int) bool { return true },
+		Now:          func() time.Time { return clock },
+		Sleep:        func(d time.Duration) { clock = clock.Add(d) },
+	}
+
+	out, _, err := executeCLI(t, deps, "send", "--session", "api-1", "--message", "run the tests", "--wait", "--json")
+	var result sendResult
+	if ExitCode(err) != 1 || json.Unmarshal([]byte(out), &result) != nil || result.Wait == nil || result.Wait.State != "turn_failed" || result.Reply != "" {
+		t.Fatalf("send --wait --json on a failed turn: exit %d, out %s", ExitCode(err), out)
+	}
+	if polls != len(afterSend) || !strings.Contains(err.Error(), "the agent's turn in api-1 failed: Insufficient balance") || strings.Contains(err.Error(), "old failure") {
+		t.Errorf("the failure from before the message must not count, and the error must carry the new one: polls %d, err %v", polls, err)
+	}
+	sent = false
+	if out, _, err = executeCLI(t, deps, "send", "--session", "api-1", "--message", "run the tests", "--wait"); ExitCode(err) != 1 || !strings.Contains(out, "api-1: turn_failed after") {
+		t.Errorf("send --wait on a failed turn: exit %d, out %q", ExitCode(err), out)
+	}
+	if out, _, err = executeCLI(t, deps, "session", "wait", "api-1"); ExitCode(err) != 1 || !strings.Contains(out, "api-1: turn_failed after 0s") {
+		t.Errorf("session wait on a session whose latest turn failed: exit %d, out %q", ExitCode(err), out)
+	}
+	if got := settledState(sessionDTO{Mode: "tui", LastTurnError: "a Chat turn from before the switch", Activity: sessionActivity{State: "idle"}}); got != "idle" {
+		t.Errorf("a Terminal session must settle idle even when an older daemon still reports a Chat failure: %q", got)
 	}
 }
 

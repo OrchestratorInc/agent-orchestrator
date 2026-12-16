@@ -7,6 +7,7 @@ import * as hostClients from "../../lib/host-clients";
 import { aoBridge } from "../../lib/bridge";
 import { useUiStore } from "../../stores/ui-store";
 import { ChatConnectorsMenu, connectorRowState } from "./ChatConnectorsMenu";
+import type { McpServer } from "../../types/conversation";
 
 function renderMenu(servers: Parameters<typeof ChatConnectorsMenu>[0]["servers"] = []) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -192,6 +193,68 @@ describe("ChatConnectorsMenu", () => {
 		expect(await screen.findByText("Signed in.")).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Done" }));
 		expect(signedIn).not.toHaveBeenCalled();
+	});
+
+	it("shows a failed own server as a refused sign-in", async () => {
+		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: { connectors: [] } } as never);
+		vi.spyOn(apiClient, "POST").mockResolvedValue({ data: { authorizationUrl: "https://tracker.example/authorize", callbackUrl: "http://localhost:57592/callback" } } as never);
+		vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined as never);
+		const user = userEvent.setup();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const menu = (server: McpServer) => (
+			<QueryClientProvider client={client}>
+				<ChatConnectorsMenu sessionId="mer-1" agentName="Claude Code" servers={[server]} ownSignIn />
+			</QueryClientProvider>
+		);
+		const view = render(menu({ name: "tracker", status: "needs-auth" }));
+		await user.click(await screen.findByRole("button", { name: "1 connector in this chat" }));
+		await user.click(screen.getByRole("button", { name: "Sign in to tracker" }));
+		expect(await screen.findByLabelText("Page did not load after you approved? Paste its address.")).toBeInTheDocument();
+		view.rerender(menu({ name: "tracker", status: "failed", error: "token exchange failed" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("token exchange failed");
+		await user.click(screen.getByRole("button", { name: "Start again" }));
+		expect(await screen.findByLabelText("Page did not load after you approved? Paste its address.")).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		view.rerender(menu({ name: "tracker", status: "failed", error: "invalid_grant" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("invalid_grant");
+		await user.click(screen.getByRole("button", { name: "Start again" }));
+		view.rerender(menu({ name: "tracker", status: "starting" }));
+		expect(await screen.findByLabelText("Page did not load after you approved? Paste its address.")).toBeInTheDocument();
+		view.rerender(menu({ name: "tracker", status: "failed", error: "invalid_grant" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("invalid_grant");
+	});
+
+	it("turns one of Claude's own servers off and back on for this project", async () => {
+		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: { connectors: [] } } as never);
+		const post = vi.spyOn(apiClient, "POST").mockResolvedValue({ data: undefined } as never);
+		const user = userEvent.setup();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<ChatConnectorsMenu sessionId="mer-1" agentName="Claude Code" servers={[{ name: "tracker", status: "ready" }, { name: "notes", status: "disabled" }]} ownSignIn ownToggle />
+			</QueryClientProvider>,
+		);
+		await user.click(await screen.findByRole("button", { name: "2 connectors in this chat" }));
+		expect(screen.getByRole("switch", { name: "Use notes in this project" })).not.toBeChecked();
+		expect(screen.getByText("Off")).toBeInTheDocument();
+		await user.click(screen.getByRole("switch", { name: "Use tracker in this project" }));
+		expect(post).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation/mcp/enabled", { params: { path: { sessionId: "mer-1" } }, body: { server: "tracker", enabled: false } });
+	});
+
+	it("leaves a server that signs in elsewhere without a sign-in button", async () => {
+		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: { connectors: [] } } as never);
+		const user = userEvent.setup();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<ChatConnectorsMenu sessionId="mer-1" agentName="Claude Code" servers={[{ name: "claude.ai Slack", status: "needs-auth", failureReason: "signInElsewhere" }]} ownSignIn />
+			</QueryClientProvider>,
+		);
+		const trigger = await screen.findByRole("button", { name: "1 connector in this chat" });
+		expect(trigger.querySelector("svg")).not.toHaveClass("text-warning");
+		await user.click(trigger);
+		expect(screen.getByText("Needs sign-in")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Sign in to claude.ai Slack" })).not.toBeInTheDocument();
 	});
 
 	it("finishes a sign-in to one of Codex's own servers from a pasted address", async () => {
