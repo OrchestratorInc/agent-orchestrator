@@ -862,19 +862,23 @@ func (s *Service) switchPermissionsFrom(
 		marker.TargetHarness == sourceHarness && marker.ChatPermissionMode != "" && marker.PermissionMode == mode {
 		mode = marker.ChatPermissionMode
 	}
-	// An agent's own baseline is not another agent's: Codex's default already
-	// means full access, so carry its portable meaning instead of handing
-	// "default" to a target that reads it as ask before everything.
-	mode = domain.PortablePermissionMode(sourceHarness, mode)
+	chat = mode
 	if request.PermissionMode != "" {
-		mode = ports.NormalizePermissionMode(request.PermissionMode)
+		chat = ports.NormalizePermissionMode(request.PermissionMode)
+	}
+	start = chat
+	if request.PermissionMode == "" && request.TargetHarness != sourceHarness {
+		// An agent's own baseline is not another agent's: Codex's default already
+		// means full access, so carry its portable meaning instead of handing
+		// "default" to a target that reads it as ask before everything.
+		start = domain.PortablePermissionMode(sourceHarness, chat)
 	}
 	modes, err := s.PermissionModes(ctx, request.TargetHarness)
-	if err != nil || len(modes) == 0 || slices.Contains(modes, mode) {
+	if err != nil || len(modes) == 0 || slices.Contains(modes, start) {
 		// An agent that cannot run at all is refused by the preflight after this.
-		return mode, mode
+		return start, chat
 	}
-	return modes[0], mode
+	return modes[0], chat
 }
 
 // latestSwitchMarker is the conversation's newest switch marker: the one that
