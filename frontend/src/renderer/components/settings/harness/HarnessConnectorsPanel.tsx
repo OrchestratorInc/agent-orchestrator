@@ -66,7 +66,7 @@ export function HarnessConnectorsPanel({ agentId, hostId }: { agentId: AgentId; 
 			<HarnessDetailGroup title={t("settings.harness.mcp.yours")}>
 				<HarnessDetailRow label={servers.error ? <span role="alert" className="text-error">{servers.error.message}</span> : (
 					<span className="flex items-center gap-2 text-settings-muted" role="status">
-						<Loader2 className="size-4 animate-spin" aria-hidden="true" />
+						<Loader2 className="size-icon-md animate-spin" aria-hidden="true" />
 						{t("settings.harness.mcp.checking", { agent })}
 					</span>
 				)}>
@@ -110,7 +110,7 @@ export function HarnessConnectorsPanel({ agentId, hostId }: { agentId: AgentId; 
 					<DropdownMenu>
 						<DropdownMenuTrigger asChild>
 							<Button type="button" variant="quiet" size="icon" className="shrink-0" aria-label={t("settings.connectors.actions", { name: serverLabel(server) })}>
-								{busy ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <MoreHorizontal className="size-4" aria-hidden="true" />}
+								{busy ? <Loader2 className="size-icon-md animate-spin" aria-hidden="true" /> : <MoreHorizontal className="size-icon-md" aria-hidden="true" />}
 							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end" className="min-w-40">

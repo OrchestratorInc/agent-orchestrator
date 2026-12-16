@@ -64,7 +64,7 @@ export function UseTailscaleRow({ icon }: { icon?: AppIcon }) {
 	if (checking) {
 		note = (
 			<span className="flex items-center gap-1.5">
-				<Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+				<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
 				{t("mobile.useTailscale.checking", "Setting up Tailscale…")}
 			</span>
 		);

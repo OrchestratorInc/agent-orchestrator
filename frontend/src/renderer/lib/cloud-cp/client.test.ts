@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { createCloudCpClient, MAX_GITHUB_REPOSITORY_DESCRIPTION, retryAfterMs } from "./client";
 import { CloudCpAuthError, CloudCpError } from "./errors";
@@ -182,6 +183,16 @@ describe("cloud control-plane data retention", () => {
 		const [url, init] = fetchImpl.mock.calls[0];
 		expect(url).toBe("https://cloud.example.test/api/cloud/v1/me/data-retention");
 		expect(init).toMatchObject({ method: "GET" });
+	});
+
+	it("records the default worker session interface", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => json({ interfaceMode: "chat" }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await expect(client.putDefaultInterface({ interfaceMode: "chat" })).resolves.toEqual({ interfaceMode: "chat" });
+		const [url, init] = fetchImpl.mock.calls[0];
+		expect(url).toBe("https://cloud.example.test/api/cloud/v1/me/default-interface");
+		expect(init).toMatchObject({ method: "PUT" });
+		expect(JSON.parse(String(init.body))).toEqual({ interfaceMode: "chat" });
 	});
 
 	it("counts with a dry run, then changes the period", async () => {

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -196,12 +196,12 @@ func (c *conversation) ResolveInput(ctx context.Context, requestID string, respo
 	reply, err := parked.reply(response)
 	if err != nil {
 		c.mu.Unlock()
-		return fmt.Errorf("%w: %w", ports.ErrChatDecisionNotOffered, err)
+		return errors.Errorf("%w: %w", ports.ErrChatDecisionNotOffered, err)
 	}
 	detail, err := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
 	if err != nil {
 		c.mu.Unlock()
-		return fmt.Errorf("encode input response: %w", err)
+		return errors.Errorf("encode input response: %w", err)
 	}
 	parked.resolved = true
 	c.mu.Unlock()

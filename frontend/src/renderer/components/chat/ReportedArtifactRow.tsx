@@ -58,7 +58,7 @@ export function ReportedArtifactRow({ artifact }: { artifact: ReportedArtifact }
 		const follows = chatArtifacts && !cloud && !remoteHost;
 		return (
 			<div className={ROW_CLASS} data-testid="reported-artifact-row" title={unavailable}>
-				<Icon aria-hidden="true" className="size-3.5 shrink-0 text-passive" />
+				<Icon aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
 				<span className="shrink-0 font-medium text-muted-foreground">{t("chat.artifact.label")}</span>{" "}
 				<span className="min-w-0 shrink truncate text-muted-foreground">{artifact.name}</span>
 				{unavailable ? (
@@ -92,7 +92,7 @@ export function ReportedArtifactRow({ artifact }: { artifact: ReportedArtifact }
 			onClick={open}
 			title={links?.path ?? artifact.path}
 		>
-			<Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+			<Icon aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 			<span className="shrink-0 font-medium text-foreground">{t("chat.artifact.label")}</span>
 			{/* A flex row never draws this space; it keeps the name "Artifact <name>". */}{" "}
 			<span className="min-w-0 truncate text-muted-foreground group-hover:text-foreground">{artifact.name}</span>

@@ -8,9 +8,10 @@ package observe
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // StartPollLoop launches a goroutine that calls poll immediately, then on every

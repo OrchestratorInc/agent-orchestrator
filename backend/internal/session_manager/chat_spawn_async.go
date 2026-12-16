@@ -68,7 +68,7 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 		m.logAsyncChatSpawnStage(id, "spawn_attachments", stageStarted)
 	}
 	if in.prompt != "" {
-		if _, err := m.chat.QueueChatPrompt(ctx, id, in.prompt); err != nil {
+		if _, err := m.chat.QueueChatPrompt(ctx, id, in.prompt, ""); err != nil {
 			rollback()
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err)
 		}
@@ -80,7 +80,7 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 	}
 	in.record = rec
 	// Each Setup step has its own limit; the start budget leaves room for all of them.
-	bg, cancel := context.WithTimeout(m.backgroundContext, postCreateBudget(asyncChatSpawnBudget, in.project.Config.PostCreate))
+	bg, cancel := context.WithTimeout(m.backgroundContext, postCreateBudget(asyncChatSpawnBudget, m.setupSteps(ctx, in.project)))
 	// The outcome event reads this start's steps from the request's trace.
 	bg = carrySpawnTrace(ctx, bg)
 	NoteSpawnLaunch(ctx, domain.SessionModeChat, true)
@@ -186,7 +186,8 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	defer releaseWorkspaceGate()
 	if ws.Path == "" {
 		fetched := BeginSpawnStep(ctx, SpawnStepBranchFetch)
-		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, in.project)
+		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, in.project, strings.TrimSpace(in.cfg.BaseBranch) != "")
+		m.fetchRequestedBranchBestEffort(ctx, in.project, in.cfg.Branch)
 		fetched(nil)
 		m.logAsyncChatSpawnStage(id, "default_branch_refresh", stageStarted)
 		progress.complete(ctx, domain.SessionProvisionStepFetch)
@@ -512,7 +513,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		}
 		return resumed, false, nil
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return RestoreResult{}, false, err
 	}

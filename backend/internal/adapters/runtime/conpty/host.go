@@ -689,6 +689,12 @@ func (h *host) handleConn(conn net.Conn) {
 				return
 			}
 		}
+		// Queued in the same hold, so it sits exactly between the snapshot and live output.
+		if !client.enqueue(replayEndFrame) {
+			h.mu.Unlock()
+			client.close(conn)
+			return
+		}
 	}
 	h.clients[conn] = client
 	h.mu.Unlock()
@@ -809,6 +815,9 @@ func (h *host) handleClientMsg(conn net.Conn, msgType byte, payload []byte) {
 		go h.shutdown()
 	}
 }
+
+// replayEndFrame is shared by every attach; writers never modify frames.
+var replayEndFrame, _ = EncodeMessage(MsgReplayEnd, nil)
 
 // statusFrame builds a MsgStatusRes frame.
 func statusFrame(alive bool, pid int, exitCode *int) []byte {

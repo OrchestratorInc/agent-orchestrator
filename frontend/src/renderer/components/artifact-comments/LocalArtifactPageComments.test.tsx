@@ -6,7 +6,7 @@ import type { ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
 import { artifactCommentsKey, useArtifactCommentsStore, type PendingArtifactComment } from "../../stores/artifact-comments-store";
 import { TooltipProvider } from "../ui/tooltip";
 import { fileAnnotationKey, type ActiveFileAnnotationTarget, type FileAnnotationModel } from "../WorkspaceDiffView";
-import { LocalArtifactPageComments } from "./LocalArtifactPageComments";
+import { frameScale, LocalArtifactPageComments } from "./LocalArtifactPageComments";
 
 const key = artifactCommentsKey("sess-page", "page.html");
 
@@ -139,5 +139,24 @@ describe("LocalArtifactPageComments", () => {
 		const before = box().style.top;
 		fromPage("ao/commentPickRect", { rect: { x: 10, y: 100, w: 200, h: 24 } });
 		await waitFor(() => expect(box().style.top).not.toBe(before));
+	});
+});
+
+describe("frameScale", () => {
+	const frameOf = (offsetWidth: number) => {
+		const frame = document.createElement("iframe");
+		Object.defineProperty(frame, "offsetWidth", { configurable: true, value: offsetWidth });
+		return frame;
+	};
+
+	it("is the frame's drawn width over its layout width, as a Cloud page's zoomed frame is drawn", () => {
+		expect(frameScale(frameOf(500), new DOMRect(0, 0, 750, 400))).toBe(1.5);
+		expect(frameScale(frameOf(800), new DOMRect(0, 0, 400, 300))).toBe(0.5);
+	});
+
+	it("is 1 for an unscaled or unlaid-out frame", () => {
+		expect(frameScale(frameOf(600), new DOMRect(0, 0, 600, 400))).toBe(1);
+		expect(frameScale(frameOf(0), new DOMRect(0, 0, 600, 400))).toBe(1);
+		expect(frameScale(frameOf(600), new DOMRect(0, 0, 0, 0))).toBe(1);
 	});
 });

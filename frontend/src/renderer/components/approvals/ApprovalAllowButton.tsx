@@ -111,7 +111,7 @@ export function ApprovalAllowButton({
 							onPointerEnter={modes ? state.refresh : undefined}
 							onFocus={modes ? state.refresh : undefined}
 						>
-							<ChevronDown aria-hidden="true" className="size-3.5" />
+							<ChevronDown aria-hidden="true" className="size-icon-sm" />
 						</Button>
 					</DropdownMenuTrigger>
 					<DropdownMenuContent

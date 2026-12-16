@@ -24,16 +24,16 @@ export function MentionChip({ kind, name, tinted, className, ...props }: { kind:
 	return (
 		<span
 			className={cn(
-				"mx-0.5 inline-flex items-center gap-1 rounded-md py-0.5 pr-1.5 pl-0.5 align-middle text-[0.9em] leading-none text-foreground",
-				tinted ? "bg-accent-weak" : "bg-interactive-hover",
+				"mx-0.5 inline-flex h-5 max-w-full items-baseline gap-1 rounded pr-1.5 pl-0.5 text-control font-medium leading-5 whitespace-nowrap text-foreground",
+				tinted ? "bg-accent-weak" : "bg-interactive-active",
 				className,
 			)}
 			data-mention-chip={kind}
 			data-mention-self={tinted ? "" : undefined}
 			{...props}
 		>
-			{kind === "person" ? <PersonAvatar name={name} size="xs" /> : <TeamTile name={name} size="xs" />}
-			{name}
+			{kind === "person" ? <PersonAvatar name={name} size="xs" className="self-center" /> : <TeamTile name={name} size="xs" className="self-center" />}
+			<span className="min-w-0 overflow-clip text-ellipsis">{name}</span>
 		</span>
 	);
 }
