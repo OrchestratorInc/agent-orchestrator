@@ -185,6 +185,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/conversation/mcp/sign-in/finish", c.finishMCPSignIn)
 	r.Post("/sessions/{sessionId}/conversation/mcp/enabled", c.setMCPServerEnabled)
 	r.Post("/sessions/{sessionId}/provider-switch", c.switchProvider)
+	r.Post("/sessions/{sessionId}/conversation/fresh-session", c.freshSession)
 	r.Get("/sessions/{sessionId}/history", c.sessionHistory)
 	r.Post("/sessions/{sessionId}/renders", c.publishRender)
 	r.Post("/sessions/{sessionId}/renders/check", c.checkRender)
@@ -1788,6 +1789,7 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 			Plan:            turnPlanPayload(turn.Plan),
 			RolledBack:      turn.RolledBackAt != nil,
 			SwitchTo:        queuedSwitchTarget(turn),
+			ResetContext:    turn.State == domain.TurnStateQueued && chatsvc.QueuedSwitchResetsContext(turn.ProviderSwitchJSON),
 		})
 	}
 

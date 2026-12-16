@@ -1716,9 +1716,10 @@ func (c *conversation) compactionItemID(turnID string) string {
 
 // providerCompaction is a compaction the agent started inside a turn.
 type providerCompaction struct {
-	turnID string
-	itemID string
-	before int64
+	turnID     string
+	itemID     string
+	before     int64
+	providerID string
 	// measured is set when before was reported inside this turn. Only such a
 	// figure decides when the compaction settles: an attachment that reconnects
 	// to the turn gets the turn's updates replayed, not those of earlier turns,
@@ -1735,6 +1736,7 @@ type providerCompaction struct {
 
 // CompactionReport is one step of a compaction the agent reported.
 type CompactionReport struct {
+	ProviderID string
 	// Status is "started", "completed" or "failed", or "skipped" when the
 	// agent found nothing to compact: a row already under way says so, and
 	// with none under way there is nothing to report.
@@ -1748,17 +1750,13 @@ type CompactionReport struct {
 	Reason string
 }
 
-// trackCompactionStatus follows the compaction status an agent reports in
-// `_meta`: OpenCode as "opencode/compaction", Claude (patched by AO's ACP
-// runtime build) as "ao/compaction", both {status, error: {message}}. Claude's
-// also sends a second "completed" with tokensBefore/tokensAfter, its own
-// figures, from the compaction's boundary.
 func (c *conversation) trackCompactionStatus(turnID string, meta map[string]any, emit func(ports.ChatEvent)) {
 	compaction := compactionStatusMeta(meta)
 	if compaction == nil {
 		return
 	}
 	report := CompactionReport{}
+	report.ProviderID, _ = compaction["providerID"].(string)
 	if before, ok := compaction["tokensBefore"].(float64); ok && before > 0 {
 		report.TokensBefore = int64(before)
 	}
@@ -1803,6 +1801,14 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 	hasFigures := report.Status == "completed" && report.TokensAfter > 0
 	replaying := c.historyReplayActive()
 	c.mu.Lock()
+	if report.ProviderID != "" {
+		for _, known := range []*providerCompaction{c.providerCompaction, c.settledCompaction} {
+			if known != nil && known.providerID == report.ProviderID {
+				turnID = known.turnID
+				break
+			}
+		}
+	}
 	if c.compactingTurnID == turnID {
 		c.compactionFailure = failure
 		// The latest step decides: a start after "nothing to compact" is a new try.
@@ -1844,10 +1850,11 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 			return true
 		}
 		open = &providerCompaction{
-			turnID:   turnID,
-			itemID:   c.nextProviderCompactionIDLocked(turnID),
-			before:   c.contextTokens,
-			measured: c.contextTurn == turnID && c.contextTokens > 0,
+			turnID:     turnID,
+			itemID:     c.nextProviderCompactionIDLocked(turnID, report.ProviderID),
+			providerID: report.ProviderID,
+			before:     c.contextTokens,
+			measured:   c.contextTurn == turnID && c.contextTokens > 0,
 		}
 		if report.TokensBefore > 0 {
 			open.before = report.TokensBefore
@@ -1901,7 +1908,8 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 		// does, and claim none if the agent moves on without one.
 		c.providerCompaction = &providerCompaction{
 			turnID:        turnID,
-			itemID:        c.nextProviderCompactionIDLocked(turnID),
+			providerID:    report.ProviderID,
+			itemID:        c.nextProviderCompactionIDLocked(turnID, report.ProviderID),
 			before:        report.TokensBefore,
 			finished:      true,
 			usageAtFinish: c.usageReports,
@@ -1919,8 +1927,9 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 		// No start was seen, and the outcome needs no newer figure: it failed,
 		// or the agent gave its own. It still gets a row of its own.
 		open = &providerCompaction{
-			turnID: turnID,
-			itemID: c.nextProviderCompactionIDLocked(turnID),
+			turnID:     turnID,
+			providerID: report.ProviderID,
+			itemID:     c.nextProviderCompactionIDLocked(turnID, report.ProviderID),
 		}
 	}
 	// A row settled without the agent's own figures stays known, so figures
@@ -1953,13 +1962,10 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 	return true
 }
 
-// nextProviderCompactionIDLocked names the next compaction the agent reported
-// in turnID. They are counted per turn: an attachment that reconnects to a
-// running turn gets every update of that turn replayed by the host, so it
-// numbers the turn's compactions as the attachment before it did. A replayed
-// one reaches the row already stored, and a new one gets a number no earlier
-// attachment used. c.mu must be held.
-func (c *conversation) nextProviderCompactionIDLocked(turnID string) string {
+func (c *conversation) nextProviderCompactionIDLocked(turnID, providerID string) string {
+	if providerID != "" {
+		return c.providerItemID("compaction:" + providerID)
+	}
 	if c.providerCompactionTurn != turnID {
 		c.providerCompactionTurn = turnID
 		c.providerCompactions = 0

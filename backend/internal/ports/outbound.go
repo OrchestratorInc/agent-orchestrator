@@ -720,6 +720,8 @@ type WorkspaceConfig struct {
 	SessionPrefix string
 	Branch        string
 	LastBranch    string
+	// MergedHeads maps each merged pull request's last commit to the commit it landed as.
+	MergedHeads map[string]string
 	// FreshBranch never checks out a leftover local branch for a new
 	// speculative task; a collision gets a new suffixed branch instead.
 	FreshBranch      bool

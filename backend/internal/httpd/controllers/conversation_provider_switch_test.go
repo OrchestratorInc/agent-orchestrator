@@ -359,3 +359,18 @@ func TestProviderSwitchRefusesAChoiceTheTargetCannotTake(t *testing.T) {
 		}
 	}
 }
+
+func TestFreshSessionRequiresStableMessageAndSetsResetIntent(t *testing.T) {
+	for _, body := range []string{`{"targetHarness":"codex"}`, `{"targetHarness":"codex","message":{"text":"fresh"}}`, `{"targetHarness":"codex","message":{"text":"fresh","clientMessageId":"x "}}`} {
+		svc := &fakeConversationService{}
+		status, response := providerSwitchRouteRequest(t, svc, http.MethodPost, "/sessions/p1-1/conversation/fresh-session", body)
+		if status != http.StatusBadRequest || svc.switchRequest.ResetContext {
+			t.Fatalf("invalid reset: %d %s", status, response)
+		}
+	}
+	svc := &fakeConversationService{}
+	status, response := providerSwitchRouteRequest(t, svc, http.MethodPost, "/sessions/p1-1/conversation/fresh-session", `{"targetHarness":"codex","queueWhenBusy":true,"message":{"text":"fresh","clientMessageId":"fresh-message"}}`)
+	if status != http.StatusOK || !svc.switchRequest.ResetContext || svc.switchRequest.IdempotencyKey != "fresh:fresh-message" || !svc.switchRequest.QueueWhenBusy {
+		t.Fatalf("reset request: %d %s %+v", status, response, svc.switchRequest)
+	}
+}

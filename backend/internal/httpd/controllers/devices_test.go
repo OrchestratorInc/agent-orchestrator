@@ -87,6 +87,15 @@ func TestDevicesAPI_LeaseAndStreamProxy(t *testing.T) {
 			}
 			return
 		}
+		if r.URL.Path == "/vendor/serve-sim/grid/api/catalog" {
+			if r.Header.Get("If-None-Match") != "" {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			w.Header().Set("ETag", `"all"`)
+			_, _ = io.WriteString(w, `{"devices":[{"device":"OTHER","name":"Someone's iPhone","chrome":{"identifier":"phone11"}},{"device":"UDID-1","name":"iPhone","chrome":{"identifier":"phone15"}}],"total":2,"offset":0,"limit":2}`)
+			return
+		}
 		_, _ = io.WriteString(w, "frame")
 	}))
 	t.Cleanup(hub.Close)
@@ -147,7 +156,25 @@ func TestDevicesAPI_LeaseAndStreamProxy(t *testing.T) {
 	if res, body := do(http.MethodGet, "/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/UDID-1/stream.avcc", "", ""); res.StatusCode != http.StatusOK || string(body) != "frame" {
 		t.Fatalf("avcc stream = %d %q, want the hub's bytes", res.StatusCode, body)
 	}
+	// The simulator's Xcode frame: the catalog holds only this session's
+	// device, fetched whole even when the client has an older copy.
+	catalogReq, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/grid/api/catalog?platform=ios", nil)
+	catalogReq.Header.Set("If-None-Match", `"all"`)
+	catalogRes, err := http.DefaultClient.Do(catalogReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, _ := io.ReadAll(catalogRes.Body)
+	_ = catalogRes.Body.Close()
+	if catalogRes.StatusCode != http.StatusOK || string(catalog) != `{"devices":[{"device":"UDID-1","name":"iPhone","chrome":{"identifier":"phone15"}}]}` || catalogRes.Header.Get("ETag") != "" {
+		t.Fatalf("catalog = %d %s etag=%q, want only UDID-1 and no ETag", catalogRes.StatusCode, catalog, catalogRes.Header.Get("ETag"))
+	}
+	if res, body := do(http.MethodGet, "/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/grid/api/devicekit-chrome?chrome=phone15&image=PhoneComposite&platform=ios", "", ""); res.StatusCode != http.StatusOK || string(body) != "frame" {
+		t.Fatalf("chrome image = %d %q, want the hub's bytes", res.StatusCode, body)
+	}
 	for _, tail := range []string{
+		"vendor/serve-sim/grid/api/devicekit-model",
+		"vendor/serve-sim/grid/api/memory",
 		"vendor/serve-sim/helper/OTHER/stream.mjpeg",
 		"vendor/serve-sim/helper/OTHER/stream.avcc",
 		"vendor/serve-sim/helper/ws?device=OTHER",

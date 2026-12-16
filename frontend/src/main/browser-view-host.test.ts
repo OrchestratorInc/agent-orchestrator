@@ -4180,6 +4180,22 @@ describe("agent browser runtime", () => {
 		expect(views[0]!.webContents.close).toHaveBeenCalledTimes(1);
 	});
 
+	it("keeps a hidden persistent browser panel open on __destroy-session", async () => {
+		const profile: BrowserProfile = {
+			id: "22222222-2222-4222-8222-222222222222",
+			name: "Work",
+			createdAt: "2026-01-01T00:00:00.000Z",
+			updatedAt: "2026-01-01T00:00:00.000Z",
+		};
+		const { host, invoke, views } = setupTabHost(fakeBrowserProfileStore(profile, {}, profile.id));
+		const nav = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		await invoke("browser:navigate", { viewId: nav.viewId, url: "https://example.test/" });
+
+		await expect(host.execute("sess-1", "__destroy-session")).resolves.toEqual({ destroyed: false });
+		expect(views[0]!.webContents.close).not.toHaveBeenCalled();
+		expect((await invoke("browser:ensure", "sess-1")) as BrowserNavState).toMatchObject({ instanceId: nav.instanceId });
+	});
+
 	it("tears down a visible Temporary profile on __destroy-session and gives subsequent browsing a fresh partition", async () => {
 		const clearBrowserProfileData = vi.fn(async (_partition: string) => undefined);
 		const { constructorOptions, emit, host, invoke, views } = setupTabHost(
@@ -8558,7 +8574,7 @@ describe("browser view host credential fills", () => {
 			projectId: "proj",
 			approvedOrigin: ORIGIN,
 		});
-		await expect(hidden.host.execute("sess-1", "__destroy-session")).resolves.toEqual({ destroyed: true });
+		await expect(hidden.host.execute("sess-1", "__destroy-session", { force: true })).resolves.toEqual({ destroyed: true });
 		expect(hidden.filler.scrub("sess-1", { value: PASSWORD })).toEqual({ value: PASSWORD });
 	});
 });

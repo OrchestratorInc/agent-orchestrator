@@ -12,6 +12,37 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 )
 
+const recordConversationEngaged = `-- name: RecordConversationEngaged :exec
+UPDATE sessions SET engaged_at = ?1
+WHERE id = (SELECT c.session_id FROM conversations AS c WHERE c.id = ?2)
+  AND (engaged_at IS NULL OR engaged_at < ?1)
+`
+
+type RecordConversationEngagedParams struct {
+	EngagedAt      sql.NullTime
+	ConversationID string
+}
+
+func (q *Queries) RecordConversationEngaged(ctx context.Context, arg RecordConversationEngagedParams) error {
+	_, err := q.db.ExecContext(ctx, recordConversationEngaged, arg.EngagedAt, arg.ConversationID)
+	return err
+}
+
+const recordSessionEngaged = `-- name: RecordSessionEngaged :exec
+UPDATE sessions SET engaged_at = ?1
+WHERE id = ?2 AND (engaged_at IS NULL OR engaged_at < ?1)
+`
+
+type RecordSessionEngagedParams struct {
+	EngagedAt sql.NullTime
+	ID        domain.SessionID
+}
+
+func (q *Queries) RecordSessionEngaged(ctx context.Context, arg RecordSessionEngagedParams) error {
+	_, err := q.db.ExecContext(ctx, recordSessionEngaged, arg.EngagedAt, arg.ID)
+	return err
+}
+
 const recordSessionInteraction = `-- name: RecordSessionInteraction :execrows
 UPDATE sessions SET
     latest_interaction_at = ?1,

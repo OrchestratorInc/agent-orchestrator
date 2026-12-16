@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -4792,6 +4793,11 @@ type fakeShellTerminalCloser struct {
 	ended     []domain.SessionID
 	err       error
 	sharedLog *[]string
+	running   bool
+}
+
+func (f *fakeShellTerminalCloser) RunsProgram(context.Context, domain.SessionID) bool {
+	return f.running
 }
 
 func (f *fakeShellTerminalCloser) SuspendSessionShells(_ context.Context, id domain.SessionID) (func(), error) {
@@ -14363,5 +14369,77 @@ func TestSessionsKeepTheProjectShapeTheyWereMadeWith(t *testing.T) {
 	nested := domain.SessionRecord{ID: "ao-2", ProjectID: "ao", WorkspaceLayout: domain.SessionWorkspaceLayoutNested}
 	if got, err := m.loadSessionProject(ctx, nested); err != nil || got.Kind != domain.ProjectKindWorkspace || got.Path != "/data/projects/ao" {
 		t.Fatalf("nested session's project = %+v, %v; want the owned root", got, err)
+	}
+}
+
+type settledChat struct {
+	ChatLauncher
+	settled map[domain.SessionID]bool
+}
+
+func (c settledChat) ChatSettled(_ context.Context, id domain.SessionID) (bool, error) {
+	return c.settled[id], nil
+}
+
+type subagentStore struct {
+	*fakeStore
+	awaits bool
+}
+
+func (s subagentStore) AwaitsSubagents(context.Context, domain.SessionID) (bool, error) {
+	return s.awaits, nil
+}
+
+type workloadRuntime struct {
+	*fakeRuntime
+	commands int
+	err      error
+}
+
+func (r workloadRuntime) RunningWorkloadCommands(context.Context, ports.RuntimeHandle, ports.SupervisedProcessRef) (int, error) {
+	return r.commands, r.err
+}
+
+func TestHoldsArchiveWhileTheSessionStillWorks(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mode                           domain.SessionMode
+		unsettled, awaits, shell, want bool
+		childUnsettled, childFailed    bool
+		commands                       int
+		probeErr                       error
+		agent                          ports.Agent
+	}{
+		"nothing left":                {},
+		"chat not settled":            {unsettled: true, want: true},
+		"subagent at work":            {awaits: true, want: true},
+		"subagent's command runs on":  {childUnsettled: true, want: true},
+		"subagent that never started": {childUnsettled: true, childFailed: true},
+		"program in a shell":          {shell: true, want: true},
+		"terminal, nothing left":      {mode: domain.SessionModeTUI},
+		"terminal, command still run": {mode: domain.SessionModeTUI, commands: 1, want: true},
+		"terminal, probe failed":      {mode: domain.SessionModeTUI, probeErr: errors.New("no process table"), want: true},
+		"agent without a supervisor":  {mode: domain.SessionModeTUI, probeErr: errors.New("exact supervisor is not running"), agent: fakeAgent{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker,
+				Mode: cmp.Or(tc.mode, domain.SessionModeChat), Activity: domain.Activity{State: domain.ActivityIdle}}
+			st.sessions["mer-2"] = domain.SessionRecord{ID: "mer-2", ProjectID: "mer", Kind: domain.KindSubagent, ParentSessionID: "mer-1", Mode: domain.SessionModeChat}
+			if tc.childFailed {
+				child := st.sessions["mer-2"]
+				child.ProvisionState = domain.SessionProvisionFailed
+				st.sessions["mer-2"] = child
+			}
+			m.chat = settledChat{settled: map[domain.SessionID]bool{"mer-1": !tc.unsettled, "mer-2": !tc.childUnsettled}}
+			m.store, m.runtime = subagentStore{st, tc.awaits}, workloadRuntime{rt, tc.commands, tc.probeErr}
+			m.agents = singleAgent{agent: tc.agent}
+			if tc.agent == nil {
+				m.agents = singleAgent{agent: supervisedLaunchAgent{}}
+			}
+			m.SetShellTerminalCloser(&fakeShellTerminalCloser{running: tc.shell})
+			if got := m.HoldsArchive(context.Background(), "mer-1"); got != tc.want {
+				t.Fatalf("held = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

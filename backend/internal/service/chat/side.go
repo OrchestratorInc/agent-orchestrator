@@ -1757,6 +1757,9 @@ func (s *Service) SendSideQuestion(ctx context.Context, session domain.SessionID
 	if (strings.TrimSpace(text) == "" && len(msg.Content) == 0 && len(msg.Excerpts) == 0) || len(text) > 128*1024 || strings.TrimSpace(msg.ClientMessageID) == "" {
 		return domain.SideTurn{}, ErrSideQuestionInvalid
 	}
+	if err := s.store.RecordSessionEngaged(ctx, session, s.now()); err != nil {
+		return domain.SideTurn{}, err
+	}
 	if strings.TrimSpace(text) == "" && len(msg.Excerpts) > 0 {
 		text = fmt.Sprintf("Use the attached %d chat excerpt(s) as context", len(msg.Excerpts))
 	} else if strings.TrimSpace(text) == "" {

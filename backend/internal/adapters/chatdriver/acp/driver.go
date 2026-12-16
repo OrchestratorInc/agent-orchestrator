@@ -1272,6 +1272,9 @@ func (d *Driver) initialize(
 	if d.cfg.AnnouncedSubagents != nil && d.cfg.AnnouncedSubagents.SessionUpdates {
 		conv.legacyWire.advertiseClientCapability(sessionSubagentCapabilityID, map[string]any{})
 	}
+	if d.cfg.Harness == domain.HarnessClaudeCode {
+		conv.legacyWire.advertiseClientCapability("session", map[string]any{"compaction": map[string]any{}})
+	}
 	init, err := conv.conn.Initialize(initCtx, acpsdk.InitializeRequest{
 		Meta: map[string]any{
 			persistenthost.ACPInitialPermissionsMetaKey: string(ports.NormalizePermissionMode(cfg.Permissions)),

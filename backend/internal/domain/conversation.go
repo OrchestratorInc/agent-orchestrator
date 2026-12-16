@@ -249,6 +249,8 @@ type ConversationBranchStrategy string
 const (
 	// ConversationBranchStrategyNative preserves the provider's exact history.
 	ConversationBranchStrategyNative ConversationBranchStrategy = "native"
+	// ConversationBranchStrategyContextReset starts without inherited provider context.
+	ConversationBranchStrategyContextReset ConversationBranchStrategy = "context_reset"
 	// ConversationBranchStrategyApproximateContext starts a fresh provider
 	// session from bounded AO-owned context.
 	ConversationBranchStrategyApproximateContext ConversationBranchStrategy = "approximate_context"

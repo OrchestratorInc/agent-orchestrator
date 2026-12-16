@@ -434,6 +434,8 @@ type fakeForegroundReader struct {
 	read                []string
 }
 
+func (f *fakeForegroundReader) ShellRunsProgram(context.Context, string) bool { return false }
+
 func (f *fakeForegroundReader) ReadShellForeground(_ context.Context, handleID string) (string, domain.AgentHarness, string, bool) {
 	f.read = append(f.read, handleID)
 	return f.dir, f.harness, f.conversationID, f.ok

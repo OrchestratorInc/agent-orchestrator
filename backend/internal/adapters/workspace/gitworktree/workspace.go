@@ -322,19 +322,8 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 		}
 	}
 	if cfg.FreshBranch && !cfg.RequireNewBranch {
-		requested := cfg.Branch
-		for suffix := 2; ; suffix++ {
-			exists, err := w.branchNameTaken(ctx, repo, cfg.Branch, true)
-			if err != nil {
-				return ports.WorkspaceInfo{}, err
-			}
-			if !exists {
-				break
-			}
-			if suffix > 100 {
-				return ports.WorkspaceInfo{}, errors.Errorf("gitworktree: no unused branch for %q", cfg.Branch)
-			}
-			cfg.Branch = fmt.Sprintf("%s-%d", requested, suffix)
+		if cfg.Branch, err = w.unusedBranch(ctx, repo, cfg.Branch); err != nil {
+			return ports.WorkspaceInfo{}, err
 		}
 	}
 	path, err := w.managedPath(cfg)
@@ -1478,14 +1467,50 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 			return ports.WorkspaceInfo{}, err
 		}
 	}
+	next, fresh := w.startAfterMerge(ctx, repo, recreateBranch, cfg)
+	if fresh {
+		recreateBranch, cfg.BaseRef = next.Branch, next.BaseRef
+	}
 	if err := w.validateBranch(ctx, repo, recreateBranch); err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
-	baseRef, err := w.addWorktree(ctx, repo, path, recreateBranch, cfg.BaseBranch, cfg.BaseRef, "", false, false)
+	baseRef, err := w.addWorktree(ctx, repo, path, recreateBranch, cfg.BaseBranch, cfg.BaseRef, "", false, fresh)
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
-	return ports.WorkspaceInfo{Path: path, Branch: recreateBranch, BaseRef: baseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RepoPath: repo}, nil
+	return ports.WorkspaceInfo{Path: path, Branch: recreateBranch, BaseRef: baseRef, BaseSHA: next.BaseSHA, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RepoPath: repo}, nil
+}
+
+// startAfterMerge returns a new branch and the up-to-date base to start it from
+// when a merged pull request already brought all of branch into that base.
+func (w *Workspace) startAfterMerge(ctx context.Context, repo, branch string, cfg ports.WorkspaceConfig) (ports.WorkspaceInfo, bool) {
+	contains := func(commit, in string) bool {
+		_, err := w.run(ctx, w.binary, "-C", repo, "merge-base", "--is-ancestor", commit, in)
+		return err == nil
+	}
+	for head, landed := range cfg.MergedHeads {
+		if _, err := w.run(ctx, w.binary, "-C", repo, "cat-file", "-e", head+"^{commit}"); err != nil {
+			fetchCtx, cancel := context.WithTimeout(ctx, defaultBranchResolutionBudget)
+			_, _ = w.run(fetchCtx, w.binary, "-C", repo, "fetch", "--quiet", "origin", head)
+			cancel()
+		}
+		if !contains("refs/heads/"+branch, head) {
+			continue
+		}
+		// Resolved for the new name: an old branch on the remote stands in for a missing base.
+		unused, err := w.unusedBranch(ctx, repo, cfg.Branch)
+		if err != nil {
+			continue
+		}
+		refs, err := w.resolveWorktreeRefsWithBudget(ctx, repo, unused, cfg.BaseBranch)
+		if err != nil || !contains(landed, refs.baseRef) {
+			continue
+		}
+		if sha, err := w.revParse(ctx, repo, refs.baseRef); err == nil {
+			return ports.WorkspaceInfo{Branch: unused, BaseRef: refs.baseRef, BaseSHA: sha}, true
+		}
+	}
+	return ports.WorkspaceInfo{}, false
 }
 
 func (w *Workspace) existingWorktree(ctx context.Context, repo, path string, cfg ports.WorkspaceConfig) (ports.WorkspaceInfo, bool, error) {
@@ -1902,6 +1927,20 @@ func (w *Workspace) workspaceProjectBranchFree(ctx context.Context, repos []work
 		}
 	}
 	return true, nil
+}
+
+func (w *Workspace) unusedBranch(ctx context.Context, repo, requested string) (string, error) {
+	branch := requested
+	for suffix := 2; ; suffix++ {
+		taken, err := w.branchNameTaken(ctx, repo, branch, true)
+		if err != nil || !taken {
+			return branch, err
+		}
+		if suffix > 100 {
+			return "", errors.Errorf("gitworktree: no unused branch for %q", requested)
+		}
+		branch = fmt.Sprintf("%s-%d", requested, suffix)
+	}
 }
 
 func (w *Workspace) branchNameTaken(ctx context.Context, repo, branch string, includeRemotes bool) (bool, error) {

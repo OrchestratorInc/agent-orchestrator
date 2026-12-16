@@ -577,13 +577,18 @@ var errAsleep = errors.New("chat session is asleep")
 // workingController admits provider work under the start/stop gate, then
 // releases that gate so explicit Kill can interrupt a stuck provider call.
 func (s *Service) workingController(ctx context.Context, id domain.SessionID) (*Controller, func(), error) {
-	return s.admitController(ctx, id, true)
+	return s.admitController(ctx, id, wakeForWork)
 }
 
-// admitController is workingController. With wakeAsleep false, a hibernated
-// session returns errAsleep instead of being woken inline: the caller may hold
-// the session's input lease, which the resume waits to drain.
-func (s *Service) admitController(ctx context.Context, id domain.SessionID, wakeAsleep bool) (*Controller, func(), error) {
+type controllerAdmission int
+
+const (
+	wakeForWork controllerAdmission = iota
+	wakeForSettings
+	queueIfAsleep
+)
+
+func (s *Service) admitController(ctx context.Context, id domain.SessionID, admission controllerAdmission) (*Controller, func(), error) {
 	gate := s.controllerGate(domain.SessionConversationOwner(id))
 	for {
 		if !gate.tryLock() {
@@ -631,6 +636,15 @@ func (s *Service) admitController(ctx context.Context, id domain.SessionID, wake
 					}
 				}
 				if !stopped {
+					// Reserve the settings write before a reset can take the gate.
+					if admission == wakeForSettings && !controller.settingsGate.tryLock() {
+						gate.unlock()
+						if err := controller.settingsGate.lock(ctx); err != nil {
+							return nil, nil, err
+						}
+						controller.settingsGate.unlock()
+						continue
+					}
 					release := controller.beginOperation()
 					gate.unlock()
 					return controller, release, nil
@@ -642,7 +656,7 @@ func (s *Service) admitController(ctx context.Context, id domain.SessionID, wake
 			}
 		}
 		gate.unlock()
-		if rec.HibernatedAt != nil && !wakeAsleep {
+		if rec.HibernatedAt != nil && admission == queueIfAsleep {
 			return nil, nil, errAsleep
 		}
 		if err := s.wakeHibernated(ctx, id); err != nil {

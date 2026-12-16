@@ -49,6 +49,8 @@ export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoun
 type Tab = "changes" | "all";
 
 /** The session's files: what the agent changed, and the whole worktree to browse. */
+const changeFileKey = (file: { path: string }) => file.path;
+
 export default function SessionFilesScreen() {
 	const { hostId } = useLocalSearchParams<{ hostId?: string }>();
 	return hostId ? <HostScope key={hostId} hostId={hostId}><SessionFilesContent /></HostScope> : <SessionFilesContent />;
@@ -131,6 +133,22 @@ function SessionFilesContent() {
 	const changeAction = useCallback((action: FileRowAction, file: ChangeEntry) => act(action, file), [act]);
 	const openPath = useCallback((path: string, changed: boolean) => openFile(path, changed ? "diff" : "file"), [openFile]);
 	const pathAction = useCallback((action: FileRowAction, path: string) => act(action, { path }), [act]);
+	const viewing = selection.branch.kind !== "checked_out";
+	const fromManifest = !viewing && !(selection.changes.kind === "commits" && selection.changes.sha);
+	const busy = loading || (!list.groups && !list.error && !(error && fromManifest));
+	const changeSections = useMemo(
+		() => (busy ? [] : groups.map((group) => ({ key: group.key, title: group.title, data: group.files }))),
+		[busy, groups],
+	);
+	const renderChangeSectionHeader = useCallback(({ section }: { section: { title: string; data: readonly unknown[] } }) => (
+		<View style={styles.sectionHead}>
+			<Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.sectionTitle}>{section.title}</Text>
+			<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.sectionCount}>{section.data.length}</Text>
+		</View>
+	), [styles]);
+	const renderChangeItem = useCallback(({ item }: { item: (typeof groups)[number]["files"][number] }) => (
+		<ChangeRow file={item} comments={commentsByPath.get(item.path) ?? 0} onPress={openChange} onAction={changeAction} />
+	), [changeAction, commentsByPath, openChange]);
 
 	if (!hostMatches) return <View style={styles.center}><EmptyState icon="monitor" title="These files belong to another machine" message="Open them from that machine's session." action={<Button title="Open board" icon="workers" onPress={() => router.dismissTo("/")} />} /></View>;
 	// A cold start (a deep link, a notification) lands before the saved pairing
@@ -145,8 +163,6 @@ function SessionFilesContent() {
 	if (machine === "offline") return <View style={styles.center}><EmptyState icon="wifi-off" title="Machine offline" message="Files load once the app reconnects." /></View>;
 
 	const summary = list.summary;
-	const viewing = selection.branch.kind !== "checked_out";
-	const fromManifest = !viewing && !(selection.changes.kind === "commits" && selection.changes.sha);
 	const shownBranch = branchLabel(selection.branch, checkedOutName);
 	const changesText = changesLabel(selection.changes, base);
 	const changesTrigger = {
@@ -189,23 +205,20 @@ function SessionFilesContent() {
 		// scroll view insets itself below the header and its search field, and a
 		// plain view there drew the tabs under the search field. A failed manifest
 		// read leaves a worktree pick without groups; show its error, not the spinner.
-		const busy = loading || (!list.groups && !list.error && !(error && fromManifest));
 		body = (
 			<SectionList
-				sections={busy ? [] : groups.map((group) => ({ key: group.key, title: group.title, data: group.files }))}
-				keyExtractor={(file) => file.path}
+				sections={changeSections}
+				keyExtractor={changeFileKey}
+				initialNumToRender={20}
+				maxToRenderPerBatch={16}
+				windowSize={7}
 				ListHeaderComponent={header}
 				contentInsetAdjustmentBehavior="automatic"
 				stickySectionHeadersEnabled={false}
 				contentContainerStyle={{ flexGrow: 1, paddingBottom: bottomInset }}
 				refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} {...refreshControlColors(t)} />}
-				renderSectionHeader={({ section }) => (
-					<View style={styles.sectionHead}>
-						<Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.sectionTitle}>{section.title}</Text>
-						<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.sectionCount}>{section.data.length}</Text>
-					</View>
-				)}
-				renderItem={({ item }) => <ChangeRow file={item} comments={commentsByPath.get(item.path) ?? 0} onPress={openChange} onAction={changeAction} />}
+				renderSectionHeader={renderChangeSectionHeader}
+				renderItem={renderChangeItem}
 				ItemSeparatorComponent={FileRowDivider}
 				ListEmptyComponent={busy ? (
 					<EmptyState busy title={viewing ? `Reading ${shownBranch}…` : "Reading the worktree…"} />
