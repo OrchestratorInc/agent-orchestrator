@@ -2,8 +2,10 @@ import type { ComponentType, SVGProps } from "react";
 import {
 	ArchiveIcon,
 	CircleAlertIcon,
+	CircleCheckIcon,
 	CircleDotIcon,
 	GitMergeIcon,
+	GitPullRequestClosedIcon,
 	GitPullRequestIcon,
 	HourglassIcon,
 	LoaderCircleIcon,
@@ -25,9 +27,22 @@ export const KANBAN_COLUMN_GLYPHS: Record<KanbanColumn, ComponentType<SVGProps<S
 	// An older daemon's lane; toKanbanColumn moves it, so it rarely shows.
 	needs_review: CircleAlertIcon,
 	ready: GitPullRequestIcon,
-	finished: GitMergeIcon,
+	// Finished holds merged PRs, PRs closed without merge and tasks done with
+	// no PR, so the lane itself is the plain check; a card says which it was
+	// (finishedGlyph).
+	finished: CircleCheckIcon,
 	archive: ArchiveIcon,
 };
+
+/**
+ * How a Finished session's work ended: a merged PR, PRs closed without merge,
+ * or a task done with no PR at all. Only a merged PR draws the merge.
+ */
+export function finishedGlyph(prs: readonly { state?: string }[]): ComponentType<SVGProps<SVGSVGElement>> {
+	if (prs.some((pr) => pr.state === "merged")) return GitMergeIcon;
+	if (prs.some((pr) => pr.state === "closed")) return GitPullRequestClosedIcon;
+	return CircleCheckIcon;
+}
 
 /**
  * The glyph's accessible name and tooltip: the lane's name, then what happens
@@ -47,6 +62,8 @@ export type KanbanColumnGlyphProps = {
 	column: string | undefined;
 	/** The daemon's next step, added to the label and tooltip. */
 	nextStep?: string;
+	/** The session's PRs, so a Finished card says how its work ended; a lane header passes none. */
+	prs?: readonly { state?: string }[];
 	/** Beside its lane's visible name (a lane header): no label or tooltip of its own. */
 	decorative?: boolean;
 	className?: string;
@@ -54,9 +71,9 @@ export type KanbanColumnGlyphProps = {
 } & Record<`data-${string}`, string | undefined>;
 
 /** The lane's glyph, in the lane's semantic colour, with its name as a tooltip. */
-export function KanbanColumnGlyph({ column, nextStep, decorative, className, translate, ...rest }: KanbanColumnGlyphProps) {
+export function KanbanColumnGlyph({ column, nextStep, prs, decorative, className, translate, ...rest }: KanbanColumnGlyphProps) {
 	const known = column && isKanbanColumn(column) ? column : undefined;
-	const Glyph = known ? KANBAN_COLUMN_GLYPHS[known] : CircleDotIcon;
+	const Glyph = !known ? CircleDotIcon : known === "finished" && prs ? finishedGlyph(prs) : KANBAN_COLUMN_GLYPHS[known];
 	const label = decorative ? undefined : kanbanColumnGlyphLabel(known, nextStep, translate) || undefined;
 	return (
 		<span

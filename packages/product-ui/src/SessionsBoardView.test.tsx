@@ -928,6 +928,51 @@ describe("SessionsBoardView", () => {
 		expect(status?.querySelector(".rounded-full")).toBeNull();
 	});
 
+	// A task done with no PR must not read as a merged PR: only a merged PR
+	// draws the merge, and the Finished lane's own glyph is the check.
+	it("draws a Finished card's glyph from how its work ended", () => {
+		const glyphShape = (displayStatus: string, prs: BoardPullRequestPresentation[]) => {
+			const { unmount } = render(
+				<SessionCardView
+					externalLink={ExternalLink}
+					labels={{
+						formatTime: () => "1h ago",
+						intakeIssue: (id) => `Issue ${id}`,
+						pr: { short: "PR", states: { closed: "closed", draft: "draft", merged: "merged", open: "open" } },
+						updatedAt: (timestamp) => `Updated ${timestamp}`,
+					}}
+					prs={prs}
+					renderAvatar={() => null}
+					session={{ ...baseSession, displayStatus, kanbanColumn: "finished", status: "idle" }}
+				/>,
+			);
+			const glyph = screen.getByTestId("session-status-glyph");
+			expect(glyph).toHaveAttribute("data-kanban-glyph", "finished");
+			const shape = glyph.querySelector("svg")!.getAttribute("class")!.match(/icon-[a-z-]+/)![0];
+			unmount();
+			return shape;
+		};
+		const pr = (state: BoardPullRequestPresentation["state"]): BoardPullRequestPresentation => ({
+			number: 7,
+			state,
+			url: "https://github.com/acme/app/pull/7",
+		});
+		expect(glyphShape("Done", [])).toBe("icon-circle-check");
+		expect(glyphShape("Merged", [pr("merged")])).toBe("icon-git-merge");
+		expect(glyphShape("Closed without merge", [pr("closed")])).toBe("icon-git-pull-request-closed");
+
+		render(
+			<SessionsBoardGridView
+				columns={boardKanbanColumnOrder.map((column) => getKanbanColumnView(column))}
+				labels={columnLabels}
+				renderSessionCard={() => null}
+				sessions={[]}
+			/>,
+		);
+		const header = within(screen.getByRole("region", { name: "Finished sessions" })).getByTestId("board-column-glyph");
+		expect(header.querySelector("svg")!.getAttribute("class")).toContain("icon-circle-check");
+	});
+
 	// An older daemon leaves a merged PR in "ready"; it shows in Finished, purple.
 	it("paints an older daemon's merged Ready card purple, in Finished", () => {
 		const { container } = render(

@@ -210,6 +210,15 @@ export function CircleAlertIcon(props: IconProps) {
 	);
 }
 
+export function CircleCheckIcon(props: IconProps) {
+	return (
+		<Icon frame="full" name="circle-check" {...props}>
+			<circle cx="12" cy="12" r="10" />
+			<path d="m9 12 2 2 4-4" />
+		</Icon>
+	);
+}
+
 export function ArchiveIcon(props: IconProps) {
 	return (
 		<Icon frame="full" name="archive" {...props}>
