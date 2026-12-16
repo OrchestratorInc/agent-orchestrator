@@ -177,3 +177,13 @@ func TestAutohandUndatedActivityUsesFileTimeWithoutReplacingNativeTime(t *testin
 		}
 	}
 }
+
+func TestAutohandLeadingBOMDecodedAndInteriorBOMRejected(t *testing.T) {
+	root := t.TempDir()
+	path := autohandFixture(t, root, autohandTestID, "\xef\xbb\xbf{\"role\":\"user\",\"content\":\"bom prompt\"}\n\xef\xbb\xbf{\"role\":\"assistant\",\"content\":\"interior bom\"}")
+	got, err := readAutohandTranscript(context.Background(), root, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTexts(t, got.messages, "user: bom prompt")
+}

@@ -1,6 +1,7 @@
 package sessionimport
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -117,9 +118,14 @@ func readAutohandTranscript(ctx context.Context, root string, paths ...string) (
 		t.last = meta.Last
 	}
 	var items []tagged
+	first := true
 	err = readOne(provider, t.root, paths[1], func(line []byte) error {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if first {
+			first = false
+			line = bytes.TrimPrefix(line, []byte("\xef\xbb\xbf"))
 		}
 		var message struct {
 			Role    string      `json:"role"`
