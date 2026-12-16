@@ -5534,7 +5534,7 @@ app.on("second-instance", (_event, argv) => {
 	if (folderPath) {
 		if (!mainWindow) {
 			pendingFolderPath = folderPath;
-			focusMainWindow();
+			if (windowRequestedAt > 0) focusMainWindow();
 			return;
 		}
 		const window = BaseWindow.getAllWindows()[0];
@@ -5552,7 +5552,8 @@ app.on("second-instance", (_event, argv) => {
 		return;
 	}
 	if (!mainWindow) {
-		focusMainWindow();
+		// Before startup's own window, leave it to startup so only one shell opens.
+		if (windowRequestedAt > 0) focusMainWindow();
 		return;
 	}
 	const window = BaseWindow.getAllWindows()[0];
