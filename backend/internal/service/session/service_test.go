@@ -2887,7 +2887,6 @@ func TestSessionRenameMissingSessionReturnsNotFound(t *testing.T) {
 // clean-orchestrator ordering without wiring a real session engine.
 type fakeCommander struct {
 	killed            []domain.SessionID
-	browsersClosed    []domain.SessionID
 	retired           []domain.SessionID
 	exited            []domain.SessionID
 	resumed           []domain.SessionID
@@ -3097,13 +3096,6 @@ func TestTeardownProjectKillsActiveSessionsThenCleansProject(t *testing.T) {
 	if len(fc.cleanupProjects) != 1 || fc.cleanupProjects[0] != "mer" {
 		t.Fatalf("cleanup projects = %#v, want [mer]", fc.cleanupProjects)
 	}
-	if slices.Sort(fc.browsersClosed); !slices.Equal(fc.browsersClosed, []domain.SessionID{"mer-1", "mer-2"}) {
-		t.Fatalf("browsers closed = %v, want every session of the project", fc.browsersClosed)
-	}
-}
-
-func (f *fakeCommander) CloseBrowser(_ context.Context, id domain.SessionID) {
-	f.browsersClosed = append(f.browsersClosed, id)
 }
 
 // Project removal must tear live sessions down in parallel: the per-session

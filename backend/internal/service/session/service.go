@@ -2047,13 +2047,6 @@ func (s *Service) TeardownProject(ctx context.Context, project domain.ProjectID)
 			return err
 		}
 	}
-	if browsers, ok := s.manager.(interface {
-		CloseBrowser(context.Context, domain.SessionID)
-	}); ok {
-		for _, rec := range recs {
-			browsers.CloseBrowser(ctx, rec.ID)
-		}
-	}
 	_, err = s.Cleanup(ctx, project)
 	return err
 }
