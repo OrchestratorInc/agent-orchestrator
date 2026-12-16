@@ -1071,6 +1071,7 @@ function showWhenRendererLoaded(
 
 /** Shows a window, through its pending first show when it has one, so the saved maximize/fullscreen still applies. */
 function showWindow(window: BaseWindow): void {
+	if (desktopQuitCommitted) return;
 	const firstShow = windowsAwaitingFirstShow.get(window);
 	if (firstShow) firstShow();
 	else window.show();
@@ -5016,7 +5017,7 @@ ipcMain.handle(
 				taggedToasts.forget(notification.tag, toast);
 				if (!mainWindow) return;
 				if (mainWindow.isMinimized()) mainWindow.restore();
-				mainWindow.show();
+				showWindow(mainWindow);
 				mainWindow.focus();
 				getShellWebContents()?.send("notifications:click", notification.id);
 			});
@@ -5997,7 +5998,7 @@ app.on("before-quit", (event) => {
 	// update restart, a shutdown or a forced quit was bypassed before this. An
 	// unsafe chat draft asks first, so a cancelled quit never spends the prompt;
 	// once confirmed, the re-entered quit reaches the gate.
-	const chatDraftConfirmPending = chatDraftRisks.length > 0 && !chatDraftQuitConfirmed;
+	const chatDraftConfirmPending = !desktopQuitCommitted && chatDraftRisks.length > 0 && !chatDraftQuitConfirmed;
 	if (!chatDraftConfirmPending && exitFeedbackGate.intercept(() => app.quit())) {
 		event.preventDefault();
 		return;
@@ -6007,7 +6008,7 @@ app.on("before-quit", (event) => {
 		exitFeedbackGate.reset();
 		return;
 	}
-	if (chatDraftRisks.length > 0 && !chatDraftQuitConfirmed) {
+	if (chatDraftConfirmPending) {
 		event.preventDefault();
 		if (confirmUnsafeChatDraftLeave(
 			chatDraftRisks,

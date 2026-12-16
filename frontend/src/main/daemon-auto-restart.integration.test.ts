@@ -91,7 +91,9 @@ function setup(platform: "linux" | "win32" = "linux") {
 	let quitEventHeld = Promise.resolve();
 	const quitTelemetry = { begin: vi.fn(), finish: vi.fn((_result: string) => quitEventHeld) };
 	const shutdownDaemonForDesktopQuit = vi.fn(async () => undefined);
+	const confirmUnsafeChatDraftLeave = vi.fn(() => false);
 	const context = vm.createContext({
+		confirmUnsafeChatDraftLeave, chatDraftDialog: null, chatDraftQuitConfirmed: false, clearUpdateRestartRequest: vi.fn(),
 		lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj,
 		console, Date, AbortSignal, fetch, setTimeout, clearTimeout, setInterval, clearInterval, Buffer, path,
 		openSync, closeSync: vi.fn(),
@@ -136,7 +138,8 @@ function setup(platform: "linux" | "win32" = "linux") {
 		},
 		setShellEnvReady(promise: Promise<void>) { shellEnvReady = promise; },
 		setMarker(value: string | Error) { marker = value; },
-		quitTelemetry, shutdownDaemonForDesktopQuit,
+		quitTelemetry, shutdownDaemonForDesktopQuit, confirmUnsafeChatDraftLeave,
+		riskChatDraft: () => vm.runInContext('chatDraftRisks = ["persistence-failed"]', context),
 		setUpdateRestart(value: boolean) { updateRestart = value; },
 		markPreserveAgentsOnQuit: () => vm.runInContext("preserveAgentsOnQuit = true", context),
 		markSystemSessionEnding: () => vm.runInContext("systemSessionEnding = true", context),
@@ -206,6 +209,14 @@ describe("main.ts daemon HTTP probe", () => {
 });
 
 describe("main.ts desktop quit daemon cleanup", () => {
+	it("never asks about a draft again once the windows are hidden for the quit", () => {
+		const h = setup();
+		h.quit();
+		h.riskChatDraft();
+		h.quit();
+		expect(h.confirmUnsafeChatDraftLeave).not.toHaveBeenCalled();
+	});
+
 	it("holds shutdown for the quit event and runs both daemon requests in parallel", async () => {
 		const h = setup();
 		h.enableQuitCleanup();
