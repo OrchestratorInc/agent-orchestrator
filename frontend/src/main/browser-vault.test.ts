@@ -5,10 +5,12 @@ import {
   SECRET_MASK,
   createRedactor,
   decodeBase32,
+  loopbackCredentialOrigin,
   normalizeVaultOrigin,
   openSealed,
   originAllowed,
   seal,
+  secureCredentialOrigin,
   totpCode,
   vaultPlatformSupported,
 } from "./browser-vault";
@@ -84,6 +86,26 @@ describe("origin matching", () => {
     ["not a url", false],
   ])("%s -> %s", (url, ok) => {
     expect(originAllowed(item, url)).toBe(ok);
+  });
+
+  it.each([
+    ["http://localhost:4173", true, false],
+    ["https://localhost:4173", true, false],
+    ["http://app.localhost:3000", true, false],
+    ["http://localhost.:3000", true, false],
+    ["http://127.0.0.1:8080", true, false],
+    ["https://127.0.0.1:8443", true, false],
+    ["http://[::1]:9000", true, false],
+    ["https://[::1]:9443", true, false],
+    ["http://0.0.0.0:3000", true, false],
+    ["http://[::]:3000", true, false],
+    ["http://[::ffff:127.0.0.1]:3000", true, false],
+    ["http://example.com", false, false],
+    ["https://example.com", false, true],
+    ["https://localhost.evil.test", false, true],
+  ])("classifies loopback and secure transport for %s", (origin, isLoopback, isSecure) => {
+    expect(loopbackCredentialOrigin(origin)).toBe(isLoopback);
+    expect(secureCredentialOrigin(origin)).toBe(isSecure);
   });
 });
 
