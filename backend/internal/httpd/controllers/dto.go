@@ -5205,7 +5205,7 @@ type UpdateAccountHandoffRequest struct {
 
 // UpdateLimitAgentFallbackRequest sets the agent a usage-limited Chat session switches to.
 type UpdateLimitAgentFallbackRequest struct {
-	Agent *string `json:"agent" description:"Agent id to switch to at a usage limit; an empty string turns the switch off." maxLength:"64"`
+	Agent *string `json:"agent" nullable:"false" description:"Agent id to switch to at a usage limit; an empty string turns the switch off." maxLength:"64"`
 }
 
 // UpdateCommitAttributionRequest switches the Orchestrator attribution beta.

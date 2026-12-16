@@ -14483,7 +14483,7 @@ export interface components {
         };
         UpdateLimitAgentFallbackRequest: {
             /** @description Agent id to switch to at a usage limit; an empty string turns the switch off. */
-            agent: null | string;
+            agent: string;
         };
         UpdateMemoryFileRequest: {
             content: string;

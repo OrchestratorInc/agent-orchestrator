@@ -306,7 +306,15 @@ func (s *Service) selectAccountHandoff(ctx context.Context, store accountHandoff
 	}
 	if h.agentOnly || !deps.enabled(ctx) {
 		if _, err := s.switchToFallbackAgent(ctx, deps, source); err != nil {
+			if s.retryAgentFallback(h, err) {
+				return false, err
+			}
 			s.log.Info("agent fallback: usage-limited session stays on its agent", "session", h.sessionID, "turn", h.turnID, "error", err)
+			if deps.enabled(ctx) {
+				if err := s.armUsageLimitFallback(ctx, source); err != nil {
+					s.log.Warn("agent fallback: reset resume not armed", "session", h.sessionID, "turn", h.turnID, "error", err)
+				}
+			}
 		}
 		return true, nil
 	}
@@ -517,6 +525,10 @@ func (s *Service) stayOnAccount(ctx context.Context, deps accountHandoffDeps, h 
 	if switched {
 		return true, nil
 	}
+	if err != nil && s.retryAgentFallback(h, err) {
+		h.agentOnly = true
+		return false, err
+	}
 	if err != nil {
 		s.log.Info("agent fallback: usage-limited session stays on its agent", "session", h.sessionID, "turn", h.turnID, "error", err)
 	}
@@ -539,7 +551,7 @@ func (s *Service) switchToFallbackAgent(ctx context.Context, deps accountHandoff
 	if err != nil {
 		return false, err
 	}
-	if record.Harness == target {
+	if record.Harness == target && !s.fallbackSwitchPending(ctx, record.ID, source.ID) {
 		return false, nil
 	}
 	key := "limit-agent-fallback:" + source.ID
@@ -550,6 +562,33 @@ func (s *Service) switchToFallbackAgent(ctx context.Context, deps accountHandoff
 	}
 	s.log.Info("agent fallback: usage-limited session switched agent", "session", record.ID, "turn", source.ID, "from", record.Harness, "to", target)
 	return true, nil
+}
+
+// fallbackSwitchPending reports whether the agent fallback already switched the
+// chat for turnID but its request was not sent yet, so sending it again is due.
+func (s *Service) fallbackSwitchPending(ctx context.Context, id domain.SessionID, turnID string) bool {
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if err != nil {
+		return false
+	}
+	marker, found := s.latestSwitchMarker(ctx, conversation.ID)
+	return found && marker.BranchID == conversation.ActiveBranchID && marker.ResumeTurnID == turnID
+}
+
+// retryAgentFallback reports whether a failed agent fallback should be tried
+// again: the cause may pass and the handoff has not run out of time.
+func (s *Service) retryAgentFallback(h *accountHandoff, err error) bool {
+	if permanentUsageLimitResumeError(err) || s.now().Sub(h.stepAt) >= accountHandoffGiveUp {
+		return false
+	}
+	var refusal *domain.ProviderSwitchError
+	if errors.As(err, &refusal) {
+		switch refusal.Kind {
+		case domain.ProviderSwitchRefusalUnsupported, domain.ProviderSwitchRefusalRecoveryRequired, domain.ProviderSwitchRefusalAlreadyActive:
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) armUsageLimitFallback(ctx context.Context, source domain.ConversationTurn) error {

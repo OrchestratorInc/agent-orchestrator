@@ -41000,9 +41000,7 @@ components:
           description: Agent id to switch to at a usage limit; an empty string turns
             the switch off.
           maxLength: 64
-          type:
-          - "null"
-          - string
+          type: string
       required:
       - agent
       type: object
