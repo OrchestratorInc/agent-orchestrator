@@ -5350,6 +5350,9 @@ export function Timeline({
 	}, [snapshot.batchedDeliveries, snapshot.items, workerUpdates]);
 	const workerUpdateIndex = useWorkerUpdateIndex(snapshot.items);
 	const endedSpawns = useEndedSpawns(snapshot.items);
+	// A bot's chat draws bubbles only below the line where its orchestrator became a
+	// bot (Orchestrator V2): the turns above keep the look they had in V1.
+	const bubbleReplies = useContext(BubbleReplies);
 	const [subagentSessions, setSubagentSessions] = useState(NO_SUBAGENT_SESSIONS);
 	const hasSubagentSpawns = useMemo(() => snapshot.items.some(isSubagentSpawn), [snapshot.items]);
 	const runKeys = useRef<ReadonlyMap<string, string>>(new Map());
@@ -5387,7 +5390,8 @@ export function Timeline({
 		const answered = (workerUpdateIndex ?? indexWorkerUpdates(snapshot.items)).latest;
 		const repeats = (item: ConversationItem) => {
 			const started = spawnedBy(item);
-			if (started) return answered.has(started);
+			// A bot's chat keeps a card for every worker it started.
+			if (started) return !bubbleReplies && answered.has(started);
 			const ended = terminatedBy(item);
 			return ended !== undefined && spawned.has(ended) && !answered.has(ended) && !endedSpawns.has(ended);
 		};
@@ -5398,7 +5402,7 @@ export function Timeline({
 		const folded = foldBackground(cleaned, workerUpdateIndex, endedSpawns, new Set(snapshot.turns.map((turn) => turn.id)), runKeys.current, batchedReports.under, find.gapBeforeSequence, queued);
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
 		return folded;
-	}, [batchedReports, controllerStopped, developerMode, endedSpawns, find.gapBeforeSequence, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, snapshot, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates]);
+	}, [batchedReports, bubbleReplies, controllerStopped, developerMode, endedSpawns, find.gapBeforeSequence, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, snapshot, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates]);
 	const groups = useStableList(grouped, groupKey, sameGroup);
 	// Read from every group, not the mounted ones: the timeline is virtualized, and the
 	// panel lists a child whose turn has scrolled far out of view.
@@ -5631,9 +5635,6 @@ export function Timeline({
 	// Fork is offered on finished turns; the latest is marked because every
 	// agent can fork it, while older turns need one that cuts its copy.
 	const latestForkTurnId = useMemo(() => groups.flatMap(turnsIn).findLast(forkableGroup)?.turnId, [groups]);
-	// A bot's chat draws bubbles only below the line where its orchestrator became a
-	// bot (Orchestrator V2): the turns above keep the look they had in V1.
-	const bubbleReplies = useContext(BubbleReplies);
 	const { markers: scrollMarkers, current: currentMarker } = scrollbar;
 	const markerTicks = useMemo(
 		() => (minimapEnabled
