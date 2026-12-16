@@ -21,7 +21,7 @@ import { autoSpawnHostId, connectedSpawnHosts, selectSpawnHost, spawnHostNeedsRe
 import { rememberLastProject, useLastProject } from "../lib/lastProject";
 import { ALL_PROJECTS, STANDALONE_PROJECT, resolveSpawnProject } from "../lib/projectFilter";
 import { useExperiment } from "../lib/experiments/store";
-import { claudeAliasModel, defaultEffortModel, defaultRowModelToSend, MENU_MODEL_LIMIT, menuModelName, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelLabel, spawnModelSourceChanged, variantEffortModel } from "../lib/spawnModel";
+import { availableSpawnModel, claudeAliasModel, defaultEffortModel, defaultRowModelToSend, MENU_MODEL_LIMIT, menuModelName, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelLabel, spawnModelSourceChanged, variantEffortModel } from "../lib/spawnModel";
 import { appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
 import { handOnShare, onShareHanded, takeHandedShare, type IncomingShare } from "../lib/incomingShare";
 import { holdNewTaskPage } from "../lib/shareLink";
@@ -261,8 +261,7 @@ function SpawnPage() {
 	// Keyed by place and name: picked files carry no id of their own, and the
 	// same file can be picked twice.
 	const trayItems = useMemo(() => attachments.map((item, index) => ({ key: `${index}-${item.name}`, name: item.name, previewUri: spawnAttachmentPreview(item) })), [attachments]);
-	const [model, setModel] = useState("");
-	const [modelTouched, setModelTouched] = useState(false);
+	const [savedModel, setModel] = useState("");
 	// An effort picked here; until then the model runs at its own default.
 	const [effort, setEffort] = useState<string>();
 	// Fast mode turned on here. Sent only where it is offered (`fastOffered`).
@@ -273,6 +272,9 @@ function SpawnPage() {
 	// Every agent's own models, so the agent menu can offer each one's list
 	// before it is picked. The picked agent's list is the project-aware catalog.
 	const [agentModelLists, setAgentModelLists] = useState<Record<string, AgentModelInfo[]>>({});
+	const currentModels = modelCatalog?.models.length ? modelCatalog.models : agentModelLists[harness] ?? [];
+	const model = availableSpawnModel(savedModel, currentModels);
+	const modelTouched = Boolean(model);
 	const [approvalChoice, setApprovalChoice] = useState<ApprovalMode>();
 	const [accountPick, setAccountPick] = useState<string>();
 	const spawnAccounts = useAgentAccounts(config, cloudSelected ? undefined : harness);
@@ -310,7 +312,7 @@ function SpawnPage() {
 	const draftSelections = useMemo((): SpawnDraftSelections => ({
 		...(projectId ? { projectId } : {}),
 		...(agentTouched && harness ? { harness } : {}),
-		...(modelTouched && model ? { model } : {}),
+		...(model ? { model } : {}),
 		...(effort ? { effort } : {}),
 		...(fast ? { fastMode: true } : {}),
 		...(ultracode ? { ultracode: true } : {}),
@@ -318,7 +320,7 @@ function SpawnPage() {
 		mode,
 		// Only an account picked (or one restored, not yet put back): the default goes unnamed, as in a Start.
 		...(accountPick ? { accountId: accountPick, accountHarness: harness } : restoredAccount ? { accountId: restoredAccount.accountId, accountHarness: restoredAccount.harness } : {}),
-	}), [accountPick, agentTouched, approvalChoice, effort, fast, harness, mode, model, modelTouched, projectId, restoredAccount, ultracode]);
+	}), [accountPick, agentTouched, approvalChoice, effort, fast, harness, mode, model, projectId, restoredAccount, ultracode]);
 	useEffect(() => {
 		if (!draftRestored || !accountKnown) return;
 		if ((draftUnread.current || draftElsewhere.current) && !prompt.trim() && attachments.length === 0) return;
@@ -349,7 +351,7 @@ function SpawnPage() {
 		if (picked.mode === "chat" || picked.mode === "tui") setMode(picked.mode);
 		if (picked.projectId) setProjectId(picked.projectId);
 		if (picked.harness) { setHarness(picked.harness); setAgentTouched(true); }
-		if (picked.model) { setModel(picked.model); setModelTouched(true); }
+		if (picked.model) setModel(picked.model);
 		if (picked.effort) setEffort(picked.effort);
 		if (picked.fastMode) setFast(true);
 		if (picked.ultracode) setUltracode(true);
@@ -546,15 +548,11 @@ function SpawnPage() {
 	const agents = useMemo(() => mode === "chat" ? allAgents.filter((agent) => chatHarnesses.includes(agent.id)) : allAgents, [allAgents, chatHarnesses, mode]);
 	const projectWorkerAgent = projectDetail?.config?.worker?.agent ?? projectDetail?.agent ?? "";
 	const projectWorkerModel = projectDetail?.config?.worker?.agentConfig?.model ?? projectDetail?.config?.agentConfig?.model ?? "";
-	const resolvedModel = resolveSpawnModel({ selectedAgent: harness, projectWorkerAgent, projectWorkerModel });
+	const resolvedModel = availableSpawnModel(resolveSpawnModel({ selectedAgent: harness, projectWorkerAgent, projectWorkerModel }), currentModels);
 	// The mode the project pins for the agent (a mode-list agent such as Amp), which the daemon applies.
 	const projectWorkerMode = projectDetail?.config?.worker?.agentConfig?.mode ?? projectDetail?.config?.agentConfig?.mode ?? "";
 	const resolvedMode = resolveSpawnModel({ selectedAgent: harness, projectWorkerAgent, projectWorkerModel: projectWorkerMode });
 	const displayedModel = modelTouched ? model : resolvedModel;
-	// The project-aware catalog once it lists something. An empty one (still
-	// discovering, or a project that names none) must not hide the machine's
-	// list, which is what left the menu offering only the default.
-	const currentModels = modelCatalog?.models.length ? modelCatalog.models : agentModelLists[harness] ?? [];
 	// "Default model" when nothing is picked and the project pins nothing: the
 	// default row then names the catalog's default, which the task sends
 	// (modelOverride). Not "Automatic", which reads as an approval mode.
@@ -895,7 +893,7 @@ function SpawnPage() {
 
 	// A level belongs to the model it was picked for, so a new model starts at
 	// its own default. A new agent or project starts with Fast mode off too.
-	const clearModelOverride = () => { setModel(""); setModelTouched(false); setEffort(undefined); setFast(false); };
+	const clearModelOverride = () => { setModel(""); setEffort(undefined); setFast(false); };
 	// A cleared catalog is not loaded any more: picking the same agent or
 	// project again (A, B, then A) loads it again rather than leaving it empty.
 	const resetModelSource = () => { clearModelOverride(); loadedFor.current.models = undefined; setModelCatalog(undefined); setModelError(undefined); };
@@ -969,13 +967,11 @@ function SpawnPage() {
 		if (!spawnKeepsFast(currentModels, nextModel, resolvedModel, fastLearnedFor)) setFast(false);
 		if (nextModel === "__auto__") {
 			setModel("");
-			setModelTouched(false);
 			setEffort(undefined);
 			return;
 		}
 		if (nextModel !== model) setEffort(undefined);
 		setModel(nextModel);
-		setModelTouched(true);
 	};
 	const selectEffort = (nextEffort: string) => {
 		if (variantModel) {
@@ -985,7 +981,6 @@ function SpawnPage() {
 		}
 		if (!runningModel && effortModel) {
 			setModel(effortModel.id);
-			setModelTouched(true);
 		}
 		setEffort(nextEffort);
 	};
@@ -1132,8 +1127,6 @@ function SpawnPage() {
 	}, [incomingShare, draftRestored, busy, attachmentsSettled]);
 
 	const onSpawn = async () => {
-		const unavailable = currentModels.find((item) => item.id === displayedModel)?.unavailableReason;
-		if (cloudSelected && unavailable) { setError(unavailable); return; }
 		if (!selectedHostId || (!config && !cloudSelected)) {
 			setError("Choose a connected machine before starting this task.");
 			return;
@@ -1158,7 +1151,7 @@ function SpawnPage() {
 				// request a retry is matched by, so a retried draft sends the same text.
 				prompt: prompt.trim() ? (ultracodeToSend ? withUltracode(prompt.trim()) : prompt.trim()) : undefined,
 				harness: harness || undefined,
-				model: modelOverride(displayedModel, modelTouched, defaultRowModel, currentModels),
+				model: modelOverride(displayedModel, modelTouched, defaultRowModel),
 				// Only a level picked here; otherwise the model's default applies.
 				effort: chosenEffort,
 				// Only where the task can start in it, and only when on.

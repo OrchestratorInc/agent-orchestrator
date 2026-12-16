@@ -71,7 +71,7 @@ import { ModelPickerSheet } from "./ModelPickerSheet";
 import { NativePickerList, pickerSections, type PickerOption } from "./NativePickerList";
 
 import { cloudModelCatalog } from "./cloud/spawnSource";
-import { menuModels, modelOverride, modelVariantAtEffort, variantEffortModel } from "./spawnModel";
+import { availableSpawnModel, defaultRowModelToSend, menuModels, modelOverride, modelVariantAtEffort, variantEffortModel } from "./spawnModel";
 
 let renderer: ReactTestRenderer | undefined;
 beforeEach(() => {
@@ -220,7 +220,10 @@ it("shows a locked Cloud model's reason and never sends it through saved or effo
 		renderer = undefined;
 	}
 	for (const model of catalog.models.filter((model) => model.unavailableReason)) {
-		expect(modelOverride(model.id, true, undefined, catalog.models)).toBeUndefined();
+		const available = availableSpawnModel(model.id, catalog.models);
+		const fallback = defaultRowModelToSend({ catalog, projectPin: available });
+		expect(modelOverride(available, true, fallback)).toBe("gemini-4-hydrogen-high");
+		expect(modelOverride(available, false, fallback)).toBe("gemini-4-hydrogen-high");
 		expect(modelVariantAtEffort(catalog.models, model.id, "high")).toBeUndefined();
 		expect(variantEffortModel("agy", catalog.models, model.id)).toBeUndefined();
 	}

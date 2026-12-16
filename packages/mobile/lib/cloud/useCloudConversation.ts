@@ -720,8 +720,6 @@ export function useCloudConversation(input: {
 	const send = useCallback(async (text: string, attachmentIds: readonly string[] = [], sendOptions: CloudSendOptions = {}) => {
 		const body = text.trim();
 		if (!orgId || !session || (!body && !attachmentIds.length)) return;
-		const unavailable = !sendOptions.afterSwitch && models.find((model) => model.id === (settings.model ?? cloudSessionModel(session)))?.unavailableReason;
-		if (unavailable) throw new Error(unavailable);
 		setSending(true);
 		try {
 			await client.sendMessage(orgId, sessionId, {
@@ -848,7 +846,8 @@ export function useCloudConversation(input: {
 	const sessionKey = `${orgId}/${sessionId}`;
 	const chooseSettings = useCallback(async (next: CloudTurnSettings) => {
 		if (!orgId || lockedSettings) return;
-		const unavailable = models.find((model) => model.id === next.model)?.unavailableReason;
+		const currentModel = ownSettings.model ?? (session && cloudSessionModel(session));
+		const unavailable = next.model !== currentModel && models.find((model) => model.id === next.model)?.unavailableReason;
 		if (unavailable) throw new Error(unavailable);
 		const merged = { ...ownSettings, ...next };
 		choices.current++;
@@ -858,7 +857,7 @@ export function useCloudConversation(input: {
 		// The owner's choice becomes the session's, so everyone in it runs with it;
 		// not once the session moved to another agent while it was saved.
 		if (canConfigure && settingsHarness.current === harness) setUnshared({ key: `${orgId}/${sessionId}`, settings: toSessionChatSettings(merged) });
-	}, [canConfigure, harnessNow, lockedSettings, models, orgId, ownSettings, sessionId]);
+	}, [canConfigure, harnessNow, lockedSettings, models, orgId, ownSettings, session, sessionId]);
 
 	// Shares the owner's choice until the server takes it: a refused write
 	// leaves everyone else on the old settings, so it is offered again, and the

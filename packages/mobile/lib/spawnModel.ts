@@ -39,6 +39,11 @@ export function resolveSpawnModel(input: SpawnModelDefaults): string {
 	return (input.projectWorkerModel ?? "").trim();
 }
 
+export function availableSpawnModel(value: string, models: readonly AgentModelInfo[]): string {
+	const id = value.trim();
+	return id && models.find((model) => model.id === id)?.unavailableReason ? "" : value;
+}
+
 /**
  * What to send as the model: the one New task shows, as the desktop's New task
  * sends it (TaskComposer's requestedModel).
@@ -57,9 +62,8 @@ export function resolveSpawnModel(input: SpawnModelDefaults): string {
  * Astra while a fresh thread came up on Sol, so the chat named another model than
  * New task had. Nothing is sent only when the catalog names no concrete default.
  */
-export function modelOverride(value: string, touched: boolean, catalogDefault?: string, models: readonly AgentModelInfo[] = []): string | undefined {
+export function modelOverride(value: string, touched: boolean, catalogDefault?: string): string | undefined {
 	const clean = value.trim();
-	if (models.find((model) => model.id === clean)?.unavailableReason) return undefined;
 	if (touched && clean && clean !== "__auto__") return clean;
 	if (!touched && clean && clean !== "__auto__") return undefined;
 	const fallback = catalogDefault?.trim() ?? "";

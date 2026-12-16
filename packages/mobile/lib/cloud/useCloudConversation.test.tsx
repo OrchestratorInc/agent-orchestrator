@@ -483,6 +483,28 @@ describe("a shared session's owner-set settings", () => {
 		expect(sendMessage.mock.calls[0]?.[2]).not.toHaveProperty("reasoningEffort", "default");
 	});
 
+	it("lets the server fall back for a locked session model but refuses a new locked pick", async () => {
+		const reason = "Needs Google AI Pro or Ultra";
+		const model = "gemini-4-neon-high";
+		const client = Object.assign(cloud(), {
+			getSession: async () => ({ session: { ...SESSION, harness: "agy", currentModel: model } }),
+			listChatModels: () => new Promise(() => {}),
+			listAgentModels: async () => ({
+				models: [{ id: "gemini-4-hydrogen-high", displayName: "Hydrogen", default: true }],
+				unavailableModels: [model, "gemini-4-neon-low"].map((id) => ({ id, displayName: id, default: false, description: reason })),
+			}),
+			sendMessage: vi.fn(async () => ({})),
+		});
+		await open(client);
+		await settle();
+		expect(chat.models.find((item) => item.id === model)?.unavailableReason).toBe(reason);
+		await act(async () => { await chat.send("continue"); });
+		expect(client.sendMessage).toHaveBeenCalledWith("org", "s1", { text: "continue" });
+		await act(async () => { await chat.chooseSettings({ model, approvalMode: "auto" }); });
+		expect(chat.settings.approvalMode).toBe("auto");
+		await expect(chat.chooseSettings({ model: "gemini-4-neon-low" })).rejects.toThrow(reason);
+	});
+
 	// The new agent answers a message sent with an agent switch, on the model the
 	// switch named: Claude's "opus" went to Codex before.
 	it("sends none of the old agent's picks with a message sent after an agent switch", async () => {

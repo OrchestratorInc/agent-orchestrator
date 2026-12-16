@@ -386,7 +386,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	const recheckSwitch = useCallback(async () => {
 		setRecheckingSwitch(true);
 		try { await interfaceSwitch.refresh(); } finally { setRecheckingSwitch(false); }
-	}, [client, interfaceSwitch, orgId]);
+	}, [interfaceSwitch]);
 	// Switching the session's agent from the composer's model menu ("Other
 	// agents"), as the desktop's Cloud chat does: only for its creator, to the
 	// agents Cloud can switch to that run in Chat and that this person is signed
@@ -431,10 +431,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	);
 	const startAgentSwitch = useCallback(async (pick: PendingAgentSwitch) => {
 		try {
-			const catalog = orgId ? await agentModelCatalog(client, orgId, pick.harness).catch(() => undefined) : undefined;
-			const unavailable = catalog && cloudCatalogModels(catalog).find((model) => model.id === pick.model)?.unavailableReason;
+			const model = requestedSwitchModel(pick.model);
+			const catalog = model && orgId ? await agentModelCatalog(client, orgId, pick.harness).catch(() => undefined) : undefined;
+			const unavailable = catalog && cloudCatalogModels(catalog).find((item) => item.id === model)?.unavailableReason;
 			if (unavailable) throw new Error(unavailable);
-			await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, model: requestedSwitchModel(pick.model) });
+			await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, model });
 			setSwitchedTo(pick.harness);
 		} catch (error) {
 			// Nothing was sent: the composer keeps the draft and says why.
