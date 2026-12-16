@@ -199,6 +199,7 @@ type AppSetting struct {
 	ClaudeInChrome                    string
 	ArchiveOnMerge                    bool
 	OrchestratorMode                  string
+	LimitAgentFallback                string
 	NotificationsRevamp               bool
 	OrchestratorNeedsYouNotifications bool
 	OrchestratorRoutineNotifications  bool
