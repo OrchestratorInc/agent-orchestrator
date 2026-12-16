@@ -312,7 +312,7 @@ func (s *Service) selectAccountHandoff(ctx context.Context, store accountHandoff
 			s.log.Info("agent fallback: usage-limited session stays on its agent", "session", h.sessionID, "turn", h.turnID, "error", err)
 			if deps.enabled(ctx) {
 				if err := s.armUsageLimitFallback(ctx, source); err != nil {
-					s.log.Warn("agent fallback: reset resume not armed", "session", h.sessionID, "turn", h.turnID, "error", err)
+					return s.giveUpAfter(h, err)
 				}
 			}
 		}
