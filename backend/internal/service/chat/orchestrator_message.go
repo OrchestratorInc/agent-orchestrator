@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 
@@ -41,10 +42,8 @@ func (s *Service) RecordOrchestratorMessage(ctx context.Context, id domain.Sessi
 	if err != nil {
 		return errors.Errorf("encode orchestrator message: %w", err)
 	}
-	key := msg.WakeKey
-	if key == "" {
-		key = msg.NotificationID
-	}
+	// Each message is its own row: one with no identity gets a fresh one rather than replacing another.
+	key := cmp.Or(msg.ID, msg.WakeKey, msg.NotificationID, s.newID())
 	return s.store.UpsertActivity(ctx, conversation.ID, providerTurnID, domain.ConversationActivity{
 		ID:             s.newID(),
 		Kind:           domain.ActivityKindSystem,

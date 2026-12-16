@@ -203,6 +203,8 @@ const (
 
 // OrchestratorMessage is a V2 orchestrator's message to the user, shown in its chat and as a notification.
 type OrchestratorMessage struct {
+	// ID names the message in its chat, such as a digest batch; empty uses WakeKey or NotificationID.
+	ID             string                  `json:"id,omitempty"`
 	Kind           OrchestratorMessageKind `json:"kind"`
 	Text           string                  `json:"text"`
 	Detail         string                  `json:"detail,omitempty"`

@@ -608,7 +608,7 @@ func (o *Outcomes) deliverDigest(ctx context.Context, projectID domain.ProjectID
 	}
 	if n > 0 && o.d.Record != nil {
 		if err := o.d.Record(ctx, orchestrator.ID, domain.OrchestratorMessage{
-			Kind: domain.OrchestratorMessageDigest, Text: "While you were away", Items: lines,
+			ID: deliveredIn, Kind: domain.OrchestratorMessageDigest, Text: "While you were away", Items: lines,
 		}); err != nil {
 			o.d.Logger.Warn("orchestrator digest: show in chat", "projectID", projectID, "error", err)
 		}
