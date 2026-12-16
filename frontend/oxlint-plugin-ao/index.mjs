@@ -1,0 +1,24 @@
+// Orchestrator's design rules for the renderer, run by Oxlint beside @shadcn/lint
+// (see frontend/.oxlintrc.json and DESIGN.md "Hard rules, checked by CI").
+// Every rule is an error or off; a legacy file is listed in .oxlintrc.json
+// until its follow-up fixes it.
+import motionTokens from "./rules/motion-tokens.mjs";
+import noDecorativeGradient from "./rules/no-decorative-gradient.mjs";
+import noHoverMotion from "./rules/no-hover-motion.mjs";
+import noRawButton from "./rules/no-raw-button.mjs";
+import noUnscopedHas from "./rules/no-unscoped-has.mjs";
+import noUppercaseLabels from "./rules/no-uppercase-labels.mjs";
+import requireSuppressionReason from "./rules/require-suppression-reason.mjs";
+
+export default {
+	meta: { name: "ao" },
+	rules: {
+		"motion-tokens": motionTokens,
+		"no-decorative-gradient": noDecorativeGradient,
+		"no-hover-motion": noHoverMotion,
+		"no-raw-button": noRawButton,
+		"no-unscoped-has": noUnscopedHas,
+		"no-uppercase-labels": noUppercaseLabels,
+		"require-suppression-reason": requireSuppressionReason,
+	},
+};

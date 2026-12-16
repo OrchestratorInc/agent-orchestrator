@@ -56,13 +56,8 @@ export function approvalCopy(harness: string | undefined): Record<ApprovalMode, 
 }
 
 /**
- * The modes an agent is offered. "Use agent permissions" hands the decision
- * back to the agent rather than choosing one, so the phone lists it last,
- * after the modes that choose; it stays, because a chat that never set a mode
- * runs in it and must show it as the one in force, and be able to go back to
- * it. Where the same mode has a name of its own (Codex's Full access,
- * Antigravity's Ask for approval) it is a real choice and keeps desktop's
- * place, first.
+ * The modes an agent is offered, in desktop's order (TurnSettingsBar's
+ * APPROVAL_ORDER): "Use agent permissions" first, then the modes that choose.
  *
  * A mode the chat already runs in stays listed even where the agent is not
  * offered it (an Antigravity chat saved with bypass-permissions), last, so it
@@ -84,9 +79,8 @@ export function approvalChoiceCopy(harness: string | undefined, mode: ApprovalMo
 }
 
 function offeredApprovals(harness: string | undefined): ApprovalMode[] {
-	if (harness === "codex") return APPROVAL_ORDER;
 	if (harness === "agy") return APPROVAL_ORDER.filter((mode) => mode !== "bypass-permissions");
-	return [...APPROVAL_ORDER.filter((mode) => mode !== "default"), "default"];
+	return APPROVAL_ORDER;
 }
 
 /**

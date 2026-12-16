@@ -17,7 +17,7 @@ func (f usageLimitAccountReaderFunc) SessionLimits(ctx context.Context, id domai
 }
 
 func TestUsageLimitAccountDeadlineRefreshAcrossProviders(t *testing.T) {
-	for _, provider := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
+	for _, provider := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessAgy} {
 		t.Run(string(provider), func(t *testing.T) {
 			h := newHarnessForHarness(t, provider)
 			ctx := context.Background()
@@ -201,5 +201,37 @@ func TestUsageLimitAccountResetResumesBeforeDeadline(t *testing.T) {
 	stored, err = h.st.TurnByID(ctx, source.ID)
 	if err != nil || stored.UsageLimit == nil || stored.UsageLimit.AutoResume {
 		t.Fatalf("consent was not consumed: %+v, %v", stored.UsageLimit, err)
+	}
+}
+
+func TestUsageLimitEarlyResetStaysConservativeForClaudeDefaultAlias(t *testing.T) {
+	h := newHarnessForHarness(t, domain.HarnessClaudeCode)
+	ctx := context.Background()
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{Model: "default"}); err != nil {
+		t.Fatal(err)
+	}
+	reset := h.now().Add(2 * time.Hour)
+	source := failUsageLimitedTurnAt(t, h, "Usage limit reached", reset)
+	h.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+		return "bound-account", domain.AgentAccountLimits{
+			FetchedAt: h.now(),
+			Windows: []domain.AgentAccountLimitWindow{
+				{ID: "five_hour", UsedPercent: 20},
+				{ID: "seven_day_opus", Scope: "opus", UsedPercent: 100},
+			},
+		}, nil
+	}))
+	if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.conv.sentMessages()) != 1 {
+		t.Fatalf("sent = %d, want 1 (must not resume early while opus meter is full)", len(h.conv.sentMessages()))
+	}
+	stored, err := h.st.TurnByID(ctx, source.ID)
+	if err != nil || stored.UsageLimit == nil || !stored.UsageLimit.AutoResume || !stored.UsageLimit.ResetsAt.Equal(reset) {
+		t.Fatalf("stored usageLimit = %+v, want unchanged deadline %s", stored.UsageLimit, reset)
 	}
 }

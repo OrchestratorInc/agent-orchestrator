@@ -141,6 +141,7 @@ type projectConfigLoader interface {
 
 type sessionTerminator interface {
 	Kill(ctx context.Context, id domain.SessionID) (bool, error)
+	HoldsArchive(ctx context.Context, id domain.SessionID) bool
 }
 
 // reviewThreadReader re-reads an observed PR's review threads from its
@@ -256,12 +257,15 @@ type Manager struct {
 	guard         *sessionguard.Guard
 	notifications notificationSink
 	agentEvents   ports.AgentEvents
+	turnRecorder  TurnRecorder
 	// completionTerminator is late-bound because Session Manager itself depends
 	// on this lifecycle reducer. It is required before the SCM observer starts.
 	completionTerminator sessionTerminator
 	deferredWG           sync.WaitGroup
 	deferredRetryDelay   time.Duration
 	teardownAdmitted     map[domain.SessionID]bool
+	// archiveOnMerge reads the Archive on merge setting at each merge; nil is on.
+	archiveOnMerge func(context.Context) bool
 	// reviewThreads is late-bound because the SCM observer itself depends on
 	// this lifecycle reducer. Nil relays review feedback from the stored threads.
 	reviewThreads reviewThreadReader
@@ -277,6 +281,9 @@ type Manager struct {
 	// dataDir backs ReconcileSessionOutputType's artifact-dir fallback for
 	// sessions rows created before session_output_type/artifact_dir existed.
 	dataDir string
+
+	// batch is the PR feedback each session still owes its agent (batch.go).
+	batch batchState
 
 	mu        sync.Mutex
 	window    time.Duration
@@ -356,6 +363,14 @@ func (m *Manager) SetCompletionTerminator(terminator sessionTerminator) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.completionTerminator = terminator
+}
+
+// SetArchiveOnMergeEnabled wires the Archive on merge setting. When it reads
+// off, a merge leaves the session open.
+func (m *Manager) SetArchiveOnMergeEnabled(enabled func(context.Context) bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.archiveOnMerge = enabled
 }
 
 // SetReviewThreadReader wires the provider read that re-checks review threads
@@ -510,7 +525,7 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 			next := cur
 			next.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: timeOr(f.ObservedAt, now)}
 			delete(m.flights, id)
-			exitedWithMergePolicy = cur.TerminateOnPRMerge && m.completionTerminator != nil
+			exitedWithMergePolicy = canAutoArchiveOnPRMerge(cur) && m.completionTerminator != nil
 			return next, true
 		}
 		// AO destroyed this launch's terminal on purpose and kept the session
@@ -605,6 +620,9 @@ func nonInteractiveNativeEntrypoint(entrypoint string) bool {
 // native agent session id carried alongside it. Metadata-only hooks leave the
 // existing activity and first-signal facts untouched.
 func (m *Manager) ApplyActivitySignal(ctx context.Context, id domain.SessionID, s ports.ActivitySignal) error {
+	// Any state change may free the agent for PR feedback it is owed: a
+	// submitted prompt clears a terminal draft, a resumed agent takes what waited.
+	defer m.KickFeedback(id)
 	// Subagent answers, including prompt suggestions, are not root-conversation
 	// facts. Their usage is collected independently from lifecycle metadata.
 	s.SubagentID = strings.TrimSpace(s.SubagentID)
@@ -666,7 +684,6 @@ func (m *Manager) ApplyActivitySignal(ctx context.Context, id domain.SessionID, 
 	if !s.Valid && s.SubagentID == "" && s.AgentSessionID == "" && s.LatestUserPrompt == "" && s.LatestAssistantUpdate == "" && s.TranscriptPath == "" {
 		return nil
 	}
-	var intent *ports.NotificationIntent
 	m.mu.Lock()
 	for {
 		pending, ok := m.pendingLaunches[id]
@@ -686,6 +703,7 @@ func (m *Manager) ApplyActivitySignal(ctx context.Context, id domain.SessionID, 
 	terminalTurnRecorded := false
 	originalSignal := s
 retryProjection:
+	var intent *ports.NotificationIntent
 	s = originalSignal
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
@@ -1154,6 +1172,12 @@ retryProjection:
 		s.LaunchID != "" && s.LaunchID == rec.Metadata.RuntimeLaunchID &&
 		s.AgentSessionID != "" && s.AgentSessionID == rec.Metadata.AgentSessionID &&
 		act.LastActivityAt.After(rec.Activity.LastActivityAt)
+	if rec.Activity.State.NeedsInput() && s.State.NeedsInput() && s.ChatRequestID != "" && (rec.OwnerID != "" || rec.Kind == domain.KindSubagent) {
+		intent = &ports.NotificationIntent{
+			Type: domain.NotificationNeedsInput, SessionID: id, ProjectID: rec.ProjectID,
+			SessionDisplayName: rec.DisplayName, CreatedAt: act.LastActivityAt, ChatRequestID: s.ChatRequestID, BotOnly: true,
+		}
+	}
 	if sameState && !rec.FirstSignalAt.IsZero() && !completedIdleTurn {
 		if metadataChanged || s.Event == "user-prompt-submit" {
 			if !preserveUpdatedAt || rec.UpdatedAt.IsZero() {
@@ -1171,13 +1195,12 @@ retryProjection:
 				m.mu.Unlock()
 				return nil
 			}
-			m.mu.Unlock()
-			if nativeSessionChanged {
-				reactivateSessionUsage(ctx, id, rec.Metadata.RuntimeLaunchID, usageReactivator)
-			}
-			return nil
 		}
 		m.mu.Unlock()
+		if nativeSessionChanged {
+			reactivateSessionUsage(ctx, id, rec.Metadata.RuntimeLaunchID, usageReactivator)
+		}
+		m.emitNotification(ctx, intent)
 		return nil
 	}
 	next := rec
@@ -1213,6 +1236,7 @@ retryProjection:
 	if !rec.Activity.State.NeedsInput() && next.Activity.State.NeedsInput() && !next.IsTerminated {
 		intent = &ports.NotificationIntent{
 			Type:               domain.NotificationNeedsInput,
+			ChatRequestID:      s.ChatRequestID,
 			SessionID:          next.ID,
 			ProjectID:          next.ProjectID,
 			CreatedAt:          next.Activity.LastActivityAt,
@@ -1227,7 +1251,14 @@ retryProjection:
 		next.Activity.State == domain.ActivityExited && m.agentEvents != nil && !m.sessionMutationInProgress(id)
 	quiescedWithMergePolicy := prevState != domain.ActivityIdle && prevState != domain.ActivityExited &&
 		(next.Activity.State == domain.ActivityIdle || next.Activity.State == domain.ActivityExited) &&
-		!next.IsTerminated && next.TerminateOnPRMerge && m.completionTerminator != nil
+		!next.IsTerminated && canAutoArchiveOnPRMerge(next) && m.completionTerminator != nil
+	// Recorded under the lock, so turn starts and ends land in activity-commit order.
+	if m.turnRecorder != nil && prevState != domain.ActivityActive && !prevState.NeedsInput() && next.Activity.State == domain.ActivityActive {
+		m.turnRecorder.TurnStarted(next, now)
+	}
+	if m.turnRecorder != nil && prevState != domain.ActivityIdle && next.Activity.State == domain.ActivityIdle {
+		m.turnRecorder.TurnEnded(next, now)
+	}
 	m.mu.Unlock()
 	if nativeSessionChanged {
 		reactivateSessionUsage(ctx, id, next.Metadata.RuntimeLaunchID, usageReactivator)
@@ -1271,45 +1302,102 @@ func (m *Manager) scheduleDeferredMerge(ctx context.Context, id domain.SessionID
 	go m.terminateDeferredMerge(context.WithoutCancel(ctx), id)
 }
 
-func (m *Manager) admitDeferredMergeTeardown(ctx context.Context, id domain.SessionID) (admitted, retry bool) {
+func (m *Manager) admitDeferredMergeTeardown(ctx context.Context, id domain.SessionID) (admitted, retry bool, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.teardownAdmitted[id] {
-		return false, false
-	}
-	rec, ok, err := m.store.GetSession(ctx, id)
-	if err != nil {
-		return false, true
-	}
-	if !ok || rec.IsTerminated || !rec.TerminateOnPRMerge {
-		return false, false
-	}
-	if rec.Activity.State != domain.ActivityIdle && rec.Activity.State != domain.ActivityExited {
-		return false, false
-	}
-	if m.sessionMutationInProgress(id) {
-		return false, true
-	}
-	done, err := m.sessionComplete(ctx, id)
-	if err != nil {
-		return false, true
-	}
-	if !done {
-		return false, false
+	if ready, retry, err := m.mergeTeardownReady(ctx, id); !ready {
+		return false, retry, err
 	}
 	if m.teardownAdmitted == nil {
 		m.teardownAdmitted = map[domain.SessionID]bool{}
 	}
 	m.teardownAdmitted[id] = true
-	return true, false
+	return true, false, nil
+}
+
+// mergeTeardownReady decides from stored facts alone; the caller holds m.mu.
+func (m *Manager) mergeTeardownReady(ctx context.Context, id domain.SessionID) (ready, retry bool, err error) {
+	if m.teardownAdmitted[id] {
+		return false, false, nil
+	}
+	rec, ok, err := m.store.GetSession(ctx, id)
+	if err != nil {
+		return false, true, err
+	}
+	if !ok || rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) {
+		return false, false, nil
+	}
+	// Some agents report a finished turn as waiting_input; an unanswered prompt tells the two apart.
+	midTurn := rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked ||
+		(rec.Activity.State == domain.ActivityWaitingInput &&
+			rec.Metadata.ConversationCheckpointState == domain.ConversationCheckpointPrompt && !rec.Metadata.ConversationCheckpointUnsettled)
+	if rec.IsPinned || midTurn {
+		return false, false, nil
+	}
+	// The setting is read here, not again before Kill: admission drops active
+	// signals until teardown ends, so an admitted teardown must not be skipped.
+	if m.archiveOnMerge != nil && !m.archiveOnMerge(ctx) {
+		return false, false, nil
+	}
+	if m.sessionMutationInProgress(id) {
+		return false, true, nil
+	}
+	done, err := m.sessionComplete(ctx, id)
+	if err != nil || !done {
+		return false, err != nil, err
+	}
+	used, err := m.usedSinceMerge(ctx, rec)
+	return err == nil && !used, err != nil, err
+}
+
+func (m *Manager) usedSinceMerge(ctx context.Context, rec domain.SessionRecord) (bool, error) {
+	used := rec.Metadata.LatestUserPromptAt
+	if rec.Metadata.EngagedAt.After(used) {
+		used = rec.Metadata.EngagedAt
+	}
+	if used.IsZero() {
+		return false, nil
+	}
+	prs, err := m.store.ListPRsBySession(ctx, rec.ID)
+	if err != nil {
+		return false, err
+	}
+	for _, pr := range prs {
+		if pr.Merged && (pr.StateChangedAt.IsZero() || !used.After(pr.StateChangedAt)) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func (m *Manager) archiveMerged(ctx context.Context, id domain.SessionID) (retry bool, err error) {
+	m.mu.Lock()
+	terminator := m.completionTerminator
+	ready, retry, err := m.mergeTeardownReady(ctx, id)
+	m.mu.Unlock()
+	if !ready {
+		return retry, err
+	}
+	if terminator != nil && terminator.HoldsArchive(ctx, id) {
+		return true, nil
+	}
+	if admitted, retry, err := m.admitDeferredMergeTeardown(ctx, id); !admitted {
+		return retry, err
+	}
+	defer func() {
+		m.mu.Lock()
+		delete(m.teardownAdmitted, id)
+		m.mu.Unlock()
+	}()
+	return false, m.terminateCompletedSession(ctx, id)
 }
 
 func (m *Manager) terminateDeferredMerge(ctx context.Context, id domain.SessionID) {
 	defer m.deferredWG.Done()
 	checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	admitted, retry := m.admitDeferredMergeTeardown(checkCtx, id)
-	if !admitted && retry {
+	retry, err := m.archiveMerged(checkCtx, id)
+	if retry {
 		delay := m.deferredRetryDelay
 		if delay <= 0 {
 			delay = time.Second
@@ -1321,17 +1409,9 @@ func (m *Manager) terminateDeferredMerge(ctx context.Context, id domain.SessionI
 			return
 		case <-timer.C:
 		}
-		admitted, _ = m.admitDeferredMergeTeardown(checkCtx, id)
+		_, err = m.archiveMerged(checkCtx, id)
 	}
-	if !admitted {
-		return
-	}
-	defer func() {
-		m.mu.Lock()
-		delete(m.teardownAdmitted, id)
-		m.mu.Unlock()
-	}()
-	if err := m.terminateCompletedSession(checkCtx, id); err != nil {
+	if err != nil {
 		slog.Default().Warn("lifecycle: deferred merge teardown failed", "session", id, "err", err)
 	}
 }
@@ -1866,6 +1946,7 @@ func (m *Manager) markSpawned(
 				strings.TrimSpace(rec.Metadata.RuntimeLaunchID) != "")
 		if rec.IsTerminated {
 			rec.CleanupGeneration++
+			delete(m.teardownAdmitted, id)
 		}
 		rec.IsTerminated = false
 		rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}

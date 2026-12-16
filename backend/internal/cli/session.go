@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -88,6 +89,7 @@ type sessionDTO struct {
 	CreatedAt     time.Time            `json:"createdAt"`
 	UpdatedAt     time.Time            `json:"updatedAt"`
 	Status        string               `json:"status"`
+	DisplayStatus string               `json:"displayStatus,omitempty"`
 	Branch        string               `json:"branch,omitempty"`
 	BranchState   *branchStateDTO      `json:"branchState,omitempty"`
 	PRs           []sessionPRDTO       `json:"prs"`
@@ -111,12 +113,14 @@ type sessionDTO struct {
 }
 
 type sessionArtifactDTO struct {
-	Path      string    `json:"path"`
-	Name      string    `json:"name,omitempty"`
-	Kind      string    `json:"kind,omitempty"`
-	Size      int64     `json:"size,omitempty"`
-	UpdatedAt time.Time `json:"updatedAt,omitzero"`
-	ShareURL  string    `json:"shareUrl,omitempty"`
+	ID         string    `json:"id,omitempty"`
+	Path       string    `json:"path"`
+	Name       string    `json:"name,omitempty"`
+	Kind       string    `json:"kind,omitempty"`
+	Size       int64     `json:"size,omitempty"`
+	UpdatedAt  time.Time `json:"updatedAt,omitzero"`
+	ShareURL   string    `json:"shareUrl,omitempty"`
+	Registered bool      `json:"registered,omitempty"`
 }
 
 type branchStateDTO struct {
@@ -305,8 +309,10 @@ func newSessionCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newSessionClaimPRCommand(ctx))
 	cmd.AddCommand(newSessionHistoryCommand(ctx))
 	cmd.AddCommand(newSessionForkCommand(ctx))
+	cmd.AddCommand(newSessionMoveCommand(ctx))
 	cmd.AddCommand(newSessionSwitchCommand(ctx))
 	cmd.AddCommand(newSessionWaitCommand(ctx))
+	cmd.AddCommand(newSessionAnswerCommand(ctx))
 	return cmd
 }
 
@@ -660,10 +666,11 @@ func resolveSessionClaimPRArgs(args []string) (sessionID, ref string, err error)
 	return sessionID, args[0], err
 }
 
-func addSessionProjectFlag(flags interface {
-	StringVarP(*string, string, string, string, string)
-}, target *string, usage string) {
-	flags.StringVarP(target, "project", "p", "", usage)
+// addSessionProjectFlag adds --project (-p); --orchestrator is its Orchestrator
+// V2 alias.
+func addSessionProjectFlag(flags *pflag.FlagSet, target *string, usage string) {
+	flags.StringVarP(target, "project", "p", "", usage+" (alias: --orchestrator)")
+	aliasOrchestratorFlag(flags)
 }
 
 func oneSessionIDArg(cmd *cobra.Command, args []string) error {
@@ -1662,7 +1669,7 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 	for _, artifact := range sess.ArtifactFiles {
 		line := "  " + artifact.Path
 		if artifact.ShareURL != "" {
-			line += " (public link: " + artifact.ShareURL + ")"
+			line += " (share link: " + artifact.ShareURL + ")"
 		}
 		if _, err := fmt.Fprintln(out, line); err != nil {
 			return err
@@ -1696,8 +1703,8 @@ func formatBranchState(sess sessionDTO) string {
 }
 
 func sessionRole(sess sessionDTO) string {
-	if sess.Kind == "orchestrator" {
-		return "orchestrator"
+	if sess.Kind == "orchestrator" || sess.Kind == "subagent" {
+		return sess.Kind
 	}
 	return "worker"
 }
