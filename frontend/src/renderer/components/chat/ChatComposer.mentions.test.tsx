@@ -376,6 +376,17 @@ describe("picking a suggestion with the caret inside a word", () => {
 		expect(onSend.mock.calls[0]![0]).toBe(sent);
 	});
 
+	it("keeps the next word when only a separator in the file name makes it match", async () => {
+		const { field, onSend } = renderComposer({ filePaths: ["src/car-the.ts"] });
+		await typeInLexicalEditor(field, "fix @carthe bug");
+		await placeLexicalCaret(field, 8);
+		await screen.findByRole("listbox");
+		await userEvent.keyboard("{Enter}");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(onSend).toHaveBeenCalled());
+		expect(onSend.mock.calls[0]![0]).toBe("fix src/car-the.ts the bug");
+	});
+
 	it("does not complete an exact skill name on its own while the word goes on past the caret", async () => {
 		const { field } = renderComposer({ skills: [REVIEW] });
 		await typeInLexicalEditor(field, "/reviewer");
