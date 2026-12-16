@@ -220,6 +220,29 @@ describe("AgentModelPicker", () => {
 		expect(screen.getByText("Thinking")).toBeInTheDocument();
 	});
 
+	it("shows a folded model saved with its effort apart at that effort", async () => {
+		const user = userEvent.setup();
+		open(undefined, false, "agy", {
+			models: [{ id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: ["low", "high"], defaultEffort: "high" }],
+			modelId: "gemini-4-neon", modelLabel: "Gemini 4 Neon", efforts: [], effort: "low",
+		});
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		expect(screen.getByRole("menuitem", { name: /Effort.*Low/ })).toBeInTheDocument();
+	});
+
+	it("shows a folded Cursor thinking model at its saved effort, not its family's default", async () => {
+		const user = userEvent.setup();
+		open(undefined, false, "cursor", {
+			models: [
+				{ id: "claude-4.6-opus", label: "Claude Opus 4.6", efforts: ["high", "max"], defaultEffort: "high" },
+				{ id: "claude-4.6-opus-thinking", label: "Claude Opus 4.6 Thinking", efforts: ["high", "max"], defaultEffort: "high" },
+			],
+			modelId: "claude-4.6-opus-thinking", modelLabel: "Claude Opus 4.6 Thinking", efforts: [], effort: "max",
+		});
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		expect(screen.getByRole("menuitem", { name: /Effort.*Max/ })).toBeInTheDocument();
+	});
+
 	it("keeps the settings in place while the agent answers a change", async () => {
 		const user = userEvent.setup();
 		open(undefined, false, "cursor", { thinking: true, onToggleThinking: vi.fn() }, true);

@@ -9596,6 +9596,46 @@ func TestSpawn_TUICodexEffortIsResolvedAndPersisted(t *testing.T) {
 	}
 }
 
+// TestSpawn_TUIFoldedModelWithoutEffortLaunchesItsVariant asserts an agy or
+// Cursor terminal given a folded model and no effort launches the model's
+// default per-effort id, not the bare id the CLI does not list.
+func TestSpawn_TUIFoldedModelWithoutEffortLaunchesItsVariant(t *testing.T) {
+	for _, tc := range []struct {
+		harness     domain.AgentHarness
+		model, want string
+		models      []ports.AgentModelInfo
+	}{
+		{domain.HarnessAgy, "gemini-4-neon", "gemini-4-neon-high", []ports.AgentModelInfo{
+			{ID: "gemini-4-neon-high", Label: "Gemini 4 Neon (High)", IsDefault: true},
+			{ID: "gemini-4-neon-low", Label: "Gemini 4 Neon (Low)"},
+		}},
+		{domain.HarnessCursor, "gpt-5.5", "gpt-5.5-medium", []ports.AgentModelInfo{
+			{ID: "gpt-5.5-low", Label: "GPT-5.5 Low"},
+			{ID: "gpt-5.5-medium", Label: "GPT-5.5", IsDefault: true},
+			{ID: "gpt-5.5-high", Label: "GPT-5.5 High"},
+		}},
+	} {
+		m, st, _, _ := newManager()
+		agent := &recordingAgent{}
+		m.agents = singleAgent{agent: agent}
+		m.SetModelCatalog(tuningCatalog{catalog: ports.CollapseModelEffortVariants(ports.AgentModelCatalog{SelectionMode: ports.ModelSelectionCatalog, Models: tc.models})})
+		rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
+			ProjectID: "mer", Kind: domain.KindWorker, Harness: tc.harness,
+			RequestedMode: domain.SessionModeTUI, Prompt: "do the work",
+			AgentConfig: ports.AgentConfig{Model: tc.model},
+		})
+		if err != nil {
+			t.Fatalf("%s spawn: %v", tc.harness, err)
+		}
+		if agent.lastConfig.Model != tc.want {
+			t.Fatalf("%s launch model = %q, want %q", tc.harness, agent.lastConfig.Model, tc.want)
+		}
+		if got := st.sessions[rec.ID].Metadata.Model; got != tc.want {
+			t.Fatalf("%s saved model = %q, want %q", tc.harness, got, tc.want)
+		}
+	}
+}
+
 // TestSpawn_TUIInheritedEffortIsValidated asserts a Pi, Prime Agent, OMP, or Open Interpreter TUI
 // spawn validates an effort inherited from role settings: a level the model
 // advertises reaches the adapter, and a stale one is cleared before --thinking.

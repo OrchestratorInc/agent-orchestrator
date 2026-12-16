@@ -290,6 +290,10 @@ func TestSessionOptionsSplitAModelIDIntoCursorSettings(t *testing.T) {
 			[]acpdriver.SessionOption{opt("model", "grok-4.7")}},
 		{"a chosen effort wins", ports.ChatTurnSettings{Model: "gpt-5.5[reasoning=medium]", Effort: "high"},
 			append([]acpdriver.SessionOption{opt("model", "gpt-5.5")}, effort("high", "high")...)},
+		{"a folded model with its effort", ports.ChatTurnSettings{Model: "claude-4.6-opus-thinking", Effort: "max"},
+			append([]acpdriver.SessionOption{opt("model", "claude-opus-4-6"), opt("thinking", "true"), fast("false", true)}, effort("max", "max")...)},
+		{"a folded model at extra high", ports.ChatTurnSettings{Model: "gpt-5.5", Effort: "xhigh"},
+			append([]acpdriver.SessionOption{opt("model", "gpt-5.5")}, effort("xhigh", "extra-high")...)},
 		{"a model whose name ends in a number", ports.ChatTurnSettings{Model: "gpt-5-mini"},
 			[]acpdriver.SessionOption{opt("model", "gpt-5-mini")}},
 	}

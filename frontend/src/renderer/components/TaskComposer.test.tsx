@@ -5304,6 +5304,35 @@ describe("Chat launch starting settings", () => {
 		expect(delegate?.body).toMatchObject({ agent: harness, model: "gemini-4-neon-high" });
 		expect(delegate?.body).not.toHaveProperty("effort");
 	});
+
+	it("shows and launches a folded AGY model at the effort picked in the settings bar", async () => {
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["agy"], agent: "agy" } };
+			if (path.includes("/models")) {
+				return { data: { agent: "agy", selectionMode: "catalog", allowCustom: false, models: [
+					{ id: "gemini-4-neon", label: "Gemini 4 Neon", isDefault: true, efforts: ["low", "medium", "high"], defaultEffort: "high" },
+					{ id: "gemini-9-pro", label: "Gemini 9 Pro", efforts: ["low", "high"], defaultEffort: "high" },
+				] } };
+			}
+			return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "agy" } } } } };
+		});
+		h.post.mockResolvedValue({ data: { session: { id: "s-1" }, workerId: "proj-1-1" } });
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() { task = useTaskLaunch({ projectId: "proj-1" }); return null; }
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.turnSettings).toMatchObject({ model: "gemini-4-neon", reasoningEffort: "high" }));
+		act(() => task.chooseTurnSettings({ ...task.turnSettings, reasoningEffort: "low" }));
+		expect(task.turnSettings).toMatchObject({ model: "gemini-4-neon", reasoningEffort: "low" });
+		await act(async () => { await task.launch("run at low"); });
+		const delegate = h.post.mock.calls.filter(([route]) => route === "/api/v1/orchestrators/delegate").at(-1)?.[1];
+		expect(delegate?.body).toMatchObject({ agent: "agy", model: "gemini-4-neon-low" });
+		expect(delegate?.body).not.toHaveProperty("effort");
+		// A model and effort changed in one update keep both.
+		act(() => task.chooseTurnSettings({ ...task.turnSettings, model: "gemini-9-pro", reasoningEffort: "low" }));
+		expect(task.turnSettings).toMatchObject({ model: "gemini-9-pro", reasoningEffort: "low" });
+		act(() => task.chooseTurnSettings({ ...task.turnSettings, model: "gemini-4-neon", reasoningEffort: "medium" }));
+		expect(task.turnSettings).toMatchObject({ model: "gemini-4-neon", reasoningEffort: "medium" });
+	});
 });
 
 describe("Chat launch permission discovery recovery", () => {
