@@ -26,9 +26,10 @@ import (
 // running again.
 const resumeAfterQuitMessage = "Orchestrator restarted while you were working, which stopped your last turn before it finished. Pick up where you left off."
 
-// resumeAfterQuitFor bounds how long after the quit a session is still
-// resumed: an agent that has not come back by then, or a marker a crash left
-// behind, is left for a person rather than retried forever.
+// resumeAfterQuitFor bounds how long a launch keeps trying a session's resume
+// or start: an agent that has not come back by then is left for a person
+// rather than retried forever. It counts from the later of the quit and this
+// launch, so a quit in the evening is still resumed the next morning.
 const resumeAfterQuitFor = time.Hour
 
 func (m *Manager) resumeAfterQuitDir() string {
@@ -66,8 +67,8 @@ func (m *Manager) noteResumeAfterQuit(id domain.SessionID) error {
 }
 
 // noteResumedAfterQuit records in the marker when the sweep started the agent.
-// The marker keeps its time, so resumeAfterQuitFor still counts from the quit:
-// an agent that keeps exiting is not resumed for ever.
+// The marker keeps its time, so markerExpired still counts from the quit or
+// this launch: an agent that keeps exiting is not resumed for ever.
 func (m *Manager) noteResumedAfterQuit(id domain.SessionID) error {
 	path := m.resumeAfterQuitPath(id)
 	if path == "" {
@@ -122,8 +123,24 @@ func (m *Manager) clearResumeAfterQuit(id domain.SessionID) {
 
 // interruptedFor bounds how long after its last activity a session that was
 // mid-turn when the daemon last stopped, by a quit or a crash, is still
-// resumed at the next start.
+// resumed at the next start; a marker older than that is dropped too.
 const interruptedFor = 24 * time.Hour
+
+// markerExpired reports a resume or start marker written at written that the
+// sweep gives up on: one over interruptedFor old, or one tried for
+// resumeAfterQuitFor since the later of its writing and this launch. A marker
+// keeps the quit's time, so relaunching again and again does not keep it alive.
+func (m *Manager) markerExpired(written time.Time) bool {
+	now := m.clock()
+	if now.Sub(written) > interruptedFor {
+		return true
+	}
+	since := written
+	if at := m.launchedAt.Load(); at != 0 && time.Unix(0, at).After(since) {
+		since = time.Unix(0, at)
+	}
+	return now.Sub(since) > resumeAfterQuitFor
+}
 
 // startAfterRestartDir holds a marker for each orchestrator that was running,
 // idle or working, when the daemon last stopped: coordination resumes on its
@@ -180,6 +197,7 @@ func (m *Manager) NoteInterruptedWork(ctx context.Context) error {
 		return errors.Errorf("note interrupted work: %w", err)
 	}
 	now := m.clock()
+	m.launchedAt.Store(now.UnixNano())
 	var errs []error
 	for _, rec := range recs {
 		if rec.IsTerminated || rec.IsTaskPreparation {
@@ -205,7 +223,7 @@ func (m *Manager) NoteInterruptedWork(ctx context.Context) error {
 // mid-turn: an exited agent is started again, and an agent that is back and
 // idle is asked to continue, once. A session someone already got going, or
 // that is waiting on a person, is left to them. A session that cannot be
-// resumed yet keeps its marker for the next sweep, up to resumeAfterQuitFor.
+// resumed yet keeps its marker for the next sweep, until markerExpired.
 func (m *Manager) ResumeAfterQuit(ctx context.Context) error {
 	dir := m.resumeAfterQuitDir()
 	if dir == "" {
@@ -223,8 +241,8 @@ func (m *Manager) ResumeAfterQuit(ctx context.Context) error {
 		if entry.IsDir() || m.resumeAfterQuitPath(id) == "" {
 			continue
 		}
-		if info, err := entry.Info(); err == nil && m.clock().Sub(info.ModTime()) > resumeAfterQuitFor {
-			m.logResume("skipped: not resuming a session stopped over an hour ago", "sessionID", id)
+		if info, err := entry.Info(); err == nil && m.markerExpired(info.ModTime()) {
+			m.logResume("skipped: session not resumed within an hour of this launch, or stopped over a day ago", "sessionID", id, "stoppedAt", info.ModTime())
 			m.clearResumeAfterQuit(id)
 			continue
 		}
@@ -295,7 +313,7 @@ func (m *Manager) resumeAfterQuitSession(ctx context.Context, id domain.SessionI
 // It is not asked anything: it was not mid-turn, or the interrupted-turn
 // marker resumes and asks it. One a person stopped since, one asleep, one
 // moving to AO Cloud, and one a usage limit holds are left alone. One that
-// cannot start yet is tried again on later sweeps, up to resumeAfterQuitFor.
+// cannot start yet is tried again on later sweeps, until markerExpired.
 func (m *Manager) startOrchestratorsAfterRestart(ctx context.Context) error {
 	dir := m.startAfterRestartDir()
 	if dir == "" {
@@ -314,8 +332,8 @@ func (m *Manager) startOrchestratorsAfterRestart(ctx context.Context) error {
 		if entry.IsDir() || m.startAfterRestartPath(id) == "" {
 			continue
 		}
-		if info, err := entry.Info(); err == nil && m.clock().Sub(info.ModTime()) > resumeAfterQuitFor {
-			m.logResume("skipped: orchestrator did not start within an hour of the restart", "sessionID", id)
+		if info, err := entry.Info(); err == nil && m.markerExpired(info.ModTime()) {
+			m.logResume("skipped: orchestrator not started within an hour of this launch, or stopped over a day ago", "sessionID", id, "stoppedAt", info.ModTime())
 			m.clearStartAfterRestart(id)
 			continue
 		}

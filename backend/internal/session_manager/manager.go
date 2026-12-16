@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -505,6 +506,7 @@ type Manager struct {
 	dataDir                     string
 	runFilePath                 string
 	clock                       func() time.Time
+	launchedAt                  atomic.Int64 // when this run began (NoteInterruptedWork), Unix ns
 	reconcileWorkers            int
 	defaultBranchRefreshTimeout time.Duration
 	defaultBranchFetchMu        sync.Mutex

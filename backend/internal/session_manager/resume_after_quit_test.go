@@ -201,6 +201,60 @@ func TestResumeAfterQuitKeepsTheQuitTime(t *testing.T) {
 	}
 }
 
+// A desktop quit marks what it stopped, and the app may stay closed overnight:
+// quit at 18:00, open at 09:00. The hour the sweep keeps trying counts from
+// that launch, so the worker the quit cut off mid-turn and the orchestrator it
+// stopped both come back. A marker over a day old is dropped, and so is one
+// this launch has tried for over an hour.
+func TestQuitIsResumedAtALaunchHoursLater(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		kind       domain.SessionKind
+		quitAgo    time.Duration // before the launch
+		sweepAfter time.Duration // after the launch
+		resumed    bool
+	}{
+		{"worker overnight", domain.KindWorker, 15 * time.Hour, 0, true},
+		{"orchestrator overnight", domain.KindOrchestrator, 15 * time.Hour, 0, true},
+		{"worker after a day", domain.KindWorker, 25 * time.Hour, 0, false},
+		{"orchestrator after a day", domain.KindOrchestrator, 25 * time.Hour, 0, false},
+		{"worker an hour into the launch", domain.KindWorker, 15 * time.Hour, 61 * time.Minute, false},
+		{"orchestrator an hour into the launch", domain.KindOrchestrator, 15 * time.Hour, 61 * time.Minute, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The quit left the agent exited, so NoteInterruptedWork adds no marker.
+			m, st, _ := crashedResumeManager(t, func(rec *domain.SessionRecord) { rec.Kind = tc.kind })
+			marker, note := m.resumeAfterQuitPath("mer-1"), m.noteResumeAfterQuit
+			if tc.kind == domain.KindOrchestrator {
+				marker, note = m.startAfterRestartPath("mer-1"), m.noteStartAfterRestart
+			}
+			if err := note("mer-1"); err != nil {
+				t.Fatal(err)
+			}
+			launch := time.Now()
+			quitAt := launch.Add(-tc.quitAgo)
+			if err := os.Chtimes(marker, quitAt, quitAt); err != nil {
+				t.Fatal(err)
+			}
+			m.clock = func() time.Time { return launch }
+			if err := m.NoteInterruptedWork(ctx); err != nil {
+				t.Fatal(err)
+			}
+			m.clock = func() time.Time { return launch.Add(tc.sweepAfter) }
+			if err := m.ResumeAfterQuit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			state := st.sessions["mer-1"].Activity.State
+			if resumed := state != domain.ActivityExited; resumed != tc.resumed {
+				t.Fatalf("agent is %q after the sweep, want resumed = %v", state, tc.resumed)
+			}
+			if _, err := os.Stat(marker); !tc.resumed && !os.IsNotExist(err) {
+				t.Fatalf("expired marker kept: %v", err)
+			}
+		})
+	}
+}
+
 // A session whose move to AO Cloud is still pending is a person's to finish
 // or roll back: the sweep does not start it, which would end the move.
 func TestResumeAfterQuitLeavesAPendingMove(t *testing.T) {
