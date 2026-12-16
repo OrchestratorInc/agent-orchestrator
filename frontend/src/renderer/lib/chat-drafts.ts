@@ -1197,7 +1197,7 @@ export function clearRejectedChatComposerDelivery(
 	) {
 		return { ok: false, draft: loaded.draft };
 	}
-	if (delivery.draft && (loaded.draft.composer.text !== "" || loaded.draft.composer.attachments.length > 0)) {
+	if (delivery.draft && (loaded.draft.composer.text !== "" || loaded.draft.composer.attachments.length > 0 || loaded.draft.composer.resetContext)) {
 		return { ok: true, draft: loaded.draft };
 	}
 	const next: ChatSessionDraft = {

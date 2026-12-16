@@ -361,7 +361,7 @@ func TestProviderSwitchRefusesAChoiceTheTargetCannotTake(t *testing.T) {
 }
 
 func TestFreshSessionRequiresStableMessageAndSetsResetIntent(t *testing.T) {
-	for _, body := range []string{`{"targetHarness":"codex"}`, `{"targetHarness":"codex","message":{"text":"fresh"}}`} {
+	for _, body := range []string{`{"targetHarness":"codex"}`, `{"targetHarness":"codex","message":{"text":"fresh"}}`, `{"targetHarness":"codex","message":{"text":"fresh","clientMessageId":"x "}}`} {
 		svc := &fakeConversationService{}
 		status, response := providerSwitchRouteRequest(t, svc, http.MethodPost, "/sessions/p1-1/conversation/fresh-session", body)
 		if status != http.StatusBadRequest || svc.switchRequest.ResetContext {

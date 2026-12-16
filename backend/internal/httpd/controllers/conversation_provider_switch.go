@@ -55,8 +55,8 @@ func (c *ConversationsController) switchProviderRequest(w http.ResponseWriter, r
 	// the client goes away (a restarted app); its retry of the message is a duplicate.
 	ctx, cancel := withoutClientCancel(r.Context())
 	defer cancel()
-	if resetContext && strings.TrimSpace(message.ClientMessageID) == "" {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_MESSAGE_ID_REQUIRED", "client message id is required", nil)
+	if resetContext && (strings.TrimSpace(message.ClientMessageID) == "" || strings.TrimSpace(message.ClientMessageID) != message.ClientMessageID) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_MESSAGE_ID_REQUIRED", "client message id must be nonempty and have no surrounding whitespace", nil)
 		return
 	}
 	if resetContext {

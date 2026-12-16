@@ -1,4 +1,5 @@
 import { apiErrorException } from "../lib/api-error-exception";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { ChatFileReference } from "../../shared/chat-file-reference";
 /**
  * Live conversation data for a Chat session.
@@ -1528,7 +1529,7 @@ export function useConversationCommands(
 			const { providerSwitch, resetContext, switchDisplay: _switchDisplay, ...message } = input;
 			if (providerSwitch || resetContext) {
 				const targetHarness = providerSwitch?.targetHarness ?? queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(targetSessionId, hostId))?.pages[0]?.harness;
-				if (!targetHarness) throw new Error("The active agent is unavailable. Try again after the chat loads.");
+				if (!targetHarness) throw new AoError("CHAT_SESSION_RESET_FAILED", "The active agent is unavailable. Try again after the chat loads.");
 				// One request: the daemon switches, then sends, without waiting on a refetch here.
 				const refresh = () => void refreshAfterProviderSwitch(queryClient, targetSessionId, hostId).catch(() => {});
 				const { data, error, response } = await clientForSessionHost(hostId).POST(resetContext ? "/api/v1/sessions/{sessionId}/conversation/fresh-session" : "/api/v1/sessions/{sessionId}/provider-switch", {
@@ -1544,7 +1545,7 @@ export function useConversationCommands(
 				const refused = Boolean(error) && !switched && !switchOutcomeUnknown(response.status, error);
 				if (error) {
 					if (!refused) refresh();
-					if (refused && resetContext) throw Object.assign(new Error(apiErrorMessage(error)), { code: "CHAT_SESSION_RESET_FAILED" });
+					if (refused && resetContext) throw Object.assign(apiErrorException(error), { code: "CHAT_SESSION_RESET_FAILED" });
 					throw refused ? new ProviderSwitchFailed(error) : error;
 				}
 				const accepted = { ...(data.message ?? { duplicate: true }), ...(data.switchPending ? { providerSwitchPending: true } : {}) };

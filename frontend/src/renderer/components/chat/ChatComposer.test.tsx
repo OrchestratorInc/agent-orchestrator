@@ -4579,11 +4579,12 @@ describe("queue hint while a send waits for its turn", () => {
 
 describe("fresh sessions", () => {
 	it("stages /clear, permits cancellation, and keeps the reset on its next delivery", async () => {
-		const { field, onSend } = renderComposer({ freshSessionEnabled: true, draftSessionId: "clear-composer" });
+		const { field, onSend } = renderComposer({ freshSessionEnabled: true, draftSessionId: "clear-composer", promptSuggestion: { id: "old-context", text: "Remember the old secret" } });
 		await typeInComposer(field, "/clear");
 		fireEvent.keyDown(field, { key: "Enter" });
 		await screen.findByText("Your next message starts a fresh session.");
 		expect(onSend).not.toHaveBeenCalled();
+		expect(screen.queryByText("Remember the old secret")).not.toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Keep the current session" }));
 		expect(screen.queryByText("Your next message starts a fresh session.")).not.toBeInTheDocument();
 		await typeInComposer(field, "/clear");
@@ -4592,5 +4593,24 @@ describe("fresh sessions", () => {
 		await typeInComposer(field, "Start without earlier context");
 		fireEvent.keyDown(field, { key: "Enter" });
 		await waitFor(() => expect(onSend).toHaveBeenCalledWith("Start without earlier context", undefined, expect.any(String), undefined, undefined, undefined, undefined, undefined, true));
+	});
+
+	it("clears the staged reset after an excerpt send is accepted", async () => {
+		const sessionId = "clear-excerpt";
+		writeChatExcerptReferences(sessionId, EXCERPTS);
+		let accept!: () => void;
+		const pending = new Promise<void>((resolve) => { accept = resolve; });
+		const onSend = vi.fn().mockReturnValue(pending);
+		const { field } = renderComposer({ freshSessionEnabled: true, draftSessionId: sessionId, onSend });
+		await typeInComposer(field, "/clear");
+		fireEvent.keyDown(field, { key: "Enter" });
+		await screen.findByText("Your next message starts a fresh session.");
+		await typeInComposer(field, "Use this selection");
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		expect(screen.getByRole("button", { name: "Keep the current session" })).toBeDisabled();
+		await act(async () => { accept(); await pending; });
+		await waitFor(() => expect(screen.queryByText("Your next message starts a fresh session.")).not.toBeInTheDocument());
+		expect(readChatSessionDraft(sessionId).composer.resetContext).toBeUndefined();
 	});
 });

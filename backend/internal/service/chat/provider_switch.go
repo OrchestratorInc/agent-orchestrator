@@ -221,6 +221,7 @@ func QueuedSwitchTarget(stored string) domain.AgentHarness {
 	return picked.TargetHarness
 }
 
+// QueuedSwitchResetsContext identifies queued messages that need a fresh session.
 func QueuedSwitchResetsContext(stored string) bool {
 	var picked queuedProviderSwitch
 	return json.Unmarshal([]byte(stored), &picked) == nil && picked.ResetContext
@@ -647,6 +648,26 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	if source.harness == request.TargetHarness && !request.ResetContext {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalAlreadyActive, Detail: "target provider is already active", Cause: domain.ErrProviderAlreadyActive}
 	}
+	if request.ResetContext {
+		for {
+			if !lockWithin(ctx, &source.configMu, nativeEditHandoffLimit) {
+				return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalBusy, Detail: "the agent's settings are still changing"}
+			}
+			source.mu.Lock()
+			operations := source.operations
+			source.mu.Unlock()
+			if operations == 0 {
+				break
+			}
+			source.configMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		defer source.configMu.Unlock()
+	}
 	if request.ResetContext && source.harness == request.TargetHarness {
 		settings := source.Settings()
 		preserveResetSettings(&request, settings)
@@ -677,7 +698,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	started := time.Now()
 	var noteInput domain.HandoffNoteInput
 	if !request.ResetContext {
-		noteInput, err = s.handoffNoteInput(ctx, record, request.TargetHarness, strings.TrimSpace(request.IdempotencyKey))
+		noteInput, err = s.handoffNoteInput(ctx, record, request.TargetHarness, strings.TrimSpace(request.IdempotencyKey), time.Time{})
 		if err != nil {
 			return err
 		}
@@ -944,8 +965,7 @@ func preserveResetSettings(request *domain.ProviderSwitchRequest, settings domai
 	if request.Model == "" {
 		request.Model = settings.Model
 		request.Effort = cmp.Or(request.Effort, settings.ReasoningEffort)
-		request.FastMode = settings.FastMode
+		request.FastMode = request.FastMode || settings.FastMode
 		request.AutoCompactWindow = cmp.Or(request.AutoCompactWindow, settings.AutoCompactWindow)
 	}
-	request.PermissionMode = cmp.Or(request.PermissionMode, settings.ApprovalMode)
 }

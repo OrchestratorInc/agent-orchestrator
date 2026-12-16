@@ -1628,6 +1628,7 @@ export const ChatComposer = memo(function ChatComposer({
 				return false;
 			}
 			if (!unsavedText.current) composerRevision.current = result.draft.composer.revision;
+			setResetContext(Boolean(result.draft.composer.resetContext));
 			setTextDraftPersistenceError(unsavedText.current ? "chat.draft.saveFailed" : null);
 			setDeliveryRecoveryNotice(null);
 			// A receipt from the old surface must not clear this surface's unsaved draft.
@@ -3349,7 +3350,7 @@ export const ChatComposer = memo(function ChatComposer({
 					{resetContext && offersClearCommand ? (
 						<div className="mx-4 mb-2 flex items-center justify-between gap-2 text-xs text-muted-foreground" role="status">
 							<div><p>Your next message starts a fresh session.</p><p>Earlier messages stay visible, but the agent will not receive them.</p></div>
-							<Button variant="ghost" size="sm" onClick={() => {
+							<Button variant="ghost" size="sm" disabled={submitting} onClick={() => {
 								if (!draftScope) return;
 								const saved = writeChatComposerResetContext(draftScope, false);
 								if (saved.ok) { composerRevision.current = saved.draft.composer.revision; setResetContext(false); }
@@ -3576,7 +3577,7 @@ export const ChatComposer = memo(function ChatComposer({
 					ref={editor}
 					dictating={dictating}
 					images={composerImages}
-					promptSuggestion={nextMessageQueues || starting || editingQueuedTurnId || staged ? undefined : promptSuggestion}
+					promptSuggestion={nextMessageQueues || starting || editingQueuedTurnId || staged || resetContext || durableDelivery?.resetContext ? undefined : promptSuggestion}
 					disabled={editorDisabled}
 					readOnly={typingLocked}
 					enterSends={enterSends}
