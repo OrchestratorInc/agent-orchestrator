@@ -159,7 +159,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     const retain = Boolean(
       args.force !== true &&
       viewId &&
-      session?.visible &&
+      session &&
       session.profileId !== null &&
       [...session.tabs.values()].some((entry) => entry.agentTab === undefined),
     );
