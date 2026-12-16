@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,8 +15,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 )
 
 type browserStatusDTO struct {
@@ -26,6 +23,7 @@ type browserStatusDTO struct {
 	ConnectedAt time.Time `json:"connectedAt,omitempty"`
 	Transport   string    `json:"transport"`
 	Target      string    `json:"target,omitempty"`
+	RunsOn      string    `json:"runsOn,omitempty"`
 	// Profile is the browser profile this session's browser uses; nil when the
 	// desktop app could not report it.
 	Profile *browserProfileDTO `json:"profile,omitempty"`
@@ -79,7 +77,7 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 			"including while the Browser panel is hidden.",
 		Args: noArgs,
 	}
-	cmd.PersistentFlags().BoolVar(&jsonOutput, "json", false, "print the structured response as JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 
 	cmd.AddCommand(&cobra.Command{
 		Use:   "status",
@@ -103,6 +101,9 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 			target := ""
 			if status.Target == "chrome" {
 				target = ", target: your Chrome"
+			}
+			if status.RunsOn != "" {
+				target = ", runs on " + status.RunsOn
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Browser runtime: %s (%s%s)\n", state, status.Transport, target)
 			if err == nil && status.Profile != nil {
@@ -285,8 +286,8 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 		Use:   "fill-secret <ref>",
 		Short: "Type a saved credential into a field without revealing it",
 		Long: "Type a saved credential's username, password, or current TOTP code into\n" +
-			"the field at <ref>. Orchestrator types it into the page itself after checking\n" +
-			"the page origin; you only ever see ••••. The user approves the first use per site.",
+			"the field at <ref>. Orchestrator checks the page's exact origin and fills\n" +
+			"the field directly. The command displays only ••••.",
 		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(secretItem) == "" {
@@ -320,7 +321,7 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 			"for its exact origin: username and password, or the TOTP code on a\n" +
 			"second-factor page. Secrets never reach the agent. Submit the form yourself.\n\n" +
 			"With [origin], refuse unless the page is exactly on it (a redirect to another\n" +
-			"site is refused). The first use per site waits for the user's approval.",
+			"site is refused).",
 		Args: rangeArgs(0, 1),
 		RunE: func(cmd *cobra.Command, positional []string) error {
 			args := map[string]any{}
@@ -819,52 +820,11 @@ func (c *commandContext) browserAction(ctx context.Context, action string, args 
 	return out, err
 }
 
-// browserCommandTimeout outlasts the daemon's budget for a browser command,
-// which includes waiting for the user to approve a risky action, so a slow
-// decision reaches the agent as a clean deny, never as a CLI timeout.
-const browserCommandTimeout = approval.BrowserCommandBudget + 10*time.Second
-
-// approvalHintDelay is how long a possibly-gated command runs before the CLI
-// says it may be waiting for the user.
-var approvalHintDelay = 3 * time.Second
-
-// mayWaitForApproval reports actions the daemon can hold for the user's
-// approval, by the same rule its preflight uses.
-func mayWaitForApproval(action string, args map[string]any) bool {
-	return approval.MayNeedApproval(action, args)
-}
-
-// withApprovalHint runs a command that may wait for the user's approval and,
-// if it is still running after approvalHintDelay, says why on stderr. The
-// hint never writes after the command's own output.
-func withApprovalHint(stderr io.Writer, run func() error) error {
-	done, finished := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(finished)
-		select {
-		case <-time.After(approvalHintDelay):
-			_, _ = fmt.Fprintln(stderr, "ao browser: still waiting. If this action pays, sends, posts, or deletes, it is waiting for the user's approval in Orchestrator (up to "+approval.BrowserWaitTimeout.String()+"; no answer means deny).")
-		case <-done:
-		}
-	}()
-	err := run()
-	close(done)
-	<-finished
-	return err
-}
+// Outlasts the daemon's 3-minute browserCommandBudget (Chrome consent + execution).
+const browserCommandTimeout = 3*time.Minute + 10*time.Second
 
 func (c *commandContext) runBrowserAction(cmd *cobra.Command, action string, args map[string]any, jsonOutput bool) error {
-	var resp browserCommandResponseDTO
-	call := func() (err error) {
-		resp, err = c.browserAction(cmd.Context(), action, args)
-		return err
-	}
-	var err error
-	if mayWaitForApproval(action, args) {
-		err = withApprovalHint(cmd.ErrOrStderr(), call)
-	} else {
-		err = call()
-	}
+	resp, err := c.browserAction(cmd.Context(), action, args)
 	if err != nil {
 		return err
 	}

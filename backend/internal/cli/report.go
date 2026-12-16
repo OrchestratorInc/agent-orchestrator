@@ -17,6 +17,8 @@ type reportOptions struct {
 	noteSet                             bool
 	artifacts, prsCreated, prsReviewed  []string
 	checkpoint, needsInput, stuck, done bool
+	waiting                             bool
+	followUp                            string
 	json                                bool
 }
 
@@ -26,11 +28,12 @@ type reportAPIOutput struct {
 }
 
 type reportAPIRequest struct {
-	SessionID string            `json:"sessionId"`
-	State     string            `json:"state,omitempty"`
-	Note      string            `json:"note,omitempty"`
-	Message   string            `json:"message,omitempty"`
-	Outputs   []reportAPIOutput `json:"outputs,omitempty"`
+	SessionID  string            `json:"sessionId"`
+	State      string            `json:"state,omitempty"`
+	Note       string            `json:"note,omitempty"`
+	Message    string            `json:"message,omitempty"`
+	Outputs    []reportAPIOutput `json:"outputs,omitempty"`
+	FollowUpID string            `json:"followUpId,omitempty"`
 }
 
 type reportAPIResponse struct {
@@ -52,7 +55,9 @@ func newReportCommand(ctx *commandContext) *cobra.Command {
 	f.BoolVar(&o.needsInput, "needs-input", false, "Report that input is needed")
 	f.BoolVar(&o.stuck, "stuck", false, "Report that work is stuck")
 	f.BoolVar(&o.done, "done", false, "Report that work is done")
-	f.BoolVar(&o.json, "json", false, "Output as JSON")
+	f.BoolVar(&o.waiting, "waiting", false, "Report that you are waiting on something, such as CI, so your quiet spell is expected")
+	f.StringVar(&o.followUp, "follow-up", "", "Confirm the condition the orchestrator asked you about, by its follow-up id")
+	ctx.bindJSON(cmd, &o.json)
 	return cmd
 }
 
@@ -60,7 +65,7 @@ func (c *commandContext) report(ctx context.Context, args []string, o reportOpti
 	states := []struct {
 		on    bool
 		state domain.ReportState
-	}{{o.checkpoint, domain.ReportCheckpoint}, {o.needsInput, domain.ReportNeedsInput}, {o.stuck, domain.ReportStuck}, {o.done, domain.ReportDone}}
+	}{{o.checkpoint, domain.ReportCheckpoint}, {o.needsInput, domain.ReportNeedsInput}, {o.stuck, domain.ReportStuck}, {o.done, domain.ReportDone}, {o.waiting, domain.ReportWaiting}}
 	selected := domain.ReportState("")
 	count := 0
 	for _, candidate := range states {
@@ -94,6 +99,9 @@ func (c *commandContext) report(ctx context.Context, args []string, o reportOpti
 	if selected != "" && strings.TrimSpace(o.note) == "" {
 		return usageError{errors.New("usage: --note is required for structured state reports")}
 	}
+	if strings.TrimSpace(o.followUp) != "" && selected == "" {
+		return usageError{errors.New("usage: --follow-up requires a state flag and --note, such as --checkpoint --note \"CI passed\"")}
+	}
 	if selected == "" && o.noteSet {
 		return usageError{errors.New("usage: --note requires a structured state flag")}
 	}
@@ -123,7 +131,7 @@ func (c *commandContext) report(ctx context.Context, args []string, o reportOpti
 		apiOutputs[i] = reportAPIOutput{Kind: string(output.Kind), Reference: output.Reference}
 	}
 	var response reportAPIResponse
-	if err := c.postJSON(ctx, "reports", reportAPIRequest{SessionID: sessionID, State: string(selected), Note: o.note, Message: message, Outputs: apiOutputs}, &response); err != nil || !o.json {
+	if err := c.postJSON(ctx, "reports", reportAPIRequest{SessionID: sessionID, State: string(selected), Note: o.note, Message: message, Outputs: apiOutputs, FollowUpID: strings.TrimSpace(o.followUp)}, &response); err != nil || !o.json {
 		return err
 	}
 	return writeJSON(c.deps.Out, response)

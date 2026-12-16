@@ -181,6 +181,24 @@ export interface CloudShareLinks {
 	 * are public only there.
 	 */
 	privateLinks: boolean;
+	/**
+	 * A link can serve its page at the page's own path (entryPath), so a page
+	 * can include files from outside its folder. False on a control plane
+	 * that predates it.
+	 */
+	pageEntries?: boolean;
+	/**
+	 * A link serves any number of files beside its page: they are attached
+	 * to a publish in batches, and a republish keeps the unchanged ones.
+	 * False on a control plane that predates it, which takes 200 in one list.
+	 */
+	pageFileBatches?: boolean;
+	/**
+	 * A link serves copies of the libraries, fonts and images a page loads
+	 * from known CDNs (under ~lib/), which publishing downloads and the page
+	 * is rewritten to use. False on a control plane that predates it.
+	 */
+	pageLibraries?: boolean;
 }
 
 const UNPLAYABLE_VIDEO = /\.(avi|mkv|ogv)$/i;
@@ -193,6 +211,18 @@ const UNPLAYABLE_VIDEO = /\.(avi|mkv|ogv)$/i;
  */
 export function isUnplayableShareVideo(name: string): boolean {
 	return UNPLAYABLE_VIDEO.test(name);
+}
+
+const STREAMING_PLAYLIST = /\.(?:m3u8|mpd)$/i;
+
+/**
+ * Whether a file is a streaming playlist (HLS or DASH), which a player such
+ * as hls.js reads to fetch the video's segments. A shared page's playlist is
+ * left out: its segments are video, which only the control plane's video CDN
+ * serves, and only as whole files.
+ */
+export function isStreamingPlaylist(name: string): boolean {
+	return STREAMING_PLAYLIST.test(name);
 }
 
 /**
@@ -254,7 +284,103 @@ export interface CloudSharePageFiles {
 	hostOutdated?: number;
 	/** The control plane predates included files: the page was published alone. */
 	unsupported: boolean;
+	/**
+	 * The files included from outside the page's folder, by their paths in
+	 * the session's artifacts: at most MAX_LISTED_PAGE_FILE_SKIPS of them, and
+	 * how many in all. Absent when there are none.
+	 */
+	outside?: { count: number; files: string[] };
+	/**
+	 * The files left out, as the page names them, with why: at most
+	 * MAX_LISTED_PAGE_FILE_SKIPS of them, in the page's order, so skipped may
+	 * count more. Absent from a main process that predates it.
+	 */
+	left?: CloudSharePageFileSkip[];
+	/**
+	 * The page was over the size whose files are looked for, so it was
+	 * published alone and none of its files were looked for.
+	 */
+	unscanned?: true;
+	/**
+	 * The libraries, fonts and images copied from CDNs into the link, which
+	 * the page now loads from there: their source URLs, at most
+	 * MAX_LISTED_PAGE_FILE_SKIPS of them, how many in all, and from which
+	 * hosts. Absent when none were copied.
+	 */
+	libraries?: { count: number; hosts: string[]; files: string[] };
+	/**
+	 * The included videos in a codec some browsers can't play (HEVC or
+	 * ProRes; see share-video-codec.ts): their paths in the session's
+	 * artifacts, at most MAX_LISTED_PAGE_FILE_SKIPS of them, and how many in
+	 * all. They are published, and play where the browser can. Absent when
+	 * there are none, or their codec could not be read (a cloud session's).
+	 */
+	limitedVideos?: { count: number; files: string[] };
 }
+
+/** Why a file a shared page uses was not included. */
+export type CloudSharePageFileSkipReason =
+	/** A video the control plane refused: it serves none while its video CDN is off. */
+	| "video"
+	/** A video in a format browsers do not play (isUnplayableShareVideo). */
+	| "video_format"
+	/** A streaming playlist (isStreamingPlaylist), whose segments a link can't serve. */
+	| "video_stream"
+	/** A video over the control plane's size limit. */
+	| "too_large"
+	/**
+	 * Outside the session's artifacts, by "..", or an absolute path; or,
+	 * for a remote host's file, one the host refuses to serve.
+	 */
+	| "outside"
+	/** Not a file in the session's artifacts. */
+	| "missing"
+	/** A path the share host keeps for itself, or that it cannot serve. */
+	| "unservable"
+	/** Past the most files a link serves, or the most a page looks up. */
+	| "limit"
+	/**
+	 * An SVG <use> of another file's symbol: a shared page is sandboxed, so
+	 * its origin is opaque and the browser never loads another file's symbol
+	 * into it.
+	 */
+	| "svg_use"
+	/**
+	 * On a remote host too old to say which file a path resolves to, so it
+	 * cannot be kept to the page's folder. Updating the host includes it.
+	 */
+	| "host_outdated"
+	/**
+	 * Outside the page's folder, which a control plane too old to serve a
+	 * page at its own path (entryPath) cannot include. Updating it includes it.
+	 */
+	| "cloud_outdated"
+	/** On the web, at a host that is not a known CDN: the page still loads it from there, which a shared page cannot. */
+	| "library_host"
+	/** From a known CDN, which could not be reached or did not serve it. */
+	| "library_unreachable"
+	/** From a known CDN, over the size a copied file or a page's copies may take. */
+	| "library_too_large"
+	/** From a known CDN, but not a script, stylesheet, font, JSON, wasm or image. */
+	| "library_type"
+	/** From a known CDN, but its bytes did not match the page's integrity attribute. */
+	| "library_integrity"
+	/** From a known CDN, past the most files a page copies. */
+	| "library_limit"
+	/** From a known CDN, on a page in a cloud session: not copied there yet. */
+	| "cloud_session";
+
+/** One file a shared page uses that was left out: the reference as the page writes it, and why. */
+export interface CloudSharePageFileSkip {
+	reference: string;
+	reason: CloudSharePageFileSkipReason;
+}
+
+/** The largest page whose files are looked for; a larger one is shared alone, and says so. */
+export const MAX_SCANNED_PAGE = 32 << 20;
+
+/** The most left-out files a publish result names; the count says how many there were. */
+export const MAX_LISTED_PAGE_FILE_SKIPS = 100;
 
 export type CloudSharePublishResult =
 	| { status: "published"; share: CloudShareLink; replaced: boolean; pageFiles?: CloudSharePageFiles }

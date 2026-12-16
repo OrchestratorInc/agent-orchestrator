@@ -181,8 +181,22 @@ export type CloudSession = {
 	/** How many artifact files it holds, and when they last changed; absent on an older control plane. */
 	artifactCount?: number;
 	artifactsUpdatedAt?: string;
+	/** The turn its coding agent stopped on at its own usage limit, held with the queue behind it; absent on an older control plane. */
+	agentUsageLimit?: CloudAgentUsageLimit;
 	createdAt: string;
 	updatedAt: string;
+};
+
+/** A turn the control plane holds at its agent's usage limit (not the plan's) until it runs again. */
+export type CloudAgentUsageLimit = {
+	turnId: string;
+	heldAt: string;
+	/** Absent when the provider did not say, and while accountChanged. */
+	resetsAt?: string;
+	autoResume: boolean;
+	/** The session moved to another account or agent since: Resume, not auto-resume. */
+	accountChanged?: boolean;
+	resumeError?: string;
 };
 
 // ---- Pull requests and AO reviews (the control plane's pull_request_handlers.go)
@@ -398,6 +412,8 @@ export type CloudSessionShareFile = { path: string; artifactPath: string; sha256
 
 /** A signed prefix the session's artifact files load from with no header, for ten minutes. */
 export type CloudArtifactAccess = { filesPrefix: string; expiresAt: string };
+/** POST /orgs/{orgId}/sessions/{sessionId}/renders/{renderId}/access: the path that serves one chat render. */
+export type CloudRenderAccess = { url: string; expiresAt: string };
 
 /** A file's kept version, as lib/artifactVersions.ts reads it. */
 export type CloudArtifactVersionSummary = { version: number; createdAt: string; size: number; source?: string; harness?: string; restoredFrom?: number };
@@ -460,6 +476,7 @@ export type CloudSendMessageInput = {
 };
 
 export type CloudChatModel = {
+	unavailableReason?: string;
 	id: string;
 	displayName: string;
 	description?: string;
@@ -470,6 +487,7 @@ export type CloudChatModel = {
 };
 
 export type CloudChatModels = {
+	unavailableModels?: CloudChatModel[];
 	models: CloudChatModel[];
 	modes?: string[];
 	model?: string;

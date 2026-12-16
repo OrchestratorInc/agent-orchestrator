@@ -417,6 +417,25 @@ func TestClaudeSessionMetaSendsReviewerToolListsWhenReadOnly(t *testing.T) {
 	}
 }
 
+func TestClaudeSessionMetaPassesClaudeInChromeOnlyToToolSessions(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_ENABLE_CFC", "")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(`{"claudeInChromeDefaultEnabled":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"CLAUDE_CONFIG_DIR": dir}
+	options := claudeNestedMap(claudeNestedMap(claudeSessionMeta(acpdriver.LaunchConfig{Env: env}), "claudeCode"), "options")
+	if encoded, _ := json.Marshal(options["extraArgs"]); string(encoded) != `{"chrome":null}` {
+		t.Fatalf("extraArgs = %s, want the adapter to pass a bare --chrome", encoded)
+	}
+	for _, cfg := range []acpdriver.LaunchConfig{{Env: env, DisableTools: true}, {Env: env, ReadOnly: true}} {
+		options := claudeNestedMap(claudeNestedMap(claudeSessionMeta(cfg), "claudeCode"), "options")
+		if options["extraArgs"] != nil {
+			t.Fatalf("%+v got extraArgs %#v", cfg, options["extraArgs"])
+		}
+	}
+}
+
 func TestClaudeSessionMetaKeepsBackgroundTasksToolless(t *testing.T) {
 	meta := claudeSessionMeta(acpdriver.LaunchConfig{ReadOnly: true, DisableTools: true})
 	options := claudeNestedMap(claudeNestedMap(meta, "claudeCode"), "options")
@@ -425,6 +444,9 @@ func TestClaudeSessionMetaKeepsBackgroundTasksToolless(t *testing.T) {
 	}
 	if !reflect.DeepEqual(options["disallowedTools"], []string{"mcp__*"}) {
 		t.Fatalf("background disallowedTools = %#v", options["disallowedTools"])
+	}
+	if title, _ := options["title"].(string); title == "" {
+		t.Fatal("a background task without a title makes Claude Code name it with a model call")
 	}
 }
 

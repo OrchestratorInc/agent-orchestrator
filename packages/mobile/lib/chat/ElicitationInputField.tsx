@@ -1,6 +1,6 @@
 import { Host, Switch } from "@expo/ui";
 import { useContext, useRef } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View, type ViewInstance } from "react-native";
 import type { Theme } from "../theme";
 import { useThemedStyles, useThemeState } from "../ThemeProvider";
 import { space, type } from "../tokens";
@@ -17,8 +17,8 @@ export function ElicitationInputField({ name, property, required, value, onChang
 	const styles = useThemedStyles(makeStyles);
 	const { scheme } = useThemeState();
 	const reveal = useContext(RevealFocusedField);
-	const textField = useRef<View>(null);
-	const textInput = useRef<View>(null);
+	const textField = useRef<ViewInstance>(null);
+	const textInput = useRef<ViewInstance>(null);
 	const label = `${property.title || humanizeInputName(name)}${required ? " *" : ""}`;
 	if (property.type === "boolean") {
 		const checked = Boolean(value);

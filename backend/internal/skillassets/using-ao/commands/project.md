@@ -58,6 +58,38 @@ ao project add --path /path/to/side-quests --as-workspace --name "side-quests"
 
 ---
 
+### ao project repo
+
+List, add and remove a project's repos. A repo can come from anywhere on disk. It must be a git repo with at least one commit and an `origin` remote. Adding a repo to a project whose folder is your own repo moves the project onto a root Orchestrator owns (`~/.ao/data/projects/<id>/`), with your repo as one of its folders; new sessions then start in that root and each repo is a folder inside it. `REPOS.md` in the root lists the repos.
+
+**Syntax:**
+```
+ao project repo ls <project-id> [--json]
+ao project repo add <project-id> --path <path> [--name <folder>]
+ao project repo rm <project-id> <repo-name>
+```
+
+**Flags (add):**
+
+| Flag | Meaning | Default / Required |
+|---|---|---|
+| `--path string` | Path to the git repo; with `--host`, a path on that machine | Required |
+| `--name string` | Folder name for the repo in each session | The repo folder's own name |
+
+`rm` only removes repos added this way. Repos found in a workspace folder follow that folder. Live sessions keep their checkout of a removed repo until they end.
+
+**Examples:**
+
+```bash
+# Add a second repo to a project
+ao project repo add agent-orchestrator --path ~/code/landing
+
+# See where each repo lives
+ao project repo ls agent-orchestrator
+```
+
+---
+
 ### ao project ls
 
 List registered projects. Aliases: `ls`, `list`.
@@ -103,6 +135,34 @@ ao project get <id> [flags]
 # Get details for the agent-orchestrator project
 ao project get agent-orchestrator
 ```
+
+---
+
+### ao project move
+
+Move every live session of a project to another machine on your Orchestrator
+account, the orchestrator first, and hand its issue intake over. `--to` takes
+a name or ID from `ao hosts` (needs `ao login`). This machine runs the move,
+so it finishes even if the command stops. It stops at the first session that
+does not move, and issue intake runs here again.
+
+Run from one of the project's own sessions, that session moves when its turn
+ends and the command returns at once: end your turn after it.
+
+**Syntax:**
+```
+ao project move <project> --to <machine> [flags]
+```
+
+**Flags:**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--to string` | Machine to move to, by name or ID from `ao hosts` | - |
+| `--to-project string` | Project on that machine, when several have this repository | - |
+| `--no-wait` | Return once the move starts | - |
+| `--status` | Show where the last move of this project stands | - |
+| `--json` | Output as JSON | - |
 
 ---
 
@@ -172,6 +232,7 @@ ao project set-config <id> [flags]
 | `--tracker-intake` | Opt this project into GitHub or GitLab issue intake; inert unless the daemon also has `AO_TRACKER_INTAKE=on` | Disabled |
 | `--tracker-repo string` | Provider-native issue repository (`owner/repo` or `group/subgroup/repo`); defaults to the Git origin | - |
 | `--reviewer stringArray` | Reviewer harness for worker PRs (repeatable) | - |
+| `--paused true\|false` | Orchestrator V2: hold every wake of the project's orchestrator except the user's messages; `false` sends one message with everything held. Takes effect at once, without a restart | `false` |
 | `--worker-agent string` | Harness override for worker sessions | - |
 
 Use `--config-json` for fields without a dedicated flag, including

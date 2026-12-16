@@ -10,6 +10,7 @@
 // forwarded. Adding a field is a deliberate edit to this file, reviewable in one
 // place.
 
+import { EXPERIMENT_IDS } from "../experiments/registry";
 import { LAUNCH_EVENT } from "./launchTiming";
 import { NOTIFICATION_TYPES } from "./notificationOpened";
 import { SURFACES } from "./surfaces";
@@ -60,6 +61,11 @@ export const MOBILE_EVENTS = {
 	launchTimed: LAUNCH_EVENT,
 	// Responsiveness per usage window, the counterpart of ao.usage.ui_performance.
 	uiPerformance: UI_EVENTS.performance,
+
+	// A switch on Settings › Experimental was flipped: the master switch or one
+	// experiment's own. Which experiments are running rides on every event as
+	// experiment_<id> flags (telemetry.ts).
+	experimentToggled: "mobile.app.experiment_toggled",
 } as const;
 
 export type MobileEventName = (typeof MOBILE_EVENTS)[keyof typeof MOBILE_EVENTS];
@@ -125,7 +131,7 @@ export const MOBILE_ALLOWLIST: Record<string, Readonly<Record<string, PropRule>>
 	[MOBILE_EVENTS.notificationOpened]: {
 		// notificationView maps a push to a small set of destinations; `cloud` is
 		// an Orchestrator Cloud notification, opened on its Cloud page.
-		target: { oneOf: ["session", "review", "prs", "preview", "cloud"] },
+		target: { oneOf: ["session", "review", "prs", "cloud"] },
 		cold_start: { flag: true },
 		// Join ao.notifications.sent (channel mobile_push) on the hashed ID.
 		type: { oneOf: NOTIFICATION_TYPES },
@@ -164,6 +170,12 @@ export const MOBILE_ALLOWLIST: Record<string, Readonly<Record<string, PropRule>>
 		window_seconds: COUNT,
 		active_seconds: COUNT,
 		flush_reason: { oneOf: ["background", "startup"] },
+	},
+	[MOBILE_EVENTS.experimentToggled]: {
+		toggle: { oneOf: ["master", "experiment"] },
+		// Only an id the registry lists; never anything the person typed.
+		experiment: { oneOf: EXPERIMENT_IDS },
+		enabled: { flag: true },
 	},
 	[MOBILE_EVENTS.launchTimed]: {
 		launch_kind: { oneOf: ["first", "cold", "update"] },

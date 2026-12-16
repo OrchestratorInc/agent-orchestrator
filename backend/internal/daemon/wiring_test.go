@@ -967,6 +967,10 @@ func (f *fakeSessionLifecycle) Send(_ context.Context, _ domain.SessionID, messa
 	return nil
 }
 
+func (f *fakeSessionLifecycle) SendBotAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, _ string) error {
+	return f.SendWithClientMessageID(ctx, id, message, clientMessageID)
+}
+
 func (f *fakeSessionLifecycle) SendWithClientMessageID(_ context.Context, _ domain.SessionID, message, clientMessageID string) error {
 	f.sends = append(f.sends, clientMessageID+":"+message)
 	return nil
@@ -1018,6 +1022,7 @@ func (f *fakeSessionLifecycle) ReconcileBackground(_ context.Context) error {
 }
 
 func (*fakeSessionLifecycle) HibernateIdleChats(context.Context) error        { return nil }
+func (*fakeSessionLifecycle) HibernateIdleSubagents(context.Context) error    { return nil }
 func (*fakeSessionLifecycle) ReconcileWorkspaceCleanup(context.Context) error { return nil }
 func (*fakeSessionLifecycle) RefreshStaleChats(context.Context, time.Duration) error {
 	return nil
@@ -1040,16 +1045,26 @@ func (*fakeSessionLifecycle) SessionRuntimeEnv(context.Context, domain.SessionRe
 func (*fakeSessionLifecycle) SetVersionTelemetry(ports.EventSink)                                {}
 func (*fakeSessionLifecycle) SetVersionRefreshPolicy(func() sessionmanager.VersionRefreshPolicy) {}
 func (*fakeSessionLifecycle) SetComputerUseEnabled(func(context.Context) bool)                   {}
-func (*fakeSessionLifecycle) SetComputerUseRemote(func(context.Context) (string, string))        {}
-func (*fakeSessionLifecycle) SetComputerUseBinding(func(string, string))                         {}
+func (*fakeSessionLifecycle) SetOrchestratorMode(func(context.Context) domain.OrchestratorMode)  {}
+func (*fakeSessionLifecycle) RefreshOrchestratorPrompts(context.Context, domain.ProjectID) error {
+	return nil
+}
+func (*fakeSessionLifecycle) SetComputerUseRemote(func(context.Context) (string, string)) {}
+func (*fakeSessionLifecycle) SetComputerUseBinding(func(string, string))                  {}
 func (*fakeSessionLifecycle) SetComputerUseSessionTarget(func(context.Context, string) (string, string, bool)) {
 }
 func (*fakeSessionLifecycle) SetSessionConnectors(func(context.Context, sessionmanager.SessionConnectorsInput) []ports.ChatMCPServerConfig) {
 }
-func (*fakeSessionLifecycle) SetDevicesOffered(func() bool)                             {}
-func (*fakeSessionLifecycle) SetCommitAttributionEnabled(func(context.Context) bool)    {}
-func (*fakeSessionLifecycle) SetSkillSharingEnabled(func(context.Context) bool)         {}
-func (*fakeSessionLifecycle) SetCanvasEnabled(func(context.Context) bool)               {}
+func (*fakeSessionLifecycle) SetDevicesOffered(func() bool)                          {}
+func (*fakeSessionLifecycle) SetCommitAttributionEnabled(func(context.Context) bool) {}
+func (*fakeSessionLifecycle) SetSkillSharingEnabled(func(context.Context) bool)      {}
+func (*fakeSessionLifecycle) SetCanvasEnabled(func(context.Context) bool)            {}
+func (*fakeSessionLifecycle) SetClaudeInChrome(func(context.Context) domain.ClaudeInChromeMode, func(domain.ClaudeInChromeMode, map[string]string, string) bool) {
+}
+func (*fakeSessionLifecycle) RefreshClaudeInChrome(context.Context) {}
+func (*fakeSessionLifecycle) ClaudeInChromeProgress() domain.ClaudeInChromeProgress {
+	return domain.ClaudeInChromeProgress{}
+}
 func (*fakeSessionLifecycle) RetryVersionMoves(context.Context) error                   { return nil }
 func (*fakeSessionLifecycle) ObserveChatVersionSwitch(domain.SessionID, string, string) {}
 func (*fakeSessionLifecycle) MarkHarnessUpdated(context.Context, domain.AgentHarness, string, time.Time) error {
@@ -1224,3 +1239,11 @@ func writeFakeExecutable(t *testing.T, path string) {
 		t.Fatalf("write fake executable %s: %v", path, err)
 	}
 }
+
+func (f *fakeSessionLifecycle) RefreshReposFiles(context.Context) error { return nil }
+
+func (f *fakeSessionLifecycle) WriteProjectFiles(context.Context, domain.ProjectID) error {
+	return nil
+}
+
+func (f *fakeSessionLifecycle) SetOwnedRootRepairer(sessionmanager.OwnedRootRepairer) {}

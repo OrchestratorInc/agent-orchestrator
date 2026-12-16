@@ -118,6 +118,26 @@ export function openDeviceInput(cfg: ServerConfig, url: string): WebSocket {
 
 export { emptyFrameLayers, frameFailed, frameLoaded, withFrame, type FrameLayers } from "./frameLayers";
 
+export function phoneConnecting(device: { physical?: boolean; booted: boolean; problem?: string }): boolean {
+	return device.physical === true && !device.booted && !device.problem;
+}
+
+export function phoneProblem(device: { physical?: boolean; booted: boolean; problem?: "unauthorized" | "offline" | "disconnected" | "no_permission" }): { short: string; full: string } | undefined {
+	if (!device.physical) return undefined;
+	switch (device.problem) {
+		case "unauthorized":
+			return { short: "Allow USB debugging", full: "Allow USB debugging on the phone" };
+		case "offline":
+			return { short: "Not responding", full: "Not responding. Unplug it and plug it back in." };
+		case "disconnected":
+			return { short: "Not connected", full: "Not connected. Plug it in to continue." };
+		case "no_permission":
+			return { short: "No USB permission", full: "Linux can't open it. Add a udev rule, then plug it in again." };
+		default:
+			return undefined;
+	}
+}
+
 /**
  * Why this machine cannot run each platform it cannot run (Xcode, the Android
  * SDK, Node missing), one line each as the daemon words it; empty when both run.

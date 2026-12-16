@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -99,5 +100,179 @@ func TestBatchFollowerRetainsProviderAcceptance(t *testing.T) {
 				t.Fatalf("follower: state=%s started=%v, want failed started=%v; found=%v err=%v", state, started, want, found, err)
 			}
 		})
+	}
+}
+
+func TestQueuedReviewTurnsCancelledWhenAutoInjectDisabled(t *testing.T) {
+	clientID := domain.PRNudgeClientID("comment:https://github.com/org/repo/pull/1:42", "0123456789abcdef:0")
+	ctx := context.Background()
+	h := newHarness(t)
+
+	// Start with AutoInjectReview enabled before queueing review turns.
+	if ok, err := h.st.SetSessionAutoInjectReview(ctx, testSession, true, time.Now().UTC()); err != nil || !ok {
+		t.Fatalf("enable SetSessionAutoInjectReview: ok=%v err=%v", ok, err)
+	}
+
+	// Start an active turn so subsequent sends are queued.
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "active", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text:            "queued review feedback",
+		ClientMessageID: clientID,
+		Origin:          domain.MessageOriginAutomation,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text:   "queued human follow-up",
+		Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Disable AutoInjectReview while the review turn is still queued.
+	if ok, err := h.st.SetSessionAutoInjectReview(ctx, testSession, false, time.Now().UTC()); err != nil || !ok {
+		t.Fatalf("SetSessionAutoInjectReview: ok=%v err=%v", ok, err)
+	}
+
+	// Complete the active turn so drainLockedWithLimit runs.
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		cancelled := 0
+		for _, turn := range s.Turns {
+			if turn.State == domain.TurnStateCancelled {
+				cancelled++
+			}
+		}
+
+		states := turnStateByText(t, s)
+		return cancelled == 1 &&
+			(states["queued human follow-up"] == domain.TurnStateRunning || states["queued human follow-up"] == domain.TurnStateCompleted)
+	})
+	for _, sent := range h.conv.sentTexts() {
+		if strings.Contains(sent, "queued review") {
+			t.Fatalf("disabled review turn was dispatched to provider: %q", sent)
+		}
+	}
+}
+
+func TestSteeringDoesNotDeliverQueuedReviewFeedbackAfterDisable(t *testing.T) {
+	clientID := domain.PRNudgeClientID("comment:https://github.com/org/repo/pull/1:42", "0123456789abcdef:0")
+	for _, path := range []string{"steer", "fallback"} {
+		t.Run(path, func(t *testing.T) {
+			ctx := context.Background()
+			h, provider := steerHarness(t)
+			if ok, err := h.st.SetSessionAutoInjectReview(ctx, testSession, true, time.Now().UTC()); err != nil || !ok {
+				t.Fatalf("enable SetSessionAutoInjectReview: ok=%v err=%v", ok, err)
+			}
+			queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+				Text:            "private queued review feedback",
+				ClientMessageID: clientID,
+				Origin:          domain.MessageOriginAutomation,
+			})
+			if err != nil || queued.State != domain.TurnStateQueued {
+				t.Fatalf("queue review feedback: turn=%+v err=%v", queued, err)
+			}
+			if ok, err := h.st.SetSessionAutoInjectReview(ctx, testSession, false, time.Now().UTC()); err != nil || !ok {
+				t.Fatalf("disable SetSessionAutoInjectReview: ok=%v err=%v", ok, err)
+			}
+
+			if path == "fallback" {
+				provider.failWith(ports.ErrChatNoSteerableTurn)
+				if _, err := h.svc.SteerOrSend(ctx, testSession, ports.ChatUserMessage{
+					Text: "continue", ClientMessageID: "disabled-review-fallback", Origin: domain.MessageOriginHuman,
+				}, false); err != nil {
+					t.Fatalf("SteerOrSend fallback: %v", err)
+				}
+				for _, input := range provider.sentTexts() {
+					if strings.Contains(input, "private queued review feedback") {
+						t.Fatalf("disabled review feedback was sent in fallback: %q", input)
+					}
+				}
+			} else {
+				if _, err := h.svc.Steer(ctx, testSession, ports.ChatUserMessage{
+					Text: "continue", ClientMessageID: "disabled-review-steer", Origin: domain.MessageOriginHuman,
+				}); err != nil {
+					t.Fatalf("Steer: %v", err)
+				}
+				steers := provider.steers()
+				if len(steers) != 1 || strings.Contains(steers[0].msg.Text, "private queued review feedback") {
+					t.Fatalf("disabled review feedback was steered: %+v", steers)
+				}
+			}
+
+			message, found, err := h.st.ConversationMessageByClientID(ctx, h.ctrl.ConversationID(), clientID)
+			if err != nil || !found {
+				t.Fatalf("load queued feedback: found=%v err=%v", found, err)
+			}
+			turn, err := h.st.TurnByID(ctx, message.TurnID)
+			if err != nil || turn.State != domain.TurnStateCancelled {
+				t.Fatalf("disabled review feedback turn=%+v err=%v", turn, err)
+			}
+		})
+	}
+}
+
+type reviewDoneQueueStore struct {
+	chatsvc.Store
+	run domain.ReviewRun
+}
+
+func (s *reviewDoneQueueStore) GetReviewRun(_ context.Context, id string) (domain.ReviewRun, bool, error) {
+	return s.run, id == s.run.ID, nil
+}
+
+func TestQueuedReviewDoneNoticeCancelledAfterNoticeCleared(t *testing.T) {
+	ctx := context.Background()
+	h := newHarnessWithConversationAndStore(t, nil, func(st *store.Store) chatsvc.Store {
+		return &reviewDoneQueueStore{
+			Store: st,
+			run: domain.ReviewRun{
+				ID: "run-cleared", SessionID: testSession, Status: domain.ReviewRunFailed,
+				WorkerNotice: domain.ReviewWorkerNoticeNone,
+			},
+		}
+	})
+	if ok, err := h.st.SetSessionAutoInjectReview(ctx, testSession, true, time.Now().UTC()); err != nil || !ok {
+		t.Fatalf("enable SetSessionAutoInjectReview: ok=%v err=%v", ok, err)
+	}
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "active", ClientMessageID: "review-done-clear-active", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "review done notice", ClientMessageID: "review-done:run-cleared:0", Origin: domain.MessageOriginAutomation,
+	})
+	if err != nil || queued.State != domain.TurnStateQueued {
+		t.Fatalf("queue review done notice: turn=%+v err=%v", queued, err)
+	}
+
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
+		ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+	deadline := time.Now().Add(5 * time.Second)
+	cancelled := false
+	var reviewTurn domain.ConversationTurn
+	for time.Now().Before(deadline) {
+		reviewTurn, err = h.st.TurnByID(ctx, queued.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reviewTurn.State == domain.TurnStateCancelled {
+			cancelled = true
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !cancelled {
+		t.Fatalf("cleared review done notice turn=%+v was not cancelled; sent=%v",
+			reviewTurn, h.conv.sentTexts())
+	}
+	for _, input := range h.conv.sentTexts() {
+		if strings.Contains(input, "review done notice") {
+			t.Fatalf("cleared review done notice was dispatched: %q", input)
+		}
 	}
 }

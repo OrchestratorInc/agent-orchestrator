@@ -1,6 +1,7 @@
-import { sessionBrowserUnavailable } from "../lib/artifact-preview";
+import { sessionPreviewUnavailable } from "../lib/artifact-preview";
 import { BrowserIcon } from "./icons";
 import { BrowserSiteBlockRow, continueLabel, useUserBrowser } from "./BrowserContinueElsewhere";
+import { BrowserImportStart } from "./BrowserImportStart";
 import { canOpenInUserBrowser } from "../../shared/browser-site-block";
 import {
 	memo,
@@ -72,14 +73,14 @@ import {
 	X,
 } from "@/components/app-icons";
 import { apiErrorMessage } from "../lib/api-client";
-import { ApprovalModeMenuItems, ApprovalModeMenuRow } from "./approvals/ApprovalModeMenu";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useBrowserView, type BrowserViewModel } from "../hooks/useBrowserView";
 import { useBrowserRuntimeState } from "../hooks/useBrowserRuntimeState";
+import { useLendHosts } from "../hooks/useLendHosts";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { formatBrowserAnnotationMessage, type BrowserAnnotationSubmitPayload } from "../../shared/browser-annotations";
 import type { BrowserProfile } from "../../shared/browser-profiles";
-import type { WorkspaceSession } from "../types/workspace";
+import { sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { Button } from "./ui/button";
 import { ConfirmDialog } from "./ConfirmDialog";
 import {
@@ -177,7 +178,8 @@ type BrowserPanelProps = {
 	session?: WorkspaceSession;
 	active: boolean;
 	poppedOut: boolean;
-	onTogglePopOut: (next: boolean) => void;
+	/** Maximize and back; without it (a page with no centre to fill) there is no button. */
+	onTogglePopOut?: (next: boolean) => void;
 	topbarHost?: HTMLElement | null;
 };
 
@@ -405,8 +407,8 @@ export function BrowserPanel({
 		poppedOut,
 		previewUrl: session.previewUrl,
 		previewRevision: session.previewRevision,
-		terminated: sessionBrowserUnavailable(session),
-		sessionEnded: session.isTerminated,
+		previewUnavailable: sessionPreviewUnavailable(session),
+		sessionEnded: !sessionIsActive(session),
 	});
 	const annotationQueue = useBrowserAnnotationQueue({
 		sessionId: session.id,
@@ -440,10 +442,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 }: BrowserPanelProps & { annotationQueue: BrowserAnnotationQueueModel; browserView: BrowserViewModel }) {
 	const { t } = useTranslation();
 	const prefersReducedMotion = useReducedMotion();
-	const browserUnavailable = sessionBrowserUnavailable(session);
-	// Approval mode belongs to this machine's daemon; Cloud sessions keep theirs,
-	// and a panel without a session (the Settings login browser) has none.
-	const approvalSessionId = session && !session.cloud ? session.id : undefined;
+	const sessionEnded = Boolean(session && !sessionIsActive(session));
 	const {
 		viewId,
 		navState,
@@ -498,12 +497,12 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const showStaticPreview = !hasNativeBrowser && navState.url !== "";
 	// Not on an agent tab: its page is its viewer's picture of the agent's page.
 	const onAgentTab = Boolean(tabs.find((tab) => tab.active)?.remote);
-	const canAnnotate = Boolean(session && window.ao?.browser && viewId && navState.url && !onAgentTab);
+	const canAnnotate = Boolean(session && !sessionEnded && window.ao?.browser && viewId && navState.url && !onAgentTab);
 	// An agent tab's localhost page is the host's: opened here it would be this
 	// computer's own. Before the viewer's first report the tab shows the viewer
 	// itself, an ao-preview-….localhost address, so that is held back too.
 	const pageOnHost = onAgentTab ? isHostLocalWebLink(navState.url) : Boolean(session?.hostId && hostLoopbackUrl(navState.url));
-	const canOpenElsewhere = Boolean(viewId) && canOpenInUserBrowser(navState.url, { onHost: onAgentTab || Boolean(session?.hostId) }) && !browserUnavailable;
+	const canOpenElsewhere = Boolean(viewId) && canOpenInUserBrowser(navState.url, { onHost: onAgentTab || Boolean(session?.hostId) });
 	const canRetryAnnotation = status === "error" && queuedCount > 0;
 	const [devicePreset, setDevicePreset] = useState<string | null>(null);
 	// Counts a person picking a different device frame, not re-picking the same one.
@@ -513,7 +512,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	};
 	const [customDeviceWidth, setCustomDeviceWidth] = useState("390");
 	const customWidthInputRef = useRef<HTMLInputElement>(null);
-	const [controlsView, setControlsView] = useState<"root" | "devices" | "profiles" | "approvals">("root");
+	const [controlsView, setControlsView] = useState<"root" | "devices" | "profiles">("root");
 	const [controlsOpen, setControlsOpen] = useState(false);
 	const [runtimeReconnectPending, setRuntimeReconnectPending] = useState(false);
 	const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>([]);
@@ -592,6 +591,20 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		(profileId: string | null, confirmed = false) => {
 			if (!viewId || !window.ao?.browser) return;
 			void window.ao.browser.selectProfile({ viewId, profileId, confirmed }).catch(() => undefined);
+		},
+		[viewId],
+	);
+
+	const switchToImportedProfile = useCallback(
+		async (profileId: string) => {
+			const browser = window.ao?.browser;
+			if (!viewId || !browser) return false;
+			try {
+				await browser.selectProfile({ viewId, profileId, confirmed: false });
+				return (await browser.getProfile(viewId)).profileId === profileId;
+			} catch {
+				return false;
+			}
 		},
 		[viewId],
 	);
@@ -1028,6 +1041,9 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const runtimeState = useBrowserRuntimeState();
 	// A handshake in flight (launch, Reconnect, a daemon restart's first redial) is
 	// not a disconnect yet; alarming then would flash the alert on every relink.
+	const sessionHostId = session?.hostId;
+	const { hosts: lendHosts } = useLendHosts(Boolean(sessionHostId));
+	const lentTo = sessionHostId ? lendHosts.find((host) => host.hostId === sessionHostId && host.lend?.browser)?.label : undefined;
 	const runtimeDisconnected =
 		hasNativeBrowser && runtimeState !== null && !runtimeState.connected && !runtimeState.connecting;
 	const runtimeRejectedMessage = runtimeState?.rejected ? t(browserRuntimeRejectedKey(runtimeState.rejectionCode)) : null;
@@ -1076,7 +1092,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							aria-haspopup="listbox"
 							aria-label={t("browser.url")}
 							className="browser-panel__url-input h-browser-url text-xs"
-							disabled={browserUnavailable}
 							onBlur={endUrlEditing}
 							onChange={(event) => handleURLChange(event.target.value)}
 							onClick={() => urlInputRef.current?.select()}
@@ -1227,7 +1242,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					<Button
 						aria-label={t("browser.openNewTab")}
 						className={cn(draggedTopTabId && "browser-panel__tab-new--dragging")}
-						disabled={browserUnavailable}
 						onClick={() => void handleOpenTab()}
 						size="icon-sm"
 						type="button"
@@ -1242,7 +1256,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const annotationIdle = annotationState.count === 0 && !annotationState.hasDraft;
 	const annotationToolbar = (
 		<div className="browser-panel__toolbar browser-panel__toolbar--annotation">
-			<div className="browser-panel__annotation-actions browser-panel__annotation-actions--leading">
+			<div className="browser-panel__annotation-actions">
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button
@@ -1348,8 +1362,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		<div
 			className={cn(
 				"browser-panel flex h-full min-h-browser-min flex-col overflow-hidden border border-border bg-background",
-				poppedOut && "browser-panel--popped-out",
-				agentStatusLabel && "browser-panel--agent-active",
 			)}
 			data-browser-dock-target={poppedOut ? undefined : ""}
 			data-browser-native-page={active && navState.url ? "live" : "empty"}
@@ -1389,6 +1401,11 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			>
 				{browserTabBar}
 				<div className="browser-panel__toolbar" data-testid="browser-toolbar">
+							{lentTo ? (
+								<span className="min-w-0 truncate text-caption text-muted-foreground" data-testid="browser-lent-label">
+									{t("browser.lentTo", { name: lentTo })}
+								</span>
+							) : null}
 							{runtimeDisconnected ? (
 								<div className="flex min-w-0 items-center gap-1.5 text-caption text-destructive" data-testid="browser-runtime-alert" role="alert">
 									<span className="truncate" title={runtimeRejectedMessage ?? undefined}>
@@ -1414,7 +1431,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							<Button
 								aria-label={t("browser.back")}
 								className="browser-panel__navigation-btn"
-								disabled={!navState.canGoBack || browserUnavailable}
+								disabled={!navState.canGoBack}
 								onClick={() => void goBack()}
 								size="icon-sm"
 								type="button"
@@ -1429,7 +1446,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							<Button
 								aria-label={t("browser.forward")}
 								className="browser-panel__navigation-btn"
-								disabled={!navState.canGoForward || browserUnavailable}
+								disabled={!navState.canGoForward}
 								onClick={() => void goForward()}
 								size="icon-sm"
 								type="button"
@@ -1442,7 +1459,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 				<BrowserControlTooltip label={navState.isLoading ? t("browser.stop") : t("browser.reload")}>
 					<Button
 							aria-label={navState.isLoading ? t("browser.stop") : t("browser.reload")}
-							disabled={browserUnavailable}
 							className="browser-panel__navigation-btn"
 							onClick={() => void (navState.isLoading ? stop() : reload())}
 							size="icon-sm"
@@ -1554,17 +1570,19 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						</DropdownMenuContent>
 					</DropdownMenu>
 				) : null}
-				<BrowserControlTooltip label={t(poppedOut ? "common.returnToPanel" : "common.maximize")}>
-					<Button
-						aria-label={t(poppedOut ? "common.returnToPanel" : "common.maximize")}
-						onClick={() => onTogglePopOut(!poppedOut)}
-						size="icon-sm"
-						type="button"
-						variant="quiet"
-					>
-						{poppedOut ? <Minimize2 aria-hidden="true" className="size-icon-md" /> : <Maximize2 aria-hidden="true" className="size-icon-md" />}
-					</Button>
-				</BrowserControlTooltip>
+				{onTogglePopOut ? (
+					<BrowserControlTooltip label={t(poppedOut ? "common.returnToPanel" : "common.maximize")}>
+						<Button
+							aria-label={t(poppedOut ? "common.returnToPanel" : "common.maximize")}
+							onClick={() => onTogglePopOut(!poppedOut)}
+							size="icon-sm"
+							type="button"
+							variant="quiet"
+						>
+							{poppedOut ? <Minimize2 aria-hidden="true" className="size-icon-md" /> : <Maximize2 aria-hidden="true" className="size-icon-md" />}
+						</Button>
+					</BrowserControlTooltip>
+				) : null}
 				<DropdownMenu
 					onOpenChange={(open) => {
 						setControlsOpen(open);
@@ -1666,8 +1684,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							/>
 						</DropdownMenuItem>
 							</>
-						) : controlsView === "approvals" && approvalSessionId ? (
-							<ApprovalModeMenuItems sessionId={approvalSessionId} hostId={session?.hostId} onBack={() => setControlsView("root")} />
 						) : controlsView === "profiles" ? (
 							<>
 								<DropdownMenuItem
@@ -1738,9 +1754,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 									</span>
 									<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
 								</DropdownMenuItem>
-								{approvalSessionId ? (
-									<ApprovalModeMenuRow sessionId={approvalSessionId} hostId={session?.hostId} onOpen={() => setControlsView("approvals")} />
-								) : null}
 								<DropdownMenuItem
 									className="gap-2"
 									disabled={!canUseDevTools}
@@ -1912,11 +1925,16 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						/>
 					</div>
 					{showStaticPreview ? <StaticPreview url={navState.url} /> : null}
-					{navState.url === "" ? (
-						<div className="pointer-events-none absolute inset-0 grid place-items-center p-5 text-center text-xs text-muted-foreground">
-							<p>{browserUnavailable ? t("browser.sessionEnded") : t("browser.emptyUrl")}</p>
-						</div>
-					) : null}
+					<BrowserImportStart
+						blank={navState.url === ""}
+						fallback={
+							<div className="pointer-events-none absolute inset-0 grid place-items-center p-5 text-center text-xs text-muted-foreground">
+								<p>{t("browser.emptyUrl")}</p>
+							</div>
+						}
+						onUseProfile={switchToImportedProfile}
+						profileId={hasNativeBrowser ? profileState.profileId : null}
+					/>
 					{navState.error ? (
 						<p
 							className={cn(

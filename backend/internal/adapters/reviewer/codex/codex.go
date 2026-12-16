@@ -90,6 +90,8 @@ func (r *Reviewer) ReviewCancel(context.Context) (ports.ReviewCancelSpec, error)
 }
 
 func insertBeforePrompt(argv []string, extra ...string) []string {
+	// Try to insert before "--" delimiter first (Codex CLI 0.173.0+
+	// rejects options placed after "--" as positional arguments).
 	for i, arg := range argv {
 		if arg == "--" {
 			out := make([]string, 0, len(argv)+len(extra))
@@ -98,7 +100,15 @@ func insertBeforePrompt(argv []string, extra ...string) []string {
 			return append(out, argv[i:]...)
 		}
 	}
-	return append(argv, extra...)
+	// Fall back to inserting before the last arg if no "--" present
+	// (e.g., native resume without "--" separator).
+	if len(argv) == 0 {
+		return append([]string{}, extra...)
+	}
+	out := make([]string, 0, len(argv)+len(extra))
+	out = append(out, argv[:len(argv)-1]...)
+	out = append(out, extra...)
+	return append(out, argv[len(argv)-1])
 }
 
 func codexReadOnlyArgs(inv ports.ReviewInvocation) []string {
