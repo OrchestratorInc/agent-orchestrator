@@ -1050,7 +1050,8 @@ describe("SessionsBoard", () => {
 	it.each([
 		["building", "building"],
 		["validating", "validating"],
-		["needs_review", "needs_review"],
+		// needs_review is no longer a lane: pending review validates.
+		["needs_review", "validating"],
 		["ready", "ready"],
 		[undefined, "validating"],
 	] as const)("places a silent cloud session with lane %s in %s", (kanbanColumn, expectedColumn) => {
@@ -1076,7 +1077,8 @@ describe("SessionsBoard", () => {
 
 	it.each([
 		[undefined, "building"],
-		["needs_review", "needs_review"],
+		// needs_review is no longer a lane: a silent agent needs attention.
+		["needs_review", "needs_attention"],
 	] as const)("places a cloud no_signal status with lane %s in %s", (kanbanColumn, expectedColumn) => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([

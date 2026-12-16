@@ -1174,6 +1174,14 @@ func reviewBodyNodes(data map[string]any, now time.Time) []map[string]any {
 			return nil
 		}
 		items = append(items, comments...)
+		// The thread's latest comment carries its own body (reviewThreadFields).
+		if latest, present := thread["latestComment"]; present {
+			last, ok := reviewConnectionNodes(latest, 1)
+			if !ok {
+				return nil
+			}
+			items = append(items, last...)
+		}
 	}
 	// GitHub timestamps have second precision. An edit can share the previous version's timestamp.
 	cutoff := now.Add(-time.Minute)
