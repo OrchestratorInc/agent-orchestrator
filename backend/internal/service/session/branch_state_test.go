@@ -357,6 +357,26 @@ func acmePR(baseSHA string) domain.PullRequest {
 	return domain.PullRequest{Provider: "github", Host: "github.com", Repo: "acme/app", Number: 7, TargetBranch: "main", BaseSHA: baseSHA}
 }
 
+func TestReconcileBranchStatePartialCloneMissingPRBase(t *testing.T) {
+	repo, _ := newStaleForkRepo(t, 2)
+	runGit(t, repo, "config", "remote.origin.promisor", "true")
+	st := &branchStateStore{fakeStore: newFakeStore()}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{
+		WorkspacePath: repo, DiffBaseRef: "origin/main",
+	}}
+	st.prs["ao-1"] = []domain.PullRequest{acmePR(strings.Repeat("a", 40))}
+	svc := &Service{store: st}
+	for commits := 1; commits <= 2; commits++ {
+		got := reconcileWith(t, svc, st, "ao-1")
+		if got == nil || got.BaseRef != "upstream/main" || got.Commits != commits {
+			t.Fatalf("branch state = %+v, want %d commits against upstream/main", got, commits)
+		}
+		if commits == 1 {
+			commitFile(t, repo, "next.go")
+		}
+	}
+}
+
 // A fork's origin/main lags the PR's real target, so counting against it
 // would report every upstream commit since the fork as the session's work and
 // never see the branch fall behind or conflict.
