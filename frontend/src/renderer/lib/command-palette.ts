@@ -147,6 +147,7 @@ export type CommandItem = {
 	group: CommandGroupId;
 	title: string;
 	subtitle?: string;
+	lastInteractionAt?: string;
 	/**
 	 * The other AO machine the row is on, shown as a badge beside the title. It
 	 * is not part of the subtitle: a long title would truncate it away, and on a
@@ -290,6 +291,7 @@ export function buildFileSessionCommands(
 		group: "sessions",
 		title: session.title,
 		subtitle: `${sessionBranchPresentation(session).branch || workspace.name} · ${session.displayStatus || session.status}`,
+		lastInteractionAt: sessionConversationAt(session),
 		keywords: [sessionBranchPresentation(session).branch ?? "", workspace.name, session.displayStatus ?? "", session.status],
 		action: {
 			kind: "open-file-search",
@@ -361,7 +363,7 @@ export function buildChatSearchCommands(
 	hits: readonly ConversationSearchHit[],
 	t: TFunction = appI18n.t,
 	/** The chat's session title, used when the chat has none, and where it lives, shown beside it. */
-	context?: (hit: ConversationSearchHit) => { title?: string; place?: string },
+	context?: (hit: ConversationSearchHit) => { title?: string; place?: string; session?: WorkspaceSession },
 ): CommandItem[] {
 	// One row per chat: its best match (the daemon ranks hits), with how many
 	// more of its messages matched, rather than a row per message.
@@ -375,13 +377,14 @@ export function buildChatSearchCommands(
 	return [...chats.values()].map(({ hit, count }) => {
 		// Line breaks and runs of spaces read as one line in a row.
 		const snippet = markedSnippet(hit.text.replace(/\s+/g, " ").trim());
-		const { title, place } = context?.(hit) ?? {};
+		const { title, place, session } = context?.(hit) ?? {};
 		const subtitle = [place, hit.reviewId ? t("terminal.reviewer") : undefined].filter(Boolean).join(" · ");
 		return {
 			id: `message:${hit.messageId}`,
 			group: "messages",
 			title: hit.title || title || t("command.chatFallback"),
 			subtitle: subtitle || undefined,
+			lastInteractionAt: session ? sessionConversationAt(session) : undefined,
 			...(count > 1 ? { state: t("command.matchCount", { count }) } : {}),
 			contentMatch: true,
 			snippet,
@@ -409,9 +412,13 @@ function attentionMarkerRank(session: WorkspaceSession): number {
 }
 
 /** When the person last worked in a session, as the sidebar's age shows it. */
-function lastInteraction(session: WorkspaceSession): number {
+function sessionConversationAt(session: WorkspaceSession): string | undefined {
 	const at = session.lastInteractionAt ?? session.lastUserMessageAt;
-	return at ? Date.parse(at) || 0 : 0;
+	return at && Number.isFinite(Date.parse(at)) ? at : undefined;
+}
+
+function lastInteraction(session: WorkspaceSession): number {
+	return Date.parse(sessionConversationAt(session) ?? "") || 0;
 }
 
 function sessionCommand(
@@ -425,6 +432,7 @@ function sessionCommand(
 		group,
 		title: session.title,
 		subtitle: workspacePlace(workspace, t),
+		lastInteractionAt: sessionConversationAt(session),
 		zone: attentionZone(session),
 		status: getSessionStatusDotView(session),
 		agent: session.provider,
@@ -1045,12 +1053,18 @@ function attentionRank(item: CommandItem): number {
 	return item.zone ? attentionZoneOrder.indexOf(item.zone) : attentionZoneOrder.length;
 }
 
+function compareSessionRecency(a: CommandItem, b: CommandItem): number {
+	const groups = ["attention", "sessions", "search", "messages"];
+	if (!groups.includes(a.group) || !groups.includes(b.group)) return 0;
+	return (Date.parse(b.lastInteractionAt ?? "") || 0) - (Date.parse(a.lastInteractionAt ?? "") || 0);
+}
+
 export function filterCommands(items: CommandItem[], query: string): CommandItem[] {
 	if (!query.trim()) return items.filter((item) => !item.searchOnly);
 	return items
 		.map((item, index) => ({ item, index, score: matchScore(query, item) }))
 		.filter((entry) => entry.score > 0)
-		.sort((a, b) => b.score - a.score || attentionRank(a.item) - attentionRank(b.item) || a.index - b.index)
+		.sort((a, b) => b.score - a.score || compareSessionRecency(a.item, b.item) || attentionRank(a.item) - attentionRank(b.item) || a.index - b.index)
 		.map((entry) => entry.item);
 }
 
@@ -1137,7 +1151,7 @@ export function displayGroups(
 	const searched = items
 		.filter((item) => SEARCH_GROUPS.has(item.group))
 		.map((item, index) => ({ item, index, score: matchScore(query, item) }))
-		.sort((a, b) => b.score - a.score || a.index - b.index)
+		.sort((a, b) => b.score - a.score || compareSessionRecency(a.item, b.item) || a.index - b.index)
 		.map((entry) => entry.item);
 	const searchGroups = groupCommands(searched, t, searchGroupRows);
 	// Keep matches under their category headings (Cursor-style), including while typing.
@@ -1148,7 +1162,7 @@ export function displayGroups(
 		.map((group) => {
 			const ranked = group.items
 				.map((item, index) => ({ item, index, score: matchScore(query, item) }))
-				.sort((a, b) => Number(Boolean(a.item.disabled)) - Number(Boolean(b.item.disabled)) || b.score - a.score || a.index - b.index);
+				.sort((a, b) => Number(Boolean(a.item.disabled)) - Number(Boolean(b.item.disabled)) || b.score - a.score || compareSessionRecency(a.item, b.item) || a.index - b.index);
 			const topScore = ranked[0] && !ranked[0].item.disabled ? ranked[0].score : 0;
 			return { group: { ...group, items: ranked.map((entry) => entry.item) }, topScore };
 		})
@@ -1170,7 +1184,7 @@ export function bestMatch(items: readonly CommandItem[], query: string): Command
 	let bestScore = 0;
 	for (const item of items) {
 		const score = matchScore(query, item);
-		if (score > bestScore) {
+		if (score > bestScore || (score === bestScore && best && compareSessionRecency(item, best) < 0)) {
 			best = item;
 			bestScore = score;
 		}
@@ -1262,9 +1276,13 @@ export function buildSessionSearchCommands(
 	hits: readonly SessionSearchCommandHit[],
 	query: string,
 	t: TFunction = appI18n.t,
+	workspaces: readonly WorkspaceSummary[] = [],
 ): CommandItem[] {
-	return hits.map((hit, index) => {
+	const items = hits.map((hit, index): CommandItem => {
 		const sessionName = hit.sessionName || hit.sessionId;
+		const workspace = workspaces.find((workspace) => workspace.kind !== CLOUD_PROJECT_KIND && workspace.hostId === hit.hostId
+			&& (workspace.id === hit.projectId || (!hit.projectId && workspace.id === STANDALONE_WORKSPACE_ID)));
+		const session = workspace?.sessions.find((session) => session.id === hit.sessionId);
 		// A recency browse has no query, so it has no match kind to report: the
 		// row is the session itself, and claiming "session" as a match kind would
 		// suggest a name match that did not happen. A reviewer-chat match says so,
@@ -1281,6 +1299,7 @@ export function buildSessionSearchCommands(
 			id: `search:${hit.hostId ?? ""}:${hit.sessionId}:${hit.messageId || hit.kind}:${index}`,
 			group: "search" as CommandGroupId,
 			title: sessionName,
+			lastInteractionAt: session ? sessionConversationAt(session) : undefined,
 			// A session on another machine says which one: the same id can exist
 			// on two machines, and it opens over there.
 			...(hit.hostId ? { machine: hit.machineLabel || hit.hostId } : {}),
@@ -1320,6 +1339,9 @@ export function buildSessionSearchCommands(
 			},
 		};
 	});
+	return query.trim()
+		? items.sort((a, b) => matchScore(query, b) - matchScore(query, a) || compareSessionRecency(a, b))
+		: items;
 }
 
 /**

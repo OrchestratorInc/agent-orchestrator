@@ -1140,3 +1140,22 @@ describe("buildArtifactCommands", () => {
 		expect(displayGroups(rows, "pricing").map((group) => group.id)).toEqual(["artifacts"]);
 	});
 });
+
+describe("session search recency", () => {
+	it("ranks recent conversations first only at equal match quality", () => {
+		const rows = workspaces();
+		rows[0].sessions = [
+			session({ id: "old", title: "archive old", lastInteractionAt: "2026-06-01T00:00:00Z" }),
+			session({ id: "missing", title: "archive missing", updatedAt: "2026-12-16T00:00:00Z" }),
+			session({ id: "weak", title: "a really cool historical item very easy", lastInteractionAt: "2026-12-16T00:00:00Z" }),
+			session({ id: "recent", title: "archive recent", lastUserMessageAt: "2026-06-10T00:00:00Z" }),
+			session({ id: "invalid", title: "archive invalid", lastInteractionAt: "invalid" }),
+		];
+		const items = buildCommands({ workspaces: rows }).filter((item) => item.group === "sessions").reverse();
+		const expected = ["session:recent", "session:old", "session:invalid", "session:missing", "session:weak"];
+		expect(filterCommands(items, "archive").map((item) => item.id)).toEqual(expected);
+		expect(displayGroups(items, "archive")[0].items.map((item) => item.id)).toEqual(expected);
+		expect(bestMatch(items, "archive")?.id).toBe("session:recent");
+		expect(items.find((item) => item.id === "session:invalid")?.lastInteractionAt).toBeUndefined();
+	});
+});

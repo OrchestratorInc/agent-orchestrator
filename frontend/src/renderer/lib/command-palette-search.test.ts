@@ -1,3 +1,4 @@
+import type { WorkspaceSummary } from "../types/workspace";
 import { describe, expect, it } from "vitest";
 import {
 	buildChatSearchCommands,
@@ -21,6 +22,18 @@ const hit: SessionSearchCommandHit = {
 };
 
 describe("buildSessionSearchCommands", () => {
+	it("uses a matching host conversation and never the matched document date", () => {
+		const workspaces = [undefined, "h_remote"].map((hostId) => ({
+			id: "proj", hostId, sessions: [{ id: "proj-1", lastInteractionAt: hostId ? "2026-12-10T00:00:00Z" : "2026-06-10T00:00:00Z" }],
+		})) as WorkspaceSummary[];
+		const items = buildSessionSearchCommands([hit, { ...hit, hostId: "h_remote" }, { ...hit, sessionId: "unloaded" }], "login", undefined, workspaces);
+		expect(items.map((item) => [item.action?.kind === "open-search-result" ? item.action.hostId : undefined, item.lastInteractionAt])).toEqual([
+			["h_remote", "2026-12-10T00:00:00Z"],
+			[undefined, "2026-06-10T00:00:00Z"],
+			[undefined, undefined],
+		]);
+	});
+
 	it("labels a reviewer-chat match and carries its review to the open action", () => {
 		const [command] = buildSessionSearchCommands([{ ...hit, reviewId: "review-1" }], "flaky");
 		expect(command?.subtitle).toBe("Reviewer · proj · claude-code");

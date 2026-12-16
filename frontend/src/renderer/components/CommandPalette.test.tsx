@@ -1807,6 +1807,31 @@ describe("CommandPalette session-text search", () => {
 		expect(peekSessionSearchReveal("standalone-3")).toMatchObject({ messageId: "msg-1" });
 	});
 
+	it("shows conversation age beside a long session title and project", async () => {
+		const session = ctx.workspaces[0].sessions[1];
+		const original = { ...session };
+		const name = ctx.workspaces[0].name;
+		try {
+			session.title = "archive ".repeat(40);
+			ctx.workspaces[0].name = "Long project ".repeat(30);
+			session.lastInteractionAt = new Date(Date.now() - 2 * 86_400_000).toISOString();
+			renderPalette();
+			act(() => useUiStore.getState().setCommandPaletteOpen(true));
+			fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "archive" } });
+			const row = document.querySelector('[cmdk-item][data-value="session:w-fix"]');
+			const time = row?.querySelector("time");
+			expect(time).toHaveTextContent("2d");
+			expect(time).toHaveAttribute("datetime", session.lastInteractionAt);
+			expect(time).toHaveClass("shrink-0", "whitespace-nowrap");
+			expect(row?.querySelector('[data-slot="command-item-title"]')).toHaveClass("truncate", "min-w-0");
+			expect(row?.querySelector('[data-slot="command-item-title"]')).not.toHaveClass("shrink-0");
+		} finally {
+			Object.assign(session, original);
+			delete session.lastInteractionAt;
+			ctx.workspaces[0].name = name;
+		}
+	});
+
 	it("searches every connected machine and opens a remote session on its machine", async () => {
 		mockSearch([hit]);
 		remoteSearchMock.value = { settled: true, answers: [
