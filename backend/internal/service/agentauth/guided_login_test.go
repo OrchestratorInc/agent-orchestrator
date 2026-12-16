@@ -1021,9 +1021,19 @@ func TestPrintedLoginURL(t *testing.T) {
 	width := len(agyWrappedLink[0])
 	stateFill := strings.Repeat("A", width-len(agyWrappedLink[3]))
 	splitState := strings.Join(agyWrappedLink[:3], "\n") + "\n" + agyWrappedLink[3] + stateFill + "\nB9z  Copy\n"
+	// `agy login --no-browser` indents its link by two columns and the
+	// terminal wraps it at 80: the first row holds 78 link characters, the
+	// rows it continues on hold 80.
+	indented := "  " + agyLink[:78] + "\n" + agyLink[78:158] + "\n" + agyLink[158:238] + "\n" + agyLink[238:] + "\n"
 	tests := []struct {
 		name, output, want string
 	}{
+		{"stitches an indented link the terminal wrapped", "Open this URL in a browser to sign in with Google:\n\n" + indented + "\nPaste the authorization code (or full callback URL) and press Enter:\n", agyLink},
+		{"hides an indented link whose last row was missed", "  " + agyLink[:78] + "\n" + agyLink[78:158] + "\n\nPaste\n", ""},
+		// AO's hidden terminal is 220 columns wide: the same link wraps once,
+		// a full-width first row then a shorter last one.
+		{"stitches a link the terminal wrapped once", "Open this URL in a browser to sign in with Google:\n\n  " + agyLink[:218] + "\n" + agyLink[218:] + "\n\nPaste the authorization code (or full callback URL) and press Enter:\n", agyLink},
+		{"leaves a complete widest link's next word alone", agyShortLink + "\nCopy\nshort\n", agyShortLink},
 		{"keeps the rest of a state wrapped onto a tail line with trailing text", splitState, agyLink + stateFill + "B9z"},
 		{"stitches a wrapped link", "If not:\n" + wrapped + "\n(1–20 of 29 lines)\n", agyLink},
 		{"stops at a short last line", wrapped + "\nCopy\n", agyLink},

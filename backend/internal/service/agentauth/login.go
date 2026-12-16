@@ -1060,19 +1060,31 @@ var urlTextLine = regexp.MustCompile(`^[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+$`)
 // complete link followed by a short URL-like word stays unchanged.
 func printedLoginURL(agentID, output string) string {
 	lines := strings.Split(terminalui.PlainTerminalText(output), "\n")
+	// The widest row stands in for the terminal's width: a row that reaches
+	// it was wrapped by the terminal when the link on it goes on.
+	screenWidth := 0
+	for _, row := range lines {
+		screenWidth = max(screenWidth, len(strings.TrimRight(row, " ")))
+	}
 	found := ""
 	for i := 0; i < len(lines); i++ {
-		line := strings.TrimSpace(lines[i])
+		// A row's width is compared both trimmed and with its indent kept:
+		// a link the CLI indents and the terminal wraps (`agy login
+		// --no-browser` prints "  https://…") starts on a row two columns
+		// shorter trimmed than the full-width rows it continues on.
+		raw := strings.TrimRight(lines[i], " ")
+		line := strings.TrimSpace(raw)
 		start := strings.Index(line, "https://")
 		if start < 0 {
 			continue
 		}
-		link, width, wrapped := line[start:], len(line), false
+		link, width, rawWidth, wrapped := line[start:], len(line), len(raw), false
 		if !urlTextLine.MatchString(link) {
 			link = strings.Fields(link)[0]
 		} else {
 			for i+1 < len(lines) {
-				next := strings.TrimSpace(lines[i+1])
+				nextRaw := strings.TrimRight(lines[i+1], " ")
+				next := strings.TrimSpace(nextRaw)
 				if next == "" {
 					break
 				}
@@ -1086,12 +1098,19 @@ func printedLoginURL(agentID, output string) string {
 					}
 					break
 				}
-				fullWidth := len(next) == width
-				if !fullWidth && !wrapped {
+				fullWidth := len(next) == width || len(nextRaw) == rawWidth
+				// A link wrapped only once has a full-width first row and a
+				// shorter last one, so neither rule above joins them: a row
+				// that reaches the screen's edge with its link still
+				// incomplete goes on in the next row of link text. A complete
+				// link never takes the next row this way.
+				atEdge := len(raw) == screenWidth && !safeLoginURL(agentID, link)
+				if !fullWidth && !wrapped && !atEdge {
 					break
 				}
 				link += next
 				i++
+				raw = nextRaw
 				if !fullWidth {
 					break
 				}
