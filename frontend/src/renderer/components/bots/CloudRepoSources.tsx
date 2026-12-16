@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { apiErrorMessage } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
+import { CloudCpError } from "../../lib/cloud-cp";
 import type { CloudCpGitHubAppRepository } from "../../lib/cloud-cp/types";
 import {
 	committedUploadHint,
@@ -22,7 +23,7 @@ import {
 } from "../../lib/cloud-folder-upload";
 import { canonicalGitHubUrl, gitHubRepositoryNameFromFolder, isValidGitHubRepositoryName, sameRepository } from "../../lib/cloud-project-repos";
 import { cn } from "../../lib/utils";
-import { useCloudGitHubAppConnection } from "../CloudProjectSetup";
+import { CloudGitHubConnectCard, CloudGitHubConnectionStatus, useCloudGitHubAppConnection } from "../CloudProjectSetup";
 import { GitHubIcon } from "../GitHubIcon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -90,6 +91,8 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 	const account = cloudRepoAccount(existing);
 	const [step, setStep] = useState<FolderStep>();
 	const [error, setError] = useState<{ message: string; detail?: string }>();
+	const [installationNeeded, setInstallationNeeded] = useState(false);
+	const [connectedHere, setConnectedHere] = useState(false);
 
 	const finish = async (url: string) => {
 		await onRepo(url);
@@ -126,6 +129,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 	const openFolder = async () => {
 		const path = await aoBridge.app.chooseDirectory({ title: t("projectBots.cloudRepos.chooseFolder") });
 		if (!path) return;
+		setConnectedHere(false);
 		try {
 			await resolve(path);
 		} catch (err) {
@@ -136,6 +140,8 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 
 	const upload = async (path: string, info: LocalFolderInfo, name: string, owner: string) => {
 		setError(undefined);
+		setInstallationNeeded(false);
+		setConnectedHere(false);
 		if (!cloudOrgId) return;
 		if (info.refusal) {
 			setError(folderPushErrorText(t, info.refusal, path));
@@ -151,6 +157,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 		} catch (err) {
 			// Back on the review with the name and owner as they were typed, to fix and try again.
 			setStep({ kind: "review", path, info, name, owner });
+			setInstallationNeeded(err instanceof CloudCpError && (err.code === "github_installation_required" || err.code === "github_installation_ineligible"));
 			setError(err instanceof FolderPushError ? folderPushErrorText(t, err, path) : { message: apiErrorMessage(err, t("bots.repos.addFailed")) });
 		}
 	};
@@ -227,11 +234,20 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 				</div>
 				{/* A failed upload says why under the fields it asks to change. */}
 				{error ? <p role="alert" className="px-1 text-xs text-error" title={error.detail}>{error.message}</p> : null}
+				{error && installationNeeded ? (
+					<CloudGitHubConnectCard
+						connection={{ ...github, connect: () => { setConnectedHere(true); return github.connect(); } }}
+						disabled={false}
+					/>
+				) : null}
+				{connectedHere || github.busy ? <CloudGitHubConnectionStatus connection={github} cardShown={Boolean(error && installationNeeded)} /> : null}
 				<div className="mt-1 flex items-center gap-1.5 border-t border-border px-0.5 pt-2">
 					<Button
 						size="sm"
 						variant="secondary"
 						onClick={() => {
+							if (github.busy) github.cancelConnect();
+							setConnectedHere(false);
 							setError(undefined);
 							setStep(undefined);
 						}}
@@ -239,7 +255,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 						{t("bots.repoSetup.back")}
 					</Button>
 					<span className="flex-1" />
-					<Button size="sm" variant="primary" disabled={nameInvalid || !step.owner} onClick={() => void upload(step.path, step.info, step.name, step.owner)}>
+					<Button size="sm" variant="primary" disabled={nameInvalid || !step.owner || github.busy} onClick={() => void upload(step.path, step.info, step.name, step.owner)}>
 						{t("projectBots.cloudRepos.createAndUpload")}
 					</Button>
 				</div>

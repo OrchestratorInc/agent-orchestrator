@@ -52,6 +52,44 @@ paths:
                 $ref: "#/components/schemas/CurrentAccount"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/default-interface:
+    put:
+      operationId: putDefaultInterface
+      tags: [Account]
+      description: >-
+        Records the caller's current default worker session interface, the
+        desktop's "Default session interface" setting. A worker an
+        orchestrator of the caller's spawns (ao spawn) starts in it, so a
+        change applies to later spawns of orchestrators created before it. A
+        harness without a Chat controller starts in tui either way. The
+        desktop sends it when the setting changes and when it connects.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutDefaultInterfaceInput"
+      responses:
+        "200":
+          description: The recorded default.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PutDefaultInterfaceInput"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: validation_error. interfaceMode is not tui or chat.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/data-retention:
     get:
       operationId: getDataRetention
@@ -617,6 +655,10 @@ paths:
     patch:
       operationId: renameAgentAccount
       tags: [Providers]
+      description: >-
+        Renames the account and, when color is given, sets its color ("" clears
+        it). 409 AGENT_ACCOUNT_COLOR_TAKEN when another account of the same
+        agent already uses the color.
       requestBody:
         required: true
         content:
@@ -704,6 +746,7 @@ paths:
   /api/cloud/v1/me/agent-accounts/limits:
     get:
       operationId: listAgentAccountLimits
+      x-ao-key-level: read
       tags: [Providers]
       description: >-
         The latest reading of each of the authenticated user's subscription
@@ -1004,7 +1047,9 @@ paths:
         cancel); finish it with completeArtifactShareFileUpload. 400
         invalid_request for a path that is absolute, has an empty, "." or
         ".." segment, a backslash or a control character, or is reserved
-        (raw, or under _ao/ or a first segment starting with ~); 429
+        (raw, or under _ao/ or a first segment starting with ~, but for a
+        CDN copy's ~lib/<host>/... path with its sourceUrl, on a control plane
+        that says pageLibraries); 429
         artifact_share_rate_limited past the hourly allowance. A control
         plane that predates included files answers 404. 415
         artifact_share_type_unsupported for a video the control plane does
@@ -1052,6 +1097,66 @@ paths:
                 $ref: "#/components/schemas/ArtifactShareFileUploaded"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/artifact-shares/uploads/files/attach:
+    post:
+      operationId: attachArtifactShareFiles
+      tags: [Artifacts]
+      description: >-
+        Attaches a batch of a page's finished files, by the fileTokens
+        completeArtifactShareFileUpload answered, to the page's upload, to be
+        published together when it is finalized with stagedFiles. A page may
+        use any number of files; one request attaches at most 1,000 (400
+        artifact_share_too_many_files). Attaching a path again replaces the
+        file attached there, so a batch may be sent again. 400
+        artifact_share_upload_invalid for an upload token that is not this
+        user's page upload or has expired, or a fileToken that is not one of
+        this upload's link. Present when ArtifactShareList.pageFileBatches is
+        true; a control plane that predates it answers 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArtifactShareAttachFilesInput"
+      responses:
+        "200":
+          description: The files attached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactShareAttachedFiles"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/artifact-shares/uploads/files/keep:
+    post:
+      operationId: keepArtifactShareFiles
+      tags: [Artifacts]
+      description: >-
+        Attaches to a republish, as attachArtifactShareFiles does, the files
+        the link already serves unchanged: at the same path, with the same
+        size and SHA-256. They are not uploaded again and do not count
+        against the hourly allowance. Answers the paths kept; the client
+        uploads and attaches the rest. Only an update of an active link
+        (createArtifactShareUpload with shareId) keeps anything. When another
+        publish replaces a kept file before this one is finalized,
+        finalizeArtifactShare answers 409 artifact_share_upload_gone and the
+        client publishes again without keeping. At most 1,000 files per
+        request. Present when ArtifactShareList.pageFileBatches is true.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArtifactShareKeepFilesInput"
+      responses:
+        "200":
+          description: The files kept.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactShareKeptFiles"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/artifact-shares/finalize:
     post:
       operationId: finalizeArtifactShare
@@ -1066,8 +1171,10 @@ paths:
         cancelled or expired (start again); 400 artifact_share_upload_invalid
         for a token that is not this user's or has expired, or a fileToken
         that is not one of this upload's link; 400
-        artifact_share_too_many_files for more than 200 files; 409
-        artifact_share_upload_gone when an included file's upload expired.
+        artifact_share_too_many_files for more than 1,000 files listed (attach
+        more with attachArtifactShareFiles and finalize with stagedFiles);
+        409 artifact_share_upload_gone when an included file's upload expired
+        or a kept file was replaced.
       requestBody:
         required: true
         content:
@@ -1490,6 +1597,7 @@ paths:
           enum: [claude-code, codex, cursor, opencode, agy]
     get:
       operationId: listUserAgentModels
+      x-ao-key-level: read
       tags: [Providers]
       description: >-
         The models and reasoning efforts a new Cloud task for this agent runs
@@ -2453,7 +2561,10 @@ paths:
       tags: [GitHub]
       responses:
         "201":
-          description: A short-lived GitHub App installation attempt.
+          description: >-
+            A short-lived GitHub App installation attempt, or, when one of the
+            caller's connections needs their GitHub authorization again, a
+            short-lived GitHub authorization attempt.
           content:
             application/json:
               schema:
@@ -2605,12 +2716,15 @@ paths:
         in it; anyone else reaches it only through a share. Repositories are
         added afterwards with POST .../repos. No session starts here: the
         orchestrator starts on POST .../orchestrator/ensure-chat. Offered when
-        offering.features lists orchestrators. A name another orchestrator of
-        the organization has, ignoring case, is refused with 409 and error
-        code orchestrator_name_taken. name, color and objective set the
+        offering.features lists orchestrators. A name another of the caller's
+        private orchestrators has, ignoring case, is refused with 409 and
+        error code orchestrator_name_taken; other people's private
+        orchestrators reserve nothing. name, color and objective set the
         identity; config may not carry identity (nor source, layout, repos or
-        the legacy coder.extraRepos), so there is one source for it and the
-        project starts with no repository (422 validation_error otherwise).
+        the legacy coder.extraRepos, in any case), so there is one source for
+        it and the project starts with no repository (422 validation_error
+        otherwise). Its creator is its owner, so config may set Setup,
+        Cleanup and rules without an organization admin.
         orchestratorId keeps the permanent id of an orchestrator that already
         has one, such as a local orchestrator moving to Cloud; without it the
         orchestrator gets a new one.
@@ -2644,9 +2758,10 @@ paths:
         null fields are kept; an empty name goes back to the project's name.
         The objective is added to the orchestrator's instructions, so only the
         owner of a private orchestrator or an organization owner or admin may
-        change it (403 admin_required). A name another orchestrator of the
-        organization has, ignoring case, is refused with 409 and error code
-        orchestrator_name_taken. Fields this version does not know, stored
+        change it (403 admin_required). A name another orchestrator the caller
+        can see has, ignoring case, is refused with 409 and error code
+        orchestrator_name_taken: among the organization's shared projects for
+        a shared one, among its owner's private ones for a private one. Fields this version does not know, stored
         in config.identity by a newer client, are kept. A stored config that
         cannot be read refuses the change with 409 project_config_unreadable
         and is left as it is. An edit is a use in Orchestrator V2, so the
@@ -2735,9 +2850,14 @@ paths:
       tags: [Projects]
       description: >-
         Remove one repository. Removing the main repository makes the next one
-        main; removing the last leaves the project with no repository, as a
-        new orchestrator starts. Same permission as adding one. Sessions
-        already running keep their checkouts.
+        main, on the branch its entry pinned; removing the last leaves a
+        private orchestrator with no repository, as a new orchestrator starts,
+        while a shared project keeps at least one (422
+        project_needs_repository). A repository a Setup or Cleanup step runs
+        in is not removed, nor the main one while it has main-repository steps
+        and others remain (422 validation_error naming the step): change Setup
+        first. Same permission as adding one. Sessions already running keep
+        their checkouts.
       responses:
         "200":
           description: The project and its repositories after the change.
@@ -3334,12 +3454,12 @@ paths:
           $ref: "#/components/responses/Error"
     delete:
       operationId: deleteSession
-      x-ao-key-level: manage
+      x-ao-key-level: operate
       tags: [Sessions]
       parameters:
         - name: deleteArtifacts
           in: query
-          description: Also delete the session's artifact files. A restored session comes back without them.
+          description: Also delete the session's artifact files. A restored session comes back without them. A service key needs manage for this; operate ends the session only.
           schema:
             type: boolean
         - name: moveId
@@ -3369,6 +3489,7 @@ paths:
           $ref: "#/components/responses/Error"
     patch:
       operationId: updateSession
+      x-ao-key-level: operate
       tags: [Sessions]
       description: >-
         Renames the session: the title every viewer sees. Anyone who may write
@@ -4556,11 +4677,12 @@ paths:
         has. A control plane that predates files answers 400 invalid_request
         to a request that lists them.
 
-        Only a person publishes: the route accepts only a signed-in account
-        session, the bearer token of every user route. Worker, sandbox and
-        host credentials get 401, so a cloud session's agent cannot publish
-        its own files. Only the person who created the session shares its
-        files, under their own link limit: another member of the organization,
+        The route accepts only a signed-in account session, the bearer token
+        of every user route; worker, sandbox and host credentials get 401. A
+        cloud session's agent publishes its own files with
+        shareWorkerArtifact, as the person who created the session. Only the
+        person who created the session shares its files, under their own link
+        limit: another member of the organization,
         who may read them, gets 403 artifact_share_not_owner, as does anyone
         for a session with no creator on record; a guest of a shared project
         gets 404.
@@ -4583,6 +4705,39 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ArtifactSharePublishResult"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/share/files:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: stageSessionArtifactShareFiles
+      tags: [Artifacts]
+      description: >-
+        Copies a batch of the files the HTML page at path uses, at most 1,000,
+        for the link the page will be shared to, as shareSessionArtifact
+        copies a files list, and stages them. The first batch answers a
+        stageToken naming that link (shareId, or the page's document);
+        every later batch and shareSessionArtifact send it. A file the link
+        already serves at the same path and version is kept, not copied.
+        Copies count against the caller's hourly allowance (429
+        artifact_share_rate_limited with Retry-After); kept files and files
+        left out do not. Errors are shareSessionArtifact's. Present when
+        ArtifactShareList.pageFileBatches is true.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SessionArtifactShareFilesInput"
+      responses:
+        "200":
+          description: The batch staged.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionArtifactShareFilesStaged"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/pull-requests:
@@ -4625,6 +4780,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     post:
       operationId: triggerSessionReviews
+      x-ao-key-level: operate
       tags: [Reviews]
       responses:
         "200":
@@ -4647,6 +4803,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     post:
       operationId: cancelSessionReviews
+      x-ao-key-level: operate
       tags: [Reviews]
       responses:
         "200":
@@ -8166,6 +8323,107 @@ paths:
           $ref: "#/components/responses/WorkerScopeRequired"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/artifacts/share:
+    post:
+      operationId: shareWorkerArtifact
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        Publishes a committed file of the worker's own session as a private
+        share link of the person who created the session, which is what ao
+        artifact share calls. It is the link that person gets from
+        shareSessionArtifact: it counts against their link limit, and sharing
+        the file again updates the link they already have for it, from any
+        client. The link opens only for that person until they make it public
+        or share it, in the app; once they have, sharing the file again is
+        refused with 409 artifact_share_user_shared and the link keeps what it
+        serves. files lists an HTML page's
+        files, as shareSessionArtifact's files do, except that each file's
+        sha256 is its current committed version in the session: the caller
+        finds them in the page and the session's committed files. A listed
+        file the session does not hold is named in pageFiles.missing. Without
+        files, an active link keeps the files it has. 404 for a file not yet
+        synced; 403 artifact_share_not_owner for a session with no creator on
+        record. Registered only while share links are on. Requires
+        `worker:connect`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WorkerArtifactShareInput"
+      responses:
+        "200":
+          description: The link already served this file, or was updated with it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactSharePublishResult"
+        "201":
+          description: A new link serves the file.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactSharePublishResult"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/artifacts/shares:
+    get:
+      operationId: listWorkerArtifactShares
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        Lists the active share links of the worker's own session's files, of
+        the person who created the session, with who each is shared with:
+        what ao artifact shares prints. Links of the person's other files are
+        never listed. Registered only while share links are on. Requires
+        `worker:connect`.
+      responses:
+        "200":
+          description: The session's links.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerArtifactShareList"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/artifacts/shares/{shareId}:
+    parameters:
+      - name: shareId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      operationId: unpublishWorkerArtifactShare
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        Unpublishes a link of the worker's own session's files, as
+        deleteArtifactShare does for its owner: what ao artifact unshare
+        calls. 404 for a link that is not one of the session's files' active
+        links. Requires `worker:connect`.
+      responses:
+        "204":
+          description: The link was revoked.
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/worker/skills:
     get:
       operationId: getWorkerSkills
@@ -8534,6 +8792,19 @@ paths:
       description: |
         Completes a claimed durable command. The worker token epoch, request
         status, request expiry, and positive claim attempt are checked.
+
+        A large result may be sent gzip-compressed with `Content-Encoding:
+        gzip`; the size limit applies to the decompressed body. A body that
+        is not valid gzip is answered 400, and any other encoding 415, after
+        which a worker sends the result uncompressed.
+      parameters:
+        - name: Content-Encoding
+          in: header
+          required: false
+          description: "`gzip` for a compressed body; absent or `identity` for a plain one."
+          schema:
+            type: string
+            enum: [gzip, identity]
       requestBody:
         required: true
         content:
@@ -8555,6 +8826,12 @@ paths:
           $ref: "#/components/responses/WorkerScopeRequired"
         "409":
           description: The command is no longer claimed or has expired.
+          $ref: "#/components/responses/Error"
+        "413":
+          description: The (decompressed) result is larger than the control plane accepts; the request is failed.
+          $ref: "#/components/responses/Error"
+        "415":
+          description: The body's Content-Encoding is not gzip or identity (code UNSUPPORTED_CONTENT_ENCODING).
           $ref: "#/components/responses/Error"
   /api/cloud/v1/worker/transport/{requestId}/fail:
     parameters:
@@ -14597,6 +14874,13 @@ components:
         updatedAt:
           type: string
           format: date-time
+        userAuthorizationRequired:
+          type: boolean
+          description: >-
+            Set when this user-scoped connection acts with the caller's GitHub
+            authorization and they no longer have one: its repositories return
+            once they authorize GitHub again, which startGitHubInstallation then
+            offers. Absent otherwise.
     GitHubInstallationStart:
       type: object
       additionalProperties: false
@@ -14605,6 +14889,10 @@ components:
         installationUrl:
           type: string
           format: uri
+          description: >-
+            The GitHub page to open: installing the GitHub App, or GitHub's
+            authorization page when one of the caller's connections has
+            userAuthorizationRequired set.
         expiresAt:
           type: string
           format: date-time
@@ -15735,6 +16023,14 @@ components:
       required: [models]
       properties:
         models:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatModel"
+        unavailableModels:
+          description: >-
+            Models this agent runs that the user's account lacks, each with a
+            description that says what it needs. Present only beside an
+            account's own list. Clients may show them, but cannot pick them.
           type: array
           items:
             $ref: "#/components/schemas/ChatModel"
@@ -16883,6 +17179,13 @@ components:
     SessionInterfaceMode:
       type: string
       enum: [tui, chat]
+    PutDefaultInterfaceInput:
+      type: object
+      required: [interfaceMode]
+      additionalProperties: false
+      properties:
+        interfaceMode:
+          $ref: "#/components/schemas/SessionInterfaceMode"
     SessionInterfaceTransitionPolicy:
       type: string
       enum: [drain, interrupt]
@@ -17102,6 +17405,22 @@ components:
           $ref: "#/components/schemas/SessionActivityState"
         status:
           $ref: "#/components/schemas/SessionStatus"
+        kanbanColumn:
+          type: string
+          enum: [building, validating, needs_review, ready, archive]
+          description: >-
+            Board lane the control plane derived for the session with the shared
+            Kanban reducer the local daemon runs, so a cloud session sits in the
+            lane a local one with the same facts would. Clients place the
+            session here instead of mapping `status`. Absent from older control
+            planes and from responses that do not read the session's pull
+            requests; a client then places the session by `status`.
+        displayStatus:
+          type: string
+          description: >-
+            Phrase shown on the session's card inside `kanbanColumn`, such as
+            "Fixing CI failures" or "Needs human review", ready to render as-is.
+            Sent together with `kanbanColumn`.
         capabilities:
           type: array
           items:
@@ -17633,11 +17952,16 @@ components:
         fileCount:
           type: integer
           minimum: 0
-          maximum: 200
           description: >-
             How many files the link serves beside its own, at their paths
             under contentUrl (see createArtifactShareFileUpload). Absent from
             a control plane that predates included files.
+        entryPath:
+          type: string
+          description: >-
+            Where the link serves its HTML page under its root, when not at
+            the root (see ArtifactShareFinalizeInput.entryPath). Absent, the
+            page is served at the root.
     ArtifactShareAccess:
       type: string
       enum: [restricted, anyone]
@@ -17814,6 +18138,26 @@ components:
             Absent or false, links are public only, and publishing restricted,
             inviting, or switching a link to restricted returns 409
             artifact_share_private_unavailable.
+        pageEntries:
+          type: boolean
+          description: >-
+            True when a publish may serve its HTML page at an entryPath under
+            the link's root. Absent or false, a publish with entryPath is
+            refused.
+        pageFileBatches:
+          type: boolean
+          description: >-
+            True when a link serves any number of files beside its page:
+            they are attached in batches (attachArtifactShareFiles,
+            keepArtifactShareFiles, stageSessionArtifactShareFiles) and
+            published with stagedFiles or stageToken. Absent or false, a
+            publish lists at most 200 files in one request.
+        pageLibraries:
+          type: boolean
+          description: >-
+            True when a page may include copies of the libraries it loads from
+            a CDN, uploaded with sourceUrl and served under ~lib/<host>/.
+            Absent or false, a file upload with sourceUrl is refused.
     ArtifactShareUploadInput:
       type: object
       additionalProperties: false
@@ -17953,6 +18297,74 @@ components:
           minItems: 1
           items:
             $ref: "#/components/schemas/ArtifactShareCompletedPart"
+    ArtifactShareAttachFilesInput:
+      type: object
+      additionalProperties: false
+      required: [uploadToken, files]
+      properties:
+        uploadToken:
+          type: string
+          description: The page's upload, from createArtifactShareUpload.
+        files:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: object
+            additionalProperties: false
+            required: [fileToken]
+            properties:
+              fileToken:
+                type: string
+                description: From completeArtifactShareFileUpload; opaque.
+    ArtifactShareAttachedFiles:
+      type: object
+      additionalProperties: false
+      required: [attached]
+      properties:
+        attached:
+          type: integer
+          minimum: 0
+          description: How many files this request attached.
+    ArtifactShareKeepFilesInput:
+      type: object
+      additionalProperties: false
+      required: [uploadToken, files]
+      properties:
+        uploadToken:
+          type: string
+          description: The page's upload, from createArtifactShareUpload with shareId.
+        files:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, size, sha256]
+            properties:
+              path:
+                type: string
+                minLength: 1
+                maxLength: 1024
+                description: Where the link serves the file, as ArtifactShareFileUploadInput.path.
+              size:
+                type: integer
+                format: int64
+                minimum: 0
+              sha256:
+                type: string
+                pattern: "^[0-9a-f]{64}$"
+    ArtifactShareKeptFiles:
+      type: object
+      additionalProperties: false
+      required: [kept]
+      properties:
+        kept:
+          type: array
+          items:
+            type: string
+          description: The paths kept and attached; the rest are uploaded.
     ArtifactShareFinalizeInput:
       type: object
       additionalProperties: false
@@ -17979,9 +18391,16 @@ components:
           description: >-
             Emails to share the link with as it is published, as
             addArtifactShareGrants does.
+        privateOnly:
+          type: boolean
+          description: >-
+            Publish only while the link stays private: when the link it would
+            update is public or shared with anyone, the route answers 409
+            artifact_share_user_shared and publishes nothing. It needs access
+            restricted and no emails (400 invalid_request otherwise).
         files:
           type: array
-          maxItems: 200
+          maxItems: 1000
           description: >-
             Every file the link serves beside its own from now on, each from
             completeArtifactShareFileUpload under this upload, at most one per
@@ -17998,6 +18417,28 @@ components:
               fileToken:
                 type: string
                 description: From completeArtifactShareFileUpload; opaque.
+        stagedFiles:
+          type: boolean
+          description: >-
+            In place of files: the link serves exactly the files attached to
+            this upload (attachArtifactShareFiles, keepArtifactShareFiles),
+            any number of them, none when none were. Sent with files, 400
+            invalid_request.
+        entryPath:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: >-
+            With files or stagedFiles, where the link serves its HTML page under its root,
+            when not at the root: a path as an included file's is, at most
+            1,024 bytes of UTF-8, naming an HTML page, at which no included
+            file is served. A page that uses files from beside its own folder
+            is served at its path under the folder they share, so its
+            relative references resolve to them; contentUrl stays the root,
+            which redirects there (under /~vt/<token>/ for a private link).
+            It is replaced with the link's files: files or stagedFiles without
+            it serve the page at the root again. Refused with 400
+            artifact_share_entry_invalid otherwise.
     ArtifactShareFileUploadInput:
       type: object
       additionalProperties: false
@@ -18012,8 +18453,19 @@ components:
           maxLength: 1024
           description: >-
             Where the link serves the file: slash-separated, relative to the
-            page, as a browser asks for it once it resolves the page's
-            relative URL (images/a.png, not ./images/a.png).
+            link's root, as a browser asks for it once it resolves the page's
+            relative URL (images/a.png, not ./images/a.png). The root is the
+            page's own folder unless the page is served at entryPath: a page
+            at entryPath site/index.html that loads img/a.png has it at
+            site/img/a.png. A copy of a library the page loads from a CDN
+            names sourceUrl and is served under ~lib/<host>/: at the URL's
+            path, with ~<hash><extension> added to the file name when the URL
+            has a query or its path lacks a fitting extension, or at
+            ~lib/<host>/~<hash><extension> when the path cannot be served as
+            it is. One loaded through an import map's prefix is served at the
+            path it was asked for under the prefix's folder, with sourceUrl
+            the URL that request redirected to, on the same host. No other
+            file may be under ~lib/.
         size:
           type: integer
           format: int64
@@ -18022,6 +18474,15 @@ components:
           type: string
           pattern: "^[0-9a-f]{64}$"
           description: The whole file's SHA-256, as for the page.
+        sourceUrl:
+          type: string
+          format: uri
+          maxLength: 2048
+          description: >-
+            For a copy of a library the page loads from a CDN: the https URL
+            it was downloaded from, on the host its path names, on the default
+            port, without a user name, password or fragment. Taken only by a
+            control plane that says pageLibraries.
     ArtifactShareFileUploaded:
       type: object
       additionalProperties: false
@@ -18070,15 +18531,111 @@ components:
           description: >-
             Emails to share the link with as it is published, as
             addArtifactShareGrants does.
+        privateOnly:
+          type: boolean
+          description: >-
+            Publish only while the link stays private: when the link it would
+            update is public or shared with anyone, the route answers 409
+            artifact_share_user_shared and publishes nothing. It needs access
+            restricted and no emails (400 invalid_request otherwise).
         files:
           type: array
-          maxItems: 200
+          maxItems: 1000
           description: >-
             The files the HTML page at path uses, to serve beside it. An empty
             list leaves the link no files; absent, an active link keeps the
-            files it has.
+            files it has. A page with more files stages them with
+            stageSessionArtifactShareFiles and sends stageToken instead.
           items:
             $ref: "#/components/schemas/SessionArtifactShareFile"
+        stageToken:
+          type: string
+          description: >-
+            In place of files: the link serves exactly the files staged under
+            this token (stageSessionArtifactShareFiles), any number of them,
+            and is the link the token was staged for. Sent with files, 400
+            invalid_request; a token that is another caller's or page's, or
+            has expired, 400 artifact_share_upload_invalid.
+        entryPath:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: >-
+            With files or stageToken, where the link serves its HTML page under its root,
+            as ArtifactShareFinalizeInput.entryPath is, at most 1,024 bytes
+            of UTF-8; files or stageToken without it serve the page at the
+            root again. Refused with 400 artifact_share_entry_invalid otherwise.
+    SessionArtifactShareFilesInput:
+      type: object
+      additionalProperties: false
+      required: [path, sha256, files]
+      properties:
+        path:
+          type: string
+          minLength: 1
+          description: The page's path in the session's artifact directory, as SessionArtifact.path.
+        sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: The page's SessionArtifact.sha256, as shareSessionArtifact takes it.
+        shareId:
+          type: string
+          format: uuid
+          description: On the first batch, the active link the page will be shared to, as shareSessionArtifact takes it.
+        stageToken:
+          type: string
+          description: On every batch but the first, the stageToken the first answered.
+        files:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            $ref: "#/components/schemas/SessionArtifactShareFile"
+    SessionArtifactShareFilesStaged:
+      type: object
+      additionalProperties: false
+      required: [stageToken, expiresAt, pageFiles]
+      properties:
+        stageToken:
+          type: string
+          description: Sent with every later batch and with shareSessionArtifact; opaque.
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the staged files can no longer be shared.
+        pageFiles:
+          $ref: "#/components/schemas/SessionArtifactShareStagedPageFiles"
+    SessionArtifactShareStagedPageFiles:
+      type: object
+      additionalProperties: false
+      required: [included, refusedVideos, tooLargeVideos, missing]
+      description: >-
+        What staging this batch did with the files it listed. It covers this
+        batch only, not the files staged by earlier batches under the same
+        token, and publishes nothing: the link's files change only when
+        shareSessionArtifact sends the token. A caller adds the batches up.
+      properties:
+        included:
+          type: integer
+          minimum: 0
+          description: How many of this batch's files were staged.
+        refusedVideos:
+          type: array
+          items:
+            type: string
+          description: The paths of this batch's videos left out because the control plane does not serve them.
+        tooLargeVideos:
+          type: array
+          items:
+            type: string
+          description: The paths of this batch's videos left out for being over the control plane's size limit.
+        missing:
+          type: array
+          items:
+            type: string
+          description: >-
+            The paths of this batch's files left out because the session no
+            longer holds them, or holds another version than the sha256 listed.
     SessionArtifactShareFile:
       type: object
       additionalProperties: false
@@ -18652,6 +19209,51 @@ components:
             type: string
             minLength: 1
             maxLength: 1024
+    WorkerArtifactShareInput:
+      type: object
+      additionalProperties: false
+      required: [path]
+      properties:
+        path:
+          type: string
+          minLength: 1
+          maxLength: 1024
+        files:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, artifactPath]
+            properties:
+              path:
+                type: string
+                minLength: 1
+                maxLength: 1024
+                description: Where the page's link serves the file, relative to the page.
+              artifactPath:
+                type: string
+                minLength: 1
+                description: The file's path in the session's artifacts.
+    WorkerArtifactShareList:
+      type: object
+      additionalProperties: false
+      required: [shares]
+      properties:
+        shares:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, share, grants]
+            properties:
+              path:
+                type: string
+                description: The session's file the link serves.
+              share:
+                $ref: "#/components/schemas/ArtifactShare"
+              grants:
+                $ref: "#/components/schemas/ArtifactShareGrantList"
     WorkerArtifactRegistrationResult:
       type: object
       additionalProperties: false
@@ -21739,6 +22341,8 @@ components:
         name:
           type: string
           description: The name the user gave the account; empty when they gave none.
+        color:
+          $ref: "#/components/schemas/CloudAgentAccountColor"
         credentialType:
           type: string
           enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
@@ -21854,6 +22458,14 @@ components:
         name:
           type: string
           maxLength: 80
+        color:
+          $ref: "#/components/schemas/CloudAgentAccountColor"
+    CloudAgentAccountColor:
+      type: string
+      enum: ["", red, orange, amber, green, teal, blue, violet, pink]
+      description: >-
+        The account's color, unique among the agent's accounts; empty when it
+        has none. A control plane that predates account colors omits it.
     SessionAgentAccount:
       type: object
       additionalProperties: false

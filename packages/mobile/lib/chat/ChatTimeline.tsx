@@ -42,6 +42,8 @@ import { ProviderSwitchMarker } from "./ProviderSwitchMarker";
 import { RenderFrame } from "./RenderFrame";
 import { useCloudChat } from "./cloudRenderSource";
 import { notifyRenderViewport, readArtifactRef, readRenderRef } from "./renderFrameModel";
+import { ChatMedia } from "./ChatMedia";
+import { isShownMediaPost, readMediaRef } from "./mediaModel";
 import { ReportedArtifactRow } from "./ReportedArtifactRow";
 import { HighlightedCodeText } from "./HighlightedCodeText";
 import { caretNotation, commandOutputText } from "./ansi";
@@ -1449,6 +1451,8 @@ const TimelineItem = memo(function TimelineItem({
 	// A page the agent published with html_render / ao render.
 	const render = item.activityKind === "system" ? readRenderRef(item.detail, cloudChat ? "cloud" : "machine") : undefined;
 	if (render) return <RenderFrame render={render} />;
+	const media = item.activityKind === "system" && !cloudChat ? readMediaRef(item.detail) : undefined;
+	if (media) return <ChatMedia media={media} rowWidth={rowEstimate} />;
 	// An HTML page the agent reported with ao report --artifact: named, not framed.
 	const artifact = item.activityKind === "system" ? readArtifactRef(item.detail) : undefined;
 	if (artifact) return <ReportedArtifactRow sessionId={sessionId} artifact={artifact} reportedAt={item.createdAt} />;
@@ -1650,6 +1654,7 @@ function OriginMessage({ label, text }: { label: string; text: string }) {
 function activityRuns(items: ConversationItem[]): TimelineRow[] {
 	const rows: TimelineRow[] = [];
 	for (const item of items) {
+		if (item.kind === "activity" && isShownMediaPost(item)) continue;
 		const runnable = item.kind === "activity" &&
 			item.activityKind !== "approval" &&
 			item.activityKind !== "user_input" &&
@@ -1705,7 +1710,7 @@ function GenericActivityRow({ activity }: { activity: ConversationActivity }) {
 				style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}
 			>
 				<Feather name={meta.icon} size={iconSize.xs} color={meta.color(t)} />
-				<Text numberOfLines={open ? undefined : 2} style={[styles.activitySummary, activity.status === "failed" && { color: t.red }]}>
+				<Text numberOfLines={open || activity.detail?.event === "session.model_unavailable" ? undefined : 2} style={[styles.activitySummary, activity.status === "failed" && { color: t.red }]}>
 					{meta.prefix ? `${meta.prefix} ` : ""}{detail.command || detail.toolName || activity.summary}
 				</Text>
 				{activity.status === "running" ? <Spinner size={iconSize.sm} color={t.orange} /> : null}

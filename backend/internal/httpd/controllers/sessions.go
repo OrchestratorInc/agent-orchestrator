@@ -45,6 +45,7 @@ import (
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workspacewatch"
 )
 
@@ -237,7 +238,9 @@ type SessionsController struct {
 	// Snapshots prepares artifacts for a client publishing them elsewhere;
 	// nil leaves the artifact-snapshots routes unimplemented.
 	Snapshots *artifactsnapshot.Store
-	HostID    string
+	// ShareLinks nil leaves the share-links routes unimplemented.
+	ShareLinks *sessionartifacts.ShareLinks
+	HostID     string
 	// LatestMessages fills each listed chat session's latestMessage; nil
 	// leaves chats with only what their metadata holds.
 	LatestMessages SessionLatestMessageReader
@@ -271,6 +274,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Put("/sessions/{sessionId}/artifact-files", c.updateArtifactFile)
 	c.registerCanvasRoutes(r)
 	c.registerArtifactSnapshotRoutes(r)
+	c.registerShareLinkRoutes(r)
 	r.Post("/sessions/{sessionId}/artifact-registrations", c.registerArtifacts)
 	r.Get("/sessions/{sessionId}/artifact-versions", c.listArtifactVersions)
 	r.Get("/sessions/{sessionId}/artifact-versions/{version}", c.getArtifactVersion)

@@ -2,7 +2,6 @@ import { CloudSuggestionChatCard } from "../cloud-suggestions/CloudSuggestionCar
 import { apiErrorException } from "../../lib/api-error-exception";
 import type { components } from "../../../api/schema";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
-import { SessionChatApprovalCard } from "../approvals/ApprovalHost";
 import { useSessionAccountSwitch } from "../SessionAccountSummary";
 import type { OpenFileAnnotation } from "../../../shared/chat-file-reference";
 import { ForkSessionContext } from "../SessionForkControls";
@@ -27,6 +26,8 @@ import { AlertTriangle, Loader2 } from "@/components/app-icons";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
+import { daemonTurnIds } from "./background-turns";
+import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
@@ -70,6 +71,7 @@ import type { TerminalTarget } from "../../types/terminal";
 import { STANDALONE_WORKSPACE_ID, sessionIsActive, workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { ComposerErrorNotice, switchEffort, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
+import { uiUsage } from "../../lib/ui-usage-telemetry";
 import { SessionBackgroundTasks } from "../BackgroundTasks";
 import { useConnectorRestartStore, type ReadyConnector } from "../../stores/connector-restart-store";
 import { ChatConnectorsMenu } from "./ChatConnectorsMenu";
@@ -103,7 +105,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	onRevealSubagents,
 	session,
 	hostId,
-	showApprovals = false,
 	assetBaseUrl,
 	reviewerTerminal,
 	onOpenReviewerTerminal,
@@ -191,8 +192,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	session: WorkspaceSession;
 	/** Owning daemon for a remote session; omitted for the local daemon. */
 	hostId?: string;
-	/** Draw the session's pending browser approval at the end of its chat. */
-	showApprovals?: boolean;
 	assetBaseUrl?: string;
 	reviewerTerminal?: { handleId: string; harness: string };
 	onOpenReviewerTerminal?: (target: { handleId: string; harness: string }) => void;
@@ -291,6 +290,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		: undefined;
 	// Set only when this task was started from the new chat page.
 	const queryClient = useQueryClient();
+	const orchestratorMode = useOrchestratorMode(session.kind === "orchestrator");
 	// Whether the project has a setup script, so a start lists that step only when it
 	// runs something. Remote and cloud projects are not read here and keep the step.
 	const plansSetup = Boolean(session.provisionSteps?.some((step) => step.id === "setup"));
@@ -730,6 +730,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		() => (itemFilter && renderSnapshot ? { ...renderSnapshot, items: itemFilter(renderSnapshot.items) } : renderSnapshot),
 		[itemFilter, renderSnapshot],
 	);
+	// A filtered view can drop the messages that open AO's turns, so they are read before it.
+	const wakeTurnIds = useMemo(() => (itemFilter && renderSnapshot ? daemonTurnIds(renderSnapshot.items) : undefined), [itemFilter, renderSnapshot]);
 	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";
 	const sendWhenReady = (input: Parameters<typeof commands.send>[0]) => startupHold
 		? commands.send(input, whenSessionRecovered(queryClient, session, hostId))
@@ -924,6 +926,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// fade): they played when it was on screen.
 	const surfaceRef = useRef<HTMLDivElement>(null);
 	useQuietReveal(surfaceRef);
+	const switchNoticeShown = Boolean(switchError) && !interfaceSwitch?.errorNotice && chatInFront;
+	useEffect(() => {
+		if (switchNoticeShown) uiUsage.errorShown("composer_send_failed", "inline", "composer", AGENT_SWITCH_FAILED);
+	}, [switchNoticeShown, switchError]);
 	const composerNotice = useMemo(
 		() => (
 			<>
@@ -1023,14 +1029,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				assetBaseUrl={assetBaseUrl}
 				remoteHostId={hostId}
 				snapshot={itemFilter && shownSnapshot ? shownSnapshot : renderSnapshot}
+				wakeTurnIds={wakeTurnIds}
 				promptSuggestion={promptSuggestion}
-				timelineEnd={
-					<>
-						{showApprovals ? <SessionChatApprovalCard sessionId={session.id} hostId={hostId} /> : null}
-						{/* An offer to run this session's work in Orchestrator Cloud, when the engine has one for it. */}
-						{hostId ? null : <CloudSuggestionChatCard sessionId={session.id} />}
-					</>
-				}
+				timelineEnd={hostId ? null : <CloudSuggestionChatCard sessionId={session.id} />}
 				newWorkDisabled={newWorkDisabled || savedCopy}
 				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation…" : restoreInFlight ? t("shell.restoringSession") : undefined}
 				sendBlockedReason={hostUnreachable && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
@@ -1049,6 +1050,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				timelineStartWithOlder={timelineStartWithOlder}
 				hideComposer={hideComposer}
 				sessionRole={session.kind}
+				orchestratorV2={orchestratorMode === "v2"}
 				session={session}
 				onSessionRenamed={onSessionRenamed}
 				reviewerTerminal={reviewerTerminal}
@@ -1088,14 +1090,15 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				busy={commands.busy}
 				excerptsEnabled
 				fileReferencesEnabled={Boolean(renderSnapshot.supportsFileReferences)}
-				onSend={async (text, attachments, clientMessageId, excerpts, fileReferences) => {
+				freshSessionEnabled
+				onSend={async (text, attachments, clientMessageId, excerpts, fileReferences, _displayText, _mentions, resetContext) => {
 					// Only claim /btw where side chats can open. Elsewhere the
 					// text goes to the agent as typed (it may be the harness's own skill),
 					// so a failed side launch can never strand the main draft.
 					if (startupHold && sideEnabled && /^\/btw(?:\s+|$)/i.test(text)) {
 						throw new AoError("CHAT_SIDE_NOT_READY", "Side chats aren't ready yet. Try /btw again in a moment.");
 					}
-					const btw = sideCreationEnabled ? /^\/btw(?:\s+|$)/i.exec(text) : null;
+					const btw = !resetContext && sideCreationEnabled ? /^\/btw(?:\s+|$)/i.exec(text) : null;
      if (btw && fileReferences?.length) {
       throw Object.assign(new Error("File annotations cannot be sent to side chats yet. Send in the main chat or remove the file annotations."), { code: "CHAT_FILE_REFERENCES_SIDE_UNSUPPORTED" });
      }
@@ -1114,6 +1117,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					const message = {
 						text: viaClaude && (displayedSwitch ? displayedSwitch.ultracode : ultracode.on) ? withUltracode(text) : text,
 						attachments,
+						...(resetContext ? { resetContext: true } : {}),
 						clientMessageId,
 						fileReferences,
 						excerpts: excerpts?.map((excerpt) => ({

@@ -371,6 +371,11 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 						activeTabId: "t1",
 						tabs: [{ id: "t1", url: "", title: "", active: true }],
 					}),
+					detachAgentTabs: async (viewId: string) => ({
+						viewId,
+						activeTabId: "t1",
+						tabs: [{ id: "t1", url: "", title: "", active: true }],
+					}),
 					getProfile: async (viewId: string) => ({ viewId, profileId: null, temporary: true }),
 					showProfileMenu: async () => undefined,
 					selectProfile: async () => undefined,
@@ -1471,6 +1476,11 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 						tabs: [{ id: "t1", url: "", title: "", active: true }],
 					}),
 					openTab: async ({ viewId }: { viewId: string; url?: string }) => ({
+						viewId,
+						activeTabId: "t1",
+						tabs: [{ id: "t1", url: "", title: "", active: true }],
+					}),
+					detachAgentTabs: async (viewId: string) => ({
 						viewId,
 						activeTabId: "t1",
 						tabs: [{ id: "t1", url: "", title: "", active: true }],

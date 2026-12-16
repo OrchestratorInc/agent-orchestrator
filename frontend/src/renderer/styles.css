@@ -2331,6 +2331,30 @@ textarea,
 	vertical-align: middle;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+	.session-spinner {
+		overflow: clip;
+	}
+
+	.session-spinner > span {
+		display: none;
+	}
+
+	.session-spinner::before {
+		content: "";
+		position: absolute;
+		inset: 0 auto 0 0;
+		width: 9600%;
+		background: currentColor;
+		mask: url("./assets/session-spinner.svg") center / 100% 100% no-repeat;
+		animation: session-spinner-frames 0.8s steps(96) infinite;
+	}
+}
+
+@keyframes session-spinner-frames {
+	to { transform: translateX(-100%); }
+}
+
 .session-spinner > span {
 	position: absolute;
 	top: 50%;
@@ -2341,22 +2365,16 @@ textarea,
 	margin-top: -14.5%;
 	border-radius: 9999px;
 	background-color: currentColor;
-	animation: session-spinner-fade 0.8s linear infinite;
 }
 
-.session-spinner > span:nth-child(1) { transform: rotate(0deg) translateY(-115%); animation-delay: -0.8s; }
-.session-spinner > span:nth-child(2) { transform: rotate(45deg) translateY(-115%); animation-delay: -0.7s; }
-.session-spinner > span:nth-child(3) { transform: rotate(90deg) translateY(-115%); animation-delay: -0.6s; }
-.session-spinner > span:nth-child(4) { transform: rotate(135deg) translateY(-115%); animation-delay: -0.5s; }
-.session-spinner > span:nth-child(5) { transform: rotate(180deg) translateY(-115%); animation-delay: -0.4s; }
-.session-spinner > span:nth-child(6) { transform: rotate(225deg) translateY(-115%); animation-delay: -0.3s; }
-.session-spinner > span:nth-child(7) { transform: rotate(270deg) translateY(-115%); animation-delay: -0.2s; }
-.session-spinner > span:nth-child(8) { transform: rotate(315deg) translateY(-115%); animation-delay: -0.1s; }
-
-@keyframes session-spinner-fade {
-	0% { opacity: 1; }
-	85%, 100% { opacity: 0.18; }
-}
+.session-spinner > span:nth-child(1) { transform: rotate(0deg) translateY(-115%); }
+.session-spinner > span:nth-child(2) { transform: rotate(45deg) translateY(-115%); }
+.session-spinner > span:nth-child(3) { transform: rotate(90deg) translateY(-115%); }
+.session-spinner > span:nth-child(4) { transform: rotate(135deg) translateY(-115%); }
+.session-spinner > span:nth-child(5) { transform: rotate(180deg) translateY(-115%); }
+.session-spinner > span:nth-child(6) { transform: rotate(225deg) translateY(-115%); }
+.session-spinner > span:nth-child(7) { transform: rotate(270deg) translateY(-115%); }
+.session-spinner > span:nth-child(8) { transform: rotate(315deg) translateY(-115%); }
 
 @media (prefers-reduced-motion: reduce) {
 	.session-spinner > span {
@@ -3657,6 +3675,10 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 :focus-visible {
 	box-shadow: none !important;
 }
+.pr-tab-scroll:focus-visible {
+	outline: 2px solid var(--color-ring) !important;
+	outline-offset: -2px !important;
+}
 
 /* Expanded-only sidebar chrome waits for the rail width transition to finish
  * before painting, so tap-to-expand does not flash labels inside the narrow
@@ -4649,19 +4671,22 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 /* An agent's reply bubble sits a step darker than the user's, so the two sides
-   of a bubble chat read apart. */
+   of a bubble chat read apart. It is mixed from the page it sits on, so it
+   shows in every theme: a fill taken from the theme's popover colour lands on
+   the page colour in some of them. */
 .chat-reply-bubble {
-	background: color-mix(in oklch, var(--color-bg-elevated) 80%, black);
+	background: var(--color-chat-reply-bubble, color-mix(in srgb, var(--foreground) 7%, var(--background)));
+	box-shadow: 0 0 0 1px var(--color-chat-reply-bubble-line);
 }
 
 :root[data-theme="light"] .chat-reply-bubble {
 	background: var(--color-raised);
 }
 
-/* In a chat drawn as bubbles each side's bubble is rounder, with one tight
-   corner on its own side: bottom left for the agent, top right for the user. */
+/* In a chat drawn as bubbles each side's bubble is rounder. The agent's is
+   round at every corner; the user's has one tight corner, top right. */
 .chat-reply-bubble {
-	border-radius: 16px 16px 16px 4px;
+	border-radius: 16px;
 }
 
 [data-bubble-turn] .cursor-chat-human-message,
@@ -4669,15 +4694,25 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border-radius: 16px 4px 16px 16px;
 }
 
+/* A table that stands as its own piece of a reply keeps only the gap between
+   pieces: the margin it has inside running text would double it. */
+[data-bubble-part="table"] .chat-md > :first-child {
+	margin-top: 0;
+}
+
+[data-bubble-part="table"] .chat-md > :last-child {
+	margin-bottom: 0;
+}
+
 /* A worker the bot started, as a card in the reply column: the reply bubble's fill, every corner round. */
 .chat-agent-card {
 	border-radius: 16px;
-	background: color-mix(in oklch, var(--color-bg-elevated) 80%, black);
+	background: color-mix(in srgb, var(--foreground) 7%, var(--background));
 	transition: background var(--duration-fast) var(--ease-out);
 }
 
 .chat-agent-card:hover {
-	background: color-mix(in oklch, var(--color-bg-elevated) 92%, black);
+	background: color-mix(in srgb, var(--foreground) 11%, var(--background));
 }
 
 .chat-agent-card-tile {
@@ -4692,21 +4727,32 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	background: color-mix(in oklch, var(--color-raised) 92%, black);
 }
 
-/* "Delivered" under a message just sent: it shows for a moment and goes, taking no room. */
-.chat-delivered {
-	opacity: 0;
-	animation: chat-delivered 2.4s ease-out 0.25s both;
+/* Under a message just sent, taking no room: "Delivered" comes in at once and
+   stays until the agent starts on it. */
+.chat-receipt-wait {
+	animation: chat-receipt-wait 120ms ease-out both;
 }
 
-@keyframes chat-delivered {
-	0% {
+@keyframes chat-receipt-wait {
+	from {
 		opacity: 0;
 		transform: translateY(-3px);
 	}
-	12%,
-	75% {
+}
+
+/* "Read" takes Delivered's place where it stands, holds, then goes. */
+.chat-receipt-read {
+	opacity: 0;
+	animation: chat-receipt-read 1.8s ease-out both;
+}
+
+@keyframes chat-receipt-read {
+	0% {
+		opacity: 0;
+	}
+	7%,
+	80% {
 		opacity: 1;
-		transform: none;
 	}
 	100% {
 		opacity: 0;
@@ -4716,32 +4762,53 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 /* The typing bubble eases in from the bot's side, as one does in a phone's chat. */
 .bot-typing-enter {
 	transform-origin: 0 100%;
-	animation: bot-typing-in 260ms var(--ease-out) both;
+	animation: chat-bubble-pop 250ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 
-@keyframes bot-typing-in {
+/* A bubble arriving in a bubbles chat: it rises a little and grows from its own corner. */
+@keyframes chat-bubble-pop {
 	from {
 		opacity: 0;
-		transform: scale(0.9);
+		transform: translateY(10px) scale(0.96);
 	}
 }
 
-/* The dots a bot shows while it has nothing to say yet: each lifts in turn. */
+/* The user's own message arrives the same way, from its corner on the right. */
+[data-bubble-turn] .chat-human-message-enter {
+	transform-origin: 100% 100%;
+	animation: chat-bubble-pop 320ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+/* The typing bubble steps away and comes back where it stands, keeping its room. */
+.bot-typing-presence {
+	transform-origin: 0 100%;
+	transition:
+		opacity 180ms var(--ease-out),
+		transform 180ms var(--ease-out);
+}
+
+.bot-typing-presence[data-away] {
+	opacity: 0;
+	transform: scale(0.9);
+	pointer-events: none;
+}
+
+/* The dots a bot shows while it has nothing to say yet: bright, each lifting in turn. */
 .bot-typing-dot {
-	width: 6px;
-	height: 6px;
+	width: 7px;
+	height: 7px;
 	border-radius: 9999px;
-	background: currentColor;
+	background: var(--foreground);
 	opacity: 0.35;
-	animation: bot-typing-dot-lift 1.2s ease-in-out infinite;
+	animation: bot-typing-dot-lift 1.2s cubic-bezier(0.23, 1, 0.32, 1) infinite;
 }
 
 .bot-typing-dot:nth-child(2) {
-	animation-delay: 0.16s;
+	animation-delay: 0.15s;
 }
 
 .bot-typing-dot:nth-child(3) {
-	animation-delay: 0.32s;
+	animation-delay: 0.3s;
 }
 
 @keyframes bot-typing-dot-lift {
@@ -4753,14 +4820,25 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	}
 	30% {
 		opacity: 1;
-		transform: translateY(-2px);
+		transform: translateY(-4px);
 	}
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.chat-delivered,
+	.chat-receipt-wait,
+	.chat-receipt-read,
 	.bot-typing-enter,
 	.bot-typing-dot {
+		animation: none;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.bot-typing-presence {
+		transition: none;
+	}
+
+	[data-bubble-turn] .chat-human-message-enter {
 		animation: none;
 	}
 }
@@ -4944,6 +5022,18 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border-color: color-mix(in oklch, var(--color-text-primary) 22%, transparent);
 }
 
+/* There the user's bubble takes the theme's own colour, so the two sides read
+   apart. It follows light theme's neutral fill, which is as specific, to win over it. A queued
+   one keeps its dashed outline. */
+/* A message sent while the agent worked is drawn by its own bubble, the last selector. */
+:root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]),
+:root [data-orchestrator-v2-intro] .cursor-chat-human-message:not([data-queued]),
+:root [data-bubble-turn] [data-chat-focus-bubble].bg-raised {
+	background: var(--color-chat-user-bubble);
+	border-color: transparent;
+	color: var(--color-chat-user-bubble-foreground);
+}
+
 :root[data-theme="light"] .cursor-chat-origin-message,
 :root[data-theme="light"] .cursor-chat-activity-panel {
 	background: color-mix(in srgb, var(--color-bg-tertiary) 66%, transparent);
@@ -5000,7 +5090,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	top: 50%;
 	width: 7px;
 	height: 2px;
-	transform: translateY(-50%);
+	margin-top: -1px;
 	border-radius: var(--radius-full);
 	background: color-mix(in srgb, var(--color-text-muted) 40%, transparent);
 	opacity: 0.28;
@@ -5020,7 +5110,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	left: 0;
 	right: 0;
 	height: 8px;
-	transform: translateY(-50%);
+	margin-top: -4px;
 }
 
 .chat-scroll-marker-current {
@@ -8024,6 +8114,67 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 	background-color: color-mix(in srgb, var(--background) 100%, transparent);
 }
 
+/* Ruto empty-state drawings (components/illustrations): an ink sketch in the
+ * theme's own greys. Every colour is mixed from the foreground and the opaque
+ * page colour (a translucent window clears --background), so the same drawing
+ * reads on dark and light themes. No hue, no glow, no motion. */
+.ruto-illustration {
+	--ruto-surface: var(--solid-bg-primary, var(--color-bg-primary));
+	--ruto-fill: color-mix(in srgb, var(--foreground) 26%, var(--ruto-surface));
+	--ruto-top: color-mix(in srgb, var(--ruto-fill), white 16%);
+	--ruto-side: color-mix(in srgb, var(--ruto-fill), black 28%);
+	--ruto-hi: color-mix(in srgb, var(--ruto-fill), white 32%);
+	--ruto-ink: color-mix(in srgb, var(--ruto-fill), black 64%);
+	--ruto-line: color-mix(in srgb, var(--foreground) 36%, var(--ruto-surface));
+	--ruto-p-front: color-mix(in srgb, var(--foreground) 20%, var(--ruto-surface));
+	--ruto-p-top: color-mix(in srgb, var(--ruto-p-front), white 14%);
+	--ruto-p-side: color-mix(in srgb, var(--ruto-p-front), black 28%);
+	--ruto-p-hi: var(--ruto-hi);
+	display: block;
+	flex: none;
+	max-width: 100%;
+	height: auto;
+	overflow: visible;
+	pointer-events: none;
+	user-select: none;
+}
+
+:is(.dark, :root:not([data-theme="light"])) .ruto-illustration {
+	--ruto-fill: color-mix(in srgb, var(--foreground) 34%, var(--ruto-surface));
+	--ruto-ink: color-mix(in srgb, var(--ruto-fill), black 48%);
+	--ruto-line: color-mix(in srgb, var(--foreground) 46%, var(--ruto-surface));
+	--ruto-p-front: color-mix(in srgb, var(--foreground) 26%, var(--ruto-surface));
+}
+
+.ruto-illustration :is(.ruto-rf, .ruto-rt, .ruto-rs, .ruto-pf, .ruto-pt, .ruto-ps, .ruto-ph, .ruto-pd) {
+	stroke: var(--ruto-ink);
+	stroke-width: 1.3;
+	stroke-linejoin: round;
+}
+.ruto-illustration .ruto-rf { fill: var(--ruto-fill); }
+.ruto-illustration .ruto-rt { fill: var(--ruto-top); }
+.ruto-illustration .ruto-rs { fill: var(--ruto-side); }
+.ruto-illustration .ruto-pf { fill: var(--ruto-p-front); }
+.ruto-illustration .ruto-pt { fill: var(--ruto-p-top); }
+.ruto-illustration .ruto-ps { fill: var(--ruto-p-side); }
+.ruto-illustration .ruto-ph { fill: var(--ruto-p-hi); }
+.ruto-illustration .ruto-pd { fill: var(--ruto-ink); }
+.ruto-illustration .ruto-ol { fill: none; stroke: var(--ruto-ink); stroke-linejoin: round; stroke-linecap: round; }
+/* Only outlines without their own width: a stylesheet width beats the attribute, and the
+   wide 4.2 outlines under light strokes (wand, clock legs, easel) need theirs. */
+.ruto-illustration .ruto-ol:not([stroke-width]) { stroke-width: 1.3; }
+.ruto-illustration .ruto-ln { fill: none; stroke: var(--ruto-line); stroke-linecap: round; stroke-linejoin: round; }
+.ruto-illustration .ruto-lf { fill: var(--ruto-line); }
+.ruto-illustration .ruto-eye { fill: var(--ruto-ink); }
+.ruto-illustration .ruto-ew1 { fill: var(--ruto-side); }
+.ruto-illustration .ruto-ew2 { fill: var(--ruto-fill); }
+.ruto-illustration .ruto-se { fill: none; stroke: var(--ruto-ink); stroke-linecap: round; stroke-linejoin: round; }
+.ruto-illustration .ruto-glint { fill: var(--ruto-hi); }
+.ruto-illustration .ruto-blush { fill: var(--ruto-top); opacity: 0.7; }
+.ruto-illustration .ruto-sp { fill: var(--ruto-hi); }
+.ruto-illustration .ruto-shadow { opacity: 0.75; }
+.ruto-illustration .ruto-hatch { stroke: var(--ruto-ink); stroke-width: 0.9; }
+
 /* Onboarding illustration style: a black-and-white line drawing. Strokes
  * only: every fill is clear, so the drawing sits on the onboarding page, and
  * one thin line weight in the page's own foreground draws every edge (white
@@ -9242,8 +9393,6 @@ html[data-new-desktop-ui] [data-slot="sidebar"] .sidebar-icon-action {
 	border-radius: calc(var(--radius-control) - var(--space-1));
 }
 
-/* Translucent window: the shell tint is 5 points more opaque than above
- * (75%, 77% light). */
 html[data-new-desktop-ui]:root[data-window-translucent="true"] {
 	--ao-shell-tint: color-mix(in srgb, var(--sidebar) 75%, transparent);
 	/* The colour the shell tint carries, opaque, for surfaces that have to
@@ -9268,7 +9417,7 @@ html[data-new-desktop-ui]:root[data-window-translucent="true"][data-browser-nati
 }
 
 html[data-new-desktop-ui]:root[data-theme="light"][data-window-translucent="true"] {
-	--ao-shell-tint: color-mix(in srgb, color-mix(in srgb, var(--sidebar), white 75%) 77%, transparent);
+	--ao-shell-tint: color-mix(in srgb, var(--secondary) 96%, transparent);
 }
 
 html[data-new-desktop-ui]:root[data-style-theme][data-window-translucent="true"] {
@@ -10235,7 +10384,9 @@ html[data-window-hidden="true"] *::after {
 	animation-play-state: paused !important;
 }
 
-[data-working-offscreen] :is(.session-spinner > span, .sidebar-working-shimmer, .sidebar-working-shimmer > span),
+[data-working-offscreen] .session-spinner::before,
+html[data-window-inactive="true"] .session-spinner::before,
+[data-working-offscreen] :is(.sidebar-working-shimmer, .sidebar-working-shimmer > span),
 html[data-window-inactive="true"] :is(
 	.multi-step-loader__dot,
 	.chat-working-shimmer,
@@ -10243,7 +10394,6 @@ html[data-window-inactive="true"] :is(
 	.chat-working-sweep > span,
 	.sidebar-working-shimmer,
 	.sidebar-working-shimmer > span,
-	.session-spinner > span,
 	.chat-lattice-dot[data-trail-step],
 	.link-favicon-shimmer,
 	.ao-startup-logo,

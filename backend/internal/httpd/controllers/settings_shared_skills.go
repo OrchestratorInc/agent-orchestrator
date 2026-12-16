@@ -76,12 +76,14 @@ func (c *SettingsController) localSkillBundle(w http.ResponseWriter, r *http.Req
 		}
 		packed, info, err := skillbridge.PackSkill(r.Context(), skill.Path, skillbridge.BundleLimits)
 		if err != nil {
-			envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "unprocessable", "SKILL_NOT_PACKABLE", "the skill could not be packed", nil)
+			envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "unprocessable", "SKILL_NOT_PACKABLE", err.Error(), nil)
 			return
 		}
 		w.Header().Set("Content-Type", "application/gzip")
 		w.Header().Set("Content-Length", strconv.Itoa(len(packed)))
 		w.Header().Set(localSkillHashHeader, info.Hash)
+		// The packaged renderer calls the daemon cross-origin, so it reads the hash only if exposed.
+		w.Header().Add("Access-Control-Expose-Headers", localSkillHashHeader)
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(packed)
 		return

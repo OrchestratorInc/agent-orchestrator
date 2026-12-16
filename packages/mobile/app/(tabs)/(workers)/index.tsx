@@ -53,6 +53,7 @@ import {
 import { space } from "../../../lib/tokens";
 import { hostedProjectSections } from "../../../lib/hostedRows";
 import { OrchestratorStrip } from "../../../lib/orchestrator-strip";
+import { useStripOrderLoaded } from "../../../lib/stripOrder";
 import { useOrchestratorLauncher } from "../../../lib/useOrchestratorLauncher";
 import { reachIsLoading } from "../../../lib/machineConnection";
 
@@ -133,8 +134,6 @@ export default function FleetScreen() {
 		prevOrchestratorRows.current = next;
 		return next;
 	}, [cloud, hostStates, workerEnvironmentId, workerProjectId]);
-	// One square is a strip only when a project was picked: unfiltered, a lone
-	// project's orchestrator is the Projects page's.
 	const projectPicked = workerProjectId !== ALL_WORKER_PROJECTS;
 	const projectOptions = useMemo(
 		() => workerProjectOptions(allProjects, workerEnvironmentId),
@@ -337,7 +336,8 @@ export default function FleetScreen() {
 	// workers are on screen.
 	const navigation = useNavigation();
 	const barHeight = useHeaderHeight();
-	const stripShown = !unpaired && orchestratorRows.length >= (projectPicked ? 1 : 2);
+	const stripOrderLoaded = useStripOrderLoaded();
+	const stripShown = !unpaired && stripOrderLoaded && orchestratorRows.length > 0;
 	// Where the strip ends in the list's content, measured.
 	const [stripEnd, setStripEnd] = useState(0);
 	const [pastStrip, setPastStrip] = useState(false);
@@ -402,7 +402,6 @@ export default function FleetScreen() {
 					rows={orchestratorRows}
 					busyProjects={busyProjects}
 					selectedProjectKey={projectPicked ? workerProjectId : undefined}
-					minRows={projectPicked ? 1 : 2}
 					scope={`${workerEnvironmentId}\n${workerProjectId}`}
 					onOpen={openOrchestrator}
 				/>
