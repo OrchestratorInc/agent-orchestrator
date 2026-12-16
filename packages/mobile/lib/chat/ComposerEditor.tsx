@@ -8,6 +8,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import { AppSymbol } from "../AppSymbol";
 import { rowDividerWidth } from "../divider";
 import { haptics } from "../haptics";
+import { useDuoWindowInsets } from "../LayoutMetricsProvider";
 import { usePressFeedback } from "../pressFeedback";
 import { KEYBOARD_DOCK_GAP } from "../session/keyboardInset";
 import { withSteadyTiming } from "../steadyTiming";
@@ -187,8 +188,10 @@ export function ComposerEditor({
 	const [page, setPage] = useState<{ width: number; height: number } | null>(null);
 	const cardTop = insets.top + space.xs;
 	const restBottom = Math.max(insets.bottom, space.sm);
-	const cardLeft = insets.left + space.sm;
-	const cardRight = insets.right + space.sm;
+	// Drawn over the window, outside the page's own Duo inset.
+	const side = useDuoWindowInsets() ?? insets;
+	const cardLeft = side.left + space.sm;
+	const cardRight = side.right + space.sm;
 	const cardBottom = useDerivedValue(() => Math.max(restBottom, -keyboard.height.value + KEYBOARD_DOCK_GAP));
 	// The pill's edges as distances from the page's, to grow from and shrink to.
 	const pillTop = useSharedValue(cardTop);
