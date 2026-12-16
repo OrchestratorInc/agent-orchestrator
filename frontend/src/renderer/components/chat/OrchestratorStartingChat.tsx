@@ -15,7 +15,7 @@ export function startingConversationSnapshot(sessionId: string, harness: Convers
 }
 
 /**
- * The orchestrator's view while it is being created. A Freestyle cloud
+ * The orchestrator's view while it is being created. A boat or Freestyle cloud
  * orchestrator starts in place, on its conversation with the composer's
  * startup shimmer, as a local one does; other cloud providers (Coder) start
  * behind the startup screen, which shows their steps and workspace link.

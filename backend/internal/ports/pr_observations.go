@@ -45,6 +45,9 @@ type PRCheckObservation struct {
 	Status     domain.PRCheckStatus
 	URL        string
 	LogTail    string
+	// CompletedAt is the provider's finish time, for latency telemetry only;
+	// it is not part of the nudge signature.
+	CompletedAt time.Time
 }
 
 // PRCommentObservation is one review comment observed on the PR.

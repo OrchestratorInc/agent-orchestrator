@@ -48,6 +48,7 @@ import {
 import { SYSTEM_GLASS_HEADER } from "./stackScreenOptions";
 import { appFont } from "./swiftUIFont";
 import { useTheme, useThemeState } from "./ThemeProvider";
+import { keyboardClearance } from "./keyboardClearance";
 import { rowIconWidth, space } from "./tokens";
 
 export { settingsIcons, type SettingsIconName, type SettingsOption, type SettingsTone } from "./SettingsForm.types";
@@ -87,6 +88,7 @@ export function SettingsForm({ children, testID }: SettingsFormProps) {
 					// sat under the title and scrolling back up was undone by the next.
 					defaultScrollAnchorForRole("top", "initialOffset"),
 					background(t.bgBase),
+					keyboardClearance(),
 					// Every row's text in the app's family, scaled with Dynamic Type.
 					appFont("body"),
 					foregroundStyle(t.textPrimary),

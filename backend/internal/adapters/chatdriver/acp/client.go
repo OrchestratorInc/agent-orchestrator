@@ -691,6 +691,8 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 		_, err = c.HandleExtensionMethod(context.Background(), method, params)
 	case claudeSDKMessageMethod:
 		err = c.handleClaudeSDKMessage(params)
+	case "_ao/session/background_tasks_changed":
+		err = c.handleBackgroundTasksChanged(params)
 	case claudeMCPServersMethod:
 		err = c.handleClaudeMCPServers(params)
 	case openCodeChildUpdateMethod:
@@ -1126,7 +1128,10 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 	case update.ConfigOptionUpdate != nil:
 		// The update is a complete replacement, not a delta. Model changes can
 		// rebuild effort and fast-mode choices, including removing an option.
-		c.replaceConfigOptions(update.ConfigOptionUpdate.ConfigOptions)
+		changed := c.replaceConfigOptions(update.ConfigOptionUpdate.ConfigOptions)
+		if changed && !c.historyReplayActive() {
+			emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
+		}
 	case update.AvailableCommandsUpdate != nil:
 		// Like config options, ACP command updates replace the entire catalog. The
 		// provider may discover project commands after session setup or remove one

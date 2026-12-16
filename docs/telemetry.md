@@ -71,29 +71,12 @@ active installs carry `official_build = true`, then apply that property only to
 dates after the cutover. Historical dates retain the earlier filters.
 PostHog-side filter changes and ingestion drops are separate rollout actions.
 
-## Desktop autocapture (on with usage analytics)
+## Desktop autocapture (off)
 
-While Share usage analytics is on, the desktop app sends a PostHog
-`$autocapture` event for each click, form submit and field change, and a
-`$rageclick` event for repeated rapid clicks on one spot. This is on for every
-install that shares usage analytics; it is not part of the replay rollout below.
-
-Each event describes the element and its ancestors as a DOM path
-(`$elements_chain` or `$elements`): tag names, CSS class names, and each
-element's position among its siblings. Class names are styling classes from
-the app's own code, such as layout and colour utilities or the language label
-of a code block. The event never carries element
-text, attribute values (including `title`, `aria-label`, `id` and `value`),
-typed input, copied text or a clicked link's address.
-
-When the clicked element is a registered control, the event carries that
-control's fixed `data-telemetry-id` as `control_id`, from the same closed list
-as `ao.ui.usage_summary`. It also carries the nearest UI area as `surface`,
-from the closed list of surfaces; a click outside any listed area carries
-none. There is no separate `ao_action` identifier system.
-
-`$autocapture` and `$rageclick` obey the remote disabled-events list, so either
-can be stopped without a release.
+The desktop app does not send PostHog `$autocapture` or `$rageclick` events.
+Click autocapture and rage-click capture are turned off in the renderer's
+PostHog configuration. Named events such as `ao.ui.usage_summary` still record
+use of registered controls by their fixed `data-telemetry-id`.
 
 ## Masked desktop replay (default off)
 
@@ -507,6 +490,12 @@ Orchestrator.inc sends structured events in a few broad categories:
   out) or `expired` (Orchestrator's sign-in service ended the session), and
   `sign_in_result` reports how each sign-in ended as `succeeded`, `cancelled`,
   `failed`, or `timed_out`. Neither carries the account's ID or email.
+  `experiment_toggled` is sent when a switch on Settings › Experimental is
+  flipped: `toggle` is `master` (the switch that lists the experiments) or
+  `experiment`, `experiment` is the experiment's id from the app's own list,
+  and `enabled` is the new position. Every phone event also carries
+  `experiment_<id>: true` for each experiment running at the time, so an
+  experiment's effect can be compared with the phones that left it off.
   The phone also reports which of its screens are used and how long its
   launches take (see "Mobile app screens and launches" below)
 - What state your sessions are in, as counts and durations only: how many
@@ -531,6 +520,12 @@ Orchestrator.inc sends structured events in a few broad categories:
   and the daily `ao.app.active` heartbeat, and `ao.projects.click_target_changed`
   (`opens_orchestrator` boolean and `source`: `notice_modal`, `settings`, or
   `cmdk`) when you change it. Never a project name, path, or ID
+- Whether worker sessions are archived once all their pull requests merge: a
+  boolean `archive_on_merge` on the daily `ao.app.active` heartbeat once the
+  app has read the setting, and `ao.sessions.archive_on_merge_changed`
+  (`enabled` boolean and `source`: `notice_modal` or `settings`) when you
+  choose in the one-time notice or change it in Settings. Never a session,
+  project, or path
 - Coarse geographic location (country, and where available region and city),
   derived by PostHog from the connection's IP address when it receives each
   event. Orchestrator.inc does not resolve or send precise coordinates, and does not store
@@ -722,7 +717,7 @@ notification (local machine notifications only).
 
 | Property | Values |
 | --- | --- |
-| `type` | `needs_input`, `ready_to_merge`, `pr_merged`, `pr_closed_unmerged`, `review_completed`, `review_changes_requested`, `browser_approval` |
+| `type` | `needs_input`, `ready_to_merge`, `pr_merged`, `pr_closed_unmerged`, `review_completed`, `review_changes_requested` |
 | `channel` | `in_app`, `desktop_os`, `mobile_push` |
 | `notification_id_hash` | Hex SHA-256 of the notification ID |
 | `held_out` | True when a holdout withheld the OS notification or push |
@@ -969,6 +964,113 @@ New (`historical: false`) PR outcomes add:
 - An ended event claims its session once in local storage after the terminal
   state is durable. Concurrent end paths cannot export duplicate outcomes.
 
+## Usage limits and agent switches
+
+These daemon events show how often an agent's own account (Claude, Codex and
+so on) runs out at its usage limit, and whether people then move the work to
+another agent. They come from the daemon, so they cover every Chat session,
+whichever window or CLI command started it. A Terminal session's agent prints
+its limit in the terminal, where AO does not read it, so a limit there is not
+reported; a switch away from a Terminal session is. Cloud sessions switch in
+AO Cloud and send none of these.
+
+| Event | When it is sent | Properties |
+| --- | --- | --- |
+| `ao.sessions.usage_limited` | A Chat turn fails because the agent's account refused it at its usage limit | `harness`, `model`, `kind`, `mode`, `limit_kind`, `reset_known`, `reset_in_min`, `prompt_origin`, `other_agents_ready`, `other_agents_ready_ids`, `other_login_ready`, `session_telemetry_id`, `project_telemetry_id` |
+| `ao.sessions.usage_limit_resolved` | After a limit, the prompt is sent again or the session switches to another agent (see the note on repeats below) | `harness` (the limited agent), `target_harness`, `resolution`, `minutes_since_limit`, `kind`, `mode`, `session_telemetry_id`, `project_telemetry_id` |
+| `ao.sessions.agent_switch_started` | A session starts moving to another agent | `from_harness`, `to_harness`, `trigger`, `initiated_by`, `mode`, `with_message`, `kind`, `session_telemetry_id`, `project_telemetry_id` |
+| `ao.sessions.agent_switched` | The switch finished and the session runs on the new agent | The same, plus `duration_ms` |
+| `ao.sessions.agent_switch_failed` | The switch was refused or failed; the session stays on its agent | The same, plus `duration_ms` and `error_code` |
+| `ao.sessions.agent_switch_queued` | The switch was sent with a message while the agent was still working, so it waits for that message's turn | The same, plus `duration_ms`. The switch that runs later reports its own started and outcome events with `initiated_by: queued` |
+
+- Each refused turn is reported once while the daemon runs, and only within
+  10 minutes of the refusal, so a history the agent replays later is not
+  counted again. The daemon keeps up to 4,096 reported refusals and
+  resolutions in memory and forgets all of them when that fills or the
+  daemon restarts, so a turn's resolution can then be reported a second
+  time. A repeated refusal still needs to fall within those 10 minutes.
+- A limit is recognized only from the provider's fixed refusal sentences (the
+  same rules AO uses to offer auto-resume). The refusal text is never sent.
+  `limit_kind` is `session` (the rolling 5-hour or session window), `weekly`,
+  `daily`, `model` (a limit on one model, such as Opus), `credits` (out of
+  usage credits, extra usage or prepaid balance), `plan` (the seat or the
+  admin does not allow usage), or `usage` (a limit the refusal does not name).
+- `model` is the session's chosen model when the refusal arrives, as a
+  family alias or `custom`, and absent when no model was chosen (the
+  provider's default). A model changed while the refused turn was still
+  running shows the new choice.
+- `reset_known` is whether the provider gave a reset time AO can use, and
+  `reset_in_min` is the minutes from the refusal to that time.
+- `prompt_origin` is `human` for a person's message and `automation` for one
+  AO sent for an event (a review comment, a CI failure, an orchestrator
+  message).
+- `other_agents_ready` counts the other agents that are installed and not
+  signed out on this computer, from the daemon's cached agent checks, and
+  `other_agents_ready_ids` lists their ids, sorted and comma-separated. Unreal
+  Agent is left out because it is built in and always present.
+  `other_login_ready` is whether the same agent has another saved login with
+  room left that AO could move the session to. It is `false` both when there
+  is none and when AO could not read the other logins' limits, and absent
+  when AO could not read the logins at all.
+- `resolution` is `switched_agent` (moved to another agent, `target_harness`, with or without sending the prompt again),
+  `switched_login` (AO moved the session to another login of the same agent
+  and sent the prompt again), `auto_resumed` (AO sent it again when the limit
+  reset) or `retried` (the person pressed Retry on the same agent; counted when the retry is sent, even if it hits the limit again).
+  `minutes_since_limit` is the time from the refusal. A new message typed on
+  the same agent after a limit is not counted as a resolution.
+- `trigger` is `usage_limit` when the chat's latest turn had failed at a
+  usage limit when the switch started, otherwise `manual`. `initiated_by` is
+  `user` (the desktop, mobile app or `ao` CLI in a terminal), `agent` (an
+  agent in another session ran the switch) or `queued` (a switch that waited
+  behind a running turn). `with_message` is whether a message was sent with
+  the switch. `mode` is `chat` or `terminal`.
+- `error_code` is the refusal's fixed kind (`busy`, `pending_interaction`,
+  `unsupported`, `unavailable`, `recovery_required`), `timeout`, `cancelled`,
+  or `error` for any other failure. The error text is never sent.
+- A pick for the agent already running (a model or effort change) is not a
+  switch and sends none of these.
+
+## GitHub feedback latency
+
+AO learns about CI failures, review comments, requested changes and merge
+conflicts by polling the provider, then relays them to the worker. These
+events measure how long that takes. They carry enums, counts and durations
+only: never a pull request URL, repository, branch, author, check name or
+comment text.
+
+| Event | When it is sent | Properties |
+| --- | --- | --- |
+| `ao.pr_feedback.delivered` | AO writes a CI failure, review comment, changes requested or merge conflict message to a worker (or queues it in a Chat session) | `feedback_kind`, `harness`, `mode`, `trigger`, `event_to_delivered_ms`, `event_to_observed_ms`, `observed_to_sent_ms`, `held_ms`, `hold_reason`, `clock_skew_suspect`, `session_telemetry_id`, and for project sessions `project_telemetry_id` |
+| `ao.pr_feedback.picked_up` | A Chat session's agent accepts the turn (or the steer) carrying one of those messages | `feedback_kind`, `harness`, `pickup_ms`, `session_telemetry_id`, and for project sessions `project_telemetry_id` |
+| `ao.scm_polls.summarized` | When a poll completes at least 6 hours after the window began. No poll, no summary: a window that spans a pause is reported, longer than 6 hours, by the next poll | `window_ms`, `tick_ms`, `polls`, `slow_polls` (polls that took at least `tick_ms`), `p50_ms`, `p95_ms`, `max_ms` for the polls, and for each kind of provider request made in the window `<stage>_requests`, `<stage>_errors`, `<stage>_p95_ms`, `<stage>_max_ms` |
+| `ao.scm_providers.rate_limited` | A provider rate-limits AO and AO pauses its polling | `provider` (`github` or `gitlab`), `cooldown_ms` |
+
+- `feedback_kind` is `ci_failed`, `review_comment`, `changes_requested` or
+  `merge_conflict`.
+- `event_to_delivered_ms` runs from when the event happened on the provider
+  (the check finished, the comment was written, the review was submitted) to
+  the delivery. `event_to_observed_ms` is the part spent before AO read it,
+  and `observed_to_sent_ms` the part after. A merge conflict has no provider
+  time, so it reports only `observed_to_sent_ms`.
+- `held_ms` and `hold_reason` appear when the message was due but held back:
+  `waiting_input` or `blocked` while the session waited on you, or why the
+  write was refused, such as `busy` or `startup_pending`.
+- `trigger` is what made AO read the pull request: `tick` (the regular poll),
+  `forced_review` (after an AO review was posted), `session_refresh` (after an
+  agent command that probably changed it, such as `git push`) or `other`.
+- `clock_skew_suspect` is true when the provider's clock was ahead of this
+  computer's, so a negative span was reported as 0.
+- `pickup_ms` runs from AO handing the message to the Chat session until the
+  agent's provider accepted the turn or steer carrying it (its send call
+  returned). It includes any time queued behind a running turn and the
+  provider's own accept time. ACP harnesses report no separate acceptance, so
+  for them it ends when AO starts the turn locally. Terminal sessions have no
+  such signal and do not send this event.
+- `<stage>` is one of a fixed set of internal request kinds, such as
+  `fetch_pull_requests` or `fetch_review_threads`
+  (`backend/internal/telemetrymeta/scm.go`). Percentiles come from at most the
+  first 4,096 samples of a window.
+
 ## Automation usage and creation
 
 When desktop product telemetry is enabled, Orchestrator.inc records visits to the
@@ -1120,6 +1222,22 @@ sign-in. Together these events give the sign-in drop-off funnel:
 `sign_in_clicked` → `cloud_signed_in` (`source` `artifact_publish`) →
 `published` → `link_copied`.
 
+How a sign-in started from the app ends, so a browser that never hands it back
+shows up: `ao.renderer.cloud_sign_in_started` when the app opens the browser to
+sign in, and `ao.renderer.cloud_sign_in_failed` when a return link arrived but
+could not sign in, with `reason` `store_unreadable`, `cancelled`, `expired`,
+`unverified`, `network` or `other`, and `source` `browser` (the browser opened
+`ao-app://`) or `paste` (pasted into the app). On Linux only, when a sign-in has
+waited 20 seconds, the app offers to take its return link by hand:
+`ao.renderer.cloud_sign_in_link_prompt_shown`, then
+`ao.renderer.cloud_sign_in_link_submitted` for each link pasted, with `result`
+`completed`, `invalid_link`, `already_used` (a finished sign-in's link while a
+newer one waits) or one of the reasons above. A started sign-in followed by
+neither `cloud_signed_in` nor a `cloud_sign_in_failed` with `source` `browser`
+is a hand-off that never came back (or a sign-in left unfinished); a failure
+with `source` `browser` shows the hand-off worked and the sign-in itself failed.
+`$os` tells where. None of them carries the link, its code or a message.
+
 The `ao.artifacts.registered` and `ao.artifacts.register_failed` events are
 sent by the daemon that registered the file, so they follow that daemon's
 telemetry setting; cloud sessions register artifacts in AO Cloud and do not
@@ -1207,8 +1325,8 @@ above.
   `PROVIDER_OVERLOADED`, `CONTEXT_TOO_LONG`, `MODEL_UNAVAILABLE`,
   `NETWORK_ERROR`, `TIMED_OUT`, `PROVIDER_SERVER_ERROR`, `AGENT_NOT_INSTALLED`,
   `AGENT_EXITED`, or `CONTENT_REFUSED`. The error text itself is never sent. A
-  failed composer send is one of the app's own reasons (`ANNOTATION_LIMIT`,
-  `MENTION_LIMIT`, `EXCERPT_TOO_LONG`, `MESSAGE_TOO_LONG`, `FILE_REFERENCES_UNSUPPORTED`,
+  failed composer send is one of the app's own reasons (`MENTION_LIMIT`,
+  `EXCERPT_TOO_LONG`, `MESSAGE_TOO_LONG`, `FILE_REFERENCES_UNSUPPORTED`,
   `ATTACHMENTS_UNAVAILABLE`, `ATTACHMENT_UNREADABLE`, `COMPACT_UNAVAILABLE`,
   `COMPACT_FAILED`, `CONTINUE_FAILED`, `QUEUE_SAVE_FAILED`, `SEND_FAILED`,
   `SEND_REJECTED`, `UNSENT_RETRY_FAILED`) or the API code that refused the send,
@@ -1221,12 +1339,17 @@ above.
   `SESSION_NOT_FOUND`, `SESSION_MODE_MISMATCH`, `CHAT_CONTROLLER_NOT_READY`,
   `CHAT_RESUME_FAILED`, `CHAT_USAGE_LIMITED`, `CHAT_INTERFACE_TRANSITION`,
   `CHAT_OPEN_ELSEWHERE`,
-  `COMPOSER_LOCKED`, `COMPOSER_LEASE_LOST`, `CHAT_EXCERPT_INVALID`,
+  `COMPOSER_LOCKED`, `COMPOSER_LEASE_LOST`, `CHAT_ROLLBACK_UNCONFIRMED`,
+  `CHAT_ROLLBACK_DIVERGED`, `CHAT_EXCERPT_INVALID`,
   `CHAT_EXCERPT_STALE`, `CHAT_SIDE_UNAVAILABLE`, `CHAT_SIDE_UNSUPPORTED`,
   `CHAT_SIDE_ANCHOR_UNAVAILABLE`, `CHAT_SIDE_INVALID_REQUEST`,
   `CHAT_SIDE_NOT_READY`, `CHAT_SIDE_RECREATE_REQUIRED`, `CHAT_SIDE_CLOSED`,
   `CHAT_SIDE_IDEMPOTENCY_CONFLICT`). Any other code is dropped, and it is
   omitted when there is none or no pattern matches.
+- A failed agent switch shows in its own notice above the composer, not as a
+  send error, and reports `composer_send_failed` with `AGENT_SWITCH_FAILED`
+  when that notice appears, in local and Cloud chats. The daemon's
+  `ao.sessions.agent_switch_failed` says why a switch failed.
 - `toast_key` names an error toast by the message-catalog key of its title,
   such as `shell.copyFailed`: a fixed name from the app's source, the same in
   every language. The title, the body and anything filled into the title (a
@@ -1314,7 +1437,7 @@ be compared: `topbar.new_task` (`new-session`), `sidebar.settings`
 label:
 
 - Sidebar: `sidebar.home`, `sidebar.collapse`, `sidebar.new_project`,
-  `sidebar.settings`, `sidebar.connect_mobile`, `sidebar.project_row`,
+  `sidebar.settings`, `sidebar.connect_mobile`, `sidebar.devices`, `sidebar.project_row`,
   `sidebar.project_toggle`, `sidebar.project_new_session`,
   `sidebar.project_board`, `sidebar.project_orchestrator`, `sidebar.project_menu`, `sidebar.project_unpin`, `sidebar.session_row`,
   `sidebar.session_pin`, `sidebar.session_archive`,
@@ -1575,7 +1698,8 @@ screenshot. There is no session replay.
   field), `cloud_new_project`, `cloud_plan`,
   `conversation_usage`, `model_picker`, `agent_picker`, `account`,
   `machine_name`, `onboarding`, `pair`, `connect`, `settings`,
-  `settings_theme`, `settings_machine`, `settings_cloud`, `not_found` (a link
+  `settings_theme`, `settings_experimental`, `settings_machine`,
+  `settings_cloud`, `not_found` (a link
   to a route the app does not have), or `other` for a screen added later.
 - `presentation` is `toast`, `screen`, or `sheet`. `error_kind` is
   `render_crash`, `unreachable`, `auth`, `incompatible_host`, `rate_limited`,
@@ -1743,10 +1867,10 @@ identifier, or error message is sent.
 When desktop product telemetry is enabled, Orchestrator.inc records how new
 users move through first-run onboarding, so we can see where they stop and
 why. The flow is: the startup dependency dialog (only when git, tmux or a
-coding agent is missing, before onboarding), the welcome page and its three-part story (the last
-part shows CI and code review on GitHub), the optional AO Cloud sign-in, Your
-tools (the GitHub CLI and coding agents), how agents finish their work
-(defaults for the projects added next), then the real app with Add Project
+coding agent is missing, before onboarding), Your tools (the GitHub CLI and
+coding agents), how agents finish their work (defaults for the projects added
+next, beside a preview of the orchestrator chat starting its workers), the
+optional AO Cloud sign-in, then the real app with Add Project
 open: adding a project lands on its orchestrator's chat, where the person
 sends the first message. There is no guided tour; the last three steps only
 measure whether the app gets people there on its own.
@@ -1760,10 +1884,11 @@ GitHub CLI is signed in and `ao_cloud_user_id` when signed in to AO Cloud.
 
 ### Steps
 
-The funnel to read is the pages and then the app: `welcome` → `sign_in` →
-`tools` → `work_defaults` → `tour_project` → `tour_orchestrator` →
-`first_task`. `work_defaults` was added after the others, so its `step_index`
-(10) is out of flow order. The `tour_*`
+The funnel to read is the pages and then the app: `tools` → `sign_in` →
+`tour_project` → `tour_orchestrator` → `first_task`. `work_defaults` (10) is
+not sent since its page was removed: the default agent is picked on `tools`,
+and review and auto-fix start on. `sign_in` (2) moved to the last page when the
+welcome page was removed, so it is out of flow order too. The `tour_*`
 names are from the guided tour that used to cover those steps, but the steps
 now complete on different signals (below), so they do not read the same across
 versions: every event the unguided funnel sends for `tour_project`,
@@ -1778,8 +1903,8 @@ so `step_index` is an order, not a dense funnel:
   same dialog after onboarding (a tool removed months later) sends nothing.
 - `github_auth` shows inside Your tools, or in the clone dialog opened while
   the first project is being added, only while the GitHub CLI needs
-  installing or signing in. It has
-  no `already_done` skip when Your tools itself is skipped. The clone dialog
+  installing or signing in. Your tools is always shown, so it is never
+  passed over as `already_done`. The clone dialog
   outside onboarding sends nothing.
 - `import_chats` is not reachable today.
 
@@ -1789,7 +1914,7 @@ Every step is identified by `step` and its position in the flow,
 | `step_index` | `step` | What it is |
 | --- | --- | --- |
 | 0 | `dependencies` | The startup dialog for missing git, tmux or a coding agent |
-| 1 | `welcome` | The first page and its story |
+| 1 | `welcome` | The welcome page (not sent since it was removed; older runs only) |
 | 2 | `sign_in` | The optional AO Cloud account page |
 | 3 | `tools` | Your tools: the GitHub CLI and coding agents |
 | 4 | `github_auth` | Signing the GitHub CLI in, on Your tools |
@@ -1798,13 +1923,13 @@ Every step is identified by `step` and its position in the flow,
 | 7 | `tour_orchestrator` | Any chat is showing, not only the orchestrator's; adding a project lands on its orchestrator's, so this usually completes at once |
 | 8 | `first_task` | The first message is sent from a chat while the funnel is on this step |
 | 9 | `finish` | The guided tour's closing note. Not sent since the tour was removed |
-| 10 | `work_defaults` | What new projects start with: the agent their orchestrator and workers run on, and how agents finish their work: review every PR, fix failing checks and merge conflicts, fix review comments, archive chats on merge, work on assigned issues |
+| 10 | `work_defaults` | Not sent since the page was removed. It was what new projects start with: the agent their orchestrator and workers run on, and how agents finish their work: review every PR, fix failing checks and merge conflicts, fix review comments, archive chats on merge, work on assigned issues |
 | 11 | `intro_chat` | The chat-first onboarding test's chat, shown on Home in place of Add Project for installs in the `chat` variant (below). Completed when a project is added while it is open, abandoned when the window closes with it open |
 
 | Event | When it is sent | Onboarding-specific properties |
 | --- | --- | --- |
 | `ao.onboarding.step_viewed` | A step is shown | `step`, `step_index`, `run_kind`, `missing` (dependencies, tools), `agents_ready` (tools), `chats_found_bucket` (import_chats) |
-| `ao.onboarding.step_completed` | A step is done: Continue on a page, the app reaching the next step, the tool signed in | `step`, `step_index`, `run_kind`, `time_on_step_ms`; `story_points_seen` and `story_completed` (welcome); `agents_ready` and `gh_ready` (tools); `archive_on_merge`, `auto_review`, `assigned_issues`, `fix_checks` and `fix_review_comments` (work_defaults, booleans); `orchestrator_agent` and `worker_agent` (work_defaults, agent registry ids only; the same agent for both); `project_source` and `entry` (tour_project) |
+| `ao.onboarding.step_completed` | A step is done: Continue on a page, the app reaching the next step, the tool signed in | `step`, `step_index`, `run_kind`, `time_on_step_ms`; `story_points_seen` and `story_completed` (welcome, older runs only); `agents_ready` and `gh_ready` (tools); `orchestrator_agent` and `worker_agent` (tools, agent registry ids only; the same agent for both; work_defaults on older runs); `archive_on_merge`, `auto_review`, `assigned_issues`, `fix_checks` and `fix_review_comments` (work_defaults, booleans, older runs only); `project_source` and `entry` (tour_project) |
 | `ao.onboarding.step_skipped` | A step is passed over: automatically because there was nothing to do, by the person (Skip on Sign in, Skip setup, Skip on the import step), or, in versions with the tour, by closing it | `step`, `step_index`, `run_kind`, `reason`, `time_on_step_ms` |
 | `ao.onboarding.step_abandoned` | The window closes while the step is showing. Sent at once with `sendBeacon` | `step`, `step_index`, `run_kind`, `time_on_step_ms` |
 | `ao.onboarding.back_clicked` | Back is clicked | `step`, `step_index`, `to_step`, `run_kind` |
@@ -1826,7 +1951,7 @@ was known. Its `time_on_step_ms` runs from when it opened.
 | `ao.onboarding.started` | Onboarding opens for the first time on this installation, or a replay starts | `step`, `step_index`, `run_kind` |
 | `ao.onboarding.resumed` | Onboarding opens on a later launch after the app was quit mid-flow | `step`, `step_index`, `run_kind`, `away_ms`, `away_bucket`, `launch_count` |
 | `ao.onboarding.abandoned` | The window closes mid-flow. At most once per launch. Sent at once with `sendBeacon` | `step` (the page showing), `step_index`, `run_kind`, `duration_ms`, `duration_bucket`, `launch_count` |
-| `ao.onboarding.completed` | Onboarding ends. Once per run | `step` (the last page shown: `welcome`, `sign_in`, `tools` or `work_defaults`), `step_index`, `run_kind`, `outcome`, `duration_ms`, `duration_bucket`, `launch_count`, `resumed`, `back_count`, `auto_skipped_count` |
+| `ao.onboarding.completed` | Onboarding ends. Once per run | `step` (the last page shown: `sign_in` or `tools`; `work_defaults` or `welcome` on older runs), `step_index`, `run_kind`, `outcome`, `duration_ms`, `duration_bucket`, `launch_count`, `resumed`, `back_count`, `auto_skipped_count` |
 | `ao.onboarding.activated` | The first chat message delivered after a first run finished, within 7 days. Once per installation | `milestone`, `time_since_completed_ms`, `time_bucket`, `during_tour` |
 
 PostHog sends its queue from its own `pagehide` handler before the app's run,
@@ -1954,7 +2079,8 @@ sampling.
   picked are counted by `ao.session_imports.completed` (`source` `onboarding`).
 - `story_points_seen` is how many of the welcome story's three parts played
   before Get started (1 to 3); `story_completed` is true once the whole story
-  played at least once, CI part included.
+  played at least once, CI part included. Both come only from runs before the
+  welcome page was removed.
 - `project_source` is `clone`, `local_folder`, `existing` (a project that was
   already there) or `other` (such as an AO Cloud project).
 - `reason` on `step_skipped` is `already_done`, `user`, `dismissed`,
@@ -2359,6 +2485,25 @@ website analytics, or desktop analytics are off, nothing is linked. Builds that
 sign in against another WorkOS environment, and development builds, return
 through other pages that never add a website ID.
 
+Installs that never sign in can still be joined to a website visit, roughly.
+When a visitor who accepted analytics on Orchestrator.inc clicks an installer
+on its download page, the website keeps their website PostHog `distinct_id`
+for six hours, under a keyed hash of their network (the IPv4 address or IPv6
+/64; the address itself is not stored) and the platform and architecture they
+downloaded. Right after it sends `ao.app.first_opened`, a published release
+build with usage analytics on asks
+`https://orchestrator.inc/api/install-match/claim` once, sending only its
+platform (`mac`, `windows` or `linux`) and architecture (`arm64` or `x64`). If
+the same network downloaded the same build in that window, the website hands
+back the stored ID, deletes it, and the app sends
+`ao.app.web_download_matched` with `website_distinct_id`,
+`minutes_since_download` and `match_method: network_build_6h`. Nothing is
+merged into a person: the event is joined to the website's events by ID. Two
+people on one office or carrier network who download the same build within six
+hours can be swapped. Development builds, self-built copies, an install with
+analytics off, a kill-switch entry for the event and any request that fails or
+takes over five seconds send nothing, and the request is never repeated.
+
 AO Cloud itself reports a few server-side events for signed-in users, currently
 `invite.sent` (organization role and a hash of the organization ID, never the
 invitee's email). Event names for pricing, checkout, and subscriptions are
@@ -2688,6 +2833,7 @@ renamed event. Events not listed keep their names.
 | (new) | `ao.surfaces.viewed`, `ao.features.first_used`, `ao.ui.usage_summary`, `ao.ui.error_shown`, `ao.ui.rage_clicked` (see "UI usage") |
 | (new) | `ao.renderer.project_placement_shown`, `ao.renderer.project_placement_chosen`, `ao.renderer.project_placement_backed_out`, `ao.renderer.cloud_free_card_shown`, `ao.renderer.cloud_trial_started_from_free` (see "Orchestrator Cloud placement, free hour and plans") |
 | (new) | `ao.projects.click_target_changed` |
+| (new) | `ao.sessions.archive_on_merge_changed` |
 
 
 ## Questions or corrections

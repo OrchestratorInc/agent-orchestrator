@@ -142,7 +142,7 @@ export default function ProjectsScreen() {
 				/>
 			))}
 		</View>
-	) : null;
+	) : undefined;
 
 	const openProject = (row: OrchestratorProjectRow) => {
 		const hostId = "hostId" in row.project && typeof row.project.hostId === "string" ? row.project.hostId : undefined;
@@ -201,7 +201,7 @@ export default function ProjectsScreen() {
 					)}
 					ListEmptyComponent={
 						// Only shared projects: they are the list, with no "No projects" over them.
-						sharedSection ? null : cloudFailed ? (
+						sharedSection ? undefined : cloudFailed ? (
 							<EmptyState
 								icon="cloud"
 								title="Couldn't load cloud projects"

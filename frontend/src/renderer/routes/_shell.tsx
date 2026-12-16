@@ -26,12 +26,12 @@ import { CloudModelCatalogWarmer } from "../components/CloudModelCatalogWarmer";
 import { NewTaskNavigator } from "../components/NewTaskNavigator";
 import { FirstRunOnboarding } from "../components/onboarding/FirstRunOnboarding";
 import { ProjectClickOrchestratorNotice } from "../components/ProjectClickOrchestratorNotice";
+import { ArchiveOnMergeNotice } from "../components/ArchiveOnMergeNotice";
 import { BotOnboarding } from "../components/bots/BotOnboarding";
 import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type ProjectDefaults } from "../lib/project-defaults";
 import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
 import { ArchiveModalHost } from "../components/ArchiveModalHost";
 import { GlobalToast } from "../components/GlobalToast";
-import { GlobalApprovalCard } from "../components/approvals/ApprovalHost";
 import { SettingsPane, SettingsProvider, useSettingsPage } from "../components/SettingsDialog";
 import { ShareLinkHost } from "../components/OpenShareLinkDialog";
 import { SharedArtifactLinkHost } from "../components/SharedArtifactLinkHost";
@@ -69,13 +69,14 @@ import { useDaemonStatus } from "../hooks/useDaemonStatus";
 import { useOpenShellTerminal } from "../hooks/useShellTerminals";
 import { useDocumentFlag } from "../hooks/useElementFlag";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
-import { useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
+import { useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import { apiClient, apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { cachedCloudBillingMode } from "../lib/cloud-offering";
+import { useReturnToUpgradeAfterSignIn } from "../lib/cloud-upgrade";
 import { resolveCssColorToHex } from "../lib/css-color";
 import { refreshDaemonStatus } from "../lib/daemon-status";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
@@ -87,7 +88,6 @@ import { ShellProvider } from "../lib/shell-context";
 import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
 import { captureOrchestratorReplacementFailure } from "../lib/orchestrator-replacement-telemetry";
 import { applyDocumentTheme, applyDocumentThemeStyle } from "../lib/theme";
-import { applyNewDesktopUi, newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { applyPointerCursor } from "../lib/pointer-cursor";
 import { applyWindowTranslucency, useWindowTranslucencyRestartRequired } from "../lib/window-translucency";
 import { aoBridge } from "../lib/bridge";
@@ -112,6 +112,7 @@ import { useSessionSwitchSnap } from "../hooks/useSessionSwitchSnap";
 import { useHeldSession } from "../hooks/useHeldSession";
 import { useSwitchHistoryRead } from "../hooks/useSwitchHistoryRead";
 import { useLinkThisComputerOnSignIn } from "../hooks/useLinkThisComputerOnSignIn";
+import { useSyncPersonalSkillsToCloud } from "../hooks/useSyncPersonalSkillsToCloud";
 import { remoteWorkspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { clientForHost } from "../lib/host-clients";
 import { useCloudSession } from "../lib/cloud-session";
@@ -170,6 +171,9 @@ export const Route = createFileRoute("/_shell")({
 	loader: async ({ context }) => {
 		await refreshDaemonStatus().catch(() => undefined);
 		if (!usesPreviewWorkspaceData && !hasTrustedApiBaseUrl()) return;
+		// A first run mounts straight onto the onboarding, which waits for the
+		// project list itself: don't hold its first frame on the fetch.
+		if (useUiStore.getState().firstRunLaunch) return;
 		// Fresh on navigation, but deduped: a hover preload followed by its click,
 		// or a quick run of navigations, shares one /projects + /sessions fetch
 		// instead of one each. Mutations and CDC events invalidate regardless.
@@ -402,6 +406,8 @@ function ShellLayout() {
 	useSetupCheckedTelemetry();
 	useSessionSwitchSnap();
 	useLinkThisComputerOnSignIn();
+	useSyncPersonalSkillsToCloud();
+	useReturnToUpgradeAfterSignIn();
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const router = useRouter();
@@ -411,15 +417,13 @@ function ShellLayout() {
 	const settingsPage = useSettingsPage();
 	// One string, so a session switch (same kind of route) does not re-render the shell
 	// while the router loads; useMatchRoute would on every location and status change.
-	const newDesktopUi = useUiStore(newDesktopUiEnabled);
 	const pointerCursor = useUiStore((state) => state.pointerCursor);
-	// Interface v2 reads the rendered matches, the ones the Outlet and useParams
-	// show, so the shell's frame changes in the same commit as the page inside it.
+	// Reads the rendered matches, the ones the Outlet and useParams show, so the shell's frame changes in the same commit as the page inside it.
 	// The resolved location lands a commit later, which painted a session's tabs
 	// for a frame in the bare, no-top-bar frame of the page it came from.
 	const routeKind = useRouterState({
 		select: (state) =>
-			shellRouteKind(newDesktopUi ? (state.matches.at(-1)?.pathname ?? state.location.pathname) : (state.resolvedLocation ?? state.location).pathname),
+			shellRouteKind(state.matches.at(-1)?.pathname ?? state.location.pathname),
 	});
 	const queryClient = useQueryClient();
 	const { client: cloudClient, ready: cloudReady, baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp();
@@ -507,6 +511,7 @@ function ShellLayout() {
 	const windowTranslucency = useUiStore((state) => state.windowTranslucency);
 	const developerMode = useUiStore((state) => state.developerMode);
 	const firstRunOnboardingOpen = useUiStore((state) => state.firstRunOnboardingOpen);
+	const firstRunLaunch = useUiStore((state) => state.firstRunLaunch);
 	// While the full-window onboarding shows, the shell behind it takes no
 	// focus or clicks; Settings opened from it lifts that, as it steps aside.
 	const onboardingCoversShell = useUiStore((state) => state.firstRunOnboardingOpen && state.settingsModal?.scope !== "global");
@@ -1259,9 +1264,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		(hostId: string, projectId: string) => openProjectSettings(projectId, hostId),
 		[openProjectSettings],
 	);
-	const retryRemoteHosts = useCallback(() => {
-		void retryRemoteHostsNow();
+	const retryRemoteHosts = useCallback(async () => {
 		void queryClient.invalidateQueries({ queryKey: ["remote-workspaces"] });
+		await retryRemoteHostsNow();
 	}, [queryClient, retryRemoteHostsNow]);
 	// Read the current visibility from the store inside the handler so toggling
 	// the sidebar never invalidates this callback or re-renders AppShell.
@@ -1423,14 +1428,11 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			cancelAnimationFrame(frame);
 			observer?.disconnect();
 		};
-	}, [resolvedTheme, themeStyle, activeWindowTranslucent, newDesktopUi, nativeBackgroundToken]);
+	}, [resolvedTheme, themeStyle, activeWindowTranslucent, nativeBackgroundToken]);
 	useEffect(() => {
 		if (!isMac) return;
 		applyWindowTranslucency(windowTranslucent);
 	}, [windowTranslucent]);
-	useEffect(() => {
-		applyNewDesktopUi(newDesktopUi);
-	}, [newDesktopUi]);
 	useEffect(() => {
 		applyPointerCursor(pointerCursor);
 	}, [pointerCursor]);
@@ -1603,7 +1605,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			|| (remoteLoadedProjectHostIds.includes(hostId) && remoteLoadedSessionHostIds.includes(hostId))
 			|| remoteFailedHostIds.includes(hostId)));
 	const sessionDeepLinksReady = workspaceQuery.isSuccess && workspaceStartupState === "ready" && remoteWorkspaceLoadSettled;
-	const cloudLookupPending = cloudGateLoading || accountStatus === "loading" || cloudOrgLoading;
+	const { isLoading: sharedCloudLoading } = useSharedCloudWorkspacesQuery();
+	const cloudLookupPending = cloudGateLoading || accountStatus === "loading" || cloudOrgLoading || sharedCloudLoading;
 	const pendingSessionDeepLinkRef = useRef<string | null>(null);
 	const sessionDeepLinkRequestRef = useRef(0);
 	const handleSessionDeepLink = useCallback(
@@ -1632,13 +1635,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			const workspace = resolvedLocal
 				? workspaces.find((entry) => entry.id === resolvedLocal.projectId)
 				: remoteWorkspace;
-			const open = (projectId: string, sessionId: string, isTerminated: boolean, hostId?: string) => {
-				// Same refusal as in-app ao:// links; a terminated session's
-				// artifact files are still served.
-				if (isTerminated && !artifact) {
-					useUiStore.getState().showGlobalToast(t("deepLink.sessionTerminated", { sessionId }));
-					return;
-				}
+			const open = (projectId: string, sessionId: string, hostId?: string) => {
 				// Global settings hides the routed page; close it (its manual close path) so the session shows.
 				if (useUiStore.getState().settingsModal?.scope === "global") useUiStore.getState().closeSettings();
 				if (artifact) useUiStore.getState().requestWorkspaceFileOpen(sessionId, artifact.path, hostId, "artifact");
@@ -1659,7 +1656,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				if (!cloudOrg) return showMiss(true);
 				void cloudClient.getSession(cloudOrg.id, target.sessionId).then(({ session }) => {
 					if (request !== sessionDeepLinkRequestRef.current) return;
-					if (session.projectId === target.projectId) open(session.projectId, session.id, session.isTerminated);
+					if (session.projectId === target.projectId) open(session.projectId, session.id);
 					else showMiss(missOnFailedHost);
 				}, (error: unknown) => {
 					if (request !== sessionDeepLinkRequestRef.current) return;
@@ -1667,7 +1664,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				});
 				return;
 			}
-			open(resolved.projectId, resolved.sessionId, resolved.isTerminated, workspace.hostId);
+			open(resolved.projectId, resolved.sessionId, workspace.hostId);
 		},
 		[cloudClient, cloudLookupPending, cloudOrg, cloudReady, navigate, remoteFailedHostIds, t],
 	);
@@ -1749,7 +1746,12 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const quitConfirmDialog = (
 		<QuitConfirmDialog open={isQuitConfirmOpen} keepsRunning={quitKeepsRunning} onResolve={resolveQuitConfirm} />
 	);
-	if (isStartupLoading) {
+	// A first run opens straight onto the onboarding instead of the startup
+	// screen. The onboarding covers the window, so nothing renders behind it
+	// until the shell is ready, and it sits in the same place in both trees so
+	// the daemon coming up does not remount it. If it closes before then, the
+	// startup screen takes over.
+	if (isStartupLoading && !firstRunLaunch) {
 		return (
 			<>
 				<div className="flex h-full min-h-0 flex-col"><PageTopbar /><DaemonStartupLoader /></div>
@@ -1757,6 +1759,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			</>
 		);
 	}
+	const shellReady = !isStartupLoading;
 
 	return (
 		<ShellProvider
@@ -1764,6 +1767,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		>
 			<AppBrowserLinkContext.Provider value={canOpenBrowserLink ? openBrowserLink : undefined}>
 			<SessionTopbarProvider>
+				{shellReady ? (<>
 				<NotificationRuntime />
 				{firstRunOnboardingOpen ? null : <HarnessUpdateNotice enabled={daemonIsReady && harnessUpdateChecksDue} />}
 				<TrayRuntime />
@@ -1787,13 +1791,15 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					</div>
 				) : null}
 				<NewTaskNavigator />
-				<FirstRunOnboarding />
+				</>) : null}
+				<FirstRunOnboarding shellReady={shellReady} />
+				{shellReady ? (<>
 				<ProjectClickOrchestratorNotice />
+				<ArchiveOnMergeNotice />
 				<BotOnboarding />
 				<FirstTaskFunnel />
 				<ArchiveModalHost />
 				<GlobalToast />
-				{daemonStatus.state === "ready" ? <GlobalApprovalCard /> : null}
 				{onboardingCoversShell ? null : <RestartToUpdateDialog />}
 				<SessionImportDialog />
 				<MoveSessionDialog />
@@ -1918,6 +1924,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					<CommandPalette />
 				</div>
 				</TerminalCacheProvider>
+				</>) : quitConfirmDialog}
 			</SessionTopbarProvider>
 			</AppBrowserLinkContext.Provider>
 		</ShellProvider>

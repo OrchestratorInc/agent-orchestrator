@@ -15,6 +15,8 @@ import { providerConnectionsQueryKey } from "../../hooks/useProviderConnections"
 import { aoBridge } from "../../lib/bridge";
 import type { CloudCpAddAgentAccountRequest } from "../../lib/cloud-cp";
 import { KEY_FIELD_CLASS, KeyWarning } from "./providerKeyUi";
+import { useCloudOrg } from "../../hooks/useCloudOrg";
+import { CloudEndpointMethod } from "./harness/CloudHarnessEndpoint";
 
 const BROWSER_LOGIN = "browser_login";
 
@@ -88,9 +90,12 @@ function loginMethodsFor(agent: CloudHarness, credentialType: string | undefined
 // credential is personal: it runs the caller's cloud sessions in every org they
 // belong to. Without `account` the login replaces the harness's one login
 // (PUT /me/providers/{agent}); with it, it adds or signs in one of its accounts.
-export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChange }: {
+export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPendingChange }: {
 	agent: CloudHarness;
 	account?: CloudHarnessLoginAccount;
+	/** Ends the API keys with the harness's custom base URL, as the local panel
+	 * does; initiallyOpen opens it at once (its Edit button). */
+	endpoint?: { initiallyOpen?: boolean };
 	onClose: () => void;
 	/** Whether a browser login is waiting, so the page keeps this harness open until it ends. */
 	onPendingChange?: (pending: boolean) => void;
@@ -101,9 +106,12 @@ export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChang
 	const titleId = useId();
 	const panelRef = useRef<HTMLElement>(null);
 	const methods = loginMethodsFor(agent, account?.id === "new" ? undefined : account?.credentialType);
+	const { org } = useCloudOrg(Boolean(endpoint));
+	// The custom base URL row is open, so no key form is.
+	const [endpointOpen, setEndpointOpen] = useState(Boolean(endpoint?.initiallyOpen));
 	// Like the local panel: a sign-in starts on click, a key or token opens its
 	// field under its row. With no sign-in to offer, the first key opens at once.
-	const [openMethod, setOpenMethod] = useState<string | null>(methods.some((method) => method.kind === "browser") ? null : methods[0].value);
+	const [openMethod, setOpenMethod] = useState<string | null>(endpoint?.initiallyOpen || methods.some((method) => method.kind === "browser") ? null : methods[0].value);
 	const [secret, setSecret] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [agyLoginAvailable, setAgyLoginAvailable] = useState<boolean | null>(null);
@@ -249,6 +257,7 @@ export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChang
 			return;
 		}
 		setOpenMethod(openMethod === method.value ? null : method.value);
+		setEndpointOpen(false);
 		setSecret("");
 		setError(null);
 	};
@@ -322,6 +331,10 @@ export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChang
 								</div> : null}
 							</div>;
 						})}
+						{group.id === "keys" && endpoint && org?.id ? <CloudEndpointMethod agentId={agent} orgId={org.id} open={endpointOpen} disabled={busy}
+							onToggle={() => { setOpenMethod(null); setSecret(""); setError(null); setEndpointOpen((value) => !value); }}
+							// A save that ends after this panel left closes nothing, as finish does.
+							onChanged={() => { if (!unmountedRef.current) onClose(); }} /> : null}
 					</div>
 				</div>)}
 			</fieldset>

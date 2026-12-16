@@ -4,7 +4,6 @@ package pi
 import (
 	"context"
 	_ "embed"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	agentpi "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/pi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reviewgateway"
@@ -67,12 +67,12 @@ func (r *Reviewer) ReviewPreflight(ctx context.Context, _ string) error {
 	}
 	out, err := r.runHelp(ctx, binary)
 	if err != nil {
-		return fmt.Errorf("run pi --help: %w", err)
+		return errors.Errorf("run pi --help: %w", err)
 	}
 	help := string(out)
 	for _, flag := range requiredFlags {
 		if !strings.Contains(help, flag) {
-			return fmt.Errorf("installed Pi is incompatible: required flag %s is unavailable", flag)
+			return errors.Errorf("installed Pi is incompatible: required flag %s is unavailable", flag)
 		}
 	}
 	return nil
@@ -94,22 +94,22 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 
 	extensionPath := filepath.Join(inv.TaskPromptRoot, extensionFilename)
 	if err := os.MkdirAll(inv.TaskPromptRoot, 0o700); err != nil {
-		return ports.ReviewCommandSpec{}, fmt.Errorf("create Pi reviewer directory: %w", err)
+		return ports.ReviewCommandSpec{}, errors.Errorf("create Pi reviewer directory: %w", err)
 	}
 	if err := os.WriteFile(extensionPath, extensionSource, 0o600); err != nil {
-		return ports.ReviewCommandSpec{}, fmt.Errorf("write Pi reviewer extension: %w", err)
+		return ports.ReviewCommandSpec{}, errors.Errorf("write Pi reviewer extension: %w", err)
 	}
 	policyPath := filepath.Join(inv.TaskPromptRoot, "pi-policy.md")
 	if err := os.WriteFile(policyPath, []byte(piPolicy), 0o600); err != nil {
-		return ports.ReviewCommandSpec{}, fmt.Errorf("write Pi reviewer policy: %w", err)
+		return ports.ReviewCommandSpec{}, errors.Errorf("write Pi reviewer policy: %w", err)
 	}
 	sessionDir := filepath.Join(inv.TaskPromptRoot, "pi-sessions")
 	if err := os.MkdirAll(sessionDir, 0o700); err != nil {
-		return ports.ReviewCommandSpec{}, fmt.Errorf("create Pi reviewer session directory: %w", err)
+		return ports.ReviewCommandSpec{}, errors.Errorf("create Pi reviewer session directory: %w", err)
 	}
 	reviewEnv, manifestPointer, err := activateManifest(inv)
 	if err != nil {
-		return ports.ReviewCommandSpec{}, fmt.Errorf("prepare Pi reviewer manifest: %w", err)
+		return ports.ReviewCommandSpec{}, errors.Errorf("prepare Pi reviewer manifest: %w", err)
 	}
 
 	argv := []string{
@@ -153,7 +153,7 @@ func (*Reviewer) ReviewMessage(ctx context.Context, inv ports.ReviewInvocation) 
 		return "", err
 	}
 	if _, _, err := activateManifest(inv); err != nil {
-		return "", fmt.Errorf("prepare Pi reviewer manifest: %w", err)
+		return "", errors.Errorf("prepare Pi reviewer manifest: %w", err)
 	}
 	return inv.Prompt, nil
 }
@@ -180,7 +180,7 @@ func activateManifest(inv ports.ReviewInvocation) (reviewgateway.Environment, st
 	}
 	pointerPath := filepath.Join(env.Root, manifestPointerFilename)
 	if err := hookutil.AtomicWriteFile(pointerPath, []byte(env.ManifestPath+"\n"), 0o600); err != nil {
-		return reviewgateway.Environment{}, "", fmt.Errorf("write active manifest pointer: %w", err)
+		return reviewgateway.Environment{}, "", errors.Errorf("write active manifest pointer: %w", err)
 	}
 	return env, pointerPath, nil
 }
