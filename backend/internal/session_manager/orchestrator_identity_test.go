@@ -69,12 +69,12 @@ func TestOrchestratorPromptV1KeepsTheProjectPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"## Orchestrator Agent Role", "## Project Context", "## Project-Specific Orchestrator Rules\nCoordinate through workers."} {
+	for _, want := range []string{"## Orchestrator Agent Role", "## Project Context", "## Project-Specific Orchestrator Rules\nCoordinate through workers.", "## Your Objective\n\nLand the checkout PRs."} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("V1 prompt is missing %q", want)
 		}
 	}
-	for _, unwanted := range []string{"## Your Identity", "Land the checkout PRs.", "Release Bot"} {
+	for _, unwanted := range []string{"## Your Identity", "Release Bot"} {
 		if strings.Contains(prompt, unwanted) {
 			t.Errorf("V1 prompt has V2 text %q:\n%s", unwanted, prompt)
 		}
@@ -109,6 +109,13 @@ func TestOrchestratorPromptV2CarriesTheIdentity(t *testing.T) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("orchestrator.yaml: %v", err)
+	}
+	objectiveFile := domain.ProjectObjectivePath(mgr.dataDir, chatTestProject)
+	if !strings.Contains(prompt, "## Your Objective\n\nLand the checkout PRs.") || !strings.Contains(prompt, objectiveFile) {
+		t.Errorf("V2 prompt should point at OBJECTIVE.md %s:\n%s", objectiveFile, prompt)
+	}
+	if got, err := os.ReadFile(objectiveFile); err != nil || string(got) != "Land the checkout PRs.\n" {
+		t.Errorf("OBJECTIVE.md = %q, %v", got, err)
 	}
 	if !strings.Contains(prompt, strings.TrimRight(string(data), "\n")) || !strings.Contains(prompt, path) {
 		t.Errorf("prompt should carry orchestrator.yaml and its path %s", path)

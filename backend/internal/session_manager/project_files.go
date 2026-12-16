@@ -27,6 +27,8 @@ func (m *Manager) WriteProjectFiles(ctx context.Context, projectID domain.Projec
 	} else {
 		m.writeIdentityFile(project.ID, identity)
 	}
+	// Both modes point the orchestrator at OBJECTIVE.md for its current objective.
+	m.writeObjectiveFile(project)
 	m.refreshOrchestratorPromptsInBackground(projectID)
 	return m.writeLiveReposFiles(ctx, project)
 }

@@ -327,3 +327,25 @@ func TestPausedRoutineSkipsRunsAndResumesWithoutCatchingUp(t *testing.T) {
 		t.Fatalf("after resuming = %+v, want the next scheduled run on day 17", run)
 	}
 }
+
+func TestAHeldRoutinePausedBeforeUnpauseDoesNotKeepTheProjectUnpausing(t *testing.T) {
+	f := newFlow(t)
+	f.addRoutine("rt_brief", "Morning brief", "0 9 * * *", false)
+	h := f.routineLoop()
+	f.setPaused(true)
+	f.at(h, 14, 9, 0)
+	if run := f.routineRun("rt_brief"); run.LastResult != domain.RoutineRunHeldPaused {
+		t.Fatalf("run = %+v, want held for the pause", run)
+	}
+	f.pauseRoutine("rt_brief", true)
+	f.setPaused(false)
+	f.at(h, 14, 9, 5)
+	f.at(h, 14, 9, 6)
+	worker := f.session(domain.KindWorker)
+	f.report(worker, domain.ReportDone, "docs updated")
+	f.at(h, 14, 9, 10)
+	f.runDue()
+	if len(f.delivery.sent) == 0 {
+		t.Fatal("the idle wake never came: the project still counts as unpausing")
+	}
+}

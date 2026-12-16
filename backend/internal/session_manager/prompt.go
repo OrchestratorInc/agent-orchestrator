@@ -52,6 +52,9 @@ type systemPromptConfig struct {
 	V2                    bool
 	Identity              string
 	IdentityFile          string
+	// Objective is a V1 orchestrator's objective; ObjectiveFile is where its current text lives.
+	Objective     string
+	ObjectiveFile string
 	// TimeZone is the user's IANA zone name; empty omits the section.
 	TimeZone           string
 	AdditionalSections []string
@@ -113,11 +116,17 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 			if rules := strings.TrimSpace(cfg.OrchestratorRules); rules != "" {
 				sections = append(sections, "## Your Rules\n"+rules)
 			}
+			if objective := strings.TrimSpace(cfg.Objective); objective != "" {
+				sections = append(sections, objectivePrompt(objective, cfg.ObjectiveFile))
+			}
 			break
 		}
 		sections = append(sections, orchestratorSystemPrompt(cfg.Project))
 		if rules := strings.TrimSpace(cfg.OrchestratorRules); rules != "" {
 			sections = append(sections, "## Project-Specific Orchestrator Rules\n"+rules)
+		}
+		if objective := strings.TrimSpace(cfg.Objective); objective != "" {
+			sections = append(sections, objectivePrompt(objective, cfg.ObjectiveFile))
 		}
 	case sessionPromptRoleWorker:
 		if cfg.Standalone && cfg.Onboarding {
@@ -728,4 +737,14 @@ func subagentPrompt(isolated bool) string {
 		"You are a subagent. Another agent's session started you to do one task. " +
 		"Do the task yourself. Your final message is your result and is sent back to that session, so make it complete.\n\n" +
 		folder + " Start subagents of your own only when the task says to."
+}
+
+// objectivePrompt states a V1 orchestrator's objective. Only the user edits it; the
+// file holds the current text, so an edit reaches a running session.
+func objectivePrompt(objective, file string) string {
+	text := "## Your Objective\n\n" + objective
+	if file != "" {
+		text += "\n\nThe user may change this objective while you run. `" + file + "` always holds the current text: read it again before planning new work. Only the user edits it; do not change it yourself."
+	}
+	return text
 }

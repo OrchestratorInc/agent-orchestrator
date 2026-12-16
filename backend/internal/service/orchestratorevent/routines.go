@@ -100,6 +100,29 @@ func (h *HealthLoop) dueRoutines(ctx context.Context, project domain.ProjectReco
 	return due, errors.Join(errs...)
 }
 
+// stillDue reports whether a routine would run now: not paused, with a scheduled time since its last run or resume.
+func (h *HealthLoop) stillDue(r domain.OrchestratorRoutine, run domain.OrchestratorRoutineRun, now time.Time) bool {
+	if r.Paused {
+		return false
+	}
+	schedule, err := r.Cron()
+	if err != nil {
+		return false
+	}
+	since := run.LastRunAt
+	if since.IsZero() {
+		since = r.CreatedAt
+	}
+	if r.ResumedAt.After(since) {
+		since = r.ResumedAt
+	}
+	if since.IsZero() {
+		since = now.Add(-HealthInterval)
+	}
+	_, slots := schedule.Slots(since.In(h.loc), now.In(h.loc))
+	return slots > 0
+}
+
 // scheduledText writes a run's time as the user reads it, with the day when it is not today.
 func (h *HealthLoop) scheduledText(at, now time.Time) string {
 	local, today := at.In(h.loc), now.In(h.loc)

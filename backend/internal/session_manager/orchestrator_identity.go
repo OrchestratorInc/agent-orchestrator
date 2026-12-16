@@ -75,7 +75,6 @@ func (m *Manager) writeIdentityFile(projectID string, text []byte) string {
 		m.logger.Warn("write orchestrator.yaml", "projectID", projectID, "error", err)
 		return ""
 	}
-	_ = os.Remove(filepath.Join(filepath.Dir(path), domain.ProjectObjectiveFileName))
 	return path
 }
 
@@ -103,6 +102,8 @@ func writeBytesAtomic(path string, data []byte) error {
 func (m *Manager) orchestratorV2Prompt(ctx context.Context, cfg *systemPromptConfig, project domain.ProjectRecord, sessionID domain.SessionID) error {
 	mode := m.orchestratorMode(ctx)
 	if mode != domain.OrchestratorModeV2 || project.ID == "" {
+		// V1 keeps the objective in its prompt and a live OBJECTIVE.md, as on main.
+		setObjective(cfg, project, m.writeObjectiveFile(project))
 		if sessionID != "" {
 			m.noteOrchestratorPrompt(sessionID, orchestratorPromptKey(domain.OrchestratorModeV1, nil))
 		}
@@ -115,6 +116,8 @@ func (m *Manager) orchestratorV2Prompt(ctx context.Context, cfg *systemPromptCon
 	cfg.V2 = true
 	cfg.Identity = string(identity)
 	cfg.IdentityFile = m.writeIdentityFile(project.ID, identity)
+	// V2 also points at OBJECTIVE.md for the current objective, for now.
+	setObjective(cfg, project, m.writeObjectiveFile(project))
 	if identity := project.Config.Identity; identity != nil && strings.TrimSpace(identity.Name) != "" {
 		cfg.Project.Name = identity.Name
 	}
@@ -325,5 +328,34 @@ func (m *Manager) promptRefreshAfterTurn(rec domain.SessionRecord) {
 	m.identity.mu.Unlock()
 	if waiting {
 		m.schedulePromptRetry(rec.ID)
+	}
+}
+
+// writeObjectiveFile keeps a V1 orchestrator's OBJECTIVE.md current, or removes it when there is no objective.
+func (m *Manager) writeObjectiveFile(project domain.ProjectRecord) string {
+	if m.dataDir == "" || project.ID == "" {
+		return ""
+	}
+	path := domain.ProjectObjectivePath(m.dataDir, domain.ProjectID(project.ID))
+	objective := ""
+	if project.Config.Identity != nil {
+		objective = strings.TrimSpace(project.Config.Identity.Objective)
+	}
+	if objective == "" {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			m.logger.Warn("remove OBJECTIVE.md", "projectID", project.ID, "error", err)
+		}
+		return ""
+	}
+	if err := writeBytesAtomic(path, []byte(objective+"\n")); err != nil {
+		m.logger.Warn("write OBJECTIVE.md", "projectID", project.ID, "error", err)
+		return ""
+	}
+	return path
+}
+
+func setObjective(cfg *systemPromptConfig, project domain.ProjectRecord, file string) {
+	if identity := project.Config.Identity; identity != nil && strings.TrimSpace(identity.Objective) != "" {
+		cfg.Objective, cfg.ObjectiveFile = identity.Objective, file
 	}
 }

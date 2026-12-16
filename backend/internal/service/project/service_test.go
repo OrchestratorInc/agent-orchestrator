@@ -3145,3 +3145,28 @@ func TestManager_SetRoutinePausedPausesAndResumes(t *testing.T) {
 	_, err = m.SetRoutinePaused(ctx, "scratch", "rt_missing", true)
 	wantCode(t, err, "ROUTINE_NOT_FOUND")
 }
+
+func TestManager_UpdateSettingsRefusesARoutineIDAnotherProjectUses(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	m := project.NewWithDeps(project.Deps{Store: store})
+	routine := []domain.OrchestratorRoutine{{ID: "rt_shared", Name: "Brief", Schedule: "0 9 * * *", Instruction: "Summarize"}}
+	for _, id := range []string{"alpha", "beta"} {
+		rec := domain.ProjectRecord{ID: id, Path: filepath.Join(t.TempDir(), id), DisplayName: id, RegisteredAt: time.Now().UTC(), Kind: domain.ProjectKindScratch}
+		if id == "alpha" {
+			rec.Config.Routines = routine
+		}
+		if err := store.UpsertProject(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = m.UpdateSettings(ctx, "beta", project.UpdateSettingsInput{DisplayName: "beta", Config: domain.ProjectConfig{Routines: routine}})
+	wantCode(t, err, "INVALID_PROJECT_CONFIG")
+	if _, err := m.UpdateSettings(ctx, "alpha", project.UpdateSettingsInput{DisplayName: "alpha", Config: domain.ProjectConfig{Routines: routine}}); err != nil {
+		t.Fatalf("the owner re-saving its routine: %v", err)
+	}
+}

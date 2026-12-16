@@ -36,7 +36,8 @@ func (h *HealthLoop) unpause(ctx context.Context, t *tickState) error {
 	}
 	for _, project := range t.projects {
 		for _, r := range project.Config.Routines {
-			if t.runs[r.ID].LastResult == domain.RoutineRunHeldPaused {
+			// A held run counts only while it would still run: not paused since, and a slot still due.
+			if t.runs[r.ID].LastResult == domain.RoutineRunHeldPaused && h.stillDue(r, t.runs[r.ID], t.now) {
 				candidates[domain.ProjectID(project.ID)] = true
 			}
 		}

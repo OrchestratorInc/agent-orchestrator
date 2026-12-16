@@ -22,8 +22,9 @@ type outcomeRig struct {
 	attended bool
 	// replies is the orchestrator's last reply in each turn, by turn id.
 	replies map[string]string
-	// notifyErr fails the next notification.
+	// notifyErr fails the next notification; recordErr the next chat message.
 	notifyErr error
+	recordErr error
 }
 
 type replyStore struct {
@@ -49,6 +50,10 @@ func newOutcomeRig(t *testing.T) *outcomeRig {
 			return domain.NotificationRecord{ID: fmt.Sprintf("ntf_%d", len(r.notes))}, true, nil
 		},
 		Record: func(_ context.Context, _ domain.SessionID, msg domain.OrchestratorMessage) error {
+			if err := r.recordErr; err != nil {
+				r.recordErr = nil
+				return err
+			}
 			r.shown = append(r.shown, msg)
 			return nil
 		},
@@ -731,4 +736,54 @@ func TestFailedWakeDoneLeavesTheWakeOpenForItsFallback(t *testing.T) {
 	if len(r.notes) != 1 || !strings.Contains(r.notes[0].Title, "needs your input") {
 		t.Fatalf("notes = %+v, want the needs-input fallback after the failed outcome", r.notes)
 	}
+}
+
+func TestDigestStaysPendingWhenTheChatWriteFails(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeDigest, Reason: "x", Message: "docs merged"})
+	r.recordErr = errors.New("no conversation yet")
+	if err := r.o.DeliverDigest(r.ctx, "proj", "user message"); err == nil {
+		t.Fatal("digest delivery reported success after the chat write failed")
+	}
+	if texts := r.pendingDigestTexts(); len(texts) != 1 {
+		t.Fatalf("digest = %v, want the line still pending", texts)
+	}
+	if err := r.o.DeliverDigest(r.ctx, "proj", "user message"); err != nil {
+		t.Fatal(err)
+	}
+	if d := r.digests(); len(d) != 1 || len(r.pendingDigestTexts()) != 0 {
+		t.Fatalf("chat = %+v pending = %v, want it shown once and delivered", r.shown, r.pendingDigestTexts())
+	}
+}
+
+func TestReleasedHeldTellRespectsPauseAndThePingCap(t *testing.T) {
+	t.Run("paused meanwhile", func(t *testing.T) {
+		r := newOutcomeRig(t)
+		r.userWrites()
+		r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Message: "Release is ready.", Reason: "x"})
+		r.setPaused(true)
+		r.now = r.now.Add(domain.TellQuietWindow + time.Minute)
+		r.tick(r.h)
+		if len(r.notes) != 0 {
+			t.Fatalf("notes = %+v, want nothing sent while paused", r.notes)
+		}
+		if texts := r.pendingDigestTexts(); len(texts) != 1 {
+			t.Fatalf("digest = %v, want the tell left as its digest line", texts)
+		}
+	})
+	t.Run("cap reached by earlier releases", func(t *testing.T) {
+		r := newOutcomeRig(t)
+		r.editConfig(func(c *domain.ProjectConfig) { c.Tell.MaxPerHour = 1 })
+		r.userWrites()
+		r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Message: "First is ready.", Reason: "x"})
+		r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Message: "Second is ready.", Reason: "x"})
+		r.now = r.now.Add(domain.TellQuietWindow + time.Minute)
+		r.tick(r.h)
+		if len(r.notes) != 1 || r.notes[0].Title != "First is ready." {
+			t.Fatalf("notes = %+v, want only the first past the cap", r.notes)
+		}
+		if texts := r.pendingDigestTexts(); len(texts) != 1 || texts[0] != "Second is ready." {
+			t.Fatalf("digest = %v, want the second left to the digest", texts)
+		}
+	})
 }

@@ -99,6 +99,8 @@ type heldTell struct {
 	since   time.Time
 	// digestID is the digest line that stands in for the tell if the daemon restarts before it is released.
 	digestID string
+	// mustAct is a fallback tell for something that needs the user; it skips the ping cap.
+	mustAct bool
 }
 
 // NewOutcomes constructs Outcomes.
@@ -491,7 +493,7 @@ func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, must
 			return err
 		}
 		o.mu.Lock()
-		o.held = append(o.held, heldTell{wake: wake, message: message, since: now, digestID: digestID})
+		o.held = append(o.held, heldTell{wake: wake, message: message, since: now, digestID: digestID, mustAct: mustAct})
 		o.mu.Unlock()
 		return nil
 	}
@@ -601,17 +603,19 @@ func (o *Outcomes) deliverDigest(ctx context.Context, projectID domain.ProjectID
 		lines[i], ids[i] = item.Text, item.ID
 	}
 	// The digest is only a chat message: it batches what didn't need the user, so it never notifies.
+	// It is written first, under a key fixed by the batch, so a failed write keeps the items pending
+	// and a retry rewrites the same row.
 	deliveredIn := "orchestrator_digest:" + items[0].ID
-	n, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, ids, deliveredIn, o.d.Now().UTC())
-	if err != nil {
-		return err
-	}
-	if n > 0 && o.d.Record != nil {
+	if o.d.Record != nil {
 		if err := o.d.Record(ctx, orchestrator.ID, domain.OrchestratorMessage{
 			ID: deliveredIn, Kind: domain.OrchestratorMessageDigest, Text: "While you were away", Items: lines,
 		}); err != nil {
-			o.d.Logger.Warn("orchestrator digest: show in chat", "projectID", projectID, "error", err)
+			return errors.Errorf("show digest in chat: %w", err)
 		}
+	}
+	n, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, ids, deliveredIn, o.d.Now().UTC())
+	if err != nil {
+		return err
 	}
 	o.d.Logger.Info("orchestrator digest delivered", "projectID", projectID, "items", n, "why", why)
 	return nil
@@ -918,6 +922,18 @@ func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {
 		}
 		// A digest delivered meanwhile already told the user.
 		if h.digestID != "" && !pending[h.digestID] {
+			continue
+		}
+		// The guardrails apply again on release: a pause or a reached ping cap leaves it to its digest line.
+		project, _, err := o.d.Store.GetProject(ctx, string(h.wake.ProjectID))
+		if err != nil {
+			keep(h)
+			errs = append(errs, err)
+			continue
+		}
+		if h.digestID != "" && (project.Config.Paused ||
+			!h.mustAct && o.tellsSince(h.wake.ProjectID, now.Add(-time.Hour)) >= project.Config.Tell.MaxPerHourOrDefault()) {
+			o.d.Logger.Info("orchestrator held tell left to the digest", "wakeKey", h.wake.Key, "paused", project.Config.Paused)
 			continue
 		}
 		id, err := o.sendTell(ctx, h.wake, h.message)
