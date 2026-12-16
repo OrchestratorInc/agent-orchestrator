@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { ChatLinkProvider, useChatLinkWorkspaces } from "./ChatMarkdown";
 import { BotEraLook, BubbleReplies, ChatBotIdentity } from "./ChatTimelineItems";
+import type { SubagentPanelHost } from "./SubagentPanel";
 import { usePlainReferences } from "./WorkerUpdates";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { chatFixtureEmpty } from "../../lib/chat-fixture";
@@ -61,13 +62,13 @@ function snapshot(items: ConversationItem[], turnState: "completed" | "running" 
 	};
 }
 
-function renderOrchestrator(items: ConversationItem[], onRollback = vi.fn(), workspaces: WorkspaceSummary[] = [], sessionRole: "orchestrator" | "worker" = "orchestrator", turnState: "completed" | "running" = "completed", onSessionLinkOpen?: (url: string) => void) {
+function renderOrchestrator(items: ConversationItem[], onRollback = vi.fn(), workspaces: WorkspaceSummary[] = [], sessionRole: "orchestrator" | "worker" = "orchestrator", turnState: "completed" | "running" = "completed", onSessionLinkOpen?: (url: string) => void, subagentPanel?: SubagentPanelHost) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	queryClient.setQueryData(workspaceQueryKey, workspaces);
 	render(
 		<QueryClientProvider client={queryClient}>
 			<TooltipProvider>
-				<ChatWorkspace snapshot={snapshot(items, turnState)} sessionRole={sessionRole} onRollback={onRollback} onSessionLinkOpen={onSessionLinkOpen} />
+				<ChatWorkspace snapshot={snapshot(items, turnState)} sessionRole={sessionRole} onRollback={onRollback} onSessionLinkOpen={onSessionLinkOpen} subagentPanel={subagentPanel} />
 			</TooltipProvider>
 		</QueryClientProvider>,
 	);
@@ -115,6 +116,22 @@ describe("orchestrator worker updates", () => {
 		expect(idle.parentElement?.querySelector('[data-testid="lattice-loader"]')).toBeNull();
 		await userEvent.click(link);
 		expect(openSession).toHaveBeenCalledWith("ao://sessions/proj/proj-288");
+	});
+
+	it("opens a worker an ordinary chat spawned in its own session, not in the Subagents tab", async () => {
+		const openSession = vi.fn();
+		const panel = { container: null, reveal: vi.fn(), onAvailableChange: vi.fn() };
+		renderOrchestrator([
+			automation("t1", 1, "Check current usage."), spawnRecord(),
+			{ ...startedReply, text: "Started [the audit](ao://sessions/proj/proj-288)." },
+		], vi.fn(), worker({ activity: { state: "active" } }), "worker", "completed", openSession, panel);
+
+		expect(screen.queryByTestId("subagent-team")).not.toBeInTheDocument();
+		expect(panel.onAvailableChange).not.toHaveBeenCalledWith(true);
+		await userEvent.click(within(screen.getByTestId("spawned-agent")).getByRole("link", { name: /Audit usage/ }));
+		await userEvent.click(screen.getByRole("link", { name: /the audit/ }));
+		expect(openSession.mock.calls).toEqual([["ao://sessions/proj/proj-288"], ["ao://sessions/proj/proj-288"]]);
+		expect(panel.reveal).not.toHaveBeenCalled();
 	});
 
 	it("names a worker the session list does not have from its spawn record", () => {
@@ -447,7 +464,7 @@ describe("orchestrator worker updates", () => {
 		expect(screen.queryByText(/AO TASK TITLE UPDATE/)).not.toBeInTheDocument();
 	});
 
-	it("draws only the reports sent with a human message that still need the user", async () => {
+	it.each(["orchestrator", "worker"] as const)("draws only the reports sent with a human message that still need the user (%s)", async (role) => {
 		const envelope = [
 			"Reports since your previous turn:", "",
 			"[needs_input] [iOS pages](ao://sessions/proj/proj-286)", "Tunnel or loopback?", "",
@@ -457,7 +474,7 @@ describe("orchestrator worker updates", () => {
 			kind: "message", id: "t1-human", turnId: "t1", sequence: 10, revision: 0, role: "user", origin: "human",
 			streaming: false, createdAt: at(1), text: `How is it going?\n\n<ao-worker-reports>\n${envelope}\n</ao-worker-reports>`,
 		};
-		renderOrchestrator([human, reply("t1", 2, "Both moved.")]);
+		renderOrchestrator([human, reply("t1", 2, "Both moved.")], vi.fn(), [], role);
 
 		expect(screen.getByText("How is it going?")).toBeInTheDocument();
 		const line = screen.getByTestId("worker-reports");
