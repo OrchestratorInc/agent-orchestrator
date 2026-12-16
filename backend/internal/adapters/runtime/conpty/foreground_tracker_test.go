@@ -99,13 +99,15 @@ func TestForegroundTrackerRestartsGraceWhenExecSwapsProgram(t *testing.T) {
 	}
 }
 
-func TestForegroundTrackerCurrentNamesAProgramStartedUnwatched(t *testing.T) {
+func TestForegroundTrackerCurrentReadsChangesMadeUnwatched(t *testing.T) {
 	reader := &fakeForegroundReader{pgid: 42}
 	tracker := newForegroundTracker(reader)
 	tracker.evaluate(time.Now())
-	reader.pgid = 43
-	if state, ok := tracker.current(); !ok || state.PGID != 43 {
-		t.Fatalf("current = %+v (known %v), want process group 43", state, ok)
+	for _, pgid := range []int{43, 0} {
+		reader.pgid = pgid
+		if state, ok := tracker.current(); !ok || state.PGID != pgid {
+			t.Fatalf("current = %+v (known %v), want process group %d", state, ok, pgid)
+		}
 	}
 }
 

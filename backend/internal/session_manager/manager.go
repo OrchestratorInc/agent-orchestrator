@@ -9679,21 +9679,23 @@ func (m *Manager) validateRuntimePrerequisites() error {
 	return nil
 }
 
-func (m *Manager) superviseAgentProcess(agent ports.Agent, id domain.SessionID, env map[string]string, argv []string) ([]string, string, error) {
+func runsSupervised(agent ports.Agent) bool {
 	// Refresh-capable providers need the exact-generation supervisor's
 	// foreground-process proof for command protection and startup checks.
 	// An exit races into the non-interpreting tmux sink rather than a shell.
-	refreshCapability, refreshCapable := agent.(ports.AgentTerminalVersionRefresher)
-	refreshCapable = refreshCapable && refreshCapability.SupportsTerminalVersionRefresh()
-	return m.superviseAgentProcessMode(agent, id, env, argv, refreshCapable)
+	if refresher, ok := agent.(ports.AgentTerminalVersionRefresher); ok && refresher.SupportsTerminalVersionRefresh() {
+		return true
+	}
+	detector, ok := agent.(ports.AgentExitDetector)
+	return ok && detector.ExitDetectionMode() == ports.AgentExitDetectionSupervisor
 }
 
-func (m *Manager) superviseAgentProcessMode(agent ports.Agent, id domain.SessionID, env map[string]string, argv []string, force bool) ([]string, string, error) {
+func (m *Manager) superviseAgentProcess(agent ports.Agent, id domain.SessionID, env map[string]string, argv []string) ([]string, string, error) {
 	launchID := m.newLaunchID()
 	if strings.TrimSpace(launchID) == "" {
 		return nil, "", errors.New("generated empty launch id")
 	}
-	wrapped, err := m.wrapAgentProcessWithLaunchID(agent, id, env, argv, launchID, force)
+	wrapped, err := m.wrapAgentProcessWithLaunchID(agent, id, env, argv, launchID, false)
 	if err != nil {
 		return nil, "", err
 	}
@@ -9714,8 +9716,7 @@ func (m *Manager) wrapAgentProcessWithLaunchID(agent ports.Agent, id domain.Sess
 	if augmenter, ok := agent.(ports.AgentRuntimeLaunchEnv); ok {
 		augmenter.AugmentRuntimeLaunchEnv(env, m.dataDir, id, launchID)
 	}
-	detector, ok := agent.(ports.AgentExitDetector)
-	if !force && (!ok || detector.ExitDetectionMode() != ports.AgentExitDetectionSupervisor) {
+	if !force && !runsSupervised(agent) {
 		return argv, nil
 	}
 	env[EnvSupervisedProcess] = "1"

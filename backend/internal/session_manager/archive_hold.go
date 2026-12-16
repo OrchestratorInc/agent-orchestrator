@@ -38,7 +38,7 @@ func (m *Manager) HoldsArchive(ctx context.Context, id domain.SessionID) bool {
 				return true
 			}
 		}
-	} else if inspector, ok := m.runtime.(ports.WorkloadCommandInspector); ok && rec.Activity.State != domain.ActivityExited {
+	} else if inspector, ok := m.runtime.(ports.WorkloadCommandInspector); ok && rec.Activity.State != domain.ActivityExited && m.launchesSupervised(rec.Harness) {
 		commands, err := inspector.RunningWorkloadCommands(ctx, runtimeHandle(rec.Metadata), ports.SupervisedProcessRef{
 			SessionID: id, LaunchID: rec.Metadata.RuntimeLaunchID,
 		})
@@ -50,4 +50,10 @@ func (m *Manager) HoldsArchive(ctx context.Context, id domain.SessionID) bool {
 	shells := m.shellTerminals
 	m.shellTerminalsMu.Unlock()
 	return shells != nil && shells.RunsProgram(ctx, id)
+}
+
+// launchesSupervised is false for an agent whose commands the runtime can never count.
+func (m *Manager) launchesSupervised(harness domain.AgentHarness) bool {
+	agent, ok := m.agents.Agent(harness)
+	return ok && runsSupervised(agent)
 }

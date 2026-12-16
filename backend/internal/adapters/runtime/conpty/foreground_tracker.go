@@ -113,9 +113,8 @@ func (t *foregroundTracker) current() (ForegroundPayload, bool) {
 	state, known := t.state, t.hasState
 	t.mu.Unlock()
 	// Output is not followed while nobody watches, so the last state can name an earlier program.
-	if pgid, ok := t.reader.ForegroundPGID(); known && ok {
-		state.PGID, state.Argv = pgid, capForegroundArgv(processArgvFunc(pgid))
-	}
+	state.PGID, _ = t.reader.ForegroundPGID()
+	state.Argv = capForegroundArgv(processArgvFunc(state.PGID))
 	return state, known
 }
 

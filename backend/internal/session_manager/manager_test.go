@@ -14393,10 +14393,11 @@ func (s subagentStore) AwaitsSubagents(context.Context, domain.SessionID) (bool,
 type workloadRuntime struct {
 	*fakeRuntime
 	commands int
+	err      error
 }
 
 func (r workloadRuntime) RunningWorkloadCommands(context.Context, ports.RuntimeHandle, ports.SupervisedProcessRef) (int, error) {
-	return r.commands, nil
+	return r.commands, r.err
 }
 
 func TestHoldsArchiveWhileTheSessionStillWorks(t *testing.T) {
@@ -14405,6 +14406,8 @@ func TestHoldsArchiveWhileTheSessionStillWorks(t *testing.T) {
 		unsettled, awaits, shell, want bool
 		childUnsettled                 bool
 		commands                       int
+		probeErr                       error
+		agent                          ports.Agent
 	}{
 		"nothing left":                {},
 		"chat not settled":            {unsettled: true, want: true},
@@ -14413,6 +14416,8 @@ func TestHoldsArchiveWhileTheSessionStillWorks(t *testing.T) {
 		"program in a shell":          {shell: true, want: true},
 		"terminal, nothing left":      {mode: domain.SessionModeTUI},
 		"terminal, command still run": {mode: domain.SessionModeTUI, commands: 1, want: true},
+		"terminal, probe failed":      {mode: domain.SessionModeTUI, probeErr: errors.New("no process table"), want: true},
+		"agent without a supervisor":  {mode: domain.SessionModeTUI, probeErr: errors.New("exact supervisor is not running"), agent: fakeAgent{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, st, rt, _ := newManager()
@@ -14420,7 +14425,11 @@ func TestHoldsArchiveWhileTheSessionStillWorks(t *testing.T) {
 				Mode: cmp.Or(tc.mode, domain.SessionModeChat), Activity: domain.Activity{State: domain.ActivityIdle}}
 			st.sessions["mer-2"] = domain.SessionRecord{ID: "mer-2", ProjectID: "mer", Kind: domain.KindSubagent, ParentSessionID: "mer-1", Mode: domain.SessionModeChat}
 			m.chat = settledChat{settled: map[domain.SessionID]bool{"mer-1": !tc.unsettled, "mer-2": !tc.childUnsettled}}
-			m.store, m.runtime = subagentStore{st, tc.awaits}, workloadRuntime{rt, tc.commands}
+			m.store, m.runtime = subagentStore{st, tc.awaits}, workloadRuntime{rt, tc.commands, tc.probeErr}
+			m.agents = singleAgent{agent: tc.agent}
+			if tc.agent == nil {
+				m.agents = singleAgent{agent: supervisedLaunchAgent{}}
+			}
 			m.SetShellTerminalCloser(&fakeShellTerminalCloser{running: tc.shell})
 			if got := m.HoldsArchive(context.Background(), "mer-1"); got != tc.want {
 				t.Fatalf("held = %v, want %v", got, tc.want)
