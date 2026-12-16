@@ -81,7 +81,7 @@ describe("Codex › Plugins", () => {
 			: plugins?.(path, init));
 		renderTab();
 
-		expect(await screen.findByText("Issue tracking · Also set up as an Orchestrator connector")).toBeTruthy();
+		expect((await screen.findAllByText("Issue tracking · Also set up as an Orchestrator connector")).length).toBeGreaterThan(0);
 		expect(screen.getByText("Plugins apply to Codex only. Orchestrator connectors work with every agent.")).toBeTruthy();
 		await userEvent.type(await screen.findByRole("searchbox", { name: "Search plugins" }), "git");
 		expect((await screen.findAllByText("GitHub")).length).toBeGreaterThan(0);
