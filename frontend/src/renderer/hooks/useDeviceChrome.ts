@@ -32,7 +32,6 @@ export function useDeviceChrome(hubUrl: string, sessionId: string, deviceId: str
 		staleTime: Infinity,
 	});
 	if (!enabled) return null;
-	// Once a lookup has failed, the drawn frame stays until one answers, also while a
-	// retry is under way (which TanStack shows as pending again); null ("no art") is an answer.
+	// isError clears while a data-less query refetches; null ("no art") is an answer.
 	return query.data === undefined && query.errorUpdateCount > 0 ? null : query.data;
 }

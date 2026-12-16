@@ -840,7 +840,6 @@ describe("DevicePanel", () => {
 			act(() => ((playMjpeg.mock.calls.at(-1) as unknown[])[2] as () => void)());
 			expect(canvas).not.toHaveClass("invisible");
 		};
-		// Past the wait before a screen the hub reports is drawn: nothing changes late.
 		const afterSettling = () => act(() => new Promise((resolve) => setTimeout(resolve, 600)));
 		return { afterSettling, canvas, firstPicture, frameNow, socket };
 	};
@@ -935,8 +934,6 @@ describe("DevicePanel", () => {
 			await waitFor(() => expect(playMjpeg).toHaveBeenCalledTimes(1));
 			expect(container.querySelector('[data-device-frame="iphone"]')).not.toBeNull();
 
-			// Asked again later, not kept as "no art". While that retry is under way, and
-			// when it fails too, the drawn frame and its stream carry on undisturbed.
 			let failRetry: (response: Response) => void = () => {};
 			fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => (failRetry = resolve)));
 			const stream = playMjpeg.mock.results[0].value as { stop: ReturnType<typeof vi.fn> };
@@ -948,7 +945,6 @@ describe("DevicePanel", () => {
 			expect(stream.stop).not.toHaveBeenCalled();
 			expect(playMjpeg).toHaveBeenCalledTimes(1);
 
-			// The next retry, twice as late, answers: Xcode's frame takes over.
 			fetchMock.mockImplementation(async () => Response.json({ devices: [{ device: "UDID-1", name: "iPhone 17 Pro", chrome }] }));
 			await act(async () => vi.advanceTimersByTime(20_000));
 			await waitFor(() => expect(container.querySelector('[data-device-frame="apple"]')).not.toBeNull());
