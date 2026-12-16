@@ -11,7 +11,6 @@ beforeEach(() => resetAgentLoginLifecycle());
 // tests see the control copy unless one pins another bucket.
 beforeEach(() => resetTileCopyBucketForTest(99));
 
-// Buttons show their working state at once here; the delay has its own test.
 beforeEach(() => setLoadingDelayForTest(0));
 
 // Guard: Node-environment tests have no DOM, so skip loading jest-dom,

@@ -1140,7 +1140,7 @@ function CreateArtifactMenu({
 				<Plus aria-hidden="true" className="size-icon-sm" />
 			</Button>
 		) : (
-			<Button loading={pending} size="sm" className={className} disabled={disabled}>
+			<Button loading={pending} loadingLabel={t("artifacts.creating")} size="sm" className={className} disabled={disabled}>
 				{t("artifacts.create")}
 				<ChevronDown aria-hidden="true" className="size-icon-sm" />
 			</Button>

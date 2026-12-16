@@ -60,7 +60,7 @@ function SessionBanner({ suggestion }: { suggestion: CloudSuggestion }) {
 					<Button type="button" variant="secondary" size="sm" onClick={dismiss} data-testid="cloud-suggestion-dismiss">
 						{copy.dismiss}
 					</Button>
-					<Button type="button" variant="primary" size="sm" onClick={accept} loading={signingIn} data-testid="cloud-suggestion-accept">
+					<Button type="button" variant="primary" size="sm" onClick={accept} loading={signingIn} loadingLabel={plan ? undefined : t("cloudSuggest.signingInShort")} data-testid="cloud-suggestion-accept">
 						{copy.accept}
 					</Button>
 				</div>

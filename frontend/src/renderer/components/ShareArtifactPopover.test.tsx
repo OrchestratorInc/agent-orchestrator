@@ -325,7 +325,7 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 		await userEvent.click(await screen.findByRole("button", { name: "Unpublish" }));
 		await userEvent.click(screen.getByRole("button", { name: "Unpublish" }));
 		// Both buttons wait while it runs.
-		expect(await screen.findByRole("button", { name: "Unpublishing…" })).toBeDisabled();
+		expect(await screen.findByRole("button", { name: "Unpublishing", busy: true })).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
 		finish();
 		expect(await screen.findByText("The old link no longer works and the uploaded copy is deleted. Click Publish to make a new private link.")).toBeTruthy();

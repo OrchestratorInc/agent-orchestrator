@@ -384,7 +384,7 @@ function DevicePanelViews({ isActive, onPair, sessionId }: { isActive: boolean; 
 		<DeviceIntro
 			action={
 				<Button
-					loading={installing}
+					loading={installing} loadingLabel={t("device.settingUp")}
 					onClick={() => (canRun ? setup.mutate() : setExploring(true))}
 					size="sm"
 					type="button"

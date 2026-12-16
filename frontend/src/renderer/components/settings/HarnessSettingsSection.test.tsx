@@ -3084,10 +3084,10 @@ describe("HarnessSettingsSection", () => {
 		const codexPage = await findAgentRow("codex");
 		await waitFor(() => expect(within(codexPage).getByRole("button", { name: "Install" })).toBeEnabled());
 		await user.click(within(codexPage).getByRole("button", { name: "Install" }));
-		expect(await within(codexPage).findByRole("status")).toHaveTextContent("Installing…");
+		expect(await within(codexPage).findByRole("status")).toHaveTextContent(/^Installing$/);
 		const aiderPage = await findAgentRow("aider");
 		await user.click(within(aiderPage).getByRole("button", { name: "Install" }));
-		expect(await within(aiderPage).findByRole("status")).toHaveTextContent("Installing…");
+		expect(await within(aiderPage).findByRole("status")).toHaveTextContent(/^Installing$/);
 		backToList();
 
 		const codexRow = await findListRow("codex");
@@ -3139,7 +3139,7 @@ describe("HarnessSettingsSection", () => {
 		renderSection();
 		const page = await findAgentRow("codex");
 		// No phase named, so the label stays the generic one for a job this page did not start.
-		expect(await within(page).findByRole("status")).toHaveTextContent("Working…");
+		expect(await within(page).findByRole("status")).toHaveTextContent(/^Working$/);
 		const bar = within(page).getByRole("progressbar", { name: "Working…" });
 		expect(bar).toHaveAttribute("aria-valuenow", "45");
 		expect(bar.firstElementChild).toHaveStyle({ width: "45%" });

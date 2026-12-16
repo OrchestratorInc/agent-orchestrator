@@ -86,7 +86,7 @@ const buttonVariants = cva(
 	},
 );
 
-/** Keeps what it last drew while `hold` is set, so a caller that swaps its own label on click does not change the button before the spinner arrives. */
+// Callers may swap their own label on click; holding the old one avoids a two-step change.
 const HeldContent = React.memo(
 	function HeldContent({ children }: { children: React.ReactNode; hold: boolean }) {
 		return <>{children}</>;
@@ -97,7 +97,6 @@ const HeldContent = React.memo(
 export interface ButtonProps
 	extends React.ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonVariants> {
 	asChild?: boolean;
-	/** The action is running. Blocks clicks at once; the working state shows after a short delay. */
 	loading?: boolean;
 	loadingLabel?: string;
 }
@@ -142,7 +141,6 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 				aria-busy={loading || props["aria-busy"]}
 			>
 				{content}
-				{/* Only a button that passes `loading` can change width, so the rest skip the measuring. */}
 				{loading === undefined ? null : <ButtonWidthTransition button={button} loading={working} />}
 			</button>
 		);

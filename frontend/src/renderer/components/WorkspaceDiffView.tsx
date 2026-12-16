@@ -867,12 +867,10 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 					)}
 					{add ? (
 						<>
-							<Button className="px-2" loading={sending}
-							disabled={!text.trim() || sent} size="sm" type="submit" variant="quiet">
+							<Button className="px-2" loading={sending} disabled={!text.trim() || sent} size="sm" type="submit" variant="quiet">
 								{t("artifactComments.local.send")}
 							</Button>
-							<Button className="px-2" loading={sending}
-							disabled={!text.trim() || sent} onClick={addComment} size="sm" type="button" variant="primary">
+							<Button className="px-2" disabled={!text.trim() || sending || sent} onClick={addComment} size="sm" type="button" variant="primary">
 								{t("artifactComments.local.add")}
 							</Button>
 						</>

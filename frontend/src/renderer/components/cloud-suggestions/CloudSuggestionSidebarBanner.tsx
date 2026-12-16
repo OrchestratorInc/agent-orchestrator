@@ -35,7 +35,7 @@ function SidebarBanner({ suggestion, tabIndex }: { suggestion: CloudSuggestion; 
 				<Button type="button" variant="secondary" size="xs" tabIndex={tabIndex} onClick={copy.snooze ? snooze : dismiss} data-testid="cloud-suggestion-snooze">
 					{t("cloudSuggest.notNow")}
 				</Button>
-				<Button type="button" variant="primary" size="xs" tabIndex={tabIndex} onClick={accept} loading={signingIn} data-testid="cloud-suggestion-accept">
+				<Button type="button" variant="primary" size="xs" tabIndex={tabIndex} onClick={accept} loading={signingIn} loadingLabel={t("cloudSuggest.signingInShort")} data-testid="cloud-suggestion-accept">
 					{copy.accept}
 				</Button>
 			</div>

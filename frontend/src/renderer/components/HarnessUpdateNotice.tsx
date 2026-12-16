@@ -316,7 +316,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	const jobFor = (agentId: AgentId) => jobs.data?.find((candidate) => candidate.target === agentId);
 	// While updates start the button stays solid: it reports progress, not an
 	// unavailable action.
-	const updateAllButton = <Button loading={startingAll} type="button" size="sm" className={cn("min-w-20 shrink-0", startingAll && "disabled:opacity-100")}
+	const updateAllButton = <Button loading={startingAll} loadingLabel={t("settings.harness.startingAllUpdates")} type="button" size="sm" className={cn("min-w-20 shrink-0", startingAll && "disabled:opacity-100")}
 		disabled={updateAllTargets.length === 0 && cloudUpdateAllTargets.length === 0} onClick={() => void startAllUpdates()}>
 		<span>{t("settings.harness.updateAll")}</span>
 	</Button>;

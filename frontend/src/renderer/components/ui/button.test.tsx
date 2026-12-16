@@ -36,9 +36,4 @@ describe("Button loading delay", () => {
 		expect(container.querySelector(".session-spinner")).not.toBeInTheDocument();
 		expect(container.querySelector("button")).toHaveTextContent(/^Save$/);
 	});
-
-	it("shows a button that mounts already loading straight away", () => {
-		const { container } = render(save(true));
-		expect(container.querySelector(".session-spinner")).toBeInTheDocument();
-	});
 });

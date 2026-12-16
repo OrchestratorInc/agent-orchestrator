@@ -91,7 +91,7 @@ function MoveGitHubAccess({ repos }: { repos: readonly string[] }) {
 		<div className="flex flex-col items-start gap-2" data-testid="move-github-access">
 			<p className="text-sm text-settings-muted">{connection.busy ? t("move.githubFinishInBrowser") : message}</p>
 			<div className="flex items-center gap-2">
-				<Button type="button" size="sm" variant="primary" loading={connection.busy} onClick={() => void connection.connect()}>
+				<Button type="button" size="sm" variant="primary" loading={connection.busy} loadingLabel={t("move.githubWaiting")} onClick={() => void connection.connect()}>
 					<GitHubIcon className="size-icon-sm" />
 					{appConnected && repo ? t("move.githubInstallApp", { repo }) : t("move.githubConnect")}
 				</Button>
