@@ -598,6 +598,33 @@ type OrchestratorDigestItem struct {
 	DeliveredIn string
 }
 
+type OrchestratorExternalEvent struct {
+	ID             string
+	ProjectID      string
+	Source         string
+	Adapter        string
+	Connector      string
+	SubscriptionID sql.NullString
+	Kind           string
+	Subject        string
+	AboutViewer    int64
+	SessionID      sql.NullString
+	OwnerHandles   int64
+	EndsSubject    string
+	DedupeKey      string
+	Summary        string
+	Payload        string
+	OccurredAt     time.Time
+	ReceivedAt     time.Time
+	CatchUp        int64
+	FilterDecision sql.NullString
+	FilterReason   string
+	AvailableAt    time.Time
+	DeliveredAt    sql.NullTime
+	RetiredAt      sql.NullTime
+	WakeKey        sql.NullString
+}
+
 type OrchestratorFollowUp struct {
 	ID                 string
 	ProjectID          string
@@ -617,6 +644,11 @@ type OrchestratorFollowUp struct {
 	RelatedRef         string
 	Attempts           int64
 	MaxAttempts        int64
+	MatchSource        string
+	MatchKind          string
+	MatchSubject       string
+	FiredEventID       string
+	ClosedReason       string
 }
 
 type OrchestratorRoutineRun struct {
@@ -628,6 +660,35 @@ type OrchestratorRoutineRun struct {
 	WorkerSessionID string
 	MissedCount     int64
 	UpdatedAt       time.Time
+}
+
+type OrchestratorSubscription struct {
+	ID                  string
+	ProjectID           string
+	Connector           string
+	Delivery            string
+	TargetKind          string
+	Target              string
+	Changes             string
+	PollIntervalSeconds sql.NullInt64
+	Status              string
+	LastPolledAt        sql.NullTime
+	LastError           string
+	BaselineDone        int64
+	CreatedBy           string
+	CreatedBySessionID  string
+	ObjectiveID         sql.NullString
+	CreatedAt           time.Time
+	ClosedAt            sql.NullTime
+}
+
+type OrchestratorSubscriptionItem struct {
+	SubscriptionID string
+	Subject        string
+	Snapshot       string
+	InQuery        int64
+	FirstSeenAt    time.Time
+	LastSeenAt     time.Time
 }
 
 type PR struct {

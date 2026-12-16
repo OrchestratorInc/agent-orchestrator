@@ -28,6 +28,7 @@ const (
 	OrchestratorEventSourceHealth       OrchestratorEventSource = "health"
 	OrchestratorEventSourceFollowUp     OrchestratorEventSource = "follow_up"
 	OrchestratorEventSourceRoutine      OrchestratorEventSource = "routine"
+	OrchestratorEventSourceExternal     OrchestratorEventSource = "external"
 )
 
 // OrchestratorEventKind is what happened; the wake filter decides on it.
@@ -46,6 +47,7 @@ const (
 	OrchestratorEventScheduledTick OrchestratorEventKind = "scheduled.tick"
 	OrchestratorEventRoutineWorker OrchestratorEventKind = "routine.worker"
 	OrchestratorEventUnpaused      OrchestratorEventKind = "orchestrator.unpaused"
+	OrchestratorEventObjective     OrchestratorEventKind = "orchestrator.objective_changed"
 )
 
 // ReportEventPayload is the payload of a worker report's event.
@@ -132,9 +134,11 @@ type FollowUpDuePayload struct {
 	TargetSessionID SessionID `json:"targetSessionId,omitempty"`
 	Instruction     string    `json:"instruction"`
 	CreatedAt       time.Time `json:"createdAt"`
-	// WatchState is set when a watch timed out: the state it waited for.
-	WatchState string    `json:"watchState,omitempty"`
-	DueAt      time.Time `json:"dueAt,omitzero"`
+	// WatchState is set when a watch timed out: the state it waited for, or the external kinds.
+	WatchState string `json:"watchState,omitempty"`
+	// Subject is set when an external watch timed out: the item it watched.
+	Subject string    `json:"subject,omitempty"`
+	DueAt   time.Time `json:"dueAt,omitzero"`
 	// User is set on a follow-up with the user; Event is the event it waited for.
 	User        bool          `json:"user,omitempty"`
 	Event       FollowUpEvent `json:"event,omitempty"`
@@ -252,17 +256,24 @@ type FiredWatch struct {
 	Conditional bool        `json:"conditional,omitempty"`
 }
 
+// HeldExternalSummary counts the external events held for one subject.
+type HeldExternalSummary struct {
+	Subject string `json:"subject"`
+	Count   int    `json:"count"`
+}
+
 // UnpausedPayload is everything held while an orchestrator was paused.
 type UnpausedPayload struct {
-	Reports   []HeldReportSummary  `json:"reports,omitempty"`
-	Watches   []FiredWatch         `json:"watches,omitempty"`
-	FollowUps []FollowUpDuePayload `json:"followUps,omitempty"`
-	Routines  []RoutineDue         `json:"routines,omitempty"`
+	Reports   []HeldReportSummary   `json:"reports,omitempty"`
+	Watches   []FiredWatch          `json:"watches,omitempty"`
+	FollowUps []FollowUpDuePayload  `json:"followUps,omitempty"`
+	Routines  []RoutineDue          `json:"routines,omitempty"`
+	External  []HeldExternalSummary `json:"external,omitempty"`
 }
 
 // Empty reports that nothing was held.
 func (p UnpausedPayload) Empty() bool {
-	return len(p.Reports) == 0 && len(p.Watches) == 0 && len(p.FollowUps) == 0 && len(p.Routines) == 0
+	return len(p.Reports) == 0 && len(p.Watches) == 0 && len(p.FollowUps) == 0 && len(p.Routines) == 0 && len(p.External) == 0
 }
 
 // UnpausedEvent is the one wake that delivers what was held while paused.
@@ -283,6 +294,9 @@ func FollowUpDuePayloadOf(f OrchestratorFollowUp) FollowUpDuePayload {
 	}
 	if f.Kind == FollowUpEventWatch {
 		p.WatchState = f.MatchState
+		if f.External() {
+			p.WatchState, p.Subject = f.MatchKind, f.MatchSubject
+		}
 	}
 	if f.ForUser() {
 		p.User, p.Event, p.Unless = true, f.MatchEvent, f.FireMode == FollowUpUnlessEventBy
@@ -312,5 +326,40 @@ func RoutineWorkerEvent(projectID ProjectID, p RoutineWorkerPayload, now time.Ti
 		Source: OrchestratorEventSourceRoutine, Kind: OrchestratorEventRoutineWorker, ProjectID: projectID,
 		DedupeKey: "routine_worker:" + string(p.SessionID) + ":" + p.Reason + ":" + p.Since.UTC().Format(time.RFC3339Nano),
 		Payload:   payload, OccurredAt: now,
+	}
+}
+
+// ObjectiveID names one version of an objective, so what was set up for it can be told apart from what came later; "" when there is none.
+func ObjectiveID(objective string) string {
+	objective = strings.TrimSpace(objective)
+	if objective == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(objective))
+	return "obj_" + hex.EncodeToString(sum[:6])
+}
+
+// ObjectiveSubscription is a subscription set up for an earlier objective.
+type ObjectiveSubscription struct {
+	ID        string `json:"id"`
+	Connector string `json:"connector"`
+	Target    string `json:"target"`
+}
+
+// ObjectiveChangedPayload is the payload of an orchestrator.objective_changed event.
+type ObjectiveChangedPayload struct {
+	Previous    string `json:"previous,omitempty"`
+	Objective   string `json:"objective,omitempty"`
+	ObjectiveID string `json:"objectiveId,omitempty"`
+	// Earlier lists open subscriptions set up for another objective.
+	Earlier []ObjectiveSubscription `json:"earlier,omitempty"`
+}
+
+// ObjectiveChangedEvent is the wake that tells an orchestrator its objective changed.
+func ObjectiveChangedEvent(projectID ProjectID, p ObjectiveChangedPayload, now time.Time) OrchestratorEvent {
+	payload, _ := json.Marshal(p)
+	return OrchestratorEvent{
+		Source: OrchestratorEventSourceHealth, Kind: OrchestratorEventObjective, ProjectID: projectID,
+		DedupeKey: "objective:" + string(projectID) + ":" + ObjectiveID(p.Previous) + ">" + p.ObjectiveID, Payload: payload, OccurredAt: now,
 	}
 }

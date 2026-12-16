@@ -1164,7 +1164,7 @@ func reviewThreadsQuery(ref ports.SCMPRRef, beforeCursor string, includeReviews,
 	return fmt.Sprintf(`query{
 viewer{ id }
 repo: repository(owner:%s,name:%s){ viewerPermission pullRequest(number:%d){ id reviewDecision%s reviewThreads(last:%d, before:%s){ nodes{
-  id isResolved path line diffSide
+  id isResolved isOutdated path line diffSide
   comments(first:%d){ nodes{ id%s url createdAt pullRequestReview{ databaseId } author{ login __typename } updatedAt lastEditedAt isMinimized } }
 } pageInfo{ hasPreviousPage startCursor } } } }
 }`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, reviewSelection, githubReviewThreadPageSize, before, githubReviewCommentLimitPerThread, body)
@@ -1204,6 +1204,7 @@ func scmThreadFromGraphQL(th map[string]any) ports.SCMReviewThreadObservation {
 		Path:     str(th["path"]),
 		Line:     int(num(th["line"])),
 		Resolved: boolv(th["isResolved"]),
+		Outdated: boolv(th["isOutdated"]),
 	}
 	if str(th["diffSide"]) == "LEFT" {
 		out.Side = "LEFT"

@@ -142,6 +142,9 @@ type ProjectConfig struct {
 	Digest    DigestConfig    `json:"digest,omitzero"`
 	Tell      TellConfig      `json:"tell,omitzero"`
 	Retention RetentionConfig `json:"retention,omitzero"`
+
+	// External tunes the subscriptions a V2 orchestrator uses to keep track of outside tools.
+	External ExternalConfig `json:"external,omitzero"`
 }
 
 // SilentWorkersMode is what Orchestrator V2 does when a worker's turn ends mid-task without a report.
@@ -401,6 +404,9 @@ func (c ProjectConfig) Validate() error {
 		return errors.Errorf("silentWorkers: must be %q, %q or %q, not %q", SilentWorkersLog, SilentWorkersWake, SilentWorkersOff, m)
 	}
 	if err := c.validateWakeOutcomes(); err != nil {
+		return err
+	}
+	if err := c.External.validate(); err != nil {
 		return err
 	}
 	return ValidateRoutines(c.Routines)

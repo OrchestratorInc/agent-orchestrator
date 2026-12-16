@@ -122,6 +122,8 @@ type CreateFollowUpRequest struct {
 	Unless         string `json:"unless,omitempty" enum:"user_replied,question_answered,user_returned" description:"With user and a delay: fire only if this user event has not happened by then (a nudge)."`
 	MaxAttempts    int    `json:"maxAttempts,omitempty" minimum:"1" maximum:"10" description:"With unless: how many nudges before the item moves to the digest. Default 1."`
 	RelatedRef     string `json:"relatedRef,omitempty" maxLength:"200" description:"The notification, question or digest item a user follow-up is about."`
+	External       string `json:"external,omitempty" description:"Makes an external watch: the change kinds to wait for, comma-separated, or any."`
+	Subject        string `json:"subject,omitempty" description:"With external: the item to watch, <connector>:<ref>, such as github:owner/repo#412."`
 }
 
 // FollowUpResponse is one orchestrator follow-up.
@@ -142,6 +144,11 @@ type FollowUpResponse struct {
 	CreatedAt       time.Time  `json:"createdAt"`
 	ClosedAt        *time.Time `json:"closedAt,omitempty"`
 	FiredReportID   string     `json:"firedReportId,omitempty"`
+	MatchSource     string     `json:"matchSource,omitempty" enum:"worker_report,external" description:"What an event watch waits on."`
+	Kinds           string     `json:"kinds,omitempty" description:"External watch: the change kinds it waits for, comma-separated, or any."`
+	Subject         string     `json:"subject,omitempty" description:"External watch: the item it is about, such as github:owner/repo#412."`
+	FiredEventID    string     `json:"firedEventId,omitempty" description:"External watch: the external event that fired it."`
+	ClosedReason    string     `json:"closedReason,omitempty" description:"Why Orchestrator closed the watch on its own, such as subject merged."`
 }
 
 // WakeDoneRequest ends the orchestrator's current V2 wake with one outcome.
@@ -176,6 +183,95 @@ type ListFollowUpsQuery struct {
 // FollowUpIDParam is the {followUpId} path parameter.
 type FollowUpIDParam struct {
 	FollowUpID string `path:"followUpId" description:"Follow-up identifier."`
+}
+
+// CreateSubscriptionRequest subscribes the orchestrator's project to a query of one connector.
+type CreateSubscriptionRequest struct {
+	Connector       string   `json:"connector" description:"Connector to subscribe with, such as github; GET /api/v1/subscriptions/connectors lists them."`
+	Query           string   `json:"query" maxLength:"1000" description:"What to keep track of, in the connector's query language: a set of items or one item, such as is:pr is:open review-requested:@me or owner/repo#412 for github."`
+	Changes         []string `json:"changes,omitempty" description:"Event kinds of the connector to hear about, such as commits_pushed. Empty means all."`
+	IntervalSeconds int64    `json:"intervalSeconds,omitempty" minimum:"1" description:"How often to check, for connectors that poll; raised to the configured minimum."`
+}
+
+// SubscriptionResponse is one orchestrator subscription.
+type SubscriptionResponse struct {
+	ID                  string     `json:"id"`
+	Connector           string     `json:"connector" description:"Connector the subscription uses, such as github."`
+	TargetKind          string     `json:"targetKind" enum:"query,item" description:"query covers a set of items, item one item."`
+	Target              string     `json:"target" description:"The query as the connector normalized it."`
+	Changes             []string   `json:"changes" description:"Event kinds it reports; empty means all."`
+	PollIntervalSeconds int64      `json:"pollIntervalSeconds,omitempty" description:"Its own poll interval; absent means the configured minimum."`
+	Status              string     `json:"status" enum:"active,paused,error,canceled"`
+	ItemCount           int        `json:"itemCount" description:"Items currently in the subscription."`
+	LastPolledAt        *time.Time `json:"lastPolledAt,omitempty"`
+	LastError           string     `json:"lastError,omitempty"`
+	CreatedBy           string     `json:"createdBy" enum:"orchestrator,user"`
+	CreatedBySessionID  string     `json:"createdBySessionId,omitempty"`
+	ObjectiveID         string     `json:"objectiveId,omitempty"`
+	CreatedAt           time.Time  `json:"createdAt"`
+	ClosedAt            *time.Time `json:"closedAt,omitempty"`
+}
+
+// SubscriptionItemResponse is one item a subscription covers.
+type SubscriptionItemResponse struct {
+	Subject string `json:"subject" description:"Connector and reference, such as github:owner/repo#412."`
+	Ref     string `json:"ref" description:"The reference without the connector, such as owner/repo#412."`
+	Title   string `json:"title,omitempty"`
+	URL     string `json:"url,omitempty"`
+}
+
+// CreateSubscriptionResponse is a subscription and the items it covers now; those items are its baseline, not news.
+type CreateSubscriptionResponse struct {
+	SubscriptionResponse
+	Items    []SubscriptionItemResponse `json:"items"`
+	Existing bool                       `json:"existing" description:"True when the project already had a subscription to the same target; that one is returned."`
+}
+
+// SubscriptionConnectorKindResponse is one event kind a connector emits.
+type SubscriptionConnectorKindResponse struct {
+	Name        string `json:"name" description:"Kind name without the connector prefix, such as commits_pushed."`
+	Description string `json:"description"`
+	AboutUser   bool   `json:"aboutUser,omitempty" description:"The kind usually involves the signed-in user."`
+	Wake        bool   `json:"wake,omitempty" description:"The kind wakes the orchestrator unless its settings say otherwise."`
+}
+
+// SubscriptionConnectorActionResponse is one action a connector offers.
+type SubscriptionConnectorActionResponse struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Risk        string `json:"risk" enum:"read,draft,act_as_user" description:"act_as_user actions always need the user's approval."`
+}
+
+// SubscriptionConnectorResponse describes one connector an orchestrator can subscribe with.
+type SubscriptionConnectorResponse struct {
+	Name          string                                `json:"name"`
+	DisplayName   string                                `json:"displayName"`
+	SubjectFormat string                                `json:"subjectFormat" description:"What a subject looks like, such as github:owner/repo#123."`
+	QueryHelp     string                                `json:"queryHelp" description:"What a subscription query may be."`
+	Kinds         []SubscriptionConnectorKindResponse   `json:"kinds"`
+	Actions       []SubscriptionConnectorActionResponse `json:"actions"`
+	Available     bool                                  `json:"available" description:"False when the connector cannot reach its service, such as without credentials."`
+	Problem       string                                `json:"problem,omitempty"`
+}
+
+// ListSubscriptionConnectorsResponse lists the connectors, sorted by name.
+type ListSubscriptionConnectorsResponse struct {
+	Connectors []SubscriptionConnectorResponse `json:"connectors"`
+}
+
+// ListSubscriptionsResponse is a project's subscriptions, oldest first.
+type ListSubscriptionsResponse struct {
+	Subscriptions []SubscriptionResponse `json:"subscriptions"`
+}
+
+// ListSubscriptionsQuery chooses whether canceled subscriptions are listed.
+type ListSubscriptionsQuery struct {
+	All bool `query:"all,omitempty" description:"Include canceled subscriptions."`
+}
+
+// SubscriptionIDParam is the {subscriptionId} path parameter.
+type SubscriptionIDParam struct {
+	SubscriptionID string `path:"subscriptionId" description:"Subscription identifier."`
 }
 
 // HTTP response envelopes for the projects surface — the SINGLE definition of

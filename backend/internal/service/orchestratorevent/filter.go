@@ -49,9 +49,12 @@ type Waker interface {
 
 // Filter decides, with no model call, whether an event wakes the orchestrator now.
 type Filter struct {
-	store FilterStore
-	waker Waker
-	now   func() time.Time
+	store    FilterStore
+	waker    Waker
+	now      func() time.Time
+	ext      ExternalStore
+	extKinds ExternalKinds
+	extPoke  func()
 }
 
 // NewFilter constructs a Filter. now defaults to time.Now.
@@ -67,10 +70,16 @@ func (f *Filter) Handle(ctx context.Context, event domain.OrchestratorEvent) err
 	if event.Source == domain.OrchestratorEventSourceWorkerReport {
 		return f.report(ctx, event)
 	}
+	if event.Source == domain.OrchestratorEventSourceExternal {
+		return f.external(ctx, event)
+	}
 	if event.Kind == domain.OrchestratorEventFollowUpDue {
 		var p domain.FollowUpDuePayload
 		_ = json.Unmarshal(event.Payload, &p)
 		return f.waker.DeliverWake(ctx, event.ProjectID, reportsvc.WakeTrigger{Kind: domain.WakeTriggerFollowUp, Ref: p.FollowUpID}, "orchestrator-event:"+event.DedupeKey)
+	}
+	if event.Kind == domain.OrchestratorEventObjective {
+		return f.waker.DeliverWake(ctx, event.ProjectID, objectiveTrigger(event), "orchestrator-event:"+event.DedupeKey)
 	}
 	trigger, err := f.trigger(ctx, event)
 	if err != nil {
@@ -154,7 +163,7 @@ func (f *Filter) DueEvents(ctx context.Context, projectID domain.ProjectID, at t
 			out = append(out, f.userDueEvent(fu, at))
 			continue
 		}
-		if fu.Kind == domain.FollowUpEventWatch {
+		if fu.Kind == domain.FollowUpEventWatch && !fu.External() {
 			reports, err := f.store.ListReportsBySession(ctx, fu.TargetSessionID)
 			if err != nil {
 				return nil, err
@@ -172,6 +181,9 @@ func (f *Filter) DueEvents(ctx context.Context, projectID domain.ProjectID, at t
 		if fu.Kind == domain.FollowUpEventWatch {
 			status = domain.FollowUpTimedOut
 			why = "Watch " + fu.ID + " on " + f.plainName(ctx, fu.TargetSessionID) + " timed out."
+			if fu.External() {
+				why = "Watch " + fu.ID + " on " + f.subjectLabel(ctx, fu.MatchSubject) + " timed out."
+			}
 		}
 		id := fu.ID
 		out = append(out, reportsvc.DueEvent{Key: "follow_up:" + id, Text: text, Why: why, Commit: func(ctx context.Context) error {
@@ -179,7 +191,11 @@ func (f *Filter) DueEvents(ctx context.Context, projectID domain.ProjectID, at t
 			return err
 		}})
 	}
-	return out, nil
+	external, err := f.externalDueEvents(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, external...), nil
 }
 
 // UserFollowUpExhausted reports a nudge that has used its attempts; the health loop moves it to the digest.
@@ -662,6 +678,13 @@ func (f *Filter) unpausedText(ctx context.Context, projectID domain.ProjectID, p
 	for _, r := range p.Routines {
 		summary = append(summary, fmt.Sprintf("routine '%s' came due", r.Name))
 	}
+	for _, e := range p.External {
+		events := "1 event"
+		if e.Count > 1 {
+			events = fmt.Sprintf("%d events", e.Count)
+		}
+		summary = append(summary, fmt.Sprintf("%s on %s (below)", events, f.subjectLabel(ctx, e.Subject)))
+	}
 	if len(p.Routines) > 0 {
 		details = append(details, routinesText(p.Routines))
 	}
@@ -673,6 +696,10 @@ func (f *Filter) unpausedText(ctx context.Context, projectID domain.ProjectID, p
 }
 
 func (f *Filter) timedOutText(ctx context.Context, projectID domain.ProjectID, p domain.FollowUpDuePayload) string {
+	if p.Subject != "" {
+		return fmt.Sprintf("Nothing you watched for (%s) happened on %s within %s. Watch %s is closed. Your follow-up for it: %s",
+			p.WatchState, f.subjectLabel(ctx, p.Subject), shortDuration(p.DueAt.Sub(p.CreatedAt)), p.FollowUpID, p.Instruction)
+	}
 	worker := f.sessionLink(ctx, projectID, p.TargetSessionID)
 	waited := shortDuration(p.DueAt.Sub(p.CreatedAt))
 	watch := domain.OrchestratorFollowUp{Kind: domain.FollowUpEventWatch, MatchState: p.WatchState}
@@ -693,4 +720,13 @@ func (f *Filter) sessionLink(ctx context.Context, projectID domain.ProjectID, id
 	}
 	label = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "\n", " ").Replace(label)
 	return "[" + label + "](ao://sessions/" + url.PathEscape(string(projectID)) + "/" + url.PathEscape(string(id)) + ")"
+}
+
+func (f *Filter) subjectLabel(ctx context.Context, subject string) string {
+	return externalSubjectLabel(subject, func(connector string) string {
+		if f.extKinds == nil {
+			return connector
+		}
+		return f.extKinds.DisplayName(ctx, connector)
+	})
 }

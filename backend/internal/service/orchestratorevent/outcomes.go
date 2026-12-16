@@ -62,6 +62,10 @@ type OutcomeDeps struct {
 	Now    func() time.Time
 	Logger *slog.Logger
 	NewKey func() string
+	// External records which wake carried external events; optional.
+	External interface {
+		SetExternalEventsWakeKey(ctx context.Context, ids []string, wakeKey string) error
+	}
 }
 
 // Outcomes builds every V2 wake, tracks it until the orchestrator says how it ended, and applies that outcome.
@@ -308,6 +312,12 @@ func followUpSummary(f domain.OrchestratorFollowUp) string {
 		return fmt.Sprintf("%s: with the user, when they %s: %s", f.ID, strings.TrimSuffix(userEventDoneText(f.MatchEvent), "d"), f.Instruction)
 	case f.ForUser():
 		return fmt.Sprintf("%s: with the user%s: %s", f.ID, due, f.Instruction)
+	case f.External():
+		due := ""
+		if !f.DueAt.IsZero() {
+			due = ", times out at " + f.DueAt.Local().Format("15:04 Jan 2")
+		}
+		return fmt.Sprintf("%s: watch on %s for %s%s: %s", f.ID, f.MatchSubject, f.MatchKind, due, f.Instruction)
 	case f.Kind == domain.FollowUpEventWatch:
 		return fmt.Sprintf("%s: watch on %s for %s: %s", f.ID, f.TargetSessionID, f.MatchState, f.Instruction)
 	case f.TargetSessionID != "":
@@ -340,8 +350,19 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 			wake.Facts = append(wake.Facts, plainReportName(r)+" is stuck"+factSuffix(note))
 		}
 	}
+	var externalIDs []string
 	for _, e := range in.Events {
+		if ids := ExternalEventIDs(e.Key); ids != nil {
+			externalIDs = append(externalIDs, ids...)
+			wake.EventIDs = append(wake.EventIDs, ids...)
+			continue
+		}
 		wake.EventIDs = append(wake.EventIDs, e.Key)
+	}
+	if len(externalIDs) > 0 && o.d.External != nil {
+		if err := o.d.External.SetExternalEventsWakeKey(ctx, externalIDs, wake.Key); err != nil {
+			o.d.Logger.Warn("orchestrator wake: record wake key of external events", "wakeKey", wake.Key, "error", err)
+		}
 	}
 	if wake.TriggerRef == "" && len(wake.ReportIDs) > 0 {
 		wake.TriggerRef = wake.ReportIDs[0]

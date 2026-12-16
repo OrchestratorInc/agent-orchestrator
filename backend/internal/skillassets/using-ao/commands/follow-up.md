@@ -10,6 +10,7 @@ ao follow-up in <duration> [--worker <session-id> [--state <state>]] <instructio
 ao follow-up in <duration> --user [--unless <event> [--max-attempts <n>]] [--about <ref>] <instruction>
 ao follow-up watch <worker-session-id> --state <state> [--timeout <duration>] <instruction or condition>
 ao follow-up watch --user --state <event> [--about <ref>] <instruction>
+ao follow-up watch --external <kind,...|any> --subject <connector:ref> [--timeout <duration>] <instruction>
 ao follow-up list [--all]
 ao follow-up cancel <id>
 ```
@@ -46,6 +47,18 @@ characters.
   watch closes as `timed_out`. Checkpoint and any watches default to 2h; done,
   needs_input, stuck and silent watches have no timeout unless you set one.
 
+## Watching an outside item
+
+- `watch --external <kinds> --subject <connector:ref>`: wakes you on the first
+  event of those kinds about that item, or `any`, such as
+  `commits_pushed,thread_resolved` on `github:owner/repo#412`. There is no
+  worker argument. `ao subscribe connectors` lists each connector's kinds and
+  subject format (commands/subscribe.md). You don't need a subscription for it.
+- `--timeout` works as for worker watches: if nothing matched by then, you are
+  woken once and it closes as `timed_out`. There is no default timeout.
+- Orchestrator closes it on its own when the item is finished (such as merged or closed), or
+  leaves the query of the subscription that covers it; `list --all` shows why.
+
 ## Follow-ups with the user
 
 - `in <duration> --user`: wakes you at that time about the user.
@@ -79,6 +92,7 @@ Cancel one you no longer need.
 - You expect a worker to finish by a time and want to look then either way: `in <duration> --worker <id>`; its done wakes you early.
 - You asked the user something that blocks work: `in <duration> --user --unless question_answered --about <ref>`, one nudge.
 - The user said they will do something later: `in <duration> --user --unless user_replied "<what they said>"`.
+- You acted on an outside item, such as a PR you commented on, and need to know when it changes: `watch --external <kinds> --subject <connector:ref>`.
 - Don't set a follow-up for something that already wakes you, like needs_input or stuck.
 
 **Examples:**
@@ -89,6 +103,7 @@ ao follow-up watch ao-12 --state done "Review the PR and merge if green"
 ao follow-up watch ao-12 --state checkpoint --timeout 3h "CI passes on your PR"
 ao follow-up in 2h --user --unless question_answered --about ntf_8c2 "Nudge about B's schema question"
 ao follow-up watch --user --state user_returned "Give the user the release summary"
+ao follow-up watch --external commits_pushed,thread_resolved --subject github:owner/repo#412 "Check whether the feedback was addressed"
 ao follow-up list
 ao follow-up cancel fu_3f9a2c1d7e4b
 ```

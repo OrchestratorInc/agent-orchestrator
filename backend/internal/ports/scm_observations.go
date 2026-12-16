@@ -374,6 +374,9 @@ type SCMReviewThreadObservation struct {
 	Side string `json:",omitempty"`
 	// Resolved is true when the provider marks the thread resolved.
 	Resolved bool
+	// Outdated is true when the code the thread is anchored to has changed.
+	// Left out of the JSON so the observer's review hash is unchanged.
+	Outdated bool `json:"-"`
 	// IsBot is true when the thread's comments are all/primarily bot-authored.
 	IsBot bool
 	// Comments contains normalized comments in this review thread.

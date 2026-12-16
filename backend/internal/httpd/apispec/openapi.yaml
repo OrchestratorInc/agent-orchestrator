@@ -9684,6 +9684,57 @@ paths:
       summary: Pause or resume one of a project's orchestrator routines (V2)
       tags:
       - projects
+  /api/v1/projects/{id}/subscriptions:
+    get:
+      operationId: listProjectSubscriptions
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Include canceled subscriptions.
+        in: query
+        name: all
+        schema:
+          description: Include canceled subscriptions.
+          type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListSubscriptionsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List a project's orchestrator subscriptions (V2)
+      tags:
+      - projects
   /api/v1/projects/{id}/tasks/prepare:
     post:
       operationId: prepareTask
@@ -21062,6 +21113,177 @@ paths:
       summary: Read a subagent's result
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/subscriptions:
+    get:
+      operationId: listSubscriptions
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Include canceled subscriptions.
+        in: query
+        name: all
+        schema:
+          description: Include canceled subscriptions.
+          type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListSubscriptionsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the subscriptions of an orchestrator's project (V2)
+      tags:
+      - reports
+    post:
+      operationId: createSubscription
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSubscriptionRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateSubscriptionResponse'
+          description: OK
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateSubscriptionResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Subscribe the orchestrator to a query of one connector (V2)
+      tags:
+      - reports
+  /api/v1/sessions/{sessionId}/subscriptions/{subscriptionId}/cancel:
+    post:
+      operationId: cancelSubscription
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Subscription identifier.
+        in: path
+        name: subscriptionId
+        required: true
+        schema:
+          description: Subscription identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Cancel a subscription (V2)
+      tags:
+      - reports
   /api/v1/sessions/{sessionId}/task:
     get:
       operationId: getTaskStatus
@@ -23907,6 +24129,26 @@ paths:
       summary: ""
       tags:
       - conversations
+  /api/v1/subscriptions/connectors:
+    get:
+      operationId: listSubscriptionConnectors
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListSubscriptionConnectorsResponse'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the connectors orchestrators can subscribe with, with their event
+        kinds and actions
+      tags:
+      - reports
   /api/v1/system/github-auth:
     get:
       operationId: getGitHubAuthRequirement
@@ -32251,6 +32493,10 @@ components:
           format: int64
           minimum: 1
           type: integer
+        external:
+          description: 'Makes an external watch: the change kinds to wait for, comma-separated,
+            or any.'
+          type: string
         instruction:
           description: What to do when it fires; for a checkpoint or any watch, the
             condition the worker is asked to confirm.
@@ -32281,6 +32527,10 @@ components:
           - user_replied
           - question_answered
           - user_returned
+          type: string
+        subject:
+          description: 'With external: the item to watch, <connector>:<ref>, such
+            as github:owner/repo#412.'
           type: string
         timeoutSeconds:
           description: 'Watch only: wake the orchestrator if it has not fired this
@@ -32340,6 +32590,114 @@ components:
           type: string
       required:
       - id
+      type: object
+    CreateSubscriptionRequest:
+      properties:
+        changes:
+          description: Event kinds of the connector to hear about, such as commits_pushed.
+            Empty means all.
+          items:
+            type: string
+          type: array
+        connector:
+          description: Connector to subscribe with, such as github; GET /api/v1/subscriptions/connectors
+            lists them.
+          type: string
+        intervalSeconds:
+          description: How often to check, for connectors that poll; raised to the
+            configured minimum.
+          format: int64
+          minimum: 1
+          type: integer
+        query:
+          description: 'What to keep track of, in the connector''s query language:
+            a set of items or one item, such as is:pr is:open review-requested:@me
+            or owner/repo#412 for github.'
+          maxLength: 1000
+          type: string
+      required:
+      - connector
+      - query
+      type: object
+    CreateSubscriptionResponse:
+      properties:
+        changes:
+          description: Event kinds it reports; empty means all.
+          items:
+            type: string
+          type: array
+        closedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        connector:
+          description: Connector the subscription uses, such as github.
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        createdBy:
+          enum:
+          - orchestrator
+          - user
+          type: string
+        createdBySessionId:
+          type: string
+        existing:
+          description: True when the project already had a subscription to the same
+            target; that one is returned.
+          type: boolean
+        id:
+          type: string
+        itemCount:
+          description: Items currently in the subscription.
+          type: integer
+        items:
+          items:
+            $ref: '#/components/schemas/SubscriptionItemResponse'
+          type: array
+        lastError:
+          type: string
+        lastPolledAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        objectiveId:
+          type: string
+        pollIntervalSeconds:
+          description: Its own poll interval; absent means the configured minimum.
+          format: int64
+          type: integer
+        status:
+          enum:
+          - active
+          - paused
+          - error
+          - canceled
+          type: string
+        target:
+          description: The query as the connector normalized it.
+          type: string
+        targetKind:
+          description: query covers a set of items, item one item.
+          enum:
+          - query
+          - item
+          type: string
+      required:
+      - id
+      - connector
+      - targetKind
+      - target
+      - changes
+      - status
+      - itemCount
+      - createdBy
+      - createdAt
+      - items
+      - existing
       type: object
     DegradedProject:
       properties:
@@ -32798,6 +33156,35 @@ components:
         maxItems:
           type: integer
       type: object
+    DomainExternalConfig:
+      properties:
+        catchUpOnStart:
+          type:
+          - "null"
+          - boolean
+        detailPollInterval:
+          type: string
+        disabledConnectors:
+          items:
+            type: string
+          type: array
+        enabled:
+          type:
+          - "null"
+          - boolean
+        maxEventsPerHour:
+          type: integer
+        maxQueryResults:
+          type: integer
+        maxSubscriptions:
+          type: integer
+        minPollInterval:
+          type: string
+        wakeKinds:
+          items:
+            type: string
+          type: array
+      type: object
     DomainRetentionConfig:
       properties:
         reportsDays:
@@ -33216,6 +33603,10 @@ components:
           type:
           - "null"
           - string
+        closedReason:
+          description: Why Orchestrator closed the watch on its own, such as subject
+            merged.
+          type: string
         createdAt:
           format: date-time
           type: string
@@ -33236,6 +33627,9 @@ components:
           - at_time
           - unless_event_by
           type: string
+        firedEventId:
+          description: 'External watch: the external event that fired it.'
+          type: string
         firedReportId:
           type: string
         id:
@@ -33247,6 +33641,16 @@ components:
           - timer
           - event_watch
           - worker_reminder
+          type: string
+        kinds:
+          description: 'External watch: the change kinds it waits for, comma-separated,
+            or any.'
+          type: string
+        matchSource:
+          description: What an event watch waits on.
+          enum:
+          - worker_report
+          - external
           type: string
         maxAttempts:
           type: integer
@@ -33261,6 +33665,9 @@ components:
           - canceled
           - timed_out
           - satisfied
+          type: string
+        subject:
+          description: 'External watch: the item it is about, such as github:owner/repo#412.'
           type: string
         targetKind:
           enum:
@@ -34310,6 +34717,24 @@ components:
           type: array
       required:
       - shellTerminals
+      type: object
+    ListSubscriptionConnectorsResponse:
+      properties:
+        connectors:
+          items:
+            $ref: '#/components/schemas/SubscriptionConnectorResponse'
+          type: array
+      required:
+      - connectors
+      type: object
+    ListSubscriptionsResponse:
+      properties:
+        subscriptions:
+          items:
+            $ref: '#/components/schemas/SubscriptionResponse'
+          type: array
+      required:
+      - subscriptions
       type: object
     ListWorkspaceFilePathsResponse:
       properties:
@@ -35655,6 +36080,8 @@ components:
           additionalProperties:
             type: string
           type: object
+        external:
+          $ref: '#/components/schemas/DomainExternalConfig'
         identity:
           $ref: '#/components/schemas/OrchestratorIdentity'
         orchestrator:
@@ -40688,6 +41115,162 @@ components:
       required:
       - runId
       - verdict
+      type: object
+    SubscriptionConnectorActionResponse:
+      properties:
+        description:
+          type: string
+        name:
+          type: string
+        risk:
+          description: act_as_user actions always need the user's approval.
+          enum:
+          - read
+          - draft
+          - act_as_user
+          type: string
+      required:
+      - name
+      - description
+      - risk
+      type: object
+    SubscriptionConnectorKindResponse:
+      properties:
+        aboutUser:
+          description: The kind usually involves the signed-in user.
+          type: boolean
+        description:
+          type: string
+        name:
+          description: Kind name without the connector prefix, such as commits_pushed.
+          type: string
+        wake:
+          description: The kind wakes the orchestrator unless its settings say otherwise.
+          type: boolean
+      required:
+      - name
+      - description
+      type: object
+    SubscriptionConnectorResponse:
+      properties:
+        actions:
+          items:
+            $ref: '#/components/schemas/SubscriptionConnectorActionResponse'
+          type: array
+        available:
+          description: False when the connector cannot reach its service, such as
+            without credentials.
+          type: boolean
+        displayName:
+          type: string
+        kinds:
+          items:
+            $ref: '#/components/schemas/SubscriptionConnectorKindResponse'
+          type: array
+        name:
+          type: string
+        problem:
+          type: string
+        queryHelp:
+          description: What a subscription query may be.
+          type: string
+        subjectFormat:
+          description: What a subject looks like, such as github:owner/repo#123.
+          type: string
+      required:
+      - name
+      - displayName
+      - subjectFormat
+      - queryHelp
+      - kinds
+      - actions
+      - available
+      type: object
+    SubscriptionItemResponse:
+      properties:
+        ref:
+          description: The reference without the connector, such as owner/repo#412.
+          type: string
+        subject:
+          description: Connector and reference, such as github:owner/repo#412.
+          type: string
+        title:
+          type: string
+        url:
+          type: string
+      required:
+      - subject
+      - ref
+      type: object
+    SubscriptionResponse:
+      properties:
+        changes:
+          description: Event kinds it reports; empty means all.
+          items:
+            type: string
+          type: array
+        closedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        connector:
+          description: Connector the subscription uses, such as github.
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        createdBy:
+          enum:
+          - orchestrator
+          - user
+          type: string
+        createdBySessionId:
+          type: string
+        id:
+          type: string
+        itemCount:
+          description: Items currently in the subscription.
+          type: integer
+        lastError:
+          type: string
+        lastPolledAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        objectiveId:
+          type: string
+        pollIntervalSeconds:
+          description: Its own poll interval; absent means the configured minimum.
+          format: int64
+          type: integer
+        status:
+          enum:
+          - active
+          - paused
+          - error
+          - canceled
+          type: string
+        target:
+          description: The query as the connector normalized it.
+          type: string
+        targetKind:
+          description: query covers a set of items, item one item.
+          enum:
+          - query
+          - item
+          type: string
+      required:
+      - id
+      - connector
+      - targetKind
+      - target
+      - changes
+      - status
+      - itemCount
+      - createdBy
+      - createdAt
       type: object
     SwitchSessionAgentAccountRequest:
       properties:

@@ -3,6 +3,7 @@ package sessionmanager
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -105,40 +106,41 @@ func TestOrchestratorPromptV2CarriesTheIdentity(t *testing.T) {
 		}
 	}
 
-	path := domain.OrchestratorIdentityPath(mgr.dataDir, chatTestProject)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("orchestrator.yaml: %v", err)
+	if strings.Count(prompt, "Land the checkout PRs.") != 1 || strings.Contains(prompt, "## Your Objective") {
+		t.Errorf("V2 prompt should state the objective once, in its identity:\n%s", prompt)
 	}
-	objectiveFile := domain.ProjectObjectivePath(mgr.dataDir, chatTestProject)
-	if !strings.Contains(prompt, "## Your Objective\n\nLand the checkout PRs.") || !strings.Contains(prompt, objectiveFile) {
-		t.Errorf("V2 prompt should point at OBJECTIVE.md %s:\n%s", objectiveFile, prompt)
+	if !strings.Contains(prompt, "ao orchestrator get mer --json") {
+		t.Errorf("V2 prompt should say how to read current settings:\n%s", prompt)
 	}
-	if got, err := os.ReadFile(objectiveFile); err != nil || string(got) != "Land the checkout PRs.\n" {
-		t.Errorf("OBJECTIVE.md = %q, %v", got, err)
-	}
-	if !strings.Contains(prompt, strings.TrimRight(string(data), "\n")) || !strings.Contains(prompt, path) {
-		t.Errorf("prompt should carry orchestrator.yaml and its path %s", path)
+	for _, path := range []string{domain.OrchestratorIdentityPath(mgr.dataDir, chatTestProject), domain.ProjectObjectivePath(mgr.dataDir, chatTestProject)} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("V2 wrote %s (%v); its identity lives in the prompt", path, err)
+		}
 	}
 }
 
-func TestWriteProjectFilesKeepsTheIdentityFileInSync(t *testing.T) {
+func TestWriteProjectFilesRemovesV2IdentityFiles(t *testing.T) {
 	mgr, store, _ := newChatManager(t, &recordingLauncher{})
 	seedV2Orchestrator(store, domain.ActivityIdle)
+	mode := domain.OrchestratorModeV2
+	mgr.SetOrchestratorMode(modeSetting(&mode))
 	ctx := context.Background()
+	stale := []string{domain.OrchestratorIdentityPath(mgr.dataDir, chatTestProject), domain.ProjectObjectivePath(mgr.dataDir, chatTestProject)}
+	for _, path := range stale {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("old\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := mgr.WriteProjectFiles(ctx, chatTestProject); err != nil {
 		t.Fatal(err)
 	}
-	path := domain.OrchestratorIdentityPath(mgr.dataDir, chatTestProject)
-	project := store.projects["mer"]
-	project.Config.Identity.Objective = "Ship the payments page."
-	store.projects["mer"] = project
-	if err := mgr.WriteProjectFiles(ctx, chatTestProject); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || !strings.Contains(string(data), "objective: Ship the payments page.") {
-		t.Fatalf("orchestrator.yaml = %q, %v", data, err)
+	for _, path := range stale {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("%s is still there (%v)", path, err)
+		}
 	}
 }
 

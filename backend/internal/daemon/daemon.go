@@ -91,6 +91,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/connectors"
 	devimportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/devimport"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/external"
 	fsbrowsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/fsbrowser"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/hookprocess"
@@ -1083,13 +1084,25 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	wakeOutcomes := orchestratorevent.NewOutcomes(orchestratorevent.OutcomeDeps{
 		Store: store, Mode: settingsSvc.OrchestratorMode, Notify: notificationWriter.NotifyRecord,
 		Record: chatSvc.RecordOrchestratorMessage, Attended: desktopAttention.Attended, Poke: healthLoop.Poke, Logger: log,
+		External: store,
 	})
 	reportCoordinator.SetWakeComposer(wakeOutcomes)
 	chatSvc.SetOrchestratorUserMessage(wakeOutcomes.UserMessage)
 	healthLoop.SetDigestDelivery(wakeOutcomes.DeliverDigest)
 	healthLoop.AddTickHook(wakeOutcomes)
 	healthLoop.AddTickHook(orchestratorevent.NewRetention(store, reportCoordinator.Exclusive, wakeOutcomes.OpenWakeReports, log))
+	externalWakes := orchestratorevent.NewExternalWakes(store, reportCoordinator, nil, log)
+	connectorRegistry := newConnectorRegistry(store, log)
+	wakeFilter.SetExternal(store, connectorRegistry, externalWakes.Poke)
+	healthLoop.SetExternal(store)
+	followUpSvc.SetConnectors(connectorRegistry)
+	subscriptionSvc := external.NewSubscriptions(store, connectorRegistry, settingsSvc.OrchestratorMode, nil)
+	externalHub := external.NewHub(external.HubDeps{
+		Store: store, Registry: connectorRegistry, Mode: settingsSvc.OrchestratorMode, Emit: orchestratorEvents.ExternalEventCreated, Logger: log,
+	})
 	healthDone := healthLoop.Start(ctx)
+	externalWakesDone := externalWakes.Start(ctx)
+	externalHubDone := externalHub.Start(ctx)
 	defer func() {
 		unsubscribeReportActivity()
 		unsubscribeSubagents()
@@ -1097,6 +1110,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		<-reportDeliveryDone
 		<-subagentsDone
 		<-healthDone
+		<-externalWakesDone
+		<-externalHubDone
 	}()
 	lcStack.trackerDone = startTrackerIntake(ctx, cfg, store, sessionSvc, tracker, log)
 
@@ -1639,6 +1654,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Notifications:      notifier,
 		Reports:            reportSvc,
 		FollowUps:          followUpSvc,
+		Subscriptions:      subscriptionSvc,
 		Wake:               wakeOutcomes,
 		Routines:           orchestratorevent.NewRoutineStatuses(store, nil, nil),
 		NotificationStream: notificationHub,

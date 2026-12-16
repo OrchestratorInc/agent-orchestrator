@@ -770,6 +770,11 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersCreateFollowUpRequest":            "CreateFollowUpRequest",
 	"ControllersFollowUpResponse":                 "FollowUpResponse",
 	"ControllersListFollowUpsResponse":            "ListFollowUpsResponse",
+	"ControllersCreateSubscriptionRequest":        "CreateSubscriptionRequest",
+	"ControllersCreateSubscriptionResponse":       "CreateSubscriptionResponse",
+	"ControllersSubscriptionResponse":             "SubscriptionResponse",
+	"ControllersSubscriptionItemResponse":         "SubscriptionItemResponse",
+	"ControllersListSubscriptionsResponse":        "ListSubscriptionsResponse",
 	"ControllersWakeDoneRequest":                  "WakeDoneRequest",
 	"ControllersWakeDoneResponse":                 "WakeDoneResponse",
 	"ControllersRoutineResponse":                  "RoutineResponse",
@@ -1000,6 +1005,11 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	// httpd/controllers: GitHub PAT wire envelopes
 	"ControllersPutGitHubPATRequest": "PutGitHubPATRequest",
 	"GithubpatRepo":                  "GitHubRepo",
+	// httpd/controllers: subscription connectors
+	"ControllersListSubscriptionConnectorsResponse":  "ListSubscriptionConnectorsResponse",
+	"ControllersSubscriptionConnectorResponse":       "SubscriptionConnectorResponse",
+	"ControllersSubscriptionConnectorKindResponse":   "SubscriptionConnectorKindResponse",
+	"ControllersSubscriptionConnectorActionResponse": "SubscriptionConnectorActionResponse",
 }
 
 // markRequestBodyRequired sets requestBody.required: true on the operation's
@@ -1155,6 +1165,7 @@ func operations() []operation {
 	ops = append(ops, notificationOperations()...)
 	ops = append(ops, reportOperations()...)
 	ops = append(ops, followUpOperations()...)
+	ops = append(ops, subscriptionOperations()...)
 	ops = append(ops, routineOperations()...)
 	ops = append(ops, usageOperations()...)
 	ops = append(ops, pushOperations()...)
@@ -1435,6 +1446,45 @@ func routineOperations() []operation {
 			{http.StatusInternalServerError, envelope.APIError{}},
 			{http.StatusNotImplemented, envelope.APIError{}},
 		},
+	}}
+}
+
+func subscriptionOperations() []operation {
+	errs := []respUnit{
+		{http.StatusBadRequest, envelope.APIError{}},
+		{http.StatusNotFound, envelope.APIError{}},
+		{http.StatusInternalServerError, envelope.APIError{}},
+		{http.StatusNotImplemented, envelope.APIError{}},
+	}
+	return []operation{{
+		method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/subscriptions", id: "listSubscriptions", tag: "reports",
+		summary:    "List the subscriptions of an orchestrator's project (V2)",
+		pathParams: []any{controllers.SessionIDParam{}, controllers.ListSubscriptionsQuery{}},
+		resps:      append([]respUnit{{http.StatusOK, controllers.ListSubscriptionsResponse{}}}, errs...),
+	}, {
+		method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/subscriptions", id: "createSubscription", tag: "reports",
+		summary:    "Subscribe the orchestrator to a query of one connector (V2)",
+		pathParams: []any{controllers.SessionIDParam{}},
+		reqBody:    controllers.CreateSubscriptionRequest{},
+		resps: append([]respUnit{
+			{http.StatusCreated, controllers.CreateSubscriptionResponse{}},
+			{http.StatusOK, controllers.CreateSubscriptionResponse{}},
+			{http.StatusConflict, envelope.APIError{}},
+		}, errs...),
+	}, {
+		method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/subscriptions/{subscriptionId}/cancel", id: "cancelSubscription", tag: "reports",
+		summary:    "Cancel a subscription (V2)",
+		pathParams: []any{controllers.SessionIDParam{}, controllers.SubscriptionIDParam{}},
+		resps:      append([]respUnit{{http.StatusOK, controllers.SubscriptionResponse{}}, {http.StatusConflict, envelope.APIError{}}}, errs...),
+	}, {
+		method: http.MethodGet, path: "/api/v1/projects/{id}/subscriptions", id: "listProjectSubscriptions", tag: "projects",
+		summary:    "List a project's orchestrator subscriptions (V2)",
+		pathParams: []any{controllers.ProjectIDParam{}, controllers.ListSubscriptionsQuery{}},
+		resps:      append([]respUnit{{http.StatusOK, controllers.ListSubscriptionsResponse{}}}, errs...),
+	}, {
+		method: http.MethodGet, path: "/api/v1/subscriptions/connectors", id: "listSubscriptionConnectors", tag: "reports",
+		summary: "List the connectors orchestrators can subscribe with, with their event kinds and actions",
+		resps:   []respUnit{{http.StatusOK, controllers.ListSubscriptionConnectorsResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 	}}
 }
 

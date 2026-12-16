@@ -51,7 +51,7 @@ type systemPromptConfig struct {
 	OrchestratorRules     string
 	V2                    bool
 	Identity              string
-	IdentityFile          string
+	OrchestratorID        string
 	// Objective is a V1 orchestrator's objective; ObjectiveFile is where its current text lives.
 	Objective     string
 	ObjectiveFile string
@@ -112,12 +112,9 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 	switch cfg.Role {
 	case sessionPromptRoleOrchestrator:
 		if cfg.V2 {
-			sections = append(sections, orchestratorV2SystemPrompt(cfg.Project), identityPrompt(cfg.Identity, cfg.IdentityFile))
+			sections = append(sections, orchestratorV2SystemPrompt(cfg.Project), identityPrompt(cfg.Identity, cfg.OrchestratorID))
 			if rules := strings.TrimSpace(cfg.OrchestratorRules); rules != "" {
 				sections = append(sections, "## Your Rules\n"+rules)
-			}
-			if objective := strings.TrimSpace(cfg.Objective); objective != "" {
-				sections = append(sections, objectivePrompt(objective, cfg.ObjectiveFile))
 			}
 			break
 		}

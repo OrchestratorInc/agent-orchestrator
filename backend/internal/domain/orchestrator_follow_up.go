@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -32,6 +33,52 @@ type OrchestratorFollowUp struct {
 	RelatedRef  string
 	Attempts    int
 	MaxAttempts int
+	// MatchSource is what an event watch waits on: a worker's reports (the default) or external events.
+	MatchSource FollowUpMatchSource
+	// MatchKind lists the external change kinds an external watch waits for, comma-separated, or any.
+	MatchKind string
+	// MatchSubject is the item an external watch is about, such as github:owner/repo#412.
+	MatchSubject string
+	FiredEventID string
+	// ClosedReason says why Orchestrator closed a watch on its own, such as "subject merged".
+	ClosedReason string
+}
+
+// FollowUpMatchSource is what an event watch waits on.
+type FollowUpMatchSource string
+
+// Match sources.
+const (
+	FollowUpMatchWorkerReport FollowUpMatchSource = "worker_report"
+	FollowUpMatchExternal     FollowUpMatchSource = "external"
+)
+
+// External reports a watch on external events.
+func (f OrchestratorFollowUp) External() bool {
+	return f.MatchSource == FollowUpMatchExternal
+}
+
+// ExternalKinds are the kinds an external watch waits for, without the connector prefix; nil means any.
+func (f OrchestratorFollowUp) ExternalKinds() []string {
+	if f.MatchKind == "" || f.MatchKind == ExternalMatchAny {
+		return nil
+	}
+	var out []string
+	for _, k := range strings.Split(f.MatchKind, ",") {
+		if k = strings.TrimSpace(k); k != "" {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// MatchesExternal reports whether an open external watch fires for an event.
+func (f OrchestratorFollowUp) MatchesExternal(e ExternalEvent) bool {
+	if !f.External() || f.Status != FollowUpOpen || f.ProjectID != e.ProjectID || f.MatchSubject != e.Subject {
+		return false
+	}
+	kinds := f.ExternalKinds()
+	return kinds == nil || slices.Contains(kinds, e.Change())
 }
 
 // FollowUpTargetKind is who a follow-up is about.
@@ -90,6 +137,9 @@ func (f OrchestratorFollowUp) WithDefaults() OrchestratorFollowUp {
 	if f.MaxAttempts == 0 {
 		f.MaxAttempts = 1
 	}
+	if f.MatchSource == "" {
+		f.MatchSource = FollowUpMatchWorkerReport
+	}
 	return f
 }
 
@@ -137,6 +187,12 @@ func (f OrchestratorFollowUp) Validate() error {
 	if f.TargetKind != FollowUpTargetWorker || f.MatchEvent != "" {
 		return ErrInvalidFollowUp
 	}
+	if f.External() {
+		return f.validateExternal()
+	}
+	if f.MatchSource != FollowUpMatchWorkerReport || f.MatchKind != "" || f.MatchSubject != "" {
+		return ErrInvalidFollowUp
+	}
 	switch f.Kind {
 	case FollowUpTimer:
 		if f.DueAt.IsZero() || f.FireMode != FollowUpAtTime ||
@@ -153,7 +209,20 @@ func (f OrchestratorFollowUp) Validate() error {
 	return nil
 }
 
+func (f OrchestratorFollowUp) validateExternal() error {
+	if _, _, ok := SplitExternalSubject(f.MatchSubject); !ok || f.Kind != FollowUpEventWatch || f.FireMode != FollowUpOnEvent || f.TargetSessionID != "" || f.MatchState != "" {
+		return ErrInvalidFollowUp
+	}
+	if f.MatchKind != ExternalMatchAny && len(f.ExternalKinds()) == 0 {
+		return ErrInvalidFollowUp
+	}
+	return nil
+}
+
 func (f OrchestratorFollowUp) validateUser() error {
+	if f.MatchSource == FollowUpMatchExternal || f.MatchKind != "" || f.MatchSubject != "" {
+		return ErrInvalidFollowUp
+	}
 	if f.TargetSessionID != "" || f.MatchState != "" || (f.MatchEvent != "" && !ValidFollowUpEvent(f.MatchEvent)) {
 		return ErrInvalidFollowUp
 	}

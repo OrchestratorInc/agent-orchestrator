@@ -25,6 +25,8 @@ type followUpAPIRequest struct {
 	Unless         string `json:"unless,omitempty"`
 	MaxAttempts    int    `json:"maxAttempts,omitempty"`
 	RelatedRef     string `json:"relatedRef,omitempty"`
+	External       string `json:"external,omitempty"`
+	Subject        string `json:"subject,omitempty"`
 }
 
 type followUpAPIResponse struct {
@@ -44,6 +46,11 @@ type followUpAPIResponse struct {
 	RelatedRef      string     `json:"relatedRef,omitempty"`
 	Attempts        int        `json:"attempts,omitempty"`
 	MaxAttempts     int        `json:"maxAttempts,omitempty"`
+	MatchSource     string     `json:"matchSource,omitempty"`
+	Kinds           string     `json:"kinds,omitempty"`
+	Subject         string     `json:"subject,omitempty"`
+	FiredEventID    string     `json:"firedEventId,omitempty"`
+	ClosedReason    string     `json:"closedReason,omitempty"`
 }
 
 type followUpListAPIResponse struct {
@@ -94,19 +101,28 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 	ctx.bindJSON(in, &inJSON)
 
 	var watchJSON, watchUser bool
-	var watchState, watchAbout string
+	var watchState, watchAbout, watchExternal, watchSubject string
 	var watchTimeout time.Duration
 	watch := &cobra.Command{
-		Use:   "watch <worker> <instruction or condition>  |  watch --user --state <event> <instruction>",
-		Short: "Wake when a worker reports done, needs input or stuck, or confirms a condition",
+		Use:   "watch <worker> <instruction or condition>  |  watch --user --state <event> <instruction>  |  watch --external <kinds> --subject <item> <instruction>",
+		Short: "Wake when a worker reports done, needs input or stuck, confirms a condition, or an outside item changes",
 		Long: "With --state done, needs_input or stuck the text is your instruction, and any such report from the worker fires the watch.\n" +
 			"With --state checkpoint or any the text is a condition. The worker is asked to confirm it with ao report --follow-up,\n" +
-			"and only that report fires the watch. If it has not fired by --timeout (default 2h), you are woken anyway.",
+			"and only that report fires the watch. If it has not fired by --timeout (default 2h), you are woken anyway.\n" +
+			"With --external and --subject there is no worker: the watch fires on the first event of those kinds about that item (ao subscribe connectors lists the kinds).",
 		Example: `  ao follow-up watch ao-12 --state done "Review the PR and merge if green"
   ao follow-up watch ao-12 --state checkpoint --timeout 3h "CI passes on your PR"
-  ao follow-up watch --user --state user_returned "Give the user the release summary"`,
+  ao follow-up watch --user --state user_returned "Give the user the release summary"
+  ao follow-up watch --external commits_pushed,thread_resolved --subject github:acme/api#412 "Check whether the feedback was addressed"`,
 		Args: usageArgs(cobra.MinimumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if watchExternal != "" || watchSubject != "" {
+				req, err := externalWatchRequest(watchExternal, watchSubject, watchState, watchUser, watchTimeout, args)
+				if err != nil {
+					return err
+				}
+				return ctx.followUpCreate(cmd.Context(), cmd.OutOrStdout(), req, watchJSON)
+			}
 			if watchUser {
 				if !domain.ValidFollowUpEvent(domain.FollowUpEvent(watchState)) || watchTimeout != 0 {
 					return usageError{errors.New("usage: with --user, --state must be user_replied, question_answered or user_returned, and there is no --timeout")}
@@ -133,6 +149,8 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 	watch.Flags().StringVar(&watchState, "state", "", "Report state to wait for: checkpoint, needs_input, stuck, done, silent (stopped mid-task without reporting) or any")
 	watch.Flags().BoolVar(&watchUser, "user", false, "Watch for the user instead of a worker; --state is then user_replied, question_answered or user_returned")
 	watch.Flags().StringVar(&watchAbout, "about", "", "With --user: the notification, question or digest item this follows up on")
+	watch.Flags().StringVar(&watchExternal, "external", "", "Watch an outside item instead of a worker: event kinds to wait for, comma-separated, or any")
+	watch.Flags().StringVar(&watchSubject, "subject", "", "With --external: the item, <connector>:<ref>, such as github:owner/repo#412")
 	watch.Flags().DurationVar(&watchTimeout, "timeout", 0, "Wake anyway if the watch has not fired by then, such as 90m or 3h (default 2h for checkpoint and any)")
 	ctx.bindJSON(watch, &watchJSON)
 
@@ -160,6 +178,23 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 	ctx.bindJSON(cancel, &cancelJSON)
 	cmd.AddCommand(in, watch, list, cancel)
 	return cmd
+}
+
+func externalWatchRequest(kinds, subject, state string, user bool, timeout time.Duration, args []string) (followUpAPIRequest, error) {
+	kinds, subject = strings.TrimSpace(kinds), strings.TrimSpace(subject)
+	if kinds == "" || subject == "" {
+		return followUpAPIRequest{}, usageError{errors.New("usage: ao follow-up watch --external <kind,...|any> --subject <connector:ref> <instruction>")}
+	}
+	if state != "" || user {
+		return followUpAPIRequest{}, usageError{errors.New("usage: --external cannot be used with --state or --user")}
+	}
+	if connector, ref, ok := strings.Cut(subject, ":"); !ok || connector == "" || ref == "" {
+		return followUpAPIRequest{}, usageError{fmt.Errorf("usage: --subject must be <connector>:<ref>, such as github:owner/repo#123, not %s", subject)}
+	}
+	if timeout < 0 || (timeout > 0 && timeout < time.Minute) {
+		return followUpAPIRequest{}, usageError{errors.New("usage: --timeout must be at least 1m, such as 90m or 3h")}
+	}
+	return followUpAPIRequest{External: kinds, Subject: subject, Instruction: strings.Join(args, " "), TimeoutSeconds: int64(timeout / time.Second)}, nil
 }
 
 func followUpPath() (string, error) {
@@ -236,6 +271,9 @@ func followUpLine(f followUpAPIResponse) string {
 	if f.TargetKind == string(domain.FollowUpTargetUser) {
 		return fmt.Sprintf("%s  %s  %s  %s", f.ID, f.Status, userFollowUpWhen(f), f.Instruction)
 	}
+	if f.MatchSource == string(domain.FollowUpMatchExternal) {
+		return fmt.Sprintf("%s  %s  %s  %s", f.ID, followUpStatus(f), externalFollowUpWhen(f), f.Instruction)
+	}
 	when := "when " + f.TargetSessionID + " reports " + f.State
 	if f.Kind == string(domain.FollowUpEventWatch) && (f.State == string(domain.ReportCheckpoint) || f.State == domain.FollowUpMatchAny) {
 		when = "when " + f.TargetSessionID + " confirms"
@@ -252,7 +290,25 @@ func followUpLine(f followUpAPIResponse) string {
 			}
 		}
 	}
-	return fmt.Sprintf("%s  %s  %s  %s", f.ID, f.Status, when, f.Instruction)
+	return fmt.Sprintf("%s  %s  %s  %s", f.ID, followUpStatus(f), when, f.Instruction)
+}
+
+func followUpStatus(f followUpAPIResponse) string {
+	if f.ClosedReason != "" {
+		return f.Status + " (" + f.ClosedReason + ")"
+	}
+	return f.Status
+}
+
+func externalFollowUpWhen(f followUpAPIResponse) string {
+	when := "when " + f.Subject + " has " + f.Kinds
+	if f.Kinds == domain.ExternalMatchAny {
+		when = "when " + f.Subject + " changes"
+	}
+	if f.DueAt != nil {
+		when += ", times out " + f.DueAt.Local().Format("2006-01-02 15:04")
+	}
+	return when
 }
 
 func userFollowUpWhen(f followUpAPIResponse) string {

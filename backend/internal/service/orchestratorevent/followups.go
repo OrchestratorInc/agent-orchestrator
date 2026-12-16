@@ -36,6 +36,19 @@ type FollowUps struct {
 	tell    WorkerMessenger
 	now     func() time.Time
 	created func()
+	// connectors checks the subjects and kinds of external watches.
+	connectors WatchConnectors
+}
+
+// WatchConnectors checks what an external watch names; the connector registry is one.
+type WatchConnectors interface {
+	ValidSubject(subject string) bool
+	ParseKinds(ctx context.Context, connector, text string) ([]string, error)
+}
+
+// SetConnectors lets the orchestrator set external watches on the connectors' subjects.
+func (s *FollowUps) SetConnectors(c WatchConnectors) {
+	s.connectors = c
 }
 
 // OnCreated calls fn after each follow-up is set, so its time is watched from then on.
@@ -64,6 +77,9 @@ type CreateFollowUpInput struct {
 	Unless      string
 	MaxAttempts int
 	RelatedRef  string
+	// External makes an external watch: the change kinds to wait for, comma-separated, or any; Subject is the item.
+	External string
+	Subject  string
 }
 
 // Create sets a follow-up for the calling orchestrator's project.
@@ -72,7 +88,7 @@ func (s *FollowUps) Create(ctx context.Context, in CreateFollowUpInput) (domain.
 	if err != nil {
 		return domain.OrchestratorFollowUp{}, err
 	}
-	if in.Timeout < 0 || in.Timeout > MaxFollowUpDelay || (in.Timeout > 0 && (in.State == "" || in.User)) {
+	if in.Timeout < 0 || in.Timeout > MaxFollowUpDelay || (in.Timeout > 0 && in.External == "" && (in.State == "" || in.User)) {
 		return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "A timeout of up to 30 days can only be set on a watch", nil)
 	}
 	instruction := strings.TrimSpace(in.Instruction)
@@ -88,11 +104,16 @@ func (s *FollowUps) Create(ctx context.Context, in CreateFollowUpInput) (domain.
 		Instruction: instruction, Status: domain.FollowUpOpen, CreatedBySessionID: caller.ID, CreatedAt: now,
 		MaxAttempts: in.MaxAttempts, RelatedRef: strings.TrimSpace(in.RelatedRef),
 	}
-	if in.User {
+	switch {
+	case in.External != "" || in.Subject != "":
+		if err := s.externalWatch(ctx, &f, in, now); err != nil {
+			return domain.OrchestratorFollowUp{}, err
+		}
+	case in.User:
 		if err := userFollowUp(&f, in, now); err != nil {
 			return domain.OrchestratorFollowUp{}, err
 		}
-	} else {
+	default:
 		if in.Unless != "" || in.MaxAttempts > 1 {
 			return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "--unless and --max-attempts are for follow-ups with the user (--user)", nil)
 		}
@@ -138,6 +159,34 @@ func (s *FollowUps) Create(ctx context.Context, in CreateFollowUpInput) (domain.
 }
 
 // userFollowUp makes f a follow-up with the user: a timer (--unless makes it a nudge) or a watch on a user event.
+// externalWatch makes f a watch on an outside item, such as a pull request.
+func (s *FollowUps) externalWatch(ctx context.Context, f *domain.OrchestratorFollowUp, in CreateFollowUpInput, now time.Time) error {
+	if in.WorkerID != "" || in.User || in.State != "" || in.Delay != 0 || in.Unless != "" || in.MaxAttempts > 1 {
+		return apierr.Invalid("INVALID_FOLLOW_UP", "An external watch takes only --external, --subject and --timeout", nil)
+	}
+	if s.connectors == nil {
+		return apierr.Invalid("INVALID_FOLLOW_UP", "External watches are not available", nil)
+	}
+	subject := strings.TrimSpace(in.Subject)
+	connector, _, _ := domain.SplitExternalSubject(subject)
+	if !s.connectors.ValidSubject(subject) {
+		return apierr.Invalid("INVALID_FOLLOW_UP", "--subject must name an item of a connector, like github:owner/repo#123; run ao subscribe connectors to see their subject formats", nil)
+	}
+	kinds, err := s.connectors.ParseKinds(ctx, connector, in.External)
+	if err != nil {
+		return apierr.Invalid("INVALID_FOLLOW_UP", err.Error(), nil)
+	}
+	match := domain.ExternalMatchAny
+	if kinds != nil {
+		match = strings.Join(kinds, ",")
+	}
+	f.Kind, f.FireMode, f.MatchSource, f.MatchKind, f.MatchSubject = domain.FollowUpEventWatch, domain.FollowUpOnEvent, domain.FollowUpMatchExternal, match, subject
+	if in.Timeout > 0 {
+		f.DueAt = now.Add(in.Timeout)
+	}
+	return nil
+}
+
 func userFollowUp(f *domain.OrchestratorFollowUp, in CreateFollowUpInput, now time.Time) error {
 	if in.WorkerID != "" {
 		return apierr.Invalid("INVALID_FOLLOW_UP", "A follow-up with the user has no worker", nil)

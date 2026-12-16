@@ -3441,6 +3441,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a project's orchestrator subscriptions (V2) */
+        get: operations["listProjectSubscriptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/tasks/prepare": {
         parameters: {
             query?: never;
@@ -6754,6 +6771,41 @@ export interface paths {
         get: operations["getSubagentResult"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the subscriptions of an orchestrator's project (V2) */
+        get: operations["listSubscriptions"];
+        put?: never;
+        /** Subscribe the orchestrator to a search query or one pull request in an outside tool (V2) */
+        post: operations["createSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/subscriptions/{subscriptionId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a subscription (V2) */
+        post: operations["cancelSubscription"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11118,6 +11170,8 @@ export interface components {
              * @description Fire this many seconds from now (timer).
              */
             delaySeconds?: number;
+            /** @description Makes an external watch: the change kinds to wait for, comma-separated, or any. */
+            external?: string;
             /** @description What to do when it fires; for a checkpoint or any watch, the condition the worker is asked to confirm. */
             instruction: string;
             /** @description With unless: how many nudges before the item moves to the digest. Default 1. */
@@ -11129,6 +11183,8 @@ export interface components {
              * @enum {string}
              */
             state?: "checkpoint" | "needs_input" | "stuck" | "done" | "any" | "silent" | "user_replied" | "question_answered" | "user_returned";
+            /** @description With external: the item to watch, such as github:owner/repo#412. */
+            subject?: string;
             /**
              * Format: int64
              * @description Watch only: wake the orchestrator if it has not fired this many seconds from now. Checkpoint and any watches default to 2 hours.
@@ -11156,6 +11212,60 @@ export interface components {
         };
         CreateReportResponse: {
             id: string;
+        };
+        CreateSubscriptionRequest: {
+            /** @description Change kinds to hear about, such as commits_pushed. Empty means all. */
+            changes?: string[];
+            /**
+             * Format: int64
+             * @description How often to poll; raised to the configured minimum.
+             */
+            intervalSeconds?: number;
+            /** @description One pull request, such as owner/repo#412. Give either query or pr. */
+            pr?: string;
+            /**
+             * @description Outside tool to subscribe to. Default github.
+             * @enum {string}
+             */
+            provider?: "github";
+            /** @description A search query, such as is:pr is:open review-requested:@me. Give either query or pr. */
+            query?: string;
+        };
+        CreateSubscriptionResponse: {
+            /** @description Change kinds it reports; empty means all. */
+            changes: string[];
+            /** Format: date-time */
+            closedAt?: null | string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @enum {string} */
+            createdBy: "orchestrator" | "user";
+            createdBySessionId?: string;
+            /** @enum {string} */
+            delivery: "poll" | "push";
+            /** @description True when the project already had a subscription to the same target; that one is returned. */
+            existing: boolean;
+            id: string;
+            /** @description Items currently in the subscription. */
+            itemCount: number;
+            items: components["schemas"]["SubscriptionItemResponse"][];
+            lastError?: string;
+            /** Format: date-time */
+            lastPolledAt?: null | string;
+            objectiveId?: string;
+            /**
+             * Format: int64
+             * @description Its own poll interval; absent means the configured minimum.
+             */
+            pollIntervalSeconds?: number;
+            /** @enum {string} */
+            provider: "github";
+            /** @enum {string} */
+            status: "active" | "paused" | "error" | "canceled";
+            /** @description The search query or the pull request reference. */
+            target: string;
+            /** @enum {string} */
+            targetKind: "query" | "pr";
         };
         DegradedProject: {
             id: string;
@@ -11316,6 +11426,17 @@ export interface components {
             enabled?: boolean;
             maxAge?: string;
             maxItems?: number;
+        };
+        DomainExternalConfig: {
+            catchUpOnStart?: null | boolean;
+            enabled?: null | boolean;
+            githubPoll?: null | boolean;
+            maxEventsPerHour?: number;
+            maxQueryResults?: number;
+            maxSubscriptions?: number;
+            minPollInterval?: string;
+            reviewPollInterval?: string;
+            wakeKinds?: string[];
         };
         DomainRetentionConfig: {
             reportsDays?: number;
@@ -11486,6 +11607,8 @@ export interface components {
             attempts: number;
             /** Format: date-time */
             closedAt?: null | string;
+            /** @description Why Orchestrator closed the watch on its own, such as subject merged. */
+            closedReason?: string;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -11494,16 +11617,27 @@ export interface components {
             event?: "user_replied" | "question_answered" | "user_returned";
             /** @enum {string} */
             fireMode: "on_event" | "at_time" | "unless_event_by";
+            /** @description External watch: the external event that fired it. */
+            firedEventId?: string;
             firedReportId?: string;
             id: string;
             instruction: string;
             /** @enum {string} */
             kind: "timer" | "event_watch" | "worker_reminder";
+            /** @description External watch: the change kinds it waits for, comma-separated, or any. */
+            kinds?: string;
+            /**
+             * @description What an event watch waits on.
+             * @enum {string}
+             */
+            matchSource?: "worker_report" | "external";
             maxAttempts: number;
             relatedRef?: string;
             state?: string;
             /** @enum {string} */
             status: "open" | "fired" | "canceled" | "timed_out" | "satisfied";
+            /** @description External watch: the item it is about, such as github:owner/repo#412. */
+            subject?: string;
             /** @enum {string} */
             targetKind: "worker" | "user";
             targetSessionId?: string;
@@ -11887,6 +12021,9 @@ export interface components {
         };
         ListShellTerminalsResponse: {
             shellTerminals: components["schemas"]["ShellTerminalResponse"][];
+        };
+        ListSubscriptionsResponse: {
+            subscriptions: components["schemas"]["SubscriptionResponse"][];
         };
         ListWorkspaceFilePathsResponse: {
             paths: string[];
@@ -12415,6 +12552,7 @@ export interface components {
             env?: {
                 [key: string]: string;
             };
+            external?: components["schemas"]["DomainExternalConfig"];
             identity?: components["schemas"]["OrchestratorIdentity"];
             orchestrator?: components["schemas"]["RoleOverride"];
             orchestratorRules?: string;
@@ -14391,6 +14529,49 @@ export interface components {
             runId: string;
             /** @description Review verdict: approved or changes_requested. */
             verdict: string;
+        };
+        SubscriptionItemResponse: {
+            /** @description Such as owner/repo#412. */
+            ref: string;
+            /** @enum {string} */
+            state?: "open" | "draft" | "merged" | "closed";
+            /** @description Such as github:owner/repo#412. */
+            subject: string;
+            title?: string;
+            url?: string;
+        };
+        SubscriptionResponse: {
+            /** @description Change kinds it reports; empty means all. */
+            changes: string[];
+            /** Format: date-time */
+            closedAt?: null | string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @enum {string} */
+            createdBy: "orchestrator" | "user";
+            createdBySessionId?: string;
+            /** @enum {string} */
+            delivery: "poll" | "push";
+            id: string;
+            /** @description Items currently in the subscription. */
+            itemCount: number;
+            lastError?: string;
+            /** Format: date-time */
+            lastPolledAt?: null | string;
+            objectiveId?: string;
+            /**
+             * Format: int64
+             * @description Its own poll interval; absent means the configured minimum.
+             */
+            pollIntervalSeconds?: number;
+            /** @enum {string} */
+            provider: "github";
+            /** @enum {string} */
+            status: "active" | "paused" | "error" | "canceled";
+            /** @description The search query or the pull request reference. */
+            target: string;
+            /** @enum {string} */
+            targetKind: "query" | "pr";
         };
         SwitchSessionAgentAccountRequest: {
             accountId: string;
@@ -27848,6 +28029,68 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listProjectSubscriptions: {
+        parameters: {
+            query?: {
+                /** @description Include canceled subscriptions. */
+                all?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListSubscriptionsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -41445,6 +41688,219 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listSubscriptions: {
+        parameters: {
+            query?: {
+                /** @description Include canceled subscriptions. */
+                all?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListSubscriptionsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    createSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSubscriptionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateSubscriptionResponse"];
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateSubscriptionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cancelSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+                /** @description Subscription identifier. */
+                subscriptionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

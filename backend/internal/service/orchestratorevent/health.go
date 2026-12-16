@@ -72,6 +72,22 @@ type HealthLoop struct {
 	hooks []TickHook
 	// digest delivers a project's waiting digest before a routine that is a brief runs.
 	digest func(ctx context.Context, projectID domain.ProjectID, why string) error
+	// external holds and releases external events for pauses; nil when subscriptions are not wired.
+	external HeldExternalStore
+	// objectives holds, per project, the objective its orchestrator was last told.
+	objectives map[domain.ProjectID]string
+}
+
+// HeldExternalStore is what the unpause wake reads and writes of external events.
+type HeldExternalStore interface {
+	ListHeldExternalEvents(ctx context.Context) ([]domain.ExternalEvent, error)
+	HoldPendingProjectExternalEvents(ctx context.Context, projectID domain.ProjectID) (int, error)
+	ReleaseHeldExternalEvents(ctx context.Context, projectID domain.ProjectID, reason string, at time.Time) (int, error)
+}
+
+// SetExternal makes the unpause wake carry the external events held while paused. Set it before Start.
+func (h *HealthLoop) SetExternal(store HeldExternalStore) {
+	h.external = store
 }
 
 // AddTickHook runs hook on every V2 pass. Set it before Start.
@@ -92,7 +108,7 @@ func NewHealthLoop(store HealthStore, handle func(context.Context, domain.Orches
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &HealthLoop{store: store, handle: handle, mode: mode, now: now, loc: time.Local, logger: logger, wasPaused: map[domain.ProjectID]bool{}, poke: make(chan struct{}, 1), told: map[domain.SessionID]time.Time{}}
+	return &HealthLoop{store: store, handle: handle, mode: mode, now: now, loc: time.Local, logger: logger, wasPaused: map[domain.ProjectID]bool{}, poke: make(chan struct{}, 1), told: map[domain.SessionID]time.Time{}, objectives: map[domain.ProjectID]string{}}
 }
 
 // SetLocation sets the time zone routine schedules are read in; the default is the machine's.
@@ -212,7 +228,7 @@ func (h *HealthLoop) Tick(ctx context.Context) error {
 	for id := range h.wasPaused {
 		keep[id] = true
 	}
-	errs := []error{silentErr, unpauseErr, h.sweepRideAlong(ctx, keep, now), h.fireDeliveredPausedWatches(ctx, t), h.exhaustUserFollowUps(ctx, t), h.fireTimers(ctx, t), h.checkWorkersIdle(ctx, t), h.pushStaleDone(ctx, t), h.runRoutines(ctx, t), h.checkRoutineWorkers(ctx, t)}
+	errs := []error{silentErr, unpauseErr, h.checkObjectives(ctx, t), h.sweepRideAlong(ctx, keep, now), h.fireDeliveredPausedWatches(ctx, t), h.exhaustUserFollowUps(ctx, t), h.fireTimers(ctx, t), h.checkWorkersIdle(ctx, t), h.pushStaleDone(ctx, t), h.runRoutines(ctx, t), h.checkRoutineWorkers(ctx, t)}
 	for _, hook := range h.hooks {
 		errs = append(errs, hook.HealthTick(ctx, projects, sessions, now))
 	}
