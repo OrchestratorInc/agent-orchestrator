@@ -4897,6 +4897,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/conversation/fresh-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a fresh provider session and deliver its first message */
+        post: operations["startFreshSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/conversation/inputs/{requestId}/resolve": {
         parameters: {
             query?: never;
@@ -8674,6 +8691,16 @@ export interface components {
             disableCommitTrailer?: boolean;
             disablePRFooter?: boolean;
         };
+        AutoReviewDecision: {
+            /** @description Machine-readable auto-review decision code. */
+            code: string;
+            /** @description RFC3339Nano timestamp of the latest auto-review decision. */
+            evaluatedAt: string;
+            /** @description True when the latest evaluation represents a policy evaluation, configuration, or trigger failure. */
+            isError: boolean;
+            /** @description Human-readable explanation of the latest auto-review decision. */
+            reason: string;
+        };
         AutoSpawnPause: {
             effort?: string;
             errorCode: string;
@@ -10555,7 +10582,7 @@ export interface components {
         ConversationBranchMaterializationResponse: {
             replayTruncated: boolean;
             /** @enum {string} */
-            strategy: "native" | "approximate_context";
+            strategy: "native" | "approximate_context" | "context_reset";
         };
         ConversationBranchPointResponse: {
             nextBranchId?: string;
@@ -10858,6 +10885,7 @@ export interface components {
             plan?: components["schemas"]["ConversationPlanResponse"];
             providerTurnId?: string;
             requestedAt: string;
+            resetContext?: boolean;
             retryOfTurnId?: string;
             rolledBack?: boolean;
             startedAt?: null | string;
@@ -11693,6 +11721,7 @@ export interface components {
         };
         ListReviewsResponse: {
             activeReviewers: components["schemas"]["DomainReviewerSurface"][];
+            autoReviewDecision?: components["schemas"]["AutoReviewDecision"];
             /** @enum {string} */
             reviewerActivityState?: "active" | "idle" | "waiting_input" | "blocked" | "exited";
             reviewerHandleId: string;
@@ -33236,6 +33265,78 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    startFreshSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderSwitchRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderSwitchResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

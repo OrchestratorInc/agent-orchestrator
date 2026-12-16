@@ -793,6 +793,9 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 			if ws.Branch != "" {
 				metadata.Branch = ws.Branch
 			}
+			if ws.BaseSHA != "" {
+				metadata.DiffBaseSHA, metadata.DiffBaseRef = ws.BaseSHA, ws.BaseRef
+			}
 			if freshIfMissing && started.ProviderConversationID != rec.Metadata.ProviderConversationID {
 				// The provider started fresh in place of a conversation it never
 				// persisted. Move the session and its untouched root together.

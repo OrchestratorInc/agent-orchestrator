@@ -1010,16 +1010,15 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	lifecycleMessenger.Bind(sessionLifecycleMessenger{sessMgr})
 	lcStack.LCM.SetCompletionTerminator(sessMgr)
 	lcStack.LCM.SetArchiveOnMergeEnabled(settingsSvc.ArchiveOnMergeEnabled)
-	settingsSvc.SetArchiveOnMergeObserver(func() {
-		go func() {
-			sessions, err := store.ListAllSessions(ctx)
-			if err != nil {
-				log.Warn("archive on merge: list sessions", "err", err)
-				return
-			}
-			lcStack.LCM.ArchiveMergedWorkers(ctx, sessions)
-		}()
-	})
+	archiveMergedWorkers := func() {
+		sessions, err := store.ListAllSessions(ctx)
+		if err != nil {
+			log.Warn("archive on merge: list sessions", "err", err)
+			return
+		}
+		lcStack.LCM.ArchiveMergedWorkers(ctx, sessions)
+	}
+	settingsSvc.SetArchiveOnMergeObserver(func() { go archiveMergedWorkers() })
 	// PR feedback goes to an agent per session: PRs checked within this window
 	// go together, and Chat feedback parks in the queue for the user's message.
 	lcStack.LCM.SetBatchWindow(2 * time.Second)
@@ -1615,6 +1614,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		DesktopWorkspaces:  sessionSvc,
 		PRs:                prActions,
 		Reviews:            reviewSvc,
+		AutoReview:         autoReview,
 		Notifications:      notifier,
 		Reports:            reportSvc,
 		FollowUps:          followUpSvc,
@@ -1944,6 +1944,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				} else if err := sessionSvc.DeleteExpired(ctx, settings.SessionRetentionDays); err != nil && ctx.Err() == nil {
 					log.Warn("delete expired sessions failed", "err", err)
 				}
+				archiveMergedWorkers()
 				select {
 				case <-ctx.Done():
 					return

@@ -112,6 +112,7 @@ var catalog = []Action{
 	onSession("chat.approval.resolve", LevelOperate, http.MethodPost, "/conversation/approvals/{requestId}/resolve"),
 	onSession("chat.input.resolve", LevelOperate, http.MethodPost, "/conversation/inputs/{requestId}/resolve"),
 	onSession("chat.message.send", LevelOperate, http.MethodPost, "/conversation/messages"),
+	onSession("chat.session.fresh", LevelOperate, http.MethodPost, "/conversation/fresh-session"),
 
 	everyProject("project.list", LevelRead, http.MethodGet, "/api/v1/projects"),
 	onProject("project.get", LevelRead, http.MethodGet, ""),
