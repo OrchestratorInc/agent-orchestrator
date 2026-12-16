@@ -111,25 +111,40 @@ describe("CloudPlanUsage", () => {
 		expect(mocks.openSettings).toHaveBeenCalledWith("billing");
 	});
 
-	it("warns in amber near the weekly limit, offers a filled Upgrade, and stays dismissed until the reset", async () => {
+	it("shows no banner near the weekly limit: the near-limit nudge above the page says it", () => {
 		mocks.summary = summary({ usage: usage({ weeklyUsedMinutes: 143 * 60 }) });
-		const user = userEvent.setup();
-		const view = renderUsage();
-		const banner = screen.getByRole("status");
-		expect(banner).toHaveTextContent(/^You've used 84% of this week's hours\. (At this pace you'll hit the limit around|Resets) /);
-		expect(within(banner).getByRole("button", { name: "Upgrade" }).className).toContain("bg-caution");
-		// One Upgrade at a time: the header's is hidden while the banner shows.
+		renderUsage();
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
+		expect(screen.queryByText(/of this week's hours/)).not.toBeInTheDocument();
+		// The header's Upgrade stays.
 		expect(screen.getAllByRole("button", { name: "Upgrade" })).toHaveLength(1);
-		await user.click(within(banner).getByRole("button", { name: "Dismiss" }));
-		expect(screen.queryByRole("status")).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Upgrade" }).className).not.toContain("bg-caution");
+	});
+
+	it("offers admins a reset in the header whenever resets are left, behind a confirmation", async () => {
+		mocks.summary = summary({ usage: usage() });
+		mocks.client.resetBillingUsage.mockResolvedValue(summary({ usage: usage({ weeklyUsedMinutes: 0, windowUsedMinutes: 0, manualResetsUsed: 1 }) }));
+		const user = userEvent.setup();
+		renderUsage();
+		await user.click(screen.getByRole("button", { name: "Reset now · 1 left" }));
+		expect(mocks.client.resetBillingUsage).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Reset" }));
+		await waitFor(() => expect(mocks.client.resetBillingUsage).toHaveBeenCalledWith("org-1"));
+	});
+
+	it("has no header reset for members, with no resets left, or with nothing to clear", () => {
+		mocks.canManage = false;
+		mocks.summary = summary({ usage: usage() });
+		const view = renderUsage();
+		expect(screen.queryByRole("button", { name: /^Reset now/ })).not.toBeInTheDocument();
 		view.unmount();
+		mocks.canManage = true;
+		mocks.summary = summary({ usage: usage({ manualResetsUsed: 1 }) });
+		const spent = renderUsage();
+		expect(screen.queryByRole("button", { name: /^Reset now/ })).not.toBeInTheDocument();
+		spent.unmount();
+		mocks.summary = summary({ usage: usage({ weeklyUsedMinutes: 0, windowUsedMinutes: 0 }) });
 		renderUsage();
-		expect(screen.queryByRole("status")).not.toBeInTheDocument();
-		// A new week brings it back.
-		mocks.summary = summary({ usage: usage({ weeklyUsedMinutes: 143 * 60, weeklyResetsAt: "2099-01-12T21:57:00Z" }) });
-		renderUsage();
-		expect(screen.getByRole("status")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /^Reset now/ })).not.toBeInTheDocument();
 	});
 
 	it("says sessions are paused at the weekly limit, offers a reset to admins, and greys the slots", async () => {
@@ -139,6 +154,8 @@ describe("CloudPlanUsage", () => {
 		renderUsage();
 		const banner = screen.getByRole("alert");
 		expect(within(banner).getByText(/^Weekly limit reached\. Your sessions are paused until .+\.$/)).toBeInTheDocument();
+		// One reset at a time: the banner's, not the header's too.
+		expect(screen.getAllByRole("button", { name: /^Reset now/ })).toHaveLength(1);
 		expect(within(banner).queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
 		expect(screen.getByText("19 paused · resume after reset")).toBeInTheDocument();
 		await user.click(within(banner).getByRole("button", { name: "Reset now · 1 left" }));

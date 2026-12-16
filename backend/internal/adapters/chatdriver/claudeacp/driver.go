@@ -27,6 +27,7 @@ import (
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
@@ -102,7 +103,7 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 		OnAuthRejected:        claudeAuthRejected(onAuthRejected),
 		PromptResponseFailure: claudePromptResponseFailure,
 		CanHibernate:          claudeCanHibernate,
-		BackgroundTasks:       claudeBackgroundTasks,
+		WatchBackgroundTasks:  claudeBackgroundTasks,
 		AsyncTasks:            true,
 		StopBackgroundTask:    claudeStopBackgroundTask,
 		BackgroundTaskOutput:  claudeBackgroundTaskOutput,
@@ -157,13 +158,18 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 			}
 			authDuration := time.Since(authStarted)
 			var models []ports.AgentModelInfo
+			configuredOnly := false
 			modelsStarted := time.Now()
 			if _, preserve := claudeACPModelConfig(cfg.Env); !preserve {
 				var modelErr error
 				modelCtx, cancel := context.WithTimeout(ctx, agentcreds.DefaultTimeout)
 				models, modelErr = claudecode.ProviderModels(modelCtx, claudeBinary, cfg.WorkspacePath, cfg.Env)
 				cancel()
-				if modelErr != nil && log != nil {
+				if errors.Is(modelErr, ports.ErrAgentModelDiscoveryNoListing) {
+					models = claudeConfiguredModels(ctx, cfg.WorkspacePath, cfg.Env)
+					configuredOnly = len(models) > 0
+				}
+				if modelErr != nil && len(models) == 0 && log != nil {
 					log.Debug("Claude provider model discovery unavailable; using ACP defaults", "error", modelErr)
 				}
 			}
@@ -172,11 +178,26 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 					"authDuration", authDuration, "modelsDuration", time.Since(modelsStarted))
 			}
 			aliases.record(cfg.SessionID, models)
-			env := claudeACPLaunchEnv(cfg.Env, claudeBinary, cfg.Model, models)
+			selected := cfg.Model
+			if selected == "" && configuredOnly && models[0].IsDefault {
+				// The configured model of a gateway that lists none is the
+				// model the session runs; name it as such so Claude Code can
+				// select an ID outside its own catalog.
+				selected = models[0].ID
+			}
+			env := claudeACPLaunchEnv(cfg.Env, claudeBinary, selected, models)
+			share := runtimeLaunch.sharedEntry != "" && cfg.SessionID != "" && cfg.DataDir != "" && cfg.SkillSessionID == cfg.SessionID &&
+				!cfg.DisableTools && !cfg.ReadOnly &&
+				env["AO_REVIEW_SESSION_ID"] == "" && env["AO_SIDE_CONVERSATION_ID"] == "" &&
+				env["CLAUDE_AGENT_LOGS"] == "" && os.Getenv("CLAUDE_AGENT_LOGS") == ""
+			if share {
+				runtimeLaunch.args = []string{runtimeLaunch.sharedEntry}
+			}
 			return acpdriver.Launch{
-				Command: runtimeLaunch.command,
-				Args:    runtimeLaunch.args,
-				Env:     env,
+				ShareClaude: share,
+				Command:     runtimeLaunch.command,
+				Args:        runtimeLaunch.args,
+				Env:         env,
 			}, nil
 		},
 		OptionalDirectories: func(cfg acpdriver.LaunchConfig) []string {
@@ -374,6 +395,30 @@ func claudeNestedMap(meta map[string]any, key string) map[string]any {
 	return value
 }
 
+// claudeConfiguredModels is the model list of a Claude provider that serves
+// requests but lists no models, such as a gateway without a models endpoint:
+// the model configured for it (a custom endpoint's default, or
+// ANTHROPIC_MODEL in Claude settings), marked as the default, then the model
+// IDs the user added to the endpoint. Offering Claude Code's own aliases there
+// would let a session pick a model the gateway does not serve, so a native
+// alias is left out; with no other model the list is nil and Claude Code
+// keeps its own picker.
+func claudeConfiguredModels(ctx context.Context, workingDir string, env map[string]string) []ports.AgentModelInfo {
+	configured := strings.TrimSpace(agentcreds.ResolveClaudeSettings(ctx, workingDir, env, agentcreds.ResolveOptions{}).Model)
+	ids := append([]string{configured}, strings.Split(env[harnessendpoint.ClaudeModelListEnv], ",")...)
+	var models []ports.AgentModelInfo
+	seen := map[string]bool{}
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] || isClaudeNativeModelAlias(id) {
+			continue
+		}
+		seen[id] = true
+		models = append(models, ports.AgentModelInfo{ID: id, Label: id, IsDefault: id == configured})
+	}
+	return models
+}
+
 // claudeACPLaunchEnv gives claude-agent-acp the same provider model IDs AO
 // exposes in its pre-launch picker. The adapter turns availableModels into its
 // authoritative ACP model choices, so a raw first-party ID selected in AO is
@@ -549,6 +594,8 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	if cfg.DisableTools {
 		env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
 		env["DISABLE_PROMPT_CACHING"] = "1"
+		// With a title set, Claude Code skips its own model call to name the session.
+		options["title"] = "Background task"
 		options["tools"] = []string{}
 		options["strictMcpConfig"] = true
 		options["disallowedTools"] = []string{"mcp__*"}
@@ -557,6 +604,12 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		// --disallowedTools; deny rules hold in every permission mode.
 		options["allowedTools"] = claudecode.ReviewerAllowedTools
 		options["disallowedTools"] = claudecode.ReviewerDisallowedTools
+	} else {
+		// Starting a subagent asks no more than Claude's own Agent tool does.
+		options["allowedTools"] = []string{"mcp__ao__subagent_start"}
+		if chrome := claudecode.ClaudeInChromeArgs(cfg.Env, cfg.WorkspacePath); chrome != nil {
+			options["extraArgs"] = chrome
+		}
 	}
 	if len(env) > 0 {
 		options["env"] = env
@@ -616,8 +669,9 @@ func claudeSessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOp
 }
 
 type runtimeLaunch struct {
-	command string
-	args    []string
+	sharedEntry string
+	command     string
+	args        []string
 }
 
 // resolveRuntime finds AO's packaged ACP runtime. Explicit command and path
@@ -662,7 +716,12 @@ func resolveRuntime(ctx context.Context) (runtimeLaunch, error) {
 	if err != nil {
 		return runtimeLaunch{}, err
 	}
-	return runtimeLaunch{command: node, args: []string{entry}}, nil
+	launch := runtimeLaunch{command: node, args: []string{entry}}
+	shared := filepath.Join(runtimeDir, "claude-host.mjs")
+	if info, err := os.Stat(shared); err == nil && info.Mode().IsRegular() {
+		launch.sharedEntry = shared
+	}
+	return launch, nil
 }
 
 func runtimeDirectoryBesideExecutable() string {

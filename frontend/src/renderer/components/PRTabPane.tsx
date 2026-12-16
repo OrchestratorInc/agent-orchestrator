@@ -1,10 +1,12 @@
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { CheckStateGlyph, type PRCheckState } from "@aoagents/product-ui";
 import { ArrowRight, ArrowUpRight, Circle, CircleAlert, FileDiff, FileText, MessageSquare, type AppIcon } from "./app-icons";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { usePRDetailsLoad } from "../hooks/usePRDetailsLoad";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
+import { prefetchPRReview } from "../hooks/usePRReview";
 import { usePRStack } from "../hooks/usePRStack";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { formatTimeCompact } from "../lib/format-time";
@@ -12,8 +14,10 @@ import { prBrowserUrl, prCanMerge, prChecksUrl, prCommitCount, prDetailsStatus, 
 import { stackBlocker, stackLayersToLand } from "../lib/pr-stack";
 import { notePRTabSection, type PRTabSection } from "../lib/pr-tabs";
 import { sessionUiKey } from "../lib/hosts";
+import { useDiffViewOptions } from "../lib/diff-view-options";
+import { usePRViewEnabled } from "../lib/pr-view";
 import { cn } from "../lib/utils";
-import type { WorkspaceSession } from "../types/workspace";
+import { sessionWorkspaceReady, type WorkspaceSession } from "../types/workspace";
 import { GitHubIcon } from "./GitHubIcon";
 import { blockReasonLabel, PRActionButton, PRStateMenu, stackBlockReasonLabel } from "./PRActions";
 import { AppLink } from "./AppLink";
@@ -302,6 +306,30 @@ function PRAuthor({ pr }: { pr: SessionPRSummary }) {
 }
 
 /**
+ * Reads the PR's Files tab while the PR is on screen, so picking the tab shows
+ * its diff at once instead of starting the reads then. The reads are the tab's
+ * own, under its keys and with its whitespace option; a moved head reads anew.
+ */
+function usePrefetchPRFiles({ enabled, hostId, pr, sessionId }: { enabled: boolean; hostId?: string; pr: SessionPRSummary | undefined; sessionId: string }) {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const prView = usePRViewEnabled();
+	const viewOptions = useDiffViewOptions();
+	const ignoreWhitespace = prView && viewOptions.ignoreWhitespace;
+	const errorMessage = t("files.error.loadWorkspace");
+	const headSha = pr?.headSha;
+	const number = pr?.number;
+	const sourceBranch = pr?.sourceBranch;
+	const url = pr?.url;
+	useEffect(() => {
+		if (!enabled || number === undefined || !url) return;
+		void prefetchPRReview(queryClient, { errorMessage, hostId, ignoreWhitespace, pr: { headSha: headSha ?? "", number, sourceBranch: sourceBranch ?? "", url }, sessionId }).catch(() => {});
+	}, [enabled, errorMessage, headSha, hostId, ignoreWhitespace, number, queryClient, sessionId, sourceBranch, url]);
+}
+
+const consumedFocusRequests = new WeakSet<{ section: PRTabSection; key: number }>();
+
+/**
  * A PR in its own tab, beside the chat: its state (changed from the pill), title
  * and who opened it on top, then its description, its conversation and its
  * changed files as tabs, the things the sidebar's card only previews, with its
@@ -340,20 +368,39 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const requestKey = request?.key;
 	const requestSection = request?.section;
+	const focusOpenRef = useRef<{ from: Element | null } | null>(null);
 	const lastHandledRequestKeyRef = useRef<typeof requestKey>(undefined);
 	useEffect(() => {
-		if (requestKey === undefined || !requestSection) return;
+		if (!request || !requestSection) return;
 		if (lastHandledRequestKeyRef.current === requestKey) return;
 		lastHandledRequestKeyRef.current = requestKey;
 		setSection(requestSection);
 		if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
-	}, [requestKey, requestSection]);
+		if (!sidebar && !consumedFocusRequests.has(request)) {
+			consumedFocusRequests.add(request);
+			focusOpenRef.current = { from: document.activeElement };
+		}
+	}, [request, requestKey, requestSection, sidebar]);
+	const ready = Boolean(pr);
+	useEffect(() => {
+		if (!focusOpenRef.current || !active || !ready) return;
+		const frame = requestAnimationFrame(() => {
+			const open = focusOpenRef.current;
+			const scroller = scrollerRef.current;
+			if (!open || !scroller) return;
+			focusOpenRef.current = null;
+			const current = document.activeElement;
+			const movedOn = current !== null && current !== document.body && current !== open.from && !current.closest("[inert]");
+			if (movedOn || scroller.contains(current)) return;
+			scroller.focus({ preventScroll: true });
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [active, ready, requestKey]);
 	// The part on screen is what a tab dragged to the other side opens on.
 	const uiKey = sessionUiKey(session.id, hostId);
 	useEffect(() => {
 		notePRTabSection(uiKey, variant, url, section);
 	}, [section, uiKey, url, variant]);
-	const ready = Boolean(pr);
 	// A Cloud session's files are read elsewhere, so its PR has no Files tab.
 	const hasFiles = !session.cloud;
 	const shownSection: PRTabSection = !hasFiles && section === "files" ? "summary" : section;
@@ -362,6 +409,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	useEffect(() => {
 		if (filesShown) setFilesOpened(true);
 	}, [filesShown]);
+	usePrefetchPRFiles({ enabled: active && hasFiles && sessionWorkspaceReady(session), hostId, pr, sessionId: session.id });
 	// The tabs stick over the body as it scrolls. In a translucent window the
 	// pane's background is clear, so the body would show through them: it is
 	// clipped at the tabs' lower edge instead, which holds in every theme.
@@ -430,7 +478,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 
 	return (
 		<section aria-label={t("pr.tab.label", { number: pr.number })} className="@container h-full min-h-0 bg-background" data-telemetry-surface="pr_tab" data-testid="pr-tab-pane">
-			<div className="h-full overflow-y-auto" ref={scrollerRef}>
+			<div className={cn("h-full overflow-y-auto", !sidebar && "pr-tab-scroll")} data-testid="pr-tab-scroll" ref={scrollerRef} tabIndex={-1}>
 				<Tabs className={cn("relative mx-auto w-full max-w-[1080px] min-w-0", sidebar ? "px-4" : "px-6", filesShown ? null : sidebar ? "@3xl:pr-[calc(1rem+252px)]" : "@3xl:pr-[calc(1.5rem+252px)]")} onValueChange={show} value={shownSection}>
 					<header className={cn("flex min-w-0 flex-col gap-2.5 pb-3", sidebar ? "pt-4" : "pt-6")}>
 						<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">

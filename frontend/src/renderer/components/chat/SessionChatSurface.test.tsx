@@ -68,6 +68,7 @@ const {
 		acknowledgeAcceptedTurn: vi.fn(),
 		echoBeforeSend: vi.fn(),
 		dropEcho: vi.fn(),
+		rollback: vi.fn(),
 	},
 	conversationState: {
 		models: [] as ChatModel[],
@@ -110,6 +111,8 @@ const sideMocks = vi.hoisted(() => ({
 	stageAttachments: undefined as unknown,
 	settingsReady: undefined as boolean | undefined,
 	connectorRestart: undefined as ConnectorRestart | undefined,
+	connectorsMenu: undefined as ReactNode,
+	rollback: undefined as unknown,
 	workspaceSend: undefined as
 		| undefined
 		| ((text: string, attachments: undefined, clientMessageId: string) => Promise<unknown>),
@@ -205,14 +208,18 @@ vi.mock("./ChatWorkspace", async () => {
 			onStageAttachments,
 			settingsReady,
 			connectorDock,
+			connectorsMenu,
 			composerNotice,
 			importBlock,
 			findRequest,
 			onFindRequestHandled,
 			welcomeHeading,
+			onRollback,
 		}: {
+			connectorsMenu?: ReactNode;
 			connectorDock?: ReactElement<{ restart?: ConnectorRestart }>;
 			welcomeHeading?: string;
+			onRollback?: unknown;
 			importBlock?: string;
 			onSend: typeof sideMocks.workspaceSend;
 			onStageAttachments?: unknown;
@@ -244,9 +251,11 @@ vi.mock("./ChatWorkspace", async () => {
 			sideMocks.stageAttachments = onStageAttachments;
 			sideMocks.settingsReady = settingsReady;
 			sideMocks.connectorRestart = connectorDock?.props.restart;
+			sideMocks.connectorsMenu = connectorsMenu;
 			sideMocks.attach = onAddToSideChat;
 			sideMocks.agentSwitch = agentSwitch;
 			sideMocks.retryControl = retryControl;
+			sideMocks.rollback = onRollback;
 			const [mountedSessionId] = useState(snapshot.sessionId);
 			return (
 				<div>
@@ -424,13 +433,30 @@ describe("SessionChatSurface recovery", () => {
 	});
 });
 
+describe("SessionChatSurface rollback", () => {
+	// The undo control is drawn only when ChatWorkspace gets a callback, so an
+	// agent that cannot discard history must not get one.
+	it("offers no undo for an agent that cannot discard history", () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "agy", capabilities: ["streaming"] };
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.rollback).toBeUndefined();
+	});
+
+	it("offers the undo when the agent advertises rollback", () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), capabilities: ["rollback"] };
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.rollback).toBe(conversationCommandState.rollback);
+	});
+});
+
 describe("SessionChatSurface connector restart", () => {
 	beforeEach(() => useUiStore.setState({ developerMode: true }));
 
-	it("shows no connector menu or card while Developer mode is off", () => {
+	it("keeps the connector request dock available but hides the menu with Developer mode off", () => {
 		useUiStore.setState({ developerMode: false });
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
-		expect(sideMocks.connectorRestart).toBeUndefined();
+		expect(sideMocks.connectorRestart).toBeDefined();
+		expect(sideMocks.connectorsMenu).toBeUndefined();
 	});
 
 	it("restarts the agent, tells it the connector is ready, and drops the notice once the agent has the connector", async () => {
