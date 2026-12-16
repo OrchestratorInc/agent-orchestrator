@@ -18,6 +18,15 @@ describe("uploadCloudPersonalSkill", () => {
 		expect(init.path).toBe(`/api/cloud/v1/me/skills/deploy?source=laptop&device=${"a".repeat(32)}`);
 		expect(init.headers).toEqual({ "Content-Type": "application/gzip", "X-AO-Skill-SHA256": "f".repeat(64) });
 		expect(init.body).toBe(bundle);
+		expect(init).not.toHaveProperty("account");
+	});
+
+	it("adds a skill added in Cloud for the account that started it", async () => {
+		requestBinary.mockResolvedValue({ status: 200, headers: {}, body: encode({ folder: "deploy" }) });
+		await uploadCloudPersonalSkill("https://cp.example", "deploy", { source: "cloud" }, new Uint8Array([1]), "f".repeat(64), undefined, "user-1");
+		const init = requestBinary.mock.calls[0]?.[0];
+		expect(init.path).toBe("/api/cloud/v1/me/skills/deploy?source=cloud");
+		expect(init.account).toBe("user-1");
 	});
 
 	it("throws the control plane's refusal with its code", async () => {

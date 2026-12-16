@@ -648,9 +648,20 @@ export async function getCloudSessionCached(
 export async function getCloudAccessToken(
   dataDir: string,
 ): Promise<string | null> {
+  return (await getCloudCredential(dataDir))?.token ?? null;
+}
+
+/**
+ * The bearer token with the id of the account it belongs to, read from the
+ * same stored session, so a caller can refuse to send work started for one
+ * account with another account's token. Main-process only, as the token is.
+ */
+export async function getCloudCredential(
+  dataDir: string,
+): Promise<{ token: string; userId: string } | null> {
   const store = await readAuthStore(dataDir);
   // The local opaque token is returned verbatim (no JWT refresh path).
-  if (isLocalSession(store.session)) return store.session.accessToken;
+  if (isLocalSession(store.session)) return { token: store.session.accessToken, userId: store.session.user.id };
   const account = await getCloudSession(dataDir);
   if (account === null) {
     // The auth store may also have been cleared by another dev-app process.
@@ -662,7 +673,7 @@ export async function getCloudAccessToken(
     return null;
   }
   const refreshed = await readAuthStore(dataDir);
-  return refreshed.session?.accessToken ?? null;
+  return refreshed.session ? { token: refreshed.session.accessToken, userId: refreshed.session.user.id } : null;
 }
 
 async function refreshCloudSession(

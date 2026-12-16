@@ -14,11 +14,12 @@
 
 import { ipcMain } from "electron";
 import { randomUUID } from "node:crypto";
-import { getCloudAccessToken } from "./cloud-auth";
+import { getCloudAccessToken, getCloudCredential } from "./cloud-auth";
 import { ExpectedIpcError } from "./main-error-capture";
 import { isUnreachableFetchError } from "./network-unreachable";
 import { sameControlPlaneUrl, type ControlPlaneUrlResolver } from "./cloud-control-plane-url";
 import {
+	CLOUD_CP_BINARY_ACCOUNT_CHANGED,
 	CLOUD_CP_BINARY_TIMEOUT,
 	CLOUD_CP_BINARY_TOO_LARGE,
 	DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS,
@@ -90,6 +91,12 @@ export interface CloudCpProxyBinaryRequestInit {
 	requestId?: string;
 	/** How long the request may take, at most MAX_CLOUD_CP_BINARY_TIMEOUT_MS. */
 	timeoutMs?: number;
+	/**
+	 * The id of the account the work was started for. When set, the request is
+	 * sent only with that account's token: a sign-in to another account since
+	 * then answers 409 CLOUD_CP_BINARY_ACCOUNT_CHANGED, unsent.
+	 */
+	account?: string;
 }
 
 export interface CloudCpProxyBinaryResponse {
@@ -182,16 +189,18 @@ function validateInit(init: unknown): CloudCpProxyRequestInit {
 const REQUEST_ID = /^[\w-]{1,64}$/;
 
 function validateBinaryInit(init: unknown): CloudCpProxyBinaryRequestInit {
-	const { body, requestId, timeoutMs } = (typeof init === "object" && init !== null ? init : {}) as Record<string, unknown>;
+	const { body, requestId, timeoutMs, account } = (typeof init === "object" && init !== null ? init : {}) as Record<string, unknown>;
 	if (body !== undefined && !(body instanceof Uint8Array)) throw invalid("body must be bytes when present.");
 	if (requestId !== undefined && (typeof requestId !== "string" || !REQUEST_ID.test(requestId))) throw invalid("requestId must be a short token.");
 	if (timeoutMs !== undefined && (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0)) {
 		throw invalid("timeoutMs must be a positive number.");
 	}
+	if (account !== undefined && (typeof account !== "string" || account === "" || account.length > 256)) throw invalid("account must be an account id.");
 	return {
 		...(validateRequestTarget(init) as CloudCpProxyBinaryRequestInit),
 		requestId: requestId as string | undefined,
 		timeoutMs: timeoutMs as number | undefined,
+		account: account as string | undefined,
 	};
 }
 
@@ -501,10 +510,18 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			return binaryError(413, CLOUD_CP_BINARY_TOO_LARGE,
 				`The file is larger than ${MAX_CLOUD_CP_BINARY_BYTES / MiB} MiB, the most the app sends to Orchestrator Cloud at once.`);
 		}
-		const token = await getCloudAccessToken(getDataDir());
+		// Work started for one account is never sent with another's token: the
+		// token and the account it belongs to are read together.
+		const credential = valid.account === undefined
+			? { token: await getCloudAccessToken(getDataDir()), userId: undefined }
+			: await getCloudCredential(getDataDir());
+		const token = credential?.token ?? null;
 		if (token === null || token === "") {
 			const unauthorized = unauthorizedResponse();
 			return { ...unauthorized, body: new TextEncoder().encode(unauthorized.body) };
+		}
+		if (valid.account !== undefined && credential?.userId !== valid.account) {
+			return binaryError(409, CLOUD_CP_BINARY_ACCOUNT_CHANGED, "You signed in to another Orchestrator Cloud account since this started, so it was not sent.");
 		}
 		const timeoutMs = Math.min(valid.timeoutMs ?? DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS, MAX_CLOUD_CP_BINARY_TIMEOUT_MS);
 		const cancelled = new AbortController();

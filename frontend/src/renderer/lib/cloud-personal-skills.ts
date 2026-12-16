@@ -35,6 +35,7 @@ export async function uploadCloudPersonalSkill(
 	bundle: Uint8Array,
 	sha256: string,
 	signal?: AbortSignal,
+	account?: string,
 ): Promise<void> {
 	const query = new URLSearchParams(origin.source === "laptop" ? { source: "laptop", device: origin.device } : { source: "cloud" });
 	const response = await binaryRequest({
@@ -43,6 +44,8 @@ export async function uploadCloudPersonalSkill(
 		method: "PUT",
 		headers: { "Content-Type": "application/gzip", "X-AO-Skill-SHA256": sha256 },
 		body: bundle,
+		// Main sends it only with this account's token.
+		...(account ? { account } : {}),
 	}, { signal, timeoutMs: uploadTimeoutMs(bundle.byteLength) });
 	if (response.status !== 200) throw refusal(response.body, response.status);
 }
