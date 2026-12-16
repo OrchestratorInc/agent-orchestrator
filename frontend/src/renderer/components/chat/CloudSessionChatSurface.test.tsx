@@ -1808,6 +1808,10 @@ describe("CloudSessionChatSurface", () => {
 			{ sessionId: session.id, sequence: 1, type: "session.model_unavailable", payload: { model: "gpt-6.1-sol" }, createdAt: "2026-10-01T00:00:00Z" },
 		]).items[0];
 		expect(fallback).toMatchObject({ summary: "gpt-6.1-sol isn't available to your Codex account in the cloud, so this session uses the default model." });
+		const plan = toSnapshot({ ...session, provider: "agy" }, [
+			{ sessionId: session.id, sequence: 1, type: "session.model_unavailable", payload: { model: "Gemini 4 Neon", harness: "agy", usedModel: "Gemini 4 Hydrogen", reason: "plan" }, createdAt: "2026-10-01T00:00:00Z" },
+		]).items[0];
+		expect(plan).toMatchObject({ summary: "Gemini 4 Neon isn't on your Google plan. Running Gemini 4 Hydrogen instead." });
 	});
 
 	it("shows a project setup outcome as a system row outside any turn", () => {
@@ -2088,6 +2092,24 @@ describe("CloudSessionChatSurface", () => {
 		);
 		await waitFor(() => expect(cloudMocks.listChatModels).toHaveBeenCalledWith("org-1", session.id, expect.any(Object)));
 		await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-agent-models", cloudSetup.baseUrl, "user-1", "org-1", "agy"] }));
+	});
+
+	it("shows the models an AGY plan lacks, and names the default once the account lacks the picked one", async () => {
+		const hydrogen = { id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true };
+		const neon = { id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", default: false, description: "Needs Google AI Pro or Ultra" };
+		cloudMocks.listChatModels.mockResolvedValue({ accountListed: true, model: neon.id, models: [hydrogen] });
+		cloudMocks.listUserAgentModels.mockResolvedValue({ source: "worker", models: [hydrogen], unavailableModels: [neon] });
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<CloudSessionChatSurface session={{ ...session, provider: "agy", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		await waitFor(() => expect(props().models).toEqual([
+			expect.objectContaining({ id: hydrogen.id, default: true }),
+			{ id: neon.id, displayName: neon.displayName, default: false, unavailableReason: "Needs Google AI Pro or Ultra" },
+		]));
+		expect(props().snapshot.settings.model).toBeUndefined();
 	});
 
 	it("keeps a saved AGY account model on a release fallback only when the account catalog lists it", async () => {
@@ -3069,7 +3091,7 @@ describe("CloudSessionChatSurface", () => {
 
 		await cloudMocks.chatProps.mock.lastCall?.[0].onSend("hello", [], "message-1");
 		expect(restoreSession).toHaveBeenCalledTimes(2);
-		expect(restoreSession).toHaveBeenLastCalledWith(session.id);
+		expect(restoreSession).toHaveBeenLastCalledWith(session.id, undefined, "org-1");
 		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledOnce();
 		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledWith("org-1", session.id, expect.objectContaining({ text: "hello" }), { idempotencyKey: "message-1" });
 		expect(restoreSession.mock.invocationCallOrder[1]).toBeLessThan(cloudMocks.sendSessionMessage.mock.invocationCallOrder[0]!);
