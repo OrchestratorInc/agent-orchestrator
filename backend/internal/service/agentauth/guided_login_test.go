@@ -1092,12 +1092,26 @@ func TestHasLoginCommandAsksEachAgyBuildOnce(t *testing.T) {
 		t.Fatalf("help ran %d times after an update, want 2", len(ran()))
 	}
 
+	// A help process that never starts is asked again, not cached.
+	calls := 0
+	svc.commandContext = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+		calls++
+		return process.CommandContext(ctx, filepath.Join(t.TempDir(), "missing"))
+	}
+	if err := os.WriteFile(binary, []byte("v3, a build whose help cannot start"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if svc.hasLoginCommand(t.Context(), plan) || svc.hasLoginCommand(t.Context(), plan) || calls != 2 {
+		t.Fatalf("help that cannot start ran %d times, want 2 uncached failures", calls)
+	}
+	ran = agyHelpAnswers(svc, "agy-login-help")
+
 	if err := os.Remove(binary); err != nil {
 		t.Fatal(err)
 	}
 	svc.hasLoginCommand(t.Context(), plan)
 	svc.hasLoginCommand(t.Context(), plan)
-	if got := len(ran()); got != 4 {
-		t.Fatalf("help ran %d times for a binary that cannot be read, want 4", got)
+	if got := len(ran()); got != 2 {
+		t.Fatalf("help ran %d times for a binary that cannot be read, want 2", got)
 	}
 }

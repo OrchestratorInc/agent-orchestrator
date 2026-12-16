@@ -305,3 +305,32 @@ func TestAgyLaunchAndSignInNameTheFolder(t *testing.T) {
 		t.Fatal("agy's computer login is listed without agy installed")
 	}
 }
+
+// TestAgyShareSignInWithACPReturnsALinkItCannotMake: a sign-in the ACP server
+// cannot be linked to is an error, so Prepare does not report the folder
+// ready; a sign-in file the terminal has not written is skipped.
+func TestAgyShareSignInWithACPReturnsALinkItCannotMake(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder this user cannot write to")
+	}
+	home := t.TempDir()
+	if err := shareSignInWithACP(home); err != nil {
+		t.Fatalf("a folder with no sign-in = %v, want nothing to link", err)
+	}
+	write(t, filepath.Join(home, "antigravity-cli", "antigravity-oauth-token-unified"), "x")
+	acp := filepath.Join(home, "antigravity-acp")
+	if err := os.MkdirAll(acp, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(acp, 0o700) })
+	if err := shareSignInWithACP(home); err == nil {
+		t.Fatal("a link into a read-only ACP folder succeeded")
+	}
+	if err := os.Chmod(acp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := shareSignInWithACP(home); err != nil {
+		t.Fatalf("retry after the folder was fixed = %v", err)
+	}
+	linksTo(t, filepath.Join(acp, "antigravity-oauth-token-unified"), filepath.Join(home, "antigravity-cli", "antigravity-oauth-token-unified"))
+}

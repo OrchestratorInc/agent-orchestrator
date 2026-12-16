@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -937,7 +938,7 @@ func (s *Service) hasLoginCommand(ctx context.Context, plan Plan) bool {
 	}
 	cmd.Stdin = nil
 	// Help may exit non-zero; only its text matters.
-	out, _ := cmd.CombinedOutput()
+	out, runErr := cmd.CombinedOutput()
 	help := string(out)
 	has := true
 	for _, flag := range plan.loginCommand[1:] {
@@ -946,8 +947,10 @@ func (s *Service) hasLoginCommand(ctx context.Context, plan Plan) bool {
 			break
 		}
 	}
-	// A probe cut short says nothing about the CLI, so it is asked again.
-	if cacheable && probeCtx.Err() == nil {
+	// A probe cut short, or one whose process never ran, says nothing about
+	// the CLI, so it is asked again. A help that exits non-zero still answers.
+	var exitErr *exec.ExitError
+	if cacheable && probeCtx.Err() == nil && (runErr == nil || errors.As(runErr, &exitErr)) {
 		s.loginCommandsMu.Lock()
 		if s.loginCommands == nil {
 			s.loginCommands = map[loginCommandKey]bool{}

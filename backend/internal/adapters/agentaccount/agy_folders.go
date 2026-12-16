@@ -221,7 +221,7 @@ func (a *Agy) prepare(home string) error {
 		}))
 		carryOnboarding(device, account)
 	}
-	shareSignInWithACP(home)
+	errs = append(errs, shareSignInWithACP(home))
 	return errors.Join(errs...)
 }
 
@@ -274,7 +274,10 @@ func carryOnboarding(device, account string) {
 // shareSignInWithACP links the ACP server's sign-in files to the terminal
 // CLI's within the account, so a Chat session on the account finds the
 // sign-in made in its terminal whichever storage folder agy reads it from.
-func shareSignInWithACP(home string) {
+// A file the terminal has not written is skipped; a link that cannot be made
+// is returned, so the folder is not reported ready without it.
+func shareSignInWithACP(home string) error {
+	var errs []error
 	for _, name := range agySignInFiles {
 		cli := filepath.Join(home, agy.CLIStorageDir, name)
 		acp := filepath.Join(home, agy.ACPStorageDir, name)
@@ -282,9 +285,12 @@ func shareSignInWithACP(home string) {
 			continue
 		}
 		if _, err := os.Lstat(acp); errors.Is(err, fs.ErrNotExist) {
-			_ = os.Symlink(cli, acp)
+			if err := os.Symlink(cli, acp); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	}
+	return errors.Join(errs...)
 }
 
 // readAgyUnifiedSignIn reads agy 1.5.30's sign-in file. Its format is not
