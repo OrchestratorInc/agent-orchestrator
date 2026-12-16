@@ -2176,8 +2176,14 @@ func (c *Controller) SetSettings(ctx context.Context, settings domain.Conversati
 		return errors.Errorf("record conversation settings: %w", err)
 	}
 	c.mu.Lock()
+	previous := c.settings
 	c.settings = settings
 	c.mu.Unlock()
+	if settings.ApprovalMode != "" && settings.ApprovalMode != previous.ApprovalMode {
+		if setter, ok := c.conv.(ports.ChatPermissionModeSetter); ok {
+			setter.SetPermissionMode(ports.NormalizePermissionMode(settings.ApprovalMode))
+		}
+	}
 	return nil
 }
 

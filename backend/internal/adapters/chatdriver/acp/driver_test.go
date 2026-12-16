@@ -2937,6 +2937,43 @@ func TestACPDriverUsesProviderPermissionPolicyBeforeParking(t *testing.T) {
 	}
 }
 
+// A mid-session approval change has to move the running policy before the next
+// turn; otherwise an agent that asks during the current turn is still answered
+// under the mode the session launched with.
+func TestACPDriverSetPermissionModeMovesTheLivePolicy(t *testing.T) {
+	driver := New(Config{
+		Harness:          domain.HarnessKimi,
+		Capabilities:     ports.ChatCapabilities{ports.ChatCapabilityApprovals: true},
+		Probe:            func(context.Context) error { return nil },
+		Launch:           func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		PermissionPolicy: StandardPermissionPolicy(ports.PermissionModeAuto),
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(&fakeAgent{}))
+
+	opened, err := driver.Start(t.Context(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeDefault,
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer opened.Close()
+	_ = nextEvent(t, opened.Events())
+	conv := opened.(*conversation)
+	conv.SetPermissionMode(ports.PermissionModeAuto)
+	response, err := conv.RequestPermission(t.Context(), acpsdk.RequestPermissionRequest{
+		ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "command", Kind: acpsdk.Ptr(acpsdk.ToolKindExecute)},
+		Options: []acpsdk.PermissionOption{{
+			OptionId: "allow-once", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("RequestPermission: %v", err)
+	}
+	if response.Outcome.Selected == nil || response.Outcome.Selected.OptionId != "allow-once" {
+		t.Fatalf("permission response = %#v, want the auto mode's allow-once", response)
+	}
+}
+
 // Model a provider that stops requesting approval after allow_always. A local
 // mode change cannot undo that cache, so automatic grants must remain per-call.
 func TestACPDriverPermissionDowngradePromptsAfterAutomaticGrant(t *testing.T) {

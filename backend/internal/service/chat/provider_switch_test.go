@@ -1871,21 +1871,23 @@ func TestProviderSwitchBackToOpenCodeOnAutoTurnsItsCompactionBackOn(t *testing.T
 func TestProviderSwitchTargetPermissionMode(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
+		source  ports.PermissionMode
 		target  domain.AgentHarness
 		refused ports.PermissionMode // a mode the target will not run in, like Kimi
 		picked  domain.PermissionMode
 		want    ports.PermissionMode
 	}{
-		{"under the chat's mode", domain.HarnessClaudeCode, "", "", ports.PermissionModeBypassPermissions},
-		{"default when it refuses the chat's", domain.HarnessKimi, ports.PermissionModeBypassPermissions, "", ports.PermissionModeDefault},
-		{"stale auto pick", domain.HarnessKimi, ports.PermissionModeAuto, domain.PermissionModeAuto, ports.PermissionModeDefault},
-		{"the mode picked for it", domain.HarnessClaudeCode, "", domain.PermissionModeAcceptEdits, ports.PermissionModeAcceptEdits},
+		{"under the chat's mode", ports.PermissionModeBypassPermissions, domain.HarnessClaudeCode, "", "", ports.PermissionModeBypassPermissions},
+		{"Codex default is full access", ports.PermissionModeDefault, domain.HarnessClaudeCode, "", "", ports.PermissionModeBypassPermissions},
+		{"default when it refuses the chat's", ports.PermissionModeBypassPermissions, domain.HarnessKimi, ports.PermissionModeBypassPermissions, "", ports.PermissionModeDefault},
+		{"stale auto pick", ports.PermissionModeBypassPermissions, domain.HarnessKimi, ports.PermissionModeAuto, domain.PermissionModeAuto, ports.PermissionModeDefault},
+		{"the mode picked for it", ports.PermissionModeBypassPermissions, domain.HarnessClaudeCode, "", domain.PermissionModeAcceptEdits, ports.PermissionModeAcceptEdits},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h, _, driver := newEditHarness(t, false)
 			ctx := context.Background()
 			if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
-				ApprovalMode: domain.PermissionModeBypassPermissions,
+				ApprovalMode: domain.PermissionMode(tt.source),
 			}); err != nil {
 				t.Fatalf("SetTurnSettings: %v", err)
 			}

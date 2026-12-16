@@ -818,6 +818,10 @@ func (s *Service) switchPermissionsFrom(
 		marker.TargetHarness == sourceHarness && marker.ChatPermissionMode != "" && marker.PermissionMode == mode {
 		mode = marker.ChatPermissionMode
 	}
+	// An agent's own baseline is not another agent's: Codex's default already
+	// means full access, so carry its portable meaning instead of handing
+	// "default" to a target that reads it as ask before everything.
+	mode = domain.PortablePermissionMode(sourceHarness, mode)
 	if request.PermissionMode != "" {
 		mode = ports.NormalizePermissionMode(request.PermissionMode)
 	}

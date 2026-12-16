@@ -603,6 +603,16 @@ func (c *conversation) start(
 	c.emit(ports.ChatEvent{Kind: ports.ChatEventControllerState, ControllerState: ports.ChatControllerReady})
 }
 
+// SetPermissionMode moves AO's approval policy for the live session without
+// waiting for the next turn. The provider's own mode is changed by the config
+// option or turn settings that carried the choice; this policy decides how AO
+// answers the permission requests in between.
+func (c *conversation) SetPermissionMode(mode ports.PermissionMode) {
+	c.mu.Lock()
+	c.permissionMode = ports.NormalizePermissionMode(mode)
+	c.mu.Unlock()
+}
+
 func (c *conversation) ProviderConversationID() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()

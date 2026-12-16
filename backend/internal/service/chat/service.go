@@ -3502,7 +3502,9 @@ func (s *Service) retryTurn(ctx context.Context, id domain.SessionID, turnID str
 // SetTurnSettings records the provider choices for this session's next turn.
 //
 // Applied per turn, so nothing restarts: the running turn keeps whatever it was
-// dispatched with, and the choice takes effect on the next one.
+// dispatched with, and the choice takes effect on the next one. An approval
+// change also reaches a live conversation at once, so the requests it raises
+// meanwhile are answered under the new mode.
 func (s *Service) SetTurnSettings(
 	ctx context.Context,
 	id domain.SessionID,

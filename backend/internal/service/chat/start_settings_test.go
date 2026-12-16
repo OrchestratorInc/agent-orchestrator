@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -82,6 +83,50 @@ func TestStartSavesANewConversationsFastModeAndAutoCompaction(t *testing.T) {
 	}
 	if stored.Settings.AutoCompactWindow != "1m" {
 		t.Fatalf("settings after resume = %+v, want the window kept", stored.Settings)
+	}
+}
+
+// permissionModeConversation records the approval modes the service pushes to
+// a running provider.
+type permissionModeConversation struct {
+	*fakeConversation
+	mu    sync.Mutex
+	modes []ports.PermissionMode
+}
+
+func (c *permissionModeConversation) SetPermissionMode(mode ports.PermissionMode) {
+	c.mu.Lock()
+	c.modes = append(c.modes, mode)
+	c.mu.Unlock()
+}
+
+func (c *permissionModeConversation) permissionModes() []ports.PermissionMode {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]ports.PermissionMode(nil), c.modes...)
+}
+
+// A picker change must reach the live conversation before the next turn, or a
+// running turn keeps answering permission requests under the launch mode.
+func TestApprovalChangeReachesTheLiveConversation(t *testing.T) {
+	ctx := context.Background()
+	conv := &permissionModeConversation{fakeConversation: newFakeConversation()}
+	h := newHarnessWithConversation(t, conv)
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
+		ApprovalMode: domain.PermissionModeAuto,
+	}); err != nil {
+		t.Fatalf("SetTurnSettings: %v", err)
+	}
+	if got := conv.permissionModes(); len(got) != 1 || got[0] != ports.PermissionModeAuto {
+		t.Fatalf("live permission modes = %v, want [auto]", got)
+	}
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
+		ApprovalMode: domain.PermissionModeAuto, Model: "another-model",
+	}); err != nil {
+		t.Fatalf("SetTurnSettings model: %v", err)
+	}
+	if got := conv.permissionModes(); len(got) != 1 {
+		t.Fatalf("live permission modes after an unchanged approval = %v, want one", got)
 	}
 }
 

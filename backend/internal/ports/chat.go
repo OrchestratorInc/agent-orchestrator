@@ -699,6 +699,14 @@ type ChatConfigOptionController interface {
 	SetConfigOption(ctx context.Context, id string, value ChatConfigOptionValue) ([]ChatConfigOption, error)
 }
 
+// ChatPermissionModeSetter is optionally implemented by a conversation whose
+// AO-side approval policy can move between turns. The provider's own mode is
+// changed by the setting that carried the choice; this keeps the policy that
+// decides how AO answers permission requests in step with it meanwhile.
+type ChatPermissionModeSetter interface {
+	SetPermissionMode(mode PermissionMode)
+}
+
 // ChatUsage is token accounting for a conversation.
 //
 // ContextWindow and ContextUsed are what make a "how full is this conversation"
