@@ -1020,20 +1020,26 @@ func (s *Service) switchPermissionsFrom(
 // latestSwitchMarker is the conversation's newest switch marker: the one that
 // brought in its current agent.
 func (s *Service) latestSwitchMarker(ctx context.Context, conversationID string) (providerSwitchActivityDetail, bool) {
+	marker, found, err := s.readLatestSwitchMarker(ctx, conversationID)
+	return marker, found && err == nil
+}
+
+// readLatestSwitchMarker is latestSwitchMarker that reports a failed read.
+func (s *Service) readLatestSwitchMarker(ctx context.Context, conversationID string) (providerSwitchActivityDetail, bool, error) {
 	if s.reader == nil {
-		return providerSwitchActivityDetail{}, false
+		return providerSwitchActivityDetail{}, false, nil
 	}
 	rows, err := s.reader.LoadConversationSnapshot(ctx, conversationID)
 	if err != nil {
-		return providerSwitchActivityDetail{}, false
+		return providerSwitchActivityDetail{}, false, err
 	}
 	for index := len(rows.Activities) - 1; index >= 0; index-- {
 		var marker providerSwitchActivityDetail
 		if json.Unmarshal(rows.Activities[index].Detail, &marker) == nil && (marker.Event == "provider_switch" || marker.Event == "context_reset") {
-			return marker, true
+			return marker, true, nil
 		}
 	}
-	return providerSwitchActivityDetail{}, false
+	return providerSwitchActivityDetail{}, false, nil
 }
 
 func (s *Service) sourcePermissions(ctx context.Context, source *Controller) ports.PermissionMode {
