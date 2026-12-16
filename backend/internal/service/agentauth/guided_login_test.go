@@ -1101,7 +1101,12 @@ func TestHasLoginCommandAsksEachAgyBuildOnce(t *testing.T) {
 	if err := os.WriteFile(binary, []byte("v3, a build whose help cannot start"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if svc.hasLoginCommand(t.Context(), plan) || svc.hasLoginCommand(t.Context(), plan) || calls != 2 {
+	for range 2 {
+		if svc.hasLoginCommand(t.Context(), plan) {
+			t.Fatal("a help that cannot start found the login command")
+		}
+	}
+	if calls != 2 {
 		t.Fatalf("help that cannot start ran %d times, want 2 uncached failures", calls)
 	}
 	ran = agyHelpAnswers(svc, "agy-login-help")
