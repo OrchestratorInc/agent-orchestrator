@@ -9,7 +9,7 @@ import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { randomBytes, randomUUID } from "node:crypto";
 import { appendFile, chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { normalizeVaultOrigin, openSealed, originAllowed, seal, secureCredentialOrigin, totpCode } from "./browser-vault";
+import { loopbackCredentialOrigin, normalizeVaultOrigin, openSealed, originAllowed, seal, secureCredentialOrigin, totpCode } from "./browser-vault";
 
 export type VaultKeyProtector = {
   available(): boolean;
@@ -97,13 +97,22 @@ export class VaultStore {
     return this.mutate((contents) => {
       const origins = [...new Set(input.origins.map(normalizeVaultOrigin))];
       if (!origins.length) throw new AoError("VAULT_NO_SITE", "Add at least one site");
-      const insecure = origins.find((origin) => !secureCredentialOrigin(origin));
-      if (insecure) {
-        throw new AoError("VAULT_INSECURE_SITE", `${insecure} uses plain HTTP. Saved passwords only fill over HTTPS, or http:// on this computer.`);
-      }
       const time = new Date(this.now()).toISOString();
       const existing = input.id ? contents.items.find((item) => item.id === input.id) : undefined;
       if (input.id && !existing) throw new AoError("VAULT_ITEM_NOT_FOUND", "Credential not found");
+      const existingOrigins = new Set(existing?.origins ?? []);
+      for (const origin of origins) {
+        if (existingOrigins.has(origin)) continue;
+        if (loopbackCredentialOrigin(origin)) {
+          throw new AoError(
+            "VAULT_LOOPBACK_SITE",
+            `${origin} is a loopback site. Saved passwords cannot be filled automatically on localhost or loopback origins because another local process could reuse the port.`,
+          );
+        }
+        if (!secureCredentialOrigin(origin)) {
+          throw new AoError("VAULT_INSECURE_SITE", `${origin} uses plain HTTP. Saved passwords only fill over HTTPS.`);
+        }
+      }
       const password = input.password || existing?.password || "";
       if (!password) throw new AoError("VAULT_PASSWORD_REQUIRED", "Password is required");
       const seed =

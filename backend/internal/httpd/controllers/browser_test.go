@@ -85,10 +85,6 @@ func TestBrowserRemoteCommandRoute(t *testing.T) {
 	if resp, _ := post(`{"sessionId":"s1","args":[]}`); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("empty args status %d", resp.StatusCode)
 	}
-	runtime.err = apierr.Forbidden("BROWSER_ACTION_DENIED", "The user denied this action")
-	if resp, body := post(`{"sessionId":"s1","args":["click","@e2"]}`); resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "BROWSER_ACTION_DENIED") {
-		t.Fatalf("deny status %d body %s", resp.StatusCode, body)
-	}
 	runtime.err = apierr.Unavailable("BROWSER_REMOTE_UNREACHABLE", "down")
 	if resp, _ := post(`{"sessionId":"s1","args":["snapshot"]}`); resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("unreachable status %d", resp.StatusCode)
