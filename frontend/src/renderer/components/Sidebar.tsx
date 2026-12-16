@@ -758,6 +758,7 @@ export function SessionStatusDot({ session }: { session: WorkspaceSession }) {
 						data-session-status={session.status}
 						data-session-unread={unread ? "" : undefined}
 						nextStep={session.nextStep}
+						prs={session.prs}
 						translate={translate}
 					/>
 				)}

@@ -27,6 +27,27 @@ describe("KanbanColumnGlyph", () => {
 		expect(shapes.size).toBe(LANES.length);
 	});
 
+	// Finished holds merged PRs, PRs closed without merge and tasks done with
+	// no PR. Only a merged PR draws the merge; the lane itself is the check.
+	it("draws a Finished session's glyph from how its work ended", () => {
+		const shapeOf = (prs?: { state?: string }[]) => {
+			const { container, unmount } = render(<KanbanColumnGlyph column="finished" prs={prs} />);
+			const glyph = glyphOf(container);
+			expect(glyph).toHaveAttribute("data-kanban-glyph", "finished");
+			expect(glyph).toHaveAccessibleName("Finished");
+			const shape = glyph.querySelector("svg")!.getAttribute("class")!.match(/icon-[a-z-]+/)![0];
+			unmount();
+			return shape;
+		};
+		expect(shapeOf([{ state: "merged" }, { state: "closed" }])).toBe("icon-git-merge");
+		expect(shapeOf([{ state: "closed" }])).toBe("icon-git-pull-request-closed");
+		expect(shapeOf([])).toBe("icon-circle-check");
+		expect(shapeOf(undefined)).toBe("icon-circle-check");
+		// A session's PRs change nothing outside Finished.
+		const { container } = render(<KanbanColumnGlyph column="ready" prs={[{ state: "merged" }]} />);
+		expect(glyphOf(container).querySelector("svg")!.getAttribute("class")).toContain("icon-git-pull-request");
+	});
+
 	it("spins only Working's glyph", () => {
 		for (const lane of LANES) {
 			const { container, unmount } = render(<KanbanColumnGlyph column={lane} />);
