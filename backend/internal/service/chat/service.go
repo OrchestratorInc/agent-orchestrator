@@ -1330,8 +1330,11 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		}
 		if cfg.ProviderSwitch != nil {
 			providerBoundary.Strategy = domain.ConversationBranchStrategyApproximateContext
+			if cfg.ProviderSwitch.ResetContext {
+				providerBoundary.Strategy = domain.ConversationBranchStrategyContextReset
+			}
 			providerBoundary.ReplayCutoffSequence = cfg.ProviderSwitch.SourceSequence
-			providerBoundary.ReplayTruncated = true
+			providerBoundary.ReplayTruncated = !cfg.ProviderSwitch.ResetContext
 			// Stored with the branch, so a later restart of its provider reads it back.
 			providerBoundary.HandoffNote = cfg.ProviderSwitch.Bootstrap
 		}

@@ -26,26 +26,54 @@ import (
 // A turn is written to one of the two stores only, so merging never repeats it.
 // A session that has never been in Chat simply has no conversation.
 func (s *Service) SessionTurns(ctx context.Context, id domain.SessionID) ([]domain.HandoffTurn, error) {
+	turns, _, err := s.sessionTurns(ctx, id, false)
+	return turns, err
+}
+
+func (s *Service) sessionTurns(ctx context.Context, id domain.SessionID, currentContext bool) ([]domain.HandoffTurn, bool, error) {
 	var turns []domain.HandoffTurn
+	var resetAt time.Time
+	var resetSequence int64
 	conversation, err := s.store.ConversationForSession(ctx, id)
 	switch {
 	case errors.Is(err, domain.ErrNoConversation):
 	case err != nil:
-		return nil, err
+		return nil, false, err
 	case s.reader != nil:
 		rows, readErr := s.reader.LoadConversationSnapshot(ctx, conversation.ID)
 		if readErr != nil {
-			return nil, errors.Errorf("load conversation %s turns: %w", conversation.ID, readErr)
+			return nil, false, errors.Errorf("load conversation %s turns: %w", conversation.ID, readErr)
+		}
+		if currentContext {
+			for _, activity := range rows.Activities {
+				var detail providerSwitchActivityDetail
+				if activity.Kind == domain.ActivityKindSystem && json.Unmarshal(activity.Detail, &detail) == nil && detail.Event == "context_reset" && activity.Sequence > resetSequence {
+					resetSequence, resetAt = activity.Sequence, activity.CreatedAt
+				}
+			}
+			if resetSequence > 0 {
+				visible := rows.Messages[:0]
+				for _, message := range rows.Messages {
+					if message.Sequence > resetSequence {
+						visible = append(visible, message)
+					}
+				}
+				rows.Messages = visible
+			}
 		}
 		turns = chatHandoffTurns(rows.Turns, rows.Messages, rows.Activities)
 	}
 	stored, err := s.store.ListTerminalTurns(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	turns = append(turns, stored...)
+	for _, turn := range stored {
+		if resetSequence == 0 || turn.At.After(resetAt) {
+			turns = append(turns, turn)
+		}
+	}
 	sort.SliceStable(turns, func(i, j int) bool { return turns[i].At.Before(turns[j].At) })
-	return turns, nil
+	return turns, resetSequence > 0, nil
 }
 
 // chatHandoffTurns reduces a conversation to one request and its latest response
@@ -73,7 +101,7 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 	var firstSource domain.AgentHarness
 	for _, activity := range activities {
 		var detail providerSwitchActivityDetail
-		if activity.Kind != domain.ActivityKindSystem || json.Unmarshal(activity.Detail, &detail) != nil || detail.Event != "provider_switch" {
+		if activity.Kind != domain.ActivityKindSystem || json.Unmarshal(activity.Detail, &detail) != nil || (detail.Event != "provider_switch" && detail.Event != "context_reset") {
 			continue
 		}
 		if len(markers) == 0 {
@@ -237,12 +265,12 @@ func (s *Service) MoveNote(ctx context.Context, record domain.SessionRecord, mov
 // handoffNoteInput is the note's input without the changed files, which need
 // git and can run while the outgoing provider stops.
 func (s *Service) handoffNoteInput(ctx context.Context, record domain.SessionRecord, target domain.AgentHarness, switchID string) (domain.HandoffNoteInput, error) {
-	turns, err := s.SessionTurns(ctx, record.ID)
+	turns, reset, err := s.sessionTurns(ctx, record.ID, true)
 	if err != nil {
 		return domain.HandoffNoteInput{}, err
 	}
 	artifactDir, artifacts := s.handoffArtifacts(ctx, record)
-	return domain.HandoffNoteInput{
+	input := domain.HandoffNoteInput{
 		SwitchID:      switchID,
 		SourceHarness: record.Harness,
 		TargetHarness: target,
@@ -257,7 +285,13 @@ func (s *Service) handoffNoteInput(ctx context.Context, record domain.SessionRec
 		Turns:         turns,
 		Terminal:      domain.NormalizeSessionMode(record.Mode) == domain.SessionModeTUI,
 		HistoryFiles:  s.handoffHistoryFiles(record, turns),
-	}, nil
+	}
+	if reset {
+		input.SessionTitle = ""
+		input.OriginalTask = ""
+		input.HistoryFiles = nil
+	}
+	return input, nil
 }
 
 // handoffArtifacts returns the session's artifact directory and its files,

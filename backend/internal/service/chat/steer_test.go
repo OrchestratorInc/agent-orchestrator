@@ -1218,3 +1218,18 @@ func TestEachDigestIsItsOwnTimelineRow(t *testing.T) {
 		t.Fatalf("digest rows = %v, want two, each with its own items", bodies)
 	}
 }
+
+func TestFreshSessionQueuedMessageCannotBeSteeredIntoTheOldContext(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "new context", Origin: domain.MessageOriginHuman, ClientMessageID: "fresh-queued", QueuedProviderSwitch: `{"targetHarness":"codex","resetContext":true,"idempotencyKey":"fresh:queued"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); !errors.Is(err, chatsvc.ErrSteerUnsupported) {
+		t.Fatalf("promotion: %v", err)
+	}
+	if calls := provider.steers(); len(calls) != 0 {
+		t.Fatalf("old context received reset message: %+v", calls)
+	}
+}

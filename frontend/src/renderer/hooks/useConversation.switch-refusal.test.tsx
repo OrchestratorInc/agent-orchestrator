@@ -80,3 +80,13 @@ describe("a definite daemon refusal versus gateway uncertainty", () => {
 		expect(failure).toBeInstanceOf(ProviderSwitchFailed);
 	});
 });
+
+it("delivers a fresh-session request through its own route", async () => {
+	post.mockResolvedValue({ data: { message: { turnId: "fresh-turn", state: "queued" }, state: { harness: "codex", conversationId: "fresh-conversation", activeBranchId: "fresh-branch", latestSequence: 12 } }, response: new Response(null, { status: 200 }) });
+	const { result } = renderHook(() => useConversationCommands("fresh-session"), { wrapper });
+	await act(async () => {
+		await result.current.send({ text: "new context", clientMessageId: "fresh-message", resetContext: true, providerSwitch: { targetHarness: "codex" } });
+	});
+	expect(post).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/conversation/fresh-session", expect.objectContaining({ body: expect.objectContaining({ targetHarness: "codex", queueWhenBusy: true, message: expect.objectContaining({ text: "new context", clientMessageId: "fresh-message" }) }) }));
+	expect(post.mock.lastCall?.[1].body.message).not.toHaveProperty("resetContext");
+});

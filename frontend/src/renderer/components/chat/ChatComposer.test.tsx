@@ -4576,3 +4576,21 @@ describe("queue hint while a send waits for its turn", () => {
 		}
 	});
 });
+
+describe("fresh sessions", () => {
+	it("stages /clear, permits cancellation, and keeps the reset on its next delivery", async () => {
+		const { field, onSend } = renderComposer({ freshSessionEnabled: true, draftSessionId: "clear-composer" });
+		await typeInComposer(field, "/clear");
+		fireEvent.keyDown(field, { key: "Enter" });
+		await screen.findByText("Your next message starts a fresh session.");
+		expect(onSend).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("button", { name: "Keep the current session" }));
+		expect(screen.queryByText("Your next message starts a fresh session.")).not.toBeInTheDocument();
+		await typeInComposer(field, "/clear");
+		fireEvent.keyDown(field, { key: "Enter" });
+		await screen.findByText("Your next message starts a fresh session.");
+		await typeInComposer(field, "Start without earlier context");
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(onSend).toHaveBeenCalledWith("Start without earlier context", undefined, expect.any(String), undefined, undefined, undefined, undefined, undefined, true));
+	});
+});

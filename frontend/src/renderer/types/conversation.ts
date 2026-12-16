@@ -168,6 +168,7 @@ export interface ConversationTurn {
 	providerTurnId?: string;
 	/** The agent a queued turn waits to switch to. The turns queued behind it run there. */
 	switchTo?: string;
+	resetContext?: boolean;
 	/** Failed source whose durable prompt created this retry attempt. */
 	retryOfTurnId?: string;
 	/** A retry attempt exists, even if that child is outside the active branch. */
@@ -671,6 +672,7 @@ export interface SystemEventDetail {
 		| "orchestrator.v1"
 		| "context.boundary"
 		| "provider_switch"
+		| "context_reset"
 		| "render"
 		| "media"
 		| "artifact"

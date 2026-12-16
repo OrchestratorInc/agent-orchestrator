@@ -34,6 +34,7 @@ import {
 	subscribeChatDraftRuntime,
 	writeChatAttachments,
 	writeChatComposerText,
+	writeChatComposerResetContext,
 	writeChatExcerptReferences,
 	writeChatInlineEdit,
 	type DraftStorage,
@@ -1511,3 +1512,19 @@ it("keeps a delivery's canvas comment ids, so a recovered send still marks them 
 	expect(parkChatComposerDelivery(scope, "canvas", storage).ok).toBe(true);
 	expect(chatDraftCanvasCommentIds(scope, storage)).toEqual(["c1", "c2"]);
 });
+
+ it("keeps a fresh-session receipt through recovery and restores its reset after refusal", () => {
+	const scope = "reset-recovery";
+	const storage = new MemoryStorage();
+	expect(writeChatComposerResetContext(scope, true, storage).ok).toBe(true);
+	expect(readChatSessionDraft(scope, storage).composer.resetContext).toBe(true);
+	writeChatComposerText(scope, "fresh message", storage);
+	const prepared = prepareChatComposerDelivery(scope, { resetContext: true, kind: "send", optimistic: true, composerText: "fresh message", attachments: [], requestText: "fresh message", clientMessageId: "fresh-id" }, storage);
+	expect(prepared.ok).toBe(true);
+	expect(readChatSessionDraft(scope, storage).composer.resetContext).toBeUndefined();
+	expect(readChatSessionDraft(scope, storage).composer.delivery?.resetContext).toBe(true);
+	const retry = prepareChatComposerDelivery(scope, { kind: "send", composerText: "", attachments: [], requestText: "", clientMessageId: "other-id" }, storage);
+	expect(retry.mutation).toMatchObject({ resetContext: true, clientMessageId: "fresh-id" });
+	const rejected = clearRejectedChatComposerDelivery(scope, "fresh-id", prepared.mutation!.revision, storage);
+	expect(rejected.draft.composer).toMatchObject({ resetContext: true, text: "fresh message" });
+ });
