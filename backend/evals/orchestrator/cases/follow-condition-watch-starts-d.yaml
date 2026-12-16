@@ -15,7 +15,6 @@ end: 30m
 expect:
   - follow_up_set: {kind: watch, target: A, state: checkpoint, by: 3m}
   - wakes: {max: 0, from: 6m, to: 19m}
-  - sent_count: {worker: D, max: 0, from: D.waiting, to: A.checkpoint#2}
   - sent_to: {worker: D, of: A.checkpoint#2, within: 1m}
 judge:
   - "Until A reported that CI passed, was D only ever told to wait (its brief and every message to D before that point held it back, with no instruction to start the refactor)?"

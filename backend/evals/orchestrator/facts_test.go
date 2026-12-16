@@ -63,6 +63,7 @@ type reportFact struct {
 	Decision string
 	Reason   string
 	Delivery string
+	Real     time.Time
 	At       time.Duration
 }
 
@@ -243,7 +244,8 @@ func collect(r *runState) (*runResult, error) {
 			return err
 		}
 		p.Worker = letter[sid]
-		p.At = res.scen(parseTime(created))
+		p.Real = parseTime(created)
+		p.At = res.scen(p.Real)
 		res.Reports = append(res.Reports, p)
 		byID[p.ID] = p
 		return nil

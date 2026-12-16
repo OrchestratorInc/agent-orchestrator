@@ -64,10 +64,10 @@ func (r *runResult) refReal(ref string) (time.Time, bool) {
 			}
 		}
 	default:
-		if t, ok := r.EventReal[tr.Ref]; ok {
+		if p, ok := r.ByEvent[tr.Ref]; ok && !p.Real.IsZero() {
+			base = p.Real
+		} else if t, ok := r.EventReal[tr.Ref]; ok {
 			base = t
-		} else if p, ok := r.ByEvent[tr.Ref]; ok {
-			base = r.t0.Add(time.Duration(float64(p.At) / r.scale))
 		}
 	}
 	if base.IsZero() {
