@@ -51,7 +51,7 @@ export function ProjectBoardActions({ actions, placement, quiet = false, cloud =
 							reply={orchestratorReply}
 							surface={orchestratorVariant === "primary" ? "filled" : "topbar"}
 						/>
-						<span data-compact-label={header ? "" : undefined}>{busyLabel ?? t("shell.orchestrator")}</span>
+						<span data-compact-label={header ? "" : undefined}>{busyLabel ?? (header ? t("shell.orchestrator") : orchestrator ? t("shell.openOrchestrator") : t("board.empty.startOrchestrator"))}</span>
 					</Button>
 				</span>
 			</TooltipTrigger>
@@ -84,15 +84,12 @@ export function ProjectBoardActions({ actions, placement, quiet = false, cloud =
 		</Tooltip>
 	);
 	const feedback = spawnError && !quiet ? (
-		<div className={header ? "contents" : "mt-3 flex flex-col items-center gap-2"}>
+		<div className={header ? "contents" : "mt-1 flex basis-full flex-col items-center gap-2"}>
 			<TopbarActionError role={header ? "alert" : "status"} className={header ? "max-w-content-max truncate" : "text-caption leading-body"} title={spawnError}>
 				{spawnError}
 			</TopbarActionError>
 			{canCreateAsTui ? <Button type="button" size="sm" disabled={busy} onClick={() => openOrchestrator("tui")} style={style} variant="primary">{t("newTask.createAsTui")}</Button> : null}
 		</div>
 	) : null;
-	return header ? <>{feedback}{orchestratorButton}{newTaskButton}</> : <>
-		<div className="mt-5 flex items-center gap-2">{orchestratorButton}{newTaskButton}</div>
-		{feedback}
-	</>;
+	return header ? <>{feedback}{orchestratorButton}{newTaskButton}</> : <>{orchestratorButton}{newTaskButton}{feedback}</>;
 }

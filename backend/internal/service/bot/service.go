@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/reposetup"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
@@ -95,7 +97,7 @@ type Service struct {
 	sessions Sessions
 	repos    RepoInspector
 	folders  Folders
-	git      folderGit
+	setup    *reposetup.Service
 	logger   *slog.Logger
 	clock    func() time.Time
 	newID    func() string
@@ -112,7 +114,6 @@ func New(deps Deps) *Service {
 		sessions: deps.Sessions,
 		repos:    deps.Repos,
 		folders:  deps.Folders,
-		git:      folderGit{gh: deps.GH},
 		logger:   deps.Logger,
 		clock:    deps.Clock,
 		newID:    deps.NewID,
@@ -129,9 +130,7 @@ func New(deps Deps) *Service {
 	if s.repos == nil {
 		s.repos = GitRepos{}
 	}
-	if s.git.gh == nil {
-		s.git.gh = ghOutput
-	}
+	s.setup = reposetup.New(reposetup.Deps{GH: deps.GH, OnRemoteSet: s.refreshOrigins})
 	return s
 }
 

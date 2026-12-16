@@ -67,6 +67,7 @@ func newGateFixture(t *testing.T) *gateFixture {
 	r.Get("/api/v1/sessions/{sessionId}", ok)
 	r.Delete("/api/v1/sessions/{sessionId}", ok)
 	r.Post("/api/v1/sessions/{sessionId}/send", ok)
+	r.Post("/api/v1/sessions/{sessionId}/conversation/fresh-session", ok)
 	r.Get("/api/v1/projects", ok)
 	r.Delete("/api/v1/projects/{id}", ok)
 	r.Get("/api/v1/settings", ok)
@@ -150,6 +151,7 @@ func TestGateHoldsATokenToItsGrant(t *testing.T) {
 	}{
 		"read lists sessions":                    {gateCall{method: http.MethodGet, path: "/api/v1/sessions", token: read}, 200, "", ""},
 		"read cannot send":                       {gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/send", token: read}, 403, "GRANT_REFUSED", access.ReasonLevel},
+		"read cannot reset context":              {gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/conversation/fresh-session", token: read}, 403, "GRANT_REFUSED", access.ReasonLevel},
 		"probe is open":                          {gateCall{method: http.MethodGet, path: "/healthz", token: read}, 200, "", ""},
 		"whoami is open":                         {gateCall{method: http.MethodGet, path: "/api/v1/access/whoami", token: read}, 200, "", ""},
 		"route outside the catalog":              {gateCall{method: http.MethodGet, path: "/api/v1/mobile/status", token: manage}, 403, "GRANT_REFUSED", access.ReasonCatalog},
@@ -317,6 +319,11 @@ func TestRealRouterGatesTokensAndServesWhoami(t *testing.T) {
 	}
 	if w := call(http.MethodGet, "/api/v1/sessions/x/workspace/file?path=.env", secret); w.Code != 403 {
 		t.Errorf("a route outside the catalog: status %d, want 403", w.Code)
+	}
+	for _, route := range [][2]string{{http.MethodGet, "/api/v1/computer-use/lent/tools"}, {http.MethodPost, "/api/v1/computer-use/lent/call?hostId=h"}} {
+		if w := call(route[0], route[1], secret); w.Code != 403 {
+			t.Errorf("a token on %s %s: status %d, want 403", route[0], route[1], w.Code)
+		}
 	}
 	if w := call(http.MethodGet, "/mux", secret); w.Code != 403 && w.Code != 404 {
 		t.Errorf("the terminal socket: status %d, want 403 or 404", w.Code)

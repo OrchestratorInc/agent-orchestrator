@@ -21,9 +21,9 @@ export function workerSession(id: string, overrides: Partial<WorkspaceSession> =
 	} as WorkspaceSession;
 }
 
-export function renderWithApp(ui: ReactElement, sessions: WorkspaceSession[] = []) {
+export function renderWithApp(ui: ReactElement, sessions: WorkspaceSession[] = [], extraWorkspaces: WorkspaceSummary[] = []) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Number.POSITIVE_INFINITY, staleTime: Number.POSITIVE_INFINITY } } });
-	const workspaces: WorkspaceSummary[] = [{ id: "p1", name: "api-service", path: "/w/api", sessions }];
+	const workspaces: WorkspaceSummary[] = [{ id: "p1", name: "api-service", path: "/w/api", sessions }, ...extraWorkspaces];
 	client.setQueryData(workspaceQueryKey, workspaces);
 	const result = render(ui, {
 		wrapper: ({ children }: { children: ReactNode }) => (

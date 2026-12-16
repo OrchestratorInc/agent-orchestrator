@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"time"
 
 	moderncsqlite "modernc.org/sqlite"
@@ -11,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
 
 // CreateNotification inserts one unread notification. It returns created=false
@@ -137,25 +139,36 @@ func (s *Store) ResolveSessionNotifications(
 	defer s.writeMu.Unlock()
 	var rows []gen.Notification
 	err := s.inTx(ctx, "resolve session notifications", func(q *gen.Queries) error {
-		var err error
-		rows, err = q.ResolveSessionNotificationsByType(ctx, gen.ResolveSessionNotificationsByTypeParams{
-			ResolvedAt: nullTime(at),
-			SessionID:  id,
-			Type:       typ,
-		})
-		if err != nil {
-			return err
+		if typ == domain.NotificationNeedsInput {
+			answered, err := q.ListAnsweredNeedsInputSessions(ctx)
+			if err != nil || !slices.Contains(answered, id) {
+				return err
+			}
 		}
-		_, err = q.DeleteDismissedSessionNotificationsByType(ctx, gen.DeleteDismissedSessionNotificationsByTypeParams{
-			SessionID: id,
-			Type:      typ,
-		})
+		var err error
+		rows, err = resolveSessionNotifications(ctx, q, id, typ, at)
 		return err
 	})
 	if err != nil {
 		return nil, errors.Errorf("resolve session notifications %s/%s: %w", id, typ, err)
 	}
 	return notificationsFromGen(rows), nil
+}
+
+func resolveSessionNotifications(ctx context.Context, q *gen.Queries, id domain.SessionID, typ domain.NotificationType, at time.Time) ([]gen.Notification, error) {
+	rows, err := q.ResolveSessionNotificationsByType(ctx, gen.ResolveSessionNotificationsByTypeParams{
+		ResolvedAt: nullTime(at),
+		SessionID:  id,
+		Type:       typ,
+	})
+	if err != nil {
+		return nil, err
+	}
+	_, err = q.DeleteDismissedSessionNotificationsByType(ctx, gen.DeleteDismissedSessionNotificationsByTypeParams{
+		SessionID: id,
+		Type:      typ,
+	})
+	return rows, err
 }
 
 // ResolvePRNotifications marks every open notification of one type on a PR
@@ -191,35 +204,10 @@ func (s *Store) ResolvePRNotifications(
 	return notificationsFromGen(rows), nil
 }
 
-// ResolveNotificationBySourceKey marks the open notification with this source
-// key resolved and returns the rows it changed (none when it already was).
-func (s *Store) ResolveNotificationBySourceKey(ctx context.Context, sourceKey string, at time.Time) ([]domain.NotificationRecord, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	var rows []gen.Notification
-	err := s.inTx(ctx, "resolve notification by source key", func(q *gen.Queries) error {
-		var err error
-		rows, err = q.ResolveNotificationBySourceKey(ctx, gen.ResolveNotificationBySourceKeyParams{
-			ResolvedAt: nullTime(at),
-			SourceKey:  sourceKey,
-		})
-		if err != nil {
-			return err
-		}
-		_, err = q.DeleteDismissedNotificationBySourceKey(ctx, sourceKey)
-		return err
-	})
-	if err != nil {
-		return nil, errors.Errorf("resolve notification %s: %w", sourceKey, err)
-	}
-	return notificationsFromGen(rows), nil
-}
-
 // ReconcileResolvedNotifications closes open notifications whose resolving
 // transition happened while the daemon was down, by re-reading the durable
 // session and PR facts. Without it a restart can strand a needs-input row in
-// the unresolved list forever. Browser approvals never outlive the daemon, so
-// every one still open is closed.
+// the unresolved list forever.
 //
 // Ready-to-merge is judged in Go rather than SQL: readiness is more than
 // open/closed, and the SCM observer persists PR facts before it asks lifecycle
@@ -252,7 +240,7 @@ func (s *Store) ReconcileResolvedNotifications(ctx context.Context, at time.Time
 		}
 		unresolved := false
 		for _, c := range comments {
-			if domain.IsActionableReviewComment(c.Resolved, c.IsBot, c.File, c.Line) {
+			if contract.IsActionableReviewComment(c.Resolved, c.IsBot, c.File, c.Line) {
 				unresolved = true
 				break
 			}
@@ -266,22 +254,17 @@ func (s *Store) ReconcileResolvedNotifications(ctx context.Context, at time.Time
 	defer s.writeMu.Unlock()
 	var resolved []domain.NotificationRecord
 	err = s.inTx(ctx, "reconcile resolved notifications", func(q *gen.Queries) error {
-		needsInput, err := q.ResolveStaleNeedsInputNotifications(ctx, nullTime(at))
+		answered, err := q.ListAnsweredNeedsInputSessions(ctx)
 		if err != nil {
-			return errors.Errorf("reconcile needs-input notifications: %w", err)
+			return errors.Errorf("list answered needs-input notifications: %w", err)
 		}
-		if _, err := q.DeleteStaleDismissedNeedsInputNotifications(ctx); err != nil {
-			return errors.Errorf("delete dismissed needs-input notifications: %w", err)
+		for _, id := range answered {
+			rows, err := resolveSessionNotifications(ctx, q, id, domain.NotificationNeedsInput, at)
+			if err != nil {
+				return errors.Errorf("reconcile needs-input notifications %s: %w", id, err)
+			}
+			resolved = append(resolved, notificationsFromGen(rows)...)
 		}
-		resolved = notificationsFromGen(needsInput)
-		approvals, err := q.ResolveOpenBrowserApprovalNotifications(ctx, nullTime(at))
-		if err != nil {
-			return errors.Errorf("reconcile browser approval notifications: %w", err)
-		}
-		if _, err := q.DeleteOpenDismissedBrowserApprovalNotifications(ctx); err != nil {
-			return errors.Errorf("delete dismissed browser approval notifications: %w", err)
-		}
-		resolved = append(resolved, notificationsFromGen(approvals)...)
 		for _, prURL := range stalePRs {
 			rows, err := q.ResolvePRNotificationsByType(ctx, gen.ResolvePRNotificationsByTypeParams{
 				ResolvedAt: nullTime(at),

@@ -251,14 +251,19 @@ func TestAcceptedSendRetryReplaysWhenAnotherProcessWrites(t *testing.T) {
 				return h.svc.Send(ctx, testSession, msg)
 			}
 			msg := ports.ChatUserMessage{Text: "already accepted", ClientMessageID: "accepted-send"}
-			if _, err := deliver(msg); err != nil {
+			first, err := deliver(msg)
+			if err != nil {
 				t.Fatal(err)
 			}
 			h.svc.SetOtherWriterCheck(func(context.Context, domain.SessionRecord, time.Time) (bool, bool) {
 				return scenario.state == "open", scenario.state != "open"
 			})
-			if turn, err := deliver(msg); err != nil || turn.ID != "" {
-				t.Fatalf("accepted retry = %+v, %v; want a successful no-op", turn, err)
+			want := ""
+			if scenario.delivery == "relay" {
+				want = first.ID
+			}
+			if turn, err := deliver(msg); err != nil || turn.ID != want {
+				t.Fatalf("accepted retry = %+v, %v; want a successful no-op naming turn %q", turn, err, want)
 			}
 			changed := msg
 			changed.Text = "different payload"
@@ -653,4 +658,23 @@ func TestSteerToASleepingChatIsRefusedWhileAnotherProcessHasItOpen(t *testing.T)
 	_, err = h.svc.SteerOrSend(ctx, testSession, ports.ChatUserMessage{Text: "steered or sent", ClientMessageID: "elsewhere-21"}, false)
 	expectRefusedUnchanged(t, h, err, ports.ChatControllerHibernated, 1)
 	expectNoWake(t, woke)
+}
+
+func TestRelayRetryReturnsTheFirstDeliveryTurn(t *testing.T) {
+	h, conv := hibernationHarnessWith(t, domain.TurnStateCompleted, func(opts *chatsvc.Options) {
+		opts.HibernationEnabled = func() bool { return false }
+	})
+	ctx := context.Background()
+	first, err := h.svc.RelayChatTurnWithID(ctx, testSession, "reports", "report-batch-1")
+	if err != nil || first == "" {
+		t.Fatalf("first relay = %q, %v", first, err)
+	}
+	sent := len(conv.sentTexts())
+	again, err := h.svc.RelayChatTurnWithID(ctx, testSession, "reports", "report-batch-1")
+	if err != nil || again != first {
+		t.Fatalf("retried relay = %q, %v; want the first turn %q", again, err, first)
+	}
+	if got := len(conv.sentTexts()); got != sent {
+		t.Fatalf("provider received %d messages after the retry, want %d", got, sent)
+	}
 }

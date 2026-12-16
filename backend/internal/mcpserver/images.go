@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/xml"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/net/html/charset"
 )
@@ -132,11 +133,11 @@ func MissingImagesError(missing []string) error {
 
 // imageTooLarge names an image's size, "12.0 MiB" or "over 10.0 MiB".
 func imageTooLarge(path, size string) error {
-	return fmt.Errorf("local image %s exceeds %s (%s); resize it before rendering", path, formatMiB(maxRenderImageBytes), size)
+	return errors.Errorf("local image %s exceeds %s (%s); resize it before rendering", path, formatMiB(maxRenderImageBytes), size)
 }
 
 func pageTooLarge(size int) error {
-	return fmt.Errorf("the page exceeds the %s limit after embedding images (%s); use smaller images",
+	return errors.Errorf("the page exceeds the %s limit after embedding images (%s); use smaller images",
 		formatMiB(maxRenderPageBytes), formatMiB(size))
 }
 

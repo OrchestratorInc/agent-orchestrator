@@ -509,7 +509,7 @@ export default function CloneRepositoryDialog({
 	);
 }
 
-const clonePhaseKeys: Record<CloneProgress["phase"], MessageKey> = {
+export const clonePhaseKeys: Record<CloneProgress["phase"], MessageKey> = {
 	enumerating_objects: "createProject.clonePhaseEnumeratingObjects",
 	counting_objects: "createProject.clonePhaseCountingObjects",
 	compressing_objects: "createProject.clonePhaseCompressingObjects",
