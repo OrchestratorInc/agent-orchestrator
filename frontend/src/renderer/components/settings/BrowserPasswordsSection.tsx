@@ -9,7 +9,7 @@ import { CLOUD_PROJECT_KIND } from "../../types/workspace";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
-import { CloseButton } from "../ui/close-button";
+
 import {
 	Dialog,
 	DialogClose,
@@ -339,9 +339,6 @@ function VaultItemDialog({
 	return (
 		<Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
 			<DialogContent className={settingsDialogContentClass} showCloseButton={false}>
-				<DialogClose asChild>
-					<CloseButton aria-label={t("common.close")} disabled={busy} floating />
-				</DialogClose>
 				<div className={settingsDialogHeaderClass}>
 					<DialogTitle className="settings-dialog-title">
 						{t(item ? "settings.passwords.dialogEditTitle" : "settings.passwords.dialogAddTitle")}

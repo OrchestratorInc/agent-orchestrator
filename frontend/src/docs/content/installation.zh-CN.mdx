@@ -193,7 +193,7 @@ Orchestrator 的所有应用状态默认都存放在 `~/.ao` 下，包括守护�
 		打包的构建已包含 tmux。新会话通常使用原生 PTY 宿主；macOS 仍会检查 tmux 是否可用，较旧的会话可能需要它。源码安装和回退行为请参阅[运行时诊断](/plugins/runtimes/tmux)。
 	</Accordion>
 	<Accordion title="找不到 `ao` 命令">
-		桌面应用不需要这个命令。应用自带 `ao`，但不会把它加入 `PATH`；请参阅 [`ao` 命令在哪里](#where-ao-is)。官方 Homebrew cask 会为你链接它。如果旧版 npm 包中的旧 `ao` 在 `PATH` 中排在前面，`ao doctor` 会报告它找到的是哪个 `ao`。
+		桌面应用不需要这个命令。应用自带 `ao`，并会在首次启动时尽可能把它链接到你的 `PATH`；请参阅 [`ao` 命令在哪里](#where-ao-is)。官方 Homebrew cask 总会为你链接它。如果旧版 npm 包中的旧 `ao` 在 `PATH` 中排在前面，`ao doctor` 会报告它找到的是哪个 `ao`。
 	</Accordion>
 	<Accordion title="macOS 提示无法验证开发者">
 		在访达中右键点按 Orchestrator，选择“打开”，然后在确认对话框中再次选择“打开”。如果 macOS 仍然阻止该应用，请运行以下诊断命令，并在提交 issue 时附上输出：

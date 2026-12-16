@@ -1298,6 +1298,22 @@ func TestManager_ListIncludesOnlySummarySafeProjectConfig(t *testing.T) {
 	}
 }
 
+func TestManager_ListHidesOriginCredentials(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	repo := gitRepoWithOrigin(t, "https://me:ghp_secret@github.com/acme/web.git?token=ghp_secret")
+	if _, err := m.Add(ctx, project.AddInput{Path: repo, ProjectID: ptr("ao")}); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	list, err := m.List(ctx)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("List = %+v, %v", list, err)
+	}
+	if list[0].Repo != "https://github.com/acme/web.git" || list[0].RepoKey != "github.com/acme/web" {
+		t.Fatalf("repo = %q, key = %q; want no credentials", list[0].Repo, list[0].RepoKey)
+	}
+}
+
 func TestManager_ReaddAfterRemove(t *testing.T) {
 	ctx := context.Background()
 	m := newManager(t)
@@ -2983,6 +2999,38 @@ func TestUpdateSettingsReturnsCommittedOrchestratorSelection(t *testing.T) {
 	}
 	if got.Config == nil || got.Config.Orchestrator.Harness != domain.HarnessClaudeCode || got.Config.Orchestrator.AgentConfig.Model != "committed-chat-model" {
 		t.Fatalf("response returned stale selection: %+v", got)
+	}
+}
+
+// A project move turns intake off and back on without touching the project's other settings.
+func TestSetTrackerIntakeKeepsTheOtherSettings(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("GIT_CEILING_DIRECTORIES", os.TempDir())
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	m := project.New(store)
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao")}); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	on := domain.TrackerIntakeConfig{Enabled: true, Repo: "acme/web", Assignee: "*", Label: "ao"}
+	if _, err := m.UpdateSettings(ctx, "ao", project.UpdateSettingsInput{DisplayName: "Web", Config: domain.ProjectConfig{Env: map[string]string{"FOO": "bar"}, TrackerIntake: on}}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+
+	off := on
+	off.Enabled = false
+	if err := m.SetTrackerIntake(ctx, "ao", off); err != nil {
+		t.Fatalf("SetTrackerIntake: %v", err)
+	}
+	if got, err := m.TrackerIntake(ctx, "ao"); err != nil || got != off {
+		t.Fatalf("TrackerIntake = %+v, %v; want %+v", got, err, off)
+	}
+	got, err := m.Get(ctx, "ao")
+	if err != nil || got.Project.Name != "Web" || got.Project.Config.Env["FOO"] != "bar" {
+		t.Fatalf("project = %+v, %v; want its name and env kept", got.Project, err)
 	}
 }
 

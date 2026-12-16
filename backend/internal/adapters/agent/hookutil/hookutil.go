@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
@@ -124,9 +125,10 @@ const CopilotAgentProfileSentinel = "<!-- managed by agent-orchestrator: copilot
 // and name only AO's files, so anything else an agent drops in the same
 // directory still counts as dirt and keeps blocking teardown.
 //
-// A .gitignore at the same path that lacks the sentinel is left untouched and
-// the install proceeds: the worktree then simply stays dirty and teardown
-// preserves it, which is the safe degradation.
+// A .gitignore at the same path that lacks the sentinel is the project's and
+// is left untouched. The repository's info/exclude then takes the names only
+// AO writes (aoOwnedPath), since it covers every worktree of the repository;
+// any other name keeps the worktree dirty.
 func EnsureWorkspaceGitignore(dir string, names ...string) error {
 	path := filepath.Join(dir, ".gitignore")
 	existing, err := os.ReadFile(path) //nolint:gosec // path built from caller-owned workspace dir
@@ -134,7 +136,7 @@ func EnsureWorkspaceGitignore(dir string, names ...string) error {
 		return errors.Errorf("read %s: %w", path, err)
 	}
 	if err == nil && !strings.Contains(string(existing), GitignoreSentinel) {
-		return nil
+		return excludeFromGit(dir, names)
 	}
 	var b strings.Builder
 	b.WriteString(GitignoreSentinel)
@@ -268,4 +270,123 @@ func ReadJSONLTail(path string, window int64) ([]byte, error) {
 		return nil, nil
 	}
 	return data[:last+1], nil
+}
+
+var excludeLocks sync.Map
+
+// LockExclude serialises edits to one repository's info/exclude within this
+// process. It returns the unlock.
+func LockExclude(excludePath string) func() {
+	key := filepath.Clean(excludePath)
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(key)); err == nil {
+		key = filepath.Join(dir, filepath.Base(key))
+	} else if dir, err := filepath.EvalSymlinks(filepath.Dir(filepath.Dir(key))); err == nil {
+		key = filepath.Join(dir, "info", filepath.Base(key))
+	}
+	lock, _ := excludeLocks.LoadOrStore(key, &sync.Mutex{})
+	mu, _ := lock.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+// excludeFromGit adds dir's names to the info/exclude of the repository dir is
+// in, anchored at its worktree root. Outside a repository it does nothing.
+func excludeFromGit(dir string, names []string) error {
+	root, commonDir, ok := gitRepository(dir)
+	if !ok {
+		return nil
+	}
+	rel, err := filepath.Rel(root, dir)
+	if err != nil {
+		return errors.Errorf("place %s in its repository: %w", dir, err)
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil
+	}
+	excludePath := filepath.Join(commonDir, "info", "exclude")
+	defer LockExclude(excludePath)()
+	existing, err := os.ReadFile(excludePath) //nolint:gosec // path derived from the workspace .git metadata
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errors.Errorf("read %s: %w", excludePath, err)
+	}
+	present := map[string]bool{}
+	for _, line := range strings.Split(string(existing), "\n") {
+		present[strings.TrimSpace(line)] = true
+	}
+	var add []string
+	for _, name := range names {
+		if !aoOwnedPath(filepath.Join(rel, name)) {
+			continue
+		}
+		pattern := "/" + filepath.ToSlash(filepath.Join(rel, name))
+		if strings.HasSuffix(name, "/") {
+			pattern += "/"
+		}
+		if !present[pattern] {
+			present[pattern] = true
+			add = append(add, pattern)
+		}
+	}
+	if len(add) == 0 {
+		return nil
+	}
+	body := string(existing)
+	if body != "" && !strings.HasSuffix(body, "\n") {
+		body += "\n"
+	}
+	if !present[GitignoreSentinel] {
+		body += GitignoreSentinel + "\n"
+	}
+	body += strings.Join(add, "\n") + "\n"
+	if err := os.MkdirAll(filepath.Dir(excludePath), 0o750); err != nil {
+		return errors.Errorf("create %s: %w", filepath.Dir(excludePath), err)
+	}
+	return AtomicWriteFile(excludePath, []byte(body), 0o600)
+}
+
+// aoOwnedPath reports whether a workspace path can only be AO's: it passes
+// through AO's using-ao skill or names an AO marker or AO-prefixed file.
+func aoOwnedPath(rel string) bool {
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		lower := strings.ToLower(part)
+		if lower == "using-ao" || strings.Contains(lower, "ao-managed") ||
+			strings.HasPrefix(strings.TrimPrefix(lower, "."), "ao-") || strings.HasPrefix(strings.TrimPrefix(lower, "."), "ao_") {
+			return true
+		}
+	}
+	return false
+}
+
+// gitRepository finds the worktree root above dir and its repository's common git directory.
+func gitRepository(dir string) (root, commonDir string, ok bool) {
+	for current := filepath.Clean(dir); ; current = filepath.Dir(current) {
+		gitPath := filepath.Join(current, ".git")
+		if info, err := os.Lstat(gitPath); err == nil {
+			gitDir := gitPath
+			if !info.IsDir() {
+				data, err := os.ReadFile(gitPath) //nolint:gosec // the workspace's own .git file
+				text, found := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
+				if err != nil || !found || strings.TrimSpace(text) == "" {
+					return "", "", false
+				}
+				gitDir = strings.TrimSpace(text)
+				if !filepath.IsAbs(gitDir) {
+					gitDir = filepath.Join(current, gitDir)
+				}
+			}
+			commonDir = gitDir
+			if data, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil { //nolint:gosec // the workspace's own git metadata
+				if common := strings.TrimSpace(string(data)); common != "" {
+					commonDir = common
+					if !filepath.IsAbs(common) {
+						commonDir = filepath.Join(gitDir, common)
+					}
+				}
+			}
+			return current, filepath.Clean(commonDir), true
+		}
+		if filepath.Dir(current) == current {
+			return "", "", false
+		}
+	}
 }

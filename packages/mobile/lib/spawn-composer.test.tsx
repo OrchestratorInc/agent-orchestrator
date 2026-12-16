@@ -45,7 +45,7 @@ vi.mock("./chat/ComposerSuggestionPanel", () => ({ ComposerSuggestionPanel: "Com
 vi.mock("./chat/ComposerEditor", () => ({ ComposerEditorHost: "ComposerEditorHost" }));
 vi.mock("./WindowOverlay", () => ({ WindowOverlay: ({ children }: { children?: unknown }) => children }));
 vi.mock("./haptics", () => ({ haptics: { tap: fixtures.tap } }));
-vi.mock("react-native-keyboard-controller", () => ({ KeyboardController: { isVisible: () => true } }));
+vi.mock("react-native-keyboard-controller", () => ({ KeyboardController: { isVisible: () => true, setFocusTo: () => {} } }));
 
 import { SpawnComposer, SpawnSuggestionHost, type SpawnComposerProps, type SpawnSuggestionOverlay } from "./spawn-composer";
 

@@ -5,13 +5,13 @@ package mastracode
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -79,7 +79,7 @@ func validatePolicy(mode ports.PermissionMode, allowed, denied []string) error {
 	case ports.PermissionModeDefault, ports.PermissionModeBypassPermissions:
 		return nil
 	default:
-		return fmt.Errorf("mastra-code does not support permission mode %q; use native permissions or explicitly select bypass", mode)
+		return errors.Errorf("mastra-code does not support permission mode %q; use native permissions or explicitly select bypass", mode)
 	}
 }
 
@@ -278,7 +278,7 @@ func ValidateNativeSettings(profile string, mode ports.PermissionMode) error {
 		} `json:"storage"`
 	}
 	if err := json.Unmarshal(data, &settings); err != nil {
-		return fmt.Errorf("invalid native settings: %w", err)
+		return errors.Errorf("invalid native settings: %w", err)
 	}
 	if settings.Preferences.Yolo && ports.NormalizePermissionMode(mode) != ports.PermissionModeBypassPermissions {
 		return errors.New("native Mastra yolo is enabled; disable it natively or explicitly select AO bypass")

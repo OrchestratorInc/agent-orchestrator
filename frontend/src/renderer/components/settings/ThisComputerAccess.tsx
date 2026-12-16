@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { useSettings } from "../../hooks/useSettings";
-import { deleteAccountRemoteHost, listAccountRemoteHosts } from "../../lib/account-remote-hosts";
+import { deleteAccountRemoteHost, listAccountRemoteHosts, setAccountHostCloudSessions } from "../../lib/account-remote-hosts";
 import { apiClient } from "../../lib/api-client";
 import { useCloudSession } from "../../lib/cloud-session";
 import { linkThisComputer } from "../../lib/link-this-computer";
@@ -52,6 +52,8 @@ export function ThisComputerAccess() {
 	const [pending, setPending] = useState<boolean | null>(null);
 	const [needsConnector, setNeedsConnector] = useState(false);
 	const [error, setError] = useState("");
+	const [cloudSessionsPending, setCloudSessionsPending] = useState<boolean | null>(null);
+	const [cloudSessionsError, setCloudSessionsError] = useState("");
 
 	const usable = Boolean(cloudBaseUrl && accountId);
 	const status = useQuery({
@@ -63,7 +65,7 @@ export function ThisComputerAccess() {
 	const accountHosts = useQuery({
 		queryKey: accountHostsKey,
 		// Only what this row shows: the cache never holds other hosts' tokens.
-		queryFn: async () => (await listAccountRemoteHosts(cloudBaseUrl)).map(({ hostId, label }) => ({ hostId, label })),
+		queryFn: async () => (await listAccountRemoteHosts(cloudBaseUrl)).map(({ hostId, label, cloudSessions }) => ({ hostId, label, cloudSessions })),
 		enabled: usable,
 	});
 
@@ -133,6 +135,7 @@ export function ThisComputerAccess() {
 		setPending(next);
 		setNeedsConnector(false);
 		setError("");
+		setCloudSessionsError("");
 		void (next ? turnOn() : turnOff(current.hostId ?? ""))
 			.catch((cause: unknown) => setError(cause instanceof Error && cause.message ? cause.message : t("remote.shareThisComputerFailed")))
 			.finally(async () => {
@@ -142,6 +145,17 @@ export function ThisComputerAccess() {
 					queryClient.invalidateQueries({ queryKey: accountHostsKey }),
 				]);
 				setPending(null);
+			});
+	};
+
+	const changeCloudSessions = (hostId: string, next: boolean) => {
+		setCloudSessionsPending(next);
+		setCloudSessionsError("");
+		void setAccountHostCloudSessions(cloudBaseUrl, hostId, next)
+			.catch(() => setCloudSessionsError(t("remote.cloudSessionsFailed")))
+			.finally(async () => {
+				await queryClient.invalidateQueries({ queryKey: accountHostsKey });
+				setCloudSessionsPending(null);
 			});
 	};
 
@@ -178,6 +192,24 @@ export function ThisComputerAccess() {
 					onCheckedChange={change}
 				/>
 			</SettingsRow>
+			{on && record && typeof record.cloudSessions === "boolean" ? (
+				<SettingsRow
+					label={t("remote.cloudSessions")}
+					description={
+						<>
+							<span className="block">{t("remote.cloudSessionsDescription")}</span>
+							{cloudSessionsError ? <span className="mt-1 block text-error" role="alert">{cloudSessionsError}</span> : null}
+						</>
+					}
+				>
+					<Switch
+						aria-label={t("remote.cloudSessions")}
+						checked={cloudSessionsPending ?? record.cloudSessions}
+						disabled={cloudSessionsPending !== null || pending !== null}
+						onCheckedChange={(next) => changeCloudSessions(record.hostId, next)}
+					/>
+				</SettingsRow>
+			) : null}
 			<UseTailscaleRow />
 		</SettingsSection>
 	);

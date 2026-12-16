@@ -41,12 +41,15 @@ import {
 	zoomAt,
 	zoomTo,
 } from "../lib/canvas-camera";
+import { usePendingCanvasDraws } from "../hooks/usePendingCanvasDraws";
+import type { PendingCanvasFrame } from "../lib/canvas-pending-draws";
 import { isMacPlatform } from "../lib/platform";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 
 const EMPTY_FRAMES: CanvasFrame[] = [];
 const EMPTY_COMMENTS: CanvasComment[] = [];
+
 /** How long a frame's page has to answer what is under a point. */
 /** How long after the last design change it is saved into the frame. */
 const DESIGN_SAVE_MS = 450;
@@ -128,6 +131,7 @@ function frameAtPoint(clientX: number, clientY: number): { id: string | null; ti
  */
 export const SessionCanvasView = memo(function SessionCanvasView({
 	sessionId,
+	hostId,
 	canvas,
 	onOpenArtifacts,
 }: {
@@ -140,6 +144,8 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	const queryClient = useQueryClient();
 	const frames = canvas?.frames ?? EMPTY_FRAMES;
 	const comments = canvas?.comments ?? EMPTY_COMMENTS;
+	const { pendingFrames, editingFrameIds } = usePendingCanvasDraws(sessionId, hostId, frames);
+	const layoutRects = useMemo<readonly Rect[]>(() => (pendingFrames.length > 0 ? [...frames, ...pendingFrames] : frames), [frames, pendingFrames]);
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const worldRef = useRef<HTMLDivElement>(null);
 	const zoomLabelRef = useRef<HTMLSpanElement>(null);
@@ -150,6 +156,8 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	const settleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const framesRef = useRef(frames);
 	framesRef.current = frames;
+	const layoutRectsRef = useRef(layoutRects);
+	layoutRectsRef.current = layoutRects;
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [selectedMark, setSelectedMark] = useState<ElementMark | null>(null);
 	const [hoverMark, setHoverMark] = useState<ElementMark | null>(null);
@@ -228,7 +236,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		return { x: (size?.width ?? 0) / 2, y: (size?.height ?? 0) / 2 };
 	}, [viewportSize]);
 
-	const fitTo = useCallback((rects: readonly CanvasFrame[], maxZoom: number, animate: boolean) => {
+	const fitTo = useCallback((rects: readonly Rect[], maxZoom: number, animate: boolean) => {
 		const bounds = boundsOf(rects);
 		const size = viewportSize();
 		if (!bounds || !size) return;
@@ -240,7 +248,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		followRef.current = true;
 		// Remember follow mode even when the view already fits and nothing moves.
 		viewMemory.set(sessionId, { camera: cameraRef.current, follow: true });
-		fitTo(framesRef.current, 1, animate);
+		fitTo(layoutRectsRef.current, 1, animate);
 	}, [fitTo, sessionId]);
 	const zoomToFrame = useCallback((frameId: string | null) => {
 		const frame = framesRef.current.find((entry) => entry.id === frameId);
@@ -264,18 +272,18 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	// The first paint shows the remembered view, or fits the frames.
 	useLayoutEffect(() => {
 		apply(cameraRef.current);
-		if (followRef.current) fitTo(framesRef.current, 1, false);
+		if (followRef.current) fitTo(layoutRectsRef.current, 1, false);
 	}, [apply, fitTo]);
 
 	// Follow the agent: while the user has not moved the view, a frame added,
 	// moved or resized brings the whole canvas back into sight.
-	const layoutKey = frames.map((frame) => `${frame.id}:${frame.x},${frame.y},${frame.width},${frame.height}`).join("|");
+	const layoutKey = layoutRects.map((rect, index) => `${index}:${rect.x},${rect.y},${rect.width},${rect.height}`).join("|");
 	const lastLayoutKey = useRef(layoutKey);
 	useEffect(() => {
 		if (lastLayoutKey.current === layoutKey) return;
 		const hadFrames = lastLayoutKey.current !== "";
 		lastLayoutKey.current = layoutKey;
-		if (followRef.current) fitTo(framesRef.current, 1, hadFrames);
+		if (followRef.current) fitTo(layoutRectsRef.current, 1, hadFrames);
 	}, [fitTo, layoutKey]);
 
 	// A frame that is gone cannot stay selected or hold a mark or a draft; a
@@ -880,6 +888,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 					<div ref={worldRef} className="absolute left-0 top-0 origin-top-left" style={{ "--canvas-zoom": "1" } as CSSProperties}>
 						{frames.map((frame) => (
 							<CanvasFrameView
+								editing={editingFrameIds.has(frame.id)}
 								frame={frame}
 								key={frame.id}
 								onComment={commentAtMenuPoint}
@@ -891,6 +900,9 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 								titleRoom={selectedId === frame.id && !selectedMark && !draft}
 								sessionId={sessionId}
 							/>
+						))}
+						{pendingFrames.map((pending) => (
+							<PendingCanvasFrameView frame={pending} key={pending.id} />
 						))}
 						{hoverShown ? <ElementOutline frame={frameById.get(hoverShown.frameId)} mark={hoverShown} /> : null}
 						{selectedMark ? (
@@ -934,7 +946,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 						) : null}
 					</div>
 
-					{canvas && frames.length === 0 ? (
+					{canvas && frames.length === 0 && pendingFrames.length === 0 ? (
 						<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
 							<FrameIcon className="size-icon-display text-muted-foreground" aria-hidden="true" />
 							<p className="text-heading-sm text-foreground">{t("canvas.empty.title")}</p>
@@ -1045,6 +1057,25 @@ function sameMark(mark: ElementMark | null, frameId: string, element: PickedElem
 
 const counterScale: CSSProperties = { transform: "scale(calc(1 / var(--canvas-zoom)))" };
 
+const PendingCanvasFrameView = memo(function PendingCanvasFrameView({ frame }: { frame: PendingCanvasFrame }) {
+	const { t } = useTranslation();
+	return (
+		<div
+			className="pointer-events-none absolute"
+			style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height, "--frame-w": `${frame.width}px` } as CSSProperties}
+		>
+			<div
+				className="absolute bottom-full left-0 origin-bottom-left truncate pb-1 text-caption leading-none text-(--color-brand-logo-text)"
+				data-canvas-overlay=""
+				style={{ ...counterScale, maxWidth: "calc(var(--frame-w) * var(--canvas-zoom))" }}
+			>
+				{frame.title ?? t("canvas.pendingFrame")}
+			</div>
+			<div className="canvas-frame-skeleton absolute inset-0 overflow-hidden [box-shadow:0_0_0_calc(1.5px/var(--canvas-zoom))_var(--color-brand-logo)]" />
+		</div>
+	);
+});
+
 /**
  * One frame: its name above it at a constant screen size, as in Figma, and
  * its page, drawn in this page (CanvasFrameDocument). Hovering or selecting a
@@ -1054,6 +1085,7 @@ const CanvasFrameView = memo(function CanvasFrameView({
 	sessionId,
 	frame,
 	selected,
+	editing,
 	quiet,
 	onSelect,
 	onZoomTo,
@@ -1064,6 +1096,7 @@ const CanvasFrameView = memo(function CanvasFrameView({
 	sessionId: string;
 	frame: CanvasFrame;
 	selected: boolean;
+	editing: boolean;
 	/** The revision is the canvas's own design save, already shown live: keep the page, no reload or flash. */
 	quiet: boolean;
 	/** The frame's Comment chip shares the title's line, so the title stops short of it. */
@@ -1084,7 +1117,7 @@ const CanvasFrameView = memo(function CanvasFrameView({
 		return () => clearTimeout(timer);
 	}, [frame.revision, quiet]);
 
-	const highlighted = selected || writing;
+	const highlighted = selected || writing || editing;
 
 	return (
 		<ContextMenu>
@@ -1113,7 +1146,7 @@ const CanvasFrameView = memo(function CanvasFrameView({
 								: "[box-shadow:0_0_0_calc(1px/var(--canvas-zoom))_var(--color-border)] group-hover/frame:[box-shadow:0_0_0_calc(1.5px/var(--canvas-zoom))_var(--color-brand-logo)]",
 						)}
 					>
-						<CanvasFrameDocument frame={frame} quiet={quiet} sessionId={sessionId} />
+						<CanvasFrameDocument editing={editing} frame={frame} quiet={quiet} sessionId={sessionId} />
 					</div>
 					{selected ? (
 						<div className="pointer-events-none absolute left-1/2 top-full flex justify-center" data-canvas-overlay="" style={{ transform: "translateX(-50%)" }}>
@@ -1147,9 +1180,10 @@ const CanvasFrameView = memo(function CanvasFrameView({
  * edits never flash it blank. A revision from the canvas's own design save is
  * already on screen (previewed in place), so it is not redrawn.
  */
-function CanvasFrameDocument({ sessionId, frame, quiet }: { sessionId: string; frame: CanvasFrame; quiet: boolean }) {
+function CanvasFrameDocument({ sessionId, frame, editing, quiet }: { sessionId: string; frame: CanvasFrame; editing: boolean; quiet: boolean }) {
 	const hostRef = useRef<HTMLDivElement>(null);
 	const drawn = useRef(false);
+	const [ready, setReady] = useState(false);
 	const { data: html } = useQuery({
 		queryKey: ["session-canvas-frame-source", sessionId, frame.id, frame.revision],
 		queryFn: () => readCanvasFrameSource(sessionId, frame.id),
@@ -1162,9 +1196,23 @@ function CanvasFrameDocument({ sessionId, frame, quiet }: { sessionId: string; f
 		const host = hostRef.current;
 		if (!host || html === undefined || (quiet && drawn.current)) return;
 		drawn.current = true;
-		void renderFrameDocument(host, html, baseUrl);
+		// It resolves false when a later render took over, and that one marks
+		// the page ready. A quiet design save does not redraw, so the first
+		// render must still mark it ready after the revision changes.
+		void renderFrameDocument(host, html, baseUrl).then((rendered) => {
+			if (rendered) setReady(true);
+		});
 	}, [baseUrl, html, quiet]);
-	return <div ref={hostRef} aria-label={frame.title} className="pointer-events-none absolute inset-0" data-canvas-frame-host="" role="img" />;
+	return (
+		<>
+			<div ref={hostRef} aria-label={frame.title} className="pointer-events-none absolute inset-0" data-canvas-frame-host="" role="img" />
+			{!ready ? (
+				<div aria-hidden="true" className="canvas-frame-skeleton pointer-events-none absolute inset-0" />
+			) : editing ? (
+				<div aria-hidden="true" className="canvas-frame-skeleton canvas-frame-skeleton--overlay pointer-events-none absolute inset-0" />
+			) : null}
+		</>
+	);
 }
 
 /** The selection's Comment action, a chip like its size and tag labels. */

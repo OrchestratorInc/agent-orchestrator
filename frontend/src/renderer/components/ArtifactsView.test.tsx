@@ -1230,6 +1230,30 @@ describe("ArtifactsView", () => {
 		expect(fetch).toHaveBeenCalledTimes(4);
 	});
 
+	it("shares the four live thumbnails between pages and local videos, newest first", async () => {
+		vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+		const names = ["no-url.mp4", "clip-0.mp4", "page.html", "clip-1.webm", "clip-2.mov", "clip-3.mp4", "clip-4.mp4"];
+		const files = session("ao-video", "Recordings", names.map((name, index) => ({ name, kind: name.endsWith(".html") ? "html" : "file", updatedAt: `2026-10-11T10:0${9 - index}:00Z` })));
+		for (const file of files.artifactFiles ?? []) {
+			if (file.name !== "no-url.mp4") file.rawUrl = `http://127.0.0.1:3002/${file.name}?raw=true`;
+			if (file.name === "page.html") file.inlineUrl = "http://ao-inline-artifact.ao-video.localhost:3002/page.html";
+		}
+		const cloud = session("cloud-video", "Cloud recordings", [{ name: "cloud.mp4", kind: "file", updatedAt: "2026-10-11T11:00:00Z" }]);
+		cloud.cloud = { orgId: "org-1" };
+		mocks.workspaces = [
+			{ id: "ao", name: "AO", path: "/code/ao", sessions: [files] },
+			{ id: "cloud", name: "Cloud", path: "", kind: CLOUD_PROJECT_KIND, sessions: [cloud] },
+		];
+		vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response("<h1>Page</h1>")));
+		const { container, unmount } = renderView();
+
+		await waitFor(() => expect(container.querySelectorAll("iframe")).toHaveLength(1));
+		expect(screen.getAllByRole("listitem")).toHaveLength(8);
+		expect([...container.querySelectorAll("video")].map((video) => new URL(video.src).pathname)).toEqual(["/clip-0.mp4", "/clip-1.webm", "/clip-2.mov"]);
+		unmount();
+		vi.restoreAllMocks();
+	});
+
 	it("caps cloud HTML thumbnails at four, the pinned page first", async () => {
 		const pages: Parameters<typeof session>[2] = Array.from({ length: 6 }, (_, index) => ({ name: `page-${index}.html`, kind: "html", updatedAt: "2026-10-11T10:00:00Z" }));
 		const cloud = session("cloud-html", "Cloud design review", pages);

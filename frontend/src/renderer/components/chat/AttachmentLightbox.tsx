@@ -1,5 +1,4 @@
 import { useRef, type ReactNode } from "react";
-import { Dialog as DialogPrimitive } from "radix-ui";
 import { useTranslation } from "react-i18next";
 import { Download, FilePlus, X } from "@/components/app-icons";
 import { useUiStore } from "../../stores/ui-store";
@@ -7,6 +6,7 @@ import { saveChatImage } from "./chat-image-actions";
 import { useRestoreFocusOnClose } from "../../hooks/useRestoreFocusOnClose";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { Button, type ButtonProps } from "../ui/button";
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "../ui/dialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { VideoPlayer } from "../VideoPlayer";
 
@@ -76,63 +76,62 @@ export function AttachmentLightbox({
 		? (
 			// The player fills its box, so the box is sized to the window.
 			<div className="h-[calc(100svh-10rem)] w-[min(64rem,calc(100vw-8rem))] overflow-hidden rounded-xl bg-black shadow-[0_24px_64px_-16px_rgb(0_0_0/0.6)]">
-				<VideoPlayer autoPlay={autoPlay} crossOrigin={mediaCrossOrigin(src)} label={name} onError={onError} src={src} />
+				<VideoPlayer autoPlay={autoPlay} crossOrigin={mediaCrossOrigin(src)} label={name} onError={onError} preload="auto" src={src} />
 			</div>
 		)
 		: <img crossOrigin={mediaCrossOrigin(src)} src={src} alt={name} onError={onError} className={mediaClass} />;
 	return (
-		<DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-			<DialogPrimitive.Portal>
-				<DialogPrimitive.Overlay className="dialog-overlay data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out motion-reduce:animate-none" />
-				<DialogPrimitive.Content
-					aria-describedby={undefined}
-					onCloseAutoFocus={restoreFocusOnClose}
-					// Focus lands on the viewer, not its first button: a focused Save button would open its tooltip on arrival.
-					onOpenAutoFocus={(event) => {
-						event.preventDefault();
-						(event.target as HTMLElement).focus({ preventScroll: true });
-					}}
-					// The content fills the window, so a press on its empty part is outside the picture.
-					// Only a press that starts and ends there closes: dragging off the video's scrubber doesn't.
-					onMouseDown={(event) => {
-						pressStartedOutside.current = event.target === event.currentTarget;
-					}}
-					onClick={(event) => {
-						if (pressStartedOutside.current && event.target === event.currentTarget) onOpenChange(false);
-						pressStartedOutside.current = false;
-					}}
-					className="fixed inset-0 z-overlay flex flex-col items-center justify-center gap-3 outline-none data-[state=open]:animate-lightbox-in data-[state=closed]:animate-modal-out motion-reduce:animate-none"
-				>
-					{/* The buttons sit on the picture's top right corner, so they follow it however it is sized. */}
-					<div className="relative">
-						{/* The viewer is portalled and also opens from places with no app-level provider, so it brings its own. */}
-						<TooltipProvider>
-							<div className="pointer-events-auto absolute end-2 top-2 z-10 flex items-center gap-1">
-								{kind === "image" ? (
-									<ViewerAction label={t("chat.media.save")} onClick={save}>
-										<Download aria-hidden="true" className="size-icon-sm" />
-									</ViewerAction>
-								) : null}
-								{onSaveAsArtifact ? (
-									<ViewerAction label={t("chat.media.saveAsArtifact")} disabled={artifactBusy} onClick={onSaveAsArtifact}>
-										<FilePlus aria-hidden="true" className="size-icon-sm" />
-									</ViewerAction>
-								) : null}
-								<DialogPrimitive.Close asChild>
-									<ViewerAction label={t("common.close")}>
-										<X aria-hidden="true" className="size-icon-sm" />
-									</ViewerAction>
-								</DialogPrimitive.Close>
-							</div>
-						</TooltipProvider>
-						{wrapMedia ? wrapMedia(bare) : bare}
-					</div>
-					<div className="pointer-events-none flex max-w-[calc(100vw-8rem)] flex-col items-center gap-0.5 text-center leading-tight">
-						<DialogPrimitive.Title className="max-w-full truncate text-control font-normal text-foreground">{name}</DialogPrimitive.Title>
-						{details ? <span className="max-w-full truncate text-label text-muted-foreground tabular-nums">{details}</span> : null}
-					</div>
-				</DialogPrimitive.Content>
-			</DialogPrimitive.Portal>
-		</DialogPrimitive.Root>
+		<Dialog open={open} onOpenChange={onOpenChange}>
+			<DialogContent
+				showCloseButton={false}
+				surface="bare"
+				aria-describedby={undefined}
+				onCloseAutoFocus={restoreFocusOnClose}
+				// Focus lands on the viewer, not its first button: a focused Save button would open its tooltip on arrival.
+				onOpenAutoFocus={(event) => {
+					event.preventDefault();
+					(event.target as HTMLElement).focus({ preventScroll: true });
+				}}
+				// The content fills the window, so a press on its empty part is outside the picture.
+				// Only a press that starts and ends there closes: dragging off the video's scrubber doesn't.
+				onMouseDown={(event) => {
+					pressStartedOutside.current = event.target === event.currentTarget;
+				}}
+				onClick={(event) => {
+					if (pressStartedOutside.current && event.target === event.currentTarget) onOpenChange(false);
+					pressStartedOutside.current = false;
+				}}
+				className="flex flex-col items-center justify-center gap-3 data-[state=open]:animate-lightbox-in"
+			>
+				{/* The buttons sit on the picture's top right corner, so they follow it however it is sized. */}
+				<div className="relative">
+					{/* The viewer is portalled and also opens from places with no app-level provider, so it brings its own. */}
+					<TooltipProvider>
+						<div className="pointer-events-auto absolute end-2 top-2 z-10 flex items-center gap-1">
+							{kind === "image" ? (
+								<ViewerAction label={t("chat.media.save")} onClick={save}>
+									<Download aria-hidden="true" className="size-icon-sm" />
+								</ViewerAction>
+							) : null}
+							{onSaveAsArtifact ? (
+								<ViewerAction label={t("chat.media.saveAsArtifact")} disabled={artifactBusy} onClick={onSaveAsArtifact}>
+									<FilePlus aria-hidden="true" className="size-icon-sm" />
+								</ViewerAction>
+							) : null}
+							<DialogClose asChild>
+								<ViewerAction label={t("common.close")}>
+									<X aria-hidden="true" className="size-icon-sm" />
+								</ViewerAction>
+							</DialogClose>
+						</div>
+					</TooltipProvider>
+					{wrapMedia ? wrapMedia(bare) : bare}
+				</div>
+				<div className="pointer-events-none flex max-w-[calc(100vw-8rem)] flex-col items-center gap-0.5 text-center leading-tight">
+					<DialogTitle className="max-w-full truncate text-control font-normal text-foreground">{name}</DialogTitle>
+					{details ? <span className="max-w-full truncate text-label text-muted-foreground tabular-nums">{details}</span> : null}
+				</div>
+			</DialogContent>
+		</Dialog>
 	);
 }

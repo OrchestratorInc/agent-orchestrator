@@ -5,10 +5,17 @@ import { DaemonStartupLoader } from "./components/DaemonStartupLoader";
 import { dismissHoverCards } from "./components/ui/hover-card";
 import { routeTree } from "./routeTree.gen";
 import { reportRouteError, isRouteCancellation } from "./components/RouteErrorCapture";
+import { useUiStore } from "./stores/ui-store";
 
 export function AppPendingFallback() {
 	const isInitialLoad = useRouterState({ select: (state) => state.resolvedLocation === undefined });
-	return isInitialLoad ? <DaemonStartupLoader /> : null;
+	const firstRunLaunch = useUiStore((state) => state.firstRunLaunch);
+	if (!isInitialLoad) return null;
+	// A first run opens on the onboarding, not the startup screen: until the
+	// shell mounts it, paint only its background (the same class, so a
+	// translucent window gets the same tint).
+	if (firstRunLaunch) return <div aria-hidden="true" className="first-run-onboarding fixed inset-0 bg-background" />;
+	return <DaemonStartupLoader />;
 }
 
 // A query cancelled by navigation/teardown loses its race against unmount and
