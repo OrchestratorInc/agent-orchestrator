@@ -16,14 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// openCodeStore is the read-only handle to one OpenCode database.
-//
-// OpenCode keeps its history in its own SQLite database rather than a JSONL
-// transcript, so it is read as a second native source shape: the database is
-// opened strictly read-only and queried by session id.
-//
-// Older v1 builds store messages in message, newer ones in session_message.
-// V2 uses session_v2 and stores ordered assistant parts in session_part.
+// openCodeStore reads OpenCode session schemas without modifying their database.
 type openCodeStore struct {
 	db    *sql.DB
 	path  string
@@ -60,8 +53,7 @@ func openOpenCodeStore(ctx context.Context, path string) (*openCodeStore, error)
 		store.close()
 		return nil, err
 	}
-	// Older databases can be copied into the isolated v2 data home before
-	// OpenCode imports them. Both schemas may remain, with different IDs.
+	// Imported stores can contain both schemas with different session IDs.
 	if store.v2 {
 		store.mixed, err = store.hasTable(ctx, "session")
 		if err != nil {
@@ -79,14 +71,7 @@ func (s *openCodeStore) close() {
 	_ = s.db.Close()
 }
 
-// resolveSession finds the provider's own session row for an AO session.
-//
-// AO's session id and OpenCode's are different identifiers: AO mints
-// "{projectId}-{num}", while OpenCode mints its own id. The provider id AO
-// recorded for the session (agent_session_id) is used when OpenCode still has
-// it. An ID found in both schemas uses the migrated copy. Directory fallback
-// is retained for unknown IDs in single-schema stores and for sessions that
-// never recorded an ID; a missing recorded ID in a mixed store stays unmatched.
+// resolveSession prefers the recorded provider ID, with directory fallback only when unambiguous.
 func (s *openCodeStore) resolveSession(ctx context.Context, nativeID, workspacePath string) (string, bool, error) {
 	const byDirectory = `
 WHERE directory = ?
@@ -113,8 +98,7 @@ LIMIT 1`
 				return id, false, err
 			}
 		}
-		// In a mixed store, an unmatched identity must not pick up a
-		// different transcript from either generation in the same folder.
+		// A missing ID in a mixed store must not select another transcript.
 		if s.mixed {
 			return "", false, nil
 		}
@@ -132,18 +116,13 @@ LIMIT 1`
 	return id, false, err
 }
 
-// messages reads one session's searchable conversation and its provider cursor.
-// Probe the legacy message tables because either can be present; in a mixed
-// store the resolved session's data may live in either one, but never use rows
-// from a different session or combine duplicate copies.
+// messages reads the resolved session from its authoritative schema.
 func (s *openCodeStore) messages(ctx context.Context, sessionID string, v2 bool, afterSeq, afterUpdated, previousCount int64) (openCodeRead, error) {
 	if v2 {
 		return s.v2Messages(ctx, sessionID, afterSeq, afterUpdated, previousCount)
 	}
 	if s.mixed {
-		// Retained message rows are authoritative when present. Read a full
-		// snapshot of either legacy layout to remove disappeared documents
-		// and avoid reusing a cursor if OpenCode moves rows between layouts.
+		// Full snapshots reconcile deletions and moves between legacy layouts.
 		hasMessage, err := s.hasTable(ctx, "message")
 		if err != nil {
 			return openCodeRead{}, err
@@ -238,7 +217,7 @@ ORDER BY seq`, sessionID, afterSeq, afterUpdated, afterUpdated)
 		if seq <= afterSeq {
 			read.revisited = append(read.revisited, seq)
 		}
-		if kind != "user" && kind != "assistant" {
+		if kind != "user" && kind != "assistant" && kind != "shell" {
 			continue
 		}
 		at := time.UnixMilli(created).UTC()
@@ -250,14 +229,9 @@ ORDER BY seq`, sessionID, afterSeq, afterUpdated, afterUpdated)
 	return read, rows.Err()
 }
 
-// v2Messages replays an entire changed message and its ordered parts. A
-// streaming update can change only a part, leaving the parent seq and
-// timestamp untouched. Select on both clocks, including the latest tick.
+// v2Messages replays changed messages when either message or part timestamps advance.
 func (s *openCodeStore) v2Messages(ctx context.Context, sessionID string, afterSeq, afterUpdated, previousCount int64) (openCodeRead, error) {
-	// Compare the old prefix with the prior snapshot. A committed revert
-	// physically deletes rows. A new turn can refill the total count and
-	// advance the tail before the next sweep, hiding that deletion from
-	// either metric alone. Count and read in the same provider snapshot.
+	// Compare the indexed prefix in the same snapshot to detect reverted rows.
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return openCodeRead{}, err
@@ -437,6 +411,7 @@ func openCodeMessageUnits(role, data string, parts ...string) []nativeLine {
 		units = append(units, nativeLine{kind: proseKind, text: payload.Text})
 	}
 	content := make([]messagePart, 0, len(parts)+len(payload.Content))
+	storedText := make(map[string]int)
 	for _, data := range parts {
 		var part messagePart
 		if json.Unmarshal([]byte(data), &part) != nil {
@@ -445,9 +420,19 @@ func openCodeMessageUnits(role, data string, parts ...string) []nativeLine {
 		if role == "user" && part.Type == "text" && part.Text == payload.Text {
 			continue
 		}
+		if role == "assistant" && part.Type == "text" {
+			storedText[part.Text]++
+		}
 		content = append(content, part)
 	}
-	for _, part := range append(content, payload.Content...) {
+	for _, part := range payload.Content {
+		if role == "assistant" && part.Type == "text" && storedText[part.Text] > 0 {
+			storedText[part.Text]--
+			continue
+		}
+		content = append(content, part)
+	}
+	for _, part := range content {
 		switch part.Type {
 		case "text":
 			if strings.TrimSpace(part.Text) != "" {
@@ -591,9 +576,11 @@ func (s *Service) indexOpenCodeSession(ctx context.Context, target domain.Sessio
 	fingerprint := nativeFormat + ":" + providerID
 	switch {
 	case v2:
-		fingerprint = nativeFormat + "+opencode-v2-parts3:" + providerID
+		fingerprint = nativeFormat + "+opencode-v2-parts4:" + providerID
 	case store.mixed:
-		fingerprint = nativeFormat + "+opencode-v1-mixed:" + providerID
+		fingerprint = nativeFormat + "+opencode-v1-mixed-shell:" + providerID
+	default:
+		fingerprint = nativeFormat + "+opencode-v1-shell:" + providerID
 	}
 	// FileMtime holds the latest row update read (see sessionMessages).
 	// Start before the first valid sequence, including seq 0.
@@ -601,8 +588,7 @@ func (s *Service) indexOpenCodeSession(ctx context.Context, target domain.Sessio
 	if hadPrevious && previous.Path == path && previous.Fingerprint == fingerprint {
 		cursor, updated = previous.CursorValue, previous.FileMtime
 		if v2 {
-			// A missing or invalid stamp predates rewind tracking and requires
-			// one full snapshot before the incremental cursor can be reused.
+			// Invalid stamps force a full snapshot before incremental reads.
 			if count, err := strconv.ParseInt(previous.Stamp, 10, 64); err == nil && count >= 0 {
 				previousCount = count
 			}
@@ -649,8 +635,7 @@ func (s *Service) indexOpenCodeSession(ctx context.Context, target domain.Sessio
 	if title, ok := s.sessionTitleDoc(sourceKey, target); ok {
 		docs = append(docs, title)
 	}
-	// Only a full snapshot can distinguish a deleted document from an
-	// older one omitted by an incremental read.
+	// Only a full snapshot can prune documents absent from the read.
 	if _, err := s.writeChanged(ctx, sourceKey, docs, read.fullSnapshot); err != nil {
 		s.recordSourceError(ctx, sourceKey, domain.SessionSearchSourceNative, target, err)
 		return false

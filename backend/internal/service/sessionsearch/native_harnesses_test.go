@@ -129,6 +129,9 @@ func TestOpenCodeStoreIsIndexedReadOnly(t *testing.T) {
 	if got := search(t, f.svc, "row-level lock"); len(got.Results) != 1 {
 		t.Fatalf("opencode assistant reply missing: %+v", got.Results)
 	}
+	if got := search(t, f.svc, "legacyshellneedle"); len(got.Results) != 1 || got.Results[0].Kind != domain.SessionSearchKindCommand {
+		t.Fatalf("opencode shell command missing: %+v", got.Results)
+	}
 
 	after, err := os.Stat(databasePath)
 	if err != nil {
@@ -174,6 +177,10 @@ func seedOpenCodeDatabase(t *testing.T, path string) {
 	if _, err := db.Exec(`INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
 		VALUES ('m3', 'sess-opencode', 'idle', 3, 3, 3, '{"outcome":"ok"}')`); err != nil {
 		t.Fatalf("seed opencode idle message: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
+		VALUES ('m4', 'sess-opencode', 'shell', 4, 4, 4, '{"command":"printf legacyshellneedle"}')`); err != nil {
+		t.Fatalf("seed opencode shell message: %v", err)
 	}
 }
 

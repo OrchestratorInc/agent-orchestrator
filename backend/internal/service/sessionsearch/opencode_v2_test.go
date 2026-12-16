@@ -41,6 +41,7 @@ func TestOpenCodeV2SearchReadsSessionParts(t *testing.T) {
 		('user', 'exact', 4, 'user', '{"text":"quartzneedletext","files":[]}', 4, 4),
 		('reply', 'exact', 7, 'assistant', '{"content":[{"type":"text","text":"distinctinlinepartneedle"}]}', 7, 7),
 		('partial', 'exact', 9, 'assistant', '{"content":[{"type":"text","text":"malformedpartfallbackneedle"}]}', 7, 7),
+		('duplicate', 'exact', 10, 'assistant', '{"content":[{"type":"text","text":"duplicateassistantneedle"},{"type":"text","text":"uniqueassistantneedle"}]}', 7, 7),
 		('shell', 'exact', 11, 'shell', '{"command":"printf nativecommandneedle","status":"running"}', 7, 7),
 		('idle', 'exact', 13, 'idle', '{"outcome":"succeeded"}', 8, 8),
 		('other', 'newer', 4, 'user', '{"text":"fallbackneedletext"}', 4, 4)`)
@@ -51,6 +52,7 @@ func TestOpenCodeV2SearchReadsSessionParts(t *testing.T) {
 		('reply', 'exact', 0, 'reasoning', '{"type":"reasoning","text":"hiddenreasoningneedle"}', 7, 7),
 		('partial', 'exact', 0, 'text', '{"type":"text","text":', 7, 7),
 		('partial', 'exact', 1, 'text', '{"type":"text"}', 7, 7),
+		('duplicate', 'exact', 0, 'text', '{"type":"text","text":"duplicateassistantneedle"}', 7, 7),
 		('other', 'newer', 0, 'text', '{"type":"text","text":"fallbackneedletext"}', 4, 4)`)
 
 	f := newFixture(t, sessionsearch.TranscriptRoots{OpenCodeV2Data: home})
@@ -101,6 +103,8 @@ func TestOpenCodeV2SearchReadsSessionParts(t *testing.T) {
 	assert("fallbackneedletext", "v2-fallback")
 	assert("hiddenreasoningneedle", "")
 	assert("distinctinlinepartneedle", "v2-exact")
+	assert("duplicateassistantneedle", "v2-exact")
+	assert("uniqueassistantneedle", "v2-exact")
 	assert("malformedpartfallbackneedle", "v2-exact")
 	assert("nativecommandneedle", "v2-exact")
 	assert("toolneedle", "v2-exact")
@@ -111,7 +115,7 @@ func TestOpenCodeV2SearchReadsSessionParts(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("read prior index state: found=%v err=%v", found, err)
 	}
-	source.Fingerprint = "native-v6+opencode-v2-parts2:exact"
+	source.Fingerprint = "native-v6+opencode-v2-parts3:exact"
 	if err := f.store.UpsertSessionSearchSource(ctx, source); err != nil {
 		t.Fatal(err)
 	}
