@@ -18,7 +18,7 @@ const fixtures = vi.hoisted(() => ({
 	sendMessage: vi.fn(async () => {}),
 	triggerSessionReview: vi.fn(async () => ({ created: true })),
 	mergeSessionPR: vi.fn(async (): Promise<unknown> => ({ queued: false })),
-	changePRState: vi.fn(async () => {}),
+	changePRState: vi.fn(async (): Promise<string | undefined> => undefined),
 	dequeuePR: vi.fn(async () => {}),
 	openPage: vi.fn(),
 	requestSessionRereview: vi.fn(async () => {}),
@@ -711,6 +711,58 @@ describe("the PR page", () => {
 		}
 	});
 
+	it("reads the PR's details from the Overview, without opening Comments", async () => {
+		fixtures.getSessionPR.mockResolvedValue([daemonPR({ detailsObservedAt: undefined })]);
+		await render();
+		expect(segments().props.value).toBe("overview");
+		expect(fixtures.loadPRDetails).toHaveBeenCalledTimes(1);
+		// The comments wait out of sight on the Overview.
+		expect(renderer!.root.find((node) => node.props.testID === "pr-comments").props.style).toMatchObject({ display: "none" });
+		await show("comments");
+		expect(renderer!.root.find((node) => node.props.testID === "pr-comments").props.style).toBeUndefined();
+		expect(fixtures.loadPRDetails).toHaveBeenCalledTimes(1);
+	});
+
+	it("sends the open comments once when Send all is tapped again after a trip to the Overview", async () => {
+		fixtures.getSessionPR.mockResolvedValue([daemonPR()]);
+		fixtures.runs = [{
+			id: "run-section-trip", prUrl: PR_URL, status: "completed", body: "Fix the sum.", createdAt: "2026-11-08T21:00:00Z",
+			harness: "claude-code", verdict: "changes_requested", githubReviewId: "", autoInjectReview: false, triggerSource: "manual", targetSha: "abcdef123456",
+		}];
+		let finish!: () => void;
+		fixtures.sendMessage.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+		await render("comments");
+		const sendAll = () => renderer!.root.findAll((node) => (node.type as unknown) === "ReviewActionButton" && node.props.accessibilityLabel === "Send all open comments to the agent");
+		await act(async () => { void sendAll()[0].props.onPress(); });
+		await show("overview");
+		await show("comments");
+		// Back on Comments the send is still going: any Send all shown must not send again.
+		await act(async () => { for (const button of sendAll()) void button.props.onPress(); });
+		expect(fixtures.sendMessage).toHaveBeenCalledTimes(1);
+		await act(async () => { finish(); await Promise.resolve(); });
+	});
+
+	it("shows a closed draft reopened as the draft the daemon says it is", async () => {
+		fixtures.getSessionPR.mockResolvedValue([daemonPR({ state: "closed" })]);
+		fixtures.changePRState.mockResolvedValue("draft");
+		await render();
+		const menu = () => renderer!.root.find((node) => (node.type as unknown) === "MenuView" && node.props.testID === "pr-state-menu");
+		await act(async () => { menu().props.onPressAction({ nativeEvent: { event: "reopen" } }); });
+		expect(fixtures.changePRState).toHaveBeenCalledWith(fixtures.config, { number: 12, url: PR_URL }, "reopen");
+		// The provider's read still says closed; the page believes the daemon.
+		expect(texts()).toContain("Draft");
+		expect(byType("Button").filter((node) => node.props.title === "Ready for review")).toHaveLength(1);
+	});
+
+	it("doesn't guess a reopened PR's state when the daemon doesn't say it", async () => {
+		fixtures.getSessionPR.mockResolvedValue([daemonPR({ state: "closed" })]);
+		await render();
+		const menu = () => renderer!.root.find((node) => (node.type as unknown) === "MenuView" && node.props.testID === "pr-state-menu");
+		await act(async () => { menu().props.onPressAction({ nativeEvent: { event: "reopen" } }); });
+		expect(texts()).toContain("Closed");
+		expect(texts()).not.toContain("Open");
+	});
+
 	describe("the next step", () => {
 		const dockText = () => texts();
 
@@ -759,6 +811,45 @@ describe("the PR page", () => {
 			expect(byType("MenuView").filter((node) => node.props.testID === "pr-merge-method")).toHaveLength(0);
 			await act(async () => { await swipe.props.onMerge(); });
 			expect(byType("SwipeToMerge")[0]?.props.merged).not.toBe(true);
+		});
+
+		it("shows a queue join and reads the PR again until it lists the queue, even when the first read fails", async () => {
+			vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+			try {
+				fixtures.mergeSessionPR.mockResolvedValue({ queued: true });
+				fixtures.getSessionPR.mockResolvedValue([daemonPR({ mergeQueueRequired: true })]);
+				await render();
+				fixtures.getSessionPR.mockRejectedValue(new Error("forge down"));
+				await act(async () => { await byType("SwipeToMerge")[0].props.onMerge(); });
+				// Known to be queued: no swipe offered again, and Remove from queue in reach.
+				expect(byType("SwipeToMerge")).toHaveLength(0);
+				expect(texts()).toContain("Queued");
+				expect(pill("Remove from queue")).toHaveLength(1);
+				const reads = fixtures.getSessionPR.mock.calls.length;
+				fixtures.getSessionPR.mockResolvedValue([daemonPR({ mergeQueueRequired: true, mergeQueue: { state: "queued", position: 3 } })]);
+				await act(async () => { vi.advanceTimersByTime(2_000); await Promise.resolve(); });
+				await act(async () => { await Promise.resolve(); });
+				expect(fixtures.getSessionPR.mock.calls.length).toBeGreaterThan(reads);
+				expect(texts()).toContain("Queued · #3");
+				// Read there: no more reads for it.
+				const settled = fixtures.getSessionPR.mock.calls.length;
+				await act(async () => { vi.advanceTimersByTime(6_000); await Promise.resolve(); });
+				expect(fixtures.getSessionPR.mock.calls.length).toBe(settled);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("offers the swipe again once a PR is taken out of the queue it joined from here", async () => {
+			fixtures.mergeSessionPR.mockResolvedValue({ queued: true });
+			fixtures.getSessionPR.mockResolvedValue([daemonPR({ mergeQueueRequired: true })]);
+			await render();
+			await act(async () => { await byType("SwipeToMerge")[0].props.onMerge(); });
+			expect(pill("Remove from queue")).toHaveLength(1);
+			await act(async () => { pill("Remove from queue")[0].props.onPress(); });
+			await act(async () => { await Promise.resolve(); });
+			expect(fixtures.dequeuePR).toHaveBeenCalledTimes(1);
+			expect(byType("SwipeToMerge")).toHaveLength(1);
 		});
 
 		it("keeps the swipe and says why when the head moved", async () => {

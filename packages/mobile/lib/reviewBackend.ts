@@ -26,6 +26,7 @@ import {
 	triggerSessionReview,
 	type AgentModelCatalog,
 	type DashboardSession,
+	type PRChangedState,
 	type PRMergeMethod,
 	type PRStateAction,
 	type ReviewerAgentConfig,
@@ -72,8 +73,8 @@ export type ReviewBackend = {
 	sendRun(sessionId: string, run: ReviewRun): Promise<void>;
 	/** Merges with the method given (squash when not), or adds it to the queue a repository requires: `queued` says which. Cloud squashes. */
 	merge(sessionId: string, pr: Pick<SessionPRSummary, "number" | "url" | "headSha">, options?: { method?: PRMergeMethod }): Promise<{ queued: boolean }>;
-	/** Close, reopen, ready or draft. Only a machine's daemon offers it; Cloud and guests leave it to GitHub. */
-	changeState?(pr: { number: number; url: string }, action: PRStateAction): Promise<void>;
+	/** Close, reopen, ready or draft, resolving to the state the daemon reports. Only a machine's daemon offers it; Cloud and guests leave it to GitHub. */
+	changeState?(pr: { number: number; url: string }, action: PRStateAction): Promise<PRChangedState | undefined>;
 	/** Takes the PR out of the merge queue; a machine's daemon only. */
 	dequeue?(pr: { number: number; url: string }): Promise<void>;
 	/**

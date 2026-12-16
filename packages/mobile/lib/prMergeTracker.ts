@@ -12,11 +12,13 @@ import { pullRequestIdentity } from "./reviewView";
  * shown: a haptic with nothing moving. Every screen reads the merge from here.
  *
  * A finished merge is held for a minute: the board shows it before its next
- * poll, and a daemon that never agrees is believed again after that.
+ * poll, and a daemon that never agrees is believed again after that. So is a
+ * merge that joined the queue, until the PR page reads the PR there.
  */
 export type PRMergeEntry =
 	| { status: "merging" }
 	| { status: "merged"; at: number }
+	| { status: "queued"; at: number }
 	| { status: "failed"; error: unknown; at: number };
 
 export const PR_MERGE_HOLD_MS = 60_000;
@@ -70,7 +72,7 @@ export function trackPRMerge(key: string, merge: () => Promise<void | { queued: 
 		try {
 			const outcome = await merge();
 			// Joined the merge queue: the PR isn't merged yet, and its page shows its place.
-			set(key, outcome && outcome.queued ? undefined : { status: "merged", at: Date.now() });
+			set(key, { status: outcome && outcome.queued ? "queued" : "merged", at: Date.now() });
 		} catch (error) {
 			set(key, { status: "failed", error, at: Date.now() });
 			throw error;
@@ -80,6 +82,11 @@ export function trackPRMerge(key: string, merge: () => Promise<void | { queued: 
 	})();
 	inFlight.set(key, run);
 	return run;
+}
+
+/** Lets a held outcome go: its PR's page has read it, or the PR left the queue. */
+export function forgetPRMerge(key: string) {
+	if (entries.has(key)) set(key, undefined);
 }
 
 export function prMergeEntry(key: string | undefined): PRMergeEntry | undefined {

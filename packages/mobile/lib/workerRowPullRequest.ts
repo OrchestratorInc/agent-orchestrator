@@ -47,7 +47,7 @@ export function leadOrdered(prs: readonly DashboardPR[]): DashboardPR[] {
 }
 
 /** A merge the phone started on a pull request, if any (see prMergeTracker). */
-export type TrackedMergeOf = (pr: DashboardPR) => "merging" | "merged" | "failed" | undefined;
+export type TrackedMergeOf = (pr: DashboardPR) => "merging" | "merged" | "queued" | "failed" | undefined;
 
 const live = (pr: DashboardPR) => prLifecycle(pr) === "open" || prLifecycle(pr) === "draft";
 

@@ -1670,12 +1670,17 @@ export async function mergeSessionPR(cfg: ServerConfig, pr: Pick<SessionPRSummar
 export type PRStateAction = "close" | "reopen" | "ready" | "draft";
 
 /** Closes, reopens, marks ready or converts to draft, as desktop's state menu does. */
-export async function changePRState(cfg: ServerConfig, pr: { number: number; url: string }, action: PRStateAction): Promise<void> {
-	await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/state`, {
+/** The state the change left the PR in, as the daemon says: reopening a closed draft leaves a draft. */
+export async function changePRState(cfg: ServerConfig, pr: { number: number; url: string }, action: PRStateAction): Promise<PRChangedState | undefined> {
+	const res = await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/state`, {
 		method: "POST",
 		body: JSON.stringify({ prUrl: pr.url, action }),
 	});
+	const state: unknown = (await res.json().catch(() => undefined))?.state;
+	return state === "open" || state === "draft" || state === "closed" ? state : undefined;
 }
+
+export type PRChangedState = "open" | "draft" | "closed";
 
 /** Takes the PR out of its base branch's merge queue. */
 export async function dequeuePR(cfg: ServerConfig, pr: { number: number; url: string }): Promise<void> {

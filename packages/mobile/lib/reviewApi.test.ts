@@ -62,6 +62,16 @@ describe("mobile review action API", () => {
 		expect(requests()).toEqual([["http://ao.test:3011/api/v1/prs/7/state", "POST", JSON.stringify({ prUrl: "https://github.com/acme/repo/pull/7", action: "ready" })]]);
 	});
 
+	it("returns the state the daemon left the PR in", async () => {
+		// Reopening a closed draft leaves it a draft, not open.
+		vi.mocked(fetch).mockResolvedValue(response({ ok: true, prNumber: 7, state: "draft", stateChangedAt: "2026-12-17T00:00:00Z" }));
+		await expect(changePRState(cfg, { number: 7, url: "https://github.com/acme/repo/pull/7" }, "reopen")).resolves.toBe("draft");
+		vi.mocked(fetch).mockResolvedValue(response({ ok: true, state: "merged" }));
+		await expect(changePRState(cfg, { number: 7, url: "https://github.com/acme/repo/pull/7" }, "close")).resolves.toBeUndefined();
+		vi.mocked(fetch).mockResolvedValue(response({ ok: true }));
+		await expect(changePRState(cfg, { number: 7, url: "https://github.com/acme/repo/pull/7" }, "close")).resolves.toBeUndefined();
+	});
+
 	it("posts a dequeue", async () => {
 		vi.mocked(fetch).mockResolvedValue(response({ ok: true }));
 		await dequeuePR(cfg, { number: 7, url: "https://github.com/acme/repo/pull/7" });

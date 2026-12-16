@@ -17,7 +17,7 @@ import type { ItemAction } from "../../lib/item-actions-menu.types";
 import { openGitHub } from "../../lib/openGitHub";
 import { useOpenPage } from "../../lib/pageNavigation";
 import { mergeReadiness } from "../../lib/prMerge";
-import { prMergeKey, trackPRMerge, usePRMerge } from "../../lib/prMergeTracker";
+import { forgetPRMerge, prMergeKey, trackPRMerge, usePRMerge } from "../../lib/prMergeTracker";
 import { usePressFeedback } from "../../lib/pressFeedback";
 import { refreshControlColors } from "../../lib/refreshControlColors";
 import { useReviewBackend, type ReviewBackend } from "../../lib/reviewBackend";
@@ -232,12 +232,20 @@ function ReviewDetailContent() {
 	// the merge at once and poll until it agrees; the tracker stops holding it
 	// after a minute.
 	const awaitingMerge = trackedMerge?.status === "merged" && observedPR?.state !== "merged";
+	// Joined the queue, and the read after it failed or doesn't list the queue
+	// yet: show the PR queued and read again until it does.
+	const awaitingQueue = trackedMerge?.status === "queued" && observedPR?.state === "open" && !observedPR.mergeQueue;
+	const queueSettled = trackedMerge?.status === "queued" && Boolean(observedPR) && !awaitingQueue;
 	useEffect(() => {
-		if (!awaitingMerge) return;
+		if (queueSettled && mergeKey) forgetPRMerge(mergeKey);
+	}, [mergeKey, queueSettled]);
+	const awaitingRead = awaitingMerge || awaitingQueue;
+	useEffect(() => {
+		if (!awaitingRead) return;
 		void load(true);
 		const timer = setInterval(() => { if (isAppActive()) void load(true); }, 2_000);
 		return () => clearInterval(timer);
-	}, [awaitingMerge, load]);
+	}, [awaitingRead, load]);
 	useEffect(() => {
 		if (review?.status !== "running" && !autoReviewEnabled) return;
 		const timer = setInterval(() => { if (isAppActive()) void load(true); }, 2_000);
@@ -352,6 +360,7 @@ function ReviewDetailContent() {
 	const daemonControls = reviewerControls(data, review, sessionId);
 	const controls = isCloudHost(currentHostId) ? { open: daemonControls.open === "chat" ? "chat" as const : undefined, restore: false, stop: false } : daemonControls;
 	const pr = observedPR && awaitingMerge ? { ...observedPR, state: "merged" as const }
+		: observedPR && awaitingQueue ? { ...observedPR, mergeQueue: QUEUE_JOINED }
 		: observedPR && shownState?.url === observedPR.url ? { ...observedPR, state: shownState.state }
 		: observedPR;
 	const merge = pr ? mergeReadiness(pr, now) : undefined;
@@ -400,9 +409,10 @@ function ReviewDetailContent() {
 		setMutation(`state:${action}`);
 		setError("");
 		try {
-			await change({ number: pr.number, url: pr.url }, action);
+			const confirmed = await change({ number: pr.number, url: pr.url }, action);
 			haptics.success();
-			setShownState({ url: pr.url, state: STATE_AFTER[action] });
+			const after = confirmed ?? STATE_AFTER[action];
+			if (after) setShownState({ url: pr.url, state: after });
 			await load(true);
 		} catch (value) {
 			setError(userFacingError(value, stateFailure(action, pr.number)));
@@ -427,6 +437,8 @@ function ReviewDetailContent() {
 		setError("");
 		try {
 			await dequeue({ number: pr.number, url: pr.url });
+			// Out of the queue: the join made here no longer stands for it.
+			if (mergeKey) forgetPRMerge(mergeKey);
 			await load(true);
 		} catch (value) {
 			setError(userFacingError(value, `Could not remove PR #${pr.number} from the merge queue.`));
@@ -530,9 +542,13 @@ function ReviewDetailContent() {
 					<Text style={[styles.inlineNoteText, { color: t.red }]}><Text style={styles.inlineNoteStrong}>Automatic review failed. </Text>{autoReviewFailure.body.trim()}</Text>
 					<Pressable accessibilityRole="button" accessibilityLabel="Dismiss automatic review failure" android_ripple={dismissFeedback.android_ripple} onPress={() => setDismissedAutoFailureId(autoReviewFailure.id)} style={({ pressed }) => [styles.dismiss, pressed && dismissFeedback.pressed]}><AppSymbol name="close" size={iconSize.md} color={t.red} /></Pressable>
 				</View> : null}
-				{/* On while the machine reconnects (backend null after an app switch), so
-				    its Open/Resolved choice and open rows survive; requests wait for it. */}
-				{block ? <ReviewCommentsSection
+			</>}
+			{/* On while the machine reconnects (backend null after an app switch), so
+			    its Open/Resolved choice and open rows survive; requests wait for it.
+			    Mounted, hidden, on the Overview too: it reads the PR's details there,
+			    and a send still going keeps its guard across a switch. */}
+			{block ? <View testID="pr-comments" style={section === "overview" ? styles.hidden : undefined}>
+				<ReviewCommentsSection
 					block={block}
 					backend={backend}
 					sessionId={sessionId}
@@ -542,8 +558,8 @@ function ReviewDetailContent() {
 					onReply={setReplyTarget}
 					onViewInFile={cloudHost ? undefined : viewInFile}
 					readOnly={guest}
-				/> : null}
-			</>}
+				/>
+			</View> : null}
 		</ScrollView>
 		{/* The reply box takes the bottom while it is open; a guest asks the owner
 		    to merge; otherwise the PR's next step, docked within thumb reach. */}
@@ -655,8 +671,15 @@ function RequestMerge({ backend, sessionId, pr, refreshKey }: { backend: ReviewB
 	</>;
 }
 
-/** The state a change leaves the PR in, shown before the provider is read again. */
-const STATE_AFTER: Record<PRStateAction, SessionPRSummary["state"]> = { close: "closed", reopen: "open", ready: "open", draft: "draft" };
+/** A queue the PR joined from here, before the provider's read gives its place. */
+const QUEUE_JOINED = { state: "queued", position: 0 } as const;
+
+/**
+ * The state a change leaves the PR in, when the daemon's answer doesn't say,
+ * shown before the provider is read again. Not reopen: a closed draft reopens
+ * as a draft, so only the daemon's answer is shown for it.
+ */
+const STATE_AFTER: Partial<Record<PRStateAction, SessionPRSummary["state"]>> = { close: "closed", ready: "open", draft: "draft" };
 
 function stateFailure(action: PRStateAction, number: number): string {
 	switch (action) {
@@ -693,6 +716,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	screen: { flex: 1, backgroundColor: t.bgBase },
 	scroll: { flex: 1 },
 	content: { paddingBottom: space.huge },
+	hidden: { display: "none" },
 	center: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: t.bgBase },
 	// A worker row's metrics: eyebrow, title, status line, divider underneath.
 	row: { minHeight: 76, flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.sm, borderBottomWidth: rowDividerWidth, borderBottomColor: t.borderSubtle, backgroundColor: t.bgBase },

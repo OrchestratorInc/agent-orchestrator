@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PR_MERGE_HOLD_MS, prMergeEntry, prMergeKey, resetPRMerges, subscribePRMerges, trackPRMerge } from "./prMergeTracker";
+import { forgetPRMerge, PR_MERGE_HOLD_MS, prMergeEntry, prMergeKey, resetPRMerges, subscribePRMerges, trackPRMerge } from "./prMergeTracker";
 
 const KEY = prMergeKey("dev", "https://github.com/acme/repo/pull/12");
 
@@ -23,8 +23,10 @@ describe("trackPRMerge", () => {
 		expect(prMergeEntry(KEY)).toMatchObject({ status: "merged" });
 	});
 
-	it("lets a PR that joined the merge queue go rather than calling it merged", async () => {
+	it("holds a PR that joined the merge queue as queued, not merged, until its page reads it there", async () => {
 		await trackPRMerge(KEY, async () => ({ queued: true }));
+		expect(prMergeEntry(KEY)).toMatchObject({ status: "queued" });
+		forgetPRMerge(KEY);
 		expect(prMergeEntry(KEY)).toBeUndefined();
 	});
 
