@@ -129,6 +129,8 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	const authRef = useRef<{ cols: number; rows: number } | null>(null);
 
 	const [status, setStatus] = useState<MuxStatus>("connecting");
+	// Read by a send: one the composer runs after its field settles outlives the render it came from.
+	const liveStatus = useRef(status);
 	// One notice at a time, the newest winning: an inline row on iOS, a snackbar
 	// on Android (see TerminalNotice).
 	const [notice, setNotice] = useState<TerminalNoticeMessage | null>(null);
@@ -190,7 +192,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		projectId,
 		xtermRef,
 		events: {
-			onStatus: setStatus,
+			onStatus: (next) => { liveStatus.current = next; setStatus(next); },
 			onExited: (code) => {
 				if (!switchingRef.current) showNotice(terminalExitedCopy(code), code === 0 ? "info" : "error");
 				setNotFound(true);
@@ -481,7 +483,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		const text = draft.trim();
 		if (!text) return;
 		if (routeForSend(sendTarget) === "terminal") {
-			if (muxRef.current && status === "open") {
+			if (muxRef.current && liveStatus.current === "open") {
 				muxRef.current.sendInput(terminalHandleId, terminalPayload(text), projectId);
 				haptics.success();
 				// No notice: the composer's toggle already shows the route.
@@ -502,7 +504,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 			const failure = e instanceof ApiError ? e : null;
 			// Only reroute onto a mux we actually hold open — otherwise the write is
 			// a no-op and we would clear the field having sent nothing.
-			if (routeForSend(sendTarget, failure) === "terminal" && muxRef.current && status === "open") {
+			if (routeForSend(sendTarget, failure) === "terminal" && muxRef.current && liveStatus.current === "open") {
 				muxRef.current.sendInput(terminalHandleId, terminalPayload(text), projectId);
 				haptics.success();
 				setMsg("");
@@ -516,7 +518,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		} finally {
 			setSending(false);
 		}
-	}, [sendTarget, activeConfig, id, terminalHandleId, projectId, status, showNotice]);
+	}, [sendTarget, activeConfig, id, terminalHandleId, projectId, showNotice]);
 
 	// Push-to-talk dictation, captured on the PHONE rather than by the harness.
 	//

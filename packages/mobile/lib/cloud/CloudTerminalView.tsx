@@ -107,6 +107,8 @@ export function CloudTerminalView({ client, orgId, sessionId, kind, workerEpoch,
 	const dimsRef = useRef<{ cols: number; rows: number } | null>(null);
 
 	const [status, setStatus] = useState<CloudTerminalStatus>("connecting");
+	// Read by a send: one the composer runs after its field settles outlives the render it came from.
+	const liveStatus = useRef(status);
 	const [statusNote, setStatusNote] = useState<string | undefined>();
 	const [canOperate, setCanOperate] = useState(true);
 	const display = cloudTerminalDisplay(status, statusNote, kind);
@@ -218,6 +220,7 @@ export function CloudTerminalView({ client, orgId, sessionId, kind, workerEpoch,
 			handlers: {
 				onStatus: (next, note) => {
 					if (!current) return;
+					liveStatus.current = next;
 					setStatus(next);
 					setStatusNote(note);
 				},
@@ -322,7 +325,7 @@ export function CloudTerminalView({ client, orgId, sessionId, kind, workerEpoch,
 	const sendDraft = useCallback((typed: string) => {
 		const text = typed.trim();
 		if (!text) return;
-		if (!connectionRef.current || status !== "open") {
+		if (!connectionRef.current || liveStatus.current !== "open") {
 			haptics.error();
 			showNotice(TERMINAL_UNAVAILABLE_NOTICE);
 			return;
@@ -330,7 +333,7 @@ export function CloudTerminalView({ client, orgId, sessionId, kind, workerEpoch,
 		connectionRef.current.send(terminalPayload(text));
 		haptics.success();
 		setDraft("");
-	}, [showNotice, status]);
+	}, [showNotice]);
 
 	// Dictation on the phone, landing in the composer as an editable draft.
 	const voice = useVoiceInput({
