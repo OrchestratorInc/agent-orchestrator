@@ -1685,17 +1685,23 @@ func TestCatalogFingerprintTracksDeepSeekHomeDotEnv(t *testing.T) {
 	userHome := t.TempDir()
 	t.Setenv("HOME", userHome)
 	t.Setenv("USERPROFILE", userHome)
+	daemonHome := t.TempDir()
 	customHome := t.TempDir()
+	defaultHome := filepath.Join(userHome, ".dsh")
 
 	for _, tc := range []struct {
-		name string
-		root string
-		env  map[string]string
+		name       string
+		root       string
+		daemonHome string
+		env        map[string]string
 	}{
-		{name: "default home", root: filepath.Join(userHome, ".dsh")},
-		{name: "DSH_HOME override", root: customHome, env: map[string]string{"DSH_HOME": customHome}},
+		{name: "default home", root: defaultHome},
+		{name: "inherited DSH_HOME", root: daemonHome, daemonHome: daemonHome},
+		{name: "DSH_HOME override", root: customHome, daemonHome: daemonHome, env: map[string]string{"DSH_HOME": customHome}},
+		{name: "empty DSH_HOME override", root: defaultHome, daemonHome: daemonHome, env: map[string]string{"DSH_HOME": ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DSH_HOME", tc.daemonHome)
 			if err := os.MkdirAll(tc.root, 0o755); err != nil {
 				t.Fatal(err)
 			}

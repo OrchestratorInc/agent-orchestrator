@@ -328,7 +328,7 @@ func qwenConfigHome(home string, env map[string]string) string {
 }
 
 func deepseekHomeDir(home string, env map[string]string) string {
-	root := strings.TrimSpace(env["DSH_HOME"])
+	root := envValue(env, "DSH_HOME")
 	if root == "" {
 		if home == "" {
 			return ""
