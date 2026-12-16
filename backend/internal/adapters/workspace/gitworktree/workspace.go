@@ -1467,13 +1467,9 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 			return ports.WorkspaceInfo{}, err
 		}
 	}
-	landedBase := w.baseWithBranch(ctx, repo, recreateBranch, cfg)
-	fresh := landedBase != ""
+	next, fresh := w.startAfterMerge(ctx, repo, recreateBranch, cfg)
 	if fresh {
-		if recreateBranch, err = w.unusedBranch(ctx, repo, cfg.Branch); err != nil {
-			return ports.WorkspaceInfo{}, err
-		}
-		cfg.BaseRef = landedBase
+		recreateBranch, cfg.BaseRef = next.Branch, next.BaseRef
 	}
 	if err := w.validateBranch(ctx, repo, recreateBranch); err != nil {
 		return ports.WorkspaceInfo{}, err
@@ -1482,18 +1478,12 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
-	info := ports.WorkspaceInfo{Path: path, Branch: recreateBranch, BaseRef: baseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RepoPath: repo}
-	if fresh {
-		if info.BaseSHA, err = w.revParse(ctx, path, "HEAD"); err != nil {
-			return ports.WorkspaceInfo{}, err
-		}
-	}
-	return info, nil
+	return ports.WorkspaceInfo{Path: path, Branch: recreateBranch, BaseRef: baseRef, BaseSHA: next.BaseSHA, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RepoPath: repo}, nil
 }
 
-// baseWithBranch returns the up-to-date base branch when a merged pull request
-// already brought all of branch into it, else "".
-func (w *Workspace) baseWithBranch(ctx context.Context, repo, branch string, cfg ports.WorkspaceConfig) string {
+// startAfterMerge returns a new branch and the up-to-date base to start it from
+// when a merged pull request already brought all of branch into that base.
+func (w *Workspace) startAfterMerge(ctx context.Context, repo, branch string, cfg ports.WorkspaceConfig) (ports.WorkspaceInfo, bool) {
 	contains := func(commit, in string) bool {
 		_, err := w.run(ctx, w.binary, "-C", repo, "merge-base", "--is-ancestor", commit, in)
 		return err == nil
@@ -1507,11 +1497,20 @@ func (w *Workspace) baseWithBranch(ctx context.Context, repo, branch string, cfg
 		if !contains("refs/heads/"+branch, head) {
 			continue
 		}
-		if refs, err := w.resolveWorktreeRefsWithBudget(ctx, repo, cfg.Branch, cfg.BaseBranch); err == nil && contains(landed, refs.baseRef) {
-			return refs.baseRef
+		// Resolved for the new name: an old branch on the remote stands in for a missing base.
+		unused, err := w.unusedBranch(ctx, repo, cfg.Branch)
+		if err != nil {
+			continue
+		}
+		refs, err := w.resolveWorktreeRefsWithBudget(ctx, repo, unused, cfg.BaseBranch)
+		if err != nil || !contains(landed, refs.baseRef) {
+			continue
+		}
+		if sha, err := w.revParse(ctx, repo, refs.baseRef); err == nil {
+			return ports.WorkspaceInfo{Branch: unused, BaseRef: refs.baseRef, BaseSHA: sha}, true
 		}
 	}
-	return ""
+	return ports.WorkspaceInfo{}, false
 }
 
 func (w *Workspace) existingWorktree(ctx context.Context, repo, path string, cfg ports.WorkspaceConfig) (ports.WorkspaceInfo, bool, error) {
