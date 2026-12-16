@@ -1735,10 +1735,10 @@ describe("ChatWorkspace timeline", () => {
 	it("shows no worker card for a routine's hidden worker in a bubbles chat", () => {
 		const turnId = "turn-routine";
 		const at = "2026-08-11T10:01:00Z";
-		const spawned = (id: string, displayName: string, sequence: number) => ({
+		const spawned = (id: string, displayName: string, sequence: number, routine?: boolean) => ({
 			kind: "activity" as const, id: `ao-action:session.spawned:${id}`, turnId, sequence, revision: 0,
 			activityKind: "ao_action" as const, status: "completed" as const, summary: "Spawned an agent", createdAt: at,
-			detail: { action: "session.spawned", displayName, harness: "claude-code", href: `ao://sessions/proj/${id}`, targetSessionId: id },
+			detail: { action: "session.spawned", displayName, harness: "claude-code", href: `ao://sessions/proj/${id}`, targetSessionId: id, routine },
 		});
 		render(
 			<LiveWorkingMarkOverride.Provider value={<i data-testid="face" />}>
@@ -1751,8 +1751,9 @@ describe("ChatWorkspace timeline", () => {
 							turns: [{ id: turnId, state: "completed", requestedAt: at, startedAt: at, completedAt: "2026-08-11T10:01:09Z" }],
 							items: [
 								{ kind: "message", id: "ask", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Go", streaming: false, createdAt: at },
-								spawned("proj-15", "Routine: Change digest", 2),
-								spawned("proj-16", "Fix login", 3),
+								spawned("proj-15", "Change digest", 2, true),
+								// A worker the orchestrator named like a routine is still its own worker.
+								spawned("proj-16", "Routine: dependency bump", 3),
 								{ kind: "message", id: "reply", turnId, sequence: 4, revision: 0, role: "assistant", origin: "provider", text: "Nothing needs your attention.", streaming: false, createdAt: at },
 							],
 						}}
@@ -1762,8 +1763,8 @@ describe("ChatWorkspace timeline", () => {
 		);
 		const cards = screen.getAllByTestId("spawned-agent");
 		expect(cards).toHaveLength(1);
-		expect(cards[0]).toHaveTextContent("Fix login");
-		expect(screen.queryByText("Routine: Change digest")).toBeNull();
+		expect(cards[0]).toHaveTextContent("Routine: dependency bump");
+		expect(screen.queryByText("Change digest")).toBeNull();
 	});
 
 	it("leaves no empty turn where a routine's hidden worker started on its own", () => {
@@ -1787,7 +1788,7 @@ describe("ChatWorkspace timeline", () => {
 							{
 								kind: "activity", id: "ao-action:session.spawned:proj-15", sequence: 3, revision: 0,
 								activityKind: "ao_action", status: "completed", summary: "Spawned an agent", createdAt: at,
-								detail: { action: "session.spawned", displayName: "Routine: Change digest", harness: "claude-code", href: "ao://sessions/proj/proj-15", targetSessionId: "proj-15" },
+								detail: { action: "session.spawned", displayName: "Routine: Change digest", harness: "claude-code", href: "ao://sessions/proj/proj-15", targetSessionId: "proj-15", routine: true },
 							},
 							say("ask2", "b", 4, "user", "Anything new?"),
 							say("reply2", "b", 5, "assistant", "Nothing needs your attention."),

@@ -631,6 +631,8 @@ export interface AOActionDetail {
 	harness?: string;
 	/** The spawned session is a subagent of this chat. */
 	subagent?: boolean;
+	/** The spawned session is a hidden worker running one of this orchestrator's routines. */
+	routine?: boolean;
 	previousHarness?: string;
 	href?: string;
 	prNumber?: number;

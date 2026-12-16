@@ -888,23 +888,23 @@ export function spawnedBy(item: ConversationItem): string | undefined {
 }
 
 /** A worker a recorded spawn started, with the name, harness and link the record carries. */
-export type SpawnedWorker = { sessionId: string; displayName?: string; harness?: string; href?: string; createdAt?: string };
+export type SpawnedWorker = { sessionId: string; displayName?: string; harness?: string; href?: string; createdAt?: string; routine?: boolean };
 
 /** The worker a recorded spawn started, as its record names it, for a row the session list can't fill. */
 export function spawnedWorker(item: ConversationItem): SpawnedWorker | undefined {
 	const sessionId = spawnedBy(item);
 	if (!sessionId || item.kind !== "activity") return undefined;
-	const { displayName, harness, href } = item.detail ?? {};
-	return { sessionId, displayName, harness, href: href && isSessionLink(href) ? href : undefined, createdAt: item.createdAt };
+	const { displayName, harness, href, routine } = item.detail ?? {};
+	return { sessionId, displayName, harness, href: href && isSessionLink(href) ? href : undefined, createdAt: item.createdAt, routine: routine === true || undefined };
 }
 
 /**
  * A worker a routine runs in. It is hidden: the session list never has it and its
  * link opens nothing, so a bot's chat shows no card for it; the bot says what it found.
- * The daemon marks it only by its name (`"Routine: " + the routine's name`).
+ * The daemon marks its spawn with `routine`; the worker's name plays no part.
  */
 export function isRoutineWorker(spawn: SpawnedWorker): boolean {
-	return spawn.displayName?.startsWith("Routine: ") ?? false;
+	return spawn.routine === true;
 }
 
 /** The worker a termination the daemon recorded ended. */
