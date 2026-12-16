@@ -142,11 +142,8 @@ func readAutohandTranscript(ctx context.Context, root string, paths ...string) (
 			return nil
 		}
 		text := string(message.Content)
-		if message.Role == "user" {
-			text = codexPrompt(text)
-			if strings.HasPrefix(strings.TrimSpace(text), "<system-reminder>") {
-				return nil
-			}
+		if message.Role == "user" && isAutohandInjectedContext(text) {
+			return nil
 		}
 		if strings.Contains(text, omittedText) {
 			t.shortened = true
@@ -179,4 +176,17 @@ func readAutohandTranscript(ctx context.Context, root string, paths ...string) (
 	}
 	finishErr := finishTranscript(&t)
 	return t, finishErr
+}
+
+func isAutohandInjectedContext(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	if strings.HasPrefix(trimmed, "<system-reminder>") {
+		return true
+	}
+	for _, prefix := range codexContextPrefixes {
+		if strings.HasPrefix(trimmed, prefix) {
+			return true
+		}
+	}
+	return false
 }

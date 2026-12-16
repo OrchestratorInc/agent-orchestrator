@@ -187,3 +187,16 @@ func TestAutohandLeadingBOMDecodedAndInteriorBOMRejected(t *testing.T) {
 	}
 	wantTexts(t, got.messages, "user: bom prompt")
 }
+
+func TestAutohandPreservesLiteralPromptTextWithCodexDelimiter(t *testing.T) {
+	root := t.TempDir()
+	path := autohandFixture(t, root, autohandTestID, `{"role":"user","content":"Proofread this heading: ## My request:"}`)
+	got, err := readAutohandTranscript(context.Background(), root, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTexts(t, got.messages, "user: Proofread this heading: ## My request:")
+	if got.title != "Proofread this heading: ## My request:" {
+		t.Fatalf("title = %q", got.title)
+	}
+}
