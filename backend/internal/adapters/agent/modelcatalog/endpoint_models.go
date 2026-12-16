@@ -3,11 +3,11 @@ package modelcatalog
 import (
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -31,7 +31,7 @@ func codexEndpointFingerprint(env map[string]string) string {
 		return ""
 	}
 	keyDigest := sha256.Sum256([]byte(key))
-	return fmt.Sprintf("endpoint-models-v1;url=%s;key=%x;model=%s", baseURL, keyDigest[:8], model)
+	return fmt.Sprintf("endpoint-models-v1;url=%s;key=%x;model=%s;added=%s", baseURL, keyDigest[:8], model, strings.TrimSpace(env[harnessendpoint.CodexModelListEnv]))
 }
 
 // discoverCodexEndpointCatalog lists the models a custom endpoint serves. The
@@ -45,11 +45,22 @@ func discoverCodexEndpointCatalog(ctx context.Context, request ports.AgentModelD
 	base := Base(request.AgentID)
 	baseURL, key, model, _ := codexEndpoint(request.Env)
 	ids, err := harnessendpoint.ListModels(ctx, harnessendpoint.ProbeClient, request.AgentID, baseURL, harnessendpoint.AuthBearer, key)
+	if errors.Is(err, harnessendpoint.ErrNoModelListing) || (err == nil && len(ids) == 0) {
+		// An endpoint without a listing, or with an empty one, offers its
+		// default and the model IDs the user added for it. Other failures
+		// keep their error, so a working list is never shrunk to these.
+		if models := endpointModelInfos(request.AgentID, model, request.Env); len(models) > 0 {
+			base.Models = models
+			base.Source = "configured"
+			base.FetchedAt = time.Now().UTC()
+			return base, nil
+		}
+	}
 	if errors.Is(err, harnessendpoint.ErrKeyRejected) {
 		return base, errors.New("codex endpoint model discovery: the endpoint rejected the saved key")
 	}
 	if err != nil {
-		return base, fmt.Errorf("codex endpoint model discovery: %w", err)
+		return base, errors.Errorf("codex endpoint model discovery: %w", err)
 	}
 	models := make([]ports.AgentModelInfo, 0, len(ids))
 	for _, id := range ids {

@@ -73,6 +73,9 @@ const agentToolScanTimeout = 2 * time.Minute
 // its release. They are read once per driver version. With "Run computer use
 // on" set to another computer, they are that computer's tools.
 func (s *Service) AgentTools(ctx context.Context) ([]AgentTool, error) {
+	if _, on := s.lentScreen(); on {
+		return s.lentAgentTools(ctx)
+	}
 	to, err := s.forwarding("")
 	if err != nil {
 		return nil, err

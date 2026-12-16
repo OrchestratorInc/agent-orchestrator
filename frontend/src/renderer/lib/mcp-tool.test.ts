@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity } from "../types/conversation";
 import { aoToolView, computerUseStep, isShownAORender, mcpResultTexts, mcpToolArguments, mcpToolName, summarizeCanvasRun } from "./mcp-tool";
@@ -153,6 +154,24 @@ describe("aoToolView: pages", () => {
 		const rendering = claude("html_render", {}, [], "running");
 		expect(aoToolView(rendering)?.label).toBe("Showing the page");
 		expect(isShownAORender(rendering)).toBe(false);
+	});
+
+	it("hides a posted media call once shown and surfaces failures", () => {
+		const posted = "Shown above your reply (media m1.mp4). Do not describe the video; add only what it does not say.";
+		expect(isShownAORender(claude("media_post", { path: "/tmp/demo.mp4" }, [posted]))).toBe(true);
+		expect(isShownAORender(codex("media_post", { path: "/tmp/demo.mp4" }, [posted]))).toBe(true);
+
+		const running = claude("media_post", { path: "/tmp/demo.mp4" }, [], "running");
+		expect(aoToolView(running)?.label).toBe("Posting media");
+		expect(isShownAORender(running)).toBe(false);
+
+		const failed = claude("media_post", { path: "/tmp/bad.txt" }, ["invalid media: unsupported format (MEDIA_INVALID) [request h/x-1]"], "failed");
+		expect(isShownAORender(failed)).toBe(false);
+		expect(aoToolView(failed)).toMatchObject({
+			label: "Couldn't post media",
+			state: "failed",
+			error: "Invalid media: unsupported format",
+		});
 	});
 });
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -246,4 +247,9 @@ func TestRestorePreservesCatalogProviderSelection(t *testing.T) {
 	if err != nil || !ok || !reflect.DeepEqual(got, want) {
 		t.Fatalf("restore = %v, %v, %v; want %v", got, ok, err, want)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, _, err := (&Plugin{}).LocateTranscript(context.Background(), ports.NativeSessionRef{NativeSessionID: "../escape", ConfigDir: t.TempDir()})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/fx")
 }

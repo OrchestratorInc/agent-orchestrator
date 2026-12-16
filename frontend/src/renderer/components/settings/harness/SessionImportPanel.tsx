@@ -176,7 +176,7 @@ export function SessionImportPanel({ harness }: { harness: AgentId }) {
 				</p>
 				{preview.isFetching ? (
 					<p role="status" className="flex items-center gap-2 text-sm">
-						<Loader2 className="size-4 animate-spin" aria-hidden="true" />
+						<Loader2 className="size-icon-md animate-spin" aria-hidden="true" />
 						{t("sessionImport.reading")}
 					</p>
 				) : null}
@@ -316,7 +316,7 @@ function ImportRow({
 	);
 	const sessionId = c.sessionId || (result?.status !== "failed" ? result?.sessionId : undefined);
 	return (
-		<label className="flex cursor-pointer items-start gap-3 border-b border-border px-3 py-3 last:border-0">
+		<label className="flex items-start gap-3 border-b border-border px-3 py-3 last:border-0">
 			<Checkbox
 				aria-label={t("sessionImport.selectConversation", { title: c.title })}
 				className="mt-0.5"

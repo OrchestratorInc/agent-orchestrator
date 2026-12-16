@@ -380,7 +380,7 @@ function CommentTargetWith({
 								type="button"
 								variant="quiet"
 							>
-								<MessageSquarePlus aria-hidden="true" className="size-icon-base" />
+								<MessageSquarePlus aria-hidden="true" className="size-icon-md" />
 							</Button>
 						</TooltipTrigger>
 						<TooltipContent side="bottom">{t("comment.action")}</TooltipContent>
@@ -406,7 +406,7 @@ function CommentTargetWith({
 					type="button"
 					variant="quiet"
 				>
-					<MessageSquare aria-hidden="true" className="size-icon-base" />
+					<MessageSquare aria-hidden="true" className="size-icon-md" />
 				</Button>
 			) : null}
 		</div>

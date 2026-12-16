@@ -6,12 +6,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const { create, openBot, state } = vi.hoisted(() => ({
 	create: vi.fn(),
 	openBot: vi.fn(),
-	state: { enabled: true, agent: "claude-code" },
+	state: { enabled: true, agent: "claude-code", bots: undefined as object[] | undefined },
 }));
 
 vi.mock("../../hooks/useBotsExperience", () => ({ useBotsExperience: () => state.enabled }));
 vi.mock("../../hooks/useBots", () => ({
-	useBots: () => ({ data: [{ id: "b0", name: "Bot 1", color: "red", repos: [] }] }),
+	useBots: () => ({ data: state.bots }),
 	useCreateBot: () => ({ mutateAsync: create, isPending: false }),
 }));
 vi.mock("../../hooks/useDefaultBotAgent", async (importOriginal) => ({
@@ -33,6 +33,7 @@ describe("BotOnboarding", () => {
 		openBot.mockReset();
 		state.enabled = true;
 		state.agent = "claude-code";
+		state.bots = [{ id: "b0", name: "Bot 1", color: "red", repos: [] }];
 		useBotOnboardingStore.setState({ open: true });
 	});
 
@@ -41,7 +42,7 @@ describe("BotOnboarding", () => {
 		expect(screen.getByRole("dialog", { name: "Pick your bot" })).toBeInTheDocument();
 		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Bot 2");
 		expect(screen.getByRole("textbox", { name: "Name" })).toHaveFocus();
-		expect(screen.getByText("Conductor")).toBeInTheDocument();
+		expect(screen.getByText("Bandleader")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Next character" }));
 		expect(screen.getByText("Drummer")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("radio", { name: "Teal" }));
@@ -54,6 +55,21 @@ describe("BotOnboarding", () => {
 		});
 		expect(openBot).toHaveBeenCalledWith("new-bot");
 		expect(useBotOnboardingStore.getState().open).toBe(false);
+	});
+
+	it("keeps the default name free when the bot list arrives after the pop-up opened, but never replaces a typed one", async () => {
+		state.bots = undefined;
+		const { rerender } = render(<BotOnboarding />);
+		const field = screen.getByRole("textbox", { name: "Name" });
+		expect(field).toHaveValue("Bot 1");
+		state.bots = [{ id: "b0", name: "Bot 1", color: "red", repos: [] }];
+		rerender(<TooltipProvider><BotOnboarding /></TooltipProvider>);
+		expect(field).toHaveValue("Bot 2");
+		await userEvent.clear(field);
+		await userEvent.type(field, "Release bot");
+		state.bots = [...state.bots, { id: "b2", name: "Bot 2", color: "blue", repos: [] }];
+		rerender(<TooltipProvider><BotOnboarding /></TooltipProvider>);
+		expect(field).toHaveValue("Release bot");
 	});
 
 	it("moves through the characters with the arrow keys", async () => {

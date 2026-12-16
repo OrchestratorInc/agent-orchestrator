@@ -1,6 +1,6 @@
 import { createContext, Fragment, useContext, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import type { ChatSkill } from "../../types/conversation";
-import { FileChip } from "./ChatFileIcon";
+import { ComposerChip, ComposerChipPreview } from "./ComposerChip";
 
 /**
  * A skill or file chip the composer sent. The message itself carries only `wire`
@@ -174,10 +174,12 @@ export const ChatTokenSkills = createContext<readonly ChatSkill[]>([]);
 export type ComposerTokenRenderer = (text: string, renderPlain?: (text: string) => ReactNode) => ReactNode;
 
 /**
- * A text renderer that colors a sent message's skills and files, or undefined when
- * the message can have none. Only exact wires count: a skill the session lists, or
- * a chip this app recorded when the message was sent. The text stays what was sent,
- * so selection, copy and find are unchanged. It handles one run of inline text, so
+ * A text renderer that draws a sent message's skills and files as the chips the
+ * composer showed, or undefined when the message can have none. Only exact wires
+ * count: a skill the session lists, or a chip this app recorded when the message
+ * was sent. A chip shows its label (`/review`, a file's name, a feature's name)
+ * and keeps the sent text in the page, so find, excerpts and copy read the
+ * message as it was sent. It handles one run of inline text, so
  * a Markdown renderer can call it per text node (list items and emphasis included)
  * and leave code elements alone. Stable while the known tokens are.
  */
@@ -193,15 +195,17 @@ export function useComposerTokenRenderer(sessionId: string, text: string): Compo
 			const segments = split(run);
 			if (segments.length === 1 && !segments[0]?.token) return renderPlain(run);
 			return segments.map((segment, index) =>
-				// A sent @-file wears the same chip as a file named in a reply.
-				segment.token?.kind === "file" ? (
-					<span key={index} data-message-token="file" className="mx-0.5">
-						<FileChip path={segment.token.value}>{segment.text}</FileChip>
-					</span>
-				) : segment.token ? (
-					<span key={index} data-message-token={segment.token.kind} className="text-logo-accent-text">
-						{segment.text}
-					</span>
+				// A sent skill or file wears the chip it wore in the composer, hover card included.
+				segment.token ? (
+					<ComposerChipPreview key={index} kind={segment.token.kind} value={segment.token.value} label={segment.token.display}>
+						<ComposerChip
+							data-message-token={segment.token.kind}
+							kind={segment.token.kind}
+							value={segment.token.value}
+							label={segment.token.display}
+							text={segment.text}
+						/>
+					</ComposerChipPreview>
 				) : (
 					<Fragment key={index}>{renderPlain(segment.text)}</Fragment>
 				),

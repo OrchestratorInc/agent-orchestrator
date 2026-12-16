@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { agentRequestedRule, AGENT_REQUEST_LOOKBACK_MS } from "../rules/agent-requested";
 import { lidClosedRule } from "../rules/lid-closed";

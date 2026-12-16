@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { CloudCpError } from "./cloud-cp";
 import { moveErrorText, moveStateText, withMoveStateText } from "./cloud-move-state";
