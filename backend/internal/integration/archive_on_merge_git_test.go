@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -201,4 +202,65 @@ func TestArchiveOnMergeAgainstRealGit(t *testing.T) {
 		t.Fatalf("dirty worktree disposition = %q, want %q", got, domain.DispositionPreservedDirty)
 	}
 	s.requireBranchAt(t, dirty.Metadata.Branch, dirtySHA)
+}
+
+// A session restored after its pull request was squash-merged continues on a new
+// branch from the latest default branch, where the merged work cannot conflict,
+// and archives again when its next pull request merges. A branch that still has
+// work outside the merged pull request is reattached.
+func TestRestoreAfterMergeAgainstRealGit(t *testing.T) {
+	for _, unmerged := range []bool{false, true} {
+		t.Run(fmt.Sprintf("unmerged=%v", unmerged), func(t *testing.T) {
+			ctx := context.Background()
+			s := newGitStack(t)
+			rec := s.spawnWorker(t)
+			worktree := rec.Metadata.WorkspacePath
+			head := s.commit(t, worktree, "README.md", "first change\n")
+			if unmerged {
+				s.commit(t, worktree, "later.txt", "not in the pull request\n")
+			}
+			tip := gitOutput(t, s.git, worktree, "rev-parse", "HEAD")
+
+			writeFile(t, filepath.Join(s.repo, "README.md"), "first change\n")
+			runGit(t, s.git, s.repo, "commit", "-am", "squashed")
+			runGit(t, s.git, s.repo, "push", "origin", "HEAD:main")
+			merge := func(number int, sha string, at time.Time) {
+				t.Helper()
+				url := "https://github.com/o/r/pull/" + strconv.Itoa(number)
+				if err := s.store.WriteSCMObservation(ctx, domain.PullRequest{
+					URL: url, SessionID: rec.ID, Number: number, Merged: true, HeadSHA: sha, MergedAtProvider: at, UpdatedAt: at,
+				}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.prs.ApplyObservation(ctx, rec.ID, ports.PRObservation{Fetched: true, URL: url, Number: number, Merged: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			merge(1, head, time.Now())
+			requireGone(t, worktree)
+
+			if _, err := s.manager.RestoreWithMode(ctx, rec.ID); err != nil {
+				t.Fatal(err)
+			}
+			branch := gitOutput(t, s.git, worktree, "branch", "--show-current")
+			if unmerged {
+				if got := gitOutput(t, s.git, worktree, "rev-parse", "HEAD"); branch != rec.Metadata.Branch || got != tip {
+					t.Fatalf("restored on %s at %s, want %s at %s", branch, got, rec.Metadata.Branch, tip)
+				}
+				return
+			}
+			main := gitOutput(t, s.git, s.repo, "rev-parse", "HEAD")
+			if got := gitOutput(t, s.git, worktree, "rev-parse", "HEAD"); branch != rec.Metadata.Branch+"-2" || got != main {
+				t.Fatalf("restored on %s at %s, want %s-2 at %s", branch, got, rec.Metadata.Branch, main)
+			}
+			restored, _, err := s.store.GetSession(ctx, rec.ID)
+			if err != nil || restored.IsTerminated || restored.Metadata.Branch != rec.Metadata.Branch || restored.Metadata.DiffBaseSHA != main {
+				t.Fatalf("restored record: err=%v terminated=%v branch=%s base=%s", err, restored.IsTerminated, restored.Metadata.Branch, restored.Metadata.DiffBaseSHA)
+			}
+
+			second := s.commit(t, worktree, "README.md", "second change\n")
+			merge(2, second, time.Now())
+			requireGone(t, worktree)
+		})
+	}
 }

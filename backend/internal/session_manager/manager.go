@@ -291,6 +291,8 @@ type lifecycleRecorder interface {
 type ShellTerminalCloser interface {
 	BeginSessionTeardown(ctx context.Context, id domain.SessionID) (release func(), err error)
 	SuspendSessionShells(ctx context.Context, id domain.SessionID) (release func(), err error)
+	// RunsProgram reports whether one of the session's shells runs a program.
+	RunsProgram(ctx context.Context, id domain.SessionID) bool
 }
 
 // HarnessUseGate coordinates session lifecycle operations with harness binary
@@ -4143,6 +4145,13 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 	} else if held {
 		return RestoreResult{}, errors.Errorf("restore %s: %w", id, ErrSessionOpenElsewhere)
 	}
+	if store, ok := m.store.(interface {
+		RecordSessionEngaged(context.Context, domain.SessionID, time.Time) error
+	}); ok {
+		if err := store.RecordSessionEngaged(ctx, id, m.clock()); err != nil {
+			return RestoreResult{}, errors.Errorf("restore %s: %w", id, err)
+		}
+	}
 	meta := rec.Metadata
 	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
@@ -4848,6 +4857,12 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	if err := m.refuseMoved(ctx, rec.ID); err != nil {
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, err)
 	}
+	if ws.BaseSHA != "" {
+		// A new branch moves what the session is compared against, not the branch
+		// it is recorded under, whose namespace covers the new one.
+		rec.Metadata.DiffBaseSHA, rec.Metadata.DiffBaseRef = ws.BaseSHA, ws.BaseRef
+		ws.Branch = rec.Metadata.Branch
+	}
 	// Relaunch dispatches from the currently committed persisted mode, never from
 	// a caller hint. The interface-transition coordinator changes that fact only
 	// after stopping the old controller, then reuses this ordinary restore path.
@@ -5163,6 +5178,8 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		Branch:                    ws.Branch,
 		WorkspacePath:             ws.Path,
 		WorkspaceRepoPath:         ws.RepoPath,
+		DiffBaseSHA:               rec.Metadata.DiffBaseSHA,
+		DiffBaseRef:               rec.Metadata.DiffBaseRef,
 		RuntimeHandleID:           handle.ID,
 		RuntimeLaunchID:           launchID,
 		AgentSessionID:            rec.Metadata.AgentSessionID,
@@ -6123,6 +6140,31 @@ func (m *Manager) markSessionWorktreesActive(ctx context.Context, rows []domain.
 	return nil
 }
 
+// mergedPRHeads lists the final commits of a session's merged pull requests, or
+// none while one of its pull requests is still open.
+func (m *Manager) mergedPRHeads(ctx context.Context, id domain.SessionID) ([]string, error) {
+	store, ok := m.store.(interface {
+		ListPRsBySession(context.Context, domain.SessionID) ([]domain.PullRequest, error)
+	})
+	if !ok {
+		return nil, nil
+	}
+	prs, err := store.ListPRsBySession(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	var heads []string
+	for _, pr := range prs {
+		if !pr.Merged && !pr.Closed {
+			return nil, nil
+		}
+		if pr.Merged && pr.HeadSHA != "" {
+			heads = append(heads, pr.HeadSHA)
+		}
+	}
+	return heads, nil
+}
+
 func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.ProjectRecord, rec domain.SessionRecord) (ports.WorkspaceInfo, error) {
 	if projectKindForSession(project, rec.ProjectID) != domain.ProjectKindWorkspace {
 		recreated, err := workspacePathMissing(rec.Metadata.WorkspacePath)
@@ -6134,6 +6176,10 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 				return ports.WorkspaceInfo{}, err
 			}
 		}
+		mergedHeads, err := m.mergedPRHeads(ctx, rec.ID)
+		if err != nil {
+			return ports.WorkspaceInfo{}, err
+		}
 		ws, err := m.workspace.Restore(ctx, ports.WorkspaceConfig{
 			ProjectID:     rec.ProjectID,
 			SessionID:     rec.ID,
@@ -6141,6 +6187,7 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 			SessionPrefix: sessionPrefix(project),
 			Branch:        rec.Metadata.Branch,
 			LastBranch:    lastCheckedOutBranch(rec),
+			MergedHeads:   mergedHeads,
 			BaseBranch:    project.Config.WorktreeBaseBranch(),
 			BaseRef:       rec.Metadata.DiffBaseRef,
 			Path:          rec.Metadata.WorkspacePath,

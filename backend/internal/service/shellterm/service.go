@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -129,9 +130,10 @@ type TerminalTracker interface {
 // when known. ok=false when the terminal cannot say.
 type ShellForegroundReader interface {
 	ReadShellForeground(ctx context.Context, handleID string) (dir string, harness domain.AgentHarness, conversationID string, ok bool)
+	ShellRunsProgram(ctx context.Context, handleID string) bool
 }
 
-// SetForegroundReader wires what SuspendSessionShells asks about each shell.
+// SetForegroundReader wires what SuspendSessionShells and RunsProgram ask about each shell.
 // Call once at boot, before serving requests.
 func (s *Service) SetForegroundReader(r ShellForegroundReader) {
 	s.foreground = r
@@ -1223,6 +1225,21 @@ func (s *Service) BeginSessionTeardown(ctx context.Context, sessionID domain.Ses
 			sessionID, len(stillAlive), errors.Join(stillAlive...))
 	}
 	return release, nil
+}
+
+// RunsProgram reports whether one of the session's open shells runs a program.
+func (s *Service) RunsProgram(ctx context.Context, sessionID domain.SessionID) bool {
+	if s.foreground == nil {
+		return false
+	}
+	recs, err := s.store.SelectShellTerminalsBySessionID(ctx, sessionID)
+	if err != nil {
+		s.log.Warn("list shell terminals for session", "sessionID", sessionID, "error", err)
+		return false
+	}
+	return slices.ContainsFunc(recs, func(rec ShellTerminalRecord) bool {
+		return rec.EndedAt == nil && s.foreground.ShellRunsProgram(ctx, rec.HandleID)
+	})
 }
 
 // SuspendSessionShells stops a session's shells for an app quit without

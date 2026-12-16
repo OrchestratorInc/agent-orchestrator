@@ -1474,6 +1474,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 			LatestUserPrompt:                 row.LatestUserPrompt,
 			LatestUserPromptAt:               nullTimeToTime(row.LatestUserPromptAt),
 			LatestInteractionAt:              nullTimeToTime(row.LatestInteractionAt),
+			EngagedAt:                        nullTimeToTime(row.EngagedAt),
 			LatestAssistantUpdate:            row.LatestAssistantUpdate,
 			LatestAssistantUpdateAt:          nullTimeToTime(row.LatestAssistantUpdateAt),
 			ConversationCheckpointState:      row.ConversationCheckpointState,

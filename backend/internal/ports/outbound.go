@@ -720,6 +720,9 @@ type WorkspaceConfig struct {
 	SessionPrefix string
 	Branch        string
 	LastBranch    string
+	// MergedHeads are the final commits of the session's merged pull requests.
+	// Restore starts a new branch when the one it would reattach is in them.
+	MergedHeads []string
 	// FreshBranch never checks out a leftover local branch for a new
 	// speculative task; a collision gets a new suffixed branch instead.
 	FreshBranch      bool

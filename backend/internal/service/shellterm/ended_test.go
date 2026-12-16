@@ -432,6 +432,11 @@ type fakeForegroundReader struct {
 	harness             domain.AgentHarness
 	ok                  bool
 	read                []string
+	running             map[string]bool
+}
+
+func (f *fakeForegroundReader) ShellRunsProgram(_ context.Context, handleID string) bool {
+	return f.running[handleID]
 }
 
 func (f *fakeForegroundReader) ReadShellForeground(_ context.Context, handleID string) (string, domain.AgentHarness, string, bool) {

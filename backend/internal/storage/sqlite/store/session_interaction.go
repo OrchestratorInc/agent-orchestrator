@@ -21,6 +21,14 @@ func (s *Store) RecordSessionInteraction(ctx context.Context, id domain.SessionI
 	})
 }
 
+// RecordSessionEngaged records that a restore or a person's steer just used the
+// session, which keeps an earlier merge from archiving it.
+func (s *Store) RecordSessionEngaged(ctx context.Context, id domain.SessionID, at time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.qw.RecordSessionEngaged(ctx, gen.RecordSessionEngagedParams{ID: id, EngagedAt: timeToNullTime(at.UTC())})
+}
+
 func (s *Store) recordSessionInteraction(ctx context.Context, q *gen.Queries, db gen.DBTX, id domain.SessionID, sender string, at time.Time) error {
 	if sender != "" {
 		source, err := q.GetSession(ctx, domain.SessionID(sender))
@@ -68,6 +76,11 @@ func (s *Store) recordSteerInteraction(ctx context.Context, q *gen.Queries, db g
 	}
 	if conversation.SessionID == nil {
 		return nil
+	}
+	if detail.SenderSessionID == "" {
+		if err := q.RecordSessionEngaged(ctx, gen.RecordSessionEngagedParams{ID: *conversation.SessionID, EngagedAt: timeToNullTime(at.UTC())}); err != nil {
+			return err
+		}
 	}
 	return s.recordSessionInteraction(ctx, q, db, *conversation.SessionID, detail.SenderSessionID, at)
 }

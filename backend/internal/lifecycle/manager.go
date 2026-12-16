@@ -141,6 +141,9 @@ type projectConfigLoader interface {
 
 type sessionTerminator interface {
 	Kill(ctx context.Context, id domain.SessionID) (bool, error)
+	// HoldsArchive reports that something in a quiet session still runs or
+	// waits, so a merge must not end it.
+	HoldsArchive(ctx context.Context, id domain.SessionID) bool
 }
 
 // reviewThreadReader re-reads an observed PR's review threads from its
@@ -1304,6 +1307,19 @@ func (m *Manager) scheduleDeferredMerge(ctx context.Context, id domain.SessionID
 func (m *Manager) admitDeferredMergeTeardown(ctx context.Context, id domain.SessionID) (admitted, retry bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if ready, retry := m.mergeTeardownReady(ctx, id); !ready {
+		return false, retry
+	}
+	if m.teardownAdmitted == nil {
+		m.teardownAdmitted = map[domain.SessionID]bool{}
+	}
+	m.teardownAdmitted[id] = true
+	return true, false
+}
+
+// mergeTeardownReady reports whether a merge may end the session, from stored
+// facts alone. The caller holds m.mu.
+func (m *Manager) mergeTeardownReady(ctx context.Context, id domain.SessionID) (ready, retry bool) {
 	if m.teardownAdmitted[id] {
 		return false, false
 	}
@@ -1314,7 +1330,7 @@ func (m *Manager) admitDeferredMergeTeardown(ctx context.Context, id domain.Sess
 	if !ok || rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) {
 		return false, false
 	}
-	if rec.Activity.State != domain.ActivityIdle && rec.Activity.State != domain.ActivityExited {
+	if rec.IsPinned || (rec.Activity.State != domain.ActivityIdle && rec.Activity.State != domain.ActivityExited) {
 		return false, false
 	}
 	// The setting is read here, not again before Kill: admission drops active
@@ -1332,19 +1348,66 @@ func (m *Manager) admitDeferredMergeTeardown(ctx context.Context, id domain.Sess
 	if !done {
 		return false, false
 	}
-	if m.teardownAdmitted == nil {
-		m.teardownAdmitted = map[domain.SessionID]bool{}
+	used, err := m.usedSinceMerge(ctx, rec)
+	if err != nil {
+		return false, true
 	}
-	m.teardownAdmitted[id] = true
-	return true, false
+	return !used, false
+}
+
+// usedSinceMerge reports whether a person prompted or steered the session, or it
+// was restored, after its last pull request settled.
+func (m *Manager) usedSinceMerge(ctx context.Context, rec domain.SessionRecord) (bool, error) {
+	used := rec.Metadata.LatestUserPromptAt
+	if rec.Metadata.EngagedAt.After(used) {
+		used = rec.Metadata.EngagedAt
+	}
+	if used.IsZero() {
+		return false, nil
+	}
+	prs, err := m.store.ListPRsBySession(ctx, rec.ID)
+	if err != nil {
+		return false, err
+	}
+	for _, pr := range prs {
+		if pr.StateChangedAt.IsZero() || !used.After(pr.StateChangedAt) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// archiveMerged archives a session whose pull requests all merged unless it is
+// still in use. retry reports that the answer may change within a moment.
+func (m *Manager) archiveMerged(ctx context.Context, id domain.SessionID) (retry bool, err error) {
+	m.mu.Lock()
+	terminator := m.completionTerminator
+	ready, retry := m.mergeTeardownReady(ctx, id)
+	m.mu.Unlock()
+	if !ready {
+		return retry, nil
+	}
+	if terminator != nil && terminator.HoldsArchive(ctx, id) {
+		return true, nil
+	}
+	admitted, retry := m.admitDeferredMergeTeardown(ctx, id)
+	if !admitted {
+		return retry, nil
+	}
+	defer func() {
+		m.mu.Lock()
+		delete(m.teardownAdmitted, id)
+		m.mu.Unlock()
+	}()
+	return false, m.terminateCompletedSession(ctx, id)
 }
 
 func (m *Manager) terminateDeferredMerge(ctx context.Context, id domain.SessionID) {
 	defer m.deferredWG.Done()
 	checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	admitted, retry := m.admitDeferredMergeTeardown(checkCtx, id)
-	if !admitted && retry {
+	retry, err := m.archiveMerged(checkCtx, id)
+	if retry {
 		delay := m.deferredRetryDelay
 		if delay <= 0 {
 			delay = time.Second
@@ -1356,17 +1419,9 @@ func (m *Manager) terminateDeferredMerge(ctx context.Context, id domain.SessionI
 			return
 		case <-timer.C:
 		}
-		admitted, _ = m.admitDeferredMergeTeardown(checkCtx, id)
+		_, err = m.archiveMerged(checkCtx, id)
 	}
-	if !admitted {
-		return
-	}
-	defer func() {
-		m.mu.Lock()
-		delete(m.teardownAdmitted, id)
-		m.mu.Unlock()
-	}()
-	if err := m.terminateCompletedSession(checkCtx, id); err != nil {
+	if err != nil {
 		slog.Default().Warn("lifecycle: deferred merge teardown failed", "session", id, "err", err)
 	}
 }
@@ -1902,15 +1957,6 @@ func (m *Manager) markSpawned(
 		if rec.IsTerminated {
 			rec.CleanupGeneration++
 			delete(m.teardownAdmitted, id)
-			if rec.TerminateOnPRMerge {
-				done, err := m.sessionComplete(ctx, id)
-				if err != nil {
-					return nil, err
-				}
-				if done {
-					rec.TerminateOnPRMerge = false
-				}
-			}
 		}
 		rec.IsTerminated = false
 		rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}

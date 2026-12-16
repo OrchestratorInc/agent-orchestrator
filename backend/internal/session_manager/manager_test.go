@@ -4792,6 +4792,11 @@ type fakeShellTerminalCloser struct {
 	ended     []domain.SessionID
 	err       error
 	sharedLog *[]string
+	running   bool
+}
+
+func (f *fakeShellTerminalCloser) RunsProgram(context.Context, domain.SessionID) bool {
+	return f.running
 }
 
 func (f *fakeShellTerminalCloser) SuspendSessionShells(_ context.Context, id domain.SessionID) (func(), error) {
