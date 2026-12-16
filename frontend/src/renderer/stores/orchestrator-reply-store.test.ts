@@ -255,6 +255,14 @@ describe("useOrchestratorReplyState", () => {
 		await waitFor(() => expect(hook.result.current).toBe("unread"));
 	});
 
+	it("lights up when worker traffic ticks off the plan", async () => {
+		const ticked = workerTurn("Close-out sent.");
+		fetchRecentConversation.mockResolvedValue({ ...ticked, turns: ticked.turns.map((turn) => ({ ...turn, plan: { steps: [{ text: "Strip the palette", status: "completed" }] } })) });
+		const hook = afterYourReply();
+		hook.rerender({ orchestrator: orchestrator("idle", "2026-11-08T10:05:30Z"), viewing: false, projectId: "project-a" });
+		await waitFor(() => expect(hook.result.current).toBe("unread"));
+	});
+
 	it("lights up when the turn that just ended is not recorded yet", async () => {
 		const quiet = workerTurn("Noted.");
 		fetchRecentConversation.mockResolvedValue({ ...quiet, turns: [...quiet.turns, { id: "t2", state: "running", requestedAt: "2026-11-08T10:05:40Z" }] });

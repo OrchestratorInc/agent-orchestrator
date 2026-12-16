@@ -70,7 +70,7 @@ function settledTurnsStandOut(id: string, sessionId: string, hostId: string | un
 				if (turn.hasHumanPrompt || accountFailure(turn)) return true;
 				const items = snapshot.items.filter((item) => item.turnId === turn.id);
 				if (items.length === 0 && !ids.has(turn.id)) return false;
-				const standing = turnStanding(items, turn, index, under);
+				const standing = turnStanding(items, turn, index, under, "plan" in turn ? turn.plan : undefined);
 				return standing !== "background" && standing !== "replaced";
 			});
 			const started = snapshot.turns.some((turn) => {

@@ -17,7 +17,12 @@ const isYours = (item: ConversationItem) =>
 	isUserQueuePrompt(item) || relayedVia(item) !== null ||
 	(item.kind === "activity" && ((isSteer(item) && !item.detail?.senderSessionId) || item.activityKind === "approval" || item.activityKind === "user_input"));
 
-export function turnStanding(items: readonly ConversationItem[], outcome: Outcome, index: WorkerUpdateIndex | null, carried: ReadonlyMap<string, readonly WorkerUpdate[]>): TurnStanding {
+/**
+ * Whether a turn the orchestrator settled stays in view or folds into the
+ * background line. `plan` is the checklist the turn shows: a worker's report
+ * often ticks off the user's plan, so a turn that shows one stays in view.
+ */
+export function turnStanding(items: readonly ConversationItem[], outcome: Outcome, index: WorkerUpdateIndex | null, carried: ReadonlyMap<string, readonly WorkerUpdate[]>, plan?: { steps: readonly unknown[] }): TurnStanding {
 	const { state } = outcome;
 	const lead = items[0];
 	if (!lead || items.some(isYours)) return "yours";
@@ -28,6 +33,7 @@ export function turnStanding(items: readonly ConversationItem[], outcome: Outcom
 	if (items.some((item) => item !== lead && item.kind === "message" && item.role === "user" && !isWorkerLead(item))) return "up";
 	if (turnUpdates(items, carried).some((update) => needsYouNow(index, update))) return "up";
 	if (asksUser(finalReply(items))) return "up";
+	if (plan?.steps.length) return "up";
 	if (state === "failed") return accountFailure(outcome) ? "background" : "failed";
 	return settled ? "background" : "up";
 }
