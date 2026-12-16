@@ -1359,14 +1359,22 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 		s.forgetRebootedLocked(devices, listGen)
 		candidate, err := s.pickLocked(devices, platform, req.Platform, req.DeviceID, id)
 		if err != nil {
-			if !projectPlatformAvailable && hasNamedWithoutPlatform {
-				s.mu.Unlock()
-				if apiErr := (*apierr.Error)(nil); errors.As(err, &apiErr) && apiErr.Code == "DEVICE_NOT_FOUND" {
-					if reason := availability(in.Local, platform).Reason; reason != "" {
-						return Lease{}, apierr.NotFound(apiErr.Code, apiErr.Message+" "+platformLabel(platform)+": "+reason)
+			if !projectPlatformAvailable {
+				apiErr := (*apierr.Error)(nil)
+				errors.As(err, &apiErr)
+				if hasNamedWithoutPlatform {
+					s.mu.Unlock()
+					if apiErr != nil && apiErr.Code == "DEVICE_NOT_FOUND" {
+						if reason := availability(in.Local, platform).Reason; reason != "" {
+							return Lease{}, apierr.NotFound(apiErr.Code, apiErr.Message+" "+platformLabel(platform)+": "+reason)
+						}
 					}
+					return Lease{}, err
 				}
-				return Lease{}, err
+				if req.DeviceID != "" && (apiErr == nil || apiErr.Code != "DEVICE_NOT_FOUND") {
+					s.mu.Unlock()
+					return Lease{}, err
+				}
 			}
 		} else {
 			if hasNamedWithoutPlatform && candidate.Platform != "" {
