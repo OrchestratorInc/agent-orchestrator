@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -94,6 +95,9 @@ func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateW
 	if s.branchMissingBases == nil {
 		s.branchMissingBases = map[domain.SessionID]string{}
 	}
+	if s.branchUnknownMerges == nil {
+		s.branchUnknownMerges = map[domain.SessionID]time.Time{}
+	}
 
 	type projectLookup struct {
 		rec domain.ProjectRecord
@@ -146,6 +150,7 @@ func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateW
 			if !live[id] {
 				delete(s.branchTips, id)
 				delete(s.branchMissingBases, id)
+				delete(s.branchUnknownMerges, id)
 			}
 		}
 	}
@@ -215,8 +220,12 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 		// this pass reads moving, such as the PR files view fetching it into
 		// refs/ao/pr. Only that one object is rechecked; a snapshot already
 		// resolved keeps the idle pass free of git processes.
+		// A merge that could not decide is retried at most once per
+		// conflictMissRecheck, since a git without merge-tree never decides.
 		missing := s.branchMissingBases[rec.ID]
-		if missing == "" || !gitCommitExists(ctx, root, missing) {
+		unknownAt, mergeUnknown := s.branchUnknownMerges[rec.ID]
+		retryMerge := mergeUnknown && s.now().Sub(unknownAt) >= conflictMissRecheck
+		if !retryMerge && (missing == "" || !gitCommitExists(ctx, root, missing)) {
 			return nil
 		}
 	}
@@ -237,6 +246,7 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 		}
 	}
 	state := domain.SessionBranchState{Branch: target.branch, Head: local}
+	mergeUnknown := false
 	switch {
 	case base != "" && baseRef != "":
 		// One call counts both sides, so reading how far behind the base the
@@ -255,6 +265,10 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 		if ahead > 0 && behind > 0 {
 			files, ok := gitMergeConflictFiles(ctx, root, base, local)
 			state.Conflicts = ok && len(files) > 0
+			mergeUnknown = !ok
+			if mergeUnknown {
+				s.branchUnknownMerges[rec.ID] = s.now()
+			}
 		}
 	case base != "":
 		// Only a recorded commit: there is no base branch to be behind.
@@ -294,6 +308,9 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 		s.branchMissingBases[rec.ID] = missingSnapshot
 	} else {
 		delete(s.branchMissingBases, rec.ID)
+	}
+	if !mergeUnknown {
+		delete(s.branchUnknownMerges, rec.ID)
 	}
 	return nil
 }

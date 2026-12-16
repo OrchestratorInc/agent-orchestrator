@@ -169,7 +169,7 @@ func probeCommit(ctx context.Context, root, rev string) (exists, answered bool) 
 // none. Only exit status 1 is that answer; a failed start, a fatal error
 // (exit 128) or a canceled read leaves answered false.
 func probeRef(ctx context.Context, root, rev string) (sha string, answered bool) {
-	cmd := workspaceGitCommand(ctx, root, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	cmd := offlineGitCommand(ctx, root, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	err := cmd.Run()
@@ -321,7 +321,7 @@ func (s *Service) prConflictFiles(ctx context.Context, root string, pr domain.Pu
 // result tree; anything else (an old git without --write-tree, a bad object) is
 // "unknown", not "no conflicts".
 func gitMergeConflictFiles(ctx context.Context, root, base, head string) ([]string, bool) {
-	cmd := workspaceGitCommand(ctx, root, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", base, head)
+	cmd := offlineGitCommand(ctx, root, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", base, head)
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	err := cmd.Run()
@@ -348,4 +348,12 @@ func gitMergeConflictFiles(ctx context.Context, root, base, head string) ([]stri
 	default:
 		return nil, false
 	}
+}
+
+// offlineGitCommand is workspaceGitCommand that never fetches a partial clone's
+// missing objects. GIT_NO_LAZY_FETCH needs git 2.44; older git gets no transport.
+func offlineGitCommand(ctx context.Context, root string, args ...string) *exec.Cmd {
+	cmd := workspaceGitCommand(ctx, root, args...)
+	cmd.Env = append(cmd.Env, "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none")
+	return cmd
 }
