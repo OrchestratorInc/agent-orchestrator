@@ -14853,6 +14853,8 @@ export interface components {
             notificationId?: string;
             /** @enum {string} */
             outcome: "silent" | "digest" | "tell" | "act";
+            /** @description The message reaches no one: it went to the user's digest, which is off. */
+            undelivered?: boolean;
             wakeKey: string;
         };
         WebhookResponse: {

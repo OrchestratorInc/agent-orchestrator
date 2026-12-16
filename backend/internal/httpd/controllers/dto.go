@@ -160,6 +160,7 @@ type WakeDoneResponse struct {
 	NotificationID string `json:"notificationId,omitempty"`
 	DigestItemID   string `json:"digestItemId,omitempty"`
 	Held           bool   `json:"held,omitempty" description:"The tell waits until the user stops writing."`
+	Undelivered    bool   `json:"undelivered,omitempty" description:"The message reaches no one: it went to the user's digest, which is off."`
 }
 
 // ListFollowUpsResponse is a project's follow-ups, oldest first.

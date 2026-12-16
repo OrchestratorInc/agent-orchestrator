@@ -306,7 +306,11 @@ func noteSuffix(note, message string) string {
 }
 
 func newDigestID() string {
-	return "dg_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	return "dg_" + newDigestKey()
+}
+
+func newDigestKey() string {
+	return strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
 }
 
 // sweepRideAlong retires checkpoints, waiting and silent reports no wake picked up within a day, except in projects in keep. A done is never retired.

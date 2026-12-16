@@ -48,5 +48,6 @@ func (c *WakeController) done(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, WakeDoneResponse{
 		WakeKey: res.WakeKey, Outcome: string(res.Outcome), DowngradedBy: res.DowngradedBy,
 		NotificationID: res.NotificationID, DigestItemID: res.DigestItemID, Held: res.Held,
+		Undelivered: res.Undelivered,
 	})
 }

@@ -28,6 +28,7 @@ type wakeDoneAPIResponse struct {
 	NotificationID string `json:"notificationId,omitempty"`
 	DigestItemID   string `json:"digestItemId,omitempty"`
 	Held           bool   `json:"held,omitempty"`
+	Undelivered    bool   `json:"undelivered,omitempty"`
 }
 
 func newWakeCommand(ctx *commandContext) *cobra.Command {
@@ -96,6 +97,9 @@ func (c *commandContext) wakeDone(ctx context.Context, out io.Writer, req wakeDo
 		line += " (held until the user stops writing)"
 	case res.DowngradedBy != "" && res.DowngradedBy != string(domain.WakeDowngradeNone):
 		line += " (tell downgraded: " + strings.ReplaceAll(res.DowngradedBy, "_", " ") + ")"
+	}
+	if res.Undelivered {
+		line += "; not delivered: the user's digest is off, so they will not see this message"
 	}
 	_, err := fmt.Fprintln(out, line)
 	return err

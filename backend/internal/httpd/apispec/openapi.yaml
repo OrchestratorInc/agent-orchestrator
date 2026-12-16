@@ -41879,6 +41879,10 @@ components:
           - tell
           - act
           type: string
+        undelivered:
+          description: 'The message reaches no one: it went to the user''s digest,
+            which is off.'
+          type: boolean
         wakeKey:
           type: string
       required:

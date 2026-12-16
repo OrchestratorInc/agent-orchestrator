@@ -376,6 +376,8 @@ type WakeResult struct {
 	NotificationID string             `json:"notificationId,omitempty"`
 	DigestItemID   string             `json:"digestItemId,omitempty"`
 	Held           bool               `json:"held,omitempty"`
+	// Undelivered: the message reaches no one, because the digest it went to is off.
+	Undelivered bool `json:"undelivered,omitempty"`
 }
 
 type wakeResult struct {
@@ -428,6 +430,7 @@ func (o *Outcomes) Done(ctx context.Context, sessionID domain.SessionID, in doma
 	case domain.WakeOutcomeTell:
 		err = o.tell(ctx, *wake, in.Message, false, &res)
 	}
+	undelivered := err == nil && res.Outcome != domain.WakeOutcomeSilent && res.NotificationID == "" && res.DigestItemID == "" && !res.Held
 	if err != nil {
 		// Still open, so a retry or the end-of-turn fallback can apply it.
 		if taken {
@@ -438,7 +441,7 @@ func (o *Outcomes) Done(ctx context.Context, sessionID domain.SessionID, in doma
 	o.log(*wake, res)
 	return WakeResult{
 		WakeKey: wake.Key, Outcome: res.Outcome, NotificationID: res.NotificationID, DigestItemID: res.DigestItemID,
-		DowngradedBy: string(res.DowngradedBy), Held: res.Held,
+		DowngradedBy: string(res.DowngradedBy), Held: res.Held, Undelivered: undelivered,
 	}, nil
 }
 
@@ -488,7 +491,8 @@ func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, must
 		res.Outcome, res.DowngradedBy = domain.WakeOutcomeDigest, domain.WakeDowngradePingCap
 	case o.userActive(ctx, wake, now):
 		res.DowngradedBy, res.Held = domain.WakeDowngradeQuietWindow, true
-		digestID, err := o.queue(ctx, wake.ProjectID, wake.Key, message)
+		// Its stand-in row is written even with the digest off, so a restart cannot lose it.
+		digestID, err := o.createDigestItem(ctx, heldDigestPrefix+newDigestKey(), wake.ProjectID, wake.Key, message)
 		if err != nil {
 			return err
 		}
@@ -557,7 +561,17 @@ func (o *Outcomes) queue(ctx context.Context, projectID domain.ProjectID, wakeKe
 	if on, err := o.digestOn(ctx, projectID); err != nil || !on {
 		return "", err
 	}
-	id := newDigestID()
+	return o.createDigestItem(ctx, newDigestID(), projectID, wakeKey, text)
+}
+
+// heldDigestPrefix marks the row standing in for a tell held through the quiet window.
+const heldDigestPrefix = "dgh_"
+
+func isHeldStandIn(item domain.OrchestratorDigestItem) bool {
+	return strings.HasPrefix(item.ID, heldDigestPrefix)
+}
+
+func (o *Outcomes) createDigestItem(ctx context.Context, id string, projectID domain.ProjectID, wakeKey, text string) (string, error) {
 	_, err := o.d.Store.CreateOrchestratorDigestItem(ctx, domain.OrchestratorDigestItem{
 		ID: id, ProjectID: projectID, WakeKey: wakeKey, Text: strings.TrimSpace(text), CreatedAt: o.d.Now().UTC(),
 	})
@@ -597,11 +611,21 @@ func (o *Outcomes) deliverDigest(ctx context.Context, projectID domain.ProjectID
 		ids[i] = item.ID
 	}
 	// With the digest off, lines left from when it was on are dropped, so turning it on never shows a backlog.
+	// A held tell's stand-in stays: it is sent as a tell once the quiet window ends.
 	if on, err := o.digestOn(ctx, projectID); err != nil || !on {
 		if err != nil {
 			return err
 		}
-		_, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, ids, "digest-off", o.d.Now().UTC())
+		var drop []string
+		for _, item := range items {
+			if !isHeldStandIn(item) {
+				drop = append(drop, item.ID)
+			}
+		}
+		if len(drop) == 0 {
+			return nil
+		}
+		_, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, drop, "digest-off", o.d.Now().UTC())
 		return err
 	}
 	sessions, err := o.d.Store.ListSessions(ctx, projectID)
@@ -633,6 +657,47 @@ func (o *Outcomes) deliverDigest(ctx context.Context, projectID domain.ProjectID
 	}
 	o.d.Logger.Info("orchestrator digest delivered", "projectID", projectID, "items", n, "why", why)
 	return nil
+}
+
+// sendOrphanedHeld sends, as tells, held tells whose stand-in outlived the daemon that held them, when the
+// digest is off; with it on, the stand-in reaches the user in the digest. A pause drops them, as on release.
+func (o *Outcomes) sendOrphanedHeld(ctx context.Context, items []domain.OrchestratorDigestItem, held map[string]bool, now time.Time) error {
+	var errs []error
+	for _, item := range items {
+		if !isHeldStandIn(item) || held[item.ID] || now.Sub(item.CreatedAt) < domain.TellQuietWindow {
+			continue
+		}
+		project, _, err := o.d.Store.GetProject(ctx, string(item.ProjectID))
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if project.Config.Digest.Enabled {
+			continue
+		}
+		deliveredIn := "digest-off"
+		if !project.Config.Paused {
+			sessions, err := o.d.Store.ListSessions(ctx, item.ProjectID)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			orchestrator, ok := newestLiveOrchestrator(sessions)
+			if !ok {
+				continue
+			}
+			id, err := o.sendTell(ctx, openWake{Key: item.WakeKey, ProjectID: item.ProjectID, SessionID: orchestrator.ID}, item.Text)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			deliveredIn = "tell:" + cmp.Or(id, item.WakeKey)
+		}
+		if _, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, []string{item.ID}, deliveredIn, now); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func newestLiveOrchestrator(sessions []domain.SessionRecord) (domain.SessionRecord, bool) {
@@ -802,6 +867,15 @@ func (o *Outcomes) HealthTick(ctx context.Context, projects []domain.ProjectReco
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
+	o.mu.Lock()
+	held := map[string]bool{}
+	for _, h := range o.held {
+		held[h.digestID] = true
+	}
+	o.mu.Unlock()
+	for _, items := range pending {
+		errs = append(errs, o.sendOrphanedHeld(ctx, items, held, now))
+	}
 	for _, project := range projects {
 		id := domain.ProjectID(project.ID)
 		items := pending[id]
@@ -938,7 +1012,7 @@ func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {
 		if h.digestID != "" && !pending[h.digestID] {
 			continue
 		}
-		// The guardrails apply again on release: a pause or a reached ping cap leaves it to its digest line, if any.
+		// The guardrails apply again on release: a pause or a reached ping cap leaves it to its digest line.
 		project, _, err := o.d.Store.GetProject(ctx, string(h.wake.ProjectID))
 		if err != nil {
 			keep(h)
@@ -948,6 +1022,12 @@ func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {
 		if project.Config.Paused ||
 			!h.mustAct && o.tellsSince(h.wake.ProjectID, now.Add(-time.Hour)) >= project.Config.Tell.MaxPerHourOrDefault() {
 			o.d.Logger.Info("orchestrator held tell not sent: paused or ping cap reached", "wakeKey", h.wake.Key, "paused", project.Config.Paused)
+			// With the digest off its stand-in shows nowhere, so it is retired rather than sent later.
+			if !project.Config.Digest.Enabled {
+				if _, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, []string{h.digestID}, "digest-off", now); err != nil {
+					errs = append(errs, err)
+				}
+			}
 			continue
 		}
 		id, err := o.sendTell(ctx, h.wake, h.message)
