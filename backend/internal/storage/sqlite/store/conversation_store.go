@@ -2109,18 +2109,8 @@ func (s *Store) SettleOrphanedTurns(ctx context.Context, session domain.SessionI
 	return nil
 }
 
-// SettleStrandedActivities gives running rows stranded on a conversation's
-// already-settled turns (replayed provider notices stored by older daemons) the
-// status their turn's settlement writes. It covers turns an earlier session
-// handled before a handoff, and touches settled turns only, so unlike
-// SettleOrphanedTurns it is safe while a live controller is attached.
-//
-// It runs as a controller starts, which then holds none of the previous one's
-// subagent state, so it also fails a background child's open run and its
-// running steps that carry no turn: nothing left can end them. That includes a
-// live reconnect. Only a launch with a run is touched, so another driver's
-// child, whose next update the reconnected controller still files, keeps its
-// rows (FailDetachedSubagentActivities).
+// SettleStrandedActivities settles rows on finished turns and child runs or idle
+// compactions whose controller state cannot be restored, including live reconnects.
 func (s *Store) SettleStrandedActivities(ctx context.Context, conversationID string, now time.Time) error {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
@@ -3126,6 +3116,11 @@ func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dis
 			})
 		}
 		domain.TypedFirst(batch)
+		if len(batch) > 0 && domain.UserSentMessage(batch[0].Origin, batch[0].SenderSessionID, batch[0].AuthoredByUser) {
+			if err := q.RecordConversationEngaged(ctx, gen.RecordConversationEngagedParams{EngagedAt: timeToNullTime(now.UTC()), ConversationID: conversationID}); err != nil {
+				return err
+			}
+		}
 		if dispatch && len(batch) > 0 {
 			rows, err := q.MarkConversationTurnStarted(ctx, gen.MarkConversationTurnStartedParams{ID: batch[0].TurnID})
 			if checkErr := expectBatchRow("dispatch queued batch turn", batch[0].TurnID, rows, err); checkErr != nil {

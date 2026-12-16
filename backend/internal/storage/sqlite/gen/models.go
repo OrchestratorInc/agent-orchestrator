@@ -963,6 +963,7 @@ type Session struct {
 	OwnerName                        string
 	WorkspaceLayout                  string
 	IdentityRevisionTold             int64
+	EngagedAt                        sql.NullTime
 }
 
 type SessionAgentAccount struct {
