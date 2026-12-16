@@ -1607,6 +1607,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		DesktopWorkspaces:  sessionSvc,
 		PRs:                prActions,
 		Reviews:            reviewSvc,
+		AutoReview:         autoReview,
 		Notifications:      notifier,
 		Reports:            reportSvc,
 		FollowUps:          followUpSvc,

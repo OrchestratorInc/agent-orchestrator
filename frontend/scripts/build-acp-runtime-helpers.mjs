@@ -576,10 +576,13 @@ export function patchClaudeBackgroundTasks(adapterPath) {
 	const marker = ".onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params))";
 	const cases = ["task_started", "task_updated", "task_notification", "background_tasks_changed"];
 	const messages = /case "user":\s*case "assistant": \{/g;
-	if (!source.includes(marker) || cases.some(name => source.split(`case "${name}":`).length !== 2) || source.match(messages)?.length !== 1) {
+	const closed = "session.queryClosed = true;";
+	if (!source.includes(marker) || source.split(closed).length !== 2 || cases.some(name => source.split(`case "${name}":`).length !== 2) || source.match(messages)?.length !== 1) {
 		throw new Error("claude-agent-acp no longer matches AO's background-task projection");
 	}
 	source = source.replace(messages, match => `${match}\n                        aoObserveBackgroundLaunch(session, message);`);
+	// A dead Claude process reports no task event, though its tasks can no longer be read.
+	source = source.replace(closed, `${closed}\n        session.aoBackgroundChanged?.();`);
 	for (const name of cases) {
 		source = source.replace(`case "${name}":`, `case "${name}":\n                                aoObserveBackgroundTasks(session, message);`);
 	}

@@ -117,12 +117,16 @@ func (s *Service) BackgroundTasks(ctx context.Context, id domain.SessionID) (Bac
 		controller.backgroundMu.Lock()
 		out.Watching = watcher != nil && watcher.WatchesBackgroundTasks()
 		cacheFor := time.Second
-		if controller.backgroundErr != nil {
+		switch {
+		case controller.backgroundErr != nil:
 			cacheFor = 5 * time.Second
+		case out.Watching:
+			// Changes drop the sample. Shorter than the app's one-minute check, so that
+			// check reaches the provider and corrects a change nobody reported.
+			cacheFor = 45 * time.Second
 		}
 		unsupported := errors.Is(controller.backgroundErr, ports.ErrBackgroundTasksUnsupported)
-		// A watched sample stays current until the provider reports a change.
-		current := unsupported || (out.Watching && controller.backgroundErr == nil) || s.now().Sub(controller.backgroundSampledAt) < cacheFor
+		current := unsupported || s.now().Sub(controller.backgroundSampledAt) < cacheFor
 		if !controller.backgroundSampledAt.IsZero() && current {
 			readErr := controller.backgroundErr
 			tasks = append([]ports.ChatBackgroundTask(nil), controller.backgroundTasks...)
@@ -229,13 +233,11 @@ func (s *Service) StopBackgroundTask(ctx context.Context, id domain.SessionID, t
 	}
 	stopCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if err := stopper.StopBackgroundTask(stopCtx, taskID); err != nil {
-		return err
-	}
-	// The next reading must ask the provider again, not reuse the sample
-	// taken before the stop.
+	err = stopper.StopBackgroundTask(stopCtx, taskID)
+	// The next reading must ask the provider again, not reuse the sample taken
+	// before the stop. A failed stop can mean the task is already gone.
 	controller.invalidateBackgroundTasks()
-	return nil
+	return err
 }
 
 func (c *Controller) invalidateBackgroundTasks() {
