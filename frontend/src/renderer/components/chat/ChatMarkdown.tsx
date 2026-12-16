@@ -1340,11 +1340,12 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 	});
 	if (cards.length === 0) return null;
 	return (
-		<ul className="grid w-[min(78%,560px)] min-w-0 grid-cols-2 gap-2" data-reply-artifacts="">
+		// Small cards: a pointer to the artifact, not a preview to read. Hovering shows the larger one.
+		<ul className="flex min-w-0 flex-wrap gap-2" data-reply-artifacts="">
 			{cards.map(({ href, session, artifact }) => {
 				const row = { ...artifact, sessionId: session.id, sessionTitle: "", cloud: session.cloud, hostId: session.hostId };
 				return (
-					<li key={href} className="min-w-0">
+					<li key={href} className="w-40 min-w-0">
 						<HoverCard>
 							<HoverCardTrigger asChild>
 								<button
@@ -1355,10 +1356,10 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 									<span className="relative block aspect-[5/4] w-full overflow-hidden border-b border-border bg-[var(--solid-muted,var(--muted))]">
 										<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
 									</span>
-									<span className="flex min-w-0 items-center gap-2 px-3 py-2">
-										<FileText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
-										<span className="min-w-0 flex-1 truncate text-sm text-foreground">{artifact.name}</span>
-										<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+									<span className="flex min-w-0 items-center gap-1.5 px-2 py-1.5">
+										<FileText aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
+										<span className="min-w-0 flex-1 truncate text-xs text-foreground">{artifact.name}</span>
+										<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
 									</span>
 								</button>
 							</HoverCardTrigger>

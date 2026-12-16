@@ -6506,6 +6506,7 @@
 	"bots.working.working": "Travail en cours",
 	"chat.newMessages": "Nouveaux messages",
 	"chat.delivered": "Distribué",
+	"chat.read": "Lu",
 	"orchestratorView.pageTitle": "De quoi cet orchestrateur doit-il s'occuper ?",
 	"bots.repos.trayAdd": "Dépôt",
 	"bots.agent": "Agent",

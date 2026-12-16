@@ -6290,6 +6290,7 @@
 	"bots.working.working": "Working on it",
 	"chat.newMessages": "New messages",
 	"chat.delivered": "Delivered",
+	"chat.read": "Read",
 	"orchestratorView.pageTitle": "What should this orchestrator take on?",
 	"bots.repos.trayAdd": "Repo",
 	"bots.agent": "Agent",

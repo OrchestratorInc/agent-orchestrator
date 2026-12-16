@@ -6971,6 +6971,7 @@
 	"bots.working.working": "Üzerinde çalışıyor",
 	"chat.newMessages": "Yeni mesajlar",
 	"chat.delivered": "İletildi",
+	"chat.read": "Okundu",
 	"orchestratorView.pageTitle": "Bu orkestratör neyi üstlensin?",
 	"bots.repos.trayAdd": "Depo",
 	"bots.agent": "Ajan",

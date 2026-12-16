@@ -1,4 +1,4 @@
-import { Plus, X } from "@/components/app-icons";
+import { Clock, Plus, X } from "@/components/app-icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { apiErrorMessage } from "../../lib/api-client";
@@ -164,21 +164,30 @@ function RoutinesSection() {
 				{routines.map((routine) => {
 					const lastKey = routine.lastResult ? LAST_RUN_KEYS[routine.lastResult] : undefined;
 					const last = lastKey ? t(lastKey, { time: routine.lastRunAt ? routineTimeText(routine.lastRunAt) : "" }) : undefined;
+					// The row says what runs and when. Only a run that went wrong joins it;
+					// the rest (what it does, its next run, its last run) is on hover.
+					const wrong = routine.lastResult === "missed" || routine.lastResult === "failed";
+					const more = [
+						routine.instruction,
+						routine.nextRunAt ? t("projectBots.routines.next", { time: routineTimeText(routine.nextRunAt) }) : undefined,
+						wrong ? undefined : last,
+					].filter(Boolean).join("\n");
 					return (
-						<li key={routine.id} className="flex min-w-0 items-start gap-3 px-3 py-2" title={routine.instruction}>
-							<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-								<span className={cn("truncate text-sm", routine.paused ? "text-muted-foreground" : "text-foreground")}>{routine.name}</span>
-								<span className="text-xs text-muted-foreground">
+						<li key={routine.id} className="flex min-w-0 items-center gap-3 px-3 py-2.5" title={more}>
+							<span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+								<Clock className="size-icon-sm" />
+							</span>
+							<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+								<span className={cn("truncate text-sm font-medium", routine.paused ? "text-muted-foreground" : "text-foreground")}>{routine.name}</span>
+								<span className="truncate text-xs text-muted-foreground">
 									{routine.scheduleText}
-									{routine.paused
-										? ` · ${t("projectBots.routines.paused")}`
-										: routine.nextRunAt ? ` · ${t("projectBots.routines.next", { time: routineTimeText(routine.nextRunAt) })}` : null}
+									{routine.paused ? ` · ${t("projectBots.routines.paused")}` : null}
 								</span>
-								{last && !routine.paused ? <span className={cn("text-xs", routine.lastResult === "missed" || routine.lastResult === "failed" ? "text-warning" : "text-muted-foreground")}>{last}</span> : null}
-							</div>
+								{wrong && last && !routine.paused ? <span className="text-xs text-warning">{last}</span> : null}
+							</span>
 							{ops?.setPaused ? (
 								<Switch
-									className="mt-0.5 shrink-0"
+									className="shrink-0"
 									checked={!routine.paused}
 									disabled={ops.pausing === routine.id}
 									aria-label={t("projectBots.routines.toggle", { name: routine.name })}

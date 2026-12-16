@@ -35,13 +35,18 @@ describe("BotPanel routines", () => {
 		const list = screen.getByRole("list", { name: "Routines" });
 		expect(list).toHaveTextContent("Dance reminder");
 		expect(list).toHaveTextContent("Every day at 6:30 pm");
-		expect(list).toHaveTextContent("Next");
 		expect(list).toHaveTextContent("Missed: Orchestrator wasn't running in time");
+		// Its next run is on hover, not a line of the row.
+		expect(list).not.toHaveTextContent("Next");
+		expect(screen.getByRole("list", { name: "Routines" }).querySelector("li")!.title).toContain("Next");
 	});
 
-	it("keeps how a routine runs out of the panel", () => {
+	it("keeps how a routine runs out of the panel, and a run that went fine on hover", () => {
 		show([{ ...dance, runAs: "worker", lastResult: "woke", lastRunAt: "2026-12-14T13:00:00Z" }]);
-		expect(screen.getByRole("list", { name: "Routines" })).not.toHaveTextContent(/hidden worker/i);
+		const row = screen.getByRole("list", { name: "Routines" }).querySelector("li")!;
+		expect(row.title).not.toMatch(/hidden worker/i);
+		expect(row.title).toContain("Last ran");
+		expect(row.textContent).toBe("Dance reminderEvery day at 6:30 pm");
 	});
 
 	it("pauses a routine from its switch", () => {

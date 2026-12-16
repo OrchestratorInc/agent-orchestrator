@@ -157,6 +157,8 @@ export function projectBotView(workspace: WorkspaceSummary, bot: OrchestratorIde
 		id: workspace.hostId ? `${workspace.hostId}:${workspace.id}` : workspace.id,
 		name: bot.name,
 		color: bot.color,
+		// A project's orchestrator starts with its chat, so its chat's time opens the thread.
+		createdAt: workspace.sessions.find((session) => session.id === homeSessionId)?.createdAt,
 		homeSessionId,
 		objective: bot.objective ?? "",
 		orchestrator: true,
