@@ -40,9 +40,9 @@ type fakeStore struct {
 	// detailsUpdatedAt is the provider updatedAt of each PR's stored details,
 	// by PR URL; a PR missing from it has none stored.
 	detailsUpdatedAt map[string]time.Time
-	writeErr         error
-	// reviewThreads are the stored review threads, by PR URL.
-	reviewThreads map[string][]domain.PullRequestReviewThread
+	// threads is each PR's stored review threads, by PR URL.
+	threads  map[string][]domain.PullRequestReviewThread
+	writeErr error
 
 	writes  []fakeWrite
 	renames []domain.RepositoryRename
@@ -135,6 +135,12 @@ func (s *fakeStore) PRDetailsUpdatedAt(_ context.Context, prURL string) (time.Ti
 	return updatedAt, ok, nil
 }
 
+func (s *fakeStore) ListPRReviewThreads(_ context.Context, prURL string) ([]domain.PullRequestReviewThread, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]domain.PullRequestReviewThread(nil), s.threads[prURL]...), nil
+}
+
 func (s *fakeStore) WriteSCMObservation(_ context.Context, pr domain.PullRequest, checks []domain.PullRequestCheck, reviews []domain.PullRequestReview, threads []domain.PullRequestReviewThread, comments []domain.PullRequestComment, reviewMode ports.ReviewWriteMode) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -143,12 +149,6 @@ func (s *fakeStore) WriteSCMObservation(_ context.Context, pr domain.PullRequest
 	}
 	s.writes = append(s.writes, fakeWrite{pr: pr, checks: append([]domain.PullRequestCheck(nil), checks...), reviews: append([]domain.PullRequestReview(nil), reviews...), threads: append([]domain.PullRequestReviewThread(nil), threads...), comments: append([]domain.PullRequestComment(nil), comments...), reviewMode: reviewMode})
 	return nil
-}
-
-func (s *fakeStore) ListPRReviewThreads(_ context.Context, prURL string) ([]domain.PullRequestReviewThread, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.reviewThreads[prURL], nil
 }
 
 func (s *fakeStore) RecordRepositoryRename(_ context.Context, r domain.RepositoryRename) error {
@@ -4516,7 +4516,7 @@ func TestReviewHashUnchangedForThreadsWithoutASide(t *testing.T) {
 // #10027: a thread resolved on the provider changes neither the PR's
 // updatedAt nor its review decision, so the review read never ran again and
 // the stored thread stayed unresolved. A PR with stored unresolved threads is
-// re-read every staleThreadReread, and on a partial read the stored threads
+// re-read every DefaultUnresolvedThreadRecheckInterval, and on a partial read the stored threads
 // outside the window are re-read by id; the resolved ones are written, and so
 // are open ones with a new reply, which tells the follow-up sweep the agent
 // answered them.
@@ -4532,7 +4532,7 @@ func TestPoll_RereadsStoredUnresolvedThreadsAPartialReadNoLongerReaches(t *testi
 	asked := ports.SCMReviewThreadObservation{ID: "old-replied", Path: "c.go", IsBot: true, Comments: comment("c-ask")}
 	answered := asked
 	answered.Comments = append(comment("c-ask"), ports.SCMReviewCommentObservation{ID: "c-reply", Author: "author", Body: "Fixed in abc123."})
-	store.reviewThreads = map[string][]domain.PullRequestReviewThread{local.URL: {
+	store.threads = map[string][]domain.PullRequestReviewThread{local.URL: {
 		{ThreadID: "old-resolved"}, {ThreadID: "old-open", SemanticHash: threadSemanticHash(oldOpen)},
 		{ThreadID: "old-replied", SemanticHash: threadSemanticHash(asked)}, {ThreadID: "t1"}, {ThreadID: "done", Resolved: true},
 	}}
@@ -4574,19 +4574,19 @@ func TestPoll_RereadsStoredUnresolvedThreadsAPartialReadNoLongerReaches(t *testi
 		t.Fatalf("written threads = %#v, want old-replied written unresolved with its new reply", store.writes[0].threads)
 	}
 
-	obs.clock = func() time.Time { return now.Add(staleThreadReread - time.Minute) }
+	obs.clock = func() time.Time { return now.Add(DefaultUnresolvedThreadRecheckInterval - time.Minute) }
 	if err := obs.Poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if provider.reviewCalls != 1 {
-		t.Fatalf("re-read again within %v: %d reads", staleThreadReread, provider.reviewCalls)
+		t.Fatalf("re-read again within %v: %d reads", DefaultUnresolvedThreadRecheckInterval, provider.reviewCalls)
 	}
-	obs.clock = func() time.Time { return now.Add(staleThreadReread) }
+	obs.clock = func() time.Time { return now.Add(DefaultUnresolvedThreadRecheckInterval) }
 	if err := obs.Poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if provider.reviewCalls != 2 {
-		t.Fatalf("reads = %d, want another after %v", provider.reviewCalls, staleThreadReread)
+		t.Fatalf("reads = %d, want another after %v", provider.reviewCalls, DefaultUnresolvedThreadRecheckInterval)
 	}
 }
 
@@ -4595,7 +4595,7 @@ func TestPoll_DoesNotRereadAPRWithNoUnresolvedThreads(t *testing.T) {
 	store := testStoreWithSession()
 	local := knownPR(1)
 	store.prs["p-1"] = []domain.PullRequest{local}
-	store.reviewThreads = map[string][]domain.PullRequestReviewThread{local.URL: {{ThreadID: "done", Resolved: true}}}
+	store.threads = map[string][]domain.PullRequestReviewThread{local.URL: {{ThreadID: "done", Resolved: true}}}
 	provider := &fakeProvider{repoGuards: map[string]ports.SCMGuardResult{prKey(testRepo, 0): {ETag: "repo", NotModified: true}}}
 	obs := newTestObserver(store, provider, nil, time.Unix(10_000, 0).UTC())
 	obs.Cache.RepoPRListETag[prKey(testRepo, 0)] = "repo"

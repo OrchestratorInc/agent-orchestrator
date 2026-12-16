@@ -15,6 +15,7 @@ import { daemonTurnIds } from "./background-turns";
 import { botChatItems } from "../../lib/bot-chat";
 import { ChatLinkProvider, useChatLinkWorkspaces } from "./ChatMarkdown";
 import { BotEraLook, BubbleReplies, ChatBotIdentity } from "./ChatTimelineItems";
+import type { SubagentPanelHost } from "./SubagentPanel";
 import { usePlainReferences } from "./WorkerUpdates";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { chatFixtureEmpty } from "../../lib/chat-fixture";
@@ -63,13 +64,15 @@ function snapshot(items: ConversationItem[], turnState: "completed" | "running" 
 	};
 }
 
-function renderOrchestrator(items: ConversationItem[], onRollback = vi.fn(), workspaces: WorkspaceSummary[] = [], sessionRole: "orchestrator" | "worker" = "orchestrator", turnState: "completed" | "running" = "completed", onSessionLinkOpen?: (url: string) => void) {
+function renderOrchestrator(items: ConversationItem[], onRollback = vi.fn(), workspaces: WorkspaceSummary[] = [], sessionRole: "orchestrator" | "worker" = "orchestrator", turnState: "completed" | "running" = "completed", onSessionLinkOpen?: (url: string) => void, subagentPanel?: SubagentPanelHost, bubbles = false) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	queryClient.setQueryData(workspaceQueryKey, workspaces);
 	render(
 		<QueryClientProvider client={queryClient}>
 			<TooltipProvider>
-				<ChatWorkspace snapshot={snapshot(items, turnState)} sessionRole={sessionRole} onRollback={onRollback} onSessionLinkOpen={onSessionLinkOpen} />
+				<BubbleReplies.Provider value={bubbles}>
+					<ChatWorkspace snapshot={snapshot(items, turnState)} sessionRole={sessionRole} onRollback={onRollback} onSessionLinkOpen={onSessionLinkOpen} subagentPanel={subagentPanel} />
+				</BubbleReplies.Provider>
 			</TooltipProvider>
 		</QueryClientProvider>,
 	);
@@ -117,6 +120,32 @@ describe("orchestrator worker updates", () => {
 		expect(idle.parentElement?.querySelector('[data-testid="lattice-loader"]')).toBeNull();
 		await userEvent.click(link);
 		expect(openSession).toHaveBeenCalledWith("ao://sessions/proj/proj-288");
+	});
+
+	it.each([["a worker's", false], ["a bot's", true]])("opens a worker %s chat spawned in its own session, not in the Subagents tab", async (_chat, bubbles) => {
+		const openSession = vi.fn();
+		const panel = { container: null, reveal: vi.fn(), onAvailableChange: vi.fn() };
+		renderOrchestrator([
+			automation("t1", 1, "Check current usage."), spawnRecord(),
+			{ ...startedReply, text: "Started [the audit](ao://sessions/proj/proj-288)." },
+		], vi.fn(), worker({ activity: { state: "active" } }), "worker", "completed", openSession, panel, bubbles);
+
+		expect(screen.queryByTestId("subagent-team")).not.toBeInTheDocument();
+		expect(panel.onAvailableChange).not.toHaveBeenCalledWith(true);
+		expect(screen.getByTestId("spawned-agent")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("link", { name: /Audit usage/ }));
+		await userEvent.click(screen.getByRole("link", { name: /the audit/ }));
+		expect(openSession.mock.calls).toEqual([["ao://sessions/proj/proj-288"], ["ao://sessions/proj/proj-288"]]);
+		expect(panel.reveal).not.toHaveBeenCalled();
+	});
+
+	it("keeps the card of a worker a bot's chat spawned after it answers", () => {
+		renderOrchestrator([
+			automation("t1", 1, "Check current usage."), spawnRecord(), startedReply,
+			report("t2", 3, "[done] [Audit usage](ao://sessions/proj/proj-288)\nFound 9 issues."),
+			reply("t2", 4, "Noted."),
+		], vi.fn(), worker(), "worker", "completed", undefined, undefined, true);
+		expect(screen.getByTestId("spawned-agent")).toHaveTextContent("Audit usage");
 	});
 
 	it("names a worker the session list does not have from its spawn record", () => {

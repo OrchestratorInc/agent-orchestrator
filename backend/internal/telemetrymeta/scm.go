@@ -9,9 +9,13 @@ const SCMPollSummaryEvent = "ao.scm_polls.summarized"
 // emitter share one fixed vocabulary.
 var SCMRequestStages = []string{
 	"commit_checks_guard",
+	"fetch_branch_history",
+	"fetch_check_run_failures",
+	"fetch_commit_checks",
 	"fetch_failed_check_log",
 	"fetch_pull_requests",
 	"fetch_review_threads",
+	"fetch_review_threads_by_id",
 	"list_open_prs",
 	"refresh_session_pull_requests",
 	"repo_pr_list_guard",
