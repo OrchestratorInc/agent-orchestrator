@@ -384,7 +384,11 @@ func gitRepository(dir string) (root, commonDir string, ok bool) {
 				if common := strings.TrimSpace(string(data)); common != "" {
 					commonDir = common
 					if !filepath.IsAbs(common) {
-						commonDir = filepath.Join(gitDir, common)
+						base := gitDir
+						if resolved, err := filepath.EvalSymlinks(gitDir); err == nil {
+							base = resolved
+						}
+						commonDir = filepath.Join(base, common)
 					}
 				}
 			}

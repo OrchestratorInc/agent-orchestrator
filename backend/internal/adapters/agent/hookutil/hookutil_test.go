@@ -285,6 +285,32 @@ func TestErrorOriginStack(t *testing.T) {
 	errorstest.RequireOriginStack(t, err, "adapters/agent/hookutil")
 }
 
+func TestGitRepositoryResolvesRelativeCommonDirThroughSymlinkedMetadata(t *testing.T) {
+	base := t.TempDir()
+	common := filepath.Join(base, "main", ".git")
+	metadata := filepath.Join(common, "worktrees", "wt")
+	if err := os.MkdirAll(metadata, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(metadata, "commondir"), []byte("../..\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	workspace := filepath.Join(base, "wt")
+	if err := os.MkdirAll(workspace, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(metadata, filepath.Join(workspace, ".git")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	root, got, ok := gitRepository(filepath.Join(workspace, ".kiro", "agents"))
+	if !ok {
+		t.Fatal("symlinked repository metadata was not found")
+	}
+	if root != workspace || got != common {
+		t.Fatalf("gitRepository() = (%q, %q), want (%q, %q)", root, got, workspace, common)
+	}
+}
+
 func TestAOOwnedPathRecognizesKiroProfileAtAnyWorkspaceDepth(t *testing.T) {
 	for _, rel := range []string{
 		".kiro/agents/ao.json",
