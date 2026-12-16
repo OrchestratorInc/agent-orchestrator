@@ -1603,7 +1603,6 @@ async function createWindowInternal(): Promise<void> {
 		systemSessionEnding = true;
 		quitTelemetry.begin("os_shutdown");
 		exitFeedbackGate.bypass();
-		if (trayController) desktopQuit.quitCompletely();
 	});
 
 	// Application shortcuts are handled here so they fire no matter which web
