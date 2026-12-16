@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { chromeFromCatalog, deviceChromeRoutes, type DeviceChrome } from "../lib/device-chrome";
 
 /** How long the stream waits for the frame before starting inside the drawn one. */
@@ -22,7 +23,7 @@ export function useDeviceChrome(hubUrl: string, sessionId: string, deviceId: str
 		queryKey: ["device-chrome", sessionId, deviceId],
 		queryFn: async ({ signal }) => {
 			const res = await fetch(deviceChromeRoutes(hubUrl).catalog, { signal: AbortSignal.any([signal, AbortSignal.timeout(CATALOG_TIMEOUT_MS)]) });
-			if (!res.ok) throw new Error(`device catalog: HTTP ${res.status}`);
+			if (!res.ok) throw new AoError("DEVICE_CATALOG_UNAVAILABLE", `device catalog: HTTP ${res.status}`);
 			return chromeFromCatalog(await res.json(), deviceId) ?? null;
 		},
 		// Not retried at once: the stream waits for the first answer.
@@ -31,6 +32,7 @@ export function useDeviceChrome(hubUrl: string, sessionId: string, deviceId: str
 		staleTime: Infinity,
 	});
 	if (!enabled) return null;
-	// A failed lookup with no earlier answer streams in the drawn frame; null ("no art") is an answer.
-	return query.data === undefined && query.isError ? null : query.data;
+	// Once a lookup has failed, the drawn frame stays until one answers, also while a
+	// retry is under way (which TanStack shows as pending again); null ("no art") is an answer.
+	return query.data === undefined && query.errorUpdateCount > 0 ? null : query.data;
 }

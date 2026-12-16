@@ -834,20 +834,19 @@ describe("DevicePanel", () => {
 			const frame = container.querySelector('[data-device-frame="apple"]');
 			return `${frame?.getAttribute("data-device-chrome")} ${frame?.getAttribute("data-device-turn")}`;
 		};
-		const drawn: string[] = [];
-		const watch = new MutationObserver(() => drawn.push(frameNow()));
 		const canvas = screen.getByRole("img", { name: "AO Duo screen", hidden: true });
 		const firstPicture = async () => {
 			await waitFor(() => expect(playMjpeg).toHaveBeenCalled());
 			act(() => ((playMjpeg.mock.calls.at(-1) as unknown[])[2] as () => void)());
 			expect(canvas).not.toHaveClass("invisible");
-			watch.observe(container, { attributes: true, subtree: true, attributeFilter: ["data-device-chrome", "data-device-turn"] });
 		};
-		return { canvas, drawn, firstPicture, frameNow, socket, watch };
+		// Past the wait before a screen the hub reports is drawn: nothing changes late.
+		const afterSettling = () => act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+		return { afterSettling, canvas, firstPicture, frameNow, socket };
 	};
 
 	it("opens a Duo as soon as its hinge moves, never drawing the in-between screens, and shows the picture once the inner display is lit", async () => {
-		const { canvas, drawn, firstPicture, frameNow, socket, watch } = await duoPanel();
+		const { afterSettling, canvas, firstPicture, frameNow, socket } = await duoPanel();
 		act(() => socket.receive(130, { width: 1398, height: 2034, orientation: "portrait", screenId: 1, supportsHingeAngle: true, hingeAngle: 0 }));
 		await screen.findByRole("button", { name: "Unfold" });
 		await firstPicture();
@@ -859,16 +858,19 @@ describe("DevicePanel", () => {
 		expect(screen.getByRole("button", { name: "Fold" })).toBeEnabled();
 		// The cover on its side, which the hub only passes through, changes nothing.
 		act(() => socket.receive(130, { width: 1398, height: 2034, orientation: "landscape_left", screenId: 1, supportsHingeAngle: true, hingeAngle: 180 }));
+		expect(frameNow()).toBe("phone14 90");
 		expect(canvas).toHaveClass("invisible");
 		// The inner display is lit: its picture shows in the frame already there.
 		act(() => socket.receive(130, { width: 2007, height: 2853, orientation: "landscape_left", screenId: 3, supportsHingeAngle: true, hingeAngle: 180 }));
+		expect(frameNow()).toBe("phone14 90");
 		expect(canvas).not.toHaveClass("invisible");
-		watch.disconnect();
-		expect(drawn.filter((d) => d !== "phone14 90")).toEqual([]);
+		await afterSettling();
+		expect(frameNow()).toBe("phone14 90");
+		expect(canvas).not.toHaveClass("invisible");
 	});
 
 	it("folds a Duo as soon as its hinge closes, the cover upright and dark until the hub lights it", async () => {
-		const { canvas, drawn, firstPicture, frameNow, socket, watch } = await duoPanel();
+		const { afterSettling, canvas, firstPicture, frameNow, socket } = await duoPanel();
 		act(() => socket.receive(130, { width: 1126, height: 1600, orientation: "landscape_left", screenId: 3, supportsHingeAngle: true, hingeAngle: 180 }));
 		await screen.findByRole("button", { name: "Fold" });
 		expect(frameNow()).toBe("phone14 90");
@@ -879,9 +881,11 @@ describe("DevicePanel", () => {
 		expect(canvas).toHaveClass("invisible");
 		expect(screen.getByRole("button", { name: "Unfold" })).toBeEnabled();
 		act(() => socket.receive(130, { width: 1100, height: 1600, orientation: "portrait", screenId: 1, supportsHingeAngle: true, hingeAngle: 0 }));
+		expect(frameNow()).toBe("phone15 0");
 		expect(canvas).not.toHaveClass("invisible");
-		watch.disconnect();
-		expect(drawn.filter((d) => d !== "phone15 0")).toEqual([]);
+		await afterSettling();
+		expect(frameNow()).toBe("phone15 0");
+		expect(canvas).not.toHaveClass("invisible");
 	});
 
 	it("leaves an iPhone that does not fold as it was: upright, no fold control, taps where they land", async () => {
@@ -931,11 +935,24 @@ describe("DevicePanel", () => {
 			await waitFor(() => expect(playMjpeg).toHaveBeenCalledTimes(1));
 			expect(container.querySelector('[data-device-frame="iphone"]')).not.toBeNull();
 
-			// Asked again later, not kept as "no art".
-			fetchMock.mockImplementation(async () => Response.json({ devices: [{ device: "UDID-1", name: "iPhone 17 Pro", chrome }] }));
+			// Asked again later, not kept as "no art". While that retry is under way, and
+			// when it fails too, the drawn frame and its stream carry on undisturbed.
+			let failRetry: (response: Response) => void = () => {};
+			fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => (failRetry = resolve)));
+			const stream = playMjpeg.mock.results[0].value as { stop: ReturnType<typeof vi.fn> };
 			await act(async () => vi.advanceTimersByTime(10_000));
-			await waitFor(() => expect(container.querySelector('[data-device-frame="apple"]')).not.toBeNull());
 			expect(fetchMock).toHaveBeenCalledTimes(2);
+			expect(container.querySelector('[data-device-frame="iphone"]')).not.toBeNull();
+			await act(async () => failRetry(new Response("", { status: 502 })));
+			expect(container.querySelector('[data-device-frame="iphone"]')).not.toBeNull();
+			expect(stream.stop).not.toHaveBeenCalled();
+			expect(playMjpeg).toHaveBeenCalledTimes(1);
+
+			// The next retry, twice as late, answers: Xcode's frame takes over.
+			fetchMock.mockImplementation(async () => Response.json({ devices: [{ device: "UDID-1", name: "iPhone 17 Pro", chrome }] }));
+			await act(async () => vi.advanceTimersByTime(20_000));
+			await waitFor(() => expect(container.querySelector('[data-device-frame="apple"]')).not.toBeNull());
+			expect(fetchMock).toHaveBeenCalledTimes(3);
 			await waitFor(() => expect(playMjpeg).toHaveBeenCalledTimes(2));
 		} finally {
 			vi.useRealTimers();
