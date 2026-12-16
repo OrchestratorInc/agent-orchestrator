@@ -2640,6 +2640,20 @@ func TestACPDriverResumeKeepsOwnLoadDeadlineAsContextError(t *testing.T) {
 	}
 }
 
+func TestResumeLoadErrorProviderDeadlineAtCallerExpiryIsNotRetryable(t *testing.T) {
+	providerErr := &acpsdk.RequestError{Code: -32602, Message: "context deadline exceeded"}
+	for _, contextErr := range []error{context.DeadlineExceeded, context.Canceled} {
+		err := resumeLoadError(contextErr, providerErr)
+		if !errors.Is(err, ports.ErrChatResumeFailed) || !errors.Is(err, contextErr) ||
+			!errors.Is(err, providerErr) || errors.Is(err, ports.ErrChatHistoryLoadDeadline) {
+			t.Fatalf("resumeLoadError(%v) = %v, want caller error and provider detail without a retryable deadline", contextErr, err)
+		}
+	}
+	if err := resumeLoadError(nil, providerErr); !errors.Is(err, ports.ErrChatHistoryLoadDeadline) {
+		t.Fatalf("resumeLoadError with live caller = %v, want retryable provider deadline", err)
+	}
+}
+
 // The initial resume load takes the same mapping so a transition that fails
 // before the first refresh also reports the rejection.
 func TestACPDriverResumeMapsProviderInternalLoadErrorToLoadFailed(t *testing.T) {

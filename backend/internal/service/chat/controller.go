@@ -1050,6 +1050,9 @@ func (c *Controller) readNativeHistory(
 			lastUnsettled = err
 		}
 		if !refreshable {
+			if historyErr := historyCtx.Err(); historyErr != nil {
+				return nil, errors.Errorf("wait for settled native conversation history: %w: %w", lastUnsettled, historyErr)
+			}
 			return nil, errors.Errorf("native conversation history snapshot is incomplete and cannot be refreshed: %w", err)
 		}
 

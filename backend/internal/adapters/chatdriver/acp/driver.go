@@ -1471,11 +1471,10 @@ func pointer[T any](value T) *T { return &value }
 // resume's context when the load returned, not after cleanup. As in
 // RefreshHistory: when AO's own context ended, the SDK's synthetic -32603
 // carries that context error, not a provider verdict, so it must not read as a
-// history load failure. An error the agent itself sent back, a sign-in demand
-// included, is its verdict even if the deadline passed as it arrived, so it
-// keeps its own error and is marked as the agent's answer.
+// history load failure. A definite agent verdict still wins, but a provider
+// deadline is not a verdict and must not trigger a retry after AO expired.
 func resumeLoadError(contextErr, err error) error {
-	if contextErr != nil && !agentAnsweredRequest(err) {
+	if contextErr != nil && (!agentAnsweredRequest(err) || isACPDeadlineError(err)) {
 		return errors.Errorf("%w: ACP session/load: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
 	}
 	return errors.Errorf("%w: %w", ports.ErrChatResumeFailed, normalizeACPLoadError("ACP session/load", markAgentAnswered(err)))

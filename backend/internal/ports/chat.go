@@ -122,14 +122,6 @@ var (
 	// failure instead of spending the rest of the budget on it. A load that
 	// merely ran out of time is ErrChatHistoryLoadDeadline, not this.
 	ErrChatHistoryLoadFailed = errors.New("chat conversation history load failed")
-	// ErrChatHistoryLoadDeadline means one provider transcript load ran out of
-	// time before producing a replay: AO's own per-attempt bound cut it, or the
-	// provider answered JSON-RPC -32602 whose text carries a context deadline
-	// (the agent's session/load handler timed out on its side while AO's
-	// calling context was still live). No provider verdict on the transcript
-	// exists yet, so the settle loop retries inside the remaining budget with
-	// an escalating per-attempt bound instead of stopping.
-	ErrChatHistoryLoadDeadline = errors.New("chat conversation history load ran out of time")
 
 	// ErrChatPromptStalled means the chat host's watchdog failed a prompt
 	// because the adapter sent nothing for the whole stall window. The provider
@@ -137,6 +129,9 @@ var (
 	// the next prompt would fail too.
 	ErrChatPromptStalled = errors.New("chat provider stopped responding")
 )
+
+// ErrChatHistoryLoadDeadline means a bounded transcript load timed out without a provider verdict.
+var ErrChatHistoryLoadDeadline = errors.New("chat conversation history load ran out of time")
 
 // ChatHistoryMismatchDimension identifies the exact durable checkpoint fact a
 // provider replay has not reached. Callers may offer provider-history recovery
