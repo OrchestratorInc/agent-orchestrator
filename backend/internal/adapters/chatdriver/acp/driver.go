@@ -1417,7 +1417,11 @@ func (d *Driver) initialize(
 	end := conv.endOf(initCtx)
 	if err != nil {
 		conv.discard()
-		return nil, acpsdk.InitializeResponse{}, nil, initializeError(end, err)
+		err = initializeError(end, err)
+		if cfg.ProviderConversationID != "" && errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+			err = errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
+		}
+		return nil, acpsdk.InitializeResponse{}, nil, err
 	}
 	if d.cfg.ValidateInitialize != nil {
 		if err := d.cfg.ValidateInitialize(init); err != nil {
