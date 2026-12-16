@@ -887,9 +887,12 @@ func TestWiring_FreebuffLifecycleNudgeUsesOneNativePaste(t *testing.T) {
 	if !strings.Contains(semantic.msgs[0].msg, tail) || strings.ContainsRune(semantic.msgs[0].msg, '\x1b') {
 		t.Fatal("outer lifecycle guard changed the multiline semantic nudge")
 	}
-	want := "\x1b[200~" + domain.WrapSessionDelivery("session-send:lifecycle-nudge", semantic.msgs[0].msg) + "\x1b[201~"
-	if raw.msgs[0].msg != want || strings.Count(raw.msgs[0].msg, "\x1b") != 2 {
-		t.Fatal("lifecycle nudge did not retain its complete semantic body inside exactly one native paste")
+	got := raw.msgs[0].msg
+	// One bracketed paste around the wrapped semantic body; the delivery id is
+	// assigned by the lifecycle sender, so only the framing and body are checked.
+	if !strings.HasPrefix(got, "\x1b[200~<ao-session-delivery ") || !strings.HasSuffix(got, "\x1b[201~") ||
+		strings.Count(got, "\x1b") != 2 || !strings.Contains(got, semantic.msgs[0].msg) {
+		t.Fatalf("lifecycle nudge did not retain its complete semantic body inside exactly one native paste: %q", got)
 	}
 }
 
