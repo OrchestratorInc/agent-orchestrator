@@ -137,6 +137,9 @@ func gradeRun(ctx context.Context, c *evalCase, dir string, scale float64) runGr
 	}
 	res, err := runCase(ctx, c, dir, scale)
 	if err != nil {
+		if res != nil {
+			_ = os.WriteFile(filepath.Join(dir, "grade.txt"), []byte("run error: "+err.Error()+"\n\n"+transcript(res)), 0o644)
+		}
 		return runGrade{Err: err}
 	}
 	g := runGrade{Pass: true}

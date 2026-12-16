@@ -161,14 +161,15 @@ func collect(r *runState) (*runResult, error) {
 		return nil, err
 	}
 
-	err = eachRow(db, `SELECT turn_id, created_at, COALESCE(detail_json, ''), COALESCE(summary, '') FROM conversation_activities WHERE conversation_id = ? AND kind = 'command' ORDER BY sequence`, []any{convID}, func(rows *sql.Rows) error {
-		var turn, at, detail, summary string
-		if err := rows.Scan(&turn, &at, &detail, &summary); err != nil {
+	err = eachRow(db, `SELECT turn_id, created_at, COALESCE(detail_json, ''), COALESCE(summary, ''), status FROM conversation_activities WHERE conversation_id = ? AND kind = 'command' ORDER BY sequence`, []any{convID}, func(rows *sql.Rows) error {
+		var turn, at, detail, summary, status string
+		if err := rows.Scan(&turn, &at, &detail, &summary, &status); err != nil {
 			return err
 		}
 		text := summary
 		var d struct {
-			Command string `json:"command"`
+			Command  string `json:"command"`
+			ExitCode *int   `json:"exitCode"`
 		}
 		if json.Unmarshal([]byte(detail), &d) == nil && d.Command != "" {
 			text = d.Command
@@ -177,6 +178,9 @@ func collect(r *runState) (*runResult, error) {
 		c.At = res.scen(c.Real)
 		if i, ok := byTurn[turn]; ok {
 			res.Turns[i].Commands = append(res.Turns[i].Commands, c)
+		}
+		if status != "completed" || (d.ExitCode != nil && *d.ExitCode != 0) {
+			return nil
 		}
 		for _, m := range sendSession.FindAllStringSubmatch(text, -1) {
 			if l := letter[m[1]]; l != "" {

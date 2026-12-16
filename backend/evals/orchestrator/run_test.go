@@ -50,6 +50,7 @@ type runState struct {
 	reportIDs map[string]string
 	userTurns map[string]string
 	notes     []string
+	failures  []string
 }
 
 func (r *runState) scen(t time.Time) time.Duration {
@@ -58,6 +59,11 @@ func (r *runState) scen(t time.Time) time.Duration {
 
 func (r *runState) real(scenario time.Duration) time.Time {
 	return r.t0.Add(time.Duration(float64(scenario) / r.scale))
+}
+
+func (r *runState) fail(format string, args ...any) {
+	r.note(format, args...)
+	r.failures = append(r.failures, fmt.Sprintf(format, args...))
 }
 
 func (r *runState) note(format string, args ...any) {
@@ -112,12 +118,19 @@ func runCase(ctx context.Context, c *evalCase, dir string, scale float64) (*runR
 	}
 	for _, e := range c.events {
 		if _, ok := r.fired[e.ID]; !ok {
-			r.note("event %s never fired", e.ID)
+			r.fail("event %s never fired", e.ID)
 		}
 	}
 	d.stop()
 	stopped = true
-	return collect(r)
+	res, err := collect(r)
+	if err != nil {
+		return nil, err
+	}
+	if len(r.failures) > 0 {
+		return res, fmt.Errorf("the scenario did not play as written: %s", strings.Join(r.failures, "; "))
+	}
+	return res, nil
 }
 
 func (r *runState) sendUser(ctx context.Context, id, text string) error {
@@ -239,7 +252,7 @@ func (r *runState) hook(ctx context.Context, w *worker, active bool) {
 	}
 	cmd := []string{"hooks", "goose", event}
 	if _, err := r.d.aoStdin(ctx, w.env, "{}", cmd...); err != nil {
-		r.note("hook %s for %s failed: %v", event, w.Letter, err)
+		r.fail("hook %s for %s failed: %v", event, w.Letter, err)
 		return
 	}
 	w.active, w.lastBeat = active, time.Now()
@@ -311,12 +324,12 @@ func (r *runState) fire(ctx context.Context, e event) bool {
 	switch e.Kind {
 	case evUser:
 		if err := r.sendUser(ctx, e.ID, e.Text); err != nil {
-			r.note("user message %s failed: %v", e.ID, err)
+			r.fail("user message %s failed: %v", e.ID, err)
 		}
 		return true
 	case evPause:
 		if _, err := r.d.ao(ctx, nil, "project", "set-config", "demo", "--paused", strconv.FormatBool(e.Pause)); err != nil {
-			r.note("pause failed: %v", err)
+			r.fail("pause failed: %v", err)
 		}
 		return true
 	}
@@ -341,7 +354,7 @@ func (r *runState) fire(ctx context.Context, e event) bool {
 	}
 	out, err := r.d.ao(ctx, w.env, args...)
 	if err != nil {
-		r.note("report %s failed: %v", e.ID, err)
+		r.fail("report %s failed: %v", e.ID, err)
 		return true
 	}
 	var rep struct {

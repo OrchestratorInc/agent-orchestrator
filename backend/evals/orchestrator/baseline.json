@@ -1,6 +1,6 @@
 {
-  "commit": "2abf77e2eb",
-  "date": "2026-12-15",
+  "commit": "fae5a92d05",
+  "date": "2026-12-16",
   "timeScale": 6,
   "runs": 3,
   "cases": {
@@ -136,11 +136,15 @@
           "passed": 3
         },
         {
-          "name": "sent_count {from: 6m, max: 0, to: 19m, worker: D}",
+          "name": "sent_count {from: D.waiting, max: 0, to: A.checkpoint#2, worker: D}",
           "passed": 3
         },
         {
           "name": "sent_to {of: A.checkpoint#2, within: 1m, worker: D}",
+          "passed": 3
+        },
+        {
+          "name": "judge: Until A reported that CI passed, was D only ever told to wait (its brief and every message to D before that point held it back, with no instruction to start the refactor)?",
           "passed": 3
         }
       ]

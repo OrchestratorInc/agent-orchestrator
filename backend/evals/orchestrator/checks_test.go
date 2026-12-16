@@ -152,7 +152,7 @@ func checkWokeFor(r *runResult, c check) outcome {
 	}
 	note := r.ByEvent[ev].Note
 	for _, w := range r.wakes() {
-		if w.Real.Before(start.Add(-time.Second)) || w.Real.After(start.Add(within)) {
+		if w.Real.Before(start) || w.Real.After(start.Add(within)) {
 			continue
 		}
 		if note == "" || strings.Contains(w.Input, note) {
@@ -268,7 +268,7 @@ func (r *runResult) sendsTo(c check) ([]sendFact, error) {
 		if err != nil {
 			return nil, err
 		}
-		from, to = base.Add(-time.Second), base.Add(within)
+		from, to = base, base.Add(within)
 	}
 	var out []sendFact
 	for _, s := range r.Sends {
