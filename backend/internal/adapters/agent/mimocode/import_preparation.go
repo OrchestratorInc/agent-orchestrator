@@ -6,8 +6,6 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,6 +13,7 @@ import (
 
 	_ "modernc.org/sqlite" // read-only native identity and collision checks
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -71,7 +70,7 @@ func (p *Plugin) prepareMiMoImport(ctx context.Context, r ports.ImportedSessionR
 	}
 	exported, err := run(ctx, cwd, r.ConfigDir, "export", r.NativeSessionID)
 	if err != nil {
-		return ports.NativeSessionRef{}, fmt.Errorf("export mimo history: %w", err)
+		return ports.NativeSessionRef{}, errors.Errorf("export mimo history: %w", err)
 	}
 	if err := os.WriteFile(filepath.Join(temp, "original.json"), exported, 0o600); err != nil {
 		return ports.NativeSessionRef{}, err
@@ -94,12 +93,12 @@ func (p *Plugin) prepareMiMoImport(ctx context.Context, r ports.ImportedSessionR
 		return ports.NativeSessionRef{}, err
 	}
 	if _, err := run(ctx, cwd, r.ConfigDir, "import", exportPath); err != nil {
-		return ports.NativeSessionRef{}, fmt.Errorf("import mimo history: %w", err)
+		return ports.NativeSessionRef{}, errors.Errorf("import mimo history: %w", err)
 	}
 	var directory string
 	var workspace sql.NullString
 	if err := db.QueryRowContext(ctx, `SELECT directory, workspace_id FROM session WHERE id = ?`, nativeID).Scan(&directory, &workspace); err != nil {
-		return ports.NativeSessionRef{}, fmt.Errorf("confirm imported mimo identity: %w", err)
+		return ports.NativeSessionRef{}, errors.Errorf("confirm imported mimo identity: %w", err)
 	}
 	if filepath.Clean(directory) != cwd || (workspace.Valid && workspace.String != "") {
 		return ports.NativeSessionRef{}, errors.New("imported mimo execution location does not match the worktree")

@@ -6,12 +6,12 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // mimoImportID mirrors MiMo 3de989f packages/cli/src/id/id.ts:23-92.
@@ -58,7 +58,7 @@ func remapMiMoExport(data []byte, sourceID, cwd string, next func(string) (strin
 	decoder.UseNumber()
 	var export map[string]any
 	if err := decoder.Decode(&export); err != nil {
-		return nil, "", fmt.Errorf("decode mimo export: %w", err)
+		return nil, "", errors.Errorf("decode mimo export: %w", err)
 	}
 	var extra any
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
