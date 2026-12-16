@@ -250,3 +250,6 @@ func isNotFound(err error) bool {
 	var apiErr *apierr.Error
 	return errors.As(err, &apiErr) && apiErr.Kind == apierr.KindNotFound
 }
+
+// ShareLinks is the record of published artifact links this service reads.
+func (s *Service) ShareLinks() *sessionartifacts.ShareLinks { return s.shareLinks }

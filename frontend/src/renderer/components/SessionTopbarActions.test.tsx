@@ -98,6 +98,10 @@ vi.mock("../lib/telemetry", () => ({
 vi.mock("./NotificationCenter", () => ({
 	NotificationCenter: () => <button aria-label="Notifications" type="button" />,
 }));
+// The move buttons decide for themselves whether a session can move; here they
+// only mark where the top bar mounts them.
+vi.mock("./cloud-suggestions/ContinueInCloudButton", () => ({ ContinueInCloudButton: () => <span data-testid="topbar-continue-in-cloud" /> }));
+vi.mock("./cloud-suggestions/ContinueHereButton", () => ({ ContinueHereButton: () => <span data-testid="topbar-continue-here" /> }));
 
 const worker: WorkspaceSession = {
 	id: "sess-1",
@@ -355,6 +359,26 @@ describe("SessionTopbarActions embedded actions", () => {
 		renderTopbar(sessionWith({ cloud: { orgId: "org", shared: true } }));
 		openArchiveConfirm();
 		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("leaves the move between this computer and Cloud to Quick Details while the modular sidebar is on", () => {
+		const local = renderTopbar(sessionWith());
+		expect(screen.getByTestId("topbar-continue-in-cloud")).toBeInTheDocument();
+		local.unmount();
+		const cloud = renderTopbar(sessionWith({ cloud: { orgId: "org" } }));
+		expect(screen.getByTestId("topbar-continue-here")).toBeInTheDocument();
+		cloud.unmount();
+
+		useUiStore.setState({ developerMode: true, modularSidebar: true });
+		try {
+			const localModular = renderTopbar(sessionWith());
+			expect(screen.queryByTestId("topbar-continue-in-cloud")).not.toBeInTheDocument();
+			localModular.unmount();
+			renderTopbar(sessionWith({ cloud: { orgId: "org" } }));
+			expect(screen.queryByTestId("topbar-continue-here")).not.toBeInTheDocument();
+		} finally {
+			useUiStore.setState({ developerMode: false, modularSidebar: false });
+		}
 	});
 
 	it("renders only session actions when embedded in the terminal bar", () => {

@@ -28,6 +28,7 @@ const sessionSearchFilterSQL = `
   -- A deleted session's documents are removed after it, in batches; until
   -- then they are not results.
   AND d.session_id NOT IN (SELECT session_id FROM session_search_deleted)
+  AND d.session_id NOT IN (SELECT id FROM sessions WHERE requested_output = 'routine')
   AND (? = '' OR d.project_id = ?)
   AND (? = '' OR d.harness = ?)
   AND (? = '' OR d.session_id = ?)
@@ -79,7 +80,8 @@ func sessionSearchFilterArgs(params domain.SessionSearchParams) []any {
 // the sessions table aliased as s: a browse that dropped one (a pasted PR's
 // session, path:, !term) listed every session instead.
 const browseSessionFilterSQL = `
-WHERE (? = '' OR s.project_id = ?)
+WHERE s.requested_output <> 'routine'
+  AND (? = '' OR s.project_id = ?)
   AND (? = '' OR s.harness = ?)
   AND (? = '' OR s.id = ?)
   AND (? = '' OR s.id IN (
@@ -1137,6 +1139,7 @@ SELECT id, COALESCE(project_id, ''), harness, kind, display_name, prompt, latest
        workspace_path, branch, session_mode, is_terminated, hibernated_at IS NOT NULL, created_at,
        agent_session_id, native_transcript_path
 FROM sessions
+WHERE kind <> 'subagent'
 ORDER BY created_at, id`)
 	if err != nil {
 		return nil, errors.Errorf("list session search targets: %w", err)

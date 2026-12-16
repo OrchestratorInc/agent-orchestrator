@@ -10,6 +10,7 @@ import { Activity, Profiler } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../../stores/ui-store";
 import { ChatComposer } from "./ChatComposer";
+import { SendsDirectly } from "./chatBubble";
 import { captureFileReference } from "../../../shared/chat-file-reference";
 import { sendReferenceToChat } from "../../lib/chat-context-bus";
 import { attachmentURL } from "./messageAttachments";
@@ -608,7 +609,7 @@ describe("send keys", () => {
  it("does not steal selection when the same composer becomes enabled", () => {
   const view=render(<ChatComposer onSend={vi.fn()} autoFocusKey="same-session" disabled />);
   const field=screen.getByLabelText("Message the agent");
-  const host=document.createElement("diffs-container");const root=host.attachShadow({mode:"open"});root.textContent="selected file text";document.body.append(host);
+  const host=document.createElement("diffs-container");const root=host.shadowRoot??host.attachShadow({mode:"open"});root.textContent="selected file text";document.body.append(host);
   Object.assign(root,{getSelection:()=>({anchorNode:root.firstChild,anchorOffset:0,focusNode:root.firstChild,focusOffset:8})});
   view.rerender(<ChatComposer onSend={vi.fn()} autoFocusKey="same-session" />);
   expect(document.activeElement).not.toBe(field);host.remove();
@@ -616,7 +617,7 @@ describe("send keys", () => {
 
  it.each(["focus", "visibilitychange"])("preserves a native shadow selection on passive %s", event => {
   const {field} = renderComposer({autoFocusKey:"session-1"});field.blur();
-  const host=document.createElement("diffs-container");const root=host.attachShadow({mode:"open"});
+  const host=document.createElement("diffs-container");const root=host.shadowRoot??host.attachShadow({mode:"open"});
   root.textContent="selected file text";document.body.append(host);
   Object.assign(root,{getSelection:()=>({isCollapsed:true,anchorNode:root.firstChild,anchorOffset:0,focusNode:root.firstChild,focusOffset:8})});
   act(()=>{if(event==="focus")window.dispatchEvent(new Event(event));else document.dispatchEvent(new Event(event));});
@@ -1154,6 +1155,9 @@ describe("send keys", () => {
 		["CHAT_SIDE_UNSUPPORTED", "side chats support Codex, Claude Code, and OpenCode"],
 		["CHAT_SIDE_UNAVAILABLE", "side chats are unavailable"],
 		["CHAT_OPEN_ELSEWHERE", "open in another process", "This chat is open in another Claude Code session, such as a terminal or an IDE. Quit it there, then send your message again."],
+		// A rollback the agent has not settled refuses the send with the way out.
+		["CHAT_ROLLBACK_UNCONFIRMED", "the agent may have discarded this turn, but AO could not confirm it; roll back the same turn again to finish"],
+		["CHAT_ROLLBACK_DIVERGED", "the agent's history no longer matches this chat; roll back to an earlier turn to bring them back in line"],
 	])("unlocks a definitively rejected first send (%s) and gives the edited send a new identity", async (code, message, shown = message) => {
 		const sessionId = `composer-first-send-refused-${code}`;
 		const onSend = vi.fn()
@@ -2064,6 +2068,26 @@ describe("steering", () => {
 		expect(onSteer).not.toHaveBeenCalled();
 	});
 
+	it("sends straight to the agent in a chat that sends directly, with no queue on offer", async () => {
+		const onSend = vi.fn();
+		const onSteer = vi.fn().mockResolvedValue(undefined);
+		render(<SendsDirectly.Provider value><ChatComposer onSend={onSend} onSteer={onSteer} canSteer willQueue showSteerButton /></SendsDirectly.Provider>);
+		const field = screen.getByLabelText("Message the agent") as HTMLElement;
+		expect(document.body.textContent).not.toMatch(/queue/i);
+
+		await typeInComposer(field, "first");
+		expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
+		expect(screen.queryByRole("button", { name: /queue/i })).toBeNull();
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(onSteer).toHaveBeenCalledWith("first"));
+
+		// The modifier does not turn it into a queued message either.
+		await typeInComposer(field, "second");
+		await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+		await waitFor(() => expect(onSteer).toHaveBeenCalledWith("second"));
+		expect(onSend).not.toHaveBeenCalled();
+	});
+
 	it("steers on bare Enter and queues on Cmd/Ctrl+Enter when steer is the default", async () => {
 		useUiStore.getState().setChatFollowUpMode("steer");
 		const { onSend, onSteer, field } = renderSteerable();
@@ -2476,6 +2500,21 @@ describe("slash commands", () => {
 		expect(screen.getByText("Loading skills…")).toBeInTheDocument();
 		await userEvent.keyboard("{Escape}");
 		expect(screen.queryByText("Loading skills…")).toBeNull();
+	});
+
+	it("closes the skills failure note with Escape and keeps the key from stopping the turn", async () => {
+		const { field } = renderComposer({ skills: [], skillsFailed: true });
+		await typeInComposer(field, "/zzzz");
+		expect(screen.getByText("Couldn't load this session's skills.")).toBeInTheDocument();
+		const reachedPage = vi.fn();
+		document.addEventListener("keydown", reachedPage);
+		try {
+			await userEvent.keyboard("{Escape}");
+		} finally {
+			document.removeEventListener("keydown", reachedPage);
+		}
+		expect(screen.queryByText("Couldn't load this session's skills.")).toBeNull();
+		expect(reachedPage).not.toHaveBeenCalled();
 	});
 
 	it("says the files are loading on the first @, and closes with Escape", async () => {
@@ -4535,5 +4574,51 @@ describe("queue hint while a send waits for its turn", () => {
 			rectSpy.mockRestore();
 			window.ResizeObserver = originalResizeObserver;
 		}
+	});
+});
+
+describe("fresh sessions", () => {
+	it("stages /clear, permits cancellation, and keeps the reset on its next delivery", async () => {
+		const { field, onSend } = renderComposer({ freshSessionEnabled: true, draftSessionId: "clear-composer", promptSuggestion: { id: "old-context", text: "Remember the old secret" } });
+		await typeInComposer(field, "/clear");
+		fireEvent.keyDown(field, { key: "Enter" });
+		await screen.findByText("Your next message starts a fresh session.");
+		expect(onSend).not.toHaveBeenCalled();
+		expect(screen.queryByText("Remember the old secret")).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Keep the current session" }));
+		expect(screen.queryByText("Your next message starts a fresh session.")).not.toBeInTheDocument();
+		await typeInComposer(field, "/clear");
+		fireEvent.keyDown(field, { key: "Enter" });
+		await screen.findByText("Your next message starts a fresh session.");
+		await typeInComposer(field, "Start without earlier context");
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(onSend).toHaveBeenCalledWith("Start without earlier context", undefined, expect.any(String), undefined, undefined, undefined, undefined, undefined, true));
+	});
+
+	it("keeps an excerpt reset locked until its retry is accepted", async () => {
+		const sessionId = "clear-excerpt";
+		writeChatExcerptReferences(sessionId, EXCERPTS);
+		let accept!: () => void;
+		const pending = new Promise<void>((resolve) => { accept = resolve; });
+		const onSend = vi.fn().mockRejectedValueOnce(new Error("Connection lost")).mockReturnValue(pending);
+		const { field } = renderComposer({ freshSessionEnabled: true, draftSessionId: sessionId, onSend });
+		await typeInComposer(field, "/clear");
+		fireEvent.keyDown(field, { key: "Enter" });
+		await screen.findByText("Your next message starts a fresh session.");
+		await typeInComposer(field, "Use this selection");
+		fireEvent.keyDown(field, { key: "Enter" });
+		const retry = await screen.findByRole("button", { name: "Retry message safely" });
+		await waitFor(() => expect(retry).toBeEnabled());
+		expect(screen.getByRole("button", { name: "Keep the current session" })).toBeDisabled();
+		const id = onSend.mock.calls[0][2];
+		expect(id).toBeTruthy();
+		fireEvent.click(retry);
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+		expect(onSend.mock.calls[1][2]).toBe(id);
+		expect(onSend.mock.calls[1][8]).toBe(true);
+		expect(screen.getByRole("button", { name: "Keep the current session" })).toBeDisabled();
+		await act(async () => { accept(); await pending; });
+		await waitFor(() => expect(screen.queryByText("Your next message starts a fresh session.")).not.toBeInTheDocument());
+		expect(readChatSessionDraft(sessionId).composer.resetContext).toBeUndefined();
 	});
 });

@@ -51,6 +51,8 @@ type Codex struct {
 }
 
 var _ ports.AgentAccountProviderCLI = (*Codex)(nil)
+var _ ports.AgentAccountCombinedReader = (*Codex)(nil)
+var _ ports.AgentAccountCheckedCombinedReader = (*Codex)(nil)
 
 // Provider names Codex.
 func (*Codex) Provider() domain.AgentAccountProvider { return domain.AgentAccountProviderCodex }
@@ -103,22 +105,59 @@ func (c *Codex) Identity(ctx context.Context, home string) (domain.AgentAccountI
 	if err != nil {
 		return domain.AgentAccountIdentityCheck{}, err
 	}
-	out := domain.AgentAccountIdentityCheck{
-		SignedIn: account.Authentication == domain.AgentAuthenticationAuthorized && account.Method == domain.CodexAuthMethodChatGPT,
-		LoggedIn: account.Authentication == domain.AgentAuthenticationAuthorized,
-	}
-	if account.Email != nil {
-		out.Email = *account.Email
-	}
-	// A ChatGPT workspace is the login's organization: the same email in two
-	// workspaces is two accounts.
-	out.OrgID, out.OrgName = account.WorkspaceID, account.WorkspaceName
+	out := codexIdentity(account)
 	if out.SignedIn {
 		if capacity, err := client.ReadCapacity(ctx); err == nil && capacity.Plan != nil {
 			out.Plan = *capacity.Plan
 		}
 	}
 	return out, nil
+}
+
+func codexIdentity(account ports.CodexAccountObservation) domain.AgentAccountIdentityCheck {
+	out := domain.AgentAccountIdentityCheck{
+		SignedIn: account.Authentication == domain.AgentAuthenticationAuthorized && account.Method == domain.CodexAuthMethodChatGPT,
+		LoggedIn: account.Authentication == domain.AgentAuthenticationAuthorized,
+		OrgID:    account.WorkspaceID, OrgName: account.WorkspaceName,
+	}
+	if account.Email != nil {
+		out.Email = *account.Email
+	}
+	return out
+}
+
+// ReadAccount reads identity, limits and activity through one Codex client.
+func (c *Codex) ReadAccount(ctx context.Context, home string) ports.AgentAccountProbe {
+	return c.ReadAccountChecked(ctx, home, nil)
+}
+
+// ReadAccountChecked skips activity when acceptIdentity rejects the observed login.
+func (c *Codex) ReadAccountChecked(ctx context.Context, home string, acceptIdentity func(domain.AgentAccountIdentityCheck) bool) ports.AgentAccountProbe {
+	client, err := c.open(ctx, home)
+	if err != nil {
+		return ports.AgentAccountProbe{IdentityErr: err}
+	}
+	defer func() { _ = client.Close() }()
+	account, err := client.Read(ctx, false)
+	if err != nil {
+		return ports.AgentAccountProbe{IdentityErr: err}
+	}
+	out := ports.AgentAccountProbe{Identity: codexIdentity(account)}
+	if !out.Identity.SignedIn {
+		return out
+	}
+	capacity, err := client.ReadCapacity(ctx)
+	if err != nil {
+		out.LimitsErr = err
+		return out
+	}
+	if capacity.Plan != nil {
+		out.Identity.Plan = *capacity.Plan
+	}
+	includeActivity := acceptIdentity == nil || acceptIdentity(out.Identity)
+	limits := codexLimits(ctx, client, capacity, includeActivity)
+	out.Limits = &limits
+	return out
 }
 
 // Limits reads the account's windows, resets and activity through Codex.
@@ -132,6 +171,10 @@ func (c *Codex) Limits(ctx context.Context, home string) (domain.AgentAccountLim
 	if err != nil {
 		return domain.AgentAccountLimits{}, err
 	}
+	return codexLimits(ctx, client, capacity, true), nil
+}
+
+func codexLimits(ctx context.Context, client ports.CodexAccountClient, capacity ports.CodexCapacityObservation, includeActivity bool) domain.AgentAccountLimits {
 	out := domain.AgentAccountLimits{
 		Windows: []domain.AgentAccountLimitWindow{}, FetchedAt: time.Now().UTC(),
 		AutoResumeResetsAt: capacity.AutoResumeResetsAt, Incomplete: capacity.Partial || capacity.DroppedBucket,
@@ -176,13 +219,16 @@ func (c *Codex) Limits(ctx context.Context, home string) (domain.AgentAccountLim
 		n := capacity.ResetCredits.AvailableCount
 		out.ResetCredits = &n
 	}
+	if !includeActivity {
+		return out
+	}
 	if usage, err := client.ReadUsage(ctx); err == nil {
 		out.Activity = &domain.AgentAccountActivity{
 			LatestDayTokens: usage.LatestDayTokens, LatestDay: usage.LatestDayStartDate, LifetimeTokens: usage.LifetimeTokens,
 			PeakDailyTokens: usage.PeakDailyTokens, LongestTurnSeconds: usage.LongestRunningTurnSeconds, CurrentStreakDays: usage.CurrentStreakDays,
 		}
 	}
-	return out, nil
+	return out
 }
 
 // ConsumeResetCredit spends one of the account's usage-limit resets.

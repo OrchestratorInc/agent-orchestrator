@@ -303,7 +303,7 @@ func (s *Service) destinations(ctx context.Context) (*destinations, error) {
 			return nil, err
 		}
 		for _, repo := range repos {
-			addRoot(project.ID, filepath.Join(project.Path, filepath.FromSlash(repo.RelativePath)))
+			addRoot(project.ID, repo.SourcePathUnder(project.Path))
 		}
 	}
 	return d, nil

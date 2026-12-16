@@ -116,7 +116,7 @@ export function FolderList({ backend, sessionId, dir, header, bottomInset, onOpe
 			data={loading ? [] : tree?.entries ?? []}
 			keyExtractor={(item) => item.path}
 			keyboardShouldPersistTaps="handled"
-			ListHeaderComponent={header}
+			ListHeaderComponent={header ?? undefined}
 			contentInsetAdjustmentBehavior="automatic"
 			contentContainerStyle={{ flexGrow: 1, paddingBottom: bottomInset }}
 			refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void reload(true)} {...refreshControlColors(t)} />}
@@ -126,7 +126,7 @@ export function FolderList({ backend, sessionId, dir, header, bottomInset, onOpe
 			) : (
 				<PathRow path={item.path} name={item.name} status={item.status} onPress={onOpenFile} onAction={onAction} />
 			)}
-			ListFooterComponent={tree?.truncated ? <Text style={styles.footNote}>This folder has more entries than the daemon lists. Search for a file to reach the rest.</Text> : null}
+			ListFooterComponent={tree?.truncated ? <Text style={styles.footNote}>This folder has more entries than the daemon lists. Search for a file to reach the rest.</Text> : undefined}
 			ListEmptyComponent={loading ? (
 				<View style={styles.loading}><Spinner size="large" accessibilityLabel="Reading this folder" /></View>
 			) : error ? (
@@ -151,7 +151,7 @@ export function SearchResults({ query, results, searching, header, bottomInset, 
 			keyExtractor={(item) => item.path}
 			keyboardShouldPersistTaps="handled"
 			keyboardDismissMode="on-drag"
-			ListHeaderComponent={header}
+			ListHeaderComponent={header ?? undefined}
 			contentInsetAdjustmentBehavior="automatic"
 			contentContainerStyle={{ flexGrow: 1, paddingBottom: bottomInset }}
 			ItemSeparatorComponent={FileRowDivider}
