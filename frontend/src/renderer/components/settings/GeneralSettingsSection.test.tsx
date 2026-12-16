@@ -24,6 +24,7 @@ vi.mock("../../hooks/useSettings", () => ({
 	useUpdateCommitAttribution: () => ({ update: updateCommitAttributionMock, saving: false, error: undefined }),
 	useUpdateCanvas: () => ({ update: vi.fn(), saving: false, error: undefined }),
 	useUpdateArchiveOnMerge: () => ({ update: updateArchiveOnMergeMock, saving: false, error: undefined }),
+	useUpdateLimitAgentFallback: () => idle,
 }));
 
 vi.mock("../../hooks/useEditorHandoff", () => ({
