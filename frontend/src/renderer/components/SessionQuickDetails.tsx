@@ -4,10 +4,12 @@ import { useReducedMotion } from "motion/react";
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
+	CalendarClock,
 	CheckWaves,
 	ChevronDown,
 	ChevronRight,
 	ChevronsUpDown,
+	Clock,
 	CircleCheck,
 	CircleX,
 	Cloud,
@@ -98,7 +100,9 @@ const prIcons: Record<PRState, { icon: typeof GitPullRequest; className: string 
 };
 
 /** How many of a bot's sessions its card lists before Show more. */
-const BOT_SESSION_LIMIT = 5;
+const BOT_SESSION_LIMIT = 3;
+/** How many of a bot's routines its card lists before Show more. */
+const BOT_ROUTINE_LIMIT = 3;
 
 export type SessionQuickDetailsProps = {
 	session: WorkspaceSession;
@@ -119,6 +123,8 @@ export type SessionQuickDetailsProps = {
 	botSessions?: WorkspaceSession[];
 	/** Opens one of the bot's sessions from its row. */
 	onOpenSession?: (sessionId: string) => void;
+	/** A bot's routines, one line each: its name, then when it runs. A row opens Summary, which says the rest. */
+	botRoutines?: readonly { id: string; name: string; scheduleText: string }[];
 };
 
 /**
@@ -212,6 +218,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	heading,
 	botSessions,
 	onOpenSession,
+	botRoutines,
 }: SessionQuickDetailsProps) {
 	const { t } = useTranslation();
 	const copyToClipboard = useCopyToClipboard();
@@ -221,6 +228,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const [prsExpanded, setPrsExpanded] = useState(false);
 	const [artifactsExpanded, setArtifactsExpanded] = useState(false);
 	const [sessionsExpanded, setSessionsExpanded] = useState(false);
+	const [routinesExpanded, setRoutinesExpanded] = useState(false);
 
 	const artifactsUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen));
 
@@ -266,6 +274,57 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		onOpenInspectorView(view);
 	};
 
+	// Artifacts with thumbnail previews. A bot's card shows them last, under its sessions.
+	const artifactsSection = artifactCount > 0 ? (
+		<>
+			<div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />
+			<div className="flex flex-col gap-1.5" data-testid="quick-details-artifacts-section">
+				<QuickRow
+					badge={artifactsUnseen}
+					count={artifactCount}
+					icon={<Package aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />}
+					label={t("artifacts.title")}
+					onClick={() => jumpTo("artifacts")}
+					testId="quick-details-link-artifacts"
+				/>
+				<div className="grid grid-cols-2 gap-2 px-2 pb-1.5">
+					{artifactPreviews.map((artifact) => (
+						<QuickArtifactPreviewTile
+							artifact={artifact}
+							hostId={hostId}
+							key={artifact.path}
+							onOpen={() => {
+								if (onOpenArtifact) onOpenArtifact({ path: artifact.path });
+								else jumpTo("artifacts");
+							}}
+							previewLive={previewLive}
+							session={session}
+						/>
+					))}
+				</div>
+				{artifactCount > BOARD_ARTIFACT_LIMIT ? (
+					<div className="-mt-1 flex flex-wrap items-center gap-x-3 pb-1">
+						<QuickOverflowToggle
+							expanded={artifactsExpanded}
+							moreLabel={t("shell.moreArtifacts", { count: artifactCount - BOARD_ARTIFACT_LIMIT })}
+							onToggle={() => setArtifactsExpanded((current) => !current)}
+							testId="quick-details-artifact-overflow-toggle"
+						/>
+						{artifactsExpanded && artifactCount > BOARD_ARTIFACT_EXPANDED_LIMIT ? (
+							<Pressable
+								className="text-center rounded-sm px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+								onClick={() => jumpTo("artifacts")}
+								type="button"
+							>
+								{t("shell.openArtifactsInInspector")}
+							</Pressable>
+						) : null}
+					</div>
+				) : null}
+			</div>
+		</>
+	) : null;
+
 	// A local session's PR opens in the right sidebar's PR tab; a Cloud one, which
 	// has no PR view there, on its provider.
 	// ⌘-click (Ctrl-click off macOS) opens it on its provider instead, as a link would.
@@ -310,12 +369,26 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			style={{ padding: QUICK_DETAILS_INNER_PADDING_PX }}
 		>
 			{/* Header: project name + branch + "..." actions */}
-			<div className="flex items-start justify-between gap-2 px-2 py-1.5">
+			<div className={cn("flex items-start justify-between gap-2", heading ? null : "px-2 py-1.5")}>
 				<div className="min-w-0 flex-1">
-					<div className="flex min-w-0 items-center gap-2 text-sm font-medium text-muted-foreground" title={heading?.label ?? title}>
-						{heading ? <span className="flex shrink-0 items-center">{heading.icon}</span> : null}
-						<span className="truncate">{heading?.label ?? title}</span>
-					</div>
+					{heading ? (
+						// A bot's card: its face and name are a row like the others, and open Summary.
+						<Pressable
+							className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm font-medium text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+							data-quick-details-row=""
+							data-testid="quick-details-heading"
+							onClick={() => jumpTo("summary")}
+							title={heading.label}
+							type="button"
+						>
+							<span className="flex shrink-0 items-center">{heading.icon}</span>
+							<span className="truncate">{heading.label}</span>
+						</Pressable>
+					) : (
+						<div className="flex min-w-0 items-center gap-2 text-sm font-medium text-muted-foreground" title={title}>
+							<span className="truncate">{title}</span>
+						</div>
+					)}
 					{showBranch && branch ? (
 						<Pressable
 							aria-label={t("command.copyBranch")}
@@ -468,56 +541,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				</>
 			) : null}
 
-			{/* Artifacts with thumbnail previews */}
-			{artifactCount > 0 ? (
-				<>
-					<div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />
-					<div className="flex flex-col gap-1.5" data-testid="quick-details-artifacts-section">
-						<QuickRow
-							badge={artifactsUnseen}
-							count={artifactCount}
-							icon={<Package aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />}
-							label={t("artifacts.title")}
-							onClick={() => jumpTo("artifacts")}
-							testId="quick-details-link-artifacts"
-						/>
-						<div className="grid grid-cols-2 gap-2 px-2 pb-1.5">
-							{artifactPreviews.map((artifact) => (
-								<QuickArtifactPreviewTile
-									artifact={artifact}
-									hostId={hostId}
-									key={artifact.path}
-									onOpen={() => {
-										if (onOpenArtifact) onOpenArtifact({ path: artifact.path });
-										else jumpTo("artifacts");
-									}}
-									previewLive={previewLive}
-									session={session}
-								/>
-							))}
-						</div>
-						{artifactCount > BOARD_ARTIFACT_LIMIT ? (
-							<div className="-mt-1 flex flex-wrap items-center gap-x-3 pb-1">
-								<QuickOverflowToggle
-									expanded={artifactsExpanded}
-									moreLabel={t("shell.moreArtifacts", { count: artifactCount - BOARD_ARTIFACT_LIMIT })}
-									onToggle={() => setArtifactsExpanded((current) => !current)}
-									testId="quick-details-artifact-overflow-toggle"
-								/>
-								{artifactsExpanded && artifactCount > BOARD_ARTIFACT_EXPANDED_LIMIT ? (
-									<Pressable
-										className="text-center rounded-sm px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-										onClick={() => jumpTo("artifacts")}
-										type="button"
-									>
-										{t("shell.openArtifactsInInspector")}
-									</Pressable>
-								) : null}
-							</div>
-						) : null}
-					</div>
-				</>
-			) : null}
+			{botSessions ? null : artifactsSection}
 
 			{/* Quick Inspector links */}
 			{botSessions && botSessions.length === 0 && !subagentsAvailable && !showReviews ? null : <div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />}
@@ -585,6 +609,44 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					testId="quick-details-link-summary"
 				/>}
 			</div>
+			{botRoutines?.length ? (
+				<>
+					<div className="mx-2 my-1.5 border-t border-border" />
+					<div className="flex flex-col gap-0.5" data-testid="quick-details-routines">
+						<QuickRow
+							arrow
+							icon={<CalendarClock aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />}
+							label={t("projectBots.routines.title")}
+							muted
+							onClick={() => jumpTo("summary")}
+							testId="quick-details-link-routines"
+						/>
+						{(routinesExpanded ? botRoutines : botRoutines.slice(0, BOT_ROUTINE_LIMIT)).map((routine) => (
+							<QuickRow
+								icon={<Clock aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
+								key={routine.id}
+								label={routine.name}
+								meta={routine.scheduleText}
+								onClick={() => jumpTo("summary")}
+								testId="quick-details-bot-routine"
+							/>
+						))}
+						{botRoutines.length > BOT_ROUTINE_LIMIT ? (
+							<button
+								aria-expanded={routinesExpanded}
+								className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+								data-testid="quick-details-routine-overflow-toggle"
+								onClick={() => setRoutinesExpanded((current) => !current)}
+								type="button"
+							>
+								<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform", routinesExpanded && "rotate-180")} />
+								<span className="truncate">{routinesExpanded ? t("shell.showLess") : t("shell.showMore")}</span>
+							</button>
+						) : null}
+					</div>
+				</>
+			) : null}
+			{botSessions ? artifactsSection : null}
 		</div>
 	);
 });

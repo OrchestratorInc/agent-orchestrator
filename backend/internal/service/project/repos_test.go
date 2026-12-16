@@ -598,3 +598,33 @@ func TestCreateRefusesATakenOrchestratorName(t *testing.T) {
 		t.Fatalf("create with a free name: %v", err)
 	}
 }
+
+type recordingFiles struct{ writes []domain.ProjectID }
+
+func (r *recordingFiles) WriteProjectFiles(_ context.Context, id domain.ProjectID) error {
+	r.writes = append(r.writes, id)
+	return nil
+}
+
+func TestRenamingTheOrchestratorRewritesItsFiles(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	files := &recordingFiles{}
+	mgr := project.NewWithDeps(project.Deps{Store: f.store, DataDir: f.dataDir, ProjectFiles: files})
+	if _, err := mgr.Add(ctx, project.AddInput{Path: f.repo(t, "web"), ProjectID: ptr("web"), Name: ptr("Web")}); err != nil {
+		t.Fatal(err)
+	}
+	files.writes = nil
+	if _, err := mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Name: ptr("Release Bot")}); err != nil {
+		t.Fatal(err)
+	}
+	if len(files.writes) != 1 || files.writes[0] != "web" {
+		t.Fatalf("writes after a rename = %v, want one for web", files.writes)
+	}
+	if _, err := mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Color: ptr("green.tuner")}); err != nil {
+		t.Fatal(err)
+	}
+	if len(files.writes) != 1 {
+		t.Fatalf("writes after a color change = %v, want none", files.writes)
+	}
+}

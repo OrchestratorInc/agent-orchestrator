@@ -1506,6 +1506,7 @@ function notificationIcon(type: string) {
 		case "mentioned":
 			return AtSign;
 		case "aside_reply":
+		case "orchestrator_message":
 			return MessageSquare;
 		case "needs_input":
 			return MessageSquareDot;
@@ -1543,6 +1544,7 @@ function notificationIconClass(type: string): string {
 		case "mentioned":
 			return "text-status-needs-you";
 		case "aside_reply":
+		case "orchestrator_message":
 			return "text-status-working";
 		case "needs_input":
 		case "browser_approval":
