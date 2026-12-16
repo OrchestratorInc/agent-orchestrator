@@ -304,6 +304,12 @@ export function ProjectWorkersRequestReviewToggle({ checked, onCheckedChange }: 
 	return <ProjectToggleRow id="project-workers-request-review" label={t("settings.project.workersRequestReviewToggle")} description={t("settings.project.workersRequestReviewDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
 }
 
+/** Orchestrator V2: whether the user gets a "While you were away" summary in the chat. */
+export function OrchestratorDigestToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+	const { t } = useTranslation();
+	return <ProjectToggleRow id="orchestrator-digest" label={t("settings.orchestrator.digestToggle")} description={t("settings.orchestrator.digestDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
+}
+
 /** Where this project's sessions start: the default browser profile or a temporary browser. */
 export function ProjectBrowserStartSelect({ temporary, onChange }: { temporary: boolean; onChange: (temporary: boolean) => void }) {
 	const { t } = useTranslation();

@@ -20,6 +20,7 @@ const screenRoutes = [
 	"prs/index.tsx",
 	"(tabs)/compose.tsx",
 	"artifact/[sessionId].tsx",
+	"artifact-share/[sessionId].tsx",
 	"artifact-version/[sessionId].tsx",
 	"artifacts/[sessionId].tsx",
 	"connect.tsx",
@@ -34,9 +35,12 @@ const screenRoutes = [
 	"cloud/browser.tsx",
 	"cloud/terminal.tsx",
 	"cloud/share.tsx",
+	"cloud/share-session.tsx",
+	"cloud/new-team.tsx",
 	"browser/[id].tsx",
 	"device/[id].tsx",
 	"settings/theme.tsx",
+	"settings/experimental.tsx",
 	"notifications/index.tsx",
 	"onboarding.tsx",
 	"pair.tsx",
@@ -65,6 +69,7 @@ const sheetRoutes = [
 	"sheets/model.tsx",
 	"sheets/review-actions.tsx",
 	"files/[sessionId]/review.tsx",
+	"share.tsx",
 ];
 
 // The navigators alone: they render no screen of their own, and a fallback there

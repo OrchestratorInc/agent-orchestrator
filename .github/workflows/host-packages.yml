@@ -7,8 +7,8 @@ name: Host packages
 #
 # macOS output is UNSIGNED here, like the desktop build: the release conductor
 # signs every Mach-O in it, notarizes them, repacks the archive and publishes
-# it with a .sha256 file. Pull requests that touch its inputs build it too, so
-# a break shows before a release.
+# it with a .sha256 file. Release and nightly builds include it; pull requests
+# build it only when they change how it is packaged or installed.
 
 on:
   workflow_call:
@@ -22,9 +22,6 @@ on:
   pull_request:
     paths:
       - ".github/workflows/host-packages.yml"
-      - "backend/**"
-      - "!backend/**/*_test.go"
-      - "frontend/package.json"
       - "frontend/acp-runtime/**"
       - "frontend/scripts/build-acp-runtime*.mjs"
       - "frontend/scripts/build-daemon.mjs"

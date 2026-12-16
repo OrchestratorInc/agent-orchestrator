@@ -23,6 +23,7 @@ import {
 } from "../hooks/useSessionWorkspaceFiles";
 import { usePierreFileHighlightReady } from "../hooks/usePierreFileHighlight";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { subscribeArtifactFileChanges } from "../lib/artifact-file-events";
 import { subscribeWorkspaceFileChanges } from "../lib/workspace-file-events";
 import { sessionUiKey } from "../lib/hosts";
 import { cn } from "../lib/utils";
@@ -204,6 +205,12 @@ export function FileContentPane({
 		if (!path || source.kind !== "workspace" || commitSha) return;
 		return subscribeWorkspaceFileChanges(sessionId, queryClient, hostId);
 	}, [path, source.kind, commitSha, sessionId, queryClient, hostId]);
+	const mediaArtifact = source.kind === "artifact" && Boolean(fileMediaKind(path ?? ""));
+	const followsArtifactEvents = mediaArtifact && !source.cloud && !hostId;
+	useEffect(() => {
+		if (!followsArtifactEvents || !active) return;
+		return subscribeArtifactFileChanges(sessionId, queryClient);
+	}, [active, followsArtifactEvents, queryClient, sessionId]);
 	// A background refetch mid-selection would re-render the pane out from under
 	// an active native text selection.
 	const [selectionOrMenuActive, setSelectionOrMenuActive] = useState(false);
@@ -215,7 +222,8 @@ export function FileContentPane({
 	const outsideWorkspace = source.kind === "workspace" && isAbsoluteFileReference(path ?? "");
 	const queryResult = useQuery({
 		...sessionSourceFileQueryOptions(sessionId, source, path ?? "", t(source.kind === "artifact" ? "files.error.loadArtifact" : "files.error.loadWorkspaceFile"), scope, commitSha, previousPath, hostId),
-		refetchOnWindowFocus: true,
+		// Remote hosts send no artifact events, so focus still refreshes their media.
+		refetchOnWindowFocus: !mediaArtifact || Boolean(hostId),
 		enabled: Boolean(path) && !outsideWorkspace && !selectionOrMenuActive,
 	});
 	const query = { ...queryResult, data: useSelectionSnapshot(selectionPane, queryResult.data, selectionIdentity) };
@@ -405,7 +413,7 @@ export function FileContentPane({
 		};
 		return <div ref={selectionPane} data-selection-toolbar-scope="" className="flex min-h-0 flex-1 flex-col overflow-auto">
 			<div data-selection-toolbar-header="" className="sticky top-0 z-20 flex min-h-9 items-center gap-2 border-b border-border bg-background px-3 py-1 text-xs" title={path}>
-				<WorkspaceEntryIcon className="size-icon-base" kind="file" name={path.split("/").pop() ?? path} />
+				<WorkspaceEntryIcon className="size-icon-md" kind="file" name={path.split("/").pop() ?? path} />
 				<span className="truncate">{path}</span>
 			</div>
 			<ReadOnlyFileView annotationRange={annotationRange} annotationReady={annotationReady} source={source} commitSha={commitSha} annotation={{ ...annotation, begin: () => {} }} detail={preview} sessionId={sessionId} hostId={hostId} scope={scope} onContentReady={onContentReady} revealLine={initialLine ? { line: initialLine, requestKey: initialRequestKey } : undefined} onRevealLineConsumed={onInitialLineConsumed} />
@@ -615,7 +623,7 @@ export function FileContentPane({
 	const compactTabs = toolbarHost !== undefined ? (toolbarHost && headerActions ? createPortal(headerActions, toolbarHost) : null) : (
 		<div data-selection-toolbar-header="" className="sticky top-0 z-20 flex min-h-9 items-center gap-2 border-b border-border bg-background px-3 py-1">
 			<nav aria-label={t("files.filePath")} className="flex min-w-0 flex-1 items-center gap-1.5" title={detail.path}>
-				<WorkspaceEntryIcon className="size-icon-base" kind="file" name={fileName} />
+				<WorkspaceEntryIcon className="size-icon-md" kind="file" name={fileName} />
 				<span className="flex min-w-0 items-center text-xs">
 					{pathSegments.slice(0, -1).map((segment, index) => (
 						<span className="flex min-w-0 shrink items-center text-muted-foreground" key={`${index}:${segment}`}>

@@ -7,6 +7,7 @@ import { useDevicesEnabled } from "../lib/devices-enabled";
 import { getApiBaseUrl } from "../lib/api-client";
 import { baseUrlForHost } from "../lib/host-clients";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
+import { useTransferState } from "../hooks/useSessionMovedTo";
 import { isCancelledError, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, PanelRight, Plus, SquareTerminal } from "@/components/app-icons";
 import { useBlocker } from "@tanstack/react-router";
@@ -30,6 +31,7 @@ import { isFileViewCapture } from "../../shared/chat-file-reference";
 import { cloudFileAnnotationOpen, fileAnnotationRange } from "../lib/file-annotation-open";
 import { BrowserPanelView, useBrowserAnnotationQueue } from "./BrowserPanel";
 import { CenterPane } from "./CenterPane";
+import { MoveBanner } from "./MoveBanner";
 import { AgentAvatar } from "./AgentAvatar";
 import { SplitCloseFocusedContext, SplitHiddenTabKeysContext } from "./split-pane-context";
 import { agentLabel } from "../lib/agent-options";
@@ -79,11 +81,13 @@ import { useShellAgentStore } from "../stores/shell-agent-store";
 import { createTerminalMux, muxUrlFromApiBase } from "../lib/terminal-mux";
 import type { FileOpenOptions, FileViewMode } from "./FileContentPane";
 import { SessionChatSurface } from "./chat/SessionChatSurface";
+import { OrchestratorBotEra } from "./bots/OrchestratorBotEra";
+import { orchestratorChatItems } from "../lib/bot-chat";
 import { CHAT_EVENTS_SAFETY_POLL_MS, CloudSessionChatSurface } from "./chat/CloudSessionChatSurface";
 import { useCloudOpening } from "../lib/cloud-opening";
 import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
 import { CloudReviewerChatSurface } from "./chat/CloudReviewerChatSurface";
-import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, INSPECTOR_SPRING_EASING, type InspectorSizing } from "./SessionInspectorRail";
+import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, type InspectorSizing } from "./SessionInspectorRail";
 import { SessionFileExplorer } from "./SessionFileExplorer";
 import { CloudSuggestionSessionBanner } from "./cloud-suggestions/CloudSuggestionSessionBanner";
 import { FilesTopbarHostContext } from "./files-topbar-host";
@@ -98,7 +102,8 @@ import type { ChatDraftBoundaryKind } from "../../shared/chat-draft-risk";
 import { SessionFileTab } from "./SessionFileTabs";
 import { SessionFileWorkspace } from "./SessionFileWorkspace";
 import { SessionFilesPopOut } from "./SessionFilesPopOut";
-import { sessionBrowserUnavailable } from "../lib/artifact-preview";
+import { sessionPreviewUnavailable, warmSessionArtifactPreviews } from "../lib/artifact-preview";
+import { nextArtifactRequestKey } from "../lib/artifact-requests";
 import { SessionBrowserPopOut } from "./SessionBrowserPopOut";
 import { inspectorPanelDef, InspectorPanelVisibleContext, SessionInspector } from "./SessionInspector";
 import {
@@ -130,6 +135,8 @@ import { SessionTopbarHost, SessionTopbarScope } from "./SessionTopbarPortal";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { useAgentAccountLabel } from "../hooks/useAgentAccounts";
+import { cloudAgentAccountName, useCloudAgentAccounts } from "../hooks/useCloudAgentAccounts";
+import { useIsCloudSessionCreator } from "../hooks/useCloudAgentSwitch";
 import { useBrowserView } from "../hooks/useBrowserView";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import {
@@ -167,7 +174,7 @@ import { subscribeChatReveal } from "../lib/chat-context-bus";
 import { cloudCheckoutOnOpen } from "../../../../packages/shared/cloud/session-lifecycle";
 import { cloudChatStartingInPlace, cloudLifecycleStage, cloudSessionFacts, cloudStartupProblem, cloudWaitingOnProvider, isCloudPausedStage, isWorkspaceFailure, requestCloudWorkspaceCheckout, resumeCloudSession } from "../lib/cloud-lifecycle";
 import { cloudWorkerStartingWait, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
-import { FREESTYLE_PROVIDER, SHARE_FEATURE } from "../lib/cloud-offering";
+import { SHARE_FEATURE, startsInPlace } from "../lib/cloud-offering";
 import { useCloudSessionEventStream } from "../hooks/useCloudSessionEvents";
 import { latestScriptRun } from "../lib/cloud-script-runs";
 import { cloudChatEventsQueryKey, recordCloudScriptStepEvents, useCachedQueryData, useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
@@ -218,7 +225,6 @@ import { inspectorIsOpen, useResolvedTheme, useUiStore, type InspectorView } fro
 import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
 import { useComputerUseRunsElsewhere } from "../hooks/useComputerUseRunsElsewhere";
 import { useSettings } from "../hooks/useSettings";
-import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { useSideChatTab, useSideChatsAvailable } from "../lib/side-chats";
 import {
 	INSPECTOR_SEPARATOR_RESERVE_PX,
@@ -446,7 +452,7 @@ function InspectorToggleButton({ uiSessionId, showBrowserUnseen, onToggle }: { u
 					variant="quiet"
 				>
 					<span className="relative inline-flex">
-						<PanelRight className="size-icon-md" aria-hidden="true" />
+						<PanelRight className="size-icon-sm" aria-hidden="true" />
 						{showBrowserUnseen && !isOpen ? (
 							<span
 								aria-hidden="true"
@@ -664,7 +670,7 @@ function CloudInterfaceSwitchLoader({ target, agent }: { target: "chat" | "tui";
 	return (
 		<div className="absolute inset-0 z-chrome grid place-items-center bg-background" data-testid="cloud-interface-switch-loader-screen" data-startup-cover="">
 			<div role="status" aria-live="polite" aria-label={label} className="flex flex-col items-center gap-3 text-muted-foreground">
-				<Loader2 aria-hidden="true" className="size-6 animate-spin" />
+				<Loader2 aria-hidden="true" className="size-icon-display animate-spin" />
 				<span className="text-sm">{label}</span>
 			</div>
 		</div>
@@ -674,7 +680,7 @@ function CloudInterfaceSwitchLoader({ target, agent }: { target: "chat" | "tui";
 /** Paused-sandbox chip. Names Coder only for a Coder session; any other provider reads "Paused". */
 /**
  * The corner status of a cloud session that is not running and not behind
- * the startup screen: paused (by AO or by Coder), or a Freestyle Chat session
+ * the startup screen: paused (by AO or by Coder), or a boat or Freestyle Chat session
  * waiting on its sandbox provider while the control plane retries.
  */
 function CloudPausedStatus({ stage }: { stage: "paused" | "paused_by_coder" | "waiting_on_provider" }) {
@@ -703,15 +709,6 @@ function CloudPausedStatus({ stage }: { stage: "paused" | "paused_by_coder" | "w
 
 /** Quiet time after which the next computer-use step starts a new run, which opens the inspector. */
 const COMPUTER_USE_RUN_GAP_MS = 2 * 60_000;
-
-// Open requests are numbered across the app's life, not per mounted view: the
-// Artifacts view remembers the last one it acted on per session, and a remote
-// host's session view mounts afresh for each session.
-let artifactRequestSeq = 0;
-function nextArtifactRequestKey(): number {
-	artifactRequestSeq += 1;
-	return artifactRequestSeq;
-}
 
 /** A Save, Discard or Cancel question about edited Cloud files: one tab being closed, or all of them before leaving the session or quitting. */
 type PendingFileClose =
@@ -790,10 +787,19 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const filesKind = session ? filesProjectKind(session, sessionWorkspaceKind) : undefined;
 	const interfaceContext = hostId ?? (session ? session.cloud ?? null : cloudOrgId && projectId ? { orgId: cloudOrgId } : undefined);
 	const interfaceUi = useSessionInterfaceSwitch(sessionId, session, interfaceContext);
-	const accountLabel = useAgentAccountLabel(Boolean(interfaceUi.accountMoveTarget), hostId);
-	const accountSwitchingLabel = interfaceUi.accountMoveTarget
-		? t("settings.agentAccounts.switching", { email: accountLabel(interfaceUi.accountMoveTarget) })
-		: undefined;
+	const accountLabel = useAgentAccountLabel(Boolean(interfaceUi.accountMoveTarget && !session?.cloud), hostId);
+	// A Cloud session's accounts are its creator's: they name the target, as a
+	// local session's do; anyone else sees that the account is changing.
+	const cloudCreator = useIsCloudSessionCreator(session?.cloud ? session : undefined);
+	const cloudAccounts = useCloudAgentAccounts(Boolean(interfaceUi.accountMoveTarget && session?.cloud && cloudCreator));
+	const cloudMoveAccount = session?.cloud && cloudCreator ? cloudAccounts.data?.find((account) => account.id === interfaceUi.accountMoveTarget) : undefined;
+	const accountSwitchingLabel = !interfaceUi.accountMoveTarget
+		? undefined
+		: !session?.cloud
+			? t("settings.agentAccounts.switching", { email: accountLabel(interfaceUi.accountMoveTarget) })
+			: cloudMoveAccount
+				? t("settings.agentAccounts.switching", { email: cloudAgentAccountName(cloudMoveAccount, t) })
+				: t("settings.agentAccounts.switchingAccount");
 	// Reading a cloud session counts as using it, so it is not idle-paused
 	// under someone who is watching the agent work.
 	useCloudSessionPresence(session?.cloud?.orgId, session?.cloud ? session.id : undefined, Boolean(session?.cloud));
@@ -907,6 +913,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const resumeOnOpen = autoResume.mutateAsync;
 	// This session's background resume failed; the chat shows why.
 	const autoResumeFailed = autoResume.variables === sessionId && autoResume.isError;
+	const pendingResume = autoResumeFailed && apiErrorCode(autoResume.error) === "TRANSFER_PENDING";
+	const transferState = useTransferState(pendingResume ? session ?? undefined : undefined);
 	const remoteConnection = useRef({ key: "", base: remoteBase, at: 0 });
 	const refetchRemoteSession = remoteSessionQuery.refetch;
 	// Read only for a remote session. For a local one this is the local
@@ -962,10 +970,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	useLayoutEffect(() => {
 		setBrowserPanelVisible(inspectorView === "browser" && inspectorPanelVisibleRef.current);
 	}, [inspectorView]);
-	// The rail itself runs SHELL_SPRING (SessionInspectorRail); these timings are
-	// for the top bar chrome that follows it in CSS, on Interface v2 the left
-	// sidebar's drawer.
-	const newDesktopUi = useUiStore(newDesktopUiEnabled);
 	const [terminalTarget, setTerminalTarget] = useState<TerminalTarget>({ kind: "worker" });
 	const [reviewerChatId, setReviewerChatId] = useState<string | null>(null);
 	const [browserPopOutState, setBrowserPopOutState] = useState<BrowserPopOutState>({
@@ -1157,14 +1161,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// relay drop mid-turn). A terminal re-mint (cloudReconnecting, covers a blank
 	// flash) and a genuine workspace restart still raise the loader.
 	const cloudSessionResolving = cloudLookupEnabled && cloudRouteSession.isLoading;
-	// A Freestyle Chat session starting or waking stays on its conversation, not
+	// A boat or Freestyle Chat session starting or waking stays on its conversation, not
 	// the startup screen: its composer shimmers and its messages queue until the
 	// worker connects (cloudChatStartingInPlace). Latched until it connects, so
 	// the moment its sandbox reports running before the worker does never
 	// flashes the screen in. Other providers keep the startup screen: a Coder
 	// start shows its steps and its workspace link there.
 	const chatStartingInPlaceRef = useRef("");
-	const freestyleChat = session?.mode === "chat" && session.cloud?.sandboxProvider === FREESTYLE_PROVIDER;
+	const freestyleChat = session?.mode === "chat" && startsInPlace(session.cloud?.sandboxProvider);
 	if (cloudChatStartingInPlace(session)) chatStartingInPlaceRef.current = sessionId;
 	else if (!freestyleChat || cloudStage === "connected" || isCloudPausedStage(cloudStage)) chatStartingInPlaceRef.current = "";
 	const chatStartingInPlace = chatStartingInPlaceRef.current === sessionId;
@@ -1177,7 +1181,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// Paused because the free hour is used, or its wake was refused for it: the
 	// free-hour-used card says so under the topbar, and nothing is starting.
 	const freeCloudReason = useFreeCloudUsedSession(session, hostId);
-	const showLifecycleLoader = !freeCloudReason && !startupFailure && !chatStartingInPlace && ((!session && cloudSessionResolving) || (hasConnectedOnce
+	// The account handoff owns restart progress while the current surface stays visible.
+	const showLifecycleLoader = !interfaceUi.accountMoveTarget && !freeCloudReason && !startupFailure && !chatStartingInPlace && ((!session && cloudSessionResolving) || (hasConnectedOnce
 		? (cloudReconnecting || workspaceRestarting)
 		: (cloudReconnecting || (cloudStage != null && !isCloudPausedStage(cloudStage) && !sessionReady))));
 	const loaderVisibleLongEnoughRef = useRef("");
@@ -1189,7 +1194,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		const timer = window.setTimeout(() => { loaderVisibleLongEnoughRef.current = sessionId; }, 200);
 		return () => window.clearTimeout(timer);
 	}, [sessionId, showLifecycleLoader]);
-	const showCompletedLoader = !showLifecycleLoader && sessionReady && loaderVisibleLongEnoughRef.current === sessionId && !completionDismissed;
+	const showCompletedLoader = !interfaceUi.accountMoveTarget && !showLifecycleLoader && sessionReady && loaderVisibleLongEnoughRef.current === sessionId && !completionDismissed;
 	useEffect(() => {
 		if (!showCompletedLoader) return;
 		const timer = window.setTimeout(() => setCompletionDismissed(true), 360);
@@ -2014,7 +2019,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						type="button"
 						variant="quiet"
 					>
-						<Plus aria-hidden="true" className="size-icon-md" />
+						<Plus aria-hidden="true" className="size-icon-sm" />
 					</Button>
 				</TooltipTrigger>
 				<TooltipContent shortcut={newTerminalError ? undefined : "new-shell-terminal"} side="bottom">
@@ -2123,12 +2128,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				: undefined;
 	const previewUrl = session?.previewUrl?.trim() || undefined;
 	const previewRevision = session?.previewRevision;
-	const [inspectorLauncherOpen, setInspectorLauncherOpen] = useState(false);
-	const [inspectorLauncherDismissSignal, setInspectorLauncherDismissSignal] = useState(0);
 	const browserSlotVisible = Boolean(
 		session &&
 			hasInspector &&
-			(browserPoppedOut || (browserPanelVisible && inspectorView === "browser" && !inspectorLauncherOpen)),
+			(browserPoppedOut || (browserPanelVisible && inspectorView === "browser")),
 	);
 	useEffect(() => {
 		if (hostId && remoteBase && browserSlotVisible) void remoteSessionQuery.refetch();
@@ -2147,17 +2150,18 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		setInspectorOpenForSession(uiSessionId, true);
 	}, [sessionId, setInspectorOpenForSession, transitionInspectorView, uiSessionId]);
 	// A completed session's HTML artifact is static output the daemon keeps
-	// serving, so an artifact preview the user opened stays visible; every other
-	// preview of a terminated session is a stale DB fact and is still torn down.
-	const browserTerminated = sessionBrowserUnavailable(session, hostId);
+	// serving, so an artifact preview stays live; every other preview of a
+	// terminated session is a stale DB fact and is suppressed while keeping manual browsing available.
+	const previewUnavailable = sessionPreviewUnavailable(session, hostId);
 	const browserView = useBrowserView({
 		sessionId: uiSessionId,
 		origin: hostId ? { hostId, sessionId, proxyBase: remoteBase ?? "" } : undefined,
 		cloudAgentBrowser: session?.cloud && cloudCpReady ? { baseUrl: cloudCpBaseUrl, orgId: session.cloud.orgId, sessionId: session.id } : undefined,
+		isCloudSession: Boolean(session?.cloud),
 		active: browserSlotVisible,
 		poppedOut: browserPoppedOut,
-		terminated: browserTerminated,
-		sessionEnded: session?.isTerminated,
+		previewUnavailable,
+		sessionEnded: terminated,
 		previewUrl,
 		previewRevision,
 	});
@@ -2178,11 +2182,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		[browserViewId, sessionId, uiSessionId, setInspectorOpenForSession],
 	);
 	const browserUrl = browserView.navState.url.trim();
-	// A terminated session's `previewUrl` is a stale DB fact; useBrowserView
-	// suppresses and destroys the live preview for it, so it must not count as
-	// content here either — otherwise a merged/terminated session with an old
-	// preview auto-opens Browser onto a view the hook has already torn down.
-	const hasBrowserContent = !browserTerminated && Boolean(previewUrl || browserUrl);
+	const hasBrowserContent = Boolean((!previewUnavailable && previewUrl) || browserUrl);
 
 	// Entering a session for the first time ever always starts on Summary. This
 	// must fire exactly once per session's *lifetime*, not once per "was this
@@ -2210,7 +2210,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const renderedSessionMode = interfaceUi.renderedMode;
 	const showChatSurface =
 		session !== undefined &&
-		(renderedSessionMode === "chat" || session.needsResume) &&
+		(renderedSessionMode === "chat" || session.needsResume || (session.cloud && session.isTerminated)) &&
 		(chatTargetKind === "worker" || chatTargetKind === "reviewer" || chatTargetKind === "shell");
 	const chatViewActive =
 		session?.mode === "chat" &&
@@ -3141,6 +3141,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		},
 	);
 
+	const sessionForPrewarmRef = useRef(session);
+	sessionForPrewarmRef.current = session;
+	const sessionArtifactFiles = session?.artifactFiles;
+	const sessionOutputType = session?.outputType;
+	useEffect(() => {
+		if (!sessionArtifactFiles?.length) return;
+		warmSessionArtifactPreviews(sessionForPrewarmRef.current, queryClient, hostId);
+	}, [hostId, queryClient, session?.id, sessionArtifactFiles, sessionOutputType]);
+
 	const handleOpenFiles = useCallback(() => {
 		markFileViewerPerformance("files-click");
 		// Opens on the checked-out branch's default review: its uncommitted
@@ -3285,6 +3294,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		transitionInspectorView("subagents");
 		setInspectorOpenForSession(uiSessionId, true);
 	}, [setInspectorOpenForSession, transitionInspectorView, uiSessionId]);
+	const reportSubagentsAvailable = useCallback(
+		(available: boolean) => useUiStore.getState().setSubagentsAvailable(uiSessionId, available),
+		[uiSessionId],
+	);
 
 	const revealBrowserPanel = useCallback(() => {
 		setBrowserContentRevealed(uiSessionId, true);
@@ -3600,17 +3613,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		"toggle-diff",
 		() => {
 			if (browserOnly) return;
-			// The New tab launcher covers the selected view, so Files under it is not on screen.
 			const showingDiff =
 				inspectorIsOpen(useUiStore.getState().inspectorSessions, uiSessionId) &&
-				!inspectorLauncherOpen &&
 				inspectorView === "files" &&
 				(useUiStore.getState().inspectorSessions[uiSessionId]?.filesChangedOnly ?? true);
 			if (showingDiff) {
 				setInspectorOpenForSession(uiSessionId, false);
 				return;
 			}
-			if (inspectorLauncherOpen) setInspectorLauncherDismissSignal((n) => n + 1);
 			prepareFilesInspector();
 		},
 		hasInspector,
@@ -3695,7 +3705,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// row. Keep the session surface (and its switch control) mounted while the
 	// direct control-plane lookup is in flight; only show "not found" after
 	// both sources have settled.
-	if (!session && (hostId ? !remoteSessionQuery.isLoading : !workspaceQuery.isLoading && !workspaceSessionQuery.isLoading && !cloudSessionResolving)) {
+	// A session that just moved here is missing from the list read before it arrived; wait for the first read after that.
+	const remoteListSettled = !remoteSessionQuery.isFetching || remoteSessionQuery.isFetchedAfterMount;
+	if (!session && (hostId ? !remoteSessionQuery.isLoading && remoteListSettled : !workspaceQuery.isLoading && !workspaceSessionQuery.isLoading && !cloudSessionResolving)) {
 		const remoteError = hostId ? t(remoteCode === "BAD_PASSWORD" ? "remote.hostUnauthorized"
 			: remoteCode === "HOST_API_INCOMPATIBLE" ? "remote.hostIncompatible"
 			: hostUnreachable
@@ -3734,9 +3746,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				/>
 			) : null}
 			<DeviceRevealWatcher enabled={deviceAvailable} onReveal={revealDevice} sessionId={sessionId} terminated={terminated} uiSessionId={uiSessionId} />
-			{!session?.cloud && session?.mode !== "chat" && sessionAgentExited(session) && autoResume.variables === sessionId && autoResume.isError ? (
+
+			{!session?.cloud && session?.mode !== "chat" && sessionAgentExited(session) && autoResume.variables === sessionId && autoResume.isError &&
+				!(pendingResume && transferState.data?.pending) ? (
 				<p className="px-4 py-2 text-xs text-error" role="alert">
 					{apiErrorMessage(autoResume.error)}
+					{pendingResume ? <Button size="sm" variant="ghost" onClick={() => void transferState.refetch()}>{t("moveSession.retry")}</Button> : null}
 				</p>
 			) : null}
 			<div
@@ -3751,8 +3766,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							sizing.maxPercent,
 							sizing.chatMinWidth,
 						),
-						"--session-inspector-motion-duration": newDesktopUi ? "var(--duration-shell)" : `${INSPECTOR_SPRING_MS}ms`,
-						"--session-inspector-motion-easing": newDesktopUi ? "var(--ease-drawer)" : INSPECTOR_SPRING_EASING,
+						"--session-inspector-motion-duration": "var(--duration-shell)",
+						"--session-inspector-motion-easing": "var(--ease-drawer)",
 					} as CSSProperties
 				}
 			>
@@ -3767,6 +3782,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							data-testid="session-topbar-host"
 						/>
 						<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-slot="session-panel-body">
+						{session ? <MoveBanner session={session} /> : null}
 						{/* Offers Orchestrator Cloud to a long local task on a low battery, and, in the
 						    terminal, to an orchestrator's worker plan (Chat draws that card in the chat). */}
 						{session && !session.cloud && !hostId ? <CloudSuggestionSessionBanner sessionId={session.id} terminal={session.mode !== "chat"} /> : null}
@@ -3815,9 +3831,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							{showChatSurface && session?.cloud ? (
 								<>
 								<CloudSessionChatSurface
+									sideChatContainer={sideChatContainer}
+									onSideChatsChange={onSideChatsChange}
 									controllerTransitioning={interfaceUi.controllerTransitioning}
 									headerActions={sessionHeaderActions}
 									newWorkDisabled={interfaceUi.newWorkDisabled}
+									accountMoving={Boolean(interfaceUi.accountMoveTarget)}
+									accountMoveQueues={false /* Cloud acceptance during account moves is unverified. */}
 									onConversationWorkChange={interfaceUi.onConversationWorkChange}
 									onOpenFiles={browserOnly ? undefined : prepareFilesInspector}
 									onOpenFile={openCenterFile}
@@ -3850,6 +3870,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									reviewerChatSelected={Boolean(mainReviewerChatId)}
 									onOpenReviewerChat={(target) => selectReviewerChat(target.reviewId)}
 									onOpenLinkInBrowser={browserView.openLink}
+									subagentContainer={subagentContainer}
+									onRevealSubagents={revealSubagentsPanel}
+									onSubagentsAvailableChange={reportSubagentsAvailable}
 								/>
 								</>
 							) : null}
@@ -3859,7 +3882,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							<KeepRecentAlive activeKey={uiSessionId} show={Boolean(showChatSurface && !session?.cloud)}>
 							{showChatSurface && chatSession && !session?.cloud ? (
 								<SessionTopbarScope>
+								<OrchestratorBotEra session={chatSession}>
 								<SessionChatSurface
+									itemFilter={isOrchestrator ? orchestratorChatItems : undefined}
 									sideChatContainer={sideChatContainer}
 									onSideChatsChange={onSideChatsChange}
 									subagentContainer={subagentContainer}
@@ -3918,6 +3943,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									onOpenFileAnnotation={handleOpenFileAnnotation}
 									onOpenLinkInBrowser={browserView.openLink}
 								/>
+								</OrchestratorBotEra>
 								</SessionTopbarScope>
 							) : null}
 							</KeepRecentAlive>
@@ -4223,8 +4249,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							onOpenReviewerChat={selectReviewerChat}
 							onWorkerMessageSent={showChatSurface || reviewerChatId ? selectSessionTerminal : undefined}
 							onToggleBrowserPopOut={handleToggleBrowserPopOut}
-							onLauncherOpenChange={setInspectorLauncherOpen}
-							launcherDismissSignal={inspectorLauncherDismissSignal}
 							onViewChange={transitionInspectorView}
 							view={inspectorView}
 							browserView={hostId || inspectorView === "browser" ? browserView : undefined}

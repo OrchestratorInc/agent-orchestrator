@@ -2,6 +2,8 @@ package domain
 
 import (
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -617,6 +619,9 @@ type ConversationTurn struct {
 	ReleasedAfterSequence int64 `json:"releasedAfterSequence,omitempty"`
 	// ReleasedRank is the turn's place in that released queue, 1 for the first to run.
 	ReleasedRank int64 `json:"releasedRank,omitempty"`
+	// ProviderSwitchJSON is the switch a queued turn waits for: its message was
+	// sent to another agent. Empty once the switch has run.
+	ProviderSwitchJSON string `json:"-"`
 	// HasRetryAttempt is a snapshot-only fact derived from every durable retry
 	// relation, including attempts outside the active provider branch.
 	HasRetryAttempt bool `json:"hasRetryAttempt,omitempty"`
@@ -750,6 +755,9 @@ type QueuedTurn struct {
 	// DeliveryContentJSON carries provider-neutral native prompt blocks through
 	// the durable queue. It is not rendered and never contains provider DTOs.
 	DeliveryContentJSON string
+	// ProviderSwitchJSON is the switch this message waits for: it was sent to
+	// another agent while this one was working, and runs once the chat has moved.
+	ProviderSwitchJSON string
 }
 
 // RetryPrompt is the durable human-authored content of a failed turn that may
@@ -779,8 +787,43 @@ func UserSentMessage(origin MessageOrigin, senderSessionID string, authoredByUse
 	return authoredByUser || (origin == MessageOriginHuman && senderSessionID == "")
 }
 
+// TypedFirst orders a claimed queue batch with the user's own messages first,
+// each group in enqueue order: the agent reads what the user wrote before what
+// arrived around it, and the first typed message leads the turn, so the
+// timeline draws the user's message with the rest under it.
+func TypedFirst(batch []QueuedTurn) {
+	slices.SortStableFunc(batch, func(a, b QueuedTurn) int {
+		typed := func(q QueuedTurn) bool { return UserSentMessage(q.Origin, q.SenderSessionID, q.AuthoredByUser) }
+		switch {
+		case typed(a) == typed(b):
+			return 0
+		case typed(a):
+			return -1
+		}
+		return 1
+	})
+}
+
+// Client message id prefixes of the PR feedback lifecycle relays to an agent:
+// CI failures, merge conflicts and changes-requested reviews, review comments,
+// and AO reviewer "review done" notices.
+const (
+	SCMFeedbackClientIDPrefix    = "scm-feedback:"
+	ReviewFeedbackClientIDPrefix = "review-feedback:"
+	ReviewDoneClientIDPrefix     = "review-done:"
+)
+
+// PRFeedbackClientID reports whether a client message id is PR feedback AO
+// relayed, as opposed to a message a person or another agent sent.
+func PRFeedbackClientID(id string) bool {
+	return strings.HasPrefix(id, SCMFeedbackClientIDPrefix) ||
+		strings.HasPrefix(id, ReviewFeedbackClientIDPrefix) ||
+		strings.HasPrefix(id, ReviewDoneClientIDPrefix)
+}
+
 // ConversationMessage is one readable block of text.
 type ConversationMessage struct {
+	ExpectedOwnerID string `json:"-"`
 	// InteractionAt is an internal write fact, independent of history CreatedAt.
 	InteractionAt  time.Time `json:"-"`
 	ID             string    `json:"id"`
@@ -812,6 +855,8 @@ type ConversationMessage struct {
 	ClientMessageID     string `json:"clientMessageId,omitempty"`
 	ClientPayloadHash   string `json:"-"`
 	DeliveryContentJSON string `json:"-"`
+	// ProviderSwitchJSON is set only on a message being queued for another agent.
+	ProviderSwitchJSON string `json:"-"`
 	// Sender metadata is presentation data for automation-origin messages. The
 	// display name is intentionally a send-time snapshot; the session id is stable.
 	SenderSessionID   string    `json:"senderSessionId,omitempty"`

@@ -11,7 +11,7 @@ The tracker is `/workspace/ao-bot/trackers/<host>-<project>.md` with these secti
 
 ## Create
 1. Find the host and project (ao-orchestrator step 1).
-2. Ask the project's orchestrator for the goal, the plan and what is in flight (ao-orchestrator "Send", with `--wait`). Read the project's sessions and PRs (ao-status).
+2. Ask the project's orchestrator for the goal, the plan and what is in flight (ao-orchestrator "Send" and "The reply"). Read the project's sessions and PRs (ao-status).
 3. Nothing states the goal or a date: ask the user.
 4. Show the goal and the top 5 next steps. Write the file after the user confirms.
 

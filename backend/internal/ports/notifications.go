@@ -34,6 +34,13 @@ type NotificationIntent struct {
 	ApprovalCategory string
 	// ApprovalSite is the origin the approval acts on.
 	ApprovalSite string
+
+	// Title and Body are an orchestrator_message's text, written by Orchestrator from the orchestrator's message.
+	Title string
+	Body  string
+
+	ChatRequestID string
+	BotOnly       bool
 }
 
 // NotificationResolution is the lifecycle-to-notification-producer contract for

@@ -22,8 +22,59 @@ type BackgroundTaskSnapshot struct {
 	SessionID    domain.SessionID
 	Generation   string
 	Availability string
+	Watching     bool
 	ObservedAt   *time.Time
 	Tasks        []ports.ChatBackgroundTask
+}
+
+// SubscribeBackgroundTasks sends the IDs of sessions whose readings changed.
+// The channel closes if the subscriber falls behind; it must then reread every session.
+func (s *Service) SubscribeBackgroundTasks() (<-chan domain.SessionID, func()) {
+	changes := make(chan domain.SessionID, 64)
+	s.taskMu.Lock()
+	if s.taskSubscribers == nil {
+		s.taskSubscribers = make(map[chan domain.SessionID]struct{})
+	}
+	s.taskSubscribers[changes] = struct{}{}
+	s.taskMu.Unlock()
+	return changes, func() {
+		s.taskMu.Lock()
+		delete(s.taskSubscribers, changes)
+		s.taskMu.Unlock()
+	}
+}
+
+// watchBackgroundTasks sends the provider's task changes for c to subscribers.
+func (s *Service) watchBackgroundTasks(c *Controller) {
+	if watcher, ok := c.conv.(ports.ChatBackgroundTaskWatcher); ok {
+		watcher.SetBackgroundTasksChanged(func() {
+			c.invalidateBackgroundTasks()
+			s.notifyBackgroundTasksChanged(c)
+		})
+	}
+}
+
+func (s *Service) notifyBackgroundTasksChanged(c *Controller) {
+	s.mu.RLock()
+	current := s.controllers[c.sessionID] == c
+	s.mu.RUnlock()
+	if current {
+		s.publishBackgroundTasksChanged(c.sessionID)
+	}
+}
+
+func (s *Service) publishBackgroundTasksChanged(id domain.SessionID) {
+	s.taskMu.Lock()
+	defer s.taskMu.Unlock()
+	for changes := range s.taskSubscribers {
+		select {
+		case changes <- id:
+		default:
+			// Clients do not poll, so a dropped change would leave a stale reading.
+			delete(s.taskSubscribers, changes)
+			close(changes)
+		}
+	}
 }
 
 // BackgroundTasks never starts a controller or wakes a hibernated session.
@@ -58,21 +109,26 @@ func (s *Service) BackgroundTasks(ctx context.Context, id domain.SessionID) (Bac
 	var tasks []ports.ChatBackgroundTask
 	var sampledAt time.Time
 	var partial bool
+	watcher, _ := controller.conv.(ports.ChatBackgroundTaskWatcher)
 	for {
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
 		controller.backgroundMu.Lock()
+		out.Watching = watcher != nil && watcher.WatchesBackgroundTasks()
 		cacheFor := time.Second
 		if controller.backgroundErr != nil {
 			cacheFor = 5 * time.Second
 		}
-		if !controller.backgroundSampledAt.IsZero() && s.now().Sub(controller.backgroundSampledAt) < cacheFor {
+		unsupported := errors.Is(controller.backgroundErr, ports.ErrBackgroundTasksUnsupported)
+		// A watched sample stays current until the provider reports a change.
+		current := unsupported || (out.Watching && controller.backgroundErr == nil) || s.now().Sub(controller.backgroundSampledAt) < cacheFor
+		if !controller.backgroundSampledAt.IsZero() && current {
 			readErr := controller.backgroundErr
 			tasks = append([]ports.ChatBackgroundTask(nil), controller.backgroundTasks...)
 			sampledAt, partial = controller.backgroundSampledAt, controller.backgroundPartial
 			controller.backgroundMu.Unlock()
-			if errors.Is(readErr, ports.ErrBackgroundTasksUnsupported) {
+			if unsupported {
 				return out, nil
 			}
 			if readErr != nil {
@@ -178,11 +234,15 @@ func (s *Service) StopBackgroundTask(ctx context.Context, id domain.SessionID, t
 	}
 	// The next reading must ask the provider again, not reuse the sample
 	// taken before the stop.
-	controller.backgroundMu.Lock()
-	controller.backgroundVersion++
-	controller.backgroundSampledAt = time.Time{}
-	controller.backgroundMu.Unlock()
+	controller.invalidateBackgroundTasks()
 	return nil
+}
+
+func (c *Controller) invalidateBackgroundTasks() {
+	c.backgroundMu.Lock()
+	c.backgroundVersion++
+	c.backgroundSampledAt = time.Time{}
+	c.backgroundMu.Unlock()
 }
 
 // BackgroundTaskOutput reads one task's recent output. Like a reading, it

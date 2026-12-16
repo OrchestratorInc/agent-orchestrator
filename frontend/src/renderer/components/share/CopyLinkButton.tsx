@@ -101,7 +101,7 @@ export function CopyLinkButton({ access, people, onCopied, onAsk, buttonRef, siz
 			data-share-copy-link={state === "copied" ? "copied" : mode}
 			data-share-copy-busy={access.copy.busy || undefined}
 		>
-			{state === "copied" ? <Check className="size-3.5" aria-hidden="true" /> : <Link2 className="size-3.5" aria-hidden="true" />}
+			{state === "copied" ? <Check className="size-icon-sm" aria-hidden="true" /> : <Link2 className="size-icon-sm" aria-hidden="true" />}
 			{label}
 		</Button>
 	);

@@ -261,6 +261,43 @@ describe("app i18next instance", () => {
 		}
 	});
 
+	it("provides 15 distinct, full-stop-free chat and orchestrator welcome headings and the audit chip in every locale", () => {
+		const chatKeys = ["chat.welcome.heading", ...Array.from({ length: 14 }, (_, i) => `chat.welcome.heading.${i + 2}`)];
+		const orchestratorKeys = [
+			"chat.welcome.orchestratorHeading",
+			...Array.from({ length: 14 }, (_, i) => `chat.welcome.orchestratorHeading.${i + 2}`),
+		];
+		const enCatalog = allCatalogs.en as unknown as Record<string, string>;
+		const enChatSet = new Set(chatKeys.map((key) => enCatalog[key]));
+		const enOrchestratorSet = new Set(orchestratorKeys.map((key) => enCatalog[key]));
+		for (const locale of APP_LOCALES) {
+			const catalog = allCatalogs[locale] as unknown as Record<string, string>;
+			const chatHeadings = chatKeys.map((key) => catalog[key]);
+			const orchestratorHeadings = orchestratorKeys.map((key) => catalog[key]);
+			expect(new Set(chatHeadings).size, `${locale} duplicate chat welcome headings`).toBe(15);
+			expect(new Set(orchestratorHeadings).size, `${locale} duplicate orchestrator welcome headings`).toBe(15);
+			for (const heading of [...chatHeadings, ...orchestratorHeadings]) {
+				expect(heading, `${locale} empty heading`).toBeTruthy();
+				expect(heading, `${locale} trailing full stop: ${heading}`).not.toMatch(/[.。]$/);
+			}
+			for (const heading of orchestratorHeadings) {
+				expect(chatHeadings, `${locale} overlapping chat/orchestrator heading: ${heading}`).not.toContain(heading);
+			}
+			if (locale !== "en") {
+				for (const heading of chatHeadings) {
+					expect(enChatSet.has(heading), `${locale} untranslated chat heading: ${heading}`).toBe(false);
+				}
+				for (const heading of orchestratorHeadings) {
+					expect(enOrchestratorSet.has(heading), `${locale} untranslated orchestrator heading: ${heading}`).toBe(false);
+				}
+				expect(catalog["chat.welcome.chip.audit"], `${locale} audit chip`).not.toBe(enCatalog["chat.welcome.chip.audit"]);
+				expect(catalog["chat.welcome.orchestratorPrompt.audit"], `${locale} audit prompt`).not.toBe(
+					enCatalog["chat.welcome.orchestratorPrompt.audit"],
+				);
+			}
+		}
+	});
+
 	it("keeps interpolation variables aligned between locales", () => {
 		const variables = (message: string | string[]) => {
 			const msgs = Array.isArray(message) ? message : [message];

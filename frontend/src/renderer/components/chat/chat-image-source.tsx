@@ -33,6 +33,12 @@ export function ChatImageSourceProvider({ sessionId, assetBaseUrl, remoteHost = 
 	return <ChatImageSourceContext.Provider value={value}>{children}</ChatImageSourceContext.Provider>;
 }
 
+export function ChatImageSessionScope({ sessionId, children }: { sessionId?: string; children: ReactNode }) {
+	const source = useContext(ChatImageSourceContext);
+	const value = useMemo(() => (source && sessionId ? { ...source, sessionId, artifacts: undefined, artifactsLoaded: false, cloud: undefined } : source), [source, sessionId]);
+	return value ? <ChatImageSourceContext.Provider value={value}>{children}</ChatImageSourceContext.Provider> : children;
+}
+
 /** Whether the open chat's session artifact list has been read, even if it holds nothing. */
 export function useChatArtifactsLoaded(): boolean {
 	return useContext(ChatImageSourceContext)?.artifactsLoaded ?? false;

@@ -69,7 +69,7 @@ export function NudgeComposerBand({ tone, icon, title, message, actions, onDismi
 			<span
 				aria-hidden="true"
 				className={cn(
-					"mt-0.5 shrink-0 [&_svg]:size-3.5",
+					"mt-0.5 shrink-0 [&_svg]:size-icon-sm",
 					tone === "info" && "text-muted-foreground",
 					tone === "warn" && "text-(--color-status-in-review)",
 					tone === "full" && "text-destructive",
@@ -99,7 +99,7 @@ export function NudgeRow({ icon, title, detail, actions, onDismiss, dismissLabel
 }) {
 	return (
 		<div role="status" data-testid={testId} className="flex min-w-0 items-center gap-3 rounded-lg bg-(--color-bg-secondary) px-4 py-2.5">
-			<span aria-hidden="true" className="shrink-0 text-muted-foreground [&_svg]:size-4">{icon}</span>
+			<span aria-hidden="true" className="shrink-0 text-muted-foreground [&_svg]:size-icon-md">{icon}</span>
 			<div className="min-w-0 flex-1">
 				<p className="text-control font-medium text-foreground">{title}</p>
 				{detail ? <p className="text-xs text-muted-foreground">{detail}</p> : null}
@@ -359,7 +359,7 @@ export function TryCloudNudge({ hidden }: { hidden?: boolean }) {
 	if (!visible) return null;
 	return (
 		<div role="status" data-testid="nudge-try-cloud" className="pointer-events-auto mx-auto flex w-fit max-w-2xl items-center gap-2 rounded-lg px-3 py-1.5 text-xs text-muted-foreground">
-			<Cloud aria-hidden="true" className="size-3.5 shrink-0" />
+			<Cloud aria-hidden="true" className="size-icon-sm shrink-0" />
 			<span>{t("nudges.tryCloud.text")}</span>
 			<Button
 				type="button"

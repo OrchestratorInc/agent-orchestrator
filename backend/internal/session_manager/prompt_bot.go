@@ -280,7 +280,7 @@ func botWorkerFinishLine(result string) string {
 func botWorkerScope() workerScope {
 	return workerScope{
 		owner:        "bot",
-		parallelHelp: "- If parallel help is needed for CI or review follow-up, say so in your last message: the bot can start more workers.",
+		parallelHelp: "If CI or review follow-up needs parallel help, say so in your last message: the bot can start more workers.",
 		finalReport:  "end your turn with the result for the bot, with PR links",
 		stopWhen:     "once you have given the bot your result",
 	}
@@ -294,7 +294,6 @@ func botWorkerPRPrompt(c botPromptContext) string {
 	review = strings.NewReplacer(
 		"This project leaves", "This bot leaves",
 		"This project asks", "This bot asks",
-		"the project's reviewer", "the bot's reviewer",
 		"the user or the orchestrator", "the user or the bot",
 		"ask the orchestrator to spawn", "ask the bot to start",
 	).Replace(review)
@@ -318,7 +317,7 @@ func buildBotSystemPromptText(kind domain.SessionKind, c botPromptContext, timeZ
 		// No git, so no branch, PR or worktree rules.
 		sections = append(sections, workerContainerLabelPrompt())
 	case kind != domain.KindBot:
-		sections = append(sections, botWorkerPRPrompt(c), workerMultiPRPrompt(), workerContainerLabelPrompt(), workerGitIsolationPrompt())
+		sections = append(sections, botWorkerPRPrompt(c), workerContainerLabelPrompt())
 	}
 	// Bots speak only when needed, which the per-call narration asked of
 	// other sessions contradicts.

@@ -45,7 +45,11 @@ import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
 import type { Processor } from "unified";
 import { Markdown as WordsMarkdown, type ReactiveIslands } from "@pierre/words/react";
-import { WrapText } from "@/components/app-icons";
+import { ChevronRight, FileText, WrapText } from "@/components/app-icons";
+import { artifactAtPath } from "../../../../../packages/shared/artifacts/deliverables";
+import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
+import { HoverCard, HoverCardTrigger } from "../ui/hover-card";
+import { parseArtifactLink } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
 import { useLatestCallback } from "../../hooks/useStable";
 import { Button } from "../ui/button";
@@ -59,7 +63,7 @@ import { ChatEntrance, isChatQuiet } from "./chat-entrance";
 import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/remark-math";
 import { useUiStore } from "../../stores/ui-store";
 import { isAppLink } from "../../lib/app-links";
-import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, remarkSessionLinks, sessionArtifactPath } from "../../lib/session-links";
+import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, isWebSessionLink, parseSessionLink, remarkSessionLinks, sessionArtifactPath, sessionLinkForWebLink } from "../../lib/session-links";
 import { useSessionLinkSource } from "../../lib/use-session-link-navigation";
 import type { WorkspaceSummary } from "../../types/workspace";
 import {
@@ -94,6 +98,7 @@ import { formulaHtml, MathFormula, useKatex } from "./MathFormula";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 import { ChatFileIcon, FileChip } from "./ChatFileIcon";
+import { COMPOSER_CHIP_LINK_CLASS, ComposerChipFace, composerChipClass, LinkedSessionChipFace } from "./ComposerChip";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { ChatImage, ChatImageGallery, ChatImageLinkScope, isImageOnlyParagraph } from "./ChatImage";
 import { useChatWorkspaceVideoSrc } from "./chat-image-source";
@@ -128,12 +133,22 @@ const MATH_SVG = /^<svg[^>]*data-markdown="math(-display)?"[^>]*aria-label="([^"
 const InsideMarkdownLink = createContext(false);
 /** Inside a file chip, code takes the chip's surface and colour, not its own. */
 const InsideFileChip = createContext(false);
+/** Inside a person's own message, where a session link reads as the chip the composer drew for it. */
+const UserMessageChips = createContext(false);
 /** Inside a link to an artifact: its name reads in the UI font, as everywhere else artifacts are named. */
 const InsideArtifactLink = createContext(false);
 const SafeOriginContent = createContext(false);
 /** Images read as their alt text and load nothing; links and code keep their chips. */
 const InertImages = createContext(false);
+/** Web links fetch their site icon on render and their preview on hover or focus. */
+const LinkPreviews = createContext(true);
 const REMOTE_PREVIEW_UNAVAILABLE = "This link points to the remote host. Preview is unavailable on this device.";
+/**
+ * Set by a reply drawn as bubbles (a bot's): each link to an artifact in its text
+ * reports itself here, so the reply can show that artifact as a card under its bubbles.
+ */
+export const ArtifactLinkReport = createContext<((href: string) => void) | undefined>(undefined);
+
 const OpenChatLink = createContext<{
 	sessionId?: string;
 	open?: (url: string) => void;
@@ -149,7 +164,36 @@ const OpenChatLink = createContext<{
 	workspacePaths: string[];
 	findFile: (reference: string) => string | undefined;
 	findDir: (reference: string) => boolean;
+	otherWorkspace?: boolean;
 }>({ workspacePaths: [], findFile: () => undefined, findDir: () => false });
+
+export function ChatLinkSessionScope({ sessionId, children }: { sessionId?: string; children: ReactNode }) {
+	const parent = useContext(OpenChatLink);
+	const parentMenu = useContext(ChatPathMenuContext);
+	const value = useMemo(
+		() => (sessionId ? { ...parent, sessionId, openFile: undefined, openFileDefault: undefined, markdownFileSource: undefined, workspacePaths: EMPTY_WORKSPACE_PATHS, findFile: () => undefined, findDir: () => false, otherWorkspace: true } : parent),
+		[parent, sessionId],
+	);
+	const menu = useMemo(() => (sessionId && parentMenu ? { ...parentMenu, sessionId } : parentMenu), [parentMenu, sessionId]);
+	return <ChatPathMenuContext.Provider value={menu}>
+		<OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>
+	</ChatPathMenuContext.Provider>;
+}
+/** Opens the links to this chat's subagents in its Subagents tab; `open` says whether it took one. */
+export function ChatSubagentLinks({ open, children }: { open: (sessionId: string) => boolean; children: ReactNode }) {
+	const parent = useContext(OpenChatLink);
+	const value = useMemo(
+		() => ({
+			...parent,
+			openSession: (url: string) => {
+				const target = parseSessionLink(url);
+				if (!target || !open(target.sessionId)) parent.openSession?.(url);
+			},
+		}),
+		[parent, open],
+	);
+	return <OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>;
+}
 const EMPTY_WORKSPACE_PATHS: string[] = [];
 const EMPTY_LINK_WORKSPACES: WorkspaceSummary[] = [];
 /**
@@ -159,17 +203,19 @@ const EMPTY_LINK_WORKSPACES: WorkspaceSummary[] = [];
  * read them with.
  */
 const ChatLinkWorkspaces = createContext<{ workspaces: WorkspaceSummary[]; demand?: () => void }>({ workspaces: EMPTY_LINK_WORKSPACES });
+const ChatLinkWorkspacesReady = createContext(false);
 
 /**
  * Reads the link workspaces for its ChatLinkProvider. A leaf beside the chat,
  * not a wrapper around it, so starting the read never remounts the chat.
  */
-function ChatLinkWorkspacesSource({ hostId, kind, onWorkspaces }: { hostId?: string; kind?: "cloud"; onWorkspaces: (workspaces: WorkspaceSummary[]) => void }) {
-	const { workspaces } = useSessionLinkSource(hostId, kind);
+function ChatLinkWorkspacesSource({ hostId, kind, onWorkspaces, onReady }: { hostId?: string; kind?: "cloud"; onWorkspaces: (workspaces: WorkspaceSummary[]) => void; onReady: (ready: boolean) => void }) {
+	const { workspaces, ready } = useSessionLinkSource(hostId, kind);
 	// A source with no data answers a fresh [] on every render; one empty list
 	// keeps the provider's re-render from asking again.
 	const shared = workspaces.length === 0 ? EMPTY_LINK_WORKSPACES : workspaces;
 	useLayoutEffect(() => onWorkspaces(shared), [onWorkspaces, shared]);
+	useLayoutEffect(() => onReady(ready), [onReady, ready]);
 	return null;
 }
 
@@ -230,14 +276,17 @@ export function ChatLinkProvider({
 	const hasQueryClient = useContext(QueryClientContext) !== undefined;
 	const [linkWorkspacesDemanded, setLinkWorkspacesDemanded] = useState(false);
 	const [linkWorkspaces, setLinkWorkspaces] = useState(EMPTY_LINK_WORKSPACES);
+	const [linkWorkspacesReady, setLinkWorkspacesReady] = useState(false);
 	const demandLinkWorkspaces = useCallback(() => setLinkWorkspacesDemanded(true), []);
 	const linkWorkspacesValue = useMemo(() => ({ workspaces: linkWorkspaces, demand: demandLinkWorkspaces }), [linkWorkspaces, demandLinkWorkspaces]);
 	return <ChatPathMenuContext.Provider value={pathMenuValue}>
 		<OpenChatLink.Provider value={value}>
-			<ChatLinkWorkspaces.Provider value={linkWorkspacesValue}>{children}</ChatLinkWorkspaces.Provider>
+			<ChatLinkWorkspaces.Provider value={linkWorkspacesValue}>
+				<ChatLinkWorkspacesReady.Provider value={linkWorkspacesReady}>{children}</ChatLinkWorkspacesReady.Provider>
+			</ChatLinkWorkspaces.Provider>
 		</OpenChatLink.Provider>
 		{hasQueryClient && linkWorkspacesDemanded
-			? <ChatLinkWorkspacesSource key={`${sessionLinkHostId ?? ""}:${sessionLinkSourceKind ?? ""}`} hostId={sessionLinkHostId} kind={sessionLinkSourceKind} onWorkspaces={setLinkWorkspaces} />
+			? <ChatLinkWorkspacesSource key={`${sessionLinkHostId ?? ""}:${sessionLinkSourceKind ?? ""}`} hostId={sessionLinkHostId} kind={sessionLinkSourceKind} onWorkspaces={setLinkWorkspaces} onReady={setLinkWorkspacesReady} />
 			: null}
 	</ChatPathMenuContext.Provider>;
 }
@@ -266,8 +315,10 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	className,
 	safeOrigin = false,
 	inertImages = false,
+	linkPreviews = true,
 	remarkPlugins,
 	rehypePlugins,
+	sourceOffset = 0,
 }: {
 	text: string;
 	streaming?: boolean;
@@ -281,9 +332,17 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	safeOrigin?: boolean;
 	/** Images show their alt text and load nothing: another session's steer, until the reader opens it. */
 	inertImages?: boolean;
+	/**
+	 * Off for text an agent wrote to ask for something (an approval): its links stay
+	 * clickable, but nothing is fetched for them (site icon, hover preview or its
+	 * preload) before the reader clicks.
+	 */
+	linkPreviews?: boolean;
 	/** Run after the built-in plugins; keep the array stable, a new one re-parses the text. */
 	remarkPlugins?: Options["remarkPlugins"];
 	rehypePlugins?: Options["rehypePlugins"];
+	/** Where `text` begins in the message it is a part of, so a comment on it quotes the right stretch of the message. */
+	sourceOffset?: number;
 }) {
 	const renderMath = useUiStore((state) => state.renderMath);
 	const plugins = useMemo(() => {
@@ -291,13 +350,14 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 		return remarkPlugins ? [...base, ...remarkPlugins] : base;
 	}, [renderMath, remarkPlugins]);
 	const settledPlugins = useMemo<NonNullable<Options["rehypePlugins"]>>(
-		() => [...(rehypePlugins ?? []), [rehypeExcerptSource, { offset: 0 }]],
-		[rehypePlugins],
+		() => [...(rehypePlugins ?? []), [rehypeExcerptSource, { offset: sourceOffset }]],
+		[rehypePlugins, sourceOffset],
 	);
 
 	return (
 		<SafeOriginContent.Provider value={safeOrigin}>
 			<InertImages.Provider value={inertImages}>
+			<LinkPreviews.Provider value={linkPreviews}>
 			<div
 				className={cn(
 					"chat-md leading-[1.58]",
@@ -314,6 +374,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					</Markdown>
 				)}
 			</div>
+			</LinkPreviews.Provider>
 			</InertImages.Provider>
 		</SafeOriginContent.Provider>
 	);
@@ -367,11 +428,11 @@ function CodeBlock({ code, language, sourceNode }: { code: string; language?: st
 							aria-pressed={wrap}
 							aria-label="Wrap long lines"
 							title="Wrap long lines"
-							className="[&_svg]:size-3.5"
+							className="[&_svg]:size-icon-sm"
 						>
 							<WrapText aria-hidden="true" />
 						</Button>
-						<CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-3.5" />
+						<CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-icon-sm" />
 					</div>
 				}
 			/>
@@ -410,7 +471,7 @@ const StreamCode = memo(function StreamCode({ text }: { text: string }) {
 const StreamCopy = memo(function StreamCopy() {
 	const ref = useRef<HTMLSpanElement>(null);
 	const code = () => ref.current?.closest('[data-markdown="code-block"]')?.querySelector("pre code")?.textContent?.replace(/\n$/, "") ?? "";
-	return <span ref={ref}><CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-3.5" /></span>;
+	return <span ref={ref}><CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-icon-sm" /></span>;
 });
 
 const STREAM_ISLANDS: ReactiveIslands = {
@@ -529,6 +590,7 @@ type MarkdownLinkProps = {
 	labelText?: string;
 	/** Where a session link's hover card opens, and an extra line it shows. */
 	preview?: SessionLinkPreview;
+	sessionRoute?: string;
 };
 
 function MarkdownLink(props: MarkdownLinkProps) {
@@ -539,9 +601,17 @@ function MarkdownLink(props: MarkdownLinkProps) {
 	// artifact link keeps the file link it can open.
 	const safeOriginContent = useContext(SafeOriginContent);
 	const { openSession } = useContext(OpenChatLink);
+	const hasQueryClient = useContext(QueryClientContext) !== undefined;
+	if (href && !safeOriginContent && openSession && hasQueryClient && isWebSessionLink(href)) return <WebSessionLink {...props} href={href} />;
 	return href && !safeOriginContent && openSession && !isWebLink(href) && !isAoLink(href) && hasArtifactDirectorySegment(href)
 		? <ArtifactFileLink {...props} href={href} />
 		: <MarkdownLinkTarget {...props} />;
+}
+
+function WebSessionLink(props: MarkdownLinkProps & { href: string }) {
+	const workspaces = useChatLinkWorkspaces();
+	const ready = useContext(ChatLinkWorkspacesReady);
+	return <MarkdownLinkTarget {...props} sessionRoute={ready ? sessionLinkForWebLink(props.href, workspaces) : undefined} />;
 }
 
 /**
@@ -602,29 +672,40 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 		<span
 			aria-hidden="true"
 			data-link-favicon=""
-			className="me-1 inline-flex size-3.5 select-none align-[-0.15em] text-muted-foreground"
+			className="me-1 inline-flex size-icon-sm select-none align-[-0.15em] text-muted-foreground"
 		>
 			<LinkFavicon
 				faviconUrl={favicons?.faviconUrl}
 				faviconDarkUrl={favicons?.faviconDarkUrl}
 				pending={cachedState === undefined && loadable}
-				className="size-3.5 shrink-0"
+				className="size-icon-sm shrink-0"
 			/>
 		</span>
 	);
 }
 
-function MarkdownLinkTarget({ href, children, className, menuPath, node, labelText, preview }: MarkdownLinkProps) {
+function MarkdownLinkTarget({ href, children, className, menuPath, node, labelText, preview, sessionRoute }: MarkdownLinkProps) {
 	const safeOriginContent = useContext(SafeOriginContent);
-	const { sessionId, open: onLinkOpen, openFile: onFileOpen, openFileDefault, openSession: onSessionLinkOpen, openPullRequest, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, markdownFileSource, workspacePaths, findFile } = useContext(OpenChatLink);
+	const linkPreviews = useContext(LinkPreviews);
+	const userMessage = useContext(UserMessageChips);
+	// The chip's logo and a bare link's title come from the session list, read with a query client.
+	const canReadSessions = useContext(QueryClientContext) !== undefined;
+	const { sessionId, open: onLinkOpen, openFile: onFileOpen, openFileDefault, openSession: onSessionLinkOpen, openPullRequest, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, markdownFileSource, workspacePaths, findFile, otherWorkspace } = useContext(OpenChatLink);
 	const hrefTarget = href ? href.split(/[?#]/, 1)[0]! : undefined;
 	const filePath = hrefTarget && onFileOpen
 		? workspaceFilePath(hrefTarget, workspacePaths) ?? findFile(hrefTarget) ?? explicitWorkspaceFilePath(hrefTarget)
 		: undefined;
-	const sessionLink = Boolean(href && isAoLink(href));
+	const route = sessionRoute ?? href;
+	const sessionLink = Boolean(route && isAoLink(route));
 	// A place in the app (Settings, a project's board) has no hover card and is not an artifact.
 	const placeLink = Boolean(href && isAppLink(href));
+	const reportArtifact = useContext(ArtifactLinkReport);
+	const artifactHref = href && sessionLink && !placeLink && parseArtifactLink(href) ? href : undefined;
+	useEffect(() => {
+		if (artifactHref) reportArtifact?.(artifactHref);
+	}, [artifactHref, reportArtifact]);
 	if (safeOriginContent && !sessionLink) return <>{children}</>;
+	if (otherWorkspace && href && !sessionLink && !isWebLink(href) && isPotentialWorkspaceFileLink(href)) return <>{children}</>;
 	// An HTML file opens as a page in the Browser, except one in this session's
 	// artifact directory: the file opener shows it in Artifacts, listed or not.
 	// That file is named by the link's own path, never by a workspace file that
@@ -648,6 +729,8 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	const pullRequest = href && !sessionLink && !linksImage(node) ? parsePullRequestLink(href) : undefined;
 	const text = labelText ?? hastLinkText(node);
 	const chip = pullRequest && href && text !== undefined ? pullRequestChipLabel(href, text) : undefined;
+	// A session a person named in their own message keeps the chip it had in the composer.
+	const sessionChip = userMessage && route && isSessionLink(route) && !className && !linksImage(node) && text?.trim() ? text.trim() : undefined;
 	// A link to a workspace file reads as that file's chip, as its name in inline code does:
 	// the file's icon, then the link's words (its path, when it has none of its own).
 	const fileChip = Boolean(openInFiles && href && !sessionLink && !isWebLink(href) && !className && !chip && !linksImage(node));
@@ -655,7 +738,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	return (
 		<AppLink
 			href={href}
-			noHoverPreview={hostLocal}
+			noHoverPreview={hostLocal || !linkPreviews}
 			inAppOnly={hostLocal}
 			onBrowserOpen={onLinkOpen}
 			inAppLink={href ? () => browserLink : undefined}
@@ -663,9 +746,9 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			menuPath={menuPath ?? (href && (filePath || isPotentialWorkspaceFileLink(href)) ? normalizeWorkspaceFileReference(href) : undefined)}
 			onFileOpen={onFileOpen}
 			hoverPreview={placeLink ? undefined : sessionLink
-				? () => isSessionLink(href!)
-					? <SessionLinkPreviewCard href={href!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} onOpen={onSessionLinkOpen && (() => onSessionLinkOpen(href!))} {...preview} />
-					: <ArtifactLinkPreviewCard href={href!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
+				? () => isSessionLink(route!)
+					? <SessionLinkPreviewCard href={route!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} onOpen={onSessionLinkOpen && (() => onSessionLinkOpen(route!))} {...preview} />
+					: <ArtifactLinkPreviewCard href={route!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
 				: pullRequest
 					? () => <PullRequestHoverCard url={href!} onBrowserOpen={onLinkOpen} />
 					: markdownPreviewPath
@@ -682,9 +765,10 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 						return;
 					}
 				}
-				if (href && sessionLink) {
+				if (route && sessionLink) {
 					event.preventDefault();
-					onSessionLinkOpen?.(href);
+					if (sessionRoute && (event.metaKey || event.ctrlKey || event.altKey)) void openLinkInSystemBrowser(href!);
+					else onSessionLinkOpen?.(route);
 					return;
 				}
 				// A PR a local session owns opens in its PR view; a modified click,
@@ -708,9 +792,14 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			target="_blank"
 			rel="noreferrer noopener"
 			data-chat-chip={fileChip ? "" : undefined}
-			className={chip ? PULL_REQUEST_CHIP_CLASS : fileChip ? "group mx-0.5 inline rounded no-underline" : className ?? MARKDOWN_LINK_CLASS}
+			data-message-token={sessionChip ? "session" : undefined}
+			className={sessionChip ? cn(composerChipClass("session"), COMPOSER_CHIP_LINK_CLASS) : chip ? cn(PULL_REQUEST_CHIP_CLASS, userMessage && "mx-0.5 align-middle") : fileChip ? "group mx-0.5 inline rounded no-underline" : className ?? MARKDOWN_LINK_CLASS}
 		>
-			{chip && href ? <PullRequestChipContent href={href} repo={chip.repo} number={chip.number} /> : fileChip ? (
+			{sessionChip && route ? (
+				canReadSessions
+					? <LinkedSessionChipFace href={route} label={sessionChip} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
+					: <ComposerChipFace kind="session" value={route} label={sessionChip} />
+			) : chip && href ? <PullRequestChipContent href={href} repo={chip.repo} number={chip.number} /> : fileChip ? (
 				<FileChip path={filePath ?? openInFiles!}>
 					{/* The image scope keeps a linked image to one action: opening the file. */}
 					<ChatImageLinkScope>
@@ -721,7 +810,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				</FileChip>
 			) : (
 				<>
-					{href && !sessionLink && isWebLink(href) && !linksImage(node) ? <InlineLinkFavicon href={href} /> : null}
+					{href && linkPreviews && !sessionLink && isWebLink(href) && !linksImage(node) ? <InlineLinkFavicon href={href} /> : null}
 					<ChatImageLinkScope>
 						<InsideMarkdownLink.Provider value>
 							<InsideArtifactLink.Provider value={sessionLink && !placeLink && !isSessionLink(href!)}>{children}</InsideArtifactLink.Provider>
@@ -747,7 +836,7 @@ function MarkdownVideo({ src, alt }: { src: string; alt?: string }) {
 	}
 	return (
 		<span
-			className="my-2 block w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface/60 p-2"
+			className="my-2 block w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface/60"
 			onClick={insideLink ? (event) => {
 				event.preventDefault();
 				event.stopPropagation();
@@ -760,7 +849,9 @@ function MarkdownVideo({ src, alt }: { src: string; alt?: string }) {
 				onError={() => setFailedSrc(resolved)}
 				src={resolved}
 				className="h-auto [&:fullscreen]:h-full [&:fullscreen_video]:max-h-none"
-				videoClassName="max-h-[28rem] bg-black"
+				// The picture runs to the frame's top and sides; only the controls under it are inset.
+				videoClassName="max-h-[28rem] rounded-none bg-black focus-visible:-outline-offset-2 [:fullscreen_&]:rounded-md"
+				controlsClassName="px-2 pb-2 [:fullscreen_&]:p-0 [:fullscreen_&]:pt-2"
 			/>
 		</span>
 	);
@@ -956,7 +1047,7 @@ function NamedPathChip({ named, children, className, ...props }: ComponentPropsW
 	return (
 		<span {...props} data-named-path={named.kind} className={cn("mx-0.5 rounded bg-surface py-[2px] pr-[5px] pl-1 font-mono text-xs text-card-foreground", className)}>
 			{named.kind === "dir" ? (
-				<WorkspaceEntryIcon kind="dir" name={named.name} className="mr-[5px] inline-block size-3.5 align-[-2px]" />
+				<WorkspaceEntryIcon kind="dir" name={named.name} className="mr-[5px] inline-block size-icon-sm align-[-2px]" />
 			) : (
 				<ChatFileIcon path={named.iconPath} className="mr-[5px] align-[-2px]" />
 			)}
@@ -1130,7 +1221,7 @@ const COMPONENTS: Components = {
 	del: ({ children, node: _node, ...props }) => <del {...props} className="text-muted-foreground">{children}</del>,
 	details: ({ children, node: _node, ...props }) => <details {...props} className="my-2 first:mt-0 last:mb-0">{children}</details>,
 	summary: ({ children, node: _node, ...props }) => (
-		<summary {...props} className="cursor-pointer text-muted-foreground transition-colors hover:text-foreground">{children}</summary>
+		<summary {...props} className="text-muted-foreground transition-colors hover:text-foreground">{children}</summary>
 	),
 
 	// Match terminal links: a plain HTTP(S) click uses the session's AO Browser;
@@ -1223,9 +1314,60 @@ export const UserMarkdown = memo(function UserMarkdown({ text, renderText }: {
 }) {
 	return (
 		<UserTextRenderer.Provider value={renderText}>
-			<Markdown remarkPlugins={USER_PLUGINS} components={USER_COMPONENTS} urlTransform={chatUrlTransform}>
-				{text}
-			</Markdown>
+			<UserMessageChips.Provider value>
+				<Markdown remarkPlugins={USER_PLUGINS} components={USER_COMPONENTS} urlTransform={chatUrlTransform}>
+					{text}
+				</Markdown>
+			</UserMessageChips.Provider>
 		</UserTextRenderer.Provider>
 	);
 });
+
+/**
+ * The artifacts a reply links to, as preview cards under its bubbles in a bubbles
+ * chat: the artifact's picture, then its name. A card opens the artifact as its
+ * link does, and hovering shows the link's own preview. A link whose artifact is
+ * not listed (yet) gets no card; the link in the text still stands.
+ */
+export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
+	const { openSession, sessionLinkHostId, sessionLinkSourceKind } = useContext(OpenChatLink);
+	const source = useSessionLinkSource(sessionLinkHostId, sessionLinkSourceKind);
+	const cards = hrefs.flatMap((href) => {
+		const target = parseArtifactLink(href);
+		const session = target && source.workspaces.find((workspace) => workspace.id === target.projectId)?.sessions.find((candidate) => candidate.id === target.sessionId);
+		const artifact = target && session ? artifactAtPath(session.artifactFiles, target.path) : undefined;
+		return session && artifact ? [{ href, session, artifact }] : [];
+	});
+	if (cards.length === 0) return null;
+	return (
+		// Small cards: a pointer to the artifact, not a preview to read. Hovering shows the larger one.
+		<ul className="flex min-w-0 flex-wrap gap-2" data-reply-artifacts="">
+			{cards.map(({ href, session, artifact }) => {
+				const row = { ...artifact, sessionId: session.id, sessionTitle: "", cloud: session.cloud, hostId: session.hostId };
+				return (
+					<li key={href} className="w-40 min-w-0">
+						<HoverCard>
+							<HoverCardTrigger asChild>
+								<button
+									type="button"
+									onClick={() => openSession?.(href)}
+									className="group flex w-full min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface text-left transition-colors hover:bg-interactive-hover"
+								>
+									<span className="relative block aspect-[5/4] w-full overflow-hidden border-b border-border bg-[var(--solid-muted,var(--muted))]">
+										<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
+									</span>
+									<span className="flex min-w-0 items-center gap-1.5 px-2 py-1.5">
+										<FileText aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
+										<span className="min-w-0 flex-1 truncate text-xs text-foreground">{artifact.name}</span>
+										<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
+									</span>
+								</button>
+							</HoverCardTrigger>
+							<ArtifactLinkPreviewCard href={href} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
+						</HoverCard>
+					</li>
+				);
+			})}
+		</ul>
+	);
+}

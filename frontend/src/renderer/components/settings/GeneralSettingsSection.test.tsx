@@ -5,8 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "../../hooks/useSettings";
 import { useUiStore } from "../../stores/ui-store";
 
-const { settingsMock, updateRetentionMock, updateCommitAttributionMock, updateSkillSharingMock, skillSharingError } = vi.hoisted(() => ({
+const { settingsMock, updateRetentionMock, updateCommitAttributionMock, updateSkillSharingMock, skillSharingError, updateArchiveOnMergeMock } = vi.hoisted(() => ({
 	updateSkillSharingMock: vi.fn(),
+	updateArchiveOnMergeMock: vi.fn(),
 	skillSharingError: { current: undefined as string | undefined },
 	settingsMock: vi.fn(),
 	updateRetentionMock: vi.fn(),
@@ -22,6 +23,7 @@ vi.mock("../../hooks/useSettings", () => ({
 	useUpdateSkillSharing: () => ({ update: updateSkillSharingMock, saving: false, error: skillSharingError.current }),
 	useUpdateCommitAttribution: () => ({ update: updateCommitAttributionMock, saving: false, error: undefined }),
 	useUpdateCanvas: () => ({ update: vi.fn(), saving: false, error: undefined }),
+	useUpdateArchiveOnMerge: () => ({ update: updateArchiveOnMergeMock, saving: false, error: undefined }),
 }));
 
 vi.mock("../../hooks/useEditorHandoff", () => ({
@@ -161,5 +163,25 @@ describe("Share skills between agents switch", () => {
 		expect(screen.getByRole("switch", { name })).toBeChecked();
 		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't save. Try again.");
 		skillSharingError.current = undefined;
+	});
+});
+
+describe("Archive on merge switch", () => {
+	const name = "Archive sessions when their PRs merge";
+
+	it("is hidden on a daemon that predates the setting", () => {
+		settingsMock.mockReturnValue(settings({}));
+		renderSection();
+		expect(screen.queryByRole("switch", { name })).not.toBeInTheDocument();
+	});
+
+	it("reflects the daemon setting and saves a change to it", async () => {
+		updateArchiveOnMergeMock.mockReset();
+		settingsMock.mockReturnValue(settings({ archiveOnMerge: true }));
+		renderSection();
+		const toggle = screen.getByRole("switch", { name });
+		expect(toggle).toBeChecked();
+		await userEvent.click(toggle);
+		expect(updateArchiveOnMergeMock).toHaveBeenCalledWith(false);
 	});
 });

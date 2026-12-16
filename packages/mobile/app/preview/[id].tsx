@@ -1,6 +1,7 @@
 import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, Platform, StyleSheet, Text, View } from "react-native";
+import { isAppActive } from "../../lib/appStatePoll";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewNavigation } from "react-native-webview";
 import { getPreview } from "../../lib/api";
@@ -194,7 +195,7 @@ function SessionPreviewContent() {
 		setPreviewError(undefined);
 		if (!hostMatches) return;
 		void refreshPreview();
-		const poll = setInterval(() => void refreshPreview(), 5_000);
+		const poll = setInterval(() => { if (isAppActive()) void refreshPreview(); }, 5_000);
 		return () => clearInterval(poll);
 	}, [hostMatches, refreshPreview]);
 

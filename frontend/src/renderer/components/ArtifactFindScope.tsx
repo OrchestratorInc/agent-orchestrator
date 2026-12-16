@@ -272,7 +272,7 @@ export function ArtifactFindScope({ children, identity, enabled = true, classNam
 					onKeyDown: (event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing && !composing.current) { event.preventDefault(); event.stopPropagation(); move(event.shiftKey ? -1 : 1); } },
 				}} disabled={state.phase !== "ready" || !state.total} onPrevious={() => move(-1)} onNext={() => move(1)} onClose={close}
 				status={<span role="status" aria-live="polite" title={warning} className="inline-flex min-h-4 min-w-16 max-w-24 shrink-0 items-center justify-end overflow-hidden px-2 whitespace-nowrap text-muted-foreground tabular-nums">
-					{state.phase === "searching" ? <><Loader2 aria-hidden="true" className="size-4 animate-spin" /><span className="sr-only">{t("command.searching")}</span></> : isEmptyFindQuery(query) ? "" : warning ? t("chat.find.incomplete") : state.total ? <><span aria-hidden="true">{active + 1}/{state.total}</span><span className="sr-only">{t("browser.find.matchCount", { active: active + 1, total: state.total })}</span></> : t("browser.find.noResults")}
+					{state.phase === "searching" ? <><Loader2 aria-hidden="true" className="size-icon-md animate-spin" /><span className="sr-only">{t("command.searching")}</span></> : isEmptyFindQuery(query) ? "" : warning ? t("chat.find.incomplete") : state.total ? <><span aria-hidden="true">{active + 1}/{state.total}</span><span className="sr-only">{t("browser.find.matchCount", { active: active + 1, total: state.total })}</span></> : t("browser.find.noResults")}
 				</span>}>
 				{warning ? <span role="alert" className="absolute top-full right-0 mt-2 w-full rounded-lg border border-border bg-surface p-2 shadow-lg">{warning}</span> : null}
 			</FindBar> : null}

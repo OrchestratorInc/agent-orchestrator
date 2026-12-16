@@ -36,10 +36,23 @@ const (
 	testSession = domain.SessionID("p1-1")
 )
 
-func openStore(t *testing.T, imports ...*domain.SessionImportSource) *sqlite.Store {
+func openStore(t testing.TB, imports ...*domain.SessionImportSource) *sqlite.Store {
 	t.Helper()
-	dir := t.TempDir()
-	st := sqlitetest.MustOpenAt(t, dir)
+	st := openStoreAt(t, t.TempDir(), imports...)
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close SQLite test store: %v", err)
+		}
+	})
+	return st
+}
+
+func openStoreAt(t testing.TB, dir string, imports ...*domain.SessionImportSource) *sqlite.Store {
+	t.Helper()
+	st, err := sqlitetest.Open(dir)
+	if err != nil {
+		t.Fatalf("open SQLite test store: %v", err)
+	}
 
 	ctx := context.Background()
 	if err := st.UpsertProject(ctx, domain.ProjectRecord{
@@ -47,6 +60,7 @@ func openStore(t *testing.T, imports ...*domain.SessionImportSource) *sqlite.Sto
 		Path:         dir,
 		RegisteredAt: time.Now().UTC().Truncate(time.Second),
 	}); err != nil {
+		_ = st.Close()
 		t.Fatalf("seed project: %v", err)
 	}
 	var source *domain.SessionImportSource
@@ -63,6 +77,7 @@ func openStore(t *testing.T, imports ...*domain.SessionImportSource) *sqlite.Sto
 		CreatedAt: time.Now().UTC(),
 		UpdatedAt: time.Now().UTC(),
 	}); err != nil {
+		_ = st.Close()
 		t.Fatalf("seed session: %v", err)
 	}
 	return st
@@ -3108,7 +3123,7 @@ func TestFreshProjectControllerRecordsNativeContextBoundary(t *testing.T) {
 	}
 }
 
-func TestFreshProjectControllerStartFailureKeepsPreviousHistoryHidden(t *testing.T) {
+func TestFreshProjectControllerStartFailureKeepsTheResetBoundary(t *testing.T) {
 	st := openStore(t)
 	ctx := context.Background()
 	now := time.Date(2026, 8, 6, 10, 0, 0, 0, time.UTC)
@@ -3171,9 +3186,11 @@ func TestFreshProjectControllerStartFailureKeepsPreviousHistoryHidden(t *testing
 	if err != nil {
 		t.Fatalf("LoadConversationSnapshotPage: %v", err)
 	}
-	if len(page.Messages) != 0 || len(page.Activities) != 0 || len(page.Turns) != 0 || page.HasMoreBefore {
-		t.Fatalf("page after failed start = messages %#v activities %#v turns %#v hasMore %v, want empty",
-			page.Messages, page.Activities, page.Turns, page.HasMoreBefore)
+	// The earlier orchestrator's history stays above the reset divider; its
+	// open turn is not the replacement's.
+	if len(page.Messages) != 1 || page.Messages[0].ID != "old-message" || len(page.Activities) != 1 || len(page.Turns) != 0 {
+		t.Fatalf("page after failed start = messages %#v activities %#v turns %#v, want the history and the reset divider",
+			page.Messages, page.Activities, page.Turns)
 	}
 }
 
@@ -3260,6 +3277,7 @@ func newHarnessInWorkspace(
 	wrapStore func(*sqlite.Store) chatsvc.Store,
 	agentHarness domain.AgentHarness,
 	workspace string,
+	startOptions ...func(*chatsvc.StartConfig),
 ) *harness {
 	t.Helper()
 	st := openStore(t)
@@ -3279,6 +3297,10 @@ func newHarnessInWorkspace(
 	} else if recorder, ok := conv.(*interruptRecorder); ok {
 		base = recorder.fakeConversation
 	} else if recorder, ok := conv.(*historyRecorder); ok {
+		base = recorder.fakeConversation
+	} else if sampler, ok := conv.(*samplingConversation); ok {
+		base = sampler.fakeConversation
+	} else if recorder, ok := conv.(*messageRollbackRecorder); ok {
 		base = recorder.fakeConversation
 	}
 	h := &harness{
@@ -3333,12 +3355,16 @@ func newHarnessInWorkspace(
 	})
 
 	h.workspace = workspace
-	ctrl, err := svc.Start(context.Background(), chatsvc.StartConfig{
+	startCfg := chatsvc.StartConfig{
 		SessionID:     testSession,
 		ProjectID:     testProject,
 		Harness:       agentHarness,
 		WorkspacePath: workspace,
-	})
+	}
+	for _, option := range startOptions {
+		option(&startCfg)
+	}
+	ctrl, err := svc.Start(context.Background(), startCfg)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -3996,7 +4022,8 @@ func TestResolvingOneOfMultipleApprovalsKeepsWaitingInput(t *testing.T) {
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 		return len(s.Activities) == 2 &&
 			s.Activities[0].Status == domain.ActivityStatusPending &&
-			s.Activities[1].Status == domain.ActivityStatusPending
+			s.Activities[1].Status == domain.ActivityStatusPending &&
+			countActivitySignals(h.activity.snapshot(), domain.ActivityWaitingInput, "chat.approval.requested") == 2
 	})
 
 	if err := h.svc.Resolve(ctx, testSession, "approval-1", ports.ChatDecision{ID: "accept"}); err != nil {
@@ -4008,6 +4035,15 @@ func TestResolvingOneOfMultipleApprovalsKeepsWaitingInput(t *testing.T) {
 
 	if err := h.svc.Resolve(ctx, testSession, "approval-2", ports.ChatDecision{ID: "accept"}); err != nil {
 		t.Fatalf("Resolve second: %v", err)
+	}
+	var requests []string
+	for _, signal := range h.activity.snapshot() {
+		if signal.State == domain.ActivityWaitingInput {
+			requests = append(requests, signal.ChatRequestID)
+		}
+	}
+	if !slices.Equal(requests, []string{"approval-1", "approval-2"}) {
+		t.Fatalf("waiting requests = %v", requests)
 	}
 	if got := countActivitySignals(h.activity.snapshot(), domain.ActivityActive, "chat.approval.resolved"); got != 1 {
 		t.Fatalf("active resolution signals after final approval = %d, want 1", got)
@@ -6030,7 +6066,7 @@ func TestConcurrentReconcileAndResumeShareOneCredentialedControllerLaunch(t *tes
 	t.Cleanup(func() { _ = svc.Stop(context.Background(), testSession) })
 	cfg := chatsvc.StartConfig{
 		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
-		WorkspacePath: t.TempDir(), Env: map[string]string{"AO_BROWSER_CAPABILITY": "stale"},
+		WorkspacePath: t.TempDir(), Env: map[string]string{"AO_BROWSER_CAPABILITY": "stale", "AO_COMPUTER_USE_TARGET": "host-mac"},
 		PrepareControllerEnv: prepare,
 	}
 	type startResult struct {
@@ -6067,6 +6103,9 @@ func TestConcurrentReconcileAndResumeShareOneCredentialedControllerLaunch(t *tes
 	}
 	if got := providerStarts.Load(); got != 1 {
 		t.Fatalf("provider starts = %d, want 1", got)
+	}
+	if got := launchedEnv["AO_COMPUTER_USE_TARGET"]; got != "host-mac" {
+		t.Fatalf("CLI computer target = %q, want the same host-mac as MCP", got)
 	}
 	if got := launchedEnv["AO_BROWSER_CAPABILITY"]; got != "token-1" {
 		t.Fatalf("provider capability = %q, want token-1", got)

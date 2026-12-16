@@ -488,15 +488,7 @@ func TestSwitchAndSendAfterAnAutomatedTurnHitAUsageLimitRunsInOrderOnTheNewAgent
 		}
 		return got
 	}
-	if got := awaitTexts(1); len(got) != 1 || !strings.Contains(got[0], "queued behind it") {
-		t.Fatalf("Claude received %q, want the queued message first", got)
-	}
-	// The new agent's first turn: the fake numbers its turns from 101.
-	claude.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-101"},
-		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-101", TurnState: domain.TurnStateCompleted})
-	if got := awaitTexts(2); len(got) != 2 || !strings.Contains(got[1], "Carry on with the request above.") {
-		t.Fatalf("Claude received %q, want the message sent with the switch after the queued one", got)
-	}
+	assertQueuedThenSent(t, awaitTexts(1), "Carry on with the request above.")
 }
 
 // The cold switch (the chat's agent exited and cannot start) reads the same rule
@@ -626,14 +618,7 @@ func TestColdResumeAfterAnAutomatedTurnHitAUsageLimitRunsTheQueuedMessageFirst(t
 	if err != nil || !result.Switched {
 		t.Fatalf("cold resume on another agent = switched %v, err %v", result.Switched, err)
 	}
-	if got := awaitSentTexts(target, 1); len(got) != 1 || !strings.Contains(got[0], "queued behind it") {
-		t.Fatalf("the new agent received %q, want the queued message first", got)
-	}
-	target.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-101"},
-		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-101", TurnState: domain.TurnStateCompleted})
-	if got := awaitSentTexts(target, 2); len(got) != 2 || !strings.Contains(got[1], "Carry on with the request above.") {
-		t.Fatalf("the new agent received %q, want the message sent with the switch after the queued one", got)
-	}
+	assertQueuedThenSent(t, awaitSentTexts(target, 1), "Carry on with the request above.")
 }
 
 // A forced cold switch that keeps the queue still closes the approvals and
@@ -853,14 +838,7 @@ func TestSwitchAndSendAMessageBehindAHeldQueueRunsOnTheNewAgent(t *testing.T) {
 		}
 		return got
 	}
-	if got := awaitTexts(1); len(got) != 1 || !strings.Contains(got[0], "queued behind it") {
-		t.Fatalf("Claude received %q, want the held message first", got)
-	}
-	claude.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-101"},
-		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-101", TurnState: domain.TurnStateCompleted})
-	if got := awaitTexts(2); len(got) != 2 || !strings.Contains(got[1], "Carry on with the request above.") {
-		t.Fatalf("Claude received %q, want the message sent with the switch after the held one", got)
-	}
+	assertQueuedThenSent(t, awaitTexts(1), "Carry on with the request above.")
 }
 
 func TestSwitchAndSendAContinuationRefusesAfterAUsageLimit(t *testing.T) {
@@ -933,14 +911,7 @@ func TestResumeOnAnotherAgentHandsOverTheRequestThatHitTheLimit(t *testing.T) {
 		}
 		return got
 	}
-	if got := awaitTexts(1); len(got) != 1 || !strings.Contains(got[0], "queued behind it") {
-		t.Fatalf("Claude received %q, want the held follow-up first", got)
-	}
-	claude.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-101"},
-		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-101", TurnState: domain.TurnStateCompleted})
-	if got := awaitTexts(2); len(got) != 2 || !strings.Contains(got[1], "Carry on with the unfinished request.") {
-		t.Fatalf("Claude received %q, want Resume after the follow-up", got)
-	}
+	assertQueuedThenSent(t, awaitTexts(1), "Carry on with the unfinished request.")
 }
 
 // The chat's first request is the one that hits the limit, so no turn has finished. Such a
@@ -1250,6 +1221,121 @@ func TestProviderSwitchRefusesQueuedMessagesNoQueueHoldExplains(t *testing.T) {
 	driver.mu.Unlock()
 	if starts != 1 || queuedTurns(t, h) != 1 {
 		t.Fatalf("refused switch left %d agents started and %d queued, want 1 and 1", starts, queuedTurns(t, h))
+	}
+}
+
+// A message sent to another agent while the current one works queues with its
+// switch. The message queued ahead of it still runs on the current agent; the
+// chat moves when the message's own turn comes, and it runs on the new agent.
+func TestSwitchAndSendWhileTheAgentWorksSwitchesWhenTheMessagesTurnComes(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "long task", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "queued for Codex", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatalf("Send queued: %v", err)
+	}
+	request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "pick-while-working"}
+	message := ports.ChatUserMessage{Text: "over to Claude", Origin: domain.MessageOriginHuman, ClientMessageID: "for-claude"}
+	var refusal *domain.ProviderSwitchError
+	if _, _, err := switchAndSend(ctx, h, testSession, request, message); !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalBusy {
+		t.Fatalf("switch and send while working = %v, want a busy refusal unless the message may queue", err)
+	}
+	request.QueueWhenBusy = true
+	turn, switched, err := switchAndSend(ctx, h, testSession, request, message)
+	if err != nil || switched || turn.State != domain.TurnStateQueued {
+		t.Fatalf("switch and send while working = turn %+v, switched %v, err %v, want the message queued and no switch yet", turn, switched, err)
+	}
+	// Its retry, as after a lost answer, finds the switch not made either.
+	if _, switched, err := switchAndSend(ctx, h, testSession, request, message); err != nil || switched {
+		t.Fatalf("retry while queued = switched %v, err %v, want the message still queued and no switch yet", switched, err)
+	}
+	// A message then sent to the agent still running would follow the queue to
+	// Claude, so it queues with the switch back.
+	back := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, IdempotencyKey: "back-to-codex", QueueWhenBusy: true}
+	backMessage := ports.ChatUserMessage{Text: "back to Codex", Origin: domain.MessageOriginHuman, ClientMessageID: "for-codex"}
+	if turn, switched, err := switchAndSend(ctx, h, testSession, back, backMessage); err != nil || switched || turn.State != domain.TurnStateQueued {
+		t.Fatalf("send to the running agent behind a queued switch = turn %+v, switched %v, err %v, want it queued with its own switch", turn, switched, err)
+	}
+	driver.mu.Lock()
+	claude := driver.fresh
+	driver.mu.Unlock()
+	awaitTexts := func(conv *fakeConversation, n int) []string {
+		var got []string
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if got = conv.sentTexts(); len(got) >= n {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		return got
+	}
+
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+	if got := awaitTexts(h.conv, 2); len(got) != 2 || !strings.Contains(got[1], "queued for Codex") {
+		t.Fatalf("Codex received %q, want the message queued ahead to run on it", got)
+	}
+	if record, found, err := h.st.GetSession(ctx, testSession); err != nil || !found || record.Harness != domain.HarnessCodex {
+		t.Fatalf("session = %+v found=%v err=%v, want it on Codex while the message ahead runs", record, found, err)
+	}
+
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-2"},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", TurnState: domain.TurnStateCompleted})
+	if got := awaitTexts(claude, 1); len(got) != 1 || !strings.Contains(got[0], "over to Claude") {
+		t.Fatalf("Claude received %q, want the message sent to it", got)
+	}
+	if record, found, err := h.st.GetSession(ctx, testSession); err != nil || !found || record.Harness != domain.HarnessClaudeCode {
+		t.Fatalf("session = %+v found=%v err=%v, want it on Claude", record, found, err)
+	}
+	if got := h.conv.sentTexts(); len(got) != 2 {
+		t.Fatalf("Codex received %q, want nothing after the two messages meant for it", got)
+	}
+}
+
+// A Codex child that outlives its parent holds the switch off, and its completion
+// releases nothing: the switch has to be asked for again then, or the message sent
+// to the other agent waits for the next message.
+func TestQueuedSwitchRunsWhenTheLastChildTurnEnds(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+	startChildThatOutlivesItsParent(t, h)
+	h.advance(time.Minute)
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "long task", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-2", ProviderConversationID: "thread-1"})
+	request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "pick-with-a-child", QueueWhenBusy: true}
+	message := ports.ChatUserMessage{Text: "over to Claude", Origin: domain.MessageOriginHuman, ClientMessageID: "for-claude"}
+	if turn, switched, err := switchAndSend(ctx, h, testSession, request, message); err != nil || switched || turn.State != domain.TurnStateQueued {
+		t.Fatalf("switch and send while working = turn %+v, switched %v, err %v, want the message queued and no switch yet", turn, switched, err)
+	}
+	driver.mu.Lock()
+	claude := driver.fresh
+	driver.mu.Unlock()
+
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", ProviderConversationID: "thread-1", TurnState: domain.TurnStateCompleted})
+	awaitControllerReady(t, h)
+	// Time for the switch to be refused, so the child's end is what moves the chat.
+	time.Sleep(200 * time.Millisecond)
+	if record, found, err := h.st.GetSession(ctx, testSession); err != nil || !found || record.Harness != domain.HarnessCodex {
+		t.Fatalf("session = %+v found=%v err=%v, want it on Codex while the child still runs", record, found, err)
+	}
+
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-child-1", ProviderConversationID: "child-thread-1", TurnState: domain.TurnStateCompleted})
+	var got []string
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if got = claude.sentTexts(); len(got) > 0 {
+			break
+		}
+	}
+	if len(got) != 1 || !strings.Contains(got[0], "over to Claude") {
+		t.Fatalf("Claude received %q, want the message sent to it once the child ended", got)
+	}
+	if record, found, err := h.st.GetSession(ctx, testSession); err != nil || !found || record.Harness != domain.HarnessClaudeCode {
+		t.Fatalf("session = %+v found=%v err=%v, want it on Claude", record, found, err)
 	}
 }
 
@@ -2775,4 +2861,108 @@ func awaitIdleWithMessages(t *testing.T, h *harness, wantMessages int) {
 func switchAndSend(ctx context.Context, h *harness, id domain.SessionID, request domain.ProviderSwitchRequest, msg ports.ChatUserMessage) (domain.ConversationTurn, bool, error) {
 	result, err := h.svc.SwitchProviderAndSend(ctx, id, request, msg)
 	return result.Turn, result.Switched, err
+}
+
+type recordedTelemetry struct {
+	mu       sync.Mutex
+	limited  []chatsvc.UsageLimitedFact
+	resolved []chatsvc.UsageLimitResolvedFact
+	switches []chatsvc.AgentSwitchFact
+}
+
+func (r *recordedTelemetry) UsageLimited(_ domain.SessionID, fact chatsvc.UsageLimitedFact) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.limited = append(r.limited, fact)
+}
+
+func (r *recordedTelemetry) UsageLimitResolved(_ domain.SessionID, fact chatsvc.UsageLimitResolvedFact) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.resolved = append(r.resolved, fact)
+}
+
+func (r *recordedTelemetry) AgentSwitched(_ domain.SessionID, fact chatsvc.AgentSwitchFact) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.switches = append(r.switches, fact)
+}
+
+func TestUsageLimitAndTheSwitchItLeadsToAreReported(t *testing.T) {
+	h, _, _ := newEditHarness(t, false)
+	ctx := context.Background()
+	recorded := &recordedTelemetry{}
+	h.svc.SetTelemetryObserver(recorded)
+	limitAutomatedTurnWithMessageQueued(t, h)
+
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "limit-telemetry",
+	}); err != nil {
+		t.Fatalf("switch after a limit = %v", err)
+	}
+
+	recorded.mu.Lock()
+	defer recorded.mu.Unlock()
+	if len(recorded.limited) != 1 {
+		t.Fatalf("usage limits reported = %+v, want one", recorded.limited)
+	}
+	limit := recorded.limited[0]
+	if limit.Harness != domain.HarnessCodex || limit.PromptOrigin != domain.MessageOriginAutomation || limit.ResetsAt == nil {
+		t.Fatalf("usage limit = %+v, want Codex refusing an automated prompt with a known reset", limit)
+	}
+	if len(recorded.switches) != 2 || recorded.switches[0].Step != chatsvc.AgentSwitchStarted || recorded.switches[1].Step != chatsvc.AgentSwitchSucceeded {
+		t.Fatalf("switch steps = %+v, want started then succeeded", recorded.switches)
+	}
+	done := recorded.switches[1]
+	if done.From != domain.HarnessCodex || done.To != domain.HarnessClaudeCode || !done.UsageLimit || done.InitiatedBy != "user" {
+		t.Fatalf("switch = %+v, want a user's Codex to Claude switch after a limit", done)
+	}
+	if len(recorded.resolved) != 1 || recorded.resolved[0].Resolution != chatsvc.LimitResolvedSwitchedAgent ||
+		recorded.resolved[0].TargetHarness != domain.HarnessClaudeCode || recorded.resolved[0].LimitedAt.IsZero() {
+		t.Fatalf("resolutions = %+v, want one switch to Claude", recorded.resolved)
+	}
+}
+
+type recordingTargetEnv struct {
+	harnesses []domain.AgentHarness
+}
+
+func (r *recordingTargetEnv) PrepareChatEnvForHarness(_ context.Context, _ domain.SessionID, harness domain.AgentHarness, _ domain.SessionControllerOwner) (map[string]string, error) {
+	r.harnesses = append(r.harnesses, harness)
+	return map[string]string{"TARGET_RUNTIME_ENV": string(harness)}, nil
+}
+
+// A switch's target is launched with the env its own agent's policy builds, not
+// the source agent's, or an agent signed in through AO (Claude Code's saved
+// setup token) reads as signed out and the switch fails as CHAT_DRIVER_UNAVAILABLE.
+func TestProviderSwitchLaunchesTheTargetWithItsOwnEnv(t *testing.T) {
+	h, _, driver := newEditHarnessWithControllerEnv(t, false,
+		func(context.Context, domain.SessionControllerOwner) (map[string]string, error) {
+			return map[string]string{"SOURCE_POLICY_ENV": "codex"}, nil
+		})
+	h.svc.SetTargetEnvPreparer(&recordingTargetEnv{})
+
+	if err := h.svc.SwitchProvider(context.Background(), testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "switch-env",
+	}); err != nil {
+		t.Fatalf("SwitchProvider: %v", err)
+	}
+	env := lastStart(driver).Env
+	if env["TARGET_RUNTIME_ENV"] != string(domain.HarnessClaudeCode) || env["SOURCE_POLICY_ENV"] != "" {
+		t.Fatalf("target env = %v, want the target's own env and none of the source's", env)
+	}
+}
+
+// assertQueuedThenSent checks the new agent got the message queued before the
+// switch and the one sent with the switch in a single input, in that order:
+// typed messages waiting together go as one turn.
+func assertQueuedThenSent(t *testing.T, got []string, sent string) {
+	t.Helper()
+	if len(got) != 1 {
+		t.Fatalf("the new agent received %d inputs %q, want one carrying both messages", len(got), got)
+	}
+	queued, follow := strings.Index(got[0], "queued behind it"), strings.Index(got[0], sent)
+	if queued < 0 || follow < 0 || queued > follow {
+		t.Fatalf("the new agent received %q, want the queued message and then %q", got[0], sent)
+	}
 }
