@@ -78,3 +78,28 @@ func TestHermesImportLiveRegistryMatchesCompressionLineageSegments(t *testing.T)
 		}
 	}
 }
+
+func TestHermesImportFailsClosedOnLineageReadErrorWithLiveRegistryEntry(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "state.db"), []byte("not a sqlite database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "runtime"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rec := domain.SessionRecord{}
+	rec.Metadata.ImportSource = &domain.SessionImportSource{ConfigDir: root, NativeID: "root"}
+	data := fmt.Sprintf(`{"entries":[{"session_id":"possible-child","pid":%d}]}`, os.Getpid())
+	if err := os.WriteFile(filepath.Join(root, "runtime", "active_sessions.json"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !hermesImportOwnedElsewhere(context.Background(), rec) {
+		t.Fatal("lineage lookup error with a live registry entry did not fail closed")
+	}
+	if err := os.WriteFile(filepath.Join(root, "runtime", "active_sessions.json"), []byte(`{"entries":[{"session_id":"possible-child","pid":0}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if hermesImportOwnedElsewhere(context.Background(), rec) {
+		t.Fatal("stale registry entry blocked import despite no live process")
+	}
+}

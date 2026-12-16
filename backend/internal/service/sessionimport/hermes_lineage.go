@@ -164,18 +164,23 @@ func hermesLineageVisible(lineage []hermesSegment) bool {
 
 // HermesLineageIDs returns every session ID in the compression lineage
 // containing nativeID from root/state.db, always including nativeID itself.
-func HermesLineageIDs(ctx context.Context, root, nativeID string) []string {
+// A missing database returns nativeID with a nil error; a read failure returns
+// an error so ownership checks can fail closed.
+func HermesLineageIDs(ctx context.Context, root, nativeID string) ([]string, error) {
 	if nativeID == "" {
-		return nil
+		return nil, nil
 	}
 	db, err := hermesDB(root)
-	if err != nil || db == nil {
-		return []string{nativeID}
+	if err != nil {
+		return nil, err
+	}
+	if db == nil {
+		return []string{nativeID}, nil
 	}
 	defer func() { _ = db.Close() }()
 	groups, err := hermesLineages(ctx, db, nativeID)
 	if err != nil {
-		return []string{nativeID}
+		return nil, err
 	}
 	for _, lineage := range groups {
 		contains := false
@@ -192,7 +197,7 @@ func HermesLineageIDs(ctx context.Context, root, nativeID string) []string {
 		for _, segment := range lineage {
 			ids = append(ids, segment.id)
 		}
-		return ids
+		return ids, nil
 	}
-	return []string{nativeID}
+	return []string{nativeID}, nil
 }

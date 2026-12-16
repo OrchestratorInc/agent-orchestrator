@@ -41,11 +41,30 @@ func hermesImportOwnedElsewhere(ctx context.Context, rec domain.SessionRecord) b
 		id = rec.Metadata.ProviderConversationID
 	}
 	ids := map[string]bool{source.NativeID: true, id: true}
-	for _, segmentID := range sessionimport.HermesLineageIDs(ctx, source.ConfigDir, id) {
+	var liveIDs []string
+	for _, entry := range registry.Entries {
+		if entry.PID <= 0 || !processalive.Alive(entry.PID) {
+			continue
+		}
+		if ids[entry.SessionID] {
+			return true
+		}
+		liveIDs = append(liveIDs, entry.SessionID)
+	}
+	if len(liveIDs) == 0 {
+		return false
+	}
+	lineageIDs, err := sessionimport.HermesLineageIDs(ctx, source.ConfigDir, id)
+	if err != nil {
+		// A live Hermes process exists and the compression lineage could not be
+		// read to rule out that it holds a segment of this conversation.
+		return true
+	}
+	for _, segmentID := range lineageIDs {
 		ids[segmentID] = true
 	}
-	for _, entry := range registry.Entries {
-		if ids[entry.SessionID] && entry.PID > 0 && processalive.Alive(entry.PID) {
+	for _, liveID := range liveIDs {
+		if ids[liveID] {
 			return true
 		}
 	}
