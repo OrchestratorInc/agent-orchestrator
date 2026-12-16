@@ -139,7 +139,7 @@ describe("DevicePanel", () => {
 		await userEvent.click(await screen.findByRole("button", { name: "iOS, Ready" }));
 		expect(screen.getByRole("heading", { name: "No iOS simulators found" })).toBeInTheDocument();
 		expect(screen.getByText("Add one in Xcode → Window → Devices and Simulators.")).toBeInTheDocument();
-		expect(container.querySelector('[data-ruto-scene="iosSimulators"]')).toBeInTheDocument();
+		expect(container.querySelector('[data-ruto-scene="archive"]')).toBeInTheDocument();
 	});
 
 	it("lets the user choose a platform once the tools are ready, saying which need setup", async () => {

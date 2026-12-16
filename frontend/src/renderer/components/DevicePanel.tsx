@@ -576,7 +576,7 @@ function DevicePicker({
 				{status.error ? <p className="text-xs text-destructive [overflow-wrap:anywhere]">{shortHomePaths(status.error)}</p> : null}
 				{devices.length === 0 ? (
 					status.error ? null : platform === "ios" ? (
-						<EmptyState className="flex-1 justify-center py-6" scene="iosSimulators" size="panel" title={t("device.noIosDevices")} description={t("device.noIosDevicesHint")} />
+						<EmptyState className="flex-1 justify-center py-6" scene="archive" size="panel" title={t("device.noIosDevices")} description={t("device.noIosDevicesHint")} />
 					) : <PanelMessage compact>{t("device.noAndroidDevices")}</PanelMessage>
 				) : (
 					<ul className="shrink-0 divide-y divide-border overflow-hidden rounded-md bg-settings-row">
