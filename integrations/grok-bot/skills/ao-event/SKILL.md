@@ -20,7 +20,7 @@ Orchestrator posts one JSON event: `id`, `type`, `title`, `body`, `sessionId`, `
 |---|---|
 | `test` | Reply "Orchestrator events reach this chat." |
 | `needs_input` | "A question or approval" |
-| `browser_approval` | Tell the user the session wants to use the browser, and that they answer it in Orchestrator |
+| `browser_approval` | Legacy event from an older host: tell the user the session wants to use the browser, and that they can answer it in Orchestrator or update that host |
 | `ready_to_merge` | One line with the PR link. Offer ao-proof, then the merge (ao-actions "Merge", needs the user's yes) |
 | `review_completed`, `review_changes_requested`, `pr_merged`, `pr_closed_unmerged` | One line each with the PR link |
 | `agent_finished` | A worker you started for the user, or a session the user is watching (ao-watch): relay its finished turns (`session_read`, those without `unfinished`) that you haven't relayed yet. `/workspace/ao-bot/relayed` keeps `<host> <session> <at>` of the last one relayed. No line: every finished turn of a worker you started is new, and only the newest of any other session. Oldest first, two lines each, and save each turn's `at` once it is sent. Nothing new: send nothing. A question at the end of the newest turn goes to "A question or approval". Any other session, such as an orchestrator you messaged: send nothing, because that message's routine relays the reply (ao-orchestrator "The reply") |

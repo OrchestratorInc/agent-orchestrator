@@ -33,6 +33,11 @@ const (
 	// DefaultReviewInterval is the minimum interval between review-thread polls
 	// for a PR whose review state warrants thread refresh.
 	DefaultReviewInterval = 2 * time.Minute
+	// DefaultUnresolvedThreadRecheckInterval bounds how long an open PR whose
+	// stored review threads include an unresolved one goes without re-reading
+	// them. Resolving a thread on GitHub does not move the PR's updated_at, so
+	// no other refresh signal notices it.
+	DefaultUnresolvedThreadRecheckInterval = 5 * time.Minute
 	// DefaultCacheMax bounds each in-memory ETag/review cache map.
 	DefaultCacheMax = 512
 	// DefaultPRMaxAge bounds how long a locally-open tracked PR may go without a
@@ -98,6 +103,9 @@ type Store interface {
 	// PRDetailsUpdatedAt returns the provider updatedAt the PR's stored
 	// details were read at; ok is false when they are due a read.
 	PRDetailsUpdatedAt(ctx context.Context, prURL string) (time.Time, bool, error)
+	// ListPRReviewThreads returns the PR's stored review threads, so a PR with
+	// an unresolved one is re-read on a bounded interval.
+	ListPRReviewThreads(ctx context.Context, prURL string) ([]domain.PullRequestReviewThread, error)
 	WriteSCMObservation(ctx context.Context, pr domain.PullRequest, checks []domain.PullRequestCheck, reviews []domain.PullRequestReview, threads []domain.PullRequestReviewThread, comments []domain.PullRequestComment, reviewMode ports.ReviewWriteMode) error
 	RecordRepositoryRename(ctx context.Context, r domain.RepositoryRename) error
 }
@@ -218,11 +226,6 @@ type ObserverCache struct {
 	// ReviewRefreshFailed marks PRs whose review-thread refresh failed; the
 	// next poll retries regardless of the normal review cadence/status rules.
 	ReviewRefreshFailed map[string]bool
-	// LastThreadRereadAt maps PR keys to when the observer last re-read the
-	// threads of a PR it stores unresolved threads for (see staleThreadReread).
-	LastThreadRereadAt map[string]time.Time
-	// threadRereadOrder tracks FIFO eviction order for LastThreadRereadAt.
-	threadRereadOrder []string
 	// LastPRFetchAt maps PR keys to the last time the PR was successfully fetched from the provider.
 	LastPRFetchAt map[string]time.Time
 	// lastPRFetchOrder tracks FIFO eviction order for LastPRFetchAt.
@@ -253,7 +256,6 @@ func newCache(maxEntries int) ObserverCache {
 		CommitChecksETag:    map[string]string{},
 		LastReviewPollAt:    map[string]time.Time{},
 		ReviewRefreshFailed: map[string]bool{},
-		LastThreadRereadAt:  map[string]time.Time{},
 		LastPRFetchAt:       map[string]time.Time{},
 		LastSyncCursor:      map[string]time.Time{},
 		max:                 maxEntries,
@@ -273,6 +275,9 @@ type Observer struct {
 	tick time.Duration
 	// reviewInterval is the minimum duration between review-thread fetches per PR.
 	reviewInterval time.Duration
+	// unresolvedThreadRecheck is the longest an open PR with a stored unresolved
+	// review thread waits between thread re-reads; zero or less disables it.
+	unresolvedThreadRecheck time.Duration
 	// clock supplies observation timestamps.
 	clock func() time.Time
 	// logger receives non-fatal operational failures.
@@ -358,6 +363,7 @@ func New(provider Provider, store Store, lifecycle Lifecycle, cfg Config) *Obser
 	if o.reviewInterval <= 0 {
 		o.reviewInterval = DefaultReviewInterval
 	}
+	o.unresolvedThreadRecheck = DefaultUnresolvedThreadRecheckInterval
 	if o.clock == nil {
 		o.clock = time.Now
 	}
@@ -1246,6 +1252,16 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 			prRefreshOK[key] = false
 		case dispatchFailed:
 			markRepoRefreshFailed(selection.subjectsByPR[key].repo)
+			if reviewModes[key] != ports.ReviewWritePreserve {
+				// Review threads fetched this poll were not acknowledged: the
+				// write or the lifecycle reaction failed, so the review hash
+				// was kept at its old value. Nothing else would re-read them
+				// once they are stored (a quiet PR's updated_at does not move,
+				// and an all-resolved re-read leaves no unresolved thread), so
+				// mark the PR for a review refresh, which redelivers it, until
+				// a poll gets the observation through.
+				o.markReviewRefreshFailed(key)
+			}
 		}
 	}
 	for key, ok := range prRefreshOK {
@@ -2265,7 +2281,9 @@ func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subj
 			decision = obs.Review.Decision
 		}
 		updatedAtProvider := obs.PR.UpdatedAtProvider
-		reread := o.threadRereadDue(ctx, pkey, s.known.URL, now)
+		// A PR with a stored unresolved thread is re-read on its own interval:
+		// resolving a thread moves neither signal needsReviewRefresh watches.
+		reread := o.unresolvedThreadsDue(ctx, pkey, s.known, now)
 		if !forcedFor(forced, s.known) && !reread && !o.needsReviewRefresh(pkey, s.known, decision, hasObs, updatedAtProvider, now) {
 			continue
 		}
@@ -2274,15 +2292,12 @@ func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subj
 		if o.inRateLimitCooldown(now, s.repo.Provider) {
 			continue
 		}
-		if reread {
-			o.cacheSetTime(o.Cache.LastThreadRereadAt, &o.Cache.threadRereadOrder, pkey, now)
-		}
 		started := time.Now()
 		review, err := o.provider.FetchReviewThreads(ctx, ports.SCMPRRef{Repo: s.repo, Number: s.known.Number, URL: s.known.URL})
 		o.logProviderRequest("fetch_review_threads", repoFullName(s.repo), started, err)
 		if err != nil {
 			o.logger.Error("scm observer: review refresh failed", "pr", s.known.URL, "err", err)
-			o.cacheSetBool(o.Cache.ReviewRefreshFailed, &o.Cache.reviewFailedOrder, pkey, true)
+			o.markReviewRefreshFailed(pkey)
 			if hasObs {
 				obs.Review.Decision = string(s.known.Review)
 				obs.Review.Threads = nil
@@ -2325,58 +2340,16 @@ func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subj
 	}
 }
 
-// staleThreadReread is how often the observer re-reads the review threads of
-// an open PR it stores unresolved threads for. Resolving a thread changes
-// neither the PR's updatedAt nor its review decision, the signals
-// needsReviewRefresh watches, so without this a thread resolved on the
-// provider stays unresolved here, and keeps the PR out of Ready to merge and in
-// the agent's follow-ups. On a PR with more threads than one review read
-// covers, the stored threads outside it are re-read by id. A thread that is
-// outdated but unresolved still counts as open: the provider keeps it
-// unresolved, and it still blocks a merge that needs conversations resolved.
-const staleThreadReread = 15 * time.Minute
-
-// reviewThreadLister is the optional store capability the re-read needs.
-type reviewThreadLister interface {
-	ListPRReviewThreads(ctx context.Context, prURL string) ([]domain.PullRequestReviewThread, error)
-}
-
-// threadRereadDue reports a PR whose review threads are due a re-read: it has
-// stored unresolved threads and was not re-read in the last staleThreadReread.
-func (o *Observer) threadRereadDue(ctx context.Context, pkey, prURL string, now time.Time) bool {
-	if last, ok := o.Cache.LastThreadRereadAt[pkey]; ok && now.Sub(last) < staleThreadReread {
-		return false
-	}
-	lister, ok := o.store.(reviewThreadLister)
-	if !ok {
-		return false
-	}
-	threads, err := lister.ListPRReviewThreads(ctx, prURL)
-	if err != nil {
-		o.logger.Warn("scm observer: list stored review threads failed", "pr", prURL, "err", err)
-		return false
-	}
-	for _, th := range threads {
-		if !th.Resolved {
-			return true
-		}
-	}
-	// Nothing to re-read; look again after the interval.
-	o.cacheSetTime(o.Cache.LastThreadRereadAt, &o.Cache.threadRereadOrder, pkey, now)
-	return false
-}
-
 // changedOutsideWindow re-reads by id the stored unresolved threads a partial
 // review read did not reach, and returns those that changed: resolved since,
 // or with a new reply, so the merge write records them. One unchanged is left
 // out, so a quiet PR's review hash stays put.
 func (o *Observer) changedOutsideWindow(ctx context.Context, s *subject, window []ports.SCMReviewThreadObservation) []ports.SCMReviewThreadObservation {
 	reader, ok := o.provider.(ports.SCMReviewThreadsByID)
-	lister, listOK := o.store.(reviewThreadLister)
-	if !ok || !listOK {
+	if !ok {
 		return nil
 	}
-	stored, err := lister.ListPRReviewThreads(ctx, s.known.URL)
+	stored, err := o.store.ListPRReviewThreads(ctx, s.known.URL)
 	if err != nil {
 		o.logger.Warn("scm observer: list stored review threads failed", "pr", s.known.URL, "err", err)
 		return nil
@@ -2456,6 +2429,42 @@ func (o *Observer) needsReviewRefresh(key string, local domain.PullRequest, deci
 	}
 	if hasObs && !updatedAtProvider.IsZero() && updatedAtProvider.After(local.ReviewObservedAt) {
 		return true
+	}
+	return false
+}
+
+// unresolvedThreadsDue reports whether an open PR's review threads should be
+// re-read because its stored observation still has an unresolved thread and
+// the last read is older than unresolvedThreadRecheck.
+//
+// Resolving a thread on GitHub changes neither the review decision nor the
+// PR's updated_at, which are the only signals needsReviewRefresh consults, so
+// without this a resolved thread stayed "unresolved" in AO indefinitely
+// (#9570). The last read is the later of this process's in-memory poll time
+// and the persisted ReviewObservedAt, so a restart re-reads each such PR at
+// most once before the in-memory clock takes over. The store is consulted only
+// once the interval has elapsed, and the caller still applies the provider's
+// rate-limit cooldown before fetching.
+func (o *Observer) unresolvedThreadsDue(ctx context.Context, key string, local domain.PullRequest, now time.Time) bool {
+	if o.unresolvedThreadRecheck <= 0 || local.URL == "" {
+		return false
+	}
+	last := o.Cache.LastReviewPollAt[key]
+	if local.ReviewObservedAt.After(last) {
+		last = local.ReviewObservedAt
+	}
+	if !last.IsZero() && now.Sub(last) < o.unresolvedThreadRecheck {
+		return false
+	}
+	threads, err := o.store.ListPRReviewThreads(ctx, local.URL)
+	if err != nil {
+		o.logger.Warn("scm observer: list stored review threads failed", "pr", local.URL, "err", err)
+		return false
+	}
+	for _, th := range threads {
+		if !th.Resolved {
+			return true
+		}
 	}
 	return false
 }
@@ -3058,6 +3067,12 @@ func (o *Observer) cacheSetString(m map[string]string, order *[]string, key, val
 
 func (o *Observer) cacheSetTime(m map[string]time.Time, order *[]string, key string, value time.Time) {
 	observe.CacheSet(m, order, o.Cache.max, key, value)
+}
+
+// markReviewRefreshFailed makes the next poll re-read the PR's review threads:
+// the last read failed, or what it read was not acknowledged by lifecycle.
+func (o *Observer) markReviewRefreshFailed(key string) {
+	o.cacheSetBool(o.Cache.ReviewRefreshFailed, &o.Cache.reviewFailedOrder, key, true)
 }
 
 func (o *Observer) cacheSetBool(m map[string]bool, order *[]string, key string, value bool) {
