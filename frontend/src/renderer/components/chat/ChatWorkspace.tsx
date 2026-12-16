@@ -430,14 +430,14 @@ function useQueuedMessages(snapshot: ConversationSnapshot, excludeTurnId?: strin
 		const next = snapshot.turns.flatMap((queuedTurn) => {
 			if (queuedTurn.state !== "queued" || queuedTurn.id === excludeTurnId) return [];
 			const message = messagesByTurn.get(queuedTurn.id);
-			return message ? [{ turnId: queuedTurn.id, message }] : [];
+			return message ? [{ turnId: queuedTurn.id, message, ...(queuedTurn.resetContext ? { resetContext: true } : {}) }] : [];
 		});
 		const current = previous.current;
 		if (
 			current.length === next.length &&
 			current.every(
 				(entry, index) =>
-					entry.turnId === next[index]?.turnId && sameContent(entry.message, next[index]?.message),
+					entry.turnId === next[index]?.turnId && entry.resetContext === next[index]?.resetContext && sameContent(entry.message, next[index]?.message),
 			)
 		) {
 			return current;
@@ -567,6 +567,7 @@ export interface ChatWorkspaceProps {
 	fileReferencesEnabled?: boolean;
 	fileReferenceDelivery?: import("../../../shared/chat-file-reference").FileReferenceDelivery;
 	messageByteLimit?: number;
+	freshSessionEnabled?: boolean;
 	onSend?: (
 		text: string,
 		attachments?: { mimeType: string; data: string }[],
@@ -577,6 +578,7 @@ export interface ChatWorkspaceProps {
 		displayText?: string,
 		/** The people and teams the message mentions. */
 		mentions?: ComposerMention[],
+		resetContext?: boolean,
 	) => void | Promise<unknown>;
 	/** People and teams in the composer's @ menu (a shared Cloud session). */
 	composerMentions?: ComposerMentionSource;
@@ -1016,6 +1018,7 @@ function ChatWorkspaceContent({
 	fileReferenceDelivery,
 	messageByteLimit,
 	onSend,
+	freshSessionEnabled = false,
 	onDecide,
 	onResolveInput,
 	onInterrupt,
@@ -1447,6 +1450,7 @@ function ChatWorkspaceContent({
 			.map((echo) => ({
 				turnId: echo.turnId ?? `local:${echo.clientMessageId}`,
 				pending: true,
+				...(echo.resetContext ? { resetContext: true } : {}),
 				message: {
 					kind: "message",
 					id: `local:${echo.clientMessageId}`,
@@ -1652,6 +1656,7 @@ function ChatWorkspaceContent({
 			fileReferences?: ChatFileReference[],
 			displayText?: string,
 			mentions?: ComposerMention[],
+			resetContext?: boolean,
 		) => {
 			if (capturedQueueEdit) {
 				if (!onEditQueuedTurn) {
@@ -1717,7 +1722,9 @@ function ChatWorkspaceContent({
 			let sent: unknown;
 			try {
 				// A refused send throws past the count.
-				sent = await onSend?.(carried ? carried.text : text, attachments, clientMessageId, excerpts, fileReferences, carried && displayText !== undefined ? prefix + displayText : displayText, mentions);
+				sent = resetContext
+					? await onSend?.(carried ? carried.text : text, attachments, clientMessageId, excerpts, fileReferences, carried && displayText !== undefined ? prefix + displayText : displayText, mentions, true)
+					: await onSend?.(carried ? carried.text : text, attachments, clientMessageId, excerpts, fileReferences, carried && displayText !== undefined ? prefix + displayText : displayText, mentions);
 			} catch (error) {
 				if (carried) settleCarried(clientMessageId, carried, "unknown");
 				throw error;
@@ -1739,7 +1746,8 @@ function ChatWorkspaceContent({
 			fileReferences?: ChatFileReference[],
 			displayText?: string,
 			mentions?: ComposerMention[],
-		) => sendWithRoute(queueEdit, text, attachments, clientMessageId, retainedContent, excerpts, fileReferences, displayText, mentions),
+			resetContext?: boolean,
+		) => sendWithRoute(queueEdit, text, attachments, clientMessageId, retainedContent, excerpts, fileReferences, displayText, mentions, resetContext),
 		[queueEdit, sendWithRoute],
 	);
 	const stableInterrupt = useStableCallback(onInterrupt);
@@ -2949,6 +2957,7 @@ function ChatWorkspaceContent({
 										approval={composerApproval}
 										elicitation={composerElicitation}
 										onSend={handleComposerSend}
+										freshSessionEnabled={freshSessionEnabled}
 										mentions={composerMentions}
 										references={composerReferences}
 						fileReferencesEnabled={fileReferencesEnabled && Boolean(snapshot.supportsFileReferences)}
@@ -8265,8 +8274,8 @@ const TimelineItem = memo(function TimelineItem({
 	if (isCompaction(item)) {
 		return <CompactionMarker activity={item} />;
 	}
-	if (item.detail?.event === "provider_switch") {
-		return item.detail.silent ? null : <ProviderSwitchMarker activity={item} />;
+	if (item.detail?.event === "provider_switch" || item.detail?.event === "context_reset") {
+		return item.detail.event === "provider_switch" && item.detail.silent ? null : <ProviderSwitchMarker activity={item} />;
 	}
 	if (item.activityKind === "system" && item.detail?.event === "orchestrator.v2") {
 		return <OrchestratorV2Marker activity={item} />;
@@ -8354,7 +8363,7 @@ function withSwitchMarkerKeys(items: ConversationItem[], echoes: readonly Conver
 			sent !== undefined && sent.targetHarness === marker.detail?.targetHarness && marker.sequence > sent.afterSequence,
 		)?.clientMessageId;
 	};
-	const isMarker = (item: ConversationItem) => item.kind === "activity" && item.detail?.event === "provider_switch" && !item.detail.silent;
+	const isMarker = (item: ConversationItem) => item.kind === "activity" && (item.detail?.event === "provider_switch" || item.detail?.event === "context_reset") && (item.detail.event === "context_reset" || !item.detail.silent);
 	// Only the marker nearest before a message was drawn with it (a failed switch, then another, leaves two).
 	const nearest = new Map<string, number>();
 	for (const item of items) {
@@ -8373,7 +8382,7 @@ function withLocalSwitchMarker(echo: ConversationLocalEcho, items: ConversationI
 	const switchArrived = sent && items.some(
 		(item) =>
 			item.kind === "activity" &&
-			item.detail?.event === "provider_switch" &&
+			(item.detail?.event === "provider_switch" || item.detail?.event === "context_reset") &&
 			!item.detail.silent &&
 			item.detail.targetHarness === sent.targetHarness &&
 			item.sequence > sent.afterSequence,
@@ -8987,7 +8996,7 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 		let lastSwitch = -Infinity;
 		let latestEnd = -Infinity;
 		for (const item of snapshot.items) {
-			if (item.kind === "activity" && item.detail?.event === "provider_switch") lastSwitch = Math.max(lastSwitch, item.sequence);
+			if (item.kind === "activity" && (item.detail?.event === "provider_switch" || item.detail?.event === "context_reset")) lastSwitch = Math.max(lastSwitch, item.sequence);
 			if (item.turnId === latest.id) latestEnd = Math.max(latestEnd, item.sequence);
 		}
 		return lastSwitch > latestEnd;
