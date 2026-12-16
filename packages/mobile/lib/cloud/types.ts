@@ -478,6 +478,7 @@ export type CloudSendMessageInput = {
 };
 
 export type CloudChatModel = {
+	unavailableReason?: string;
 	id: string;
 	displayName: string;
 	description?: string;
@@ -489,6 +490,7 @@ export type CloudChatModel = {
 };
 
 export type CloudChatModels = {
+	unavailableModels?: CloudChatModel[];
 	models: CloudChatModel[];
 	modes?: string[];
 	model?: string;

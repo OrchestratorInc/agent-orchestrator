@@ -43,6 +43,7 @@ export function withSessionEffort(models: CloudChatModel[], session: SessionEffo
 export function cloudTurnSettings(models: readonly CloudChatModel[], session: SessionEffort, settings: TurnPick): TurnPick {
 	const model = settings.model ?? cloudSessionModel(session);
 	const listed = listedModel(models, model);
+	if (listed?.unavailableReason && !settings.model) return settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {};
 	const levels = listed?.efforts?.filter((level) => level.toLowerCase() !== "default") ?? [];
 	const shown = settings.reasoningEffort
 		?? (!listed ? (model === cloudSessionModel(session) ? sessionEffort(session) : undefined)

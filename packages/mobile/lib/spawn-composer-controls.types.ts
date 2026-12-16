@@ -6,6 +6,7 @@ import type { EffortChoice } from "./modelEffort";
 import type { VoiceState } from "./voice/types";
 
 export type SpawnComposerOption = {
+	unavailableReason?: string;
 	id: string;
 	label: string;
 	/**
