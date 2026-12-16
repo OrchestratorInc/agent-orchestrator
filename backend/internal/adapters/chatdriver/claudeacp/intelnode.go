@@ -265,10 +265,14 @@ func repairNodeJIT(ctx context.Context, node string) (string, error) {
 // removeStaleJITStages deletes staging dirs left by a daemon that stopped
 // mid-repair. Each is a full Node copy (about 115 MB). Only one check runs per
 // daemon and the daemon holds the data dir lock, so no live repair owns them.
+// It lists root rather than globbing it, so a data dir path that contains
+// glob characters such as [ ] is never read as a pattern.
 func removeStaleJITStages(root string) {
-	stages, _ := filepath.Glob(filepath.Join(root, "*.tmp-*"))
-	for _, stage := range stages {
-		_ = os.RemoveAll(stage)
+	entries, _ := os.ReadDir(root)
+	for _, entry := range entries {
+		if strings.Contains(entry.Name(), ".tmp-") {
+			_ = os.RemoveAll(filepath.Join(root, entry.Name()))
+		}
 	}
 }
 

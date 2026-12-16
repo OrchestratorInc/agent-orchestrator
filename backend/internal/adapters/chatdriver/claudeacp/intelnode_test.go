@@ -433,3 +433,28 @@ func TestJITCapableNodeRemovesStaleStagingDirs(t *testing.T) {
 		t.Fatalf("staging dirs left after repair: %v", left)
 	}
 }
+
+func TestJITCapableNodeStagingCleanupReadsRootLiterally(t *testing.T) {
+	withIntelMac(t, fixingCodesign)
+	// As a glob pattern, "ao[1]" would match the sibling "ao1" instead.
+	base := t.TempDir()
+	root := filepath.Join(base, "ao[1]", "node-jit")
+	sibling := filepath.Join(base, "ao1", "node-jit", "0123456789abcdef.tmp-1")
+	stale := filepath.Join(root, "0123456789abcdef.tmp-2")
+	for _, dir := range []string{sibling, stale} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jitRepairRoot = func() (string, error) { return root, nil }
+	node := writeFakeNode(t, crashingNodeScript)
+	if _, err := jitCapableNode(context.Background(), node); err != nil {
+		t.Fatalf("jitCapableNode: %v", err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("staging dir under the configured root survived: %v", err)
+	}
+	if _, err := os.Stat(sibling); err != nil {
+		t.Fatalf("staging dir outside the configured root was removed: %v", err)
+	}
+}
