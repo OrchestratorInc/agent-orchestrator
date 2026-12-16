@@ -131,11 +131,7 @@ func readHermesTranscript(ctx context.Context, root string, paths ...string) (tr
 			t.shortened = true
 			continue
 		}
-		text := strings.TrimSpace(raw.String)
-		// Hermes stores plain text or serialized multimodal content blocks.
-		if strings.HasPrefix(text, "[") && json.Valid([]byte(text)) {
-			text = visibleText([]byte(text))
-		}
+		text := hermesVisibleText(strings.TrimSpace(raw.String))
 		if text == "" || strings.HasPrefix(text, "[Context from previous conversation]") {
 			continue
 		}
@@ -160,4 +156,23 @@ func readHermesTranscript(ctx context.Context, root string, paths ...string) (tr
 	}
 	t.title = importTitle(t.title)
 	return t, nil
+}
+
+// Hermes stores plain text or serialized multimodal content blocks.
+func hermesVisibleText(text string) string {
+	if !strings.HasPrefix(text, "[") {
+		return text
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal([]byte(text), &blocks) != nil || len(blocks) == 0 {
+		return text
+	}
+	for _, b := range blocks {
+		if strings.TrimSpace(b.Type) == "" {
+			return text
+		}
+	}
+	return visibleText([]byte(text))
 }

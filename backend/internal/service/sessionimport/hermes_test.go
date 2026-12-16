@@ -157,3 +157,15 @@ func TestHermesCompressionLineageIsOneNativeConversation(t *testing.T) {
 		t.Fatalf("unrelated gateway history blocked fresh import validation: %v", err)
 	}
 }
+
+func TestHermesVisibleTextPreservesPlainJSONArrays(t *testing.T) {
+	if got := hermesVisibleText(`[1,2]`); got != `[1,2]` {
+		t.Fatalf("plain array = %q", got)
+	}
+	if got := hermesVisibleText(`[{"id":1}]`); got != `[{"id":1}]` {
+		t.Fatalf("non-block object array = %q", got)
+	}
+	if got := hermesVisibleText(`[{"type":"text","text":"Describe this"},{"type":"image_url"}]`); got != "Describe this" {
+		t.Fatalf("multimodal blocks = %q", got)
+	}
+}
