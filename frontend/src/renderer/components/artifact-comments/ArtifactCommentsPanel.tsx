@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronRight, MoreHorizontal, Plus, RotateCcw, Send, X } from "@/components/app-icons";
+import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronRight, MoreHorizontal, Plus, RotateCcw, Send, UserRound, X } from "@/components/app-icons";
+import { useCloudSession } from "../../lib/cloud-session";
 import { formatTimeTerse } from "../../lib/format-time";
 import { cn } from "../../lib/utils";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -26,6 +27,19 @@ import { isPendingId, type ArtifactCommentsState } from "./useArtifactComments";
 import { Pressable } from "../ui/pressable";
 
 export type Viewer = { userId: string; isOwner: boolean };
+
+/** What a thread view does with its comments: the published link's, or an unpublished file's own. */
+export type ArtifactThreadActions = Pick<ArtifactCommentsState, "reply" | "setStatus" | "edit" | "remove" | "markSent"> & {
+	/** Deleting a thread's first comment deletes the thread, its replies with it. */
+	removesThread?: boolean;
+};
+
+/** Unset where there is no session chat to add to. */
+export type ArtifactCommentChat = {
+	addToChat: (threadId: string, commentId: string) => void;
+};
+
+export const ArtifactCommentChatContext = createContext<ArtifactCommentChat | null>(null);
 
 function initials(name: string): string {
 	const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -60,14 +74,27 @@ export function useAuthorName() {
 		comment.author?.id === viewer.userId && !comment.author.name.trim() ? t("artifactComments.you") : label(comment.author);
 }
 
-export function Avatar({ author, name }: { author: ArtifactCommentAuthor | null; name: string }) {
+export function Avatar({ author, name, self = false }: { author: ArtifactCommentAuthor | null; name: string; self?: boolean }) {
+	const { session } = useCloudSession();
+	const [broken, setBroken] = useState(false);
+	// Your own comments carry your account's picture, or your initials; signed out, a person.
+	const account = self ? session?.user : undefined;
+	const photo = account?.avatarUrl && !broken ? account.avatarUrl : undefined;
+	// An unpublished file's comments carry no name: with no account either, a person.
+	const own = self ? account?.displayName.trim() || author?.name.trim() || "" : name;
+	const letters = own ? initials(own) : null;
 	return (
 		<span
 			aria-hidden="true"
-			className={cn("inline-flex size-[18px] shrink-0 items-center justify-center rounded-full text-caption font-semibold text-white", artifactCommentAvatarColor(author?.id ?? name))}
+			className={cn(
+				"inline-flex size-5 shrink-0 items-center justify-center overflow-hidden rounded-full text-glyph leading-none font-semibold text-white",
+				letters === null ? "bg-interactive-active text-muted-foreground" : artifactCommentAvatarColor(account?.id ?? author?.id ?? name),
+			)}
 			data-testid="artifact-comment-avatar"
 		>
-			{initials(name)}
+			{photo ? (
+				<img alt="" className="size-full object-cover" onError={() => setBroken(true)} referrerPolicy="no-referrer" src={photo} />
+			) : letters ?? <UserRound className="size-icon-xs" />}
 		</span>
 	);
 }
@@ -78,7 +105,7 @@ function AuthorRow({ children, comment, viewer }: { children?: ReactNode; commen
 	const name = authorName(comment, viewer);
 	return (
 		<div className="flex min-h-5 items-center gap-1.5 text-xs">
-			<Avatar author={comment.author} name={name} />
+			<Avatar author={comment.author} name={name} self={comment.author?.id === viewer.userId} />
 			<span className="min-w-0 truncate font-semibold text-foreground">{name}</span>
 			<span className="shrink-0 text-muted-foreground tabular-nums">· {formatTimeTerse(comment.createdAt)}</span>
 			<span className="flex-1" />
@@ -225,11 +252,13 @@ function ThreadAction({ children, label, onClick }: { children: ReactNode; label
 }
 
 /** One comment: its author row (with the ⋯ menu and anything the thread adds), text, and "edited". */
-function CommentItem({ aside, comment, comments, readOnly = false, reply, viewer }: {
+function CommentItem({ aside, comment, comments, readOnly = false, replies = 0, reply, viewer }: {
 	aside?: ReactNode;
 	comment: ArtifactComment;
-	comments: ArtifactCommentsState;
+	comments: ArtifactThreadActions;
 	readOnly?: boolean;
+	/** The replies deleting this comment deletes too. */
+	replies?: number;
 	reply: boolean;
 	viewer: Viewer;
 }) {
@@ -244,6 +273,8 @@ function CommentItem({ aside, comment, comments, readOnly = false, reply, viewer
 	const canEdit = own && !comment.deleted && !pending && !readOnly;
 	// The ⋯ menu: Edit and Delete on your own comments; the owner may delete any.
 	const canDelete = (own || viewer.isOwner) && !comment.deleted && !pending && !readOnly;
+	const chat = useContext(ArtifactCommentChatContext);
+	const canAddToChat = Boolean(chat) && !comment.deleted && !pending && !readOnly;
 	const run = async (action: () => Promise<unknown>, done: () => void) => {
 		setBusy(true);
 		setError(null);
@@ -267,14 +298,21 @@ function CommentItem({ aside, comment, comments, readOnly = false, reply, viewer
 		<div className={cn("flex flex-col gap-1", reply && "ml-2.5 border-l-2 border-border pl-2.5", pending && "opacity-70")} data-comment-id={comment.id}>
 			<AuthorRow comment={comment} viewer={viewer}>
 				{aside}
-				{canEdit || canDelete ? (
+				{canEdit || canDelete || canAddToChat ? (
 					<DropdownMenu>
 						<DropdownMenuTrigger asChild>
 							<Button aria-label={t("artifactComments.commentActions")} className="-my-1" size="icon-xs" type="button" variant="quiet">
 								<MoreHorizontal aria-hidden="true" className="size-icon-sm" />
 							</Button>
 						</DropdownMenuTrigger>
-						<DropdownMenuContent align="end">
+						{/* Above an unpublished file's thread card, which sits one layer over the overlay layer menus use. */}
+						<DropdownMenuContent align="end" className="z-[calc(var(--z-overlay)+2)]!">
+							{canAddToChat ? (
+								<DropdownMenuItem onSelect={() => chat!.addToChat(comment.threadId, comment.id)}>
+									<Send aria-hidden="true" />
+									{t("sideChat.addToChat")}
+								</DropdownMenuItem>
+							) : null}
 							{canEdit ? <DropdownMenuItem onSelect={() => { setDraft(comment.body); setEditing(true); }}>{t("artifactComments.edit")}</DropdownMenuItem> : null}
 							{canDelete ? <DropdownMenuItem onSelect={() => setConfirmDelete(true)} variant="destructive">{t("artifactComments.delete")}</DropdownMenuItem> : null}
 						</DropdownMenuContent>
@@ -304,13 +342,13 @@ function CommentItem({ aside, comment, comments, readOnly = false, reply, viewer
 			<ConfirmDialog
 				busy={busy}
 				confirmLabel={t("artifactComments.delete")}
-				description={t("artifactComments.deleteDescription")}
+				description={replies > 0 ? t("artifactComments.deleteThreadDescription", { count: replies }) : t("artifactComments.deleteDescription")}
 				destructive
 				error={confirmDelete ? error : null}
 				onConfirm={() => void run(() => comments.remove(comment.id), () => setConfirmDelete(false))}
 				onOpenChange={(open) => { setConfirmDelete(open); if (!open) setError(null); }}
 				open={confirmDelete}
-				title={t("artifactComments.deleteTitle")}
+				title={replies > 0 ? t("artifactComments.deleteThreadTitle") : t("artifactComments.deleteTitle")}
 			/>
 		</div>
 	);
@@ -362,7 +400,7 @@ function ThreadLine({ onExpand, thread, viewer }: { onExpand: () => void; thread
 			<span className="flex shrink-0 items-center opacity-80 group-hover:opacity-100" data-testid="artifact-comments-people">
 				{shown.map((comment, index) => (
 					<span className={cn("relative rounded-full ring-[1.5px] ring-background", index > 0 && "-ml-1.5")} key={comment.id} style={{ zIndex: ROW_PEOPLE - index }}>
-						<Avatar author={comment.author} name={names[index]!} />
+						<Avatar author={comment.author} name={names[index]!} self={comment.author?.id === viewer.userId} />
 					</span>
 				))}
 				{more > 0 ? <span aria-hidden="true" className="ml-0.5 text-caption tabular-nums">+{more}</span> : null}
@@ -379,8 +417,8 @@ function ThreadLine({ onExpand, thread, viewer }: { onExpand: () => void; thread
 	);
 }
 
-function ThreadView({ comments, readOnly = false, sendTarget, thread, viewer, version }: {
-	comments: ArtifactCommentsState;
+export function ThreadView({ comments, readOnly = false, sendTarget, thread, viewer, version }: {
+	comments: ArtifactThreadActions;
 	/** Only its comments: no reply, resolve, send or ⋯ menu. */
 	readOnly?: boolean;
 	sendTarget?: ArtifactCommentsSendTarget;
@@ -434,7 +472,7 @@ function ThreadView({ comments, readOnly = false, sendTarget, thread, viewer, ve
 	return (
 		<div className="flex flex-col gap-2" data-thread-id={thread.id}>
 			{visibleComments(thread).map((comment, index) => (
-				<CommentItem aside={index === 0 ? aside : undefined} comment={comment} comments={comments} key={comment.id} readOnly={readOnly} reply={index > 0} viewer={viewer} />
+				<CommentItem aside={index === 0 ? aside : undefined} comment={comment} comments={comments} key={comment.id} readOnly={readOnly} replies={index === 0 && comments.removesThread ? repliesOf(thread) : 0} reply={index > 0} viewer={viewer} />
 			))}
 			{actions && !resolved ? <ReplyBox onSubmit={(body, clientId) => comments.reply(thread.id, body, clientId)} /> : null}
 			{statusError ? <p className="text-caption text-destructive" role="alert">{t("artifactComments.actionFailed")}</p> : null}

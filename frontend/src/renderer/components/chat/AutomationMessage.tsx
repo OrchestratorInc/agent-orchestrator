@@ -45,9 +45,9 @@ import { createContext, useContext, useEffect, useId, useRef, useState, type Mou
 import { Trans, useTranslation } from "react-i18next";
 import { agentLabel } from "../../lib/agent-options";
 import { fileMediaKind } from "../../lib/file-media";
-import { parseArtifactCommentBatch, type ArtifactCommentBatch } from "../../../shared/artifact-comment-batch";
+import { parseArtifactCommentBatch, parseArtifactCommentMessage, type ArtifactCommentBatch } from "../../../shared/artifact-comment-batch";
 import { parseBrowserAnnotationMessage, type ParsedBrowserAnnotationMessage } from "../../../shared/browser-annotations";
-import { useCommentPlaceLabel } from "../artifact-comments/LocalArtifactComments";
+import { useCommentPlaceLabel } from "../artifact-comments/comment-place-label";
 import type { MessageKey } from "../../i18n/messages";
 import { GITHUB_HTML_REHYPE_NO_IMAGES } from "../../lib/github-html";
 import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
@@ -100,7 +100,7 @@ export type ReviewDoneAutomation = {
 export type Automation =
 	| { kind: "fileFeedback"; comments: FileFeedback[] }
 	// The user's comments on one artifact, sent together (or one, with Send now).
-	| { kind: "artifactComments"; batch: ArtifactCommentBatch }
+	| { kind: "artifactComments"; batch: ArtifactCommentBatch; more?: ArtifactCommentBatch[] }
 	| { kind: "diffSelection"; path: string; start?: number; end?: number; instruction: string }
 	| { kind: "gitAction"; action: SessionGitActionKind; base?: string; prNumber?: number; files?: string[]; branch?: string; remote?: string }
 	| { kind: "browserFeedback"; annotations: ParsedBrowserAnnotationMessage }
@@ -272,6 +272,9 @@ const COMMIT_PUSH_REGEX = new RegExp(`^Commit all uncommitted changes with a cle
 const PUSH_REGEX = new RegExp(`^Push ${PUSH_TARGET_PATTERN}\\.${UNTRUSTED_SUFFIX}$`);
 
 function readUserAction(text: string): Automation | null {
+	// Comments on several files read as one block per file; a message about one file as its batch.
+	const carried = parseArtifactCommentMessage(text);
+	if (carried && !carried.message && carried.batches.length > 1) return { kind: "artifactComments", batch: carried.batch, more: carried.batches.slice(1) };
 	const batch = parseArtifactCommentBatch(text);
 	if (batch) return { kind: "artifactComments", batch };
 	if (text.startsWith("The user left inline feedback while reviewing a file in AO and asked for a change.\n")) {
@@ -574,7 +577,14 @@ export function AutomationMessage({ message, queued, fallback, burst }: { messag
 	if (automation.kind === "reviewDone") return <ReviewDoneEvent automation={automation} createdAt={message.createdAt} queued={queued} />;
 	if (developerMode && (automation.kind === "reviewComments" || automation.kind === "ciFailing")) return <PullRequestFeedbackLine messages={burst ?? [message]} queued={queued} />;
 	if ("pr" in automation) return <PullRequestEvent automation={automation} createdAt={(merged && burst?.at(-1)?.createdAt) || message.createdAt} />;
-	if (automation.kind === "artifactComments") return <ArtifactCommentsLine batch={automation.batch} createdAt={message.createdAt} queued={queued} />;
+	if (automation.kind === "artifactComments") {
+		if (!automation.more?.length) return <ArtifactCommentsLine batch={automation.batch} createdAt={message.createdAt} queued={queued} />;
+		return (
+			<div className="flex min-w-0 flex-col">
+				{[automation.batch, ...automation.more].map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={message.createdAt} key={`${index}:${batch.path}`} queued={queued} />)}
+			</div>
+		);
+	}
 	return (
 		<YourAction queued={queued} createdAt={message.createdAt}>
 			<UserActionBody action={automation} />

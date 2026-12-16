@@ -25,6 +25,7 @@ import { agentModelsQueryKey } from "../../hooks/useAgentModelsQuery";
 import { groupScriptRuns } from "../../lib/cloud-script-runs";
 import type { ConversationMessage } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
+import { formatArtifactBatchesWithMessage } from "../../../shared/artifact-comment-batch";
 
 function render(ui: ReactElement) {
 	const result = rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
@@ -944,6 +945,18 @@ describe("HumanMessage", () => {
 
 		rerender(<HumanMessage message={human()} sessionId="s1" queued />);
 		expect(container.querySelector(".cursor-chat-human-message")).toHaveAttribute("data-queued");
+	});
+
+	it("draws the notes a message carried on two files as one line per file, above what was typed", () => {
+		const formatted = formatArtifactBatchesWithMessage([
+			{ path: "docs/rca-template.html", name: "rca-template.html", comments: [{ place: { kind: "selection", quote: "What happened" }, feedback: "Rename to Impact." }] },
+			{ path: "notes.md", name: "notes.md", comments: [{ place: { kind: "line", line: 4 }, feedback: "Add the recovery time." }] },
+		], "Fix both, please", 100_000);
+		render(<HumanMessage message={human({ text: formatted!.message })} sessionId="s1" />);
+		const lines = screen.getAllByTestId("artifact-comments-line");
+		expect(lines.map((line) => line.textContent)).toEqual([expect.stringContaining("1 comment on rca-template.html"), expect.stringContaining("1 comment on notes.md")]);
+		expect(screen.getByText("Fix both, please")).toBeInTheDocument();
+		expect(screen.queryByText(/The user left/)).toBeNull();
 	});
 
 	describe("attachments", () => {

@@ -7,6 +7,7 @@ import type { CloudShareFile, CloudShareGrant, CloudShareGrants, CloudShareInspe
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
+import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { ShareArtifactButton, ShareArtifactMenuPopover, publishTitle, resetShareCachesForTests, useArtifactShareFile, useReconciledShareLinks } from "./ShareArtifactPopover";
 import { TooltipProvider } from "./ui/tooltip";
 
@@ -18,7 +19,10 @@ const mocks = vi.hoisted(() => ({
 	capture: vi.fn(async () => true),
 	noteSignIn: vi.fn(),
 	clearSignIn: vi.fn(),
+	carry: vi.fn(async () => ({ carried: 1, failed: 0 })),
 }));
+
+vi.mock("./artifact-comments/carry-local-threads", () => ({ carryLocalThreads: mocks.carry }));
 
 vi.mock("../lib/telemetry", async (importOriginal) => ({
 	...await importOriginal<typeof import("../lib/telemetry")>(),
@@ -98,6 +102,27 @@ beforeEach(() => {
 });
 
 describe("ShareArtifactButton on a cloud session's file", () => {
+	it("publishes at once, then offers to move the file's open threads to the link", async () => {
+		const key = artifactCommentsKey(cloudFile.sessionId, cloudFile.path);
+		useArtifactCommentsStore.getState().addThread(key, { sessionId: cloudFile.sessionId, path: cloudFile.path, name: "report.html" }, { place: { kind: "file" }, body: "Tighten it" });
+		try {
+			const { inspectSpy, listSpy, publishSpy } = stub(inspection, links);
+			publishSpy.mockImplementation(async () => {
+				inspectSpy.mockResolvedValue({ ...inspection, shareId: SHARE_ID, publishedFingerprint: "fp-1" });
+				listSpy.mockResolvedValue({ ...links, used: 2, shares: [share] });
+				return { status: "published", replaced: false, share };
+			});
+			const popover = await openPopover(cloudFile);
+			expect(await within(popover).findByText("Published")).toBeTruthy();
+			const row = within(popover).getByTestId("share-move-threads");
+			expect(row).toHaveTextContent("1 open thread is still only on this computer");
+			await userEvent.click(within(row).getByRole("button", { name: "Move to page" }));
+			expect(mocks.carry).toHaveBeenCalledExactlyOnceWith(expect.anything(), "abc", key, "(comment on this point)");
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: [] });
+		}
+	});
+
 	it("publishes privately on the toolbar click, with no second click, and opens on the live link", async () => {
 		const { inspectSpy, listSpy, publishSpy } = stub(inspection, links, { status: "published", replaced: false, share });
 		publishSpy.mockImplementation(async () => {
