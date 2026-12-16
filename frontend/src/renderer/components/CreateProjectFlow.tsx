@@ -27,6 +27,7 @@ import { createPortal } from "react-dom";
 import type { components } from "../../api/schema";
 import type { ImportFolderScan } from "../../preload";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { SearchablePicker } from "./SearchablePicker";
 import { CloudAdditionalReposEditor } from "./CloudAdditionalReposEditor";
@@ -76,7 +77,7 @@ import { cn } from "../lib/utils";
 import type { ProjectKind } from "../types/workspace";
 import { CreateProjectAgentSheet, type CreateProjectSetup } from "./CreateProjectAgentSheet";
 import { RemoteDirectoryPicker } from "./RemoteDirectoryPicker";
-import { FirstRunGitHubStep, type GitHubState, GitHubSetupPanel, WithGitHubState } from "./FirstRunSteps";
+import { FirstRunGitHubStep, GitHubSetupPanel, WithGitHubState } from "./FirstRunSteps";
 import { GitHubIcon } from "./GitHubIcon";
 import CloneRepositoryDialog, { type CloneRepositoryDetails, type CloneRepositorySelection } from "./CloneRepositoryDialog";
 import { PathRow } from "./PathRow";
@@ -128,9 +129,6 @@ type GitHubRepositoryAvailability = { state: "idle" | "checking" | "available" |
 
 type CreateProjectFlowMode = ProjectKind | "choose";
 type ProjectSource = "clone" | "local" | "workspace";
-type GitHubCheck = { path: string; status: "ask" | "done" };
-
-let githubAskSkipped = false;
 
 
 /** Where the new project should live: on this machine or in AO Cloud. */
@@ -232,7 +230,6 @@ export function CreateProjectFlow({
 	const [remoteBrowse, setRemoteBrowse] = useState<RemoteBrowseRequest | null>(null);
 	const folderPickerOpen = activeView === "folder";
 	const [childTransitioning, setChildTransitioning] = useState(false);
-	const [githubCheck, setGitHubCheck] = useState<GitHubCheck | null>(null);
 	const [selectedKind, setSelectedKind] = useState<ProjectKind>(mode === "workspace" ? "workspace" : "single_repo");
 	const [selectedPath, setSelectedPath] = useState<string | null>(null);
 	const [validationScan, setValidationScan] = useState<ImportFolderScan | null>(null);
@@ -647,30 +644,16 @@ export function CreateProjectFlow({
 		}
 	};
 
-	const githubWaiting = selectedPath !== null && !hostId && !githubAskSkipped && !(githubCheck?.path === selectedPath && githubCheck.status === "done");
-	const cloneRemoteUrl = cloneSelection?.remoteUrl;
-	useEffect(() => {
-		if (selectedPath === null || hostId || githubAskSkipped || githubCheck?.path === selectedPath) return;
-		const path = selectedPath;
-		let cancelled = false;
-		void projectRemote(path, cloneRemoteUrl).then((remote) => {
-			if (!cancelled) setGitHubCheck({ path, status: isGitHubRemote(remote) ? "ask" : "done" });
-		});
-		return () => {
-			cancelled = true;
-		};
-	}, [selectedPath, hostId, cloneRemoteUrl]);
-
 	useEffect(() => {
 		if (selectedPath === null) {
 			autoCreatedPath.current = null;
 			return;
 		}
-		if (sheetNeeded || settingsLoading || isCreating || isInitializing || githubWaiting) return;
+		if (sheetNeeded || settingsLoading || isCreating || isInitializing) return;
 		if (autoCreatedPath.current === selectedPath) return;
 		autoCreatedPath.current = selectedPath;
 		void createProject({});
-	}, [selectedPath, sheetNeeded, settingsLoading, isCreating, isInitializing, githubWaiting]);
+	}, [selectedPath, sheetNeeded, settingsLoading, isCreating, isInitializing]);
 
 	const prepareClone = async (next: CloneRepositorySelection) => {
 		if (hostId && !connected) {
@@ -869,15 +852,6 @@ export function CreateProjectFlow({
 					error,
 					label,
 				})}
-			{githubCheck?.status === "ask" && githubCheck.path === selectedPath ? (
-				<GitHubAskDialog
-					onContinue={(skipped) => {
-						if (skipped) githubAskSkipped = true;
-						setGitHubCheck({ path: githubCheck.path, status: "done" });
-					}}
-					onClose={() => setGitHubCheck({ path: githubCheck.path, status: "done" })}
-				/>
-			) : null}
 			{!isCreating && !isInitializing ? <CreateProjectFlowBackdrop open={!settingsOpen && (modePickerOpen || cloneDialogOpen || folderDialogOpen || selectedPath !== null || childTransitioning || projectImportOpen || remoteBrowse !== null)} /> : null}
 			{hasModePicker && embedded && !modePickerOpen && !cloneDialogOpen && selectedPath === null && (
 				<div className="flex w-full flex-col items-center gap-3">
@@ -2051,6 +2025,7 @@ function ImportSourcePicker({
 							? tile("standalone", <MessageSquarePlus className="size-icon-display" aria-hidden="true" />, t("home.newStandaloneAgent"), t("createProject.standaloneDesc"), createStandaloneAgent)
 							: null}
 					</div>
+					{hostId ? null : <GitHubCliNotch disabled={disabled} />}
 				</motion.div>
 			)}
 			</AnimatePresence>
@@ -2781,43 +2756,26 @@ function displayImportPath(value: string) {
 	return value.replace(/^\/Users\/[^/]+/, "~");
 }
 
-async function projectRemote(path: string, cloneRemoteUrl?: string): Promise<string> {
-	if (cloneRemoteUrl) return cloneRemoteUrl;
-	try {
-		const scan = await aoBridge.app.scanImportFolder({ path, mode: "project" });
-		return scan.repos[0]?.remote ?? "";
-	} catch {
-		return "";
-	}
+/** A strip under the New project tiles while the GitHub CLI is missing or signed out; opens its setup on request. */
+function GitHubCliNotch({ disabled }: { disabled: boolean }) {
+	return <WithGitHubState>{(gh) => (gh.known && gh.needsSetup ? <GitHubCliNotchRow disabled={disabled} /> : null)}</WithGitHubState>;
 }
 
-function isGitHubRemote(remote: string): boolean {
-	const webUrl = repositoryWebUrl(remote);
-	try {
-		return webUrl !== null && new URL(webUrl).hostname === "github.com";
-	} catch {
-		return false;
-	}
-}
-
-/** Asks for the GitHub CLI when a GitHub project is added and it is missing or signed out; continues straight on otherwise. */
-function GitHubAskDialog({ onContinue, onClose }: { onContinue: (skipped: boolean) => void; onClose: () => void }) {
-	return <WithGitHubState>{(gh) => <GitHubAskContent gh={gh} onContinue={onContinue} onClose={onClose} />}</WithGitHubState>;
-}
-
-function GitHubAskContent({ gh, onContinue, onClose }: { gh: GitHubState; onContinue: (skipped: boolean) => void; onClose: () => void }) {
-	const ask = gh.known && gh.needsSetup;
-	const continueRef = useRef(onContinue);
-	continueRef.current = onContinue;
-	const settled = gh.known && !gh.needsSetup;
-	useEffect(() => {
-		if (settled) continueRef.current(false);
-	}, [settled]);
+function GitHubCliNotchRow({ disabled }: { disabled: boolean }) {
+	const { t } = useTranslation();
+	const { requirements } = useSystemRequirementsGate();
+	const cliMissing = requirements.find((requirement) => requirement.id === "gh")?.satisfied === false;
+	const [open, setOpen] = useState(false);
 	return (
-		<Dialog open={ask} onOpenChange={(open) => !open && onClose()}>
-			<DialogContent showCloseButton={false} className="gap-0 overflow-hidden p-0" data-testid="add-project-github-ask">
-				<FirstRunGitHubStep onDone={() => onContinue(false)} onSkip={() => onContinue(true)} onBack={onClose} onClose={onClose} />
-			</DialogContent>
-		</Dialog>
+		<div className="mx-4 mb-4 flex items-center gap-3 rounded-lg border border-border py-2 pl-3 pr-2" data-testid="github-cli-notch">
+			<GitHubIcon className="size-icon-sm shrink-0 text-muted-foreground" />
+			<span className="min-w-0 flex-1 text-label text-muted-foreground">{t("createProject.githubNotch")}</span>
+			<Button type="button" variant="secondary" size="sm" disabled={disabled} onClick={() => setOpen(true)}>{t(cliMissing ? "firstRun.install" : "firstRun.signIn")}</Button>
+			<Dialog open={open} onOpenChange={setOpen}>
+				<DialogContent showCloseButton={false} className="gap-0 overflow-hidden p-0" data-testid="github-cli-setup">
+					{open ? <FirstRunGitHubStep onDone={() => setOpen(false)} onBack={() => setOpen(false)} onClose={() => setOpen(false)} /> : null}
+				</DialogContent>
+			</Dialog>
+		</div>
 	);
 }

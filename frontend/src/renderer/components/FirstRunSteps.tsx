@@ -227,7 +227,7 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 }
 
 /** First-run step: GitHub setup for a clone. The user can continue without it, since public repos clone over plain git. */
-export function FirstRunGitHubStep({ onDone, onSkip = onDone, onBack, onClose }: { onDone: () => void; onSkip?: () => void; onBack: () => void; onClose: () => void }) {
+export function FirstRunGitHubStep({ onDone, onBack, onClose }: { onDone: () => void; onBack: () => void; onClose: () => void }) {
 	const { t } = useTranslation();
 	const { requirements } = useSystemRequirementsGate();
 	const cliMissing = requirements.find((requirement) => requirement.id === "gh")?.satisfied === false;
@@ -240,7 +240,7 @@ export function FirstRunGitHubStep({ onDone, onSkip = onDone, onBack, onClose }:
 				description={t(cliMissing ? "firstRun.ghBody" : "firstRun.ghLoginBody")}
 			/>
 			<div className="px-4 pb-4 pt-4">
-				<GitHubSetupPanel onReady={onDone} onSkip={onSkip} />
+				<GitHubSetupPanel onReady={onDone} onSkip={onDone} />
 			</div>
 		</div>
 	);

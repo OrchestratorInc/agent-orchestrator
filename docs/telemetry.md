@@ -1901,11 +1901,10 @@ so `step_index` is an order, not a dense funnel:
 - `dependencies` shows only when git, tmux or a coding agent is missing, and
   before `started`. It counts only while onboarding has not been seen yet; the
   same dialog after onboarding (a tool removed months later) sends nothing.
-- `github_auth` shows when a project on GitHub is added (a local folder whose
-  remote is on github.com, or a clone from it) while the GitHub CLI needs
-  installing or signing in. Your tools no longer
-  asks for it. Only an Add Project opened during onboarding reports it; later
-  ones send nothing.
+- `github_auth` shows when the GitHub CLI setup is opened from the strip in
+  New project, which appears only while the CLI is missing or signed out.
+  Your tools no longer asks for it. Only setup opened during onboarding
+  reports it; later ones send nothing.
 - `import_chats` is not reachable today.
 
 Every step is identified by `step` and its position in the flow,
@@ -1917,7 +1916,7 @@ Every step is identified by `step` and its position in the flow,
 | 1 | `welcome` | The welcome page (not sent since it was removed; older runs only) |
 | 2 | `sign_in` | The optional AO Cloud account page |
 | 3 | `tools` | Your tools: coding agents and the default agent |
-| 4 | `github_auth` | Installing or signing in the GitHub CLI, asked when a GitHub project is added |
+| 4 | `github_auth` | Installing or signing in the GitHub CLI, from the strip in New project |
 | 5 | `import_chats` | Importing earlier chats. Not shown since the first-run prompt on Home was removed; recorded if it returns |
 | 6 | `tour_project` | A project is added (Add Project opens as onboarding closes), or an existing one opened, local or on a remote host. Skipped as `dismissed` when the Add Project that onboarding opened is closed with no project (the step can still complete later) |
 | 7 | `tour_orchestrator` | Any chat is showing, not only the orchestrator's; adding a project lands on its orchestrator's, so this usually completes at once |

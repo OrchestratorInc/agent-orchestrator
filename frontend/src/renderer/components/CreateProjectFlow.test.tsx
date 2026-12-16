@@ -483,43 +483,35 @@ beforeEach(() => {
 	useUiStore.setState({ globalToast: null, globalToasts: [], projectCreationPending: false, autoStartOrchestratorProjectIds: new Set() });
 });
 
-describe("GitHub CLI when adding a project", () => {
-	const addFolder = async (nonce: number, rerender: (ui: ReactNode) => void, flow: (nonce: number | null) => ReactNode) => {
-		rerender(flow(nonce));
-		await waitFor(() => expect(bridgeMocks.chooseDirectory).toHaveBeenCalledTimes(nonce));
-	};
-	const setup = (onCreateProject: (input: CreateProjectInput) => Promise<undefined>) => {
-		githubMocks.signedIn = false;
-		settingsMocks.trackerIntakeEnabled = false;
-		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/proj");
-		apiMocks.POST.mockImplementation(async () => ({ data: projectValidation("/repo/proj") }));
+describe("GitHub CLI strip in New project", () => {
+	const openPicker = async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
-		const flow = (nonce: number | null) => <QueryClientProvider client={client}><CreateProjectFlow {...noop} onCreateProject={onCreateProject} mode="choose" sourceSignal={nonce === null ? null : { source: "local", nonce }} /></QueryClientProvider>;
-		return { flow, ...render(flow(null)) };
+		render(
+			<QueryClientProvider client={client}>
+				<CreateProjectFlow mode="choose" {...noop}>
+					{({ choosePath }) => <button onClick={choosePath}>New project</button>}
+				</CreateProjectFlow>
+			</QueryClientProvider>,
+		);
+		await userEvent.setup().click(screen.getByRole("button", { name: "New project" }));
+		await screen.findByRole("button", { name: "Open a local folder" });
 	};
 
-	it("does not ask for a project that is not on GitHub", async () => {
-		bridgeMocks.scanImportFolder.mockImplementation(async ({ path }: { path: string }) => ({ ...okScan(path), repos: [{ ...okScan(path).repos[0], remote: "git@gitlab.com:example/proj.git" }] }));
-		const onCreateProject = vi.fn(async () => undefined);
-		const { flow, rerender } = setup(onCreateProject);
-		await addFolder(1, rerender, flow);
-		await waitFor(() => expect(onCreateProject).toHaveBeenCalledOnce());
-		expect(screen.queryByTestId("add-project-github-ask")).not.toBeInTheDocument();
+	it("is hidden while the GitHub CLI is signed in", async () => {
+		await openPicker();
+		expect(screen.queryByTestId("github-cli-notch")).not.toBeInTheDocument();
 	});
 
-	it("asks once a GitHub project is picked, and skipping is remembered", async () => {
-		const onCreateProject = vi.fn(async () => undefined);
-		const { flow, rerender } = setup(onCreateProject);
-		await addFolder(1, rerender, flow);
-		expect(await screen.findByTestId("add-project-github-ask")).toHaveTextContent("Sign in to GitHub");
-		expect(onCreateProject).not.toHaveBeenCalled();
-		fireEvent.click(screen.getByRole("button", { name: "Continue without it" }));
-		await waitFor(() => expect(onCreateProject).toHaveBeenCalledOnce());
-		await addFolder(2, rerender, flow);
-		await waitFor(() => expect(onCreateProject).toHaveBeenCalledTimes(2));
-		expect(screen.queryByTestId("add-project-github-ask")).not.toBeInTheDocument();
+	it("offers sign-in while it is signed out, without blocking the sources", async () => {
+		githubMocks.signedIn = false;
+		await openPicker();
+		const notch = await screen.findByTestId("github-cli-notch");
+		expect(screen.getByRole("button", { name: "Open a local folder" })).toBeEnabled();
+		fireEvent.click(within(notch).getByRole("button", { name: "Sign in" }));
+		expect(await screen.findByTestId("github-cli-setup")).toHaveTextContent("Sign in to GitHub");
 	});
 });
+
 
 
 describe("first run project actions", () => {
