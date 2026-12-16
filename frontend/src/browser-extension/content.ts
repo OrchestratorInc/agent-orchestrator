@@ -13,7 +13,6 @@ import {
 	geometry,
 	highlight,
 	hoverSynthetic,
-	pageText,
 	pressSynthetic,
 	scrollPage,
 	selectOption,
@@ -24,6 +23,7 @@ import {
 	type WaitKind,
 } from "./dom-actions";
 import { describeApprovalTarget } from "../shared/browser-approval-describe";
+import { pageText } from "../shared/browser-page-text";
 import { BridgeError, isRecord } from "./protocol";
 import { buildSnapshot, RefRegistry } from "./snapshot";
 
