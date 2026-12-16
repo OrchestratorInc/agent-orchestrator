@@ -45,7 +45,7 @@ ao spawn --name fx-task --agent fx --mode tui
 
 Install Freehand with `uv tool install freehand-ai` (or `pip install freehand-ai`) on macOS or Linux, then sign in with `freehand login`.
 Freehand reads hooks only from `~/.freehand/config.json` (or `$FREEHAND_HOME/config.json`), so Orchestrator adds its `ao hooks freehand` entries there and marks each session's workspace as trusted; your own hooks and settings are kept.
-Freehand has no system-prompt flag, so Orchestrator sends its standing instructions with the first message. Freehand has no sandbox or approval prompt: every permission mode runs without approvals.
+Freehand has no system-prompt flag, so Orchestrator sends its standing instructions with the first message. Freehand has no sandbox or approval prompt: in Terminal UI every permission mode runs without approvals, and Chat (`freehand acp`) requires bypass permissions. A Chat keeps the model it was created with; start a new Chat to change it.
 
 ## Chat versus Terminal UI
 
@@ -90,6 +90,7 @@ These Chat drivers use the following transports:
 | `stakpak` | Native ACP (`stakpak acp`) |
 | `prime-agent` | Native ACP (`prime-agent --mode acp`), version 0.10.8 or newer |
 | `openhands` | Native ACP (`openhands acp`) |
+| `freehand` | Native ACP (`freehand acp`); explicit bypass permissions required |
 | `aider`, `amp`, `crush`, `continue`, `memcode`, `codewhale`, `mastra-code`, `tau` | Orchestrator's headless bridge (`ao chat-bridge`): one non-interactive provider run per turn (memcode: one process per Chat) |
 
 Choose the initial interface with `ao spawn --mode chat|tui`. Compatible Claude Code and Codex sessions can hand off between Chat and Terminal UI while retaining the Orchestrator session and worktree.
