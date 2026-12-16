@@ -2645,7 +2645,7 @@
 	"settings.versionRefresh.label": "Açık oturumları otomatik olarak yeni sürümlere geçir",
 	"settings.versionRefresh.description": "Aracı güncellendikten sonra boşta olan oturumlar, sizin yeniden başlatmanızı beklemeden yeni sürümde yeniden başlatılır.",
 	"settings.archiveOnMerge.label": "PR’leri birleştirilince oturumları arşivle",
-	"settings.archiveOnMerge.description": "Bir çalışan oturumu, tüm pull request’leri birleştirildiğinde arşivlenir. Birleştirmeden sonra oturumları açık tutmak için kapatın.",
+	"settings.archiveOnMerge.description": "Bir çalışan oturumu, tüm pull request’leri birleştirildiğinde ve artık kullanılmadığında arşivlenir. Birleştirmeden sonra oturumları açık tutmak için kapatın.",
 	"settings.skillSharing.label": "Skill'leri aracılar arasında paylaş",
 	"settings.skillSharing.description": "Her aracı ~/.agents, ~/.claude ve ~/.codex içindeki skill'lerinizi yalnızca Orchestrator içinde kullanabilir. Açık oturumlar bir sonraki sürdürmede uygular.",
 	"settings.skillSharing.saveFailed": "Kaydedilemedi. Tekrar deneyin.",

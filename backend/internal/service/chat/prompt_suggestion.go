@@ -255,7 +255,8 @@ func (s *Service) promptSuggestionSnapshot(ctx context.Context, id domain.Sessio
 		return Snapshot{}, ErrPromptSuggestionStale
 	}
 	snapshot.Turns = []domain.ConversationTurn{latest}
-	var before int64
+	var before, contextFloor int64
+	resetContext := false
 	for {
 		var rows ConversationRows
 		if s.pageReader != nil {
@@ -273,6 +274,20 @@ func (s *Service) promptSuggestionSnapshot(ctx context.Context, id domain.Sessio
 				return Snapshot{}, ErrPromptSuggestionStale
 			}
 			snapshot.Conversation, snapshot.ActiveBranch = rows.Conversation, rows.ActiveBranch
+			branch := rows.ActiveBranch
+			for branch.ID != "" {
+				if branch.Strategy == domain.ConversationBranchStrategyContextReset {
+					contextFloor, resetContext = branch.ReplayCutoffSequence, true
+					break
+				}
+				if branch.ParentBranchID == "" {
+					break
+				}
+				branch, err = s.store.ConversationBranch(ctx, conversation.ID, branch.ParentBranchID)
+				if err != nil {
+					return Snapshot{}, err
+				}
+			}
 			for _, activity := range rows.Activities {
 				if activity.TurnID == latest.ID && isPromptSuggestionToolActivity(activity) &&
 					(len(snapshot.Activities) == 0 || activity.Sequence > snapshot.Activities[0].Sequence) {
@@ -293,7 +308,10 @@ func (s *Service) promptSuggestionSnapshot(ctx context.Context, id domain.Sessio
 				snapshot.Turns = append(snapshot.Turns, turn)
 			}
 		}
-		snapshot.HasMoreBefore = rows.HasMoreBefore
+		snapshot.HasMoreBefore = rows.HasMoreBefore && (!resetContext || rows.OldestSequence > contextFloor+1)
+		if resetContext {
+			rows.Messages = messagesAfterContextReset(rows.Messages, rows.Turns, contextFloor)
+		}
 		for i := len(rows.Messages) - 1; i >= 0; i-- {
 			message := rows.Messages[i]
 			if message.Streaming {
@@ -303,7 +321,7 @@ func (s *Service) promptSuggestionSnapshot(ctx context.Context, id domain.Sessio
 				snapshot.Messages = append(snapshot.Messages, message)
 			}
 		}
-		if len(snapshot.Messages) == promptSuggestionMessageLimit || s.pageReader == nil || !rows.HasMoreBefore {
+		if len(snapshot.Messages) == promptSuggestionMessageLimit || s.pageReader == nil || !snapshot.HasMoreBefore {
 			break
 		}
 		if rows.OldestSequence <= 0 || (before > 0 && rows.OldestSequence >= before) {
@@ -316,6 +334,11 @@ func (s *Service) promptSuggestionSnapshot(ctx context.Context, id domain.Sessio
 		return Snapshot{}, ErrPromptSuggestionStale
 	}
 	slices.Reverse(snapshot.Messages)
+	if resetContext {
+		snapshot.Turns = slices.DeleteFunc(snapshot.Turns, func(turn domain.ConversationTurn) bool {
+			return turn.ID != latest.ID && !slices.ContainsFunc(snapshot.Messages, func(message domain.ConversationMessage) bool { return message.TurnID == turn.ID })
+		})
+	}
 	return snapshot, nil
 }
 

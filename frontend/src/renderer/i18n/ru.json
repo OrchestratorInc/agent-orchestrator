@@ -2683,7 +2683,7 @@
 	"settings.versionRefresh.label": "Автоматически переводить открытые сессии на новые версии",
 	"settings.versionRefresh.description": "После обновления агента свободные сессии перезапускаются на новой версии автоматически, без ручного перезапуска.",
 	"settings.archiveOnMerge.label": "Архивировать сессии после слияния их PR",
-	"settings.archiveOnMerge.description": "Рабочая сессия архивируется, когда все её pull request слиты. Выключите, чтобы сессии оставались открытыми после слияния.",
+	"settings.archiveOnMerge.description": "Рабочая сессия архивируется, когда все её pull request слиты и она больше не используется. Выключите, чтобы сессии оставались открытыми после слияния.",
 	"settings.skillSharing.label": "Общие навыки для всех агентов",
 	"settings.skillSharing.description": "Любой агент может использовать ваши навыки из ~/.agents, ~/.claude и ~/.codex, только внутри Orchestrator. Открытые сессии подхватят это при следующем возобновлении.",
 	"settings.skillSharing.saveFailed": "Не удалось сохранить. Попробуйте ещё раз.",

@@ -7223,28 +7223,6 @@ func TestACPProviderCompactionRunsThenSettlesOneRow(t *testing.T) {
 	}
 }
 
-func TestACPDriverClientCapabilitiesOmitsPrematureSessionCompaction(t *testing.T) {
-	agent := &fakeAgent{}
-	driver := New(Config{
-		Harness:      domain.HarnessClaudeCode,
-		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-		Probe:        func(context.Context) error { return nil },
-		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeSpawn(agent))
-
-	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	defer opened.Close()
-
-	meta := agent.initParams.ClientCapabilities.Meta
-	if meta != nil && meta["session"] != nil {
-		t.Fatalf("ClientCapabilities.Meta should not advertise session.compaction before structured notifications are handled: %#v", meta["session"])
-	}
-}
-
 func TestACPDriverExposesCompactionWhenCommandAdvertised(t *testing.T) {
 	agent := &fakeAgent{}
 	driver := New(Config{

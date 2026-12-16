@@ -3934,7 +3934,7 @@
 	"settings.versionRefresh.label": "自动将打开的会话切换到新版本",
 	"settings.versionRefresh.description": "代理更新后，空闲会话会在新版本上重启，无需等待你手动重启。",
 	"settings.archiveOnMerge.label": "PR 合并后归档会话",
-	"settings.archiveOnMerge.description": "工作会话的所有拉取请求合并后，该会话将被归档。关闭后，会话在合并后保持打开。",
+	"settings.archiveOnMerge.description": "工作会话的所有拉取请求合并且不再使用后，该会话将被归档。关闭后，会话在合并后保持打开。",
 	"settings.skillSharing.label": "在代理之间共享技能",
 	"settings.skillSharing.description": "每个代理都可以使用 ~/.agents、~/.claude 和 ~/.codex 中的技能，仅限 Orchestrator 内。已打开的会话会在下次恢复时生效。",
 	"settings.skillSharing.saveFailed": "无法保存，请重试。",

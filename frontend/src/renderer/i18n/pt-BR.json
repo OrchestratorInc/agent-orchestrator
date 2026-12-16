@@ -3961,7 +3961,7 @@
 	"settings.versionRefresh.label": "Mover sessões abertas para novas versões automaticamente",
 	"settings.versionRefresh.description": "Após atualizar um agente, sessões ociosas reiniciam na nova versão em vez de esperar que você as reinicie.",
 	"settings.archiveOnMerge.label": "Arquivar sessões quando seus PRs forem mesclados",
-	"settings.archiveOnMerge.description": "Uma sessão worker é arquivada quando todos os seus pull requests forem mesclados. Desative para manter as sessões abertas após o merge.",
+	"settings.archiveOnMerge.description": "Uma sessão worker é arquivada quando todos os seus pull requests forem mesclados e ela não estiver mais em uso. Desative para manter as sessões abertas após o merge.",
 	"settings.skillSharing.label": "Compartilhar skills entre agentes",
 	"settings.skillSharing.description": "Todos os agentes podem usar suas skills de ~/.agents, ~/.claude e ~/.codex, somente dentro do Orchestrator. As sessões abertas seguem na próxima retomada.",
 	"settings.skillSharing.saveFailed": "Não foi possível salvar. Tente novamente.",

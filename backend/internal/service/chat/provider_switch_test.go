@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1420,9 +1421,15 @@ func TestProviderSwitchNamesAPendingApprovalOverAWorkingTurn(t *testing.T) {
 }
 
 func TestForcedProviderSwitchStopsASendStuckInTheProvider(t *testing.T) {
+	t.Run("switch", func(t *testing.T) { checkForcedHandoff(t, domain.HarnessClaudeCode, false) })
+	t.Run("reset", func(t *testing.T) { checkForcedHandoff(t, domain.HarnessCodex, true) })
+}
+
+func checkForcedHandoff(t *testing.T, target domain.AgentHarness, reset bool) {
 	t.Cleanup(chatsvc.SetForcedHandoffInterruptLimit(50 * time.Millisecond))
 	h, _, _ := newEditHarness(t, false)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	h.conv.mu.Lock()
 	h.conv.closeStarted = make(chan struct{})
 	released := h.conv.closeStarted
@@ -1438,7 +1445,7 @@ func TestForcedProviderSwitchStopsASendStuckInTheProvider(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
-			TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "forced", Force: true,
+			TargetHarness: target, IdempotencyKey: "forced", Force: true, ResetContext: reset,
 		})
 	}()
 	select {
@@ -1450,8 +1457,8 @@ func TestForcedProviderSwitchStopsASendStuckInTheProvider(t *testing.T) {
 		t.Fatal("forced switch waited on the stuck send")
 	}
 	<-sent
-	if record, found, err := h.st.GetSession(ctx, testSession); err != nil || !found || record.Harness != domain.HarnessClaudeCode {
-		t.Fatalf("session = %+v found=%v err=%v, want it on Claude", record, found, err)
+	if record, found, err := h.st.GetSession(ctx, testSession); err != nil || !found || record.Harness != target {
+		t.Fatalf("session = %+v found=%v err=%v, want %s", record, found, err, target)
 	}
 }
 
@@ -1912,7 +1919,7 @@ func TestProviderSwitchStartsATargetThatRunsOnlyBypassedWithPermissionsBypassed(
 	completeTurn(t, h, "prior turn", "provider-turn-1")
 	awaitIdleWithMessages(t, h, 2)
 	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
-		ApprovalMode: domain.PermissionModeAuto,
+		ApprovalMode: domain.PermissionModeDefault,
 	}); err != nil {
 		t.Fatalf("SetTurnSettings: %v", err)
 	}
@@ -1932,6 +1939,10 @@ func TestProviderSwitchStartsATargetThatRunsOnlyBypassedWithPermissionsBypassed(
 		t.Fatalf("target permissions = %q, want the only mode the agent runs in", got)
 	}
 
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessPi, ResetContext: true, IdempotencyKey: "fresh:policy"}); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+
 	// Leaving it goes back to the chat's own mode, not the one Pi needed.
 	driver.mu.Lock()
 	driver.onlyMode = ""
@@ -1939,8 +1950,8 @@ func TestProviderSwitchStartsATargetThatRunsOnlyBypassedWithPermissionsBypassed(
 	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode}); err != nil {
 		t.Fatalf("switch back: %v", err)
 	}
-	if got := lastStart(driver).Permissions; got != ports.PermissionModeAuto {
-		t.Fatalf("permissions after leaving Pi = %q, want the chat's auto", got)
+	if got := lastStart(driver).Permissions; got != ports.PermissionModeDefault {
+		t.Fatalf("permissions after leaving Pi = %q, want the chat's default", got)
 	}
 }
 
@@ -2966,5 +2977,221 @@ func assertQueuedThenSent(t *testing.T, got []string, sent string) {
 	queued, follow := strings.Index(got[0], "queued behind it"), strings.Index(got[0], sent)
 	if queued < 0 || follow < 0 || queued > follow {
 		t.Fatalf("the new agent received %q, want the queued message and then %q", got[0], sent)
+	}
+}
+
+func TestFreshSessionPreservesHistoryAndSettingsWithoutReplayingClearedContext(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+	completeTurn(t, h, "old secret 764831", "provider-turn-1")
+	before := h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
+		return len(snapshot.Messages) == 2 && snapshot.Turns[0].State == domain.TurnStateCompleted && snapshot.Turns[0].CompletedAt != nil
+	})
+	controller, err := h.svc.Controller(testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := controller.Settings()
+	settings.Model = "selected-model"
+	settings.ReasoningEffort = "high"
+	settings.ApprovalMode = domain.PermissionModeDefault
+	settings.PlanMode = true
+	if err := controller.SetSettings(ctx, settings); err != nil {
+		t.Fatal(err)
+	}
+	request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, ResetContext: true, FastMode: true, IdempotencyKey: "fresh:first"}
+	message := ports.ChatUserMessage{Text: "new context 193528", ClientMessageID: "first", Origin: domain.MessageOriginHuman}
+	result, err := h.svc.SwitchProviderAndSend(ctx, testSession, request, message)
+	if err != nil || !result.Switched {
+		t.Fatalf("reset: %+v, %v", result, err)
+	}
+	target := driver.fresh
+	if got := awaitSentTexts(target, 1); len(got) != 1 || got[0] != message.Text {
+		t.Fatalf("fresh message: %v", got)
+	}
+	if messages := target.sentMessages(); len(messages) != 1 || !messages[0].Settings.Plan || !messages[0].Settings.Fast {
+		t.Fatalf("turn settings changed: %+v", messages)
+	}
+	cfg := lastStart(driver)
+	if strings.Contains(cfg.SystemPrompt, "old secret") || strings.Contains(cfg.SystemPrompt, domain.HandoffNotePrefix) {
+		t.Fatalf("reset replayed context: %q", cfg.SystemPrompt)
+	}
+	if cfg.Model != settings.Model || cfg.Effort != settings.ReasoningEffort || cfg.Permissions != ports.PermissionModeDefault {
+		t.Fatalf("settings changed: %+v", cfg)
+	}
+	target.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-101"}, ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: "provider-turn-101", ProviderItemID: "new-response", Text: "new answer"}, ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-101", TurnState: domain.TurnStateCompleted})
+	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
+		return len(snapshot.Messages) == 4 && snapshot.Turns[len(snapshot.Turns)-1].State == domain.TurnStateCompleted
+	})
+	after, err := h.svc.Snapshot(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.ActiveBranch.ID == before.Conversation.ActiveBranchID || after.ActiveBranch.ProviderConversationID == before.ActiveBranch.ProviderConversationID || after.ActiveBranch.Strategy != domain.ConversationBranchStrategyContextReset || after.ActiveBranch.ReplayTruncated {
+		t.Fatalf("reset branch: %+v", after.ActiveBranch)
+	}
+	h.svc.SetPromptSuggestionRunner(func(_ context.Context, _ domain.SessionID, _, _, prompt string) (string, error) {
+		if strings.Contains(prompt, "old secret") || !strings.Contains(prompt, message.Text) {
+			t.Fatalf("suggestion restored cleared context: %q", prompt)
+		}
+		return `{"prompt":"Continue with the new context"}`, nil
+	})
+	if _, err := h.svc.PromptSuggestion(ctx, testSession, result.Turn.ID); err != nil {
+		t.Fatal(err)
+	}
+	markers := 0
+	for _, activity := range after.Activities {
+		var detail map[string]any
+		_ = json.Unmarshal(activity.Detail, &detail)
+		if detail["event"] == "context_reset" {
+			markers++
+		}
+	}
+	if markers != 1 {
+		t.Fatalf("reset markers: %d", markers)
+	}
+	if _, err := h.svc.SwitchProviderAndSend(ctx, testSession, request, message); err != nil {
+		t.Fatal(err)
+	}
+	driver.mu.Lock()
+	starts := driver.startCalls
+	driver.mu.Unlock()
+	if starts != 2 {
+		t.Fatalf("duplicate reset started %d providers", starts)
+	}
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "later-handoff"}); err != nil {
+		t.Fatal(err)
+	}
+	prompt := lastStart(driver).SystemPrompt
+	if strings.Contains(prompt, "old secret") || !strings.Contains(prompt, message.Text) {
+		t.Fatalf("later handoff restored cleared context: %q", prompt)
+	}
+	history, _, err := h.svc.SessionHistory(ctx, testSession, 0, 10)
+	if err != nil || len(history) != 2 {
+		t.Fatalf("visible history: %+v, %v", history, err)
+	}
+}
+
+func TestFreshSessionWaitsForTheActiveTurn(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "working"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := awaitSentTexts(h.conv, 1); len(got) != 1 {
+		t.Fatalf("source messages: %v", got)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	result, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, ResetContext: true, QueueWhenBusy: true, IdempotencyKey: "fresh:queued"}, ports.ChatUserMessage{Text: "fresh queued message", ClientMessageID: "queued", Origin: domain.MessageOriginHuman})
+	if err != nil || result.Switched {
+		t.Fatalf("queue reset: %+v, %v", result, err)
+	}
+	driver.mu.Lock()
+	starts := driver.startCalls
+	driver.mu.Unlock()
+	if starts != 1 {
+		t.Fatalf("reset interrupted the active turn: starts=%d", starts)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+	if got := awaitSentTexts(driver.fresh, 1); len(got) != 1 || got[0] != "fresh queued message" {
+		t.Fatalf("fresh messages: %v", got)
+	}
+	if strings.Contains(lastStart(driver).SystemPrompt, domain.HandoffNotePrefix) {
+		t.Fatal("queued reset replayed old context")
+	}
+	driver.fresh.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-101"}, ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: "provider-turn-101", ProviderItemID: "queued-answer", Text: "fresh queued answer"}, ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-101", TurnState: domain.TurnStateCompleted})
+	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
+		return snapshot.Turns[len(snapshot.Turns)-1].State == domain.TurnStateCompleted
+	})
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode}); err != nil {
+		t.Fatal(err)
+	}
+	prompt := lastStart(driver).SystemPrompt
+	if !strings.Contains(prompt, "fresh queued message") || !strings.Contains(prompt, "fresh queued answer") || strings.Contains(prompt, "working") {
+		t.Fatalf("handoff after queued reset: %q", prompt)
+	}
+}
+
+func TestFreshSessionRetryAfterMessagePersistenceFailsDoesNotResetAgain(t *testing.T) {
+	var wrapped *enospcOnceStore
+	h, _, driver := newEditHarnessWithStore(t, false, func(st *store.Store) chatsvc.Store {
+		wrapped = &enospcOnceStore{Store: st, failed: true}
+		return wrapped
+	})
+	completeTurn(t, h, "old context", "provider-turn-1")
+	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool { return len(snapshot.Messages) == 2 })
+	wrapped.failed = false
+	request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, ResetContext: true, IdempotencyKey: "fresh:failed"}
+	message := ports.ChatUserMessage{Text: "fresh after failure", ClientMessageID: "failed", Origin: domain.MessageOriginHuman}
+	if result, err := h.svc.SwitchProviderAndSend(context.Background(), testSession, request, message); err == nil || !result.Switched {
+		t.Fatalf("first reset: %+v, %v", result, err)
+	}
+	if _, err := h.svc.SwitchProviderAndSend(context.Background(), testSession, request, message); err != nil {
+		t.Fatal(err)
+	}
+	driver.mu.Lock()
+	starts := driver.startCalls
+	fresh := driver.fresh
+	driver.mu.Unlock()
+	if starts != 2 {
+		t.Fatalf("retry reset again: starts=%d", starts)
+	}
+	if got := awaitSentTexts(fresh, 1); len(got) != 1 || got[0] != message.Text {
+		t.Fatalf("retry delivery: %v", got)
+	}
+}
+
+type resetSettingsStore struct {
+	*store.Store
+	block   atomic.Bool
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (s *resetSettingsStore) SetConversationSettings(ctx context.Context, id string, settings domain.ConversationSettings, now time.Time) error {
+	if s.block.CompareAndSwap(true, false) {
+		close(s.entered)
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return s.Store.SetConversationSettings(ctx, id, settings, now)
+}
+
+func TestFreshSessionWaitsForAnAdmittedSettingsSave(t *testing.T) {
+	var wrapped *resetSettingsStore
+	h, _, driver := newEditHarnessWithStore(t, false, func(st *store.Store) chatsvc.Store {
+		wrapped = &resetSettingsStore{Store: st, entered: make(chan struct{}), release: make(chan struct{})}
+		return wrapped
+	})
+	ctx := context.Background()
+	wrapped.block.Store(true)
+	saved := make(chan error, 1)
+	go func() {
+		_, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{Model: "saved-model", ApprovalMode: domain.PermissionModeDefault})
+		saved <- err
+	}()
+	<-wrapped.entered
+	reset := make(chan error, 1)
+	go func() {
+		reset <- h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, ResetContext: true})
+	}()
+	select {
+	case err := <-reset:
+		close(wrapped.release)
+		t.Fatalf("reset passed an unfinished settings save: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(wrapped.release)
+	if err := <-saved; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-reset; err != nil {
+		t.Fatal(err)
+	}
+	if cfg := lastStart(driver); cfg.Model != "saved-model" || cfg.Permissions != ports.PermissionModeDefault {
+		t.Fatalf("reset lost the saved settings: %+v", cfg)
 	}
 }
