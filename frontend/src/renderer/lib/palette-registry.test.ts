@@ -105,6 +105,17 @@ describe("palette registry", () => {
 		expect(filterCommands(items, "pair phone")[0]?.id).toBe("setting:mobile");
 		expect(filterCommands(items, "color theme")[0]?.id).toBe("setting:color-theme");
 		expect(filterCommands(items, "dark mode")[0]?.id).toBe("setting:theme");
+		// Sound lives with the rest of this computer's notifications.
+		expect(items.find((item) => item.id === "setting:sound")?.subtitle).toBe(t("settings.notifications"));
+		expect(filterCommands(items, "mentions")[0]?.id).toBe("setting:notifications");
+		expect(items.find((item) => item.id === "setting:manage-notifications")?.action).toEqual({ kind: "open-settings-section", section: "notifications", focus: t("settings.notifications.manage") });
+	});
+
+	it("leaves out Sound and Manage notifications while notifications are off, as their page does", () => {
+		const ids = buildSettingsCommands(t, { developerMode: false, diagnostics: false, notificationsEnabled: false }).map((item) => item.id);
+		expect(ids).toContain("setting:notifications");
+		expect(ids).not.toContain("setting:sound");
+		expect(ids).not.toContain("setting:manage-notifications");
 	});
 
 	it("lands a row on itself and a page on its top", () => {

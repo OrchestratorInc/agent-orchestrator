@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"mime"
 	"net"
@@ -17,6 +15,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/helpererrors"
@@ -116,22 +116,22 @@ func run(ctx context.Context, in io.Reader, out io.Writer, version string) error
 func Launch(ctx context.Context, in io.Reader, out, errOut io.Writer, target, authorization string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	if authorization != "" {
 		req.Header.Set("Authorization", authorization)
 	}
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	_ = resp.Body.Close()
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("the connector did not start: %s", strings.TrimSpace(string(body)))
+		return errors.Errorf("the connector did not start: %s", strings.TrimSpace(string(body)))
 	}
 	var spec struct {
 		Command string            `json:"command"`
@@ -155,7 +155,7 @@ func Launch(ctx context.Context, in io.Reader, out, errOut io.Writer, target, au
 		cmd.Env = append(cmd.Env, name+"="+value)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, errOut
-	return cmd.Run()
+	return errors.WithStack(cmd.Run())
 }
 
 // Relay passes MCP messages from in to the HTTP tool server at target and writes its answers on out, until in ends.
@@ -198,7 +198,7 @@ func Relay(ctx context.Context, in io.Reader, out io.Writer, target, authorizati
 			return nil
 		}
 		if err != nil {
-			return err
+			return errors.WithStack(err)
 		}
 	}
 }
@@ -294,7 +294,7 @@ func (r *relay) restart(ctx context.Context, lost string) (err error) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxRelayMessage))
 		_ = resp.Body.Close()
 		if resp.StatusCode >= http.StatusBadRequest {
-			return fmt.Errorf("the tool server answered %s", resp.Status)
+			return errors.Errorf("the tool server answered %s", resp.Status)
 		}
 		if id := resp.Header.Get("Mcp-Session-Id"); id != "" {
 			r.mu.Lock()
@@ -321,7 +321,7 @@ func (r *relay) post(ctx context.Context, line []byte, msg mcpRequest) (answered
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= http.StatusBadRequest {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return false, fmt.Errorf("the tool server answered %s: %s", resp.Status, strings.TrimSpace(string(body)))
+		return false, errors.Errorf("the tool server answered %s: %s", resp.Status, strings.TrimSpace(string(body)))
 	}
 	if id := resp.Header.Get("Mcp-Session-Id"); id != "" {
 		r.mu.Lock()

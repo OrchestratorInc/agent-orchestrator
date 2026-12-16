@@ -111,10 +111,7 @@ func (c *conversation) Steer(
 		// would be attributed to nothing; the requested turn is the honest fallback.
 		turn = providerTurnID
 	}
-	c.mu.Lock()
-	c.activeTurn = turn
-	c.mu.Unlock()
-
+	c.recordTurnReply(turn)
 	return ports.ChatTurnRef{ProviderTurnID: c.scopedID(turn)}, nil
 }
 

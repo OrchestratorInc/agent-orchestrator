@@ -1,5 +1,5 @@
 import { Info, LoaderCircle, Plus, RefreshCw, RotateCcw, Trash2, TriangleAlert, X } from "@/components/app-icons";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../api/schema";
 import { getAgentUILogin, type AgentLoginSnapshot } from "../../hooks/useAgentAuth";
@@ -29,6 +29,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { endpointHost, endpointSaved } from "./harness/CustomEndpointMethod";
 import { HarnessLoginPanel } from "./harness/HarnessLoginPanel";
 import { HarnessDetailGroup, HarnessDetailRow } from "./harness/harness-ui";
+import { Pressable } from "../ui/pressable";
 
 const providerNames = agentAccountProviderNames;
 
@@ -56,7 +57,9 @@ const accountMethods: Record<AgentAccountProvider, { add: string[] } & Partial<R
 
 // One sign-in per host and provider, kept outside the page so leaving Settings
 // does not lose a browser sign-in in progress.
-let pendingLogins: Partial<Record<string, AgentAccountLogin>> = {};
+// accountId is the saved account a terminal sign-in signs in again, shown under its row.
+type PendingLogin = AgentAccountLogin & { accountId?: string };
+let pendingLogins: Partial<Record<string, PendingLogin>> = {};
 
 /** The CLI's own login signs in and out through the harness's login terminal. */
 export type CliLoginControls = {
@@ -71,9 +74,11 @@ export type CliLoginControls = {
  * accounts added in AO, with their limits, default and sign-in. loginMethods
  * are the harness's own sign-in methods; adding an account or signing one in
  * again offers those that suit it in the same panel, instead of a terminal. */
-export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostId, loginMethods, customEndpoint, signInBlocked = false }: {
+export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLoginPanel, hostId, loginMethods, customEndpoint, signInBlocked = false }: {
 	provider: AgentAccountProvider;
 	cliLogin?: CliLoginControls;
+	/** The harness's own sign-in for the CLI login, shown under its row. */
+	cliLoginPanel?: ReactNode;
 	hostId?: string;
 	loginMethods?: LoginMethod[];
 	/** The harness's custom base URL, offered as a sign-in option when it supports one. */
@@ -110,6 +115,8 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 	// Moves on whenever the in-app sign-in opens or closes, so a start that
 	// resolves after the user moved on never writes the newer sign-in's refs.
 	const signInGeneration = useRef(0);
+	// The row the CLI's own sign-in opened under, once the list loaded; null for none.
+	const cliAnchor = useRef<string | null | undefined>(undefined);
 	const harness = providerHarness[provider];
 	const tokensByAccount = new Map((usage.data ?? []).map((row) => [row.accountId, row.inputTokens + row.outputTokens]));
 	const providerAccounts = (accounts.data ?? []).filter((account) => account.provider === provider);
@@ -151,7 +158,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 		}
 	}, [t]);
 
-	const setLogin = (next: AgentAccountLogin | undefined) => {
+	const setLogin = (next: PendingLogin | undefined) => {
 		pendingLogins = { ...pendingLogins, [loginKey]: next };
 		setLogins(pendingLogins);
 	};
@@ -160,7 +167,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 		if (login?.operationId) await actions.cancelLogin(login.operationId).catch(() => undefined);
 		setLogin(undefined);
 		setLoginNote("");
-		setLogin(await (accountId ? actions.signInAgain(accountId) : actions.startLogin(provider)));
+		setLogin(accountId ? { ...await actions.signInAgain(accountId), accountId } : await actions.startLogin(provider));
 	});
 	// One check at a time: the CLI exiting checks on its own, and a second check
 	// racing a click would find the sign-in already finished and report an error.
@@ -329,6 +336,44 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 		else openSignIn(account);
 	}, [requestedLogin, accounts.data, cliLogin?.disabled, hostId, loginMethods]);
 	const signInTarget = signIn?.account;
+	/* The harness's own sign-in panel, for this account's folder. A new
+	   panel for each account, so a typed key never carries over. Keys and
+	   tokens are saved by AO itself, so they have no terminal sign-in. */
+	const signInPanel = signIn ? <HarnessLoginPanel
+		key={signInTarget?.id ?? "new"}
+		agentId={harness}
+		methods={methodsFor(signInTarget)}
+		hostId={hostId}
+		account={{ start: startAccountSignIn, named: !signInTarget, colorMethod: API_KEY_METHOD, takenColors: takenBy() }}
+		onVerify={verifyAccountSignIn}
+		onClose={closeSignIn}
+		onTerminal={panelOnly(signInTarget) ? undefined : async () => {
+			closeSignIn();
+			await startLogin(signInTarget?.id);
+		}}
+		endpoint={customEndpoint && !signInTarget ? {
+			status: customEndpoint,
+			initiallyOpen: signIn.endpoint,
+			onChanged: async () => {
+				closeSignIn();
+				await refreshEndpoint(harness);
+			},
+		} : undefined}
+	/> : null;
+	const loginTerminal = hasTerminal(login) ? <div className="px-3 py-2.5"><LoginTerminal login={login} hostId={hostId} note={loginNote} pending={busy === `verify:${provider}`} onCheck={checkLogin} onClose={closeLogin} /></div> : null;
+	// A sign-in again opens under the row it signs in, so it is plain which account it is for.
+	const onRow = (id?: string) => Boolean(id && rows.some((row) => row.id === id));
+	const cliRowId = (rows.find((row) => row.device) ?? rows.find((row) => cliTwinOf(row)?.device))?.id;
+	// Pinned and keyed among the rows, so a row changing mid sign-in moves the panel, never remounts it.
+	if (!cliLoginPanel) cliAnchor.current = undefined;
+	else if (cliAnchor.current === undefined && !accounts.isLoading) cliAnchor.current = cliRowId ?? null;
+	const pinned = cliAnchor.current;
+	const signIns = [
+		{ id: pinned === null ? undefined : pinned && onRow(pinned) ? pinned : cliRowId, node: cliLoginPanel ? <Fragment key="panel:cli-login">{cliLoginPanel}</Fragment> : null },
+		{ id: signInTarget?.id, node: signInTarget ? <Fragment key="panel:sign-in">{signInPanel}</Fragment> : null },
+		{ id: login?.accountId, node: hasTerminal(login) && login.accountId ? <Fragment key="panel:login-terminal">{loginTerminal}</Fragment> : null },
+	].filter((item) => item.node).map((item) => ({ ...item, id: onRow(item.id) ? item.id : undefined }));
+	const under = (id?: string) => signIns.filter((item) => item.id === id).map((item) => item.node);
 
 	return <>
 		<HarnessDetailGroup
@@ -353,31 +398,8 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 					</Tooltip> : null}
 				</span>
 			</p> : null}
-			{/* The harness's own sign-in panel, for this account's folder. A new
-			    panel for each account, so a typed key never carries over. Keys and
-			    tokens are saved by AO itself, so they have no terminal sign-in. */}
-			{signIn ? <HarnessLoginPanel
-				key={signInTarget?.id ?? "new"}
-				agentId={harness}
-				methods={methodsFor(signInTarget)}
-				hostId={hostId}
-				account={{ start: startAccountSignIn, named: !signInTarget, colorMethod: API_KEY_METHOD, takenColors: takenBy() }}
-				onVerify={verifyAccountSignIn}
-				onClose={closeSignIn}
-				onTerminal={panelOnly(signInTarget) ? undefined : async () => {
-					closeSignIn();
-					await startLogin(signInTarget?.id);
-				}}
-				endpoint={customEndpoint && !signInTarget ? {
-					status: customEndpoint,
-					initiallyOpen: signIn.endpoint,
-					onChanged: async () => {
-						closeSignIn();
-						await refreshEndpoint(harness);
-					},
-				} : undefined}
-			/> : null}
-			{hasTerminal(login) ? <div className="px-3 py-2.5"><LoginTerminal login={login} hostId={hostId} note={loginNote} pending={busy === `verify:${provider}`} onCheck={checkLogin} onClose={closeLogin} /></div> : null}
+			{signIn && !signInTarget ? signInPanel : null}
+			{hasTerminal(login) && !login.accountId ? loginTerminal : null}
 			{accounts.isError ? <p role="alert" className="px-3 py-2.5 text-xs text-error">{accounts.error.message}</p> : null}
 			{accounts.isLoading ? <p className="px-3 py-2.5 text-xs text-muted-foreground">{t("settings.agentAccounts.loading")}</p> : null}
 			{/* The CLI login does not wait on the list: a cold read can take a while, and a failed one has no row. */}
@@ -386,7 +408,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 				<Button type="button" size="sm" variant="ghost" data-terminal-focus-handoff="true" disabled={busy !== null || cliLogin.disabled} onClick={cliLogin.onSignIn}>{t("settings.harness.login")}</Button>
 			</div> : null}
 			{customEndpoint && endpointSaved(customEndpoint) ? <EndpointRow endpoint={customEndpoint} agent={harness} disabled={busy !== null || signIn !== null || signInBlocked} onEdit={() => openSignIn(undefined, true)} /> : null}
-			{rows.map((account) => { const cliTwin = cliTwinOf(account); return <AccountRow
+			{[...under(undefined), ...rows.flatMap((account) => { const cliTwin = cliTwinOf(account); return [<AccountRow
 				key={account.id}
 				account={account}
 				name={agentAccountLabel(account, rows, t)}
@@ -401,7 +423,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 				onEdit={() => setEditing(account)}
 				badged={rows.length > 1}
 				letters={letters.get(account.id)}
-			/>; })}
+			/>, ...under(account.id)]; })]}
 			{!hostId && hasMultipleAccounts ? <AccountHandoffRow /> : null}
 		</HarnessDetailGroup>
 		{editing ? <AccountEditDialog
@@ -425,8 +447,10 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 
 /** The saved custom base URL. Every session of the harness sends its requests
  * there instead of an account's sign-in, so it leads the list; Edit reopens it
- * in the sign-in options, where it is also removed. */
-function EndpointRow({ endpoint, agent, disabled, onEdit }: { endpoint: AgentEndpointStatus; agent: string; disabled: boolean; onEdit: () => void }) {
+ * in the sign-in options, where it is also removed. summary replaces the line
+ * that says so where sessions do not use it (a Cloud organization without
+ * custom model sessions). */
+export function EndpointRow({ endpoint, agent, disabled, onEdit, summary }: { endpoint: AgentEndpointStatus; agent: string; disabled: boolean; onEdit: () => void; summary?: string }) {
 	const { t } = useTranslation();
 	const unusable = Boolean(endpoint.error);
 	return <div className="px-3 py-2.5" data-custom-endpoint-row="">
@@ -437,7 +461,7 @@ function EndpointRow({ endpoint, agent, disabled, onEdit }: { endpoint: AgentEnd
 					<Badge>{endpointHost(endpoint.baseUrl) || t("settings.harness.endpoint.badge")}</Badge>
 				</p>
 				<p className={cn("mt-0.5 truncate text-xs", unusable ? "text-error" : "text-muted-foreground")}>
-					{unusable ? t("settings.harness.endpoint.unusableSummary") : t("settings.harness.endpoint.inUse", { agent: agentLabel(agent as AgentId) })}
+					{unusable ? t("settings.harness.endpoint.unusableSummary") : summary ?? t("settings.harness.endpoint.inUse", { agent: agentLabel(agent as AgentId) })}
 				</p>
 			</div>
 			<Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={onEdit}>{t("settings.harness.endpoint.edit")}</Button>
@@ -533,7 +557,7 @@ export function AccountProblemNote({ account }: { account: AgentAccount }) {
 		{problem.actionable ? <TriangleAlert aria-hidden="true" className="mt-[1.5px] size-icon-sm shrink-0" /> : null}
 		<span className="min-w-0">
 			{age ? `${age} · ${problem.text}` : problem.text}
-			{problem.detail ? <> <Tooltip><TooltipTrigger asChild><button type="button" className="text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:text-foreground">{t("settings.agentAccounts.problemDetails")}</button></TooltipTrigger><TooltipContent className="max-w-sm break-words font-mono">{problem.detail}</TooltipContent></Tooltip></> : null}
+			{problem.detail ? <> <Tooltip><TooltipTrigger asChild><Pressable type="button" className="text-center text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:text-foreground">{t("settings.agentAccounts.problemDetails")}</Pressable></TooltipTrigger><TooltipContent className="max-w-sm break-words font-mono">{problem.detail}</TooltipContent></Tooltip></> : null}
 		</span>
 	</p>;
 }
@@ -565,11 +589,16 @@ function AccountHandoffRow() {
 	</>;
 }
 
+type LimitWindow = Pick<AgentAccountLimitWindow, "id" | "label" | "usedPercent" | "resetsAt">;
+
 /** The account's limit meters, shared by the Harness Account tab and the session summary. */
 export function AccountLimits({ account }: { account: AgentAccount }) {
+	return <LimitMeters windows={account.limits?.windows ?? []} extra={account.limits?.extraUsage} />;
+}
+
+/** The limit meters, for a local account's limits or a Cloud account's reading. */
+export function LimitMeters({ windows, extra }: { windows: readonly LimitWindow[]; extra?: NonNullable<AgentAccount["limits"]>["extraUsage"] }) {
 	const { t, i18n } = useTranslation();
-	const windows = account.limits?.windows ?? [];
-	const extra = account.limits?.extraUsage;
 	if (windows.length === 0 && !extra?.enabled) return null;
 	// One grid for every row, so bars and figures line up. The label keeps its
 	// width; the reset time gives way first, and the bar stays short.
@@ -622,7 +651,7 @@ function formatMoney(value: number, currency: string | undefined, locale: string
 	}
 }
 
-function LimitRow({ window, locale }: { window: AgentAccountLimitWindow; locale: string }) {
+function LimitRow({ window, locale }: { window: LimitWindow; locale: string }) {
 	const { t } = useTranslation();
 	// The provider reports consumed capacity; the meter fills as usage grows.
 	const used = Math.round(Math.max(0, Math.min(100, window.usedPercent)));
@@ -638,9 +667,9 @@ function LimitRow({ window, locale }: { window: AgentAccountLimitWindow; locale:
 }
 
 /** A sign-in that runs in a terminal; a background one has none. */
-type TerminalLogin = AgentAccountLogin & { operationId: string; shellTerminal: NonNullable<AgentAccountLogin["shellTerminal"]> };
+type TerminalLogin = PendingLogin & { operationId: string; shellTerminal: NonNullable<AgentAccountLogin["shellTerminal"]> };
 
-function hasTerminal(login: AgentAccountLogin | undefined): login is TerminalLogin {
+function hasTerminal(login: PendingLogin | undefined): login is TerminalLogin {
 	return Boolean(login?.operationId && login.shellTerminal);
 }
 

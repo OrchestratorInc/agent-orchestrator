@@ -52,8 +52,8 @@ vi.mock("./useCloudOrg", () => ({
 	useCloudOrg: () => ({ org: cloudState.org, isLoading: false, error: undefined, ready: cloudState.ready }),
 }));
 
-import { CloudCpError } from "../lib/cloud-cp";
-import { SHARED_ARTIFACT_RETRY_MS, UNKNOWN_CLOUD_PROJECT_REFETCH_DEBOUNCE_MS, cloudProjectsQueryKey, cloudSessionsQueryKey, refetchCloudProjectsForUnknownSessions, refreshCloudSessionLifecycle, toCloudWorkspace, sharedCloudWorkspacesQueryKey, useCloudSessionQuery, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, useWorkspaceSession, useWorkspaceTraySessions, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
+import { SHARED_ARTIFACT_RETRY_MS, UNKNOWN_CLOUD_PROJECT_REFETCH_DEBOUNCE_MS, cloudProjectsQueryKey, cloudSessionsQueryKey, refetchCloudProjectsForUnknownSessions, refreshCloudSessionLifecycle, seedCreatedFreestyleSession, toCloudWorkspace, sharedCloudWorkspacesQueryKey, useCloudSessionQuery, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, useWorkspaceSession, useWorkspaceTraySessions, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { forgetSharedSessions, sessionWasSharedWithYou } from "../lib/shared-session-memory";
 
 it("preserves the existing local and remote workspace cache keys", () => {
@@ -1257,6 +1257,37 @@ describe("refreshCloudSessionLifecycle", () => {
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-session"] });
 		// A shared session reads as connected from its own list, polled every 15 s.
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: sharedCloudWorkspacesQueryKey });
+	});
+});
+
+describe("seedCreatedFreestyleSession", () => {
+	const created = (sandboxProvider: string) => ({ id: "s-new", projectId: "p1", sandboxProvider }) as unknown as CloudCpSession;
+	const listKey = [...cloudSessionsQueryKey, "https://cp", "org-1"];
+	const lookupKey = ["cloud-session", "https://cp", "org-1", "s-new"];
+
+	it.each(["freestyle", "boat"])("seeds a %s session's lookup but never an unloaded list", (provider) => {
+		const queryClient = new QueryClient();
+		seedCreatedFreestyleSession(queryClient, "https://cp", "org-1", created(provider));
+		expect(queryClient.getQueryData(listKey)).toBeUndefined();
+		expect(queryClient.getQueryData(lookupKey)).toMatchObject({ id: "s-new" });
+	});
+
+	it("adds the session to a loaded list once and keeps a lookup already read", () => {
+		const queryClient = new QueryClient();
+		const other = { id: "s-old", projectId: "p1" } as unknown as CloudCpSession;
+		const read = { ...created("boat"), displayName: "read" } as CloudCpSession;
+		queryClient.setQueryData(listKey, [other]);
+		queryClient.setQueryData(lookupKey, read);
+		seedCreatedFreestyleSession(queryClient, "https://cp", "org-1", created("boat"));
+		seedCreatedFreestyleSession(queryClient, "https://cp", "org-1", created("boat"));
+		expect((queryClient.getQueryData(listKey) as CloudCpSession[]).map((s) => s.id)).toEqual(["s-old", "s-new"]);
+		expect(queryClient.getQueryData(lookupKey)).toBe(read);
+	});
+
+	it("leaves a Coder session to the list's next read", () => {
+		const queryClient = new QueryClient();
+		seedCreatedFreestyleSession(queryClient, "https://cp", "org-1", created("coder"));
+		expect(queryClient.getQueryData(lookupKey)).toBeUndefined();
 	});
 });
 

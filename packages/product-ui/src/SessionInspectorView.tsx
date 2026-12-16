@@ -374,7 +374,8 @@ export function SessionInspectorShellView({
 									return (
 										<span
 											className={cn(
-												"session-inspector__modular-tab group relative inline-flex h-full min-w-0 max-w-shell-tab-max shrink-0 self-stretch items-center border-r border-border",
+												// One width for every tab, so a longer label never makes its tab wider.
+												"session-inspector__modular-tab group relative inline-flex h-full w-shell-tab-min shrink-0 self-stretch items-center border-r border-border",
 												selected
 													? "bg-overlay text-foreground"
 													: "text-passive hover:bg-raised hover:text-foreground has-[:focus-visible]:bg-raised has-[:focus-visible]:text-foreground in-data-dragging:bg-raised in-data-dragging:text-foreground",
