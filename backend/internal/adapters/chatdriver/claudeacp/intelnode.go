@@ -254,16 +254,25 @@ func repairNodeJIT(ctx context.Context, node string) (string, error) {
 		return "", errors.Errorf("re-signed Node does not run JavaScript: %w", err)
 	}
 	if err := os.Rename(stage, finalDir); err != nil {
+		// Another daemon sharing this root installed its copy first.
+		if nodeRunsJIT(ctx, finalNode) == nil {
+			return finalNode, nil
+		}
 		return "", errors.Errorf("install re-signed Node: %w", err)
 	}
 	return finalNode, nil
 }
 
-// Safe: one check runs per daemon, and the data dir lock excludes other daemons.
+// Far past jitCheckTimeout: no live repair in any daemon owns an older stage.
+const staleJITStageAge = time.Hour
+
 func removeStaleJITStages(root string) {
 	entries, _ := os.ReadDir(root)
 	for _, entry := range entries {
-		if strings.Contains(entry.Name(), ".tmp-") {
+		if !strings.Contains(entry.Name(), ".tmp-") {
+			continue
+		}
+		if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > staleJITStageAge {
 			_ = os.RemoveAll(filepath.Join(root, entry.Name()))
 		}
 	}

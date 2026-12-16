@@ -415,21 +415,35 @@ func TestJITCapableNodeWaiterRetriesAfterInconclusiveCheck(t *testing.T) {
 	}
 }
 
-func TestJITCapableNodeRemovesStaleStagingDirs(t *testing.T) {
+func plantStage(t *testing.T, dir string, age time.Duration) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "node"), []byte(healthyNodeScript), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mtime := time.Now().Add(-age)
+	if err := os.Chtimes(dir, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestJITCapableNodeRemovesOnlyAbandonedStagingDirs(t *testing.T) {
 	root, _ := withIntelMac(t, fixingCodesign)
-	stale := filepath.Join(root, "0123456789abcdef.tmp-12345")
-	if err := os.MkdirAll(stale, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(stale, "node"), []byte(healthyNodeScript), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	abandoned := filepath.Join(root, "0123456789abcdef.tmp-1")
+	live := filepath.Join(root, "0123456789abcdef.tmp-2")
+	plantStage(t, abandoned, 2*staleJITStageAge)
+	plantStage(t, live, time.Minute)
 	node := writeFakeNode(t, crashingNodeScript)
 	if _, err := jitCapableNode(context.Background(), node); err != nil {
 		t.Fatalf("jitCapableNode: %v", err)
 	}
-	if left, _ := filepath.Glob(filepath.Join(root, "*.tmp-*")); len(left) != 0 {
-		t.Fatalf("staging dirs left after repair: %v", left)
+	if _, err := os.Stat(abandoned); !os.IsNotExist(err) {
+		t.Fatalf("abandoned staging dir survived: %v", err)
+	}
+	if _, err := os.Stat(live); err != nil {
+		t.Fatalf("another repair's live staging dir was removed: %v", err)
 	}
 }
 
@@ -441,9 +455,7 @@ func TestJITCapableNodeStagingCleanupReadsRootLiterally(t *testing.T) {
 	sibling := filepath.Join(base, "ao1", "node-jit", "0123456789abcdef.tmp-1")
 	stale := filepath.Join(root, "0123456789abcdef.tmp-2")
 	for _, dir := range []string{sibling, stale} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
+		plantStage(t, dir, 2*staleJITStageAge)
 	}
 	jitRepairRoot = func() (string, error) { return root, nil }
 	node := writeFakeNode(t, crashingNodeScript)
@@ -474,5 +486,33 @@ func TestJITCapableNodeRepairsSIGTRAPWithoutMarker(t *testing.T) {
 	got, err := jitCapableNode(context.Background(), node)
 	if err != nil || got == node || *calls != 1 {
 		t.Fatalf("jitCapableNode = %q, %v with %d codesign calls; want a repaired copy", got, err, *calls)
+	}
+}
+
+func TestJITCapableNodeUsesCopyInstalledByAnotherRepair(t *testing.T) {
+	var root string
+	root, _ = withIntelMac(t, func(ctx context.Context, node, entitlements string) error {
+		// Another daemon's repair installs the same copy while this one signs.
+		entries, _ := os.ReadDir(root)
+		for _, entry := range entries {
+			if strings.Contains(entry.Name(), ".tmp-") {
+				final := filepath.Join(root, strings.SplitN(entry.Name(), ".tmp-", 2)[0])
+				if err := os.MkdirAll(final, 0o700); err != nil {
+					return err
+				}
+				if err := os.WriteFile(filepath.Join(final, "node"), []byte(healthyNodeScript), 0o755); err != nil { //nolint:gosec // Test executable.
+					return err
+				}
+			}
+		}
+		return fixingCodesign(ctx, node, entitlements)
+	})
+	node := writeFakeNode(t, crashingNodeScript)
+	got, err := jitCapableNode(context.Background(), node)
+	if err != nil || got == node || !strings.HasPrefix(got, root+string(filepath.Separator)) {
+		t.Fatalf("jitCapableNode = %q, %v; want the copy the other repair installed", got, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(root, "*.tmp-*")); len(left) != 0 {
+		t.Fatalf("losing repair left its staging dir: %v", left)
 	}
 }
