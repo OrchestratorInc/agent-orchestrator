@@ -50,11 +50,11 @@ export function DuoScreen({ children }: { children: ReactNode }) {
 	const windowMetrics = useContext(WindowMetrics);
 	const [own, setOwn] = useState<LayoutMetrics | null>(null);
 	const insets = duo ? contentSideInsets(own ?? windowMetrics) : NO_SIDE_INSETS;
-	// Layout-only, so it is flattened away; the observer comes last so the page's scroll view stays its first view.
+	// Layout-only, so flattened away. Margins, since an absolute page root ignores padding; the observer, last, measures the whole page.
 	return (
 		<ScreenSideInsets.Provider value={insets}>
-			<View style={[styles.fill, { paddingLeft: insets.left, paddingRight: insets.right }]}>
-				{children}
+			<View style={styles.fill}>
+				<View style={[styles.fill, { marginLeft: insets.left, marginRight: insets.right }]}>{children}</View>
 				{duo ? <Observer onChange={setOwn} /> : null}
 			</View>
 		</ScreenSideInsets.Provider>
