@@ -817,6 +817,33 @@ describe("AgentModelPicker", () => {
 		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex", model: "gpt-cloud" }));
 	});
 
+	it("shows the models an Antigravity plan lacks with what they need, and never picks one", async () => {
+		cloudModels.mockResolvedValue({
+			source: "worker", cliVersion: "1.5.23",
+			models: [{ id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true }],
+			unavailableModels: ["High", "Low"].map((level) => ({
+				id: `gemini-4-neon-${level.toLowerCase()}`, displayName: `Gemini 4 Neon (${level})`, default: false, description: "Needs Google AI Pro or Ultra",
+			})),
+		});
+		const onPendingChange = vi.fn();
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<AgentModelPicker
+					currentHarness="claude-code"
+					current={{ models: [{ id: "opus", label: "Opus" }], modelId: "opus", modelLabel: "Opus", onPickModel: vi.fn(), efforts: [], onPickEffort: vi.fn() }}
+					agentSwitch={{ projectId: "", cloudOrgId: "org-1", pending: { harness: "agy" }, onPendingChange }}
+				/>
+			</QueryClientProvider>,
+		);
+		const user = userEvent.setup();
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const locked = await screen.findByRole("menuitemradio", { name: /Gemini 4 Neon.*Needs Google AI Pro or Ultra/ });
+		expect(locked).toHaveAttribute("aria-disabled", "true");
+		fireEvent.click(locked);
+		expect(onPendingChange).not.toHaveBeenCalled();
+		expect(screen.getByRole("menuitemradio", { name: /Gemini 4 Hydrogen/ })).not.toHaveAttribute("aria-disabled");
+	});
+
 	it("opens the Cloud harness settings from a Cloud task's gear, as a new chat in a Cloud project names no view", async () => {
 		cloudModels.mockResolvedValue({ source: "worker", cliVersion: "0.165.0", models: [] });
 		const original = useUiStore.getState().openGlobalSettings;

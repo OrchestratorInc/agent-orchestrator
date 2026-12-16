@@ -6061,6 +6061,7 @@
 	"newTask.cloudModelUnavailable": "{{model}} não está disponível para sua conta do {{agent}} na nuvem, então não vai funcionar. Escolha outro modelo.",
 	"newTask.cloudProjectModelUnavailable": "O modelo deste projeto, {{model}}, não está disponível para sua conta do {{agent}} na nuvem, então as tarefas usam o padrão. Altere nas configurações do projeto.",
 	"chat.cloudModelUnavailableNotice": "{{model}} não está disponível para sua conta do {{agent}} na nuvem, então esta sessão usa o modelo padrão.",
+	"chat.cloudModelNotOnGooglePlanNotice": "{{model}} não está incluído no seu plano do Google. Usando {{used}} no lugar.",
 	"settings.models.useConfiguredDefault": "Usar o padrão do projeto ou do agente",
 	"createProject.placementQuestion": "Onde os agentes devem trabalhar neste código?",
 	"createProject.placementLocal": "Neste computador",
