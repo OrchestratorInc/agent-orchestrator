@@ -175,7 +175,7 @@ import { subscribeChatReveal } from "../lib/chat-context-bus";
 import { cloudCheckoutOnOpen } from "../../../../packages/shared/cloud/session-lifecycle";
 import { cloudChatStartingInPlace, cloudLifecycleStage, cloudSessionFacts, cloudStartupProblem, cloudWaitingOnProvider, isCloudPausedStage, isWorkspaceFailure, requestCloudWorkspaceCheckout, resumeCloudSession } from "../lib/cloud-lifecycle";
 import { cloudWorkerStartingWait, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
-import { SHARE_FEATURE, startsInPlace } from "../lib/cloud-offering";
+import { CLOUD_DESKTOP_FEATURE, SHARE_FEATURE, startsInPlace } from "../lib/cloud-offering";
 import { useCloudSessionEventStream } from "../hooks/useCloudSessionEvents";
 import { latestScriptRun } from "../lib/cloud-script-runs";
 import { cloudChatEventsQueryKey, recordCloudScriptStepEvents, useCachedQueryData, useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
@@ -2152,7 +2152,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	}, [sessionId, setInspectorOpenForSession, transitionInspectorView, uiSessionId]);
 	// An agent's `ao computer ...` call in a Cloud sandbox auto-reveals the
 	// Desktop tab, matching how `ao preview` reveals Browser.
-	const cloudDesktopAvailable = Boolean(session?.cloud && cloudCpReady && cloudCpBaseUrl);
+	// Only while the control plane offers Cloud Desktop (AO_CLOUD_DESKTOP): off,
+	// there is no tab, no reveal and no /stats polling.
+	const cloudDesktopAvailable = Boolean(session?.cloud && cloudCpReady && cloudCpBaseUrl)
+		&& sessionOffering.features.includes(CLOUD_DESKTOP_FEATURE);
 	const revealCloudDesktop = useCallback(() => {
 		setBrowserPopOutState({ sessionId, phase: "docked" });
 		setFilesPoppedOut(false);
@@ -4229,6 +4232,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						stopTerminalLiveResize={stopTerminalLiveResize}
 					>
 						<SessionInspector
+							cloudDesktopOffered={cloudDesktopAvailable}
 							// Keyed per session: a kept, hidden chat still portals into the container it
 							// last had, so each chat needs its own or its panel shows over the next chat's.
 							sideChatView={showSideChatTab ? <div key={uiSessionId} ref={setSideChatContainer} className="h-full min-h-0 flex-1" /> : undefined}

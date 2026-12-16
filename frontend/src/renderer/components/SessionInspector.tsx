@@ -255,7 +255,10 @@ export const SessionInspector = memo(function SessionInspector({
 	onViewChange,
 	standaloneAgent = false,
 	summaryTab,
+	cloudDesktopOffered = false,
 }: {
+	/** The control plane offers Cloud Desktop (offering.features cloud-desktop): the Desktop tab shows, and polls, only then. */
+	cloudDesktopOffered?: boolean;
 	/** An orchestrator's rail has Summary, Browser, and contextual Artifacts. */
 	orchestrator?: boolean;
 	/** A bot's page makes Summary the bot's: its name and face in the strip and the + menu, its details (`lead`) above the tab's own sections. */
@@ -545,7 +548,7 @@ export const SessionInspector = memo(function SessionInspector({
 	// only with Developer mode on.
 	const deviceAvailable = devicesEnabled && session !== undefined && !session.cloud && !hostId && !orchestrator;
 	// Isolated Linux virtual desktop runs inside Cloud sandboxes only; local and remote sessions stay untouched.
-	const cloudDesktopAvailable = Boolean(session?.cloud && cloudReady && cloudBaseUrl);
+	const cloudDesktopAvailable = Boolean(session?.cloud && cloudReady && cloudBaseUrl && cloudDesktopOffered);
 	const cloudDesktopOn = useCloudDesktopStats(
 		session?.cloud && cloudDesktopAvailable && cloudBaseUrl ? { baseUrl: cloudBaseUrl, orgId: session.cloud.orgId, sessionId: session.id } : undefined,
 		cloudDesktopAvailable && session?.isTerminated !== true,
