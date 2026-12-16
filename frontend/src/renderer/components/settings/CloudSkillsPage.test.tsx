@@ -66,6 +66,9 @@ describe("addRefusal", () => {
 		expect(addRefusal(t, { folder: "new", bytes: 15 * MB }, base)).toMatch(/needs 15.0 MB and your Cloud skills have 14.0 MB left/);
 		expect(addRefusal(t, { folder: "new", bytes: 1 }, { ...base, maxSkills: 2 })).toMatch(/full at 2 skills/);
 		expect(addRefusal(t, { folder: "saved", bytes: 1 }, { ...base, maxSkills: 2 })).toBeNull();
+		const nearlyFull = { ...base, usedBytes: 14 * MB, skills: [skill("saved", "cloud", {}), skill("mine", "laptop")].map((one) => ({ ...one, bytes: MB })) };
+		expect(addRefusal(t, { folder: "saved", bytes: 4 * MB }, nearlyFull)).toMatch(/needs 4.0 MB and your Cloud skills have 2.0 MB left/);
+		expect(addRefusal(t, { folder: "saved", bytes: 2 * MB }, nearlyFull)).toBeNull();
 		expect(addRefusal(t, { folder: "new skill.v2", bytes: 1 }, base)).toBeNull();
 	});
 });
@@ -157,9 +160,34 @@ describe("CloudSkillsPage", () => {
 		await userEvent.click(await screen.findByRole("button", { name: "Add a skill" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Choose a folder" }));
 		await waitFor(() => expect(mocks.upload).toHaveBeenCalledOnce());
-		expect(mocks.post).toHaveBeenCalledWith("/api/v1/settings/cloud-skills/pack", { body: { path: "/home/me/skills/triage" }, parseAs: "arrayBuffer" });
-		const [baseUrl, folder, origin, bundle, sha] = mocks.upload.mock.calls[0];
+		expect(mocks.post).toHaveBeenCalledWith("/api/v1/settings/cloud-skills/pack", { body: { path: "/home/me/skills/triage" }, parseAs: "arrayBuffer", signal: expect.any(AbortSignal) });
+		const [baseUrl, folder, origin, bundle, sha, signal] = mocks.upload.mock.calls[0];
+		expect(signal).toBeInstanceOf(AbortSignal);
 		expect([baseUrl, folder, origin, (bundle as Uint8Array).byteLength, sha]).toEqual(["https://cp", "triage", { source: "cloud" }, 2048, "f".repeat(64)]);
+	});
+
+	it("does not upload a skill packed after the page has closed", async () => {
+		mocks.client.listPersonalSkills.mockResolvedValue(library([]));
+		mocks.chooseDirectory.mockResolvedValue("/home/me/skills/triage");
+		let finishPack: (value: ReturnType<typeof packed>) => void = () => {};
+		mocks.post.mockReturnValue(new Promise((resolve) => { finishPack = resolve; }));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { unmount } = render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<CloudSkillsPage onBack={vi.fn()} />
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		await userEvent.click(await screen.findByRole("button", { name: "Add a skill" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Choose a folder" }));
+		await waitFor(() => expect(mocks.post).toHaveBeenCalledOnce());
+		expect(mocks.post.mock.calls[0][1].signal.aborted).toBe(false);
+		unmount();
+		expect(mocks.post.mock.calls[0][1].signal.aborted).toBe(true);
+		finishPack(packed("triage", 10));
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(mocks.upload).not.toHaveBeenCalled();
 	});
 
 	it("says inline why a chosen skill cannot be added, without uploading", async () => {

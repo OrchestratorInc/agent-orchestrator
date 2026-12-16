@@ -222,6 +222,13 @@ func TestPackChosenSkillPacksAFolderOrZipAndRefusesUnsafeArchives(t *testing.T) 
 	if exposed := strings.Join(w.Header().Values("Access-Control-Expose-Headers"), ","); !strings.Contains(exposed, localSkillFolderHeader) {
 		t.Fatalf("Access-Control-Expose-Headers = %q", exposed)
 	}
+	zipNamed := filepath.Join(work, "review.zip")
+	if err := os.Rename(folder, zipNamed); err != nil {
+		t.Fatal(err)
+	}
+	if w := pack(zipNamed); w.Code != http.StatusOK || w.Header().Get(localSkillFolderHeader) != "review.zip" {
+		t.Fatalf("folder named .zip = %d %s", w.Code, w.Body.String())
+	}
 	archive := func(name string, entries map[string]string) string {
 		path := filepath.Join(work, name)
 		file, err := os.Create(path)

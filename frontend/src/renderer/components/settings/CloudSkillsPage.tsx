@@ -39,9 +39,11 @@ export function addRefusal(t: TFunction, picked: PickedSkill, library: Pick<Clou
 	const current = library.skills.find((skill) => skill.folder === folder);
 	if (current?.source === "laptop") return t("settings.cloudSkills.addError.taken", { folder });
 	if (picked.bytes > library.limitBytes) return t("settings.cloudSkills.addError.tooLarge", { folder, size: megabytes(picked.bytes), limit: megabytes(library.limitBytes) });
-	if (current) return null;
-	if (library.skills.length >= library.maxSkills) return t("settings.cloudSkills.addError.count", { max: library.maxSkills });
-	const free = Math.max(library.limitBytes - library.usedBytes, 0);
+	if (!current && library.skills.length >= library.maxSkills) return t("settings.cloudSkills.addError.count", { max: library.maxSkills });
+	// Replacing a skill frees its room. The list gives a skill's unpacked size
+	// and usedBytes counts packed ones, so this can let a replacement through
+	// that the control plane then refuses with its own message.
+	const free = Math.max(library.limitBytes - library.usedBytes + (current?.bytes ?? 0), 0);
 	if (picked.bytes > free) return t("settings.cloudSkills.addError.full", { folder, size: megabytes(picked.bytes), free: megabytes(free) });
 	return null;
 }
@@ -80,9 +82,20 @@ export function CloudSkillsPage({ onBack }: { onBack: () => void }) {
 	const [removeBusy, setRemoveBusy] = useState(false);
 	const [removeError, setRemoveError] = useState<string | null>(null);
 	const backRef = useRef<HTMLButtonElement>(null);
+	// The signed-in person now, and a signal that ends with the page: an add
+	// started for one account never uploads after leaving or for another.
+	const signedIn = useRef(userId);
+	const pageAlive = useRef<AbortController | null>(null);
+
+	useEffect(() => {
+		signedIn.current = userId;
+	}, [userId]);
 
 	useEffect(() => {
 		backRef.current?.focus();
+		const alive = new AbortController();
+		pageAlive.current = alive;
+		return () => alive.abort();
 	}, []);
 
 	const refresh = async () => {
@@ -92,14 +105,21 @@ export function CloudSkillsPage({ onBack }: { onBack: () => void }) {
 
 	const addFrom = async (kind: "folder" | "zip") => {
 		const current = library.data;
-		if (!current) return;
+		const signal = pageAlive.current?.signal;
+		if (!current || !signal) return;
+		const startedBy = userId;
+		const stillSameAccount = () => !signal.aborted && signedIn.current === startedBy;
 		const path = kind === "folder"
 			? await aoBridge.app.chooseDirectory({ title: t("settings.cloudSkills.chooseFolderTitle") })
 			: await aoBridge.app.chooseZipFile(t("settings.cloudSkills.chooseZipTitle"));
-		if (!path) return;
+		if (!path || !stillSameAccount()) return;
 		setAdd({ kind: "adding", folder: "" });
 		try {
-			const packed = await apiClient.POST("/api/v1/settings/cloud-skills/pack", { body: { path }, parseAs: "arrayBuffer" });
+			const packed = await apiClient.POST("/api/v1/settings/cloud-skills/pack", { body: { path }, parseAs: "arrayBuffer", signal });
+			if (!stillSameAccount()) {
+				if (!signal.aborted) setAdd({ kind: "idle" });
+				return;
+			}
 			const sha256 = packed.response.headers.get("X-AO-Skill-SHA256");
 			const folder = packed.response.headers.get("X-AO-Skill-Folder") ?? "";
 			if (packed.error || !(packed.data instanceof ArrayBuffer) || !sha256) {
@@ -114,10 +134,12 @@ export function CloudSkillsPage({ onBack }: { onBack: () => void }) {
 				return;
 			}
 			setAdd({ kind: "adding", folder });
-			await uploadCloudPersonalSkill(baseUrl, folder, { source: "cloud" }, bundle, sha256);
+			await uploadCloudPersonalSkill(baseUrl, folder, { source: "cloud" }, bundle, sha256, signal);
+			if (signal.aborted) return;
 			setAdd({ kind: "idle" });
 			await refresh();
 		} catch (failure) {
+			if (signal.aborted) return;
 			const message = failure instanceof CloudSkillUploadError
 				? t("settings.cloudSkills.addError.refused", { reason: failure.message })
 				: t("settings.cloudSkills.addError.failed");

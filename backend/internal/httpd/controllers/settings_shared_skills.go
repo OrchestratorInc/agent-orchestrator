@@ -122,7 +122,8 @@ func (c *SettingsController) packChosenSkill(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	dir, folder := req.Path, filepath.Base(req.Path)
-	if strings.EqualFold(filepath.Ext(req.Path), ".zip") {
+	// A folder is packed as it is, even one named like an archive.
+	if stat, statErr := os.Stat(req.Path); (statErr != nil || !stat.IsDir()) && strings.EqualFold(filepath.Ext(req.Path), ".zip") {
 		scratch, err := os.MkdirTemp(c.DataDir, "skill-zip-")
 		if err != nil {
 			envelope.WriteError(w, r, err)
