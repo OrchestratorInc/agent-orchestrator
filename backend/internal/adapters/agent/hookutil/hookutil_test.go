@@ -286,7 +286,10 @@ func TestErrorOriginStack(t *testing.T) {
 }
 
 func TestGitRepositoryResolvesRelativeCommonDirThroughSymlinkedMetadata(t *testing.T) {
-	base := t.TempDir()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	common := filepath.Join(base, "main", ".git")
 	metadata := filepath.Join(common, "worktrees", "wt")
 	if err := os.MkdirAll(metadata, 0o750); err != nil {
