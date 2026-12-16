@@ -594,6 +594,8 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	if cfg.DisableTools {
 		env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
 		env["DISABLE_PROMPT_CACHING"] = "1"
+		// With a title set, Claude Code skips its own model call to name the session.
+		options["title"] = "Background task"
 		options["tools"] = []string{}
 		options["strictMcpConfig"] = true
 		options["disallowedTools"] = []string{"mcp__*"}

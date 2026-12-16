@@ -1272,6 +1272,9 @@ func (d *Driver) initialize(
 	if d.cfg.AnnouncedSubagents != nil && d.cfg.AnnouncedSubagents.SessionUpdates {
 		conv.legacyWire.advertiseClientCapability(sessionSubagentCapabilityID, map[string]any{})
 	}
+	if d.cfg.Harness == domain.HarnessClaudeCode {
+		conv.legacyWire.advertiseClientCapability("session", map[string]any{"compaction": map[string]any{}})
+	}
 	init, err := conv.conn.Initialize(initCtx, acpsdk.InitializeRequest{
 		Meta: map[string]any{
 			persistenthost.ACPInitialPermissionsMetaKey: string(ports.NormalizePermissionMode(cfg.Permissions)),
@@ -1363,6 +1366,9 @@ func (d *Driver) connectProcess(
 			errors.Is(err, persistenthost.ErrIncompatible) ||
 			errors.Is(err, persistenthost.ErrUnauthorized) {
 			return nil, errors.Errorf("%w: persistent ACP host: %w", ports.ErrChatRecoveryInconclusive, err)
+		}
+		if errors.Is(err, ports.ErrAgentAuthRequired) || errors.Is(err, ports.ErrChatAuthRequired) {
+			return nil, errors.Errorf("persistent ACP host: %w", err)
 		}
 		return nil, errors.Errorf("%w: persistent ACP host: %w", ports.ErrChatDriverUnavailable, err)
 	}

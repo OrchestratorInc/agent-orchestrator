@@ -132,37 +132,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// PR row before calling lifecycle, so the store already reflects this
 	// transition when sessionComplete reads it.
 	if o.Merged || o.Closed {
-		rec, ok, err := m.store.GetSession(ctx, id)
-		if err != nil || !ok {
-			return err
-		}
-		if rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) || !m.archiveOnMergeEnabled(ctx) {
-			return nil
-		}
-		// A merge must not race the still-working agent (#2879). A session whose
-		// agent is still ActivityActive is genuinely mid-climb: with one PR merged
-		// it is very likely raising the next PR in the same session, and
-		// flag-terminating it now (#2811's flag-only lane) would drop it from the
-		// SCM observer roster — the follow-up PR would never be attributed,
-		// enriched, or nudged alert. Defer the completed-session teardown until the
-		// agent has actually quiesced: the observer keeps polling this live session
-		// regardless because it is still observed, so the next observation of the
-		// still-merged PR re-runs this reaction after the agent exits and lands the
-		// termination then. The is_terminated / needs-input dead-session gates that
-		// the rest of reactions.go consults (see ApplyRuntimeObservation) still
-		// bound this lane at each poll; only the "sessionComplete reads PR rows"
-		// bar must additionally wait on genuine agent quiescence.
-		if rec.Activity.State == domain.ActivityActive {
-			return nil
-		}
-		done, err := m.sessionComplete(ctx, id)
-		if err != nil {
-			return err
-		}
-		if done {
-			return m.terminateCompletedSession(ctx, id)
-		}
-		return nil
+		_, err := m.archiveMerged(ctx, id)
+		return err
 	}
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil || !ok {
@@ -461,20 +432,12 @@ func (m *Manager) dropResolvedThreads(ctx context.Context, scm *ports.SCMObserva
 	return kept, nil
 }
 
-// archiveOnMergeEnabled reads the Archive on merge setting; unwired is on.
-func (m *Manager) archiveOnMergeEnabled(ctx context.Context) bool {
-	m.mu.Lock()
-	enabled := m.archiveOnMerge
-	m.mu.Unlock()
-	return enabled == nil || enabled(ctx)
-}
-
 func canAutoArchiveOnPRMerge(rec domain.SessionRecord) bool {
 	return rec.TerminateOnPRMerge && rec.Kind != domain.KindOrchestrator && rec.Kind != domain.KindBot
 }
 
 // ArchiveMergedWorkers archives the open, idle workers whose pull requests all
-// merged. It runs when Archive on merge is turned on: merges seen while it was
+// merged. It runs periodically and when Archive on merge is turned on: merges seen while it was
 // off are not reported again for an unchanged PR. Each goes through teardown
 // admission, so a worker that resumed after the list was read is left running;
 // one still working is archived when it goes idle.
@@ -1254,12 +1217,18 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	if !due {
 		return sendOnceAccounted, nil
 	}
-	// SCM feedback carries a client message id, so a Chat session can report
-	// when its agent picked the message up; a terminal session sends it as a
-	// plain message.
+	// A PR reaction nudge names its reaction key on the message, so a Chat
+	// session that queues it behind a running turn can ask QueuedNudgeStale
+	// before delivering it. Other SCM feedback carries its own id. Either id
+	// also lets a Chat session report when its agent picked the message up;
+	// a terminal session delivers at once and ignores it.
 	var clientID string
-	if fb.kind != "" {
+	if _, ok := parseNudgeKey(key); ok {
+		clientID = sendOnceNudgeClientID(key, sig)
+	} else if fb.kind != "" {
 		clientID = scmFeedbackClientID()
+	}
+	if clientID != "" {
 		ctx = ports.WithClientMessageID(ctx, clientID)
 	}
 	feedbackRec, reportFeedback := m.feedbackSession(ctx, id, clientID, fb)

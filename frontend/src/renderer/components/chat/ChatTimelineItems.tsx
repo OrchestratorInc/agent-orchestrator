@@ -212,6 +212,7 @@ import {
 	type DiffStatus,
 	type FileChangeFile,
 	type ConversationItem,
+	type OrchestratorMessageDetail,
 	type SessionEndedBy,
 	type TurnStoppedBy,
 	type TurnArtifactChange,
@@ -652,6 +653,9 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 		return () => { cancelAnimationFrame(outer); cancelAnimationFrame(inner); };
 	}, [switching, open]);
 	const revealed = !switching && open;
+	if (activity.detail?.event === "context_reset") {
+		return <div role="separator" className="flex items-center gap-3 py-3 text-xs text-muted-foreground"><span className="h-px flex-1 bg-border" /><span>New session</span><span className="h-px flex-1 bg-border" /></div>;
+	}
 	const label = switching
 		? t("agentSwitch.switching")
 		: named
@@ -953,6 +957,12 @@ export function formatTurnFailure(error: string | undefined): FormattedTurnFailu
  * like a short reply (mark, what happened, the provider's reason) so a stopped or
  * failed turn keeps the outline of every other turn.
  */
+/** How a turn ended, as the bot says it in a bubbles chat. A state not listed keeps the row's own words. */
+const BUBBLE_OUTCOME_COPY: Partial<Record<keyof typeof TURN_OUTCOME_COPY, string>> = {
+	interrupted: "You stopped me before I finished.",
+	failed: "I ran into a problem and could not finish.",
+};
+
 export function TurnOutcome({
 	state,
 	sessionEnded,
@@ -980,6 +990,9 @@ export function TurnOutcome({
 	login?: TurnOutcomeLogin;
 	usageLimit?: ConversationUsageLimit;
 } & TurnActionsProps) {
+	const bubble = useContext(BubbleReplies);
+	const face = useContext(LiveWorkingMarkOverride);
+	const leadReply = useContext(BubbleLeadReply);
 	// A usage limit has its own notice, whose resume action stands in for Retry. The
 	// turn still closes on the shared row, so copy and undo stay where they always are.
 	if (state === "failed" && usageLimit) {
@@ -1050,6 +1063,35 @@ export function TurnOutcome({
 		: error;
 	const technicalDetails = formattedFailure?.kind === "failed" ? formattedFailure.technicalDetails : undefined;
 	const hasBody = Boolean(needsDeepSeekKey || visibleError || technicalDetails);
+	// A bubbles chat has no rows: the bot says how the turn ended, in a bubble like its replies.
+	if (bubble && !needsDeepSeekKey) {
+		const said = visibleError ?? (stoppedGracefully || endedWithSession || stoppedByPerson ? label : BUBBLE_OUTCOME_COPY[state] ?? label);
+		return (
+			<div className="group/message flex min-w-0 items-start gap-2" data-turn-outcome={state} data-outcome-bubble="">
+				{face !== undefined ? (
+					// The face sits beside the response's first bubble: here only when the turn said nothing else.
+					<span className="flex w-5 shrink-0 justify-center self-end">{leadReply === undefined ? face : null}</span>
+				) : null}
+				<div className="flex min-w-0 flex-1 flex-col gap-1.5">
+					<div className={cn(REPLY_BUBBLE_CLASS, "whitespace-pre-wrap wrap-anywhere", state !== "failed" && "text-muted-foreground")}>
+						{linkifiedProviderErrorText(said)}
+						{technicalDetails ? (
+							<details className="group/details mt-1.5 text-xs text-passive">
+								<summary className="inline-flex list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
+									<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 transition-transform group-open/details:rotate-90" />
+									<span>Technical details</span>
+								</summary>
+								<div className="mt-1.5 max-h-40 overflow-auto font-mono text-caption leading-relaxed text-muted-foreground">
+									{linkifiedProviderErrorText(technicalDetails)}
+								</div>
+							</details>
+						) : null}
+					</div>
+					<TurnActions retry={retry} copyText={copyText} onRollback={onRollback} rollbackDisabled={rollbackDisabled} timestamp={timestamp} />
+				</div>
+			</div>
+		);
+	}
 	return (
 		// A stopped turn is three short lines, so they sit close: 4px under "Worked for",
 		// as an answer's action row does, not the turn's 10px.
@@ -1473,6 +1515,86 @@ export const BubbleLeadReply = createContext<string | undefined>(undefined);
 export const FirstNewMessage = createContext<string | undefined>(undefined);
 /** The user's messages that show the time above them (a chat drawn as bubbles). */
 export const TimeStampedMessages = createContext<ReadonlySet<string>>(new Set());
+/** The turns no agent has started on yet: queued, or running with no agent on them. */
+export const UnstartedTurns = createContext<ReadonlySet<string>>(new Set());
+
+/** How long "Delivered" shows at least. Short: a quick reply must not land before "Read" does. */
+const DELIVERED_MIN_MS = 300;
+/** How long "Read" takes to show and go (the chat-receipt-read animation). */
+const READ_SHOWN_MS = 1800;
+
+/**
+ * Under a message just sent in a chat drawn as bubbles: "Delivered" until the
+ * agent starts on it, then "Read", which goes after a moment.
+ */
+function MessageReceipt({ read }: { read: boolean }) {
+	const { t } = useTranslation();
+	const [phase, setPhase] = useState<"delivered" | "read" | "gone">("delivered");
+	const [settled, setSettled] = useState(false);
+	useEffect(() => {
+		const timer = window.setTimeout(() => setSettled(true), DELIVERED_MIN_MS);
+		return () => window.clearTimeout(timer);
+	}, []);
+	useEffect(() => {
+		if (phase === "delivered" && read && settled) setPhase("read");
+		if (phase !== "read") return;
+		const timer = window.setTimeout(() => setPhase("gone"), READ_SHOWN_MS);
+		return () => window.clearTimeout(timer);
+	}, [phase, read, settled]);
+	if (phase === "gone") return null;
+	return (
+		<span
+			key={phase}
+			className={cn("pointer-events-none absolute right-1 top-full pt-1 text-caption text-passive", phase === "read" ? "chat-receipt-read" : "chat-receipt-wait")}
+			data-message-delivered={phase === "delivered" ? "" : undefined}
+			data-message-read={phase === "read" ? "" : undefined}
+		>
+			{t(phase === "read" ? "chat.read" : "chat.delivered")}
+		</span>
+	);
+}
+
+/** How long a bot's typing bubble stays away between one task and the next. */
+const TYPING_DIP_MS = 450;
+/** How long it stays away after a message of the bot's lands: it has just said something. */
+const TYPING_SENT_MS = 700;
+/** A bubble that has only just come back does not dip again: quick steps in a row would make it flicker. */
+const TYPING_STEADY_MS = 1200;
+
+/**
+ * Whether a bot's typing bubble is there, whatever it says (dots or a phrase).
+ * It is away while the bot has nothing under way to show (`idle`), steps away
+ * when a message of the bot's lands (`replies` grows), and for a beat when one
+ * task ends and the next starts, as someone typing stops and starts again.
+ */
+function useTypingPresence(taskId: string | undefined, replies: number, idle: boolean): boolean {
+	const [dipping, setDipping] = useState(false);
+	const lastTask = useRef(taskId);
+	const lastReplies = useRef(replies);
+	const steadySince = useRef(Date.now());
+	// The dip's own timer: what the bot does next must not cut it short or leave it hanging.
+	const timer = useRef<number | undefined>(undefined);
+	useEffect(() => {
+		const sent = replies > lastReplies.current;
+		const next = Boolean(taskId) && taskId !== lastTask.current && lastTask.current !== undefined;
+		lastReplies.current = replies;
+		if (taskId) lastTask.current = taskId;
+		// A message landing always shows; a change of task only once the bubble has been steady.
+		if (idle || !(sent || (next && timer.current === undefined && Date.now() - steadySince.current >= TYPING_STEADY_MS))) return;
+		setDipping(true);
+		window.clearTimeout(timer.current);
+		timer.current = window.setTimeout(() => {
+			timer.current = undefined;
+			steadySince.current = Date.now();
+			setDipping(false);
+		}, sent ? TYPING_SENT_MS : TYPING_DIP_MS);
+	}, [idle, replies, taskId]);
+	useEffect(() => () => window.clearTimeout(timer.current), []);
+	useEffect(() => {
+		if (!idle) steadySince.current = Date.now();
+	}, [idle]);
+	return !idle && !dipping;
+}
 
 
 /**
@@ -1732,9 +1854,12 @@ export function HumanMessage({
 	// In a chat drawn as bubbles the time, Edit and Copy sit beside the bubble, on its left, as the reply's Copy sits on its right.
 	const bubbleChat = useContext(BubbleReplies);
 	const timeStamped = useContext(TimeStampedMessages).has(message.id) && !queued;
-	// A message just sent says so for a moment, then the word goes.
+	// A message just sent says "Delivered", then "Read" once the agent starts on it.
 	const delivered = bubbleChat && animateIn && !queued && !editing;
-	const { t } = useTranslation();
+	const receipt = useRef(false);
+	if (delivered) receipt.current = true;
+	const unstarted = useContext(UnstartedTurns);
+	const read = Boolean(message.turnId) && !unstarted.has(message.turnId!);
 	const messageActions = (
 		<>
 			<MessageTimestamp createdAt={message.createdAt} />
@@ -1769,7 +1894,7 @@ export function HumanMessage({
 			data-chat-message-role={!queued && !editing ? message.role : undefined}
 		>
 			{timeStamped ? (
-				<time className="self-center pb-2 text-caption tabular-nums text-passive" dateTime={message.createdAt} data-message-time-stamp="">
+				<time className="self-center pb-2 text-xs tabular-nums text-muted-foreground" dateTime={message.createdAt} data-message-time-stamp="">
 					{formatDayStamp(message.createdAt)}
 				</time>
 			) : null}
@@ -1876,11 +2001,7 @@ export function HumanMessage({
 					) : null}
 				</>
 			)}
-			{delivered ? (
-				<span className="chat-delivered pointer-events-none absolute right-1 top-full pt-1 text-caption text-passive" data-message-delivered="">
-					{t("chat.delivered")}
-				</span>
-			) : null}
+			{receipt.current && !queued && !editing ? <MessageReceipt read={read} /> : null}
 			{editing || (besideBubble && !status && !(branchPoint && onActivateBranch)) ? null : (
 				<div className={actionRowClass}>
 					{status ? <div className="mr-1 flex items-center">{status}</div> : null}
@@ -2334,7 +2455,7 @@ const LIVE_RECONNECT_CHIP =
  * when the turn settles this row fades out where it is and "Worked for" opens at the
  * top of the turn, so nothing appears to travel between the two.
  */
-export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, compaction, reconnect, startupPeek, children }: {
+export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, replies = 0, compaction, reconnect, startupPeek, children }: {
 	/** Names this row across remounts (windowing), so its label's entrance plays once. */
 	entranceKey?: string;
 	startedAt?: string;
@@ -2348,6 +2469,8 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	 * row then opens onto the step's command and output, as that row would.
 	 */
 	step?: ConversationActivity;
+	/** How many messages the agent has written in this turn so far. A bot's typing bubble steps away as each lands. */
+	replies?: number;
 	/**
 	 * A compaction under way. The loader stays in front and the row says
 	 * "Compacting conversation" with the compaction's own time in place of the
@@ -2412,17 +2535,21 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// dots sit on the step icons' left edge and the label starts where theirs do: a
 	// step that moves up from here into its own row keeps both edges.
 	const rowClass = "-mx-1 flex h-7 select-none items-center gap-2 px-1 py-0";
+	// What a bot's typing bubble says in a bubbles chat. With nothing to say and nothing
+	// under way (its reply is being written above, or it waits on the reader), or while
+	// it only waits on something else, the bubble is away.
+	const said = startupLabel ?? (compacting ? t("chat.compaction.running") : undefined);
+	const phrase = said ? undefined : workingPhrase(step ? { kind: step.activityKind, icon: structuredStep?.icon, verb: structuredStep?.verb } : undefined, task);
+	const typing = useTypingPresence(said ? undefined : step?.id, replies, !said && (phrase === undefined || phrase === "waiting"));
 	// A bot's bubbles chat says what it is doing in a bubble beside its face, and
 	// nothing else. A failed start and a provider retry keep the row that explains them.
 	if (bubbles && markOverride !== undefined && !failed && !(reconnect && !startupLabel)) {
-		const said = startupLabel ?? (compacting ? t("chat.compaction.running") : undefined);
 		return (
 			<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel)}>
-				<BotWorkingBubble
-					face={markOverride}
-					label={said}
-					phrase={said ? undefined : workingPhrase(step ? { kind: step.activityKind, icon: structuredStep?.icon, verb: structuredStep?.verb } : undefined, task)}
-				/>
+				{/* Away, it keeps its room: the chat under it does not jump as it leaves and returns. */}
+				<div aria-hidden={typing ? undefined : true} className="bot-typing-presence" data-away={typing ? undefined : ""}>
+					<BotWorkingBubble away={!typing} face={markOverride} label={said} phrase={phrase} />
+				</div>
 			</div>
 		);
 	}
@@ -2666,6 +2793,7 @@ export const ActivityRow = memo(function ActivityRow({
 	else if (activity.detail?.event === "workspace.setup") content = <ProjectSetupRow activity={activity} />;
 	else if (activity.detail?.event === "account.switched") content = <AccountSwitchedRow accountId={activity.detail.accountId} />;
 	else if (activity.detail?.event === "account.limit_handoff") content = <AccountHandoffRow accountId={activity.detail.accountId} retry={activity.detail.retry} />;
+	else if (activity.detail?.event === "orchestrator_message" && activity.detail.orchestratorMessage) content = <OrchestratorMessageRow activity={activity} message={activity.detail.orchestratorMessage} />;
 	else if (renderRef || mediaRef || artifactRef) content = (
 		<div className="min-w-0" data-chat-activity-id={activity.id}>
 			{renderRef ? <RenderFrame render={renderRef} /> : mediaRef ? <InlineMedia media={mediaRef} /> : <ReportedArtifactRow artifact={artifactRef!} />}
@@ -3303,7 +3431,7 @@ const toolFileRead = cachedRead((activity) => {
 	// One card is one file: a read that names several paths keeps its own card.
 	if (Array.isArray(input.paths) || (Array.isArray(locations) && locations.length > 1)) return undefined;
 	const located = Array.isArray(locations) ? (locations[0] as { path?: unknown } | undefined)?.path : undefined;
-	const path = [input.file_path, input.path, input.filePath, input.absolute_path, input.absolutePath, located].find((value): value is string => typeof value === "string" && value !== "");
+	const path = [input.file_path, input.path, input.filePath, input.absolute_path, input.absolutePath, input.Path, located].find((value): value is string => typeof value === "string" && value !== "");
 	if (!path) return undefined;
 	// An image read keeps its card: there is no text to show.
 	if (Array.isArray(detail.content) && JSON.stringify(detail.content).includes('"type":"image"')) return undefined;
@@ -4908,6 +5036,19 @@ function AccountSwitchedRow({ accountId }: { accountId?: string }) {
 	return <TwoRowTimelineMarker message={t("chat.accountSwitched", { email: label(accountId) })} detail={t("chat.accountSwitchedDetail")} wrapDetail />;
 }
 
+/** Orchestrator V2: a tell, or a digest of what happened while the user was away, drawn as one of the orchestrator's own replies. */
+function OrchestratorMessageRow({ activity, message }: { activity: ConversationActivity; message: OrchestratorMessageDetail }) {
+	const { t } = useTranslation();
+	const text = message.kind === "digest"
+		? `**${t("chat.orchestratorMessage.digestHeading")}**\n\n${(message.items ?? []).map((item) => `- ${item}`).join("\n")}`
+		: [message.text, message.detail].filter(Boolean).join("\n\n");
+	const reply: ConversationMessage = {
+		kind: "message", id: activity.id, turnId: activity.turnId, sequence: activity.sequence, revision: activity.revision,
+		role: "assistant", origin: "provider", streaming: false, createdAt: activity.createdAt, text,
+	};
+	return <div data-orchestrator-message={message.kind}><AssistantMessage message={reply} showCopy /></div>;
+}
+
 function AccountHandoffRow({ accountId, retry }: { accountId?: string; retry?: "sent" | "skipped" }) {
 	const { t } = useTranslation();
 	const label = useAgentAccountLabel();
@@ -4942,6 +5083,9 @@ function ReauthRow({ activity }: { activity: ConversationActivity }) {
  * back needs to see that this arrived mid-turn, since it explains why the agent
  * changed course without a new exchange starting.
  */
+/** How recent a steered message must be, when its row first draws, to count as just sent. */
+const STEER_RECEIPT_FRESH_MS = 5000;
+
 export function SteerMessage({
 	activity,
 	sessionId,
@@ -4954,6 +5098,10 @@ export function SteerMessage({
 	onSelectAnnotation?: (annotation: { text: string; messageId?: string; revision?: number }) => void;
 }) {
 	const [expanded, setExpanded] = useState(false);
+	// A bubbles chat sends every message straight in, so "Steered" marks nothing there:
+	// a message just sent shows Delivered and Read like any other, and one from history shows neither.
+	const bubbleChat = useContext(BubbleReplies);
+	const [justSent] = useState(() => Date.now() - Date.parse(activity.createdAt) < STEER_RECEIPT_FRESH_MS);
 	const annotations = steerAnnotations(activity.detail?.content);
 	const rawText = withoutAnnotationPlaceholder(activity.detail?.text ?? activity.summary, annotations.length);
 	// Artifact comments steered with the text are drawn as their own line, above it.
@@ -5019,7 +5167,7 @@ export function SteerMessage({
 		</>
 	);
 	return (
-		<div className={cn("flex flex-col gap-1", automationSteer ? "items-stretch" : "items-end")} data-chat-focus-id={activity.id}>
+		<div className={cn("relative flex flex-col gap-1", automationSteer ? "items-stretch" : "items-end")} data-chat-focus-id={activity.id}>
 			{carried ? <ArtifactCommentsLine batch={carried.batch} createdAt={activity.createdAt} /> : null}
 			{automationSteer ? (
 				<AutomationMessageFrame
@@ -5073,12 +5221,16 @@ export function SteerMessage({
 					) : null}
 				</>
 			)}
+			{bubbleChat && !automationSteer && !activity.detail?.deliveredBeforeDelete ? (
+				justSent ? <MessageReceipt read /> : null
+			) : (
 			<span className="flex items-center gap-1 text-xs text-muted-foreground">
 				<CornerDownRight aria-hidden="true" className="size-icon-xs" />
 				{activity.detail?.deliveredBeforeDelete
 					? "Steered: the agent took it before your delete could stop it"
 					: "Steered"}
 			</span>
+			)}
 		</div>
 	);
 }
