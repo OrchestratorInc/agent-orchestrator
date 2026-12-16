@@ -1017,6 +1017,9 @@ function DeviceScreen({
 			const socket = socketRef.current;
 			socketRef.current = null;
 			socket?.close();
+			// A fold on its way is answered on this socket or not at all: not asked again,
+			// as the simulator may have folded already.
+			setFolding(undefined);
 		};
 	}, [watching, routes.input, platform]);
 

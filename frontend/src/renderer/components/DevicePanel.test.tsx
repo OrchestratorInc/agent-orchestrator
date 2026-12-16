@@ -781,6 +781,27 @@ describe("DevicePanel", () => {
 		expect(playMjpeg).toHaveBeenCalledTimes(1);
 	});
 
+	it("lets a Duo fold again after its socket closed while a fold was on its way", async () => {
+		const duoLease = { ...iosLease, device: { ...iosLease.device, id: "DUO-1", name: "AO Duo", version: "iOS 27.1" } };
+		vi.stubGlobal("fetch", vi.fn(async () => Response.json({ devices: [{ device: "DUO-1", chrome: { ...duoCover, displayVariants: { "1": duoCover, "3": duoInner } } }] })));
+		mockApi({ lease: duoLease });
+		const { container, rerender } = renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await waitFor(() => expect(container.querySelector('[data-device-chrome="phone15"]')).not.toBeNull());
+		const socket = await liveSocket();
+		act(() => socket.receive(130, { width: 1100, height: 1600, orientation: "portrait", screenId: 1, supportsHingeAngle: true, hingeAngle: 0 }));
+		await userEvent.click(await screen.findByRole("button", { name: "Unfold" }));
+		expect(screen.getByRole("button", { name: "Unfold" })).toBeDisabled();
+
+		// Hidden before the hub answers: that socket closes, and its answer never comes.
+		rerender(<DevicePanel isActive={false} sessionId="ao-1" />);
+		rerender(<DevicePanel isActive sessionId="ao-1" />);
+		const next = await liveSocket();
+		expect(next).not.toBe(socket);
+		// Not sent again: the simulator may have folded already.
+		expect(next.sent.some((sent) => sentJson(sent)?.tag === 16)).toBe(false);
+		expect(screen.getByRole("button", { name: "Unfold" })).toBeEnabled();
+	});
+
 	const duoPanel = async () => {
 		const duoLease = { ...iosLease, device: { ...iosLease.device, id: "DUO-1", name: "AO Duo", version: "iOS 27.1" } };
 		vi.stubGlobal("fetch", vi.fn(async () => Response.json({ devices: [{ device: "DUO-1", chrome: { ...duoCover, displayVariants: { "1": duoCover, "3": duoInner } } }] })));
