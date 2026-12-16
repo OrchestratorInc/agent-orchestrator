@@ -175,7 +175,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	const { sessions, orchestrators, restore, refresh, setWorkerRead, config: activeConfig } = useApp();
 	const focused = useIsFocused();
 	const markRead = useCallback((readId: string, replyAt: string) => setWorkerRead(readId, true, replyAt), [setWorkerRead]);
-	useMarkChatRead(focused && !shellOnly, shellOnly ? undefined : sessions.find((s) => s.id === sessionId), markRead);
+	useMarkChatRead(focused && !shellOnly && status === "open", shellOnly ? undefined : sessions.find((s) => s.id === sessionId), markRead);
 	const known =
 		sessions.find((s) => s.id === sessionId) ??
 		orchestrators.find((o) => o.id === sessionId) ??

@@ -318,10 +318,19 @@ describe("the terminal screen's header", () => {
 describe("the terminal screen's read state", () => {
 	const unread = { id: "worker-1", projectId: "project-1", status: "idle", activity: "idle", unread: true, replyAt: "2026-12-15T10:00:00Z" };
 
-	it("marks an unread worker read while the screen is in front", async () => {
+	it("marks an unread worker read once its terminal is live in front", async () => {
 		fixtures.sessions = [unread];
 		await mount();
+		expect(fixtures.setWorkerRead).not.toHaveBeenCalled();
+		await act(async () => fixtures.mux!.handlers.onStatus("open"));
 		expect(fixtures.setWorkerRead).toHaveBeenCalledWith("worker-1", true, "2026-12-15T10:00:00Z");
+	});
+
+	it("leaves it unread while the terminal can't connect", async () => {
+		fixtures.sessions = [unread];
+		await mount();
+		await act(async () => fixtures.mux!.handlers.onStatus("error"));
+		expect(fixtures.setWorkerRead).not.toHaveBeenCalled();
 	});
 
 	it("leaves it unread while another screen covers it", async () => {
