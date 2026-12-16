@@ -128,8 +128,8 @@ export type SessionQuickDetailsProps = {
 	botRoutines?: readonly { id: string; name: string; scheduleText: string; paused?: boolean }[];
 	/** Pauses or resumes one routine from its row's switch; absent, the rows have no switch. */
 	onRoutinePaused?: (routineId: string, paused: boolean) => void;
-	/** The routine whose pause is being saved. */
-	routinePausing?: string;
+	/** The routines whose pause is being saved. */
+	routinePausing?: readonly string[];
 };
 
 /**
@@ -313,7 +313,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					<div className={cn("flex flex-wrap items-center gap-x-3", !botSessions && "-mt-1 pb-1")}>
 						{botSessions ? (
 							// On a bot's page, the same Show more row its sessions and routines have.
-							<button
+							<Pressable
 								aria-expanded={artifactsExpanded}
 								className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 								data-testid="quick-details-artifact-overflow-toggle"
@@ -322,7 +322,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							>
 								<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform", artifactsExpanded && "rotate-180")} />
 								<span className="truncate">{artifactsExpanded ? t("shell.showLess") : t("shell.showMore")}</span>
-							</button>
+							</Pressable>
 						) : (
 							<QuickOverflowToggle
 								expanded={artifactsExpanded}
@@ -658,7 +658,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 										aria-label={t("projectBots.routines.toggle", { name: routine.name })}
 										checked={!routine.paused}
 										className="mr-2"
-										disabled={routinePausing === routine.id}
+										disabled={routinePausing?.includes(routine.id)}
 										onCheckedChange={(on) => onRoutinePaused(routine.id, !on)}
 									/>
 								) : null}

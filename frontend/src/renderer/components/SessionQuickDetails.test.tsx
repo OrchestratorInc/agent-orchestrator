@@ -621,7 +621,7 @@ describe("SessionQuickDetailsPanel", () => {
 				onOpenInspectorView={vi.fn()}
 				onRoutinePaused={onRoutinePaused}
 				orchestrator
-				routinePausing="r2"
+				routinePausing={["r2"]}
 				session={makeSession({ kind: "orchestrator", prs: [], artifactFiles: [] })}
 				subagentsAvailable={false}
 			/>,

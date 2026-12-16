@@ -189,7 +189,7 @@ function RoutinesSection() {
 								<Switch
 									className="shrink-0"
 									checked={!routine.paused}
-									disabled={ops.pausing === routine.id}
+									disabled={ops.pausing?.includes(routine.id)}
 									aria-label={t("projectBots.routines.toggle", { name: routine.name })}
 									onCheckedChange={(on) => ops.setPaused?.(routine.id, !on)}
 								/>
