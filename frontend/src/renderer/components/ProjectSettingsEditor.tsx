@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import type { ProjectSettingsSaveState, ProjectSettingsSection as SettingsSection } from "./ProjectSettingsForm";
 import { deriveRepoHost, deriveRepoPath, IntakeFields, intakeNeedsRule } from "./IntakeFields";
 import { ProductExternalLink } from "./ProductExternalLink";
-import { AgentModelField, ProjectAttributionToggles, ProjectAutoReviewToggle, ProjectBrowserStartSelect, ProjectCoAuthorCommitsToggle, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
+import { AgentModelField, ProjectAttributionToggles, ProjectAutoReviewToggle, ProjectBrowserStartSelect, OrchestratorDigestToggle, ProjectCoAuthorCommitsToggle, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { Button } from "./ui/button";
 
@@ -34,6 +34,8 @@ export type ProjectSettingsDraft = {
 	workersRequestReview?: boolean;
 	/** Local-only: sessions open their desktop browser in a temporary profile. */
 	browserTemporary?: boolean;
+	/** Orchestrator V2: show the user a "While you were away" summary in the chat. */
+	digestEnabled?: boolean;
 	/** Cloud-only: agent commits name the AO GitHub App as a co-author. */
 	coAuthorCommits?: boolean;
 	/** Local-only, Orchestrator attribution beta: add the Co-authored-by trailer to commits. */
@@ -66,6 +68,8 @@ type Capabilities = {
 	requiredAgents: boolean;
 	workersRequestReview?: boolean;
 	browserTemporary?: boolean;
+	/** Orchestrator V2 settings: the "While you were away" summary switch. */
+	digest?: boolean;
 	coAuthorCommits?: boolean;
 	/** Shown while the Orchestrator attribution beta is on (Settings, Advanced). */
 	attribution?: boolean;
@@ -272,6 +276,9 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 				</>}
 				{capabilities.browserTemporary && <ProjectSettingsSection title={t("settings.project.browser")} grouped>
 					{settingRow("browserTemporary", ["browserTemporary"], <ProjectBrowserStartSelect temporary={draft.browserTemporary ?? false} onChange={(browserTemporary) => patch({ browserTemporary })} />)}
+				</ProjectSettingsSection>}
+				{capabilities.digest && <ProjectSettingsSection title={t("settings.orchestrator.digest")} grouped>
+					{settingRow("digest", ["digestEnabled"], <OrchestratorDigestToggle checked={draft.digestEnabled ?? false} onCheckedChange={(digestEnabled) => patch({ digestEnabled })} />)}
 				</ProjectSettingsSection>}
 				{generalExtra}
 			</> : <>
