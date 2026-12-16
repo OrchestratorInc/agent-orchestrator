@@ -1168,6 +1168,22 @@ describe("session search recency", () => {
 		expect(filterCommands(equalDates, "archive").map((item) => item.id)).toEqual(["session:old", "session:recent", "session:weak"]);
 	});
 
+	it("ranks sessions consistently around non-session rows in every input order", () => {
+		const items: CommandItem[] = [
+			{ id: "old", group: "sessions", title: "Fix quasar bug", lastInteractionAt: "2026-06-01T00:00:00Z" },
+			{ id: "project", group: "projects", title: "Review quasar project" },
+			{ id: "recent", group: "sessions", title: "Investigate quasar bug", lastInteractionAt: "2026-12-16T00:00:00Z" },
+		];
+		for (const order of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+			const input = order.map((index) => items[index]);
+			expect(filterCommands(input, "quasar").map((item) => item.id)).toEqual(["recent", "project", "old"]);
+			expect(bestMatch(input, "quasar")?.id).toBe("recent");
+			const groups = displayGroups(input, "quasar");
+			expect(groups[0].id).toBe("sessions");
+			expect(groups[0].items.map((item) => item.id)).toEqual(["recent", "old"]);
+		}
+	});
+
 	it("uses recency before position for matches inside title words", () => {
 		const items: CommandItem[] = [
 			{ id: "old", group: "sessions", title: "unarchive old", lastInteractionAt: "2026-06-01T00:00:00Z" },

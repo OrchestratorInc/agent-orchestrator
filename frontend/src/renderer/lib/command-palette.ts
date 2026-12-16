@@ -1053,25 +1053,31 @@ function attentionRank(item: CommandItem): number {
 	return item.zone ? attentionZoneOrder.indexOf(item.zone) : attentionZoneOrder.length;
 }
 
-function compareCommandMatches(query: string, a: CommandItem, b: CommandItem): number {
-	const byScore = matchScore(query, b) - matchScore(query, a);
-	if (a.contentMatch && b.contentMatch) return byScore;
-	const groups = ["attention", "sessions", "search", "messages"];
-	if (!groups.includes(a.group) || !groups.includes(b.group)) return byScore;
+function compareSessionMatches(query: string, a: CommandItem, b: CommandItem): number {
 	const byTier = commandMatchScore(query, b, true) - commandMatchScore(query, a, true);
 	if (byTier) return byTier;
 	const aAt = Date.parse(a.lastInteractionAt ?? "") || 0;
 	const bAt = Date.parse(b.lastInteractionAt ?? "") || 0;
-	return bAt - aAt || byScore;
+	return bAt - aAt || matchScore(query, b) - matchScore(query, a);
+}
+
+function isSessionMatch(item: CommandItem): boolean {
+	return !item.contentMatch && ["attention", "sessions", "search", "messages"].includes(item.group);
+}
+
+function rankCommandMatches(items: readonly CommandItem[], query: string): CommandItem[] {
+	const ranked = items
+		.map((item, index) => ({ item, index, score: matchScore(query, item) }))
+		.sort((a, b) => b.score - a.score || attentionRank(a.item) - attentionRank(b.item) || a.index - b.index)
+		.map(({ item }) => item);
+	const sessions = ranked.filter(isSessionMatch).sort((a, b) => compareSessionMatches(query, a, b));
+	let sessionIndex = 0;
+	return ranked.map((item) => isSessionMatch(item) ? sessions[sessionIndex++] : item);
 }
 
 export function filterCommands(items: CommandItem[], query: string): CommandItem[] {
 	if (!query.trim()) return items.filter((item) => !item.searchOnly);
-	return items
-		.map((item, index) => ({ item, index, score: matchScore(query, item) }))
-		.filter((entry) => entry.score > 0)
-		.sort((a, b) => compareCommandMatches(query, a.item, b.item) || attentionRank(a.item) - attentionRank(b.item) || a.index - b.index)
-		.map((entry) => entry.item);
+	return rankCommandMatches(items.filter((item) => matchScore(query, item) > 0), query);
 }
 
 export const MAX_ITEMS_PER_GROUP = 20;
@@ -1154,11 +1160,7 @@ export function displayGroups(
 ): DisplayGroup[] {
 	const local = items.filter((item) => !SEARCH_GROUPS.has(item.group));
 	// The daemon already matched these, so rank them without dropping any.
-	const searched = items
-		.filter((item) => SEARCH_GROUPS.has(item.group))
-		.map((item, index) => ({ item, index, score: matchScore(query, item) }))
-		.sort((a, b) => compareCommandMatches(query, a.item, b.item) || a.index - b.index)
-		.map((entry) => entry.item);
+	const searched = rankCommandMatches(items.filter((item) => SEARCH_GROUPS.has(item.group)), query);
 	const searchGroups = groupCommands(searched, t, searchGroupRows);
 	// Keep matches under their category headings (Cursor-style), including while typing.
 	if (!query.trim()) return [...groupCommands(capBlankGroups(visibleForQuery(local, query)), t), ...searchGroups];
@@ -1166,11 +1168,10 @@ export function displayGroups(
 	// sits at the top of the list; ties follow SEARCH_GROUP_ORDER.
 	const groups = groupCommands(visibleForQuery(local, query), t)
 		.map((group) => {
-			const ranked = group.items
-				.map((item, index) => ({ item, index, score: matchScore(query, item) }))
-				.sort((a, b) => Number(Boolean(a.item.disabled)) - Number(Boolean(b.item.disabled)) || compareCommandMatches(query, a.item, b.item) || a.index - b.index);
-			const topScore = ranked[0] && !ranked[0].item.disabled ? ranked[0].score : 0;
-			return { group: { ...group, items: ranked.map((entry) => entry.item) }, topScore };
+			const ranked = rankCommandMatches(group.items, query)
+				.sort((a, b) => Number(Boolean(a.disabled)) - Number(Boolean(b.disabled)));
+			const topScore = Math.max(0, ...ranked.filter((item) => !item.disabled).map((item) => matchScore(query, item)));
+			return { group: { ...group, items: ranked }, topScore };
 		})
 		.sort((a, b) => b.topScore - a.topScore || searchGroupRank(a.group.id) - searchGroupRank(b.group.id))
 		.map((entry) => entry.group);
@@ -1186,11 +1187,8 @@ function searchGroupRank(id: string): number {
 
 /** The row Enter should run for a search: the best match, first on a tie. */
 export function bestMatch(items: readonly CommandItem[], query: string): CommandItem | undefined {
-	let best: CommandItem | undefined;
-	for (const item of items) {
-		if (matchScore(query, item) > 0 && (!best || compareCommandMatches(query, item, best) < 0)) best = item;
-	}
-	return best;
+	if (!query.trim()) return items[0];
+	return rankCommandMatches(items.filter((item) => matchScore(query, item) > 0), query)[0];
 }
 
 /**

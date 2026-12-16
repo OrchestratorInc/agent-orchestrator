@@ -142,11 +142,11 @@ vi.mock("../hooks/useCloudCp", () => ({
 	}),
 }));
 
-const artifactGroups = vi.hoisted(() => ({ current: [] as import("../lib/artifacts").ArtifactGroup[], enabled: [] as boolean[] }));
+const artifactGroups = vi.hoisted(() => ({ current: [] as import("../lib/artifacts").ArtifactGroup[], enabled: [] as boolean[], remoteWorkspaces: [] as WorkspaceSummary[] }));
 vi.mock("../hooks/useAllArtifacts", () => ({
 	useAllArtifacts: (options?: { enabled?: boolean }) => {
 		artifactGroups.enabled.push(options?.enabled !== false);
-		return { groups: artifactGroups.current };
+		return { groups: artifactGroups.current, remote: { data: artifactGroups.remoteWorkspaces } };
 	},
 }));
 
@@ -282,6 +282,7 @@ const rowTitle = (title: string | RegExp) => (_content: string, element: Element
 };
 
 beforeEach(() => {
+	artifactGroups.remoteWorkspaces = [];
 	ctx.params = {};
 	ctx.workspaces[0].orchestratorAgent = "codex";
 	delete ctx.workspaces[0].hostId;
@@ -1839,6 +1840,27 @@ describe("CommandPalette session-text search", () => {
 			delete session.lastInteractionAt;
 			ctx.workspaces[0].name = name;
 		}
+	});
+
+	it("shows activity for loaded remote workspaces and leaves unloaded hits undated", async () => {
+		const at = new Date(Date.now() - 2 * 86_400_000).toISOString();
+		artifactGroups.remoteWorkspaces = [{
+			...ctx.workspaces[0], hostId: "h_azure",
+			sessions: [{ ...ctx.workspaces[0].sessions[1], lastInteractionAt: at }],
+		}];
+		mockSearch([]);
+		remoteSearchMock.value = { settled: true, answers: [
+			{ hostId: "h_azure", label: "AzureLinux", outcome: "searched", total: 1, results: [{ ...hit, sessionName: "Loaded remote conversation" }] },
+			{ hostId: "h_other", label: "Other host", outcome: "searched", total: 1, results: [{ ...hit, sessionName: "Unloaded remote conversation" }] },
+		] };
+		renderPalette();
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "flaky" } });
+		const loaded = (await screen.findByText("Loaded remote conversation", {}, { timeout: 2_000 })).closest("[cmdk-item]");
+		expect(loaded?.querySelector("time")).toHaveTextContent("2d");
+		expect(loaded?.querySelector("time")).toHaveAttribute("datetime", at);
+		const unloaded = (await screen.findByText("Unloaded remote conversation")).closest("[cmdk-item]");
+		expect(unloaded?.querySelector("time")).toBeNull();
 	});
 
 	it("searches every connected machine and opens a remote session on its machine", async () => {

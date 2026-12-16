@@ -816,7 +816,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	// typed. Read only while the palette is open on its root list; closed, the
 	// palette neither reads them nor re-renders on their updates.
 	const artifactsShown = isOpen && view.mode === "root";
-	const { groups: artifactGroups, hostLabels: artifactHostLabels } = useAllArtifacts({ enabled: artifactsShown });
+	const { groups: artifactGroups, hostLabels: artifactHostLabels, remote: remoteWorkspaceQuery } = useAllArtifacts({ enabled: artifactsShown });
 	// The opens are read again each time the palette opens.
 	const openedArtifacts = useMemo(() => (artifactsShown ? readOpenedArtifacts() : NO_OPENED_ARTIFACTS), [artifactsShown]);
 	const searchingArtifacts = artifactsShown && query.trim() !== "";
@@ -833,9 +833,9 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	}, [searchingArtifacts, query, rankedArtifacts, artifactHostLabels]);
 	const sessionSearchItems = useMemo(() => {
 		if (!sessionSearchSettled) return [];
-		const items = buildSessionSearchCommands(sessionSearchHits, query.trim(), t, workspaces);
+		const items = buildSessionSearchCommands(sessionSearchHits, query.trim(), t, [...workspaces, ...remoteWorkspaceQuery.data]);
 		return sessionRowsStale ? items.map((item) => ({ ...item, disabled: true })) : items;
-	}, [sessionSearchHits, query, sessionSearchSettled, sessionRowsStale, t, workspaces]);
+	}, [sessionSearchHits, query, sessionSearchSettled, sessionRowsStale, t, workspaces, remoteWorkspaceQuery.data]);
 
 	const groups = useMemo(() => {
 		if (view.mode === "session-actions") {
