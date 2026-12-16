@@ -32,6 +32,7 @@ import { useCloudProjectsQuery, workspaceQueryOptions } from "../hooks/useWorksp
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { useAppShortcut } from "../hooks/useAppShortcut";
 import { type GlobalSettingsSection, type HarnessDiagnosticsRequest, type ProjectSettingsSection, type SettingsModal, useUiStore } from "../stores/ui-store";
+import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import { cn } from "../lib/utils";
 import { modelFilterTakesEscape } from "./settings/harness/modelFilterEscape";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogOverlay, DialogTitle, settingsDialogBodyClass, settingsDialogContentClass, settingsDialogHeaderClass } from "./ui/dialog";
@@ -344,7 +345,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	};
 	const search = (query: string): SettingsSearchResult[] => {
 		const pages = globalSections.map(({ id, label, icon }) => ({ id, label: label(t), icon }));
-		return searchSettings(t, query, pages, { developerMode, diagnostics, mac: isMacPlatform(), windows: isWindowsPlatform() }).flatMap((hit) => {
+		return searchSettings(t, query, pages, { developerMode, diagnostics, mac: isMacPlatform(), windows: isWindowsPlatform(), notificationsEnabled: useNotificationPreferencesStore.getState().enabled }).flatMap((hit) => {
 			const page = pages.find((entry) => entry.id === hit.section);
 			return page ? [{ ...hit, pageLabel: page.label, icon: page.icon }] : [];
 		});

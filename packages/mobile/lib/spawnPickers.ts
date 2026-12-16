@@ -33,7 +33,7 @@ export function spawnWheelAgents(
 			catalogTotal: list && (list.total > listedModels(list) || list.total > MENU_MODEL_LIMIT || list.allowCustom || omitsDefault(list)) ? list.total : undefined,
 			models: [
 				{ key: AUTOMATIC_MODEL, label: list?.defaultLabel ?? "Default model", starred: true, modelId: list?.defaultId },
-				...[...(list?.models ?? []), ...(list?.older ?? [])].map((model) => ({ key: model.id, label: model.label })),
+				...[...(list?.models ?? []), ...(list?.older ?? [])].map((model) => ({ key: model.id, label: model.label, unavailableReason: model.unavailableReason })),
 			],
 		};
 	});

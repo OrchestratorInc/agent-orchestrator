@@ -219,13 +219,14 @@ type hibernateOptions struct {
 	otherWriter bool
 	// launchChange stops a provider so it starts again with a changed launch
 	// setting, such as Claude in Chrome.
-	launchChange bool
+	launchChange  bool
+	promptRefresh bool
 }
 
 // enabled reports whether this stop applies. A finished subagent's process
 // stops whatever the hibernation setting.
 func (o hibernateOptions) enabled(s *Service, rec domain.SessionRecord) bool {
-	if o.versionRefresh || o.forUpdate || o.otherWriter || o.launchChange || rec.Kind == domain.KindSubagent {
+	if o.versionRefresh || o.forUpdate || o.otherWriter || o.launchChange || o.promptRefresh || rec.Kind == domain.KindSubagent {
 		return true
 	}
 	return s.hibernationEnabled != nil && s.hibernationEnabled()
@@ -235,7 +236,7 @@ func (o hibernateOptions) enabled(s *Service, rec domain.SessionRecord) bool {
 // provider confirms it has no background work.
 func (o hibernateOptions) eligible(s *Service, rec domain.SessionRecord) bool {
 	candidate := rec
-	if (o.forUpdate || o.versionRefresh || o.launchChange) && (candidate.Kind == domain.KindOrchestrator || candidate.Kind == domain.KindBot) {
+	if (o.forUpdate || o.versionRefresh || o.launchChange || o.promptRefresh) && (candidate.Kind == domain.KindOrchestrator || candidate.Kind == domain.KindBot) {
 		// Idle hibernation keeps orchestrators running. An update or a move to
 		// a new release stops them only to start them again, so they go too,
 		// under the same turn, queue and approval checks.
@@ -831,6 +832,11 @@ func (s *Service) startBackgroundWake(id domain.SessionID) {
 		}()
 		ctx := context.Background()
 		if err := s.wakeHibernated(ctx, id); err != nil {
+			// Only daemon shutdown cancels a background wake.
+			if errors.Is(err, context.Canceled) {
+				s.log.Warn("chat session wake stopped by shutdown; queued messages kept for its next start", "session", id, "err", err)
+				return
+			}
 			if s.stoppedForUpdate(id) {
 				s.log.Warn("chat session could not wake during a harness update; queued messages kept for its resume", "session", id, "err", err)
 				return
@@ -852,7 +858,8 @@ func (s *Service) startBackgroundWake(id domain.SessionID) {
 		if version, switched := s.takeVersionSwitch(id); switched {
 			s.observeVersionSwitch(id, version, "succeeded")
 		}
-		if err := s.DrainQueued(ctx, id); err != nil {
+		// A woken session sends everything that waited as one turn.
+		if err := s.drainAll(ctx, id); err != nil {
 			s.log.Warn("chat session woke but could not deliver its queued messages", "session", id, "err", err)
 			captureChatFault(ctx, err, "", "chat_wake", "drain")
 			s.failQueuedTurns(ctx, id, fmt.Sprintf("could not deliver the message: %v", err))

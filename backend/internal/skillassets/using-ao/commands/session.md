@@ -18,7 +18,10 @@ ao://sessions/{project-id}/{session-id}
 - Treat the project ID and session ID as separate URL path segments. Encode
   either ID with URL percent encoding if it contains characters that are not
   safe in one segment.
-- To link a file in a session's artifact directory for the human, append
+- Link the original local file only if a worker attached it to a report or
+  `ao artifact ls <session> --json` shows `"registered": true` for that file.
+  Keep it in the owning session. For a cloud-only file, name its cloud
+  session and file. To link a qualifying local file, append
   `/artifacts/{path}`, where `{path}` is relative to that directory and each
   segment is percent-encoded: `ao://sessions/{project-id}/{session-id}/artifacts/{path}`.
   Opening it navigates to the session and opens the artifact.
