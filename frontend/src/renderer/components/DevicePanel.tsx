@@ -858,7 +858,7 @@ function DeviceScreen({
 	// A simulator wears Xcode's own frame for its model, the one for the display
 	// it shows; anything else, or a simulator without one, the drawn frame.
 	const hubUrl = deviceHubUrl(getApiBaseUrl(), sessionId);
-	const chromes = useDeviceChrome(hubUrl, sessionId, device.id, platform === "ios" && device.physical !== true);
+	const chromes = useDeviceChrome(hubUrl, sessionId, device.id, platform === "ios" && device.physical !== true, lease.suspended === true);
 	// Art that will not load (the hub lost Xcode's files) gives way for good.
 	const [brokenArt, setBrokenArt] = useState<string>();
 	const chrome = chromes && brokenArt !== device.id ? chromeForScreen(chromes, screenAspect) : undefined;
