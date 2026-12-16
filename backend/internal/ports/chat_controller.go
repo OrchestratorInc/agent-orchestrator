@@ -36,10 +36,13 @@ type ChatControllerStart struct {
 	SessionID            domain.SessionID
 	// Owner distinguishes worker and review conversations that share a worker
 	// session. Empty preserves the existing worker-session owner.
-	Owner         domain.ConversationOwner
-	ProjectID     domain.ProjectID
-	Kind          domain.SessionKind
-	Harness       domain.AgentHarness
+	Owner     domain.ConversationOwner
+	ProjectID domain.ProjectID
+	Kind      domain.SessionKind
+	Harness   domain.AgentHarness
+	// CreatedBy is who started the session, when the caller knows it; empty means
+	// read it from the store.
+	CreatedBy     domain.SessionCreator
 	DataDir       string
 	WorkspacePath string
 	Env           map[string]string

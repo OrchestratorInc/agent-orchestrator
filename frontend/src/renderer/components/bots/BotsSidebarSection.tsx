@@ -5,6 +5,8 @@ import { useTranslation } from "react-i18next";
 import { useStartBotCreation } from "../../hooks/useBotCreation";
 import { type Bot, useBots } from "../../hooks/useBots";
 import { useBotsExperience } from "../../hooks/useBotsExperience";
+import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
+import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { cn } from "../../lib/utils";
 import { useBotPendingStore } from "../../stores/bot-pending-store";
 import { NavRowHighlight } from "../NavRowHighlight";
@@ -16,6 +18,7 @@ import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { BotMascot } from "./BotMascot";
 import { BotSettingsDialog } from "./BotSettingsDialog";
+import { isProjectBotWorkspace } from "../projectbots/ProjectBotsSidebar";
 import { DeleteBotDialog } from "./DeleteBotDialog";
 
 /** What the sidebar's own section header takes, so this section's header matches the others. */
@@ -49,6 +52,10 @@ function saveOpen(open: boolean) {
  */
 export function BotsSidebarSection({ renderHeader }: { renderHeader: (props: BotsSectionHeaderProps) => ReactNode }) {
 	const enabled = useBotsExperience();
+	const mode = useOrchestratorMode();
+	// In Orchestrator V2 the project list shows every project as its
+	// orchestrator, so neither this section nor the old bots show.
+	if (mode === "v2") return null;
 	if (!enabled) return null;
 	return <BotsSection renderHeader={renderHeader} />;
 }
@@ -57,10 +64,39 @@ export function BotsSidebarSection({ renderHeader }: { renderHeader: (props: Bot
  * The bots as faces only, for the collapsed sidebar rail (Interface v2), each
  * drawn by `renderBot` in the rail's own button. Nothing while Bots is off.
  */
-export function BotsSidebarRail({ renderBot }: { renderBot: (props: { bot: Bot; active: boolean; open: () => void }) => ReactNode }) {
+export function BotsSidebarRail({ renderBot }: { renderBot: (props: { bot: Pick<Bot, "id" | "name" | "color">; active: boolean; open: () => void }) => ReactNode }) {
 	const enabled = useBotsExperience();
+	const mode = useOrchestratorMode();
+	// In Orchestrator V2 the faces are the projects' orchestrators.
+	if (mode === "v2") return <ProjectOrchestratorsRail renderBot={renderBot} />;
 	if (!enabled) return null;
 	return <BotsRail renderBot={renderBot} />;
+}
+
+function ProjectOrchestratorsRail({ renderBot }: { renderBot: (props: { bot: Pick<Bot, "id" | "name" | "color">; active: boolean; open: () => void }) => ReactNode }) {
+	const navigate = useNavigate();
+	const { data: workspaces = [] } = useWorkspaceQuery();
+	// The orchestrator whose view is showing, keyed "host:id" (the host empty on this machine).
+	const showing = useRouterState({
+		select: (state) => {
+			const id = /^\/orchestrators\/([^/]+)$/.exec(state.location.pathname)?.[1];
+			if (!id) return undefined;
+			const host = (state.location.search as { host?: string }).host;
+			return `${host ?? ""}:${decodeURIComponent(id)}`;
+		},
+	});
+	return (
+		<>
+			{workspaces.filter(isProjectBotWorkspace).map((workspace) => {
+				const key = `${workspace.hostId ?? ""}:${workspace.id}`;
+				return renderBot({
+					bot: { id: key, name: workspace.identity?.name ?? workspace.name, color: workspace.identity?.color ?? "" },
+					active: key === showing,
+					open: () => void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: workspace.id }, search: workspace.hostId ? { host: workspace.hostId } : {} }),
+				});
+			})}
+		</>
+	);
 }
 
 function BotsRail({ renderBot }: { renderBot: (props: { bot: Bot; active: boolean; open: () => void }) => ReactNode }) {
@@ -108,7 +144,7 @@ function BotsSection({ renderHeader }: { renderHeader: (props: BotsSectionHeader
 										variant="quiet"
 										data-telemetry-id="sidebar.new_bot"
 										aria-label={t("bots.palette.new")}
-										className="sidebar-icon-action [&_svg]:size-icon-md"
+										className="sidebar-icon-action [&_svg]:size-icon-sm"
 										onClick={() => void start()}
 										type="button"
 									>
@@ -214,7 +250,7 @@ function LiveBotRow({ bot, active }: { bot: Bot; active: boolean }) {
 										variant="quiet"
 										data-telemetry-id="sidebar.bot_menu"
 										aria-label={t("bots.sidebar.actions", { name: bot.name })}
-										className="sidebar-icon-action [&_svg]:size-icon-md"
+										className="sidebar-icon-action [&_svg]:size-icon-sm"
 										type="button"
 									>
 										<MoreVertical aria-hidden="true" />

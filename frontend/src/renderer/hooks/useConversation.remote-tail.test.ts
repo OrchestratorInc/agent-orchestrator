@@ -46,7 +46,9 @@ describe("remote conversation tail", () => {
 		expect(remoteConversationFloor(undone)).toBe(1);
 		// A second undo from another client allocates no sequence, so its tail is empty.
 		const tail = page(undone.turns.slice(2), [], { latestSequence: 3, oldestSequence: 2 });
-		expect(mergeRemoteConversationTail(undone, tail, 1)?.items.map((item) => item.id)).toEqual(["m1"]);
+		expect(mergeRemoteConversationTail(undone, tail, 1)).toBeUndefined();
+		const reported = page([{ ...undone.turns[1], rolledBack: true }], [], { latestSequence: 3, oldestSequence: 2 });
+		expect(mergeRemoteConversationTail(undone, reported, 1)).toBeUndefined();
 	});
 
 	it("replaces the rows above the floor and keeps the rows below it", () => {
@@ -136,7 +138,7 @@ describe("refreshRemoteConversation", () => {
 		getMock.mockResolvedValueOnce(wire({ afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 4), wireMessage("r2", "t2", 6, "more")] }));
 		await refreshRemoteConversation(client, "s1", "box");
 		expect(getMock).toHaveBeenCalledOnce();
-		expect(getMock.mock.calls[0][1].params.query).toEqual({ afterSequence: 3, limit: 30, outputLimit: 512 });
+		expect(getMock.mock.calls[0][1].params.query).toEqual({ afterSequence: 3, limit: 30, outputLimit: 512, settledThrough: 4, settledDigest: "1-2c1758eba2aef93a" });
 		const live = client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!;
 		expect(live.pages).toHaveLength(2);
 		expect(live.pages[0].items.map((item) => item.id)).toEqual(["m1", "a1", "r1", "m2", "r2"]);

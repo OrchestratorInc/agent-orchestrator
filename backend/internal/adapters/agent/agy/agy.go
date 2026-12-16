@@ -6,8 +6,6 @@ package agy
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 
 	// Registers the "sqlite" driver used to read Antigravity conversation databases.
@@ -259,7 +258,7 @@ func (p *Plugin) NativeConversationExists(
 				continue
 			}
 			if queryErr != nil {
-				return false, fmt.Errorf("inspect Antigravity conversation database: %w", queryErr)
+				return false, errors.Errorf("inspect Antigravity conversation database: %w", queryErr)
 			}
 			return true, nil
 		}

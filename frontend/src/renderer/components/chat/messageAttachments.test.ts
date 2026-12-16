@@ -9,6 +9,7 @@ import {
 	spawnAttachmentPaths,
 	splitInlineImagePaths,
 	stagedAttachmentParts,
+	withAttachmentReferences,
 	withSpawnAttachmentReferences,
 } from "./messageAttachments";
 
@@ -83,5 +84,10 @@ describe("new chat attachment paths", () => {
 		expect(text).toBe("look at this\n\nAttached files (read these files in the workspace for context):\n- .ao/attachments/attachment-1.png");
 		expect(stagedAttachmentParts(text).attachments).toEqual([".ao/attachments/attachment-1.png"]);
 		expect(withSpawnAttachmentReferences("no files", [])).toBe("no files");
+	});
+
+	it("reads the composer's images and spawn's files when a brief carries both blocks", () => {
+		const text = withSpawnAttachmentReferences(withAttachmentReferences(`compare ${a} ${b}`, [a, b]), [".ao/attachments/attachment-1.png"]);
+		expect(stagedAttachmentParts(text)).toEqual({ body: `compare ${a} ${b}`, attachments: [a, b, ".ao/attachments/attachment-1.png"] });
 	});
 });

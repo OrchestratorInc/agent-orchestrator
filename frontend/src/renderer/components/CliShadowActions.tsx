@@ -76,7 +76,7 @@ export function CliShadowDetails({ status, className }: { status: Shadowed; clas
 	const [checking, setChecking] = useState(false);
 	return (
 		<details className={cn("text-xs", className)}>
-			<summary className="cursor-pointer select-none">{t("cliShadow.details")}</summary>
+			<summary className="select-none">{t("cliShadow.details")}</summary>
 			{!status.versionChecked ? (
 				<Button type="button" variant="link" disabled={checking} onClick={() => {
 					setChecking(true);

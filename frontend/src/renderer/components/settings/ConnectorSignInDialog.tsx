@@ -127,14 +127,14 @@ export function ConnectorSignInDialog({ connector, hostId, own, agentId, onClose
 					{done ? (
 						<>
 							<p className="flex items-center gap-2 text-sm text-settings-label" role="status">
-								<Check className="size-4 text-success" aria-hidden="true" />
+								<Check className="size-icon-md text-success" aria-hidden="true" />
 								{t(start.isSuccess && !page && !connector.signedIn && !start.data.connector?.signedIn ? "settings.connectors.signInDialog.notNeeded" : "settings.connectors.signInDialog.done")}
 							</p>
 							<Button type="button" variant="primary" className="self-end" onClick={close}>{t("settings.connectors.signInDialog.close")}</Button>
 						</>
 					) : start.isPending ? (
 						<p className="flex items-center gap-2 text-sm text-settings-muted" role="status">
-							<Loader2 className="size-4 animate-spin" aria-hidden="true" />
+							<Loader2 className="size-icon-md animate-spin" aria-hidden="true" />
 							{t("settings.connectors.signInDialog.starting")}
 						</p>
 					) : refused ? (
@@ -147,7 +147,7 @@ export function ConnectorSignInDialog({ connector, hostId, own, agentId, onClose
 					) : !page ? null : (
 						<>
 							<p className="flex items-center gap-2 text-sm text-settings-label" role="status">
-								<Loader2 className="size-4 animate-spin text-settings-muted" aria-hidden="true" />
+								<Loader2 className="size-icon-md animate-spin text-settings-muted" aria-hidden="true" />
 								{t("settings.connectors.signInDialog.waiting")}
 							</p>
 							<div className="flex flex-wrap gap-2">

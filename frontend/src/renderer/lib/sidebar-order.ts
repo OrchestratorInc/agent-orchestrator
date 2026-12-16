@@ -93,6 +93,13 @@ export function orderGroupSessions(
 	return [...applyOrder(pinned, idOf, order.pinned, "start"), ...arrangeRest(applyOrder(rest, idOf, order.rest, "start"))];
 }
 
+/**
+ * `sessionOrders` key the Sessions list publishes under while it is not grouped
+ * by project (flat or by folder): every listed session's `sessionUiKey`, in the
+ * order shown. Keyboard navigation then follows that list instead.
+ */
+export const FLAT_SESSION_ORDER_KEY = "@sidebar/flat";
+
 export type SidebarNavSession = {
 	sessionId: string;
 	projectId: string;
@@ -109,6 +116,12 @@ export type SidebarOrderInput = {
 	pinnedProjectIds?: readonly string[];
 	/** Drag order of each project's sessions, keyed by `sessionUiKey(projectId, hostId)`. */
 	sessionOrders?: Readonly<Record<string, readonly string[]>>;
+	/**
+	 * Also return the sessions a flat or folder view lists but does not show
+	 * (inside a collapsed folder), after the shown ones. The attention jumps
+	 * use this: a session that needs the person is a target wherever it is.
+	 */
+	includeHidden?: boolean;
 };
 
 /**
@@ -138,6 +151,7 @@ export function buildSidebarSessionOrder({
 	projectOrder = [],
 	pinnedProjectIds = [],
 	sessionOrders,
+	includeHidden = false,
 }: SidebarOrderInput): SidebarNavSession[] {
 	const entries: SidebarNavSession[] = [];
 	const seen = new Set<string>();
@@ -172,7 +186,18 @@ export function buildSidebarSessionOrder({
 	for (const workspace of remoteWorkspaces) {
 		for (const session of listedSessions(workspace, sessionOrders)) add(session, workspace);
 	}
-	return entries;
+	const flatOrder = sessionOrders?.[FLAT_SESSION_ORDER_KEY];
+	if (!flatOrder) return entries;
+	// Flat or folder view: walk the rows in the order shown. Sessions that view
+	// does not list (inside a collapsed folder) are skipped.
+	const byKey = new Map(entries.map((entry) => [sessionUiKey(entry.sessionId, entry.hostId), entry]));
+	const shown = flatOrder.flatMap((key) => {
+		const entry = byKey.get(key);
+		return entry ? [entry] : [];
+	});
+	if (!includeHidden) return shown;
+	const shownKeys = new Set(flatOrder);
+	return [...shown, ...entries.filter((entry) => !shownKeys.has(sessionUiKey(entry.sessionId, entry.hostId)))];
 }
 
 function pinnedTime(session: WorkspaceSession): number {

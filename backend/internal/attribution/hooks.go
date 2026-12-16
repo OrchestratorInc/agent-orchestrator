@@ -6,13 +6,13 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -90,7 +90,7 @@ func InstallHooks(dir string) error {
 	installMu.Lock()
 	defer installMu.Unlock()
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("attribution: create hooks dir: %w", err)
+		return errors.Errorf("attribution: create hooks dir: %w", err)
 	}
 	for _, name := range HookNames {
 		if err := installHook(dir, name); err != nil {
@@ -115,17 +115,17 @@ func installHook(dir, name string) error {
 	}
 	tmp, err := os.CreateTemp(dir, "."+name+".*")
 	if err != nil {
-		return fmt.Errorf("attribution: write %s hook: %w", name, err)
+		return errors.Errorf("attribution: write %s hook: %w", name, err)
 	}
 	_, writeErr := tmp.Write(hookScript)
 	closeErr := tmp.Close()
 	if err := errors.Join(writeErr, closeErr, os.Chmod(tmp.Name(), 0o700)); err != nil { //nolint:gosec // executable git hook
 		_ = os.Remove(tmp.Name())
-		return fmt.Errorf("attribution: write %s hook: %w", name, err)
+		return errors.Errorf("attribution: write %s hook: %w", name, err)
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		_ = os.Remove(tmp.Name())
-		return fmt.Errorf("attribution: install %s hook: %w", name, err)
+		return errors.Errorf("attribution: install %s hook: %w", name, err)
 	}
 	return nil
 }
@@ -189,7 +189,7 @@ func ConfigureWorktree(ctx context.Context, worktree, base, coAuthor string) err
 	git := worktreeGit(ctx, worktree)
 	common, err := git("rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil || common == "" {
-		return fmt.Errorf("attribution: find repository: %s: %w", common, err)
+		return errors.Errorf("attribution: find repository: %s: %w", common, err)
 	}
 	hooksDir := repoHooksDir(base, common)
 	if err := InstallHooks(hooksDir); err != nil {
@@ -203,15 +203,15 @@ func ConfigureWorktree(ctx context.Context, worktree, base, coAuthor string) err
 		// also covers a hooksPath a hook manager sets after the session started.
 		if current != "" && !within(base, current) {
 			if out, err := git("config", "--worktree", ConfigOriginalHooksPath, current); err != nil {
-				return fmt.Errorf("attribution: save original hooksPath: %s: %w", out, err)
+				return errors.Errorf("attribution: save original hooksPath: %s: %w", out, err)
 			}
 		}
 		if out, err := git("config", "--worktree", "core.hooksPath", hooksDir); err != nil {
-			return fmt.Errorf("attribution: set hooksPath: %s: %w", out, err)
+			return errors.Errorf("attribution: set hooksPath: %s: %w", out, err)
 		}
 	}
 	if out, err := git("config", "--worktree", ConfigCoAuthor, coAuthor); err != nil {
-		return fmt.Errorf("attribution: set co-author: %s: %w", out, err)
+		return errors.Errorf("attribution: set co-author: %s: %w", out, err)
 	}
 	return installRepositoryHooks(worktree, hooksDir, git)
 }
@@ -229,14 +229,14 @@ func RemoveFromWorktree(ctx context.Context, worktree string) error {
 	original, _ := git("--get", ConfigOriginalHooksPath)
 	if original != "" {
 		if out, err := git("--replace-all", "core.hooksPath", original); err != nil {
-			return fmt.Errorf("attribution: restore hooksPath: %s: %w", out, err)
+			return errors.Errorf("attribution: restore hooksPath: %s: %w", out, err)
 		}
 	} else if out, err := git("--unset-all", "core.hooksPath"); err != nil && !isMissingKey(err) {
-		return fmt.Errorf("attribution: unset core.hooksPath: %s: %w", out, err)
+		return errors.Errorf("attribution: unset core.hooksPath: %s: %w", out, err)
 	}
 	for _, key := range []string{ConfigCoAuthor, ConfigOriginalHooksPath} {
 		if out, err := git("--unset-all", key); err != nil && !isMissingKey(err) {
-			return fmt.Errorf("attribution: unset %s: %s: %w", key, out, err)
+			return errors.Errorf("attribution: unset %s: %s: %w", key, out, err)
 		}
 	}
 	return nil

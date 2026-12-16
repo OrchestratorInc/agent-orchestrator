@@ -1,10 +1,8 @@
-import { Column, Host } from "@expo/ui/jetpack-compose";
-import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
-import { Linking, ScrollView, StyleSheet, Text, View } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { Linking, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LOCAL_NETWORK_HINT } from "./connectionError";
 import { FormPasswordField, FormTextField, FormTextFieldRow } from "./formFields";
+import { FormHost, FormKeyboardScrollView } from "./formKeyboard";
 import type { Theme } from "./theme";
 import { useThemeState, useThemedStyles } from "./ThemeProvider";
 import { space, type } from "./tokens";
@@ -23,10 +21,11 @@ export function ManualConnectSheet(props: ManualConnectProps) {
 	// page pads itself above the keyboard, as the machine editor does. Connect
 	// follows the last field. The password's Go key connects too.
 	return (
-		<KeyboardAvoidingView behavior="padding" automaticOffset style={styles.screen}>
-			<ScrollView style={styles.form} contentContainerStyle={[SHEET_SCROLL_CONTENT, { paddingTop: space.sm, paddingBottom: space.lg + insets.bottom }]} keyboardShouldPersistTaps="handled">
-				<Host matchContents={{ vertical: true }} colorScheme={scheme}>
-					<Column verticalArrangement={{ spacedBy: space.sm }} modifiers={[fillMaxWidth()]}>
+		<View style={styles.screen}>
+			<FormKeyboardScrollView style={styles.form} contentContainerStyle={[SHEET_SCROLL_CONTENT, { paddingTop: space.sm, paddingBottom: space.lg + insets.bottom }]} keyboardShouldPersistTaps="handled">
+				{/* A Host per field, so the page scrolls the focused one clear of the keyboard. */}
+				<View style={styles.fields}>
+					<FormHost matchContents={{ vertical: true }} colorScheme={scheme}>
 						<FormTextField
 							label="Name"
 							value={form.machineName}
@@ -36,6 +35,8 @@ export function ManualConnectSheet(props: ManualConnectProps) {
 							returnKeyType="next"
 							testID="manual-connect-name"
 						/>
+					</FormHost>
+					<FormHost matchContents={{ vertical: true }} colorScheme={scheme}>
 						{/* The port is a few digits: a narrow field beside the host. */}
 						<FormTextFieldRow
 							label="Host"
@@ -63,6 +64,8 @@ export function ManualConnectSheet(props: ManualConnectProps) {
 								},
 							]}
 						/>
+					</FormHost>
+					<FormHost matchContents={{ vertical: true }} colorScheme={scheme}>
 						<FormPasswordField
 							label="Password"
 							value={cfg.password}
@@ -73,8 +76,8 @@ export function ManualConnectSheet(props: ManualConnectProps) {
 							error={failure?.field === "password" ? failure.message : undefined}
 							testID="manual-connect-password"
 						/>
-					</Column>
-				</Host>
+					</FormHost>
+				</View>
 				<Button
 					title={form.editing ? "Save changes" : "Connect"}
 					icon={form.editing ? "check" : "link"}
@@ -100,8 +103,8 @@ export function ManualConnectSheet(props: ManualConnectProps) {
 						<Button title="Open settings" variant="secondary" icon="settings" onPress={() => void Linking.openSettings()} />
 					</View>
 				) : null}
-			</ScrollView>
-		</KeyboardAvoidingView>
+			</FormKeyboardScrollView>
+		</View>
 	);
 }
 
@@ -109,6 +112,7 @@ const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		screen: { flex: 1, backgroundColor: t.bgBase },
 		form: { flex: 1 },
+		fields: { gap: space.sm },
 		hint: { gap: space.sm, marginTop: space.md },
 		connectHint: { marginTop: space.sm, textAlign: "center" },
 		hintText: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },

@@ -34,6 +34,8 @@ export function useChatSelectionPosition(
 			animation = undefined;
 			const selection = window.getSelection();
 			const current = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
+			// A source that left the DOM is gone, pinned or not. Keeping the source of
+			// a held note mounted is the virtualized list's job (ChatWorkspace), not ours.
 			if (!source?.isConnected || !viewport.contains(source) || (!frame && (!range.startContainer.isConnected || !range.endContainer.isConnected ||
 				(!pinned && (!current || selection?.isCollapsed ||
 				current.startContainer !== range.startContainer || current.startOffset !== range.startOffset ||

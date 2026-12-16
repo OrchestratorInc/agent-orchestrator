@@ -4,11 +4,12 @@ package procmem
 
 import (
 	"bufio"
-	"fmt"
 	"os"
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // pageSize is os.Getpagesize, indirected so a test can simulate a host with
@@ -62,7 +63,7 @@ func readPSISome10(path string) (float64, bool) {
 func readMeminfo(sys *System) error {
 	f, err := os.Open("/proc/meminfo")
 	if err != nil {
-		return fmt.Errorf("procmem: open /proc/meminfo: %w", err)
+		return errors.Errorf("procmem: open /proc/meminfo: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 	var swapFree uint64
@@ -92,10 +93,10 @@ func readMeminfo(sys *System) error {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return fmt.Errorf("procmem: read /proc/meminfo: %w", err)
+		return errors.Errorf("procmem: read /proc/meminfo: %w", err)
 	}
 	if sys.TotalBytes == 0 {
-		return fmt.Errorf("procmem: /proc/meminfo missing MemTotal")
+		return errors.Errorf("procmem: /proc/meminfo missing MemTotal")
 	}
 	if sys.SwapTotalBytes >= swapFree {
 		sys.SwapUsedBytes = sys.SwapTotalBytes - swapFree

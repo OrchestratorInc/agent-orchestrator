@@ -103,6 +103,7 @@ func (s *Service) StartSignIn(ctx context.Context, ref string) (string, error) {
 	if _, err := s.setStatus(rec.ID, StatusNeedsSignIn, "", ""); err != nil {
 		return "", err
 	}
+	req.URL, header = s.advertisedAddress(ctx, req.URL, header)
 	refusal := &http.Response{StatusCode: status, Header: header, Body: http.NoBody, Request: req}
 
 	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), signInLifetime)
@@ -300,6 +301,45 @@ func (s *Service) challenge(ctx context.Context, rec *record) (*http.Request, in
 	}
 	_ = resp.Body.Close()
 	return req, resp.StatusCode, resp.Header, nil
+}
+
+// advertisedAddress returns a server address with no path in the form its sign-in metadata names it,
+// "https://host" or "https://host/", and a refusal header that says where that metadata is. The sign-in
+// compares the two forms character by character: on a mismatch it ignores the metadata and signs in at
+// the server's own host, which fails when the metadata names another sign-in server. Without a named
+// location it reads the default one with the address it was given, so the header names it.
+func (s *Service) advertisedAddress(ctx context.Context, address *url.URL, header http.Header) (*url.URL, http.Header) {
+	if address.Path != "" && address.Path != "/" {
+		return address, header
+	}
+	other := *address
+	other.Path, other.RawPath = "/", ""
+	if address.Path == "/" {
+		other.Path = ""
+	}
+	metadata, named := &url.URL{Scheme: address.Scheme, Host: address.Host, Path: "/.well-known/oauth-protected-resource"}, false
+	challenges, _ := oauthex.ParseWWWAuthenticate(header.Values("WWW-Authenticate"))
+	// Pick the hint the SDK's sign-in will use, so both read the same metadata.
+	for _, challenge := range challenges {
+		bearer := strings.EqualFold(challenge.Scheme, "Bearer")
+		if hinted, err := url.Parse(challenge.Params["resource_metadata"]); err == nil && hinted.Host != "" && (bearer || !named) {
+			metadata, named = hinted, true
+			if bearer {
+				break
+			}
+		}
+	}
+	if _, err := oauthex.GetProtectedResourceMetadata(ctx, metadata.String(), other.String(), s.http); err != nil {
+		return address, header
+	}
+	if !named {
+		header = header.Clone()
+		if header == nil {
+			header = http.Header{}
+		}
+		header.Add("WWW-Authenticate", `Bearer resource_metadata="`+metadata.String()+`"`)
+	}
+	return &other, header
 }
 
 func (s *Service) endSignIn(pending *signIn, err error) {

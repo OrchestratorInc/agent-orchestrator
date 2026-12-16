@@ -4,12 +4,12 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { connectorImportQueryKey, connectorKeyFrom, connectorsApi, joinCommandLine, splitCommandLine, type Connector, type ConnectorInput } from "../../hooks/useConnectors";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { STANDALONE_WORKSPACE_ID } from "../../types/workspace";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
-import { CloseButton } from "../ui/close-button";
+
 import {
 	Dialog,
-	DialogClose,
 	DialogContent,
 	DialogTitle,
 	settingsDialogBodyClass,
@@ -26,7 +26,6 @@ import { SettingsOptionMenu } from "./SettingsOptionMenu";
 
 type Mode = "url" | "command" | "import";
 type Auth = "oauth" | "header" | "none";
-const ALL_PROJECTS = "";
 
 export function parseEnvLines(text: string): Record<string, string> | null {
 	const out: Record<string, string> = {};
@@ -58,7 +57,8 @@ export function ConnectorDialog({ connector, preset, onClose, onSaved }: {
 }) {
 	const { t } = useTranslation();
 	const ids = useId();
-	const workspaces = (useWorkspaceQuery().data ?? []).filter((workspace) => !workspace.hostId);
+	const workspaceQuery = useWorkspaceQuery({ includeCloud: false });
+	const workspaces = (workspaceQuery.data ?? []).filter((workspace) => !workspace.hostId && workspace.id !== STANDALONE_WORKSPACE_ID);
 	const [mode, setMode] = useState<Mode>(connector?.transport === "stdio" ? "command" : "url");
 	const [presetId, setPresetId] = useState(connector?.presetId ?? preset?.id ?? "");
 	const [name, setName] = useState(connector?.name ?? preset?.name ?? "");
@@ -70,7 +70,18 @@ export function ConnectorDialog({ connector, preset, onClose, onSaved }: {
 	const [headerValue, setHeaderValue] = useState("");
 	const [command, setCommand] = useState(connector?.transport === "stdio" ? joinCommandLine([connector.command ?? "", ...connector.args]) : "");
 	const [env, setEnv] = useState((connector?.envKeys ?? []).map((envKey) => `${envKey}=`).join("\n"));
-	const [projectId, setProjectId] = useState(connector?.projectId ?? ALL_PROJECTS);
+	const [includeFuture, setIncludeFuture] = useState(!connector?.projectId && !connector?.projectIds);
+	const [exceptions, setExceptions] = useState(() => new Set(
+		connector?.projectId ? [connector.projectId] : connector?.projectIds ?? connector?.excludedProjectIds ?? [],
+	));
+	const projects = new Map(workspaces.map(({ id, name }) => [id, name]));
+	for (const id of exceptions) {
+		if (!projects.has(id)) projects.set(id, id);
+	}
+	const names = [...exceptions].map((id) => projects.get(id)).join(", ");
+	const summary = includeFuture
+		? names ? t("settings.connectors.dialog.allExcept", { names }) : t("settings.connectors.dialog.allProjects")
+		: names ? t("settings.connectors.dialog.onlyProjects", { names }) : t("settings.connectors.dialog.selectProject");
 	const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set());
 	const [typed, setTyped] = useState<Record<string, Record<string, string>>>({});
 
@@ -82,7 +93,10 @@ export function ConnectorDialog({ connector, preset, onClose, onSaved }: {
 	const save = useMutation({
 		mutationFn: async (): Promise<Connector[]> => {
 			if (mode === "import") return connectorsApi.importChosen([...chosen], typed);
-			const input: ConnectorInput = { key: shownKey, name: name.trim() || shownKey, projectId };
+			const input: ConnectorInput = { key: shownKey, name: name.trim() || shownKey };
+			if (!includeFuture) input.projectIds = [...exceptions];
+			else if (exceptions.size) input.excludedProjectIds = [...exceptions];
+			else input.projectId = "";
 			if (presetId) input.presetId = presetId;
 			if (mode === "url") {
 				Object.assign(input, { transport: "http", url: url.trim(), auth });
@@ -103,17 +117,14 @@ export function ConnectorDialog({ connector, preset, onClose, onSaved }: {
 	const missingValue = importable.some((candidate) => chosen.has(candidate.id) && (candidate.needsValue ?? []).some((needed) => !typed[candidate.id]?.[needed]));
 	const ready = mode === "import"
 		? chosen.size > 0 && !missingValue
-		: Boolean(shownKey) && (mode === "url"
+		: (includeFuture || exceptions.size > 0) && Boolean(shownKey) && (mode === "url"
 			? Boolean(url.trim()) && (auth !== "header" || (Boolean(headerName.trim()) && (Boolean(headerValue) || Boolean(connector?.headerKeys.includes(headerName.trim())))))
 			: argv.length > 0 && envValues !== null);
 
 	return (
 		<Dialog open onOpenChange={(open) => { if (!open && !save.isPending) onClose(); }}>
 			<DialogContent showCloseButton={false} className={cn(settingsDialogContentClass, "w-[min(520px,calc(100vw-24px))]")} data-connector-dialog aria-describedby={undefined}>
-				<DialogClose asChild>
-					<CloseButton floating aria-label={t("confirm.close")} />
-				</DialogClose>
-				<div className={cn(settingsDialogHeaderClass, "border-b-0 pb-0 pr-12")}>
+				<div className={cn(settingsDialogHeaderClass, "border-b-0 pb-0")}>
 					<DialogTitle className="settings-dialog-title text-base">
 						{connector ? t("settings.connectors.dialog.editTitle", { name: connector.name }) : t("settings.connectors.dialog.addTitle")}
 					</DialogTitle>
@@ -253,15 +264,39 @@ export function ConnectorDialog({ connector, preset, onClose, onSaved }: {
 										{envValues === null ? <p className="text-caption leading-4 text-error" role="alert">{t("settings.connectors.dialog.invalidEnv")}</p> : null}
 									</Field>
 								)}
-								<div className="flex items-center justify-between gap-3">
-									<span className="text-control font-medium text-settings-label">{t("settings.connectors.dialog.projects")}</span>
-									<SettingsOptionMenu<string>
-										aria-label={t("settings.connectors.dialog.projects")}
-										value={projectId}
-										onChange={setProjectId}
-										options={[{ value: ALL_PROJECTS, label: t("settings.connectors.dialog.allProjects") }, ...workspaces.map((workspace) => ({ value: workspace.id, label: workspace.name }))]}
-									/>
-								</div>
+								<fieldset className="flex min-w-0 flex-col gap-1.5">
+									<legend className="text-control font-medium text-foreground">{t("settings.connectors.dialog.projects")}</legend>
+									<p aria-live="polite" className="truncate text-xs text-muted-foreground" title={summary}>{summary}</p>
+									<div className="settings-grouped-rows divide-y divide-border text-control">
+										<div className="max-h-40 overflow-y-auto">
+											{[...projects].map(([id, name]) => (
+												<label key={id} className="flex items-center gap-2 px-3 py-2">
+													<Checkbox
+														checked={includeFuture !== exceptions.has(id)}
+														onCheckedChange={(checked) => {
+															const next = new Set(exceptions);
+															if (checked === includeFuture) next.delete(id);
+															else next.add(id);
+															setExceptions(next);
+														}}
+													/>
+													<span className="truncate">{name}</span>
+												</label>
+											))}
+										</div>
+										<label className="flex items-center gap-2 px-3 py-2">
+											<Checkbox
+												checked={includeFuture}
+												disabled={!workspaceQuery.data || workspaceQuery.isError}
+												onCheckedChange={(checked) => {
+													setExceptions(new Set([...projects.keys()].filter((id) => !exceptions.has(id))));
+													setIncludeFuture(checked === true);
+												}}
+											/>
+											{t("settings.connectors.dialog.futureProjects")}
+										</label>
+									</div>
+								</fieldset>
 							</>
 						)}
 						{save.error ? <p role="alert" className="text-caption leading-4 text-error">{save.error.message}</p> : null}

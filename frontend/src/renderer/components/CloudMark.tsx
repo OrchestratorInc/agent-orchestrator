@@ -12,11 +12,11 @@ export function CloudMark({ className }: { className?: string }) {
 	return (
 		<span
 			aria-label={t("shell.cloudProjectBadge")}
-			className={cn("inline-grid size-icon-md shrink-0 place-items-center text-muted-foreground", className)}
+			className={cn("inline-grid size-icon-sm shrink-0 place-items-center text-muted-foreground", className)}
 			data-cloud-mark=""
 			role="img"
 		>
-			<CloudFilled aria-hidden="true" className="size-icon-md!" />
+			<CloudFilled aria-hidden="true" className="size-icon-sm!" />
 		</span>
 	);
 }
