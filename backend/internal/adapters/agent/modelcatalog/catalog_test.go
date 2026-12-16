@@ -1681,6 +1681,70 @@ func TestCatalogFingerprintTracksTheDeepSeekProfile(t *testing.T) {
 	}
 }
 
+func TestCatalogFingerprintTracksDeepSeekHomeDotEnv(t *testing.T) {
+	userHome := t.TempDir()
+	t.Setenv("HOME", userHome)
+	t.Setenv("USERPROFILE", userHome)
+	customHome := t.TempDir()
+
+	for _, tc := range []struct {
+		name string
+		root string
+		env  map[string]string
+	}{
+		{name: "default home", root: filepath.Join(userHome, ".dsh")},
+		{name: "DSH_HOME override", root: customHome, env: map[string]string{"DSH_HOME": customHome}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.MkdirAll(tc.root, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(tc.root, ".env")
+			fingerprint := func() string {
+				return CatalogFingerprint(t.Context(), "deepseek-harness", "", "", tc.env)
+			}
+			writeDotEnv := func(endpoint string) {
+				t.Helper()
+				contents := "DEEPSEEK_BASE_URL=" + endpoint + "\nDEEPSEEK_API_KEY=synthetic-test-key\n"
+				if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			absent := fingerprint()
+			writeDotEnv("https://first.deepseek.test")
+			first := fingerprint()
+			if first == absent {
+				t.Error("fingerprint unchanged after the home .env appeared")
+			}
+
+			writeDotEnv("https://first.deepseek.test")
+			earlier := time.Unix(1_700_000_000, 0)
+			if err := os.Chtimes(path, earlier, earlier); err != nil {
+				t.Fatal(err)
+			}
+			if fingerprint() != first {
+				t.Error("fingerprint changed after rewriting the home .env with the same contents")
+			}
+
+			writeDotEnv("https://other.deepseek.test")
+			if err := os.Chtimes(path, earlier, earlier); err != nil {
+				t.Fatal(err)
+			}
+			if fingerprint() == first {
+				t.Error("fingerprint unchanged after the home .env contents changed")
+			}
+
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if fingerprint() != absent {
+				t.Error("fingerprint did not return to its original value after removing the home .env")
+			}
+		})
+	}
+}
+
 func TestParseAiderModelsGroupsByLiteLLMProvider(t *testing.T) {
 	got, err := parseAiderModels([]byte("Models which match \".\":\n- openrouter/anthropic/claude-3.5-sonnet\n- gemini/gemini-2.5-pro\n- anthropic.claude-3-5-haiku-20241022-v1:0\n- us.amazon.nova-pro-v1:0\n- gpt-4o\n"))
 	if err != nil {
