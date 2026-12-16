@@ -24,16 +24,19 @@ function refusal(body: Uint8Array, status: number): CloudSkillUploadError {
 	}
 }
 
-/** PUT /me/skills/{folder}?source=laptop&device=…, the bundle as its body. */
+/** Where an uploaded skill comes from: this computer's sync, or added in the app. */
+export type CloudSkillOrigin = { source: "laptop"; device: string } | { source: "cloud" };
+
+/** PUT /me/skills/{folder}?source=…[&device=…], the bundle as its body. */
 export async function uploadCloudPersonalSkill(
 	baseUrl: string,
 	folder: string,
-	device: string,
+	origin: CloudSkillOrigin,
 	bundle: Uint8Array,
 	sha256: string,
 	signal?: AbortSignal,
 ): Promise<void> {
-	const query = new URLSearchParams({ source: "laptop", device });
+	const query = new URLSearchParams(origin.source === "laptop" ? { source: "laptop", device: origin.device } : { source: "cloud" });
 	const response = await binaryRequest({
 		baseUrl,
 		path: `/api/cloud/v1/me/skills/${encodeURIComponent(folder)}?${query}`,

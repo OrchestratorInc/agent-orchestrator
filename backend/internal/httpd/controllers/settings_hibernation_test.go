@@ -1,9 +1,11 @@
 package controllers
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -189,6 +191,78 @@ func TestLocalSkillsListWhatTheyPackAndKeepUnreadableOnes(t *testing.T) {
 	}
 	if w := get("/settings/cloud-skills/local/broken/bundle"); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), home) {
 		t.Fatalf("broken bundle = %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestPackChosenSkillPacksAFolderOrZipAndRefusesUnsafeArchives(t *testing.T) {
+	work := t.TempDir()
+	router := chi.NewRouter()
+	(&SettingsController{Svc: &skillSharingSettingsService{}, DataDir: t.TempDir()}).Register(router)
+	pack := func(path string) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(PackSkillRequest{Path: path})
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/settings/cloud-skills/pack", bytes.NewReader(body)))
+		return w
+	}
+	skillDoc := "---\nname: review\ndescription: Reviews.\n---\nRun it.\n"
+	folder := filepath.Join(work, "review")
+	for name, body := range map[string]string{"SKILL.md": skillDoc, "notes.md": "n", ".env": "TOKEN=x"} {
+		if err := os.MkdirAll(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := pack(folder)
+	info, err := skillbridge.ReadBundle(bytes.NewReader(w.Body.Bytes()), skillbridge.BundleLimits)
+	if w.Code != http.StatusOK || err != nil || info.Files != 2 || w.Header().Get(localSkillHashHeader) != info.Hash || w.Header().Get(localSkillFolderHeader) != "review" {
+		t.Fatalf("folder = %d %v %+v %v", w.Code, err, info, w.Header())
+	}
+	if exposed := strings.Join(w.Header().Values("Access-Control-Expose-Headers"), ","); !strings.Contains(exposed, localSkillFolderHeader) {
+		t.Fatalf("Access-Control-Expose-Headers = %q", exposed)
+	}
+	archive := func(name string, entries map[string]string) string {
+		path := filepath.Join(work, name)
+		file, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		zw := zip.NewWriter(file)
+		for entry, body := range entries {
+			out, err := zw.Create(entry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = out.Write([]byte(body))
+		}
+		if err := errors.Join(zw.Close(), file.Close()); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for name, want := range map[string]string{
+		archive("flat.zip", map[string]string{"SKILL.md": skillDoc}):          "flat",
+		archive("nested.zip", map[string]string{"triage/SKILL.md": skillDoc}): "triage",
+	} {
+		if w := pack(name); w.Code != http.StatusOK || w.Header().Get(localSkillFolderHeader) != want {
+			t.Fatalf("%s = %d %s %v", filepath.Base(name), w.Code, w.Body.String(), w.Header())
+		}
+	}
+	for name, reason := range map[string]string{
+		archive("escape.zip", map[string]string{"SKILL.md": skillDoc, "../outside.md": "x"}): "../outside.md cannot be unpacked",
+		archive("empty.zip", map[string]string{"README.md": "x"}):                            "no SKILL.md",
+	} {
+		w := pack(name)
+		if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), reason) || strings.Contains(w.Body.String(), work) {
+			t.Fatalf("%s = %d %s", filepath.Base(name), w.Code, w.Body.String())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(work, "outside.md")); err == nil {
+		t.Fatal("an archive wrote outside its folder")
+	}
+	if w := pack("relative/review"); w.Code != http.StatusBadRequest {
+		t.Fatalf("relative path = %d", w.Code)
 	}
 }
 

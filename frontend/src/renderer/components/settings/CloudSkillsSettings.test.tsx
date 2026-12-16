@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
-import { CloudSkillsRows } from "./CloudSkillsSettings";
+import { CloudSkillsPageContext, CloudSkillsRows } from "./CloudSkillsSettings";
 
 const DEVICE = "a".repeat(32);
 const mocks = vi.hoisted(() => ({
@@ -31,13 +31,16 @@ function library(enabled: boolean) {
 	};
 }
 
-function renderRows() {
+function renderRows(open = vi.fn()) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	render(
 		<QueryClientProvider client={queryClient}>
-			<CloudSkillsRows />
+			<CloudSkillsPageContext.Provider value={{ open, returning: false }}>
+				<CloudSkillsRows />
+			</CloudSkillsPageContext.Provider>
 		</QueryClientProvider>,
 	);
+	return open;
 }
 
 describe("CloudSkillsRows", () => {
@@ -59,17 +62,16 @@ describe("CloudSkillsRows", () => {
 		await waitFor(() => expect(mocks.client.putPersonalSkillSettings).toHaveBeenCalledWith({ enabled: true }));
 	});
 
-	it("lists the library, lets a Cloud skill be removed and opts a team in", async () => {
+	it("opens the skills page from one row instead of listing every skill, and opts a team in", async () => {
 		mocks.client.listPersonalSkills.mockResolvedValue(library(true));
 		mocks.client.putPersonalSkillSettings.mockResolvedValue(library(true));
-		mocks.client.deletePersonalSkill.mockResolvedValue(undefined);
-		renderRows();
-		expect(await screen.findByText("From this computer")).toBeInTheDocument();
-		expect(screen.getByText("Added in Cloud")).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Remove mine" })).toBeNull();
-		expect(screen.getByText(/_x: rename the folder/)).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "Remove saved" }));
-		await waitFor(() => expect(mocks.client.deletePersonalSkill).toHaveBeenCalledWith("saved"));
+		const open = renderRows();
+		const row = await screen.findByRole("button", { name: /Check all skills/ });
+		expect(row).toHaveTextContent("2 skills");
+		expect(screen.queryByText("From this computer")).toBeNull();
+		expect(screen.queryByText(/rename the folder/)).toBeNull();
+		await userEvent.click(row);
+		expect(open).toHaveBeenCalledOnce();
 		await userEvent.click(screen.getByRole("switch", { name: "Also use them in Acme" }));
 		await waitFor(() => expect(mocks.client.putPersonalSkillSettings).toHaveBeenCalledWith({ orgIds: ["team-1"] }));
 	});

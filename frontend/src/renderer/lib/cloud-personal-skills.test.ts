@@ -12,7 +12,7 @@ describe("uploadCloudPersonalSkill", () => {
 	it("sends the bundle's bytes through main's binary channel", async () => {
 		requestBinary.mockResolvedValue({ status: 200, headers: {}, body: encode({ folder: "deploy" }) });
 		const bundle = new Uint8Array([31, 139, 8, 0]);
-		await uploadCloudPersonalSkill("https://cp.example", "deploy", "a".repeat(32), bundle, "f".repeat(64));
+		await uploadCloudPersonalSkill("https://cp.example", "deploy", { source: "laptop", device: "a".repeat(32) }, bundle, "f".repeat(64));
 		const init = requestBinary.mock.calls[0]?.[0];
 		expect(init.method).toBe("PUT");
 		expect(init.path).toBe(`/api/cloud/v1/me/skills/deploy?source=laptop&device=${"a".repeat(32)}`);
@@ -22,7 +22,7 @@ describe("uploadCloudPersonalSkill", () => {
 
 	it("throws the control plane's refusal with its code", async () => {
 		requestBinary.mockResolvedValue({ status: 409, headers: {}, body: encode({ code: "skill_source_conflict", message: "Taken." }) });
-		const failure = await uploadCloudPersonalSkill("https://cp.example", "deploy", "a".repeat(32), new Uint8Array([1]), "f".repeat(64)).catch((error: unknown) => error);
+		const failure = await uploadCloudPersonalSkill("https://cp.example", "deploy", { source: "laptop", device: "a".repeat(32) }, new Uint8Array([1]), "f".repeat(64)).catch((error: unknown) => error);
 		expect(failure).toBeInstanceOf(CloudSkillUploadError);
 		expect(failure).toMatchObject({ status: 409, code: "skill_source_conflict", message: "Taken." });
 	});

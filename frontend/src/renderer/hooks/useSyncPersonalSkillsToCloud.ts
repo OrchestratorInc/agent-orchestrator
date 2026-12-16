@@ -6,7 +6,7 @@ import { CloudSkillUploadError, uploadCloudPersonalSkill } from "../lib/cloud-pe
 import { useCloudCp } from "./useCloudCp";
 
 const SYNC_INTERVAL_MS = 10 * 60_000;
-const SKILL_FOLDER = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$/;
+export const SKILL_FOLDER = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$/;
 
 export type SkillSyncSkipReason = "elsewhere" | "folder" | "unreadable" | "full" | "refused";
 
@@ -113,7 +113,7 @@ export function useSyncPersonalSkillsToCloud() {
 			try {
 				return await syncPersonalSkillsToCloud({
 					cloud: client,
-					upload: (folder, device, bundle, sha256, uploadSignal) => uploadCloudPersonalSkill(baseUrl, folder, device, bundle, sha256, uploadSignal),
+					upload: (folder, device, bundle, sha256, uploadSignal) => uploadCloudPersonalSkill(baseUrl, folder, { source: "laptop", device }, bundle, sha256, uploadSignal),
 				}, signal);
 			} finally {
 				const libraryKey = [...cloudSkillLibraryQueryKey, baseUrl, userId];
