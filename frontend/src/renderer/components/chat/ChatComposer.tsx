@@ -41,6 +41,7 @@ import {
 	cloneElement,
 	useCallback,
 	useEffect,
+	useContext,
 	useId,
 	useImperativeHandle,
 	useLayoutEffect,
@@ -63,6 +64,7 @@ import {
 import { ArrowUp, AtSign, Check, CornerUpRight, Loader2, Mic, Paperclip, Play, Plus, Square } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { isMacPlatform } from "../../lib/platform";
+import { SendsDirectly } from "./chatBubble";
 import { useDictation } from "./useDictation";
 import { useComposerDraftSignal } from "./useComposerDraftSignal";
 import { DictationMeter } from "./DictationMeter";
@@ -1423,8 +1425,10 @@ export const ChatComposer = memo(function ChatComposer({
 	// the accepted draft without reaching the agent. Queue those drafts instead.
 	const canSteerDraft =
 		Boolean(canSteer && onSteer) && !savingQueuedEdit && contextReferences.length === 0;
-	const defaultSteers = chatFollowUpMode === "steer" && canSteerDraft;
-	const steersDraft = canSteerDraft && (enterSends && modifierHeld ? !defaultSteers : defaultSteers);
+	const sendsDirectly = useContext(SendsDirectly);
+	const defaultSteers = (sendsDirectly || chatFollowUpMode === "steer") && canSteerDraft;
+	// A chat that sends directly has no other way to send: the modifier does not turn a steer into a queue.
+	const steersDraft = canSteerDraft && (!sendsDirectly && enterSends && modifierHeld ? !defaultSteers : defaultSteers);
 	const showsSteer = steersDraft && !durableDelivery && !queuedEditRecovery;
 	const sendActionLabel = translateDraft(durableDelivery && !submitting
 		? durableDelivery.state === "accepted"
@@ -1432,7 +1436,7 @@ export const ChatComposer = memo(function ChatComposer({
 			: "chat.draft.retryMessage"
 		: queuedEditRecovery
 			? "chat.draft.retryEdit"
-			: showsSteer ? "Steer message" : queuesDraft ? "Queue message" : "Send message");
+			: showsSteer && !sendsDirectly ? "Steer message" : queuesDraft && !showsSteer ? "Queue message" : "Send message");
 	const canStopTurn = Boolean(
 		willQueue && onInterrupt && !controlsDisabled && !hasDraft && !savingQueuedEdit,
 	);
@@ -1468,10 +1472,12 @@ export const ChatComposer = memo(function ChatComposer({
 				: willQueue
 					? "queue"
 					: "send";
-	const alternateHint = !menuOpen && !savingQueuedEdit && canSteerDraft && enterSends
+	const alternateHint = !sendsDirectly && !menuOpen && !savingQueuedEdit && canSteerDraft && enterSends
 		? `; ${modEnterHint} to ${defaultSteers ? "queue" : "steer"}`
 		: "";
-	const sendHint = showsSteer && !menuOpen && enterSends && modifierHeld
+	const sendHint = sendsDirectly && showsSteer
+		? `${sendKeyHint} to send; ${newlineHint}`
+		: showsSteer && !menuOpen && enterSends && modifierHeld
 		? "Steer into running turn"
 		: !showsSteer && !menuOpen && enterSends && modifierHeld && defaultSteers
 			? "Queue for next turn"
@@ -2941,11 +2947,11 @@ export const ChatComposer = memo(function ChatComposer({
 				}
 				return true;
 			}
-			const wantsSteer = canSteerDraft && (enterSends && (event.metaKey || event.ctrlKey) ? !defaultSteers : defaultSteers);
+			const wantsSteer = canSteerDraft && (!sendsDirectly && enterSends && (event.metaKey || event.ctrlKey) ? !defaultSteers : defaultSteers);
 			void submit(undefined, wantsSteer, "keyboard");
 			return true;
 		},
-		[canSteerDraft, canSteerNext, defaultSteers, enterSends, fileAttachments, messageByteLimit, onCompact, pick, suggestionsFor],
+		[canSteerDraft, canSteerNext, defaultSteers, enterSends, sendsDirectly, fileAttachments, messageByteLimit, onCompact, pick, suggestionsFor],
 	);
 
 	function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -3529,7 +3535,7 @@ export const ChatComposer = memo(function ChatComposer({
 					placeholder={
 						disabledPlaceholder ?? (disabled
 							? "The controller is not connected"
-							: nextMessageQueues
+							: nextMessageQueues && !(sendsDirectly && canSteerDraft)
 								? runningPlaceholder
 								: emptyPlaceholder ?? DEFAULT_CHAT_PLACEHOLDER)
 					}
@@ -3727,7 +3733,7 @@ export const ChatComposer = memo(function ChatComposer({
 					</div>
 
 					<div role="group" aria-label="Send message controls" className="flex h-7 shrink-0 items-center">
-						{showSteerButton && canSteerDraft && (hasText || staged) && !durableDelivery && !queuedEditRecovery ? (
+						{showSteerButton && !sendsDirectly && canSteerDraft && (hasText || staged) && !durableDelivery && !queuedEditRecovery ? (
 							<Button
 								type="button"
 								variant="ghost"

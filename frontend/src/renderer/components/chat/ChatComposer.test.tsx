@@ -10,6 +10,7 @@ import { Activity, Profiler } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../../stores/ui-store";
 import { ChatComposer } from "./ChatComposer";
+import { SendsDirectly } from "./chatBubble";
 import { captureFileReference } from "../../../shared/chat-file-reference";
 import { sendReferenceToChat } from "../../lib/chat-context-bus";
 import { attachmentURL } from "./messageAttachments";
@@ -2065,6 +2066,26 @@ describe("steering", () => {
 
 		await waitFor(() => expect(onSend).toHaveBeenCalledWith("wait your turn"));
 		expect(onSteer).not.toHaveBeenCalled();
+	});
+
+	it("sends straight to the agent in a chat that sends directly, with no queue on offer", async () => {
+		const onSend = vi.fn();
+		const onSteer = vi.fn().mockResolvedValue(undefined);
+		render(<SendsDirectly.Provider value><ChatComposer onSend={onSend} onSteer={onSteer} canSteer willQueue showSteerButton /></SendsDirectly.Provider>);
+		const field = screen.getByLabelText("Message the agent") as HTMLElement;
+		expect(document.body.textContent).not.toMatch(/queue/i);
+
+		await typeInComposer(field, "first");
+		expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
+		expect(screen.queryByRole("button", { name: /queue/i })).toBeNull();
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(onSteer).toHaveBeenCalledWith("first"));
+
+		// The modifier does not turn it into a queued message either.
+		await typeInComposer(field, "second");
+		await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+		await waitFor(() => expect(onSteer).toHaveBeenCalledWith("second"));
+		expect(onSend).not.toHaveBeenCalled();
 	});
 
 	it("steers on bare Enter and queues on Cmd/Ctrl+Enter when steer is the default", async () => {

@@ -233,7 +233,10 @@ type Controller struct {
 	dataDir string
 	// skillSharing reports the skill sharing setting; nil is off.
 	skillSharing func(context.Context) bool
-	started      time.Time
+	// queuedDeliveryCheck is the Service's late-bound check for queued
+	// automated messages that no longer apply; nil when there is none.
+	queuedDeliveryCheck *queuedDeliveryCheckSlot
+	started             time.Time
 
 	conv                   ports.ChatConversation
 	backgroundMu           sync.Mutex
@@ -2639,6 +2642,10 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 		return nil
 	}
 
+	// A message queued behind a long turn may no longer apply; drop those
+	// before anything is claimed for dispatch.
+	c.dropStaleQueuedAutomation(ctx)
+
 	take := limit
 	for {
 		preview, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, limit)
@@ -2713,7 +2720,8 @@ type sessionAutoInjectStore interface {
 }
 
 func isAutoInjectReviewClientMessage(clientMessageID string) bool {
-	return strings.HasPrefix(clientMessageID, domain.ReviewFeedbackClientIDPrefix)
+	key, ok := domain.PRNudgeKeyFromClientID(clientMessageID)
+	return strings.HasPrefix(clientMessageID, domain.ReviewFeedbackClientIDPrefix) || (ok && strings.HasPrefix(key, "comment:"))
 }
 
 func reviewDoneRunID(clientMessageID string) (string, bool) {
@@ -2810,6 +2818,8 @@ func (c *Controller) cancelDisabledReviewTurnsInPreview(ctx context.Context, pre
 }
 
 func (c *Controller) claimSteerBatch(ctx context.Context) ([]domain.QueuedTurn, error) {
+	// Drop queued automation whose trigger no longer applies before folding the queue into a steer.
+	c.dropStaleQueuedAutomation(ctx)
 	for {
 		preview, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, 0)
 		if err != nil {

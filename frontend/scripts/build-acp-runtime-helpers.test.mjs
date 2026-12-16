@@ -130,6 +130,7 @@ describe("patchClaudeBackgroundTasks", () => {
 			case "user":
 			case "assistant": { break; }
 		} }
+		function closeQueryStream(session) { session.queryClosed = true; }
 		connection.onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params));`);
 		expect(patchClaudeBackgroundTasks(path)).toBe(true);
 		expect(patchClaudeBackgroundTasks(path)).toBe(false);
@@ -138,11 +139,11 @@ describe("patchClaudeBackgroundTasks", () => {
 		const session = {};
 		const notifications = [];
 		const client = { async extNotification(method, params) { notifications.push({ method, params }); } };
-		const dispatch = new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", `${readFileSync(path, "utf8")}\nreturn dispatch;`)(
+		const { dispatch, closeQueryStream } = new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", `${readFileSync(path, "utf8")}\nreturn { dispatch, closeQueryStream };`)(
 			connection, { client, sessions: { native: session } }, "goal", p => p,
 			{ invalidParams: () => new Error("invalid session"), methodNotFound: () => new Error("unavailable"), internalError: (data, message) => Object.assign(new Error(message), { code: -32603, data }) },
 		);
-		return { emit: message => dispatch(session, message), read: (watch = false) => handlers.get("_ao/session/background_tasks")({ params: { sessionId: "native", watch } }), session, handlers, notifications };
+		return { emit: message => dispatch(session, message), read: (watch = false) => handlers.get("_ao/session/background_tasks")({ params: { sessionId: "native", watch } }), close: () => closeQueryStream(session), session, handlers, notifications };
 	}
 
 	it("reports an unacknowledged live stop and keeps retry available", async () => {
@@ -234,6 +235,16 @@ describe("patchClaudeBackgroundTasks", () => {
 		h.emit({ subtype: "task_notification", task_id: "job", status: "failed" });
 		expect(h.notifications).toEqual(Array(2).fill({ method, params: { sessionId: "native" } }));
 		expect(h.read().tasks).toMatchObject([{ id: "job", state: "failed" }]);
+	});
+
+	it("notifies a watching client when Claude's process is gone, so its tasks stop being listed", () => {
+		const h = harness();
+		h.read(true);
+		h.emit({ subtype: "background_tasks_changed", tasks: [{ task_id: "server", task_type: "local_bash" }] });
+		h.notifications.length = 0;
+		h.close();
+		expect(h.notifications).toEqual([{ method: "_ao/session/background_tasks_changed", params: { sessionId: "native" } }]);
+		expect(() => h.read(true)).toThrow("invalid session");
 	});
 
 	it("counts only the complete native background set, not foreground starts", () => {
@@ -355,6 +366,7 @@ describe("patchClaudeBackgroundTasks output", () => {
 			case "user":
 			case "assistant": { break; }
 		} }
+		function closeQueryStream(session) { session.queryClosed = true; }
 		connection.onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params));`);
 		patchClaudeBackgroundTasks(path);
 		const handlers = new Map();

@@ -816,7 +816,8 @@ const (
 // PRFeedbackClientID reports whether a client message id is PR feedback AO
 // relayed, as opposed to a message a person or another agent sent.
 func PRFeedbackClientID(id string) bool {
-	return strings.HasPrefix(id, SCMFeedbackClientIDPrefix) ||
+	return strings.HasPrefix(id, PRNudgeClientIDPrefix) ||
+		strings.HasPrefix(id, SCMFeedbackClientIDPrefix) ||
 		strings.HasPrefix(id, ReviewFeedbackClientIDPrefix) ||
 		strings.HasPrefix(id, ReviewDoneClientIDPrefix)
 }

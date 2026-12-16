@@ -162,6 +162,7 @@ export function CloudWorkspaceCard({
 	// The account a new repository goes in has no usable AO GitHub App
 	// installation: connecting GitHub again is the way on.
 	const [installationNeeded, setInstallationNeeded] = useState(false);
+	const showGitHubConnectCard = !github.appConnected || github.noRepositoriesShared || github.authorizationBlocksPicker || installationNeeded;
 	const [addError, setAddError] = useState<{ message: string; detail?: string } | null>(null);
 	const [submitError, setSubmitError] = useState<string | null>(null);
 	const [isCreating, setIsCreating] = useState(false);
@@ -379,10 +380,10 @@ export function CloudWorkspaceCard({
 					<p className={onboardingFieldHintClass}>
 						{t("cloudWorkspace.membersHint", { defaultValue: "Each session checks them all out side by side in one folder, on the same branch, and the agent starts in that folder. Each folder from this computer is uploaded to a new private GitHub repository." })}
 					</p>
-					{!github.appConnected || github.noRepositoriesShared || installationNeeded ? (
+					{showGitHubConnectCard ? (
 						<CloudGitHubConnectCard connection={github} disabled={isCreating} />
 					) : null}
-					<CloudGitHubConnectionStatus connection={github} />
+					<CloudGitHubConnectionStatus connection={github} cardShown={showGitHubConnectCard} />
 
 					{members.length > 0 ? (
 						<ul className="divide-y divide-border/50 overflow-hidden rounded-lg border border-border/50 bg-[var(--color-bg-import-card)]">
