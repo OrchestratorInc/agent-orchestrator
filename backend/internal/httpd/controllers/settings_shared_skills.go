@@ -5,8 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -19,6 +17,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/skillbridge"
@@ -151,7 +150,7 @@ func (c *SettingsController) packChosenSkill(w http.ResponseWriter, r *http.Requ
 func unzipSkill(archive, scratch string, limits skillbridge.Limits) (dir, folder string, err error) {
 	reader, err := zip.OpenReader(archive)
 	if err != nil {
-		return "", "", fmt.Errorf("%s: %w", filepath.Base(archive), zipError(err))
+		return "", "", errors.Errorf("%s: %w", filepath.Base(archive), zipError(err))
 	}
 	defer func() { _ = reader.Close() }()
 	var size int64
@@ -163,22 +162,22 @@ func unzipSkill(archive, scratch string, limits skillbridge.Limits) (dir, folder
 			continue
 		}
 		if mode&fs.ModeSymlink != 0 {
-			return "", "", fmt.Errorf("%s is a link", name)
+			return "", "", errors.Errorf("%s is a link", name)
 		}
 		if !mode.IsRegular() || !filepath.IsLocal(filepath.FromSlash(name)) {
-			return "", "", fmt.Errorf("%s cannot be unpacked", name)
+			return "", "", errors.Errorf("%s cannot be unpacked", name)
 		}
 		files++
 		if files > limits.SkillFiles {
-			return "", "", fmt.Errorf("%s takes the skill over the limit of %d files", name, limits.SkillFiles)
+			return "", "", errors.Errorf("%s takes the skill over the limit of %d files", name, limits.SkillFiles)
 		}
 		written, err := unzipFile(entry, filepath.Join(scratch, filepath.FromSlash(name)), limits.SkillBytes-size)
 		size += written
 		if errors.Is(err, errSkillZipTooLarge) {
-			return "", "", fmt.Errorf("%s takes the skill over the limit of %d MB", name, limits.SkillBytes>>20)
+			return "", "", errors.Errorf("%s takes the skill over the limit of %d MB", name, limits.SkillBytes>>20)
 		}
 		if err != nil {
-			return "", "", fmt.Errorf("%s: %w", name, zipError(err))
+			return "", "", errors.Errorf("%s: %w", name, zipError(err))
 		}
 	}
 	base := strings.TrimSuffix(filepath.Base(archive), filepath.Ext(archive))
