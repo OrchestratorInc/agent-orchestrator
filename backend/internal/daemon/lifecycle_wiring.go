@@ -314,6 +314,7 @@ type sessionLifecycle interface {
 	WaitAgentSwitchWorkers(ctx context.Context) error
 	StopAgentsForQuit(ctx context.Context) error
 	Kill(ctx context.Context, id domain.SessionID) (bool, error)
+	HoldsArchive(ctx context.Context, id domain.SessionID) bool
 	StopTUITurn(ctx context.Context, id domain.SessionID) error
 	Send(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment) error
 	SendWithClientMessageID(ctx context.Context, id domain.SessionID, message, clientMessageID string) error
@@ -826,6 +827,7 @@ var _ sessionmanager.ChatVersionRefresher = chatLauncher{}
 var _ sessionmanager.ChatUpdateHibernator = chatLauncher{}
 var _ sessionmanager.ChatLaunchRestarter = chatLauncher{}
 var _ sessionmanager.ChatUsageLimitMover = chatLauncher{}
+var _ sessionmanager.ChatSettler = chatLauncher{}
 var _ interface {
 	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)
 	ArmChatHandoff(context.Context, domain.SessionID, domain.SessionInterfaceTransitionPolicy) error
@@ -953,6 +955,10 @@ func (c chatLauncher) DrainChatQueue(ctx context.Context, id domain.SessionID) e
 
 func (c chatLauncher) OpenChats() []domain.SessionID {
 	return c.svc.OpenChats()
+}
+
+func (c chatLauncher) ChatSettled(ctx context.Context, id domain.SessionID) (bool, error) {
+	return c.svc.ChatSettled(ctx, id)
 }
 
 func (c chatLauncher) HasLiveChatController(id domain.SessionID) bool {

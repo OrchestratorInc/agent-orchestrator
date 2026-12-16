@@ -3874,7 +3874,7 @@
 	"settings.versionRefresh.label": "開いているセッションを新しいバージョンへ自動で切り替える",
 	"settings.versionRefresh.description": "エージェントの更新後、待機中のセッションは再起動を待たずに新しいバージョンで再起動します。",
 	"settings.archiveOnMerge.label": "PR がマージされたらセッションをアーカイブ",
-	"settings.archiveOnMerge.description": "ワーカーセッションのすべてのプルリクエストがマージされると、そのセッションをアーカイブします。オフにすると、マージ後もセッションを開いたままにします。",
+	"settings.archiveOnMerge.description": "ワーカーセッションのすべてのプルリクエストがマージされ、使用されなくなると、そのセッションをアーカイブします。オフにすると、マージ後もセッションを開いたままにします。",
 	"settings.skillSharing.label": "エージェント間でスキルを共有",
 	"settings.skillSharing.description": "~/.agents、~/.claude、~/.codex のスキルを、Orchestrator 内に限りすべてのエージェントで使えます。開いているセッションには次回の再開時に反映されます。",
 	"settings.skillSharing.saveFailed": "保存できませんでした。もう一度お試しください。",
