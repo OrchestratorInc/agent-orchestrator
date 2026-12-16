@@ -69,6 +69,14 @@ function serverDisplayName(raw: string) {
 	return name.replace(/[-_]+/g, " ").replace(/(^|\s)\p{Ll}/gu, (start) => start.toUpperCase()).trim() || name;
 }
 
+/** Names where a server comes from when two of them would otherwise read the same. */
+function ownServerName(server: McpServer, all: readonly McpServer[]) {
+	const name = serverDisplayName(server.name);
+	if (!all.some((other) => other.name !== server.name && serverDisplayName(other.name) === name)) return name;
+	const source = /^(?:(claude\.ai)\s+|plugin:([^:]+):)/i.exec(server.name);
+	return source ? `${name} (${source[1] ?? source[2]})` : server.name;
+}
+
 function ChatConnectorIcon({ name }: { name: string }) {
 	const id = name.trim().toLowerCase();
 	if (id === "github") return <GitHubIcon className="size-icon-sm shrink-0" />;
@@ -267,11 +275,11 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 								) : null}
 								<div role="list" aria-label={fromAgent} className="flex flex-col">
 									{own.map((server) => {
-										const name = serverDisplayName(server.name);
+										const name = ownServerName(server, own);
 										const state = ownServerState(server);
 										return (
 											<div key={server.name} role="listitem" className="flex min-h-8 items-center gap-2 px-2 py-1">
-												<ChatConnectorIcon name={name} />
+												<ChatConnectorIcon name={serverDisplayName(server.name)} />
 												<span className="min-w-0 flex-1 truncate text-foreground" title={server.name}>{name}</span>
 												{state === "needsSignIn" && server.failureReason === "signInElsewhere" && /^claude\.ai /i.test(server.name) ? (
 													<Button
@@ -283,8 +291,10 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 														title={t("settings.harness.mcp.connectOnClaude")}
 														aria-label={t("settings.harness.mcp.connectOnClaude")}
 														onClick={() => {
-															setOpen(false);
-															void aoBridge.app.openExternal("https://claude.ai/settings/connectors");
+															void Promise.resolve()
+																.then(() => aoBridge.app.openExternal("https://claude.ai/settings/connectors"))
+																.then(() => setOpen(false))
+																.catch(() => useUiStore.getState().showGlobalToast(t("report.linkFailed"), undefined, { tone: "error" }));
 														}}
 													>
 														{t("settings.connectors.signIn")}
@@ -304,12 +314,12 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 													>
 														{t("settings.connectors.signIn")}
 													</Button>
-												) : ownToggle && (state === "loaded" || state === "off") ? (
+												) : ownToggle && (state === "loaded" || state === "off" || state === "starting") ? (
 													<>
 														<span className="sr-only">{t(stateKeys[state])}</span>
 														<Switch
 															aria-label={t("chat.connectors.toggle", { name })}
-															checked={state === "loaded"}
+															checked={state !== "off"}
 															disabled={blocked || toggling.has(server.name)}
 															onCheckedChange={(enabled) => toggleOwn(server.name, enabled)}
 														/>
@@ -349,6 +359,8 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 			<ConnectorSignInDialog
 				connector={{ id: signingIn.key, name: signingIn.name, signedIn: false }}
 				hostId={hostId}
+				blocked={blocked}
+				portalContainer={fullscreenSurface}
 				own={signingIn.own ? { sessionId, ready: reported.get(signingIn.key)?.status === "ready", refused: ownRefusal(signingIn.key) } : undefined}
 				onClose={(signedIn) => {
 					setSigningIn(null);

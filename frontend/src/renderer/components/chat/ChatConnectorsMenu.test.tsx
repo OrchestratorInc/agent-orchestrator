@@ -68,6 +68,20 @@ describe("ChatConnectorsMenu", () => {
 		expect(within(screen.getByRole("list", { name: "From Claude Code's own settings" })).getByRole("listitem")).toHaveTextContent("GitHubLoaded");
 	});
 
+	it("tells apart same-named servers and lets one that is still starting be turned off", async () => {
+		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: { connectors: [] } } as never);
+		const user = userEvent.setup();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<ChatConnectorsMenu sessionId="mer-1" agentName="Claude Code" ownToggle servers={[{ name: "plugin:foo:docs", status: "ready" }, { name: "plugin:bar:docs", status: "starting" }]} />
+			</QueryClientProvider>,
+		);
+		await user.click(await screen.findByRole("button", { name: "2 connectors in this chat" }));
+		expect(screen.getByRole("switch", { name: "Use Docs (foo) in this project" })).toBeChecked();
+		expect(screen.getByRole("switch", { name: "Use Docs (bar) in this project" })).toBeChecked();
+	});
+
 	it("counts connections in Quick Details only once the agent reports them", async () => {
 		vi.spyOn(apiClient, "GET").mockResolvedValue(three as never);
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
