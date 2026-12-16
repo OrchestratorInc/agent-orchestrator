@@ -87,6 +87,10 @@ Cancel subscriptions and watches you no longer need, and all of them when
 your objective ends: `ao subscribe cancel <id>`. A project has at most
 `external.maxSubscriptions` (default 20) open subscriptions.
 
+A change that concerns you, the signed-in user (a reply on a thread you
+started, a review requested from you), is always kept and wakes you, even when
+`--changes` leaves its kind out.
+
 Each subscription records the objective it was set up for (`objectiveId` in
 `ao subscribe ls --json`). When the user changes your objective you are woken
 with the old and new objective and the subscriptions set up for the old one:

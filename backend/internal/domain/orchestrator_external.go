@@ -265,6 +265,7 @@ const (
 	ExternalReasonWakeKind      = "wakes after the gather window"
 	ExternalReasonRideAlong     = "rides along on the next wake"
 	ExternalReasonRateCap       = "rate cap"
+	ExternalReasonAboutYou      = "concerns you"
 )
 
 // ExternalConfig tunes how a V2 orchestrator keeps track of outside tools.

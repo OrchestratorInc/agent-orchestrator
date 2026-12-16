@@ -76,6 +76,11 @@ func TestDiffPRUnresolveAndOwnership(t *testing.T) {
 	if changes := diffPR(old, next, "me"); len(changes) != 1 || changes[0].Kind != kindThreadUnresolved || changes[0].AboutViewer {
 		t.Fatalf("changes = %+v, want thread_unresolved not about the viewer", changes)
 	}
+	old, next = baseState(), baseState()
+	next.Threads[0].Comments = append(next.Threads[0].Comments, prComment{ID: "c9", Author: "alice"})
+	if changes := diffPR(old, next, "me"); len(changes) != 1 || changes[0].Kind != kindThreadReply || !changes[0].AboutViewer {
+		t.Fatalf("changes = %+v, want a reply on the viewer's thread marked as about the viewer", changes)
+	}
 	owner := domain.PROwner{SessionID: "w1", Live: true, Worker: true, AutoFixCI: true}
 	if !ownerHandles(external.Change{Kind: kindCIChanged, Payload: map[string]any{"result": "failing"}}, owner) {
 		t.Fatal("a CI failure on a worker's PR with CI fixing on is not marked as the worker's")

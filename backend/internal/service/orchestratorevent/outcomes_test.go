@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
 type outcomeRig struct {
@@ -373,8 +374,19 @@ func TestTellGuardrails(t *testing.T) {
 			r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "ping"})
 		}
 		res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "one more"})
-		if res.Outcome != domain.WakeOutcomeDigest || res.DowngradedBy != string(domain.WakeDowngradePingCap) || len(r.notes) != domain.DefaultTellMaxPerHour {
+		if res.Outcome != domain.WakeOutcomeTell || res.DowngradedBy != string(domain.WakeDowngradePingCap) || res.Undelivered || len(r.notes) != domain.DefaultTellMaxPerHour {
 			t.Fatalf("fourth tell = %+v, notes %d", res, len(r.notes))
+		}
+		if last := r.shown[len(r.shown)-1]; last.Text != "one more" || last.NotificationID != "" {
+			t.Fatalf("over the cap, the tell should show in the chat without a notification: %+v", last)
+		}
+		if texts := r.pendingDigestTexts(); len(texts) != 0 {
+			t.Fatalf("a capped tell went to the digest: %v", texts)
+		}
+		orchestrator, _, _ := r.store.GetSession(r.ctx, r.orchestratorID())
+		r.o.WakeDelivered(r.ctx, reportsvc.Wake{Key: "wk_routine", Input: reportsvc.WakeInput{ProjectID: orchestrator.ProjectID, Trigger: reportsvc.WakeTrigger{Kind: domain.WakeTriggerRoutine}}}, orchestrator.ID, "turn-routine")
+		if res := r.done(domain.WakeDoneInput{WakeKey: "wk_routine", Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "Routine result."}); res.DowngradedBy == string(domain.WakeDowngradePingCap) || len(r.notes) != domain.DefaultTellMaxPerHour+1 {
+			t.Fatalf("a routine's tell was capped: %+v, notes %d", res, len(r.notes))
 		}
 		r.now = r.now.Add(time.Hour + time.Minute)
 		if res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "an hour later"}); res.Outcome != domain.WakeOutcomeTell {
@@ -758,7 +770,7 @@ func TestDigestStaysPendingWhenTheChatWriteFails(t *testing.T) {
 	}
 }
 
-func TestReleasedHeldTellRespectsPauseAndThePingCap(t *testing.T) {
+func TestReleasedHeldTellRespectsPauseAndShowsOverTheCap(t *testing.T) {
 	t.Run("paused meanwhile", func(t *testing.T) {
 		r := newOutcomeRig(t)
 		r.userWrites()
@@ -784,8 +796,11 @@ func TestReleasedHeldTellRespectsPauseAndThePingCap(t *testing.T) {
 		if len(r.notes) != 1 || r.notes[0].Title != "First is ready." {
 			t.Fatalf("notes = %+v, want only the first past the cap", r.notes)
 		}
-		if texts := r.pendingDigestTexts(); len(texts) != 1 || texts[0] != "Second is ready." {
-			t.Fatalf("digest = %v, want the second left to the digest", texts)
+		if last := r.shown[len(r.shown)-1]; last.Text != "Second is ready." || last.NotificationID != "" {
+			t.Fatalf("shown = %+v, want the second in the chat without a notification", r.shown)
+		}
+		if texts := r.pendingDigestTexts(); len(texts) != 0 {
+			t.Fatalf("digest = %v, want nothing left behind", texts)
 		}
 	})
 }

@@ -159,14 +159,17 @@ func (f *Filter) decideExternal(ctx context.Context, self domain.ExternalEvent, 
 		defaults = f.extKinds.WakeKinds(ctx)
 	}
 	ownNewItem := self.Change() == domain.ExternalItemAdded && f.ownSubscription(ctx, self.SubscriptionID)
-	if slices.Contains(config.External.WakeKindsOr(defaults), self.Kind) || (ownNewItem && config.External.WakeKinds == nil) {
+	if slices.Contains(config.External.WakeKindsOr(defaults), self.Kind) || ((ownNewItem || self.AboutViewer) && config.External.WakeKinds == nil) {
 		at, err := f.gatherFrom(ctx, self.ProjectID, now)
 		if err != nil {
 			return externalDecision{}, err
 		}
 		d.decision, d.reason, d.availableAt = domain.ReportFilterWake, domain.ExternalReasonWakeKind, at
-		if ownNewItem {
+		switch {
+		case ownNewItem:
 			d.reason = domain.ExternalReasonNewItem
+		case self.AboutViewer && !slices.Contains(config.External.WakeKindsOr(defaults), self.Kind):
+			d.reason = domain.ExternalReasonAboutYou
 		}
 		return d, nil
 	}

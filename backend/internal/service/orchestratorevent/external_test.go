@@ -561,3 +561,25 @@ func TestObjectiveChangeWakesOnceAndListsEarlierSubscriptions(t *testing.T) {
 		t.Fatalf("new subscription objective id = %q", next.Subscription.ObjectiveID)
 	}
 }
+
+func TestChangesAboutTheUserAreKeptAndWakeWhateverTheSubscriptionAskedFor(t *testing.T) {
+	e := newExtFlow(t)
+	e.ticket("AB-1", "open")
+	res := e.subscribe("AB-1", "status_changed")
+	target := external.Target{Subscription: res.Subscription}
+	apply := func(c external.Change) {
+		t.Helper()
+		if err := e.hub.Apply(e.ctx, externaltest.Name, external.Update{Target: target, Changes: []external.SubjectChange{{Subject: "tickets:AB-1", Change: c}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(external.Change{Kind: "commented", State: "c1", Summary: "new comment"})
+	if got := e.events(); len(got) != 0 {
+		t.Fatalf("a kind not asked for was kept: %+v", got)
+	}
+	apply(external.Change{Kind: "commented", State: "c2", Summary: "reply on your comment", AboutViewer: true})
+	ev := e.event("tickets.commented")
+	if ev.FilterDecision != domain.ReportFilterWake || ev.FilterReason != domain.ExternalReasonAboutYou {
+		t.Fatalf("event = %+v, want a wake because it concerns the user", ev)
+	}
+}

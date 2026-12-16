@@ -76,13 +76,16 @@ func (t Target) WatchRef() string {
 	return ref
 }
 
-// Wants reports whether the target asked for a kind; an end of the subject is always kept so watches close.
+// Wants reports whether the target keeps a change: a kind it asked for, a change that concerns the user, or the end of the subject so watches close.
 func (t Target) Wants(c Change) bool {
+	if c.AboutViewer || c.EndsSubject != "" {
+		return true
+	}
 	if t.IsWatch() {
 		kinds := t.Watch.ExternalKinds()
-		return kinds == nil || slices.Contains(kinds, c.Kind) || c.EndsSubject != ""
+		return kinds == nil || slices.Contains(kinds, c.Kind)
 	}
-	return t.Subscription.Wants(c.Kind) || c.EndsSubject != ""
+	return t.Subscription.Wants(c.Kind)
 }
 
 // SubjectChange is a change on one subject.
