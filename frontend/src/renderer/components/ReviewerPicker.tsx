@@ -117,17 +117,17 @@ export function ReviewerPicker({
 	const concreteModels = offered
 		.filter((item) => isConcreteModelID(item.id))
 		// The catalog's reason a model cannot run here (such as an old agent version) keeps it from being picked.
-		.map((item) => ({ id: item.id, label: agentModelDisplayLabel(harness, modelChoiceLabel(item)), unavailableReason: item.unavailableReason }));
+		.map((item) => ({ id: item.id, label: agentModelDisplayLabel(harness, modelChoiceLabel(item)), unavailableReason: item.unavailableReason, efforts: item.efforts, defaultEffort: item.defaultEffort }));
 	const defaultID = defaultModelID(catalog);
 	const listedFamilies = harness === "agy" ? collapseModelVariants(concreteModels) : undefined;
 	const families = listedFamilies?.map((family) => ({
 		...family,
-		variants: family.variants.filter((variant) => !concreteModels.find((item) => item.id === variant.id)?.unavailableReason),
+		variants: family.variants.filter((variant) => !concreteModels.find((item) => item.id === variant.source)?.unavailableReason),
 	}));
 	const rows = families?.map((family) => ({
 		id: family.id,
 		label: family.label,
-		unavailableReason: family.variants.length ? undefined : concreteModels.find((item) => item.id === family.defaultVariant.id)?.unavailableReason,
+		unavailableReason: family.variants.length ? undefined : concreteModels.find((item) => item.id === family.defaultVariant.source)?.unavailableReason,
 	})) ?? concreteModels;
 
 	// The daemon fills an empty session field from the project's reviewer for this
