@@ -15,9 +15,7 @@ func TestNotificationKind(t *testing.T) {
 		NotificationPRClosedUnmerged:       "pr_closed",
 		NotificationReviewCompleted:        "review_completed",
 		NotificationReviewChangesRequested: "review_changes",
-		// An agent's browser action waiting for approval: "Agent needs you" in the apps.
-		NotificationBrowserApproval: "needs_input",
-		"added_later":               "other",
+		"added_later":                      "other",
 	}
 	for typ, want := range cases {
 		if got := typ.Kind(); got != want {
@@ -49,7 +47,7 @@ func TestNotificationKindMatchesTheApps(t *testing.T) {
 	}
 	for _, typ := range []NotificationType{
 		NotificationNeedsInput, NotificationReadyToMerge, NotificationPRMerged, NotificationPRClosedUnmerged,
-		NotificationReviewCompleted, NotificationReviewChangesRequested, NotificationBrowserApproval,
+		NotificationReviewCompleted, NotificationReviewChangesRequested,
 	} {
 		want, ok := appKind[string(typ)]
 		if !ok {
