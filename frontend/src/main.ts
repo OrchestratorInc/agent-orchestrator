@@ -5041,11 +5041,16 @@ ipcMain.handle(
 		} else if ((process.platform === "win32" || process.platform === "linux") && shouldSignalAttention(notification.type)) {
 			if (!isFlashing) {
 				isFlashing = true;
-				mainWindow.flashFrame(true);
-				mainWindow.once("focus", () => {
+				const flashingWindow = mainWindow;
+				flashingWindow.flashFrame(true);
+				const stopFlashing = () => {
 					isFlashing = false;
-					mainWindow?.flashFrame(false);
-				});
+					flashingWindow.removeListener("focus", stopFlashing);
+					flashingWindow.removeListener("closed", stopFlashing);
+					if (!flashingWindow.isDestroyed()) flashingWindow.flashFrame(false);
+				};
+				flashingWindow.once("focus", stopFlashing);
+				flashingWindow.once("closed", stopFlashing);
 			}
 		}
 		return result;
