@@ -1346,21 +1346,24 @@ func (m *Manager) mergeTeardownReady(ctx context.Context, id domain.SessionID) (
 	if err != nil || !done {
 		return false, err != nil, err
 	}
-	used, err := m.usedSinceMerge(ctx, rec)
-	return err == nil && !used, err != nil, err
+	inUse, err := m.inUseSinceMerge(ctx, rec)
+	return err == nil && !inUse, err != nil, err
 }
 
-// abandonedAfter ends the hold on a session used after its merge. Activity times
-// do not count: waking an idle session moves them.
 const abandonedAfter = 7 * 24 * time.Hour
 
-func (m *Manager) usedSinceMerge(ctx context.Context, rec domain.SessionRecord) (bool, error) {
+func (m *Manager) inUseSinceMerge(ctx context.Context, rec domain.SessionRecord) (bool, error) {
 	used := rec.Metadata.LatestUserPromptAt
 	if rec.Metadata.EngagedAt.After(used) {
 		used = rec.Metadata.EngagedAt
 	}
+	if used.IsZero() {
+		return false, nil
+	}
+	// Not judged by activity time, which waking a session moves, nor when typed prompts go unreported.
+	seesPrompts := domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat || rec.Metadata.ConversationCheckpointState.Trusted()
 	cutoff := m.clock().Add(-abandonedAfter)
-	if used.IsZero() || used.Before(cutoff) && rec.Metadata.LatestInteractionAt.Before(cutoff) {
+	if seesPrompts && used.Before(cutoff) && rec.Metadata.LatestInteractionAt.Before(cutoff) {
 		return false, nil
 	}
 	prs, err := m.store.ListPRsBySession(ctx, rec.ID)

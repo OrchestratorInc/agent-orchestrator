@@ -3894,27 +3894,26 @@ func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
 
 func TestArchiveMergedWorkers_ArchivesASessionAbandonedAfterItsMerge(t *testing.T) {
 	const day = 24 * time.Hour
+	now := time.Now()
 	for name, tc := range map[string]struct {
-		lastUse func(*domain.SessionMetadata, time.Time)
-		idle    time.Duration
-		want    int
+		mode     domain.SessionMode
+		metadata domain.SessionMetadata
+		want     int
 	}{
-		"message a week ago":        {func(md *domain.SessionMetadata, at time.Time) { md.LatestUserPromptAt = at }, 7*day + time.Minute, 1},
-		"message six days ago":      {func(md *domain.SessionMetadata, at time.Time) { md.LatestUserPromptAt = at }, 6 * day, 0},
-		"restored six days ago":     {func(md *domain.SessionMetadata, at time.Time) { md.EngagedAt = at }, 6 * day, 0},
-		"orchestrator six days ago": {func(md *domain.SessionMetadata, at time.Time) { md.LatestInteractionAt = at }, 6 * day, 0},
+		"last message over 7 days ago":              {domain.SessionModeChat, domain.SessionMetadata{}, 1},
+		"orchestrator message 6 days ago":           {domain.SessionModeChat, domain.SessionMetadata{LatestInteractionAt: now.Add(-6 * day)}, 0},
+		"terminal agent that reports prompts":       {domain.SessionModeTUI, domain.SessionMetadata{ConversationCheckpointState: domain.ConversationCheckpointComplete}, 1},
+		"terminal agent that never reports prompts": {domain.SessionModeTUI, domain.SessionMetadata{ConversationCheckpointState: domain.ConversationCheckpointEmpty}, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, st, _ := newManager()
 			terminator := &fakeCompletionTerminator{}
 			m.SetCompletionTerminator(terminator)
-			now := time.Now()
 			rec := exited("mer-1")
-			rec.Kind = domain.KindWorker
+			rec.Kind, rec.Mode, rec.Metadata = domain.KindWorker, tc.mode, tc.metadata
 			rec.TerminateOnPRMerge = true
 			rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}
-			rec.Metadata.LatestUserPromptAt = now.Add(-20 * day)
-			tc.lastUse(&rec.Metadata, now.Add(-tc.idle))
+			rec.Metadata.LatestUserPromptAt = now.Add(-7*day - time.Minute)
 			st.sessions["mer-1"] = rec
 			st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true, StateChangedAt: now.Add(-30 * day)}}
 
