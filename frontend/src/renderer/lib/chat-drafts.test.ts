@@ -37,6 +37,7 @@ import {
 	writeChatAttachments,
 	writeChatElicitationDraft,
 	writeChatComposerText,
+	writeChatComposerResetContext,
 	writeChatExcerptReferences,
 	writeChatInlineEdit,
 	type DraftStorage,
@@ -164,12 +165,13 @@ describe("optimistic composer drafts", () => {
 		expect(readChatSessionDraft("empty-next-draft", storage).composer.delivery).toBeUndefined();
 	});
 
-	it.each(["empty", "text", "attachment"])("keeps the rejected original alongside a %s next draft", (kind) => {
+	it.each(["empty", "text", "attachment", "reset"])("keeps the rejected original alongside a %s next draft", (kind) => {
 		const storage = new MemoryStorage();
 		const prepared = prepareChatComposerDelivery("rejected", input, storage);
 		if (!prepared.ok) throw new Error("Failed to prepare test delivery");
 		if (kind === "text") writeChatComposerText("rejected", "next draft", storage);
 		if (kind === "attachment") writeChatAttachments("rejected", [next], storage);
+		if (kind === "reset") writeChatComposerResetContext("rejected", true, storage);
 		expect(clearRejectedChatComposerDelivery("rejected", input.clientMessageId, prepared.mutation.revision, storage).ok).toBe(true);
 		const restored = readChatSessionDraft("rejected", storage).composer;
 		if (kind === "empty") {
@@ -179,6 +181,7 @@ describe("optimistic composer drafts", () => {
 			expect(restored.text).toBe(kind === "text" ? "next draft" : "");
 			expect(restored.attachments).toEqual(kind === "attachment" ? [next] : []);
 			expect(restored.delivery).toEqual(prepared.mutation);
+			if (kind === "reset") expect(restored.resetContext).toBe(true);
 		}
 	});
 
@@ -1599,4 +1602,20 @@ it("sanitizes invalid elicitation entries and values on load without wiping comp
 			activeQuestion: 0,
 		},
 	});
+});
+
+it("keeps a fresh-session receipt through recovery and restores its reset after refusal", () => {
+	const scope = "reset-recovery";
+	const storage = new MemoryStorage();
+	expect(writeChatComposerResetContext(scope, true, storage).ok).toBe(true);
+	expect(readChatSessionDraft(scope, storage).composer.resetContext).toBe(true);
+	writeChatComposerText(scope, "fresh message", storage);
+	const prepared = prepareChatComposerDelivery(scope, { resetContext: true, kind: "send", optimistic: true, composerText: "fresh message", attachments: [], requestText: "fresh message", clientMessageId: "fresh-id" }, storage);
+	expect(prepared.ok).toBe(true);
+	expect(readChatSessionDraft(scope, storage).composer.resetContext).toBeUndefined();
+	expect(readChatSessionDraft(scope, storage).composer.delivery?.resetContext).toBe(true);
+	const retry = prepareChatComposerDelivery(scope, { kind: "send", composerText: "", attachments: [], requestText: "", clientMessageId: "other-id" }, storage);
+	expect(retry.mutation).toMatchObject({ resetContext: true, clientMessageId: "fresh-id" });
+	const rejected = clearRejectedChatComposerDelivery(scope, "fresh-id", prepared.mutation!.revision, storage);
+	expect(rejected.draft.composer).toMatchObject({ resetContext: true, text: "fresh message" });
 });

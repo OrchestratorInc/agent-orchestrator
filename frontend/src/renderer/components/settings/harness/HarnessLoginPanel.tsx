@@ -237,18 +237,20 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	}, [operation?.id, operation?.status, t]);
 
 	// The CLI opens the browser itself for local browser logins. Device-code
-	// and remote logins cannot reach this machine's browser, so open the link.
+	// and remote logins cannot reach this machine's browser, and a login the
+	// daemon ran without a browser (panelOpensLink) has nothing else to open
+	// it, so open the link.
 	useEffect(() => {
 		const url = operation?.loginUrl;
 		if (!url || operation.status !== "running" || openedOperation.current === operation.id) return;
-		if (!remote && operation.method !== "device_code") return;
+		if (!remote && operation.method !== "device_code" && !operation.panelOpensLink) return;
 		if (agentId === "claude-code" && !operation.acceptsCode) return;
 		// A recovered remote Codex browser login redirects to a localhost callback
 		// on the remote host, which this computer's browser cannot reach.
 		if (remote && agentId === "codex" && operation.method === "browser") return;
 		openedOperation.current = operation.id;
 		void aoBridge.app.openExternal(url).catch(() => undefined);
-	}, [agentId, remote, operation?.id, operation?.status, operation?.loginUrl, operation?.method, operation?.acceptsCode]);
+	}, [agentId, remote, operation?.id, operation?.status, operation?.loginUrl, operation?.method, operation?.acceptsCode, operation?.panelOpensLink]);
 
 	const start = async (target = method) => {
 		const targetNeedsModel = providerKeyNeedsModel(agentId, target?.id);

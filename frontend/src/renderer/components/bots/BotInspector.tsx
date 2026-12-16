@@ -57,6 +57,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	// The chat reports whether it has subagents to list, as a session's chat does.
 	const subagentsAvailable = useUiStore((state) => (enabled ? Boolean(state.inspectorSessions[uiKey]?.subagentsAvailable) : false));
 	const botSessions = useBotOps().sessions.data ?? NO_SESSIONS;
+	const botRoutines = useBotOps().routines?.data;
 	const navigate = useNavigate();
 	// A worker opens on the host the orchestrator runs on, not on this machine.
 	const sessionHost = hostId ?? home?.hostId;
@@ -161,6 +162,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 					orchestrator
 					session={home}
 					botSessions={botSessions}
+					botRoutines={botRoutines}
 					onOpenSession={openSession}
 					subagentsAvailable={subagentsAvailable}
 				/>

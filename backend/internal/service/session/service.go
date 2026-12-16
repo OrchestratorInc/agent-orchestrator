@@ -281,8 +281,8 @@ type Service struct {
 	// each session's last reconciled branch, remote, and base tips.
 	branchStateMu sync.Mutex
 	branchTips    map[domain.SessionID]string
-	// branchRemotes caches each repository's remote URLs for matching a PR to
-	// its remote, keyed by common git dir. Guarded by branchStateMu.
+	// branchRemotes caches each worktree's remote URLs for matching a PR to
+	// its remote, keyed by the worktree's git dir. Guarded by branchStateMu.
 	branchRemotes map[string]branchRemoteURLs
 	// branchMissingBases holds, per session, a PR base snapshot whose commit
 	// was not local at the last reconcile, so an idle pass rechecks it.
@@ -845,7 +845,7 @@ func (s *Service) requireProject(ctx context.Context, id domain.ProjectID) (doma
 // can be the install's first: the first-run onboarding chat's own agent is
 // not (docs/onboarding.md), so it neither takes nor blocks the claim.
 func claimsFirstSession(output domain.RequestedOutput) bool {
-	return output != domain.RequestedOutputOnboarding
+	return output != domain.RequestedOutputOnboarding && output != domain.RequestedOutputRoutine
 }
 
 // finishFirstSession is firstSession.finish for a spawn that takes part in the
@@ -2195,7 +2195,7 @@ func (s *Service) listRecords(ctx context.Context, project domain.ProjectID) ([]
 }
 
 func matchesSessionFilter(rec domain.SessionRecord, filter ListFilter) bool {
-	if rec.IsTaskPreparation || (rec.Kind == domain.KindSubagent) != (filter.Kind == domain.KindSubagent) {
+	if rec.IsTaskPreparation || rec.RequestedOutput == domain.RequestedOutputRoutine || (rec.Kind == domain.KindSubagent) != (filter.Kind == domain.KindSubagent) {
 		return false
 	}
 	if filter.Active != nil && rec.IsTerminated == *filter.Active {
