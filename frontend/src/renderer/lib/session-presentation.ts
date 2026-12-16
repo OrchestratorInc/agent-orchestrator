@@ -179,7 +179,12 @@ export function getSessionRowMarker(session: {
 			// waits on another PR, so both stay quiet.
 			return !display || REVIEW_NEXT.has(display) ? "review" : null;
 		case "finished":
-			return "merged";
+			// Only a merged PR earns the merge mark. A session that reported its
+			// task done with no PR has nothing to merge and stays quiet, like a
+			// closed one (dropped above).
+			return display === "Merged" || sectionStatus === "merged" || session.prs?.some((pr) => pr.state === "merged")
+				? "merged"
+				: null;
 		default:
 			return null;
 	}

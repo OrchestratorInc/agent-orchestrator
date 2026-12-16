@@ -142,6 +142,17 @@ describe("session presentation", () => {
 		}))).toBe(marker);
 	});
 
+	it("gives the merge mark only to a finished session whose PR merged", () => {
+		const finished = (overrides: Partial<WorkspaceSession>) =>
+			getSessionRowMarker(sessionWith({ status: "idle", kanbanColumn: "finished", ...overrides }));
+		// A task reported done with no PR: nothing merged, so no merge mark.
+		expect(finished({ displayStatus: "Done", prs: [] })).toBeNull();
+		expect(finished({ displayStatus: "Merged", prs: [{ ...openPr, state: "merged" }] })).toBe("merged");
+		// An older daemon sends no phrase: the merged PR still decides.
+		expect(finished({ prs: [{ ...openPr, state: "merged" }] })).toBe("merged");
+		expect(finished({ prs: [] })).toBeNull();
+	});
+
 	it("keeps a stopped agent with no PR quiet in Needs attention unless it asked something", () => {
 		const stopped = (overrides: Partial<WorkspaceSession>) =>
 			getSessionRowMarker(sessionWith({ status: "idle", kanbanColumn: "needs_attention", displayStatus: "Idle", ...overrides }));
