@@ -7,6 +7,7 @@ import { KeyboardAvoidingView, KeyboardController, useKeyboardState } from "reac
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from "react-native-webview";
 import { ApiError, getPreview, sendMessage } from "../../lib/api";
 import { AppSymbol } from "../../lib/AppSymbol";
+import { AoError } from "../../../shared/telemetry/ao-error";
 import { authHeaders } from "../../lib/config";
 import { userFacingError } from "../../lib/connectionError";
 import { rowDividerWidth } from "../../lib/divider";
