@@ -111,7 +111,7 @@ const sideMocks = vi.hoisted(() => ({
 	stageAttachments: undefined as unknown,
 	settingsReady: undefined as boolean | undefined,
 	connectorRestart: undefined as ConnectorRestart | undefined,
-	connectorsMenu: undefined as ReactNode,
+	connectorsMenu: undefined as ((fullscreenSurface: HTMLElement | null) => ReactNode) | undefined,
 	rollback: undefined as unknown,
 	workspaceSend: undefined as
 		| undefined
@@ -216,7 +216,7 @@ vi.mock("./ChatWorkspace", async () => {
 			welcomeHeading,
 			onRollback,
 		}: {
-			connectorsMenu?: ReactNode;
+			connectorsMenu?: (fullscreenSurface: HTMLElement | null) => ReactNode;
 			connectorDock?: ReactElement<{ restart?: ConnectorRestart }>;
 			welcomeHeading?: string;
 			onRollback?: unknown;

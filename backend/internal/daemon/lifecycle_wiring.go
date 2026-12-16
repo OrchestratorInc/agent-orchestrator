@@ -97,6 +97,7 @@ func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, ru
 		lifecycle.WithActiveSteering(activeTurnSteering(agents)),
 		lifecycle.WithStartupSignalGate(startupSignalGatesInput(agents)),
 		lifecycle.WithUrgentNudgeGate(urgentNudgeWaitingInputSafe(agents)),
+		lifecycle.WithPromptReporting(activitydispatch.ReportsPrompts),
 		lifecycle.WithDataDir(dataDir),
 		lifecycle.WithAgentEvents(agentEvents),
 		lifecycle.WithTurnRecorder(workerTurnRecorder{store: store, logger: logger}),
