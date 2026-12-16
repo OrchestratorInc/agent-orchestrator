@@ -6,6 +6,7 @@ import { cn } from "../../lib/utils";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Switch } from "../ui/switch";
 import { BotLookPopover } from "./BotLookPopover";
 import { BotRepoAdder } from "./BotRepoAdder";
 import { CloudRepoAddRow } from "./CloudRepoSources";
@@ -154,7 +155,8 @@ const LAST_RUN_KEYS = {
 /** A project orchestrator's routines, once it has any: what each does, when it runs next, and how its last run went. */
 function RoutinesSection() {
 	const { t } = useTranslation();
-	const routines = useBotOps().routines?.data;
+	const ops = useBotOps().routines;
+	const routines = ops?.data;
 	if (!routines?.length) return null;
 	return (
 		<Section id="bot-panel-routines" title={t("projectBots.routines.title")}>
@@ -163,12 +165,11 @@ function RoutinesSection() {
 					const lastKey = routine.lastResult ? LAST_RUN_KEYS[routine.lastResult] : undefined;
 					const last = lastKey ? t(lastKey, { time: routine.lastRunAt ? routineTimeText(routine.lastRunAt) : "" }) : undefined;
 					// The row says what runs and when. Only a run that went wrong joins it;
-					// the rest (what it does, its next run, where it runs, its last run) is on hover.
+					// the rest (what it does, its next run, its last run) is on hover.
 					const wrong = routine.lastResult === "missed" || routine.lastResult === "failed";
 					const more = [
 						routine.instruction,
 						routine.nextRunAt ? t("projectBots.routines.next", { time: routineTimeText(routine.nextRunAt) }) : undefined,
-						routine.runAs === "worker" ? t("projectBots.routines.worker") : undefined,
 						wrong ? undefined : last,
 					].filter(Boolean).join("\n");
 					return (
@@ -177,10 +178,22 @@ function RoutinesSection() {
 								<Clock className="size-icon-sm" />
 							</span>
 							<span className="flex min-w-0 flex-1 flex-col gap-0.5">
-								<span className="truncate text-sm font-medium text-foreground">{routine.name}</span>
-								<span className="truncate text-xs text-muted-foreground">{routine.scheduleText}</span>
-								{wrong && last ? <span className="text-xs text-warning">{last}</span> : null}
+								<span className={cn("truncate text-sm font-medium", routine.paused ? "text-muted-foreground" : "text-foreground")}>{routine.name}</span>
+								<span className="truncate text-xs text-muted-foreground">
+									{routine.scheduleText}
+									{routine.paused ? ` · ${t("projectBots.routines.paused")}` : null}
+								</span>
+								{wrong && last && !routine.paused ? <span className="text-xs text-warning">{last}</span> : null}
 							</span>
+							{ops?.setPaused ? (
+								<Switch
+									className="shrink-0"
+									checked={!routine.paused}
+									disabled={ops.pausing === routine.id}
+									aria-label={t("projectBots.routines.toggle", { name: routine.name })}
+									onCheckedChange={(on) => ops.setPaused?.(routine.id, !on)}
+								/>
+							) : null}
 						</li>
 					);
 				})}

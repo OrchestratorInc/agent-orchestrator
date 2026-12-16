@@ -97,15 +97,75 @@ type Coordinator struct {
 	// hold every wake would retry at once. Guarded by mu.
 	earlyHold map[domain.ReportLane]time.Time
 	// started prevents immediate retries of batches recovered after restart.
-	started time.Time
-	events  DueEventSource
+	started  time.Time
+	events   DueEventSource
+	composer WakeComposer
 }
 
 // DueEvent is a scheduled wake, such as a follow-up timer, that is due and goes out with the next message.
 type DueEvent struct {
-	Key    string
-	Text   string
+	Key  string
+	Text string
+	// Why says in one line why this event woke the orchestrator.
+	Why    string
 	Commit func(context.Context) error
+}
+
+// WakeTrigger is what opened a wake that is not a report batch.
+type WakeTrigger struct {
+	Kind domain.WakeTriggerKind
+	Ref  string
+	// Why says in one line why the orchestrator woke; Text is the event's own message.
+	Why  string
+	Text string
+	// Facts are what the user must hear if the orchestrator ends the wake without an outcome.
+	Facts []string
+}
+
+// WakeInput is everything one wake delivers.
+type WakeInput struct {
+	ProjectID domain.ProjectID
+	Trigger   WakeTrigger
+	Batch     PreparedBatch
+	Events    []DueEvent
+	UserTurn  bool
+}
+
+// Wake is a rendered V2 wake.
+type Wake struct {
+	Key   string
+	Text  string
+	Input WakeInput
+	// Target is the orchestrator a user's turn went to.
+	Target domain.SessionID
+}
+
+// WakeComposer renders V2 wakes through one builder and records each delivered one.
+type WakeComposer interface {
+	// ComposeWake renders a wake; false leaves the coordinator's own text, as in V1.
+	ComposeWake(ctx context.Context, in WakeInput) (Wake, bool)
+	// WakeDelivered records a wake the orchestrator accepted. It must not call the coordinator.
+	WakeDelivered(ctx context.Context, w Wake, target domain.SessionID, turnID string)
+}
+
+// SetWakeComposer makes V2 wakes render through composer.
+func (c *Coordinator) SetWakeComposer(composer WakeComposer) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.composer = composer
+}
+
+func (c *Coordinator) composeWake(ctx context.Context, in WakeInput) (Wake, bool) {
+	if c.composer == nil {
+		return Wake{}, false
+	}
+	return c.composer.ComposeWake(ctx, in)
+}
+
+func (c *Coordinator) wakeDelivered(ctx context.Context, w Wake, ok bool, target domain.SessionID, turnID string) {
+	if ok && c.composer != nil {
+		c.composer.WakeDelivered(ctx, w, target, turnID)
+	}
 }
 
 // DueEventSource lists a project's scheduled wakes that are due at a time.
@@ -570,6 +630,13 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 	}
 	events := c.dueEvents(ctx, lane)
 	message, keys := withDueEvents(events, batch.Render())
+	var wake Wake
+	composed := false
+	if lane.Target == "" {
+		if wake, composed = c.composeWake(ctx, WakeInput{ProjectID: lane.ProjectID, Trigger: WakeTrigger{Kind: domain.WakeTriggerWorkerReport}, Batch: batch, Events: events}); composed {
+			message = wake.Text
+		}
+	}
 	turnID, err := c.delivery.Submit(ctx, target.ID, message, deliveryKey(append(keys, batch.IdempotencyKey())...))
 	if errors.Is(err, ErrReportDeliveryModeUnsupported) && target.ID == lane.Target {
 		if batch.fromSubagent() {
@@ -602,6 +669,7 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 	if err != nil {
 		return err
 	}
+	c.wakeDelivered(ctx, wake, composed, target.ID, turnID)
 	if nAcked > 0 && batch.UndeliveredReports > 0 && batch.FailureCheckpoint > c.failureAckedSeq[lane] {
 		c.failureAckedSeq[lane] = batch.FailureCheckpoint
 	}
@@ -656,6 +724,8 @@ type PreparedBatch struct {
 	FailureCheckpoint  int
 	// FollowUps holds, by report id, instructions of the watches each report fired.
 	FollowUps map[string][]domain.OrchestratorFollowUp
+	// wake is set when a V2 composer rendered the batch for a user's message.
+	wake *Wake
 }
 
 func (c *Coordinator) claim(ctx context.Context, lane domain.ReportLane) (PreparedBatch, error) {
@@ -719,6 +789,11 @@ var ErrOrchestratorPaused = errors.New("project orchestrator is paused")
 
 // DeliverEvent wakes a project's orchestrator with an event, taking its pending reports along.
 func (c *Coordinator) DeliverEvent(ctx context.Context, projectID domain.ProjectID, message, idempotencyKey string) error {
+	return c.DeliverWake(ctx, projectID, WakeTrigger{Text: message}, idempotencyKey)
+}
+
+// DeliverWake wakes a project's orchestrator for trigger, taking its pending reports and due events along.
+func (c *Coordinator) DeliverWake(ctx context.Context, projectID domain.ProjectID, trigger WakeTrigger, idempotencyKey string) error {
 	if c == nil || c.store == nil || c.delivery == nil {
 		return errors.New("report coordinator dependencies are required")
 	}
@@ -738,6 +813,7 @@ func (c *Coordinator) DeliverEvent(ctx context.Context, projectID domain.Project
 	if err != nil {
 		return err
 	}
+	message := trigger.Text
 	events := c.dueEvents(ctx, domain.ReportLane{ProjectID: projectID})
 	text, keys := withDueEvents(events, message)
 	// An event without text of its own adds nothing, so a RunDue retry of the same batch and due events keeps this key.
@@ -750,6 +826,10 @@ func (c *Coordinator) DeliverEvent(ctx context.Context, projectID domain.Project
 	if text == "" {
 		return nil
 	}
+	wake, composed := c.composeWake(ctx, WakeInput{ProjectID: projectID, Trigger: trigger, Batch: batch, Events: events})
+	if composed {
+		text = wake.Text
+	}
 	turnID, err := c.delivery.Submit(ctx, target.ID, text, deliveryKey(keys...))
 	if err != nil {
 		if len(batch.Reports) == 0 {
@@ -759,11 +839,13 @@ func (c *Coordinator) DeliverEvent(ctx context.Context, projectID domain.Project
 		return errors.Join(err, deferErr)
 	}
 	commitDueEvents(ctx, events)
-	if len(batch.Reports) == 0 {
-		return nil
+	if len(batch.Reports) > 0 {
+		if _, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID); err != nil {
+			return err
+		}
 	}
-	_, err = c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID)
-	return err
+	c.wakeDelivered(ctx, wake, composed, target.ID, turnID)
+	return nil
 }
 
 // UndeliveredCount reports the number of failed reports awaiting notification for a project.
@@ -799,7 +881,15 @@ func (c *Coordinator) PreparePiggyback(ctx context.Context, target domain.Sessio
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.claim(ctx, domain.ReportLane{ProjectID: rec.ProjectID})
+	batch, err := c.claim(ctx, domain.ReportLane{ProjectID: rec.ProjectID})
+	if err != nil || len(batch.Reports) == 0 {
+		return batch, err
+	}
+	if wake, ok := c.composeWake(ctx, WakeInput{ProjectID: rec.ProjectID, Trigger: WakeTrigger{Kind: domain.WakeTriggerUserPiggyback}, Batch: batch, UserTurn: true}); ok {
+		wake.Target = target
+		batch.wake = &wake
+	}
+	return batch, nil
 }
 
 // AcceptPiggyback acknowledges reports after the combined user turn is accepted.
@@ -812,6 +902,9 @@ func (c *Coordinator) AcceptPiggyback(ctx context.Context, batch PreparedBatch, 
 		c.mu.Lock()
 		if nAcked > 0 && batch.UndeliveredReports > 0 && batch.FailureCheckpoint > c.failureAckedSeq[batch.lane()] {
 			c.failureAckedSeq[batch.lane()] = batch.FailureCheckpoint
+		}
+		if batch.wake != nil {
+			c.wakeDelivered(ctx, *batch.wake, true, batch.wake.Target, turnID)
 		}
 		c.mu.Unlock()
 	}
@@ -940,7 +1033,23 @@ func (b PreparedBatch) AppendToUserMessage(message string) string {
 	if len(b.Reports) == 0 {
 		return message
 	}
-	return message + "\n\n" + chatReportOpen + "\n" + b.Render() + "\n" + chatReportClose
+	text := b.Render()
+	if b.wake != nil {
+		text = b.wake.Text
+	}
+	return message + "\n\n" + chatReportOpen + "\n" + text + "\n" + chatReportClose
+}
+
+// AppendNoteToUserMessage adds Orchestrator's note to a user's message inside the hidden envelope,
+// joining the reports already there.
+func AppendNoteToUserMessage(message, note string) string {
+	if note == "" {
+		return message
+	}
+	if strings.HasSuffix(message, "\n"+chatReportClose) {
+		return strings.TrimSuffix(message, chatReportClose) + note + "\n" + chatReportClose
+	}
+	return message + "\n\n" + chatReportOpen + "\n" + note + "\n" + chatReportClose
 }
 
 // IdempotencyKey returns the stable durable delivery identity.
@@ -997,6 +1106,58 @@ func (b PreparedBatch) Render() string {
 		}
 	}
 	return out.String()
+}
+
+// RenderByWorker lists the batch's reports grouped by worker, in the order each worker first reported.
+func (b PreparedBatch) RenderByWorker() string {
+	var order []domain.SessionID
+	byWorker := map[domain.SessionID][]domain.ReportRecord{}
+	for _, report := range coalesceReports(b.Reports) {
+		if _, seen := byWorker[report.SessionID]; !seen {
+			order = append(order, report.SessionID)
+		}
+		byWorker[report.SessionID] = append(byWorker[report.SessionID], report)
+	}
+	var out strings.Builder
+	for i, worker := range order {
+		if i > 0 {
+			out.WriteString("\n\n")
+		}
+		reports := byWorker[worker]
+		out.WriteString(reportSessionLink(reports[0]) + ":")
+		for _, report := range reports {
+			state := string(report.State)
+			if state == "" {
+				state = "information"
+			}
+			fmt.Fprintf(&out, "\n- [%s]", state)
+			if report.RepeatCount > 1 {
+				fmt.Fprintf(&out, " (repeated %d times)", report.RepeatCount)
+			}
+			if text := cmp.Or(report.Note, report.Message); text != "" {
+				out.WriteString(" " + strings.ReplaceAll(text, "\n", "\n  "))
+			}
+			for _, output := range report.Outputs {
+				fmt.Fprintf(&out, "\n  %s: %s", output.Kind, output.Reference)
+			}
+			for _, f := range b.FollowUps[report.ID] {
+				if f.Conditional() {
+					fmt.Fprintf(&out, "\n  You asked to be woken when: %s", f.Instruction)
+				} else {
+					fmt.Fprintf(&out, "\n  Your follow-up for this: %s", f.Instruction)
+				}
+			}
+		}
+	}
+	if b.UndeliveredReports > 0 {
+		fmt.Fprintf(&out, "\n\nNote: %d report(s) could not be delivered.", b.UndeliveredReports)
+	}
+	return out.String()
+}
+
+// SessionLabel is how a wake names a report's worker.
+func SessionLabel(r domain.ReportRecord) string {
+	return reportSessionLink(r)
 }
 
 func reportDisplayNameOrID(r domain.ReportRecord) string {

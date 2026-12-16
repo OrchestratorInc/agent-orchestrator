@@ -16,7 +16,7 @@ func TestOrchestratorV2PromptUsesOrchestratorCommands(t *testing.T) {
 		`ao spawn --orchestrator mer --name "<label>" --prompt "<clear worker task>"`,
 		`ao spawn --orchestrator mer --name "<label>" --issue <issue-id>`,
 		`ao orchestrator set-config mer --orchestrator-rules "<text>" --agent-rules "<text>"`,
-		"`ao orchestrator routine add|list|remove`",
+		"`ao orchestrator routine add|list|remove|pause|resume`",
 		"`ao orchestrator pause|unpause <id>`",
 		"`ao://sessions/{orchestrator-id}/{session-id}`",
 		"`{orchestrator-id}` is your ID",
@@ -61,5 +61,27 @@ func TestOrchestratorV1PromptKeepsProjectCommands(t *testing.T) {
 		if strings.Contains(v1, unwanted) {
 			t.Errorf("V1 prompt carries V2 wording %q", unwanted)
 		}
+	}
+}
+
+func TestV2WorkersStopTheirOwnMonitorsAndWakeTextStaysPrivate(t *testing.T) {
+	project := promptProject{ID: "mer", Name: "Mercury"}
+	v2 := orchestratorV2SystemPrompt(project)
+	if strings.Contains(v2, "to stop its monitors and background tasks") {
+		t.Error("V2 orchestrator is still told to message finished workers to stop their monitors")
+	}
+	for _, want := range []string{"don't message it to do so", "In a wake, the user never sees the text you write"} {
+		if !strings.Contains(v2, want) {
+			t.Errorf("V2 prompt missing %q", want)
+		}
+	}
+	if v1 := orchestratorSystemPrompt(project); !strings.Contains(v1, "ask it with `ao send` to stop its monitors") {
+		t.Error("the V1 orchestrator's stop-monitors rule changed")
+	}
+	if w := workerSystemPrompt(project, true, "", true); strings.Contains(w, "when the orchestrator asks") || !strings.Contains(w, "on your own after your final report") {
+		t.Error("a V2 worker should stop its monitors on its own, not wait to be asked")
+	}
+	if w := workerSystemPrompt(project, true, "", false); !strings.Contains(w, "when the orchestrator asks") {
+		t.Error("the V1 worker's rule changed")
 	}
 }

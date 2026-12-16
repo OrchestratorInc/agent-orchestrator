@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -45,6 +46,9 @@ func (h *HealthLoop) dueRoutines(ctx context.Context, project domain.ProjectReco
 	var errs []error
 	fingerprint := ""
 	for _, r := range project.Config.Routines {
+		if r.Paused {
+			continue
+		}
 		schedule, err := r.Cron()
 		if err != nil {
 			errs = append(errs, errors.Errorf("routine %s: %w", r.ID, err))
@@ -54,6 +58,9 @@ func (h *HealthLoop) dueRoutines(ctx context.Context, project domain.ProjectReco
 		since := run.LastRunAt
 		if since.IsZero() {
 			since = r.CreatedAt
+		}
+		if r.ResumedAt.After(since) {
+			since = r.ResumedAt
 		}
 		if since.IsZero() {
 			since = t.now.Add(-HealthInterval)
@@ -91,6 +98,29 @@ func (h *HealthLoop) dueRoutines(ctx context.Context, project domain.ProjectReco
 		due = append(due, d)
 	}
 	return due, errors.Join(errs...)
+}
+
+// stillDue reports whether a routine would run now: not paused, with a scheduled time since its last run or resume.
+func (h *HealthLoop) stillDue(r domain.OrchestratorRoutine, run domain.OrchestratorRoutineRun, now time.Time) bool {
+	if r.Paused {
+		return false
+	}
+	schedule, err := r.Cron()
+	if err != nil {
+		return false
+	}
+	since := run.LastRunAt
+	if since.IsZero() {
+		since = r.CreatedAt
+	}
+	if r.ResumedAt.After(since) {
+		since = r.ResumedAt
+	}
+	if since.IsZero() {
+		since = now.Add(-HealthInterval)
+	}
+	_, slots := schedule.Slots(since.In(h.loc), now.In(h.loc))
+	return slots > 0
 }
 
 // scheduledText writes a run's time as the user reads it, with the day when it is not today.
@@ -191,6 +221,9 @@ func (h *HealthLoop) runRoutines(ctx context.Context, t *tickState) error {
 			default:
 				wake = append(wake, d)
 			}
+		}
+		if h.digest != nil && slices.ContainsFunc(append(slices.Clone(workers), wake...), func(d dueRoutine) bool { return d.routine.DeliversDigest }) {
+			errs = append(errs, h.digest(ctx, projectID, "brief routine"))
 		}
 		if len(workers) > 0 {
 			errs = append(errs, h.startRoutineWorkers(ctx, projectID, workers, t))

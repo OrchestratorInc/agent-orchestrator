@@ -9,9 +9,15 @@ brief. Add, change or remove routines only when the user asks.
 ao routine add <project> --name <name> --schedule "<cron>" [--run-as worker|orchestrator] [--catch-up 2h|next] [--only-if-changed=false] <instruction>
 ao routine list [project] [--json]
 ao routine remove <id> [--project <project>]
+ao routine pause <id> [--project <project>]
+ao routine resume <id> [--project <project>]
 ```
 
-`ao orchestrator routine add|list|remove` is the same command under its
+`pause` stops a routine from running until `resume`; a resumed routine skips
+the runs it missed and runs at its next scheduled time. The user can also
+pause one from the orchestrator's panel.
+
+`ao orchestrator routine add|list|remove|pause|resume` is the same command under its
 Orchestrator V2 name, and `--orchestrator` is an alias of `--project`.
 
 `--schedule` is a 5-field cron expression (minute hour day-of-month month

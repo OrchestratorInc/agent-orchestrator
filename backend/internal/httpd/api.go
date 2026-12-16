@@ -75,6 +75,7 @@ type APIDeps struct {
 	Notifications      controllers.NotificationService
 	Reports            controllers.ReportService
 	FollowUps          controllers.FollowUpService
+	Wake               controllers.WakeService
 	Routines           controllers.RoutineStatusService
 	NotificationStream controllers.NotificationStream
 	Push               controllers.PushRegistry
@@ -223,6 +224,7 @@ type API struct {
 	notifications *controllers.NotificationsController
 	reports       *controllers.ReportsController
 	followUps     *controllers.FollowUpsController
+	wake          *controllers.WakeController
 	routines      *controllers.RoutinesController
 	push          *controllers.PushController
 	webhook       *controllers.WebhookController
@@ -315,7 +317,8 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		notifications: &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		followUps:     &controllers.FollowUpsController{Svc: deps.FollowUps},
-		routines:      &controllers.RoutinesController{Svc: deps.Routines},
+		wake:          &controllers.WakeController{Svc: deps.Wake},
+		routines:      &controllers.RoutinesController{Svc: deps.Routines, Pauser: routinePauser(deps.Projects)},
 		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
 		webhook:       &controllers.WebhookController{Svc: deps.Webhook, Owners: sessionOwners(deps.Sessions)},
 		attention:     &controllers.AttentionController{Tracker: deps.Attention},
@@ -549,6 +552,7 @@ func (a *API) Register(root chi.Router) {
 			a.notifications.Register(r)
 			a.reports.Register(r)
 			a.followUps.Register(r)
+			a.wake.Register(r)
 			a.routines.Register(r)
 			a.push.Register(r)
 			a.webhook.Register(r)
@@ -757,4 +761,11 @@ func artifactSnapshots(dataDir string) *artifactsnapshot.Store {
 func sessionOwners(sessions controllers.SessionService) controllers.SessionOwners {
 	owners, _ := sessions.(controllers.SessionOwners)
 	return owners
+}
+
+func routinePauser(projects any) controllers.RoutinePauser {
+	if p, ok := projects.(controllers.RoutinePauser); ok {
+		return p
+	}
+	return nil
 }

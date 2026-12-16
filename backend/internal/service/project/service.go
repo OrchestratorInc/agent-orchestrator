@@ -428,6 +428,9 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 		}
 		projectConfig = *in.Config
 	}
+	if err := m.routineIDsFree(ctx, string(id), projectConfig.Routines); err != nil {
+		return Project{}, err
+	}
 	// A name given to the project's orchestrator is unique, as SetIdentity
 	// keeps it. Without one the orchestrator goes by the project's name, which
 	// V1 has never kept unique, so that is left alone.
@@ -958,6 +961,12 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	}
 	if err := in.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
+	}
+	// Routine runs are kept by routine id, so the same locked check as SetConfig.
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
+	if err := m.routineIDsFree(ctx, string(id), in.Config.Routines); err != nil {
+		return Project{}, err
 	}
 	updated, err := m.store.UpdateProjectSettings(ctx, string(id), inDisplayName, in.Config)
 	if err != nil {

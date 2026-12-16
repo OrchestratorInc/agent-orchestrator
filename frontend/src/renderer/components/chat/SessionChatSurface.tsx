@@ -27,6 +27,7 @@ import { AlertTriangle, Loader2 } from "@/components/app-icons";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
+import { daemonTurnIds } from "./background-turns";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
@@ -71,6 +72,7 @@ import type { TerminalTarget } from "../../types/terminal";
 import { STANDALONE_WORKSPACE_ID, sessionIsActive, workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { ComposerErrorNotice, switchEffort, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
+import { uiUsage } from "../../lib/ui-usage-telemetry";
 import { SessionBackgroundTasks } from "../BackgroundTasks";
 import { useConnectorRestartStore, type ReadyConnector } from "../../stores/connector-restart-store";
 import { ChatConnectorsMenu } from "./ChatConnectorsMenu";
@@ -732,6 +734,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		() => (itemFilter && renderSnapshot ? { ...renderSnapshot, items: itemFilter(renderSnapshot.items) } : renderSnapshot),
 		[itemFilter, renderSnapshot],
 	);
+	// A filtered view can drop the messages that open AO's turns, so they are read before it.
+	const wakeTurnIds = useMemo(() => (itemFilter && renderSnapshot ? daemonTurnIds(renderSnapshot.items) : undefined), [itemFilter, renderSnapshot]);
 	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";
 	const sendWhenReady = (input: Parameters<typeof commands.send>[0]) => startupHold
 		? commands.send(input, whenSessionRecovered(queryClient, session, hostId))
@@ -926,6 +930,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// fade): they played when it was on screen.
 	const surfaceRef = useRef<HTMLDivElement>(null);
 	useQuietReveal(surfaceRef);
+	const switchNoticeShown = Boolean(switchError) && !interfaceSwitch?.errorNotice && chatInFront;
+	useEffect(() => {
+		if (switchNoticeShown) uiUsage.errorShown("composer_send_failed", "inline", "composer", AGENT_SWITCH_FAILED);
+	}, [switchNoticeShown, switchError]);
 	const composerNotice = useMemo(
 		() => (
 			<>
@@ -1025,6 +1033,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				assetBaseUrl={assetBaseUrl}
 				remoteHostId={hostId}
 				snapshot={itemFilter && shownSnapshot ? shownSnapshot : renderSnapshot}
+				wakeTurnIds={wakeTurnIds}
 				promptSuggestion={promptSuggestion}
 				timelineEnd={
 					<>

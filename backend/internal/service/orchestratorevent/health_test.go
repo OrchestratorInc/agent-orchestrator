@@ -107,11 +107,33 @@ func TestHealthLoopWakesOnceWhenNoWorkerIsRunning(t *testing.T) {
 	}
 }
 
+func TestHealthLoopIdleWakeIgnoresTimersOnOtherWorkers(t *testing.T) {
+	f := newFlow(t)
+	worker, other := f.session(domain.KindWorker), f.session(domain.KindWorker)
+	f.report(worker, domain.ReportDone, "merged")
+	f.setActivity(other, domain.ActivityIdle)
+	for _, fu := range []domain.OrchestratorFollowUp{
+		{ID: "fu_any", ProjectID: "proj", Kind: domain.FollowUpTimer, DueAt: f.now.Add(time.Hour), Instruction: "check in later", CreatedAt: f.now},
+		{ID: "fu_other", ProjectID: "proj", Kind: domain.FollowUpTimer, TargetSessionID: other, DueAt: f.now.Add(time.Hour), Instruction: "look at the other", CreatedAt: f.now},
+	} {
+		if _, err := f.store.CreateOrchestratorFollowUp(f.ctx, fu); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := f.healthLoop(domain.OrchestratorModeV2)
+	f.now = f.now.Add(5 * time.Minute)
+	f.tick(h)
+	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "merged") {
+		t.Fatalf("submissions = %+v, want the idle wake despite timers on no waiting worker", f.delivery.sent)
+	}
+}
+
 func TestHealthLoopLeavesWaitingDoneToAnOpenTimer(t *testing.T) {
 	f := newFlow(t)
-	f.report(f.session(domain.KindWorker), domain.ReportDone, "merged")
+	worker := f.session(domain.KindWorker)
+	f.report(worker, domain.ReportDone, "merged")
 	if _, err := f.store.CreateOrchestratorFollowUp(f.ctx, domain.OrchestratorFollowUp{
-		ID: "fu_t", ProjectID: "proj", Kind: domain.FollowUpTimer, DueAt: f.now.Add(time.Hour),
+		ID: "fu_t", ProjectID: "proj", Kind: domain.FollowUpTimer, TargetSessionID: worker, DueAt: f.now.Add(time.Hour),
 		Instruction: "review the batch", CreatedAt: f.now,
 	}); err != nil {
 		t.Fatal(err)
@@ -492,5 +514,23 @@ func TestTimerWakeKeyIsAValidDeliveryIDAndSurvivesARetry(t *testing.T) {
 	}
 	if retry.key != first.key || retry.message != first.message {
 		t.Fatalf("retry changed the delivery:\n%q %q\n%q %q", first.key, first.message, retry.key, retry.message)
+	}
+}
+
+func TestSweepRetiresWaitingAndSilentReportsBeforeTheyWake(t *testing.T) {
+	f := newFlow(t)
+	worker, busy := f.session(domain.KindWorker), f.session(domain.KindWorker)
+	f.setActivity(busy, domain.ActivityActive)
+	waiting := f.report(worker, domain.ReportWaiting, "CI running")
+	h := f.healthLoop(domain.OrchestratorModeV2)
+	f.now = f.now.Add(RideAlongLimit + time.Minute)
+	f.tick(h)
+	if got := f.get(waiting.ID); got.DeliveryState != domain.ReportAcknowledged {
+		t.Fatalf("waiting report after a day = %+v, want retired", got)
+	}
+	f.now = f.now.Add(2 * time.Hour)
+	f.runDue()
+	if len(f.delivery.sent) != 0 {
+		t.Fatalf("a waiting report woke the orchestrator: %+v", f.delivery.sent)
 	}
 }

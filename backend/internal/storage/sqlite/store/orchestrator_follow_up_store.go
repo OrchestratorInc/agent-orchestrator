@@ -12,6 +12,7 @@ import (
 
 // CreateOrchestratorFollowUp stores a validated open follow-up.
 func (s *Store) CreateOrchestratorFollowUp(ctx context.Context, f domain.OrchestratorFollowUp) (domain.OrchestratorFollowUp, error) {
+	f = f.WithDefaults()
 	if err := f.Validate(); err != nil {
 		return domain.OrchestratorFollowUp{}, err
 	}
@@ -21,6 +22,8 @@ func (s *Store) CreateOrchestratorFollowUp(ctx context.Context, f domain.Orchest
 		ID: f.ID, ProjectID: string(f.ProjectID), Kind: string(f.Kind), TargetSessionID: string(f.TargetSessionID),
 		DueAt: nullTime(f.DueAt.UTC()), MatchState: f.MatchState, Instruction: f.Instruction,
 		CreatedBySessionID: string(f.CreatedBySessionID), CreatedAt: f.CreatedAt.UTC(),
+		TargetKind: string(f.TargetKind), MatchEvent: string(f.MatchEvent), FireMode: string(f.FireMode),
+		RelatedRef: f.RelatedRef, MaxAttempts: int64(f.MaxAttempts),
 	})
 	if err != nil {
 		return domain.OrchestratorFollowUp{}, errors.Errorf("create follow-up %s: %w", f.ID, err)
@@ -145,5 +148,57 @@ func followUpFromGen(r gen.OrchestratorFollowUp) domain.OrchestratorFollowUp {
 		Instruction: r.Instruction, Status: domain.FollowUpStatus(r.Status),
 		CreatedBySessionID: domain.SessionID(r.CreatedBySessionID), CreatedAt: r.CreatedAt,
 		ClosedAt: timeFromNull(r.ClosedAt), FiredReportID: r.FiredReportID,
+		TargetKind: domain.FollowUpTargetKind(r.TargetKind), MatchEvent: domain.FollowUpEvent(r.MatchEvent),
+		FireMode: domain.FollowUpFireMode(r.FireMode), RelatedRef: r.RelatedRef,
+		Attempts: int(r.Attempts), MaxAttempts: int(r.MaxAttempts),
 	}
+}
+
+// ListOpenOrchestratorTimers returns open timers about a worker.
+func (s *Store) ListOpenOrchestratorTimers(ctx context.Context, sessionID domain.SessionID) ([]domain.OrchestratorFollowUp, error) {
+	rows, err := s.qr.ListOpenOrchestratorTimersBySession(ctx, string(sessionID))
+	if err != nil {
+		return nil, errors.Errorf("list timers on %s: %w", sessionID, err)
+	}
+	return followUpsFromGen(rows), nil
+}
+
+// ListOpenUserFollowUps returns every open follow-up with the user.
+func (s *Store) ListOpenUserFollowUps(ctx context.Context) ([]domain.OrchestratorFollowUp, error) {
+	rows, err := s.qr.ListOpenUserFollowUps(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list user follow-ups: %w", err)
+	}
+	return followUpsFromGen(rows), nil
+}
+
+// RearmOrchestratorFollowUp counts a nudge and sets the next one; false when the follow-up is not open.
+func (s *Store) RearmOrchestratorFollowUp(ctx context.Context, id string, dueAt time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.RearmOrchestratorFollowUp(ctx, gen.RearmOrchestratorFollowUpParams{DueAt: nullTime(dueAt.UTC()), ID: id})
+	if err != nil {
+		return false, errors.Errorf("rearm follow-up %s: %w", id, err)
+	}
+	return n > 0, nil
+}
+
+// CloseOrchestratorFollowUpAttempt counts a final nudge and closes the follow-up in one step.
+func (s *Store) CloseOrchestratorFollowUpAttempt(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	closed := false
+	err := s.inTx(ctx, "close follow-up attempt", func(q *gen.Queries) error {
+		n, err := q.CloseOrchestratorFollowUp(ctx, gen.CloseOrchestratorFollowUpParams{Status: string(status), ClosedAt: nullTime(at.UTC()), ID: id})
+		if err != nil || n == 0 {
+			return err
+		}
+		closed = true
+		_, err = q.CountOrchestratorFollowUpAttempt(ctx, id)
+		return err
+	})
+	if err != nil {
+		return false, errors.Errorf("close follow-up %s: %w", id, err)
+	}
+	return closed, nil
 }

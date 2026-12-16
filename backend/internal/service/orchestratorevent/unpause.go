@@ -36,7 +36,8 @@ func (h *HealthLoop) unpause(ctx context.Context, t *tickState) error {
 	}
 	for _, project := range t.projects {
 		for _, r := range project.Config.Routines {
-			if t.runs[r.ID].LastResult == domain.RoutineRunHeldPaused {
+			// A held run counts only while it would still run: not paused since, and a slot still due.
+			if t.runs[r.ID].LastResult == domain.RoutineRunHeldPaused && h.stillDue(r, t.runs[r.ID], t.now) {
 				candidates[domain.ProjectID(project.ID)] = true
 			}
 		}
@@ -212,11 +213,11 @@ func summarizeHeld(held []domain.ReportRecord) []domain.HeldReportSummary {
 func matchedWatches(followUps []domain.OrchestratorFollowUp, held []domain.ReportRecord) []domain.FiredWatch {
 	var out []domain.FiredWatch
 	for _, f := range followUps {
-		if f.Kind != domain.FollowUpEventWatch || f.Status != domain.FollowUpOpen {
+		if f.Status != domain.FollowUpOpen || f.ForUser() || (f.Kind != domain.FollowUpEventWatch && f.Kind != domain.FollowUpTimer) {
 			continue
 		}
 		for _, rec := range held {
-			if rec.SessionID == f.TargetSessionID && f.Matches(rec) {
+			if rec.SessionID == f.TargetSessionID && (f.Matches(rec) && f.Kind == domain.FollowUpEventWatch || f.TimerMatches(rec)) {
 				out = append(out, domain.FiredWatch{
 					FollowUpID: f.ID, SessionID: rec.SessionID, ReportID: rec.ID, ReportState: rec.State,
 					Instruction: f.Instruction, Conditional: f.Conditional(),

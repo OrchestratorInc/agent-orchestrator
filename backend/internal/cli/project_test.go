@@ -178,6 +178,21 @@ func TestBuildProjectConfigPausedKeepsRoutines(t *testing.T) {
 	}
 }
 
+func TestBuildProjectConfigDigestKeepsLimits(t *testing.T) {
+	changed := func(name string) bool { return name == "digest" }
+	current := func() (projectConfig, error) { return projectConfig{Digest: &digestConfig{MaxItems: 5}}, nil }
+	got, err := buildProjectConfig(projectSetConfigOptions{digest: "on"}, changed, current)
+	if err != nil || got.Digest == nil || !got.Digest.Enabled || got.Digest.MaxItems != 5 {
+		t.Fatalf("--digest on = %#v, %v", got.Digest, err)
+	}
+	if got, err = buildProjectConfig(projectSetConfigOptions{digest: "off"}, changed, current); err != nil || got.Digest.Enabled {
+		t.Fatalf("--digest off = %#v, %v", got.Digest, err)
+	}
+	if _, err := buildProjectConfig(projectSetConfigOptions{digest: "sometimes"}, changed, current); err == nil {
+		t.Fatal("--digest sometimes was accepted")
+	}
+}
+
 // TestProjectConfigMirrorsDomainJSONKeys fails when the CLI's hand-written
 // projectConfig drifts from domain.ProjectConfig. A key the CLI does not model
 // is silently dropped by every set-config round trip.

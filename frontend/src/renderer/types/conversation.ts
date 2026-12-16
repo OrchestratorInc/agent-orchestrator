@@ -645,6 +645,17 @@ export interface AOActionDetail {
  * the renderer to infer a compaction from the presence of token counts or a steer
  * from the presence of text. Read the discriminator, never the kind.
  */
+export interface OrchestratorMessageDetail {
+	kind: "tell" | "digest";
+	text: string;
+	/** A long tell's rest, shown when opened. */
+	detail?: string;
+	/** A digest's lines. */
+	items?: string[];
+	wakeKey?: string;
+	notificationId?: string;
+}
+
 export interface SystemEventDetail {
 	event?:
 		| "compaction"
@@ -668,7 +679,11 @@ export interface SystemEventDetail {
 		/** A Cloud turn ran a weaker approval mode than it asked for, which its model does not offer; the summary says which. */
 		| "approval_mode.substituted"
 		/** A Cloud session started on its agent's default because the account cannot run the project's model; the summary says which. */
-		| "session.model_unavailable";
+		| "session.model_unavailable"
+		/** Orchestrator V2: the orchestrator's tell, or a "While you were away" digest, for the user. */
+		| "orchestrator_message";
+	/** orchestrator_message: what the user sees; never the wake prompt behind it. */
+	orchestratorMessage?: OrchestratorMessageDetail;
 	/** workspace.script.run: one Setup or Cleanup run, grouped from its workspace.script.step events. */
 	scriptRun?: ScriptRun;
 	/** account.switched: the account a stopped turn's conversation continues on. */

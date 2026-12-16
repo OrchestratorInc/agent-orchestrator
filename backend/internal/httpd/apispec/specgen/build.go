@@ -770,6 +770,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersCreateFollowUpRequest":            "CreateFollowUpRequest",
 	"ControllersFollowUpResponse":                 "FollowUpResponse",
 	"ControllersListFollowUpsResponse":            "ListFollowUpsResponse",
+	"ControllersWakeDoneRequest":                  "WakeDoneRequest",
+	"ControllersWakeDoneResponse":                 "WakeDoneResponse",
 	"ControllersRoutineResponse":                  "RoutineResponse",
 	"ControllersListRoutinesResponse":             "ListRoutinesResponse",
 	"ControllersReportOutputResponse":             "ReportOutputResponse",
@@ -1420,6 +1422,19 @@ func routineOperations() []operation {
 			{http.StatusInternalServerError, envelope.APIError{}},
 			{http.StatusNotImplemented, envelope.APIError{}},
 		},
+	}, {
+		method: http.MethodPost, path: "/api/v1/projects/{id}/routines/{routineId}/pause", id: "setProjectRoutinePaused", tag: "projects",
+		summary:    "Pause or resume one of a project's orchestrator routines (V2)",
+		pathParams: []any{controllers.ProjectIDParam{}, controllers.RoutineIDParam{}},
+		reqBody:    controllers.SetRoutinePausedRequest{},
+		resps: []respUnit{
+			{http.StatusOK, controllers.SetRoutinePausedResponse{}},
+			{http.StatusBadRequest, envelope.APIError{}},
+			{http.StatusNotFound, envelope.APIError{}},
+			{http.StatusConflict, envelope.APIError{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		},
 	}}
 }
 
@@ -1446,6 +1461,12 @@ func followUpOperations() []operation {
 		summary:    "Cancel an open follow-up (V2)",
 		pathParams: []any{controllers.SessionIDParam{}, controllers.FollowUpIDParam{}},
 		resps:      append([]respUnit{{http.StatusOK, controllers.FollowUpResponse{}}, {http.StatusConflict, envelope.APIError{}}}, errs...),
+	}, {
+		method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/wake/done", id: "wakeDone", tag: "reports",
+		summary:    "End the orchestrator's current wake with one outcome: silent, digest, tell or act (V2)",
+		pathParams: []any{controllers.SessionIDParam{}},
+		reqBody:    controllers.WakeDoneRequest{},
+		resps:      append([]respUnit{{http.StatusOK, controllers.WakeDoneResponse{}}}, errs...),
 	}}
 }
 
@@ -2676,6 +2697,12 @@ func shellTerminalOperations() []operation {
 		{
 			method: http.MethodPut, path: "/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/draft", id: "putSessionSideChatDraft", tag: "conversations",
 			pathParams: []any{controllers.SessionIDParam{}, controllers.SideChatIDParam{}}, reqBody: controllers.SideDraftRequest{},
+			resps: []respUnit{{http.StatusNoContent, nil}, {http.StatusNotFound, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/sessions/{sessionId}/conversation/composer-draft", id: "putSessionComposerDraft", tag: "conversations",
+			summary:    "Report whether a chat composer holds unsent text",
+			pathParams: []any{controllers.SessionIDParam{}}, reqBody: controllers.ComposerDraftRequest{},
 			resps: []respUnit{{http.StatusNoContent, nil}, {http.StatusNotFound, envelope.APIError{}}},
 		},
 		{

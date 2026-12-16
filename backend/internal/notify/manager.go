@@ -98,11 +98,17 @@ func (m *Manager) OnRepeatedQuestion(hear func(domain.NotificationRecord)) { m.o
 // Notify stores one notification intent and publishes it after persistence.
 // Duplicate unread rows are treated as a clean no-op.
 func (m *Manager) Notify(ctx context.Context, intent Intent) error {
+	_, _, err := m.NotifyRecord(ctx, intent)
+	return err
+}
+
+// NotifyRecord is Notify that also returns the stored row, and false when an open duplicate already covered it.
+func (m *Manager) NotifyRecord(ctx context.Context, intent Intent) (domain.NotificationRecord, bool, error) {
 	if m == nil || m.store == nil {
-		return errors.New("notify: store is required")
+		return domain.NotificationRecord{}, false, errors.New("notify: store is required")
 	}
 	if intent.SessionID != "" && m.hidden != nil && m.hidden(ctx, intent.SessionID) {
-		return nil
+		return domain.NotificationRecord{}, false, nil
 	}
 	if intent.CreatedAt.IsZero() {
 		intent.CreatedAt = m.clock().UTC()
@@ -115,7 +121,7 @@ func (m *Manager) Notify(ctx context.Context, intent Intent) error {
 	}
 	rec, err := enrich(intent)
 	if err != nil {
-		return errors.Errorf("notify enrich: %w", err)
+		return domain.NotificationRecord{}, false, errors.Errorf("notify enrich: %w", err)
 	}
 	rec.ID = m.newID()
 	m.barrier.Lock()
@@ -125,7 +131,7 @@ func (m *Manager) Notify(ctx context.Context, intent Intent) error {
 	if !intent.BotOnly {
 		created, inserted, err = m.store.CreateNotification(ctx, rec)
 		if err != nil {
-			return errors.Errorf("notify store: %w", err)
+			return domain.NotificationRecord{}, false, errors.Errorf("notify store: %w", err)
 		}
 	}
 	if !inserted {
@@ -133,18 +139,18 @@ func (m *Manager) Notify(ctx context.Context, intent Intent) error {
 			rec.ChatRequestID, rec.ChatRequestSessionID = intent.ChatRequestID, source
 			m.onRepeat(rec)
 		}
-		return nil
+		return rec, false, nil
 	}
 	// In-app notifications are never held out.
 	m.telemetry.Sent(ctx, created, notifytelemetry.ChannelInApp, false)
 	if m.publisher == nil {
-		return nil
+		return created, true, nil
 	}
 	created.ChatRequestID, created.ChatRequestSessionID = intent.ChatRequestID, source
 	if err := m.publisher.Publish(ctx, domain.NotificationEvent{Kind: domain.NotificationCreated, Record: created}); err != nil {
-		return errors.Errorf("notify publish: %w", err)
+		return created, true, errors.Errorf("notify publish: %w", err)
 	}
-	return nil
+	return created, true, nil
 }
 
 // Resolve closes every open notification the resolution matches and publishes

@@ -1004,7 +1004,7 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 	const blockReason = mergeable && !canMerge ? prSummaryBlockReason(pr) : undefined;
 	// Asked only for a blocked GitHub PR, when the row shows, so the menu opens on its final rows.
 	// Bypassing skips checks and reviews, not conflicts, so a conflicting PR never offers it.
-	const canBypass = usePRMergeAccess(pr, hostId, mergeable && !canMerge && blockReason !== "conflict" && pr.provider === "github" && Boolean(pr.headSha));
+	const { canBypass, loading } = usePRMergeAccess(pr, hostId, mergeable && !canMerge && blockReason !== "conflict" && pr.provider === "github" && Boolean(pr.headSha));
 	const stateChange = (action: "ready" | "reopen") => () => change.mutate(action, { onError: toastError(t(`pr.state.failed.${action}`, { number: pr.number })) });
 	const actions: MenuEntry[] = [];
 	// Each merge reads the method last picked for the repository in the PR tab
@@ -1033,7 +1033,7 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 	}
 	return (
 		<>
-			<QuickRow {...row} menuEntries={entries} />
+			<QuickRow {...row} menuEntries={entries} menuLoading={loading} />
 			<ConfirmDialog
 				busy={merge.isPending}
 				confirmLabel={t("pr.merge.adminConfirm")}
@@ -1081,6 +1081,7 @@ type QuickRowProps = {
 	testId: string;
 	/** Rows of a right-click menu on the row; none, no menu. */
 	menuEntries?: MenuEntry[];
+	menuLoading?: boolean;
 };
 
 function QuickRow({
@@ -1099,11 +1100,25 @@ function QuickRow({
 	stacked = false,
 	metaEnd,
 	menuEntries,
+	menuLoading = false,
 }: QuickRowProps) {
 	const marquee = useTitleMarquee();
-	// The rows the menu opened with. Nothing that lands while it is open (the
-	// answer to whether this account may bypass the rules, a refreshed PR)
-	// changes it; the next open reads the new rows.
+	const [pendingMenu, setPendingMenu] = useState<{ target: HTMLElement; clientX: number; clientY: number } | null>(null);
+	useEffect(() => {
+		if (!pendingMenu) return;
+		const cancel = () => setPendingMenu(null);
+		if (!menuLoading) {
+			cancel();
+			const { target, clientX, clientY } = pendingMenu;
+			target.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX, clientY, button: 2 }));
+			return;
+		}
+		const controller = new window.AbortController();
+		for (const type of ["pointerdown", "keydown", "scroll", "blur"]) {
+			window.addEventListener(type, cancel, { capture: true, signal: controller.signal });
+		}
+		return () => controller.abort();
+	}, [menuLoading, pendingMenu]);
 	const [openEntries, setOpenEntries] = useState<MenuEntry[] | null>(null);
 	const row = (
 		<Pressable
@@ -1155,7 +1170,17 @@ function QuickRow({
 	if (!menuEntries?.length) return row;
 	return (
 		<ContextMenu onOpenChange={(open) => setOpenEntries(open ? menuEntries : null)}>
-			<ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
+			<ContextMenuTrigger
+				asChild
+				onContextMenu={(event) => {
+					if (!menuLoading) return;
+					event.preventDefault();
+					event.stopPropagation();
+					setPendingMenu({ target: event.currentTarget, clientX: event.clientX, clientY: event.clientY });
+				}}
+			>
+				{row}
+			</ContextMenuTrigger>
 			<ContextMenuContent className="min-w-40">
 				<MenuEntries entries={openEntries ?? menuEntries} />
 			</ContextMenuContent>

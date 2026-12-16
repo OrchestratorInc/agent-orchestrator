@@ -59,6 +59,11 @@ type CreateFollowUpInput struct {
 	State       string
 	Instruction string
 	Timeout     time.Duration
+	// User makes a follow-up with the user: State then names a user event, and Unless makes a timer a nudge that fires only if it has not happened.
+	User        bool
+	Unless      string
+	MaxAttempts int
+	RelatedRef  string
 }
 
 // Create sets a follow-up for the calling orchestrator's project.
@@ -67,38 +72,54 @@ func (s *FollowUps) Create(ctx context.Context, in CreateFollowUpInput) (domain.
 	if err != nil {
 		return domain.OrchestratorFollowUp{}, err
 	}
-	if in.Timeout < 0 || in.Timeout > MaxFollowUpDelay || (in.Timeout > 0 && in.State == "") {
+	if in.Timeout < 0 || in.Timeout > MaxFollowUpDelay || (in.Timeout > 0 && (in.State == "" || in.User)) {
 		return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "A timeout of up to 30 days can only be set on a watch", nil)
 	}
 	instruction := strings.TrimSpace(in.Instruction)
 	if instruction == "" || utf8.RuneCountInString(instruction) > domain.MaxReportTextCharacters {
 		return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "An instruction of 1 to 1000 characters is required", nil)
 	}
+	if in.MaxAttempts < 0 || in.MaxAttempts > domain.MaxFollowUpAttempts {
+		return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "Max attempts must be from 1 to 10", nil)
+	}
 	now := s.now().UTC()
 	f := domain.OrchestratorFollowUp{
 		ID: "fu_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12], ProjectID: caller.ProjectID, TargetSessionID: in.WorkerID,
 		Instruction: instruction, Status: domain.FollowUpOpen, CreatedBySessionID: caller.ID, CreatedAt: now,
+		MaxAttempts: in.MaxAttempts, RelatedRef: strings.TrimSpace(in.RelatedRef),
 	}
-	switch {
-	case in.State != "" && in.Delay == 0:
-		if !domain.ValidFollowUpMatch(in.State) {
-			return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "State must be checkpoint, needs_input, stuck, done, silent or any", nil)
-		}
-		f.Kind, f.MatchState = domain.FollowUpEventWatch, in.State
-		if timeout := in.Timeout; timeout > 0 || f.Conditional() {
-			if timeout == 0 {
-				timeout = domain.DefaultWatchTimeout
-			}
-			f.DueAt = now.Add(timeout)
-		}
-	case in.State == "" && in.Delay > 0 && in.Delay <= MaxFollowUpDelay:
-		f.Kind, f.DueAt = domain.FollowUpTimer, now.Add(in.Delay)
-	default:
-		return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "Set either a delay of up to 30 days or a worker state to watch for", nil)
-	}
-	if f.Kind == domain.FollowUpEventWatch || in.WorkerID != "" {
-		if err := s.requireWorker(ctx, caller.ProjectID, in.WorkerID, f.Kind == domain.FollowUpEventWatch); err != nil {
+	if in.User {
+		if err := userFollowUp(&f, in, now); err != nil {
 			return domain.OrchestratorFollowUp{}, err
+		}
+	} else {
+		if in.Unless != "" || in.MaxAttempts > 1 {
+			return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "--unless and --max-attempts are for follow-ups with the user (--user)", nil)
+		}
+		switch {
+		case in.State != "" && in.Delay == 0:
+			if !domain.ValidFollowUpMatch(in.State) {
+				return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "State must be checkpoint, needs_input, stuck, done, silent or any", nil)
+			}
+			f.Kind, f.MatchState = domain.FollowUpEventWatch, in.State
+			if timeout := in.Timeout; timeout > 0 || f.Conditional() {
+				if timeout == 0 {
+					timeout = domain.DefaultWatchTimeout
+				}
+				f.DueAt = now.Add(timeout)
+			}
+		case in.Delay > 0 && in.Delay <= MaxFollowUpDelay && in.Timeout == 0:
+			f.Kind, f.DueAt, f.MatchState = domain.FollowUpTimer, now.Add(in.Delay), in.State
+			if in.State != "" && (in.WorkerID == "" || !domain.ValidFollowUpMatch(in.State) || in.State == string(domain.ReportCheckpoint) || in.State == domain.FollowUpMatchAny) {
+				return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "A timer's state needs --worker and must be done, needs_input, stuck or silent", nil)
+			}
+		default:
+			return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "Set either a delay of up to 30 days or a worker state to watch for", nil)
+		}
+		if f.Kind == domain.FollowUpEventWatch || in.WorkerID != "" {
+			if err := s.requireWorker(ctx, caller.ProjectID, in.WorkerID, f.Kind == domain.FollowUpEventWatch); err != nil {
+				return domain.OrchestratorFollowUp{}, err
+			}
 		}
 	}
 	created, err := s.store.CreateOrchestratorFollowUp(ctx, f)
@@ -114,6 +135,31 @@ func (s *FollowUps) Create(ctx context.Context, in CreateFollowUpInput) (domain.
 			"Could not ask the worker to confirm the condition, so the watch was not set: "+err.Error(), nil), closeErr)
 	}
 	return created, nil
+}
+
+// userFollowUp makes f a follow-up with the user: a timer (--unless makes it a nudge) or a watch on a user event.
+func userFollowUp(f *domain.OrchestratorFollowUp, in CreateFollowUpInput, now time.Time) error {
+	if in.WorkerID != "" {
+		return apierr.Invalid("INVALID_FOLLOW_UP", "A follow-up with the user has no worker", nil)
+	}
+	f.TargetKind, f.TargetSessionID = domain.FollowUpTargetUser, ""
+	switch {
+	case in.Delay > 0 && in.Delay <= MaxFollowUpDelay && in.State == "":
+		f.Kind, f.DueAt, f.FireMode = domain.FollowUpTimer, now.Add(in.Delay), domain.FollowUpAtTime
+		if in.Unless != "" {
+			if !domain.ValidFollowUpEvent(domain.FollowUpEvent(in.Unless)) {
+				return apierr.Invalid("INVALID_FOLLOW_UP", "--unless must be user_replied, question_answered or user_returned", nil)
+			}
+			f.FireMode, f.MatchEvent = domain.FollowUpUnlessEventBy, domain.FollowUpEvent(in.Unless)
+		} else if in.MaxAttempts > 1 {
+			return apierr.Invalid("INVALID_FOLLOW_UP", "--max-attempts needs --unless", nil)
+		}
+	case in.Delay == 0 && in.Unless == "" && domain.ValidFollowUpEvent(domain.FollowUpEvent(in.State)):
+		f.Kind, f.FireMode, f.MatchEvent = domain.FollowUpEventWatch, domain.FollowUpOnEvent, domain.FollowUpEvent(in.State)
+	default:
+		return apierr.Invalid("INVALID_FOLLOW_UP", "With --user, set a delay (optionally --unless <event>) or watch for user_replied, question_answered or user_returned", nil)
+	}
+	return nil
 }
 
 func (s *FollowUps) tellWorker(ctx context.Context, f domain.OrchestratorFollowUp) error {

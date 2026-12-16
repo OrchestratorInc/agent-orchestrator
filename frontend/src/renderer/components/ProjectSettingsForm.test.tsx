@@ -441,6 +441,38 @@ describe("ProjectSettingsForm", () => {
 		});
 	});
 
+	it("in Orchestrator V2 turns the digest on, off by default, keeping its limits", async () => {
+		mockProject({
+			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" }, digest: { maxItems: 5 } },
+		} as unknown as Parameters<typeof mockProject>[0]);
+
+		renderSettings("shop", undefined, undefined, true);
+
+		const toggle = await screen.findByRole("switch", { name: "Show a “While you were away” summary" });
+		expect(toggle).not.toBeChecked();
+		await userEvent.click(toggle);
+		submitSettings();
+
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(putMock).toHaveBeenCalledWith("/api/v1/projects/{id}", {
+			params: { path: { id: "shop" } },
+			body: expect.objectContaining({ config: expect.objectContaining({ digest: { maxItems: 5, enabled: true } }) }),
+		});
+	});
+
+	it("does not show the digest switch in project settings", async () => {
+		mockProject({
+			id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+		});
+
+		renderSettings();
+
+		await screen.findByText("Project One");
+		expect(screen.queryByRole("switch", { name: "Show a “While you were away” summary" })).not.toBeInTheDocument();
+	});
+
 	it("renders git scp-style remotes as clickable https links", async () => {
 		mockProject({
 			id: "proj-1",

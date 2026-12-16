@@ -9620,6 +9620,70 @@ paths:
         (V2)
       tags:
       - projects
+  /api/v1/projects/{id}/routines/{routineId}/pause:
+    post:
+      operationId: setProjectRoutinePaused
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Routine id (rt_...).
+        in: path
+        name: routineId
+        required: true
+        schema:
+          description: Routine id (rt_...).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersSetRoutinePausedRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersSetRoutinePausedResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Pause or resume one of a project's orchestrator routines (V2)
+      tags:
+      - projects
   /api/v1/projects/{id}/tasks/prepare:
     post:
       operationId: prepareTask
@@ -14324,6 +14388,35 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Summarize earlier history to reclaim context in a chat session
+      tags:
+      - conversations
+  /api/v1/sessions/{sessionId}/conversation/composer-draft:
+    put:
+      operationId: putSessionComposerDraft
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersComposerDraftRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+      summary: Report whether a chat composer holds unsent text
       tags:
       - conversations
   /api/v1/sessions/{sessionId}/conversation/config-options:
@@ -21239,6 +21332,58 @@ paths:
         conversation for another machine
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/wake/done:
+    post:
+      operationId: wakeDone
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WakeDoneRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WakeDoneResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'End the orchestrator''s current wake with one outcome: silent, digest,
+        tell or act (V2)'
+      tags:
+      - reports
   /api/v1/sessions/{sessionId}/workspace/branches:
     get:
       operationId: listSessionWorkspaceBranches
@@ -29780,6 +29925,13 @@ components:
       - progress
       - overrides
       type: object
+    ControllersComposerDraftRequest:
+      properties:
+        hasDraft:
+          type: boolean
+      required:
+      - hasDraft
+      type: object
     ControllersConversationTurnArtifactResponse:
       properties:
         path:
@@ -30824,6 +30976,23 @@ components:
           type: boolean
       required:
       - enabled
+      type: object
+    ControllersSetRoutinePausedRequest:
+      properties:
+        paused:
+          type: boolean
+      required:
+      - paused
+      type: object
+    ControllersSetRoutinePausedResponse:
+      properties:
+        id:
+          type: string
+        paused:
+          type: boolean
+      required:
+      - id
+      - paused
       type: object
     ControllersSetSecurePairingRequest:
       properties:
@@ -32087,9 +32256,21 @@ components:
             condition the worker is asked to confirm.
           maxLength: 1000
           type: string
+        maxAttempts:
+          description: 'With unless: how many nudges before the item moves to the
+            digest. Default 1.'
+          maximum: 10
+          minimum: 1
+          type: integer
+        relatedRef:
+          description: The notification, question or digest item a user follow-up
+            is about.
+          maxLength: 200
+          type: string
         state:
-          description: Report state to watch for; silent fires when the worker stops
-            mid-task without reporting.
+          description: Report state to watch for (silent fires when the worker stops
+            mid-task without reporting); on a timer with workerId, the state that
+            closes it early; with user, the user event to watch for.
           enum:
           - checkpoint
           - needs_input
@@ -32097,6 +32278,9 @@ components:
           - done
           - any
           - silent
+          - user_replied
+          - question_answered
+          - user_returned
           type: string
         timeoutSeconds:
           description: 'Watch only: wake the orchestrator if it has not fired this
@@ -32104,6 +32288,17 @@ components:
           format: int64
           minimum: 1
           type: integer
+        unless:
+          description: 'With user and a delay: fire only if this user event has not
+            happened by then (a nudge).'
+          enum:
+          - user_replied
+          - question_answered
+          - user_returned
+          type: string
+        user:
+          description: A follow-up with the user rather than a worker.
+          type: boolean
         workerId:
           description: Worker session the follow-up is about; required for a watch.
           type: string
@@ -32592,6 +32787,22 @@ components:
       - turnId
       - deliveredWithTurnId
       type: object
+    DomainDigestConfig:
+      properties:
+        doneMaxAge:
+          type: string
+        enabled:
+          type: boolean
+        maxAge:
+          type: string
+        maxItems:
+          type: integer
+      type: object
+    DomainRetentionConfig:
+      properties:
+        reportsDays:
+          type: integer
+      type: object
     DomainReviewerConfig:
       properties:
         agentConfig:
@@ -32732,6 +32943,11 @@ components:
       - revision
       - selection
       - sourceRole
+      type: object
+    DomainTellConfig:
+      properties:
+        maxPerHour:
+          type: integer
       type: object
     EditConversationMessageRequest:
       properties:
@@ -32993,6 +33209,8 @@ components:
       type: object
     FollowUpResponse:
       properties:
+        attempts:
+          type: integer
         closedAt:
           format: date-time
           type:
@@ -33006,6 +33224,18 @@ components:
           type:
           - "null"
           - string
+        event:
+          enum:
+          - user_replied
+          - question_answered
+          - user_returned
+          type: string
+        fireMode:
+          enum:
+          - on_event
+          - at_time
+          - unless_event_by
+          type: string
         firedReportId:
           type: string
         id:
@@ -33018,6 +33248,10 @@ components:
           - event_watch
           - worker_reminder
           type: string
+        maxAttempts:
+          type: integer
+        relatedRef:
+          type: string
         state:
           type: string
         status:
@@ -33026,6 +33260,12 @@ components:
           - fired
           - canceled
           - timed_out
+          - satisfied
+          type: string
+        targetKind:
+          enum:
+          - worker
+          - user
           type: string
         targetSessionId:
           type: string
@@ -33033,6 +33273,10 @@ components:
       - id
       - kind
       - status
+      - targetKind
+      - fireMode
+      - attempts
+      - maxAttempts
       - instruction
       - createdAt
       type: object
@@ -34800,6 +35044,7 @@ components:
           - review_completed
           - review_changes_requested
           - browser_approval
+          - orchestrator_message
           type: string
       required:
       - id
@@ -34937,6 +35182,8 @@ components:
         createdAt:
           format: date-time
           type: string
+        deliversDigest:
+          type: boolean
         id:
           type: string
         instruction:
@@ -34947,6 +35194,11 @@ components:
           type:
           - "null"
           - boolean
+        paused:
+          type: boolean
+        resumedAt:
+          format: date-time
+          type: string
         runAs:
           type: string
         schedule:
@@ -35395,6 +35647,8 @@ components:
           $ref: '#/components/schemas/ContainerReapConfig'
         defaultBranch:
           type: string
+        digest:
+          $ref: '#/components/schemas/DomainDigestConfig'
         doneReports:
           type: string
         env:
@@ -35419,6 +35673,8 @@ components:
           items:
             type: string
           type: array
+        retention:
+          $ref: '#/components/schemas/DomainRetentionConfig'
         reviewerRules:
           type: string
         reviewerRulesFile:
@@ -35439,6 +35695,8 @@ components:
           items:
             type: string
           type: array
+        tell:
+          $ref: '#/components/schemas/DomainTellConfig'
         terminateOnPrMerge:
           type:
           - "null"
@@ -36988,6 +37246,8 @@ components:
           - string
         onlyIfChanged:
           type: boolean
+        paused:
+          type: boolean
         runAs:
           enum:
           - worker
@@ -37007,6 +37267,7 @@ components:
       - onlyIfChanged
       - catchUp
       - missedCount
+      - paused
       type: object
     SaveMediaArtifactRequest:
       properties:
@@ -41566,6 +41827,63 @@ components:
           type: string
       required:
       - status
+      type: object
+    WakeDoneRequest:
+      properties:
+        message:
+          description: Required for digest and tell; for act, one line saying what
+            you did.
+          maxLength: 4000
+          type: string
+        outcome:
+          description: 'silent: nothing for the user; digest: a line for the next
+            While you were away message; tell: message the user now; act: you already
+            did the work.'
+          enum:
+          - silent
+          - digest
+          - tell
+          - act
+          type: string
+        reason:
+          description: A few words on why this outcome.
+          maxLength: 1000
+          type: string
+        wakeKey:
+          description: The wake to end; defaults to the oldest wake without an outcome.
+          type: string
+      required:
+      - outcome
+      - reason
+      type: object
+    WakeDoneResponse:
+      properties:
+        digestItemId:
+          type: string
+        downgradedBy:
+          enum:
+          - none
+          - ping_cap
+          - quiet_window
+          - paused
+          type: string
+        held:
+          description: The tell waits until the user stops writing.
+          type: boolean
+        notificationId:
+          type: string
+        outcome:
+          enum:
+          - silent
+          - digest
+          - tell
+          - act
+          type: string
+        wakeKey:
+          type: string
+      required:
+      - wakeKey
+      - outcome
       type: object
     WebhookResponse:
       properties:

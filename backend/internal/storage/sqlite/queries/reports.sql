@@ -209,7 +209,7 @@ WHERE id = sqlc.arg(id) AND delivery_state = 'pending';
 
 -- name: ListRideAlongReportsCreatedBefore :many
 SELECT id, project_id FROM reports
-WHERE delivery_state = 'pending' AND filter_decision = 'ride_along' AND created_at <= sqlc.arg(cutoff)
+WHERE delivery_state = 'pending' AND filter_decision = 'ride_along' AND state IN ('checkpoint', 'waiting', 'silent') AND created_at <= sqlc.arg(cutoff)
   AND filter_reason IS NOT sqlc.arg(held_reason)
 ORDER BY created_at, id;
 
@@ -244,3 +244,17 @@ SELECT r.id FROM reports r
 WHERE r.project_id = ? AND r.created_at > ?
   AND r.session_id NOT IN (SELECT s.id FROM sessions s WHERE s.requested_output = 'routine')
 ORDER BY r.created_at, r.id;
+
+-- name: SetReportsWakeKey :exec
+UPDATE reports SET wake_key = sqlc.arg(wake_key)
+WHERE id IN (sqlc.slice(ids));
+
+-- name: ListRetainableReportIDs :many
+SELECT id FROM reports
+WHERE project_id = sqlc.arg(project_id) AND created_at < sqlc.arg(cutoff) AND delivery_state = 'acknowledged'
+ORDER BY created_at, id
+LIMIT sqlc.arg(row_limit);
+
+-- name: DeleteReportsByIDs :execrows
+DELETE FROM reports
+WHERE delivery_state = 'acknowledged' AND id IN (sqlc.slice(ids));
