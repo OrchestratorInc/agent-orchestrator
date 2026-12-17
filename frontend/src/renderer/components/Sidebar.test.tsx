@@ -223,6 +223,7 @@ vi.mock("../lib/bridge", async (importOriginal) => {
 });
 
 vi.mock("../hooks/useSettings", () => ({
+	settingsQueryKey: ["settings"],
 	useSettings: () => ({ settings: { trackerIntakeEnabled: true }, isLoading: false, error: undefined }),
 }));
 
