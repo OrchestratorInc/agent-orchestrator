@@ -22,6 +22,7 @@ import { toReviewerHarnessId } from "../lib/reviewer-harnesses";
 import { captureRendererEvent } from "../lib/telemetry";
 import { aoBridge } from "../lib/bridge";
 import { withQueryFields } from "../lib/query-result";
+import { mergeLiveAndArchivedSessions, readSessionArchive } from "../lib/session-archive";
 import { refetchWhenOlderThan } from "../lib/refetch-when-older-than";
 import { clientForHost } from "../lib/host-clients";
 import { useConnectedHosts } from "./useHostConnection";
@@ -347,6 +348,12 @@ class DaemonNotReadyError extends Error {
 	}
 }
 
+async function readArchivedSessions(): Promise<components["schemas"]["ControllersSessionView"][]> {
+	const { data, error } = await apiClient.GET("/api/v1/sessions", { params: { query: { active: false } } });
+	if (error) throw error;
+	return data?.sessions ?? [];
+}
+
 async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 	// A rename confirmed while this read is out shows over what it returns.
 	const readStartedAt = renameReadStarted();
@@ -362,14 +369,18 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 		throw new DaemonNotReadyError();
 	}
 
+	// Only live sessions are polled; the archive is cached and read again only
+	// when it changed (lib/session-archive.ts). The full list was ~950 KB on a
+	// long-lived install, nearly all of it terminated sessions.
 	const [{ data: projectsData, error: projectsError }, { data: sessionsData, error: sessionsError }] =
-		await Promise.all([apiClient.GET("/api/v1/projects"), apiClient.GET("/api/v1/sessions")]);
+		await Promise.all([apiClient.GET("/api/v1/projects"), apiClient.GET("/api/v1/sessions", { params: { query: { active: true } } })]);
 
 	if (projectsError || sessionsError) {
 		throw projectsError ?? sessionsError;
 	}
 
-	const sessions = sessionsData?.sessions ?? [];
+	const archived = await readSessionArchive(sessionsData?.archived, readArchivedSessions);
+	const sessions = mergeLiveAndArchivedSessions(sessionsData?.sessions ?? [], archived);
 	const botHomes = botHomeSessionIds(sessions);
 	const standaloneName = standaloneWorkspaceName();
 	const projects = (projectsData?.projects ?? []).map((project) => {
