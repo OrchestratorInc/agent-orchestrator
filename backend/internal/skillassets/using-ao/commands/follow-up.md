@@ -65,8 +65,7 @@ characters.
   "Still waiting on you: <text>".
 
 A wake from a follow-up with the user still ends with one outcome
-(`ao wake done`), and a tell still passes the ping cap, quiet window and pause
-rules.
+(`ao wake done`), and a tell still passes the quiet window and pause rules.
 
 A follow-up fires once (a nudge up to `--max-attempts` times). `list` shows open ones; `--all` adds fired, timed-out
 canceled and satisfied ones, and marks follow-ups with the user "with you".

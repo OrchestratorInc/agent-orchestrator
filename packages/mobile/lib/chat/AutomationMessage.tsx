@@ -29,7 +29,7 @@ import { haptics } from "../haptics";
 import { sessionHostId } from "../hostedRows";
 import { Feather, type FeatherIconName } from "../icons";
 import { openGitHub } from "../openGitHub";
-import { useApp } from "../store";
+import { useAppSelector } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { font, iconSize, prose, radius, space, type } from "../tokens";
@@ -122,7 +122,8 @@ const directoryEntry = (session: DashboardSession) =>
  * when something they show changes, keeps settled rows from redrawing.
  */
 export function WorkerSessionsProvider({ children }: { children: ReactNode }) {
-	const { sessions, config } = useApp();
+	const sessions = useAppSelector((state) => state.sessions);
+	const config = useAppSelector((state) => state.config);
 	const signature = sessions.map(directoryEntry).join("\n");
 	// Keyed on the signature, not the array: a poll returns a new array with the same sessions.
 	const directory = useMemo(() => new Map(sessions.map((session) => [session.id, session])), [signature]);
