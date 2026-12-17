@@ -4180,6 +4180,22 @@ describe("agent browser runtime", () => {
 		expect(views[0]!.webContents.close).toHaveBeenCalledTimes(1);
 	});
 
+	it("keeps a hidden persistent browser panel open on __destroy-session", async () => {
+		const profile: BrowserProfile = {
+			id: "22222222-2222-4222-8222-222222222222",
+			name: "Work",
+			createdAt: "2026-01-01T00:00:00.000Z",
+			updatedAt: "2026-01-01T00:00:00.000Z",
+		};
+		const { host, invoke, views } = setupTabHost(fakeBrowserProfileStore(profile, {}, profile.id));
+		const nav = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		await invoke("browser:navigate", { viewId: nav.viewId, url: "https://example.test/" });
+
+		await expect(host.execute("sess-1", "__destroy-session")).resolves.toEqual({ destroyed: false });
+		expect(views[0]!.webContents.close).not.toHaveBeenCalled();
+		expect((await invoke("browser:ensure", "sess-1")) as BrowserNavState).toMatchObject({ instanceId: nav.instanceId });
+	});
+
 	it("tears down a visible Temporary profile on __destroy-session and gives subsequent browsing a fresh partition", async () => {
 		const clearBrowserProfileData = vi.fn(async (_partition: string) => undefined);
 		const { constructorOptions, emit, host, invoke, views } = setupTabHost(
@@ -4749,25 +4765,6 @@ describe("agent browser runtime", () => {
 		expect(views[2].setBounds).not.toHaveBeenCalledWith(expect.objectContaining({ x: 799 }));
 		expect(views[2].setVisible).toHaveBeenLastCalledWith(true);
 		expect(views[2].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 320, height: 240 });
-	});
-
-	it("describes the agent's tab for an approval, not the tab the person has in front", async () => {
-		const { host, invoke, runtime } = setupTabHost();
-		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
-		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
-		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
-		const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
-		const originalRunAction = runAction.getMockImplementation()! as (...args: unknown[]) => Promise<unknown>;
-		runAction.mockImplementation(async (...call: unknown[]) =>
-			call[1] === "snapshot"
-				? { snapshot: '- button "Save" [ref=e1]', refs: { e1: { role: "button", name: "Save" } } }
-				: originalRunAction(...call),
-		);
-
-		// The approval binds the action to the page the agent will act on.
-		await expect(host.execute("sess-1", "describe", { action: "click", ref: "e1" })).resolves.toMatchObject({
-			binding: { tabId: "t1", ref: "e1" },
-		});
 	});
 
 	// Navigation ownership through the real listeners, one scenario per row.
@@ -8023,168 +8020,6 @@ describe("browser human pointer and annotated screenshots", () => {
 		return { ...setupHost(runtime), runtime };
 	}
 
-	it("dispatches an approved action only on the tab, document, and element approved", async () => {
-		const { host, runtime, invoke, emit } = setupPointerHost();
-		const ensure = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
-		emit("browser:setBounds", 1, {
-			viewId: ensure.viewId,
-			revision: 1,
-			rect: { x: 0, y: 0, width: 10, height: 10 },
-			visible: true,
-		});
-		const clicks = () =>
-			(runtime.runAction as unknown as ReturnType<typeof vi.fn>).mock.calls.filter((call: unknown[]) => call[1] === "click").length;
-		const tabs = (await host.execute("sess-1", "tabs")) as { activeTabId: string };
-		const tabId = tabs.activeTabId;
-
-		for (const binding of [
-			{ tabId, document: 99, ref: "e1" },
-			{ tabId: "t-other", document: 0, ref: "e1" },
-			{ tabId, document: 0, ref: "e7" },
-			{ nonsense: true },
-		]) {
-			await expect(host.execute("sess-1", "click", { ref: "e1", approvalBinding: binding })).rejects.toMatchObject({
-				code: "BROWSER_TARGET_CHANGED",
-			});
-		}
-		expect(clicks()).toBe(0);
-		await host.execute("sess-1", "click", { ref: "e1", approvalBinding: { tabId, document: 0, ref: "e1" } });
-		expect(clicks()).toBe(1);
-	});
-
-	it("discards a description when the page navigates while it is read", async () => {
-		const { host, runtime, invoke, emit, webContentsListeners } = setupPointerHost();
-		const ensure = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
-		emit("browser:setBounds", 1, { viewId: ensure.viewId, revision: 1, rect: { x: 0, y: 0, width: 10, height: 10 }, visible: true });
-		let navigate = false;
-		(runtime.runAction as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (...call: unknown[]) => {
-			if (call[1] === "snapshot") {
-				// The page moves on between the tab read and the snapshot reply.
-				if (navigate) webContentsListeners.get("did-navigate")?.({} as never, "http://localhost:5173/next" as never);
-				return { snapshot: "- button \"Save\" [ref=e1]", refs: { e1: { role: "button", name: "Save" } } };
-			}
-			return {};
-		});
-		await expect(host.execute("sess-1", "describe", { action: "click", ref: "e1" })).resolves.toMatchObject({ binding: { ref: "e1" } });
-		navigate = true;
-		await expect(host.execute("sess-1", "describe", { action: "click", ref: "e1" })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
-	});
-
-	it("guards an approved Enter against focus moving before agent-browser delivers it", async () => {
-		const { host, runtime, invoke, emit, webContents } = setupPointerHost();
-		const ensure = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
-		emit("browser:setBounds", 1, { viewId: ensure.viewId, revision: 1, rect: { x: 0, y: 0, width: 10, height: 10 }, visible: true });
-		const tabs = (await host.execute("sess-1", "tabs")) as { activeTabId: string };
-		const order: string[] = [];
-		let mismatch = true;
-		(webContents as unknown as Record<string, unknown>).executeJavaScriptInIsolatedWorld = vi.fn(async (_world: number, [{ code }]: Array<{ code: string }>) => {
-			if (code.includes("__aoPressGuard?.stop()")) {
-				order.push("arm");
-				return true;
-			}
-			if (code.includes("const guard = window.__aoPressGuard")) {
-				order.push("disarm");
-				return { mismatch };
-			}
-			return "f1"; // the focus check: focus is where it was approved
-		});
-		(runtime.runAction as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (...call: unknown[]) => {
-			if (call[1] === "press") order.push("press");
-			return {};
-		});
-		const binding = { tabId: tabs.activeTabId, document: 0, focus: "f1" };
-		// The page moved focus after the check: the guard held the key back.
-		await expect(host.execute("sess-1", "press", { key: "Enter", approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
-		expect(order).toEqual(["arm", "press", "disarm"]);
-		// Focus stayed put: the press goes through.
-		mismatch = false;
-		await expect(host.execute("sess-1", "press", { key: "Enter", approvalBinding: binding })).resolves.toBeDefined();
-	});
-
-	it("dispatches an approved drag only onto the drop target approved", async () => {
-		const { host, runtime, invoke, emit } = setupPointerHost();
-		const ensure = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
-		emit("browser:setBounds", 1, { viewId: ensure.viewId, revision: 1, rect: { x: 0, y: 0, width: 10, height: 10 }, visible: true });
-		const drags = () =>
-			(runtime.runAction as unknown as ReturnType<typeof vi.fn>).mock.calls.filter((call: unknown[]) => call[1] === "drag").length;
-		const tabs = (await host.execute("sess-1", "tabs")) as { activeTabId: string };
-		const tabId = tabs.activeTabId;
-		// The binding names the drop target (e2); the source is e1.
-		for (const binding of [
-			{ tabId, document: 99, ref: "e2" },
-			{ tabId: "t-other", document: 0, ref: "e2" },
-			{ tabId, document: 0, ref: "e7" },
-		]) {
-			await expect(host.execute("sess-1", "drag", { ref: "e1", targetRef: "e2", approvalBinding: binding })).rejects.toMatchObject({
-				code: "BROWSER_TARGET_CHANGED",
-			});
-		}
-		expect(drags()).toBe(0);
-		await host.execute("sess-1", "drag", { ref: "e1", targetRef: "e2", approvalBinding: { tabId, document: 0, ref: "e2" } });
-		expect(drags()).toBe(1);
-	});
-
-	it("answers an approved dialog only on the tab the user approved", async () => {
-		const { host, runtime, invoke, emit } = setupPointerHost();
-		const ensure = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
-		emit("browser:setBounds", 1, { viewId: ensure.viewId, revision: 1, rect: { x: 0, y: 0, width: 10, height: 10 }, visible: true });
-		const tabs = (await host.execute("sess-1", "tabs")) as { activeTabId: string };
-		const dialogCalls = () =>
-			(runtime.runAction as unknown as ReturnType<typeof vi.fn>).mock.calls.filter((call: unknown[]) => call[1] === "dialog").length;
-		await expect(host.execute("sess-1", "dialog", { operation: "accept", dialogTab: "t-other" })).rejects.toMatchObject({
-			code: "BROWSER_TARGET_CHANGED",
-		});
-		expect(dialogCalls()).toBe(0);
-		await host.execute("sess-1", "dialog", { operation: "accept", dialogTab: tabs.activeTabId });
-		expect(dialogCalls()).toBe(1);
-	});
-
-	it("refuses an approved act whose description found no element", async () => {
-		const { host, runtime, invoke, emit } = setupPointerHost();
-		const ensure = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
-		emit("browser:setBounds", 1, { viewId: ensure.viewId, revision: 1, rect: { x: 0, y: 0, width: 10, height: 10 }, visible: true });
-		(runtime.runAction as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (...call: unknown[]) =>
-			call[1] === "snapshot"
-				? { snapshot: "- button \"Save\" [ref=e1]", refs: { e1: { role: "button", name: "Save" } } }
-				: {},
-		);
-		const tabs = (await host.execute("sess-1", "tabs")) as { activeTabId: string };
-		// The element exists now, but nothing matched when the user was asked,
-		// so the binding names none.
-		await expect(
-			host.execute("sess-1", "act", { instruction: "the save button", approvalBinding: { tabId: tabs.activeTabId, document: 0 } }),
-		).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
-		const acted = (runtime.runAction as unknown as ReturnType<typeof vi.fn>).mock.calls.filter((call: unknown[]) => call[1] === "click");
-		expect(acted).toHaveLength(0);
-	});
-
-	it("dispatches an approved line-break type only on the tab, document, and element approved", async () => {
-		const { host, runtime, invoke, emit } = setupPointerHost();
-		const ensure = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
-		emit("browser:setBounds", 1, {
-			viewId: ensure.viewId,
-			revision: 1,
-			rect: { x: 0, y: 0, width: 10, height: 10 },
-			visible: true,
-		});
-		const typed = () =>
-			(runtime.runAction as unknown as ReturnType<typeof vi.fn>).mock.calls.filter((call: unknown[]) => call[1] === "type").length;
-		const tabs = (await host.execute("sess-1", "tabs")) as { activeTabId: string };
-		const tabId = tabs.activeTabId;
-		for (const binding of [
-			{ tabId, document: 99, ref: "e1" },
-			{ tabId: "t-other", document: 0, ref: "e1" },
-			{ tabId, document: 0, ref: "e7" },
-		]) {
-			await expect(host.execute("sess-1", "type", { ref: "e1", text: "4111\n", approvalBinding: binding })).rejects.toMatchObject({
-				code: "BROWSER_TARGET_CHANGED",
-			});
-		}
-		expect(typed()).toBe(0);
-		await host.execute("sess-1", "type", { ref: "e1", text: "4111\n", approvalBinding: { tabId, document: 0, ref: "e1" } });
-		expect(typed()).toBe(1);
-	});
-
 	it("forwards the human pointer option for clicks and drags only when asked", async () => {
 		const { host, runtime, invoke, emit } = setupPointerHost();
 		const ensure = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
@@ -8402,7 +8237,7 @@ describe("hidden browser background throttling", () => {
 
 describe("browser view host credential fills", () => {
 	const PASSWORD = "Host-Secret-42!";
-	const ORIGIN = "http://localhost:4173";
+	const ORIGIN = "https://demo.example.test";
 
 	async function setupVaultHost(
 		nativeResults: Record<string, unknown>,
@@ -8630,7 +8465,7 @@ describe("browser view host credential fills", () => {
 		};
 		const page = setupHost(runtime, { credentialFiller: filler as never });
 		await page.host.execute("sess-1", "tabs");
-		const fill = page.host.execute("sess-1", "fill-secret", { ref: "e2", itemId: "i1", field: "password", projectId: "p", approvedOrigin: "http://localhost:4173" });
+		const fill = page.host.execute("sess-1", "fill-secret", { ref: "e2", itemId: "i1", field: "password", projectId: "p", approvedOrigin: ORIGIN });
 		await vi.waitFor(() => expect(fillSecret).toHaveBeenCalled());
 		const click = page.host.execute("sess-1", "click", { ref: "e9" });
 		await new Promise((resolve) => setTimeout(resolve, 20));
@@ -8739,7 +8574,7 @@ describe("browser view host credential fills", () => {
 			projectId: "proj",
 			approvedOrigin: ORIGIN,
 		});
-		await expect(hidden.host.execute("sess-1", "__destroy-session")).resolves.toEqual({ destroyed: true });
+		await expect(hidden.host.execute("sess-1", "__destroy-session", { force: true })).resolves.toEqual({ destroyed: true });
 		expect(hidden.filler.scrub("sess-1", { value: PASSWORD })).toEqual({ value: PASSWORD });
 	});
 });

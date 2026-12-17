@@ -1,4 +1,3 @@
-import { Host } from "@expo/ui";
 import { Button, Divider, HStack, Image, Label, Menu, RNHostView, Section, Spacer, Text, VStack } from "@expo/ui/swift-ui";
 import {
 	accessibilityIdentifier,
@@ -32,6 +31,7 @@ import { defaultModelChoice, listedModels } from "./spawnModel";
 import type { IOSSymbol } from "./symbols";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import { space, touchTarget } from "./tokens";
+import { InlineHost } from "./native-host";
 
 /**
  * Spawn's selectors and composer. The selectors are SwiftUI menus whose options
@@ -132,7 +132,7 @@ export function SpawnComposerControls({
 			    transform, so SwiftUI places this host under the keyboard and
 			    would lift its rows by the overlap, over whatever the page shows
 			    above them (a notice, a button); it keeps out of the safe area. */}
-			<Host matchContents={{ vertical: true }} ignoreSafeArea="all" colorScheme={scheme} style={styles.host}>
+			<InlineHost matchContents={{ vertical: true }} colorScheme={scheme} style={styles.host}>
 				<VStack alignment="leading" spacing={space.none} modifiers={[padding({ horizontal: space.xs })]}>
 					<HStack>
 						<Menu
@@ -140,7 +140,7 @@ export function SpawnComposerControls({
 							modifiers={[buttonStyle("plain"), menuOrder("fixed"), tint(t.textSecondary), accessibilityLabel(`Run on ${hostLabel}`), accessibilityIdentifier("spawn-host")]}
 						>
 							{/* Each machine with its glyph, as each project has its folder: a computer, or Cloud's cloud. */}
-							{hosts.map((host) => <Choice key={host.id} label={host.label} systemImage={hostSystemImage(host)} selected={host.id === hostId} onChoose={() => onSelectHost(host.id)} />)}
+							{hosts.map((host) => <Choice key={host.id} label={host.label} detail={host.detail} systemImage={hostSystemImage(host)} selected={host.id === hostId} onChoose={() => onSelectHost(host.id)} />)}
 						</Menu>
 						<Spacer minLength={0} />
 					</HStack>
@@ -159,7 +159,7 @@ export function SpawnComposerControls({
 					</HStack>
 
 				</VStack>
-			</Host>
+			</InlineHost>
 
 			{/* The chat's pickers, over the keyboard in a window of their own. */}
 			<EffortSliderHost slider={effortSlider} choices={effortChoices} busy={busy} onChoose={onSelectEffort} fast={fast} ultracode={ultracode} overKeyboard />
@@ -186,7 +186,7 @@ export function SpawnComposerControls({
 						// The chat's controls row (see model-controls): who runs the task
 						// and its effort at the start beside attach, how freely at the
 						// end beside the round button; the space between gives way first.
-						<Host ignoreSafeArea="all" colorScheme={scheme} style={styles.settingsHost}>
+						<InlineHost colorScheme={scheme} style={styles.settingsHost}>
 							<HStack spacing={space.none} modifiers={[controlsRowTypeSize()]}>
 								{/* The harness's mark and the model it runs (the harness's
 								    name only when the catalog names no default). Each agent in
@@ -242,7 +242,7 @@ export function SpawnComposerControls({
 									<PermissionPickerButton slider={pickers.permissions.slider} choices={pickers.permissions.choices} disabled={busy} onPress={() => pickers.closeAllBut("permissions")} testID="spawn-approval" />
 								</RNHostView>
 							</HStack>
-						</Host>
+						</InlineHost>
 					}
 				/>
 			</View>

@@ -117,6 +117,27 @@ describe("worker updates", () => {
 		expect(spawnedSessionIds(items)).toEqual(["proj-288", "proj-285"]);
 	});
 
+	it("reads an AO Cloud worker's steered report as that worker's update, without its short-id prefix", () => {
+		const id = "7f3c2a10-5b1e-4c8d-9a2f-0e6b1d4c3a21";
+		const steer: ConversationActivity = {
+			kind: "activity", id: "steer-1", sequence: 4, revision: 1, activityKind: "system", status: "completed", createdAt,
+			summary: 'Steered: [from worker 7f3c2a10 "Builder"] Menus fixed',
+			detail: { event: "steer", origin: "automation", text: '[from worker 7f3c2a10 "Builder"] Menus fixed', senderSessionId: id, senderProjectId: "proj-1", senderDisplayName: "Builder" },
+		};
+		expect(workerUpdatesOf(steer)).toEqual([{ key: "steer-1", name: "Builder", sessionId: id, projectId: "proj-1", body: "Menus fixed", createdAt }]);
+		const local = message({ text: '[from proj-7 "Docs"] Done', senderSessionId: "proj-7" });
+		expect(workerUpdatesOf(local)[0]?.body).toBe("Done");
+	});
+
+	it("reads spawned workers from what AO Cloud's `ao spawn` prints", () => {
+		const id = "7f3c2a10-5b1e-4c8d-9a2f-0e6b1d4c3a21";
+		const items: ConversationItem[] = [
+			command("ao spawn --agent codex --name Builder --prompt 'fix menus'", `spawned ${id} (starting)\nlink: ao://sessions/proj-1/${id}\n`),
+			command("ao spawn --name Docs --prompt docs", "spawned the docs worker"),
+		];
+		expect(spawnedSessionIds(items)).toEqual([id]);
+	});
+
 	it("reads the worker a recorded spawn started or termination ended, and nothing from a failed or other action", () => {
 		const action: ConversationActivity = {
 			kind: "activity", id: "ao-action:session.spawned:proj-288", sequence: 3, revision: 0,

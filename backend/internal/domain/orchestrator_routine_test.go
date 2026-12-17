@@ -88,7 +88,7 @@ func TestOrchestratorYAMLAlwaysShowsPausedAndRoutineDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(out)
-	for _, want := range []string{"\npaused: false\n", "onlyIfChanged: true", "schedule: 0 9 * * *"} {
+	for _, want := range []string{"\npaused: false\n", "onlyIfChanged: false", "schedule: 0 9 * * *"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("orchestrator.yaml lacks %q:\n%s", want, text)
 		}

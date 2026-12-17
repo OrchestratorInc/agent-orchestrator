@@ -86,6 +86,13 @@ export const CLOUD_DESKTOP_FEATURE = "cloud-desktop";
  */
 export const BYO_COMPUTE_FEATURE = "byo_compute";
 /**
+ * Offering feature of a control plane that reads a session's pull request
+ * details and writes comments, thread resolves, state changes and a chosen
+ * merge method as the person. Without it the Cloud PR tab shows the PR's
+ * status only, reads no details and offers none of those writes.
+ */
+export const PULL_REQUEST_ACTIONS_FEATURE = "pull-request-actions";
+/**
  * Offering feature the control plane sends when its sessions can be forked:
  * Fork on a Cloud chat's turns, the session menu and the inspector's Forks.
  */

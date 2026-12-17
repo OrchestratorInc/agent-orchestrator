@@ -166,8 +166,8 @@ export function CloudSignInLinkDialog({
 						<Button type="button" variant="secondary" onClick={onClose}>
 							{t("cloudSignInLink.cancel")}
 						</Button>
-						<Button type="submit" disabled={submitting || link.trim() === ""}>
-							{submitting ? t("cloudSignInLink.finishing") : t("cloudSignInLink.finish")}
+						<Button loading={submitting} loadingLabel={t("cloudSignInLink.finishing")} type="submit" disabled={link.trim() === ""}>
+							{t("cloudSignInLink.finish")}
 						</Button>
 					</div>
 				</form>

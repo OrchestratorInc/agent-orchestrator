@@ -134,7 +134,6 @@ import {
 	Quote as LucideQuote,
 	Regex as LucideRegex,
 	RotateCcw as LucideRotateCcw,
-	Route as LucideRoute,
 	ScanSearch as LucideScanSearch,
 	Sheet as LucideSheet,
 	Cpu as LucideCpu,
@@ -424,7 +423,6 @@ export const Regex = fromLucide(LucideRegex, "regex");
 export const Repeat = fromMyna(MynaRepeat, "repeat");
 export const RotateCcw = fromLucide(LucideRotateCcw, "rotate-ccw");
 export const RotateCw = fromEditorial(editorialIcons.RotateCw, "rotate-cw");
-export const Route = fromLucide(LucideRoute, "route");
 export const Rows3 = fromMyna(MynaRows, "rows-3");
 export const Save = fromMyna(MynaSave, "save");
 export const ScanSearch = fromLucide(LucideScanSearch, "scan-search");

@@ -250,15 +250,13 @@ function claimLayoutRevision(): number {
 	return nextLayoutRevision;
 }
 
-// The macOS translucent window tints the shell over the vibrancy blur. The live
-// page sits below the shell, so styles.css cuts the tint out over this rect
-// rather than tinting the page. Last visible view owns the hole.
+// The live page sits below the transparent shell. styles.css paints the chrome
+// (or the translucent window's tint) everywhere except this rect. Last visible
+// view owns the hole.
 let browserHoleOwner: string | null = null;
 
 function publishBrowserHole(viewId: string, rect: BrowserRect | null): void {
 	const root = document.documentElement;
-	// Only the translucent window needs the hole.
-	if (rect && root.dataset.windowTranslucent !== "true") rect = null;
 	if (!rect) {
 		if (browserHoleOwner !== viewId) return;
 		browserHoleOwner = null;
@@ -269,7 +267,7 @@ function publishBrowserHole(viewId: string, rect: BrowserRect | null): void {
 	root.dataset.browserHole = "true";
 	// This runs on every frame of an inspector slide. The hole properties are
 	// registered non-inheriting (styles.css) and live on the shell root, whose
-	// tint pseudo-element alone reads them, so a write restyles that one element
+	// fill pseudo-element alone reads them, so a write restyles that one element
 	// instead of the whole document, as :root custom properties did.
 	const shell = document.querySelector<HTMLElement>(".app-shell-root");
 	if (!shell) return;

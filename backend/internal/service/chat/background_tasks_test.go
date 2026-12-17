@@ -159,6 +159,24 @@ func TestStopBackgroundTaskStopsThroughTheProviderAndRereadsAtOnce(t *testing.T)
 	}
 }
 
+func TestFailedStopRereadsAWatchedTaskList(t *testing.T) {
+	conv := &watchedStoppableConversation{
+		watchedConversation: &watchedConversation{backgroundConversation: &backgroundConversation{fakeConversation: newFakeConversation(), tasks: []ports.ChatBackgroundTask{{ID: "shell", State: "running"}}}},
+		stopErr:             errors.New("Live Claude session unavailable"),
+	}
+	h := newHarnessWithConversation(t, conv)
+	if got, err := h.svc.BackgroundTasks(t.Context(), testSession); err != nil || len(got.Tasks) != 1 {
+		t.Fatalf("reading=%+v err=%v", got, err)
+	}
+	conv.tasks = nil
+	if err := h.svc.StopBackgroundTask(t.Context(), testSession, "shell"); err == nil {
+		t.Fatal("a failed stop reported success")
+	}
+	if got, err := h.svc.BackgroundTasks(t.Context(), testSession); err != nil || len(got.Tasks) != 0 {
+		t.Fatalf("kept a task that is gone after a failed stop: reading=%+v err=%v", got, err)
+	}
+}
+
 func TestStopBackgroundTaskRefusesProvidersWithoutStopAndNeverWakesASession(t *testing.T) {
 	conv := &backgroundConversation{fakeConversation: newFakeConversation(), tasks: []ports.ChatBackgroundTask{{ID: "shell", Kind: "shell", State: "running"}}}
 	h := newHarnessWithConversation(t, conv)
@@ -1199,6 +1217,32 @@ type watchedConversation struct {
 func (c *watchedConversation) SetBackgroundTasksChanged(fn func()) { c.changed = fn }
 func (c *watchedConversation) WatchesBackgroundTasks() bool        { return true }
 
+type watchedStoppableConversation struct {
+	*watchedConversation
+	stopErr error
+}
+
+func (c *watchedStoppableConversation) StopBackgroundTask(context.Context, string) error {
+	return c.stopErr
+}
+
+func TestWatchedTaskListIsReadAgainWithinAMinuteWithoutAChange(t *testing.T) {
+	conv := &watchedConversation{backgroundConversation: &backgroundConversation{fakeConversation: newFakeConversation(), tasks: []ports.ChatBackgroundTask{{ID: "shell", State: "running"}}}}
+	h := newHarnessWithConversation(t, conv)
+	read := func(want int) {
+		t.Helper()
+		if got, err := h.svc.BackgroundTasks(t.Context(), testSession); err != nil || len(got.Tasks) != want {
+			t.Fatalf("reading=%+v err=%v, want %d tasks", got, err, want)
+		}
+	}
+	read(1)
+	conv.tasks = nil
+	h.advance(30 * time.Second)
+	read(1)
+	h.advance(30 * time.Second)
+	read(0)
+}
+
 func TestBackgroundTasksChangeInvalidatesInFlightRead(t *testing.T) {
 	conv := &watchedConversation{backgroundConversation: &backgroundConversation{fakeConversation: newFakeConversation(), err: ports.ErrBackgroundTasksPartial}}
 	h := newHarnessWithConversation(t, conv)
@@ -1243,7 +1287,7 @@ func TestBackgroundTasksChangeInvalidatesInFlightRead(t *testing.T) {
 		t.Fatal("missing change during read")
 	}
 	conv.tasks = nil
-	h.advance(time.Hour)
+	h.advance(30 * time.Second)
 	read(1)
 	conv.changed()
 	select {
