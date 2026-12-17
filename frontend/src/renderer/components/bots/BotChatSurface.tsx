@@ -41,11 +41,13 @@ export function BotNotice({ children, alert, action }: { children: ReactNode; al
  * messages the user did not write are hidden by origin. The bot's changes go
  * through its BotOpsProvider. Until it has a home session, `noHome` shows.
  */
-export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, onPanelOpenChange }: {
+export function BotChatSurface({ bot, hostId, headerBadge, banner, noHome, panelOpen, onPanelOpenChange }: {
 	bot: BotView;
 	hostId?: string;
 	/** Beside the name in the header, such as a remote host's label. */
 	headerBadge?: ReactNode;
+	/** Slim notice strip directly below the top bar. */
+	banner?: ReactNode;
 	/** What shows while the bot has no home session yet (it is starting). */
 	noHome?: ReactNode;
 	panelOpen: boolean;
@@ -105,6 +107,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 							</div>
 						}
 					/>
+					{banner}
 					<div className="relative min-h-0 min-w-0 flex-1" data-setup-open={setupActive || undefined}>
 						{!homeSessionId ? (
 							noHome ?? <BotNotice alert>{t("bots.noHome")}</BotNotice>

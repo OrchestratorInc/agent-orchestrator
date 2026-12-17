@@ -6967,6 +6967,7 @@
 	"settings.botsExperience": "Bot deneyimi",
 	"settings.botsExperienceHint": "Botları göster: bot oluşturun, onlarla sohbet edin ve başlattıkları oturumları görün. Kapatmak botları gizler ve saklar.",
 	"settings.botsExperienceSaveFailed": "Kaydedilemedi. Tekrar deneyin.",
+	"settings.botsExperienceDeprecated": "Kullanmayın. Yakında kullanımdan kaldırılacak.",
 	"bots.settings.chatStyle.label": "Sohbet stili",
 	"bots.settings.chatStyle.hint": "Baloncuklar botun yanıtlarını adımları olmadan baloncuklarda gösterir; tam sohbet her adımı gösterir.",
 	"bots.settings.chatStyle.bubbles": "Baloncuklar",

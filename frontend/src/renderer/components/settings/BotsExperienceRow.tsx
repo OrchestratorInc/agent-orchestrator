@@ -17,9 +17,12 @@ export function BotsExperienceRow() {
 		<SettingsRow
 			label={t("settings.botsExperience")}
 			description={
-				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
-					{error ? t("settings.botsExperienceSaveFailed") : t("settings.botsExperienceHint")}
-				</span>
+				<>
+					<span className={cn("block", error && "text-error")} role={error ? "alert" : undefined}>
+						{error ? t("settings.botsExperienceSaveFailed") : t("settings.botsExperienceHint")}
+					</span>
+					<span className="mt-1 block text-xs text-warning">{t("settings.botsExperienceDeprecated")}</span>
+				</>
 			}
 		>
 			<Switch

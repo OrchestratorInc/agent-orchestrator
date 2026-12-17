@@ -1,3 +1,4 @@
+import { TriangleAlert } from "@/components/app-icons";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
@@ -47,9 +48,25 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 }
 
 function StandaloneBot({ bot, panelOpen, onPanelOpenChange }: { bot: Bot; panelOpen: boolean; onPanelOpenChange: (open: boolean) => void }) {
+	const { t } = useTranslation();
 	return (
 		<StandaloneBotOpsProvider bot={bot}>
-			<BotChatSurface key={bot.id} bot={standaloneBotView(bot)} panelOpen={panelOpen} onPanelOpenChange={onPanelOpenChange} />
+			<BotChatSurface
+				key={bot.id}
+				bot={standaloneBotView(bot)}
+				banner={
+					<div
+						role="note"
+						data-bots-deprecation=""
+						className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-4 py-2 text-xs text-warning"
+					>
+						<TriangleAlert aria-hidden="true" className="size-icon-sm shrink-0" />
+						<span>{t("settings.botsExperienceDeprecated")}</span>
+					</div>
+				}
+				panelOpen={panelOpen}
+				onPanelOpenChange={onPanelOpenChange}
+			/>
 		</StandaloneBotOpsProvider>
 	);
 }

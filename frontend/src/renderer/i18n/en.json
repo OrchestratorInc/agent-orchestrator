@@ -6285,6 +6285,7 @@
 	"settings.botsExperience": "Bots Experience",
 	"settings.botsExperienceHint": "Show bots: create them, chat with them and see the sessions they start. Turning it off hides them and keeps them.",
 	"settings.botsExperienceSaveFailed": "Couldn't save. Try again.",
+	"settings.botsExperienceDeprecated": "Do not use. It will be deprecated.",
 	"bots.settings.chatStyle.label": "Chat style",
 	"bots.settings.chatStyle.hint": "Bubbles show the bot's replies in bubbles, without its steps; Full chat shows every step.",
 	"bots.settings.chatStyle.bubbles": "Bubbles",

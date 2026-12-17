@@ -1,3 +1,4 @@
+import { TriangleAlert } from "@/components/app-icons";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useOpenBot } from "../../hooks/useBotCreation";
@@ -92,6 +93,12 @@ function BotOnboardingDialog() {
 			error={error}
 			onSubmit={() => void submit()}
 			onClose={closeBotOnboarding}
+			footer={
+				<p data-bots-deprecation="" className="flex items-center justify-center gap-1.5 text-xs text-warning">
+					<TriangleAlert aria-hidden="true" className="size-icon-xs shrink-0" />
+					<span>{t("settings.botsExperienceDeprecated")}</span>
+				</p>
+			}
 		/>
 	);
 }

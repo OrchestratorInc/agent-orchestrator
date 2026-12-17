@@ -1,5 +1,5 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { MoreVertical, Plus, Settings, Trash2 } from "@/components/app-icons";
+import { MoreVertical, Plus, Settings, Trash2, TriangleAlert } from "@/components/app-icons";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStartBotCreation } from "../../hooks/useBotCreation";
@@ -157,6 +157,12 @@ function BotsSection({ renderHeader }: { renderHeader: (props: BotsSectionHeader
 					),
 				})}
 			</div>
+			{open ? (
+				<p className="flex items-start gap-1.5 px-2.5 py-1 text-caption leading-4 text-warning" data-bots-deprecation="">
+					<TriangleAlert aria-hidden="true" className="mt-0.5 size-icon-xs shrink-0" />
+					<span>{t("settings.botsExperienceDeprecated")}</span>
+				</p>
+			) : null}
 			{open && list.length > 0 ? (
 				<ul className="flex flex-col gap-0.5 py-0.5" data-testid="sidebar-bots-list">
 					{list.map((bot) => (

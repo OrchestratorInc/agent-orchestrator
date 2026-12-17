@@ -1,4 +1,4 @@
-import { type AppIcon, Folder, GitPullRequest, List, MessageSquare, Settings, ShieldCheck, Star } from "@/components/app-icons";
+import { type AppIcon, Folder, GitPullRequest, List, MessageSquare, Settings, ShieldCheck, Star, TriangleAlert } from "@/components/app-icons";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, type BotSettings, useSetBotObjective, useUpdateBot } from "../../hooks/useBots";
@@ -359,6 +359,10 @@ export function BotSettingsDialog({ bot, open, onOpenChange }: {
 							<p className="flex min-w-0 items-center gap-2 px-2 pb-3 pt-1 text-sm font-semibold text-foreground">
 								<BotMascot color={bot.color} size="sm" />
 								<span className="min-w-0 truncate">{bot.name}</span>
+							</p>
+							<p data-bots-deprecation="" className="flex items-start gap-1.5 px-2 pb-2.5 text-caption leading-4 text-warning">
+								<TriangleAlert aria-hidden="true" className="mt-0.5 size-icon-xs shrink-0" />
+								<span>{t("settings.botsExperienceDeprecated")}</span>
 							</p>
 							<nav aria-label={t("settings.navSectionsAria")} className="flex flex-col gap-0.5">
 								{nav.map(({ id, label, icon: Icon }) => (

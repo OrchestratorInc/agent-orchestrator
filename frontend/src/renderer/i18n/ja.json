@@ -6302,6 +6302,7 @@
 	"settings.botsExperience": "ボット機能",
 	"settings.botsExperienceHint": "ボットを表示します。作成、チャット、ボットが開始したセッションの確認ができます。オフにすると非表示になりますが、ボットは保持されます。",
 	"settings.botsExperienceSaveFailed": "保存できませんでした。もう一度お試しください。",
+	"settings.botsExperienceDeprecated": "使用しないでください。今後廃止される予定です。",
 	"bots.settings.chatStyle.label": "チャットの表示",
 	"bots.settings.chatStyle.hint": "吹き出しはボットの返信をステップなしで吹き出しに表示します。フルチャットはすべてのステップを表示します。",
 	"bots.settings.chatStyle.bubbles": "吹き出し",
