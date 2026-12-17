@@ -1,6 +1,7 @@
 package sessionmanager
 
 import (
+	"cmp"
 	"context"
 	"strings"
 
@@ -37,12 +38,12 @@ func (m *Manager) withSavedModelDefault(ctx context.Context, cfg ports.SpawnConf
 	if base.Model != "" || base.DefaultModel || base.Mode != "" {
 		return cfg
 	}
-	var model, effort string
-	if standalone := reader.StandaloneDefault(ctx); cfg.ProjectID == "" && standalone.Agent == harness && (standalone.Model != "" || standalone.Effort != "") {
-		model, effort = standalone.Model, standalone.Effort
-	} else {
-		saved := reader.HarnessDefault(ctx, harness)
-		model, effort = saved.DefaultModel, saved.DefaultEffort
+	// Each field falls through on its own: a standalone default that names
+	// only an effort still starts on the agent's default model.
+	saved := reader.HarnessDefault(ctx, harness)
+	model, effort := saved.DefaultModel, saved.DefaultEffort
+	if standalone := reader.StandaloneDefault(ctx); cfg.ProjectID == "" && standalone.Agent == harness {
+		model, effort = cmp.Or(standalone.Model, model), cmp.Or(standalone.Effort, effort)
 	}
 	if model != "" {
 		probe := cfg

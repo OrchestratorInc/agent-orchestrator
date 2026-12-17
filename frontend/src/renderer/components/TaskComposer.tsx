@@ -1195,8 +1195,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 	};
 	const requestedEffort = listsModelVariants(selectedAgent)
 		? undefined
-		// Like the model, an untouched Settings effort is the daemon's to apply.
-		: !effortTouched && settingsEffortApplies
+		// Like the model, an untouched Settings effort is the daemon's to apply, but
+		// only with the model: the daemon applies a saved effort only to a request
+		// that names no model, so beside a sent model it is sent too.
+		: !effortTouched && settingsEffortApplies && modelFromSettings
 		? undefined
 		: isCloudProject
 		? effectiveEffort || undefined
@@ -1206,7 +1208,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 		// mode, otherwise the native harness may use a different default.
 		? (effectiveEffort || undefined)
 		: effortTouched || effortFromPreference
-			? !effectiveEffort || effectiveEffort === implicitEffort ? undefined : effectiveEffort
+			// With the model left to the daemon, a picked effort is sent even at the
+			// catalog default, or the daemon would put the Settings effort in its place.
+			? !effectiveEffort || (effectiveEffort === implicitEffort && !(effortTouched && modelFromSettings)) ? undefined : effectiveEffort
 			: aoDefaultEffort;
 	const effortAvailability: EffortAvailability = requiresTuiFallback
 		? "launch-unavailable"

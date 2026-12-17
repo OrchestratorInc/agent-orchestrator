@@ -4912,9 +4912,9 @@ describe("useTaskLaunch on the new chat page", () => {
 			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex", "claude-code"], ...settings } };
 			if (path.includes("/models")) {
 				return { data: { agent: "codex", selectionMode: "catalog", allowCustom: false, refreshRecommended: false, models: [
-					{ id: "gpt-a", label: "GPT A", isDefault: true, efforts: ["low", "high"] },
-					{ id: "gpt-b", label: "GPT B", efforts: ["low", "high"] },
-					{ id: "gpt-c", label: "GPT C", efforts: ["low", "high"] },
+					{ id: "gpt-a", label: "GPT A", isDefault: true, efforts: ["low", "high"], defaultEffort: "low" },
+					{ id: "gpt-b", label: "GPT B", efforts: ["low", "high"], defaultEffort: "low" },
+					{ id: "gpt-c", label: "GPT C", efforts: ["low", "high"], defaultEffort: "low" },
 				] } };
 			}
 			return { data: { status: "ok", project: { agent: "codex", config: project } } };
@@ -5003,6 +5003,18 @@ describe("useTaskLaunch on the new chat page", () => {
 		const ref = launcher("proj-1");
 		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-a"));
 		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
+		// The model is sent, so the daemon would not add the saved effort: it is sent with it.
+		const snapshot = ref.task?.launchSnapshot();
+		expect(snapshot?.effort).toBe("high");
+	});
+
+	it("sends a picked effort at the catalog default while leaving the Settings model to the daemon", async () => {
+		mockSettingsDefaults({ harnessDefaults: { codex: { defaultModel: "gpt-b", defaultEffort: "high" } } }, { worker: { agent: "codex" } });
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
+		act(() => ref.task?.chooseTurnSettings({ ...ref.task.turnSettings, reasoningEffort: "low" }));
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("low"));
+		expect(ref.task?.launchSnapshot()).toMatchObject({ model: undefined, effort: "low" });
 	});
 
 	it("starts a mode-list agent on its Settings default mode", async () => {

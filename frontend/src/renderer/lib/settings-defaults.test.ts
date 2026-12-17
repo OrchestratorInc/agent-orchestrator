@@ -18,6 +18,7 @@ describe("settingsDefaultModel", () => {
 	it("falls back to the agent default when the standalone default is for another agent or names no model", () => {
 		expect(settingsDefaultModel({ ...settings, standaloneDefault: { agent: "claude-code", model: "opus" } }, "codex", true).model).toBe("gpt-agent");
 		expect(settingsDefaultModel({ ...settings, standaloneDefault: { agent: "codex" } }, "codex", true).model).toBe("gpt-agent");
+		expect(settingsDefaultModel({ ...settings, standaloneDefault: { agent: "codex", effort: "max" } }, "codex", true)).toEqual({ model: "gpt-agent", effort: "max" });
 	});
 
 	it("names nothing when no default is saved", () => {

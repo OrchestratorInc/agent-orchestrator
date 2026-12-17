@@ -160,6 +160,16 @@ func TestSavedEffortAppliesWithoutASavedModel(t *testing.T) {
 	if got.AgentConfig.Effort != "max" || !got.EffortFromSettings {
 		t.Fatalf("standalone effort-only default: %+v", got.AgentConfig)
 	}
+
+	// A standalone default that names only an effort keeps the agent's saved model.
+	both := savedDefaultsManager(savedDefaultsFake{
+		harness:    map[domain.AgentHarness]domain.HarnessDefault{domain.HarnessCodex: {DefaultModel: "gpt-agent", DefaultEffort: "low"}},
+		standalone: domain.StandaloneDefault{Agent: domain.HarnessCodex, Effort: "high"},
+	}, ports.AgentModelInfo{ID: "gpt-agent"})
+	got = both.withSavedModelDefault(ctx, ports.SpawnConfig{Kind: domain.KindWorker, Harness: domain.HarnessCodex}, domain.ProjectConfig{})
+	if got.AgentConfig.Model != "gpt-agent" || got.AgentConfig.Effort != "high" {
+		t.Fatalf("standalone effort with the agent's model: %+v", got.AgentConfig)
+	}
 	explicit := m.withSavedModelDefault(ctx, ports.SpawnConfig{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCodex,
 		AgentConfig: ports.AgentConfig{Effort: "low"}}, domain.ProjectConfig{})
 	if explicit.AgentConfig.Effort != "low" || explicit.EffortFromSettings {
