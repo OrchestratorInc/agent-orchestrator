@@ -96,7 +96,7 @@ func (f *AccountFactory) Open(ctx context.Context, account ports.CodexAccountCon
 	client.conn = newConn(proc.stdin, proc.stdout, f.log, func(context.Context, serverRequest) (any, error) {
 		return nil, errors.New("server request is not supported by the account client")
 	})
-	if err := initializeConnection(ctx, client.conn); err != nil {
+	if _, err := initializeConnection(ctx, client.conn); err != nil {
 		_ = client.Close()
 		return nil, err
 	}

@@ -78,6 +78,31 @@ describe("Cloud control-plane interface transitions", () => {
 		expect(fetchImpl.mock.calls[0]?.[0]).toContain("/orgs/org/sessions/session/approvals/request/decide");
 		expect(JSON.parse((fetchImpl.mock.calls[0]?.[1] as RequestInit).body as string)).toEqual({ decisionId: "allow-once" });
 	});
+	it("routes the answer to an agent's question to the session request", async () => {
+		const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 202, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.resolveChatInput("org", "session", "request", { action: "accept", content: { db: "Postgres" } });
+		expect(String(fetchImpl.mock.calls[0]?.[0])).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/session/inputs/request/resolve");
+		expect(JSON.parse((fetchImpl.mock.calls[0]?.[1] as RequestInit).body as string)).toEqual({ action: "accept", content: { db: "Postgres" } });
+	});
+	// A member who may not direct the turn, or a viewer writing to a PR, is
+	// refused that one thing: their organization access is unchanged.
+	it("does not treat a refused answer or PR write as lost organization access", async () => {
+		const refused = () => new Response(JSON.stringify({ error: { code: "forbidden", message: "no" } }), { status: 403, headers: { "Content-Type": "application/json" } });
+		const fetchImpl = vi.fn().mockImplementation(async () => refused());
+		const onForbidden = vi.fn();
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl, onForbidden });
+		const pr = "https://github.com/acme/app/pull/7";
+		for (const write of [
+			() => client.resolveChatInput("org", "session", "request", { action: "decline" }),
+			() => client.postPullRequestComment("org", "session", 7, { prUrl: pr, body: "Thanks" }),
+			() => client.resolvePullRequestThread("org", "session", 7, "PRRT_1", pr),
+			() => client.changePullRequestState("org", "session", 7, { prUrl: pr, action: "close" }),
+			() => client.mergeSessionPullRequest("org", "session", 7, { prUrl: pr, expectedHeadSha: "abc" }),
+		]) await expect(write()).rejects.toBeTruthy();
+		expect(fetchImpl).toHaveBeenCalledTimes(5);
+		expect(onForbidden).not.toHaveBeenCalled();
+	});
 
 	it("cancels an active interface transition through the Cloud API", async () => {
 		const fetchImpl = vi.fn().mockResolvedValue(

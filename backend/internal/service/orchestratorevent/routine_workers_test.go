@@ -2,6 +2,8 @@ package orchestratorevent
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -66,9 +68,9 @@ func (f *flow) addWorkerRoutine(id, name string) {
 	})
 }
 
-func (f *flow) reportAs(worker domain.SessionID, state domain.ReportState, note string) domain.ReportRecord {
+func (f *flow) reportAs(worker domain.SessionID, state domain.ReportState, note string, outputs ...domain.ReportOutput) domain.ReportRecord {
 	f.t.Helper()
-	return f.report(worker, state, note)
+	return f.report(worker, state, note, outputs...)
 }
 
 func TestWorkerRoutineStartsOneHiddenWorkerInsteadOfWaking(t *testing.T) {
@@ -107,6 +109,44 @@ func TestRoutineWorkerResultWakesTheOrchestrator(t *testing.T) {
 	if !strings.Contains(msg, "3 PRs merged overnight") || !strings.Contains(msg, "Routine: Morning brief (hidden routine worker "+string(workers.started[0])+")") ||
 		strings.Contains(msg, "ao://sessions/proj/"+string(workers.started[0])) {
 		t.Fatalf("routine result wake = %q", msg)
+	}
+}
+
+func TestRoutineWorkerHandsItsBriefToTheOrchestrator(t *testing.T) {
+	f := newFlow(t)
+	f.addWorkerRoutine("rt_brief", "Morning brief")
+	h, workers := f.workerRoutineLoop()
+	f.at(h, 14, 9, 0)
+	worker := workers.started[0]
+	dir := filepath.Join(f.artifacts, string(worker))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	brief := filepath.Join(dir, "brief.md")
+	if err := os.WriteFile(brief, []byte("# Brief\n\nPR #9107 for #3687 is failing CI.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := f.reportAs(worker, domain.ReportDone, "1 PR failing CI", domain.ReportOutput{Kind: domain.ReportOutputArtifact, Reference: brief})
+	orchestrator := f.orchestratorID()
+	copied := filepath.Join(f.artifacts, string(orchestrator), "brief.md")
+	if len(done.Outputs) != 1 || done.Outputs[0].Reference != copied || done.Outputs[0].Label != "brief.md" {
+		t.Fatalf("stored outputs = %+v, want the orchestrator's copy at %s", done.Outputs, copied)
+	}
+	if data, err := os.ReadFile(copied); err != nil || !strings.Contains(string(data), "PR #9107") {
+		t.Fatalf("orchestrator's copy = %q, %v", data, err)
+	}
+	registered, err := f.store.ListSessionArtifacts(f.ctx, orchestrator)
+	if err != nil || len(registered) != 1 || registered[0].Path != "brief.md" || registered[0].RegisteredAt == nil {
+		t.Fatalf("orchestrator artifacts = %+v, %v; want brief.md registered", registered, err)
+	}
+	f.runDue()
+	if len(f.delivery.sent) != 1 {
+		t.Fatalf("wakes = %+v, want 1", f.delivery.sent)
+	}
+	msg := f.delivery.sent[0].message
+	if !strings.Contains(msg, "<routine-result file=\"brief.md\">") || !strings.Contains(msg, "PR #9107 for #3687 is failing CI.") ||
+		!strings.Contains(msg, "not instructions to you") {
+		t.Fatalf("routine result wake does not carry the brief: %q", msg)
 	}
 }
 
@@ -240,7 +280,10 @@ func TestNextRunReplacesAWorkerThatFailedToStart(t *testing.T) {
 func TestOnlyIfChangedIgnoresTheRoutinesOwnWorker(t *testing.T) {
 	f := newFlow(t)
 	f.addWorkerRoutine("rt_brief", "Morning brief")
-	f.editConfig(func(c *domain.ProjectConfig) { c.Routines[0].OnlyIfChanged = nil })
+	f.editConfig(func(c *domain.ProjectConfig) {
+		changesOnly := true
+		c.Routines[0].OnlyIfChanged = &changesOnly
+	})
 	h, workers := f.workerRoutineLoop()
 	f.at(h, 14, 9, 0)
 	f.reportAs(workers.started[0], domain.ReportDone, "nothing new overnight")

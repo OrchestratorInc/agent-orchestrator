@@ -76,6 +76,7 @@ import { clearRemoteNotification, clearRemoteNotifications, connectRemoteNotific
 import type { CloudCpNotification } from "../lib/cloud-cp/types";
 import { ASIDE_REPLY, MENTIONED, sessionRowMetadata } from "../lib/cloud-notifications";
 import { mentionOpenTarget } from "../lib/cloud-mention-open";
+import { EmptyState } from "./EmptyState";
 import { CloudMentionRuntime, useOpenMention } from "./CloudMentionRuntime";
 
 type SessionMeta = { projectId: string; projectName: string; sessionName: string };
@@ -1010,13 +1011,13 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 					</div>
 					<div className="flex shrink-0 items-center gap-1">
 						<Button
+							loading={clearingAll} loadingLabel={t("settings.harness.working")}
 							disabled={!preferencesLoaded || !preferences.enabled || nothingToClear || localLoading || clearingAll || clearAll.isPending}
 							onClick={handleClearAll}
 							size="sm"
 							type="button"
 							variant="quiet"
 						>
-							{clearingAll ? <LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" /> : null}
 							{t("notify.clearAll")}
 						</Button>
 					</div>
@@ -1090,7 +1091,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 				) : localLoading || (remoteLoading && isEmpty) ? (
 					<NotificationEmpty icon={LoaderCircle} message={t("notify.loading")} />
 				) : isEmpty && !hasEarlier ? (
-					<NotificationEmpty icon={CheckCheck} message={t("notify.emptyAll")} />
+					<EmptyState className="px-6 py-8" scene="notifications" size="panel" title={t("notify.emptyAll")} />
 					) : (
 						<>
 						<div
@@ -1376,6 +1377,7 @@ const NotificationItem = memo(function NotificationItem({
 						) : null}
 						{offerRestore && sessionId ? (
 							<Button
+								loading={restoring}
 								title=""
 								className="min-h-6 max-w-full gap-1.5 whitespace-normal text-left text-muted-foreground"
 								variant="link"
@@ -1387,7 +1389,6 @@ const NotificationItem = memo(function NotificationItem({
 								onKeyDown={(event) => event.stopPropagation()}
 								type="button"
 							>
-								{restoring ? <LoaderCircle className="size-icon-sm shrink-0 animate-spin" aria-hidden="true" /> : null}
 								<span className="text-caption leading-snug">{restoring ? t("shell.restoringSession") : t("notify.restoreArchivedPrompt")}</span>
 							</Button>
 						) : null}
@@ -1401,6 +1402,7 @@ const NotificationItem = memo(function NotificationItem({
 					<div className="flex items-center gap-0.5">
 
 					<Button
+						loading={clearing}
 						aria-label={t("notify.clearOne", { title: hostLabel ? `${hostLabel}: ${copy.title}` : copy.title })}
 						title=""
 						className={cn(
@@ -1419,11 +1421,7 @@ const NotificationItem = memo(function NotificationItem({
 						type="button"
 						variant="quiet"
 					>
-						{clearing ? (
-							<LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />
-						) : (
-							<X className="size-icon-sm" aria-hidden="true" />
-						)}
+						<X className="size-icon-sm" aria-hidden="true" />
 					</Button>
 					</div>
 				</div>
@@ -1541,6 +1539,7 @@ const CloudNotificationItem = memo(function CloudNotificationItem({
 						) : null}
 						{offerRestore && sessionId && projectId ? (
 							<Button
+								loading={restoring}
 								title=""
 								className="min-h-6 max-w-full gap-1.5 whitespace-normal text-left text-muted-foreground"
 								variant="link"
@@ -1552,7 +1551,6 @@ const CloudNotificationItem = memo(function CloudNotificationItem({
 								onKeyDown={(event) => event.stopPropagation()}
 								type="button"
 							>
-								{restoring ? <LoaderCircle className="size-icon-sm shrink-0 animate-spin" aria-hidden="true" /> : null}
 								<span className="text-caption leading-snug">{restoring ? t("shell.restoringSession") : t("notify.restoreArchivedPrompt")}</span>
 							</Button>
 						) : null}
@@ -1566,6 +1564,7 @@ const CloudNotificationItem = memo(function CloudNotificationItem({
 					<div className="flex items-center gap-0.5">
 
 					<Button
+						loading={clearing}
 						aria-label={t("notify.clearOne", { title: notification.title })}
 						title=""
 						className={cn(
@@ -1584,11 +1583,7 @@ const CloudNotificationItem = memo(function CloudNotificationItem({
 						type="button"
 						variant="quiet"
 					>
-						{clearing ? (
-							<LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />
-						) : (
-							<X className="size-icon-sm" aria-hidden="true" />
-						)}
+						<X className="size-icon-sm" aria-hidden="true" />
 					</Button>
 					</div>
 				</div>
