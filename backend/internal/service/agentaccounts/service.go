@@ -1784,6 +1784,22 @@ func (s *Service) SessionAccounts(ctx context.Context, id domain.SessionID) (map
 	return out, nil
 }
 
+func (s *Service) ReviewerLaunchEnv(ctx context.Context, id domain.SessionID, harness domain.AgentHarness) (map[string]string, error) {
+	p, ok := domain.AgentAccountProviderFor(harness)
+	provider := s.providers[p]
+	if !ok || provider == nil {
+		return nil, nil
+	}
+	account, _, err := s.SessionAccount(ctx, id, p)
+	if err != nil || account.Device() {
+		return nil, err
+	}
+	if s.beingRemoved(account.ID) || account.Provider != p {
+		return nil, ports.ErrAgentAccountChanged
+	}
+	return s.accountLaunchEnv(provider, account)
+}
+
 // SessionLaunchEnv is the environment that runs each provider's CLI under the
 // session's account. A session with no account for a provider yet is bound to
 // that provider's default here, so a later default change does not move it.

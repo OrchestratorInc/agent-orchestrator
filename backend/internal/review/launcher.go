@@ -197,21 +197,15 @@ type agentLauncher struct {
 	// session under review, so the reviewer runs under the same login the
 	// worker does rather than the daemon's device login. Nil on a build with
 	// no account providers (self-hosted), where device login is all there is.
-	accountEnv reviewerAccountEnv
+	accountEnv ReviewerAccountEnv
 }
 
-// reviewerAccountEnv reads a worker session's agent-account launch environment
+// ReviewerAccountEnv reads a worker session's agent-account launch environment
 // so a reviewer can inherit it. It is the narrow part of the daemon's agent
 // account service the launcher needs, and binds nothing: a review must not
 // change the worker session's account.
-type reviewerAccountEnv interface {
-	// SessionAccountID is the account the worker session uses for harness's
-	// provider, or "" when the harness has no accounts (a reviewer-only tool)
-	// or the session is on the device login.
-	SessionAccountID(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness) (string, error)
-	// SessionLaunchEnvWith returns the variables that run harness's CLI under
-	// accountID for the worker session, without binding or moving it.
-	SessionLaunchEnvWith(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, accountID string) (map[string]string, error)
+type ReviewerAccountEnv interface {
+	ReviewerLaunchEnv(context.Context, domain.SessionID, domain.AgentHarness) (map[string]string, error)
 }
 
 // deliveryFailureReporter lets the engine fail the runs whose task a
@@ -267,7 +261,7 @@ func WithExecutable(executable func() (string, error)) LauncherOption {
 // WithAccountEnv lets the reviewer inherit the worker session's saved
 // agent-account environment, so a native review runs under the account the
 // worker uses rather than the daemon's device login (#11139).
-func WithAccountEnv(accounts reviewerAccountEnv) LauncherOption {
+func WithAccountEnv(accounts ReviewerAccountEnv) LauncherOption {
 	return func(l *agentLauncher) {
 		l.accountEnv = accounts
 	}
@@ -412,7 +406,7 @@ func (l *agentLauncher) invocation(spec LaunchSpec) ports.ReviewInvocation {
 // endpointEnv resolves the custom endpoint a reviewer of spec's harness runs
 // on, with project overrides. For a supported harness, an empty map records
 // a completed lookup with no endpoint, so the command adapter need not reread.
-func (l *agentLauncher) endpointEnv(spec LaunchSpec) (map[string]string, error) {
+func (l *agentLauncher) endpointEnv(spec LaunchSpec, accountEnv map[string]string) (map[string]string, error) {
 	harnessSpec, ok := harnessendpoint.Lookup(string(spec.Harness))
 	if !ok {
 		return nil, nil
@@ -425,7 +419,26 @@ func (l *agentLauncher) endpointEnv(spec LaunchSpec) (map[string]string, error) 
 	if err != nil {
 		return nil, errors.Errorf("load custom endpoint for %s reviewer: %w", spec.Harness, err)
 	}
-	return harnessSpec.WithProjectEnv(stored, spec.ProjectEnv, runtime.GOOS == "windows"), nil
+	env := harnessSpec.WithProjectEnv(stored, spec.ProjectEnv, runtime.GOOS == "windows")
+	if len(accountEnv) == 0 || stored != nil {
+		return env, nil
+	}
+	if strings.TrimSpace(env[harnessSpec.BaseURLEnv]) == "" {
+		env[harnessSpec.BaseURLEnv] = ""
+		for key := range accountEnv {
+			delete(env, key)
+		}
+		return env, nil
+	}
+	hasKey := false
+	for _, name := range harnessSpec.KeyEnv {
+		env[name] = strings.TrimSpace(env[name])
+		hasKey = hasKey || env[name] != ""
+	}
+	if !hasKey {
+		return nil, errors.Errorf("%w: set a project endpoint key or remove %s", harnessendpoint.ErrIncompleteOverride, harnessSpec.BaseURLEnv)
+	}
+	return env, nil
 }
 
 // prepareInvocation stores the full reviewer instructions outside the
@@ -547,7 +560,11 @@ func truncateReviewHistoryBody(body string) string {
 }
 
 func (l *agentLauncher) Spawn(ctx context.Context, spec LaunchSpec) (LaunchResult, error) {
-	endpointEnv, err := l.endpointEnv(spec)
+	accountEnv, err := l.workerAccountEnv(ctx, spec)
+	if err != nil {
+		return LaunchResult{}, err
+	}
+	endpointEnv, err := l.endpointEnv(spec, accountEnv)
 	if err != nil {
 		return LaunchResult{}, err
 	}
@@ -556,6 +573,7 @@ func (l *agentLauncher) Spawn(ctx context.Context, spec LaunchSpec) (LaunchResul
 		return LaunchResult{}, err
 	}
 	inv.EndpointEnv = endpointEnv
+	inv.AccountEnv = accountEnv
 	if reviewer, ok := l.reviewers.Reviewer(spec.Harness); ok {
 		if profile, ok := reviewer.(ports.ReviewerChatProfile); ok && spec.InterfaceMode != domain.ReviewerInterfaceTUI && l.reviewChatSupported(profile) {
 			return l.startReviewerChat(ctx, spec, inv, profile, false)
@@ -569,7 +587,11 @@ func (l *agentLauncher) Spawn(ctx context.Context, spec LaunchSpec) (LaunchResul
 }
 
 func (l *agentLauncher) RestoreTerminal(ctx context.Context, spec LaunchSpec) (LaunchResult, error) {
-	endpointEnv, err := l.endpointEnv(spec)
+	accountEnv, err := l.workerAccountEnv(ctx, spec)
+	if err != nil {
+		return LaunchResult{}, err
+	}
+	endpointEnv, err := l.endpointEnv(spec, accountEnv)
 	if err != nil {
 		return LaunchResult{}, err
 	}
@@ -578,6 +600,7 @@ func (l *agentLauncher) RestoreTerminal(ctx context.Context, spec LaunchSpec) (L
 		return LaunchResult{}, err
 	}
 	inv.EndpointEnv = endpointEnv
+	inv.AccountEnv = accountEnv
 	if reviewer, ok := l.reviewers.Reviewer(spec.Harness); ok {
 		if profile, ok := reviewer.(ports.ReviewerChatProfile); ok && spec.InterfaceMode != domain.ReviewerInterfaceTUI && l.reviewChatSupported(profile) {
 			return l.startReviewerChat(ctx, spec, inv, profile, true)
@@ -599,14 +622,15 @@ func (l *agentLauncher) startReviewerChat(ctx context.Context, spec LaunchSpec, 
 	if spec.DeferInitialMessage {
 		prompt = ""
 	}
-	start := ReviewerChatStart{BatchID: spec.BatchID, ReviewID: spec.ReviewSessionID, WorkerID: spec.WorkerID, ProjectID: spec.ProjectID, Harness: profile.ReviewChatHarness(), Model: spec.AgentConfig.Model, Effort: spec.AgentConfig.Effort, DataDir: l.dataDir, WorkspacePath: spec.WorkspacePath, Env: l.runtimeEnv(ctx, spec, nil, nil, inv.EndpointEnv), Prompt: prompt, SystemPrompt: string(systemPrompt), ProviderConversationID: providerID}
+	env := l.runtimeEnv(ctx, spec, nil, nil, inv.AccountEnv, inv.EndpointEnv)
+	start := ReviewerChatStart{BatchID: spec.BatchID, ReviewID: spec.ReviewSessionID, WorkerID: spec.WorkerID, ProjectID: spec.ProjectID, Harness: profile.ReviewChatHarness(), Model: spec.AgentConfig.Model, Effort: spec.AgentConfig.Effort, DataDir: l.dataDir, WorkspacePath: spec.WorkspacePath, Env: env, Prompt: prompt, SystemPrompt: string(systemPrompt), ProviderConversationID: providerID}
 	if restore {
 		providerID, err = l.chat.RestoreReviewChat(ctx, start)
 	} else {
 		providerID, err = l.chat.StartReviewChat(ctx, start)
 	}
 	if err != nil {
-		return LaunchResult{}, agentlaunch.RedactError(err, spec.ProjectEnv)
+		return LaunchResult{}, agentlaunch.RedactError(agentlaunch.RedactError(err, spec.ProjectEnv), env)
 	}
 	return LaunchResult{HandleID: reviewerChatHandlePrefix + spec.ReviewSessionID, LaunchID: strings.TrimSpace(spec.LaunchID), AgentSessionID: providerID}, nil
 }
@@ -667,7 +691,7 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 	if workingDirectory == "" {
 		workingDirectory = spec.WorkspacePath
 	}
-	env := l.runtimeEnv(ctx, spec, cmd.Argv, cmd.Env, inv.EndpointEnv)
+	env := l.runtimeEnv(ctx, spec, cmd.Argv, cmd.Env, inv.AccountEnv, inv.EndpointEnv)
 	argv := cmd.Argv
 	if strings.TrimSpace(spec.LaunchID) != "" {
 		executable, resolveErr := l.executable()
@@ -689,7 +713,7 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		Env:           env,
 	})
 	if err != nil {
-		return LaunchResult{}, errors.Errorf("reviewer runtime: %w", agentlaunch.RedactError(err, spec.ProjectEnv))
+		return LaunchResult{}, errors.Errorf("reviewer runtime: %w", agentlaunch.RedactError(agentlaunch.RedactError(err, spec.ProjectEnv), env))
 	}
 	if spec.DeferInitialMessage {
 		if err := l.gateDeferredTask(ctx, reviewer, handle, spec.WorkerID, strings.TrimSpace(spec.LaunchID)); err != nil {
@@ -1190,7 +1214,7 @@ func outputContainsAny(output string, patterns []string) bool {
 	return false
 }
 
-func (l *agentLauncher) runtimeEnv(ctx context.Context, spec LaunchSpec, argv []string, base, endpointEnv map[string]string) map[string]string {
+func (l *agentLauncher) runtimeEnv(ctx context.Context, spec LaunchSpec, argv []string, base, accountEnv, endpointEnv map[string]string) map[string]string {
 	env := agentlaunch.MergeEnv(spec.ProjectEnv, base)
 	delete(env, sessionmanager.EnvSessionID)
 	env["AO_REVIEW_SESSION_ID"] = spec.ReviewSessionID
@@ -1211,26 +1235,17 @@ func (l *agentLauncher) runtimeEnv(ctx context.Context, spec LaunchSpec, argv []
 			}
 		}
 	}
-	// Run the reviewer under the worker session's saved account, the same way a
-	// worker launch does. Account env wins over project env, because a project
-	// value would silently run the agent under a different login than the one
-	// the worker shows; the custom endpoint below still replaces it. Binds
-	// nothing: a review must not change the worker's account.
-	for key, value := range l.workerAccountEnv(ctx, spec) {
-		env[key] = value
-	}
-	// Use the same endpoint snapshot that command construction received, as
-	// resolved, so the variables it clears stay blank even when the project
-	// sets them.
-	for key, value := range endpointEnv {
-		if runtime.GOOS == "windows" {
-			for existing := range env {
-				if existing != key && strings.EqualFold(existing, key) {
-					delete(env, existing)
+	for _, overlay := range []map[string]string{accountEnv, endpointEnv} {
+		for key, value := range overlay {
+			if runtime.GOOS == "windows" {
+				for existing := range env {
+					if existing != key && strings.EqualFold(existing, key) {
+						delete(env, existing)
+					}
 				}
 			}
+			env[key] = value
 		}
-		env[key] = value
 	}
 	if strings.TrimSpace(l.runFile) != "" {
 		env[EnvRunFile] = l.runFile
@@ -1262,32 +1277,15 @@ func (l *agentLauncher) runtimeEnv(ctx context.Context, spec LaunchSpec, argv []
 	return env
 }
 
-// workerAccountEnv is the environment that runs the reviewer under the worker
-// session's saved account for the reviewer's provider, or nil when the reviewer
-// has no account provider, the worker is on the device login, or the lookup
-// fails. A failure degrades to the daemon's own login rather than refusing the
-// launch, and is logged so a stale device login is not silent.
-func (l *agentLauncher) workerAccountEnv(ctx context.Context, spec LaunchSpec) map[string]string {
+func (l *agentLauncher) workerAccountEnv(ctx context.Context, spec LaunchSpec) (map[string]string, error) {
 	if l.accountEnv == nil || spec.WorkerID == "" {
-		return nil
+		return nil, nil
 	}
-	harness := domain.AgentHarness(spec.Harness)
-	accountID, err := l.accountEnv.SessionAccountID(ctx, spec.WorkerID, harness)
+	env, err := l.accountEnv.ReviewerLaunchEnv(ctx, spec.WorkerID, domain.AgentHarness(spec.Harness))
 	if err != nil {
-		slog.Default().WarnContext(ctx, "reviewer could not resolve the worker's account; using the daemon login",
-			"worker", spec.WorkerID, "harness", spec.Harness, "err", err)
-		return nil
+		return nil, errors.Errorf("read worker account for %s reviewer: %w", spec.Harness, err)
 	}
-	if accountID == "" {
-		return nil
-	}
-	env, err := l.accountEnv.SessionLaunchEnvWith(ctx, spec.WorkerID, harness, accountID)
-	if err != nil {
-		slog.Default().WarnContext(ctx, "reviewer could not read the worker's account environment; using the daemon login",
-			"worker", spec.WorkerID, "harness", spec.Harness, "account", accountID, "err", err)
-		return nil
-	}
-	return env
+	return env, nil
 }
 
 func (l *agentLauncher) ensureAOShimDir() (string, error) {

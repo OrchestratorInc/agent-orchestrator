@@ -167,16 +167,13 @@ type fakeReviewerAccounts struct {
 	env        map[string]string
 	gotSession domain.SessionID
 	gotHarness domain.AgentHarness
-	gotWith    string
 }
 
-func (f *fakeReviewerAccounts) SessionAccountID(_ context.Context, id domain.SessionID, h domain.AgentHarness) (string, error) {
+func (f *fakeReviewerAccounts) ReviewerLaunchEnv(_ context.Context, id domain.SessionID, h domain.AgentHarness) (map[string]string, error) {
 	f.gotSession, f.gotHarness = id, h
-	return f.accountID, nil
-}
-
-func (f *fakeReviewerAccounts) SessionLaunchEnvWith(_ context.Context, _ domain.SessionID, _ domain.AgentHarness, accountID string) (map[string]string, error) {
-	f.gotWith = accountID
+	if f.accountID == "" {
+		return nil, nil
+	}
 	return f.env, nil
 }
 
@@ -191,6 +188,9 @@ func TestLauncherSpawnRunsUnderTheWorkerAccount(t *testing.T) {
 
 	spec := launchSpec()
 	spec.ProjectEnv = map[string]string{"CLAUDE_CONFIG_DIR": "/project/home"}
+	if runtime.GOOS == "windows" {
+		spec.ProjectEnv = map[string]string{"claude_config_dir": "/project/home"}
+	}
 	if _, err := l.Spawn(context.Background(), spec); err != nil {
 		t.Fatalf("Spawn: %v", err)
 	}
@@ -198,8 +198,8 @@ func TestLauncherSpawnRunsUnderTheWorkerAccount(t *testing.T) {
 	if accounts.gotSession != "mer-1" || accounts.gotHarness != domain.AgentHarness(domain.ReviewerClaudeCode) {
 		t.Fatalf("resolved account for session=%q harness=%q, want the worker session and its reviewer harness", accounts.gotSession, accounts.gotHarness)
 	}
-	if accounts.gotWith != "saved-1" {
-		t.Fatalf("launch env read for account %q, want the resolved saved-1 (binding nothing)", accounts.gotWith)
+	if _, exists := rt.createCfg.Env["claude_config_dir"]; exists {
+		t.Fatal("project spelling of CLAUDE_CONFIG_DIR survived the account overlay")
 	}
 	if got := rt.createCfg.Env["CLAUDE_CONFIG_DIR"]; got != "/accounts/saved-1" {
 		t.Fatalf("CLAUDE_CONFIG_DIR = %q, want the worker's saved account to win over the project and adapter values", got)
@@ -216,9 +216,6 @@ func TestLauncherSpawnOnDeviceLoginAddsNoAccountEnv(t *testing.T) {
 
 	if _, err := l.Spawn(context.Background(), launchSpec()); err != nil {
 		t.Fatalf("Spawn: %v", err)
-	}
-	if accounts.gotWith != "" {
-		t.Fatalf("read a launch env for %q, want no account lookup on the device login", accounts.gotWith)
 	}
 	if _, ok := rt.createCfg.Env["CLAUDE_CONFIG_DIR"]; ok {
 		t.Fatalf("device-login reviewer should set no CLAUDE_CONFIG_DIR: %v", rt.createCfg.Env["CLAUDE_CONFIG_DIR"])

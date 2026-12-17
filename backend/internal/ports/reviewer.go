@@ -164,6 +164,7 @@ type ReviewInvocation struct {
 	// so its flags and its process environment name one endpoint. A supported
 	// harness without an endpoint gets a non-nil, empty snapshot.
 	EndpointEnv map[string]string
+	AccountEnv  map[string]string
 	// RunFilePath is the daemon run-file reviewer-local AO CLI calls must use to
 	// find this daemon. Some harnesses filter shell command environments, so
 	// adapters may need to pass this value through their own command config.
