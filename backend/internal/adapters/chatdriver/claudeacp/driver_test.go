@@ -405,6 +405,15 @@ func TestClaudeSessionMetaForwardsClaudeCodePromptSuggestions(t *testing.T) {
 	}
 }
 
+func TestClaudeSessionMetaTurnsRemoteControlOff(t *testing.T) {
+	for _, cfg := range []acpdriver.LaunchConfig{{}, {ReadOnly: true}, {DisableTools: true}} {
+		options := claudeNestedMap(claudeNestedMap(claudeSessionMeta(cfg), "claudeCode"), "options")
+		if settings := claudeNestedMap(options, "settings"); settings["remoteControlAtStartup"] != false {
+			t.Fatalf("%+v settings = %#v, want Remote Control off at startup", cfg, options["settings"])
+		}
+	}
+}
+
 func TestClaudeSessionMetaSendsReviewerToolListsWhenReadOnly(t *testing.T) {
 	meta := claudeSessionMeta(acpdriver.LaunchConfig{SystemPrompt: "Review the PR.", ReadOnly: true})
 	options := claudeNestedMap(claudeNestedMap(meta, "claudeCode"), "options")
