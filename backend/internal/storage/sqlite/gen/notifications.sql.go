@@ -578,7 +578,8 @@ func (q *Queries) MarkNotificationRead(ctx context.Context, id string) (Notifica
 
 const resolvePRNotificationsByType = `-- name: ResolvePRNotificationsByType :many
 UPDATE notifications
-SET resolved_at = ?1
+SET resolved_at = ?1,
+    status = 'read'
 WHERE pr_url = ?2
   AND type = ?3
   AND resolved_at IS NULL
@@ -630,7 +631,8 @@ func (q *Queries) ResolvePRNotificationsByType(ctx context.Context, arg ResolveP
 
 const resolveSessionNotificationsByType = `-- name: ResolveSessionNotificationsByType :many
 UPDATE notifications
-SET resolved_at = ?1
+SET resolved_at = ?1,
+    status = 'read'
 WHERE session_id = ?2
   AND type = ?3
   AND resolved_at IS NULL

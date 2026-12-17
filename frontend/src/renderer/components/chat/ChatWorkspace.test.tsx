@@ -1616,7 +1616,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByTestId("live-turn-status")).not.toBeInTheDocument();
 		// One Working row for the turn, owned by the turn group, never one per message.
 		expect(screen.getAllByTestId("live-working-label")).toHaveLength(1);
-		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total \d+[smh]/);
+		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^\d+[smh]/);
 		expect(screen.getAllByTestId("response-spinner")).toHaveLength(1);
 
 		const stop = screen.getByRole("button", { name: "Stop turn" });
@@ -1635,7 +1635,7 @@ describe("ChatWorkspace timeline", () => {
 
 		render(<ChatWorkspace snapshot={snapshot} />);
 
-		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total \d+[smh]/);
+		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^\d+[smh]/);
 		expect(screen.getByTestId("response-spinner")).toBeInTheDocument();
 	});
 
@@ -2271,7 +2271,7 @@ describe("ChatWorkspace timeline", () => {
 		// The finished step keeps its row; the loader row names what comes next.
 		expect(screen.getByRole("button", { name: /^Read README\.md/ })).toBeInTheDocument();
 		expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Thinking$/);
-		expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking$/);
+		expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking·\d/);
 
 		view.rerender(
 			<ChatWorkspace
@@ -2619,7 +2619,9 @@ describe("ChatWorkspace timeline", () => {
 			};
 			const view = render(<ChatWorkspace snapshot={snapshot("pending")} />);
 			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Running sizes\.mjs·5m$/);
-			expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total 32m$/);
+			expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^5m$/);
+			// The turn's own 32m is left to "Worked for" once the turn settles.
+			expect(screen.queryByText(/32m/)).not.toBeInTheDocument();
 
 			// The wait behind sizes.mjs is not run.sh's time.
 			view.rerender(<ChatWorkspace snapshot={snapshot("completed")} />);
@@ -2874,7 +2876,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(status).not.toHaveTextContent("Reconnecting to Claude");
 		expect(screen.getByTestId("live-turn-status")).toHaveTextContent("The API request failed. Trying again in 4s.");
 		// The retry replaces the step label, not the timer.
-		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total \d+[smh]/);
+		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^\d+[smh]/);
 	});
 
 	it("interrupts the active turn when Escape is pressed", () => {
@@ -3689,7 +3691,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("Do you want to run this command?")).toBeInTheDocument();
 		expect(screen.queryByText("Waiting for your decision")).not.toBeInTheDocument();
 		expect(screen.getAllByTestId("live-working-label")).toHaveLength(1);
-		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total \d+[smh]/);
+		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^\d+[smh]/);
 		const approval = screen.getByRole("group", {
 			name: "Approval request approval-1",
 		});
@@ -4221,8 +4223,8 @@ describe("ChatWorkspace timeline", () => {
 			const running = turnSnapshot("running");
 			const settled = turnSnapshot("completed");
 			const view = render(shown("visible", running));
-			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking$/);
-			expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total 4h/);
+			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking·4h/);
+			expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^4h/);
 
 			view.rerender(shown("hidden", running));
 			if (settleWhileHidden) view.rerender(shown("hidden", settled));
@@ -4241,8 +4243,8 @@ describe("ChatWorkspace timeline", () => {
 			await act(async () => {
 				await new Promise((resolve) => setTimeout(resolve, 300));
 			});
-			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking$/);
-			expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total 4h/);
+			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking·4h/);
+			expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^4h/);
 			expect(screen.queryByText("1 File Changed")).not.toBeInTheDocument();
 		});
 
