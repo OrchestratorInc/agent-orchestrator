@@ -730,6 +730,12 @@ type SessionView struct {
 	LastUserMessageAt *time.Time `json:"lastUserMessageAt,omitempty"`
 	// LastInteractionAt includes human direction and same-project orchestrator messages.
 	LastInteractionAt *time.Time `json:"lastInteractionAt,omitempty"`
+	// ReplyAt is when the agent last finished a turn; absent before its first.
+	ReplyAt *time.Time `json:"replyAt,omitempty"`
+	// ReadAt is the reply position a client last reported as read.
+	ReadAt *time.Time `json:"readAt,omitempty"`
+	// Unread is set while a reply has not been read on any client.
+	Unread bool `json:"unread"`
 	// LatestMessage is one plain line of the session's newest transcript text:
 	// the agent's latest reply, or the person's latest prompt before a reply.
 	// Lists and single reads carry it; other session responses may omit it.
@@ -1329,6 +1335,17 @@ type RenameSessionRequest struct {
 type SetSessionReviewerRequest struct {
 	Harness     domain.ReviewerHarness `json:"harness,omitempty" enum:"claude-code,codex,copilot,cursor,kilocode,opencode,opencode-v2,kiro,pi,agy,devin,droid,kimi,kimchi,muse,amp,aider,grok,crush,auggie,cline,autohand"`
 	AgentConfig domain.AgentConfig     `json:"agentConfig,omitempty"`
+}
+
+// MarkSessionReadRequest either reads a session up to the reply the client
+// showed, or marks its last reply unread again. Exactly one is set.
+type MarkSessionReadRequest struct {
+	UpTo   *time.Time `json:"upTo,omitempty"`
+	Unread bool       `json:"unread,omitempty"`
+}
+
+func (m MarkSessionReadRequest) valid() bool {
+	return (m.UpTo != nil) != m.Unread
 }
 
 // SetSessionAutoReviewRequest configures daemon-side review automation.
@@ -5276,6 +5293,11 @@ type LocalSkillsResponse struct {
 	Device     string                 `json:"device" description:"This computer's id for the skills it uploads."`
 	Skills     []LocalSkillResponse   `json:"skills"`
 	Unreadable []UnreadableLocalSkill `json:"unreadable" description:"Skill folders that exist but could not be read; keep their Cloud copies."`
+}
+
+// PackSkillRequest names a skill folder or .zip the person picked to add to Cloud.
+type PackSkillRequest struct {
+	Path string `json:"path" description:"Absolute path of the skill folder or .zip file."`
 }
 
 // UpdateSkillSharingRequest switches skill sharing.

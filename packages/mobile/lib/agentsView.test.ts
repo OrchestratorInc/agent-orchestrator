@@ -1,17 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { DashboardPR, DashboardSession } from "./api";
 import {
-	absorbNewHosts,
+	boardOrderAt,
 	boardZoneOf,
 	eventAtOf,
 	groupSessions,
-	holdOrder,
 	kanbanColumnOf,
 	sectionMeta,
-	shouldResnapshot,
-	snapshotOrder,
-	updatedSince,
 	workerStatusGlyph,
+	workerUnread,
 	isArchived,
 	prLine,
 	showBranch,
@@ -210,13 +207,11 @@ describe("groupSessions", () => {
 		expect(sections[0].label).toBe("Recent");
 	});
 
-	// Not desktop's lanes: a mergeable PR, an open PR and a working agent share
-	// one section, newest event first, and the row's status says which lane.
-	it("orders every delivery lane together by latest event", () => {
+	it("orders every delivery lane together by the last message, as desktop's sidebar does", () => {
 		const { sections } = groupSessions(darkTheme, [
-			session({ id: "m", status: "mergeable", kanbanColumn: "ready", lastEventAt: "2026-08-09T09:00:00Z" }),
-			session({ id: "w", status: "working", kanbanColumn: "building", lastEventAt: "2026-08-09T11:00:00Z" }),
-			session({ id: "p", status: "pr_open", kanbanColumn: "validating", lastEventAt: "2026-08-09T10:00:00Z" }),
+			session({ id: "m", status: "mergeable", kanbanColumn: "ready", lastInteractionAt: "2026-08-09T09:00:00Z" }),
+			session({ id: "w", status: "working", kanbanColumn: "building", lastInteractionAt: "2026-08-09T11:00:00Z" }),
+			session({ id: "p", status: "pr_open", kanbanColumn: "validating", lastInteractionAt: "2026-08-09T10:00:00Z" }),
 		]);
 		expect(sections.map((s) => s.zone)).toEqual(["recent"]);
 		expect(sections[0].data.map((s) => s.id)).toEqual(["w", "p", "m"]);
@@ -232,10 +227,10 @@ describe("groupSessions", () => {
 
 	// The daemon emits RFC 3339 with variable fractional digits, which do not
 	// sort correctly as strings ("10:00:00.5Z" < "10:00:00Z").
-	it("compares event times as instants, not strings", () => {
+	it("compares times as instants, not strings", () => {
 		const { sections } = groupSessions(darkTheme, [
-			session({ id: "whole", status: "working", lastEventAt: "2026-08-09T10:00:00Z" }),
-			session({ id: "later", status: "working", lastEventAt: "2026-08-09T10:00:00.5Z" }),
+			session({ id: "whole", status: "working", lastInteractionAt: "2026-08-09T10:00:00Z" }),
+			session({ id: "later", status: "working", lastInteractionAt: "2026-08-09T10:00:00.5Z" }),
 		]);
 		expect(sections[0].data.map((s) => s.id)).toEqual(["later", "whole"]);
 	});
@@ -259,8 +254,8 @@ describe("groupSessions", () => {
 		["Recent (idle)", "idle", ["new", "old"]],
 	] as const)("orders %s sessions by the useful event direction", (_label, status, expected) => {
 		const { sections } = groupSessions(darkTheme, [
-			session({ id: "new", status, lastActivityAt: "2026-08-09T10:00:00Z" }),
-			session({ id: "old", status, lastActivityAt: "2026-01-01T00:00:00Z" }),
+			session({ id: "new", status, lastActivityAt: "2026-08-09T10:00:00Z", lastInteractionAt: "2026-08-09T10:00:00Z" }),
+			session({ id: "old", status, lastActivityAt: "2026-01-01T00:00:00Z", lastInteractionAt: "2026-01-01T00:00:00Z" }),
 		]);
 		expect(sections[0].data.map((s) => s.id)).toEqual(expected);
 	});
@@ -294,93 +289,33 @@ describe("groupSessions", () => {
 	});
 });
 
-describe("held order", () => {
-	const key = (s: DashboardSession) => s.id;
-	const a = session({ id: "a", lastEventAt: "2026-08-09T10:00:00Z" });
-	const b = session({ id: "b", lastEventAt: "2026-08-09T09:00:00Z" });
-	const c = session({ id: "c", lastEventAt: "2026-08-09T08:00:00Z" });
-	it("reuses an unchanged snapshot but accepts rank, event, pin, host and removal changes", () => {
-		const snapshot = snapshotOrder([a, b], key);
-		expect(snapshotOrder([{ ...a, displayName: "New title" }, b], key, snapshot)).toBe(snapshot);
-		for (const ordered of [[b, a], [{ ...a, lastEventAt: "later" }, b], [{ ...a, isPinned: true }, b], [{ ...a, hostId: "mac" }, b], [a], []]) {
-			expect(snapshotOrder(ordered, key, snapshot)).not.toBe(snapshot);
-			expect(snapshotOrder(ordered, key, snapshot)).toEqual(snapshotOrder(ordered, key));
-		}
+describe("board order", () => {
+	it("does not move a worker for its own activity, only for a newer message", () => {
+		const { sections } = groupSessions(darkTheme, [
+			session({ id: "busy", status: "working", lastEventAt: "2026-08-09T12:00:00Z", lastInteractionAt: "2026-08-09T08:00:00Z" }),
+			session({ id: "messaged", status: "idle", lastEventAt: "2026-08-09T09:00:00Z", lastInteractionAt: "2026-08-09T10:00:00Z" }),
+		]);
+		expect(sections[0].data.map((s) => s.id)).toEqual(["messaged", "busy"]);
 	});
 
-	// The point of the snapshot: news does not move rows under a thumb.
-	it("keeps the shown order when a session has news, and counts it", () => {
-		const snapshot = snapshotOrder([a, b, c], key);
-		const cNews = { ...c, lastEventAt: "2026-08-09T11:00:00Z" };
-		const held = holdOrder(snapshot, [cNews, a, b], key);
-		expect(held.map((s) => s.id)).toEqual(["a", "b", "c"]);
-		// The row itself still shows the fresh data.
-		expect(held[2]).toBe(cNews);
-		expect(updatedSince(snapshot, [cNews, a, b], key)).toBe(1);
+	it("falls back to the last prompt, then to creation", () => {
+		expect(boardOrderAt(session({ lastInteractionAt: "a", lastUserMessageAt: "b", createdAt: "c" }))).toBe("a");
+		expect(boardOrderAt(session({ lastUserMessageAt: "b", createdAt: "c", lastActivityAt: "d" }))).toBe("b");
+		expect(boardOrderAt(session({ createdAt: "c", lastActivityAt: "d" }))).toBe("c");
+		expect(boardOrderAt(session({ needsResume: true, createdAt: "c", lastActivityAt: "d" }))).toBe("d");
 	});
 
-	it("puts sessions the snapshot never saw on top and counts them", () => {
-		const snapshot = snapshotOrder([a, b], key);
-		const d = session({ id: "d", lastEventAt: "2026-08-09T12:00:00Z" });
-		expect(holdOrder(snapshot, [a, d, b], key).map((s) => s.id)).toEqual(["d", "a", "b"]);
-		expect(updatedSince(snapshot, [a, d, b], key)).toBe(1);
+	it("orders a Cloud row by its last update, which is all Cloud sends", () => {
+		const cloud = { ...session({ createdAt: "c", updatedAt: "u" }), hostId: "orchestrator-cloud" } as DashboardSession;
+		expect(boardOrderAt(cloud)).toBe("u");
 	});
+});
 
-	it("counts nothing when nothing changed", () => {
-		expect(updatedSince(snapshotOrder([a, b, c], key), [a, b, c], key)).toBe(0);
-	});
-
-	it("baselines a newly loaded host instead of holding its existing workers as news", () => {
-		const local = { ...a, hostId: "mac" };
-		const remote = { ...b, hostId: "dev" };
-		const snapshot = snapshotOrder([local], key);
-		expect(updatedSince(snapshot, [local, remote], key)).toBe(0);
-		const hydrated = absorbNewHosts(snapshot, [local, remote], key);
-		expect(holdOrder(hydrated, [remote, local], key).map((s) => s.id)).toEqual(["a", "b"]);
-		expect(shouldResnapshot(hydrated, [local, remote], false, key)).toBe(false);
-		expect(updatedSince(hydrated, [local, { ...remote, lastEventAt: "2026-08-09T11:00:00Z" }], key)).toBe(1);
-	});
-
-	it("keeps news held when another host's first workers arrive", () => {
-		const local = [{ ...a, hostId: "mac" }, { ...b, hostId: "mac" }, { ...c, hostId: "mac" }];
-		const snapshot = snapshotOrder(local, key);
-		const cNews = { ...local[2], lastEventAt: "2026-08-09T11:00:00Z" };
-		const remote = { ...session({ id: "r", lastEventAt: "2026-08-09T09:30:00Z" }), hostId: "dev" };
-		// Fresh order: c's news on top, the remote worker between a and b.
-		const fresh = [cNews, local[0], remote, local[1]];
-		const absorbed = absorbNewHosts(snapshot, fresh, key);
-		expect(holdOrder(absorbed, fresh, key).map((s) => s.id)).toEqual(["a", "r", "b", "c"]);
-		expect(updatedSince(absorbed, fresh, key)).toBe(1);
-		expect(shouldResnapshot(absorbed, fresh, true, key)).toBe(false);
-		expect(absorbNewHosts(absorbed, fresh, key)).toBe(absorbed);
-	});
-
-	it("absorbs news that did not move a row, so a later pin ranks most recent first", () => {
-		const snapshot = snapshotOrder([a, b, c], key);
-		// a was already first: news, but the shown order equals the fresh one.
-		const aNews = { ...a, lastEventAt: "2026-08-09T11:00:00Z" };
-		expect(shouldResnapshot(snapshot, [aNews, b, c], false, key)).toBe(true);
-
-		const absorbed = snapshotOrder([aNews, b, c], key);
-		expect(shouldResnapshot(absorbed, [aNews, b, c], false, key)).toBe(false);
-		// Pinning c now moves it with no news pending, and applies at once.
-		const cPinned = { ...c, isPinned: true };
-		expect(shouldResnapshot(absorbed, [cPinned, aNews, b], true, key)).toBe(true);
-	});
-
-	it("applies a pin at once even while news is held behind the pill", () => {
-		const snapshot = snapshotOrder([a, b, c], key);
-		const cNews = { ...c, lastEventAt: "2026-08-09T11:00:00Z" };
-		// Held: c has news that would move it to the top.
-		expect(shouldResnapshot(snapshot, [cNews, a, b], true, key)).toBe(false);
-		const bPinned = { ...b, isPinned: true };
-		expect(shouldResnapshot(snapshot, [bPinned, cNews, a], true, key)).toBe(true);
-	});
-
-	it("never asks again for a snapshot taken from the fresh order", () => {
-		const pinnedA = { ...a, isPinned: true };
-		expect(shouldResnapshot(snapshotOrder([pinnedA, b, c], key), [pinnedA, b, c], false, key)).toBe(false);
-		expect(shouldResnapshot(null, [a], false, key)).toBe(true);
+describe("workerUnread", () => {
+	it("is unread only when the daemon says so", () => {
+		expect(workerUnread(session({ unread: true }))).toBe(true);
+		expect(workerUnread(session({ unread: false }))).toBe(false);
+		expect(workerUnread(session())).toBe(false);
 	});
 });
 
@@ -431,7 +366,8 @@ describe("workerRowPresentation", () => {
 				status: "idle",
 				displayName: "Polish the handoff",
 				branch: null,
-				lastActivityAt: "2026-09-02T10:18:00Z",
+				lastActivityAt: "2026-09-02T10:58:00Z",
+				lastInteractionAt: "2026-09-02T10:18:00Z",
 			}),
 			undefined,
 			Date.parse("2026-09-02T11:00:00Z"),

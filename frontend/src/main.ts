@@ -4548,6 +4548,14 @@ ipcMain.handle("app:chooseDirectory", async (_event, input?: string | { title?: 
 		: "";
 	return chooseDirectory(title?.trim() || "Choose a git repository", defaultPath === "~/ao/projects" ? path.join(os.homedir(), "ao", "projects") : undefined);
 });
+ipcMain.handle("app:chooseZipFile", async (_event, title?: string) => {
+	const result = await dialog.showOpenDialog({
+		title: typeof title === "string" && title.trim() ? title.trim() : "Choose a .zip file",
+		properties: ["openFile"],
+		filters: [{ name: "Zip", extensions: ["zip"] }],
+	});
+	return result.canceled ? null : result.filePaths[0] ?? null;
+});
 ipcMain.handle("app:checkGitRepository", async (_event, remoteUrl: string) => {
 	await ensureShellEnv();
 	try {
