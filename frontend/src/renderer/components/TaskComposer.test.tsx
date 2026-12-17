@@ -4962,6 +4962,35 @@ describe("useTaskLaunch on the new chat page", () => {
 		await waitFor(() => expect(ref.task?.launchSnapshot().model).toBe("gpt-c"));
 	});
 
+	it("never treats a switched-off, unavailable Settings model as a custom ID", async () => {
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") {
+				return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"],
+					harnessDefaults: { codex: { defaultModel: "gpt-b", disabledModels: ["gpt-b"] } } } };
+			}
+			if (path.includes("/models")) {
+				return { data: { agent: "codex", selectionMode: "catalog", allowCustom: true, customModelEntry: "direct", refreshRecommended: false, models: [
+					{ id: "gpt-a", label: "GPT A", isDefault: true },
+					{ id: "gpt-b", label: "GPT B", unavailableReason: "Needs a newer Codex" },
+				] } };
+			}
+			return { data: { status: "ok", project: { agent: "codex", config: { worker: { agent: "codex" } } } } };
+		});
+		const shown: string[] = [];
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			task = useTaskLaunch({ projectId: "proj-1" });
+			shown.push(task.turnSettings.model ?? "");
+			return null;
+		}
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.turnSettings.model).toBe("gpt-a"));
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(task.turnSettings.model).toBe("gpt-a");
+		expect(shown).not.toContain("gpt-b");
+	});
+
 	it("keeps the project's effort over the Settings effort", async () => {
 		mockSettingsDefaults({ harnessDefaults: { codex: { defaultModel: "gpt-b", defaultEffort: "high" } } }, { worker: { agent: "codex", agentConfig: { effort: "low" } } });
 		const ref = launcher("proj-1");
