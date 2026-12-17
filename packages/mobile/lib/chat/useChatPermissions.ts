@@ -45,7 +45,7 @@ export function pendingSwitchChoices(pending: PendingSwitchPermissions, chatMode
 	const wanted = pending.approvalMode ?? translated;
 	const mode = runs(wanted) ? wanted : pending.modes?.[0] ?? wanted;
 	const unsupported = `${pending.label} can't run in this mode`;
-	const choices = approvalOrder(pending.harness).map((value) => {
+	const choices = approvalOrder(pending.harness, mode).map((value) => {
 		const copy = approvalChoiceCopy(pending.harness, value);
 		return {
 			value,
