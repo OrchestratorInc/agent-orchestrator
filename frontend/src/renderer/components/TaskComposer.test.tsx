@@ -4906,6 +4906,61 @@ describe("useTaskLaunch on the new chat page", () => {
 		},
 	);
 
+	function mockSettingsDefaults(settings: Record<string, unknown>, project: Record<string, unknown> = {}) {
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex"), agentReadiness("claude-code", "Claude Code")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex", "claude-code"], ...settings } };
+			if (path.includes("/models")) {
+				return { data: { agent: "codex", selectionMode: "catalog", allowCustom: false, refreshRecommended: false, models: [
+					{ id: "gpt-a", label: "GPT A", isDefault: true, efforts: ["low", "high"] },
+					{ id: "gpt-b", label: "GPT B", efforts: ["low", "high"] },
+					{ id: "gpt-c", label: "GPT C", efforts: ["low", "high"] },
+				] } };
+			}
+			return { data: { status: "ok", project: { agent: "codex", config: project } } };
+		});
+	}
+
+	function launcher(projectId: string) {
+		const ref: { task?: ReturnType<typeof useTaskLaunch> } = {};
+		function Launcher() { ref.task = useTaskLaunch({ projectId }); return null; }
+		render(<Wrap><Launcher /></Wrap>);
+		return ref;
+	}
+
+	it("starts a task without a project on the Settings default agent and model before the last pick", async () => {
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+			__standalone__: { lastAgent: "claude-code", agents: {} },
+		}));
+		mockSettingsDefaults({ standaloneDefault: { agent: "codex", model: "gpt-b", effort: "high" } });
+		const ref = launcher("__standalone__");
+		await waitFor(() => expect(ref.task?.agent.value).toBe("codex"));
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-b"));
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
+	});
+
+	it("falls back to the agent's own default when the Settings default model is not listed", async () => {
+		mockSettingsDefaults({ standaloneDefault: { agent: "codex", model: "gpt-gone" } });
+		const ref = launcher("__standalone__");
+		await waitFor(() => expect(ref.task?.agent.value).toBe("codex"));
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-a"));
+	});
+
+	it("keeps the project's worker model over the agent's Settings default", async () => {
+		mockSettingsDefaults({ harnessDefaults: { codex: { defaultModel: "gpt-b" } } }, { worker: { agent: "codex", agentConfig: { model: "gpt-c" } } });
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-c"));
+	});
+
+	it("puts the agent's Settings default ahead of the model last picked in a project that names none", async () => {
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+			"proj-1": { lastAgent: "codex", agents: { codex: { model: "gpt-c", mode: "" } } },
+		}));
+		mockSettingsDefaults({ harnessDefaults: { codex: { defaultModel: "gpt-b" } } }, { worker: { agent: "codex" } });
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-b"));
+	});
+
 	it("gives the new chat page a project-pinned model the catalog lacks, noted, and never as its default", async () => {
 		h.get.mockImplementation(async (path: string) => {
 			if (path.includes("/models")) {
