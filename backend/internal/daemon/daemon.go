@@ -559,7 +559,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		DataDir:             cfg.DataDir,
 		SkillSharingEnabled: settingsSvc.SkillSharingEnabled,
 		ReconcileOutputType: lcStack.LCM.ReconcileSessionOutputType,
-		HibernationEnabled:  settingsSvc.ChatHibernationEnabled,
+		HibernationEnabled:  func() bool { return true },
 		VersionRefresh: func() (time.Duration, bool) {
 			return cfg.VersionRefreshIdle, cfg.VersionRefresh && settingsSvc.VersionRefreshEnabled(ctx)
 		},
@@ -1896,11 +1896,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					sweep := sessMgr.HibernateIdleSubagents
-					if settingsSvc.ChatHibernationEnabled() {
-						sweep = sessMgr.HibernateIdleChats
-					}
-					if err := sweep(ctx); err != nil && ctx.Err() == nil {
+					if err := sessMgr.HibernateIdleChats(ctx); err != nil && ctx.Err() == nil {
 						log.Warn("idle Chat hibernation failed", "err", err)
 					}
 				}
