@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { Check, Maximize2, Minimize2, Pause, Play, Repeat, Volume2, VolumeX } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { useMainViewVisible } from "../../lib/main-view-visibility";
-import { MediaContextMenu, type MediaStaleHandler } from "../MediaContextMenu";
+import { MediaContextMenu } from "../MediaContextMenu";
 import { OptionMenu, OptionMenuContent, OptionMenuItem, OptionMenuTrigger } from "../ui/option-menu";
 import { TooltipProvider } from "../ui/tooltip";
 import { COMPACT_HIDDEN, ControlButton, DEFAULT_VOLUME, handleSeekKey, MediaSlider, PLAYBACK_SPEEDS, VideoStageStatus, VOLUME_STEP } from "../VideoPlayer";
@@ -89,7 +89,7 @@ export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, onSta
 	active?: boolean;
 	crossOrigin?: "anonymous" | "use-credentials";
 	onError?: () => void;
-	onStale?: MediaStaleHandler;
+	onStale?: () => void;
 	positionKey?: string;
 	src: string;
 	title: string;
@@ -139,8 +139,8 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	crossOrigin?: "anonymous" | "use-credentials";
 	/** The file failed to load (after a fresh view token, when it has a source). */
 	onError?: () => void;
-	/** Takes a fresh link for a failed right-click action; without it, a source's own refresh does. */
-	onStale?: MediaStaleHandler;
+	/** Asks for a fresh link after a failed right-click action; without it, a source's own refresh does. */
+	onStale?: () => void;
 	/** A video: where it was is kept under this key, and it opens there. */
 	positionKey?: string;
 	/**
@@ -498,18 +498,8 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	) : null;
 
 	// Menus portal to <body>, which a fullscreen element hides; a shared link's file is not offered for saving.
-	const staleRetry = useRef<((freshSrc: string) => void) | null>(null);
-	useEffect(() => {
-		const retry = staleRetry.current;
-		staleRetry.current = null;
-		retry?.(src);
-	}, [src]);
-	const sourceStale: MediaStaleHandler | undefined = source ? (retry) => {
-		staleRetry.current = retry;
-		source.refresh();
-	} : undefined;
 	const withMediaMenu = (node: ReactElement) => (
-		<MediaContextMenu canSave={!source} cors={crossOrigin !== undefined} disabled={fullscreen} kind={kind} label={title} onStale={onStale ?? sourceStale} src={src}>{node}</MediaContextMenu>
+		<MediaContextMenu canSave={!source} cors={crossOrigin !== undefined} disabled={fullscreen} kind={kind} label={title} onStale={onStale ?? source?.refresh} src={src}>{node}</MediaContextMenu>
 	);
 
 	if (kind === "image") {

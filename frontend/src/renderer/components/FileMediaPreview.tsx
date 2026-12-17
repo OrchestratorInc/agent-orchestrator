@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { snapshotBlobUrl, type FilesSource } from "../hooks/useSessionWorkspaceFiles";
@@ -10,7 +10,7 @@ import { mediaPlaybackKey, rememberMediaSource } from "../lib/media-playback";
 import { cn } from "../lib/utils";
 import { ArtifactVideoPlayer } from "./artifact-comments/ArtifactCommentsMedia";
 import { LocalArtifactMediaComments, LocalMediaCommentsContext } from "./artifact-comments/LocalArtifactMediaComments";
-import { MediaContextMenu, type MediaStaleHandler } from "./MediaContextMenu";
+import { MediaContextMenu } from "./MediaContextMenu";
 import { PdfPreview } from "./PdfPreview";
 import { VideoPlayer } from "./VideoPlayer";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
@@ -55,13 +55,6 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 	useEffect(() => {
 		if (positionKey && usable && (kind === "image" || kind === "video")) rememberMediaSource(positionKey, src, crossOrigin);
 	}, [crossOrigin, kind, positionKey, src, usable]);
-	// A right-click action waiting for a fresh cloud link; the media remounts on the new src, this view does not.
-	const staleRetry = useRef<((freshSrc: string) => void) | null>(null);
-	useEffect(() => {
-		const retry = staleRetry.current;
-		staleRetry.current = null;
-		if (retry && src) retry(src);
-	}, [src]);
 	if (!src || !usable) {
 		const retry = () => {
 			setFailedSrc(null);
@@ -73,10 +66,7 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 	// version, which changes src and loads again. A file that fails with a
 	// fresh link too, such as a corrupt one, shows the failure.
 	const refreshLink = source.kind === "artifact" && source.cloud ? source.onAccessRefused : undefined;
-	const onStale: MediaStaleHandler | undefined = source.kind === "artifact" && source.cloud && source.onAccessRefused ? (retry) => {
-		staleRetry.current = retry;
-		source.onAccessRefused?.();
-	} : undefined;
+	const onStale = source.kind === "artifact" && source.cloud ? source.onAccessRefused : undefined;
 	const fileVersion = `${path}\n${version}`;
 	const onError = () => {
 		setFailedSrc(src);

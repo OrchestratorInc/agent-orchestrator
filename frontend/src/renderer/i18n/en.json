@@ -3342,6 +3342,7 @@
 	"artifacts.download": "Download",
 	"artifacts.media.saveVideo": "Save video",
 	"artifacts.media.saveVideoFailed": "Couldn’t save video",
+	"artifacts.media.tryAgain": "The link was renewed. Try again.",
 	"artifacts.notText": "This file isn't text, so it can't be copied.",
 	"artifacts.delete": "Delete artifact",
 	"artifacts.deleteTitle": "Delete artifact?",

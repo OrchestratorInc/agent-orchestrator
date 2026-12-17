@@ -3342,6 +3342,7 @@
 	"artifacts.download": "İndir",
 	"artifacts.media.saveVideo": "Videoyu kaydet",
 	"artifacts.media.saveVideoFailed": "Video kaydedilemedi",
+	"artifacts.media.tryAgain": "Bağlantı yenilendi. Tekrar deneyin.",
 	"artifacts.notText": "Bu dosya metin biçiminde olmadığı için kopyalanamaz.",
 	"artifacts.delete": "Çıktıyı sil",
 	"artifacts.deleteTitle": "Çıktı silinsin mi?",

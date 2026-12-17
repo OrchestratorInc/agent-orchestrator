@@ -5,9 +5,6 @@ import { useUiStore } from "../stores/ui-store";
 import { copyArtifactImage, saveArtifactMedia } from "./chat/chat-image-actions";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "./ui/context-menu";
 
-/** Asks for a fresh link to the file, then calls retry with it. */
-export type MediaStaleHandler = (retry: (freshSrc: string) => void) => void;
-
 /** Right-click on an artifact's image (copy, save) or video (save). */
 export function MediaContextMenu({ canSave = true, children, cors, disabled = false, kind, label, onStale, src }: {
 	/** False hides Save, such as for a video someone shared with a link. */
@@ -19,18 +16,17 @@ export function MediaContextMenu({ canSave = true, children, cors, disabled = fa
 	disabled?: boolean;
 	kind: "image" | "video";
 	label: string;
-	/** A link that can expire: a failed action takes a fresh one and tries once more. */
-	onStale?: MediaStaleHandler;
+	/** A link that can expire: a failed action asks for a fresh one, so trying again can work. */
+	onStale?: () => void;
 	src: string;
 }) {
 	const { t } = useTranslation();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	if (kind === "video" && !canSave) return children;
 	const run = (action: (url: string) => Promise<unknown>, failedTitle: string) => {
-		const report = (error: unknown) => showGlobalToast(failedTitle, error instanceof Error ? error.message : undefined, "error");
 		void action(src).catch((error: unknown) => {
-			if (!onStale) return report(error);
-			onStale((freshSrc) => void action(freshSrc).catch(report));
+			onStale?.();
+			showGlobalToast(failedTitle, onStale ? t("artifacts.media.tryAgain") : error instanceof Error ? error.message : undefined, "error");
 		});
 	};
 	return (

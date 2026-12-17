@@ -15,7 +15,6 @@ import { ArtifactCommentsMedia } from "./ArtifactCommentsMedia";
 import { ShownLocalCommentCard, useDismissShown } from "./LocalArtifactComments";
 import { primaryModifierPrefix } from "../../lib/platform";
 import { ARTIFACT_COMMENT_POPOVER_CLASS } from "./artifact-comment-popover";
-import type { MediaStaleHandler } from "../MediaContextMenu";
 
 /**
  * The artifact view's comment list, for its image or video: present, the
@@ -57,7 +56,7 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 	crossOrigin?: "anonymous" | "use-credentials";
 	kind: "image" | "video";
 	onError?: () => void;
-	onStale?: MediaStaleHandler;
+	onStale?: () => void;
 	positionKey?: string;
 	queue: ArtifactCommentQueue;
 	src: string;

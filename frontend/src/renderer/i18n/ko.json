@@ -2841,6 +2841,7 @@
 	"artifacts.download": "다운로드",
 	"artifacts.media.saveVideo": "동영상 저장",
 	"artifacts.media.saveVideoFailed": "동영상을 저장할 수 없습니다",
+	"artifacts.media.tryAgain": "링크를 갱신했습니다. 다시 시도해 주세요.",
 	"artifacts.notText": "이 파일은 텍스트가 아니어서 복사할 수 없습니다.",
 	"artifacts.delete": "아티팩트 삭제",
 	"artifacts.deleteTitle": "아티팩트를 삭제할까요?",

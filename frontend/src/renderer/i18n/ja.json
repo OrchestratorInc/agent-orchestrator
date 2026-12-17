@@ -2841,6 +2841,7 @@
 	"artifacts.download": "ダウンロード",
 	"artifacts.media.saveVideo": "動画を保存",
 	"artifacts.media.saveVideoFailed": "動画を保存できませんでした",
+	"artifacts.media.tryAgain": "リンクを更新しました。もう一度お試しください。",
 	"artifacts.notText": "このファイルはテキストではないため、コピーできません。",
 	"artifacts.delete": "アーティファクトを削除",
 	"artifacts.deleteTitle": "アーティファクトを削除しますか？",

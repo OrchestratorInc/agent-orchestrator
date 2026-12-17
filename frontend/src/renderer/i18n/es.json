@@ -2897,6 +2897,7 @@
 	"artifacts.download": "Descargar",
 	"artifacts.media.saveVideo": "Guardar vídeo",
 	"artifacts.media.saveVideoFailed": "No se pudo guardar el vídeo",
+	"artifacts.media.tryAgain": "Se renovó el enlace. Inténtalo de nuevo.",
 	"artifacts.notText": "Este archivo no es texto, así que no se puede copiar.",
 	"artifacts.delete": "Eliminar artefacto",
 	"artifacts.deleteTitle": "¿Eliminar artefacto?",

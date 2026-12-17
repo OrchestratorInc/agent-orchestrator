@@ -3343,6 +3343,7 @@
 	"artifacts.download": "Скачать",
 	"artifacts.media.saveVideo": "Сохранить видео",
 	"artifacts.media.saveVideoFailed": "Не удалось сохранить видео",
+	"artifacts.media.tryAgain": "Ссылка обновлена. Попробуйте ещё раз.",
 	"artifacts.notText": "Этот файл не текстовый, поэтому его нельзя скопировать.",
 	"artifacts.delete": "Удалить артефакт",
 	"artifacts.deleteTitle": "Удалить артефакт?",

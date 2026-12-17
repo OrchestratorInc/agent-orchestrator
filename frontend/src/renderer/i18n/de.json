@@ -2841,6 +2841,7 @@
 	"artifacts.download": "Herunterladen",
 	"artifacts.media.saveVideo": "Video speichern",
 	"artifacts.media.saveVideoFailed": "Video konnte nicht gespeichert werden",
+	"artifacts.media.tryAgain": "Der Link wurde erneuert. Versuche es noch einmal.",
 	"artifacts.notText": "Diese Datei ist kein Text und kann nicht kopiert werden.",
 	"artifacts.delete": "Artefakt löschen",
 	"artifacts.deleteTitle": "Artefakt löschen?",
