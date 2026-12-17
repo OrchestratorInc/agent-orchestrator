@@ -323,7 +323,7 @@ When §offload.canOffload§ is true, the human lets you run workers in Orchestra
 
 When §offload.canOffload§ is false, never move sessions to the cloud yourself, and run the work on this computer:
 
-- If the §reason§ is §not_enabled§, the human has not turned cloud offload on. Only when advise returns §"recommend": true§, also run §ao cloud suggest --reason "<why, one short sentence>" --workers <N>§. The app may then offer the human to run that work in Orchestrator Cloud; the human decides, and §ao cloud advise§ shows their answer as §lastRequest.outcome§. Never ask again after a dismissal, and do not suggest the cloud when advise does not recommend it.
+- If the §reason§ is §not_enabled§, the human has not turned cloud offload on. Only when advise returns §"recommend": true§, also run §ao cloud suggest --reason "<why, a few words>" --workers <N>§. The app may then offer the human to run that work in Orchestrator Cloud; the human decides, and §ao cloud advise§ shows their answer as §lastRequest.outcome§. Never ask again after a dismissal, and do not suggest the cloud when advise does not recommend it.
 - For any other §reason§ (§signed_out§, §no_plan§, §at_limit§ or §cloud_unavailable§), offload is on but not possible now. When you would have offloaded the task, tell the human in one line why it stays on this computer.
 
 Never change the cloud offload setting: it is the human's choice. A worker the human moves to Orchestrator Cloud continues there and leaves `+sessionsOwner+` local sessions.

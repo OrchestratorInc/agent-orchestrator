@@ -58,6 +58,13 @@ function strainReason(suggestion: CloudSuggestion, t: TFunction, mac: boolean): 
  * The words of one suggestion. mac says "this Mac" where other platforms say
  * "this computer" (the lid-closed row only exists on macOS).
  */
+/** An agent's free-text reason as a sentence: trimmed, ending in punctuation. */
+function sentence(text: string | undefined): string {
+	const trimmed = (text ?? "").trim();
+	if (!trimmed) return "";
+	return /[.!?。！？]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
 export function suggestionCopy(
 	suggestion: CloudSuggestion,
 	options: { entitlement?: EntitlementSignal; snoozeDays: number; t: TFunction; mac: boolean },
@@ -98,13 +105,14 @@ export function suggestionCopy(
 			};
 		default: {
 			const single = count === 1 && suggestion.subjectSessionId !== undefined && suggestion.targetSessionIds[0] === suggestion.subjectSessionId;
-			const strain = strainReason(suggestion, t, mac);
-			const agent = suggestion.ruleId === AGENT_REQUESTED ? suggestion.reason.agentText ?? "" : "";
-			const lead = suggestion.ruleId === AGENT_REQUESTED ? agent || strain : strain;
-			const benefit = single ? t("cloudSuggest.plan.benefitOne") : t("cloudSuggest.plan.benefit");
+			// One short line: what this computer measured (localized, and what an
+			// agent's own reason usually repeats), else the agent's reason, else
+			// what the cloud gives.
+			const lead = strainReason(suggestion, t, mac) || (suggestion.ruleId === AGENT_REQUESTED ? sentence(suggestion.reason.agentText) : "");
+			const benefit = single ? t("cloudSuggest.plan.benefitOne") : count === 1 ? t("cloudSuggest.plan.benefitWorker") : t("cloudSuggest.plan.benefit");
 			return {
 				title: single ? t("cloudSuggest.plan.titleOne") : t("cloudSuggest.plan.title", { count }),
-				reason: lead ? `${lead} ${benefit}` : benefit,
+				reason: lead || benefit,
 				price,
 				// The title already says how many.
 				accept: single ? t("cloudSuggest.continueInCloud") : t("cloudSuggest.plan.accept"),

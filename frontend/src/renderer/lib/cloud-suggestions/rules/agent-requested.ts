@@ -2,6 +2,7 @@ import type { AgentSuggestionRequest, CloudSuggestion, CloudSuggestionRule, Sess
 import { OPEN_SUGGESTION_TTL_MS } from "../history";
 import { movableLocalSessions } from "../sessions";
 import { sanitizeAgentReason } from "../reason";
+import { strainOf } from "../strain";
 
 export const AGENT_REQUESTED = "agent_requested";
 
@@ -23,8 +24,11 @@ export const agentRequestedRule: CloudSuggestionRule = {
 	signals: ["agentRequests", "sessions"],
 	priority: 60,
 	surface: "orchestrator_chat",
-	evaluate({ now, signals }) {
+	evaluate({ config, now, signals }) {
 		const sessions = signals.sessions ?? [];
+		// What strains this Mac now, when known (not a required signal): the card
+		// leads with it, short and localized, over the agent's own words.
+		const strain = strainOf(signals, config).reason;
 		const handled = new Set(signals.history?.handledRequests ?? []);
 		const suggestions: CloudSuggestion[] = [];
 		for (const request of withOpenRequests(signals.agentRequests ?? [], signals.history, now)) {
@@ -45,7 +49,7 @@ export const agentRequestedRule: CloudSuggestionRule = {
 				requestId: request.id,
 				requestedAt: request.requestedAt,
 				...(request.workers ? { requestedWorkers: request.workers } : {}),
-				reason: agentText ? { agentText } : {},
+				reason: { ...strain, ...(agentText ? { agentText } : {}) },
 			});
 		}
 		return suggestions;

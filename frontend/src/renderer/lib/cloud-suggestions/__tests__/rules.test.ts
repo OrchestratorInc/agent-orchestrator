@@ -156,6 +156,16 @@ describe("agent_requested", () => {
 		expect(out).toMatchObject({ ruleId: "agent_requested", subjectSessionId: "o1", requestId: "r1", targetSessionIds: ["w2", "w3", "w4"], workers: 3, reason: { agentText: "6 parallel workers" } });
 	});
 
+	// The card leads with what strains this Mac (short and localized) over the
+	// agent's own words; memory and power stay optional for this rule.
+	it("carries what strains this Mac now, when known, next to the agent's words", () => {
+		const sessions = [orchestrator, session({ id: "w1", startedAt: NOW })];
+		const [strained] = run(agentRequestedRule, signals({ sessions, agentRequests: [request], memory: { usedPct: 91 }, power: { onBattery: true } } as never));
+		expect(strained.reason).toEqual({ memoryUsedPct: 91, onBattery: true, agentText: "6 parallel workers" });
+		const [unknown] = run(agentRequestedRule, signals({ sessions, agentRequests: [request], memory: undefined, power: undefined } as never));
+		expect(unknown.reason).toEqual({ agentText: "6 parallel workers" });
+	});
+
 	it("takes every recent worker when the agent named no count", () => {
 		const sessions = [orchestrator, session({ id: "w1", startedAt: NOW }), session({ id: "w2", startedAt: NOW })];
 		const [out] = run(agentRequestedRule, signals({ sessions, agentRequests: [{ ...request, workers: undefined }] }));

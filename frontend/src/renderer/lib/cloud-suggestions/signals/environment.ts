@@ -42,7 +42,7 @@ export interface SignalEnvironment {
 		/** Signed out: the deployment's public free-hour offer (GET /public/free-cloud), when known. */
 		publicFreeCloud?: PublicFreeCloudOffer;
 	};
-	/** The user's switch: Suggest Orchestrator Cloud when this Mac is busy. */
+	/** Off only when the user chose "Do nothing" for when this computer is busy (Settings, General, Cloud). */
 	userEnabled: boolean;
 	/** A remote host's page is in view. */
 	remoteHostInView: boolean;
