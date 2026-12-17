@@ -565,8 +565,14 @@ func (s *Service) switchToFallbackAgent(ctx context.Context, deps accountHandoff
 	key := "limit-agent-fallback:" + source.ID
 	request := domain.ProviderSwitchRequest{TargetHarness: target, IdempotencyKey: key, ResumeTurnID: source.ID}
 	msg := ports.ChatUserMessage{Text: limitAgentFallbackPrompt, ClientMessageID: key}
-	if _, err := s.SwitchProviderAndSend(ctx, record.ID, request, msg); err != nil {
-		return false, err
+	if result, err := s.SwitchProviderAndSend(ctx, record.ID, request, msg); err != nil {
+		// A send that failed after the switch went through stays on the new
+		// agent's timeline as a failed message, which the user can retry.
+		if recorded, readErr := s.messageDelivered(ctx, record.ID, key); !result.Switched || readErr != nil || !recorded {
+			return false, err
+		}
+		s.log.Warn("agent fallback: switched agent but the request failed to send", "session", record.ID, "turn", source.ID, "to", target, "error", err)
+		return true, nil
 	}
 	s.log.Info("agent fallback: usage-limited session switched agent", "session", record.ID, "turn", source.ID, "from", record.Harness, "to", target)
 	return true, nil
