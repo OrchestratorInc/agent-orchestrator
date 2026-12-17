@@ -45,13 +45,17 @@ import {
 	getCachedUnreadCount,
 	isNotificationsCacheFromClear,
 	keepLatestNotificationsPage,
+	markAllCachedNotificationsRead,
+	markAllNotificationsRead,
 	type NotificationDTO,
 	type NotificationsCache,
 	type NotificationsPage,
 	recentNotificationsQueryKey,
+	reconcileNotifications,
 	unreadNotificationsQueryKey,
 } from "../lib/notifications";
-import { useUiStore } from "../stores/ui-store";
+import { useUiStore, type GlobalToast as GlobalToastEntry } from "../stores/ui-store";
+import { notificationsRevampEnabled } from "../lib/notifications-revamp";
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import {
 	allowsEveryNotification,
@@ -78,6 +82,7 @@ import { ASIDE_REPLY, MENTIONED, sessionRowMetadata } from "../lib/cloud-notific
 import { mentionOpenTarget } from "../lib/cloud-mention-open";
 import { EmptyState } from "./EmptyState";
 import { CloudMentionRuntime, useOpenMention } from "./CloudMentionRuntime";
+import { isNotificationToastKey, notificationToastKey, sessionProvider, showNotificationToast } from "../lib/notification-toast";
 
 type SessionMeta = { projectId: string; projectName: string; sessionName: string };
 
@@ -86,6 +91,7 @@ type NotificationCenterProps = {
 };
 
 const REMOTE_NOTIFICATION_PREFIX = "remote-notification:";
+const NO_TOASTS: GlobalToastEntry[] = [];
 // Pages of local history the panel loads on its own, per open, to fill a list
 // the preferences leave short; past that, the person asks for more.
 const AUTO_LOCAL_PAGES = 5;
@@ -293,8 +299,10 @@ export function NotificationRuntime() {
 	useRemoteComputerUseAlerts();
 	// While the person is using this desktop, its daemons hold back phone pushes.
 	useDesktopAttentionReporter();
-	const { openPrimary } = useNotificationTargetNavigation();
+	const { openPrimary, openSession } = useNotificationTargetNavigation();
 	const navigateToSession = useNavigateToSession();
+	const navigateToSessionRef = useRef(navigateToSession);
+	navigateToSessionRef.current = navigateToSession;
 	const unreadQuery = useNotificationsQuery("unread");
 	const remoteUnread = useRemoteNotificationHosts("unread");
 	// CloudNotificationRuntime keeps the Cloud list live; this only reads it,
@@ -346,13 +354,38 @@ export function NotificationRuntime() {
 		return useUiStore.getState().visibleTerminalKindBySession[sessionId] === "worker" ? sessionId : undefined;
 	}, []);
 
+	// The transport lives as long as the shell, so it reads the latest opener.
+	// Pressing a toast opens the session it is about, even for a PR event (the
+	// bell and the OS notification still open the PR); one with no session
+	// opens what the bell would.
+	const openFromToast = (notification: NotificationDTO, hostId?: HostId) => {
+		if (notification.target.sessionId || notification.sessionId) openSession(notification, hostId);
+		else openPrimary(notification, hostId);
+	};
+	const openFromToastRef = useRef(openFromToast);
+	openFromToastRef.current = openFromToast;
+	// Closing a notification's toast with × or a swipe reads it: the person saw it and let it go.
+	const readLocalFromToast = useCallback((id: string) => {
+		void markAllNotificationsRead([id])
+			.then((updatedCount) => {
+				markAllCachedNotificationsRead(queryClient, [id], updatedCount);
+				return reconcileNotifications(queryClient);
+			})
+			.catch(() => undefined);
+	}, [queryClient]);
+	// A notification also shows as a toast as it arrives, unless it is the on-screen agent asking for input (the OS rule, `watched`).
+	const onArrived = useCallback((notification: NotificationDTO, watched: boolean) => {
+		if (watched || !notificationsRevampEnabled(useUiStore.getState())) return;
+		const provider = sessionProvider(queryClient, notification.target.sessionId || notification.sessionId);
+		showNotificationToast({ ...notification, provider }, () => openFromToastRef.current(notification), () => readLocalFromToast(notification.id));
+	}, [queryClient, readLocalFromToast]);
 	const shouldAlertLocal = useCallback(
 		(notification: NotificationDTO) => shouldAlert(notification.type, "local"),
 		[shouldAlert],
 	);
 	useEffect(
-		() => createNotificationsTransport(queryClient, getVisibleAgentSessionId, shouldAlertLocal).connect(),
-		[getVisibleAgentSessionId, queryClient, shouldAlertLocal],
+		() => createNotificationsTransport(queryClient, getVisibleAgentSessionId, shouldAlertLocal, onArrived).connect(),
+		[getVisibleAgentSessionId, onArrived, queryClient, shouldAlertLocal],
 	);
 	useEffect(() => connectRemoteNotificationStreams(queryClient), [queryClient]);
 
@@ -402,6 +435,9 @@ export function NotificationRuntime() {
 					type: notification.type,
 					watched,
 				});
+				const remoteHostId = host.hostId;
+				if (!watched) showNotificationToast({ ...notification, id, hostLabel: host.label }, () => openFromToastRef.current(notification, remoteHostId),
+					() => void markRemoteNotificationsRead(remoteHostId, [notification.id], queryClient).catch(() => undefined));
 			}
 			for (const id of currentIds) {
 				previousIds.delete(id);
@@ -446,8 +482,47 @@ export function NotificationRuntime() {
 				type: notification.type,
 				watched,
 			});
+			// Without a project there is nowhere to go, so the card only announces it.
+			const { sessionId: cloudSessionId, projectId: cloudProjectId } = notification;
+			if (!watched) showNotificationToast({ ...notification, id }, cloudSessionId && cloudProjectId ? () => {
+				recordManualWorkerOpen(cloudSessionId);
+				void captureRendererEvent("ao.notifications.opened", { target: "session" });
+				navigateToSessionRef.current(cloudProjectId, cloudSessionId);
+			} : undefined);
 		}
 	}, [cloudItems, cloudScope, shouldAlert]);
+
+	// A toast follows its notification: once it is read some other way (its
+	// session opened, the bell opened, the daemon resolved it, another window
+	// read it) or cleared, the card leaves the deck. A row the unread lists
+	// showed as unread and no longer list has been read or cleared too.
+	const toasts = useUiStore((state) => (notificationsRevampEnabled(state) ? state.globalToasts : NO_TOASTS));
+	const toastsSeenUnread = useRef(new Set<string>());
+	useEffect(() => {
+		const unreadByKey = new Map<string, boolean>();
+		for (const row of getCachedNotifications(unreadQuery.data)) unreadByKey.set(notificationToastKey(row.id), row.status === "unread");
+		for (const host of remoteUnread.hosts) {
+			for (const row of host.data?.notifications ?? []) {
+				unreadByKey.set(notificationToastKey(`${REMOTE_NOTIFICATION_PREFIX}${notificationKey(host.hostId, row.id)}`), row.status === "unread");
+			}
+		}
+		for (const row of cloudItems) unreadByKey.set(notificationToastKey(`${CLOUD_NOTIFICATION_PREFIX}${row.id}`), row.status === "unread");
+		const seen = toastsSeenUnread.current;
+		const live = new Set<string>();
+		for (const toast of toasts) {
+			const key = toast.dedupeKey;
+			if (!isNotificationToastKey(key)) continue;
+			live.add(key);
+			const unread = unreadByKey.get(key);
+			if (unread === true) {
+				seen.add(key);
+			} else if (unread === false || seen.has(key)) {
+				seen.delete(key);
+				useUiStore.getState().dismissGlobalToast(toast.nonce);
+			}
+		}
+		for (const key of seen) if (!live.has(key)) seen.delete(key);
+	}, [cloudItems, remoteUnread.hosts, toasts, unreadQuery.data]);
 
 	useEffect(() => {
 		return aoBridge.notifications.onClick((id) => {
