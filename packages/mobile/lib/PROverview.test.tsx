@@ -39,11 +39,11 @@ vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedSty
 import type { SessionPRSummary } from "./api";
 import { PROverview } from "./PROverview";
 
-const pr = (description: string) => ({
+const pr = (description: string, descriptionTruncated = false) => ({
 	url: "https://github.com/acme/repo/pull/12", htmlUrl: "https://github.com/acme/repo/pull/12", number: 12, title: "t", state: "open", provider: "github",
 	repo: "acme/repo", author: "ana", sourceBranch: "a", targetBranch: "main", additions: 1, deletions: 0, changedFiles: 1, detailsObservedAt: "2026-11-08T21:00:00Z",
 	ci: { state: "passing", failingChecks: [], checks: [] }, review: { decision: "none", hasUnresolvedHumanComments: false, unresolvedBy: [] },
-	mergeability: { state: "mergeable", reasons: [] }, description,
+	mergeability: { state: "mergeable", reasons: [] }, description, descriptionTruncated,
 }) as unknown as SessionPRSummary;
 
 let renderer: ReactTestRenderer | undefined;
@@ -63,8 +63,8 @@ afterEach(() => {
 });
 
 const textOf = (node: { children: unknown[] }): string => node.children.map((child) => typeof child === "string" ? child : textOf(child as { children: unknown[] })).join("");
-function draw(description: string) {
-	act(() => { renderer = create(<PROverview pr={pr(description)} details="loaded" />); });
+function draw(description: string, truncated = false) {
+	act(() => { renderer = create(<PROverview pr={pr(description, truncated)} details="loaded" />); });
 	return {
 		text: textOf(renderer!.root),
 		images: renderer!.root.findAll((node) => (node.type as unknown) === "Image"),
@@ -95,4 +95,11 @@ it("folds a description's <details> section under its summary", () => {
 
 it("leaves the Description out when it holds nothing but hidden markers", () => {
 	expect(draw("<!-- template: say what changed -->").headings).not.toContain("Description");
+});
+
+it("keeps the link to a shortened description whose cut left only a hidden marker", () => {
+	const { text, headings } = draw("<!-- a long marker, cut before it clos", true);
+	expect(headings).toContain("Description");
+	expect(text).toContain("Open on GitHub");
+	expect(text).not.toContain("marker");
 });

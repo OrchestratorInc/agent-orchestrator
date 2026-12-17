@@ -67,12 +67,13 @@ export const PROverview = memo(function PROverview({ pr, details, mergeLine, onO
 				<FilesRow pr={pr} onPress={onOpenFiles} />
 			</> : null}
 
-			{description ? <>
+			{/* One cut short keeps its link even when the cut left only a hidden marker. */}
+			{description || pr.descriptionTruncated ? <>
 				<ListSectionHeader label="Description" />
 				<View style={styles.description}>
 					{/* The author's text, so drawn as the comments are: its HTML as words, no
 					    image loaded from where it points. Its links read the board's sessions. */}
-					<WorkerSessionsProvider><GitHubComment body={description} /></WorkerSessionsProvider>
+					{description ? <WorkerSessionsProvider><GitHubComment body={description} /></WorkerSessionsProvider> : null}
 					{pr.descriptionTruncated ? <LinkRow label="Open on GitHub" icon="openExternal" onPress={() => void openGitHub(pr.htmlUrl || pr.url)} /> : null}
 				</View>
 			</> : null}
