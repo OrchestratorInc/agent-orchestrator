@@ -352,14 +352,15 @@ func (h *HealthLoop) checkSilentStops(ctx context.Context, t *tickState) error {
 		if project, found := t.project(rec.ProjectID); found {
 			mode = project.Config.SilentWorkers.WithDefault()
 		}
-		if found && !latest.CreatedAt.Before(turn.StartedAt) {
-			// A silent report the filter never decided on failed to filter: replay it.
-			if latest.State == domain.ReportSilent && latest.DeliveryState == domain.ReportPending && latest.FilterDecision == "" {
-				if err := h.handleReport(ctx, latest); err != nil {
-					errs = append(errs, errors.Errorf("worker %s silent stop: %w", rec.ID, err))
-				}
-				continue
+		// A silent report the filter never decided on failed to filter: replay it, even
+		// after a later background turn, before anything else is judged.
+		if found && latest.State == domain.ReportSilent && latest.DeliveryState == domain.ReportPending && latest.FilterDecision == "" {
+			if err := h.handleReport(ctx, latest); err != nil {
+				errs = append(errs, errors.Errorf("worker %s silent stop: %w", rec.ID, err))
 			}
+			continue
+		}
+		if found && !latest.CreatedAt.Before(turn.StartedAt) {
 			// A wait that named its length and is still quiet past it gets one note,
 			// on its own clock rather than after the silent-stop grace.
 			if until := latest.WaitingUntil(); mode != domain.SilentWorkersOff && !until.IsZero() && !t.now.Before(until) {

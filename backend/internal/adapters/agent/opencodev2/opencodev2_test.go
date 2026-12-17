@@ -196,7 +196,7 @@ func TestPrepareACPConfigContentPreservesUserConfigAndConstrainsTheBuiltInAgent(
 		{ports.PermissionModeBypassPermissions},
 	} {
 		t.Run(string(test.mode), func(t *testing.T) {
-			content, err := PrepareACPConfigContent(existing, "AO standing rules", test.mode)
+			content, err := PrepareACPConfigContent(existing, "AO standing rules", test.mode, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -431,4 +431,22 @@ func withoutDataHome(cmd []string) []string {
 func TestErrorOriginStack(t *testing.T) {
 	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
 	errorstest.RequireOriginStack(t, err, "adapters/agent/opencodev2")
+}
+
+func TestPrepareACPConfigContentDeniesEditsWithoutFileEdits(t *testing.T) {
+	content, err := PrepareACPConfigContent("", "AO standing rules", ports.PermissionModeBypassPermissions, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Agents map[string]struct {
+			Permissions []permissionRule `json:"permissions"`
+		} `json:"agents"`
+	}
+	if err := json.Unmarshal([]byte(content), &config); err != nil {
+		t.Fatal(err)
+	}
+	if got := config.Agents["build"].Permissions; len(got) != 1 || got[0] != (permissionRule{Action: "edit", Resource: "*", Effect: "deny"}) {
+		t.Fatalf("build permissions = %+v, want one edit deny", got)
+	}
 }

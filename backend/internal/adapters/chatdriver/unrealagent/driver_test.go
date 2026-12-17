@@ -119,3 +119,15 @@ func TestFailureOriginStack(t *testing.T) {
 	err := validateStart("relative", ports.PermissionModeBypassPermissions, false, false, nil)
 	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/unrealagent")
 }
+
+// A saved V2 orchestrator cannot resume on Unreal Agent; the refusal is a resume failure.
+func TestResumeWithoutFileEditsIsAResumeFailure(t *testing.T) {
+	driver := New(authPlugin{status: ports.AgentAuthStatusAuthorized}, nil)
+	_, err := driver.Resume(t.Context(), ports.ChatResumeConfig{
+		WorkspacePath: t.TempDir(), ProviderConversationID: "conv-1",
+		Permissions: ports.PermissionModeBypassPermissions, NoFileEdits: true,
+	})
+	if !errors.Is(err, ports.ErrChatResumeFailed) || !strings.Contains(err.Error(), "without file edits") {
+		t.Fatalf("resume err = %v, want a resume failure naming the reason", err)
+	}
+}

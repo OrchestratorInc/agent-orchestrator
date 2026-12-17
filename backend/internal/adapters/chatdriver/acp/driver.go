@@ -612,6 +612,15 @@ func (d *Driver) launch(ctx context.Context, cfg LaunchConfig) (Launch, error) {
 	return d.cfg.Launch(ctx, cfg)
 }
 
+// checkNoFileEdits refuses a launch that may not edit files on a binding that can
+// neither deny edits itself nor ask before one: nothing would stop an edit.
+func (d *Driver) checkNoFileEdits(noFileEdits, readOnly bool) error {
+	if !noFileEdits || readOnly || d.cfg.EnforcesNoFileEdits || d.cfg.Capabilities[ports.ChatCapabilityApprovals] {
+		return nil
+	}
+	return errors.Errorf("%s cannot run without file edits because it has no approval channel; choose another agent for this orchestrator", d.cfg.Harness)
+}
+
 // asksForEdits reports a launch that may not edit files on a binding that cannot deny
 // its edit tools itself: the provider then runs in its ask-first mode.
 func (d *Driver) asksForEdits(cfg LaunchConfig) bool {
@@ -684,6 +693,9 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	totalStarted := time.Now()
 	if !filepath.IsAbs(cfg.WorkspacePath) {
 		return nil, errors.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
+	}
+	if err := d.checkNoFileEdits(cfg.NoFileEdits, cfg.ReadOnly); err != nil {
+		return nil, err
 	}
 	if d.cfg.ValidateTurnSettings != nil {
 		if err := d.cfg.ValidateTurnSettings(cfg.Permissions, ports.ChatTurnSettings{
@@ -848,6 +860,9 @@ func (d *Driver) Reconnect(ctx context.Context, cfg ports.ChatResumeConfig) (por
 func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.ChatConversation, error) {
 	if cfg.ProviderConversationID == "" {
 		return nil, errors.Errorf("%w: no stored ACP session id", ports.ErrChatResumeFailed)
+	}
+	if err := d.checkNoFileEdits(cfg.NoFileEdits, cfg.ReadOnly); err != nil {
+		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
 	}
 	reportedProviderConversationID := cfg.ProviderConversationID
 	if d.cfg.DecodeProviderConversationID != nil {
@@ -1382,7 +1397,14 @@ func (d *Driver) connectProcess(
 	// Ownership is stable across app upgrades and mutable model/approval choices.
 	// An adopted provider keeps its original launch environment and instructions;
 	// changes to those take effect only when the provider is explicitly replaced.
-	owner, _ := json.Marshal([]string{filepath.Clean(cfg.WorkspacePath), string(d.cfg.Harness), cfg.ProviderScopeID})
+	ownerParts := []string{filepath.Clean(cfg.WorkspacePath), string(d.cfg.Harness), cfg.ProviderScopeID}
+	if cfg.NoFileEdits {
+		// Edit denial is fixed at launch: a host started with edits is never
+		// adopted for a session that may not edit files (and the reverse).
+		// Only set for such sessions, so every other host keeps its identity.
+		ownerParts = append(ownerParts, "no-file-edits")
+	}
+	owner, _ := json.Marshal(ownerParts)
 	identity := fmt.Sprintf("%x", sha256.Sum256(owner))
 	hostConfig := persistenthost.Config{
 		SessionID: string(cfg.SessionID), DataDir: cfg.DataDir, Workdir: cfg.WorkspacePath,

@@ -123,6 +123,10 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		return nil, errors.Errorf("%w: Unreal Agent conversation id is empty", ports.ErrChatResumeFailed)
 	}
 	if err := validateStart(cfg.WorkspacePath, cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits, cfg.AdditionalDirectories); err != nil {
+		if cfg.NoFileEdits {
+			// The saved orchestrator cannot come back on this agent; the reason says what to do.
+			return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
+		}
 		return nil, err
 	}
 	if err := d.validateLaunchAuth(ctx, cfg.Env); err != nil {

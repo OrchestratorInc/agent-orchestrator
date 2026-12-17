@@ -2,12 +2,18 @@ package acp
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -158,5 +164,53 @@ func TestACPNoFileEditsKeepsBypassForOtherTools(t *testing.T) {
 		if err != nil || response.Outcome.Selected == nil || response.Outcome.Selected.OptionId != want {
 			t.Fatalf("%s: response = %#v, %v, want %s", kind, response, err, want)
 		}
+	}
+}
+
+// A binding that neither denies edits itself nor asks before one (a bridged
+// headless CLI) cannot host an orchestrator that may not edit files.
+func TestACPNoFileEditsNeedsAnApprovalChannel(t *testing.T) {
+	driver := New(Config{Harness: domain.HarnessCursor, Capabilities: ports.ChatCapabilities{ports.ChatCapabilityApprovals: false}},
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if _, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir(), NoFileEdits: true}); err == nil ||
+		!strings.Contains(err.Error(), "no approval channel") {
+		t.Fatalf("start err = %v, want a no-approval-channel refusal", err)
+	}
+	if _, err := driver.Resume(context.Background(), ports.ChatResumeConfig{WorkspacePath: t.TempDir(), ProviderConversationID: "s1", NoFileEdits: true}); !errors.Is(err, ports.ErrChatResumeFailed) {
+		t.Fatalf("resume err = %v, want ErrChatResumeFailed", err)
+	}
+	if err := driver.checkNoFileEdits(false, false); err != nil {
+		t.Fatalf("a worker launch is refused: %v", err)
+	}
+	enforcing := New(Config{EnforcesNoFileEdits: true}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := enforcing.checkNoFileEdits(true, false); err != nil {
+		t.Fatalf("a binding that denies edits itself is refused: %v", err)
+	}
+}
+
+// A host launched with edits is never adopted for a session that may not edit
+// files: edit denial is part of the host's identity. Other hosts keep theirs.
+func TestNoFileEditsIsPartOfTheHostIdentity(t *testing.T) {
+	fingerprint := func(noFileEdits bool) string {
+		var got string
+		driver := New(Config{
+			Harness: domain.HarnessClaudeCode, EnforcesNoFileEdits: true,
+			Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		driver.connectHost = func(_ context.Context, cfg persistenthost.Config) (*persistenthost.Transport, error) {
+			got = cfg.OwnershipFingerprint
+			return nil, persistenthost.ErrNotRunning
+		}
+		_, _ = driver.connectProcess(context.Background(), LaunchConfig{
+			SessionID: "ao-1", DataDir: "/data", WorkspacePath: "/work", ProviderScopeID: "scope", NoFileEdits: noFileEdits,
+		}, nil)
+		return got
+	}
+	legacy, _ := json.Marshal([]string{"/work", string(domain.HarnessClaudeCode), "scope"})
+	if worker := fingerprint(false); worker != fmt.Sprintf("%x", sha256.Sum256(legacy)) {
+		t.Fatalf("worker host identity changed: %s", worker)
+	}
+	if orchestrator := fingerprint(true); orchestrator == fingerprint(false) || orchestrator == "" {
+		t.Fatalf("no-edit host identity = %q, want one of its own", orchestrator)
 	}
 }

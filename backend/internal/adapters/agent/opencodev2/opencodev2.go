@@ -351,7 +351,11 @@ func prepareConfigContent(existing, sessionID, prompt, model string, mode ports.
 // the provider-visible mode stable and answers its permission requests itself.
 // User-owned providers, top-level permission rules, and unrelated agents remain
 // untouched.
-func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMode) (string, error) {
+//
+// noFileEdits (a V2 orchestrator) writes one edit deny rule on the build agent.
+// That replaces any file-defined build-agent rules for this session, which is the
+// price of a provider-enforced denial; AO still answers every other request.
+func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMode, noFileEdits bool) (string, error) {
 	config := map[string]json.RawMessage{}
 	if strings.TrimSpace(existing) != "" {
 		if err := json.Unmarshal([]byte(existing), &config); err != nil || config == nil {
@@ -376,6 +380,9 @@ func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMo
 	agent["mode"] = "primary"
 	if systemPrompt != "" {
 		agent["system"] = systemPrompt
+	}
+	if noFileEdits {
+		agent["permissions"] = []permissionRule{{Action: "edit", Resource: "*", Effect: "deny"}}
 	}
 	raw, err := json.Marshal(agent)
 	if err != nil {
