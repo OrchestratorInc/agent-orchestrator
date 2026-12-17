@@ -176,8 +176,14 @@ func TestHarnessDefaultConcurrentPatchesKeepEachOther(t *testing.T) {
 	for i := range 20 {
 		wg.Add(2)
 		model := fmt.Sprintf("model-%d", i)
-		go func() { defer wg.Done(); _, _ = svc.SetHarnessDefault(ctx, domain.HarnessCodex, HarnessDefaultPatch{DefaultModel: &model}) }()
-		go func() { defer wg.Done(); _, _ = svc.SetHarnessDefault(ctx, domain.HarnessCodex, disabledPatch([]string{"off"})) }()
+		go func() {
+			defer wg.Done()
+			_, _ = svc.SetHarnessDefault(ctx, domain.HarnessCodex, HarnessDefaultPatch{DefaultModel: &model})
+		}()
+		go func() {
+			defer wg.Done()
+			_, _ = svc.SetHarnessDefault(ctx, domain.HarnessCodex, disabledPatch([]string{"off"}))
+		}()
 	}
 	wg.Wait()
 	got := harnessDefault(t, svc, domain.HarnessCodex)

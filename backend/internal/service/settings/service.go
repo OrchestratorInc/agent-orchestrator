@@ -134,7 +134,7 @@ type ChatCapability interface {
 type Service struct {
 	// harnessMu makes a harness preference patch one read-modify-write, so two
 	// patches to the same harness cannot each restore what the other changed.
-	harnessMu sync.Mutex
+	harnessMu       sync.Mutex
 	store           Store
 	chat            ChatCapability
 	offering        Offering

@@ -15,46 +15,49 @@ type SavedModelDefaults interface {
 	StandaloneDefault(ctx context.Context) domain.StandaloneDefault
 }
 
-// withSavedModelDefault gives a new session the model (and effort) saved in
-// Settings when nothing closer names one. Precedence, highest first: the
-// request's own model, the project's role or base model, the standalone
-// default (a session without a project on that agent), the agent's default
-// model. A restored, forked, or moved session keeps the model it had. A saved
-// model the saved catalog shows as unavailable is skipped, so the session
-// starts on the agent's own default instead of failing.
+// withSavedModelDefault gives a new session the model and effort saved in
+// Settings when nothing closer names them. Precedence, highest first: the
+// request's own model or effort, the project's role or base config, the
+// standalone default (a session without a project on that agent), the agent's
+// default. A project that names a model owns the effort that goes with it. A
+// restored, forked, or moved session keeps what it had. A saved model the
+// saved catalog shows as unavailable is skipped with its effort, so the
+// session starts on the agent's own default instead of failing. Each value
+// taken from Settings is marked, so one the launch check refuses is dropped
+// while a refused value the request named still fails.
 func (m *Manager) withSavedModelDefault(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) ports.SpawnConfig {
 	reader, ok := m.defaults.(SavedModelDefaults)
-	if !ok || cfg.Harness == "" || cfg.AgentConfigResolved || cfg.Fork != nil || cfg.Transfer != nil ||
+	// A spawn that names no agent runs the project role's.
+	harness := effectiveHarness(cfg.Harness, cfg.Kind, project)
+	if !ok || harness == "" || cfg.AgentConfigResolved || cfg.Fork != nil || cfg.Transfer != nil ||
 		strings.TrimSpace(cfg.AgentConfig.Model) != "" || strings.TrimSpace(cfg.AgentConfig.Mode) != "" {
 		return cfg
 	}
-	base := effectiveAgentConfig(cfg.Harness, cfg.Kind, project)
+	base := effectiveAgentConfig(harness, cfg.Kind, project)
 	if base.Model != "" || base.DefaultModel || base.Mode != "" {
 		return cfg
 	}
 	model, effort := "", ""
-	if cfg.ProjectID == "" {
-		if standalone := reader.StandaloneDefault(ctx); standalone.Agent == cfg.Harness {
-			model, effort = standalone.Model, standalone.Effort
-		}
-	}
-	if model == "" {
-		saved := reader.HarnessDefault(ctx, cfg.Harness)
+	if standalone := reader.StandaloneDefault(ctx); cfg.ProjectID == "" && standalone.Agent == harness && (standalone.Model != "" || standalone.Effort != "") {
+		model, effort = standalone.Model, standalone.Effort
+	} else {
+		saved := reader.HarnessDefault(ctx, harness)
 		model, effort = saved.DefaultModel, saved.DefaultEffort
 	}
-	if model == "" {
-		return cfg
+	if model != "" {
+		probe := cfg
+		probe.Harness = harness
+		if !m.savedDefaultModelAvailable(ctx, probe, model) {
+			m.logger.Warn("spawn: default model from Settings is unavailable; using the agent's default",
+				"harness", harness, "model", model)
+			return cfg
+		}
+		cfg.AgentConfig.Model = model
+		cfg.ModelFromSettings = true
 	}
-	if !m.savedDefaultModelAvailable(ctx, cfg, model) {
-		m.logger.Warn("spawn: default model from Settings is unavailable; using the agent's default",
-			"harness", cfg.Harness, "model", model)
-		return cfg
-	}
-	cfg.AgentConfig.Model = model
-	cfg.ModelFromSettings = true
-	// The project's effort, or one the request names, still wins.
 	if effort != "" && !cfg.EffortOverride && strings.TrimSpace(cfg.AgentConfig.Effort) == "" && base.Effort == "" {
 		cfg.AgentConfig.Effort = effort
+		cfg.EffortFromSettings = true
 	}
 	return cfg
 }

@@ -2135,20 +2135,24 @@ func (m *Manager) resolveTUIAgentConfig(ctx context.Context, cfg ports.SpawnConf
 // CLI; chat clears them.
 func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
 	resolved, err := m.resolveAgentConfigOnce(ctx, cfg, project)
-	if err != nil && cfg.ModelFromSettings {
-		// A saved Settings default never blocks a launch: a refused effort is
-		// dropped, a refused model takes its effort with it.
+	if err != nil && (cfg.ModelFromSettings || cfg.EffortFromSettings) {
+		// A saved Settings default never blocks a launch: a refused default
+		// effort is dropped, and a refused default model takes a default
+		// effort with it. What the request named is still validated.
 		switch {
-		case errors.Is(err, ports.ErrUnsupportedEffort):
+		case errors.Is(err, ports.ErrUnsupportedEffort) && cfg.EffortFromSettings:
 			m.logger.Warn("spawn: default effort from Settings is unsupported; using the model's default",
 				"harness", cfg.Harness, "model", cfg.AgentConfig.Model, "effort", cfg.AgentConfig.Effort, "error", err)
-			cfg.AgentConfig.Effort = ""
+			cfg.AgentConfig.Effort, cfg.EffortFromSettings = "", false
 			return m.resolveAgentConfig(ctx, cfg, project)
-		case errors.Is(err, ErrUnsupportedModel):
+		case errors.Is(err, ErrUnsupportedModel) && cfg.ModelFromSettings:
 			m.logger.Warn("spawn: default model from Settings is unavailable; using the agent's default",
 				"harness", cfg.Harness, "model", cfg.AgentConfig.Model, "error", err)
-			cfg.AgentConfig.Model, cfg.AgentConfig.Effort, cfg.ModelFromSettings = "", "", false
-			return m.resolveAgentConfigOnce(ctx, cfg, project)
+			cfg.AgentConfig.Model, cfg.ModelFromSettings = "", false
+			if cfg.EffortFromSettings {
+				cfg.AgentConfig.Effort, cfg.EffortFromSettings = "", false
+			}
+			return m.resolveAgentConfig(ctx, cfg, project)
 		}
 	}
 	if err != nil && cfg.Fork != nil && cfg.AgentConfig.Model != "" && errors.Is(err, ErrUnsupportedModel) {

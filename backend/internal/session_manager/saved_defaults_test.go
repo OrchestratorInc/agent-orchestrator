@@ -127,7 +127,7 @@ func TestResolveAgentConfigDropsARefusedSettingsDefault(t *testing.T) {
 	if _, err := m.resolveAgentConfig(context.Background(), cfg, domain.ProjectConfig{}); !errors.Is(err, ErrUnsupportedModel) {
 		t.Fatalf("an explicit refused model must still fail: %v", err)
 	}
-	cfg.ModelFromSettings = true
+	cfg.ModelFromSettings, cfg.EffortFromSettings = true, true
 	got, err := m.resolveAgentConfig(context.Background(), cfg, domain.ProjectConfig{})
 	if err != nil || got.Model != "" || got.Effort != "" {
 		t.Fatalf("settings default: got %+v, %v; want the agent default", got, err)
@@ -137,5 +137,44 @@ func TestResolveAgentConfigDropsARefusedSettingsDefault(t *testing.T) {
 	got, err = m.resolveAgentConfig(context.Background(), cfg, domain.ProjectConfig{})
 	if err != nil || got.Model != "claude-old" || got.Effort != "" {
 		t.Fatalf("unsupported default effort: got %+v, %v; want the model with its own effort", got, err)
+	}
+
+	// The model came from Settings but the request named the effort: still refused.
+	cfg.EffortFromSettings = false
+	if _, err := m.resolveAgentConfig(context.Background(), cfg, domain.ProjectConfig{}); !errors.Is(err, ports.ErrUnsupportedEffort) {
+		t.Fatalf("explicit effort on a Settings model: %v, want ErrUnsupportedEffort", err)
+	}
+}
+
+func TestSavedEffortAppliesWithoutASavedModel(t *testing.T) {
+	ctx := context.Background()
+	m := savedDefaultsManager(savedDefaultsFake{
+		harness:    map[domain.AgentHarness]domain.HarnessDefault{domain.HarnessCodex: {DefaultEffort: "high"}},
+		standalone: domain.StandaloneDefault{Agent: domain.HarnessClaudeCode, Effort: "max"},
+	})
+	got := m.withSavedModelDefault(ctx, ports.SpawnConfig{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCodex}, domain.ProjectConfig{})
+	if got.AgentConfig.Model != "" || got.AgentConfig.Effort != "high" || got.ModelFromSettings || !got.EffortFromSettings {
+		t.Fatalf("agent effort-only default: %+v", got)
+	}
+	got = m.withSavedModelDefault(ctx, ports.SpawnConfig{Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode}, domain.ProjectConfig{})
+	if got.AgentConfig.Effort != "max" || !got.EffortFromSettings {
+		t.Fatalf("standalone effort-only default: %+v", got.AgentConfig)
+	}
+	explicit := m.withSavedModelDefault(ctx, ports.SpawnConfig{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCodex,
+		AgentConfig: ports.AgentConfig{Effort: "low"}}, domain.ProjectConfig{})
+	if explicit.AgentConfig.Effort != "low" || explicit.EffortFromSettings {
+		t.Fatalf("the request's effort must win: %+v", explicit.AgentConfig)
+	}
+}
+
+// A spawn that names no agent runs the project role's, and takes that agent's default.
+func TestSavedModelDefaultUsesTheRoleHarness(t *testing.T) {
+	m := savedDefaultsManager(savedDefaultsFake{
+		harness: map[domain.AgentHarness]domain.HarnessDefault{domain.HarnessCodex: {DefaultModel: "gpt-agent"}},
+	}, ports.AgentModelInfo{ID: "gpt-agent"})
+	project := domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessCodex}}
+	got := m.withSavedModelDefault(context.Background(), ports.SpawnConfig{ProjectID: "p", Kind: domain.KindWorker}, project)
+	if got.AgentConfig.Model != "gpt-agent" || got.Harness != "" {
+		t.Fatalf("got model %q harness %q; want the role's default, with the harness left to Spawn", got.AgentConfig.Model, got.Harness)
 	}
 }
