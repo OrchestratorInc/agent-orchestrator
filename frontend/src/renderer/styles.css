@@ -5213,7 +5213,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	z-index: var(--z-index-chrome);
 }
 
-/* The panel's trailing controls (the inspector toggle) float over the
+/* The panel's trailing controls (sidebar toggle, notifications) float over the
  * bar's right end, so whatever fills the bar stops short of them. The modular
  * sidebar's tab strip is one of those on every frame, not only the floating one:
  * without the reserve its last tabs and `+` run under the controls. */

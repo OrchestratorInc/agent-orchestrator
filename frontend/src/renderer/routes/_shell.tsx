@@ -374,7 +374,7 @@ const ShellCenter = memo(function ShellCenter({
 		{startingChat ? <CenterPanelShell notifications>{startingChat}</CenterPanelShell> : null}
 	</>;
 	// Pages own their header content; the panel owns the shared workspace controls,
-	// so every page has them except the welcome start page.
+	// so every page carries the bell except the welcome start page.
 	if (selfFramedCenterPanel) return selfFramedOutlet;
 	return (
 		<CenterPanelShell
