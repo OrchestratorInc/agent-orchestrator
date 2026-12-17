@@ -10,7 +10,7 @@ describe("OrchestratorV2Intro", () => {
 		const dialog = screen.getByRole("dialog", { name: "Orchestrators are now bots" });
 		expect(dialog).toHaveTextContent("works as a bot. What changes:");
 		expect(screen.getByRole("img", { name: /orchestrator as a bot/ })).toBeInTheDocument();
-		for (const change of ["Feels like messaging", "Routines", "More proactive"]) {
+		for (const change of ["A bot-like experience", "Routines", "Even more proactive"]) {
 			expect(dialog).toHaveTextContent(change);
 		}
 		// Not now needs somewhere to go.
