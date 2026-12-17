@@ -270,6 +270,8 @@ function savedApprovalMode(value: unknown): ApprovalMode | undefined {
 // A saved approval mode counts only with approvalModeChosen: older builds
 // also saved the shown default this way, and sending it as the user's pick
 // overrode the session's mode (a trusted Chat asked before every command).
+export const CLOUD_SETTINGS_SHARE_RETRY_MS = 5_000;
+
 export function readCloudTurnSettings(key: string): CloudTurnSettings {
 	try {
 		const saved = JSON.parse(localStorage.getItem(key) ?? "null");
@@ -278,6 +280,7 @@ export function readCloudTurnSettings(key: string): CloudTurnSettings {
 			executionMode: saved.executionMode === "plan" || saved.executionMode === "agent" ? saved.executionMode : undefined,
 			model: typeof saved.model === "string" ? saved.model : undefined,
 			reasoningEffort: typeof saved.reasoningEffort === "string" ? saved.reasoningEffort : undefined,
+			fastMode: saved.fastMode === true || undefined,
 			approvalMode: saved.approvalModeChosen === true ? savedApprovalMode(saved.approvalMode) : undefined,
 		};
 	} catch {
@@ -1078,6 +1081,7 @@ export function fromSessionChatSettings(shared: CloudCpSessionChatSettings | und
 	return {
 		...(shared?.model ? { model: shared.model } : {}),
 		...(shared?.reasoningEffort ? { reasoningEffort: shared.reasoningEffort } : {}),
+		...(shared?.fastMode ? { fastMode: true } : {}),
 		...(shared?.approvalMode ? { approvalMode: shared.approvalMode } : {}),
 		...(shared?.mode === "read-only" ? { executionMode: "plan" as const } : {}),
 	};
@@ -1088,6 +1092,7 @@ export function toSessionChatSettings(settings: CloudTurnSettings): CloudCpSessi
 	return {
 		...(settings.model ? { model: settings.model } : {}),
 		...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
+		...(settings.fastMode ? { fastMode: true } : {}),
 		...(settings.approvalMode ? { approvalMode: settings.approvalMode } : {}),
 		...(settings.executionMode === "plan" ? { mode: "read-only" as const } : {}),
 	};
@@ -2240,10 +2245,18 @@ export function CloudSessionChatSurface({
 	const catalogSyncRef = useRef({ key: settingsKey, version: 0 });
 	if (catalogSyncRef.current.key !== settingsKey) catalogSyncRef.current = { key: settingsKey, version: 0 };
 	// The owner's choice becomes the session's, so everyone in it sees it.
+	// An older control plane refuses fastMode and lists no model with supportsFast.
+	const listedModelsRef = useRef<{ models: readonly { id: string; default?: boolean; supportsFast?: boolean }[]; pendingModel?: string }>({ models: [] });
+	const [fastLeftOut, setFastLeftOut] = useState<string>();
 	const shareSettings = useMutation({
 		mutationFn: async (next: CloudTurnSettings) => {
 			if (!cloud) return;
-			await client.setSessionChatSettings(cloud.orgId, session.id, toSessionChatSettings(next));
+			const { models: listed, pendingModel: pending } = listedModelsRef.current;
+			const model = listed.find((item) => item.id === (next.model ?? pending)) ?? listed.find((item) => item.default);
+			const leftOut = next.fastMode && !model?.supportsFast;
+			if (leftOut) setFastLeftOut(settingsKey);
+			await client.setSessionChatSettings(cloud.orgId, session.id, toSessionChatSettings(model?.supportsFast ? next : { ...next, fastMode: undefined }));
+			if (!leftOut) setFastLeftOut(undefined);
 		},
 	});
 	const updateSettings = (next: CloudTurnSettings) => {
@@ -2439,6 +2452,26 @@ export function CloudSessionChatSurface({
 		model: pendingModel,
 		reasoningEffort: settings.reasoningEffort ?? pendingEffort,
 	}, [accountLacksPick, pendingEffort, pendingModel, settings]);
+	listedModelsRef.current = { models: listedModels, pendingModel };
+	const fastModel = fastLeftOut === settingsKey && settings.fastMode && live?.canConfigure && live.chatSettings?.fastMode !== true
+		? (listedModels.find((model) => model.id === (settings.model ?? pendingModel)) ?? listedModels.find((model) => model.default))
+		: undefined;
+	const fastShareKey = fastModel?.supportsFast ? `${settingsKey}:${fastModel.id}` : undefined;
+	const fastSharedRef = useRef<string | undefined>(undefined);
+	const [fastShareAttempt, setFastShareAttempt] = useState(0);
+	useEffect(() => {
+		if (!fastShareKey || fastSharedRef.current === fastShareKey || settingsRef.current.key !== settingsKey) return;
+		fastSharedRef.current = fastShareKey;
+		let retry: ReturnType<typeof setTimeout> | undefined;
+		shareSettingsNow(settingsRef.current.settings, {
+			onError: () => {
+				if (fastSharedRef.current !== fastShareKey) return;
+				fastSharedRef.current = undefined;
+				retry = setTimeout(() => setFastShareAttempt((attempt) => attempt + 1), CLOUD_SETTINGS_SHARE_RETRY_MS);
+			},
+		});
+		return () => clearTimeout(retry);
+	}, [fastShareAttempt, fastShareKey, settingsKey, shareSettingsNow]);
 	const selectedModel = listedModels.find((model) => model.id === shownSettings.model) ?? listedModels.find((model) => model.default);
 	// The session's approval modes the selected model can run: Claude offers
 	// Auto-approve only for models that support it (not Haiku).
@@ -2493,6 +2526,7 @@ export function CloudSessionChatSurface({
 			...(native.model ? { model: native.model } : {}),
 			...(native.model || native.reasoningEffort ? { reasoningEffort: native.reasoningEffort || undefined } : {}),
 		};
+		if (next.fastMode && !(catalog.find((model) => model.id === next.model) ?? catalog.find((model) => model.default))?.supportsFast) next.fastMode = undefined;
 		settingsRef.current = { key: settingsKey, settings: next };
 		setSelected({ key: settingsKey, settings: next });
 		// The owner's window shares the worker's model with the session, so the
@@ -2584,6 +2618,7 @@ export function CloudSessionChatSurface({
 				...(attachmentIds?.length ? { attachmentIds } : {}),
 				...(selectedSettings.model ? { model: selectedSettings.model } : {}),
 				...(selectedSettings.reasoningEffort ? { reasoningEffort: selectedSettings.reasoningEffort } : {}),
+				...(selectedSettings.fastMode && turnModel?.supportsFast ? { fastMode: true } : {}),
 				...(mode ? { mode } : {}),
 				...(approvalMode && mode !== "read-only" ? { approvalMode } : {}),
 				...(composerEpoch !== undefined ? { composerEpoch } : {}),
@@ -3136,6 +3171,9 @@ export function CloudSessionChatSurface({
 		...(selectedModel?.efforts?.length
 			? [{ id: "effort", name: "Effort", category: "thought_level", type: "select" as const, currentValue: shownSettings.reasoningEffort ?? selectedModel.defaultEffort, choices: selectedModel.efforts.map((value) => ({ value, name: formatEffortLabel(value, appI18n.t) })) }]
 			: []),
+		...(selectedModel?.supportsFast
+			? [{ id: "fast", name: "Fast mode", category: "model_config", type: "boolean" as const, currentBoolean: Boolean(shownSettings.fastMode), choices: [] }]
+			: []),
 	] : [];
 	const providerOptions = [...(planOptions ?? []), ...claudeOptions];
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
@@ -3589,8 +3627,15 @@ export function CloudSessionChatSurface({
 			skillsFailed={skillsQuery.isError && skillsQuery.data === undefined}
 			configOptions={configOptions}
 			onChooseConfigOption={configOptions?.length ? (id, choice) => {
+				if (id === "fast" && "enabled" in choice) {
+					updateSettings({ ...settingsRef.current.settings, fastMode: choice.enabled || undefined });
+					return;
+				}
 				if (!("value" in choice)) return;
-				if (id === "model") updateSettings({ ...settingsRef.current.settings, model: choice.value, reasoningEffort: undefined });
+				if (id === "model") updateSettings({
+					...settingsRef.current.settings, model: choice.value, reasoningEffort: undefined,
+					fastMode: listedModels.find((model) => model.id === choice.value)?.supportsFast ? settingsRef.current.settings.fastMode : undefined,
+				});
 				else if (id === "effort") updateSettings({ ...settingsRef.current.settings, reasoningEffort: choice.value });
 				else if (id === "mode" && planOptions?.[0].choices.some((option) => option.value === choice.value)) {
 					updateSettings({ ...settingsRef.current.settings, executionMode: choice.value === "plan" ? "plan" : "agent" });

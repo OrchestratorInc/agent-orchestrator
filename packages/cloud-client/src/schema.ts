@@ -3030,7 +3030,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Set the model, reasoning effort, mode and approval mode the session's turns run with. Only the session's owner may; everyone else gets 403 and sees the change on their live stream. */
+        /** @description Set the model, reasoning effort, Fast mode, mode and approval mode the session's turns run with. Only the session's owner may; everyone else gets 403 and sees the change on their live stream. */
         put: operations["sessionSetChatSettings"];
         post?: never;
         delete?: never;
@@ -7669,6 +7669,8 @@ export interface components {
             model?: string;
             /** @enum {string} */
             reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description Run the turn on the model's faster tier (Claude Code's Fast mode). Send it only for a model whose ChatModel.supportsFast is true; a control plane that predates it refuses the field. Omitted or false, the owner's turn runs at standard speed. Like the model, everyone else's turn runs with the owner's choice (SessionChatSettings), whatever they send. */
+            fastMode?: boolean;
             mode?: components["schemas"]["SessionMode"];
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
@@ -7727,6 +7729,8 @@ export interface components {
             providerId?: string;
             /** @description On a session's own list, a model its worker added only so the session keeps its own selection. The account's provider did not list it, so it is not kept as the account's. */
             sessionOnly?: boolean;
+            /** @description The model has a faster tier a turn can ask for with fastMode (Claude Code's Fast mode). Absent when it has none, or from an older worker. */
+            supportsFast?: boolean;
         };
         ChatSkill: {
             name: string;
@@ -9897,6 +9901,8 @@ export interface components {
             modelConnectionId?: string | null;
             /** @enum {string} */
             reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description Turns run on the model's faster tier (Claude Code's Fast mode), where the model offers one (ChatModel.supportsFast). Send it only when true: a control plane that predates it refuses the field. */
+            fastMode?: boolean;
             mode?: components["schemas"]["SessionMode"];
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
