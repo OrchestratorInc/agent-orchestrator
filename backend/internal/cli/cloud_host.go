@@ -45,7 +45,7 @@ var (
 )
 
 type cloudAccount struct {
-	root, token, orgID, userID string
+	root, token, orgID string
 }
 
 func (c *commandContext) onCloud() bool {
@@ -81,14 +81,11 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 		return nil, err
 	}
 	if c.cloud != nil {
-		account.orgID, account.userID = c.cloud.orgID, c.cloud.userID
+		account.orgID = c.cloud.orgID
 		c.cloud = account
 		return account, nil
 	}
 	var me struct {
-		User struct {
-			ID string `json:"id"`
-		} `json:"user"`
 		Organizations        []cloudOrg `json:"organizations"`
 		ActiveOrganizationID string     `json:"activeOrganizationId"`
 	}
@@ -119,7 +116,7 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 		}
 		return nil, fmt.Errorf("no Orchestrator Cloud organization matches --org %q; your organizations:%s", c.org, list.String())
 	}
-	account.orgID, account.userID = orgs[pick].ID, me.User.ID
+	account.orgID = orgs[pick].ID
 	c.cloud = account
 	return account, nil
 }
@@ -312,12 +309,11 @@ type cloudSessionWire struct {
 	ActiveTurn *struct {
 		State string `json:"state"`
 	} `json:"activeTurn"`
-	IsTerminated    bool                 `json:"isTerminated"`
-	CreatedByUserID string               `json:"createdByUserId"`
-	ArtifactFiles   []sessionArtifactDTO `json:"artifactFiles"`
-	PRs             []sessionPRDTO       `json:"prs"`
-	CreatedAt       time.Time            `json:"createdAt"`
-	UpdatedAt       time.Time            `json:"updatedAt"`
+	IsTerminated  bool                 `json:"isTerminated"`
+	ArtifactFiles []sessionArtifactDTO `json:"artifactFiles"`
+	PRs           []sessionPRDTO       `json:"prs"`
+	CreatedAt     time.Time            `json:"createdAt"`
+	UpdatedAt     time.Time            `json:"updatedAt"`
 }
 
 func (s cloudSessionWire) dto(org string) sessionDTO {
@@ -918,6 +914,14 @@ func (c *commandContext) cloudDelegate(ctx context.Context, payload []byte) (any
 		if harness, err = c.cloudHarness(ctx, ""); err != nil {
 			return nil, err
 		}
+	}
+	// --host clears AO_SESSION_ID before the command runs; fromSession keeps the caller.
+	if c.fromSession != "" {
+		release, err := c.holdCloudOffloadSlot(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
 	}
 	name := []rune(oneLine(req.Brief))
 	name = name[:min(len(name), 100)]

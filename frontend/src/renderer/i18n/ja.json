@@ -6995,7 +6995,7 @@
 	"cloudBusy.settings.description.suggest": "メモリ使用率が高いとき、バッテリー残量が少ないとき、または多数のエージェントが同時に実行されているときに、エージェントを Orchestrator Cloud に移動する前に確認します。",
 	"cloudBusy.settings.description.move": "オーケストレーターが上限とプランの範囲内で重い作業を自動で Orchestrator Cloud に移動し、そのたびにお知らせします。",
 	"cloudOffload.settings.max.label": "同時に実行するクラウドワーカー数",
-	"cloudOffload.settings.max.description": "オーケストレーターが Orchestrator Cloud で同時に実行できるワーカーの上限です。",
+	"cloudOffload.settings.max.description": "アカウントのクラウドワーカーがこの数だけ実行中のとき、オーケストレーターは新しいクラウドワーカーを起動しません。",
 	"cloudOffload.settings.saveFailed": "保存できませんでした。もう一度お試しください。",
 	"cloudSuggest.batch.title_one": "{{count}} 個のセッションをクラウドに移動",
 	"cloudSuggest.batch.title_other": "{{count}} 個のセッションをクラウドに移動",

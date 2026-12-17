@@ -43,11 +43,15 @@ itself. `advise` adds an `offload` block either way:
   `cloud_unavailable`.
 - `workersLeft`: how many more cloud workers you may start now, within the
   user's limit (`maxCloudWorkers`) and their plan (`planWorkersLeft`).
-- `runningCloudWorkers`: the user's cloud workers that have not ended.
+- `runningCloudWorkers`: the account's cloud workers that have not ended
+  (the user's own, in a one-person account).
 
 Start one with `ao task start "<task>" --worker --host cloud --project <cloud-project-id> --wait`,
 follow it with `ao session get <id> --host cloud`, and end it with
-`ao session kill <id> --host cloud` once its work is done.
+`ao session kill <id> --host cloud` once its work is done. While cloud offload
+is on, that start checks the limit and the plan again, one start at a time on
+this computer: at the limit it starts nothing and is refused (exit 5), and the
+task should run on this computer instead.
 
 `ao cloud offload status` shows the setting. Only the user turns it on or
 raises the limit (`ao cloud offload on --max N`); from inside a session both

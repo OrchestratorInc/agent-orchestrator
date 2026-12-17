@@ -745,8 +745,9 @@ the report. Re-running skips rows that already exist.
 | `ao artifact shares [<session>]`    | `GET /api/v1/share-links`, then Orchestrator Cloud's `GET /me/artifact-shares` and each link's grants |
 | `ao render <file.html>`             | `POST /api/v1/sessions/{id}/renders` (`/renders/check` validates first) |
 | `ao pane ls/split/run/read/send/close/interrupt/remove/ungroup/focus` | `/api/v1/sessions/{id}/panes`, `/panes/input`, `/panes/output` |
-| `ao cloud advise [--workers N]`     | `GET /api/v1/settings`, then `GET /api/v1/desktop/cloud-suggestions/sessions/{id}/advice`; needs the session capability. While cloud offload is on, its `offload` block also reads Orchestrator Cloud's `/billing` and `/sessions` with the `ao login` sign-in |
+| `ao cloud advise [--workers N]`     | `GET /api/v1/settings`, then `GET /api/v1/desktop/cloud-suggestions/sessions/{id}/advice`; needs the session capability. While cloud offload is on, its `offload` block also reads Orchestrator Cloud's `/billing` (one call, at most 15 s) with the `ao login` sign-in |
 | `ao cloud offload on/off/status [--max N]` | `GET /api/v1/settings`, `PATCH /api/v1/settings/cloud-offload`; turning it on or raising `--max` from inside an agent session is refused (exit `5`) |
+| `ao task start --worker --host cloud` (inside an agent session, cloud offload on) | Under the machine-wide `cloud-offload.lock` in the data dir: `GET /billing`, then `POST /sessions` only if the account's live cloud workers are under `maxCloudWorkers` and the plan has room; otherwise refused (exit `5`) and nothing is created |
 | `ao cloud suggest --reason ...`     | `POST /api/v1/desktop/cloud-suggestions/sessions/{id}/requests`; the desktop app applies its gates and caps |
 | `ao device setup/status`            | `POST /api/v1/devices/setup`, `GET /api/v1/devices` |
 | `ao device open/install/launch/close` | `/api/v1/sessions/{id}/device` and `/device/{action}`; Developer mode only |

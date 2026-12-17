@@ -6995,7 +6995,7 @@
 	"cloudBusy.settings.description.suggest": "메모리 사용량이 높거나, 배터리가 부족하거나, 많은 에이전트가 동시에 실행될 때 에이전트를 Orchestrator Cloud로 옮기기 전에 물어봅니다.",
 	"cloudBusy.settings.description.move": "오케스트레이터가 한도와 요금제 범위 안에서 무거운 작업을 Orchestrator Cloud로 직접 옮기고, 그때마다 알려 줍니다.",
 	"cloudOffload.settings.max.label": "동시 클라우드 워커 수",
-	"cloudOffload.settings.max.description": "오케스트레이터가 Orchestrator Cloud에서 동시에 실행할 수 있는 최대 워커 수입니다.",
+	"cloudOffload.settings.max.description": "계정의 클라우드 워커가 이 수만큼 실행 중이면 오케스트레이터는 새 클라우드 워커를 시작하지 않습니다.",
 	"cloudOffload.settings.saveFailed": "저장하지 못했습니다. 다시 시도하세요.",
 	"cloudSuggest.batch.title_one": "세션 {{count}}개를 클라우드로 이동",
 	"cloudSuggest.batch.title_other": "세션 {{count}}개를 클라우드로 이동",

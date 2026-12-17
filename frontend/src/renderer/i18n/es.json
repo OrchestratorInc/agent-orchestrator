@@ -7214,7 +7214,7 @@
 	"cloudBusy.settings.description.suggest": "Te pregunta antes de mover agentes a Orchestrator Cloud cuando la memoria está alta, la batería baja o se ejecutan muchos agentes a la vez.",
 	"cloudBusy.settings.description.move": "Los orquestadores mueven el trabajo pesado a Orchestrator Cloud por su cuenta, dentro de tu límite y tu plan, y te avisan cada vez.",
 	"cloudOffload.settings.max.label": "Trabajadores en la nube a la vez",
-	"cloudOffload.settings.max.description": "El máximo de trabajadores que tus orquestadores pueden ejecutar a la vez en Orchestrator Cloud.",
+	"cloudOffload.settings.max.description": "Los orquestadores no inician un nuevo trabajador en la nube mientras se ejecuten tantos trabajadores en la nube de tu cuenta.",
 	"cloudOffload.settings.saveFailed": "No se pudo guardar. Inténtalo de nuevo.",
 	"cloudSuggest.batch.title_one": "Mover {{count}} sesión a la nube",
 	"cloudSuggest.batch.title_many": "Mover {{count}} sesiones a la nube",

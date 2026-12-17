@@ -6995,7 +6995,7 @@
 	"cloudBusy.settings.description.suggest": "Fragt dich, bevor Agenten in Orchestrator Cloud verschoben werden, wenn der Speicher knapp wird, der Akku schwach ist oder viele Agenten gleichzeitig laufen.",
 	"cloudBusy.settings.description.move": "Orchestratoren verschieben aufwendige Arbeit selbst in Orchestrator Cloud, im Rahmen deines Limits und Plans, und sagen dir jedes Mal Bescheid.",
 	"cloudOffload.settings.max.label": "Cloud-Worker gleichzeitig",
-	"cloudOffload.settings.max.description": "Wie viele Worker die Orchestratoren höchstens gleichzeitig in Orchestrator Cloud ausführen dürfen.",
+	"cloudOffload.settings.max.description": "Orchestratoren starten keinen neuen Cloud-Worker, solange so viele Cloud-Worker deines Kontos laufen.",
 	"cloudOffload.settings.saveFailed": "Speichern fehlgeschlagen. Bitte erneut versuchen.",
 	"cloudSuggest.batch.title_one": "{{count}} Sitzung in die Cloud verschieben",
 	"cloudSuggest.batch.title_other": "{{count}} Sitzungen in die Cloud verschieben",

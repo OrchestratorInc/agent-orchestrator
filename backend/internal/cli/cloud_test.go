@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type cloudCapture struct {
@@ -405,19 +407,14 @@ const entitledBilling = `{"enabled":true,"billingMode":"self_serve","exempt":fal
 "usage":{"windowUsedMinutes":30,"windowLimitMinutes":600,"windowHours":5,"weeklyUsedMinutes":30,"weeklyLimitMinutes":2400,"manualResetsAllowed":1,"manualResetsUsed":0,"activeOrchestrators":1,"activeWorkers":1,"runningOrchestrators":1,"runningWorkers":1}}`
 
 func TestCloudAdviseOffloadBlock(t *testing.T) {
-	mine := func(id string, extra map[string]any) map[string]any {
-		fields := map[string]any{"createdByUserId": "u-me"}
-		for k, v := range extra {
-			fields[k] = v
-		}
-		return cloudSessionJSON(id, "p1", "worker", fields)
+	withWorkers := func(n int) string {
+		return strings.Replace(entitledBilling, `"activeWorkers":1`, fmt.Sprintf(`"activeWorkers":%d`, n), 1)
 	}
 	for _, tc := range []struct {
 		name       string
 		settings   string
 		billing    string
 		signedOut  bool
-		sessions   map[string]map[string]any
 		wantReason string
 		wantLeft   int
 		wantCloud  bool
@@ -427,15 +424,8 @@ func TestCloudAdviseOffloadBlock(t *testing.T) {
 		{name: "signed out", settings: offloadSettings(true, true, 2), billing: entitledBilling, signedOut: true, wantReason: offloadSignedOut},
 		{name: "control plane fails", settings: offloadSettings(true, true, 2), wantReason: offloadCloudUnavailable, wantCloud: true},
 		{name: "no plan", settings: offloadSettings(true, true, 2), billing: `{"enabled":true,"billingMode":"self_serve","exempt":false,"plan":"free","entitled":false,"features":[],"plans":[]}`, wantReason: offloadNoPlan, wantCloud: true},
-		{
-			name: "the person's limit", settings: offloadSettings(true, true, 2), billing: entitledBilling, wantReason: offloadAtLimit, wantCloud: true,
-			sessions: map[string]map[string]any{
-				"w1": mine("w1", nil), "w2": mine("w2", nil),
-				"ended":  mine("ended", map[string]any{"isTerminated": true}),
-				"orch":   cloudSessionJSON("orch", "p1", "orchestrator", map[string]any{"createdByUserId": "u-me"}),
-				"theirs": cloudSessionJSON("theirs", "p1", "worker", map[string]any{"createdByUserId": "u-other"}),
-			},
-		},
+		{name: "no usage counts to hold the limit to", settings: offloadSettings(true, true, 2), billing: `{"enabled":true,"billingMode":"self_serve","exempt":false,"plan":"pro","entitled":true,"features":[],"plans":[]}`, wantReason: offloadCloudUnavailable, wantCloud: true},
+		{name: "the person's limit", settings: offloadSettings(true, true, 2), billing: withWorkers(2), wantReason: offloadAtLimit, wantCloud: true},
 		{
 			name: "the plan's running slots", settings: offloadSettings(true, true, 5), wantReason: offloadAtLimit, wantCloud: true,
 			billing: strings.Replace(entitledBilling, `"runningWorkers":1`, `"runningWorkers":5`, 1),
@@ -444,16 +434,10 @@ func TestCloudAdviseOffloadBlock(t *testing.T) {
 			name: "the plan's weekly hours", settings: offloadSettings(true, true, 5), wantReason: offloadAtLimit, wantCloud: true,
 			billing: strings.Replace(entitledBilling, `"weeklyUsedMinutes":30`, `"weeklyUsedMinutes":2400`, 1),
 		},
-		{
-			name: "room to offload", settings: offloadSettings(true, true, 3), billing: entitledBilling, wantLeft: 2, wantCloud: true,
-			sessions: map[string]map[string]any{"w1": mine("w1", nil), "theirs": cloudSessionJSON("theirs", "p1", "worker", map[string]any{"createdByUserId": "u-other"})},
-		},
+		{name: "room to offload", settings: offloadSettings(true, true, 3), billing: entitledBilling, wantLeft: 2, wantCloud: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := offloadCloud(t, tc.billing)
-			for id, s := range tc.sessions {
-				f.sessions[id] = s
-			}
 			if tc.signedOut {
 				if err := os.Remove(filepath.Join(os.Getenv("AO_DATA_DIR"), "cli-login.json")); err != nil {
 					t.Fatal(err)
@@ -477,15 +461,169 @@ func TestCloudAdviseOffloadBlock(t *testing.T) {
 	}
 }
 
-func TestCloudAdviseOffloadCountsOnlyThePersonsLiveWorkers(t *testing.T) {
+// Advise is run before every offload, so it costs one billing call: the
+// billing summary counts the account's live cloud workers, and the session
+// history is never listed.
+func TestCloudAdviseOffloadCountsWithOneBillingCall(t *testing.T) {
 	f := offloadCloud(t, entitledBilling)
-	f.sessions["w1"] = cloudSessionJSON("w1", "p1", "worker", map[string]any{"createdByUserId": "u-me"})
-	f.sessions["theirs"] = cloudSessionJSON("theirs", "p1", "worker", map[string]any{"createdByUserId": "u-other"})
-	f.sessions["ended"] = cloudSessionJSON("ended", "p1", "worker", map[string]any{"createdByUserId": "u-me", "status": "terminated"})
+	for i := range 50 {
+		f.sessions[fmt.Sprintf("old-%d", i)] = cloudSessionJSON(fmt.Sprintf("old-%d", i), "p1", "worker", map[string]any{"isTerminated": true})
+	}
 	got, _ := adviseOffload(t, f, offloadSettings(true, true, 4))
 	if got.RunningCloudWorkers == nil || *got.RunningCloudWorkers != 1 || got.PlanWorkersLeft == nil || *got.PlanWorkersLeft != 4 ||
 		got.Plan != "pro" || got.Entitled == nil || !*got.Entitled || got.WorkersLeft != 3 {
 		t.Fatalf("offload = %+v", got)
+	}
+	if listed := f.find(http.MethodGet, "/orgs/org_team/sessions"); len(listed) != 0 {
+		t.Fatalf("advise listed sessions %d times", len(listed))
+	}
+	if billed := f.find(http.MethodGet, "/orgs/org_team/billing"); len(billed) != 1 {
+		t.Fatalf("billing calls = %d, want 1", len(billed))
+	}
+}
+
+// A slow control plane must not stall the orchestrator: advise gives up and
+// the work runs locally.
+func TestCloudAdviseOffloadGivesUpOnASlowControlPlane(t *testing.T) {
+	prev := cloudOffloadTimeout
+	cloudOffloadTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { cloudOffloadTimeout = prev })
+	f := offloadCloud(t, entitledBilling)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	f.extra = func(w http.ResponseWriter, r *http.Request, path string, _ map[string]any) bool {
+		if path != "/orgs/org_team/billing" {
+			return false
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+		return true
+	}
+	started := time.Now()
+	got, _ := adviseOffload(t, f, offloadSettings(true, true, 4))
+	if got.Reason != offloadCloudUnavailable || got.CanOffload {
+		t.Fatalf("offload = %+v, want cloud_unavailable", got)
+	}
+	if took := time.Since(started); took > 5*time.Second {
+		t.Fatalf("advise took %s with a stalled control plane", took)
+	}
+}
+
+// liveOffloadCloud bills like a real control plane: activeWorkers is the
+// account's cloud workers that have not ended, so a worker counts the moment
+// it is created. A billing reply arrives after delay, outside the fake's lock,
+// so concurrent starts can all read the same count, as against a real one.
+func liveOffloadCloud(t *testing.T, delay time.Duration) *cloudFake {
+	t.Helper()
+	f := offloadCloud(t, entitledBilling)
+	f.extra = func(w http.ResponseWriter, r *http.Request, path string, _ map[string]any) bool {
+		if r.Method != http.MethodGet || path != "/orgs/org_team/billing" {
+			return false
+		}
+		live := 0
+		for _, s := range f.sessions {
+			if s["kind"] != "orchestrator" && s["isTerminated"] != true {
+				live++
+			}
+		}
+		if delay > 0 {
+			f.mu.Unlock()
+			time.Sleep(delay)
+			f.mu.Lock()
+		}
+		_, _ = io.WriteString(w, strings.Replace(entitledBilling, `"activeWorkers":1`, fmt.Sprintf(`"activeWorkers":%d`, live), 1))
+		return true
+	}
+	return f
+}
+
+// While cloud offload is on, an agent's cloud worker start checks the limit
+// again where the worker is created: at the limit nothing is created. A
+// person's own start, and any start while offload is off, are not held.
+func TestCloudWorkerStartFromAnAgentIsHeldToTheOffloadLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		agent       bool
+		settings    string
+		live        int
+		wantCreated bool
+		wantBilling bool
+	}{
+		{name: "agent at the limit", agent: true, settings: offloadSettings(true, true, 1), live: 1, wantBilling: true},
+		{name: "agent with room", agent: true, settings: offloadSettings(true, true, 2), live: 1, wantCreated: true, wantBilling: true},
+		{name: "agent while offload is off", agent: true, settings: offloadSettings(true, false, 1), live: 3, wantCreated: true},
+		{name: "the person at the limit", settings: offloadSettings(true, true, 1), live: 1, wantCreated: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := liveOffloadCloud(t, 0)
+			for i := range tc.live {
+				f.sessions[fmt.Sprintf("w%d", i)] = cloudSessionJSON(fmt.Sprintf("w%d", i), "p1", "worker", nil)
+			}
+			t.Setenv("AO_SESSION_ID", "")
+			if tc.agent {
+				setCloudSessionEnv(t)
+			}
+			d := newOffloadDaemon(t, tc.settings)
+			out, err := f.run(t, "task", "start", "Run every test", "--worker", "--project", "p1")
+			created := len(f.find(http.MethodPost, "/orgs/org_team/sessions")) == 1
+			if created != tc.wantCreated {
+				t.Fatalf("created = %v, want %v (err %v, out %s)", created, tc.wantCreated, err, out)
+			}
+			if !tc.wantCreated && (ExitCode(err) != exitRefused || !strings.Contains(err.Error(), "no cloud worker started") || !strings.Contains(err.Error(), "run this task on this computer instead")) {
+				t.Fatalf("refusal = %v (exit %d)", err, ExitCode(err))
+			}
+			if tc.wantCreated && err != nil {
+				t.Fatalf("start: %v", err)
+			}
+			if billed := len(f.find(http.MethodGet, "/orgs/org_team/billing")) > 0; billed != tc.wantBilling {
+				t.Fatalf("checked billing = %v, want %v", billed, tc.wantBilling)
+			}
+			if !tc.wantCreated && !slices.Equal(d.reasons, []string{offloadAtLimit}) {
+				t.Fatalf("reported reasons = %v, want at_limit", d.reasons)
+			}
+		})
+	}
+}
+
+// Two orchestrators (or one starting tasks in parallel) that both saw the last
+// slot: their starts take turns on one lock, so only one worker is created.
+// Each start is its own command, as separate `ao` processes are.
+func TestConcurrentAgentCloudWorkerStartsTakeOneSlot(t *testing.T) {
+	f := liveOffloadCloud(t, 150*time.Millisecond)
+	d := newOffloadDaemon(t, offloadSettings(true, true, 2))
+	f.sessions["w0"] = cloudSessionJSON("w0", "p1", "worker", nil)
+	const starts = 4
+	errs := make([]error, starts)
+	var wg sync.WaitGroup
+	for i := range starts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c := &commandContext{deps: Deps{}.withDefaults(), host: "cloud", fromSession: fmt.Sprintf("orchestrator-%d", i)}
+			payload, _ := json.Marshal(map[string]string{"clientRequestId": fmt.Sprintf("req-%d", i), "projectId": "p1", "brief": fmt.Sprintf("Task %d", i)})
+			_, errs[i] = c.cloudDelegate(context.Background(), payload)
+		}()
+	}
+	wg.Wait()
+	if created := len(f.find(http.MethodPost, "/orgs/org_team/sessions")); created != 1 {
+		t.Fatalf("created %d workers with one slot left, errors %v", created, errs)
+	}
+	refused := 0
+	for _, err := range errs {
+		if err != nil {
+			if ExitCode(err) != exitRefused || !strings.Contains(err.Error(), "no cloud worker started") {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			refused++
+		}
+	}
+	if refused != starts-1 {
+		t.Fatalf("refused = %d, want %d (errors %v)", refused, starts-1, errs)
+	}
+	if len(d.reasons) != starts-1 {
+		t.Fatalf("reported reasons = %v, want one at_limit per refusal", d.reasons)
 	}
 }
 

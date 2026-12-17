@@ -8,10 +8,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 )
 
 // cloudSignalsDTO mirrors controllers.CloudSuggestionSignals.
@@ -450,23 +454,41 @@ func (c *commandContext) cloudAdvise(ctx context.Context, w io.Writer, workers i
 func (c *commandContext) cloudOffloadAdvice(ctx context.Context, settings cloudOffloadSettingsDTO) cloudOffloadDTO {
 	setting := settings.offload()
 	out := cloudOffloadDTO{Enabled: setting.Enabled, MaxCloudWorkers: setting.MaxCloudWorkers}
-	refuse := func(reason string) cloudOffloadDTO {
+	var reason string
+	switch {
+	case !out.Enabled:
+		reason = offloadNotEnabled
+	case !settings.CloudEnabled:
+		reason = offloadCloudUnavailable
+	default:
+		reason = c.cloudOffloadRoom(ctx, &out)
+	}
+	if reason != "" {
 		out.CanOffload, out.Reason, out.WorkersLeft = false, reason, 0
 		return out
 	}
-	if !out.Enabled {
-		return refuse(offloadNotEnabled)
-	}
-	if !settings.CloudEnabled {
-		return refuse(offloadCloudUnavailable)
-	}
-	account, err := c.cloudLogin(ctx, false)
-	if err != nil {
-		return refuse(cloudOffloadFailure(err))
+	out.CanOffload = true
+	return out
+}
+
+// cloudOffloadTimeout bounds the Orchestrator Cloud calls behind an offload decision, so a slow
+// control plane makes the orchestrator run the work locally instead of waiting.
+var cloudOffloadTimeout = 15 * time.Second
+
+// cloudOffloadRoom fills out with the account's plan and its cloud workers that have not ended,
+// and with how many more may start now within the person's limit and the plan. It returns why
+// none may, or "". One billing call: the billing summary already counts the account's cloud
+// workers, so no session history is listed. The count is the account's, which is the person's
+// in a one-person account and stricter in a team.
+func (c *commandContext) cloudOffloadRoom(ctx context.Context, out *cloudOffloadDTO) string {
+	ctx, cancel := context.WithTimeout(ctx, cloudOffloadTimeout)
+	defer cancel()
+	if _, err := c.cloudLogin(ctx, false); err != nil {
+		return cloudOffloadFailure(err)
 	}
 	var billing cloudBillingWire
 	if err := c.cloudCall(ctx, http.MethodGet, "/billing", nil, "", &billing); err != nil {
-		return refuse(cloudOffloadFailure(err))
+		return cloudOffloadFailure(err)
 	}
 	entitled := billing.Entitled || !billing.plansApply()
 	out.Plan, out.Entitled = billing.Plan, &entitled
@@ -478,29 +500,97 @@ func (c *commandContext) cloudOffloadAdvice(ctx context.Context, settings cloudO
 		out.PlanWorkersLeft = &left
 	}
 	if !entitled {
-		return refuse(offloadNoPlan)
+		return offloadNoPlan
 	}
-	sessions, err := cloudPages[cloudSessionWire](ctx, c, "/sessions", url.Values{})
-	if err != nil {
-		return refuse(cloudOffloadFailure(err))
+	// A control plane that does not report usage cannot be held to the limit.
+	if billing.Usage == nil {
+		return offloadCloudUnavailable
 	}
-	running := 0
-	for _, s := range sessions {
-		mine := account.userID == "" || s.CreatedByUserID == account.userID
-		if mine && s.Kind == "worker" && !s.IsTerminated && s.Status != "terminated" {
-			running++
-		}
-	}
+	running := billing.Usage.ActiveWorkers
 	out.RunningCloudWorkers = &running
 	left := out.MaxCloudWorkers - running
 	if out.PlanWorkersLeft != nil {
 		left = min(left, *out.PlanWorkersLeft)
 	}
 	if left <= 0 {
-		return refuse(offloadAtLimit)
+		return offloadAtLimit
 	}
-	out.CanOffload, out.WorkersLeft = true, left
-	return out
+	out.WorkersLeft = left
+	return ""
+}
+
+// cloudOffloadLockWait is how long an agent's cloud worker start waits for another one on this
+// machine to finish counting and creating its worker.
+var cloudOffloadLockWait = 90 * time.Second
+
+// holdCloudOffloadSlot keeps an agent's cloud worker start within the person's cloud offload
+// limit and plan. Advise only reports room, so two orchestrators (or one starting tasks in
+// parallel) could both see the last slot. While offload is on, every agent start on this machine
+// takes one lock, counts again and creates its worker before the next may count; call release once
+// the worker is created. With offload off, nothing is checked here: the orchestrator's
+// instructions say not to start cloud workers itself.
+func (c *commandContext) holdCloudOffloadSlot(ctx context.Context) (release func(), err error) {
+	// The setting lives in this computer's daemon, not on the host the command runs on.
+	var settings cloudOffloadSettingsDTO
+	if err := (&commandContext{deps: c.deps}).getJSON(ctx, "settings", &settings); err != nil {
+		return nil, err
+	}
+	setting := settings.offload()
+	if !setting.Enabled {
+		return func() {}, nil
+	}
+	lock, err := lockCloudOffload(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := cloudOffloadDTO{Enabled: true, MaxCloudWorkers: setting.MaxCloudWorkers}
+	if reason := c.cloudOffloadRoom(ctx, &out); reason != "" {
+		_ = lock.Release()
+		c.reportOffloadUnavailable(ctx, reason)
+		return nil, cloudOffloadRefused(cloudOffloadRefusal(reason, out))
+	}
+	return func() { _ = lock.Release() }, nil
+}
+
+func lockCloudOffload(ctx context.Context) (*datadirlock.Lock, error) {
+	path, err := cliLoginPath()
+	if err != nil {
+		return nil, err
+	}
+	lock, err := datadirlock.AcquireNamed(ctx, filepath.Dir(path), "cloud-offload.lock", cloudOffloadLockWait)
+	if errors.Is(err, datadirlock.ErrLocked) {
+		return nil, cloudOffloadRefused("no cloud worker started: another agent on this computer is still starting one; run this task on this computer instead")
+	}
+	return lock, err
+}
+
+// cloudOffloadRefusal says why an agent's cloud worker was not started, and what to do instead.
+func cloudOffloadRefusal(reason string, out cloudOffloadDTO) string {
+	const instead = "; run this task on this computer instead"
+	switch reason {
+	case offloadAtLimit:
+		running := 0
+		if out.RunningCloudWorkers != nil {
+			running = *out.RunningCloudWorkers
+		}
+		plan := ""
+		if out.PlanWorkersLeft != nil {
+			plan = fmt.Sprintf(", and the plan has room for %d more", max(*out.PlanWorkersLeft, 0))
+		}
+		return fmt.Sprintf("no cloud worker started: %d of the account's cloud workers are running, the person's limit is %d%s%s", running, out.MaxCloudWorkers, plan, instead)
+	case offloadNoPlan:
+		return "no cloud worker started: this account has no plan that includes Orchestrator Cloud" + instead
+	case offloadSignedOut:
+		return "no cloud worker started: this computer is not signed in to Orchestrator Cloud (ao login)" + instead
+	default:
+		return "no cloud worker started: Orchestrator Cloud could not be checked" + instead
+	}
+}
+
+// cloudOffloadRefused is a definite answer, not a lost reply: `ao task start` reports it as the
+// start's failure without retrying, and the command exits 5.
+func cloudOffloadRefused(message string) error {
+	return exitError{code: exitRefused, err: apiResponseError{StatusCode: http.StatusConflict, ErrorBody: apiError{Code: "CLOUD_OFFLOAD_REFUSED", Message: message}}}
 }
 
 func cloudOffloadFailure(err error) string {

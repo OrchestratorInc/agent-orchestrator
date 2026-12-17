@@ -7346,7 +7346,7 @@
 	"cloudBusy.settings.description.suggest": "Спрашивает вас, прежде чем перенести агентов в Orchestrator Cloud, когда памяти мало, заряд батареи низкий или одновременно работает много агентов.",
 	"cloudBusy.settings.description.move": "Оркестраторы сами переносят тяжёлую работу в Orchestrator Cloud в пределах вашего лимита и тарифа и каждый раз сообщают об этом.",
 	"cloudOffload.settings.max.label": "Облачных рабочих одновременно",
-	"cloudOffload.settings.max.description": "Сколько рабочих ваши оркестраторы могут одновременно запускать в Orchestrator Cloud.",
+	"cloudOffload.settings.max.description": "Оркестраторы не запускают новых облачных рабочих, пока в вашем аккаунте работает столько облачных рабочих.",
 	"cloudOffload.settings.saveFailed": "Не удалось сохранить. Попробуйте ещё раз.",
 	"cloudSuggest.batch.title_one": "Переместить {{count}} сеанс в облако",
 	"cloudSuggest.batch.title_few": "Переместить {{count}} сеанса в облако",

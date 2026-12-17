@@ -6977,7 +6977,7 @@
 	"cloudBusy.settings.description.suggest": "当内存占用高、电池电量低或同时运行许多智能体时，在将智能体移到 Orchestrator Cloud 之前先询问你。",
 	"cloudBusy.settings.description.move": "编排器会在你的上限和套餐范围内自行将繁重的工作移到 Orchestrator Cloud，并每次告知你。",
 	"cloudOffload.settings.max.label": "同时运行的云端工作者数",
-	"cloudOffload.settings.max.description": "你的编排器可在 Orchestrator Cloud 中同时运行的最多工作者数。",
+	"cloudOffload.settings.max.description": "当你的账户中有这么多云端工作者在运行时，编排器不会再启动新的云端工作者。",
 	"cloudOffload.settings.saveFailed": "无法保存，请重试。",
 	"cloudSuggest.batch.title_one": "将 {{count}} 个会话移动到云端",
 	"cloudSuggest.batch.title_other": "将 {{count}} 个会话移动到云端",

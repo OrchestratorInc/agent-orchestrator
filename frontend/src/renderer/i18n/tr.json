@@ -6897,7 +6897,7 @@
 	"cloudBusy.settings.description.suggest": "Bellek yükseldiğinde, pil azaldığında ya da aynı anda çok sayıda ajan çalıştığında ajanları Orchestrator Cloud’a taşımadan önce size sorar.",
 	"cloudBusy.settings.description.move": "Orkestratörler ağır işleri sınırınız ve planınız dahilinde kendileri Orchestrator Cloud’a taşır ve her seferinde size bildirir.",
 	"cloudOffload.settings.max.label": "Aynı anda bulut çalışanı",
-	"cloudOffload.settings.max.description": "Orkestratörlerinizin Orchestrator Cloud’da aynı anda çalıştırabileceği en fazla çalışan sayısı.",
+	"cloudOffload.settings.max.description": "Hesabınızın bu kadar bulut çalışanı çalışırken orkestratörler yeni bir bulut çalışanı başlatmaz.",
 	"cloudOffload.settings.saveFailed": "Kaydedilemedi. Tekrar deneyin.",
 	"cloudSuggest.batch.title_one": "{{count}} oturumu buluta taşı",
 	"cloudSuggest.batch.title_other": "{{count}} oturumu buluta taşı",
