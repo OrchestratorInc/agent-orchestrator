@@ -21,6 +21,7 @@ import {
 import {
 	DropdownMenu,
 	DropdownMenuContent,
+	DropdownMenuGroup,
 	DropdownMenuItem,
 	DropdownMenuLabel,
 	DropdownMenuRadioGroup,
@@ -325,14 +326,18 @@ export function AutomationsView() {
 	const statusCounts: Record<StatusFilter, number> = { all: automations.length, enabled: automations.filter((item) => item.enabled).length, paused: automations.filter((item) => !item.enabled).length };
 	const filterLabel = t("automations.filter.label");
 
+	const emptyShown = !query.isLoading && !query.error && !hasAutomations;
+
 	return (
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
 			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<CalendarClock className="size-icon-sm" aria-hidden="true" />}>{t("automations.title")}</PageTopbarTitle>} />
 			<main className="@container/automations relative flex min-h-0 flex-1 overflow-hidden">
 			{/* A narrow window shows the list or the open details, never both squeezed. */}
 			<ScrollArea.Root type="hover" scrollHideDelay={500} className={cn("relative min-h-0 min-w-0 flex-1 overflow-hidden", selected && "@max-3xl/automations:hidden")}>
-				<ScrollArea.Viewport className="h-full w-full overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60" tabIndex={0}>
-				<div className="@container pt-4 pr-4 pb-4 pl-(--space-4_5)">
+				{/* With no automations the empty state fills what the templates leave, so it sits
+				    in the middle of that space; Radix's inner box has to stretch for that. */}
+				<ScrollArea.Viewport className={cn("h-full w-full overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60", emptyShown && "[&>div]:flex! [&>div]:min-h-full [&>div]:flex-col")} tabIndex={0}>
+				<div className={cn("@container pt-4 pr-4 pb-4 pl-(--space-4_5)", emptyShown && "flex flex-1 flex-col")}>
 					{actionError ? <p role="alert" className="mb-3 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{actionError}</p> : null}
 					{query.isLoading ? <p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">{t("automations.loading")}</p> : null}
 					{query.error ? <p role="alert" className="text-sm text-destructive">{query.error.message}</p> : null}
@@ -344,10 +349,10 @@ export function AutomationsView() {
 							<TemplateGrid onSelect={openCreate} />
 						</section>
 					) : null}
-					{!query.isLoading && !query.error && !hasAutomations ? (
+					{emptyShown ? (
 						<EmptyState
 							actions={<Button type="button" size="sm" variant="primary" onClick={() => openCreate()}><Plus aria-hidden="true" className="size-icon-sm" />{t("automations.new")}</Button>}
-							className="mt-8 border-t border-border pt-10 pb-8"
+							className="mt-8 flex-1 justify-center border-t border-border pt-10 pb-8"
 							description={t("automations.empty.description")}
 							// A failed cloud list keeps its error above; no drawing in a failed state.
 							scene={cloud.error ? undefined : "automations"}
@@ -494,22 +499,23 @@ function NewAutomationMenu({ onCreate }: { onCreate: (template?: AutomationTempl
 					<ChevronDown aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" className="min-w-52" data-browser-native-overlay="true">
+			<DropdownMenuContent align="end" className="menu-keeps-icons min-w-52" data-browser-native-overlay="true">
 				<DropdownMenuItem onSelect={() => onCreate()}>
 					<Plus aria-hidden="true" className="size-icon-sm" />
 					{t("automations.new.scratch")}
 				</DropdownMenuItem>
 				<DropdownMenuSeparator />
-				<DropdownMenuLabel>{t("automations.templates.label")}</DropdownMenuLabel>
-				{AUTOMATION_TEMPLATES.map((template) => {
-					const Icon = TEMPLATE_ICONS[template.id];
-					return (
-						<DropdownMenuItem key={template.id} onSelect={() => onCreate(template.id)}>
-							<Icon aria-hidden="true" className="size-icon-sm" />
-							{t(`automations.template.${template.id}`)}
-						</DropdownMenuItem>
-					);
-				})}
+				<DropdownMenuGroup aria-label={t("automations.templates.label")} className="flex flex-col gap-px">
+					{AUTOMATION_TEMPLATES.map((template) => {
+						const Icon = TEMPLATE_ICONS[template.id];
+						return (
+							<DropdownMenuItem key={template.id} onSelect={() => onCreate(template.id)}>
+								<Icon aria-hidden="true" className="size-icon-sm" />
+								{t(`automations.template.${template.id}`)}
+							</DropdownMenuItem>
+						);
+					})}
+				</DropdownMenuGroup>
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);

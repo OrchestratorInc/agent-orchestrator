@@ -61,7 +61,7 @@ import {
 	type ReactNode,
 	type Ref,
 } from "react";
-import { ArrowUp, AtSign, Check, CornerUpRight, Mic, Paperclip, Play, Plus, Square } from "@/components/app-icons";
+import { ArrowUp, AtSign, CornerUpRight, Mic, Paperclip, Play, Plus, Square } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { isMacPlatform } from "../../lib/platform";
 import { SendsDirectly } from "./chatBubble";
@@ -3799,62 +3799,46 @@ export const ChatComposer = memo(function ChatComposer({
 							</Button>
 						) : null}
 						{canDictate ? (
-							<span
-								// Keep focus in the editor, where the words appear.
-								onMouseDown={(event) => {
-									event.preventDefault();
-									event.stopPropagation();
-								}}
-								className={cn(
-									"inline-flex h-7 shrink-0 items-center overflow-hidden rounded-full ring-1 ring-inset transition-[width,box-shadow] duration-moderate ease-out motion-reduce:transition-none",
-									dictating ? "w-24 justify-between pl-2.5 pr-0.5 text-foreground ring-border-strong" : "w-7 ring-transparent",
-								)}
-							>
-								{dictating ? <DictationMeter listening={dictation.phase === "listening"} /> : null}
-								<Tooltip>
-									<TooltipTrigger asChild>
-										<span className="inline-flex">
-											{dictating ? (
-												<Button
-													type="button"
-													variant="secondary"
-													size="icon-xs"
-													shape="pill"
-													onMouseDown={(event) => event.preventDefault()}
-													onClick={() => {
-														editor.current?.focus();
-														dictation.toggle();
-													}}
-													data-shortcut-target="dictate"
-													data-telemetry-id="composer.dictation"
-													aria-label="Stop dictation"
-												>
-													<Check aria-hidden="true" className="size-icon-xs" />
-												</Button>
-											) : (
-												<Button
-													type="button"
-													variant="quiet"
-													size="icon-sm"
-													shape="pill"
-													disabled={controlsDisabled || typingLocked}
-													onMouseDown={(event) => event.preventDefault()}
-													onClick={() => {
-														editor.current?.focus();
-														dictation.toggle();
-													}}
-													data-shortcut-target="dictate"
-													data-telemetry-id="composer.dictation"
-													aria-label="Dictate"
-												>
-													<Mic aria-hidden="true" className="size-icon-sm" />
-												</Button>
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<span className="inline-flex">
+										<Button
+											type="button"
+											variant={dictating ? "primary" : "quiet"}
+											size="none"
+											shape="pill"
+											disabled={!dictating && (controlsDisabled || typingLocked)}
+											// Keep focus in the editor, where the words appear.
+											onMouseDown={(event) => event.preventDefault()}
+											onClick={() => {
+												editor.current?.focus();
+												dictation.toggle();
+											}}
+											data-shortcut-target="dictate"
+											data-telemetry-id="composer.dictation"
+											aria-label={dictating ? "Stop dictation" : "Dictate"}
+											aria-pressed={dictating}
+											className={cn(
+												"h-7 overflow-hidden p-0 transition-[width,background-color,color] duration-moderate ease-out motion-reduce:transition-none",
+												dictating ? "w-24 justify-between pl-2.5 pr-1" : "w-7",
 											)}
-										</span>
-									</TooltipTrigger>
-									<TooltipContent side="bottom" shortcut="dictate">{dictating ? "Stop dictation" : "Dictate"}</TooltipContent>
-								</Tooltip>
-							</span>
+										>
+											{dictating ? (
+												<>
+													<DictationMeter listening={dictation.phase === "listening"} />
+													{/* The whole pill stops dictation; the square shows where. */}
+													<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-current/10">
+														<span className="size-2 rounded-(--radius-swatch) bg-current" />
+													</span>
+												</>
+											) : (
+												<Mic aria-hidden="true" className="size-icon-sm" />
+											)}
+										</Button>
+									</span>
+								</TooltipTrigger>
+								<TooltipContent side="bottom" shortcut="dictate">{dictating ? "Stop dictation" : "Dictate"}</TooltipContent>
+							</Tooltip>
 						) : null}
 						<Tooltip>
 							<TooltipTrigger asChild>
