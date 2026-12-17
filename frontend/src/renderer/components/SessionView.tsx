@@ -3732,19 +3732,24 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		);
 	}
 
-	const conversationShown = routedTerminalTarget.kind === "worker" &&
-		!(mainActiveFilePath || activeWorkspaceTabKey || mainReviewerChatId || sessionPaneHidden || activePRUrl || filesPoppedOut);
 	const view = (
 		<div className="relative flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="session-detail">
-			{/* Opening a session reads the notifications it raised for this person, while its conversation is in front (no file or other tab over it). */}
+			{/* Opening a cloud session reads the mentions it raised for this person, while its conversation is in front (no file or other tab over it). */}
 			{session?.cloud && !hostId ? (
 				<CloudSessionNotificationReader
-					conversationShown={conversationShown}
+					// Read only with the conversation in front: a file, PR or group tab, a
+					// reviewer chat, a split without the session's pane, or maximized Files covers it.
+					conversationShown={!(mainActiveFilePath || activeWorkspaceTabKey || mainReviewerChatId || sessionPaneHidden || activePRUrl || filesPoppedOut)}
 					orgId={session.cloud.orgId}
 					sessionId={session.id}
 				/>
 			) : session && !session.cloud && notificationsRevamp ? (
-				<SessionNotificationReader conversationShown={conversationShown} hostId={hostId} sessionId={session.id} />
+				<SessionNotificationReader
+					// The same rule, and the agent's own terminal must be the one shown.
+					conversationShown={routedTerminalTarget.kind === "worker" && !(mainActiveFilePath || activeWorkspaceTabKey || mainReviewerChatId || sessionPaneHidden || activePRUrl || filesPoppedOut)}
+					hostId={hostId}
+					sessionId={session.id}
+				/>
 			) : null}
 			<DeviceRevealWatcher enabled={deviceAvailable} onReveal={revealDevice} sessionId={sessionId} terminated={terminated} uiSessionId={uiSessionId} />
 
