@@ -1,0 +1,141 @@
+package sessionmanager
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+// savedDefaultsFake is the settings service as the manager sees it.
+type savedDefaultsFake struct {
+	harness    map[domain.AgentHarness]domain.HarnessDefault
+	standalone domain.StandaloneDefault
+}
+
+func (savedDefaultsFake) DefaultSessionMode(context.Context) domain.SessionMode {
+	return domain.SessionModeTUI
+}
+
+func (f savedDefaultsFake) HarnessDefault(_ context.Context, agent domain.AgentHarness) domain.HarnessDefault {
+	return f.harness[agent]
+}
+
+func (f savedDefaultsFake) StandaloneDefault(context.Context) domain.StandaloneDefault {
+	return f.standalone
+}
+
+func savedDefaultsManager(defaults savedDefaultsFake, models ...ports.AgentModelInfo) *Manager {
+	return &Manager{
+		backgroundContext: context.Background(),
+		logger:            slog.New(slog.DiscardHandler),
+		defaults:          defaults,
+		modelCatalog:      &refreshCountingCatalog{catalog: ports.AgentModelCatalog{Models: models}},
+	}
+}
+
+func TestSavedModelDefaultPrecedence(t *testing.T) {
+	ctx := context.Background()
+	defaults := savedDefaultsFake{
+		harness: map[domain.AgentHarness]domain.HarnessDefault{
+			domain.HarnessCodex: {DefaultModel: "gpt-agent", DefaultEffort: "high"},
+		},
+		standalone: domain.StandaloneDefault{Agent: domain.HarnessCodex, Model: "gpt-standalone", Effort: "low"},
+	}
+	m := savedDefaultsManager(defaults, ports.AgentModelInfo{ID: "gpt-agent"}, ports.AgentModelInfo{ID: "gpt-standalone"}, ports.AgentModelInfo{ID: "gpt-explicit"})
+	worker := func(project domain.ProjectID, model string) ports.SpawnConfig {
+		return ports.SpawnConfig{ProjectID: project, Kind: domain.KindWorker, Harness: domain.HarnessCodex, AgentConfig: ports.AgentConfig{Model: model}}
+	}
+	cases := []struct {
+		name       string
+		cfg        ports.SpawnConfig
+		project    domain.ProjectConfig
+		wantModel  string
+		wantEffort string
+		wantMarked bool
+	}{
+		{name: "explicit model wins", cfg: worker("p", "gpt-explicit"), wantModel: "gpt-explicit"},
+		{name: "project role model wins", cfg: worker("p", ""),
+			project:   domain.ProjectConfig{Worker: domain.RoleOverride{AgentConfig: domain.AgentConfig{Model: "gpt-role"}}},
+			wantModel: ""},
+		{name: "project role for another agent does not", cfg: worker("p", ""),
+			project:   domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessClaudeCode, AgentConfig: domain.AgentConfig{Model: "opus"}}},
+			wantModel: "gpt-agent", wantEffort: "high", wantMarked: true},
+		{name: "agent default for a project session", cfg: worker("p", ""), wantModel: "gpt-agent", wantEffort: "high", wantMarked: true},
+		{name: "standalone default before agent default", cfg: worker("", ""), wantModel: "gpt-standalone", wantEffort: "low", wantMarked: true},
+		{name: "project effort keeps over default effort", cfg: worker("p", ""),
+			project:   domain.ProjectConfig{AgentConfig: domain.AgentConfig{Effort: "medium"}},
+			wantModel: "gpt-agent", wantMarked: true},
+		{name: "restore keeps its saved choice", cfg: func() ports.SpawnConfig { c := worker("p", ""); c.AgentConfigResolved = true; return c }()},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := m.withSavedModelDefault(ctx, tc.cfg, tc.project)
+			if got.AgentConfig.Model != tc.wantModel || got.AgentConfig.Effort != tc.wantEffort || got.ModelFromSettings != tc.wantMarked {
+				t.Fatalf("got model=%q effort=%q marked=%v, want %q %q %v",
+					got.AgentConfig.Model, got.AgentConfig.Effort, got.ModelFromSettings, tc.wantModel, tc.wantEffort, tc.wantMarked)
+			}
+		})
+	}
+}
+
+// A standalone default for another agent leaves the agent's own default.
+func TestSavedModelDefaultStandaloneOnlyForItsAgent(t *testing.T) {
+	m := savedDefaultsManager(savedDefaultsFake{
+		harness:    map[domain.AgentHarness]domain.HarnessDefault{domain.HarnessCodex: {DefaultModel: "gpt-agent"}},
+		standalone: domain.StandaloneDefault{Agent: domain.HarnessClaudeCode, Model: "opus"},
+	}, ports.AgentModelInfo{ID: "gpt-agent"})
+	got := m.withSavedModelDefault(context.Background(), ports.SpawnConfig{Kind: domain.KindWorker, Harness: domain.HarnessCodex}, domain.ProjectConfig{})
+	if got.AgentConfig.Model != "gpt-agent" {
+		t.Fatalf("model = %q, want the Codex default", got.AgentConfig.Model)
+	}
+}
+
+// A saved default the fresh catalog leaves out or marks unavailable is
+// skipped; without a usable catalog the agent decides.
+func TestSavedModelDefaultFallsBackWhenUnavailable(t *testing.T) {
+	ctx := context.Background()
+	cfg := ports.SpawnConfig{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCodex}
+	defaults := savedDefaultsFake{harness: map[domain.AgentHarness]domain.HarnessDefault{domain.HarnessCodex: {DefaultModel: "gpt-gone", DefaultEffort: "high"}}}
+
+	unlisted := savedDefaultsManager(defaults, ports.AgentModelInfo{ID: "gpt-other"})
+	if got := unlisted.withSavedModelDefault(ctx, cfg, domain.ProjectConfig{}); got.AgentConfig.Model != "" || got.AgentConfig.Effort != "" {
+		t.Fatalf("unlisted default applied: %+v", got.AgentConfig)
+	}
+	marked := savedDefaultsManager(defaults, ports.AgentModelInfo{ID: "gpt-gone", UnavailableReason: "Needs a newer CLI"})
+	if got := marked.withSavedModelDefault(ctx, cfg, domain.ProjectConfig{}); got.AgentConfig.Model != "" {
+		t.Fatalf("unavailable default applied: %+v", got.AgentConfig)
+	}
+	unknown := savedDefaultsManager(defaults) // no saved catalog yet
+	if got := unknown.withSavedModelDefault(ctx, cfg, domain.ProjectConfig{}); got.AgentConfig.Model != "gpt-gone" {
+		t.Fatalf("without a catalog the default should be tried: %+v", got.AgentConfig)
+	}
+}
+
+// A saved default the launch check refuses never fails the spawn: the model
+// is dropped and the session starts on the agent's own default.
+func TestResolveAgentConfigDropsARefusedSettingsDefault(t *testing.T) {
+	m := savedDefaultsManager(savedDefaultsFake{},
+		ports.AgentModelInfo{ID: "claude-new", RequiresVersion: "9.9.9", UnavailableReason: "Update Claude Code", Efforts: []string{"high"}},
+		ports.AgentModelInfo{ID: "claude-old", IsDefault: true, Efforts: []string{"low"}},
+	)
+	cfg := ports.SpawnConfig{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, RequestedMode: domain.SessionModeTUI,
+		AgentConfig: ports.AgentConfig{Model: "claude-new", Effort: "high"}}
+	if _, err := m.resolveAgentConfig(context.Background(), cfg, domain.ProjectConfig{}); !errors.Is(err, ErrUnsupportedModel) {
+		t.Fatalf("an explicit refused model must still fail: %v", err)
+	}
+	cfg.ModelFromSettings = true
+	got, err := m.resolveAgentConfig(context.Background(), cfg, domain.ProjectConfig{})
+	if err != nil || got.Model != "" || got.Effort != "" {
+		t.Fatalf("settings default: got %+v, %v; want the agent default", got, err)
+	}
+
+	cfg.AgentConfig = ports.AgentConfig{Model: "claude-old", Effort: "max"}
+	got, err = m.resolveAgentConfig(context.Background(), cfg, domain.ProjectConfig{})
+	if err != nil || got.Model != "claude-old" || got.Effort != "" {
+		t.Fatalf("unsupported default effort: got %+v, %v; want the model with its own effort", got, err)
+	}
+}

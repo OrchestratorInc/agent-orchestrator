@@ -1214,6 +1214,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 	}
+	cfg = m.withSavedModelDefault(ctx, cfg, project.Config)
 	if err := m.repairOwnedRoot(ctx, project); err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: recreate project root: %w", err)
 	}
@@ -2134,6 +2135,22 @@ func (m *Manager) resolveTUIAgentConfig(ctx context.Context, cfg ports.SpawnConf
 // CLI; chat clears them.
 func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
 	resolved, err := m.resolveAgentConfigOnce(ctx, cfg, project)
+	if err != nil && cfg.ModelFromSettings {
+		// A saved Settings default never blocks a launch: a refused effort is
+		// dropped, a refused model takes its effort with it.
+		switch {
+		case errors.Is(err, ports.ErrUnsupportedEffort):
+			m.logger.Warn("spawn: default effort from Settings is unsupported; using the model's default",
+				"harness", cfg.Harness, "model", cfg.AgentConfig.Model, "effort", cfg.AgentConfig.Effort, "error", err)
+			cfg.AgentConfig.Effort = ""
+			return m.resolveAgentConfig(ctx, cfg, project)
+		case errors.Is(err, ErrUnsupportedModel):
+			m.logger.Warn("spawn: default model from Settings is unavailable; using the agent's default",
+				"harness", cfg.Harness, "model", cfg.AgentConfig.Model, "error", err)
+			cfg.AgentConfig.Model, cfg.AgentConfig.Effort, cfg.ModelFromSettings = "", "", false
+			return m.resolveAgentConfigOnce(ctx, cfg, project)
+		}
+	}
 	if err != nil && cfg.Fork != nil && cfg.AgentConfig.Model != "" && errors.Is(err, ErrUnsupportedModel) {
 		// A fork copies the original's model as it was stored, which can be a
 		// short name only that agent's terminal accepts. The fork still opens,

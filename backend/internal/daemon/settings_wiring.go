@@ -6,6 +6,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
@@ -115,3 +116,7 @@ func (s settingsStore) SetHarnessDefault(ctx context.Context, agent domain.Agent
 func (s settingsStore) SetStandaloneDefault(ctx context.Context, value domain.StandaloneDefault, now time.Time) error {
 	return s.store.SetStandaloneDefault(ctx, value, now)
 }
+
+// The session manager reads default models through its SessionModeDefaults,
+// which is the settings service; this keeps that optional reader wired.
+var _ sessionmanager.SavedModelDefaults = (*settingssvc.Service)(nil)
