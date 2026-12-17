@@ -12,7 +12,7 @@ import { followCloudSessionEvents } from "./eventStream";
 import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
 import { FREE_HOUR_USED_CODE } from "./plan";
 import { userFacingError } from "../connectionError";
-import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, namedCloudModels, cloudCatalogModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
+import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, isReleaseCatalog, namedCloudModels, chatCatalogModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
 import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
 import { ALREADY_DELIVERED, DELETE_UNCONFIRMED, nextQueuedSteerDeadline, QUEUED_STEER_STALE_MS, queuedDeleteOutcome, queuedDeleteRefusal, queuedSteerOutcome, queuedSteerRefusal, STEER_UNCONFIRMED } from "./queuedMessages";
 import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
@@ -273,7 +273,8 @@ export function useCloudConversation(input: {
 		if (harness === "agy" && worker && agent?.unavailableModels?.length) {
 			catalog = worker.accountListed || !agent.models.length ? { ...worker, unavailableModels: agent.unavailableModels } : agent;
 		}
-		return namedCloudModels(harness, catalog ? cloudCatalogModels(catalog) : []);
+		const accountList = catalog === agent ? !isReleaseCatalog(agent) : Boolean(catalog?.accountListed);
+		return namedCloudModels(harness, catalog ? chatCatalogModels(harness, catalog, accountList) : []);
 	}, [agent, harness, worker]);
 	const modes: string[] = (worker ?? agent)?.modes ?? [];
 	const [modelsLoading, setModelsLoading] = useState(false);
