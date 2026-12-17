@@ -30410,6 +30410,21 @@ components:
           type: boolean
         autoReviewEnabled:
           type: boolean
+        blockedBy:
+          description: 'The unmerged PRs this session''s open PRs wait on to merge:
+            those they name ("Depends on #N", "waiting on #N"), the PR each is stacked
+            on, and the open PR that fixes a check failing on their base. Each with
+            the session that owns it when known; the session''s own PRs are never
+            listed.'
+          items:
+            $ref: '#/components/schemas/DomainPRBlockLink'
+          type: array
+        blocks:
+          description: The open PRs waiting on this session's PRs to merge. The session's
+            own PRs are never listed.
+          items:
+            $ref: '#/components/schemas/DomainPRBlockLink'
+          type: array
         botId:
           type: string
         branch:
@@ -32547,6 +32562,18 @@ components:
           type: string
         maxItems:
           type: integer
+      type: object
+    DomainPRBlockLink:
+      properties:
+        number:
+          type: integer
+        session:
+          type: string
+        url:
+          type: string
+      required:
+      - number
+      - url
       type: object
     DomainRetentionConfig:
       properties:
@@ -37194,6 +37221,21 @@ components:
           type: boolean
         autoReviewEnabled:
           type: boolean
+        blockedBy:
+          description: 'The unmerged PRs this session''s open PRs wait on to merge:
+            those they name ("Depends on #N", "waiting on #N"), the PR each is stacked
+            on, and the open PR that fixes a check failing on their base. Each with
+            the session that owns it when known; the session''s own PRs are never
+            listed.'
+          items:
+            $ref: '#/components/schemas/DomainPRBlockLink'
+          type: array
+        blocks:
+          description: The open PRs waiting on this session's PRs to merge. The session's
+            own PRs are never listed.
+          items:
+            $ref: '#/components/schemas/DomainPRBlockLink'
+          type: array
         botId:
           type: string
         branchNaming:

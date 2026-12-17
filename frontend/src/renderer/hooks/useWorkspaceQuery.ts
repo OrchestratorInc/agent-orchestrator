@@ -178,6 +178,8 @@ export function toWorkspaceSession(
 		displayStatus: session.displayStatus || undefined,
 		nextStep: session.nextStep || undefined,
 		nextStepLinks: session.nextStepLinks?.length ? session.nextStepLinks : undefined,
+		blockedBy: session.blockedBy?.length ? session.blockedBy : undefined,
+		blocks: session.blocks?.length ? session.blocks : undefined,
 		statusReadiness,
 		provisionState: session.provisionState,
 		...(typeof session.workspacePublished === "boolean" ? { workspacePublished: session.workspacePublished } : {}),

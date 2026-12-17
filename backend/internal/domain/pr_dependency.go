@@ -28,6 +28,14 @@ type PRRef struct {
 	URL    string
 }
 
+// PRBlockLink is the PR at the other end of a blocking relation between
+// sessions: its number and URL, and the session that owns it when known.
+type PRBlockLink struct {
+	Number  int       `json:"number"`
+	URL     string    `json:"url"`
+	Session SessionID `json:"session,omitempty"`
+}
+
 // prList is "#1", "#1, #2 and #3", or "#10010 (and so #10009) and #10011":
 // the numbers a dependency phrase names, ending where prose starts.
 const prList = `#\d+(?:\s*\([^)\n]*\))?(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*)#\d+(?:\s*\([^)\n]*\))?)*`

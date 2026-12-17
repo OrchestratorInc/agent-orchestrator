@@ -146,6 +146,9 @@ export type SessionBranchState = {
 /** The session's current launch still runs a harness release an update has replaced. */
 export type SessionStaleBinary = { version: string; since: string; switchFailedAt?: string };
 
+/** A PR at the other end of a blocking relation: its number and URL, and the session that owns it when known. */
+export type PRBlockLink = { number: number; url: string; session?: string };
+
 export type WorkspaceSession = {
 	workspaceCleanup?: "pending" | "removed" | "preserved_dirty" | "failed" | "not_applicable";
 	/** The cleanup was started by a sweep, not an archive: its state raises no app feedback. */
@@ -228,6 +231,15 @@ export type WorkspaceSession = {
 	nextStep?: string;
 	/** The PRs {@link nextStep} names by number ("#11855"), each with its URL. */
 	nextStepLinks?: { text: string; url?: string; session?: string }[];
+	/**
+	 * The unmerged PRs this session's open PRs wait on to merge (named
+	 * dependencies, the PR each is stacked on, the open PR fixing a check that
+	 * fails on their base), each with the session that owns it when known.
+	 * Never the session's own PRs.
+	 */
+	blockedBy?: PRBlockLink[];
+	/** The open PRs waiting on this session's PRs to merge. */
+	blocks?: PRBlockLink[];
 	statusReadiness?: "checking" | "ready" | "unavailable";
 	/**
 	 * How far this session's start-up got. A Chat spawn answers as soon as the
