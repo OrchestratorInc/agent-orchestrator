@@ -14,7 +14,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, bots_experience, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, bots_experience, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode, standalone_default FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -40,6 +40,7 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.ClaudeInChrome,
 		&i.ArchiveOnMerge,
 		&i.OrchestratorMode,
+		&i.StandaloneDefault,
 	)
 	return i, err
 }
@@ -255,6 +256,20 @@ type SetSkillSharingParams struct {
 
 func (q *Queries) SetSkillSharing(ctx context.Context, arg SetSkillSharingParams) error {
 	_, err := q.db.ExecContext(ctx, setSkillSharing, arg.SkillSharing, arg.UpdatedAt)
+	return err
+}
+
+const setStandaloneDefault = `-- name: SetStandaloneDefault :exec
+UPDATE app_settings SET standalone_default = ?, updated_at = ? WHERE id = 1
+`
+
+type SetStandaloneDefaultParams struct {
+	StandaloneDefault string
+	UpdatedAt         time.Time
+}
+
+func (q *Queries) SetStandaloneDefault(ctx context.Context, arg SetStandaloneDefaultParams) error {
+	_, err := q.db.ExecContext(ctx, setStandaloneDefault, arg.StandaloneDefault, arg.UpdatedAt)
 	return err
 }
 

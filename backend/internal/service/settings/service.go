@@ -36,11 +36,15 @@ type Store interface {
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
 	SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error
+	SetStandaloneDefault(ctx context.Context, value domain.StandaloneDefault, now time.Time) error
 }
 
 // Snapshot is the current preference set.
 type Snapshot struct {
-	HarnessDefaults        map[string]domain.HarnessDefault
+	HarnessDefaults map[string]domain.HarnessDefault
+	// StandaloneDefault is the agent and model a session without a project
+	// starts with when its spawn names none (Settings, Agents).
+	StandaloneDefault      domain.StandaloneDefault
 	DefaultSessionMode     domain.SessionMode
 	ChatHibernationEnabled bool
 	// VersionRefresh moves idle open sessions to a harness release installed
@@ -580,20 +584,103 @@ var ErrInvalidHarnessDefault = errors.New("invalid harness default")
 // ErrUnknownHarness marks a preference for a harness AO does not know.
 var ErrUnknownHarness = errors.New("unknown harness")
 
-// SetHarnessDefault replaces the selected harness's picker preference. The
-// store writes only that harness's entry, so concurrent saves for other
-// harnesses are kept.
-func (s *Service) SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault) (Snapshot, error) {
+// HarnessDefaultPatch changes one harness's preference. A nil field keeps
+// what is saved; an empty value clears it.
+type HarnessDefaultPatch struct {
+	DisabledModels *[]string
+	DefaultModel   *string
+	DefaultEffort  *string
+}
+
+// SetHarnessDefault changes the selected harness's preference. The store
+// writes only that harness's entry, so concurrent saves for other harnesses
+// are kept.
+func (s *Service) SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, patch HarnessDefaultPatch) (Snapshot, error) {
 	if !slices.Contains(domain.AllHarnesses, agent) {
 		return Snapshot{}, errors.Errorf("%w %q", ErrUnknownHarness, agent)
 	}
-	disabled, ok := normalizeDisabledModels(value.DisabledModels)
-	if !ok {
-		return Snapshot{}, errors.Errorf("%w: disabled models must be at most %d model ids of up to 256 characters", ErrInvalidHarnessDefault, maxDisabledModels)
+	current, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return Snapshot{}, err
 	}
-	value.DisabledModels = disabled
+	value := current.HarnessDefaults[string(agent)]
+	if patch.DisabledModels != nil {
+		disabled, ok := normalizeDisabledModels(*patch.DisabledModels)
+		if !ok {
+			return Snapshot{}, errors.Errorf("%w: disabled models must be at most %d model ids of up to 256 characters", ErrInvalidHarnessDefault, maxDisabledModels)
+		}
+		value.DisabledModels = disabled
+	}
+	if patch.DefaultModel != nil {
+		model, ok := normalizeChoice(*patch.DefaultModel, 256)
+		if !ok {
+			return Snapshot{}, errors.Errorf("%w: default model must be a model id of up to 256 characters", ErrInvalidHarnessDefault)
+		}
+		value.DefaultModel = model
+	}
+	if patch.DefaultEffort != nil {
+		effort, ok := normalizeChoice(*patch.DefaultEffort, 64)
+		if !ok {
+			return Snapshot{}, errors.Errorf("%w: default effort must be a level of up to 64 characters", ErrInvalidHarnessDefault)
+		}
+		value.DefaultEffort = effort
+	}
 	if err := s.store.SetHarnessDefault(ctx, agent, value, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)
+}
+
+// normalizeChoice trims a model id or effort level; empty is valid and clears it.
+func normalizeChoice(value string, maxLen int) (string, bool) {
+	value = strings.TrimSpace(value)
+	if len(value) > maxLen || strings.ContainsFunc(value, unicode.IsControl) {
+		return "", false
+	}
+	return value, true
+}
+
+// ErrInvalidStandaloneDefault marks invalid standalone default input.
+var ErrInvalidStandaloneDefault = errors.New("invalid standalone default")
+
+// SetStandaloneDefault replaces the default for sessions without a project.
+// An empty agent clears it; a model or effort needs an agent.
+func (s *Service) SetStandaloneDefault(ctx context.Context, value domain.StandaloneDefault) (Snapshot, error) {
+	value.Agent = domain.AgentHarness(strings.TrimSpace(string(value.Agent)))
+	if value.Agent != "" && !slices.Contains(domain.AllHarnesses, value.Agent) {
+		return Snapshot{}, errors.Errorf("%w %q", ErrUnknownHarness, value.Agent)
+	}
+	model, modelOK := normalizeChoice(value.Model, 256)
+	effort, effortOK := normalizeChoice(value.Effort, 64)
+	if !modelOK || !effortOK {
+		return Snapshot{}, errors.Errorf("%w: model must be up to 256 characters and effort up to 64", ErrInvalidStandaloneDefault)
+	}
+	if value.Agent == "" && (model != "" || effort != "") {
+		return Snapshot{}, errors.Errorf("%w: a model or effort needs an agent", ErrInvalidStandaloneDefault)
+	}
+	value.Model, value.Effort = model, effort
+	if err := s.store.SetStandaloneDefault(ctx, value, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// HarnessDefault is the saved preference for one harness; zero when it
+// cannot be read, so a spawn falls back to the agent's own default.
+func (s *Service) HarnessDefault(ctx context.Context, agent domain.AgentHarness) domain.HarnessDefault {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return domain.HarnessDefault{}
+	}
+	return snapshot.HarnessDefaults[string(agent)]
+}
+
+// StandaloneDefault is the saved default for sessions without a project;
+// zero when it cannot be read.
+func (s *Service) StandaloneDefault(ctx context.Context) domain.StandaloneDefault {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return domain.StandaloneDefault{}
+	}
+	return snapshot.StandaloneDefault
 }

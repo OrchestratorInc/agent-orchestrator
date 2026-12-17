@@ -23064,7 +23064,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Choose which models one harness's pickers offer
+      summary: Choose one harness's offered models and default model
       tags:
       - settings
   /api/v1/settings/orchestrator-mode:
@@ -23213,6 +23213,43 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Turn sharing the user's skills with every agent on or off
+      tags:
+      - settings
+  /api/v1/settings/standalone-default:
+    put:
+      operationId: updateStandaloneDefault
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateStandaloneDefaultRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Choose the default agent and model for sessions without a project
       tags:
       - settings
   /api/v1/settings/version-refresh:
@@ -33063,6 +33100,12 @@ components:
       type: object
     HarnessDefault:
       properties:
+        defaultEffort:
+          maxLength: 64
+          type: string
+        defaultModel:
+          maxLength: 256
+          type: string
         disabledModels:
           items:
             type: string
@@ -39188,6 +39231,11 @@ components:
             ~/.codex that their agent does not load itself, inside Orchestrator only.
             A running session follows at its next resume.
           type: boolean
+        standaloneDefault:
+          $ref: '#/components/schemas/StandaloneDefault'
+          description: The agent, model and effort a session without a project starts
+            with when the spawn names none (Settings, Agents). An empty agent leaves
+            the client's last-used agent in place.
         trackerIntakeEnabled:
           type: boolean
         versionRefresh:
@@ -39195,6 +39243,7 @@ components:
             release instead of running the old one until they happen to restart.
           type: boolean
       required:
+      - standaloneDefault
       - defaultSessionMode
       - chatHarnesses
       - client
@@ -39964,6 +40013,17 @@ components:
       required:
       - sessionId
       - paths
+      type: object
+    StandaloneDefault:
+      properties:
+        agent:
+          type: string
+        effort:
+          maxLength: 64
+          type: string
+        model:
+          maxLength: 256
+          type: string
       type: object
     StartAgentAccountLoginRequest:
       properties:
@@ -40946,6 +41006,16 @@ components:
       type: object
     UpdateHarnessDefaultRequest:
       properties:
+        defaultEffort:
+          maxLength: 64
+          type:
+          - "null"
+          - string
+        defaultModel:
+          maxLength: 256
+          type:
+          - "null"
+          - string
         disabledModels:
           items:
             type: string
@@ -40953,8 +41023,6 @@ components:
           type:
           - "null"
           - array
-      required:
-      - disabledModels
       type: object
     UpdateMemoryFileRequest:
       properties:
@@ -41060,6 +41128,19 @@ components:
           - boolean
       required:
       - enabled
+      type: object
+    UpdateStandaloneDefaultRequest:
+      properties:
+        agent:
+          type: string
+        effort:
+          maxLength: 64
+          type: string
+        model:
+          maxLength: 256
+          type: string
+      required:
+      - agent
       type: object
     UpdateVersionRefreshRequest:
       properties:

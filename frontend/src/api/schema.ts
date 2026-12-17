@@ -7369,7 +7369,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Choose which models one harness's pickers offer */
+        /** Choose one harness's offered models and default model */
         patch: operations["updateHarnessDefault"];
         trace?: never;
     };
@@ -7439,6 +7439,23 @@ export interface paths {
         head?: never;
         /** Turn sharing the user's skills with every agent on or off */
         patch: operations["updateSkillSharing"];
+        trace?: never;
+    };
+    "/api/v1/settings/standalone-default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Choose the default agent and model for sessions without a project */
+        put: operations["updateStandaloneDefault"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/settings/version-refresh": {
@@ -11411,6 +11428,8 @@ export interface components {
             repoPath: string;
         };
         HarnessDefault: {
+            defaultEffort?: string;
+            defaultModel?: string;
             disabledModels?: string[];
         };
         HostMoveResponse: {
@@ -13791,6 +13810,8 @@ export interface components {
             sessionRetentionDays: number;
             /** @description Sessions get the user's skills from ~/.agents, ~/.claude and ~/.codex that their agent does not load itself, inside Orchestrator only. A running session follows at its next resume. */
             skillSharing: boolean;
+            /** @description The agent, model and effort a session without a project starts with when the spawn names none (Settings, Agents). An empty agent leaves the client's last-used agent in place. */
+            standaloneDefault: components["schemas"]["StandaloneDefault"];
             trackerIntakeEnabled: boolean;
             /** @description After a harness update, idle open sessions restart on the new release instead of running the old one until they happen to restart. */
             versionRefresh: boolean;
@@ -14086,6 +14107,11 @@ export interface components {
         StageSessionAttachmentsResponse: {
             paths: string[];
             sessionId: string;
+        };
+        StandaloneDefault: {
+            agent?: string;
+            effort?: string;
+            model?: string;
         };
         StartAgentAccountLoginRequest: {
             /** @enum {string} */
@@ -14462,7 +14488,9 @@ export interface components {
             enabled: null | boolean;
         };
         UpdateHarnessDefaultRequest: {
-            disabledModels: null | string[];
+            defaultEffort?: null | string;
+            defaultModel?: null | string;
+            disabledModels?: null | string[];
         };
         UpdateMemoryFileRequest: {
             content: string;
@@ -14503,6 +14531,11 @@ export interface components {
         };
         UpdateSkillSharingRequest: {
             enabled: null | boolean;
+        };
+        UpdateStandaloneDefaultRequest: {
+            agent: string;
+            effort?: string;
+            model?: string;
         };
         UpdateVersionRefreshRequest: {
             enabled: null | boolean;
@@ -43684,6 +43717,57 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateSkillSharingRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateStandaloneDefault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateStandaloneDefaultRequest"];
             };
         };
         responses: {

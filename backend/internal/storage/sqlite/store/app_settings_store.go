@@ -51,7 +51,10 @@ type AppSettings struct {
 	AccountHandoff       bool
 	// ArchiveOnMerge archives a worker session once all its pull requests merge.
 	ArchiveOnMerge bool
-	UpdatedAt      time.Time
+	// StandaloneDefault is what a session without a project starts with when
+	// its spawn names no agent or model.
+	StandaloneDefault domain.StandaloneDefault
+	UpdatedAt         time.Time
 }
 
 // GetAppSettings reads the preference row.
@@ -63,6 +66,10 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 	defaults := make(map[string]domain.HarnessDefault)
 	if err := json.Unmarshal([]byte(row.HarnessDefaults), &defaults); err != nil {
 		return AppSettings{}, errors.Errorf("read harness defaults: %w", err)
+	}
+	var standalone domain.StandaloneDefault
+	if err := json.Unmarshal([]byte(row.StandaloneDefault), &standalone); err != nil {
+		return AppSettings{}, errors.Errorf("read standalone default: %w", err)
 	}
 	return AppSettings{
 		HarnessDefaults: defaults,
@@ -80,6 +87,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		SessionRetentionDays: int(row.SessionRetentionDays),
 		AccountHandoff:       row.AccountHandoff,
 		ArchiveOnMerge:       row.ArchiveOnMerge,
+		StandaloneDefault:    standalone,
 		UpdatedAt:            row.UpdatedAt,
 	}, nil
 }
@@ -257,4 +265,18 @@ func (s *Store) SetHarnessDefault(ctx context.Context, agent domain.AgentHarness
 		return err
 	}
 	return s.qw.SetHarnessDefault(ctx, gen.SetHarnessDefaultParams{HarnessPath: path, Config: string(data), UpdatedAt: now})
+}
+
+// SetStandaloneDefault replaces the default for sessions without a project.
+func (s *Store) SetStandaloneDefault(ctx context.Context, value domain.StandaloneDefault, now time.Time) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetStandaloneDefault(ctx, gen.SetStandaloneDefaultParams{StandaloneDefault: string(data), UpdatedAt: now}); err != nil {
+		return errors.Errorf("set standalone default: %w", err)
+	}
+	return nil
 }
