@@ -318,7 +318,7 @@ vi.mock("../lib/daemon-status", () => ({
 vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => {
 		useShellMockState();
-		return { client: shellMocks.state.cloudClient, ready: shellMocks.state.cloudReady, baseUrl: "" };
+		return { client: shellMocks.state.cloudClient, ready: shellMocks.state.cloudReady, baseUrl: "", userId: "test-user" };
 	},
 }));
 
@@ -2092,7 +2092,7 @@ describe("shell session deep links", () => {
 		emitSessionDeepLink("ao-app://projects/proj-new");
 		await waitFor(() => expect(shellMocks.navigate).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-new" } }));
 		// Kept in the projects list, so its board has it before the list is read again.
-		expect(shellMocks.seedProject).toHaveBeenCalledWith(expect.anything(), "", "org-1", { id: "proj-new" });
+		expect(shellMocks.seedProject).toHaveBeenCalledWith(expect.anything(), "", "test-user", "org-1", { id: "proj-new" });
 		emitSessionDeepLink("ao-app://projects/proj-private");
 		const dialog = await screen.findByRole("dialog", { name: "You don't have access to this project" });
 		expect(getProject).toHaveBeenCalledWith("org-1", "proj-private");

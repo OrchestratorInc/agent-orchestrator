@@ -683,16 +683,16 @@ export function seedCreatedStandaloneAgent(queryClient: QueryClient, baseUrl: st
 		current === undefined || current.some((candidate) => candidate.id === project.id) ? current : [...current, project]);
 }
 
-/** Cloud projects opened by link that the first page of the list may not hold, by control plane and org. */
+/** Cloud projects opened by link that the first page of the list may not hold, by control plane, account and org. */
 const linkedCloudProjects = new Map<string, Map<string, CloudCpProject>>();
-const linkedKey = (baseUrl: string, orgId: string) => JSON.stringify([baseUrl, orgId]);
+const linkedKey = (baseUrl: string, userId: string, orgId: string) => JSON.stringify([baseUrl, userId, orgId]);
 
 /**
  * Keeps a Cloud project opened by link in the projects list for the rest of
  * this run, so its board has it even when the list's first page leaves it out.
  */
-export function retainLinkedCloudProject(queryClient: QueryClient, baseUrl: string, orgId: string, project: CloudCpProject): void {
-	const key = linkedKey(baseUrl, orgId);
+export function retainLinkedCloudProject(queryClient: QueryClient, baseUrl: string, userId: string, orgId: string, project: CloudCpProject): void {
+	const key = linkedKey(baseUrl, userId, orgId);
 	linkedCloudProjects.set(key, new Map(linkedCloudProjects.get(key)).set(project.id, project));
 	seedCreatedStandaloneAgent(queryClient, baseUrl, orgId, project);
 }
@@ -902,7 +902,7 @@ export function refetchCloudProjectsForUnknownSessions(
 }
 
 export function useCloudProjectsQuery(options: WorkspaceSubscriptionOptions = {}) {
-	const { client, ready, baseUrl } = useCloudCp(options.enabled !== false);
+	const { client, ready, baseUrl, userId } = useCloudCp(options.enabled !== false);
 	const { org } = useCloudOrg(options.enabled !== false);
 	const orgId = org?.id;
 	return useQuery({
@@ -926,7 +926,7 @@ export function useCloudProjectsQuery(options: WorkspaceSubscriptionOptions = {}
 			]);
 			const listed = new Set(projects.items.map((project) => project.id));
 			const fetched = [...projects.items, ...agents.items.filter((project) => !listed.has(project.id))];
-			const linked = [...(linkedCloudProjects.get(linkedKey(baseUrl, orgId))?.values() ?? [])]
+			const linked = [...(linkedCloudProjects.get(linkedKey(baseUrl, userId, orgId))?.values() ?? [])]
 				.filter((project) => !fetched.some((other) => other.id === project.id));
 			// The control plane archives a removed project after answering, so it
 			// can still list one the user just removed.

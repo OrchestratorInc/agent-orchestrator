@@ -1118,7 +1118,9 @@ describe("cloud projects made elsewhere", () => {
 		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper: Wrapper });
 		await waitFor(() => expect(result.current.data?.some((workspace) => workspace.id === "cp-1")).toBe(true));
 
-		retainLinkedCloudProject(queryClient, "https://cp.example.com", "org-1", cloudProject("cp-far", "page-two"));
+		// Another account's link never reaches this one's list.
+		retainLinkedCloudProject(queryClient, "https://cp.example.com", "other-user", "org-1", cloudProject("cp-theirs", "theirs"));
+		retainLinkedCloudProject(queryClient, "https://cp.example.com", "guest-user", "org-1", cloudProject("cp-far", "page-two"));
 		await waitFor(() => expect(result.current.data?.some((workspace) => workspace.id === "cp-far")).toBe(true));
 		await queryClient.refetchQueries({ queryKey: cloudProjectsQueryKey });
 		const listed = queryClient.getQueryData<Array<{ id: string }>>([...cloudProjectsQueryKey, "https://cp.example.com", "org-1"]);

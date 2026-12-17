@@ -1642,7 +1642,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			const orgId = cloudOrg.id;
 			void cloudClient.getProject(orgId, projectId).then(({ project }) => {
 				if (request !== sessionDeepLinkRequestRef.current) return;
-				retainLinkedCloudProject(queryClient, cloudBaseUrl, orgId, project);
+				retainLinkedCloudProject(queryClient, cloudBaseUrl, cloudUserId, orgId, project);
 				open();
 			}, (error: unknown) => {
 				if (request !== sessionDeepLinkRequestRef.current) return;
@@ -1650,7 +1650,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				else showMiss();
 			});
 		},
-		[cloudAccount, cloudBaseUrl, cloudClient, cloudEnabled, cloudLookupPending, cloudOrg, cloudReady, navigate, queryClient, t],
+		[cloudAccount, cloudBaseUrl, cloudClient, cloudEnabled, cloudUserId, cloudLookupPending, cloudOrg, cloudReady, navigate, queryClient, t],
 	);
 	const handleSessionDeepLink = useCallback(
 		(rawUrl: string) => {
