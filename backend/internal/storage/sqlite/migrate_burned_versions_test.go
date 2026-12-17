@@ -360,6 +360,7 @@ var shippedMigrations = map[int64]string{
 	20261216132855659: "20261216132855659_retire_browser_approval_notifications.sql",
 	20261216135312664: "20261216135312664_session_engaged_at.sql",
 	20261217141834809: "20261217141834809_orchestrator_digest_item_detail.sql",
+	20261217160000000: "20261217160000000_orchestrator_blocked_reports.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

@@ -207,7 +207,7 @@ func reportWhy(r domain.ReportRecord, fired []domain.OrchestratorFollowUp) strin
 		return fmt.Sprintf("%s %s. Your timer on %s was waiting for this, so it closed early.", name, stateVerb(r.State), name)
 	}
 	switch r.State {
-	case domain.ReportNeedsInput, domain.ReportStuck, domain.ReportDone, domain.ReportSilent:
+	case domain.ReportNeedsInput, domain.ReportStuck, domain.ReportBlocked, domain.ReportDone, domain.ReportSilent:
 		return fmt.Sprintf("%s %s.", name, stateVerb(r.State))
 	}
 	return ""
@@ -221,6 +221,8 @@ func stateVerb(state domain.ReportState) string {
 		return "needs input"
 	case domain.ReportStuck:
 		return "is stuck"
+	case domain.ReportBlocked:
+		return "is blocked"
 	case domain.ReportSilent:
 		return "stopped without reporting"
 	case domain.ReportWaiting:
@@ -350,6 +352,8 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 			if result := routineResultText(r, holder, o.artifactDir(ctx, holder)); r.SessionHidden && result != "" {
 				wake.RoutineResults = append(wake.RoutineResults, result)
 			}
+		case domain.ReportBlocked:
+			wake.Facts = append(wake.Facts, plainReportName(r)+" is blocked"+factSuffix(note))
 		}
 	}
 	for _, e := range in.Events {

@@ -341,7 +341,7 @@ func TestOrchestratorIdentityYAMLUsesStoredNames(t *testing.T) {
 	if got.SilentWorkers != string(SilentWorkersLog) {
 		t.Errorf("silentWorkers = %q, want the default written out", got.SilentWorkers)
 	}
-	if got.DoneReports != string(DoneReportsLog) {
+	if got.DoneReports != string(DoneReportsWake) {
 		t.Errorf("doneReports = %q, want the default written out", got.DoneReports)
 	}
 	if len(got.WorkspaceRepos) != 1 {
