@@ -963,6 +963,24 @@ async function rereadUncoveredUnsettledActivities(queryClient: QueryClient, key:
 	});
 }
 
+function settleAnsweredRequest(
+	queryClient: QueryClient,
+	key: QueryKey,
+	requestId: string,
+	answer: (activity: ConversationActivity) => Partial<ConversationActivity>,
+): void {
+	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, (current) => current && {
+		...current,
+		pages: current.pages.map((page) => ({
+			...page,
+			items: page.items.map((item) =>
+				item.kind === "activity" && item.status === "pending" && item.requestId === requestId
+					? { ...item, ...answer(item), status: "resolved" }
+					: item),
+		})),
+	});
+}
+
 /**
  * Puts a freshly read live page in front of the older pages already held, so
  * one read updates the chat without reading its older history again.
@@ -1649,10 +1667,10 @@ export function useConversationCommands(
 					body: { decisionId: input.decisionId },
 				},
 			);
-			if (error && !(hostId && apiErrorCode(error) === "CHAT_REQUEST_NOT_PENDING")) throw error;
+			if (error && apiErrorCode(error) !== "CHAT_REQUEST_NOT_PENDING") throw error;
+			if (!error) settleAnsweredRequest(queryClient, conversationQueryKey(sessionId as string, hostId), input.requestId, (activity) => ({ detail: { ...activity.detail, decision: input.decisionId } }));
 		},
-		onSettled: hostId ? invalidate : undefined,
-		onSuccess: hostId ? undefined : invalidate,
+		onSettled: invalidate,
 	});
 
 	const resolveInput = useMutation({
@@ -1673,10 +1691,10 @@ export function useConversationCommands(
 					body: { action: input.action, content: input.content },
 				},
 			);
-			if (error && !(hostId && apiErrorCode(error) === "CHAT_REQUEST_NOT_PENDING")) throw error;
+			if (error && apiErrorCode(error) !== "CHAT_REQUEST_NOT_PENDING") throw error;
+			if (!error) settleAnsweredRequest(queryClient, conversationQueryKey(sessionId as string, hostId), input.requestId, () => ({ inputResponse: { action: input.action, content: input.content } }));
 		},
-		onSettled: hostId ? invalidate : undefined,
-		onSuccess: hostId ? undefined : invalidate,
+		onSettled: invalidate,
 	});
 
 	const interrupt = useMutation({

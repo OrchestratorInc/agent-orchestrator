@@ -1520,6 +1520,58 @@ describe("conversation branching commands", () => {
 	});
 });
 
+describe("answering a request", () => {
+	const REQUEST = {
+		id: "request-1", turnId: "turn-1", sequence: 4, revision: 1, status: "pending", requestId: "acp:1",
+		summary: "rm -rf build", createdAt: "2026-08-03T00:00:00Z",
+	};
+
+	function renderPending(activityKind: "approval" | "user_input") {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const key = conversationQueryKey("ao-1");
+		const page = toSnapshot({ ...WIRE, latestSequence: 4, activities: [{ ...REQUEST, activityKind }] } as unknown as Parameters<typeof toSnapshot>[0]);
+		queryClient.setQueryData(key, { pages: [page], pageParams: [undefined] });
+		const reload = vi.spyOn(queryClient, "invalidateQueries").mockImplementation(() => new Promise<void>(() => {}));
+		const { result } = renderHook(() => useConversationCommands("ao-1"), {
+			wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+		const request = () => queryClient.getQueryData<{ pages: ReturnType<typeof toSnapshot>[] }>(key)?.pages[0].items.find((item) => item.id === "request-1");
+		return { result, reload, request };
+	}
+
+	it("settles an accepted approval before the chat reloads", async () => {
+		postMock.mockResolvedValue({ error: undefined });
+		const { result, reload, request } = renderPending("approval");
+		expect(request()).toMatchObject({ status: "pending" });
+
+		act(() => result.current.resolve("acp:1", "allow-once"));
+
+		await waitFor(() => expect(request()).toMatchObject({ status: "resolved", detail: { decision: "allow-once" } }));
+		expect(reload).toHaveBeenCalled();
+	});
+
+	it("settles an accepted question before the chat reloads", async () => {
+		postMock.mockResolvedValue({ error: undefined });
+		const { result, request } = renderPending("user_input");
+
+		await act(() => result.current.resolveInput("acp:1", "accept", { choice: "A" }));
+
+		expect(request()).toMatchObject({ status: "resolved", inputResponse: { action: "accept", content: { choice: "A" } } });
+	});
+
+	it("reloads without an error when the request was already answered", async () => {
+		apiErrorCodeMock.mockReturnValue("CHAT_REQUEST_NOT_PENDING");
+		apiErrorMessageMock.mockReturnValue("this request has already been answered or is no longer waiting");
+		postMock.mockResolvedValue({ error: { code: "CHAT_REQUEST_NOT_PENDING" } });
+		const { result, reload } = renderPending("approval");
+
+		act(() => result.current.resolve("acp:1", "allow-once"));
+
+		await waitFor(() => expect(reload).toHaveBeenCalled());
+		expect(result.current.error).toBeUndefined();
+	});
+});
+
 describe("steering refusals", () => {
 	it("posts native image attachments with steer guidance", async () => {
 		postMock.mockResolvedValue({
