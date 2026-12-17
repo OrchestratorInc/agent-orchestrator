@@ -2,10 +2,12 @@ package report
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
@@ -43,6 +45,12 @@ type ArtifactRecorder interface {
 	RecordReportedArtifact(ctx context.Context, id domain.SessionID, reference string)
 }
 
+// RoutineOutputs hands a routine worker's reported outputs to its orchestrator, since the worker is hidden and later removed.
+// It returns the outputs as the orchestrator now has them, and is best effort: what it cannot hand over stays as reported.
+type RoutineOutputs interface {
+	AdoptRoutineOutputs(ctx context.Context, worker domain.SessionRecord, orchestrator domain.SessionID, outputs []domain.ReportOutput) []domain.ReportOutput
+}
+
 // Service validates and creates durable worker reports.
 type Service struct {
 	store     Store
@@ -52,6 +60,7 @@ type Service struct {
 	artifacts ArtifactRecorder
 	userName  func() string
 	serialize func(context.Context, func()) error
+	routine   RoutineOutputs
 }
 
 // Deps configures a Service. Artifacts and UserName are optional. UserName
@@ -66,6 +75,8 @@ type Deps struct {
 	UserName  func() string
 	// Serialize runs each insert and its OnCreated together, so delivery cannot claim a report before OnCreated classifies it.
 	Serialize func(context.Context, func()) error
+	// RoutineOutputs, when set, hands a routine worker's done outputs to its orchestrator.
+	RoutineOutputs RoutineOutputs
 }
 
 // New constructs a report Service.
@@ -76,7 +87,7 @@ func New(d Deps) *Service {
 	if d.NewID == nil {
 		d.NewID = func() string { return "rpt_" + uuid.NewString() }
 	}
-	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts, userName: d.UserName, serialize: d.Serialize}
+	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts, userName: d.UserName, serialize: d.Serialize, routine: d.RoutineOutputs}
 }
 
 // sessionLister is the store capability that finds a project's orchestrator.
@@ -195,7 +206,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	if input.SessionID == "" {
 		return domain.ReportRecord{}, apierr.Invalid("INVALID_REPORT_SESSION", "Worker session id is required", nil)
 	}
-	if err := domain.ValidateReportContent(input.State, input.Note, input.Message, input.Outputs); err != nil {
+	if err := domain.ValidateRoutineReportContent(input.State, input.Note, input.Message, input.Outputs); err != nil {
 		return domain.ReportRecord{}, apierr.Invalid("INVALID_REPORT", "Report state, note, message, or outputs are invalid", nil)
 	}
 	// A needs-input report asks something: notes like "#11218 complete" or
@@ -215,6 +226,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	}
 	if !ok {
 		return domain.ReportRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	if session.RequestedOutput != domain.RequestedOutputRoutine && utf8.RuneCountInString(input.Note) > domain.MaxReportTextCharacters {
+		return domain.ReportRecord{}, apierr.Invalid("REPORT_NOTE_TOO_LONG", fmt.Sprintf("A note is at most %d characters; only a routine worker's done note can be longer. Shorten it and report again.", domain.MaxReportTextCharacters), nil)
 	}
 	if session.Kind != domain.KindWorker {
 		return domain.ReportRecord{}, apierr.Invalid("REPORT_WORKER_REQUIRED", "Reports can only be created by worker sessions", nil)
@@ -249,6 +263,13 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 		availableAt = now
 	default:
 		availableAt = now.Add(domain.ReportBatchFallback)
+	}
+	if s.routine != nil && input.State == domain.ReportDone && session.RequestedOutput == domain.RequestedOutputRoutine {
+		if orchestrator, err := s.routineOrchestrator(ctx, session); err != nil {
+			return domain.ReportRecord{}, err
+		} else if orchestrator != "" {
+			input.Outputs = s.routine.AdoptRoutineOutputs(ctx, session, orchestrator, input.Outputs)
+		}
 	}
 	rec := domain.ReportRecord{
 		ID: s.newID(), SessionID: session.ID, ProjectID: session.ProjectID, TargetSessionID: target,
@@ -342,6 +363,19 @@ func (s *Service) reportTarget(ctx context.Context, worker domain.SessionRecord)
 	}
 	parent, found, err := s.store.GetSession(ctx, worker.ParentSessionID)
 	if err != nil || !found || (parent.Kind == domain.KindOrchestrator && worker.Kind != domain.KindSubagent) {
+		return "", err
+	}
+	return parent.ID, nil
+}
+
+// routineOrchestrator is the orchestrator a routine worker runs for: its parent. A worker reporting to an orchestrator has
+// no report target, since its reports go on the orchestrator's lane, so the parent is read directly.
+func (s *Service) routineOrchestrator(ctx context.Context, worker domain.SessionRecord) (domain.SessionID, error) {
+	if worker.ParentSessionID == "" {
+		return "", nil
+	}
+	parent, found, err := s.store.GetSession(ctx, worker.ParentSessionID)
+	if err != nil || !found || parent.Kind != domain.KindOrchestrator {
 		return "", err
 	}
 	return parent.ID, nil

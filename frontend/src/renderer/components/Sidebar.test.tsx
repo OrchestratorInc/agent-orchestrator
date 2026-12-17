@@ -223,6 +223,7 @@ vi.mock("../lib/bridge", async (importOriginal) => {
 });
 
 vi.mock("../hooks/useSettings", () => ({
+	settingsQueryKey: ["settings"],
 	useSettings: () => ({ settings: { trackerIntakeEnabled: true }, isLoading: false, error: undefined }),
 }));
 
@@ -682,6 +683,19 @@ describe("Sidebar", () => {
 			expect(conversationReads()).toBe(1);
 		} finally {
 			vi.useRealTimers();
+		}
+	});
+
+	it("reads a session's Quick Details on press, before the click opens it", () => {
+		trustedApi.current = true;
+		const developerMode = useUiStore.getState().developerMode;
+		useUiStore.setState({ developerMode: true });
+		try {
+			renderSidebar({ workspaces: [{ ...workspace, sessions: [{ ...session, mode: "chat" }] }] });
+			fireEvent.pointerDown(screen.getByLabelText("Open fix login"));
+			expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/connectors", { params: { path: { sessionId: session.id } } });
+		} finally {
+			useUiStore.setState({ developerMode });
 		}
 	});
 

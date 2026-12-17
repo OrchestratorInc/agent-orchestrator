@@ -2,7 +2,7 @@ import { memo, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { branchTopic, limitBoardPullRequests } from "@aoagents/product-ui";
-import { LoaderCircle, RotateCcw, SpinningIcon, Trash2 } from "@/components/app-icons";
+import { RotateCcw, Trash2 } from "@/components/app-icons";
 import { cachedSessionPRSummaries, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { formatTimeCompact } from "../lib/format-time";
 import { prBrowserUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
@@ -98,12 +98,11 @@ export const ArchiveSessionRow = memo(function ArchiveSessionRow({
 								<RowButton
 									disabled={restoreDisabled}
 									label={t("shell.restoreNamed", { title: session.title })}
+									loading={restoring}
 									onClick={() => actions.restore(session)}
 									tooltip={restoring ? t("shell.restoringSession") : t("shell.restoreSession")}
 								>
-									{restoring
-										? <SpinningIcon className="size-icon-sm animate-spin" icon={LoaderCircle} />
-										: <RotateCcw className="size-icon-sm" aria-hidden="true" />}
+									<RotateCcw className="size-icon-sm" aria-hidden="true" />
 								</RowButton>
 							) : null}
 							{/* The control plane owns a cloud session's record; this daemon cannot delete it. */}
@@ -162,6 +161,7 @@ function RowButton({
 	destructive = false,
 	disabled,
 	label,
+	loading,
 	onClick,
 	tooltip,
 }: {
@@ -169,6 +169,7 @@ function RowButton({
 	destructive?: boolean;
 	disabled: boolean;
 	label: string;
+	loading?: boolean;
 	onClick: () => void;
 	tooltip: string;
 }) {
@@ -180,6 +181,7 @@ function RowButton({
 					<Button
 						aria-label={label}
 						disabled={disabled}
+						loading={loading}
 						onClick={onClick}
 						size="icon-xs"
 						type="button"

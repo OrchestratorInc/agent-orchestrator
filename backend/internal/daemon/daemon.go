@@ -111,6 +111,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/terminaltitle"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
@@ -1103,6 +1104,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Store:    store,
 		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store, wake: newOrchestratorWaker(sessMgr)},
 		Held:     orchestratorevent.PausedCheck(store, settingsSvc.OrchestratorMode),
+		ArtifactDir: func(id domain.SessionID) string {
+			return sessionartifacts.Dir(cfg.DataDir, id)
+		},
 	})
 	wakeFilter := orchestratorevent.NewFilter(store, reportCoordinator, nil)
 	reportCoordinator.SetEventSource(wakeFilter)
@@ -1112,7 +1116,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		V1Report: func(context.Context, domain.ReportRecord) { reportCoordinator.Wake() },
 		Logger:   log,
 	})
-	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, UserName: gitUserName, OnCreated: orchestratorEvents.ReportCreated, Serialize: reportCoordinator.Exclusive})
+	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, UserName: gitUserName, OnCreated: orchestratorEvents.ReportCreated, Serialize: reportCoordinator.Exclusive, RoutineOutputs: sessionSvc})
 	followUpSvc := orchestratorevent.NewFollowUps(store, settingsSvc.OrchestratorMode, func(ctx context.Context, id domain.SessionID, message string) error {
 		return sessionSvc.Send(ctx, id, message, nil)
 	}, nil)
@@ -1138,6 +1142,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	wakeOutcomes := orchestratorevent.NewOutcomes(orchestratorevent.OutcomeDeps{
 		Store: store, Mode: settingsSvc.OrchestratorMode, Notify: notificationWriter.NotifyRecord,
 		Record: chatSvc.RecordOrchestratorMessage, Attended: desktopAttention.Attended, Poke: healthLoop.Poke, Logger: log,
+		ArtifactDir: func(id domain.SessionID) string { return sessionartifacts.Dir(cfg.DataDir, id) },
 	})
 	reportCoordinator.SetWakeComposer(wakeOutcomes)
 	chatSvc.SetOrchestratorUserMessage(wakeOutcomes.UserMessage)

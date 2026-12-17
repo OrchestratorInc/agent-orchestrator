@@ -65,7 +65,7 @@ import {
 	type WheelEvent as ReactWheelEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, Bug, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Pause, Presentation, Route, ScanSearch, ShieldCheck, TriangleAlert, Undo2, WandSparkles, Wrench } from "@/components/app-icons";
+import { ArrowDown, Bug, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Pause, Presentation, ShieldCheck, TriangleAlert, Undo2, Wrench } from "@/components/app-icons";
 import { AnimatePresence, motion, Reorder, usePresence, useReducedMotion } from "motion/react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -612,7 +612,7 @@ export interface ChatWorkspaceProps {
 	/** The raw failure behind commandError, shown folded under it. */
 	commandErrorDetail?: string;
 	onResumeAgent?: () => void | Promise<unknown>;
-	connectorsMenu?: ReactNode;
+	connectorsMenu?: (fullscreenSurface: HTMLElement | null) => ReactNode;
 	connectorDock?: ReactNode;
 	resumingAgent?: boolean;
 	resumeError?: string;
@@ -1955,10 +1955,11 @@ function ChatWorkspaceContent({
 		return () => window.removeEventListener("focus", retry);
 	}, [onRetryDraftPersistence]);
 	const [terminalFontSize, setTerminalFontSize] = useState(initialTerminalFontSize);
-	const [isFullscreen, setIsFullscreen] = useState(false);
+	const [fullscreenSurface, setFullscreenSurface] = useState<HTMLElement | null>(null);
+	const isFullscreen = fullscreenSurface !== null;
 	useEffect(() => {
 		const handleFullscreenChange = () => {
-			setIsFullscreen(document.fullscreenElement === surfaceRef.current);
+			setFullscreenSurface(document.fullscreenElement === surfaceRef.current ? surfaceRef.current : null);
 		};
 		document.addEventListener("fullscreenchange", handleFullscreenChange);
 		return () => document.removeEventListener("fullscreenchange", handleFullscreenChange);
@@ -2147,7 +2148,6 @@ function ChatWorkspaceContent({
 				<TurnSettingsBar
 					agentSwitch={agentSwitch}
 					beforePicker={agentSwitch ? <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} compactNote={compactNote} /> : undefined}
-					afterPicker={connectorsMenu}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
 					modelsLoading={settingsLoading}
 					lastModel={lastModel}
@@ -2183,7 +2183,6 @@ function ChatWorkspaceContent({
 				/>
 			) : null,
 		[
-			connectorsMenu,
 			settingsReady,
 			settingsLocked,
 			settingsLoading,
@@ -2662,6 +2661,7 @@ function ChatWorkspaceContent({
 							onResume={newWorkDisabled ? undefined : onResumeAgent}
 							resuming={resumingAgent}
 						/>
+						{connectorsMenu?.(fullscreenSurface)}
 						{headerActions}
 					</>
 				}
@@ -4011,6 +4011,12 @@ const FOCUS_OLDER_WAIT_MS = 1000;
 /** How far above the end still counts as a pause rather than reading back. */
 const relatchBand = (node: HTMLElement) => Math.min(320, Math.round(node.clientHeight * 0.4));
 const CHAT_ESTIMATED_TURN_HEIGHT = 600;
+/**
+ * A bot's turn is a few small bubbles, about a third of a session turn. Guessed at 600px,
+ * history that has not been measured mounts too few turns to fill the view, and each one
+ * measured on the way up shrinks the chat by hundreds of pixels under the reader.
+ */
+const CHAT_ESTIMATED_BUBBLE_TURN_HEIGHT = 200;
 const CHAT_TURN_GAP = 18;
 const CHAT_INITIAL_VIEWPORT_HEIGHT = 800;
 /**
@@ -5528,6 +5534,7 @@ export function Timeline({
 		}
 		viewportSize.current = next;
 	}, []);
+	const estimatedTurnHeight = collapseEmptyTurns ? CHAT_ESTIMATED_BUBBLE_TURN_HEIGHT : CHAT_ESTIMATED_TURN_HEIGHT;
 	const virtualizer = useVirtualizer({
 		// Scroll anchoring may notify during a layout effect; defer the React
 		// update rather than attempting a synchronous flush inside that effect.
@@ -5538,14 +5545,14 @@ export function Timeline({
 		count: groups.length,
 		getScrollElement: () => scroller.current,
 		getItemKey: virtualItemKey,
-		estimateSize: () => CHAT_ESTIMATED_TURN_HEIGHT,
+		estimateSize: () => estimatedTurnHeight,
 		onChange: () => followVirtualHeight.current(),
 		gap: CHAT_TURN_GAP,
 		overscan: 2,
 		scrollMargin: virtualScrollMargin,
 		initialRect: { width: 768, height: CHAT_INITIAL_VIEWPORT_HEIGHT },
 		initialOffset: () => virtualized
-			? Math.max(0, groups.length * (CHAT_ESTIMATED_TURN_HEIGHT + CHAT_TURN_GAP) - CHAT_INITIAL_VIEWPORT_HEIGHT)
+			? Math.max(0, groups.length * (estimatedTurnHeight + CHAT_TURN_GAP) - CHAT_INITIAL_VIEWPORT_HEIGHT)
 			: 0,
 		anchorTo: virtualized ? "end" : "start",
 		// The virtualizer's distance-from-end excludes the trailing prompt spacer.
@@ -7045,12 +7052,9 @@ export function Timeline({
 								type="button"
 								size="sm"
 								variant="quiet"
-								disabled={loadingOlder}
+								loading={loadingOlder} loadingLabel="Loading"
 								onClick={onLoadOlder}
 							>
-								{loadingOlder ? (
-									<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-								) : null}
 								Load earlier messages
 							</Button>
 						</div>
@@ -10012,13 +10016,6 @@ const ARTIFACT_PROMPTS = [
 	{ prompt: "chat.welcome.artifactPrompt.slides", chip: "chat.welcome.chip.slides", icon: Presentation },
 ] as const;
 
-const CHAT_PROMPTS = [
-	{ prompt: "chat.welcome.prompt.review", chip: "chat.welcome.chip.review", icon: ScanSearch },
-	{ prompt: "chat.welcome.prompt.tests", chip: "chat.welcome.chip.tests", icon: FlaskConical },
-	{ prompt: "chat.welcome.prompt.trace", chip: "chat.welcome.chip.trace", icon: Route },
-	{ prompt: "chat.welcome.prompt.simplify", chip: "chat.welcome.chip.simplify", icon: WandSparkles },
-] as const;
-
 /** An orchestrator's: each one fans out into workers, so the first task shows what it does. */
 const ORCHESTRATOR_PROMPTS = [
 	{ prompt: "chat.welcome.orchestratorPrompt.refine", chip: "chat.welcome.chip.refine", icon: Wrench },
@@ -10027,12 +10024,12 @@ const ORCHESTRATOR_PROMPTS = [
 	{ prompt: "chat.welcome.orchestratorPrompt.audit", chip: "chat.welcome.chip.audit", icon: ShieldCheck },
 ] as const;
 
+// A plain chat has no sample requests.
 const WELCOME_PROMPTS = {
-	chat: { label: "chat.welcome.prompts", prompts: CHAT_PROMPTS },
 	artifact: { label: "chat.welcome.artifactPrompts", prompts: ARTIFACT_PROMPTS },
 	orchestrator: { label: "chat.welcome.orchestratorPrompts", prompts: ORCHESTRATOR_PROMPTS },
 } as const;
-type WelcomeKind = keyof typeof WELCOME_PROMPTS;
+type WelcomeKind = keyof typeof WELCOME_PROMPTS | "chat";
 
 /** The heading settling into the space the sample prompts leave: a soft deceleration. */
 const WELCOME_SETTLE = { duration: MOTION_S.panel, ease: EASE_DRAWER } as const;
@@ -10047,14 +10044,15 @@ const WELCOME_SETTLE = { duration: MOTION_S.panel, ease: EASE_DRAWER } as const;
  * an opacity, so the animation that starts on the first keystroke never relays out
  * the page while the user types.
  */
-function WelcomeStack({ heading, pageHeading, lead, showPrompts = true, promptsOpen: promptsWanted, kind, unavailable = false, onPick, onRoom }: { heading: string; pageHeading: boolean; lead?: ReactNode; showPrompts?: boolean; promptsOpen: boolean; kind: WelcomeKind; unavailable?: boolean; onPick: (text: string) => void; onRoom: (height: number) => void }) {
+function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed = true, promptsOpen: promptsWanted, kind, unavailable = false, onPick, onRoom }: { heading: string; pageHeading: boolean; lead?: ReactNode; showPrompts?: boolean; promptsOpen: boolean; kind: WelcomeKind; unavailable?: boolean; onPick: (text: string) => void; onRoom: (height: number) => void }) {
+	const promptSet = kind === "chat" ? undefined : WELCOME_PROMPTS[kind];
+	const showPrompts = promptsAllowed && promptSet !== undefined;
 	const promptsOpen = showPrompts && promptsWanted;
 	const hasLead = Boolean(lead);
 	const { t } = useTranslation();
 	// A side or reviewer chat beside the main one must not add a second level-one heading.
 	const Heading = pageHeading ? motion.h1 : motion.h2;
 	const reducedMotion = useReducedMotion();
-	const { label, prompts } = WELCOME_PROMPTS[kind];
 	// The prompts sit out of the flow, pinned to the composer's top edge, and this
 	// spacer holds their room. When they leave, the spacer closes at once and the
 	// prompts travel down with the heading, tucking behind the composer's top edge
@@ -10087,7 +10085,7 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts = true, promptsO
 			observer.disconnect();
 		};
 	}, [hasLead, onRoom, showPrompts]);
-	const chips = (onClick?: (text: string) => void) => prompts.map(({ prompt, chip, icon: Icon }) => (
+	const chips = (onClick?: (text: string) => void) => (promptSet?.prompts ?? []).map(({ prompt, chip, icon: Icon }) => (
 		<li key={prompt}>
 			<Button
 				type="button"
@@ -10139,7 +10137,7 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts = true, promptsO
 						// Sink with the heading; the fade finishes before they reach the composer.
 						exit={{ opacity: 0, y: promptsHeight, transition: reducedMotion ? { duration: 0 } : { y: WELCOME_SETTLE, opacity: { duration: MOTION_S.moderate, ease: EASE_OUT } } }}
 					>
-						<ul aria-label={t(label)} className="flex flex-wrap justify-center gap-2 pb-4">
+						<ul aria-label={promptSet ? t(promptSet.label) : undefined} className="flex flex-wrap justify-center gap-2 pb-4">
 							{chips(onPick)}
 						</ul>
 					</motion.div>

@@ -160,7 +160,9 @@ type ReportRecord struct {
 	// intentionally not persisted with the durable report row.
 	SessionDisplayName string
 	// SessionHidden marks, at delivery time, a report from a hidden routine worker. Not persisted.
-	SessionHidden      bool
+	SessionHidden bool
+	// RoutineResult is, at delivery time, the text of a hidden routine worker's reported artifacts. Not persisted.
+	RoutineResult      string
 	State              ReportState
 	Note               string
 	Message            string
@@ -285,6 +287,14 @@ func (r ReportRecord) Validate() error {
 // ValidateReportContent checks the authoritative report payload contract.
 func ValidateReportContent(state ReportState, note, message string, outputs []ReportOutput) error {
 	return validateReportContent(state, note, message, outputs, MaxReportTextCharacters)
+}
+
+// ValidateRoutineReportContent checks a routine worker's report, whose done note carries its whole result.
+func ValidateRoutineReportContent(state ReportState, note, message string, outputs []ReportOutput) error {
+	if state != ReportDone {
+		return ValidateReportContent(state, note, message, outputs)
+	}
+	return validateReportContent(state, note, message, outputs, MaxReportNoteCharacters)
 }
 
 func validateReportContent(state ReportState, note, message string, outputs []ReportOutput, maxNote int) error {

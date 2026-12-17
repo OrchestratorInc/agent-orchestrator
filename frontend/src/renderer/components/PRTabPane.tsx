@@ -479,7 +479,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	return (
 		<section aria-label={t("pr.tab.label", { number: pr.number })} className="@container h-full min-h-0 bg-background" data-telemetry-surface="pr_tab" data-testid="pr-tab-pane">
 			<div className={cn("h-full overflow-y-auto", !sidebar && "pr-tab-scroll")} data-testid="pr-tab-scroll" ref={scrollerRef} tabIndex={-1}>
-				<Tabs className={cn("relative mx-auto w-full max-w-[1080px] min-w-0", sidebar ? "px-4" : "px-6", filesShown ? null : sidebar ? "@3xl:pr-[calc(1rem+252px)]" : "@3xl:pr-[calc(1.5rem+252px)]")} onValueChange={show} value={shownSection}>
+				<Tabs className={cn("relative mx-auto w-full max-w-[1080px] min-w-0", shownSection === "summary" ? "flex min-h-full flex-col" : null, sidebar ? "px-4" : "px-6", filesShown ? null : sidebar ? "@3xl:pr-[calc(1rem+252px)]" : "@3xl:pr-[calc(1.5rem+252px)]")} onValueChange={show} value={shownSection}>
 					<header className={cn("flex min-w-0 flex-col gap-2.5 pb-3", sidebar ? "pt-4" : "pt-6")}>
 						<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
 							<PRStateMenu hostId={hostId} pr={pr} sessionId={session.id} />
@@ -539,8 +539,8 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 							) : null}
 						</TabsList>
 					</div>
-					<div className={cn("min-w-0", filesShown ? null : sidebar ? "py-4" : "py-5")} ref={bodyRef}>
-						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="summary">
+					<div className={cn("min-w-0", shownSection === "summary" ? "flex flex-1 flex-col" : null, filesShown ? null : sidebar ? "py-4" : "py-5")} ref={bodyRef}>
+						<TabsContent className="flex min-w-0 flex-1 flex-col data-[state=inactive]:hidden" forceMount value="summary">
 							<PRDescriptionBody cloud={Boolean(session.cloud)} detailsFailed={detailsFailed} pr={pr} />
 						</TabsContent>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="comments">

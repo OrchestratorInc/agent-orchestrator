@@ -133,7 +133,7 @@ func newTestDriver(t *testing.T) (*Driver, *scriptedServer) {
 		t:        t,
 		toClient: serverWrites,
 		responses: map[string]string{
-			"initialize":     `{"userAgent":"ao/test","codexHome":"/tmp/.codex"}`,
+			"initialize":     `{"userAgent":"ao/0.164.0","codexHome":"/tmp/.codex"}`,
 			"model/list":     `{"data":[{"id":"gpt-test","displayName":"GPT Test","isDefault":true}]}`,
 			"thread/start":   `{"thread":{"id":"thread-1"},"model":"gpt-test","cwd":"/tmp/ws"}`,
 			"turn/start":     `{"turn":{"id":"turn-1","status":"inProgress","items":[]}}`,
@@ -981,6 +981,74 @@ func TestProbeAcceptsNewerCodexVersion(t *testing.T) {
 
 	if _, err := d.Probe(context.Background()); err != nil {
 		t.Fatalf("Probe: %v", err)
+	}
+}
+
+// A reopened chat is not probed first, and a chat joining a shared app-server is
+// refused a second initialize.
+func TestAsyncCompactionIsOnOnlyWhereCodexSurvivesAFailedSummary(t *testing.T) {
+	for version, want := range map[string]bool{"0.163.0": false, "0.164.0": true} {
+		t.Run(version, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			srv.respondTo("initialize", `{"userAgent":"agent-orchestrator/`+version+` (Mac OS 27.0.1; arm64)"}`)
+			resumed, err := d.Resume(context.Background(), ports.ChatResumeConfig{SessionID: "ao-1", WorkspacePath: "/tmp/ws", ProviderConversationID: "thread-1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = resumed.Close() }()
+			resume := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
+			if got := strings.Contains(string(resume.Params), `"features.async_compaction":true`); got != want {
+				t.Fatalf("async_compaction sent = %v, want %v: %s", got, want, resume.Params)
+			}
+
+			srv.replyError("initialize", -32600, "Already initialized")
+			joined := &conversation{conn: resumed.(*conversation).conn}
+			if fresh, err := d.initializeIfNeeded(context.Background(), joined); err != nil || fresh {
+				t.Fatalf("fresh = %v, err = %v", fresh, err)
+			}
+			if joined.asyncCompaction != want {
+				t.Fatalf("chat on a shared app-server: async compaction = %v, want %v", joined.asyncCompaction, want)
+			}
+		})
+	}
+}
+
+func TestAsyncCompactionIsLeftToTheUsersCodexConfigWhenItSetsIt(t *testing.T) {
+	const userSetsIt = `{"config":{"features":{"async_compaction":false}},"origins":{"features.async_compaction":{"name":{"type":"user"},"version":"1"}}}`
+	for name, test := range map[string]struct {
+		config, readError string
+		want              bool
+	}{
+		"set in the user's config": {config: userSetsIt, want: false},
+		"not set":                  {config: `{"config":{},"origins":{}}`, want: true},
+		"config unreadable":        {readError: "config/read failed", want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			if test.readError != "" {
+				srv.replyError("config/read", -32603, test.readError)
+			} else {
+				srv.respondTo("config/read", test.config)
+			}
+			resumed, err := d.Resume(context.Background(), ports.ChatResumeConfig{SessionID: "ao-1", WorkspacePath: "/tmp/ws", ProviderConversationID: "thread-1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = resumed.Close() }()
+			resume := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
+			if got := strings.Contains(string(resume.Params), "async_compaction"); got != test.want {
+				t.Fatalf("async_compaction sent = %v, want %v: %s", got, test.want, resume.Params)
+			}
+
+			srv.replyError("initialize", -32600, "Already initialized")
+			joined := &conversation{conn: resumed.(*conversation).conn}
+			if _, err := d.initializeIfNeeded(context.Background(), joined); err != nil {
+				t.Fatal(err)
+			}
+			if joined.asyncCompaction != test.want {
+				t.Fatalf("chat on a shared app-server: async compaction = %v, want %v", joined.asyncCompaction, test.want)
+			}
+		})
 	}
 }
 

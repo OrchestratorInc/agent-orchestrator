@@ -91,7 +91,7 @@ func newRoutineCommandFor(ctx *commandContext, path, noun, short, long string) *
 	add.Flags().StringVar(&schedule, "schedule", "", "5-field cron schedule in local time, such as \"0 9 * * *\"")
 	add.Flags().StringVar(&runAs, "run-as", string(domain.RoutineRunAsWorker), "Who runs it: worker (a hidden worker in a fresh checkout reports the result) or orchestrator (the orchestrator does it in its own turn)")
 	add.Flags().StringVar(&catchUp, "catch-up", domain.RoutineCatchUpNext, "How late a run missed while Orchestrator was off may still happen, such as 2h for a reminder; next (the default) means until the next scheduled time")
-	add.Flags().BoolVar(&onlyIfChanged, "only-if-changed", true, "Skip a run when nothing in the project changed since the last one")
+	add.Flags().BoolVar(&onlyIfChanged, "only-if-changed", false, "Skip a run when nothing in the project changed since the last one (by default every run happens)")
 	ctx.bindJSON(add, &addJSON)
 
 	var listJSON bool
@@ -264,7 +264,7 @@ func writeRoutineTable(w io.Writer, noun string, entries []routineListEntry) err
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "ID\t"+strings.ToUpper(noun)+"\tNAME\tSCHEDULE\tRUN AS\tCATCH UP\tONLY IF CHANGED\tINSTRUCTION")
 	for _, e := range entries {
-		onlyIfChanged := e.OnlyIfChanged == nil || *e.OnlyIfChanged
+		onlyIfChanged := e.OnlyIfChanged != nil && *e.OnlyIfChanged
 		runAs := e.RunAs
 		if runAs == "" {
 			runAs = string(domain.RoutineRunAsWorker)

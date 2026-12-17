@@ -714,7 +714,7 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 			select {
 			case <-controller.stopped:
 			case <-waitCtx.Done():
-				return waitCtx.Err()
+				return errors.WithStack(waitCtx.Err())
 			}
 		}
 	}
@@ -732,7 +732,7 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 			}
 			return run.err
 		case <-ctx.Done():
-			return ctx.Err()
+			return errors.WithStack(ctx.Err())
 		}
 	}
 	// Read after joining any existing wake. A stale pre-lock snapshot must not

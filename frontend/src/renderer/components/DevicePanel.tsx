@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type PointerEvent as R
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { Ban, ChevronLeft, CircleAlert, Ellipsis, GalleryHorizontal, House, LoaderCircle, Smartphone, Square } from "@/components/app-icons";
+import { Ban, ChevronLeft, CircleAlert, Ellipsis, GalleryHorizontal, House, Smartphone, Square } from "@/components/app-icons";
 import { AndroidIcon, AppleIcon } from "./icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
@@ -20,6 +20,7 @@ import { chromeForScreen, deviceChromeRoutes } from "../lib/device-chrome";
 import { useDeviceChrome } from "../hooks/useDeviceChrome";
 import { DevicePairDialog } from "./DevicePairDialog";
 import { AOMascot } from "./AOMascot";
+import { EmptyState } from "./EmptyState";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 import { useDocumentVisible } from "../lib/document-visibility";
@@ -384,14 +385,13 @@ function DevicePanelViews({ isActive, onPair, sessionId }: { isActive: boolean; 
 		<DeviceIntro
 			action={
 				<Button
-					disabled={installing}
+					loading={installing} loadingLabel={t("device.settingUp")}
 					onClick={() => (canRun ? setup.mutate() : setExploring(true))}
 					size="sm"
 					type="button"
 					variant="secondary"
 				>
-					{installing ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin motion-reduce:animate-none" /> : null}
-					{installing ? t("device.settingUp") : failure ? t("files.retry") : t("device.setupTools")}
+					{failure ? t("files.retry") : t("device.setupTools")}
 				</Button>
 			}
 			error={failure ? shortHomePaths(failure) : undefined}
@@ -561,8 +561,7 @@ function PlatformGuide({ checking, onBack, onCheck, platform }: { checking: bool
 					</ol>
 				) : null}
 				{unavailable ? null : (
-					<Button disabled={checking} onClick={onCheck} size="sm" type="button" variant="secondary">
-						{checking ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin motion-reduce:animate-none" /> : null}
+					<Button loading={checking} loadingLabel={t("settings.harness.health.checking")} onClick={onCheck} size="sm" type="button" variant="secondary">
 						{t("device.guideCheck")}
 					</Button>
 				)}
@@ -619,13 +618,14 @@ function DevicePicker({
 							</p>
 						</div>
 						<Button
+							loading={opening === device.id} loadingLabel={t("device.opening")}
 							disabled={takenByOther || problem !== undefined || opening !== undefined}
 							onClick={() => onOpen(device)}
 							size="sm"
 							type="button"
 							variant="secondary"
 						>
-							{opening === device.id ? t("device.opening") : t("device.open")}
+							{t("device.open")}
 						</Button>
 					</li>
 				);
@@ -635,12 +635,16 @@ function DevicePicker({
 	// The same page header as the guide one step away: Back, the platform, a hint.
 	return (
 		<DevicePage back={{ label: t("device.back"), onClick: onBack }} description={t("device.pickHint")} fill title={t(name)}>
-			<div className="flex flex-col gap-3">
+			<div className={cn("flex flex-col gap-3", devices.length === 0 && platform === "ios" && !phonesOnly && !status.error ? "flex-1" : null)}>
 				{error ? <p className="text-xs text-destructive">{error}</p> : null}
 				{/* Devices that could not be listed are not an empty machine: say why. */}
 				{status.error ? <p className="text-xs text-destructive [overflow-wrap:anywhere]">{shortHomePaths(status.error)}</p> : null}
 				{devices.length === 0 ? (
-					status.error ? null : <PanelMessage compact>{t(phonesOnly ? "device.noPhones" : platform === "ios" ? "device.noIosDevices" : "device.noAndroidDevices")}</PanelMessage>
+					status.error ? null : phonesOnly ? (
+						<PanelMessage compact>{t("device.noPhones")}</PanelMessage>
+					) : platform === "ios" ? (
+						<EmptyState className="flex-1 justify-center py-6" scene="iosSimulators" size="panel" title={t("device.noIosDevices")} description={t("device.noIosDevicesHint")} />
+					) : <PanelMessage compact>{t("device.noAndroidDevices")}</PanelMessage>
 				) : phones.length === 0 ? (
 					rows(devices)
 				) : (

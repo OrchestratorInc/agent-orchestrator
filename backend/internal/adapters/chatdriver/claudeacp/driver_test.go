@@ -599,6 +599,18 @@ func TestRuntimeCommandOverride(t *testing.T) {
 	}
 }
 
+func TestHistoryCheckedLoadDoesNotShareAHost(t *testing.T) {
+	t.Setenv("CLAUDE_AGENT_LOGS", "")
+	cfg := acpdriver.LaunchConfig{SessionID: "s", SkillSessionID: "s", DataDir: "/data"}
+	if !sharesClaudeHost(cfg, nil) {
+		t.Fatal("an ordinary chat should share a host")
+	}
+	cfg.RequireHistory = true
+	if sharesClaudeHost(cfg, nil) {
+		t.Fatal("a history-checked load shares a host, which replays only the latest turn")
+	}
+}
+
 type rejectedClaudePlugin struct {
 	binary     string
 	workingDir string

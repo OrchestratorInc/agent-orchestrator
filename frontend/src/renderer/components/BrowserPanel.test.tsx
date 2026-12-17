@@ -1662,6 +1662,16 @@ describe("BrowserPanel", () => {
 
 		expect(screen.getByText("Enter a URL or click one in the terminal.")).toBeInTheDocument();
 		expect(screen.getByText("Connection refused")).toBeInTheDocument();
+		// A failed load is not an empty state, so it gets no drawing.
+		expect(document.querySelector('[data-ruto-scene="browser"]')).toBeNull();
+	});
+
+	it("draws Ruto above the blank tab's line", () => {
+		hookState.navState = { ...hookState.navState, url: "", error: undefined };
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+
+		expect(screen.getByText("Enter a URL or click one in the terminal.")).toBeInTheDocument();
+		expect(document.querySelector('[data-ruto-scene="browser"]')).not.toBeNull();
 	});
 
 	it("keeps manual browsing controls enabled for terminated sessions while disabling agent-only actions", async () => {
