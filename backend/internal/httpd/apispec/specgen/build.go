@@ -2422,7 +2422,7 @@ func shellTerminalOperations() []operation {
 		},
 		{
 			method: http.MethodPatch, path: "/api/v1/settings/limit-agent-fallback", id: "updateLimitAgentFallback", tag: "settings",
-			summary: "Choose the agent a usage-limited Chat session switches to when no account has room",
+			summary: "Choose the agents, in order, a usage-limited Chat session switches to when no account has room",
 			reqBody: controllers.UpdateLimitAgentFallbackRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},

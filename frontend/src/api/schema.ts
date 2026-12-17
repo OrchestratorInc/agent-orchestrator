@@ -7319,7 +7319,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Choose the agent a usage-limited Chat session switches to when no account has room */
+        /** Choose the agents, in order, a usage-limited Chat session switches to when no account has room */
         patch: operations["updateLimitAgentFallback"];
         trace?: never;
     };
@@ -14022,8 +14022,8 @@ export interface components {
             harnessDefaults?: {
                 [key: string]: components["schemas"]["HarnessDefault"];
             };
-            /** @description When a Chat turn is refused for a usage limit and no other account of its agent has room, the session switches to this agent and resumes the refused request there. Empty switches to no other agent (Settings, Agent accounts). */
-            limitAgentFallback: string;
+            /** @description When a Chat turn is refused for a usage limit and no other account of its agent has room, the session switches to the first of these agents it is not already on and has not found at its limit, and resumes the refused request there. Empty switches to no other agent (Settings, Agent accounts). */
+            limitAgentFallbacks: string[];
             localEnabled: boolean;
             /** @description Developer mode: the app's Notifications revamp preview is on. The app keeps it in step with its own switch. While it is off the daemon records no notification when a session finishes replying to the user. */
             notificationsRevamp: boolean;
@@ -14768,8 +14768,8 @@ export interface components {
             permissions?: "" | "default" | "accept-edits" | "auto" | "bypass-permissions" | null;
         };
         UpdateLimitAgentFallbackRequest: {
-            /** @description Agent id to switch to at a usage limit; an empty string turns the switch off. */
-            agent: string;
+            /** @description Agent ids to switch to at a usage limit, in the order to try them; an empty list turns the switch off. */
+            agents: string[];
         };
         UpdateMemoryFileRequest: {
             content: string;

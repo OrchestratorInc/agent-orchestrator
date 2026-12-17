@@ -412,11 +412,11 @@ func TestUsageLimitDaemonAutomaticallyResumesBothProviders(t *testing.T) {
 func TestUsageLimitDaemonSwitchesToTheFallbackAgent(t *testing.T) {
 	f := newUsageLimitDaemonFixture(t)
 	var settings struct {
-		LimitAgentFallback string `json:"limitAgentFallback"`
+		LimitAgentFallbacks []string `json:"limitAgentFallbacks"`
 	}
-	f.daemon.mustCall("PATCH", "/settings/limit-agent-fallback", http.StatusOK, map[string]any{"agent": "codex"}, &settings)
-	if settings.LimitAgentFallback != "codex" {
-		t.Fatalf("limit agent fallback = %q, want codex", settings.LimitAgentFallback)
+	f.daemon.mustCall("PATCH", "/settings/limit-agent-fallback", http.StatusOK, map[string]any{"agents": []string{"codex"}}, &settings)
+	if len(settings.LimitAgentFallbacks) != 1 || settings.LimitAgentFallbacks[0] != "codex" {
+		t.Fatalf("limit agent fallbacks = %q, want [codex]", settings.LimitAgentFallbacks)
 	}
 	session := f.sessions["claude-code"]
 	marker := fmt.Sprintf("%s 600000 %d %sclaude-code", usageLimitTrigger, time.Now().UnixNano(), usageLimitRefuseOn)
