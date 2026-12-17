@@ -7,12 +7,12 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: EscalateNewestQuestion :execrows
--- Hands a session's newest question or stuck report on to the user, once.
+-- Hands a session's newest question, stuck or blocked report on to the user, once.
 UPDATE reports
 SET escalated_at = COALESCE(escalated_at, sqlc.arg(escalated_at))
 WHERE id = (
     SELECT q.id FROM reports q
-    WHERE q.session_id = sqlc.arg(session_id) AND q.state IN ('needs_input', 'stuck')
+    WHERE q.session_id = sqlc.arg(session_id) AND q.state IN ('needs_input', 'stuck', 'blocked')
     ORDER BY q.created_at DESC, q.id DESC
     LIMIT 1
 );
@@ -191,11 +191,11 @@ SELECT EXISTS (
 
 -- name: ListReportClaimsBySessions :many
 -- Each listed session's newest report that makes a claim (done, needs input,
--- stuck, a checkpoint), marked is_latest, and its newest question or stuck
--- report, which a later checkpoint may only restate; one row when they are the
+-- stuck, blocked, a checkpoint), marked is_latest, and its newest question,
+-- stuck or blocked report, which a later checkpoint may only restate; one row when they are the
 -- same report. A message-only report makes no claim, nor does a silent one,
--- which Orchestrator files when a worker stopped without reporting. A question or stuck
--- report is marked answered once a person or another session has messaged the
+-- which Orchestrator files when a worker stopped without reporting. A question,
+-- stuck or blocked report is marked answered once a person or another session has messaged the
 -- session since; AO's own nudges and follow-ups (automation with no sender
 -- session) do not answer it. A message counts from when it reached the
 -- session: its turn's start, or for one drained into a running turn, when its
@@ -218,7 +218,7 @@ SELECT r.session_id, r.state, r.note, r.created_at, r.audience, r.audience_sessi
           AND (newer.created_at > r.created_at
                OR (newer.created_at = r.created_at AND newer.id > r.id))
     ) AS INTEGER) AS is_latest,
-    CAST(CASE WHEN r.state IN ('needs_input', 'stuck') THEN COALESCE((
+    CAST(CASE WHEN r.state IN ('needs_input', 'stuck', 'blocked') THEN COALESCE((
         SELECT COALESCE(t.started_at, t.completed_at, m.created_at)
         FROM conversations c
         JOIN conversation_messages m ON m.conversation_id = c.id
@@ -252,12 +252,12 @@ WHERE r.state NOT IN ('', 'silent')
                  OR (newer.created_at = r.created_at AND newer.id > r.id))
       )
       OR (
-          r.state IN ('needs_input', 'stuck')
+          r.state IN ('needs_input', 'stuck', 'blocked')
           AND NOT EXISTS (
               SELECT 1
               FROM reports newer
               WHERE newer.session_id = r.session_id
-                AND newer.state IN ('needs_input', 'stuck')
+                AND newer.state IN ('needs_input', 'stuck', 'blocked')
                 AND (newer.created_at > r.created_at
                      OR (newer.created_at = r.created_at AND newer.id > r.id))
           )
