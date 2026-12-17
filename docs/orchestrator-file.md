@@ -93,7 +93,8 @@ x-team-notes: "kept verbatim by ao adopt and ao export --merge"
   `computer.qa-box`.
 - Keys starting with `x-` are allowed on every object. AO ignores them, and
   `ao adopt` and `ao export --merge` keep them as they are. Any other unknown
-  key is an error (`UNKNOWN_FIELD`).
+  key is an error (`UNKNOWN_FIELD`). In a project's `services` and `commands`
+  every key is a name, so `x-build: go build` is a command named `x-build`.
 - Durations are whole minutes, hours or days: `15m`, `8h`, `7d`.
 - People are named by the email of an active member of the organization.
 - Secrets are names only. Values are set in AO and never appear in a file, a

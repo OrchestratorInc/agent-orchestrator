@@ -27,9 +27,9 @@ found by walking up from the working directory to the repository root;
 
 | Exit | `ao plan` | `ao apply` |
 |---|---|---|
-| `0` | No changes (marking adopted resources as managed is not a change) | Applied, or nothing to apply |
+| `0` | No changes (marking adopted resources as managed is not a change) | Applied, or nothing to apply; with `--wait=false`, AO Cloud accepted the apply, which may still be running |
 | `1` | AO Cloud unreachable | A step failed; nothing was rolled back |
-| `2` | The file is invalid | Wrong usage |
+| `2` | The file is invalid | Wrong usage, or (without a plan id) the file is invalid |
 | `3` | A person must decide: a resource exists but no file manages it (`EXISTS_UNMANAGED`, fix with `ao adopt`), another file manages it (`MANAGED_BY_OTHER`), or it is protected (`PROTECTED`, needs `--allow-destroy`) | The plan is stale (`PLAN_STALE`: run `ao plan` again), the file differs from the planned one, another apply runs, a confirmation is needed, or only an organization admin may apply |
 | `4` | | Still applying when `--timeout` ended; AO Cloud keeps going |
 | `5` | Refused by the API key's level | Refused by the API key's level, or run inside an AO session without `AO_API_KEY` |
@@ -41,8 +41,7 @@ found by walking up from the working directory to the repository root;
   is set, and even then apply only when the user asked for it.
 - To change the setup, edit the file, run `ao validate --offline`, then
   `ao plan --markdown > plan.md` and put `plan.md` in the pull request body
-  (`gh pr create --body-file plan.md`; in an AO Cloud session,
-  `ao pr-create --body-file plan.md`).
+  (`gh pr create --body-file plan.md`).
   The plan id (`pln_...`) in it is what a person or CI applies.
 - In an AO Cloud session `ao plan` needs `AO_API_KEY` (the session's own
   credential cannot plan yet). Without it, open the pull request with the file

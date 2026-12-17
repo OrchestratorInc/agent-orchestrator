@@ -13,7 +13,7 @@ func Discover(dir string) string {
 	for {
 		for _, name := range FileNames {
 			candidate := filepath.Join(dir, name)
-			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
 				return candidate
 			}
 		}

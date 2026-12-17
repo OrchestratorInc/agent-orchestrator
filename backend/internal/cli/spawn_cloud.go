@@ -35,7 +35,6 @@ type spawnedComputer struct {
 }
 
 func (c *commandContext) cloudSpawn(ctx context.Context, req cloudSpawnRequest, key string) (cloudSessionWire, error) {
-	req.InterfaceMode = cmp.Or(req.InterfaceMode, "chat")
 	var res struct {
 		Session cloudSessionWire `json:"session"`
 	}
@@ -196,9 +195,7 @@ func (c *commandContext) spawnOnCloud(cmd *cobra.Command, opts spawnOptions, com
 	}
 	req := cloudSpawnRequest{ProjectID: project.ID, Kind: kind, Harness: harness, DisplayName: name, NameFromPrompt: fromPrompt, Prompt: opts.prompt,
 		Model: strings.TrimSpace(opts.model), ReasoningEffort: strings.TrimSpace(opts.effort)}
-	if opts.mode == "tui" {
-		req.InterfaceMode = "tui"
-	}
+	req.InterfaceMode = opts.mode
 	var placed *spawnedComputer
 	if computer != nil {
 		req.ComputerID = computer.ID
@@ -250,7 +247,7 @@ func (c *commandContext) cloudSpawnFromDaemonRequest(ctx context.Context, payloa
 		}
 	}
 	session, err := c.cloudSpawn(ctx, cloudSpawnRequest{ProjectID: req.ProjectID, Kind: cmp.Or(req.Kind, "worker"), Harness: harness,
-		DisplayName: cmp.Or(strings.TrimSpace(req.DisplayName), harness), Prompt: req.Prompt, Model: req.Model, ReasoningEffort: req.Effort, ComputerID: req.ComputerID}, uuid.NewString())
+		DisplayName: cmp.Or(strings.TrimSpace(req.DisplayName), harness), Prompt: req.Prompt, Model: req.Model, ReasoningEffort: req.Effort, ComputerID: req.ComputerID, InterfaceMode: "chat"}, uuid.NewString())
 	if err != nil {
 		return nil, err
 	}

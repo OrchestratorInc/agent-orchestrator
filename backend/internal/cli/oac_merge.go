@@ -49,7 +49,7 @@ func mergeOACFile(existing, exported []byte, adopt *oacfile.Address) ([]byte, []
 			continue
 		}
 		for i := 0; i+1 < len(srcSection.Content); i += 2 {
-			key, value := srcSection.Content[i], srcSection.Content[i+1]
+			key, value := srcSection.Content[i], resolvedCopy(srcSection.Content[i+1])
 			addr := oacfile.Address{Type: t, Name: key.Value}
 			if strings.HasPrefix(key.Value, "x-") || adopt != nil && addr != *adopt {
 				continue
@@ -195,6 +195,23 @@ func deepCopyNode(n *yaml.Node) *yaml.Node {
 	out.Content = make([]*yaml.Node, len(n.Content))
 	for i, child := range n.Content {
 		out.Content[i] = deepCopyNode(child)
+	}
+	return &out
+}
+
+// resolvedCopy copies n with every alias under it replaced by what it names,
+// so the copy can move into another document.
+func resolvedCopy(n *yaml.Node) *yaml.Node {
+	target := n
+	for target.Kind == yaml.AliasNode && target.Alias != nil {
+		target = target.Alias
+	}
+	out := *target
+	out.Anchor = ""
+	out.LineComment = n.LineComment
+	out.Content = make([]*yaml.Node, len(target.Content))
+	for i, child := range target.Content {
+		out.Content[i] = resolvedCopy(child)
 	}
 	return &out
 }

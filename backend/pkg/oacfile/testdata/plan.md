@@ -18,6 +18,7 @@
 adopt computer scratch
 release computer old-box (kept, no longer managed by oac:platform)
 - image legacy
+= project api (unchanged)
 ```
 
 #### Drift since the last apply

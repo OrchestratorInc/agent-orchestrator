@@ -2,6 +2,7 @@ package oacfile
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"time"
@@ -26,6 +27,9 @@ func ParseDuration(s string) (time.Duration, error) {
 		return 0, fmt.Errorf("%q must be from 1 to 1000000 %s", s, map[string]string{"m": "minutes", "h": "hours", "d": "days"}[m[2]])
 	}
 	unit := map[string]time.Duration{"m": time.Minute, "h": time.Hour, "d": day}[m[2]]
+	if n > math.MaxInt64/int64(unit) {
+		return 0, fmt.Errorf("%q is too long", s)
+	}
 	return time.Duration(n) * unit, nil
 }
 

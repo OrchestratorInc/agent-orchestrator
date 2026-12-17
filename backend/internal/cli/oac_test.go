@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -407,6 +408,16 @@ func TestOACApply(t *testing.T) {
 	if _, _, err := f.exec(t, "apply", "--last"); err != nil || f.applyBodies[len(f.applyBodies)-1].body["planId"] != "pln_A" {
 		t.Fatalf("--last after ao plan: %v", err)
 	}
+	defaultMe := f.me
+	f.me = `{"organizations":[{"id":"org_team","slug":"team","offering":{"kind":"b2b"}},{"id":"org_other","slug":"other","offering":{"kind":"b2b"}}],"activeOrganizationId":"org_other"}`
+	before = len(f.applyBodies)
+	if _, _, err := f.exec(t, "apply", "--last", "--org", "other"); ExitCode(err) != 2 || len(f.applyBodies) != before {
+		t.Fatalf("--last in another organization: exit %d %v", ExitCode(err), err)
+	}
+	if _, _, err := f.exec(t, "apply", "--last"); err != nil || len(f.find(http.MethodPost, "/orgs/org_team/oac/applies")) == 0 {
+		t.Fatalf("--last applies where the plan was made: %v", err)
+	}
+	f.me = defaultMe
 
 	if _, _, err := f.exec(t, "apply", "nope"); ExitCode(err) != 2 {
 		t.Fatalf("bad id exit = %d", ExitCode(err))
@@ -596,8 +607,14 @@ func TestSpawnResolvesCloudComputers(t *testing.T) {
 	}
 	body := f.find(http.MethodPost, "/orgs/org_team/sessions")[0].body
 	if body["computerId"] != "c_qa-box" || body["projectId"] != "p1" || body["harness"] != "claude-code" || body["prompt"] != "Reproduce the checkout bug" ||
-		body["displayName"] != "Reproduce the checkout bug" || body["nameFromPrompt"] != true || body["interfaceMode"] != "chat" {
+		body["displayName"] != "Reproduce the checkout bug" || body["nameFromPrompt"] != true || body["interfaceMode"] != nil {
 		t.Fatalf("spawn sent %v", body)
+	}
+	if _, _, err := f.exec(t, "spawn", "--computer", "qa-box", "--mode", "chat", "Reproduce it"); err != nil {
+		t.Fatalf("spawn --mode chat: %v", err)
+	}
+	if sent := f.find(http.MethodPost, "/orgs/org_team/sessions"); sent[len(sent)-1].body["interfaceMode"] != "chat" {
+		t.Fatalf("spawn --mode chat sent %v", sent[len(sent)-1].body)
 	}
 	out, _, err = f.exec(t, "spawn", "--host", "qa-box", "--prompt", "Run the e2e suite", "--name", "e2e", "--json")
 	var res struct {
@@ -917,6 +934,51 @@ func TestOACAccountCommandsRefuseAnAgentToken(t *testing.T) {
 	}
 	if _, _, err := f.exec(t, "schema"); err != nil {
 		t.Fatalf("schema: %v", err)
+	}
+	t.Setenv(cloudKeyEnv, "aok_test")
+	if _, _, err := f.exec(t, "export", "computer", "qa-box"); ExitCode(err) == exitRefused {
+		t.Fatalf("export with %s under %s: %v", cloudKeyEnv, agentTokenEnv, err)
+	}
+}
+
+func TestOACExportTakesOneSelector(t *testing.T) {
+	f := newOACFake(t)
+	for _, args := range [][]string{{"export", "computer", "qa-box", "--all"}, {"export", "computer", "qa-box", "--set", "platform"}} {
+		if _, _, err := f.exec(t, args...); ExitCode(err) != 2 {
+			t.Fatalf("%v: exit %d %v", args, ExitCode(err), err)
+		}
+	}
+	if len(f.requests) != 0 {
+		t.Fatalf("refused export called AO Cloud: %v", f.requests)
+	}
+}
+
+func TestMergeResolvesAliasesInTheExportedFile(t *testing.T) {
+	existing := "apiVersion: ao/v1\nkind: Setup\nmetadata:\n  name: platform\n"
+	exported := existing + "computers:\n  qa-box: &box\n    image: api-dev\n    shared: org\n  qa-two: *box\n"
+	merged, _, err := mergeOACFile([]byte(existing), []byte(exported), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(merged), "*box") || strings.Contains(string(merged), "&box") {
+		t.Fatalf("merged file keeps the export's alias:\n%s", merged)
+	}
+	var back map[string]any
+	if err := yaml.Unmarshal(merged, &back); err != nil {
+		t.Fatalf("merged file does not parse: %v\n%s", err, merged)
+	}
+	if two, _ := back["computers"].(map[string]any)["qa-two"].(map[string]any); two["image"] != "api-dev" {
+		t.Fatalf("qa-two = %v", back["computers"])
+	}
+}
+
+func TestOACFileReadIsBounded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "orchestrator.yaml")
+	if err := os.WriteFile(path, bytes.Repeat([]byte("#"), oacfile.MaxFileBytes+10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := readOACFile(path); ExitCode(err) != 2 || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("a file over the limit: exit %d %v", ExitCode(err), err)
 	}
 }
 

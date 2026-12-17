@@ -86,7 +86,11 @@ func Canonical(t Type, spec map[string]any) map[string]any {
 		mapList(out, "setup", normProjectStep)
 		mapList(out, "cleanup", normProjectStep)
 		mapList(out, "refresh", normProjectStep)
+		if orchestrator, ok := out["orchestrator"].(map[string]any); ok {
+			dropExtensions(orchestrator)
+		}
 		if snapshot, ok := out["snapshot"].(map[string]any); ok {
+			dropExtensions(snapshot)
 			mapKey(snapshot, "refresh_every", durationValue)
 		}
 		sortSet(out, "env")
@@ -96,6 +100,7 @@ func Canonical(t Type, spec map[string]any) map[string]any {
 		mapKey(out, "owner", normEmail)
 		mapKey(out, "shared", normShared)
 		if sleep, ok := out["sleep"].(map[string]any); ok {
+			dropExtensions(sleep)
 			mapKey(sleep, "after", durationValue)
 			mapKey(sleep, "deep_after", durationValue)
 		}
@@ -373,4 +378,14 @@ func ChangeID(a Address, action Action, beforeVersion string, after map[string]a
 	}
 	sum := sha256.Sum256([]byte(a.String() + "|" + string(action) + "|" + beforeVersion + "|" + string(data)))
 	return "chg_" + hex.EncodeToString(sum[:])[:12]
+}
+
+// dropExtensions removes x- keys from a settings object, as Parse does. Not
+// for command-name maps, where an x- name can be a command.
+func dropExtensions(m map[string]any) {
+	for key := range m {
+		if strings.HasPrefix(key, "x-") {
+			delete(m, key)
+		}
+	}
 }

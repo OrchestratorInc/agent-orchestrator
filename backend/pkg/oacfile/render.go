@@ -193,6 +193,7 @@ var symbols = map[Action]string{
 	ActionDelete:  "  -",
 	ActionAdopt:   "  adopt",
 	ActionRelease: "  release",
+	ActionNoop:    "  =",
 }
 
 func changeLines(p *Plan) []string {
@@ -208,6 +209,8 @@ func changeLines(p *Plan) []string {
 			head += parens(createDetail(c.Type, c.After))
 		case ActionRelease:
 			head += " (kept, no longer managed by " + p.Set + ")"
+		case ActionNoop:
+			head += " (unchanged)"
 		}
 		lines = append(lines, head)
 		for _, d := range c.Diff {

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://api.aoagents.dev/api/cloud/v1/oac/schema",
   "title": "AO orchestrator file (apiVersion ao/v1)",
-  "description": "orchestrator.yaml: AO Cloud projects, images, computers, orchestrators and automations as code. Keys starting with x- are allowed on every object and ignored.",
+  "description": "orchestrator.yaml: AO Cloud projects, images, computers, orchestrators and automations as code. Keys starting with x- are allowed on every object and ignored, except in services and commands, where a key is a name (x-build is a command named x-build).",
   "type": "object",
   "required": [
     "apiVersion",
@@ -401,6 +401,9 @@
               "$ref": "#/$defs/duration",
               "description": "How often the snapshot is rebuilt from the default branch, 15m to 24h."
             }
+          },
+          "patternProperties": {
+            "^x-": {}
           },
           "additionalProperties": false
         },

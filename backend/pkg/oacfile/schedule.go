@@ -120,6 +120,9 @@ func parseSchedule(s string) (rule, error) {
 
 func parseCron(s string) (rule, error) {
 	f := strings.Fields(s)
+	if len(f) != 5 {
+		return rule{}, fmt.Errorf("cron %q must have five fields: minute hour day-of-month month day-of-week", s)
+	}
 	minute, err := boundedInt(f[0], 59, "minute")
 	if err != nil {
 		return rule{}, err
@@ -137,7 +140,10 @@ func parseCron(s string) (rule, error) {
 		if err != nil {
 			return rule{}, err
 		}
-		r.freq, r.byDay = "WEEKLY", days
+		// Every day of the week is the same schedule as every day.
+		if len(days) < len(weekdayNames) {
+			r.freq, r.byDay = "WEEKLY", days
+		}
 	}
 	return r, nil
 }
@@ -256,7 +262,19 @@ func parseRRule(s string) (rule, error) {
 	if !slices.Contains(slowEnough, r.freq) {
 		return rule{}, fmt.Errorf("FREQ=%s runs too often; automations run at most hourly", r.freq)
 	}
-	if r.freq == "HOURLY" && len(r.byMinute) > 1 {
+	for _, h := range r.byHour {
+		if h < 0 || h > 23 {
+			return rule{}, fmt.Errorf("BYHOUR %d must be from 0 to 23", h)
+		}
+	}
+	for _, m := range r.byMinute {
+		if m < 0 || m > 59 {
+			return rule{}, fmt.Errorf("BYMINUTE %d must be from 0 to 59", m)
+		}
+	}
+	// Two minutes of the same hour, or two seconds of the same minute, are
+	// less than an hour apart whatever the frequency.
+	if len(r.byMinute) > 1 || slices.ContainsFunc(r.other, func(o string) bool { return strings.HasPrefix(o, "BYSECOND=") && strings.Contains(o, ",") }) {
 		return rule{}, errors.New("runs more than once an hour; automations run at most hourly")
 	}
 	if r.freq == "DAILY" && r.interval == 1 && len(r.byHour) == 0 && len(r.byDay) == 0 && len(r.byMinute) == 0 && len(r.other) == 0 {

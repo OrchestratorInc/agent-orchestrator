@@ -84,14 +84,29 @@ func readOACFile(path string) (string, []byte, error) {
 			return "", nil, usageError{errors.New("no orchestrator file (orchestrator.yaml, orchestrator.yml or orchestrator.json) here or above it up to the repository root; pass -f FILE, or write one with `ao export --all --out orchestrator.yaml`")}
 		}
 	}
-	data, err := os.ReadFile(path) // #nosec G304 -- the orchestrator file the user names.
+	data, err := readBoundedOACFile(path)
 	if err != nil {
-		return "", nil, usageError{fmt.Errorf("read the orchestrator file: %w", err)}
-	}
-	if len(data) > oacfile.MaxFileBytes {
-		return "", nil, usageError{fmt.Errorf("%s is larger than %d KiB", path, oacfile.MaxFileBytes>>10)}
+		return "", nil, usageError{err}
 	}
 	return path, data, nil
+}
+
+// readBoundedOACFile reads at most one byte past the size an orchestrator
+// file may have, so a huge file is refused without reading all of it.
+func readBoundedOACFile(path string) ([]byte, error) {
+	file, err := os.Open(path) // #nosec G304 -- the orchestrator file the user names.
+	if err != nil {
+		return nil, fmt.Errorf("read the orchestrator file: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.LimitReader(file, int64(oacfile.MaxFileBytes)+1))
+	if err != nil {
+		return nil, fmt.Errorf("read the orchestrator file: %w", err)
+	}
+	if len(data) > oacfile.MaxFileBytes {
+		return nil, fmt.Errorf("%s is larger than %d KiB", path, oacfile.MaxFileBytes>>10)
+	}
+	return data, nil
 }
 
 func printProblems(w io.Writer, file string, problems oacfile.Problems) error {
@@ -563,7 +578,7 @@ func newApplyCommand(ctx *commandContext) *cobra.Command {
 			"Exit codes: 0 applied or nothing to apply, 1 the apply failed, 3 refused (the plan is stale, the file differs, another apply runs, confirmation needed), 4 still running when --timeout ended, 5 refused by the key's level.",
 		Args: usageArgs(cobra.MaximumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if strings.TrimSpace(os.Getenv("AO_SESSION_ID")) != "" && strings.TrimSpace(os.Getenv(cloudKeyEnv)) == "" {
+			if ctx.fromSession != "" && strings.TrimSpace(os.Getenv(cloudKeyEnv)) == "" {
 				return exitError{code: exitRefused, err: errors.New("ao apply is refused inside an AO session: agents plan, people and CI apply. Attach `ao plan --markdown` to a pull request for a person to apply, or set AO_API_KEY to a manage key")}
 			}
 			if len(args) == 1 && f.last {
@@ -580,6 +595,9 @@ func newApplyCommand(ctx *commandContext) *cobra.Command {
 						return err
 					}
 					planID = last.PlanID
+					if err := ctx.matchLastPlanOrg(cmd.Context(), last.OrgID); err != nil {
+						return err
+					}
 				}
 				if !strings.HasPrefix(planID, "pln_") {
 					return usageError{fmt.Errorf("%q is not a plan id (pln_...); run `ao plan` to make one", planID)}
@@ -654,6 +672,26 @@ func newApplyCommand(ctx *commandContext) *cobra.Command {
 	return ctx.cloudCommand(cmd)
 }
 
+// matchLastPlanOrg applies a saved plan in the organization it was made in:
+// that is the default, and another --org is refused.
+func (c *commandContext) matchLastPlanOrg(ctx context.Context, orgID string) error {
+	if orgID == "" {
+		return nil
+	}
+	if strings.TrimSpace(c.org) == "" {
+		c.org = orgID
+		return nil
+	}
+	account, err := c.cloudLogin(ctx, false)
+	if err != nil {
+		return err
+	}
+	if account.orgID != orgID {
+		return usageError{fmt.Errorf("the last plan was made in organization %s, not the one --org %q names; drop --org, or run `ao plan` there", orgID, c.org)}
+	}
+	return nil
+}
+
 var exportTypes = []string{"project", "image", "computer", "orchestrator", "automation"}
 
 func parseResourceArgs(typ, name string) (oacfile.Address, error) {
@@ -693,7 +731,7 @@ func (c *commandContext) defaultExportSet(ctx context.Context) (string, error) {
 		return "", nil
 	}
 	var f *oacfile.File
-	if data, readErr := os.ReadFile(path); readErr == nil { // #nosec G304 -- the discovered orchestrator file.
+	if data, readErr := readBoundedOACFile(path); readErr == nil {
 		f, _ = oacfile.Parse(filepath.Base(path), data)
 	}
 	if f == nil || f.Metadata.Name == "" {
@@ -768,15 +806,15 @@ func createOACFile(path string, data []byte) error {
 // editOACFile merges exported into the file at path as it is now, and writes
 // the result only if nobody changed the file while it was merged.
 func editOACFile(path string, merge func(existing []byte) ([]byte, error)) error {
-	before, err := os.ReadFile(path) // #nosec G304 -- the orchestrator file the user names.
+	before, err := readBoundedOACFile(path)
 	if err != nil {
-		return usageError{fmt.Errorf("read the orchestrator file: %w", err)}
+		return usageError{err}
 	}
 	merged, err := merge(before)
 	if err != nil {
 		return err
 	}
-	now, err := os.ReadFile(path) // #nosec G304 -- the same file, read again.
+	now, err := readBoundedOACFile(path)
 	if err != nil {
 		return err
 	}
@@ -806,6 +844,8 @@ func newExportCommand(ctx *commandContext) *cobra.Command {
 			}
 			body := map[string]any{}
 			switch {
+			case len(args) == 2 && (set != "" || all):
+				return usageError{errors.New("pass TYPE NAME, --set or --all, not more than one")}
 			case len(args) == 2:
 				addr, err := parseResourceArgs(args[0], args[1])
 				if err != nil {

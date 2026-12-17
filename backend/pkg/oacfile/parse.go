@@ -71,6 +71,8 @@ func Parse(name string, data []byte) (*File, Problems) {
 	var extra yaml.Node
 	if err := dec.Decode(&extra); err == nil {
 		d.errorf(&extra, CodeMultipleDocuments, "", "the file holds more than one YAML document; keep one")
+	} else if !errors.Is(err, io.EOF) {
+		return nil, Problems{yamlProblem(err)}
 	}
 	root := &doc
 	if root.Kind == yaml.DocumentNode && len(root.Content) == 1 {

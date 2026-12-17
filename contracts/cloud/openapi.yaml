@@ -21055,7 +21055,9 @@ components:
             computer is woken and the session starts once it is awake. Not
             sent with computeConnectionId or sandboxProviderConnectionId (409
             COMPUTER_PLACEMENT_CONFLICT). Send it only when /me
-            offering.features lists computers.
+            offering.features lists computers. projectId is still required:
+            the server does not fill it in from the computer, so a client
+            that wants the computer's default project sends its project.id.
         requestedOutput:
           $ref: "#/components/schemas/RequestedOutput"
         interfaceMode:

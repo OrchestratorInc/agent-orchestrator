@@ -758,3 +758,54 @@ func TestSchedulesKeepAWeekStartThatChangesTheWeeks(t *testing.T) {
 		t.Fatal("WKST=MO is the default")
 	}
 }
+
+func TestParseRejectsWhatItCannotReadExactly(t *testing.T) {
+	for name, schedule := range map[string]string{
+		"two minutes of an hour":  "FREQ=DAILY;BYHOUR=2;BYMINUTE=0,30",
+		"two seconds of a minute": "FREQ=HOURLY;BYMINUTE=0;BYSECOND=0,30",
+		"hour 24":                 "FREQ=DAILY;BYHOUR=24;BYMINUTE=0",
+		"minute 60":               "FREQ=DAILY;BYHOUR=2;BYMINUTE=60",
+		"a sixth cron field":      "0 2 * * MON\u00a0TUE",
+	} {
+		if _, err := ScheduleToRRule(schedule); err == nil {
+			t.Errorf("%s: %q accepted", name, schedule)
+		}
+	}
+	if got, err := ScheduleToRRule("FREQ=DAILY;BYHOUR=23;BYMINUTE=59"); err != nil || got != "FREQ=DAILY;BYHOUR=23;BYMINUTE=59" {
+		t.Errorf("hour 23 = %q, %v", got, err)
+	}
+	if !SameSchedule("0 2 * * *", "0 2 * * 0-6") {
+		t.Error("every day of the week is every day")
+	}
+	if _, err := ParseDuration("213504d"); err == nil {
+		t.Error("a duration that overflows was accepted")
+	}
+	if _, problems := Parse("f", []byte(head+"---\nprojects: [\n")); problems.Errors() == 0 {
+		t.Error("a broken second document was accepted")
+	}
+	a := Canonical(TypeProject, map[string]any{"repo": "github.com/acme/api", "snapshot": map[string]any{"enabled": false, "x-team": "web"}})
+	b := Canonical(TypeProject, map[string]any{"repo": "github.com/acme/api", "snapshot": map[string]any{"enabled": false}})
+	if !reflect.DeepEqual(a, b) {
+		t.Errorf("an x- key changed the canonical spec: %v vs %v", a, b)
+	}
+	if _, problems := Validate("f", []byte(head+"projects:\n  api:\n    repo: github.com/acme/api\n    snapshot: {enabled: false, x-note: draft}\n")); problems.Errors() != 0 {
+		t.Errorf("an x- key in snapshot: %+v", problems)
+	}
+}
+
+func TestDiscoverSkipsWhatIsNotAFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "orchestrator.yaml"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(dir, "orchestrator.yml")
+	if err := os.WriteFile(want, []byte(head), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := Discover(dir); got != want {
+		t.Fatalf("Discover = %q, want %q", got, want)
+	}
+}

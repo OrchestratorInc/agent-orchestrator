@@ -17,6 +17,7 @@ Drift since the last apply (applying puts back what the file says):
   adopt computer scratch
   release computer old-box (kept, no longer managed by oac:platform)
   - image legacy
+  = project api (unchanged)
 
 Not managed by this file:
   computer.scratch, created by pritom@acme.dev on 2026-12-13 (ao adopt computer scratch)
