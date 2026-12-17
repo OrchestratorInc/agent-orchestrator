@@ -37,7 +37,9 @@ func TestRoutineResultReadsTextArtifactsInsideTheSessionDirectory(t *testing.T) 
 		artifact(filepath.Join(dir, "..", filepath.Base(outside), "secret.md")),
 		{Kind: domain.ReportOutputPRCreated, Reference: "https://example.com/pr/1"},
 	})
-	if want := "<routine-result file=\"brief.md\">\n# Brief\n</routine-result>"; got != want {
+	want := "<routine-result file=\"brief.md\">\n# Brief\n</routine-result>\n" +
+		"<routine-result file=\"chart.png\">\n[not a text file, so not included; read it at " + filepath.Join(resolvedDir(dir), "chart.png") + "]\n</routine-result>"
+	if got != want {
 		t.Fatalf("routineResult = %q, want %q", got, want)
 	}
 }
@@ -60,6 +62,17 @@ func TestRoutineResultCapsTheTextAndNamesWhereTheRestIs(t *testing.T) {
 	}
 	if body := strings.SplitN(got, "\n", 2)[1]; len(body) > RoutineResultLimit+200 || strings.ContainsRune(body, '\uFFFD') {
 		t.Fatalf("capped text is %d bytes or splits a character", len(body))
+	}
+}
+
+func TestRoutineResultNamesFilesPastTheSharedLimit(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "big.md"), strings.Repeat("x", RoutineResultLimit))
+	writeFile(t, filepath.Join(dir, "later.md"), "later")
+	got := routineResult([]string{dir}, []domain.ReportOutput{artifact("big.md"), artifact("later.md")})
+	want := "<routine-result file=\"later.md\">\n[not included: the 32 KB this result carries is used up; read it at " + filepath.Join(resolvedDir(dir), "later.md") + "]"
+	if !strings.Contains(got, want) {
+		t.Fatalf("routineResult tail = %q, want later.md named with where to read it", got[len(got)-200:])
 	}
 }
 

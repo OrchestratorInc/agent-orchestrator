@@ -74,6 +74,32 @@ func TestAdoptRoutineOutputsMakesTheWorkersFilesTheOrchestratorsArtifacts(t *tes
 	}
 }
 
+func TestAdoptRoutineOutputsKeepsEachRunsFileApart(t *testing.T) {
+	svc, st, worker, src, dst := routineOutputsFixture(t)
+	writeTestFile(t, filepath.Join(src, "brief.md"), "Monday")
+	writeTestFile(t, filepath.Join(src, "app.icon", "icon.json"), "{}")
+	st.artifacts["rt-2"] = []string{"app.icon"}
+	first := svc.AdoptRoutineOutputs(context.Background(), worker, "rt-1", []domain.ReportOutput{
+		{Kind: domain.ReportOutputArtifact, Reference: filepath.Join(src, "brief.md")},
+	})
+	writeTestFile(t, filepath.Join(src, "brief.md"), "Tuesday")
+	second := svc.AdoptRoutineOutputs(context.Background(), worker, "rt-1", []domain.ReportOutput{
+		{Kind: domain.ReportOutputArtifact, Reference: filepath.Join(src, "brief.md")},
+	})
+
+	if first[0].Label != "brief.md" || second[0].Label != "brief-2.md" || second[0].Reference != filepath.Join(dst, "brief-2.md") {
+		t.Fatalf("first %+v, second %+v; want brief.md then brief-2.md", first, second)
+	}
+	for rel, want := range map[string]string{"brief.md": "Monday", "brief-2.md": "Tuesday", "app-2.icon/icon.json": "{}"} {
+		if data, err := os.ReadFile(filepath.Join(dst, filepath.FromSlash(rel))); err != nil || string(data) != want {
+			t.Fatalf("orchestrator's %s = %q, %v; want %q", rel, data, err, want)
+		}
+	}
+	if paths := st.artifacts["rt-1"]; !slices.Contains(paths, "brief-2.md") || !slices.Contains(paths, "app-2.icon") {
+		t.Fatalf("orchestrator registered %v, want the second run's copies too", paths)
+	}
+}
+
 func TestAdoptRoutineOutputsAddsTheLinkOfAPRTheWorkerDidNotReport(t *testing.T) {
 	svc, st, worker, _, _ := routineOutputsFixture(t)
 	reported := "https://github.com/o/r/pull/1"

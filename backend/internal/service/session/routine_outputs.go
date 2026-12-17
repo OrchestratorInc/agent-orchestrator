@@ -8,7 +8,9 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -16,8 +18,8 @@ import (
 )
 
 // AdoptRoutineOutputs hands a routine worker's outputs to its orchestrator, since the worker is hidden and later removed.
-// Its deliverables are copied into the orchestrator's artifact directory and registered there, and each artifact output
-// then points at the orchestrator's copy, labelled with its path there. A PR the worker owns but did not report is added as a pr_created output, so
+// Its deliverables are copied into the orchestrator's artifact directory under a name no earlier copy holds, so each
+// report keeps its own file, and registered there; each artifact output then points at that copy, labelled with its path. A PR the worker owns but did not report is added as a pr_created output, so
 // the orchestrator gets its link. It is best effort: what it cannot hand over stays as reported.
 func (s *Service) AdoptRoutineOutputs(ctx context.Context, worker domain.SessionRecord, orchestrator domain.SessionID, outputs []domain.ReportOutput) []domain.ReportOutput {
 	if worker.RequestedOutput != domain.RequestedOutputRoutine || orchestrator == "" {
@@ -38,31 +40,28 @@ func (s *Service) adoptRoutineArtifacts(ctx context.Context, worker domain.Sessi
 	if src == "" || dst == "" {
 		return outputs
 	}
-	var copied []string
+	// copied maps each path in the worker's directory to its copy's path in the orchestrator's.
+	copied := map[string]string{}
 	for _, rel := range s.routineArtifactPaths(ctx, worker.ID, src, outputs) {
-		if err := copyArtifact(src, dst, rel); err != nil {
+		to, err := copyArtifact(src, dst, rel)
+		if err != nil {
 			s.warnRoutineOutputs("routine outputs: copy artifact", "worker", worker.ID, "path", rel, "err", err)
 			continue
 		}
-		copied = append(copied, rel)
-	}
-	// One at a time, so a path the orchestrator cannot register does not hold back the rest.
-	registered := copied[:0]
-	for _, rel := range copied {
-		if _, err := s.RegisterArtifacts(ctx, orchestrator, "", []string{rel}); err != nil {
-			s.warnRoutineOutputs("routine outputs: register artifact", "worker", worker.ID, "orchestrator", orchestrator, "path", rel, "err", err)
+		// One at a time, so a path the orchestrator cannot register does not hold back the rest.
+		if _, err := s.RegisterArtifacts(ctx, orchestrator, "", []string{to}); err != nil {
+			s.warnRoutineOutputs("routine outputs: register artifact", "worker", worker.ID, "orchestrator", orchestrator, "path", to, "err", err)
 			continue
 		}
-		registered = append(registered, rel)
+		copied[rel] = to
 	}
-	copied = registered
 	for i, output := range outputs {
 		if output.Kind != domain.ReportOutputArtifact {
 			continue
 		}
-		if rel, ok := sessionartifacts.RelPath(src, output.Reference); ok && slices.Contains(copied, rel) {
-			outputs[i].Reference = filepath.Join(dst, filepath.FromSlash(rel))
-			outputs[i].Label = rel
+		if rel, ok := sessionartifacts.RelPath(src, output.Reference); ok && copied[rel] != "" {
+			outputs[i].Reference = filepath.Join(dst, filepath.FromSlash(copied[rel]))
+			outputs[i].Label = copied[rel]
 		}
 	}
 	return outputs
@@ -113,58 +112,89 @@ func (s *Service) routineArtifactPaths(ctx context.Context, id domain.SessionID,
 	return paths
 }
 
-// copyArtifact copies the file or bundle directory at rel from src to dst, replacing what dst had there.
+// copyMu keeps two adoptions from choosing the same free name.
+var copyMu sync.Mutex
+
+// maxCopyNames bounds the numbered names tried for one copy.
+const maxCopyNames = 1000
+
+// copyArtifact copies the file or bundle directory at rel from src into dst under a free name: rel itself, or rel
+// numbered (brief-2.md), so it never replaces an earlier copy. It returns the copy's path in dst.
 // Both sides are opened as roots, so a symlink or ".." cannot reach outside either directory.
-func copyArtifact(src, dst, rel string) error {
+func copyArtifact(src, dst, rel string) (string, error) {
 	from, err := os.OpenRoot(src)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { _ = from.Close() }()
+	info, err := from.Lstat(filepath.FromSlash(rel))
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() && !info.IsDir() {
+		return "", errors.Errorf("%s is not a file or folder", rel)
+	}
 	if err := os.MkdirAll(dst, 0o700); err != nil {
-		return err
+		return "", err
 	}
 	to, err := os.OpenRoot(dst)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { _ = to.Close() }()
-	name := filepath.FromSlash(rel)
-	info, err := from.Lstat(name)
+	copyMu.Lock()
+	defer copyMu.Unlock()
+	target, err := freeName(to, rel)
 	if err != nil {
-		return err
+		return "", err
 	}
-	switch {
-	case info.Mode().IsRegular():
-		return copyRootFile(from, to, name, info.Mode().Perm())
-	case info.IsDir():
-		return fs.WalkDir(from.FS(), rel, func(p string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if d.IsDir() && path.Base(p) == sessionartifacts.VersionsDir {
-				return fs.SkipDir
-			}
-			native := filepath.FromSlash(p)
-			if d.IsDir() {
-				return to.MkdirAll(native, 0o700)
-			}
-			if !d.Type().IsRegular() {
-				return nil
-			}
-			fi, err := d.Info()
-			if err != nil {
-				return err
-			}
-			return copyRootFile(from, to, native, fi.Mode().Perm())
-		})
-	default:
-		return errors.Errorf("%s is not a file or folder", rel)
+	if info.Mode().IsRegular() {
+		return target, copyRootFile(from, to, filepath.FromSlash(rel), filepath.FromSlash(target), info.Mode().Perm())
 	}
+	err = fs.WalkDir(from.FS(), rel, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() && path.Base(p) == sessionartifacts.VersionsDir {
+			return fs.SkipDir
+		}
+		out := filepath.FromSlash(target + strings.TrimPrefix(p, rel))
+		if d.IsDir() {
+			return to.MkdirAll(out, 0o700)
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		return copyRootFile(from, to, filepath.FromSlash(p), out, fi.Mode().Perm())
+	})
+	return target, err
 }
 
-func copyRootFile(from, to *os.Root, name string, perm fs.FileMode) error {
-	data, err := from.ReadFile(name)
+// freeName is rel, or rel with a number before its extension, whichever nothing in root holds yet.
+func freeName(root *os.Root, rel string) (string, error) {
+	dir, base := path.Split(rel)
+	ext := path.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	for n := 1; n <= maxCopyNames; n++ {
+		name := rel
+		if n > 1 {
+			name = dir + stem + "-" + strconv.Itoa(n) + ext
+		}
+		if _, err := root.Lstat(filepath.FromSlash(name)); errors.Is(err, fs.ErrNotExist) {
+			return name, nil
+		} else if err != nil {
+			return "", err
+		}
+	}
+	return "", errors.Errorf("no free name for %s", rel)
+}
+
+func copyRootFile(from, to *os.Root, src, name string, perm fs.FileMode) error {
+	data, err := from.ReadFile(src)
 	if err != nil {
 		return err
 	}

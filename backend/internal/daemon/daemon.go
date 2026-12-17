@@ -1089,6 +1089,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	wakeOutcomes := orchestratorevent.NewOutcomes(orchestratorevent.OutcomeDeps{
 		Store: store, Mode: settingsSvc.OrchestratorMode, Notify: notificationWriter.NotifyRecord,
 		Record: chatSvc.RecordOrchestratorMessage, Attended: desktopAttention.Attended, Poke: healthLoop.Poke, Logger: log,
+		ArtifactDir: func(id domain.SessionID) string { return sessionartifacts.Dir(cfg.DataDir, id) },
 	})
 	reportCoordinator.SetWakeComposer(wakeOutcomes)
 	chatSvc.SetOrchestratorUserMessage(wakeOutcomes.UserMessage)

@@ -44,7 +44,8 @@ func newOutcomeRig(t *testing.T) *outcomeRig {
 	// The digest tests run with the user's digest on; digest_off_test.go covers it off.
 	r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = true })
 	r.o = NewOutcomes(OutcomeDeps{
-		Store: replyStore{OutcomeStore: r.store, replies: r.replies}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
+		ArtifactDir: func(id domain.SessionID) string { return filepath.Join(r.artifacts, string(id)) },
+		Store:       replyStore{OutcomeStore: r.store, replies: r.replies}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
 		Notify: func(_ context.Context, in ports.NotificationIntent) (domain.NotificationRecord, bool, error) {
 			if err := r.notifyErr; err != nil {
 				r.notifyErr = nil
@@ -835,5 +836,27 @@ func TestTellLinksTheFileARoutineHandedOver(t *testing.T) {
 	want := "- File: [brief.md](ao://sessions/proj/" + string(r.orchestratorID()) + "/artifacts/brief.md)"
 	if len(r.shown) != 1 || !strings.Contains(r.shown[0].Detail, want) {
 		t.Fatalf("tell = %+v, want the file linked as %q", r.shown, want)
+	}
+}
+
+func TestRoutineFileLinkTrustsWhereTheFileIsNotItsLabel(t *testing.T) {
+	dir := t.TempDir()
+	copied := filepath.Join(dir, "brief.md")
+	if err := os.WriteFile(copied, []byte("# Brief"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		output domain.ReportOutput
+		want   string
+	}{
+		{"handed over", domain.ReportOutput{Reference: copied, Label: "Brief"}, "[brief.md](ao://sessions/proj/orch/artifacts/brief.md)"},
+		{"labelled but not handed over", domain.ReportOutput{Reference: "/elsewhere/brief.md", Label: "Brief"}, "brief.md"},
+		{"relative", domain.ReportOutput{Reference: "Brief", Label: "Brief"}, "Brief"},
+		{"missing in the folder", domain.ReportOutput{Reference: filepath.Join(dir, "gone.md"), Label: "gone.md"}, "gone.md"},
+	} {
+		if got := routineFileLink("proj", "orch", dir, tc.output); got != tc.want {
+			t.Errorf("%s: link = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

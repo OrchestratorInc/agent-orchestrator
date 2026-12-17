@@ -22,7 +22,8 @@ var routineResultExtensions = map[string]bool{
 }
 
 // routineResult reads the text artifacts a routine worker reported, from its own or its orchestrator's artifact directory.
-// The worker is removed after its result is delivered, so the orchestrator decides from this text.
+// The worker is removed after its result is delivered, so the orchestrator decides from this text. A reported file
+// whose text is not carried (not a text file, or past the limit all its files share) is named with where to read it.
 func routineResult(dirs []string, outputs []domain.ReportOutput) string {
 	var roots []string
 	for _, dir := range dirs {
@@ -35,29 +36,42 @@ func routineResult(dirs []string, outputs []domain.ReportOutput) string {
 	}
 	var out strings.Builder
 	budget := RoutineResultLimit
+	seen := map[string]bool{}
 	for _, output := range outputs {
-		if output.Kind != domain.ReportOutputArtifact || budget <= 0 {
+		if output.Kind != domain.ReportOutputArtifact {
 			continue
 		}
 		path, ok := insideAny(roots, output.Reference)
-		if !ok || !routineResultExtensions[strings.ToLower(filepath.Ext(path))] {
+		if !ok || seen[path] {
 			continue
 		}
-		text, truncated, err := readPrefix(path, budget)
-		if err != nil || strings.TrimSpace(text) == "" {
-			continue
-		}
-		budget -= len(text)
+		seen[path] = true
 		if out.Len() > 0 {
 			out.WriteString("\n")
 		}
-		fmt.Fprintf(&out, "<routine-result file=%q>\n%s\n", filepath.Base(path), strings.TrimRight(text, "\n"))
-		if truncated {
-			fmt.Fprintf(&out, "[cut at %d KB; the rest is in %s]\n", RoutineResultLimit>>10, path)
-		}
-		out.WriteString("</routine-result>")
+		fmt.Fprintf(&out, "<routine-result file=%q>\n%s\n</routine-result>", filepath.Base(path), fileText(path, &budget))
 	}
 	return out.String()
+}
+
+// fileText is a file's text within the budget left, or why it is not included and where to read it.
+func fileText(path string, budget *int) string {
+	if !routineResultExtensions[strings.ToLower(filepath.Ext(path))] {
+		return "[not a text file, so not included; read it at " + path + "]"
+	}
+	if *budget <= 0 {
+		return fmt.Sprintf("[not included: the %d KB this result carries is used up; read it at %s]", RoutineResultLimit>>10, path)
+	}
+	text, truncated, err := readPrefix(path, *budget)
+	if err != nil || strings.TrimSpace(text) == "" {
+		return "[empty or not readable as text; read it at " + path + "]"
+	}
+	*budget -= len(text)
+	text = strings.TrimRight(text, "\n")
+	if truncated {
+		text += fmt.Sprintf("\n[cut at %d KB; the rest is in %s]", RoutineResultLimit>>10, path)
+	}
+	return text
 }
 
 func resolvedDir(dir string) string {
