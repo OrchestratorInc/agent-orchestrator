@@ -67,7 +67,8 @@ export function isRetryableLinkError(cause: unknown): boolean {
  * exception is a computer this account still lists while another account holds
  * it: signing in to another account and back otherwise leaves this account's
  * devices with a token the computer refuses. Signing in takes it back under
- * that listing.
+ * that listing, as it saves one whose token AO Cloud refuses because no
+ * listing holds it.
  *
  * Retries with exponential backoff (30s→300s, 5 retries) while waiting for the
  * daemon, remote access, or the public tunnel to become ready, stopping early
@@ -143,8 +144,11 @@ export function useLinkThisComputerOnSignIn(): void {
 			// Another account took this computer after this one listed it. This
 			// account's listing then holds a token the computer no longer accepts,
 			// so its devices see the computer offline. Signing in here takes it
-			// back, but only under a listing this account already has.
-			const reclaim = reclaimBegun || heldByAnotherAccount(status, accountId);
+			// back, but only under a listing this account already has. A token AO
+			// Cloud refuses is the same state seen from the daemon: no listing
+			// holds it, for example after a take-back stopped between moving the
+			// token and saving it. It too is saved under this account's listing.
+			const reclaim = reclaimBegun || heldByAnotherAccount(status, accountId) || Boolean(status.accountLinked && status.accountLinkRefused);
 			// An account holds this computer already, or removed it: neither is
 			// ours to undo here. Allow access links or relists it.
 			if (status.accountLinked && !reclaim && !linkBegun) {

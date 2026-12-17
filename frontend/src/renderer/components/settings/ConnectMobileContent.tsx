@@ -231,6 +231,8 @@ interface MobileStatus {
 	accountLinked?: boolean;
 	/** The account that holds it, when the link said which. */
 	accountOwner?: string;
+	/** AO Cloud refused the last address publish: no listing holds the current token. */
+	accountLinkRefused?: boolean;
 	/** User intent, independent of whether cloudflared is installed or running. */
 	noPublicTunnel?: boolean;
 	useTailscale?: boolean;

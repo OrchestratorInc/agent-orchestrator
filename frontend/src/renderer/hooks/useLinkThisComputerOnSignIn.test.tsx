@@ -17,6 +17,7 @@ const fake = vi.hoisted(() => ({
 		noPublicTunnel: false,
 		accountLinked: false,
 		accountOwner: undefined as string | undefined,
+		accountLinkRefused: false,
 		useTailscale: false,
 		tailnetUrl: undefined as string | undefined,
 		hostId: "h_this",
@@ -56,7 +57,7 @@ beforeEach(() => {
 	vi.mocked(fetchMobileStatus).mockClear();
 	fake.signedIn = false;
 	fake.failNextStatusRead = false;
-	Object.assign(fake.status, { enabled: true, noPublicTunnel: false, accountLinked: false, accountOwner: undefined, useTailscale: false, tailnetUrl: undefined });
+	Object.assign(fake.status, { enabled: true, noPublicTunnel: false, accountLinked: false, accountOwner: undefined, accountLinkRefused: false, useTailscale: false, tailnetUrl: undefined });
 });
 
 afterEach(() => {
@@ -133,6 +134,16 @@ test("signing out while a link is under way aborts it", async () => {
 	fake.signedIn = false;
 	rerender();
 	expect(signal?.aborted).toBe(true);
+});
+
+test("a token AO Cloud refuses is saved again under this account's listing", async () => {
+	// A take-back stopped between moving the token here and saving it: this
+	// account holds the token, but no listing does, so publishes are refused.
+	Object.assign(fake.status, { accountLinked: true, accountOwner: "user_01", accountLinkRefused: true });
+	vi.mocked(linkThisComputer).mockResolvedValue({ hostId: "h_this", added: false });
+	fake.signedIn = true;
+	renderHook(() => useLinkThisComputerOnSignIn(), { wrapper });
+	await waitFor(() => expect(linkThisComputer).toHaveBeenCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifListed: true, url: undefined, signal: expect.any(AbortSignal) }));
 });
 
 test("a computer this account holds is left alone", async () => {
