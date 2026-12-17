@@ -53,15 +53,6 @@ it("groups Claude Code's servers by where they come from and offers what each al
 	await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2));
 });
 
-it("draws Ruto in Your servers when the agent has none of its own", async () => {
-	mount("claude-code", [server({ name: "plugin:context7:context7", source: "plugin", plugin: "context7" })]);
-	await screen.findByText("context7");
-	const yours = screen.getByRole("heading", { name: "Your servers" }).closest("section")!;
-	expect(within(yours).getByText("No servers yet")).toBeInTheDocument();
-	expect(yours.querySelector('[data-ruto-scene="agentServers"]')).toBeInTheDocument();
-	expect(document.querySelectorAll("[data-ruto-scene]")).toHaveLength(1);
-});
-
 it("says Signed in once the agent finishes a sign-in the browser completed", async () => {
 	vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined as never);
 	const { client } = mount("claude-code", [

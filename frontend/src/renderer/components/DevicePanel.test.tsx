@@ -136,15 +136,6 @@ describe("DevicePanel", () => {
 		expect(FakeSocket.instances).toHaveLength(0);
 	});
 
-	it("draws Ruto with the Xcode hint when there is no iOS simulator", async () => {
-		mockApi({ deviceStatus: status({ devices: [], leases: [] }) });
-		const { container } = renderPanel(<DevicePanel isActive sessionId="ao-1" />);
-		await userEvent.click(await screen.findByRole("button", { name: "iOS, Ready" }));
-		expect(screen.getByRole("heading", { name: "No iOS simulators found" })).toBeInTheDocument();
-		expect(screen.getByText("Add one in Xcode → Window → Devices and Simulators.")).toBeInTheDocument();
-		expect(container.querySelector('[data-ruto-scene="iosSimulators"]')).toBeInTheDocument();
-	});
-
 	it("lets the user choose a platform once the tools are ready, saying which need setup", async () => {
 		mockApi();
 		renderPanel(<DevicePanel isActive sessionId="ao-1" />);

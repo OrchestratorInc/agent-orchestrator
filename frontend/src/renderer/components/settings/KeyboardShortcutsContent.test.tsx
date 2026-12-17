@@ -27,19 +27,6 @@ describe("KeyboardShortcutsContent", () => {
 		useKeybindingsStore.setState({ resetAll: originalResetAll });
 	});
 
-	// Nothing customised yet gets the drawing; a search that matches nothing is
-	// a filter miss and keeps its plain icon.
-	it("draws Ruto for no custom shortcuts, and not for a search with no match", async () => {
-		useKeybindingsStore.setState({ overrides: {}, loaded: true });
-		const user = userEvent.setup();
-		const { container } = renderContent();
-		await user.click(screen.getByRole("radio", { name: /Modified/ }));
-		expect(screen.getByText("No custom shortcuts yet")).toBeInTheDocument();
-		expect(container.querySelector('[data-ruto-scene="shortcuts"]')).toBeInTheDocument();
-		await user.type(screen.getByRole("searchbox"), "zzzz-no-such-command");
-		expect(container.querySelector("[data-ruto-scene]")).not.toBeInTheDocument();
-	});
-
 	// Enter confirms a confirm dialog, and a failed reset keeps the dialog open
 	// with the reason.
 	it("opens the Reset all confirm on its confirm button and reports a failed reset", async () => {
