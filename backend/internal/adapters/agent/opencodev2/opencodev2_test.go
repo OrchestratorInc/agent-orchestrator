@@ -450,3 +450,23 @@ func TestPrepareACPConfigContentDeniesEditsWithoutFileEdits(t *testing.T) {
 		t.Fatalf("build permissions = %+v, want one edit deny", got)
 	}
 }
+
+func TestPrepareACPConfigContentKeepsInlineBuildRulesWithoutFileEdits(t *testing.T) {
+	existing := `{"agents":{"build":{"permissions":[{"action":"bash","resource":"rm *","effect":"deny"}]}}}`
+	content, err := PrepareACPConfigContent(existing, "AO standing rules", ports.PermissionModeDefault, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Agents map[string]struct {
+			Permissions []permissionRule `json:"permissions"`
+		} `json:"agents"`
+	}
+	if err := json.Unmarshal([]byte(content), &config); err != nil {
+		t.Fatal(err)
+	}
+	want := []permissionRule{{Action: "bash", Resource: "rm *", Effect: "deny"}, {Action: "edit", Resource: "*", Effect: "deny"}}
+	if got := config.Agents["build"].Permissions; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("build permissions = %+v, want %+v", got, want)
+	}
+}

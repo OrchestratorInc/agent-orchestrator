@@ -382,7 +382,18 @@ func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMo
 		agent["system"] = systemPrompt
 	}
 	if noFileEdits {
-		agent["permissions"] = []permissionRule{{Action: "edit", Resource: "*", Effect: "deny"}}
+		// Keep the inline build-agent rules and add the edit deny last, so it
+		// wins. File-defined build-agent rules cannot be read here and are
+		// replaced for this session only.
+		var rules []any
+		if existing, ok := agent["permissions"]; ok {
+			list, isList := existing.([]any)
+			if !isList {
+				return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agent %q permissions must be a list", name)
+			}
+			rules = list
+		}
+		agent["permissions"] = append(rules, permissionRule{Action: "edit", Resource: "*", Effect: "deny"})
 	}
 	raw, err := json.Marshal(agent)
 	if err != nil {
