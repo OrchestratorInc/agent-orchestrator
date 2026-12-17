@@ -857,8 +857,9 @@ func (d *Driver) initialize(ctx context.Context, conv *conversation) error {
 		conv.asyncCompaction = d.asyncCompaction.Load()
 	}
 	if conv.asyncCompaction && (err == nil || alreadyInitialized(err)) {
-		// Thread config overrides the user's Codex config, so a value set there stays.
-		conv.asyncCompaction = !conv.configSets(ctx, "features.async_compaction")
+		// Thread config overrides the user's Codex config, so the key goes only
+		// where that config is known to leave it unset.
+		conv.asyncCompaction = conv.configLeavesUnset(ctx, "features.async_compaction")
 	}
 	return err
 }

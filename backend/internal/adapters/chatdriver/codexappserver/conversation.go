@@ -511,17 +511,17 @@ func (c *conversation) configuredServiceTier(ctx context.Context) string {
 	return resp.Config.ServiceTier
 }
 
-// configSets reports whether any layer of the user's Codex config, such as
-// config.toml, sets key, and false when the config cannot be read.
-func (c *conversation) configSets(ctx context.Context, key string) bool {
+// configLeavesUnset reports whether the user's Codex config was read and no
+// layer of it, such as config.toml, sets key.
+func (c *conversation) configLeavesUnset(ctx context.Context, key string) bool {
 	var resp struct {
 		Origins map[string]json.RawMessage `json:"origins"`
 	}
 	if err := c.readConfig(ctx, &resp); err != nil {
 		return false
 	}
-	_, ok := resp.Origins[key]
-	return ok
+	_, set := resp.Origins[key]
+	return !set
 }
 
 func (c *conversation) readConfig(ctx context.Context, out any) error {

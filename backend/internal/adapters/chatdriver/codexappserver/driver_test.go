@@ -1021,7 +1021,7 @@ func TestAsyncCompactionIsLeftToTheUsersCodexConfigWhenItSetsIt(t *testing.T) {
 	}{
 		"set in the user's config": {config: userSetsIt, want: false},
 		"not set":                  {config: `{"config":{},"origins":{}}`, want: true},
-		"config unreadable":        {readError: "config/read failed", want: true},
+		"config unreadable":        {readError: "config/read failed", want: false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d, srv := newTestDriver(t)
@@ -1036,7 +1036,7 @@ func TestAsyncCompactionIsLeftToTheUsersCodexConfigWhenItSetsIt(t *testing.T) {
 			}
 			defer func() { _ = resumed.Close() }()
 			resume := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
-			if got := strings.Contains(string(resume.Params), `"features.async_compaction":true`); got != test.want {
+			if got := strings.Contains(string(resume.Params), "async_compaction"); got != test.want {
 				t.Fatalf("async_compaction sent = %v, want %v: %s", got, test.want, resume.Params)
 			}
 
