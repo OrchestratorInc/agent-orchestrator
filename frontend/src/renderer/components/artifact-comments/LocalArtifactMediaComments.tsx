@@ -124,7 +124,8 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 				crossOrigin={crossOrigin}
 				kind={kind}
 				onError={onError}
-				onStale={onStale}
+				// A fresh link remounts this view, which would drop an unsent comment.
+				onStale={picked ? undefined : onStale}
 				// Only in comment mode does a click or drag open a new comment.
 				onPick={picking ? (anchor) => {
 					setPicked(anchor);
