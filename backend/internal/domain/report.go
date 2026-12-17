@@ -49,8 +49,9 @@ const (
 	MaxReportTextCharacters = 1000
 	// MaxReportNoteCharacters is what a stored note holds: a subagent's result, which AO writes itself.
 	MaxReportNoteCharacters = 4000
-	// MinReportWaitingFor and MaxReportWaitingFor bound ao report --waiting --for.
+	// MinReportWaitingFor is the shortest ao report --waiting --for.
 	MinReportWaitingFor = time.Minute
+	// MaxReportWaitingFor is the longest ao report --waiting --for.
 	MaxReportWaitingFor = 24 * time.Hour
 	// ReportBatchFallback is the fixed informational-report fallback deadline.
 	ReportBatchFallback = time.Hour
