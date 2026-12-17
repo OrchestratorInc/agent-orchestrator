@@ -36,6 +36,7 @@ import {
 	withOptimisticCloudSessionTitle,
 	withOptimisticSessionTitle,
 } from "./optimistic-session-titles";
+import { isKanbanColumn } from "@aoagents/product-ui";
 import { appI18n } from "../i18n";
 import {
 	type PRState,
@@ -200,6 +201,8 @@ export function toWorkspaceSession(
 		updatedAt: session.updatedAt,
 		lastUserMessageAt: session.lastUserMessageAt ?? undefined,
 		lastInteractionAt: session.lastInteractionAt ?? undefined,
+		replyAt: session.replyAt ?? undefined,
+		unread: session.unread,
 		latestMessage: session.latestMessage || undefined,
 		activity,
 		previewUrl: session.previewUrl,
@@ -316,6 +319,8 @@ function toLocalWorkspaceSession(
 		updatedAt: session.updatedAt,
 		lastUserMessageAt: session.lastUserMessageAt ?? undefined,
 		lastInteractionAt: session.lastInteractionAt ?? undefined,
+		replyAt: session.replyAt ?? undefined,
+		unread: session.unread,
 		latestMessage: session.latestMessage || undefined,
 		activity,
 		previewUrl: session.previewUrl,
@@ -726,6 +731,12 @@ export function toCloudWorkspaceSession(
 		mode: session.interfaceMode ?? "tui",
 		branch: session.branch || undefined,
 		status: toSessionStatus(session.status, session.isTerminated),
+		// The lane and card phrase the control plane derived with the same
+		// reducer the local daemon runs. Without them (an older control plane,
+		// or a response that did not read the session's pull requests) the board
+		// places the session from its status, as before.
+		...(session.kanbanColumn && isKanbanColumn(session.kanbanColumn) ? { kanbanColumn: session.kanbanColumn } : {}),
+		...(session.displayStatus ? { displayStatus: session.displayStatus } : {}),
 		isTerminated: session.isTerminated,
 		autoInjectCI: session.autoInjectCI ?? true,
 		autoInjectReview: session.autoInjectReview ?? true,
@@ -1391,7 +1402,9 @@ export function useWorkspaceQuery(options: WorkspaceSubscriptionOptions = {}) {
 	// renameVersion is read outside React by applyOptimisticSessionTitles.
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	const data = useMemo(() => applyOptimisticSessionTitles(merged), [merged, renameVersion]);
-	return withQueryFields(local, { data });
+	// Local keeps the query's own error; a failed cloud list only counts while its items would merge in.
+	const cloudError = includeCloud && ready && orgId !== undefined ? (cloud.error ?? cloudSessions.error ?? sharedWorkspaces.error ?? null) : null;
+	return withQueryFields(local, { data, cloudError });
 }
 
 /**

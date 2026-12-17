@@ -236,6 +236,13 @@ var safeErrorCodes = map[string]struct{}{
 	"PROJECT_SETTINGS_UPDATE_FAILED":            {},
 	"REPORT_CREATE_FAILED":                      {},
 	"REPORT_LIST_FAILED":                        {},
+	"FOLLOW_UP_CANCEL_FAILED":                   {},
+	"FOLLOW_UP_CREATE_FAILED":                   {},
+	"FOLLOW_UP_LIST_FAILED":                     {},
+	"ROUTINE_LIST_FAILED":                       {},
+	"ROUTINE_PAUSE_FAILED":                      {},
+	"ROUTINE_UPDATE_FAILED":                     {},
+	"WAKE_DONE_FAILED":                          {},
 	"REVIEW_OPERATION_FAILED":                   {},
 	"CHAT_DELIVERY_FAILED":                      {},
 	"CONVERSATION_READ_FAILED":                  {},
@@ -595,6 +602,10 @@ func safeSentryTag(key, value string) bool {
 		return telemetrymeta.IsSpawnFailureCause(value)
 	case "request_id":
 		return safeRequestID.MatchString(value)
+	case "exit_code":
+		// A helper's child exit code: a bare number, -1 for a signal.
+		code, err := strconv.ParseInt(value, 10, 64)
+		return err == nil && code >= -1 && code < 1<<32
 	}
 	if ok, handled := safeBackgroundTag(key, value); handled {
 		return ok

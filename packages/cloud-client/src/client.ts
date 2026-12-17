@@ -13,6 +13,7 @@ import type {
   UpdateComputeConnectionInput,
   ChatMessageInput,
   ChatApprovalDecisionInput,
+  ChatInputResolveInput,
   ChatModelsResponse,
   CreateWorkerChildInput,
   CreateGitHubProjectInput,
@@ -62,6 +63,7 @@ import type {
   DataRetentionChange,
   PutAgentProviderConnectionInput,
   PutDataRetentionInput,
+  PutDefaultInterfaceInput,
   RedactedProviderConnection,
   RequestOptions,
   Session,
@@ -188,6 +190,16 @@ export class CloudClient {
    */
   putDataRetention(input: PutDataRetentionInput, options: RequestOptions = {}): Promise<DataRetentionChange> {
     return this.request("/api/cloud/v1/me/data-retention", {
+      method: "PUT", body: input, signal: options.signal,
+    });
+  }
+
+  /**
+   * Records the caller's current default worker session interface; the workers
+   * their orchestrators spawn start in it.
+   */
+  putDefaultInterface(input: PutDefaultInterfaceInput, options: RequestOptions = {}): Promise<PutDefaultInterfaceInput> {
+    return this.request("/api/cloud/v1/me/default-interface", {
       method: "PUT", body: input, signal: options.signal,
     });
   }
@@ -1062,6 +1074,22 @@ export class CloudClient {
         body: typeof decision === "string" ? { decisionId: decision } : decision,
         signal: options.signal,
       },
+    );
+  }
+
+  resolveChatInput(
+    orgId: string,
+    sessionId: string,
+    requestId: string,
+    answer: ChatInputResolveInput,
+    options: RequestOptions = {},
+  ): Promise<WorkerOKResponse> {
+    return this.request(
+      this.orgPath(
+        orgId,
+        `/sessions/${encodeURIComponent(sessionId)}/inputs/${encodeURIComponent(requestId)}/resolve`,
+      ),
+      { method: "POST", body: answer, signal: options.signal },
     );
   }
 

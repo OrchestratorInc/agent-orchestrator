@@ -168,6 +168,7 @@ export interface ConversationTurn {
 	providerTurnId?: string;
 	/** The agent a queued turn waits to switch to. The turns queued behind it run there. */
 	switchTo?: string;
+	resetContext?: boolean;
 	/** Failed source whose durable prompt created this retry attempt. */
 	retryOfTurnId?: string;
 	/** A retry attempt exists, even if that child is outside the active branch. */
@@ -631,6 +632,8 @@ export interface AOActionDetail {
 	harness?: string;
 	/** The spawned session is a subagent of this chat. */
 	subagent?: boolean;
+	/** The spawned session is a hidden worker running one of this orchestrator's routines. */
+	routine?: boolean;
 	previousHarness?: string;
 	href?: string;
 	prNumber?: number;
@@ -645,6 +648,17 @@ export interface AOActionDetail {
  * the renderer to infer a compaction from the presence of token counts or a steer
  * from the presence of text. Read the discriminator, never the kind.
  */
+export interface OrchestratorMessageDetail {
+	kind: "tell" | "digest";
+	text: string;
+	/** A long tell's rest, shown when opened. */
+	detail?: string;
+	/** A digest's lines. */
+	items?: string[];
+	wakeKey?: string;
+	notificationId?: string;
+}
+
 export interface SystemEventDetail {
 	event?:
 		| "compaction"
@@ -658,6 +672,7 @@ export interface SystemEventDetail {
 		| "orchestrator.v1"
 		| "context.boundary"
 		| "provider_switch"
+		| "context_reset"
 		| "render"
 		| "media"
 		| "artifact"
@@ -668,7 +683,11 @@ export interface SystemEventDetail {
 		/** A Cloud turn ran a weaker approval mode than it asked for, which its model does not offer; the summary says which. */
 		| "approval_mode.substituted"
 		/** A Cloud session started on its agent's default because the account cannot run the project's model; the summary says which. */
-		| "session.model_unavailable";
+		| "session.model_unavailable"
+		/** Orchestrator V2: the orchestrator's tell, or a "While you were away" digest, for the user. */
+		| "orchestrator_message";
+	/** orchestrator_message: what the user sees; never the wake prompt behind it. */
+	orchestratorMessage?: OrchestratorMessageDetail;
 	/** workspace.script.run: one Setup or Cleanup run, grouped from its workspace.script.step events. */
 	scriptRun?: ScriptRun;
 	/** account.switched: the account a stopped turn's conversation continues on. */
@@ -778,6 +797,8 @@ export interface CompactionDetail {
 	contextWindow?: number;
 	/** The agent was started over from a summary rather than compacting its own history (a Cloud chat). */
 	restartsFromSummary?: boolean;
+	/** Claude compacted the chat by itself while it sat idle. */
+	idle?: boolean;
 }
 
 /**

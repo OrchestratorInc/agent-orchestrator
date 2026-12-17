@@ -293,6 +293,7 @@ export type CommentThreadPage = Schemas["CommentThreadPage"];
 export type CommentThreadParticipant = Schemas["CommentThreadParticipant"];
 export type ChatMessageInput = Schemas["ChatMessageInput"];
 export type ChatApprovalDecisionInput = Schemas["ChatApprovalDecisionInput"];
+export type ChatInputResolveInput = Schemas["ChatInputResolveInput"];
 export type TurnSteeredEvent = Schemas["TurnSteeredEvent"];
 export type TurnSteerRequestedEvent = Schemas["TurnSteerRequestedEvent"];
 export type TurnSteerFailedEvent = Schemas["TurnSteerFailedEvent"];
@@ -321,6 +322,7 @@ export type CloudHarnessInstallInput = Schemas["CloudHarnessInstallInput"];
 export type DataRetention = Schemas["DataRetention"];
 export type DataRetentionChange = Schemas["DataRetentionChange"];
 export type PutDataRetentionInput = Schemas["PutDataRetentionInput"];
+export type PutDefaultInterfaceInput = Schemas["PutDefaultInterfaceInput"];
 export type WorkerWorkspaceListPayload =
   Schemas["WorkerWorkspaceListPayload"];
 export type WorkerWorkspaceReadPayload =

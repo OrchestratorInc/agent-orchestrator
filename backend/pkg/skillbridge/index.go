@@ -124,7 +124,7 @@ func uncheckedFolders(root string, unreadable map[string]error) error {
 			continue
 		}
 		if _, seen := unreadable[entry.Name()]; !seen {
-			unreadable[entry.Name()] = errors.New("SKILL.md cannot be read")
+			unreadable[entry.Name()] = fileError(filepath.Join(root, entry.Name()), err)
 		}
 	}
 	return nil

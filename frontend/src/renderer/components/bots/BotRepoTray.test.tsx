@@ -51,6 +51,13 @@ describe("BotRepoTray", () => {
 		expect(replace).toHaveBeenCalledWith({ botId: "b1", repos: [{ name: "gritgirl", path: "/src/gritgirl", setup: {} }, { path: "/src/test" }] });
 	});
 
+	it("says why a removal was refused, below the row", async () => {
+		replace.mockRejectedValue(new Error("Setup step 1 runs in gritgirl; change or remove it in Setup before removing gritgirl"));
+		render(<StandaloneBotOpsProvider bot={bot}><BotRepoTray bot={bot} /></StandaloneBotOpsProvider>);
+		await userEvent.click(screen.getByRole("button", { name: /gritgirl/ }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Setup step 1 runs in gritgirl");
+	});
+
 	it("shows the setup card under the tray for a folder that isn't a Git repo, adding nothing", async () => {
 		checkRepo.mockResolvedValue({ path: "/src/test", name: "test", ready: false, gaps: [{ id: "not_git", options: [{ id: "create_github", recommended: true }, { id: "pick_other" }] }] });
 		render(<StandaloneBotOpsProvider bot={bot}><BotRepoTray bot={bot} /></StandaloneBotOpsProvider>);
