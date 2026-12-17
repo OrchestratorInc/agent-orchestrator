@@ -3802,7 +3802,7 @@
 	"settings.leftSidebarV2": "左サイドバー v2",
 	"settings.leftSidebarV2Hint": "新しい左サイドバーを試す：オーケストレーターのセクション、プロジェクトやフォルダーでまとめられるセッション一覧、2 行のセッション行。",
 	"settings.notificationsRevamp": "通知の刷新",
-	"settings.notificationsRevampHint": "刷新された通知を試す：サイドバー下部のベルとシンプルな行、通知が届いたときのアプリ内ポップアップ、セッションを開くと既読になる通知。",
+	"settings.notificationsRevampHint": "試験運用中。刷新された通知を試す：サイドバー下部のベルとシンプルな行、通知が届いたときのアプリ内ポップアップ、セッションを開くと既読になる通知。",
 	"settings.projectInstructions": "プロジェクトの指示",
 	"settings.projectInstructionsHint": "ローカルのプロジェクト設定に「指示」ページを表示し、ワーカーとオーケストレーターのルールを編集できるようにします。",
 	"settings.chromeAgents.label": "自分の Chrome でエージェントを使う",
