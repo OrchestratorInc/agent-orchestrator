@@ -1452,6 +1452,7 @@ func TestResumeImportsNativeHistoryBeforeTheChatControllerStarts(t *testing.T) {
 		},
 	}
 
+	var resumed ports.ChatResumeConfig
 	var idMu sync.Mutex
 	nextID := 0
 	svc := chatsvc.New(chatsvc.Options{
@@ -1468,7 +1469,7 @@ func TestResumeImportsNativeHistoryBeforeTheChatControllerStarts(t *testing.T) {
 				Activities:   rows.Activities,
 			}, nil
 		}),
-		Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+		Drivers: fakeRegistry{driver: fakeDriver{conv: conv, resumeCfg: &resumed}},
 		Log:     slog.New(slog.DiscardHandler),
 		NewID: func() string {
 			idMu.Lock()
@@ -1485,6 +1486,9 @@ func TestResumeImportsNativeHistoryBeforeTheChatControllerStarts(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("Start resume: %v", err)
+	}
+	if !resumed.RequireHistory {
+		t.Fatal("a history-checked resume did not ask the provider for its full history")
 	}
 	snapshot, err := st.LoadConversationSnapshot(context.Background(), ctrl.ConversationID())
 	if err != nil {
@@ -4028,6 +4032,9 @@ func TestResolvingOneOfMultipleApprovalsKeepsWaitingInput(t *testing.T) {
 
 	if err := h.svc.Resolve(ctx, testSession, "approval-1", ports.ChatDecision{ID: "accept"}); err != nil {
 		t.Fatalf("Resolve first: %v", err)
+	}
+	if rec, _, err := h.st.GetSession(ctx, testSession); err != nil || rec.Metadata.EngagedAt.IsZero() {
+		t.Fatalf("engaged at = %v (err %v), want the answer recorded as the user's", rec.Metadata.EngagedAt, err)
 	}
 	if got := countActivitySignals(h.activity.snapshot(), domain.ActivityActive, "chat.approval.resolved"); got != 0 {
 		t.Fatalf("active resolution signals after first approval = %d, want 0 while another approval is pending", got)
@@ -7842,5 +7849,42 @@ func TestStartTurnsOpenCodeCompactionOffInThePreparedEnvironment(t *testing.T) {
 	}
 	if got, want := started.Env["OPENCODE_CONFIG_CONTENT"], `{"compaction":{"auto":false},"model":"a/b"}`; got != want {
 		t.Fatalf("OpenCode config = %s, want %s", got, want)
+	}
+}
+
+// Orchestrator V2 orchestrators coordinate workers and never edit files, so
+// they launch without file-edit tools; workers and V1 orchestrators keep them.
+func TestOrchestratorV2ChatLaunchesWithoutFileEdits(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		kind domain.SessionKind
+		v2   bool
+		want bool
+	}{
+		{"v2 orchestrator", domain.KindOrchestrator, true, true},
+		{"v1 orchestrator", domain.KindOrchestrator, false, false},
+		{"v2 worker", domain.KindWorker, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var started ports.ChatStartConfig
+			st := openStore(t)
+			svc := chatsvc.New(chatsvc.Options{
+				Store: st, Sessions: st,
+				Drivers:                 fakeRegistry{driver: fakeDriver{conv: newFakeConversation(), startCfg: &started}},
+				Log:                     slog.New(slog.DiscardHandler),
+				NewID:                   func() string { return "no-edits" },
+				OrchestratorsCannotEdit: func(context.Context) bool { return tc.v2 },
+			})
+			t.Cleanup(func() { _ = svc.Stop(context.Background(), testSession) })
+			if _, err := svc.Start(context.Background(), chatsvc.StartConfig{
+				SessionID: testSession, ProjectID: testProject, Kind: tc.kind,
+				Harness: domain.HarnessClaudeCode, WorkspacePath: t.TempDir(),
+			}); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			if started.NoFileEdits != tc.want {
+				t.Fatalf("NoFileEdits = %v, want %v", started.NoFileEdits, tc.want)
+			}
+		})
 	}
 }
