@@ -613,7 +613,7 @@ const quitConfirm = createQuitConfirmController({
 		// Mirrors desktopQuit.handleBeforeQuit: with the tray up, quitting only
 		// closes the window, and the dialog says so.
 		const request: QuitConfirmRequest = {
-			keepsRunning: trayController !== null && !browserQuitRequested && !isUpdateRestartRequested(),
+			keepsRunning: process.platform === "darwin" && trayController !== null && !browserQuitRequested && !isUpdateRestartRequested(),
 		};
 		shell?.send(QUIT_CONFIRM_REQUEST_CHANNEL, request);
 	},
@@ -1577,8 +1577,8 @@ async function createWindowInternal(): Promise<void> {
 	});
 
 	mainWindow.on("close", (event) => {
-		// A close leaves the app on Windows and Linux; on macOS it only hides
-		// to the menu bar when the tray is up (otherwise the app stays as it is).
+		// A close leaves the app on Linux; on macOS and Windows it only hides
+		// to the tray when the tray is up.
 		if (process.platform !== "darwin" || trayController) quitTelemetry.begin("window_close");
 		const preventClose = shouldPreventUnsafeChatDraftClose(
 			chatDraftRisks,
@@ -1593,9 +1593,9 @@ async function createWindowInternal(): Promise<void> {
 			return;
 		}
 		if (chatDraftRisks.length > 0) chatDraftWindowCloseConfirmed = true;
-		// Windows and Linux: closing the last visible window quits, so it can ask
-		// for exit feedback first; hidden helper windows do not count. On macOS only a real quit asks (before-quit).
-		if (process.platform !== "darwin" && BaseWindow.getAllWindows().every((other) => other === mainWindow || !other.isVisible()) && exitFeedbackGate.intercept(() => mainWindow?.close())) {
+		// Without the tray, closing the last visible window quits, so it can ask
+		// for exit feedback first; hidden helper windows do not count. With the tray only a real quit asks (before-quit).
+		if (process.platform !== "darwin" && !trayController && BaseWindow.getAllWindows().every((other) => other === mainWindow || !other.isVisible()) && exitFeedbackGate.intercept(() => mainWindow?.close())) {
 			event.preventDefault();
 			return;
 		}
@@ -1860,8 +1860,8 @@ async function createWindowInternal(): Promise<void> {
 		cancelDockBounce();
 		trayLifecycle.clearPendingTarget();
 		desktopQuit.windowClosed();
-		// macOS with the tray: the red close button left the app in the menu bar.
-		if (process.platform === "darwin" && quitTelemetry.method() === "window_close") void quitTelemetry.finish("hidden_to_tray");
+		// With the tray, the close button left the app running in the tray.
+		if (trayController && quitTelemetry.method() === "window_close") void quitTelemetry.finish("hidden_to_tray");
 	});
 }
 
@@ -5046,11 +5046,16 @@ ipcMain.handle(
 		} else if ((process.platform === "win32" || process.platform === "linux") && shouldSignalAttention(notification.type)) {
 			if (!isFlashing) {
 				isFlashing = true;
-				mainWindow.flashFrame(true);
-				mainWindow.once("focus", () => {
+				const flashingWindow = mainWindow;
+				flashingWindow.flashFrame(true);
+				const stopFlashing = () => {
 					isFlashing = false;
-					mainWindow?.flashFrame(false);
-				});
+					flashingWindow.removeListener("focus", stopFlashing);
+					flashingWindow.removeListener("closed", stopFlashing);
+					if (!flashingWindow.isDestroyed()) flashingWindow.flashFrame(false);
+				};
+				flashingWindow.once("focus", stopFlashing);
+				flashingWindow.once("closed", stopFlashing);
 			}
 		}
 		return result;
@@ -5451,8 +5456,8 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 	// without activate, so nothing else recreates the shell. Hidden utility
 	// windows can linger, so the window list is not the test: recreate when
 	// there is no shell to deliver to. The queued links below flush once its
-	// fresh shell mounts. Windows/Linux quit on the last window closing, so
-	// this never fires there.
+	// fresh shell mounts. Windows with the tray stays alive the same way;
+	// Linux quits on the last window closing.
 	if (!getShellWebContents()) void createWindow();
 	focusCloudWindow();
 	// A shared cloud session: the renderer redeems it and opens the session.
@@ -5548,6 +5553,11 @@ app.on("second-instance", (_event, argv) => {
 	// path uses rather than silently dropping it.
 	const folderPath = parseOpenFolderPathArg(argv);
 	if (folderPath) {
+		if (!mainWindow) {
+			pendingFolderPath = folderPath;
+			if (windowRequestedAt > 0) focusMainWindow();
+			return;
+		}
 		const window = BaseWindow.getAllWindows()[0];
 		if (window) {
 			if (window.isMinimized()) window.restore();
@@ -5560,6 +5570,11 @@ app.on("second-instance", (_event, argv) => {
 		} else {
 			pendingFolderPath = folderPath;
 		}
+		return;
+	}
+	if (!mainWindow) {
+		// Before startup's own window, leave it to startup so only one shell opens.
+		if (windowRequestedAt > 0) focusMainWindow();
 		return;
 	}
 	const window = BaseWindow.getAllWindows()[0];
@@ -5849,6 +5864,7 @@ app.whenReady().then(async () => {
 				desktopQuit.quitCompletely();
 			},
 			locale: initialUiSettings.locale,
+			iconPath: process.platform === "win32" ? windowIconPath() : undefined,
 		});
 	}
 	if (trayController) {
@@ -6108,7 +6124,7 @@ process.on("exit", () => {
 });
 
 app.on("window-all-closed", () => {
-	if (process.platform !== "darwin") {
+	if (process.platform !== "darwin" && !trayController) {
 		app.quit();
 	}
 });

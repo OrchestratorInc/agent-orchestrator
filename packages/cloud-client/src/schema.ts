@@ -246,6 +246,7 @@ export interface paths {
         delete: operations["removeAgentAccount"];
         options?: never;
         head?: never;
+        /** @description Renames the account and, when color is given, sets its color ("" clears it). 409 AGENT_ACCOUNT_COLOR_TAKEN when another account of the same agent already uses the color. */
         patch: operations["renameAgentAccount"];
         trace?: never;
     };
@@ -3386,6 +3387,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/inputs/{requestId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Answer a question the agent asked (chat.input_requested): Claude's AskUserQuestion or another ACP elicitation, or Codex's request_user_input. accept carries the answers as content, keyed by the requested schema's properties; decline and cancel carry none. Allowed for the same people who may stop its turn (see cancelTurn). 409 once it is answered differently or its turn has ended. */
+        post: operations["resolveChatInput"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-events": {
         parameters: {
             query?: never;
@@ -4151,7 +4173,8 @@ export interface paths {
         get?: never;
         put?: never;
         /** @description Records uploaded versions and deletions for the worker's own session
-         *     in one transaction and appends an artifact.changed event. Each
+         *     in one transaction and appends an artifact.changed event, marked
+         *     agent: true with the paths new to the session as added. Each
          *     version must exist with the given size and SHA-256
          *     (artifact_version_missing or artifact_version_mismatch otherwise).
          *     Requires `worker:connect`.
@@ -4178,8 +4201,9 @@ export interface paths {
          *     registered. A path with no committed file registers nothing and is
          *     absent from the result, so the caller asks again once the worker's sync
          *     has committed it. Registering a file again changes nothing; a newly
-         *     registered file appends an artifact.changed event and moves its
-         *     updatedAt. Requires `worker:connect`.
+         *     registered file appends an artifact.changed event (agent: true, the
+         *     newly registered paths as added) and moves its updatedAt. Requires
+         *     `worker:connect`.
          *      */
         post: operations["registerWorkerArtifacts"];
         delete?: never;
@@ -5908,7 +5932,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -7718,6 +7742,18 @@ export interface components {
         };
         ChatApprovalDecisionInput: {
             decisionId: string;
+        };
+        /** @description The answer to a chat.input_requested event, whose payload carries requestId, turnId, mode (form or url), message, and for a form the requested JSON schema (schema), for a url the url to open. Only accept carries content (a form's answers; URL consent sends none). Its chat.input_resolved event carries requestId, turnId, action and the accepted content. */
+        ChatInputResolveInput: {
+            /** @constant */
+            action: "accept";
+            /** @description The answers by the schema's property names. */
+            content?: {
+                [key: string]: unknown;
+            };
+        } | {
+            /** @enum {string} */
+            action: "decline" | "cancel";
         };
         ChatModel: {
             id: string;
@@ -9983,6 +10019,18 @@ export interface components {
                 origin?: string;
                 /** @description With origin automation, who sent the message (Orchestrator, a worker, GitHub). */
                 senderLabel?: string;
+                /**
+                 * Format: uuid
+                 * @description With origin automation, the session of the agent that sent the message: the orchestrator relaying to its worker, or the worker reporting to its orchestrator. Absent for any other sender.
+                 */
+                senderSessionId?: string;
+                /**
+                 * Format: uuid
+                 * @description With senderSessionId, that session's project.
+                 */
+                senderProjectId?: string;
+                /** @description With senderSessionId, that session's name when the message was sent. */
+                senderDisplayName?: string;
                 /** @description How the message reads in the transcript when text carries more for the agent: an automation message without its relay prefix, or a person's message without the quotes and file captures inlined into text. */
                 displayText?: string;
                 /** @description The message continues the turn a Stop interrupted (ChatMessageInput.continuation). A client shows it as a Continued marker rather than as the person's words. */
@@ -10290,6 +10338,18 @@ export interface components {
                 origin?: string;
                 /** @description With queuedTurnId and origin automation, who sent the message (Orchestrator, GitHub). */
                 senderLabel?: string;
+                /**
+                 * Format: uuid
+                 * @description With queuedTurnId and origin automation, the session of the agent whose message it is (the orchestrator, or a reporting worker), as on its chat.user_message.
+                 */
+                senderSessionId?: string;
+                /**
+                 * Format: uuid
+                 * @description With senderSessionId, that session's project.
+                 */
+                senderProjectId?: string;
+                /** @description With senderSessionId, that session's name. */
+                senderDisplayName?: string;
                 automation?: components["schemas"]["ChatAutomation"];
                 /** @description With queuedTurnId, the person whose message it is. */
                 authorUserId?: string;
@@ -10594,7 +10654,60 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
-        ClientEvent: components["schemas"]["UserMessageEvent"] | components["schemas"]["UserMessageEditedEvent"] | components["schemas"]["ChatBranchActivatedEvent"] | components["schemas"]["ChatCompactedEvent"] | components["schemas"]["AssistantDeltaEvent"] | components["schemas"]["TurnStartedEvent"] | components["schemas"]["TurnCompletedEvent"] | components["schemas"]["TurnInterruptedEvent"] | components["schemas"]["TurnAbortedEvent"] | components["schemas"]["InterruptRequestedEvent"] | components["schemas"]["TurnSteeredEvent"] | components["schemas"]["TurnSteerRequestedEvent"] | components["schemas"]["TurnSteerFailedEvent"] | components["schemas"]["ScriptStepEvent"] | components["schemas"]["AgentSwitchedEvent"] | components["schemas"]["AsideReplyEvent"] | components["schemas"]["AsideCreatedEvent"] | components["schemas"]["AsideResolvedEvent"] | components["schemas"]["AsideReopenedEvent"] | components["schemas"]["AsideReplyEditedEvent"] | components["schemas"]["AsideReplyDeletedEvent"] | components["schemas"]["AsideDeletedEvent"];
+        /** @description The agent asked the person a question in its turn (see resolveChatInput). The turn waits for the answer. */
+        ChatInputRequestedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "chat.input_requested";
+            payload: {
+                /**
+                 * Format: uuid
+                 * @description The question's id, as resolveChatInput takes it.
+                 */
+                requestId: string;
+                /** Format: uuid */
+                turnId: string;
+                /** @enum {string} */
+                mode: "form" | "url";
+                message?: string;
+                /** @description With mode form, the requested JSON schema. */
+                schema?: {
+                    [key: string]: unknown;
+                };
+                /** @description With mode url, the https URL to open. */
+                url?: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description A question was answered, declined or cancelled: by a person, or as cancel by the worker once it stopped waiting. */
+        ChatInputResolvedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "chat.input_resolved";
+            payload: {
+                /**
+                 * Format: uuid
+                 * @description The question's id, as resolveChatInput takes it.
+                 */
+                requestId: string;
+                /** Format: uuid */
+                turnId: string;
+                /** @enum {string} */
+                action: "accept" | "decline" | "cancel";
+                /** @description With accept on a form, the answers given. */
+                content?: {
+                    [key: string]: unknown;
+                };
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ClientEvent: components["schemas"]["UserMessageEvent"] | components["schemas"]["UserMessageEditedEvent"] | components["schemas"]["ChatBranchActivatedEvent"] | components["schemas"]["ChatCompactedEvent"] | components["schemas"]["AssistantDeltaEvent"] | components["schemas"]["TurnStartedEvent"] | components["schemas"]["TurnCompletedEvent"] | components["schemas"]["TurnInterruptedEvent"] | components["schemas"]["TurnAbortedEvent"] | components["schemas"]["InterruptRequestedEvent"] | components["schemas"]["TurnSteeredEvent"] | components["schemas"]["TurnSteerRequestedEvent"] | components["schemas"]["TurnSteerFailedEvent"] | components["schemas"]["ScriptStepEvent"] | components["schemas"]["AgentSwitchedEvent"] | components["schemas"]["AsideReplyEvent"] | components["schemas"]["AsideCreatedEvent"] | components["schemas"]["AsideResolvedEvent"] | components["schemas"]["AsideReopenedEvent"] | components["schemas"]["AsideReplyEditedEvent"] | components["schemas"]["AsideReplyDeletedEvent"] | components["schemas"]["AsideDeletedEvent"] | components["schemas"]["ChatInputRequestedEvent"] | components["schemas"]["ChatInputResolvedEvent"];
         ClientEventPage: {
             events: components["schemas"]["ClientEvent"][];
             hasMore: boolean;
@@ -10741,6 +10854,7 @@ export interface components {
             agent: components["schemas"]["CloudAgentHarness"];
             /** @description The name the user gave the account; empty when they gave none. */
             name: string;
+            color?: components["schemas"]["CloudAgentAccountColor"];
             /** @enum {string} */
             credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             /** @description New sessions of the agent run on it. */
@@ -10808,7 +10922,13 @@ export interface components {
         };
         RenameAgentAccountInput: {
             name: string;
+            color?: components["schemas"]["CloudAgentAccountColor"];
         };
+        /**
+         * @description The account's color, unique among the agent's accounts; empty when it has none. A control plane that predates account colors omits it.
+         * @enum {string}
+         */
+        CloudAgentAccountColor: "" | "red" | "orange" | "amber" | "green" | "teal" | "blue" | "violet" | "pink";
         SessionAgentAccount: {
             agent: components["schemas"]["CloudAgentHarness"];
             /**
@@ -17870,6 +17990,35 @@ export interface operations {
         };
         responses: {
             /** @description Approval decision accepted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerOKResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    resolveChatInput: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatInputResolveInput"];
+            };
+        };
+        responses: {
+            /** @description The answer was recorded; chat.input_resolved follows on the session's events. */
             202: {
                 headers: {
                     [name: string]: unknown;

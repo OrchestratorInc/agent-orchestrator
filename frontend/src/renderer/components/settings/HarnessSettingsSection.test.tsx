@@ -1458,7 +1458,7 @@ describe("HarnessSettingsSection", () => {
 		});
 		renderSection();
 		await userEvent.click(await within(await findAgentRow("codex")).findByRole("button", { name: "Update" }));
-		await waitFor(() => expect(screen.queryByRole("button", { name: "Updating…" })).toBeNull());
+		await waitFor(() => expect(screen.queryByRole("button", { name: "Updating", busy: true })).toBeNull());
 		expect(apiClient.GET).toHaveBeenCalledWith("/api/v1/agents/{agent}/update-advisory", { params: { path: { agent: "codex" }, query: { refresh: true } } });
 		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/install", expect.anything());
 	});
@@ -1499,7 +1499,7 @@ describe("HarnessSettingsSection", () => {
 		await userEvent.click(await within(row).findByRole("button", { name: "Update" }));
 		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/install", { params: { path: { agent: "codex" } }, body: { method: "npm", operation: "update", expectedVersion: "1.3.0" } });
 		expect(within(row).getByRole("status")).toHaveTextContent("Updating");
-		expect(within(row).getByRole("button", { name: "Updating…" })).toBeDisabled();
+		expect(within(row).getByRole("button", { name: "Updating", busy: true })).toBeDisabled();
 		expect(within(row).queryByRole("button", { name: "Show diagnostics" })).toBeNull();
 		backToList();
 		expect(within(await findListRow("codex")).getByRole("status")).toHaveTextContent("Updating…");
@@ -2846,7 +2846,7 @@ describe("HarnessSettingsSection", () => {
 			params: { path: { agent: "cursor" } },
 			body: { method: "official-installer", operation: "install" },
 		}));
-		expect(row).toHaveTextContent("Installing…");
+		expect(row).toHaveTextContent("Installing");
 	});
 
 	it("shows the official Goose installer", async () => {
@@ -3068,7 +3068,7 @@ describe("HarnessSettingsSection", () => {
 		await user.dblClick(button);
 		expect(installCalls).toBe(1);
 		resolveInstall({ data: { target: "codex", status: "installing", method: "homebrew" } });
-		await waitFor(() => expect(row).toHaveTextContent("Installing…"));
+		await waitFor(() => expect(row).toHaveTextContent("Installing"));
 	});
 
 	it("keeps concurrent installs independent with only one spinner status per row", async () => {
@@ -3084,10 +3084,10 @@ describe("HarnessSettingsSection", () => {
 		const codexPage = await findAgentRow("codex");
 		await waitFor(() => expect(within(codexPage).getByRole("button", { name: "Install" })).toBeEnabled());
 		await user.click(within(codexPage).getByRole("button", { name: "Install" }));
-		expect(await within(codexPage).findByRole("status")).toHaveTextContent("Installing…");
+		expect(await within(codexPage).findByRole("status")).toHaveTextContent(/^Installing$/);
 		const aiderPage = await findAgentRow("aider");
 		await user.click(within(aiderPage).getByRole("button", { name: "Install" }));
-		expect(await within(aiderPage).findByRole("status")).toHaveTextContent("Installing…");
+		expect(await within(aiderPage).findByRole("status")).toHaveTextContent(/^Installing$/);
 		backToList();
 
 		const codexRow = await findListRow("codex");
@@ -3139,7 +3139,7 @@ describe("HarnessSettingsSection", () => {
 		renderSection();
 		const page = await findAgentRow("codex");
 		// No phase named, so the label stays the generic one for a job this page did not start.
-		expect(await within(page).findByRole("status")).toHaveTextContent("Working…");
+		expect(await within(page).findByRole("status")).toHaveTextContent(/^Working$/);
 		const bar = within(page).getByRole("progressbar", { name: "Working…" });
 		expect(bar).toHaveAttribute("aria-valuenow", "45");
 		expect(bar.firstElementChild).toHaveStyle({ width: "45%" });
@@ -3163,7 +3163,7 @@ describe("HarnessSettingsSection", () => {
 		await waitFor(() => expect(row).toHaveTextContent("Interrupted"));
 		await user.click(within(row).getByRole("button", { name: "Verify again" }));
 		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/verify", { params: { path: { agent: "codex" } } });
-		await waitFor(() => expect(row).toHaveTextContent("Verifying…"));
+		await waitFor(() => expect(row).toHaveTextContent("Verifying"));
 	});
 
 	it("does not show Done when readiness cannot be refreshed after a job succeeds", async () => {

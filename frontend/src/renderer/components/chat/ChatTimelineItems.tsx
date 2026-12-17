@@ -222,6 +222,7 @@ import { resolveTurnFilePath, turnFileOpenPath, turnPathHints } from "../../lib/
 import { WorkspacePathSegments } from "../ChangedFilesList";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { namedPath } from "../../lib/workspace-file-path";
+import { artifactDragProps } from "../../lib/reference-drag";
 import { parseArtifactCommentMessage } from "../../../shared/artifact-comment-batch";
 import { ArtifactCommentsLine } from "./AutomationMessage";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
@@ -581,7 +582,9 @@ export function CompactionMarker({ activity }: { activity: ConversationActivity 
 			? t("chat.compaction.failed")
 			: activity.detail?.restartsFromSummary
 				? t("chat.compaction.restarted")
-				: t("chat.compaction.done");
+				: activity.detail?.idle
+					? t("chat.compaction.idle")
+					: t("chat.compaction.done");
 	const detail = running
 		? undefined
 		: failed
@@ -653,6 +656,9 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 		return () => { cancelAnimationFrame(outer); cancelAnimationFrame(inner); };
 	}, [switching, open]);
 	const revealed = !switching && open;
+	if (activity.detail?.event === "context_reset") {
+		return <div role="separator" className="flex items-center gap-3 py-3 text-xs text-muted-foreground"><span className="h-px flex-1 bg-border" /><span>New session</span><span className="h-px flex-1 bg-border" /></div>;
+	}
 	const label = switching
 		? t("agentSwitch.switching")
 		: named
@@ -3428,7 +3434,7 @@ const toolFileRead = cachedRead((activity) => {
 	// One card is one file: a read that names several paths keeps its own card.
 	if (Array.isArray(input.paths) || (Array.isArray(locations) && locations.length > 1)) return undefined;
 	const located = Array.isArray(locations) ? (locations[0] as { path?: unknown } | undefined)?.path : undefined;
-	const path = [input.file_path, input.path, input.filePath, input.absolute_path, input.absolutePath, located].find((value): value is string => typeof value === "string" && value !== "");
+	const path = [input.file_path, input.path, input.filePath, input.absolute_path, input.absolutePath, input.Path, located].find((value): value is string => typeof value === "string" && value !== "");
 	if (!path) return undefined;
 	// An image read keeps its card: there is no text to show.
 	if (Array.isArray(detail.content) && JSON.stringify(detail.content).includes('"type":"image"')) return undefined;
@@ -5233,8 +5239,11 @@ export function SteerMessage({
 }
 
 export function stripSteerSenderPrefix(text: string, senderSessionId: string): string {
-	const escaped = senderSessionId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	const prefix = new RegExp(`^\\[from (?:worker\\s+)?${escaped}(?:\\s+"[^"]*")?\\]\\s*`);
+	const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	// AO Cloud names a worker in the prefix by the first 8 hex digits of its session id.
+	const short = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(senderSessionId) ? senderSessionId.replaceAll("-", "").slice(0, 8) : undefined;
+	const ids = short ? `(?:${escape(senderSessionId)}|${escape(short)})` : escape(senderSessionId);
+	const prefix = new RegExp(`^\\[from (?:worker\\s+)?${ids}(?:\\s+"[^"]*")?\\]\\s*`);
 	return text.replace(prefix, "");
 }
 
@@ -5765,11 +5774,12 @@ export function TurnArtifacts({
 									className={tileClass}
 									onClick={() => onOpenArtifact({ path: artifact.path })}
 									title={artifact.path}
+									{...artifactDragProps(row)}
 								>
 									{body}
 								</Pressable>
 							) : (
-								<div className={tileClass} title={artifact.path}>{body}</div>
+								<div className={tileClass} title={artifact.path} {...artifactDragProps(row)}>{body}</div>
 							)}
 						</li>
 					);

@@ -664,6 +664,12 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 	var err error
 	switch method {
 	case acpsdk.ClientMethodSessionUpdate:
+		if bytes.Contains(params, []byte("compaction_")) {
+			if handled, compactErr := c.handleCompactionUpdate(context.Background(), params); handled {
+				err = compactErr
+				break
+			}
+		}
 		// Decode for an async task only when its discriminator can be present,
 		// so ordinary frames are not decoded twice on the frame reader.
 		if bytes.Contains(params, []byte("async_task")) && c.observeAsyncTaskNotification(params) {
@@ -707,6 +713,75 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 		c.log.Error("failed to handle ACP notification", "method", method, "err", err)
 	}
 	return true
+}
+
+func (c *conversation) handleCompactionUpdate(ctx context.Context, params json.RawMessage) (bool, error) {
+	var notification struct {
+		SessionID acpsdk.SessionId `json:"sessionId"`
+		Meta      map[string]any   `json:"_meta"`
+		Update    struct {
+			SessionUpdate string         `json:"sessionUpdate"`
+			CompactionID  string         `json:"compactionId"`
+			Status        string         `json:"status"`
+			Error         string         `json:"error"`
+			Meta          map[string]any `json:"_meta"`
+			Content       struct {
+				Text string `json:"text"`
+			} `json:"content"`
+			Summary []struct {
+				Text string `json:"text"`
+			} `json:"summary"`
+		} `json:"update"`
+	}
+	if err := json.Unmarshal(params, &notification); err != nil {
+		return false, err
+	}
+	update := notification.Update
+	if update.SessionUpdate != "compaction_update" && update.SessionUpdate != "compaction_summary_chunk" {
+		return false, nil
+	}
+	c.mu.Lock()
+	if string(notification.SessionID) != c.sessionID {
+		c.mu.Unlock()
+		return true, nil
+	}
+	if c.compactingTurnID != "" {
+		if update.SessionUpdate == "compaction_summary_chunk" {
+			c.compactionSummary += update.Content.Text
+		} else if c.compactionSummary == "" {
+			for _, block := range update.Summary {
+				c.compactionSummary += block.Text
+			}
+		}
+	}
+	c.mu.Unlock()
+	if update.SessionUpdate == "compaction_summary_chunk" {
+		return true, nil
+	}
+	status := update.Status
+	switch status {
+	case "in_progress":
+		status = "started"
+	case "cancelled":
+		status = "failed"
+		update.Error = "Compaction cancelled."
+	case "completed", "failed":
+	default:
+		return true, nil
+	}
+	facts := nestedMap(nestedMap(nestedMap(update.Meta, "jetbrains"), "air"), "contextCompaction")
+	return true, c.SessionUpdate(ctx, acpsdk.SessionNotification{
+		SessionId: notification.SessionID,
+		Meta:      notification.Meta,
+		Update: acpsdk.SessionUpdate{SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
+			SessionUpdate: "session_info_update",
+			Meta: map[string]any{"ao/compaction": map[string]any{
+				"status": status, "providerID": update.CompactionID,
+				"tokensBefore": facts["preTokens"], "tokensAfter": facts["postTokens"],
+				"trigger": facts["trigger"], "error": map[string]any{"message": update.Error},
+			}},
+		}},
+	})
 }
 
 const claudeAdapterToolServer = "claude_agent_acp"

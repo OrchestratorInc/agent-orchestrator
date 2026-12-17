@@ -55,6 +55,22 @@ export function sessionScmSummaryQueryOptions(sessionId: string, hostId?: string
 	};
 }
 
+type SessionScmSummaryData = { prs: SessionPRSummary[]; linkedPrs: SessionPRReference[] };
+
+/** Cache only, never watches or fetches: for lists too long for a live hook per row. */
+export function cachedSessionPRSummaries(
+	queryClient: QueryClient,
+	session: { id: string; hostId?: string; cloud?: { orgId?: string } },
+): SessionPRSummary[] | undefined {
+	const orgId = session.cloud?.orgId;
+	if (!orgId) return queryClient.getQueryData<SessionScmSummaryData>(sessionScmSummaryQueryKey(session.id, session.hostId))?.prs;
+	// A Cloud summary is keyed by the control plane's URL as well.
+	for (const [key, data] of queryClient.getQueriesData<SessionScmSummaryData>({ queryKey: ["cloud-session-scm-summary"] })) {
+		if (data && key[2] === orgId && key[3] === session.id) return data.prs;
+	}
+	return undefined;
+}
+
 /** How long the SCM events a Cloud session's stream delivers are folded into one refresh. */
 export const CLOUD_SCM_REFRESH_DELAY_MS = 500;
 
