@@ -722,3 +722,60 @@ func TestReportStoreEscalatesAQuestionForTheOrchestrator(t *testing.T) {
 		t.Fatalf("escalate a session that never asked = %v, %v; want false", ok, err)
 	}
 }
+
+// Orchestrator V2 files a worker's question or stuck report as blocked. It
+// holds the session as needs_input and stuck do: a later checkpoint only
+// restates it, escalating hands it to the user, and a person's message
+// answers it.
+func TestReportStoreHoldsAV2BlockedReport(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "ao")
+	record := sampleRecord("ao")
+	record.Mode = domain.SessionModeChat
+	record.Metadata.ControllerGeneration = "gen-1"
+	sess, err := s.CreateSession(ctx, record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	conv, err := s.CreateConversation(ctx, "conversation-blocked", domain.ConversationScopeSession, sess.ProjectID, sess.ID, blocked.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rec := range []domain.ReportRecord{
+		{ID: "rpt_blocked", State: domain.ReportBlocked, Note: "No QA access", CreatedAt: blocked,
+			Audience: domain.ReportForOrchestrator, AudienceSessionID: "ao-orch"},
+		{ID: "rpt_restated", State: domain.ReportCheckpoint, Note: "Still waiting on QA access", CreatedAt: blocked.Add(time.Minute)},
+	} {
+		rec.SessionID, rec.ProjectID, rec.DeliveryState, rec.AvailableAt, rec.RepeatCount = sess.ID, sess.ProjectID, domain.ReportPending, rec.CreatedAt, 1
+		if _, err := s.CreateReport(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claims := func() domain.ReportClaims {
+		t.Helper()
+		got, err := s.ListReportClaims(ctx, []domain.SessionID{sess.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got[sess.ID]
+	}
+	if c := claims(); c.Hold.State != domain.ReportBlocked || c.Hold.Note != "No QA access" || c.Latest.State != domain.ReportCheckpoint || c.Answered {
+		t.Fatalf("claims = %+v, want the blocked report held under the checkpoint, unanswered", c)
+	}
+	escalated := blocked.Add(5 * time.Minute)
+	if ok, err := s.EscalateQuestion(ctx, sess.ID, escalated); err != nil || !ok {
+		t.Fatalf("escalate = %v, %v", ok, err)
+	}
+	if c := claims(); !c.Hold.EscalatedAt.Equal(escalated) {
+		t.Fatalf("escalated at %v, want %v", c.Hold.EscalatedAt, escalated)
+	}
+	msg := domain.ConversationMessage{ID: "msg-1", Origin: domain.MessageOriginHuman, Text: "Use the shared tenant"}
+	if created, err := s.AppendUserMessage(ctx, conv.ID, sess.ID, "gen-1", msg, "turn-1", blocked.Add(10*time.Minute)); err != nil || !created {
+		t.Fatalf("append message: created=%v err=%v", created, err)
+	}
+	if c := claims(); !c.Answered {
+		t.Fatalf("claims = %+v, want the person's message to answer the blocked report", c)
+	}
+}

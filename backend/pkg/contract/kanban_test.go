@@ -2127,6 +2127,26 @@ func TestDeriveKanbanPresentationAQuestionHoldsTheSessionForAPerson(t *testing.T
 			nextStep: "Stuck, reported 2 days ago: No QA access",
 		},
 		{
+			name: "a V2 blocked agent with a ready pr waits on a person",
+			session: held(func(s *contract.KanbanSessionFacts) {
+				s.LastReport = contract.KanbanReport{State: contract.ReportBlocked, Note: "Which QA tenant?", At: restated}
+			}),
+			pr:       ready,
+			column:   contract.KanbanNeedsAttention,
+			status:   contract.DisplayBlocked,
+			nextStep: "Blocked, reported 2 days ago: Which QA tenant?",
+		},
+		{
+			name: "a restated V2 blocked report keeps follow-ups off a failing pr",
+			session: held(func(s *contract.KanbanSessionFacts) {
+				s.LastHold = contract.KanbanReport{State: contract.ReportBlocked, Note: "No QA access", At: asked}
+			}),
+			pr:       failing,
+			column:   contract.KanbanNeedsAttention,
+			status:   contract.DisplayBlocked,
+			nextStep: "Blocked, reported 3 days ago: No QA access",
+		},
+		{
 			name: "a working agent is in the working lane",
 			session: held(func(s *contract.KanbanSessionFacts) {
 				s.Activity = contract.ActivityActive

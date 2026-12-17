@@ -83,8 +83,8 @@ type KanbanSessionFacts struct {
 	// LastReport is the newest claim the agent made in a report; zero when it
 	// never made one.
 	LastReport KanbanReport
-	// LastHold is the agent's newest question or stuck report, which a later
-	// checkpoint may only restate (see OpenReportHold); zero when it never
+	// LastHold is the agent's newest question, stuck or blocked report, which a
+	// later checkpoint may only restate (see OpenReportHold); zero when it never
 	// made one.
 	LastHold KanbanReport
 }
@@ -97,8 +97,17 @@ const (
 	ReportCheckpoint ReportState = "checkpoint"
 	ReportNeedsInput ReportState = "needs_input"
 	ReportStuck      ReportState = "stuck"
-	ReportDone       ReportState = "done"
+	// ReportBlocked is Orchestrator V2's one state for both a question and
+	// being stuck.
+	ReportBlocked ReportState = "blocked"
+	ReportDone    ReportState = "done"
 )
+
+// holds reports whether s waits on someone to answer: a question, stuck or
+// blocked report.
+func (s ReportState) holds() bool {
+	return s == ReportNeedsInput || s == ReportStuck || s == ReportBlocked
+}
 
 // KanbanReport is a claim the agent made in a report: the state, its note, and
 // when.
@@ -820,19 +829,18 @@ func clockTime(t, now time.Time) string {
 	return t.Format("Jan 2 15:04")
 }
 
-// OpenReportHold returns the question or stuck report the agent is still
-// waiting on someone to answer. Any message from a person or another session
-// since answers it (an agent still blocked reports again), and so does a
-// newer done report. A newer checkpoint does not: an agent still waiting
+// OpenReportHold returns the question, stuck or blocked report the agent is
+// still waiting on someone to answer. Any message from a person or another
+// session since answers it (an agent still blocked reports again), and so does
+// a newer done report. A newer checkpoint does not: an agent still waiting
 // restates its hold in checkpoints too. The PR follow-up sweep sends a held
 // session nothing, and its card says what the agent asked.
 func OpenReportHold(latest, hold KanbanReport, humanPromptAt time.Time) (KanbanReport, bool) {
-	// The newest claim is the hold when it is a question or stuck report.
-	if (latest.State == ReportNeedsInput || latest.State == ReportStuck) && !latest.At.Equal(hold.At) {
+	// The newest claim is the hold when it is a question, stuck or blocked report.
+	if latest.State.holds() && !latest.At.Equal(hold.At) {
 		hold = latest
 	}
-	if hold.State != ReportNeedsInput && hold.State != ReportStuck || latest.State == ReportDone ||
-		hold.Answered || humanPromptAt.After(hold.At) {
+	if !hold.State.holds() || latest.State == ReportDone || hold.Answered || humanPromptAt.After(hold.At) {
 		return KanbanReport{}, false
 	}
 	return hold, true
@@ -844,10 +852,10 @@ func heldForPerson(session KanbanSessionFacts) (KanbanReport, bool) {
 }
 
 // holdStatus is a held agent's display status: Needs input for a question,
-// Blocked for what it is stuck on. Clients mark both as a decision for a
-// person, as they do an agent asking on screen.
+// Blocked for what it is stuck or (V2) blocked on. Clients mark both as a
+// decision for a person, as they do an agent asking on screen.
 func holdStatus(hold KanbanReport) DisplayStatus {
-	if hold.State == ReportStuck {
+	if hold.State == ReportStuck || hold.State == ReportBlocked {
 		return DisplayBlocked
 	}
 	return DisplayNeedsInput
@@ -869,8 +877,11 @@ func holdPresentation(hold KanbanReport, now time.Time) KanbanPresentation {
 
 // holdStep says what a held agent asked, and how long ago.
 func holdStep(hold KanbanReport, now time.Time) string {
-	if hold.State == ReportStuck {
+	switch hold.State {
+	case ReportStuck:
 		return "Stuck, reported " + ago(hold.At, now) + ": " + shortNote(hold.Note)
+	case ReportBlocked:
+		return "Blocked, reported " + ago(hold.At, now) + ": " + shortNote(hold.Note)
 	}
 	return "Asked " + ago(hold.At, now) + ": " + shortNote(hold.Note)
 }

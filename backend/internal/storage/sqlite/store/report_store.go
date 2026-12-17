@@ -113,7 +113,7 @@ func (s *Store) ListReportClaims(ctx context.Context, ids []domain.SessionID) (m
 		if r.IsLatest != 0 {
 			claims.Latest = report
 		}
-		if report.State == domain.ReportNeedsInput || report.State == domain.ReportStuck {
+		if report.State.Blocking() {
 			claims.Hold = report
 			claims.Answered = r.Answered != 0
 		}
