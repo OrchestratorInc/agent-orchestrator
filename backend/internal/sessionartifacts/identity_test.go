@@ -186,6 +186,32 @@ func TestRenamedFileKeepsItsIdentity(t *testing.T) {
 	}
 }
 
+func TestRenamedFileWithTwoHardLinksMovesTheRowOnce(t *testing.T) {
+	d := newIdentityDir(t)
+	d.write("report.html", "<p>draft</p>")
+	d.scan()
+	id := d.idAt("report.html")
+	d.register("report.html")
+
+	d.rename("report.html", "b/report.html")
+	if err := os.Link(filepath.Join(d.dir, "b", "report.html"), filepath.Join(d.dir, "a.html")); err != nil {
+		t.Skipf("hard links: %v", err)
+	}
+	changes, files := d.scan()
+	if len(changes.Move) != 1 || changes.Move[0].ID != id || changes.Move[0].To != "a.html" || len(changes.Insert) != 1 || changes.Insert[0].Path != "b/report.html" {
+		t.Fatalf("rename with two links = %+v, want one move to a.html and a new row at b/report.html", changes)
+	}
+	if file, ok := fileAt(files, "a.html"); !ok || file.ID != id || !file.Registered {
+		t.Fatalf("a.html = %+v, want id %s, registered", file, id)
+	}
+	if file, ok := fileAt(files, "b/report.html"); !ok || file.ID == "" || file.ID == id || file.Registered {
+		t.Fatalf("b/report.html = %+v, want a new unregistered artifact", file)
+	}
+	if changes, _ := d.scan(); !changes.Empty() {
+		t.Fatalf("scan after the rename = %+v", changes)
+	}
+}
+
 func TestCopyAndNewFileAreNewArtifacts(t *testing.T) {
 	d := newIdentityDir(t)
 	d.write("a.html", "a")

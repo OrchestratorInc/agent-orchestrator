@@ -137,9 +137,19 @@ func (o Observation) Changes(rows []domain.SessionArtifactRecord, now time.Time,
 		}
 	}
 
+	// A row moves to one path. Hard links give one file several names, all
+	// matching the same row: the first in path order inherits it and the
+	// others are new artifacts. Every source that moved still moves, so the
+	// paths kept above stay kept.
 	moved := make(map[string]bool, len(matches))
-	for _, source := range matches {
-		moved[source.ID] = true
+	for _, path := range candidates {
+		if source, ok := matches[path]; ok {
+			if moved[source.ID] {
+				delete(matches, path)
+				continue
+			}
+			moved[source.ID] = true
+		}
 	}
 	for _, path := range candidates {
 		source, ok := matches[path]
