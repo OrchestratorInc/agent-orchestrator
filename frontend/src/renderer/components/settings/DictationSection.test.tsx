@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn() }));
 vi.mock("../../lib/api-client", () => ({ apiClient: api }));
 const client = vi.hoisted(() => ({ start: vi.fn(async () => undefined), stop: vi.fn(async () => undefined) }));
 vi.mock("../../lib/dictation-client", () => ({
+	nativeDictationAvailable: () => true,
 	dictationClient: {
 		onEvent: () => () => {},
 		cancel: async () => {},

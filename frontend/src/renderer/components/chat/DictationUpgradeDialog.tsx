@@ -182,6 +182,10 @@ export function useDictationUpgrade(ownerKey?: string) {
 			}
 			if (needsInstall) {
 				const initial = await change("install", model);
+				if (!valid()) {
+					publishDictationStatus(initial);
+					return;
+				}
 				void installDictationModel(model, initial, {
 					loadFailed: t("dictation.loadFailed"),
 					updateFailed: t("dictation.updateFailed"),
@@ -193,10 +197,8 @@ export function useDictationUpgrade(ownerKey?: string) {
 					},
 				);
 				toast(t("dictation.upgrade.downloading", { model: modelNames[model] ?? model }), undefined, "info");
-				if (valid()) {
-					setBusy(false);
-					setOpen(false);
-				}
+				setBusy(false);
+				setOpen(false);
 				return;
 			}
 			await change("select", model);
