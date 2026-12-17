@@ -94,6 +94,15 @@ const HeldContent = React.memo(
 	(_previous, next) => next.hold,
 );
 
+export function WorkingContent({ label, className = "size-icon-sm" }: { label: React.ReactNode; className?: string }) {
+	return (
+		<>
+			<Spinner className={className} />
+			{typeof label === "string" ? label.replace(/(?:…|\.{3})\s*$/u, "") : label}
+		</>
+	);
+}
+
 export interface ButtonProps
 	extends React.ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonVariants> {
 	asChild?: boolean;
@@ -119,13 +128,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 		const standardLoading = working && (resolvedSize ?? "default") === "default";
 		let content = loading === undefined ? children : <HeldContent hold={loading && !working}>{children}</HeldContent>;
 		if (working) {
-			const label = loadingLabel ?? children;
-			const spinnerAndLabel = (
-				<>
-					<Spinner className={standardLoading ? "size-icon-md" : "size-icon-sm"} />
-					{typeof label === "string" ? label.replace(/(?:…|\.{3})\s*$/u, "") : label}
-				</>
-			);
+			const spinnerAndLabel = <WorkingContent label={loadingLabel ?? children} className={standardLoading ? "size-icon-md" : "size-icon-sm"} />;
 			content = loadingLabel && typeof children === "string" ? (
 				<span className="button-loading-width" data-rest-label={children}>
 					<span>{spinnerAndLabel}</span>

@@ -11,7 +11,7 @@ import { useRequestUpdateInstall } from "../../hooks/useRequestUpdateInstall";
 import { useUpdateStatus, requestUpdateDownload } from "../../hooks/useUpdateStatus";
 import type { UpdateChannel, UpdateSettings, UpdateState, UpdateStatus } from "../../../main/update-settings";
 import { localizedUpdateError } from "../../lib/update-error-copy";
-import { Button } from "../ui/button";
+import { Button, WorkingContent } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { DesktopReleaseNotes } from "../DesktopReleaseNotes";
@@ -533,7 +533,7 @@ function UpdateActions({
 				    dead button and no way to re-check. */}
 				{showCheck ? (
 					<Button
-						loading={checking} loadingLabel={t("settings.updates.checking")}
+						loading={manualCheckPending} loadingLabel={t("settings.updates.checking")}
 						ref={setCheckButtonRef}
 						type="button"
 						aria-label={checking ? t("settings.updates.checking") : t("settings.updates.check")}
@@ -544,7 +544,7 @@ function UpdateActions({
 						onClick={() => void checkNow()}
 						disabled={busy}
 					>
-						{t("settings.updates.check")}
+						{checking && !manualCheckPending ? <WorkingContent label={t("settings.updates.checking")} /> : t("settings.updates.check")}
 					</Button>
 				) : (
 					// Holds the button's height so the row never shrinks when Check
