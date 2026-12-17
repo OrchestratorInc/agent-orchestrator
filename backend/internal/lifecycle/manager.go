@@ -1119,12 +1119,12 @@ retryProjection:
 			if parentEnd.held != "" {
 				ended := next
 				ended.Activity.LastActivityAt = parentEnd.heldAt
-				m.reportTurnEnd(ended, parentEnd.held, false)
+				m.reportTurnEndAndReply(ctx, ended, parentEnd.held, false)
 			}
 			if lateSignal && parentEnd.event != "" {
 				ended := next
 				ended.Activity.LastActivityAt = timeOr(s.Timestamp, now)
-				m.reportTurnEnd(ended, parentEnd.event, false)
+				m.reportTurnEndAndReply(ctx, ended, parentEnd.event, false)
 			}
 			return applied, false, err
 		}
@@ -1301,12 +1301,17 @@ retryProjection:
 			ender.SessionTurnEnded(next)
 		}
 	}
+	// An agent that stops mid-turn to ask the person something has a reply
+	// waiting too; its turn end comes later.
+	if prevState == domain.ActivityActive && next.Activity.State.NeedsInput() {
+		m.recordReply(ctx, next.ID, next.Activity.LastActivityAt)
+	}
 	if next.Activity.State == domain.ActivityIdle && (prevState != domain.ActivityIdle || completedIdleTurn) {
 		switch {
 		case !parentEnd.reduced:
-			m.reportTurnEnd(next, s.Event, kimiChild.endsFailedTurn)
+			m.reportTurnEndAndReply(ctx, next, s.Event, kimiChild.endsFailedTurn)
 		case parentEnd.event != "":
-			m.reportTurnEnd(next, parentEnd.event, false)
+			m.reportTurnEndAndReply(ctx, next, parentEnd.event, false)
 		}
 	}
 	if died {
@@ -1323,6 +1328,21 @@ retryProjection:
 		}
 	}
 	return nil
+}
+
+type replyRecorder interface {
+	RecordSessionReply(ctx context.Context, id domain.SessionID, at time.Time) error
+}
+
+func (m *Manager) recordReply(ctx context.Context, id domain.SessionID, at time.Time) {
+	recorder, ok := m.store.(replyRecorder)
+	if !ok {
+		return
+	}
+	// The activity write has committed; a canceled request must not drop its reply.
+	if err := recorder.RecordSessionReply(context.WithoutCancel(ctx), id, at); err != nil {
+		slog.Default().Warn("lifecycle: record reply failed", "session", id, "err", err)
+	}
 }
 
 func (m *Manager) scheduleDeferredMerge(ctx context.Context, id domain.SessionID) {

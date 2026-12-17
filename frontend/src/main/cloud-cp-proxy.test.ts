@@ -2,8 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ ipcMain: { handle: vi.fn(), on: vi.fn() } }));
-const { tokenMock } = vi.hoisted(() => ({ tokenMock: vi.fn() }));
-vi.mock("./cloud-auth", () => ({ getCloudAccessToken: tokenMock }));
+const { tokenMock, credentialMock } = vi.hoisted(() => ({ tokenMock: vi.fn(), credentialMock: vi.fn() }));
+vi.mock("./cloud-auth", () => ({ getCloudAccessToken: tokenMock, getCloudCredential: credentialMock }));
 
 import { createCloudCpProxy, MAX_CLOUD_CP_BINARY_BYTES } from "./cloud-cp-proxy";
 
@@ -13,6 +13,8 @@ const controlPlaneUrl = async () => "https://cp.example.com";
 beforeEach(() => {
 	tokenMock.mockReset();
 	tokenMock.mockResolvedValue("token-1");
+	credentialMock.mockReset();
+	credentialMock.mockResolvedValue({ token: "token-1", userId: "user-1" });
 });
 
 // Session attachments are bytes both ways, which the text channel cannot carry.
@@ -28,6 +30,25 @@ describe("cloud control-plane binary requests", () => {
 		expect(fetchImpl).toHaveBeenCalledWith("https://cp.example.com/api/cloud/v1/orgs/o/sessions/s/attachments?name=a.png", expect.anything());
 		expect(response.status).toBe(201);
 		expect(Array.from(response.body)).toEqual([9, 8]);
+	});
+
+	it("sends work started for an account only with that account's token", async () => {
+		const fetchImpl = vi.fn(async () => new Response(new Uint8Array(), { status: 200 }));
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
+		expect((await proxy.requestBinary({ ...base, account: "user-1" })).status).toBe(200);
+		expect(fetchImpl).toHaveBeenCalledOnce();
+
+		credentialMock.mockResolvedValue({ token: "token-2", userId: "user-2" });
+		const changed = await proxy.requestBinary({ ...base, account: "user-1" });
+		expect(changed.status).toBe(409);
+		expect(JSON.parse(new TextDecoder().decode(changed.body))).toMatchObject({ code: "account_changed" });
+		expect(fetchImpl).toHaveBeenCalledOnce();
+
+		credentialMock.mockResolvedValue(null);
+		expect((await proxy.requestBinary({ ...base, account: "user-1" })).status).toBe(401);
+		expect(fetchImpl).toHaveBeenCalledOnce();
+		await expect(proxy.requestBinary({ ...base, account: "" })).rejects.toThrow(/account/);
+		expect(tokenMock).not.toHaveBeenCalled();
 	});
 
 	it("refuses a text body and a path outside the API, and answers a body over the limit with a message, unsent", async () => {

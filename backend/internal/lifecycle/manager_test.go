@@ -38,6 +38,8 @@ type fakeStore struct {
 	signatureWrites   int
 	chatSpawnErr      error
 	chatSpawnCalls    []domain.ConversationBranch
+	replies           []time.Time
+	replyCtxErrs      []error
 }
 
 func newFakeStore() *fakeStore {
@@ -49,6 +51,23 @@ func newFakeStore() *fakeStore {
 		comments:   map[string][]domain.PullRequestComment{},
 		prPolicies: map[string]bool{},
 		signatures: map[string]string{},
+	}
+}
+
+func (f *fakeStore) RecordSessionReply(ctx context.Context, _ domain.SessionID, at time.Time) error {
+	f.replies = append(f.replies, at)
+	f.replyCtxErrs = append(f.replyCtxErrs, ctx.Err())
+	return nil
+}
+
+func TestReplyWriteOutlivesACanceledRequest(t *testing.T) {
+	st := newFakeStore()
+	m := &Manager{store: st}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	m.recordReply(ctx, "s-1", time.Now())
+	if len(st.replyCtxErrs) != 1 || st.replyCtxErrs[0] != nil {
+		t.Fatalf("reply write saw ctx errors %v, want it to run uncanceled", st.replyCtxErrs)
 	}
 }
 
@@ -6142,5 +6161,69 @@ func TestActivity_LatePromptStillAcceptsItsDelivery(t *testing.T) {
 	}
 	if !slices.Contains(semantic.accepted, "session-send:review-notice") {
 		t.Fatalf("accepted deliveries = %q, want the late prompt's", semantic.accepted)
+	}
+}
+
+func TestReplyRecordedOnTurnEnd(t *testing.T) {
+	for _, tc := range []struct {
+		event string
+		state domain.ActivityState
+	}{
+		{"stop", domain.ActivityIdle},
+		{"chat.turn.completed", domain.ActivityIdle},
+		{"chat.turn.failed", domain.ActivityIdle},
+		{"permission-request", domain.ActivityWaitingInput},
+	} {
+		t.Run(tc.event, func(t *testing.T) {
+			m, st, _ := newManager()
+			rec := working("mer-1")
+			rec.Metadata.RuntimeLaunchID = "launch-1"
+			st.sessions[rec.ID] = rec
+			at := time.Now().Add(time.Second).UTC()
+			if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{
+				Valid: true, State: tc.state, Event: tc.event, LaunchID: "launch-1", Timestamp: at,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if len(st.replies) != 1 || !st.replies[0].Equal(at) {
+				t.Fatalf("replies = %v, want one at %v", st.replies, at)
+			}
+		})
+	}
+}
+
+func TestReplyNotRecordedForNonTurnEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		from  domain.ActivityState
+		event string
+		state domain.ActivityState
+	}{
+		{"idle repeat", domain.ActivityIdle, "session-start", domain.ActivityIdle},
+		{"agent exited", domain.ActivityActive, "process-exit", domain.ActivityExited},
+		{"interrupted", domain.ActivityActive, "chat.interrupt.reconciled", domain.ActivityIdle},
+		{"chat turn interrupted", domain.ActivityActive, "chat.turn.interrupted", domain.ActivityIdle},
+		{"terminal interrupt", domain.ActivityActive, "interrupt", domain.ActivityIdle},
+		{"provider settled", domain.ActivityActive, "chat.provider.idle", domain.ActivityIdle},
+		{"turn started", domain.ActivityIdle, "user-prompt-submit", domain.ActivityActive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, _ := newManager()
+			rec := working("mer-1")
+			rec.Activity.State = tc.from
+			rec.Metadata.RuntimeLaunchID = "launch-1"
+			st.sessions[rec.ID] = rec
+			if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{
+				Valid: true, State: tc.state, Event: tc.event, LaunchID: "launch-1", Timestamp: time.Now().Add(time.Second),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if st.sessions[rec.ID].Activity.State != tc.state {
+				t.Fatalf("signal not applied: state %s", st.sessions[rec.ID].Activity.State)
+			}
+			if len(st.replies) != 0 {
+				t.Fatalf("replies = %v, want none", st.replies)
+			}
+		})
 	}
 }
