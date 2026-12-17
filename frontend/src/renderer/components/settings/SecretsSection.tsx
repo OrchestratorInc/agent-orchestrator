@@ -115,7 +115,9 @@ export function SecretsSection({ orgId, scope, titleHidden }: { orgId: string; s
 		setRemoveError("");
 	}
 	const pending = { identity, orgId, scope };
-	const refresh = () => queryClient.invalidateQueries({ queryKey });
+	const refreshFor = (orgIdFor: string, scopeFor: CloudCpSecretScope) => queryClient.invalidateQueries({
+		queryKey: [...secretsQueryKey, baseUrl, userId, orgIdFor, scopeFor === "me" ? "me" : scopeFor.projectId],
+	});
 	const editable = secrets.data?.editable === true;
 	const now = new Date();
 
@@ -125,8 +127,8 @@ export function SecretsSection({ orgId, scope, titleHidden }: { orgId: string; s
 		setRemoveError("");
 		try {
 			await client.deleteSecret(removing.orgId, removing.scope, removing.secret.name);
-			setRemoving(null);
-			await refresh();
+			setRemoving((current) => current === removing ? null : current);
+			await refreshFor(removing.orgId, removing.scope);
 		} catch (caught) {
 			setRemoveError(caught instanceof Error ? caught.message : t("settings.secrets.removeFailed"));
 		} finally {
@@ -187,8 +189,8 @@ export function SecretsSection({ orgId, scope, titleHidden }: { orgId: string; s
 					orgId={editing.orgId}
 					scope={editing.scope}
 					secret={editing.secret}
-					onClose={() => setEditing(null)}
-					onSaved={() => void refresh()}
+					onClose={() => setEditing((current) => current === editing ? null : current)}
+					onSaved={() => void refreshFor(editing.orgId, editing.scope)}
 				/>
 			) : null}
 			<ConfirmDialog

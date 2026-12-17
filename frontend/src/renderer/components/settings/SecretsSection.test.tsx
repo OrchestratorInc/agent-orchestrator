@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -114,6 +114,23 @@ describe("SecretsSection", () => {
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		expect(mocks.deleteSecret).not.toHaveBeenCalled();
 		expect(mocks.updateSecret).not.toHaveBeenCalled();
+	});
+
+	it("leaves a dialog opened in the new organization open when an old save finishes", async () => {
+		const user = userEvent.setup();
+		mocks.listSecrets.mockResolvedValue({ secrets: [secret()], editable: true });
+		let finish: (value: unknown) => void = () => {};
+		mocks.updateSecret.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+		const { switchOrg } = renderSection();
+		await user.click(await screen.findByRole("button", { name: "Edit STRIPE_KEY" }));
+		await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(mocks.updateSecret).toHaveBeenCalledWith("org-1", { projectId: "p1" }, "STRIPE_KEY", expect.anything()));
+		switchOrg("org-2");
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		await user.click(await screen.findByRole("button", { name: "Edit STRIPE_KEY" }));
+		expect(await screen.findByRole("dialog")).toBeInTheDocument();
+		await act(async () => finish(secret()));
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
 	it("keeps the line breaks of a machine secret's value, such as a key file", async () => {
