@@ -1570,6 +1570,18 @@ describe("answering a request", () => {
 		await waitFor(() => expect(reload).toHaveBeenCalled());
 		expect(result.current.error).toBeUndefined();
 	});
+
+	it("keeps the request answerable and the chat loaded when the answer fails", async () => {
+		apiErrorMessageMock.mockReturnValue("the agent is not reachable");
+		postMock.mockResolvedValue({ error: { code: "INTERNAL" } });
+		const { result, reload, request } = renderPending("approval");
+
+		act(() => result.current.resolve("acp:1", "allow-once"));
+
+		await waitFor(() => expect(result.current.error).toBe("the agent is not reachable"));
+		expect(request()).toMatchObject({ status: "pending" });
+		expect(reload).not.toHaveBeenCalled();
+	});
 });
 
 describe("steering refusals", () => {

@@ -1670,7 +1670,8 @@ export function useConversationCommands(
 			if (error && apiErrorCode(error) !== "CHAT_REQUEST_NOT_PENDING") throw error;
 			if (!error) settleAnsweredRequest(queryClient, conversationQueryKey(sessionId as string, hostId), input.requestId, (activity) => ({ detail: { ...activity.detail, decision: input.decisionId } }));
 		},
-		onSettled: invalidate,
+		onSettled: hostId ? invalidate : undefined,
+		onSuccess: hostId ? undefined : invalidate,
 	});
 
 	const resolveInput = useMutation({
@@ -1694,7 +1695,8 @@ export function useConversationCommands(
 			if (error && apiErrorCode(error) !== "CHAT_REQUEST_NOT_PENDING") throw error;
 			if (!error) settleAnsweredRequest(queryClient, conversationQueryKey(sessionId as string, hostId), input.requestId, () => ({ inputResponse: { action: input.action, content: input.content } }));
 		},
-		onSettled: invalidate,
+		onSettled: hostId ? invalidate : undefined,
+		onSuccess: hostId ? undefined : invalidate,
 	});
 
 	const interrupt = useMutation({
