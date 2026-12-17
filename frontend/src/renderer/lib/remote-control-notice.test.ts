@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isRemoteControlNoticeOnly } from "./remote-control-notice";
+import type { ConversationItem } from "../types/conversation";
+import { isRemoteControlNoticeOnly, withoutRemoteControlNotices } from "./remote-control-notice";
 
 const notice =
 	"> **Remote Control connected:** Continue this session from claude.ai/code or the Claude mobile app: https://claude.ai/code/session_01\n> Run /remote-control off to disconnect.";
@@ -22,5 +23,20 @@ describe("isRemoteControlNoticeOnly", () => {
 		]) {
 			expect(isRemoteControlNoticeOnly(text)).toBe(false);
 		}
+	});
+});
+
+describe("withoutRemoteControlNotices", () => {
+	const message = (id: string, role: "user" | "assistant", text: string) =>
+		({ kind: "message", id, sequence: Number(id), revision: 1, role, origin: "agent", text, streaming: false }) as ConversationItem;
+
+	it("drops notice-only replies and keeps everything else", () => {
+		const items = [message("1", "user", notice), message("2", "assistant", "done"), message("3", "assistant", notice)];
+		expect(withoutRemoteControlNotices(items).map((item) => item.id)).toEqual(["1", "2"]);
+	});
+
+	it("returns the same array when nothing is hidden", () => {
+		const items = [message("1", "assistant", "done")];
+		expect(withoutRemoteControlNotices(items)).toBe(items);
 	});
 });

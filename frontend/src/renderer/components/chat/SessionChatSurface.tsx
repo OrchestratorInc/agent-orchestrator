@@ -84,6 +84,7 @@ import { CONTINUE_STOPPED_TURN_PROMPT, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, c
 import { startingConversationSnapshot } from "./OrchestratorStartingChat";
 import { hasProviderPermissionMode, withUltracode } from "./TurnSettingsBar";
 import { useComposerReferences } from "./useComposerReferences";
+import { withoutRemoteControlNotices } from "../../lib/remote-control-notice";
 
 export interface ConversationWorkState {
 	controllerBusy: boolean;
@@ -729,10 +730,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		(renderShellFallback
 			? unavailableConversationSnapshot(session)
 			: undefined);
-	const shownSnapshot = useMemo(
-		() => (itemFilter && renderSnapshot ? { ...renderSnapshot, items: itemFilter(renderSnapshot.items) } : renderSnapshot),
-		[itemFilter, renderSnapshot],
-	);
+	const shownSnapshot = useMemo(() => {
+		if (!renderSnapshot) return renderSnapshot;
+		const visible = withoutRemoteControlNotices(renderSnapshot.items);
+		const items = itemFilter ? itemFilter(visible) : visible;
+		return items === renderSnapshot.items ? renderSnapshot : { ...renderSnapshot, items };
+	}, [itemFilter, renderSnapshot]);
 	// A filtered view can drop the messages that open AO's turns, so they are read before it.
 	const wakeTurnIds = useMemo(() => (itemFilter && renderSnapshot ? daemonTurnIds(renderSnapshot.items) : undefined), [itemFilter, renderSnapshot]);
 	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";
@@ -1031,7 +1034,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				uiSessionId={uiSessionId}
 				assetBaseUrl={assetBaseUrl}
 				remoteHostId={hostId}
-				snapshot={itemFilter && shownSnapshot ? shownSnapshot : renderSnapshot}
+				snapshot={shownSnapshot}
 				wakeTurnIds={wakeTurnIds}
 				promptSuggestion={promptSuggestion}
 				timelineEnd={hostId ? null : <CloudSuggestionChatCard sessionId={session.id} />}

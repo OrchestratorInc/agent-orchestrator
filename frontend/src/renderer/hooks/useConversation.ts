@@ -39,7 +39,6 @@ import { resumeAgentError, resumeOpenElsewhere } from "./useCanResumeAgent";
 import { useRestoreSession } from "./useRestoreSession";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
 import { chatControllerSettled } from "../../../../packages/shared/chat/conversation-refresh";
-import { isRemoteControlNoticeOnly } from "../lib/remote-control-notice";
 import type { ChatDraftExcerptReference } from "../lib/chat-drafts";
 import type {
 	ActivityKind,
@@ -2960,9 +2959,7 @@ export function useAttachmentLeases(sessionId: string | undefined, hostId?: stri
  */
 export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 	const items: ConversationItem[] = [
-		...(wire.messages ?? [])
-			.filter((message) => message.role !== "assistant" || !isRemoteControlNoticeOnly(message.text))
-			.map(toMessage),
+		...(wire.messages ?? []).map(toMessage),
 		...(wire.activities ?? []).map(toActivity),
 	].sort((a, b) => a.sequence - b.sequence);
 

@@ -1,3 +1,5 @@
+import type { ConversationItem } from "../types/conversation";
+
 // claude-agent-acp 0.118.0 wrote a "Remote Control connected" notice as its own
 // reply each time a chat woke (#11676). The daemon no longer starts Remote
 // Control or keeps the notice; this recognizes the copies saved before that.
@@ -19,4 +21,10 @@ export function isRemoteControlNoticeOnly(text: string): boolean {
 		}
 	}
 	return notices > 0;
+}
+
+/** The timeline's items without notice-only replies; the same array when there are none. */
+export function withoutRemoteControlNotices(items: ConversationItem[]): ConversationItem[] {
+	const shown = items.filter((item) => item.kind !== "message" || item.role !== "assistant" || !isRemoteControlNoticeOnly(item.text));
+	return shown.length === items.length ? items : shown;
 }
