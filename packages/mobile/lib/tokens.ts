@@ -138,6 +138,12 @@ export const onCamera = {
 	/** The camera panel's shutter button and the ring around it. */
 	shutter: "#ffffff",
 	shutterRing: "rgba(255,255,255,0.85)",
+	/**
+	 * The round buttons beside the shutter: a grey glass that still shows on a
+	 * black preview (a dark room, a simulator), where a black disc vanishes.
+	 */
+	control: "rgba(64,64,66,0.6)",
+	controlMark: "#ffffff",
 } as const;
 
 /**

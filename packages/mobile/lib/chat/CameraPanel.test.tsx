@@ -120,7 +120,7 @@ describe("CameraPanelHost", () => {
 		expect(frame.height / frame.width).toBeCloseTo(4 / 3, 1);
 		expect(byTestId("camera-panel-close").props.accessibilityLabel).toBe("Close camera");
 		expect(byTestId("camera-panel-shutter").props.accessibilityLabel).toBe("Take photo");
-		expect(byTestId("camera-panel-options").props.title).toBe("Camera");
+		expect(byTestId("camera-panel-options").props.actions.map((action: { title: string }) => action.title)).toEqual(["Flip Camera", "Flash"]);
 	});
 
 	it("takes the photo in one tap, with a tap felt, and closes with it", async () => {
