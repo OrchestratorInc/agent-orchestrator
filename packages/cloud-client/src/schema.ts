@@ -5341,6 +5341,8 @@ export interface components {
             activeWorkers: number;
             runningOrchestrators: number;
             runningWorkers: number;
+            /** @description Every cloud worker in the organization that has not ended, billed to the plan or not. activeWorkers counts only the billed ones; a person's cloud offload limit counts these. An older control plane does not send it. */
+            allActiveWorkers?: number;
         };
         DailyBillingUsage: {
             /** @description The time zone the days are in. */

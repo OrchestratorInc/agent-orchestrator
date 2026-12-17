@@ -404,12 +404,22 @@ func offloadCloud(t *testing.T, billing string) *cloudFake {
 
 const entitledBilling = `{"enabled":true,"billingMode":"self_serve","exempt":false,"plan":"pro","entitled":true,"features":[],"plans":[],
 "limits":{"plan":"pro","maxActiveSandboxes":10,"maxRunningSandboxes":6,"orchestratorSlots":1,"windowHours":5,"windowSessionHours":10,"weeklySessionHours":40,"manualResetsPerMonth":1},
-"usage":{"windowUsedMinutes":30,"windowLimitMinutes":600,"windowHours":5,"weeklyUsedMinutes":30,"weeklyLimitMinutes":2400,"manualResetsAllowed":1,"manualResetsUsed":0,"activeOrchestrators":1,"activeWorkers":1,"runningOrchestrators":1,"runningWorkers":1}}`
+"usage":{"windowUsedMinutes":30,"windowLimitMinutes":600,"windowHours":5,"weeklyUsedMinutes":30,"weeklyLimitMinutes":2400,"manualResetsAllowed":1,"manualResetsUsed":0,"activeOrchestrators":1,"activeWorkers":1,"runningOrchestrators":1,"runningWorkers":1,"allActiveWorkers":1}}`
+
+// unbilledBilling is an account whose workers run on compute no plan bills (billing off, its own
+// Coder): activeWorkers, the plan's count, stays 0 however many workers run.
+const unbilledBilling = `{"enabled":true,"billingMode":"off","exempt":false,"plan":"","entitled":false,"features":[],"plans":[],
+"usage":{"windowUsedMinutes":0,"windowLimitMinutes":0,"windowHours":0,"weeklyUsedMinutes":0,"weeklyLimitMinutes":0,"manualResetsAllowed":0,"manualResetsUsed":0,"activeOrchestrators":0,"activeWorkers":0,"runningOrchestrators":0,"runningWorkers":0,"allActiveWorkers":1}}`
+
+// withLiveWorkers sets a billing reply's count of every worker that has not ended, and the plan's
+// count of billed ones when the reply bills them.
+func withLiveWorkers(billing string, n int) string {
+	billing = strings.Replace(billing, `"allActiveWorkers":1`, fmt.Sprintf(`"allActiveWorkers":%d`, n), 1)
+	return strings.Replace(billing, `"activeWorkers":1`, fmt.Sprintf(`"activeWorkers":%d`, n), 1)
+}
 
 func TestCloudAdviseOffloadBlock(t *testing.T) {
-	withWorkers := func(n int) string {
-		return strings.Replace(entitledBilling, `"activeWorkers":1`, fmt.Sprintf(`"activeWorkers":%d`, n), 1)
-	}
+	withWorkers := func(n int) string { return withLiveWorkers(entitledBilling, n) }
 	for _, tc := range []struct {
 		name       string
 		settings   string
@@ -426,6 +436,15 @@ func TestCloudAdviseOffloadBlock(t *testing.T) {
 		{name: "no plan", settings: offloadSettings(true, true, 2), billing: `{"enabled":true,"billingMode":"self_serve","exempt":false,"plan":"free","entitled":false,"features":[],"plans":[]}`, wantReason: offloadNoPlan, wantCloud: true},
 		{name: "no usage counts to hold the limit to", settings: offloadSettings(true, true, 2), billing: `{"enabled":true,"billingMode":"self_serve","exempt":false,"plan":"pro","entitled":true,"features":[],"plans":[]}`, wantReason: offloadCloudUnavailable, wantCloud: true},
 		{name: "the person's limit", settings: offloadSettings(true, true, 2), billing: withWorkers(2), wantReason: offloadAtLimit, wantCloud: true},
+		{
+			name: "the person's limit on compute no plan bills", settings: offloadSettings(true, true, 2), wantReason: offloadAtLimit, wantCloud: true,
+			billing: withLiveWorkers(unbilledBilling, 2),
+		},
+		{name: "room on compute no plan bills", settings: offloadSettings(true, true, 3), billing: unbilledBilling, wantLeft: 2, wantCloud: true},
+		{
+			name: "a control plane that counts only billed workers", settings: offloadSettings(true, true, 2), wantReason: offloadCloudUnavailable, wantCloud: true,
+			billing: strings.Replace(entitledBilling, `,"allActiveWorkers":1`, "", 1),
+		},
 		{
 			name: "the plan's running slots", settings: offloadSettings(true, true, 5), wantReason: offloadAtLimit, wantCloud: true,
 			billing: strings.Replace(entitledBilling, `"runningWorkers":1`, `"runningWorkers":5`, 1),
@@ -511,13 +530,13 @@ func TestCloudAdviseOffloadGivesUpOnASlowControlPlane(t *testing.T) {
 	}
 }
 
-// liveOffloadCloud bills like a real control plane: activeWorkers is the
+// liveOffloadCloud bills like a real control plane: allActiveWorkers is the
 // account's cloud workers that have not ended, so a worker counts the moment
 // it is created. A billing reply arrives after delay, outside the fake's lock,
 // so concurrent starts can all read the same count, as against a real one.
-func liveOffloadCloud(t *testing.T, delay time.Duration) *cloudFake {
+func liveOffloadCloud(t *testing.T, delay time.Duration, billing string) *cloudFake {
 	t.Helper()
-	f := offloadCloud(t, entitledBilling)
+	f := offloadCloud(t, billing)
 	f.extra = func(w http.ResponseWriter, r *http.Request, path string, _ map[string]any) bool {
 		if r.Method != http.MethodGet || path != "/orgs/org_team/billing" {
 			return false
@@ -533,7 +552,7 @@ func liveOffloadCloud(t *testing.T, delay time.Duration) *cloudFake {
 			time.Sleep(delay)
 			f.mu.Lock()
 		}
-		_, _ = io.WriteString(w, strings.Replace(entitledBilling, `"activeWorkers":1`, fmt.Sprintf(`"activeWorkers":%d`, live), 1))
+		_, _ = io.WriteString(w, withLiveWorkers(billing, live))
 		return true
 	}
 	return f
@@ -547,17 +566,23 @@ func TestCloudWorkerStartFromAnAgentIsHeldToTheOffloadLimit(t *testing.T) {
 		name        string
 		agent       bool
 		settings    string
+		billing     string
 		live        int
 		wantCreated bool
 		wantBilling bool
 	}{
 		{name: "agent at the limit", agent: true, settings: offloadSettings(true, true, 1), live: 1, wantBilling: true},
+		{name: "agent at the limit on compute no plan bills", agent: true, settings: offloadSettings(true, true, 1), billing: unbilledBilling, live: 1, wantBilling: true},
 		{name: "agent with room", agent: true, settings: offloadSettings(true, true, 2), live: 1, wantCreated: true, wantBilling: true},
 		{name: "agent while offload is off", agent: true, settings: offloadSettings(true, false, 1), live: 3, wantCreated: true},
 		{name: "the person at the limit", settings: offloadSettings(true, true, 1), live: 1, wantCreated: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := liveOffloadCloud(t, 0)
+			billing := tc.billing
+			if billing == "" {
+				billing = entitledBilling
+			}
+			f := liveOffloadCloud(t, 0, billing)
 			for i := range tc.live {
 				f.sessions[fmt.Sprintf("w%d", i)] = cloudSessionJSON(fmt.Sprintf("w%d", i), "p1", "worker", nil)
 			}
@@ -591,7 +616,7 @@ func TestCloudWorkerStartFromAnAgentIsHeldToTheOffloadLimit(t *testing.T) {
 // slot: their starts take turns on one lock, so only one worker is created.
 // Each start is its own command, as separate `ao` processes are.
 func TestConcurrentAgentCloudWorkerStartsTakeOneSlot(t *testing.T) {
-	f := liveOffloadCloud(t, 150*time.Millisecond)
+	f := liveOffloadCloud(t, 150*time.Millisecond, entitledBilling)
 	d := newOffloadDaemon(t, offloadSettings(true, true, 2))
 	f.sessions["w0"] = cloudSessionJSON("w0", "p1", "worker", nil)
 	const starts = 4

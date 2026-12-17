@@ -43,7 +43,8 @@ itself. `advise` adds an `offload` block either way:
   `cloud_unavailable`.
 - `workersLeft`: how many more cloud workers you may start now, within the
   user's limit (`maxCloudWorkers`) and their plan (`planWorkersLeft`).
-- `runningCloudWorkers`: the account's cloud workers that have not ended
+- `runningCloudWorkers`: the account's cloud workers that have not ended,
+  including ones the plan does not bill, such as on the account's own Coder
   (the user's own, in a one-person account).
 
 Start one with `ao task start "<task>" --worker --host cloud --project <cloud-project-id> --wait`,

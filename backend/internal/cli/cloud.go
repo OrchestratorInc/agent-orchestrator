@@ -152,6 +152,9 @@ type cloudBillingWire struct {
 		ActiveOrchestrators int `json:"activeOrchestrators"`
 		ActiveWorkers       int `json:"activeWorkers"`
 		RunningWorkers      int `json:"runningWorkers"`
+		// AllActiveWorkers counts workers the plan does not bill too (own
+		// Coder, BYO compute); an older control plane does not send it.
+		AllActiveWorkers *int `json:"allActiveWorkers"`
 	} `json:"usage"`
 	FreeCloud *struct {
 		Enabled     bool `json:"enabled"`
@@ -478,8 +481,9 @@ var cloudOffloadTimeout = 15 * time.Second
 // cloudOffloadRoom fills out with the account's plan and its cloud workers that have not ended,
 // and with how many more may start now within the person's limit and the plan. It returns why
 // none may, or "". One billing call: the billing summary already counts the account's cloud
-// workers, so no session history is listed. The count is the account's, which is the person's
-// in a one-person account and stricter in a team.
+// workers, so no session history is listed. The person's limit counts every worker, billed to the
+// plan or not; the plan's room counts only billed ones. The count is the account's, which is the
+// person's in a one-person account and stricter in a team.
 func (c *commandContext) cloudOffloadRoom(ctx context.Context, out *cloudOffloadDTO) string {
 	ctx, cancel := context.WithTimeout(ctx, cloudOffloadTimeout)
 	defer cancel()
@@ -502,11 +506,13 @@ func (c *commandContext) cloudOffloadRoom(ctx context.Context, out *cloudOffload
 	if !entitled {
 		return offloadNoPlan
 	}
-	// A control plane that does not report usage cannot be held to the limit.
-	if billing.Usage == nil {
+	// A control plane that does not count every worker cannot be held to the limit: activeWorkers
+	// leaves out workers the plan does not bill, so an account on its own compute would never
+	// reach it.
+	if billing.Usage == nil || billing.Usage.AllActiveWorkers == nil {
 		return offloadCloudUnavailable
 	}
-	running := billing.Usage.ActiveWorkers
+	running := *billing.Usage.AllActiveWorkers
 	out.RunningCloudWorkers = &running
 	left := out.MaxCloudWorkers - running
 	if out.PlanWorkersLeft != nil {
