@@ -1251,7 +1251,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// Scratchpad never reads a project, but its disabled query still sees an entry
 	// another view cached under the same key, so that entry's error is not its own.
 	const projectError = isCloudProject || isStandalone ? undefined : projectQuery.error;
-	const remoteLoadError = !hostId ? (projectError instanceof Error ? projectError.message : settingsError ?? standaloneAgentError) : !hostConnected ? t("remote.hostOffline") :
+	const remoteLoadError = !hostId ? (projectError instanceof Error ? projectError.message : (settings === undefined ? settingsError : undefined) ?? standaloneAgentError) : !hostConnected ? t("remote.hostOffline") :
 		[projectError, agentsQuery.error].find((cause): cause is Error => cause instanceof Error)?.message ?? settingsError ??
 			(agentsQuery.isSuccess && !agentCatalog?.agents.some(isLaunchableAgent) ? t("remote.noReadyAgent") : standaloneAgentError);
 	const refreshSelectedModels = useCallback(async () => {
