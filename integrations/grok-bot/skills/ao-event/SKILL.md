@@ -18,7 +18,7 @@ Orchestrator sends JSON: `id`, `type`, `title`, `body`, `sessionId`, `projectId`
 |---|---|
 | `needs_input` | ao-answer for this session only: find, show, then answer with the user's pick. With a `requestId`, show that request. Nothing waits any more, or it is in `shown.txt` already: send nothing |
 | `agent_finished` | "A finished turn" |
-| `agent_failed` | One line with `body`, or with how its newest turn ends (`session_read`) when there is no `body`. Offer to send the session "try again" |
+| `agent_failed` | `session_get`. `provisionState` `failed`: it never started. Say `provisionError` in plain words: the user fixes it and presses Retry in Orchestrator, or you start a new session after their yes. Never send it "try again". Else a turn failed: one line with `body`, or with how its newest turn ends (`session_read`), and offer to send "try again" |
 | `agent_stopped` | `session_get`. `isTerminated` true: somebody ended it, so one line and no offer. Else say it stopped and that the user can resume it in Orchestrator |
 | `ready_to_merge` | One line with `prUrl`. Offer ao-actions "Merge" |
 | anything else | One line with `title`, what `body` adds and the PR link if there is one |

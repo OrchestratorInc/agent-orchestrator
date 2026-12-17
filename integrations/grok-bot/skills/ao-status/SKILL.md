@@ -22,14 +22,14 @@ Answer in at most 6 lines: first what needs the user, then what runs, then what 
 `pr_status` for each live worker. A PR is ready when `state` is open, it is no draft, `ci.state` is passing, `mergeability.state` is mergeable and `review.decision` is not `changes_requested`. Open review comments aren't in the answer, so say "looks ready". List each with its `htmlUrl` and offer ao-actions "Merge".
 
 ## One session
-`session_read` with `limit` 1. Say in two or three lines what it was asked and how its reply ends.
+`session_get` and `session_read` with `limit` 2. Say in two or three lines what it was asked and how its reply ends. While it is `active`, say first what it works on now, then its last finished turn. A Cloud session doesn't list the request it works on now: say so, and don't show the last turn as the current work.
 
 ## Usage
 Only when the user asks. Computers only: `usage` with `host` and `days` (7 unless the user says otherwise). Per login, by provider and plan, never by email: how full each limit is and when it resets (`limits.windows`), and tokens with the estimated cost (`costNanos` / 1,000,000,000 dollars). Say that a subscription isn't billed per token. Point out 80% or more.
 
 ## Digest
 For the **AO daily digest** routine. Per host, what changed since the last digest:
-- sessions that finished a turn or stopped, one line each;
+- sessions that finished a turn (`session_read` with `limit` 2, also for a session that runs again) or stopped, one line each;
 - PRs that became ready, merged or closed;
 - what waits on the user.
 

@@ -20,5 +20,5 @@ Done when: <checks that must pass>
 You are on branch <branch>. First check that it has commit <commit>. If not, stop and say so. Push to this branch. Do not merge.
 ```
 Leave out keys and personal data.
-4. **Start**, after the user's yes: `session_spawn` without `host`, with the Cloud `projectId`, `branch`, the brief as `prompt` and a new `requestId`. Then `session_wait`. If `provisionState` is `failed`, say `provisionError`: the work stays on the computer.
+4. **Start**, after the user's yes and when the computer session is `idle`: `session_spawn` without `host`, with the Cloud `projectId`, `branch`, the brief as `prompt` and a new `requestId`. Then `session_wait`. If `provisionState` is `failed`, say `provisionError`: the work stays on the computer.
 5. **Finish.** Send the Cloud session's `url` and offer to watch it (ao-watch). Offer to end the computer session, so that only one agent works on the branch.

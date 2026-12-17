@@ -33,8 +33,8 @@ All bots of one Grok user share one skill folder. Installing or changing an `ao-
 
 Installed bots read only `manifest.json` and `published/` on `main`. Editing `skills/` changes nothing for them.
 
-To publish, run `python3 make-manifest.py <version>` (for example `2026.12.18.1`) and merge the result. It copies `skills/` to `published/` and writes each file's sha256. Every bot then gets the release at its next update. Never edit `published/` by hand, and never delete it: a file there that doesn't match the manifest stops every update with `HASH_MISMATCH`.
+To publish, run `python3 make-manifest.py <version>` (for example `2026.12.18.1`, never a version that was published before) and merge the result. It copies `skills/` to `published/` and writes each file's sha256. Every bot then gets the release at its next update. Never edit `published/` by hand, and never delete it: a file there that doesn't match the manifest stops every update with `HASH_MISMATCH`.
 
 `ao-update` replaces a skill only if its text is one we published. A skill the user edited is shown to them first. A skill that a release removes is deleted only after their yes.
 
-**`skills/` is newer than what is published.** `published/` holds version 2026.12.05.1 with 7 skills, which runs commands on the user's computer instead of using the connector. Its own updater installs the next release, and that updater replaces every changed skill: edits to those 7 skills are lost in that one update. After it, `ao-setup` finds the old hosts note and connects the user.
+**Bots on version 2026.12.05.1.** That version has 7 skills and runs commands on the user's computer instead of using the connector. Its own updater installs the next release and replaces every changed skill, so edits to those 7 skills are lost in that one update. After it, the bot has no connector: the first skill that needs Orchestrator runs `ao-setup`, which connects the user and explains the change.
