@@ -398,7 +398,7 @@ func TestSessionsAPI_ActivityForwardsClaudeSubagentFacts(t *testing.T) {
 	rec := &fakeActivityRecorder{}
 	srv := newActivityTestServer(t, rec)
 	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/activity",
-		`{"state":"idle","event":"stop","agentSessionId":"native-1","launchId":"launch-1","runningSubagentIds":["child-1","child-2"],"runningBackgroundTaskIds":["shell-1"]}`)
+		`{"state":"idle","event":"stop","agentSessionId":"native-1","launchId":"launch-1","runningSubagentIds":["child-1","child-2"],"runningBackgroundTaskIds":["shell-1"," "]}`)
 	if status != http.StatusOK {
 		t.Fatalf("activity = %d, want 200; body=%s", status, body)
 	}

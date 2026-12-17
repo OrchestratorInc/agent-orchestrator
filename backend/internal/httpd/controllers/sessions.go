@@ -2935,14 +2935,11 @@ func (c *SessionsController) activity(w http.ResponseWriter, r *http.Request) {
 		for _, id := range *in.RunningBackgroundTaskIDs {
 			clean := capActivityMeta(domain.SanitizeControlChars(strings.TrimSpace(id)))
 			if clean == "" {
-				running = nil
-				break
+				continue
 			}
 			running = append(running, clean)
 		}
-		if running != nil {
-			sig.RunningBackgroundTaskIDs = &running
-		}
+		sig.RunningBackgroundTaskIDs = &running
 	}
 	if sig.Event == "stop" && sig.SubagentID == "" && sig.FinalAssistantMessage == "" {
 		sig.FinalAssistantMessage = c.terminalTurnReply(r.Context(), sessionID(r), sig.ExpectedHarness, sig.AgentSessionID)

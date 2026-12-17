@@ -490,6 +490,24 @@ func TestClaudeStaleBackgroundSnapshotIsIgnored(t *testing.T) {
 	if facts := readFacts(2); len(facts.BackgroundTasks) != 0 {
 		t.Fatalf("stale background snapshot changed facts to %+v", facts.BackgroundTasks)
 	}
+	apply(5, &runningTasks)
+	if got := store.sessions["ao-1"].Activity.State; got != domain.ActivityActive {
+		t.Fatalf("running background task left session %q, want active", got)
+	}
+	apply(7, nil)
+	if got := store.sessions["ao-1"].Activity.State; got != domain.ActivityIdle {
+		t.Fatalf("newer Stop without background tasks left session %q, want idle", got)
+	}
+	if facts := readFacts(7); len(facts.BackgroundTasks) != 0 {
+		t.Fatalf("newer Stop without background snapshot retained tasks: %+v", facts.BackgroundTasks)
+	}
+	apply(6, &emptyTasks)
+	if got := store.sessions["ao-1"].Activity.State; got != domain.ActivityIdle {
+		t.Fatalf("stale empty background snapshot changed session to %q, want idle", got)
+	}
+	if facts := readFacts(6); len(facts.BackgroundTasks) != 0 {
+		t.Fatalf("stale empty background snapshot changed facts to %+v", facts.BackgroundTasks)
+	}
 }
 
 func TestCodexTerminalIdleRecoversOrphanedChildAfterFactTTL(t *testing.T) {

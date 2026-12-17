@@ -224,7 +224,9 @@ func reduceSubagentActivity(
 				delete(facts.Children, id)
 			}
 		}
-		if s.RunningBackgroundTaskIDs != nil {
+		if s.RunningBackgroundTaskIDs == nil {
+			facts.BackgroundTasks = nil
+		} else {
 			tasks := make(map[string]struct{}, len(*s.RunningBackgroundTaskIDs))
 			for _, id := range *s.RunningBackgroundTaskIDs {
 				tasks[id] = struct{}{}
