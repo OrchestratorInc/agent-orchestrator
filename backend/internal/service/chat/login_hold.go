@@ -2,28 +2,28 @@ package chat
 
 import (
 	"context"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// SignedInEvent marks the activity reading that releases a chat paused on a
-// sign-in demand once a later account check answered it.
 const SignedInEvent = "chat.account.signed-in"
 
-// ReleaseLoginHold returns a chat that paused on a sign-in demand to idle once a
-// later reading of its account found the login working. Clearing the demand is a
-// conversation fact, so on its own it left the session holding the waiting_input
-// the refusal set, and an idle chat kept reading needs_input until its next turn.
-//
-// In Chat, a waiting_input with no pending interaction is that sign-in pause:
-// approvals and input requests each record one. Blocked is a pending decision
-// and is never released here. A demand recorded since the check stays, and so
-// does a session whose controller generation is gone, which nothing can fence.
-func (s *Service) ReleaseLoginHold(ctx context.Context, id domain.SessionID) error {
+func (s *Service) ReleaseLoginHold(ctx context.Context, id domain.SessionID, confirmedAt time.Time) error {
 	if s.sessions == nil || s.activity == nil {
 		return nil
+	}
+	controller, _ := s.Controller(id)
+	if controller != nil {
+		controller.sendMu.Lock()
+		defer controller.sendMu.Unlock()
+		controller.loginHoldMu.Lock()
+		defer controller.loginHoldMu.Unlock()
+		if controller.busy() {
+			return nil
+		}
 	}
 	rec, ok, err := s.sessions.GetSession(ctx, id)
 	if err != nil || !ok {
@@ -33,6 +33,9 @@ func (s *Service) ReleaseLoginHold(ctx context.Context, id domain.SessionID) err
 		return nil
 	}
 	if rec.Activity.State != domain.ActivityWaitingInput || rec.Metadata.ControllerGeneration == "" {
+		return nil
+	}
+	if controller != nil && rec.Metadata.ControllerGeneration != controller.generation {
 		return nil
 	}
 	conversation, err := s.store.ConversationForSession(ctx, id)
@@ -47,14 +50,25 @@ func (s *Service) ReleaseLoginHold(ctx context.Context, id domain.SessionID) err
 		return err
 	}
 	account, err := s.store.ConversationAccount(ctx, conversation.ID)
-	if err != nil || account == nil || account.ReauthRequiredAt != nil {
+	if err != nil || account == nil || account.ReauthRequiredAt == nil || !account.ReauthRequiredAt.Before(confirmedAt) {
 		return err
 	}
-	return s.activity.ApplyActivitySignal(ctx, id, ports.ActivitySignal{
+	if err := s.activity.ApplyActivitySignal(ctx, id, ports.ActivitySignal{
 		Valid:                true,
 		State:                domain.ActivityIdle,
 		Timestamp:            s.now(),
 		Event:                SignedInEvent,
 		ControllerGeneration: rec.Metadata.ControllerGeneration,
-	})
+		ExpectedRevision:     &rec.Revision,
+	}); err != nil {
+		return err
+	}
+	current, found, err := s.sessions.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	if found && current.Revision != rec.Revision && current.Activity.State == domain.ActivityWaitingInput {
+		return errors.New("session activity changed while releasing sign-in hold")
+	}
+	return nil
 }

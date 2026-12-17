@@ -3594,11 +3594,9 @@ func TestConfirmedLoginReleasesTheSignInHold(t *testing.T) {
 			},
 		)
 		snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-			return s.Conversation.Account != nil && s.Conversation.Account.ReauthRequiredAt != nil
+			return s.Conversation.Account != nil && s.Conversation.Account.ReauthRequiredAt != nil &&
+				hasActivitySignal(h.activity.snapshot(), domain.ActivityWaitingInput, "chat.account.reauth")
 		})
-		if !hasActivitySignal(h.activity.snapshot(), domain.ActivityWaitingInput, "chat.account.reauth") {
-			t.Fatal("refused login did not pause the session on the user")
-		}
 		// The recorder does not write the row the release reads.
 		rec, found, err := h.st.GetSession(ctx, testSession)
 		if err != nil || !found {
@@ -3624,17 +3622,23 @@ func TestConfirmedLoginReleasesTheSignInHold(t *testing.T) {
 	t.Run("returns the settled chat to idle", func(t *testing.T) {
 		h := newHarness(t)
 		snapshot := refuse(t, h)
-		confirm(t, h, *snapshot.Conversation.Account.ReauthRequiredAt)
-		if err := h.svc.ReleaseLoginHold(ctx, testSession); err != nil {
+		if err := h.svc.ReleaseLoginHold(ctx, testSession, *snapshot.Conversation.Account.ReauthRequiredAt); err != nil {
+			t.Fatalf("stale confirmation: %v", err)
+		}
+		if hasActivitySignal(h.activity.snapshot(), domain.ActivityIdle, chatsvc.SignedInEvent) {
+			t.Fatal("stale confirmation released the sign-in hold")
+		}
+		if err := h.svc.ReleaseLoginHold(ctx, testSession, snapshot.Conversation.Account.ReauthRequiredAt.Add(time.Second)); err != nil {
 			t.Fatalf("ReleaseLoginHold: %v", err)
 		}
+		confirm(t, h, *snapshot.Conversation.Account.ReauthRequiredAt)
 		released := false
 		for _, signal := range h.activity.snapshot() {
 			if signal.Event != chatsvc.SignedInEvent {
 				continue
 			}
 			released = true
-			if signal.State != domain.ActivityIdle || signal.ControllerGeneration == "" {
+			if signal.State != domain.ActivityIdle || signal.ControllerGeneration == "" || signal.ExpectedRevision == nil {
 				t.Fatalf("release signal = %#v", signal)
 			}
 		}
@@ -3655,8 +3659,7 @@ func TestConfirmedLoginReleasesTheSignInHold(t *testing.T) {
 		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 			return len(s.Activities) == 1 && s.Activities[0].Status == domain.ActivityStatusPending
 		})
-		confirm(t, h, *snapshot.Conversation.Account.ReauthRequiredAt)
-		if err := h.svc.ReleaseLoginHold(ctx, testSession); err != nil {
+		if err := h.svc.ReleaseLoginHold(ctx, testSession, snapshot.Conversation.Account.ReauthRequiredAt.Add(time.Second)); err != nil {
 			t.Fatalf("ReleaseLoginHold: %v", err)
 		}
 		if hasActivitySignal(h.activity.snapshot(), domain.ActivityIdle, chatsvc.SignedInEvent) {

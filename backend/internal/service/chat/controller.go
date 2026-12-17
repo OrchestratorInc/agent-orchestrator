@@ -271,7 +271,8 @@ type Controller struct {
 
 	// sendMu serializes command dispatch so only one operation mutates the
 	// provider conversation at a time.
-	sendMu sync.Mutex
+	sendMu      sync.Mutex
+	loginHoldMu sync.Mutex
 	// A current-context copy fences dispatch, but Stop cancels it before waiting.
 	forkCancel context.CancelFunc
 	forkDone   chan struct{}
@@ -3955,6 +3956,11 @@ func (c *Controller) projectUnit(
 	if lifecycle {
 		c.sendMu.Lock()
 	}
+	switch event.Kind {
+	case ports.ChatEventApprovalRequested, ports.ChatEventInputRequested, ports.ChatEventAccountChanged, ports.ChatEventError:
+		c.loginHoldMu.Lock()
+		defer c.loginHoldMu.Unlock()
+	}
 	project := func() (bool, bool, error) {
 		if coalescible(event) {
 			projected, err := c.projectDeltas(ctx, unit)
@@ -4706,10 +4712,10 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		}
 	case ports.ChatEventTurnCompleted:
 		reauthRequired := errors.Is(event.Err, ports.ErrChatAuthRequired)
-		if reauthRequired && c.onAccountChanged != nil {
-			c.onAccountChanged(c.sessionID, c.generation, c.harness)
-		}
 		if !primaryTurn {
+			if reauthRequired && c.onAccountChanged != nil {
+				c.onAccountChanged(c.sessionID, c.generation, c.harness)
+			}
 			// A switch refused while a child turn ran is asked for again when the
 			// child ends: its completion releases nothing else.
 			c.mu.Lock()
@@ -4733,6 +4739,9 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 			activityEvent = "chat.account.reauth"
 		}
 		c.reportActivity(ctx, activityState, activityEvent, now)
+		if reauthRequired && c.onAccountChanged != nil {
+			c.onAccountChanged(c.sessionID, c.generation, c.harness)
+		}
 		// Only a completed turn releases queued work; a failed or recovered one holds
 		// the queue so it cannot cascade through the same outage (issue #4861). A
 		// prompt the host's watchdog failed for silence is not an outage: the

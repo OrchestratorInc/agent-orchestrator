@@ -872,16 +872,12 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				if err != nil || id != account.ID {
 					continue
 				}
-				cleared, err := store.ConfirmConversationLogin(ctx, conversation.ConversationID, at, time.Now().UTC())
-				if err != nil {
-					log.Warn("clear chat sign-in demand", "conversation", conversation.ConversationID, "error", err)
-					continue
-				}
-				if !cleared {
-					continue
-				}
-				if err := chatSvc.ReleaseLoginHold(ctx, conversation.SessionID); err != nil {
+				if err := chatSvc.ReleaseLoginHold(ctx, conversation.SessionID, at); err != nil {
 					log.Warn("release chat sign-in hold", "session", conversation.SessionID, "error", err)
+					continue
+				}
+				if _, err := store.ConfirmConversationLogin(ctx, conversation.ConversationID, at, time.Now().UTC()); err != nil {
+					log.Warn("clear chat sign-in demand", "conversation", conversation.ConversationID, "error", err)
 				}
 			}
 		}()
