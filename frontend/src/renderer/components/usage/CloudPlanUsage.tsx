@@ -47,9 +47,14 @@ type ChartRange = (typeof CHART_RANGES)[number];
 const CAUTION_OUTLINE = "border-caution/60 text-caution hover:bg-caution/10 dark:hover:bg-caution/10";
 
 export function CloudPlanUsage({ now, className }: { now: Date; className?: string }) {
+	const { t } = useTranslation();
 	const billing = useCloudBilling({ refreshMs: 60_000 });
 	const summary = billing.data;
-	if (!billing.offering.selfServeBilling || !summary || !plansApply(summary)) return null;
+	if (!billing.offering.selfServeBilling) return null;
+	if (!summary && billing.isError) {
+		return <p role="alert" className={cn("py-16 text-center text-sm text-destructive", className)}>{t("settings.billing.loadFailed")}</p>;
+	}
+	if (!summary || !plansApply(summary)) return null;
 	return <PlanUsage summary={summary} orgId={billing.orgId} canManage={billing.offering.canManageBilling} now={now} className={className} />;
 }
 
