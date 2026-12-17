@@ -85,8 +85,7 @@
       },
       "android": {
         "buildFromSource": [
-          "expo-document-picker",
-          "expo-image-picker",
+          "expo-camera",
           "expo-sharing",
           "expo-ui"
         ]
