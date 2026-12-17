@@ -26,7 +26,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "@tanstack/react-router";
 import { createPortal } from "react-dom";
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
 	InspectorActivityTimelineView,
 	InspectorPullRequestCardView,
@@ -128,6 +128,7 @@ import { leaveInspectorShortcutScope, tabShortcutsTargetInspector, useTabShortcu
 import { isMacPlatform } from "../lib/platform";
 import { useModularSidebarEnabled } from "../lib/modular-sidebar";
 import { beginPaneTabDrag } from "../lib/pane-drag";
+import { liftPullRequestRow } from "../lib/drag-references";
 import { sidebarDragKey } from "../lib/tab-dock";
 import { DOCKABLE_PANELS, panelTabId, panelTabView, registerSidebarTabCloser, useDockPanelHosts } from "../lib/dock-panels";
 import { effectiveShortcutBindings, shortcutBindingLabel } from "../../shared/shortcuts";
@@ -159,6 +160,7 @@ import {
 } from "../lib/session-reviews";
 import type { CloudCpAOReviewRun, CloudCpProjectRepo, CloudCpSession, CloudCpSessionReviewState, CloudCpPullRequestSummary } from "../lib/cloud-cp";
 import { pullRequestDragProps } from "../lib/reference-drag";
+import { useSplitPanesEnabled } from "../lib/split-panes";
 
 const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
 	summary: "inspector_summary",
@@ -1718,6 +1720,7 @@ function PRViewSummaryCard({
 	work?: BranchWork;
 }) {
 	const { t } = useTranslation();
+	const splitPanes = useSplitPanesEnabled();
 	const queryClient = useQueryClient();
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const { client: cloudClient, baseUrl: cloudBaseUrl } = useCloudCp();
@@ -1839,8 +1842,16 @@ function PRViewSummaryCard({
 	const action = opensTab ? undefined : providerLink;
 	return (
 		<section className="flex min-w-0 flex-col py-1" data-testid="pr-focus">
-			{/* The title opens the PR's tab, where its description already is. Dragged onto a chat, it is the PR's chip. */}
-			<div className="min-w-0" {...(pr.url ? pullRequestDragProps(pr.url) : {})}>
+			{/* The title opens the PR's tab, where its description already is. Dragged, it
+			    carries the PR: with split panes it lifts onto the tab strip (a tab) or a
+			    composer (its chip), else it goes onto a chat as its chip. A press that
+			    stays put still opens it. */}
+			<div
+				className="min-w-0"
+				{...(splitPanes && opensTab
+					? { "data-pane-drag-chip": "", onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => liftPullRequestRow(event, pr.url) }
+					: pr.url ? pullRequestDragProps(pr.url) : {})}
+			>
 				{opensTab ? (
 					<InfoRowLabelButton
 						action={action}

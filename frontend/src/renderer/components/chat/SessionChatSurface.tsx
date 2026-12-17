@@ -100,6 +100,7 @@ const RESUME_ON_PICKED_AGENT_PROMPT = "The previous agent hit its usage limit be
 
 export const SessionChatSurface = memo(function SessionChatSurface({
 	sideChatContainer,
+	sideChatsOffered = true,
 	onSideChatsChange,
 	connectorsContainer,
 	subagentContainer,
@@ -159,6 +160,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	timelineStartWithOlder,
 	openDocked,
 	hideComposer,
+	hideHeader,
 }: {
 	/**
 	 * Keeps only the timeline items this returns, such as a bot's chat hiding
@@ -171,6 +173,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	welcomeLead?: ReactNode;
 	/** Off to show no sample prompts in the empty chat. */
 	welcomePrompts?: boolean;
+	/**
+	 * A chat shown beside the one in use, such as a split pane: no header or
+	 * page heading, and the window's tab shortcuts stay with the main chat.
+	 */
+	hideHeader?: boolean;
 	/** A tray tucked under the composer while the chat is empty, such as a bot's repos. */
 	composerTray?: ReactNode;
 	/** Shown before the first message, such as a bot's setup answers. */
@@ -185,6 +192,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	interfaceSwitch?: { control: ReactNode; errorNotice?: ReactNode };
 	connectorsContainer?: HTMLDivElement | null;
 	sideChatContainer?: HTMLDivElement | null;
+	/** False where a side chat has nowhere to show, such as a split pane: `/btw` and "Add to side chat" stay out. */
+	sideChatsOffered?: boolean;
 	/** Whether this session has any side chat, and whether one is being created, once its list has loaded. */
 	onSideChatsChange?: (state: SideChatsState) => void;
 	/** The inspector's Subagents tab body while that tab shows; null otherwise. */
@@ -657,7 +666,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		revealPending();
 		return subscribeSessionSearchReveal(uiSessionId, revealPending);
 	}, [onSelectChat, uiSessionId]);
-	const sideEnabled = useSideChatsAvailable(session, hostId) && !unavailable;
+	const sideEnabled = useSideChatsAvailable(session, hostId) && !unavailable && sideChatsOffered;
 	const sideCreationEnabled = sideEnabled && Boolean(snapshot && can(snapshot, "resume"));
 	// A background task opens in its own temporary side-panel tab.
 	const openBackgroundTask = useCallback((task: BackgroundTask) => {
@@ -1052,6 +1061,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				timelineStart={timelineStart}
 				timelineStartWithOlder={timelineStartWithOlder}
 				hideComposer={hideComposer}
+				hideHeader={hideHeader}
 				sessionRole={session.kind}
 				orchestratorV2={orchestratorMode === "v2"}
 				session={session}

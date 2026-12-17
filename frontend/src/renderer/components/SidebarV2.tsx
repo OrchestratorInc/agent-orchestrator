@@ -93,6 +93,8 @@ import {
 	sessionNeedsInput,
 } from "../lib/session-presentation";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
+import { sessionPaneTargetFor } from "../lib/session-pane-target";
+import { liftSessionRow } from "../lib/drag-references";
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
 import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "./menu-model";
@@ -208,6 +210,7 @@ import { sessionUiKey } from "../lib/hosts";
 import { openPR } from "../lib/pr-tabs";
 import { stopOwnPointerDown } from "../lib/row-actions-events";
 import { liftSidebarSession } from "../lib/reference-drag";
+import { splitPanesEnabled } from "../lib/split-panes";
 import { RemoteHostsSection } from "./RemoteHostsSection";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
@@ -4825,12 +4828,19 @@ const SessionRow = memo(function SessionRow({
 								reorder?.isDragging && "!cursor-grabbing",
 							)}
 							{...(reorder?.listeners ?? {})}
+							data-pane-drag-chip
 							onPointerDown={(event) => {
 								reorder?.listeners?.onPointerDown?.(event);
 								// A press comes before the click, so even a quick one opens on a card already read.
 								prefetchConversation();
-								// Pulled out past the sidebar's side, a local session goes onto a chat as its chip.
-								if (!session.hostId && !session.cloud) liftSidebarSession(event, session);
+								// Pulled out of the sidebar's side, a local session lifts: with split
+								// panes into the center, the tab strip or a composer (the folder
+								// view's own drag files it instead), else onto a chat as its chip.
+								// Up and down stays the reorder.
+								if (!session.hostId && !session.cloud) {
+									if (!splitPanesEnabled(useUiStore.getState())) liftSidebarSession(event, session);
+									else if (!display.folderDrag) liftSessionRow(event, session);
+								}
 							}}
 							onMouseEnter={() => {
 								if (!canPreload) return;
@@ -4847,6 +4857,14 @@ const SessionRow = memo(function SessionRow({
 								if (event.detail > 1) return;
 								if (suppressTouchOpenRef.current) {
 									suppressTouchOpenRef.current = false;
+									return;
+								}
+								// A plain click opens the session, or focuses its pane when it is
+								// already in the split on screen.
+								const splitTarget = !session.hostId && !session.cloud ? sessionPaneTargetFor(session.id) : null;
+								const paneTarget = splitTarget?.showing(session.id) ? splitTarget : null;
+								if (paneTarget) {
+									paneTarget.open(session.id, "right");
 									return;
 								}
 								if (!active) markNavRowPending((pendingRowRef.current = event.currentTarget.closest<HTMLElement>("[data-session-row]")));

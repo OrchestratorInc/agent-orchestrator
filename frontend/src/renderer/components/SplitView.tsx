@@ -12,10 +12,10 @@ import {
 	type RefObject,
 } from "react";
 import { agentLabel } from "@aoagents/product-ui";
-import { GripVertical, X } from "@/components/app-icons";
+import { ArrowUpRight, GripVertical, X } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { beginPaneTabDrag } from "../lib/pane-drag";
-import { MIN_PANE_PX, ratioVar, type CssDivider } from "../lib/pane-split";
+import { MIN_PANE_PX, ratioVar, sessionPaneId, type CssDivider } from "../lib/pane-split";
 import { clampTerminalFontSize, initialTerminalFontSize, terminalFontSizeStorageKey } from "../lib/terminal-font-size";
 import { cn } from "../lib/utils";
 import type { Theme } from "../stores/ui-store";
@@ -301,6 +301,10 @@ export type SplitGroupMember = {
 	onSelect: () => void;
 	/** Closes the member's pane (a member that cannot close leaves the group). */
 	onClose: () => void;
+	/** Another session's pane: opens that session on its own. */
+	onOpen?: () => void;
+	/** Another session's pane: its sidebar mark while working or flagged, shown in place of its logo. */
+	status?: ReactNode;
 	/** A shell whose running agent should show, as on its strip tab. */
 	agentHandleId?: string;
 	resumeHarness?: string;
@@ -353,7 +357,7 @@ export function SplitPaneHeader({
 	const header = (
 		<div
 			className={cn(
-				"pane-split-header absolute flex items-center gap-1 overflow-hidden border-b border-border pr-2 pl-1",
+				"pane-split-header group absolute flex items-center gap-1 overflow-hidden border-b border-border pr-2 pl-1",
 				focused ? "bg-overlay text-foreground" : "bg-background text-passive hover:text-foreground",
 			)}
 			data-focused={focused || undefined}
@@ -370,28 +374,62 @@ export function SplitPaneHeader({
 			title={t("splitPane.dragHint", { name: shown.label })}
 		>
 			<span
-				className="pointer-events-none inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 text-control leading-4"
+				className={cn(
+					"pointer-events-none inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 text-control leading-4",
+					// While an unfocused pane's open and close show over the end, the title
+					// ends in an ellipsis clear of them (with the 4px spacer and 8px inset).
+					!focused && (member.onOpen || closable) && "group-hover:mr-9 focus-visible-in-group:mr-9 in-data-dragging:mr-9",
+				)}
 				data-pane-drag-chip
 			>
 				<GripVertical aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
-				<span className="grid size-icon-md shrink-0 place-items-center">{shown.icon}</span>
+				{/* A working or flagged session's mark takes the logo's place, as on its sidebar row. */}
+				<span className="grid size-icon-md shrink-0 place-items-center">{member.status ?? shown.icon}</span>
 				<span className="truncate">{shown.label}</span>
 			</span>
 			<span className="min-w-1 flex-1" />
-			{closable ? (
-				<Pressable
-					aria-label={t("splitPane.closePane", { name: shown.label })}
-					className={cn(terminalTabActionClassName, "shrink-0")}
-					onClick={(event) => {
-						event.stopPropagation();
-						member.onClose();
-					}}
-					onPointerDown={(event) => event.stopPropagation()}
-					type="button"
-				>
-					<X aria-hidden="true" className="size-icon-sm" />
-				</Pressable>
-			) : null}
+			{/* Like a tab's close: shown on the focused pane, on hover otherwise. At
+			    rest they take no room, so an unfocused pane's title runs the full
+			    width; on hover they show past its end, which the title clears. */}
+			{member.onOpen || closable ? <span
+				className={cn(
+					"flex shrink-0 items-center gap-1",
+					!focused && "absolute inset-y-0 right-0 pr-2",
+					!focused && tabHoverRevealClassName,
+				)}
+			>
+				{member.onOpen ? (
+					<Pressable
+						aria-label={t("shell.openSession", { title: shown.label })}
+						className={cn(terminalTabActionClassName, "shrink-0")}
+						onClick={(event) => {
+							event.stopPropagation();
+							member.onOpen?.();
+						}}
+						onPointerDown={(event) => event.stopPropagation()}
+						title={t("shell.openSession", { title: shown.label })}
+						type="button"
+					>
+						<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
+					</Pressable>
+				) : null}
+				{closable ? (
+					<Pressable
+						aria-label={t("splitPane.closePane", { name: shown.label })}
+						className={cn(terminalTabActionClassName, "shrink-0")}
+						onClick={(event) => {
+							event.stopPropagation();
+							member.onClose();
+						}}
+						onPointerDown={(event) => event.stopPropagation()}
+						type="button"
+					>
+						<X aria-hidden="true" className="size-icon-sm" />
+					</Pressable>
+				) : null}
+			</span> : null}
+			{/* The same underline as the strip's selected tab: typing goes to this pane. */}
+			{focused ? <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-foreground/80" /> : null}
 		</div>
 	);
 	return <TabContextMenu spec={menu}>{header}</TabContextMenu>;
@@ -423,6 +461,13 @@ export function SplitGroupTab({
 	useShellAgentStream(members.some((member) => member.agentHandleId));
 	const agents = useShellAgentStore((state) => state.agents);
 	const shown = members.map((member) => withMemberAgent(member, agents));
+	// Two or more other sessions' panes fold into one "+N", focused or not: their
+	// headers already name them and show which has focus, and the tab keeps its
+	// width as focus moves between them.
+	const sessionPanes = shown.filter((member) => sessionPaneId(member.key));
+	const folded = sessionPanes.length >= 2 ? sessionPanes : [];
+	const foldedFocus = folded.findIndex((member) => member.key === focusedKey);
+	const listed = folded.length > 0 ? shown.filter((member) => !folded.includes(member)) : shown;
 	const frame = (
 		<span
 			aria-label={t("splitPane.group", { names: shown.map((member) => member.label).join(", ") })}
@@ -436,7 +481,7 @@ export function SplitGroupTab({
 			data-terminal-tab-frame
 			role="group"
 		>
-			{shown.map((member, index) => {
+			{listed.map((member, index) => {
 				const focused = member.key === focusedKey;
 				// The aria-label hides the badge's own text, so it names the agent's state too.
 				const stateLabel = member.agent ? shellAgentStateLabel(t, member.agent, false) : undefined;
@@ -522,6 +567,33 @@ export function SplitGroupTab({
 					</Fragment>
 				);
 			})}
+			{folded.length > 0 ? (
+				<>
+					<span aria-hidden="true" className="my-2.5 w-px shrink-0 self-stretch bg-border" />
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Pressable
+								aria-label={folded.map((member) => member.label).join(", ")}
+								aria-selected={active && foldedFocus >= 0}
+								className={cn(
+									"inline-flex h-full items-center px-2 text-control leading-4 tabular-nums",
+									active && foldedFocus >= 0 ? "text-foreground" : active ? "text-muted-foreground hover:text-foreground" : "hover:text-foreground",
+								)}
+								data-split-folded=""
+								// Each press moves to the next of them, so every pane can be reached.
+								onClick={() => folded[(foldedFocus + 1) % folded.length]?.onSelect()}
+								onPointerDown={(event) => event.stopPropagation()}
+								role="tab"
+								tabIndex={active && foldedFocus >= 0 ? 0 : -1}
+								type="button"
+							>
+								+{folded.length}
+							</Pressable>
+						</TooltipTrigger>
+						<TooltipContent side="bottom">{folded.map((member) => member.label).join(", ")}</TooltipContent>
+					</Tooltip>
+				</>
+			) : null}
 			{active ? (
 				<span
 					aria-hidden="true"

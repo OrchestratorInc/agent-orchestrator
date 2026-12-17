@@ -39,9 +39,10 @@ import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
 
 import {
 	cloneElement,
+	createContext,
 	useCallback,
-	useEffect,
 	useContext,
+	useEffect,
 	useId,
 	useImperativeHandle,
 	useLayoutEffect,
@@ -169,6 +170,9 @@ import { AttachmentStrip } from "./StagedAttachmentItems";
 import { rememberAttachmentName } from "../../lib/chat-attachment-names";
 import { noteComposerDropTargetFocus, registerComposerDropTarget, type ComposerDropTarget } from "../../lib/composer-drop-targets";
 import type { DraggedReference } from "../../lib/reference-drag";
+import { dragReferenceFor } from "../../lib/drag-references";
+import { registerPaneDropTarget } from "../../lib/pane-drag";
+import { useSplitPanesEnabled } from "../../lib/split-panes";
 import { artifactLink, parseSessionLink } from "../../lib/session-links";
 import { ComposerChipSourcesContext } from "./ComposerChip";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
@@ -283,6 +287,11 @@ const STEER_NEXT_AFTER_SEND_MS = 1000;
 
 /** The idle composer teaches its two shortcuts: `/` opens skills, `@` adds context. */
 export const DEFAULT_CHAT_PLACEHOLDER = "Ask anything, / for skills, @ for context";
+/** A narrow composer's short form of the running placeholders with no "lead, hints" form. */
+const RUNNING_PLACEHOLDER_SHORT: Record<string, string> = {
+	"Next message you send will be queued": "Queue a follow-up",
+	"Next message you send will steer the agent": "Steer the agent",
+};
 
 /** How long a discarded unsent message can be brought back. */
 const UNSENT_UNDO_MS = 5000;
@@ -358,6 +367,14 @@ function useDockEntrance(shown: string | null): boolean {
 
 /** A draft at least this long, erased by hand, counts as discarded. */
 const DISCARDED_DRAFT_MIN_CHARS = 10;
+
+/**
+ * Off where a composer sits beside others on screen, such as another session's
+ * chat in a split pane: it then never takes the caret on its own (opening, the
+ * window coming back), which would pull typing away from the chat in use. A
+ * click on it, or on its chat, still puts the caret in it.
+ */
+export const ComposerTakesFocusContext = createContext(true);
 
 export const ChatComposer = memo(function ChatComposer({
 	focusRef,
@@ -1579,10 +1596,11 @@ export const ChatComposer = memo(function ChatComposer({
 	// enabled, the window coming back) leaves it in the aside pane's reply box:
 	// opening a mention or an aside reply focuses that box. A person clicking
 	// back into the conversation still moves it (the focus handle).
+	const takesFocus = useContext(ComposerTakesFocusContext);
 	const autoFocusEditor = useCallback(() => {
-		if (asideReplyBoxHasFocus()) return;
+		if (!takesFocus || asideReplyBoxHasFocus()) return;
 		focusEditor();
-	}, [focusEditor]);
+	}, [focusEditor, takesFocus]);
 
 	const previousAutoFocusKey = useRef(autoFocusKey);
 	useEffect(() => {
@@ -3333,6 +3351,42 @@ export const ChatComposer = memo(function ChatComposer({
 	}), []);
 	useEffect(() => registerComposerDropTarget(dropTarget), [dropTarget]);
 
+	// With split panes, a session or pull request row lifted out of its list (see
+	// lib/drag-references) rides the pane drag instead of a native one. This ranks
+	// above the split, so the row over this composer goes in as its chip, as a drop
+	// on the chat does without split panes, and anywhere else in the pane splits.
+	const splitPanes = useSplitPanesEnabled();
+	const paneDropLabel = useRef("");
+	paneDropLabel.current = t("composer.dropReference");
+	useEffect(() => {
+		if (!splitPanes) return;
+		const referenceFor = (key: string): DraggedReference | undefined => {
+			const held = dragReferenceFor(key);
+			if (!held) return undefined;
+			return held.kind === "session" ? { kind: "session", href: held.href, title: held.title, provider: held.provider } : held;
+		};
+		return registerPaneDropTarget({
+			priority: 20,
+			canDrag: (key) => {
+				const reference = referenceFor(key);
+				return Boolean(reference && dropHandlersRef.current.acceptsReference(reference));
+			},
+			resolve: (key, x, y) => {
+				const reference = referenceFor(key);
+				const form = formRef.current;
+				if (!reference || !form || form.getClientRects().length === 0) return null;
+				const box = form.getBoundingClientRect();
+				if (x < box.left || x > box.right || y < box.top || y > box.bottom) return null;
+				return {
+					rect: { left: box.left, top: box.top, width: box.width, height: box.height },
+					label: paneDropLabel.current,
+					id: "composer",
+					commit: () => dropHandlersRef.current.addReference(reference),
+				};
+			},
+		});
+	}, [splitPanes]);
+
 	// Only modifier transitions re-render: React bails out when the value is unchanged.
 	useEffect(() => {
 		const onKey = (event: globalThis.KeyboardEvent) => {
@@ -3735,6 +3789,7 @@ export const ChatComposer = memo(function ChatComposer({
 								? runningPlaceholder
 								: emptyPlaceholder ?? DEFAULT_CHAT_PLACEHOLDER)
 					}
+					placeholderShort={!disabledPlaceholder && !disabled && nextMessageQueues ? RUNNING_PLACEHOLDER_SHORT[runningPlaceholder] : undefined}
 					menuOpen={menuOpen}
 					menuId={menuId}
 					activeIndex={activeIndex}
@@ -3781,7 +3836,7 @@ export const ChatComposer = memo(function ChatComposer({
 					</p>
 				) : null}
 
-				<div className="flex h-7 items-center gap-1.5">
+				<div className="chat-composer-footer flex h-7 items-center gap-1.5">
 					<div role="group" aria-label="Message tools" className="flex min-w-0 flex-1 items-center gap-1">
 						{canAttach ? (
 							<>
@@ -3939,7 +3994,7 @@ export const ChatComposer = memo(function ChatComposer({
 						{canDictate ? (
 							<Tooltip>
 								<TooltipTrigger asChild>
-									<span className="inline-flex">
+									<span className="inline-flex" data-composer-mic={dictating ? undefined : ""}>
 										<Button
 											type="button"
 											variant={dictating ? "primary" : "quiet"}

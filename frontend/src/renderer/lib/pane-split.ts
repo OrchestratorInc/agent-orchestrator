@@ -17,6 +17,20 @@ export type TabGroup = { id: string; root: SplitNode; focus?: string };
 /** Drag key for the session's own tab (chat or agent terminal). */
 export const SESSION_TAB_KEY = "session";
 export const GROUP_KEY_PREFIX = "group:";
+/**
+ * Another session shown in a pane of this one's split, such as a worker beside
+ * its orchestrator. It is never a tab of its own: it lives only in a split.
+ */
+export const SESSION_PANE_PREFIX = "session:";
+
+export function sessionPaneKey(sessionId: string): string {
+	return `${SESSION_PANE_PREFIX}${sessionId}`;
+}
+
+/** The session a pane key shows, for a session pane; undefined for any other key. */
+export function sessionPaneId(key: string): string | undefined {
+	return key.startsWith(SESSION_PANE_PREFIX) ? key.slice(SESSION_PANE_PREFIX.length) || undefined : undefined;
+}
 /** Smallest pane, in pixels, a divider drag leaves on either side. */
 export const MIN_PANE_PX = 160;
 
@@ -98,16 +112,31 @@ export function reconcileGroups(
 ): TabGroup[] {
 	let changed = false;
 	const next: TabGroup[] = [];
+	let sessionFree = available.has(SESSION_TAB_KEY) && !groups.some((group) => leafKeys(group.root).includes(SESSION_TAB_KEY));
 	for (const original of groups) {
 		const renamed = renameLeaf(original.root, rename);
 		const focus = original.focus ? (rename(original.focus) ?? original.focus) : undefined;
 		const group = renamed === original.root && focus === original.focus ? original : { ...original, root: renamed, focus };
 		if (group !== original) changed = true;
 		let root: SplitNode | null = group.root;
-		for (const key of leafKeys(group.root)) {
-			if (!available.has(key) && root) root = removeLeaf(root, key);
+		// Other sessions' panes left without this session's tabs keep their
+		// place beside its chat, which stands in for the first closed tab.
+		const keys = leafKeys(group.root);
+		const kept = keys.filter((key) => available.has(key));
+		const standIn = keys.find((key) => !available.has(key) && !sessionPaneId(key));
+		if (sessionFree && standIn && kept.length > 0 && kept.every((key) => sessionPaneId(key))) {
+			root = renameLeaf(root, (key) => (key === standIn ? SESSION_TAB_KEY : undefined));
+			sessionFree = false;
 		}
-		if (!root || root.type === "leaf") {
+		// A split showing other sessions evens out the row a pane leaves (a
+		// worker that ended, even the last one shown), as closing one does.
+		const evenly = keys.some((key) => sessionPaneId(key));
+		for (const key of leafKeys(root)) {
+			if (!available.has(key) && root) root = evenly ? removeLeafEvenly(root, key) : removeLeaf(root, key);
+		}
+		// Other sessions' panes only stand beside this session's own tabs; a
+		// split left with nothing else goes back to a plain tab.
+		if (!root || root.type === "leaf" || leafKeys(root).every((key) => sessionPaneId(key))) {
 			changed = true;
 			continue;
 		}
@@ -123,16 +152,54 @@ export function newGroupId(): string {
 	return `${Date.now().toString(36)}-${groupSequence}`;
 }
 
-/** The groups with one tab taken out; a group left with one tab dissolves. */
-export function withoutTab(groups: TabGroup[], key: string): TabGroup[] {
+/**
+ * The groups with one tab taken out; a group left with one tab dissolves.
+ * `evenly` gives the row (or column) the tab leaves equal shares again, so
+ * closing one of three even panes leaves two halves; a split showing other
+ * sessions always does.
+ */
+export function withoutTab(groups: TabGroup[], key: string, evenly = false): TabGroup[] {
 	let changed = false;
 	const next = groups.flatMap((group) => {
 		if (!leafKeys(group.root).includes(key)) return [group];
 		changed = true;
-		const root = removeLeaf(group.root, key);
+		const even = evenly || leafKeys(group.root).some((leaf) => sessionPaneId(leaf));
+		const root = even ? removeLeafEvenly(group.root, key) : removeLeaf(group.root, key);
 		return root?.type === "split" ? [{ ...group, root }] : [];
 	});
 	return changed ? next : groups;
+}
+
+function removeLeafEvenly(root: SplitNode, key: string): SplitNode | null {
+	let parent: Extract<SplitNode, { type: "split" }> | undefined;
+	const find = (node: SplitNode): boolean => {
+		if (node.type === "leaf") return false;
+		if ([node.a, node.b].some((child) => child.type === "leaf" && child.key === key)) {
+			parent = node;
+			return true;
+		}
+		return find(node.a) || find(node.b);
+	};
+	const next = removeLeaf(root, key);
+	if (!next || !find(root) || !parent) return next;
+	const dir = parent.dir;
+	// The neighbour keeps its identity and takes the parent's place, so the run
+	// the pane left is the neighbour's unbroken line of `dir` ancestors.
+	const neighbour = parent.a.type === "leaf" && parent.a.key === key ? parent.b : parent.a;
+	const path: Extract<SplitNode, { type: "split" }>[] = [];
+	const reach = (node: SplitNode): boolean => {
+		if (node === neighbour) return true;
+		if (node.type === "leaf") return false;
+		path.push(node);
+		if (reach(node.a) || reach(node.b)) return true;
+		path.pop();
+		return false;
+	};
+	if (!reach(next)) return next;
+	let top = path.length;
+	while (top > 0 && path[top - 1].dir === dir) top--;
+	const run = top < path.length ? path[top] : neighbour;
+	return run.type === "split" && run.dir === dir ? evenRun(next, run) : next;
 }
 
 /** Rebuilds one group's layout, taking the tab out of wherever it was before. */
@@ -163,6 +230,51 @@ export function splitBeside(groups: TabGroup[], anchor: string, key: string, sid
 		);
 	}
 	return [...withoutTab(groups, key), { id: newGroupId(), root: insertBeside({ type: "leaf", key: anchor }, anchor, key, side), focus: key }];
+}
+
+/**
+ * Gives every pane in the row (or column) that `key` just joined the same
+ * share, so a third pane splits the width in thirds rather than halving one
+ * neighbour. Splits outside that run keep their ratios.
+ */
+export function evenOutAround(root: SplitNode, key: string, dir?: "row" | "column"): SplitNode {
+	type Split = Extract<SplitNode, { type: "split" }>;
+	const path: Split[] = [];
+	const find = (node: SplitNode): boolean => {
+		if (node.type === "leaf") return node.key === key;
+		path.push(node);
+		if (find(node.a) || find(node.b)) return true;
+		path.pop();
+		return false;
+	};
+	if (!find(root) || path.length === 0) return root;
+	// The run is the innermost split around the pane, or the innermost one in `dir`.
+	const runDir = dir ?? path[path.length - 1].dir;
+	let top = path.length - 1;
+	while (top >= 0 && path[top].dir !== runDir) top--;
+	if (top < 0) return root;
+	while (top > 0 && path[top - 1].dir === runDir) top--;
+	return evenRun(root, path[top]);
+}
+
+/** Gives every pane in the run of same-direction splits under `run` an equal share. */
+function evenRun(root: SplitNode, run: Extract<SplitNode, { type: "split" }>): SplitNode {
+	const runDir = run.dir;
+	const count = (node: SplitNode): number => (node.type === "split" && node.dir === runDir ? count(node.a) + count(node.b) : 1);
+	const even = (node: SplitNode): SplitNode => {
+		if (node.type === "leaf" || node.dir !== runDir) return node;
+		const a = even(node.a);
+		const b = even(node.b);
+		return { ...node, ratio: count(a) / (count(a) + count(b)), a, b };
+	};
+	const replace = (node: SplitNode): SplitNode => {
+		if (node === run) return even(node);
+		if (node.type === "leaf") return node;
+		const a = replace(node.a);
+		const b = replace(node.b);
+		return a === node.a && b === node.b ? node : { ...node, a, b };
+	};
+	return replace(root);
 }
 
 /** Every tab of the group becomes a tab of its own again. */
