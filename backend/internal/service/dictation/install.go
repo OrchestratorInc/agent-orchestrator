@@ -41,13 +41,13 @@ func (s *Service) Install(requestCtx context.Context, id string) error {
 	defer s.mu.Unlock()
 	m, ok := findModel(id)
 	if !ok {
-		return errors.New("unknown model")
+		return InvalidError("unknown model")
 	}
 	if _, ok := uvAsset(); !ok {
-		return errors.New("local speech models are not supported on this platform")
+		return ConflictError("local speech models are not supported on this platform")
 	}
-	if s.closed || s.recording || s.installing != "" {
-		return errors.New("wait for dictation or installation to finish")
+	if s.closed || s.recording || s.installing != "" || s.deleting != "" {
+		return ConflictError("wait for dictation or installation to finish")
 	}
 	if s.installed(m) {
 		return nil

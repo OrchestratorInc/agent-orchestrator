@@ -3,8 +3,8 @@ import { useUiStore, type InspectorView } from "../stores/ui-store";
 import { modularSidebarEnabled } from "./modular-sidebar";
 import { samePRUrl } from "./pr-display";
 
-/** The part of a PR's tab to show: its top (the description), or its comments. */
-export type PRTabSection = "summary" | "comments";
+/** The part of a PR's tab to show: its top (the description), its comments, or its changed files. */
+export type PRTabSection = "summary" | "comments" | "files";
 
 /**
  * A session's PR tabs, beside its chat and file tabs: the PRs open as tabs, the

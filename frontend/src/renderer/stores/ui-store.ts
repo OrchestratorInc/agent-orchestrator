@@ -4,9 +4,9 @@ import { toastMessageKey } from "../lib/toast-message-key";
 import { create } from "zustand";
 import { aoBridge } from "../lib/bridge";
 import { developerModeStorageKey, readStoredWindowTranslucency, windowTranslucencyStorageKey } from "../lib/window-translucency";
-import { newDesktopUiStorageKey } from "../lib/new-desktop-ui";
 import { applyPointerCursor, pointerCursorStorageKey, readStoredPointerCursor } from "../lib/pointer-cursor";
 import { sessionUiKey } from "../lib/hosts";
+import { markCloudTried } from "../lib/cloud-tried";
 import type { ProjectSettingsSection as ProjectFormSection } from "../components/ProjectSettingsForm";
 import type { TerminalTarget } from "../types/terminal";
 import type { TerminalClickMode } from "../lib/terminal-mouse";
@@ -46,6 +46,11 @@ export type BotChatStyle = "bubbles" | "full";
 export function useBotChatStyle(botId: string): BotChatStyle {
 	// Only this bot's value: a page redraws when its own style changes, not on other UI settings.
 	return useUiStore((state) => state.botChatStyles[botId] ?? "bubbles");
+}
+
+/** Whether the bot's right panel is open: kept per bot, like a session's panel, for as long as the app runs. */
+export function useBotPanelOpen(botId: string): boolean {
+	return useUiStore((state) => state.botPanels[botId] ?? false);
 }
 
 export type GlobalSettingsSection =
@@ -106,7 +111,7 @@ export type SettingsModal =
 /** Worker detail view toggles — Changes (Git rail) is the default. */
 export type WorkbenchTab = "changes" | "files" | "terminal";
 /** A tab's id: a panel, or one pull request's own tab (`pr:<url>`), so several can be open at once. */
-export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr" | "computerUse" | `pr:${string}`;
+export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr" | "pullRequests" | "computerUse" | `pr:${string}`;
 
 /**
  * A background task listed in the side panel's Background tasks tab. `task` is
@@ -353,12 +358,10 @@ export type UiState = {
 	diagnostics: boolean;
 	/** Drag center tabs side by side into split panes. Only takes effect in Developer mode. Default off. */
 	splitPanes: boolean;
-	/** Interface v2 (shell, surfaces, motion). Appearance preference, on by default. */
-	newDesktopUi: boolean;
 	pointerCursor: boolean;
 	/** The PR view: a PR's own tab, its comments, stacks and actions. Only takes effect in Developer mode. Default off. */
 	prView: boolean;
-	/** Compact Quick Details panel, left chat scroll scrubber, and modular right-sidebar tabs. Only takes effect in Developer mode. Default off. */
+	/** Compact Quick Details panel, left chat scroll scrubber, and modular right-sidebar tabs. Only takes effect in Developer mode. Default on; only an explicit "false" turns it off. */
 	modularSidebar: boolean;
 	/** Developer Mode preview of the redesigned left sidebar. Off by default; see lib/left-sidebar-v2. */
 	leftSidebarV2: boolean;
@@ -382,11 +385,16 @@ export type UiState = {
 	chatFollowUpMode: ChatFollowUpMode;
 	/** Each bot's chat style by bot id; a bot not here opens in Bubbles. */
 	botChatStyles: Record<string, BotChatStyle>;
+	/** Each bot's right panel, open or closed. Not saved: like a session's panel, it starts closed on launch. */
+	botPanels: Record<string, boolean>;
 	navigationGestures: boolean;
 	/** Clicking a project in the sidebar opens its orchestrator instead of the board. Default on. */
 	openOrchestratorOnProjectClick: boolean;
 	/** The one-time notice introducing the project-click-to-orchestrator default has been resolved. */
 	projectClickOrchestratorNoticeSeen: boolean;
+	/** The one-time notice introducing default archive-on-merge for worker sessions has been resolved. */
+	archiveOnMergeNoticeSeen: boolean;
+	prSettingsHintSeen: boolean;
 	/** Typeset `$…$`, `$$…$$`, `\(…\)` and `\[…\]` in markdown. Default off: a lone `$` is also currency. */
 	renderMath: boolean;
 	/** Show each project's repository owner avatar in the sidebar instead of a folder. Default on. */
@@ -396,12 +404,19 @@ export type UiState = {
 	// running in the background. The board renders a progress banner and gates
 	// session actions until the spawn settles, instead of blocking navigation.
 	provisioningProjectIds: ReadonlySet<string>;
+	// This launch opened straight onto first-run onboarding, over the startup
+	// screen, until the onboarding closes.
+	firstRunLaunch: boolean;
+	endFirstRunLaunch: () => void;
 	// Full-window first-run onboarding is showing; transient shell notices wait.
 	firstRunOnboardingOpen: boolean;
 	setFirstRunOnboardingOpen: (open: boolean) => void;
 	// One-time project-click behavior change notice is showing; transient shell notices wait.
 	projectClickOrchestratorNoticeOpen: boolean;
 	setProjectClickOrchestratorNoticeOpen: (open: boolean) => void;
+	// One-time archive-on-merge behavior change notice is showing; transient shell notices wait.
+	archiveOnMergeNoticeOpen: boolean;
+	setArchiveOnMergeNoticeOpen: (open: boolean) => void;
 	/** Bumped by Developer mode's Replay onboarding; the flow reopens on each change. */
 	onboardingReplayRequest: number;
 	requestOnboardingReplay: () => void;
@@ -422,6 +437,12 @@ export type UiState = {
 	// Bumped after writing the new chat draft from outside the page, so an open
 	// composer reloads it.
 	newChatDraftRevision: number;
+	// Bumped per New Task request so an open new chat page resets even when its URL does not change.
+	newChatResetNonce: number;
+	// Bumped to give the new chat page a fresh mount once a starting send has let it go.
+	newChatPageKey: number;
+	// Sends left to start their sessions in the background, shown on the new chat page of their host.
+	newChatBackgroundStarts: { id: string; hostKey: string; name: string }[];
 	// The archive modal, open over whatever page is showing (the shell hosts
 	// it). Null while closed. Every entry point (the board's Archive button,
 	// a sidebar project's menu, Cmd+K) opens it here; none navigates.
@@ -432,6 +453,9 @@ export type UiState = {
 	// Bumps to ask the sidebar's create-project flow to open (the ⌘N fallback
 	// when no project is in scope).
 	createProjectNonce: number;
+	/** Opens the sidebar's clone flow for another computer with the repository filled in. */
+	cloneElsewhereRequest: { hostId: string; remoteUrl: string; nonce: number } | null;
+	requestCloneElsewhere: (hostId: string, remoteUrl: string) => void;
 	/** Bumped by requestCreateCloudProject; the sidebar's Add Project flow starts on Cloud. */
 	createCloudProjectNonce: number;
 	// Transient "a folder was dropped onto the app window — open the
@@ -468,7 +492,6 @@ export type UiState = {
 	setAutoUpdateRemoteHosts: (enabled: boolean) => void;
 	setDiagnostics: (enabled: boolean) => void;
 	setSplitPanes: (enabled: boolean) => void;
-	setNewDesktopUi: (enabled: boolean) => void;
 	setPointerCursor: (enabled: boolean) => void;
 	setPRView: (enabled: boolean) => void;
 	setModularSidebar: (enabled: boolean) => void;
@@ -481,9 +504,12 @@ export type UiState = {
 	setChatSendKeyMode: (mode: ChatSendKeyMode) => void;
 	setChatFollowUpMode: (mode: ChatFollowUpMode) => void;
 	setBotChatStyle: (botId: string, style: BotChatStyle) => void;
+	setBotPanelOpen: (botId: string, open: boolean) => void;
 	setNavigationGestures: (enabled: boolean) => void;
 	setOpenOrchestratorOnProjectClick: (enabled: boolean) => void;
 	markProjectClickOrchestratorNoticeSeen: () => void;
+	markArchiveOnMergeNoticeSeen: () => void;
+	markPrSettingsHintSeen: () => void;
 	setRenderMath: (enabled: boolean) => void;
 	setProjectAvatars: (enabled: boolean) => void;
 	/** True while the restart-to-update confirmation is open. */
@@ -502,6 +528,8 @@ export type UiState = {
 	/** `options` as a string is the owning daemon's host ID (remote projects). */
 	openProjectSettings: (projectId: string, options?: string | { section?: ProjectSettingsSection; cloudOrgId?: string; hostId?: string }) => void;
 	closeSettings: () => void;
+	/** Closes Settings entirely, including project settings it was opened over. */
+	leaveSettings: () => void;
 	loginReturn: LoginReturn | null;
 	/** Remember a chat whose agent refused its login while that login is fixed. */
 	startLoginReturn: (intent: Omit<LoginReturn, "loggedInAt" | "settled" | "turnId">) => void;
@@ -619,6 +647,8 @@ const botChatStylesStorageKey = "ao.botChatStyles";
 const navigationGesturesStorageKey = "ao.navigationGestures";
 export const openOrchestratorOnProjectClickStorageKey = "ao.openOrchestratorOnProjectClick";
 export const projectClickOrchestratorNoticeSeenStorageKey = "ao.projectClickOrchestratorNoticeSeen";
+export const archiveOnMergeNoticeSeenStorageKey = "ao.archiveOnMergeNoticeSeen";
+export const prSettingsHintSeenStorageKey = "ao.prSettingsHintSeen";
 const renderMathStorageKey = "ao.renderMath";
 const projectAvatarsStorageKey = "ao.projectAvatars";
 // The retired Developer Mode opt-out from the old left sidebar. Ignored, and
@@ -830,10 +860,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 	autoUpdateRemoteHosts: getLocalStorage()?.getItem(autoUpdateRemoteHostsStorageKey) === "true",
 	diagnostics: initialDiagnostics(),
 	splitPanes: getLocalStorage()?.getItem(splitPanesStorageKey) === "true",
-	newDesktopUi: getLocalStorage()?.getItem(newDesktopUiStorageKey) !== "false",
 	pointerCursor: readStoredPointerCursor(),
 	prView: getLocalStorage()?.getItem(prViewStorageKey) === "true",
-	modularSidebar: getLocalStorage()?.getItem(modularSidebarStorageKey) === "true",
+	modularSidebar: getLocalStorage()?.getItem(modularSidebarStorageKey) !== "false",
 	leftSidebarV2: getLocalStorage()?.getItem(leftSidebarV2StorageKey) === "true",
 	projectInstructions: getLocalStorage()?.getItem(projectInstructionsStorageKey) === "true",
 	windowTranslucency: readStoredWindowTranslucency(),
@@ -843,17 +872,24 @@ export const useUiStore = create<UiState>((set, get) => ({
 	chatSendKeyMode: initialChatSendKeyMode(),
 	chatFollowUpMode: initialChatFollowUpMode(),
 	botChatStyles: initialBotChatStyles(),
+	botPanels: {},
 	navigationGestures: getLocalStorage()?.getItem(navigationGesturesStorageKey) !== "false",
 	openOrchestratorOnProjectClick: getLocalStorage()?.getItem(openOrchestratorOnProjectClickStorageKey) !== "false",
 	projectClickOrchestratorNoticeSeen: getLocalStorage()?.getItem(projectClickOrchestratorNoticeSeenStorageKey) === "true",
+	archiveOnMergeNoticeSeen: getLocalStorage()?.getItem(archiveOnMergeNoticeSeenStorageKey) === "true",
+	prSettingsHintSeen: getLocalStorage()?.getItem(prSettingsHintSeenStorageKey) === "true",
 	renderMath: getLocalStorage()?.getItem(renderMathStorageKey) === "true",
 	projectAvatars: initialProjectAvatars(),
 	restartingProjectIds: new Set<string>(),
 	provisioningProjectIds: new Set<string>(),
+	firstRunLaunch: aoBridge.appState?.firstRunLaunch?.() === true,
+	endFirstRunLaunch: () => set({ firstRunLaunch: false }),
 	firstRunOnboardingOpen: false,
 	setFirstRunOnboardingOpen: (open) => set({ firstRunOnboardingOpen: open }),
 	projectClickOrchestratorNoticeOpen: false,
 	setProjectClickOrchestratorNoticeOpen: (open) => set({ projectClickOrchestratorNoticeOpen: open }),
+	archiveOnMergeNoticeOpen: false,
+	setArchiveOnMergeNoticeOpen: (open) => set({ archiveOnMergeNoticeOpen: open }),
 	onboardingReplayRequest: 0,
 	requestOnboardingReplay: () => set((state) => ({ onboardingReplayRequest: state.onboardingReplayRequest + 1 })),
 	projectCreationPending: false,
@@ -866,9 +902,15 @@ export const useUiStore = create<UiState>((set, get) => ({
 	newTaskRequest: null,
 	archiveModal: null,
 	newChatDraftRevision: 0,
+	newChatResetNonce: 0,
+	newChatPageKey: 0,
+	newChatBackgroundStarts: [],
 	workspaceFileOpenRequest: null,
 	chatMessageFocusRequest: null,
 	createProjectNonce: 0,
+	cloneElsewhereRequest: null,
+	requestCloneElsewhere: (hostId, remoteUrl) =>
+		set((state) => ({ cloneElsewhereRequest: { hostId, remoteUrl, nonce: Math.max(state.cloneElsewhereRequest?.nonce ?? 0, state.createCloudProjectNonce) + 1 } })),
 	createCloudProjectNonce: 0,
 	folderDropRequest: null,
 	folderDropHandledNonce: 0,
@@ -984,10 +1026,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 		getLocalStorage()?.setItem(splitPanesStorageKey, String(splitPanes));
 		set({ splitPanes });
 	},
-	setNewDesktopUi: (newDesktopUi) => {
-		getLocalStorage()?.setItem(newDesktopUiStorageKey, String(newDesktopUi));
-		set({ newDesktopUi });
-	},
 	setPointerCursor: (pointerCursor) => {
 		try {
 			getLocalStorage()?.setItem(pointerCursorStorageKey, String(pointerCursor));
@@ -1043,6 +1081,22 @@ export const useUiStore = create<UiState>((set, get) => ({
 		}
 		set({ projectClickOrchestratorNoticeSeen: true });
 	},
+	markArchiveOnMergeNoticeSeen: () => {
+		try {
+			getLocalStorage()?.setItem(archiveOnMergeNoticeSeenStorageKey, "true");
+		} catch {
+			// Persistence is best-effort; always mark seen in memory so the modal can dismiss.
+		}
+		set({ archiveOnMergeNoticeSeen: true });
+	},
+	markPrSettingsHintSeen: () => {
+		try {
+			getLocalStorage()?.setItem(prSettingsHintSeenStorageKey, "true");
+		} catch {
+			// Storage full or blocked: still dismiss in memory so settings can open.
+		}
+		set({ prSettingsHintSeen: true });
+	},
 	setRenderMath: (renderMath) => {
 		getLocalStorage()?.setItem(renderMathStorageKey, String(renderMath));
 		set({ renderMath });
@@ -1083,9 +1137,17 @@ export const useUiStore = create<UiState>((set, get) => ({
 		}
 		set({ botChatStyles });
 	},
+	setBotPanelOpen: (botId, open) => {
+		if ((get().botPanels[botId] ?? false) === open) return;
+		set({ botPanels: { ...get().botPanels, [botId]: open } });
+	},
 	updateInstallPromptOpen: false,
 	moveSessionTarget: null,
-	openMoveSession: (session) => set({ moveSessionTarget: session }),
+	openMoveSession: (session) => {
+		// Any move, from any surface, counts as trying Cloud on this project.
+		markCloudTried(session.workspaceId);
+		set({ moveSessionTarget: session });
+	},
 	closeMoveSession: () => set({ moveSessionTarget: null }),
 	leaveShareTarget: null,
 	openLeaveShare: (target) => set({ leaveShareTarget: target }),
@@ -1113,6 +1175,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	})),
 	openProjectSettings: (projectId, options) => {
 		const hostId = typeof options === "string" ? options : options?.hostId;
+		if (!get().prSettingsHintSeen) get().markPrSettingsHintSeen();
 		set({
 			accountLogin: null,
 			settingsModal: {
@@ -1128,6 +1191,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 		accountLogin: null,
 		settingsModal: state.settingsModal?.scope === "global" ? state.settingsModal.returnTo ?? null : null,
 	})),
+	leaveSettings: () => set({ accountLogin: null, settingsModal: null }),
 	loginReturn: null,
 	startLoginReturn: (intent) => set({ loginReturn: intent }),
 	completeLoginReturn: (agentId, hostId, accountId) => set((state) => {
@@ -1688,7 +1752,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 			? { chatMessageFocusRequest: null }
 			: state),
 	requestCreateProject: () => set((state) => ({ createProjectNonce: state.createProjectNonce + 1 })),
-	requestCreateCloudProject: () => set((state) => ({ createCloudProjectNonce: state.createCloudProjectNonce + 1 })),
+	requestCreateCloudProject: () => set((state) => ({ createCloudProjectNonce: Math.max(state.createCloudProjectNonce, state.cloneElsewhereRequest?.nonce ?? 0) + 1 })),
 	requestCreateProjectFromPath: (path) =>
 		set((state) => ({
 			folderDropRequest: { path, nonce: (state.folderDropRequest?.nonce ?? 0) + 1 },

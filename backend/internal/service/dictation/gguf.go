@@ -102,12 +102,24 @@ func (w *progressWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+var downloadClient = newDownloadClient()
+
+func newDownloadClient() *http.Client {
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return &http.Client{}
+	}
+	cloned := transport.Clone()
+	cloned.ResponseHeaderTimeout = 30 * time.Second
+	return &http.Client{Transport: cloned}
+}
+
 func downloadVerified(ctx context.Context, url, dest string, size int64, checksum string, onProgress func(int64)) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 	if err != nil {
 		return err
 	}
-	response, err := http.DefaultClient.Do(request)
+	response, err := downloadClient.Do(request)
 	if err != nil {
 		return err
 	}

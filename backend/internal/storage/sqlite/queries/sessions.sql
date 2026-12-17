@@ -24,7 +24,7 @@ INSERT INTO sessions (
     created_at, updated_at, is_pinned, pinned_at, auto_inject_review, auto_inject_ci,
     provision_state, provision_error, is_task_preparation, automation_run_id, automation_launch_completed,
     client_request_id, client_request_hash, import_source, display_name_explicit, role_agent,
-    bot_id, bot_repo_id, parent_session_id
+    bot_id, bot_repo_id, parent_session_id, workspace_layout
 ) VALUES (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
@@ -32,7 +32,7 @@ INSERT INTO sessions (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 );
 
 -- name: GetClientRequestSession :one
@@ -313,7 +313,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at
 FROM sessions WHERE id = ?;
 
 -- name: GetSessionByAutomationRunID :one
@@ -336,7 +336,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at
 FROM sessions WHERE automation_run_id = ?;
 
 -- name: ListSessionsByProject :many
@@ -359,7 +359,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at
 FROM sessions WHERE project_id IS ? ORDER BY num;
 
 -- name: ListAllSessions :many
@@ -382,7 +382,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at
 FROM sessions ORDER BY project_id, num;
 
 -- name: ListSessionsByBot :many
@@ -407,7 +407,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at
 FROM sessions
 WHERE bot_id = sqlc.arg(bot_id) AND is_task_preparation = 0
 ORDER BY created_at, id;
@@ -418,6 +418,10 @@ SELECT id, workspace_path, preview_url, preview_revision
 FROM sessions
 WHERE is_terminated = 0 AND kind = 'worker'
 ORDER BY id;
+
+-- name: ListLiveSubagents :many
+SELECT id, parent_session_id, activity_state, provision_state FROM sessions
+WHERE kind = 'subagent' AND is_terminated = 0;
 
 -- name: ListChatHibernationCandidates :many
 SELECT id FROM sessions
@@ -513,6 +517,9 @@ WHERE id = sqlc.arg(id)
 -- so a repeated `ao preview <same-url>` still trips the sessions_cdc_update
 -- trigger and the desktop browser panel re-navigates / refreshes.
 UPDATE sessions SET preview_url = ?, preview_revision = preview_revision + 1, updated_at = ? WHERE id = ?;
+
+-- name: SetSessionOwner :execrows
+UPDATE sessions SET owner_id = ?, owner_name = ?, updated_at = ? WHERE id = ? AND is_task_preparation = 0;
 
 -- name: SetSessionTerminateOnPRMerge :execrows
 UPDATE sessions SET terminate_on_pr_merge = ?, updated_at = ? WHERE id = ?;

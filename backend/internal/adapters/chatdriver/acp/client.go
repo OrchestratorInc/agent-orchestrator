@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -21,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 // AO deliberately advertises neither client-side filesystem nor terminal
@@ -66,8 +68,20 @@ func (c *conversation) RequestPermission(
 		return c.handleQwenUserQuestion(ctx, params)
 	}
 	c.mu.Lock()
-	policy, mode := c.permissionFor, c.permissionMode
+	policy, mode, noFileEdits, writableDir := c.permissionFor, c.permissionMode, c.noFileEdits, c.writableDir
 	c.mu.Unlock()
+	if noFileEdits && pointerValue(params.ToolCall.Kind) == acpsdk.ToolKindEdit {
+		if !editsOnlyInside(params.ToolCall, writableDir) {
+			return refuseFileEdit(params), nil
+		}
+		// An edit of the orchestrator's own artifacts follows the user's mode:
+		// any mode that accepts edits accepts it; otherwise the user is asked.
+		if acceptsEdits(mode) {
+			if allow, ok := allowOnceOption(params); ok {
+				return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
+			}
+		}
+	}
 	if policy != nil {
 		if selected, handled := policy(mode, params); handled {
 			if selected == CancelPermission {
@@ -82,6 +96,13 @@ func (c *conversation) RequestPermission(
 			}
 			return acpsdk.RequestPermissionResponse{}, errors.Errorf(
 				"provider permission policy selected unoffered option %q", selected)
+		}
+	}
+	if noFileEdits && ports.NormalizePermissionMode(mode) == ports.PermissionModeBypassPermissions {
+		// The provider runs ask-first for a session that may not edit files (see
+		// askingPermission); AO keeps the user's bypass for everything but edits.
+		if allow, ok := allowOnceOption(params); ok {
+			return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
 		}
 	}
 	decisions := make([]ports.ChatDecisionOption, 0, len(params.Options))
@@ -107,6 +128,60 @@ func (c *conversation) RequestPermission(
 	return acpsdk.RequestPermissionResponse{
 		Outcome: acpsdk.NewRequestPermissionOutcomeSelected(acpsdk.PermissionOptionId(selected)),
 	}, nil
+}
+
+// refuseFileEdit rejects an edit for a session that may not edit files: once
+// when the agent offers that, otherwise by cancelling the request.
+func refuseFileEdit(params acpsdk.RequestPermissionRequest) acpsdk.RequestPermissionResponse {
+	for _, option := range params.Options {
+		if option.Kind == acpsdk.PermissionOptionKindRejectOnce {
+			return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(option.OptionId)}
+		}
+	}
+	return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}
+}
+
+func acceptsEdits(mode ports.PermissionMode) bool {
+	switch ports.NormalizePermissionMode(mode) {
+	case ports.PermissionModeBypassPermissions, ports.PermissionModeAcceptEdits, ports.PermissionModeAuto:
+		return true
+	}
+	return false
+}
+
+// editsOnlyInside reports an edit whose every target is inside dir. The targets
+// are the call's locations and the paths in its input; an edit naming none is
+// not inside.
+func editsOnlyInside(call acpsdk.ToolCallUpdate, dir string) bool {
+	var paths []string
+	for _, location := range call.Locations {
+		paths = append(paths, location.Path)
+	}
+	if input, ok := call.RawInput.(map[string]any); ok {
+		for _, key := range []string{"file_path", "filePath", "path", "notebook_path", "notebookPath"} {
+			if path, ok := input[key].(string); ok {
+				paths = append(paths, path)
+			}
+		}
+	}
+	if len(paths) == 0 {
+		return false
+	}
+	for _, path := range paths {
+		if !sessionartifacts.Contains(dir, path) {
+			return false
+		}
+	}
+	return true
+}
+
+func allowOnceOption(params acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
+	for _, option := range params.Options {
+		if option.Kind == acpsdk.PermissionOptionKindAllowOnce {
+			return option.OptionId, true
+		}
+	}
+	return "", false
 }
 
 // RequestApproval parks a provider extension on AO's durable approval flow.
@@ -664,6 +739,12 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 	var err error
 	switch method {
 	case acpsdk.ClientMethodSessionUpdate:
+		if bytes.Contains(params, []byte("compaction_")) {
+			if handled, compactErr := c.handleCompactionUpdate(context.Background(), params); handled {
+				err = compactErr
+				break
+			}
+		}
 		// Decode for an async task only when its discriminator can be present,
 		// so ordinary frames are not decoded twice on the frame reader.
 		if bytes.Contains(params, []byte("async_task")) && c.observeAsyncTaskNotification(params) {
@@ -691,6 +772,8 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 		_, err = c.HandleExtensionMethod(context.Background(), method, params)
 	case claudeSDKMessageMethod:
 		err = c.handleClaudeSDKMessage(params)
+	case "_ao/session/background_tasks_changed":
+		err = c.handleBackgroundTasksChanged(params)
 	case claudeMCPServersMethod:
 		err = c.handleClaudeMCPServers(params)
 	case openCodeChildUpdateMethod:
@@ -707,6 +790,75 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 	return true
 }
 
+func (c *conversation) handleCompactionUpdate(ctx context.Context, params json.RawMessage) (bool, error) {
+	var notification struct {
+		SessionID acpsdk.SessionId `json:"sessionId"`
+		Meta      map[string]any   `json:"_meta"`
+		Update    struct {
+			SessionUpdate string         `json:"sessionUpdate"`
+			CompactionID  string         `json:"compactionId"`
+			Status        string         `json:"status"`
+			Error         string         `json:"error"`
+			Meta          map[string]any `json:"_meta"`
+			Content       struct {
+				Text string `json:"text"`
+			} `json:"content"`
+			Summary []struct {
+				Text string `json:"text"`
+			} `json:"summary"`
+		} `json:"update"`
+	}
+	if err := json.Unmarshal(params, &notification); err != nil {
+		return false, err
+	}
+	update := notification.Update
+	if update.SessionUpdate != "compaction_update" && update.SessionUpdate != "compaction_summary_chunk" {
+		return false, nil
+	}
+	c.mu.Lock()
+	if string(notification.SessionID) != c.sessionID {
+		c.mu.Unlock()
+		return true, nil
+	}
+	if c.compactingTurnID != "" {
+		if update.SessionUpdate == "compaction_summary_chunk" {
+			c.compactionSummary += update.Content.Text
+		} else if c.compactionSummary == "" {
+			for _, block := range update.Summary {
+				c.compactionSummary += block.Text
+			}
+		}
+	}
+	c.mu.Unlock()
+	if update.SessionUpdate == "compaction_summary_chunk" {
+		return true, nil
+	}
+	status := update.Status
+	switch status {
+	case "in_progress":
+		status = "started"
+	case "cancelled":
+		status = "failed"
+		update.Error = "Compaction cancelled."
+	case "completed", "failed":
+	default:
+		return true, nil
+	}
+	facts := nestedMap(nestedMap(nestedMap(update.Meta, "jetbrains"), "air"), "contextCompaction")
+	return true, c.SessionUpdate(ctx, acpsdk.SessionNotification{
+		SessionId: notification.SessionID,
+		Meta:      notification.Meta,
+		Update: acpsdk.SessionUpdate{SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
+			SessionUpdate: "session_info_update",
+			Meta: map[string]any{"ao/compaction": map[string]any{
+				"status": status, "providerID": update.CompactionID,
+				"tokensBefore": facts["preTokens"], "tokensAfter": facts["postTokens"],
+				"trigger": facts["trigger"], "error": map[string]any{"message": update.Error},
+			}},
+		}},
+	})
+}
+
 const claudeAdapterToolServer = "claude_agent_acp"
 
 type claudeToolServer struct {
@@ -714,6 +866,39 @@ type claudeToolServer struct {
 	Status        string `json:"status"`
 	Error         string `json:"error"`
 	FailureReason string `json:"failureReason"`
+	URL           string `json:"url"`
+}
+
+// serverOrigin keeps only a server URL's scheme and host: its path and query can
+// hold keys, and the site is all a client needs to show its icon.
+func serverOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// askServerOrigins asks Claude for its servers' addresses, which the
+// session's opening report leaves out.
+func (c *conversation) askServerOrigins(sessionID string) {
+	c.mu.Lock()
+	asked := c.askedServerOrigins
+	c.askedServerOrigins = true
+	c.mu.Unlock()
+	if asked || c.conn == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		// Only icons depend on it, so a failure is left for the next opening report.
+		if _, err := c.conn.CallExtension(ctx, "_ao/session/mcp_status", map[string]any{"sessionId": sessionID}); err != nil {
+			c.mu.Lock()
+			c.askedServerOrigins = false
+			c.mu.Unlock()
+		}
+	}()
 }
 
 func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
@@ -733,10 +918,18 @@ func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
 		if _, twice := now[server.Name]; !twice {
 			order = append(order, server.Name)
 		}
-		now[server.Name] = claudeToolServerReport(server.Name, status, server.Error, server.FailureReason)
+		report := claudeToolServerReport(server.Name, status, server.Error, server.FailureReason)
+		report.Origin = serverOrigin(server.URL)
+		now[server.Name] = report
 	}
 	c.mu.Lock()
 	before := c.reportedServers
+	for name, report := range now {
+		if report.Origin == "" {
+			report.Origin = before[name].Origin
+			now[name] = report
+		}
+	}
 	c.reportedServers = now
 	c.mu.Unlock()
 	var changed []ports.ChatMCPServer
@@ -747,7 +940,7 @@ func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(before)) {
 		if _, still := now[name]; !still && before[name].Status != "disabled" {
-			changed = append(changed, ports.ChatMCPServer{Name: name, Status: "disabled"})
+			changed = append(changed, ports.ChatMCPServer{Name: name, Status: "disabled", Origin: before[name].Origin})
 		}
 	}
 	if len(changed) > 0 {
@@ -837,6 +1030,9 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 	}
 	if payload.Message.Subtype == "init" {
 		c.reportClaudeToolServers(payload.Message.MCPServers)
+		if len(payload.Message.MCPServers) > 0 {
+			c.askServerOrigins(sessionID)
+		}
 		return nil
 	}
 	var status domain.ThreadStatus
@@ -942,6 +1138,9 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 	var reopened []ports.ChatEvent
 	switch {
 	case update.AgentMessageChunk != nil:
+		if c.agentNotice != nil && c.agentNotice(contentText(update.AgentMessageChunk.Content)) {
+			break
+		}
 		if c.steerAcknowledgement(turnID, contentText(update.AgentMessageChunk.Content)) {
 			// The agent's note that it took a steer prompt; the "↳ Steered" mark
 			// already says so.
@@ -1126,7 +1325,10 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 	case update.ConfigOptionUpdate != nil:
 		// The update is a complete replacement, not a delta. Model changes can
 		// rebuild effort and fast-mode choices, including removing an option.
-		c.replaceConfigOptions(update.ConfigOptionUpdate.ConfigOptions)
+		changed := c.replaceConfigOptions(update.ConfigOptionUpdate.ConfigOptions)
+		if changed && !c.historyReplayActive() {
+			emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
+		}
 	case update.AvailableCommandsUpdate != nil:
 		// Like config options, ACP command updates replace the entire catalog. The
 		// provider may discover project commands after session setup or remove one

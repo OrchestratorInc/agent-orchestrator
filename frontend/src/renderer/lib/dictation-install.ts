@@ -53,6 +53,7 @@ export function publishDictationStatus(status: DictationStatus) {
 		}
 	}
 	if (waiters.size === 0) cancelling = false;
+	pollFailures = 0;
 	if (status.installing || preparing) schedule();
 }
 
@@ -63,7 +64,10 @@ function setInstall(next: Install) {
 	for (const listener of listeners) listener();
 }
 
+let pollFailures = 0;
+
 function stopTracking(failure: string) {
+	pollFailures = 0;
 	setInstall(idle);
 	for (const waiter of [...waiters]) {
 		waiters.delete(waiter);
@@ -76,9 +80,14 @@ function schedule() {
 	if (timer) return;
 	timer = setTimeout(() => {
 		timer = undefined;
+		const onFailure = () => {
+			pollFailures += 1;
+			if (pollFailures >= 3) stopTracking("");
+			else schedule();
+		};
 		void apiClient.GET("/api/v1/dictation").then(
-			({ data, error }) => (data && !error ? publishDictationStatus(data) : stopTracking("")),
-			() => stopTracking(""),
+			({ data, error }) => (data && !error ? publishDictationStatus(data) : onFailure()),
+			onFailure,
 		);
 	}, 500);
 }
@@ -129,10 +138,13 @@ export function installDictationModel(
 export async function cancelDictationInstall(): Promise<DictationStatus> {
 	cancelling = true;
 	try {
-		const { data, error } = await apiClient.POST("/api/v1/dictation", { body: { action: "cancel", model: "" } });
+		const { data, error } = await apiClient.POST("/api/v1/dictation", { body: { action: "cancel" } });
 		if (error || !data) throw new AoError("DICTATION_INSTALL_CANCEL_FAILED", error?.message ?? "Could not cancel the download.");
 		publishDictationStatus(data);
 		return data;
+	} catch (error) {
+		cancelling = false;
+		throw error;
 	} finally {
 		if (waiters.size === 0) cancelling = false;
 	}
@@ -151,6 +163,7 @@ export function useDictationInstall(): Install {
 export function resetDictationInstall() {
 	clearTimeout(timer);
 	timer = undefined;
+	pollFailures = 0;
 	install = idle;
 	waiters.clear();
 	installs.clear();

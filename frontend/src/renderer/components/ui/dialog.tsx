@@ -23,12 +23,13 @@ function DialogClose({ ...props }: React.ComponentProps<typeof DialogPrimitive.C
 	return <DialogPrimitive.Close data-slot="dialog-close" {...props} />;
 }
 
+/** The one scrim behind every dialog. */
 function DialogOverlay({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Overlay>) {
 	return (
 		<DialogPrimitive.Overlay
 			data-slot="dialog-overlay"
 			className={cn(
-				"dialog-overlay data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out",
+				"dialog-overlay data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out motion-reduce:animate-none",
 				className,
 			)}
 			{...props}
@@ -36,17 +37,40 @@ function DialogOverlay({ className, ...props }: React.ComponentProps<typeof Dial
 	);
 }
 
+/**
+ * The one dialog frame. Every modal's background, edge, corner, shadow and
+ * text colour come from here, so a dialog chooses only its size and layout.
+ * Interface v2 retunes the tokens (styles.css), never a dialog.
+ *   frame  the standard modal surface
+ *   glass  the shared overlay glass (DESIGN.md names the surfaces allowed it)
+ *   bare   no surface, filling the window (the attachment viewer); the
+ *          media is the content, and it keeps its own open animation
+ */
+const DIALOG_SURFACE = {
+	frame: "rounded-(--radius-settings-dialog-lg) border border-(--color-border-settings-dialog) bg-popover text-foreground shadow-(--shadow-settings-dialog)",
+	glass: "overlay-glass rounded-(--radius-settings-dialog-lg) border border-(--color-border-overlay) text-foreground shadow-(--shadow-popover)",
+	bare: "",
+} as const;
+
+export type DialogSurface = keyof typeof DIALOG_SURFACE;
+
+const DIALOG_MOTION = "outline-none data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none";
+const DIALOG_CENTERED = `fixed left-[50%] top-[50%] z-overlay flex w-full max-w-lg translate-x-[-50%] translate-y-[-50%] flex-col gap-4 p-4 ${DIALOG_MOTION}`;
+const DIALOG_FULL_WINDOW = `fixed inset-0 z-overlay ${DIALOG_MOTION}`;
+
 function DialogContent({
 	className,
 	children,
 	overlay,
 	portalContainer,
 	showCloseButton = true,
+	surface = "frame",
 	...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
 	overlay?: React.ReactNode | false;
 	portalContainer?: HTMLElement | null;
 	showCloseButton?: boolean;
+	surface?: DialogSurface;
 }) {
 	const { t } = useTranslation();
 	return (
@@ -54,11 +78,9 @@ function DialogContent({
 			{overlay === undefined ? <DialogOverlay /> : overlay}
 			<DialogPrimitive.Content
 				data-slot="dialog-content"
+				data-dialog-surface={surface}
 				data-has-dialog-x={showCloseButton ? "" : undefined}
-				className={cn(
-					"fixed left-[50%] top-[50%] z-50 w-full max-w-lg translate-x-[-50%] translate-y-[-50%] flex flex-col gap-4 bg-overlay shadow-(--shadow-popover) data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none border border-(--color-border-overlay) p-4 sm:rounded-lg",
-					className,
-				)}
+				className={cn(surface === "bare" ? DIALOG_FULL_WINDOW : DIALOG_CENTERED, className, DIALOG_SURFACE[surface])}
 				{...props}
 			>
 				{children}
@@ -115,14 +137,12 @@ export {
 	DialogDescription,
 };
 
-// Settings-style dialog sections — the single source for settings popups and
-// confirmation modals (ConfirmDialog) so they all share the same frame,
-// spacing, and typography. Every value resolves to a
-// design token; no raw pixel values here.
-export const settingsDialogSurfaceClass =
-	"flex max-h-[min(var(--size-settings-dialog-max-h),calc(100svh-var(--space-8)))] w-[min(var(--size-settings-dialog),calc(100vw-var(--space-8)))] max-w-none flex-col gap-0 overflow-hidden rounded-(--radius-settings-dialog-lg) border border-[var(--color-border-settings-dialog)] bg-overlay p-0 text-settings-label shadow-[var(--shadow-settings-dialog)]";
-
-export const settingsDialogContentClass = `z-overlay ${settingsDialogSurfaceClass}`;
+// Dialog sections: the header, body and footer every dialog uses, so they all
+// share the same spacing and typography. Every value resolves to a design
+// token; no raw pixel values here.
+// Size and layout only: the frame itself is DialogContent's.
+export const settingsDialogContentClass =
+	"flex max-h-[min(var(--size-settings-dialog-max-h),calc(100svh-var(--space-8)))] w-[min(var(--size-settings-dialog),calc(100vw-var(--space-8)))] max-w-none flex-col gap-0 overflow-hidden p-0";
 
 export const settingsDialogHeaderClass =
 	"dialog-section-header flex shrink-0 flex-col gap-1 border-b border-(--color-border-settings-dialog-header) p-(--size-modal-padding)";

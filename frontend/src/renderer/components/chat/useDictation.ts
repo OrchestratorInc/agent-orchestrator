@@ -43,6 +43,12 @@ export function useDictation(target: DictationTarget) {
 	const unsubscribe = useRef<(() => void) | null>(null);
 	const waiting = useRef(new Set<(completed: boolean) => void>());
 	const stopRequested = useRef(false);
+	const offSoundPlayed = useRef(false);
+	const playOffSoundOnce = useCallback(() => {
+		if (offSoundPlayed.current) return;
+		offSoundPlayed.current = true;
+		playDictationSound("off");
+	}, []);
 	const generation = useRef(0);
 	const interim = useRef("");
 	const awaitingSend = useRef(false);
@@ -74,12 +80,14 @@ export function useDictation(target: DictationTarget) {
 					setPhase("listening");
 					break;
 				case "finishing":
+					stopRequested.current = true;
 					setPhase("finishing");
 					break;
 				case "text":
 					interim.current = event.text;
 					break;
 				case "end":
+					playOffSoundOnce();
 					targetRef.current.onText(event.text);
 					end(true, true);
 					break;
@@ -94,7 +102,7 @@ export function useDictation(target: DictationTarget) {
 					break;
 			}
 		},
-		[end],
+		[end, playOffSoundOnce],
 	);
 
 	useEffect(() => {
@@ -112,20 +120,20 @@ export function useDictation(target: DictationTarget) {
 		return true;
 	}, []);
 
-	/** Stops listening at once, keeping or dropping the dictated text. */
 	const halt = useCallback(
 		(keep: boolean) => {
 			if (cancelPendingStart()) return;
 			if (!owns()) return;
 			end(keep);
 			void dictationClient.cancel();
-			playDictationSound("off");
+			playOffSoundOnce();
 		},
-		[end, cancelPendingStart],
+		[end, cancelPendingStart, playOffSoundOnce],
 	);
 
 	useLayoutEffect(() => {
 		setPhase("idle");
+		const onText = targetRef.current.onText;
 		const onEnd = targetRef.current.onEnd;
 		return () => {
 			window.clearTimeout(handoff.current?.timer);
@@ -136,6 +144,9 @@ export function useDictation(target: DictationTarget) {
 			waiting.current.clear();
 			owner = null;
 			unsubscribe.current?.();
+			unsubscribe.current = null;
+			if (interim.current) onText(interim.current);
+			interim.current = "";
 			onEnd(true);
 			void dictationClient.cancel();
 		};
@@ -146,6 +157,7 @@ export function useDictation(target: DictationTarget) {
 		interim.current = "";
 		awaitingSend.current = false;
 		stopRequested.current = false;
+		offSoundPlayed.current = false;
 		const started = ++generation.current;
 		unsubscribe.current = dictationClient.onEvent((event) => {
 			if (generation.current === started && owns()) onEvent(event);
@@ -196,9 +208,8 @@ export function useDictation(target: DictationTarget) {
 		const stopped = generation.current;
 		setPhase("finishing");
 		void dictationClient.stop().then(
-			// Resolves once the microphone is released, so the click is never recorded.
 			() => {
-				if (generation.current === stopped) playDictationSound("off");
+				if (generation.current === stopped) playOffSoundOnce();
 			},
 			() => {
 				if (generation.current !== stopped) return;
@@ -206,7 +217,7 @@ export function useDictation(target: DictationTarget) {
 				void dictationClient.cancel();
 			},
 		);
-	}, [end]);
+	}, [end, playOffSoundOnce]);
 
 	const finish = useCallback((purpose?: "send"): Promise<boolean> | null => {
 		if (!owns()) return null;

@@ -61,7 +61,10 @@ export const dictationClient = {
 			};
 			const accepted = await aoBridge.dictation.start(started);
 			if (started !== generation) return;
-			if (!accepted) throw new AoError("DICTATION_START_FAILED", "Dictation is not available.");
+			if (!accepted) {
+				active = undefined;
+				throw new AoError("DICTATION_START_FAILED", "Dictation is not available.");
+			}
 			if (finishRequested) await active?.stop();
 			return;
 		}
@@ -101,7 +104,9 @@ export const dictationClient = {
 			finished = true;
 			if (onBlur) window.removeEventListener("blur", onBlur);
 			onBlur = undefined;
-			flush?.();
+			const pendingFlush = flush;
+			flush = undefined;
+			pendingFlush?.();
 			window.clearTimeout(timer);
 			window.clearTimeout(pumpTimer);
 			queued = [];
@@ -138,20 +143,26 @@ export const dictationClient = {
 				if (stopping || finished) return;
 				stopping = true;
 				emit({ type: "finishing" });
-				// The worklet acknowledges after emitting its final partial audio block.
-				if (node)
-					await new Promise<void>((resolve, reject) => {
-						const timeout = window.setTimeout(
-							() => reject(new AoError("DICTATION_FINISH_TIMEOUT", "The microphone did not finish. Try recording again.")),
-							1000,
-						);
-						flush = () => {
-							window.clearTimeout(timeout);
-							resolve();
-						};
-						node!.port.postMessage("flush");
-					});
-				releaseMicrophone();
+				try {
+					if (node)
+						await new Promise<void>((resolve, reject) => {
+							const timeout = window.setTimeout(() => {
+								flush = undefined;
+								reject(new AoError("DICTATION_FINISH_TIMEOUT", "The microphone did not finish. Try recording again."));
+							}, 1000);
+							flush = () => {
+								window.clearTimeout(timeout);
+								resolve();
+							};
+							node!.port.postMessage("flush");
+						});
+				} catch (error) {
+					cleanup();
+					throw error;
+				} finally {
+					releaseMicrophone();
+				}
+				if (finished) return;
 				stopAfterFlush = true;
 				pump();
 			},

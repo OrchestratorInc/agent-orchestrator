@@ -10,17 +10,33 @@
  * list. So this is a plain positioned panel wired to the editor's own key
  * handling, following the listbox pattern (`aria-activedescendant` on the input
  * rather than a focus move).
+ *
+ * Rows are entries only: an icon, a name and a quiet line. No section titles or
+ * badges. A row that opens a level (Skills, Files, a folder) ends in a chevron,
+ * and an opened level starts with a row that goes back, as the + menu's
+ * Artifacts list does.
  */
 
-import { useEffect, useRef } from "react";
-import { CornerDownLeft, GitPullRequest, Loader2 } from "@/components/app-icons";
+import { useEffect, useRef, type ReactNode } from "react";
+import { Box, Chat, ChevronLeft, ChevronRight, Folder, GitPullRequest, Loader2, Minimize2, Package, Users } from "@/components/app-icons";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
+import { artifactFileIcon } from "../artifact-file-icon";
 import { PersonAvatar, TeamTile } from "../teams/TeamVisuals";
 import { Pressable } from "../ui/pressable";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
-import type { Suggestion, TriggerKind } from "./composerSuggest";
+import { ComposerFeatureIcon } from "./composerFeatures";
+import { useTranslation } from "react-i18next";
+import type { Suggestion, SuggestionIcon, TriggerKind } from "./composerSuggest";
+
+/**
+ * One stroke weight for every glyph: Myna and Lucide draw on a 24-unit grid,
+ * so their default line reads lighter than the editorial set's at 14px.
+ */
+const GRID_24_STROKE = 1.9;
+
+const ICON = "size-icon-sm shrink-0";
 
 export function ComposerSuggestMenu({
 	id,
@@ -28,7 +44,6 @@ export function ComposerSuggestMenu({
 	items,
 	highlighted,
 	onPick,
-	truncated,
 	loadingNote,
 }: {
 	/** Shared with the editor's `aria-controls`, so the pairing is announced. */
@@ -37,8 +52,6 @@ export function ComposerSuggestMenu({
 	items: Suggestion[];
 	highlighted: number;
 	onPick: (value: string) => void;
-	/** The candidate list was capped by the daemon, so it is not exhaustive. */
-	truncated?: boolean;
 	/**
 	 * More candidates are still on their way. Shown as a quiet line, not a row, so
 	 * it can stand alone while nothing matches yet without taking Enter.
@@ -66,77 +79,6 @@ export function ComposerSuggestMenu({
 
 	if (items.length === 0 && !loadingNote) return null;
 
-	const renderOption = (item: Suggestion, index: number) => {
-		const active = index === highlighted;
-		const badge = displayBadge(item.badge);
-		return (
-			<Pressable
-				tabIndex={-1}
-				role="option"
-				id={`${id}-option-${index}`}
-				aria-selected={active}
-				onClick={() => onPick(item.value)}
-				className={cn(
-					"flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-xs text-muted-foreground outline-none !transition-none",
-					active
-						? "bg-interactive-active text-foreground"
-						: "bg-transparent hover:bg-interactive-hover hover:text-foreground",
-				)}
-			>
-				{item.mention ? (
-					<span aria-hidden="true" className="flex shrink-0 items-center">
-						{item.mention.kind === "person"
-							? <PersonAvatar name={item.mention.name} size="xs" />
-							: <TeamTile name={item.mention.name} size="xs" />}
-					</span>
-				) : item.reference ? (
-					item.reference.kind === "session"
-						? <AgentAvatar className="size-icon-sm! shrink-0" decorative provider={item.reference.provider} />
-						: <GitPullRequest aria-hidden="true" className="size-icon-sm shrink-0" />
-				) : kind === "file" ? (
-					item.value.endsWith("/")
-						? <WorkspaceEntryIcon kind="dir" name={item.label.slice(0, -1)} />
-						: <WorkspaceEntryIcon kind="file" name={item.label} />
-				) : null}
-				{/* Name first, then its description or folder on the same line,
-				    so a row stays one line tall. In the `/` menu the name is
-				    what the eye scans for, so it reads bright and its
-				    description stays quiet at the same size. A file's folder
-				    stays smaller. */}
-				<span className="flex min-w-0 flex-1 items-baseline gap-2">
-					<span
-						className={cn(
-							"truncate",
-							item.detail ? "max-w-3/5 shrink-0" : "min-w-0",
-							kind === "skill" && "text-foreground",
-						)}
-					>
-						{item.label}
-					</span>
-					{item.detail ? (
-						<span
-							className={cn(
-								"min-w-0 flex-1 truncate text-muted-foreground",
-								kind === "file" && "text-caption",
-							)}
-						>
-							{item.detail}
-						</span>
-					) : null}
-				</span>
-				{badge ? <span className="shrink-0 text-caption text-muted-foreground">{badge}</span> : null}
-				{active ? (
-					<span
-						aria-label="Press Tab or Enter to insert"
-						className="flex shrink-0 items-center text-muted-foreground"
-					>
-						<CornerDownLeft aria-hidden="true" className="size-icon-xs" />
-					</span>
-				) : null}
-			</Pressable>
-		);
-	};
-
 	return (
 		<div
 			className="absolute bottom-full left-0 z-overlay mb-1.5 flex w-full max-w-md flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-overlay p-1 text-popover-foreground shadow-(--shadow-popover)"
@@ -151,34 +93,16 @@ export function ComposerSuggestMenu({
 					ref={list}
 					id={id}
 					role="listbox"
-					// Rows are 32px, so the edge fade is short enough to leave a row readable.
-					// The scroll padding keeps a keyboard-highlighted row clear of it.
-					className="model-menu-scroll edge-fade flex max-h-64 scroll-py-4 flex-col overflow-y-auto overscroll-contain [--edge-fade-size:16px]"
+					// Rows are 32px, so ten fit before the list scrolls and the edge fade
+					// is short enough to leave a row readable. The scroll padding keeps a
+					// keyboard-highlighted row clear of it.
+					className="model-menu-scroll edge-fade flex max-h-80 scroll-py-4 flex-col overflow-y-auto overscroll-contain [--edge-fade-size:16px]"
 				>
-					{menuGroups(items).map((group) => group.section ? (
-						// A section is a group named for screen readers; its visible title says the same.
-						<li key={`section:${group.start}`} role="presentation">
-							<ul aria-label={group.section} className="flex flex-col" role="group">
-								<li
-									aria-hidden="true"
-									className={cn("px-2 pt-1.5 pb-1 text-caption text-muted-foreground", group.start > 0 && "mt-1")}
-									data-suggest-section=""
-									role="presentation"
-								>
-									{group.section}
-								</li>
-								{group.items.map((item, offset) => (
-									<li key={item.value} data-index={group.start + offset} role="presentation">
-										{renderOption(item, group.start + offset)}
-									</li>
-								))}
-							</ul>
+					{items.map((item, index) => (
+						<li key={`${item.value}:${index}`} data-index={index} role="presentation">
+							<MenuRow id={`${id}-option-${index}`} item={item} kind={kind} active={index === highlighted} onPick={onPick} />
 						</li>
-					) : group.items.map((item, offset) => (
-						<li key={item.value} data-index={group.start + offset} role="presentation">
-							{renderOption(item, group.start + offset)}
-						</li>
-					)))}
+					))}
 				</ul>
 			) : null}
 
@@ -194,31 +118,101 @@ export function ComposerSuggestMenu({
 					{loadingNote}
 				</p>
 			) : null}
-
-			{truncated ? (
-				// Said out loud rather than letting a capped list read as the whole
-				// worktree: a file that is missing because of the cap looks identical to
-				// one that does not exist.
-				<p className="mt-1 border-t border-border px-2 pt-1.5 pb-0.5 text-caption text-muted-foreground">
-					Showing part of a large worktree — type more to narrow it.
-				</p>
-			) : null}
 		</div>
 	);
 }
 
-function displayBadge(badge?: string): string | undefined {
-	if (!badge || badge.toLowerCase() === "agent") return undefined;
-	return badge.toLowerCase() === "ao" ? "Orchestrator" : badge;
+function MenuRow({ id, item, kind, active, onPick }: { id: string; item: Suggestion; kind: TriggerKind; active: boolean; onPick: (value: string) => void }) {
+	const { t } = useTranslation();
+	const opens = Boolean(item.opens) && !item.back;
+	return (
+		<Pressable
+			tabIndex={-1}
+			role="option"
+			id={id}
+			aria-selected={active}
+			aria-expanded={opens ? false : undefined}
+			data-suggest-back={item.back ? "" : undefined}
+			// A back row shows its level's name; read it as the way out of that level.
+			aria-label={item.back ? `${t("command.back")}, ${item.label}` : undefined}
+			onClick={() => onPick(item.value)}
+			className={cn(
+				"flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-xs outline-none !transition-none",
+				active ? "bg-interactive-active" : "bg-transparent hover:bg-interactive-hover",
+			)}
+		>
+			{/* Every glyph sits in the same muted color, so no row's icon reads
+			    louder than another's; file types and agent logos keep their own. */}
+			<span aria-hidden="true" className="flex shrink-0 items-center text-muted-foreground">
+				{rowIcon(item, kind)}
+			</span>
+			{/* Name first, then its description or folder on the same line, so a
+			    row stays one line tall. The name is what the eye scans for. */}
+			<span className="flex min-w-0 flex-1 items-baseline gap-2">
+				<span className={cn("truncate text-foreground", item.detail ? "max-w-3/5 shrink-0" : "min-w-0")}>
+					{item.label}
+				</span>
+				{item.detail ? (
+					<span className={cn("min-w-0 flex-1 truncate text-muted-foreground", kind === "file" && !item.reference && !item.artifact && "text-caption")}>
+						{item.detail}
+					</span>
+				) : null}
+			</span>
+			{opens ? <ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" /> : null}
+		</Pressable>
+	);
 }
 
-/** Runs of items under one section title (none for an untitled run), each with where it starts. */
-function menuGroups<T extends { section?: string }>(items: readonly T[]): Array<{ section?: string; start: number; items: T[] }> {
-	const groups: Array<{ section?: string; start: number; items: T[] }> = [];
-	items.forEach((item, index) => {
-		const last = groups.at(-1);
-		if (last && last.section === item.section) last.items.push(item);
-		else groups.push({ section: item.section, start: index, items: [item] });
-	});
-	return groups;
+function rowIcon(item: Suggestion, kind: TriggerKind): ReactNode {
+	if (item.back) return <ChevronLeft className={ICON} />;
+	if (item.icon) return iconFor(item.icon);
+	if (item.mention) {
+		return item.mention.kind === "person"
+			? <PersonAvatar name={item.mention.name} size="xs" />
+			: <TeamTile name={item.mention.name} size="xs" />;
+	}
+	if (item.reference) {
+		return item.reference.kind === "session"
+			? <AgentAvatar className="size-icon-sm!" decorative provider={item.reference.provider} />
+			: <GitPullRequest className={ICON} />;
+	}
+	if (kind === "file") {
+		return item.value.endsWith("/")
+			? <WorkspaceEntryIcon kind="dir" name={item.label.replace(/\/$/, "")} />
+			: <WorkspaceEntryIcon kind="file" name={item.label} />;
+	}
+	return <Box className={ICON} />;
+}
+
+function iconFor(icon: SuggestionIcon): ReactNode {
+	switch (icon.kind) {
+		case "feature":
+			return <ComposerFeatureIcon id={icon.id} className={ICON} />;
+		case "skill":
+			return <Box className={ICON} />;
+		case "compact":
+			return <Minimize2 className={ICON} strokeWidth={GRID_24_STROKE} />;
+		case "agent":
+			return <AgentAvatar className="size-icon-sm!" decorative provider={icon.provider} />;
+		case "artifact": {
+			const Icon = artifactFileIcon(icon.artifact);
+			return <Icon className={ICON} />;
+		}
+		case "group":
+			switch (icon.group) {
+				case "skills":
+					return <Box className={ICON} />;
+				case "plugin":
+				case "files":
+					return <Folder className={ICON} />;
+				case "sessions":
+					return <Chat className={ICON} />;
+				case "pullRequests":
+					return <GitPullRequest className={ICON} />;
+				case "artifacts":
+					return <Package className={ICON} />;
+				case "people":
+					return <Users className={ICON} />;
+			}
+	}
 }

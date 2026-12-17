@@ -91,10 +91,17 @@ export function useAddTextToChat(sessionId: string, hostId?: string): ((text: st
 export type ComposerHandoff = { text: string; send: boolean };
 
 const handoffs = new Map<string, ComposerHandoff>();
+const handoffWatchers = new Map<string, Set<() => void>>();
 
-/** Leaves a draft for the session's Chat composer, which takes it when it mounts. */
+/** Leaves a draft for the session's Chat composer, which takes it when it mounts or, already mounted, at once. */
 export function handOffComposerDraft(sessionId: string, handoff: ComposerHandoff): void {
 	handoffs.set(sessionId, handoff);
+	for (const watch of handoffWatchers.get(sessionId) ?? []) watch();
+}
+
+/** Tells a mounted composer when a draft is left for its session, without bringing Chat forward. */
+export function watchComposerHandoff(sessionId: string, listener: () => void): () => void {
+	return add(handoffWatchers, sessionId, listener);
 }
 
 /** The draft left for this session's composer, once: taking it removes it. */

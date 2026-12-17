@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../../lib/api-client";
-import { dictationClient } from "../../lib/dictation-client";
+import { dictationClient, nativeDictationAvailable } from "../../lib/dictation-client";
 import { cancelDictationInstall, publishDictationStatus, useDictationInstall } from "../../lib/dictation-install";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
@@ -135,7 +135,11 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 									<Button
 										size="sm"
 										variant="outline"
-										disabled={busy || model.id === status.data?.selected}
+										disabled={
+											busy ||
+											model.id === status.data?.selected ||
+											(model.id === "native-macos" && !nativeDictationAvailable())
+										}
 										onClick={() => void change("select", model.id)}
 									>
 										{model.id === status.data?.selected ? t("dictation.selected") : t("dictation.use")}
@@ -144,7 +148,11 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 										<Button
 											size="sm"
 											variant="ghost"
-											disabled={busy || model.id === status.data?.selected}
+											disabled={
+												busy ||
+												(model.id === status.data?.selected &&
+													Boolean(status.data?.models.some((entry) => entry.id !== model.id && entry.installed)))
+											}
 											onClick={() => void change("delete", model.id)}
 										>
 											{t("dictation.delete")}
@@ -190,8 +198,15 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 						variant="outline"
 						size="sm"
 						disabled={
-							test.phase === "idle" &&
-							(busy || !status.data?.models.some((model) => model.id === status.data?.selected && model.installed))
+							test.phase === "finishing" ||
+							(test.phase === "idle" &&
+								(busy ||
+									!status.data?.models.some(
+										(model) =>
+											model.id === status.data?.selected &&
+											model.installed &&
+											(model.id !== "native-macos" || nativeDictationAvailable()),
+									)))
 						}
 						// The selected model is already usable here (the button is disabled otherwise), so this never
 						// reopens the first-use chooser, which could replace the user's selection.

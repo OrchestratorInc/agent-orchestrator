@@ -1,7 +1,7 @@
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { AudioLines, ChevronRight, Download, Laptop, Search } from "lucide-react";
+import { AudioLines, ChevronRight, Download, Laptop, Search } from "@/components/app-icons";
 import { apiClient } from "../../lib/api-client";
 import { useUiStore } from "../../stores/ui-store";
 import { Pressable } from "../ui/pressable";
@@ -123,7 +123,13 @@ export function useDictationUpgrade(ownerKey?: string) {
 			} catch {
 				/* Show the chooser. */
 			}
-			const usable = data.models.some((model) => model.id === data.selected && model.installed && model.available);
+			const usable = data.models.some(
+				(model) =>
+					model.id === data.selected &&
+					model.installed &&
+					model.available &&
+					(model.id !== nativeModel || nativeDictationAvailable()),
+			);
 			if (seen && usable) {
 				onStart();
 				return;
@@ -176,9 +182,6 @@ export function useDictationUpgrade(ownerKey?: string) {
 			}
 			if (needsInstall) {
 				const initial = await change("install", model);
-				if (!valid()) return;
-				// The download belongs to the app, not to this dialog: it carries on, and selects the model,
-				// whatever happens to the dialog or the chat.
 				void installDictationModel(model, initial, {
 					loadFailed: t("dictation.loadFailed"),
 					updateFailed: t("dictation.updateFailed"),
@@ -190,8 +193,10 @@ export function useDictationUpgrade(ownerKey?: string) {
 					},
 				);
 				toast(t("dictation.upgrade.downloading", { model: modelNames[model] ?? model }), undefined, "info");
-				setBusy(false);
-				setOpen(false);
+				if (valid()) {
+					setBusy(false);
+					setOpen(false);
+				}
 				return;
 			}
 			await change("select", model);

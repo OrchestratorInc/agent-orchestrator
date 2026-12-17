@@ -39,6 +39,10 @@ function visibleContainerRect(element: HTMLElement): DOMRect | null {
 	return inView ? rect : null;
 }
 
+function versionedUrl(url: string, version: string): string {
+	return `${url}${url.includes("?") ? "&" : "?"}v=${encodeURIComponent(version)}`;
+}
+
 /** Gallery previews load near the viewport; local pages keep the isolated inline origin, Cloud and remote pages an opaque sandbox. */
 export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_HEIGHT, panelVisible = true }: { row: ArtifactRow; previewLive?: boolean; /** Layout height of an HTML page, for tiles taller than 16:10. */ pageHeight?: number; panelVisible?: boolean }) {
 	const { t } = useTranslation();
@@ -97,7 +101,18 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 	const frameState = framed && page ? (frame.url === page ? frame.state : "loading") : undefined;
 	// A local video shows the frame Chromium paints after a metadata preload,
 	// which reads only the ranges it needs rather than the whole file.
-	const video = !cloud && fileMediaKind(row.path) === "video" ? contentUrl : undefined;
+	const localVideo = !cloud && fileMediaKind(row.path) === "video";
+	const video = localVideo && previewLive && panelVisible && contentUrl ? versionedUrl(contentUrl, row.updatedAt) : undefined;
+	const [videoReady, setVideoReady] = useState(false);
+	useLayoutEffect(() => setVideoReady(false), [video]);
+	// A removed video keeps its connection unless its source is cleared; Activity reveals the same element without it.
+	const videoRef = useCallback((element: HTMLVideoElement) => {
+		if (video && element.getAttribute("src") !== video) element.src = video;
+		return () => {
+			element.removeAttribute("src");
+			element.load();
+		};
+	}, [video]);
 	// A cloud PDF card keeps the link it loaded with, so an access renewal does
 	// not download and parse the whole file again.
 	const pinnedPdf = usePinnedArtifactUrl(cloud && pdfPath ? access.data : undefined, cloud && pdfPath ? row.path : undefined, row.updatedAt);
@@ -141,7 +156,7 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 		if (imageStatus.data === 401 || imageStatus.data === 403) refreshAccess();
 		else if (imageStatus.data !== undefined && imageStatus.data >= 200 && imageStatus.data < 400) accessGranted();
 	}, [checkImage, imageStatus.data, imageStatus.dataUpdatedAt, refreshAccess, accessGranted]);
-	useEffect(() => setFailed(false), [contentUrl, pdf]);
+	useEffect(() => setFailed(false), [contentUrl, pdf, video]);
 	useLayoutEffect(() => {
 		if (visible) return;
 		const element = container.current;
@@ -184,7 +199,7 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 	// A preview that failed to load for a reason that may pass (the network, an expired access link, a read error).
 	const loadFailed = failed || access.isError || (!framed && Boolean(page) && pageCheck.isError) || (readText && file.isError) || (checkImage && (imageStatus.isError || (imageStatus.data !== undefined && imageStatus.data >= 400))) || frameState === "failed";
 	// What a snapshot of this card may wait for: the preview drawn, nothing worth drawing for good, or a failure to try again later.
-	const previewState = accessPending || imagePending || downscaling || !visible || (readText && file.isPending) || (page && !framed && pageAvailable === undefined) || frameState === "loading"
+	const previewState = accessPending || imagePending || downscaling || !visible || (readText && file.isPending) || (page && !framed && pageAvailable === undefined) || frameState === "loading" || (localVideo && !panelVisible) || (video && !videoReady && !failed)
 		? "loading"
 		: loadFailed ? "error" : unavailable ? "unavailable" : "content";
 	const placeholder = (
@@ -197,7 +212,10 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 			{accessPending || imagePending || unavailable ? placeholder : !visible || downscaling ? null : image ? (
 				<img src={imageSrc} alt="" decoding="sync" onError={() => setFailed(true)} className="h-full w-full object-cover object-top" />
 			) : video ? (
-				<video crossOrigin={mediaCrossOrigin(video)} muted onError={() => setFailed(true)} playsInline preload="metadata" src={video} tabIndex={-1} className="h-full w-full object-cover object-top" />
+				<>
+					{videoReady ? null : <span className="absolute inset-0 grid place-items-center text-passive"><Icon className="size-icon-lg" /></span>}
+					<video ref={videoRef} crossOrigin={mediaCrossOrigin(video)} muted onCanPlay={() => setVideoReady(true)} onError={() => setFailed(true)} onLoadedData={() => setVideoReady(true)} playsInline preload="metadata" src={video} tabIndex={-1} className="relative h-full w-full object-cover object-top" />
+				</>
 			) : page ? (
 				framed ? (
 					<CloudArtifactFrame
@@ -228,7 +246,7 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 						if (!cloud) return;
 						pinnedPdf.repin();
 						refreshAccess();
-					}} path={row.path} src={cloud ? pdf : `${pdf}${pdf.includes("?") ? "&" : "?"}v=${encodeURIComponent(row.updatedAt)}`} />
+					}} path={row.path} src={cloud ? pdf : versionedUrl(pdf, row.updatedAt)} />
 				</div>
 			) : table ? (
 				<TableFileView content={content.slice(0, 4000)} path={row.path} />

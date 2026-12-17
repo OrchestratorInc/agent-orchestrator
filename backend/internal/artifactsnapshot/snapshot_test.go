@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/sharepage"
 )
 
 func write(t *testing.T, path, content string) {
@@ -138,8 +139,8 @@ func TestPreparePageFiles(t *testing.T) {
 		reasons[skip.Reference] = skip.Reason
 	}
 	for reference, reason := range map[string]string{
-		"../outside.png": SkipOutside, "/abs.png": SkipOutside, "img/missing.png": SkipMissing,
-		"clip.mp4": SkipVideo, "sprite.svg#a": SkipSVGUse,
+		"../outside.png": sharepage.SkipOutside, "/abs.png": sharepage.SkipOutside, "img/missing.png": sharepage.SkipMissing,
+		"clip.mp4": sharepage.SkipVideo, "sprite.svg#a": sharepage.SkipSVGUse,
 	} {
 		if reasons[reference] != reason {
 			t.Errorf("skip %q = %q, want %q (all: %v)", reference, reasons[reference], reason, reasons)

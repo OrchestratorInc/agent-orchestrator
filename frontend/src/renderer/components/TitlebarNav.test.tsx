@@ -102,6 +102,16 @@ describe("TitlebarNav", () => {
 		useUiStore.setState({ isSidebarOpen: false });
 		rerender(<TooltipProvider><TitlebarNav isFullScreen zoomFactor={1.25} /></TooltipProvider>);
 		expect(onResize).toHaveBeenCalledTimes(3);
+		// The change while closed is fitted once the sidebar opens again.
+		useUiStore.setState({ isSidebarOpen: true });
+		rerender(<TooltipProvider><TitlebarNav isFullScreen zoomFactor={1.25} /></TooltipProvider>);
+		expect(onResize).toHaveBeenCalledTimes(4);
+		// A plain toggle with nothing moved does not nudge.
+		useUiStore.setState({ isSidebarOpen: false });
+		rerender(<TooltipProvider><TitlebarNav isFullScreen zoomFactor={1.25} /></TooltipProvider>);
+		useUiStore.setState({ isSidebarOpen: true });
+		rerender(<TooltipProvider><TitlebarNav isFullScreen zoomFactor={1.25} /></TooltipProvider>);
+		expect(onResize).toHaveBeenCalledTimes(4);
 		window.removeEventListener("resize", onResize);
 	});
 

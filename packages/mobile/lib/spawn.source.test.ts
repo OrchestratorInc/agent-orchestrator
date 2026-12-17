@@ -14,6 +14,10 @@ function expectBefore(text: string, first: string, then: string) {
 const composer = readFileSync(fileURLToPath(new URL("./spawn-composer.tsx", import.meta.url)), "utf8");
 const platformControls = ["ios", "android"].map((platform) => readFileSync(fileURLToPath(new URL(`./spawn-composer-controls.${platform}.tsx`, import.meta.url)), "utf8"));
 const voiceInput = readFileSync(fileURLToPath(new URL("./voice/useVoiceInput.ts", import.meta.url)), "utf8");
+const store = readFileSync(fileURLToPath(new URL("./store.tsx", import.meta.url)), "utf8");
+const chatScreen = readFileSync(fileURLToPath(new URL("./chat/ChatSessionScreen.tsx", import.meta.url)), "utf8");
+const chatComposer = readFileSync(fileURLToPath(new URL("./chat/ChatComposer.tsx", import.meta.url)), "utf8");
+const cloudScreen = readFileSync(fileURLToPath(new URL("./cloud/CloudSessionScreen.tsx", import.meta.url)), "utf8");
 
 /** The text from `start` up to `end`; both must be there, or the slice would be the wrong text. */
 function between(text: string, start: string, end: string): string {
@@ -28,7 +32,7 @@ describe("spawn page", () => {
 	// A started spawn can't be called back. The page holds until the request
 	// settles, then becomes the session's conversation in place.
 	it("holds the page while a spawn runs and replaces it only while it is on top", () => {
-		expect(spawn).toContain("if (holding.current) event.preventDefault();");
+		expect(spawn).toContain("const letGo = usePreventRemove(busy && !leaving, ({ data }) => {\n\t\tif (holding.current) return;\n\t\tsetLeaving(true);\n\t\tleaveThroughHold(letGo, () => navigation.dispatch(data.action));\n\t});");
 		expect(spawn).toContain("if (!busy) return;\n\t\tnavigation.setOptions({ gestureEnabled: false });\n\t\treturn () => navigation.setOptions({ gestureEnabled: true });\n\t}, [busy, navigation]);");
 		const success = spawn.slice(spawn.indexOf("const session = await spawn("), spawn.indexOf("} catch (e) {", spawn.indexOf("const session = await spawn(")));
 		// Covered mid-request, the page still lets go once the request settles:
@@ -160,7 +164,7 @@ describe("spawn effort", () => {
 	// Claude Code's catalog names no default, so the default model would hide
 	// effort; a stand-in offers its levels, and picking one pins it.
 	it("offers effort on the default model and pins the stand-in when a level is picked", () => {
-		expect(spawn).toContain("const effortModel = aliasModel ?? runningModel ?? (displayedModel ? undefined : defaultEffortModel(harness, currentModels));");
+		expect(spawn).toContain("const effortModel = variantModel ?? aliasModel ?? runningModel ?? (displayedModel ? undefined : defaultEffortModel(harness, currentModels));");
 		expect(spawn).toContain("if (!runningModel && effortModel) {");
 	});
 
@@ -168,7 +172,91 @@ describe("spawn effort", () => {
 	// daemon has no model to check it against (#7979).
 	it("sends no stand-in fallback effort with the default model", () => {
 		expect(spawn).toContain("const usingStandIn = !runningModel && effortModel !== undefined;");
-		expect(spawn).toContain("const chosenEffort = spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected);");
+		expect(spawn).toContain("const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected);");
+	});
+});
+
+describe("spawn Fast mode", () => {
+	// Where desktop's New chat offers it: a machine's own task whose starting
+	// model has a faster tier. Sent only then, and only when on.
+	it("offers Fast mode only for a machine's task on a model that has it, and sends it only when on", () => {
+		expect(spawn).toContain("const fastOffered = !cloudSelected && (Boolean(runningModel?.supportsFast) || fastLearned);");
+		// Only a model with a faster tier starts in it; the daemon refuses it for Claude.
+		expect(spawn).toContain("const fastToSend = fastOffered && fast && Boolean(runningModel?.supportsFast);");
+		expectBefore(between(spawn, "const request = {", "const { attachments: _, ...requestFields } = request;"), "effort: chosenEffort,", "...(fastToSend ? { fastMode: true } : {}),");
+		expect(spawn).toContain("fast={fastToggle}");
+		for (const controls of platformControls) expect(controls).toContain("fast={fast} ultracode={ultracode} overKeyboard />");
+	});
+
+	// A new agent or project starts with Fast mode off, as with its effort; a
+	// new model keeps it only where it has it too, as desktop's New chat does.
+	it("turns Fast mode off for a new agent or project, and for a model without it", () => {
+		expect(spawn).toContain("const clearModelOverride = () => { setModel(\"\"); setEffort(undefined); setFast(false); };");
+		expect(between(spawn, "const resetModelSource = () => {", "};")).toContain("clearModelOverride();");
+		const select = between(spawn, "const selectModel = (nextModel: string, models = currentModels) => {", "const selectEffort =");
+		expect(select).toContain("if (!spawnKeepsFast(currentModels, nextModel, resolvedModel, fastLearnedFor)) setFast(false);");
+		expect(select).not.toContain("clearModelOverride()");
+		expect(spawn).toContain("if (picked.fastMode) setFast(true);");
+	});
+});
+
+describe("spawn Ultracode", () => {
+	// Where desktop's New chat offers it: a machine's own Claude Code task, at
+	// any level, on any model.
+	it("offers Ultracode only for a machine's Claude Code task", () => {
+		expect(spawn).toContain("const ultracodeOffered = offersUltracode(harness, !cloudSelected);");
+		expect(spawn).toContain("const ultracodeToSend = ultracodeOffered && ultracode;");
+		expect(spawn).toContain("ultracode={ultracodeToggle}");
+		// The slider opens for it, or Fast mode, on a model with no levels.
+		for (const controls of platformControls) expect(controls).toContain("effortChoices.length || fast || ultracode ?");
+	});
+
+	// The prefix is part of the request a retry is matched by, so a retried
+	// draft sends the same text and the same request id.
+	it("asks for Ultracode in the opening message, inside the request a retry matches", () => {
+		const request = between(spawn, "const request = {", "const { attachments: _, ...requestFields } = request;");
+		expect(request).toContain("prompt: prompt.trim() ? (ultracodeToSend ? withUltracode(prompt.trim()) : prompt.trim()) : undefined,");
+		expect(spawn).toContain("...(ultracode ? { ultracode: true } : {}),");
+		expect(spawn).toContain("if (picked.ultracode) setUltracode(true);");
+	});
+
+	// The chat the task becomes keeps Ultracode on: its key, under the machine
+	// as the store names it for that host, is written before the chat opens.
+	// Claude's Fast is its own setting, which the daemon cannot start in: New
+	// task offers it for a model seen offering it in a chat, and leaves the chat
+	// it opens a note to turn it on (learnedFast).
+	it("offers Claude's Fast for a model seen with it, and hands it to the chat", () => {
+		expect(spawn).toContain("const learnedFast = useLearnedFastModels(chatMachine, harness);");
+		expect(spawn).toContain("const fastAfterLaunch = fastOffered && fast && !runningModel?.supportsFast;");
+		const started = between(spawn, "const session = await spawn(", "router.replace({");
+		expect(started).toContain("if (fastAfterLaunch) await AsyncStorage.setItem(fastPendingKey(chatMachine, session.id), \"1\").catch(() => {});");
+		expectBefore(started, "if (fastAfterLaunch)", "if (!navigation.isFocused()) {");
+	});
+
+	it("keeps Ultracode on for the chat the task opens", () => {
+		const started = between(spawn, "const session = await spawn(", "router.replace({");
+		expect(spawn).toContain("const chatMachine = viewMachine({ config, selectedHostId, configResolved: true }).machine;");
+		expect(started).toContain("if (ultracodeToSend) await AsyncStorage.setItem(ultracodeKey(chatMachine, session.id), \"1\").catch(() => {});");
+		expectBefore(started, "if (ultracodeToSend)", "if (!navigation.isFocused()) {");
+	});
+
+	// The chat reads it under the store's `machine`, which viewMachine names
+	// for the selected machine and for every other one (HostScope) alike, so
+	// the key spawn writes is the one the chat's composer reads (see
+	// viewMachine.test.ts for the keys themselves).
+	it("reads the key in the chat under the machine spawn wrote it for", () => {
+		expect(store).toContain("const { configured, machine: activeMachine, paired } = viewMachine({ config, selectedHostId, configResolved });");
+		expect(between(store, "export function HostScope(", "return <AppContext.Provider")).toContain("machine: viewMachine({ config, selectedHostId: host?.hostId ?? null, configResolved: app.configResolved }).machine,");
+		expect(chatScreen).toContain("machine={machine}");
+		expect(chatComposer).toContain("ultracodeKey: machine ? ultracodeKey(machine, sessionId) : null");
+	});
+
+	// Orchestrator Cloud's chats have no Ultracode, as on desktop: the one
+	// thing keeping a flag kept on the phone off them is this prop.
+	it("tells a Cloud chat's composer it is one", () => {
+		const composerProps = between(cloudScreen, "<ChatComposer", "/>");
+		expect(composerProps).toMatch(/\n\t+cloud\n/);
+		expect(chatComposer).toContain("const effort = useChatEffort({ ...settingsProps, ultracodeKey: machine ? ultracodeKey(machine, sessionId) : null, cloud });");
 	});
 });
 
@@ -241,7 +329,7 @@ describe("spawn draft", () => {
 	// Start stops rather than send a task whose draft has no id on the phone.
 	it("stops a Start whose draft save was dropped, and clears only its own draft once started", () => {
 		const send = spawn.slice(spawn.indexOf("const saved = await saveBeforeStart("), spawn.indexOf("if (projectId === STANDALONE_PROJECT)"));
-		expectBefore(send, "if (saved === \"dropped\") {\n\t\t\t\tholding.current = false;\n\t\t\t\thaptics.error();\n\t\t\t\tsetError(START_DROPPED_NOTICE);\n\t\t\t\tsetBusy(false);\n\t\t\t\treturn;\n\t\t\t}", "await spawn({ ...request, model: sent.model, effort: sent.effort, clientRequestId: sent.id, onUploadProgress: setUploadProgress });");
+		expectBefore(send, "if (saved === \"dropped\") {\n\t\t\t\tholding.current = false;\n\t\t\t\thaptics.error();\n\t\t\t\tsetError(START_DROPPED_NOTICE);\n\t\t\t\tsetBusy(false);\n\t\t\t\treturn;\n\t\t\t}", "await spawn({ ...request, model: sent.model, effort: sent.effort, fastMode: sent.fastMode, clientRequestId: sent.id, onUploadProgress: setUploadProgress });");
 		expect(send).toContain("void draftSaver.cancel().then(() => clearStartedSpawnDraft(sent.id)).catch(() => {});");
 		expect(spawn).not.toContain("then(clearSpawnDraft)");
 	});
@@ -249,7 +337,7 @@ describe("spawn draft", () => {
 	// A dropped Start used to stop silently: Start seemed to do nothing. It
 	// says why, sends no task, and the line goes once the form is edited.
 	describe("a Start whose draft save was dropped", () => {
-		const onSpawn = between(spawn, "const onSpawn = async () => {", "// While a request runs, the back swipe is off too");
+		const onSpawn = between(spawn, "const onSpawn = async (prompt: string) => {", "// While a request runs, the back swipe is off too");
 		const dropped = between(onSpawn, "if (saved === \"dropped\") {", "}");
 
 		it("shows the notice in the page's Start error line and sends no task", () => {
@@ -258,7 +346,7 @@ describe("spawn draft", () => {
 			expect(dropped).not.toContain("spawn(");
 			// The only request a Start sends comes after the dropped check.
 			expect(onSpawn.match(/await spawn\(/g)).toHaveLength(1);
-			expectBefore(onSpawn, "if (saved === \"dropped\") {", "await spawn({ ...request, model: sent.model, effort: sent.effort, clientRequestId: sent.id, onUploadProgress: setUploadProgress });");
+			expectBefore(onSpawn, "if (saved === \"dropped\") {", "await spawn({ ...request, model: sent.model, effort: sent.effort, fastMode: sent.fastMode, clientRequestId: sent.id, onUploadProgress: setUploadProgress });");
 			expect(spawn).toContain("{error ? <Text accessibilityRole=\"alert\" style={styles.error}>{error}</Text> : null}");
 		});
 
@@ -269,7 +357,7 @@ describe("spawn draft", () => {
 		it("clears the notice on every edit the user makes to the form", () => {
 			expect(spawn).toContain("const edited = <A extends unknown[]>(change: (...args: A) => void) => (...args: A) => {\n\t\tsetError(errorAfterEdit);");
 			expect(between(spawn, "const edited = <A extends unknown[]>", "const clearModelOverride = ")).toContain("change(...args);\n\t};");
-			const controls = between(spawn, "<SpawnComposerControls", "onSpawn={() => { void onSpawn(); }}");
+			const controls = between(spawn, "<SpawnComposerControls", "onSpawn={(text) => { void onSpawn(text); }}");
 			for (const prop of [
 				"onSelectHost={edited(chooseHost)}",
 				"onSelectProject={edited(changeProject)}",
@@ -303,7 +391,7 @@ describe("spawn draft", () => {
 
 		it("leaves a Start that saved its draft to send the task as before", () => {
 			const sent = onSpawn.slice(onSpawn.indexOf("if (saved === \"dropped\") {"));
-			expectBefore(sent, "return;\n\t\t\t}\n\t\t\tconst session = await spawn({ ...request, model: sent.model, effort: sent.effort, clientRequestId: sent.id, onUploadProgress: setUploadProgress });", "router.replace({");
+			expectBefore(sent, "return;\n\t\t\t}\n\t\t\tconst session = await spawn({ ...request, model: sent.model, effort: sent.effort, fastMode: sent.fastMode, clientRequestId: sent.id, onUploadProgress: setUploadProgress });", "router.replace({");
 			expect(sent.slice(sent.indexOf("const session = await spawn(")).includes("START_DROPPED_NOTICE")).toBe(false);
 		});
 	});
@@ -331,11 +419,11 @@ describe("spawn draft", () => {
 	// Closed after the daemon took the task but before the draft was cleared,
 	// the restored draft's Start reuses the id and the daemon answers with that task.
 	it("keeps the request id with the draft before the request leaves, and reuses it once restored", () => {
-		const send = spawn.slice(spawn.indexOf("const payload = JSON.stringify({ ...requestFields, model: modelOverride(displayedModel, modelTouched), effort: pickedEffort });"), spawn.indexOf("startedDraft.current = { prompt"));
+		const send = spawn.slice(spawn.indexOf("const payload = JSON.stringify({ ...requestFields, model: modelOverride(displayedModel, modelTouched), effort: pickedEffort, fastMode: fast || undefined });"), spawn.indexOf("startedDraft.current = { prompt"));
 		expect(send).toContain("requestMatches(requestRef.current, payload, attachmentsRef.current)");
 		expect(send).toContain("attachments: attachmentsKey(attachmentsRef.current)");
 		expect(send.indexOf("const saved = await saveBeforeStart(draftSaver, { prompt, attachments: attachmentsRef.current, owner: draftOwner, selections: draftSelections, request: sent });")).toBeGreaterThan(0);
-		expect(send.indexOf("await saveBeforeStart(")).toBeLessThan(send.indexOf("await spawn({ ...request, model: sent.model, effort: sent.effort, clientRequestId: sent.id, onUploadProgress: setUploadProgress });"));
+		expect(send.indexOf("await saveBeforeStart(")).toBeLessThan(send.indexOf("await spawn({ ...request, model: sent.model, effort: sent.effort, fastMode: sent.fastMode, clientRequestId: sent.id, onUploadProgress: setUploadProgress });"));
 		expect(spawn).toContain("if (draft.request) requestRef.current = draft.request;");
 		// Compared by content: never by the attachments array object.
 		expect(spawn).not.toContain("requestRef.current?.attachments !== attachmentsRef.current");
@@ -347,8 +435,8 @@ describe("spawn draft", () => {
 	// the request id, so the retry sends the same body and reuses the id.
 	it("keeps the effort a Start sent with its request id", () => {
 		expect(spawn).toContain("const pickedEffort = effort !== undefined && effort === chosenEffort ? effort : undefined;");
-		expect(spawn).toContain("...(request.model ? { model: request.model } : {}), ...(request.effort ? { effort: request.effort } : {}) };");
-		expect(spawn).toContain("await spawn({ ...request, model: sent.model, effort: sent.effort, clientRequestId: sent.id, onUploadProgress: setUploadProgress });");
+		expect(spawn).toContain("...(request.model ? { model: request.model } : {}), ...(request.effort ? { effort: request.effort } : {}), ...(request.fastMode ? { fastMode: true } : {}) };");
+		expect(spawn).toContain("await spawn({ ...request, model: sent.model, effort: sent.effort, fastMode: sent.fastMode, clientRequestId: sent.id, onUploadProgress: setUploadProgress });");
 	});
 
 	// After a Start that did not land, changed attachments must not be saved
@@ -361,9 +449,9 @@ describe("spawn draft", () => {
 	// A model picked for the Start comes back with the draft, so the next Start
 	// sends the same request and reuses its id instead of starting another task.
 	it("saves and restores what was picked, a model override included", () => {
-		expect(spawn).toContain("...(modelTouched && model ? { model } : {}),");
+		expect(spawn).toContain("...(model ? { model } : {}),");
 		expect(spawn).toContain("...(agentTouched && harness ? { harness } : {}),");
-		expect(spawn).toContain("if (picked.model) { setModel(picked.model); setModelTouched(true); }");
+		expect(spawn).toContain("if (picked.model) setModel(picked.model);");
 		expect(spawn).toContain("if (picked.harness) { setHarness(picked.harness); setAgentTouched(true); }");
 		expect(spawn).toContain("if (picked.projectId) setProjectId(picked.projectId);");
 		expect(spawn).toContain("if (isApprovalMode(picked.approvalMode)) setApprovalChoice(picked.approvalMode);");

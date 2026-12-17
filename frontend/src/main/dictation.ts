@@ -48,15 +48,17 @@ export function registerDictationIpc(
 							// Not a protocol line.
 						}
 					});
-					app.once("will-quit", () => child.kill());
-					// Nobody is left to answer the prompts after this long.
+					const onQuit = () => child.kill();
+					app.once("will-quit", onQuit);
 					const timeout = setTimeout(() => child.kill(), 180_000);
 					child.on("error", () => {
 						clearTimeout(timeout);
+						app.off("will-quit", onQuit);
 						resolve({ granted: false, message: "Dictation is not available." });
 					});
 					child.on("close", () => {
 						clearTimeout(timeout);
+						app.off("will-quit", onQuit);
 						const result = answer ?? {
 							granted: false,
 							message: "Could not check microphone and speech recognition access.",

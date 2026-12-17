@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -144,7 +145,7 @@ func TestAudioAndFinishProtocol(t *testing.T) {
 }
 func TestAudioLimits(t *testing.T) {
 	for _, size := range []int{0, 3, 64004} {
-		t.Run(string(rune(size+65)), func(t *testing.T) {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
 			session := &Session{worker: &worker{input: &bufferCloser{}}}
 			if session.Audio(make([]byte, size)) == nil {
 				t.Fatal("accepted invalid audio")

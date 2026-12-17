@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -29,7 +30,7 @@ func (c *DictationController) available(w http.ResponseWriter, r *http.Request) 
 	if c.Svc != nil {
 		return true
 	}
-	apispec.NotImplemented(w, r, r.Method, "/api/v1/dictation")
+	apispec.NotImplemented(w, r, r.Method, r.URL.Path)
 	return false
 }
 func (c *DictationController) status(w http.ResponseWriter, r *http.Request) {
@@ -61,7 +62,16 @@ func (c *DictationController) change(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		envelope.WriteAPIError(w, r, 409, "conflict", "DICTATION_UNAVAILABLE", err.Error(), nil)
+		var invalidErr dictation.InvalidError
+		var conflictErr dictation.ConflictError
+		switch {
+		case errors.As(err, &invalidErr):
+			envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_DICTATION_REQUEST", invalidErr.Error(), nil)
+		case errors.As(err, &conflictErr):
+			envelope.WriteAPIError(w, r, 409, "conflict", "DICTATION_UNAVAILABLE", conflictErr.Error(), nil)
+		default:
+			envelope.WriteError(w, r, err)
+		}
 		return
 	}
 	writeDictation(w, r)(c.Svc.Status(r.Context()))
@@ -140,9 +150,11 @@ func (c *DictationController) stream(w http.ResponseWriter, r *http.Request) {
 			}
 			if event.Type == "end" {
 				completed = true
+				_ = conn.Close(websocket.StatusNormalClosure, "")
 				return
 			}
 			if event.Type == "error" {
+				_ = conn.Close(websocket.StatusNormalClosure, "")
 				return
 			}
 		}

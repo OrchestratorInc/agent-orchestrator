@@ -52,7 +52,8 @@ import { ModelMenuChoices } from "./ModelMenuChoices";
 import { ProviderMark } from "./ProviderMark";
 import { AccountChip, ProviderMarkWithAccount } from "../AccountBadge";
 import type { AccountColor } from "../../lib/account-identity";
-import { useCloudAgentCatalogOptions } from "../../hooks/useCloudModelCatalog";
+import { cloudCatalogAsAgentCatalog, useCloudAgentCatalogOptions } from "../../hooks/useCloudModelCatalog";
+import type { CloudModelCatalog } from "../../lib/cloud-model-catalog";
 
 export interface PendingAgentSwitch {
 	harness: string;
@@ -101,6 +102,11 @@ export interface AgentSwitchProps {
 	 * account (the ones its sessions run), not this computer's.
 	 */
 	cloudOrgId?: string;
+	/**
+	 * The agents a Cloud task runs on their own model endpoint, with the
+	 * endpoint's models, which take the place of Cloud's list for them.
+	 */
+	endpointCatalogs?: Readonly<Record<string, CloudModelCatalog>>;
 	hostId?: string;
 	pending?: PendingAgentSwitch;
 	/** The permission modes the pending agent runs in, strictest first, once known. */
@@ -183,7 +189,7 @@ const TRIGGER_CLASS = cn(
 	"h-7 gap-1.5 bg-transparent rounded-lg px-2 text-label! leading-4 text-foreground",
 	GHOST_PILL_CLASS,
 );
-const SUB_CLASS = "chat-settings-menu min-w-48 text-label!";
+const SUB_CLASS = "min-w-48 text-label!";
 // Model rows shown before the list scrolls, so a long catalog never stretches the menu.
 const VISIBLE_MODEL_ROWS = 7;
 const DIVIDER = "mt-1 border-t border-border pt-1";
@@ -198,11 +204,15 @@ function variantSource(
 	onPick: ((variant: ModelVariant, label: string) => void) | undefined,
 	t: TFunction,
 ): PickerSource {
-	const families = collapseModelVariants(models);
+	const listed = collapseModelVariants(models);
+	const offered = new Map(collapseModelVariants(models.filter((model) => !model.unavailableReason)).map((entry) => [entry.id, entry]));
+	const families = listed.map((entry) => offered.get(entry.id) ?? entry);
 	// Families drop each variant's availability, so the variants that cannot run now are kept apart.
-	const unavailable = new Set(models.filter((model) => model.unavailableReason).map((model) => model.id));
-	const selected = findModelVariant(families, selectedId);
-	const family = selected?.family;
+	const reasons = new Map(models.flatMap((model) => (model.unavailableReason ? [[model.id, model.unavailableReason] as const] : [])));
+	const unavailable = (id: string) => reasons.has(id);
+	const familyReason = (entry: (typeof families)[number]) => entry.variants.every((candidate) => unavailable(candidate.id)) ? reasons.get(entry.defaultVariant.id) : undefined;
+	const selected = findModelVariant(listed, selectedId);
+	const family = families.find((entry) => entry.id === selected?.family.id);
 	const variant = selected?.variant;
 	const choose = onPick && family
 		? (want: Partial<ModelVariant>) => onPick(pickModelVariant(family, { ...variant, ...want }), family.label)
@@ -212,16 +222,18 @@ function variantSource(
 		// unless that variant cannot run now.
 		models: families.map((entry) => ({
 			id: entry.id, label: entry.label, group: entry.group, sendId: entry.defaultVariant.id,
-			aliases: entry.variants.map((candidate) => candidate.id).filter((id) => !unavailable.has(id)),
+			aliases: entry.variants.map((candidate) => candidate.id).filter((id) => !unavailable(id)),
+			unavailableReason: familyReason(entry),
 		})),
 		modelId: family?.id,
 		sendId: variant?.id,
 		modelLabel: family?.label ?? fallbackLabel,
 		onPickModel: onPick && ((id) => {
 			const next = families.find((entry) => entry.id === id);
+			if (next && familyReason(next)) return;
 			if (next) return onPick(next.defaultVariant, next.label);
 			// A variant's own id picks that variant, where it can run.
-			const found = unavailable.has(id) ? undefined : findModelVariant(families, id);
+			const found = unavailable(id) ? undefined : findModelVariant(families, id);
 			if (found) onPick(found.variant, found.family.label);
 		}),
 		efforts: (family?.efforts ?? []).map((value) => ({ value, label: formatEffortLabel(value, t) })),
@@ -285,7 +297,8 @@ export function AgentModelPicker({
 	// Both resolve to the pickers' catalog shape (Cloud's through its select),
 	// which is all the queries below read.
 	const catalogOptions = (harness: string) =>
-		(cloudCatalogOptions(harness) ?? agentModelsQueryOptions(harness, projectId, hostId)) as ReturnType<typeof agentModelsQueryOptions>;
+		(endpointCatalogOptions(harness, agentSwitch.endpointCatalogs?.[harness]) ?? cloudCatalogOptions(harness) ??
+			agentModelsQueryOptions(harness, projectId, hostId)) as ReturnType<typeof agentModelsQueryOptions>;
 	// The agents to offer before a session exists, in place of the chat switch targets.
 	const choices = agentSwitch.agents;
 	const readiness = useAgentReadinessQuery(true, hostId).data?.agents;
@@ -713,7 +726,7 @@ export function AgentModelPicker({
 			    list to two rows, so the menu is capped by the room beside the trigger instead. A
 			    window too short for it still shrinks the list, which then scrolls. */}
 			<OptionMenuContent align="start" side={terminal ? "right" : "top"} steady
-				className="chat-settings-menu w-64 max-h-(--radix-dropdown-menu-content-available-height)! text-label!"
+				className="w-64 max-h-(--radix-dropdown-menu-content-available-height)! text-label!"
 				onKeyDown={(event) => {
 					if (
 						event.target === event.currentTarget
@@ -820,7 +833,7 @@ export function AgentModelPicker({
 												>
 													{model.unavailableReason ? (
 														<span className="min-w-0">
-															<span className="block truncate">{model.label}</span>
+															<span className="block truncate text-muted-foreground">{model.label}</span>
 															<span className="block whitespace-normal text-caption text-muted-foreground">{model.unavailableReason}</span>
 														</span>
 													) : <span className="min-w-0 truncate">{model.label}</span>}
@@ -1242,7 +1255,7 @@ const SearchRow = memo(function SearchRow({ row, optionId, active, searchActive,
 			// Indented to start under its agent's name, past the agent's mark, so it reads as that agent's.
 			className="pl-[26px] text-xs text-foreground"
 		>
-			<span className="min-w-0 truncate" title={row.model.unavailableReason}>{row.model.label}</span>
+			<span className={cn("min-w-0 truncate", row.model.unavailableReason && "text-muted-foreground")} title={row.model.unavailableReason}>{row.model.label}</span>
 			{/* Drawn as the group's heading; read with the row, so a match names its agent. */}
 			<span className="sr-only">{t("agentSwitch.favoriteAgent", { agent: agentLabel(row.harness) })}</span>
 		</OptionMenuItem>
@@ -1335,4 +1348,16 @@ function AutoCompactChoices({ kind = "window", value, disabled, unavailable, onC
 			</span>
 		</span>
 	);
+}
+
+/** An endpoint's models as the pickers' catalog query: already known, never fetched. */
+function endpointCatalogOptions(harness: string, catalog: CloudModelCatalog | undefined) {
+	if (!catalog) return undefined;
+	const agentCatalog = cloudCatalogAsAgentCatalog(harness, catalog);
+	return {
+		queryKey: ["cloud-endpoint-model-catalog", harness, ...catalog.models.map((model) => `${model.id}${model.default ? "*" : ""}`)],
+		queryFn: () => agentCatalog,
+		initialData: agentCatalog,
+		staleTime: Infinity,
+	} as unknown as ReturnType<typeof agentModelsQueryOptions>;
 }

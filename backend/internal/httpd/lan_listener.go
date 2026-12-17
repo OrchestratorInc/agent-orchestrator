@@ -30,6 +30,9 @@ type LANManager struct {
 	tunnel      http.Handler // lanTunnelPath, behind the same auth
 	hooks       http.Handler
 	loopback    http.Handler // loopbackTunnelPath, behind the same auth
+	lend        http.Handler
+	auth        func(http.Handler) http.Handler
+	guard       func(http.Handler) http.Handler
 	defaultPort int
 	log         *slog.Logger
 	state       *authState // shared with authMiddleware; SetPasswordHash writes through here
@@ -58,6 +61,8 @@ func NewLANManager(handler http.Handler, state *authState, defaultPort int, log 
 		log:         loggerOrDefault(log),
 		state:       state,
 		lock:        lock,
+		auth:        auth,
+		guard:       func(h http.Handler) http.Handler { return h },
 	}
 	m.tunnel = auth(http.HandlerFunc(m.serveTunnel))
 	m.hooks = lanControlBlock(handler)
@@ -75,7 +80,7 @@ var lanHookPath = regexp.MustCompile(`^/hooks/[A-Za-z0-9_-]+$`)
 // through Cua Driver under /api/v1/computer-use and the switch that hands it to
 // new chat sessions at /api/v1/settings/computer-use (the user's other
 // computers drive it only through /api/v1/remote-computer-use, which refuses
-// every call until the user turns that on; see ADR 0008), and personal
+// every call until that computer's row is on; see ADR 0009), and personal
 // Codex account-management routes under /api/v1/agents/codex/accounts and
 // /api/v1/agents/codex/account-switches (the harmless read-only Codex model
 // routes stay reachable so mobile can pick a model). Some routes
@@ -98,6 +103,7 @@ var lanControlBlockedPrefixes = []string{
 	"/api/v1/computer-use",
 	"/api/v1/dictation",
 	"/api/v1/settings/computer-use",
+	"/api/v1/settings/claude-in-chrome",
 	"/api/v1/agents/codex/accounts",
 	"/api/v1/agents/codex/account-switches",
 	"/oauth/mcp",
@@ -133,7 +139,12 @@ func isLANControlBlockedRequest(method, path string) bool {
 // beneath it ("/api/v1/mobile/status") but must not catch unrelated siblings
 // such as "/api/v1/mobileapp".
 func isLANControlBlockedPath(path string) bool {
-	if strings.HasPrefix(path, "/api/v1/sessions/") && strings.HasSuffix(strings.TrimSuffix(path, "/"), "/preview/server") {
+	// A move takes a credential for another computer, so only this computer may start one.
+	trimmedPath := strings.TrimSuffix(path, "/")
+	if strings.HasPrefix(path, "/api/v1/sessions/") && (strings.HasSuffix(trimmedPath, "/preview/server") || strings.HasSuffix(trimmedPath, "/move")) {
+		return true
+	}
+	if strings.HasPrefix(path, "/api/v1/projects/") && strings.HasSuffix(trimmedPath, "/move") {
 		return true
 	}
 	for _, prefix := range lanControlBlockedPrefixes {
@@ -160,6 +171,7 @@ func NewMobileLAN(handler http.Handler, hostID string, defaultPort int, log *slo
 	guard := expectedHostGuard(hostID)
 	m := NewLANManager(guard(handler), &authState{}, defaultPort, log, sink)
 	m.loopback = guard(m.loopback)
+	m.guard = guard
 	return m
 }
 
@@ -399,6 +411,10 @@ func (m *LANManager) dispatch() http.Handler {
 		}
 		if r.URL.Path == loopbackTunnelPath {
 			m.loopback.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path == lendPath {
+			m.serveLendPath(w, r)
 			return
 		}
 		m.handler.ServeHTTP(w, r)

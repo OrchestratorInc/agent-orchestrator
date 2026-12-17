@@ -51,7 +51,7 @@ it("downloads a model and shows cancellable installation progress", async () => 
 	expect(api.POST).toHaveBeenCalledWith("/api/v1/dictation", { body: { action: "install", model: "phonon-2.5" } });
 	expect(await screen.findByRole("status")).toHaveTextContent("Downloading and verifying");
 	await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-	expect(api.POST).toHaveBeenLastCalledWith("/api/v1/dictation", { body: { action: "cancel", model: "" } });
+	expect(api.POST).toHaveBeenLastCalledWith("/api/v1/dictation", { body: { action: "cancel" } });
 });
 it("switches to an installed model and prevents deleting the selected model", async () => {
 	const installed = { ...initial, models: initial.models.map((model) => ({ ...model, installed: true })) };

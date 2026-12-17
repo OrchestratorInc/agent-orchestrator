@@ -26,6 +26,7 @@ import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { seriesTone, UsageBarChart } from "./UsageChart";
 import { UsagePricesDialog } from "./UsagePrices";
+import { Pressable } from "../ui/pressable";
 
 type Breakdown = "model" | "day" | "project" | "session";
 
@@ -85,13 +86,13 @@ export function UsageSpend({
 							{unit === "cost" ? (
 								<Tooltip>
 									<TooltipTrigger asChild>
-										<button
+										<Pressable
 											type="button"
 											aria-label={t("usage.estimateNote")}
-											className="mt-[1.5px] rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+											className="text-center mt-[1.5px] rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 										>
 											<Info aria-hidden="true" className="size-icon-sm" />
-										</button>
+										</Pressable>
 									</TooltipTrigger>
 									<TooltipContent>{t("usage.estimateNote")}</TooltipContent>
 								</Tooltip>
@@ -365,7 +366,7 @@ function UsageBreakdown({ report, unit, projectNames, total }: { report: UsageRe
 						<tr key={session.sessionId} className="border-t border-border/60">
 							<td className="py-2.5 text-xs text-muted-foreground">{index + 1}</td>
 							<td className="min-w-0 py-1.5">
-								<button
+								<Pressable
 									type="button"
 									className="flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-1 text-start hover:bg-foreground/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 									onClick={() => navigateToSession(session.projectId, session.sessionId)}
@@ -375,7 +376,7 @@ function UsageBreakdown({ report, unit, projectNames, total }: { report: UsageRe
 										<span className="truncate text-foreground">{session.title}</span>
 										<span className="truncate text-xs text-muted-foreground">{projectName(session.projectId)}</span>
 									</span>
-								</button>
+								</Pressable>
 							</td>
 							<td className="py-2.5 text-end text-foreground">{costCell(session.costNanos, session.pricedEvents)}</td>
 							<td className="py-2.5 ps-6 text-muted-foreground">{share(session.costNanos, session.tokens, session.pricedEvents, session.harness)}</td>
@@ -385,14 +386,14 @@ function UsageBreakdown({ report, unit, projectNames, total }: { report: UsageRe
 				</tbody>
 			</table>
 			{rowCount > BREAKDOWN_ROWS ? (
-				<button
+				<Pressable
 					type="button"
-					className="self-start rounded-md px-1.5 py-0.5 -ms-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+					className="text-center self-start rounded-md px-1.5 py-0.5 -ms-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 					aria-expanded={showAll}
 					onClick={() => setShowAll((all) => !all)}
 				>
 					{t(showAll ? "shell.showLess" : "shell.showMore")}
-				</button>
+				</Pressable>
 			) : null}
 			<UsagePricesDialog open={pricesFor !== null} onOpenChange={(open) => !open && setPricesFor(null)} model={pricesFor || undefined} seenModels={seenModels} />
 		</section>

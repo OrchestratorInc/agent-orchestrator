@@ -19,6 +19,7 @@ vi.mock("react-native", async () => {
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
 	return {
 		ActivityIndicator: host("ActivityIndicator"), FlatList: host("FlatList"), Pressable: host("Pressable"),
+		AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
 		RefreshControl: host("RefreshControl"), Text: host("Text"), View: host("View"),
 		StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
 		useWindowDimensions: () => ({ width: 390, height: 844 }),
@@ -30,7 +31,8 @@ vi.mock("expo-router", () => ({
 	useRouter: () => fixtures.router,
 }));
 vi.mock("./ArtifactPoster", () => ({ ArtifactPoster: () => null }));
-vi.mock("./artifact-menu", () => ({ useArtifactActions: () => ({ openMenu: vi.fn(), menu: null }) }));
+vi.mock("./artifact-menu", () => ({ useArtifactActions: () => ({ openMenu: vi.fn(), menu: null, toast: { current: undefined, show: vi.fn(), hide: vi.fn() } }) }));
+vi.mock("./Toast", () => ({ ToastHost: "ToastHost" }));
 vi.mock("./haptics", () => ({ haptics: { tap: vi.fn() } }));
 vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
 vi.mock("./useArtifactsBackend", () => ({ useArtifactsBackend: () => ({ backend: fixtures.backend, cloud: false }) }));

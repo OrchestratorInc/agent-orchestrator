@@ -77,33 +77,42 @@ let context: AudioContext | undefined;
 function audio(): AudioContext | undefined {
 	if (typeof AudioContext === "undefined") return undefined;
 	context ??= new AudioContext({ latencyHint: "interactive" });
-	if (context.state === "suspended") void context.resume().catch(() => {});
 	return context;
 }
 
-/** Plays the opening or closing cue. Never throws: a missing audio device is not worth an error. */
+function scheduleSound(ctx: AudioContext, kind: DictationSound): void {
+	const now = ctx.currentTime;
+	for (const { at, layers } of SOUNDS[kind]) {
+		for (const { frequency, gain, decay, release } of layers) {
+			const start = now + at;
+			const end = start + ATTACK_S + decay + release;
+			const oscillator = ctx.createOscillator();
+			const envelope = ctx.createGain();
+			oscillator.type = "sine";
+			oscillator.frequency.setValueAtTime(frequency, start);
+			envelope.gain.setValueAtTime(0, start);
+			envelope.gain.linearRampToValueAtTime(gain, start + ATTACK_S);
+			envelope.gain.exponentialRampToValueAtTime(0.0001, end);
+			oscillator.connect(envelope).connect(ctx.destination);
+			oscillator.start(start);
+			oscillator.stop(end);
+		}
+	}
+}
+
 export function playDictationSound(kind: DictationSound): void {
 	if (!dictationSoundsEnabled()) return;
 	try {
 		const ctx = audio();
 		if (!ctx) return;
-		const now = ctx.currentTime;
-		for (const { at, layers } of SOUNDS[kind]) {
-			for (const { frequency, gain, decay, release } of layers) {
-				const start = now + at;
-				const end = start + ATTACK_S + decay + release;
-				const oscillator = ctx.createOscillator();
-				const envelope = ctx.createGain();
-				oscillator.type = "sine";
-				oscillator.frequency.setValueAtTime(frequency, start);
-				envelope.gain.setValueAtTime(0, start);
-				envelope.gain.linearRampToValueAtTime(gain, start + ATTACK_S);
-				envelope.gain.exponentialRampToValueAtTime(0.0001, end);
-				oscillator.connect(envelope).connect(ctx.destination);
-				oscillator.start(start);
-				oscillator.stop(end);
-			}
+		if (ctx.state === "suspended") {
+			void ctx
+				.resume()
+				.then(() => scheduleSound(ctx, kind))
+				.catch(() => {});
+			return;
 		}
+		scheduleSound(ctx, kind);
 	} catch {
 		/* Playback is best-effort. */
 	}

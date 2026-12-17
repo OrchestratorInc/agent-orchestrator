@@ -34,7 +34,9 @@ try:
         elif kind == "audio" and session is not None:
             block = np.frombuffer(base64.b64decode(command["audio"], validate=True), dtype="<f4")
             if not np.isfinite(block).all():
-                raise ValueError("Invalid microphone samples")
+                session = None
+                emit("error", message="Invalid microphone samples")
+                continue
             session.feed(block)
         elif kind == "stop" and session is not None:
             emit("finishing")
@@ -45,7 +47,8 @@ try:
             session = None
             emit("cancelled")
         else:
-            raise ValueError("Invalid dictation command")
+            session = None
+            emit("error", message="Invalid dictation command")
 except Exception as error:
     emit("error", message=str(error))
     sys.exit(1)

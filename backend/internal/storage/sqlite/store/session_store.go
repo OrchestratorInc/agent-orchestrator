@@ -83,7 +83,46 @@ func (s *Store) CreateAutomationSession(ctx context.Context, rec domain.SessionR
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.createSessionLocked(ctx, s.qw, rec)
+	if rec.OwnerID == "" {
+		return s.createSessionLocked(ctx, s.qw, rec)
+	}
+	var created domain.SessionRecord
+	var fresh bool
+	err := s.inTx(ctx, "create owned automation session", func(q *gen.Queries) error {
+		var err error
+		created, fresh, err = s.createSessionLocked(ctx, q, rec)
+		if err != nil || !fresh {
+			return err
+		}
+		rows, err := q.SetSessionOwner(ctx, gen.SetSessionOwnerParams{ID: created.ID, OwnerID: rec.OwnerID, OwnerName: rec.OwnerName, UpdatedAt: created.UpdatedAt})
+		if err != nil {
+			return err
+		}
+		if rows != 1 {
+			return errors.Errorf("set automation session owner: session %s is missing", created.ID)
+		}
+		return nil
+	})
+	return created, fresh, err
+}
+
+// sessionWorkspaceLayout reads the project's kind in the inserting transaction,
+// so a session records the shape its project had when the row was written.
+func sessionWorkspaceLayout(ctx context.Context, q *gen.Queries, rec domain.SessionRecord) (domain.SessionWorkspaceLayout, error) {
+	if rec.BotID != "" {
+		return "", nil
+	}
+	if rec.ProjectID == "" {
+		return domain.SessionWorkspaceLayoutScratch, nil
+	}
+	project, err := q.GetProject(ctx, rec.ProjectID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", errors.Errorf("read project %s for session layout: %w", rec.ProjectID, err)
+	}
+	return domain.ProjectKind(project.Kind).WorkspaceLayout(), nil
 }
 
 func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec domain.SessionRecord) (domain.SessionRecord, bool, error) {
@@ -146,6 +185,13 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 			break
 		}
 		num++
+	}
+	if rec.WorkspaceLayout == "" {
+		layout, err := sessionWorkspaceLayout(ctx, q, rec)
+		if err != nil {
+			return domain.SessionRecord{}, false, err
+		}
+		rec.WorkspaceLayout = layout
 	}
 	if err := q.InsertSession(ctx, recordToInsert(rec, num)); err != nil {
 		if rec.ClientRequestID != "" {
@@ -872,6 +918,18 @@ func (s *Store) SetSessionPreviewURL(ctx context.Context, id domain.SessionID, p
 	return rows > 0, nil
 }
 
+// SetSessionOwner records the outside bot that owns a session; empty values
+// clear it. It returns ok=false when the session id does not exist.
+func (s *Store) SetSessionOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string, updatedAt time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.SetSessionOwner(ctx, gen.SetSessionOwnerParams{ID: id, OwnerID: ownerID, OwnerName: ownerName, UpdatedAt: updatedAt})
+	if err != nil {
+		return false, errors.Errorf("set owner for session %s: %w", id, err)
+	}
+	return rows > 0, nil
+}
+
 // SetSessionTerminateOnPRMerge updates the user's merge-completion lifecycle
 // policy. It returns ok=false when the session id does not exist.
 func (s *Store) SetSessionTerminateOnPRMerge(ctx context.Context, id domain.SessionID, terminate bool, updatedAt time.Time) (bool, error) {
@@ -1259,21 +1317,18 @@ func (s *Store) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, er
 	return mapListAllSessionsRows(rows), nil
 }
 
-// ListPreviewSessions returns live workers with only ID, Kind, WorkspacePath,
-// PreviewURL and PreviewRevision set. The preview poller calls it 4 times a
-// second, so it skips the columns ListAllSessions decodes.
-func (s *Store) ListPreviewSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+// ListPreviewSessions avoids allocating full session records four times a second.
+func (s *Store) ListPreviewSessions(ctx context.Context) ([]domain.PreviewSession, error) {
 	rows, err := s.qr.ListPreviewSessions(ctx)
 	if err != nil {
 		return nil, errors.Errorf("list preview sessions: %w", err)
 	}
-	out := make([]domain.SessionRecord, 0, len(rows))
-	for _, r := range rows {
-		rec := domain.SessionRecord{ID: r.ID, Kind: domain.KindWorker}
-		rec.Metadata.WorkspacePath = r.WorkspacePath
-		rec.Metadata.PreviewURL = r.PreviewURL
-		rec.Metadata.PreviewRevision = r.PreviewRevision
-		out = append(out, rec)
+	out := make([]domain.PreviewSession, len(rows))
+	for i, r := range rows {
+		out[i] = domain.PreviewSession{
+			ID: r.ID, Kind: domain.KindWorker, WorkspacePath: r.WorkspacePath,
+			PreviewURL: r.PreviewURL, PreviewRevision: r.PreviewRevision,
+		}
 	}
 	return out, nil
 }
@@ -1285,6 +1340,21 @@ func (s *Store) ListChatHibernationCandidates(ctx context.Context) ([]domain.Ses
 		return nil, errors.Errorf("list chat hibernation candidates: %w", err)
 	}
 	return ids, nil
+}
+
+// ListLiveSubagents returns every unarchived subagent.
+func (s *Store) ListLiveSubagents(ctx context.Context) ([]domain.LiveSubagent, error) {
+	rows, err := s.qr.ListLiveSubagents(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list live subagents: %w", err)
+	}
+	out := make([]domain.LiveSubagent, 0, len(rows))
+	for _, row := range rows {
+		if row.ParentSessionID != nil {
+			out = append(out, domain.LiveSubagent{ID: row.ID, ParentSessionID: *row.ParentSessionID, Activity: row.ActivityState, ProvisionState: row.ProvisionState})
+		}
+	}
+	return out, nil
 }
 
 // ListReleasedArchivedSessions returns the archived sessions retention may
@@ -1356,6 +1426,10 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		BotID:                     idValue(row.BotID),
 		BotRepoID:                 idValue(row.BotRepoID),
 		ParentSessionID:           idValue(row.ParentSessionID),
+		OwnerID:                   row.OwnerID,
+		OwnerName:                 row.OwnerName,
+		WorkspaceLayout:           domain.SessionWorkspaceLayout(row.WorkspaceLayout),
+		IdentityRevisionTold:      row.IdentityRevisionTold,
 		AutomationLaunchCompleted: row.AutomationLaunchCompleted,
 		IssueID:                   row.IssueID,
 		Kind:                      row.Kind,
@@ -1400,6 +1474,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 			LatestUserPrompt:                 row.LatestUserPrompt,
 			LatestUserPromptAt:               nullTimeToTime(row.LatestUserPromptAt),
 			LatestInteractionAt:              nullTimeToTime(row.LatestInteractionAt),
+			EngagedAt:                        nullTimeToTime(row.EngagedAt),
 			LatestAssistantUpdate:            row.LatestAssistantUpdate,
 			LatestAssistantUpdateAt:          nullTimeToTime(row.LatestAssistantUpdateAt),
 			ConversationCheckpointState:      row.ConversationCheckpointState,
@@ -1563,6 +1638,7 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 		BotID:                            optionalID(rec.BotID),
 		BotRepoID:                        optionalID(rec.BotRepoID),
 		ParentSessionID:                  optionalID(rec.ParentSessionID),
+		WorkspaceLayout:                  string(rec.WorkspaceLayout),
 		AutomationLaunchCompleted:        rec.AutomationLaunchCompleted,
 		ClientRequestID:                  rec.ClientRequestID,
 		ClientRequestHash:                rec.ClientRequestHash,

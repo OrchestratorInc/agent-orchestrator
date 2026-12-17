@@ -21,6 +21,7 @@ import (
 // subscription accounts AO launches agents with.
 type AgentAccountService interface {
 	List(context.Context, bool) ([]agentaccounts.AccountView, error)
+	ListDisplay(context.Context, bool) ([]agentaccounts.AccountView, error)
 	StartLogin(context.Context, domain.AgentAccountProvider, agentaccounts.LoginRequest) (agentaccounts.LoginStart, error)
 	StartSignInAgain(context.Context, string, agentaccounts.LoginRequest) (agentaccounts.LoginStart, error)
 	VerifyLogin(context.Context, string) (agentaccounts.LoginStatus, *agentaccounts.AccountView, error)
@@ -70,11 +71,21 @@ func (c *AgentAccountsController) list(w http.ResponseWriter, r *http.Request) {
 		apispec.NotImplemented(w, r, "GET", "/api/v1/agents/accounts")
 		return
 	}
-	c.writeAccounts(w, r, r.URL.Query().Get("refresh") == "true" || r.URL.Query().Get("refresh") == "1")
+	refresh := r.URL.Query().Get("refresh") == "true" || r.URL.Query().Get("refresh") == "1"
+	if r.URL.Query().Get("cached") == "true" || r.URL.Query().Get("cached") == "1" {
+		views, err := c.Svc.ListDisplay(r.Context(), refresh)
+		c.writeAccountViews(w, r, views, err)
+		return
+	}
+	c.writeAccounts(w, r, refresh)
 }
 
 func (c *AgentAccountsController) writeAccounts(w http.ResponseWriter, r *http.Request, refresh bool) {
 	views, err := c.Svc.List(r.Context(), refresh)
+	c.writeAccountViews(w, r, views, err)
+}
+
+func (c *AgentAccountsController) writeAccountViews(w http.ResponseWriter, r *http.Request, views []agentaccounts.AccountView, err error) {
 	if err != nil {
 		writeAgentAccountError(w, r, err)
 		return

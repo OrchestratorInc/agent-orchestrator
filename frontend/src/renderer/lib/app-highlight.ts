@@ -32,6 +32,29 @@ export function visibleTarget(target: AppHighlightTarget, root: Document = docum
 	});
 }
 
+/**
+ * A marked element that is laid out but sits outside what its nearest
+ * scrolling ancestor shows, such as the sidebar's Orchestrators + under a long
+ * list: scrolling would reveal it. Hidden and covered targets do not count.
+ */
+function scrolledAwayTarget(target: AppHighlightTarget, root: Document = document): HTMLElement | undefined {
+	const marked = [...root.querySelectorAll<HTMLElement>(`[data-ao-target="${target}"]`)].reverse();
+	return marked.find((element) => {
+		const rect = element.getBoundingClientRect();
+		if (rect.width < 1 || rect.height < 1) return false;
+		for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+			const style = window.getComputedStyle(parent);
+			const scrolls = /(auto|scroll)/.test(`${style.overflowY} ${style.overflowX}`);
+			if (!scrolls || (parent.scrollHeight <= parent.clientHeight && parent.scrollWidth <= parent.clientWidth)) continue;
+			const box = parent.getBoundingClientRect();
+			const x = rect.left + rect.width / 2;
+			const y = rect.top + rect.height / 2;
+			return x < box.left || x > box.right || y < box.top || y > box.bottom;
+		}
+		return false;
+	});
+}
+
 /** The onboarding chat's own highlights (`fromIntroChat`) and its agent's count as the chat's. */
 function fromIntroChat(sessionId: string, fromChat: boolean): boolean {
 	return fromChat || Boolean(sessionId && sessionId === getIntroChat().sessionId);
@@ -45,7 +68,15 @@ function report(target: AppHighlightTarget, chat: boolean, outcome: Outcome) {
 
 export function showAppHighlight(target: AppHighlightTarget, note: string, sessionId: string, { fromChat = false }: { fromChat?: boolean } = {}): AppHighlightReply {
 	const chat = fromIntroChat(sessionId, fromChat);
-	const element = visibleTarget(target);
+	let element = visibleTarget(target);
+	// A target its scroll container has scrolled away is shown, then outlined.
+	if (!element) {
+		const away = scrolledAwayTarget(target);
+		if (away) {
+			away.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+			element = visibleTarget(target);
+		}
+	}
 	// A target that is not on screen leaves the current highlight as it is.
 	if (!element) {
 		report(target, chat, "not_visible");

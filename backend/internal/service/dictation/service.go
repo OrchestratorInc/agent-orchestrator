@@ -3,6 +3,7 @@ package dictation
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/base64"
@@ -111,16 +112,59 @@ func findModel(id string) (modelSpec, bool) {
 	return modelSpec{}, false
 }
 
+// InvalidError indicates a client supplied an unknown or invalid dictation target.
+type InvalidError string
+
+func (e InvalidError) Error() string { return string(e) }
+
+// ConflictError indicates dictation state does not allow the requested action right now.
+type ConflictError string
+
+func (e ConflictError) Error() string { return string(e) }
+
+type tailBuffer struct {
+	mu  sync.Mutex
+	max int
+	buf []byte
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(p) >= b.max {
+		b.buf = append(b.buf[:0], p[len(p)-b.max:]...)
+		return len(p), nil
+	}
+	b.buf = append(b.buf, p...)
+	if len(b.buf) > b.max {
+		b.buf = append(b.buf[:0], b.buf[len(b.buf)-b.max:]...)
+	}
+	return len(p), nil
+}
+
+func (b *tailBuffer) lastLine() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	lines := bytes.Split(bytes.TrimSpace(b.buf), []byte("\n"))
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(string(lines[i]))
+		if line != "" {
+			return line
+		}
+	}
+	return ""
+}
+
 // Service serializes model installation and owns the reusable inference worker.
 type Service struct {
-	mu                                         sync.Mutex
-	root, selected, installing, stage, failure string
-	progressDone, progressTotal                int64
-	stepFrom, stepTo                           int64
-	cancelInstall                              context.CancelFunc
-	installDone                                chan struct{}
-	worker                                     *worker
-	recording, closed                          bool
+	mu                                                   sync.Mutex
+	root, selected, installing, deleting, stage, failure string
+	progressDone, progressTotal                          int64
+	stepFrom, stepTo                                     int64
+	cancelInstall                                        context.CancelFunc
+	installDone                                          chan struct{}
+	worker                                               *worker
+	recording, closed                                    bool
 }
 
 func (s *Service) marker(m modelSpec) string {
@@ -134,7 +178,7 @@ func New(dataDir string) *Service {
 		s.selected = "native-macos"
 	}
 	if data, err := os.ReadFile(filepath.Join(s.root, "selected")); err == nil {
-		id := string(data)
+		id := strings.TrimSpace(string(data))
 		if _, ok := findModel(id); ok || (id == "native-macos" && runtime.GOOS == "darwin") {
 			s.selected = id
 		}
@@ -202,12 +246,17 @@ func (s *Service) Select(ctx context.Context, id string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.recording || s.installing != "" {
-		return errors.New("wait for dictation or installation to finish")
+	if s.closed || s.recording || s.installing != "" || s.deleting != "" {
+		return ConflictError("wait for dictation or installation to finish")
 	}
 	m, ok := findModel(id)
-	if (id != "native-macos" || runtime.GOOS != "darwin") && (!ok || !s.installed(m)) {
-		return errors.New("install this model before selecting it")
+	if id != "native-macos" || runtime.GOOS != "darwin" {
+		if !ok {
+			return InvalidError("unknown model")
+		}
+		if !s.installed(m) {
+			return ConflictError("install this model before selecting it")
+		}
 	}
 	if err := os.MkdirAll(s.root, 0o700); err != nil {
 		return err
@@ -227,33 +276,75 @@ func (s *Service) Select(ctx context.Context, id string) error {
 	return nil
 }
 
-// Delete removes an unselected downloaded model.
+func (s *Service) hasOtherInstalledModel(exclude string) bool {
+	if runtime.GOOS == "darwin" {
+		return true
+	}
+	for _, m := range models {
+		if m.id != exclude && s.installed(m) {
+			return true
+		}
+	}
+	return false
+}
+
+// Delete removes a downloaded model.
 func (s *Service) Delete(ctx context.Context, id string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	m, ok := findModel(id)
 	if !ok {
-		return errors.New("unknown downloaded model")
+		s.mu.Unlock()
+		return InvalidError("unknown downloaded model")
 	}
-	if s.recording || s.installing != "" || s.selected == id {
-		return errors.New("choose another model before deleting this one")
+	if s.closed || s.recording || s.installing != "" || s.deleting != "" {
+		s.mu.Unlock()
+		return ConflictError("wait for dictation or installation to finish")
 	}
-	if err := os.RemoveAll(filepath.Dir(s.modelPath(m))); err != nil {
-		return err
+	clearSelected := false
+	if s.selected == id {
+		if s.hasOtherInstalledModel(id) {
+			s.mu.Unlock()
+			return ConflictError("choose another model before deleting this one")
+		}
+		clearSelected = true
+		s.stopWorker()
 	}
-	if !m.gguf() {
-		if err := os.RemoveAll(s.hubCache(m)); err != nil {
-			return err
+	s.deleting = id
+	modelDir := filepath.Dir(s.modelPath(m))
+	hubDir := s.hubCache(m)
+	markerPath := s.marker(m)
+	selectedPath := filepath.Join(s.root, "selected")
+	s.mu.Unlock()
+
+	var delErr error
+	if err := os.RemoveAll(modelDir); err != nil {
+		delErr = err
+	} else if !m.gguf() {
+		if err := os.RemoveAll(hubDir); err != nil {
+			delErr = err
 		}
 	}
-	err := os.Remove(s.marker(m))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+	if delErr == nil {
+		if err := os.Remove(markerPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			delErr = err
+		}
 	}
-	return err
+	if delErr == nil && clearSelected {
+		if err := os.Remove(selectedPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			delErr = err
+		}
+	}
+
+	s.mu.Lock()
+	if delErr == nil && clearSelected && s.selected == id {
+		s.selected = ""
+	}
+	s.deleting = ""
+	s.mu.Unlock()
+	return delErr
 }
 
 // CancelInstall cancels the current download and its child processes.
@@ -265,7 +356,7 @@ func (s *Service) CancelInstall() {
 	}
 }
 
-// Close stops owned processes and waits for installer cleanup.
+// Close stops owned processes and waits for installer and worker cleanup.
 func (s *Service) Close() {
 	s.mu.Lock()
 	s.closed = true
@@ -273,10 +364,17 @@ func (s *Service) Close() {
 		s.cancelInstall()
 	}
 	done := s.installDone
+	var workerDone chan struct{}
+	if s.worker != nil {
+		workerDone = s.worker.done
+	}
 	s.stopWorker()
 	s.mu.Unlock()
 	if done != nil {
 		<-done
+	}
+	if workerDone != nil {
+		<-workerDone
 	}
 }
 func (s *Service) stopWorker() {
@@ -297,6 +395,7 @@ type worker struct {
 	input     io.WriteCloser
 	events    chan Event
 	cancel    context.CancelFunc
+	done      chan struct{}
 	resetting chan struct{}
 	// ready is set, under the service lock, once the worker has loaded its model.
 	ready bool
@@ -323,6 +422,8 @@ func (s *Service) ensureWorker(m modelSpec) error {
 	cmd := process.CommandContext(workerCtx, python, "-u", "-c", script, s.modelPath(m), s.vadPath())
 	process.ConfigureTreeCancellation(cmd)
 	cmd.Env = s.env(true)
+	stderr := &tailBuffer{max: 4096}
+	cmd.Stderr = stderr
 	input, err := cmd.StdinPipe()
 	if err != nil {
 		cancel()
@@ -330,16 +431,19 @@ func (s *Service) ensureWorker(m modelSpec) error {
 	}
 	output, err := cmd.StdoutPipe()
 	if err != nil {
+		_ = input.Close()
 		cancel()
 		return err
 	}
 	if err = cmd.Start(); err != nil {
+		_ = input.Close()
 		cancel()
 		return err
 	}
-	w := &worker{input: input, events: make(chan Event, 32), cancel: cancel}
+	w := &worker{input: input, events: make(chan Event, 32), cancel: cancel, done: make(chan struct{})}
 	s.worker = w
 	go func() {
+		defer close(w.done)
 		defer close(w.events)
 		scanner := bufio.NewScanner(output)
 		scanner.Buffer(make([]byte, 4096), 1024*1024)
@@ -357,7 +461,15 @@ func (s *Service) ensureWorker(m modelSpec) error {
 				}
 			}
 		}
-		_ = cmd.Wait()
+		if waitErr := cmd.Wait(); waitErr != nil && workerCtx.Err() == nil {
+			if msg := stderr.lastLine(); msg != "" {
+				select {
+				case w.events <- Event{Type: "error", Message: msg}:
+				case <-workerCtx.Done():
+				default:
+				}
+			}
+		}
 		s.mu.Lock()
 		if s.worker == w {
 			s.worker = nil
@@ -388,8 +500,8 @@ func (s *Service) Open(ctx context.Context) (*Session, error) {
 		return nil, err
 	}
 	m, ok := findModel(s.selected)
-	if s.closed || s.recording || s.installing != "" {
-		return nil, errors.New("dictation is busy")
+	if s.closed || s.recording || s.installing != "" || s.deleting != "" {
+		return nil, ConflictError("dictation is busy")
 	}
 	if !ok || !s.installed(m) {
 		return nil, errors.New("select an installed local model in Settings → Dictation")
@@ -418,10 +530,13 @@ func (s *Session) Audio(data []byte) error {
 	if s.ended {
 		return errors.New("recording has finished")
 	}
-	s.bytes += len(data)
-	if len(data) == 0 || len(data)%4 != 0 || len(data) > 64000 || s.bytes > 16000*4*300 {
+	if len(data) == 0 || len(data)%4 != 0 || len(data) > 64000 {
+		return errors.New("invalid audio chunk")
+	}
+	if s.bytes+len(data) > 16000*4*300 {
 		return errors.New("dictation is limited to five minutes")
 	}
+	s.bytes += len(data)
 	return json.NewEncoder(s.worker.input).Encode(map[string]string{"type": "audio", "audio": base64.StdEncoding.EncodeToString(data)})
 }
 
@@ -491,6 +606,13 @@ func (s *Service) planInstall(weights ...int64) func(stage string) {
 	var sum int64
 	for _, w := range weights {
 		sum += w
+	}
+	if len(weights) == 0 || sum <= 0 {
+		return func(stage string) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.stage = stage
+		}
 	}
 	bounds := make([]int64, 1, len(weights)+1)
 	var acc int64
@@ -577,7 +699,12 @@ func (s *Service) run(ctx context.Context, name string, args ...string) error {
 	cmd := process.CommandContext(ctx, name, args...)
 	process.ConfigureTreeCancellation(cmd)
 	cmd.Env = s.env(false)
+	stderr := &tailBuffer{max: 4096}
+	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
+		if msg := stderr.lastLine(); msg != "" {
+			return errors.Errorf("%s failed: %s (%w)", filepath.Base(name), msg, err)
+		}
 		return errors.Errorf("%s failed: %w", filepath.Base(name), err)
 	}
 	return nil

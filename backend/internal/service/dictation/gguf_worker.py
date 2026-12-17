@@ -90,7 +90,7 @@ try:
             self.quiet = 0 if voiced else self.quiet + len(frame)
             if self.quiet >= 11200 or len(self.segment) >= self.limit - 512:
                 self.decode(final=True)
-            elif len(self.segment) - self.fed >= 8000:
+            elif model.capabilities.supports_streaming and len(self.segment) - self.fed >= 8000:
                 self.decode()
 
         def feed(self, block):
@@ -109,12 +109,20 @@ try:
             self.decode(final=True)
             return self.text()
 
+    def reset_recording(current):
+        if current is not None:
+            if current.stream is not None:
+                current.stream.reset()
+            if current.session is not None:
+                current.session.close()
+
     recording = None
     emit("ready")
     for line in sys.stdin:
         command = json.loads(line)
         kind = command["type"]
         if kind == "start":
+            reset_recording(recording)
             recording = Recording()
             emit("listening")
         elif kind == "audio" and recording is not None:
@@ -123,7 +131,10 @@ try:
             if sys.byteorder != "little":
                 block.byteswap()
             if not all(math.isfinite(value) for value in block):
-                raise ValueError("Invalid microphone samples")
+                reset_recording(recording)
+                recording = None
+                emit("error", message="Invalid microphone samples")
+                continue
             recording.feed(block)
         elif kind == "stop" and recording is not None:
             emit("finishing")
@@ -131,15 +142,13 @@ try:
             recording = None
             emit("end", text=text)
         elif kind == "cancel":
-            if recording is not None:
-                if recording.stream is not None:
-                    recording.stream.reset()
-                if recording.session is not None:
-                    recording.session.close()
+            reset_recording(recording)
             recording = None
             emit("cancelled")
         else:
-            raise ValueError("Invalid dictation command")
+            reset_recording(recording)
+            recording = None
+            emit("error", message="Invalid dictation command")
 except Exception as error:
     emit("error", message=str(error))
     sys.exit(1)

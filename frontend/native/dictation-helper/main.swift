@@ -76,15 +76,17 @@ final class Dictation {
 		engine.connect(input, to: sink, format: format)
 
 		task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-			guard let self else { return }
-			if let result {
-				self.hear(result)
-				if result.isFinal { finish(["type": "end", "text": self.text], code: 0) }
-				emit(["type": "text", "text": self.text])
-			} else if error != nil {
-				// Stopping with no speech also ends here; keep whatever was heard.
-				if self.stopping { finish(["type": "end", "text": self.text], code: 0) }
-				fail(error?.localizedDescription ?? "Dictation stopped.")
+			DispatchQueue.main.async {
+				guard let self else { return }
+				if let result {
+					self.hear(result)
+					if result.isFinal { finish(["type": "end", "text": self.text], code: 0) }
+					emit(["type": "text", "text": self.text])
+				} else if error != nil {
+					// Stopping with no speech also ends here; keep whatever was heard.
+					if self.stopping { finish(["type": "end", "text": self.text], code: 0) }
+					fail(error?.localizedDescription ?? "Dictation stopped.")
+				}
 			}
 		}
 
@@ -157,7 +159,7 @@ if getenv("AO_DICTATION_DISCLAIMED") == nil, let executable = Bundle.main.execut
 	if posix_spawn(&disclaimedChild, executable, nil, &attrs, argv, environ) == 0 {
 		signal(SIGTERM) { _ in
 			kill(disclaimedChild, SIGTERM)
-			exit(0)
+			_exit(0)
 		}
 		var status: Int32 = 0
 		waitpid(disclaimedChild, &status, 0)
