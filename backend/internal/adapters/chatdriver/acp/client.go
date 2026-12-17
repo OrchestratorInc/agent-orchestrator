@@ -1093,6 +1093,9 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 	var reopened []ports.ChatEvent
 	switch {
 	case update.AgentMessageChunk != nil:
+		if c.agentNotice != nil && c.agentNotice(contentText(update.AgentMessageChunk.Content)) {
+			break
+		}
 		if c.steerAcknowledgement(turnID, contentText(update.AgentMessageChunk.Content)) {
 			// The agent's note that it took a steer prompt; the "↳ Steered" mark
 			// already says so.
