@@ -27,13 +27,10 @@ func TestSplitTellKeepsTwoSentencesUpTo300Characters(t *testing.T) {
 
 func TestWakeOutcomeConfigDefaultsAndLimits(t *testing.T) {
 	var c ProjectConfig
-	if c.Digest.MaxItemsOrDefault() != 8 || c.Digest.MaxAgeOrDefault() != 4*time.Hour || c.Digest.DoneMaxAgeOrDefault() != time.Hour ||
-		c.Retention.ReportsDaysOrDefault() != 60 {
+	if c.Digest.Enabled || c.Retention.ReportsDaysOrDefault() != 60 {
 		t.Fatalf("defaults = %+v", c)
 	}
 	for _, bad := range []ProjectConfig{
-		{Digest: DigestConfig{MaxAge: "soon"}},
-		{Digest: DigestConfig{DoneMaxAge: "30s"}},
 		{Retention: RetentionConfig{ReportsDays: 10}},
 		{Retention: RetentionConfig{ReportsDays: 120}},
 	} {
@@ -41,7 +38,7 @@ func TestWakeOutcomeConfigDefaultsAndLimits(t *testing.T) {
 			t.Errorf("accepted %+v", bad)
 		}
 	}
-	if err := (ProjectConfig{Digest: DigestConfig{MaxItems: 5, MaxAge: "2h", DoneMaxAge: "30m"}, Retention: RetentionConfig{ReportsDays: 30}}).validateWakeOutcomes(); err != nil {
+	if err := (ProjectConfig{Digest: DigestConfig{Enabled: true}, Retention: RetentionConfig{ReportsDays: 30}}).validateWakeOutcomes(); err != nil {
 		t.Fatal(err)
 	}
 }

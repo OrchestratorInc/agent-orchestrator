@@ -169,10 +169,7 @@ type projectConfig struct {
 
 // digestConfig mirrors domain.DigestConfig.
 type digestConfig struct {
-	Enabled    bool   `json:"enabled,omitempty"`
-	MaxItems   int    `json:"maxItems,omitempty"`
-	MaxAge     string `json:"maxAge,omitempty"`
-	DoneMaxAge string `json:"doneMaxAge,omitempty"`
+	Enabled bool `json:"enabled,omitempty"`
 }
 
 // retentionConfig mirrors domain.RetentionConfig.

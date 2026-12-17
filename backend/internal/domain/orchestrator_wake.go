@@ -11,12 +11,15 @@ import (
 
 // Wake outcome defaults.
 const (
-	DefaultDigestMaxItems   = 8
-	DefaultDigestMaxAge     = 4 * time.Hour
-	DefaultDigestDoneMaxAge = time.Hour
-	DefaultReportsDays      = 60
-	MinReportsDays          = 30
-	MaxReportsDays          = 90
+	// DigestMaxItems is the queue length that sends the digest.
+	DigestMaxItems = 8
+	// DigestMaxAge is how old the oldest item may get before the digest goes out.
+	DigestMaxAge = 4 * time.Hour
+	// DigestDoneMaxAge is how long a ride-along done report waits for a wake before it goes to the digest.
+	DigestDoneMaxAge   = time.Hour
+	DefaultReportsDays = 60
+	MinReportsDays     = 30
+	MaxReportsDays     = 90
 	// TellQuietWindow holds a tell while the user has just sent a message.
 	TellQuietWindow = 60 * time.Second
 	// MaxTellCharacters is the longest tell: one notification-sized line.
@@ -25,36 +28,15 @@ const (
 	MaxWakeMessageCharacters = 4000
 )
 
-// DigestConfig tunes the V2 digest; durations are like "60m" or "4h".
+// DigestConfig turns the V2 digest on or off.
 type DigestConfig struct {
 	// Enabled shows the user a "While you were away" message in the chat; off (the default) keeps nothing for it.
-	Enabled    bool   `json:"enabled,omitempty"`
-	MaxItems   int    `json:"maxItems,omitempty"`
-	MaxAge     string `json:"maxAge,omitempty"`
-	DoneMaxAge string `json:"doneMaxAge,omitempty"`
+	Enabled bool `json:"enabled,omitempty"`
 }
 
 // RetentionConfig is how long delivered V2 reports are kept.
 type RetentionConfig struct {
 	ReportsDays int `json:"reportsDays,omitempty"`
-}
-
-// MaxItemsOrDefault is the queue length that sends the digest.
-func (c DigestConfig) MaxItemsOrDefault() int {
-	if c.MaxItems > 0 {
-		return c.MaxItems
-	}
-	return DefaultDigestMaxItems
-}
-
-// MaxAgeOrDefault is how old the oldest item may get before the digest goes out.
-func (c DigestConfig) MaxAgeOrDefault() time.Duration {
-	return durationOr(c.MaxAge, DefaultDigestMaxAge)
-}
-
-// DoneMaxAgeOrDefault is how long a ride-along done report waits for a wake before it goes to the digest.
-func (c DigestConfig) DoneMaxAgeOrDefault() time.Duration {
-	return durationOr(c.DoneMaxAge, DefaultDigestDoneMaxAge)
 }
 
 // ReportsDaysOrDefault is the retention window, clamped to its allowed range.
@@ -65,26 +47,7 @@ func (c RetentionConfig) ReportsDaysOrDefault() int {
 	return min(max(c.ReportsDays, MinReportsDays), MaxReportsDays)
 }
 
-func durationOr(text string, fallback time.Duration) time.Duration {
-	d, err := time.ParseDuration(strings.TrimSpace(text))
-	if err != nil || d <= 0 {
-		return fallback
-	}
-	return d
-}
-
 func (c ProjectConfig) validateWakeOutcomes() error {
-	for name, text := range map[string]string{"digest.maxAge": c.Digest.MaxAge, "digest.doneMaxAge": c.Digest.DoneMaxAge} {
-		if text == "" {
-			continue
-		}
-		if d, err := time.ParseDuration(text); err != nil || d < time.Minute || d > 7*24*time.Hour {
-			return errors.Errorf("%s: must be a duration from 1m to 168h, such as 60m or 4h, not %q", name, text)
-		}
-	}
-	if c.Digest.MaxItems < 0 || c.Digest.MaxItems > 100 {
-		return errors.Errorf("digest.maxItems: must be from 1 to 100, not %d", c.Digest.MaxItems)
-	}
 	if d := c.Retention.ReportsDays; d != 0 && (d < MinReportsDays || d > MaxReportsDays) {
 		return errors.Errorf("retention.reportsDays: must be from %d to %d, not %d", MinReportsDays, MaxReportsDays, d)
 	}

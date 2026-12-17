@@ -32531,14 +32531,8 @@ components:
       type: object
     DomainDigestConfig:
       properties:
-        doneMaxAge:
-          type: string
         enabled:
           type: boolean
-        maxAge:
-          type: string
-        maxItems:
-          type: integer
       type: object
     DomainRetentionConfig:
       properties:
