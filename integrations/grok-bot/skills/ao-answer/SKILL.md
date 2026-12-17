@@ -36,7 +36,7 @@ Confirm in one line. "Not pending" means somebody already answered it: say so. T
 For the **AO waiting check** routine, and for a routine that watches a session. Show only what isn't in `/workspace/ao-bot/shown.txt`, then add it: `<host>/<session> <requestId>`, or `<host>/<session> reply <at>`. Send nothing when nothing is new. In away mode, show nothing and add nothing.
 
 ## Away mode
-On: save the start and end time, and say you will send one summary. With an end time, make a routine **Away mode ends** for that time that does "Off" and deletes itself. Until then show no cards. If the user writes about something else, do it, add "3 things wait, say I'm back to see them", and stay in away mode.
+On: save the start and end time, and say you will send one summary. With an end time, set the one-time routine **Away mode ends** to that time, with the prompt `Away mode ends. Follow ao-answer "Away mode", Off.` Until then show no cards. If the user writes about something else, do it, add "3 things wait, say I'm back to see them", and stay in away mode.
 
 Off, when the user says they are back or at the end time: find what's waiting, also in `idle` sessions. Send one summary: what waits with all its cards, also the ones in `shown.txt`, then the news in `/workspace/ao-bot/held` (ao-event). Add the cards to `shown.txt`, empty `held` and save away mode off.
 

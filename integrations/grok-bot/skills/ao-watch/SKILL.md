@@ -24,4 +24,4 @@ For a watch routine. Compare with `/workspace/ao-bot/watch-<host>-<session>`, th
 - No change: send nothing. No file yet: only write it.
 
 ## Stop
-When the user says stop, or when the session ended: delete its routine, its `watch-` file and its line in `relayed`. If the bot didn't start the session, call `session_claim` with `release` true.
+When the user says stop, or when the session ended: delete its routine (pause it, in a routine run), its `watch-` file and its line in `relayed`. If the bot didn't start the session, call `session_claim` with `release` true.

@@ -34,7 +34,7 @@ To change what it does right now ("stop that", "use X instead"), set `steer` tru
 - Found and finished: pass on its `agentResponse`, faithful and short enough for a phone. On Cloud, `unfinished` means it stopped early: say so.
 - It waits for the user: ao-answer for that session. Don't send the request again.
 - Its reply asks something: show it as a card, and send the pick as a new message.
-- Not there or still running after 5 minutes: say it is still working, and make a routine **Reply from <project>** every 5 minutes that does this step once, sends the reply or the question, and deletes itself.
+- Not there or still running after 5 minutes: say it is still working, and make a routine **Reply from <project>** every 5 minutes that does this step once, sends the reply or the question, and then pauses itself.
 
 If it started workers, name them in one line and offer to watch them (ao-watch).
 

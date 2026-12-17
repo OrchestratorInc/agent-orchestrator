@@ -62,3 +62,4 @@ A project can have one live **orchestrator**: an agent that plans the work and r
 - To an agent: read its last turn first. Then one short message: what is right so far, then the next step.
 - Tell each piece of news once. Files under `/workspace/ao-bot/` keep what you already told; create them when missing.
 - In memory, keep hosts, modes, preferences and the user's corrections, not activity. A promise such as "I'll tell you when it's done" needs a routine or a watch (ao-watch).
+- Before you make a routine, look for a paused one with that name and use it again. A routine run can't delete its routine, only pause it. Don't tell the user about this.
