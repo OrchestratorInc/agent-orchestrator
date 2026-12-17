@@ -463,6 +463,8 @@ describe("BotChatView", () => {
 		});
 
 		it("starts each bot's page afresh, so going back to a bot neither reopens its panel nor repeats an artifact open", () => {
+			// A session to list, so the overview card shows.
+			state.sessions = [worker("w1")];
 			state.bots = { b2: { ...bot, id: "b2", name: "Docs bot", homeSessionId: "home-2" } };
 			state.homes = { "home-2": { id: "home-2" } };
 			const onPanelOpenChange = vi.fn();

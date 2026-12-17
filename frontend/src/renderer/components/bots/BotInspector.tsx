@@ -121,7 +121,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	};
 
 	// A card with only the bot's name says nothing: it shows once there is something to list.
-	const cardHasRows = bot.repos.length > 0 || botSessions.length > 0 || Boolean(botRoutines?.length) || subagentsAvailable
+	const cardHasRows = botSessions.length > 0 || Boolean(botRoutines?.length)
 		|| Boolean(home && (sessionDeliverables(home).length > 0 || home.artifactFiles?.length));
 	const quickDetailsWanted = enabled && quickDetailsOpen && !setupActive && cardHasRows;
 	const quickDetailsShown = quickDetailsWanted && !panelOpen;
@@ -168,12 +168,11 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 					orchestrator
 					session={home}
 					botSessions={botSessions}
-					botRepos={bot.repos}
 					botRoutines={botRoutines}
 					onRoutinePaused={routines?.setPaused}
 					routinePausing={routines?.pausing}
 					onOpenSession={openSession}
-					subagentsAvailable={subagentsAvailable}
+					subagentsAvailable={false}
 				/>
 			</SessionQuickDetailsFloatingPanel>
 		),
