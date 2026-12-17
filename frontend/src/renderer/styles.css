@@ -4352,26 +4352,6 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	background: color-mix(in oklch, var(--composer-bg) 94%, var(--color-logo-accent));
 }
 
-/* The session header arriving in the new chat page's empty strip. */
-@keyframes chat-header-slide-in {
-	from {
-		opacity: 0;
-		transform: translateY(-10px);
-	}
-	to {
-		opacity: 1;
-		transform: translateY(0);
-	}
-}
-
-.chat-header-slide-in {
-	animation: chat-header-slide-in var(--duration-slow) var(--ease-out) both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.chat-header-slide-in { animation: none; }
-}
-
 @keyframes queue-dock-in {
 	from {
 		opacity: 0;
