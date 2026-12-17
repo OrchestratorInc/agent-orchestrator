@@ -1,6 +1,7 @@
+import { Image } from "expo-image";
 import { isCloudHost } from "../cloud/mapping";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BackHandler, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type ScrollViewInstance, type TextInputInstance, type ViewInstance } from "react-native";
+import { BackHandler, Image as RNImage, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type ScrollViewInstance, type TextInputInstance, type ViewInstance } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { Easing, interpolate, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
@@ -601,7 +602,7 @@ function useImageRatio(uri: string | undefined, fallback: number): number {
 	useEffect(() => {
 		if (!uri) return;
 		let live = true;
-		Image.getSize(uri, (width, height) => { if (live && width > 0 && height > 0) setRatio(width / height); }, () => undefined);
+		RNImage.getSize(uri, (width, height) => { if (live && width > 0 && height > 0) setRatio(width / height); }, () => undefined);
 		return () => { live = false; };
 	}, [uri]);
 	return ratio;
@@ -633,7 +634,7 @@ function FileThumb({ file, styles, t }: { file: PickedSpawnAttachment; styles: S
 	const ratio = useImageRatio(image ? file.previewUri : undefined, 0.5);
 	if (image) {
 		const width = Math.round(Math.min(Math.max(THUMB * ratio, THUMB * 0.4), THUMB * 2));
-		return <Image source={{ uri: file.previewUri }} resizeMode="cover" style={[styles.thumb, { width, height: THUMB }]} accessibilityLabel={file.name} />;
+		return <Image source={{ uri: file.previewUri }} contentFit="cover" cachePolicy="memory" recyclingKey={file.previewUri} style={[styles.thumb, { width, height: THUMB }]} accessibilityLabel={file.name} />;
 	}
 	return (
 		<View style={[styles.thumb, styles.fileThumb, { width: THUMB, height: THUMB }]} accessibilityLabel={file.name}>
