@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppSymbol } from "../AppSymbol";
 import { pickNormalLens } from "../cameraLens";
 import { haptics } from "../haptics";
-import { iconSize, onCamera, onImage, press, radius, space, stateOpacity, touchTarget } from "../tokens";
+import { iconSize, onCamera, press, radius, space, stateOpacity, touchTarget } from "../tokens";
 import { useReducedMotion } from "../useReducedMotion";
 import { cameraMenuIcons } from "./cameraMenuIcons";
 import { cameraPanelFrame, PANEL_INSET, pinchedZoom } from "./cameraPanelLayout";
@@ -162,7 +162,7 @@ export function CameraPanel({ request }: { request: CameraPanelRequest }) {
 				</GestureDetector>
 				<View style={styles.controls} pointerEvents="box-none">
 					<Pressable accessibilityRole="button" accessibilityLabel="Close camera" onPress={close} hitSlop={space.xs} style={({ pressed }) => [styles.disc, pressed && styles.pressed]} testID="camera-panel-close">
-						<AppSymbol name="back" size={iconSize.lg} color={onImage.mark} />
+						<AppSymbol name="back" size={iconSize.lg} color={onCamera.controlMark} />
 					</Pressable>
 					<Pressable
 						accessibilityRole="button"
@@ -175,10 +175,10 @@ export function CameraPanel({ request }: { request: CameraPanelRequest }) {
 					>
 						{({ pressed }) => <View style={[styles.shutter, (pressed || busy) && styles.shutterPressed]} />}
 					</Pressable>
-					<MenuView title="Camera" colorScheme="dark" actions={actions} onPressAction={choose} testID="camera-panel-options">
+					<MenuView colorScheme="dark" actions={actions} onPressAction={choose} testID="camera-panel-options">
 						{/* The menu answers the tap on its label, so the trigger stays a plain view. */}
 						<View accessible accessibilityRole="button" accessibilityLabel="Camera options" style={styles.disc}>
-							<AppSymbol name="moreHorizontal" size={iconSize.lg} color={onImage.mark} />
+							<AppSymbol name="moreHorizontal" size={iconSize.lg} color={onCamera.controlMark} />
 						</View>
 					</MenuView>
 				</View>
@@ -210,7 +210,7 @@ const styles = StyleSheet.create({
 		borderRadius: radius.pill,
 		alignItems: "center",
 		justifyContent: "center",
-		backgroundColor: onImage.disc,
+		backgroundColor: onCamera.control,
 	},
 	pressed: { opacity: stateOpacity.pressed },
 	shutterRing: {
