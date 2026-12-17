@@ -1,5 +1,5 @@
-import { CODE_SPAN, inlineRuns, splitFences } from "./chat/automationMessages";
-import { githubSegments, type GitHubSegment, type KeepImage } from "./chat/githubHtml";
+import { inlineRuns, splitFences } from "./chat/automationMessages";
+import { CODE_SPAN, githubSegments, type GitHubSegment, type KeepImage } from "./chat/githubHtml";
 import { tableCells, tableDivider } from "./chat/markdownBlocks";
 
 /**
@@ -152,6 +152,12 @@ function tableParts(head: string[], headers: string[], rows: string[], text: str
 	if (captioned) {
 		const under = cells[0]?.every((cell) => !cell.images.length) ? cells.shift() : undefined;
 		if (under) rows = rows.slice(1);
+		// A column with no picture keeps its words, above the pictures as a row's are.
+		top.forEach((cell, column) => {
+			if (cell.images.length) return;
+			const [name, value] = [cell.rest, under?.[column]?.rest ?? ""].map((rest) => isBlank(rest) ? "" : rest);
+			if (name || value) text.push("", name && value ? `**${words(name)}:** ${value}` : name || value);
+		});
 		draw(top.flatMap((cell, column) => cell.images.map((image) => ({ ...image, caption: join(words(cell.rest), words(under?.[column]?.rest ?? "")) }))));
 	}
 	const pictured = headers.map((_header, column) => cells.some((row) => row[column]?.images.length));

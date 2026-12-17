@@ -241,7 +241,17 @@ function ReviewDetailContent() {
 	useEffect(() => {
 		if (queueSettled && mergeKey) forgetPRMerge(mergeKey);
 	}, [mergeKey, queueSettled]);
-	const awaitingRead = awaitingMerge || awaitingQueue;
+	// Taken out of the queue here: shown out of it, and read again, until whoever reads the PR agrees.
+	const [leftQueue, setLeftQueue] = useState<string>();
+	const stillListed = Boolean(observedPR?.mergeQueue);
+	const awaitingDequeue = leftQueue !== undefined && observedPR?.url === leftQueue && stillListed;
+	useEffect(() => {
+		if (!leftQueue) return;
+		if (observedPR?.url === leftQueue && !stillListed) { setLeftQueue(undefined); return; }
+		const timer = setTimeout(() => setLeftQueue(undefined), 60_000);
+		return () => clearTimeout(timer);
+	}, [leftQueue, observedPR?.url, stillListed]);
+	const awaitingRead = awaitingMerge || awaitingQueue || awaitingDequeue;
 	useEffect(() => {
 		if (!awaitingRead) return;
 		void load(true);
@@ -363,6 +373,7 @@ function ReviewDetailContent() {
 	const controls = isCloudHost(currentHostId) ? { open: daemonControls.open === "chat" ? "chat" as const : undefined, restore: false, stop: false } : daemonControls;
 	const pr = observedPR && awaitingMerge ? { ...observedPR, state: "merged" as const }
 		: observedPR && awaitingQueue ? { ...observedPR, mergeQueue: QUEUE_JOINED }
+		: observedPR && awaitingDequeue ? { ...observedPR, mergeQueue: undefined }
 		: observedPR && shownState?.url === observedPR.url ? { ...observedPR, state: shownState.state }
 		: observedPR;
 	const merge = pr ? mergeReadiness(pr, now) : undefined;
@@ -388,6 +399,7 @@ function ReviewDetailContent() {
 			return false;
 		}
 		haptics.success();
+		setLeftQueue(undefined);
 		// Joined the queue: read it again so the bar shows its place rather than a merge.
 		if (queued) await load(true);
 		// The board, and the PR list and worker rows drawn from it, show the merge now.
@@ -441,6 +453,7 @@ function ReviewDetailContent() {
 			await dequeue({ number: pr.number, url: pr.url });
 			// Out of the queue: the join made here no longer stands for it.
 			if (mergeKey) forgetPRMerge(mergeKey);
+			setLeftQueue(pr.url);
 			await load(true);
 		} catch (value) {
 			setError(userFacingError(value, `Could not remove PR #${pr.number} from the merge queue.`));

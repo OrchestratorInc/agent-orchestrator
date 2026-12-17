@@ -924,6 +924,31 @@ describe("the PR page", () => {
 			expect(byType("SwipeToMerge")).toHaveLength(1);
 		});
 
+		it("shows the PR out of the queue and reads again until it is, even when the first read fails", async () => {
+			vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+			try {
+				fixtures.getSessionPR.mockResolvedValue([daemonPR({ mergeQueueRequired: true, mergeQueue: { state: "queued", position: 2 } })]);
+				await render();
+				expect(pill("Remove from queue")).toHaveLength(1);
+				fixtures.getSessionPR.mockRejectedValue(new Error("forge down"));
+				await act(async () => { pill("Remove from queue")[0].props.onPress(); });
+				await act(async () => { await Promise.resolve(); });
+				expect(pill("Remove from queue")).toHaveLength(0);
+				expect(byType("SwipeToMerge")).toHaveLength(1);
+				const reads = fixtures.getSessionPR.mock.calls.length;
+				fixtures.getSessionPR.mockResolvedValue([daemonPR({ mergeQueueRequired: true })]);
+				await act(async () => { vi.advanceTimersByTime(2_000); await Promise.resolve(); });
+				await act(async () => { await Promise.resolve(); });
+				const settled = fixtures.getSessionPR.mock.calls.length;
+				expect(settled).toBeGreaterThan(reads);
+				await act(async () => { vi.advanceTimersByTime(6_000); await Promise.resolve(); });
+				expect(fixtures.getSessionPR.mock.calls.length).toBe(settled);
+				expect(byType("SwipeToMerge")).toHaveLength(1);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
 		it("keeps the swipe and says why when the head moved", async () => {
 			fixtures.mergeSessionPR.mockRejectedValue(Object.assign(new Error("head commit changed"), { status: 409 }));
 			fixtures.getSessionPR.mockResolvedValue([daemonPR()]);

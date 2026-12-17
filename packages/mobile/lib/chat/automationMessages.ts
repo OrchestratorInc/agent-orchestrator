@@ -672,30 +672,48 @@ export function reportBlocks(text: string): ReportBlock[] {
 	return blocks;
 }
 
-export const CODE_SPAN = /`[^`\n]*`/g;
+// A run of backticks closed by the same run, or one pair. `ChatMarkdown` draws both as code; a longer
+// span holding backticks of its own it does not, so that one is made safe like any text.
+const CODE_SPAN = /(?<!`)(`+)[^`\n]+\1(?!`)|`[^`\n]*`/g;
 // Innermost first: `[![a](x)](y)` loses its image before its link is read.
 const IMAGE = /!\[([^\[\]\n]*)\]\(([^()\s]*)\)/g;
-// Links, autolinks, and the bare web URLs ChatMarkdown would otherwise link.
-const LINK = /\[([^\]\n]+)\]\(([^)\s]+)\)|<((?:https?|ao):\/\/[^\s>]+)>|(https?:\/\/[^\s<]+)/g;
+/** Images nested deeper than this keep their brackets, so each one's pass over the text stays bounded. */
+const MAX_IMAGE_DEPTH = 64;
+// Links, autolinks, and the bare web URLs ChatMarkdown would otherwise link. One pass:
+// a label stops at the next `[`, and a target with no `)` is taken whole, not retried from every `[` in it.
+const URLS = String.raw`<((?:https?|ao):\/\/[^\s<>]+)>|(https?:\/\/[^\s<]+)`;
+const LINK = new RegExp(String.raw`\[([^[\]\n]+)\]\(([^)\s]+)(\)?)|${URLS}`, "g");
+const URL_ONLY = new RegExp(URLS, "g");
+const URL_END = new Set(".,;:!?'\")]");
+
+/** A web address outside a link: left to be linked where `safeLink` allows, else drawn as code. */
+function safeUrl(match: string, auto: string | undefined, bare: string | undefined): string {
+	const url = auto ?? bare!;
+	let end = url.length;
+	while (end > 0 && URL_END.has(url[end - 1]!)) end--;
+	if (safeLink(url.slice(0, end))) return match;
+	return url.includes("`") ? `\`\` ${url} \`\`` : `\`${url}\``;
+}
 
 /** One stretch of Markdown outside code fences, made safe. */
 function safeInline(text: string): string {
 	// Code spans are set aside, not split on, so a link whose label holds code stays one link.
 	const spans: string[] = [];
 	let out = text.replace(/\u0000/g, "").replace(CODE_SPAN, (span) => `\u0000${spans.push(span) - 1}\u0000`);
-	for (let previous = ""; previous !== out;) {
+	for (let depth = 0, previous = ""; previous !== out && depth < MAX_IMAGE_DEPTH; depth++) {
 		previous = out;
 		out = out.replace(IMAGE, (_image, alt: string) => alt);
 	}
-	out = out.replace(LINK, (match, label: string | undefined, href: string | undefined, auto: string | undefined, bare: string | undefined) => {
+	// Any left (an unmatched parenthesis in its address, say) ChatMarkdown could still load: escaped, it reads as text.
+	out = out.replace(/(?<!\\)!(?=\[)/g, "\\!");
+	out = out.replace(LINK, (match, label: string | undefined, href: string | undefined, closed: string | undefined, auto: string | undefined, bare: string | undefined) => {
 		if (label !== undefined && href !== undefined) {
+			if (!closed) return `[${label}](${href.replace(URL_ONLY, safeUrl)}`;
 			const target = safeLink(href);
 			if (!target) return label;
 			return target.kind === "web" && label !== href ? `${match} (${target.host})` : match;
 		}
-		const url = auto ?? bare!;
-		if (safeLink(url.replace(/[.,;:!?'")\]]+$/, ""))) return match;
-		return url.includes("`") ? `\`\` ${url} \`\`` : `\`${url}\``;
+		return safeUrl(match, auto, bare);
 	});
 	return out.replace(/\u0000(\d+)\u0000/g, (_token, index: string) => spans[Number(index)]!);
 }
@@ -715,5 +733,5 @@ export function safeMarkdown(text: string): string {
 /** Markdown around its code fences: the odd parts are fences, drawn as written. */
 export function splitFences(text: string): string[] {
 	// A fence runs to its closing fence, or to the end of the text when it has none.
-	return text.split(/(^ {0,3}(?:`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n {0,3}(?:`{3,}|~{3,})[ \t]*(?=\n|(?![\s\S]))|(?![\s\S])))/m);
+	return text.split(/(^ {0,3}(?:`{3,}(?!`)|~{3,}(?!~))[^\n]*\n[\s\S]*?(?:\n {0,3}(?:`{3,}|~{3,})[ \t]*(?=\n|(?![\s\S]))|(?![\s\S])))/m);
 }

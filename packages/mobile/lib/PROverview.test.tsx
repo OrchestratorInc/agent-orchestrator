@@ -118,6 +118,28 @@ it("shows GitHub's screenshots in place under their columns, and swipes only thr
 	expect(gallery().index).toBeUndefined();
 });
 
+it("keeps the open viewer on its image when an earlier one loads", () => {
+	draw(`![One](${RAW}/1.png)\n\n![Two](${RAW}/2.png)`);
+	load(`${RAW}/2.png`);
+	press("Open Two");
+	load(`${RAW}/1.png`);
+	// The viewer keeps its place by number, so its list must not change under it.
+	expect(gallery()).toMatchObject({ index: 0, images: [{ uri: `${RAW}/2.png` }] });
+	expect(gallery().images).toHaveLength(1);
+	act(() => gallery().onClose());
+	press("Open Two");
+	expect(gallery().images).toHaveLength(2);
+	expect(gallery().index).toBe(1);
+});
+
+it("sizes the same screenshot alike wherever it is drawn", () => {
+	draw(`![One](${RAW}/twice.png)\n\nAgain:\n\n![Two](${RAW}/twice.png)`);
+	act(() => { for (const node of all("ExpoImage")) node.props.onLoad({ source: { width: 600, height: 1200 } }); });
+	const boxes = ["Open One", "Open Two"].map((label) => { const { width, height } = Object.assign({}, ...button(label).props.style({ pressed: false }).filter(Boolean)); return { width, height }; });
+	expect(boxes[0]).toEqual({ width: 240, height: 480 });
+	expect(boxes[1]).toEqual(boxes[0]);
+});
+
 it("turns a screenshot that can't load into a link to the PR", () => {
 	draw("![Settings page](https://github.com/user-attachments/assets/0a1b)");
 	act(() => all("ExpoImage")[0].props.onError());

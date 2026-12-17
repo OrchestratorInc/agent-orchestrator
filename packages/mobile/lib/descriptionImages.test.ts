@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { safeMarkdown } from "./chat/automationMessages";
+import { parseBlocks } from "./chat/markdownBlocks";
 import { descriptionImages, descriptionParts, descriptionSegments, imageAddress, type DescriptionPart } from "./descriptionImages";
 
 const RAW = "https://raw.githubusercontent.com/acme/shots/abc";
@@ -72,6 +74,11 @@ describe("descriptionParts", () => {
 		expect(brief(`| ![](${RAW}/l.png) | ![](${RAW}/d.png) |\n|---|---|\n| Light | Dark |`)).toEqual([["Light||l.png", "Dark||d.png"]]);
 	});
 
+	it("keeps the words of a header column with no picture", () => {
+		expect(brief(`| ![](${RAW}/l.png) | Plain |\n|---|---|\n| Light | Dark |`)).toEqual(["**Plain:** Dark", ["Light||l.png"]]);
+		expect(brief(`| ![](${RAW}/l.png) | Plain |\n|---|---|`)).toEqual(["Plain", ["||l.png"]]);
+	});
+
 	it("splits more than three on a line into pairs", () => {
 		expect(brief([1, 2, 3, 4].map((n) => `![](${RAW}/${n}.png)`).join(" "))).toEqual([["||1.png", "||2.png"], ["||3.png", "||4.png"]]);
 	});
@@ -85,6 +92,16 @@ describe("descriptionParts", () => {
 		const fence = `\`\`\`md\n![x](${RAW}/a.png)\n\`\`\``;
 		expect(brief(`Use \`![x](${RAW}/a.png)\`.\n\n${fence}\n\n<pre>&lt;img src="${RAW}/b.png"&gt;</pre>`).flat().every((part) => typeof part === "string")).toBe(true);
 		expect(descriptionImages(descriptionSegments(`Use \`![x](${RAW}/a.png)\`.\n\n${fence}`))).toEqual([]);
+	});
+
+	it("never reads a longer run of backticks as an image either", () => {
+		for (const code of [`\`\`![x](${RAW}/a.png)\`\``, `\`\` a \` ![x](${RAW}/a.png) \`\``]) expect(brief(`Use ${code}.`)).toEqual([`Use ${code}.`]);
+		expect(safeMarkdown(`Use \`\`![x](${RAW}/a.png)\`\`.`)).toBe(`Use \`\`![x](${RAW}/a.png)\`\`.`);
+	});
+
+	it("sizes an icon in pixels, not percent", () => {
+		expect(brief(`<img src="${RAW}/shot.png" width="20%" alt="Shot">`)).toEqual([["|Shot|shot.png"]]);
+		expect(brief(`<img src="${RAW}/i.png" width="20px" alt="Minor">`)).toEqual(["Minor"]);
 	});
 
 	it("keeps icons, badges and addresses it can't load as their words", () => {
@@ -107,11 +124,26 @@ it("lists every image once in reading order, those in a folded section too", () 
 	expect(descriptionImages(descriptionSegments(body)).map((image) => image.url.split("/").pop())).toEqual(["1.png", "2.png", "3.png"]);
 });
 
+it("leaves no image in the text for the chat renderer to load", () => {
+	expect(parts("![](https://gitlab.com/o/r/a(b).png)")).toMatchObject([{ kind: "images", images: [{ host: "gitlab.com", trusted: false }] }]);
+	const pieces = ["![", "!", "\\", "[", "]", "](", "(", ")", "x", " ", "\n", "`", "``", "> ", "- ", "| ", "<", ">", "https://gitlab.com/o/r/a", "https://github.com/o/r/a.png", "![](https://gitlab.com/o/r/a(b.png)", "![x](https://github.com/o/r/b.png)"];
+	let seed = 7;
+	const next = () => (seed = (seed * 48271) % 2147483647);
+	for (let run = 0; run < 20_000; run++) {
+		const body = Array.from({ length: 1 + (next() % 9) }, () => pieces[next() % pieces.length]).join("");
+		for (const part of parts(body)) {
+			if (part.kind === "text") expect(parseBlocks(safeMarkdown(part.text)).filter((block) => block.kind === "image"), JSON.stringify(body)).toEqual([]);
+		}
+	}
+});
+
 it("reads a hostile body in one pass", () => {
-	for (const unit of ["![", "![a](", "![a](x ", "* ", "| ![](x) ", "|<br>", '<img src="https://a.b/c">']) {
+	for (const unit of ["[", "[x](", "[x](https://", "<https://", "`", ")", "![", "![a](", "![a](x ", "* ", "| ![](x) ", "|<br>", '<img src="https://a.b/c">']) {
 		const body = `| a |\n| - |\n| ${unit.repeat(64_000 / unit.length)} ![](${RAW}/a.png) x |\n${unit.repeat(64_000 / unit.length)}`;
 		const started = performance.now();
-		descriptionImages(descriptionSegments(body));
+		const segments = descriptionSegments(body);
+		descriptionImages(segments);
+		for (const segment of segments) if (segment.kind === "markdown") for (const part of descriptionParts(segment.text)) if (part.kind === "text") safeMarkdown(part.text);
 		expect(performance.now() - started, unit).toBeLessThan(1_000);
 	}
 });

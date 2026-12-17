@@ -1,5 +1,5 @@
 import { Image } from "expo-image";
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { AppSymbol } from "./AppSymbol";
 import { GitHubSegments, WorkerSessionsProvider } from "./chat/AutomationMessage";
@@ -8,7 +8,7 @@ import { safeMarkdown } from "./chat/automationMessages";
 import type { GitHubSegment } from "./chat/githubHtml";
 import { photoBox, rememberedMediaSize, rememberMediaSize } from "./chat/mediaModel";
 import { haptics } from "./haptics";
-import { ImageGallery } from "./ImageViewer";
+import { ImageGallery, type GalleryImage } from "./ImageViewer";
 import { openGitHub } from "./openGitHub";
 import { descriptionImages, descriptionParts, descriptionSegments, type DescriptionImage } from "./descriptionImages";
 import { usePressFeedback } from "./pressFeedback";
@@ -49,16 +49,22 @@ export function PRDescription({ segments, prUrl }: { segments: GitHubSegment[]; 
 	const images = useMemo(() => descriptionImages(segments), [segments]);
 	const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set());
 	const [ready, setReady] = useState<ReadonlySet<string>>(() => new Set());
-	const [viewing, setViewing] = useState<string>();
+	// The images as they were when it opened: one drawn since must not move the reader off theirs.
+	const [viewing, setViewing] = useState<{ pages: GalleryImage[]; index: number }>();
 	const show = useCallback((url: string) => setShown((current) => new Set(current).add(url)), []);
 	const loaded = useCallback((url: string) => setReady((current) => current.has(url) ? current : new Set(current).add(url)), []);
-	const gallery = useMemo<Gallery>(() => ({ prUrl, shown, show, loaded, open: setViewing }), [prUrl, shown, show, loaded]);
 	const pages = useMemo(() => images.filter((image) => ready.has(image.url)).map((image) => ({ uri: image.url, name: describe(image), title: image.caption || image.alt })), [images, ready]);
-	const index = viewing === undefined ? -1 : pages.findIndex((page) => page.uri === viewing);
+	const latestPages = useRef(pages);
+	latestPages.current = pages;
+	const open = useCallback((url: string) => {
+		const index = latestPages.current.findIndex((page) => page.uri === url);
+		if (index >= 0) setViewing({ pages: latestPages.current, index });
+	}, []);
+	const gallery = useMemo<Gallery>(() => ({ prUrl, shown, show, loaded, open }), [prUrl, shown, show, loaded, open]);
 	return (
 		<GalleryContext.Provider value={gallery}>
 			<WorkerSessionsProvider><GitHubSegments segments={segments} draw={drawRun} /></WorkerSessionsProvider>
-			<ImageGallery images={pages} index={index < 0 ? undefined : index} onClose={() => setViewing(undefined)} />
+			<ImageGallery images={viewing?.pages ?? []} index={viewing?.index} onClose={() => setViewing(undefined)} />
 		</GalleryContext.Provider>
 	);
 }
@@ -130,7 +136,9 @@ function DescriptionPicture({ image, width, stacked }: { image: DescriptionImage
 				recyclingKey={url}
 				onError={() => setFailed(true)}
 				onLoad={(event) => {
-					if (rememberMediaSize(url, event.source)) setSize(rememberedMediaSize(url));
+					// Known already when the same image is drawn twice, so read it either way.
+					rememberMediaSize(url, event.source);
+					setSize(rememberedMediaSize(url));
 					gallery.loaded(url);
 				}}
 				style={StyleSheet.absoluteFill}

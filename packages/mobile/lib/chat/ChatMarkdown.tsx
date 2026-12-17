@@ -369,7 +369,7 @@ const TABLE_COLUMN_MIN = 72;
 const TABLE_COLUMN_MAX = 220;
 
 function tableColumnWidth(cells: string[]): number {
-	const chars = Math.max(0, ...cells.map((cell) => cell.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*`~]/g, "").length));
+	const chars = Math.max(0, ...cells.map((cell) => cell.replace(/\[([^[\]]+)\]\([^()]+\)/g, "$1").replace(/[*`~]/g, "").length));
 	return Math.min(TABLE_COLUMN_MAX, Math.max(TABLE_COLUMN_MIN, Math.ceil(chars * TABLE_CHAR_WIDTH) + space.sm * 2));
 }
 
@@ -490,7 +490,7 @@ function inline(text: string, styles: ReturnType<typeof makeStyles>, linksPressa
 	// its own. Every branch gives each `*` exactly one way to match: alternatives
 	// that could both take the same `*` backtrack exponentially on an unclosed `**`.
 	// Italics neither open before nor close after a space, as in CommonMark: `2 * 3 * 4` stays arithmetic.
-	const pattern = /\\(?<escaped>[!-/:-@[-`{-~])|\[(?<label>[^\]]+)\]\((?<href>(?:[^\s()]|\([^\s()]*\))+)\)|<(?<angle>(?:https?|ao):\/\/[^\s>]+)>|`(?<code>[^`]+)`|\*\*\*(?<strongEm>[^*\n]+)\*\*\*|\*\*(?<strongLead>[^*]*)\*(?<strongTail>[^*]+)\*\*\*|\*\*(?<strong>(?:[^*]|\*(?!\*))+)\*\*|__(?<underStrong>(?:[^_]|_(?!_))+)__|~~(?<strike>[^~]+)~~|\*(?<em>[^*\s](?:[^*\n]*[^*\s])?)\*|_(?<underEm>[^_\n]+)_|(?<bare>https?:\/\/[^\s<]+)|(?<session>ao:\/\/sessions\/[^\s<>()]*[^\s<>().,;:!?'"])/g;
+	const pattern = /\\(?<escaped>[!-/:-@[-`{-~])|\[(?<label>[^[\]]+)\]\((?<href>(?:[^\s()]|\([^\s()]*\))+)\)|<(?<angle>(?:https?|ao):\/\/[^\s>]+)>|`(?<code>[^`]+)`|\*\*\*(?<strongEm>[^*\n]+)\*\*\*|\*\*(?<strongLead>[^*]*)\*(?<strongTail>[^*]+)\*\*\*|\*\*(?<strong>(?:[^*]|\*(?!\*))+)\*\*|__(?<underStrong>(?:[^_]|_(?!_))+)__|~~(?<strike>[^~]+)~~|\*(?<em>[^*\s](?:[^*\n]*[^*\s])?)\*|_(?<underEm>[^_\n]+)_|(?<bare>https?:\/\/[^\s<]+)|(?<session>ao:\/\/sessions\/[^\s<>()]*[^\s<>().,;:!?'"])/g;
 	const nodes: ReactNode[] = [];
 	let at = 0;
 	let match: RegExpExecArray | null;
