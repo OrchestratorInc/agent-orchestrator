@@ -1468,7 +1468,7 @@ func (o *Observer) trackedPRRepos(ctx context.Context, sess domain.SessionRecord
 		return nil, err
 	}
 	var repos []ports.SCMRepo
-	for _, pr := range trackedPRsForSession(sess, prs) {
+	for _, pr := range o.sessionTrackedPRs(sess, prs) {
 		if pr.Provider == "" || pr.Host == "" || pr.Repo == "" {
 			continue
 		}

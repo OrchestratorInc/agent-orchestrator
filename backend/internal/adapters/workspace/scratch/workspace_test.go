@@ -406,6 +406,13 @@ func TestWorkspaceRestoresSessionsUnderARetiredRoot(t *testing.T) {
 	if err := ws.Destroy(context.Background(), ports.WorkspaceInfo{Path: folder, SessionID: "s-1"}); !errors.Is(err, ports.ErrWorkspaceDirty) {
 		t.Fatalf("Destroy with worktrees err = %v, want ErrWorkspaceDirty", err)
 	}
+	missing := filepath.Join(bots, "bot-1", "s-missing")
+	if _, err := ws.Restore(context.Background(), ports.WorkspaceConfig{Path: missing, SessionID: "s-missing"}); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Restore missing retired folder err = %v, want ErrNotExist", err)
+	}
+	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Restore created missing retired folder %q (stat err = %v)", missing, err)
+	}
 	for _, refused := range []string{bots, t.TempDir()} {
 		if _, err := ws.Restore(context.Background(), ports.WorkspaceConfig{Path: refused, SessionID: "s-1"}); !errors.Is(err, ports.ErrWorkspaceUnsafePath) {
 			t.Fatalf("Restore %q err = %v, want ErrWorkspaceUnsafePath", refused, err)
