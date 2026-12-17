@@ -59,7 +59,7 @@ func newAgentDefaultSetCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "set <agent>",
 		Short: "Set the model (and effort) an agent's new sessions start with",
-		Args:  cobra.ExactArgs(1),
+		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			body := map[string]string{}
 			if cmd.Flags().Changed("model") {
@@ -69,7 +69,7 @@ func newAgentDefaultSetCommand(ctx *commandContext) *cobra.Command {
 				body["defaultEffort"] = effort
 			}
 			if len(body) == 0 {
-				return fmt.Errorf("pass --model, --effort, or both")
+				return usageError{fmt.Errorf("pass --model, --effort, or both")}
 			}
 			return patchAgentDefault(cmd, ctx, args[0], body, asJSON)
 		},
@@ -85,7 +85,7 @@ func newAgentDefaultClearCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "clear <agent>",
 		Short: "Clear an agent's default model and effort",
-		Args:  cobra.ExactArgs(1),
+		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return patchAgentDefault(cmd, ctx, args[0], map[string]string{"defaultModel": "", "defaultEffort": ""}, asJSON)
 		},
@@ -115,7 +115,7 @@ when it names none. Without a standalone agent, the app keeps the last agent use
 			if clearDefault {
 				value = standaloneDefaultDTO{}
 			} else if value.Agent == "" {
-				return fmt.Errorf("pass --agent, or --clear to remove the standalone default")
+				return usageError{fmt.Errorf("pass --agent, or --clear to remove the standalone default")}
 			}
 			var settings agentDefaultsDTO
 			if err := ctx.putJSON(cmd.Context(), "settings/standalone-default", value, &settings); err != nil {

@@ -163,6 +163,7 @@ var catalog = []Action{
 
 	machine("settings.get", LevelRead, http.MethodGet, "/api/v1/settings"),
 	everyProject("settings.harness-default", LevelManage, http.MethodPatch, "/api/v1/settings/harness-defaults/{agent}"),
+	everyProject("settings.standalone-default", LevelManage, http.MethodPut, "/api/v1/settings/standalone-default"),
 	everyProject("settings.session-interface", LevelManage, http.MethodPatch, "/api/v1/settings/session-interface"),
 	everyProject("settings.chat-hibernation", LevelManage, http.MethodPatch, "/api/v1/settings/chat-hibernation"),
 	everyProject("settings.session-retention", LevelManage, http.MethodPatch, "/api/v1/settings/session-retention"),

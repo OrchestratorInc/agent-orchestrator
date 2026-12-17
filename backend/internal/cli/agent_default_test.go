@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -48,8 +49,15 @@ func TestAgentDefaultShowSetAndStandalone(t *testing.T) {
 	if _, errOut, err := executeCLI(t, deps, "agent", "default", "standalone", "--agent", "codex", "--model", "gpt-5"); err != nil {
 		t.Fatalf("standalone: %v %s", err, errOut)
 	}
-	if _, _, err := executeCLI(t, deps, "agent", "default", "standalone"); err == nil {
-		t.Fatal("standalone without --agent or --clear should fail")
+	for _, args := range [][]string{
+		{"agent", "default", "standalone"},
+		{"agent", "default", "set", "codex"},
+		{"agent", "default", "clear"},
+	} {
+		var usage usageError
+		if _, _, err := executeCLI(t, deps, args...); !errors.As(err, &usage) {
+			t.Fatalf("%v: error = %v, want a usage error (exit 2)", args, err)
+		}
 	}
 	wantRequests := []string{
 		"GET /api/v1/settings",
@@ -65,5 +73,13 @@ func TestAgentDefaultShowSetAndStandalone(t *testing.T) {
 	}
 	if !reflect.DeepEqual(bodies, wantBodies) {
 		t.Fatalf("bodies = %#v", bodies)
+	}
+}
+
+func TestAgentDefaultTakesHost(t *testing.T) {
+	root := NewRootCommand(Deps{})
+	cmd, _, err := root.Find([]string{"agent", "default", "set"})
+	if err != nil || cmd.Flag("host") == nil {
+		t.Fatalf("ao agent default set has no --host flag: %v", err)
 	}
 }
