@@ -40,9 +40,9 @@ type ComputerUse interface {
 
 // ComputerUseController owns the /computer-use routes behind Settings and the
 // computer-use tools, and the /remote-computer-use routes agents on the user's
-// other computers call. /computer-use is loopback-only; /remote-computer-use is
-// also served, authenticated, on the remote-host listener, and refuses every
-// call until the user lets other computers use this one.
+// other computers call. Only authenticated session timeline and screenshot
+// reads can cross the LAN under /computer-use. The /remote-computer-use
+// routes require authentication and refuse calls until the user allows them.
 type ComputerUseController struct {
 	Svc ComputerUse
 	// DeviceName names a paired device by ID. A call that a device token

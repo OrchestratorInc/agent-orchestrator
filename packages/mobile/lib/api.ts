@@ -838,6 +838,30 @@ export function previewFilePath(sessionId: string, path: string): string {
 	return `${API}/sessions/${encodeURIComponent(sessionId)}/preview/files/${path.split("/").map(encodeURIComponent).join("/")}`;
 }
 
+export type ComputerUseEntry = {
+	id: string;
+	at: string;
+	tool: string;
+	arguments?: Record<string, unknown>;
+	ok: boolean;
+	error?: string;
+	ranOn?: string;
+	screenshots: string[];
+};
+
+/** Oldest first, with pruned screenshots already removed by the daemon. */
+export async function getComputerUseTimeline(cfg: ServerConfig, id: string, signal: AbortSignal): Promise<ComputerUseEntry[]> {
+	const res = await req(cfg, `${API}/computer-use/sessions/${encodeURIComponent(id)}/timeline`, { signal });
+	return (await res.json()).entries ?? [];
+}
+
+export function computerUseScreenshot(cfg: ServerConfig, id: string, name: string) {
+	return {
+		uri: `${httpBase(cfg)}${API}/computer-use/sessions/${encodeURIComponent(id)}/screenshots/${encodeURIComponent(name)}`,
+		headers: authHeaders(cfg),
+	};
+}
+
 export type SessionDeviceLease = {
 	sessionId: string;
 	provider: string;

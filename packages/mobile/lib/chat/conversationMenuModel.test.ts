@@ -22,10 +22,9 @@ describe("conversationMenuGroups", () => {
 		expect(account({ canMove: false })).toMatchObject({ disabled: true });
 	});
 
-	// Only these seven, each in its group, on both platforms.
-	it("offers Terminal, Preview, Artifacts, Pin, PR Review, Compact and Archive in four groups", () => {
+	it("offers Terminal, Preview, Computer use, Artifacts, Pin, PR Review, Compact and Archive in four groups", () => {
 		expect(layout({ ...base, artifactCount: 2, hasPullRequest: true })).toEqual([
-			["Open", ["Shell", "Preview", "Artifacts"]],
+			["Open", ["Shell", "Preview", "Computer use", "Artifacts"]],
 			["Worker", ["Pin", "PR Review"]],
 			["Context", ["Compact"]],
 			["Session", ["Archive"]],
@@ -42,7 +41,7 @@ describe("conversationMenuGroups", () => {
 	// On an empty session both led to an empty page.
 	it("offers Artifacts and PR Review only once there is something to open", () => {
 		expect(layout(base)).toEqual([
-			["Open", ["Shell", "Preview"]],
+			["Open", ["Shell", "Preview", "Computer use"]],
 			["Worker", ["Pin"]],
 			["Context", ["Compact"]],
 			["Session", ["Archive"]],
@@ -61,10 +60,10 @@ describe("conversationMenuGroups", () => {
 
 	it("drops what the session cannot do, and never shows an empty group", () => {
 		expect(layout({ ...base, canPin: false, canCompact: false, canDelete: false })).toEqual([
-			["Open", ["Shell", "Preview"]],
+			["Open", ["Shell", "Preview", "Computer use"]],
 		]);
 		expect(layout({ ...base, canPin: false, canCompact: false, canDelete: false, hasPullRequest: true })).toEqual([
-			["Open", ["Shell", "Preview"]],
+			["Open", ["Shell", "Preview", "Computer use"]],
 			["Worker", ["PR Review"]],
 		]);
 	});
@@ -87,8 +86,8 @@ describe("conversationMenuGroups", () => {
 	});
 
 	it("counts the artifacts under their label", () => {
-		expect(conversationMenuGroups({ ...base, artifactCount: 3 })[0].items[2]).toMatchObject({ action: "artifacts", subtitle: "3 files" });
-		expect(conversationMenuGroups({ ...base, artifactCount: 1 })[0].items[2].subtitle).toBe("1 file");
+		expect(conversationMenuGroups({ ...base, artifactCount: 3 })[0].items[3]).toMatchObject({ action: "artifacts", subtitle: "3 files" });
+		expect(conversationMenuGroups({ ...base, artifactCount: 1 })[0].items[3].subtitle).toBe("1 file");
 	});
 
 	it("draws Archive in red with its hint", () => {

@@ -9,7 +9,7 @@ import { ARCHIVE_SESSION_HINT } from "../worker-action-model";
  * session to Terminal UI, and archiving it. Artifacts and PR Review show only once there is something to
  * open: on an empty session they led to an empty page.
  */
-export type ConversationMenuAction = "shell" | "preview" | "device" | "artifacts" | "pin" | "pull_requests" | "compact" | "account" | "switch_tui" | "delete" | CloudConversationMenuAction;
+export type ConversationMenuAction = "shell" | "preview" | "computer_use" | "device" | "artifacts" | "pin" | "pull_requests" | "compact" | "account" | "switch_tui" | "delete" | CloudConversationMenuAction;
 
 /**
  * What only an Orchestrator Cloud session's sheet offers: its agent's own
@@ -30,7 +30,7 @@ export function conversationMenuSections({ canPin, canCompact, canDelete, canSwi
 	const worker: ConversationMenuAction[] = [...(canPin ? ["pin" as const] : []), ...(hasPullRequest ? ["pull_requests" as const] : [])];
 	const session: ConversationMenuAction[] = [...(account ? ["account" as const] : []), ...(canSwitchToTerminal ? ["switch_tui" as const] : []), ...(canDelete ? ["delete" as const] : [])];
 	return [
-		{ title: "Open", actions: ["shell", "preview", ...(deviceName ? ["device" as const] : []), ...(artifactCount ? ["artifacts" as const] : [])] },
+		{ title: "Open", actions: ["shell", "preview", "computer_use", ...(deviceName ? ["device" as const] : []), ...(artifactCount ? ["artifacts" as const] : [])] },
 		// A section only when it has something in it: the sheet never shows an empty group.
 		...(worker.length ? [{ title: "Worker" as const, actions: worker }] : []),
 		...(canCompact ? [{ title: "Context" as const, actions: ["compact" as const] }] : []),
@@ -104,6 +104,7 @@ export function conversationMenuItem(action: ConversationMenuAction, state: Conv
 		case "shell": return { action, label: state.openingShell ? "Opening shell…" : "Shell", disabled: state.openingShell, icon: { ios: "chevron.left.forwardslash.chevron.right", android: "code" } };
 		case "browser": return { action, label: "Browser", subtitle: "The agent's browser in the sandbox", icon: { ios: "safari", android: "language" } };
 		case "preview": return { action, label: "Preview", subtitle: state.previewReady ? "Ready to open" : undefined, icon: { ios: "globe", android: "language" } };
+		case "computer_use": return { action, label: "Computer use", icon: { ios: "desktopcomputer", android: "desktop_windows" } };
 		case "device": return { action, label: "Device", subtitle: state.deviceName, icon: { ios: "iphone", android: "smartphone" } };
 		case "artifacts": return { action, label: "Artifacts", subtitle: `${state.artifactCount} ${state.artifactCount === 1 ? "file" : "files"}`, icon: { ios: "doc.text", android: "description" } };
 		case "pin": return { action, label: state.pinned ? "Unpin" : "Pin", icon: state.pinned ? { ios: "pin.slash", android: "keep_off" } : { ios: "pin", android: "keep" } };

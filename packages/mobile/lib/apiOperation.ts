@@ -11,22 +11,22 @@ const ROUTE_WORDS = new Set([
 	"account-token", "accounts", "agents", "approvals", "artifact-files", "artifact-snapshots", "artifact-versions", "artifacts",
 	"attachments", "auto-inject-ci", "auto-inject-review", "auto-resume", "auto-review", "blob", "branches",
 	"browser", "button", "cancel", "chat", "chat-view", "cleanup", "clone", "close", "codex", "comments",
-	"compact", "config-options", "conversation", "delegate", "details", "device", "devices", "diffs", "dirs",
+	"compact", "computer-use", "config-options", "conversation", "delegate", "details", "device", "devices", "diffs", "dirs",
 	"edit", "endpoints", "file", "files", "fork", "fork-options", "fs", "github-availability", "github-owners",
 	"history", "identity", "imports", "initialize", "inputs", "interface-transition", "interrupt", "kill",
 	"live", "manifest", "mcp", "merge", "messages", "models", "notice-acknowledgement", "notifications", "open", "permission-modes",
 	"orchestrators", "pairings", "part-hashes", "pin", "pr", "prepare", "prepare-git", "preview", "prewarm", "projects",
 	"provider-switch", "prs", "push", "quality", "read-all", "refresh", "released", "reload", "remote-host",
 	"renders", "rerequest", "resolve", "restore", "resume-agent", "retry", "reviews", "revision", "rollback",
-	"screenshot", "search", "selection", "send", "sessions", "settings", "shell-terminals", "skills", "steer",
-	"steer-or-send", "switch", "sync", "telemetry", "title", "tree", "trigger", "turns", "uploads", "validate",
+	"screenshot", "screenshots", "search", "selection", "send", "sessions", "settings", "shell-terminals", "skills", "steer",
+	"steer-or-send", "switch", "sync", "telemetry", "timeline", "title", "tree", "trigger", "turns", "uploads", "validate",
 	"workspace",
 ]);
 
 // After these, the rest of the path is a file the user's workspace holds, even
 // when a file happens to share a name with a route word. (`renders` is not one:
 // a render id is followed by route words such as `artifact`.)
-const FILE_PARENTS = new Set(["files", "artifact-files"]);
+const FILE_PARENTS = new Set(["files", "artifact-files", "screenshots"]);
 
 const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 

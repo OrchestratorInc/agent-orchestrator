@@ -252,8 +252,8 @@ const action = (menu: ReactTestInstance, label: string) =>
 describe("the terminal screen's header", () => {
 	// The bar holds only "⋯", as Chat's does; everything else is in its menu.
 	it.each([
-		["ios", ["Terminal actions", "Switch to Chat", "Preview", "Files", ["Smaller", "Larger", "Fit width"], ["Archive session"]]],
-		["android", ["Switch to Chat", "Preview", "Files", ["Smaller", "Larger", "Fit width"], ["Archive session"]]],
+		["ios", ["Terminal actions", "Switch to Chat", "Preview", "Computer use", "Files", ["Smaller", "Larger", "Fit width"], ["Archive session"]]],
+		["android", ["Switch to Chat", "Preview", "Computer use", "Files", ["Smaller", "Larger", "Fit width"], ["Archive session"]]],
 	] as const)("keeps only the actions menu in the bar on %s", async (os, layout) => {
 		fixtures.os = os;
 		await mount();
@@ -282,6 +282,8 @@ describe("the terminal screen's header", () => {
 		await mount();
 		act(() => (action(rootMenu()!, "Preview").props.onPress as () => void)());
 		expect(fixtures.router.push.mock.calls.at(-1)![0]).toMatchObject({ pathname: "/preview/[id]", params: { id: "worker-1" } });
+		act(() => (action(rootMenu()!, "Computer use").props.onPress as () => void)());
+		expect(fixtures.router.push.mock.calls.at(-1)![0]).toMatchObject({ pathname: "/computer-use/[id]", params: { id: "worker-1" } });
 		act(() => (action(rootMenu()!, "Files").props.onPress as () => void)());
 		expect(JSON.stringify(fixtures.router.push.mock.calls.at(-1)![0])).toContain("worker-1");
 	});

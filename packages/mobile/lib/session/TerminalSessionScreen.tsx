@@ -779,6 +779,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	const menuActions: Record<TerminalMenuAction, () => void> = {
 		switch_chat: () => void requestInterfaceSwitch(),
 		preview: toggleBrowser,
+		computer_use: () => router.push({ pathname: "/computer-use/[id]", params: { id: sessionId, hostId: params.hostId } }),
 		device: openDevice,
 		files: openFiles,
 		artifacts: openArtifacts,

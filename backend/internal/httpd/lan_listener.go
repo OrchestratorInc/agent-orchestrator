@@ -116,7 +116,7 @@ var lanControlBlockedPrefixes = []string{
 // no 403/401 that would confirm the path exists.
 func lanControlBlock(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isLANControlBlockedPath(r.URL.Path) || isLANControlBlockedRequest(r.Method, r.URL.Path) {
+		if isLANControlBlockedRequest(r.Method, r.URL.Path) {
 			notFoundJSON(w, r)
 			return
 		}
@@ -124,7 +124,20 @@ func lanControlBlock(next http.Handler) http.Handler {
 	})
 }
 
+// A paired phone can inspect the same saved steps as the desktop. Match just
+// these two GETs before the control prefix block. The shared folder holds calls
+// made outside any session and is never part of a phone's session inspector.
+var computerUseRead = regexp.MustCompile(`^/api/v1/computer-use/sessions/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/(timeline|screenshots/[A-Za-z0-9][A-Za-z0-9._-]*[.](png|jpg|gif|webp))$`)
+
 func isLANControlBlockedRequest(method, path string) bool {
+	if isLANControlBlockedPath(path) {
+		if method == http.MethodGet {
+			if match := computerUseRead.FindStringSubmatch(path); match != nil && !strings.EqualFold(match[1], "shared") {
+				return false
+			}
+		}
+		return true
+	}
 	trimmed := strings.TrimSuffix(path, "/")
 	if method != http.MethodPost || !strings.HasPrefix(trimmed, "/api/v1/agents/") || !strings.HasSuffix(trimmed, "/install") {
 		return false

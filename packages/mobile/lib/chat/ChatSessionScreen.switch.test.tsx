@@ -56,6 +56,7 @@ const fixtures = vi.hoisted(() => {
 		link: { unreachable: false, health: "ok" },
 		agentSwitchMenu: vi.fn((_args: { enabled: boolean }) => undefined as unknown),
 		navigation: { setOptions: vi.fn(), addListener: vi.fn(() => () => {}) },
+		computerUseActivity: vi.fn(() => false),
 		router: { push: vi.fn(), back: vi.fn(), replace: vi.fn(), canGoBack: () => true },
 	};
 });
@@ -171,6 +172,7 @@ vi.mock("../session/serialPoll", () => ({ startSerialPoll: () => () => {} }));
 vi.mock("../session/startupPoll", () => ({ STARTUP_POLL_MS: 1_000 }));
 vi.mock("../session/useStartupSession", () => ({ useStartupSession: (_config: unknown, session: unknown) => session }));
 vi.mock("../session/useSessionPreview", () => ({ useSessionPreview: () => false }));
+vi.mock("../useComputerUseActivity", () => ({ useComputerUseActivity: fixtures.computerUseActivity }));
 vi.mock("../useSessionDevice", () => ({ useSessionDevice: () => null }));
 vi.mock("../toolbarIcon", () => ({ toolbarIcon: (name: string) => name }));
 vi.mock("./useChatViewLease", () => ({ useChatViewLease: () => true }));
@@ -205,6 +207,7 @@ beforeEach(() => {
 	fixtures.interfaceSwitch = fixtures.freshInterfaceSwitch();
 	fixtures.conversation = fixtures.freshConversation();
 	fixtures.link = { unreachable: false, health: "ok" };
+	fixtures.computerUseActivity.mockReturnValue(false);
 	fixtures.refreshBoard.mockReset().mockResolvedValue(undefined);
 	fixtures.refreshHost.mockReset().mockResolvedValue(undefined);
 	fixtures.agentSwitchMenu.mockReset().mockReturnValue(undefined);
@@ -235,6 +238,13 @@ const find = (type: string) => renderer!.root.findAllByType(type as never);
 const card = () => find("InterfaceSwitchCard")[0];
 const bannerTitles = () => find("InlineBanner").map((banner) => banner.props.title);
 const composer = () => find("ChatComposer")[0];
+
+it("opens Computer use for this host and session from the activity chip", async () => {
+	fixtures.computerUseActivity.mockReturnValue(true);
+	await mount();
+	act(() => composer().props.onOpenComputerUse());
+	expect(fixtures.router.push).toHaveBeenCalledWith({ pathname: "/computer-use/[id]", params: { id: "worker-1", hostId: "host-1" } });
+});
 
 describe("Chat while it switches to Terminal", () => {
 	it("keeps the conversation readable behind a banner while the turn drains", async () => {

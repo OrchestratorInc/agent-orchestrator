@@ -74,6 +74,7 @@ import { startSerialPoll } from "../session/serialPoll";
 import { STARTUP_POLL_MS } from "../session/startupPoll";
 import { useStartupSession } from "../session/useStartupSession";
 import { useSessionPreview } from "../session/useSessionPreview";
+import { useComputerUseActivity } from "../useComputerUseActivity";
 import { useSessionDevice } from "../useSessionDevice";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
 import { toolbarIcon } from "../toolbarIcon";
@@ -857,6 +858,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const menuCompacting = conversation.pendingActions.includes("compact");
 	const menuArtifactCount = "projectName" in session ? undefined : deliverableArtifacts(session.artifacts ?? []).length;
 	const menuHasPullRequest = !("projectName" in session) && Boolean(session.prs?.length || session.pr);
+	const runningTurn = terminated ? undefined : conversation.snapshot?.turns.find((turn) => turn.state === "running");
+	const hasComputerUse = useComputerUseActivity(config, session.id, chatFocused && foreground, runningTurn);
+	const openComputerUse = useCallback(() => router.push({ pathname: "/computer-use/[id]", params: { id: session.id, hostId: currentHostId } }), [currentHostId, router, session.id]);
 	const previewReady = useSessionPreview(config, session.id);
 	// Only a local worker can hold a simulator or emulator.
 	const menuDeviceName = useSessionDevice("projectName" in session ? undefined : config, session.id)?.device.name;
@@ -1000,6 +1004,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// A local chat's sheet never offers the cloud-only actions (see conversationMenuSections).
 	const menuActions: Record<Exclude<ConversationMenuAction, CloudConversationMenuAction>, () => void> = {
 		preview: () => router.push({ pathname: "/preview/[id]", params: { id: session.id, title, hostId: currentHostId } }),
+		computer_use: openComputerUse,
 		device: () => router.push({ pathname: "/device/[id]", params: { id: session.id, hostId: currentHostId } }),
 		shell: () => void openShell(),
 		artifacts: () => router.push({ pathname: "/artifacts/[sessionId]", params: { sessionId: session.id, title: sessionName, hostId: currentHostId } }),
@@ -1409,6 +1414,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					machine={machine}
 					snapshot={composerSnapshot ?? snapshot}
 					changes={composerChanges}
+					onOpenComputerUse={hasComputerUse ? openComputerUse : undefined}
 					device={menuDeviceName ? { name: menuDeviceName, onOpen: openDevice } : undefined}
 					onOpenUsage={openUsage}
 					request={request}
