@@ -126,6 +126,10 @@ var badFiles = []badCase{
 	{"env reserved", head + "projects:\n  api:\n    repo: github.com/a/b\n    env: [AO_TOKEN]\n", CodeReservedEnvName, "projects.api.env[0]", 8, 11},
 	{"env twice", head + "projects:\n  api:\n    repo: github.com/a/b\n    env: [A, A]\n", CodeDuplicateItem, "projects.api.env[1]", 8, 14},
 	{"step timeout", head + "projects:\n  api:\n    repo: github.com/a/b\n    setup:\n      - command: x\n        timeout: 3h\n", CodeInvalidDuration, "projects.api.setup[0].timeout", 10, 18},
+	{"bad service name", head + "projects:\n  api:\n    repo: github.com/a/b\n    services:\n      Web: npm run dev\n", CodeInvalidValue, "projects.api.services.Web", 9, 7},
+	{"empty command", head + "projects:\n  api:\n    repo: github.com/a/b\n    commands:\n      test: \"\"\n", CodeInvalidValue, "projects.api.commands.test", 9, 13},
+	{"snapshot interval", head + "projects:\n  api:\n    repo: github.com/a/b\n    snapshot: {refresh_every: 5m}\n", CodeInvalidDuration, "projects.api.snapshot.refresh_every", 8, 31},
+	{"snapshot size", head + "projects:\n  api:\n    repo: github.com/a/b\n    snapshot: {size: large}\n", CodeUnknownField, "projects.api.snapshot.size", 8, 16},
 	{"number for string", head + "projects:\n  api:\n    repo: github.com/a/b\n    branch: 2024\n", CodeInvalidType, "projects.api.branch", 8, 13},
 	{"owner and project", head + "orchestrators:\n  o:\n    owner: a@b.co\n    project: api\n", CodeOwnerXorProject, "orchestrators.o", 7, 5},
 	{"shared repos", head + "orchestrators:\n  o:\n    project: api\n    repos: [web]\n", CodeReposPrivateOnly, "orchestrators.o.repos", 8, 12},
@@ -155,6 +159,42 @@ func TestBadFilesReportCodeAndPosition(t *testing.T) {
 			}
 			t.Fatalf("want %s at %s %d:%d, got %+v", tc.code, tc.path, tc.line, tc.column, problems)
 		})
+	}
+}
+
+func TestProjectSetupSnapshotFields(t *testing.T) {
+	f := mustValidate(t, "orchestrator.yaml", []byte(head+`projects:
+  api:
+    repo: github.com/a/b
+    setup: [npm ci]
+    refresh:
+      - npm install
+      - {command: make, timeout: 60m}
+    services:
+      web: npm run dev
+    commands:
+      test: npm test
+      lint: npm run lint
+    snapshot:
+      enabled: true
+      refresh_every: 90m
+`))
+	api, _ := f.Resource(Address{Type: TypeProject, Name: "api"})
+	if refresh := api.Spec["refresh"].([]any); len(refresh) != 2 || refresh[1].(map[string]any)["timeout"] != "1h" {
+		t.Fatalf("refresh = %#v", api.Spec["refresh"])
+	}
+	if !reflect.DeepEqual(api.Spec["commands"], map[string]any{"test": "npm test", "lint": "npm run lint"}) ||
+		!reflect.DeepEqual(api.Spec["services"], map[string]any{"web": "npm run dev"}) {
+		t.Fatalf("services = %#v, commands = %#v", api.Spec["services"], api.Spec["commands"])
+	}
+	if api.Spec["snapshot"].(map[string]any)["refresh_every"] != "90m" {
+		t.Fatalf("snapshot = %#v", api.Spec["snapshot"])
+	}
+	var spec ProjectSpec
+	raw, _ := json.Marshal(api.Spec)
+	if err := json.Unmarshal(raw, &spec); err != nil || spec.Snapshot == nil || *spec.Snapshot.Enabled != true ||
+		len(*spec.Refresh) != 2 || (*spec.Services)["web"] != "npm run dev" {
+		t.Fatalf("typed spec = %+v, %v", spec, err)
 	}
 }
 
@@ -272,17 +312,18 @@ func schemaValid(t *testing.T, data []byte) {
 }
 
 var goOnly = map[string]string{
-	"bad duration":    "the schema checks the duration pattern only, not its unit",
-	"step timeout":    "duration ranges",
-	"max runtime":     "duration ranges",
-	"cron range":      "cron field values",
-	"rrule too often": "RRULE grammar and frequency",
-	"bad timezone":    "IANA zone names",
-	"env reserved":    "reserved names apply without case in Go",
-	"duplicate key":   "a JSON value cannot hold a key twice",
-	"not yaml":        "not a document",
-	"empty":           "not a document",
-	"two documents":   "one document is converted",
+	"bad duration":      "the schema checks the duration pattern only, not its unit",
+	"step timeout":      "duration ranges",
+	"max runtime":       "duration ranges",
+	"snapshot interval": "duration ranges",
+	"cron range":        "cron field values",
+	"rrule too often":   "RRULE grammar and frequency",
+	"bad timezone":      "IANA zone names",
+	"env reserved":      "reserved names apply without case in Go",
+	"duplicate key":     "a JSON value cannot hold a key twice",
+	"not yaml":          "not a document",
+	"empty":             "not a document",
+	"two documents":     "one document is converted",
 }
 
 // Test 10.A: the JSON Schema and Parse agree. Every file Parse accepts, the

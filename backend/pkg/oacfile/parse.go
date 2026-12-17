@@ -496,8 +496,50 @@ var projectFields = []field{
 	{key: "cleanup", value: list(projectStep, 0, 20, false)},
 	{key: "repos", value: list(repo, 0, 20, true)},
 	{key: "env", value: list(envName, 0, 100, true)},
+	{key: "refresh", value: list(projectStep, 0, 20, false)},
+	{key: "services", value: namedCommands(10)},
+	{key: "commands", value: namedCommands(20)},
+	{key: "snapshot", value: object(snapshotFields, "snapshot settings (enabled, refresh_every)")},
 	{key: "adopt", value: boolean},
 	{key: "id", value: pattern(uuidRE, CodeInvalidValue, "must be a project id (a UUID)")},
+}
+
+var snapshotFields = []field{
+	{key: "enabled", value: boolean},
+	{key: "refresh_every", value: duration(15*time.Minute, 24*time.Hour, false)},
+}
+
+var commandNameRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
+
+func namedCommands(maxEntries int) valueFunc {
+	return func(d *decoder, n *yaml.Node, path string) (any, bool) {
+		entries, ok := d.mapping(n, path, "names to commands")
+		if !ok {
+			return nil, false
+		}
+		if len(entries) > maxEntries {
+			d.errorf(resolve(n), CodeInvalidValue, path, "may hold at most %d entries", maxEntries)
+			return nil, false
+		}
+		out := make(map[string]any, len(entries))
+		good := true
+		for _, e := range entries {
+			p := join(path, e.key)
+			d.pos[p] = posOf(e.keyN)
+			if !commandNameRE.MatchString(e.key) {
+				d.errorf(e.keyN, CodeInvalidValue, p, "%q is not a command name (lowercase letters, digits and -, starting with a letter, at most 40)", e.key)
+				good = false
+				continue
+			}
+			v, ok := text(4096, false)(d, e.value, p)
+			if !ok {
+				good = false
+				continue
+			}
+			out[e.key] = v
+		}
+		return out, good
+	}
 }
 
 func imageFrom(d *decoder, n *yaml.Node, path string) (any, bool) {

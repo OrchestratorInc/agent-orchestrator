@@ -85,6 +85,10 @@ func Canonical(t Type, spec map[string]any) map[string]any {
 		mapList(out, "repos", normRepo)
 		mapList(out, "setup", normProjectStep)
 		mapList(out, "cleanup", normProjectStep)
+		mapList(out, "refresh", normProjectStep)
+		if snapshot, ok := out["snapshot"].(map[string]any); ok {
+			mapKey(snapshot, "refresh_every", durationValue)
+		}
 		sortSet(out, "env")
 	case TypeImage:
 		mapList(out, "setup", normImageStep)

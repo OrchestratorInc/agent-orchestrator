@@ -68,18 +68,29 @@ func (s *ScriptStep) UnmarshalJSON(data []byte) error {
 
 // ProjectSpec is projects.<name>.
 type ProjectSpec struct {
-	Repo         string        `json:"repo,omitempty"`
-	DisplayName  *string       `json:"display_name,omitempty"`
-	Branch       *string       `json:"branch,omitempty"`
-	Harness      *string       `json:"harness,omitempty"`
-	Model        *string       `json:"model,omitempty"`
-	Effort       *string       `json:"effort,omitempty"`
-	Mode         *string       `json:"mode,omitempty"`
-	Orchestrator *AgentSpec    `json:"orchestrator,omitempty"`
-	Setup        *[]ScriptStep `json:"setup,omitempty"`
-	Cleanup      *[]ScriptStep `json:"cleanup,omitempty"`
-	Repos        *[]string     `json:"repos,omitempty"`
-	Env          *[]string     `json:"env,omitempty"`
+	Repo         string             `json:"repo,omitempty"`
+	DisplayName  *string            `json:"display_name,omitempty"`
+	Branch       *string            `json:"branch,omitempty"`
+	Harness      *string            `json:"harness,omitempty"`
+	Model        *string            `json:"model,omitempty"`
+	Effort       *string            `json:"effort,omitempty"`
+	Mode         *string            `json:"mode,omitempty"`
+	Orchestrator *AgentSpec         `json:"orchestrator,omitempty"`
+	Setup        *[]ScriptStep      `json:"setup,omitempty"`
+	Cleanup      *[]ScriptStep      `json:"cleanup,omitempty"`
+	Repos        *[]string          `json:"repos,omitempty"`
+	Env          *[]string          `json:"env,omitempty"`
+	Refresh      *[]ScriptStep      `json:"refresh,omitempty"`
+	Services     *map[string]string `json:"services,omitempty"`
+	Commands     *map[string]string `json:"commands,omitempty"`
+	Snapshot     *SnapshotSpec      `json:"snapshot,omitempty"`
+}
+
+// SnapshotSpec is projects.<name>.snapshot: whether the project's sessions
+// boot from a snapshot taken after its setup ran, and how often it is rebuilt.
+type SnapshotSpec struct {
+	Enabled      *bool  `json:"enabled,omitempty"`
+	RefreshEvery string `json:"refresh_every,omitempty"`
 }
 
 // ImageStep is an image setup step: a command, or a command with a timeout

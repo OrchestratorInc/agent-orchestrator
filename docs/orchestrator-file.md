@@ -120,8 +120,38 @@ x-team-notes: "kept verbatim by ao adopt and ao export --merge"
 | `setup`, `cleanup` | unset | up to 20 commands, or `{ command, repository?, timeout? }` (timeout 1m to 120m) |
 | `repos` | unset | extra repositories, `github.com/<owner>/<repo>` |
 | `env` | unset | environment variable names; `AO_*` and agent login names are reserved |
+| `refresh` | unset | up to 20 steps, same forms as `setup`, run instead of `setup` by a session that boots from the project's setup snapshot |
+| `services` | unset | up to 10 `name: command` pairs started in the background once a session's workspace is ready |
+| `commands` | unset | up to 20 `name: command` pairs (build, test, lint) the project's agents are told to use |
+| `snapshot` | `{ enabled: true }` | `{ enabled?, refresh_every? }`: whether sessions boot from a snapshot taken after `setup` ran, and how often it is rebuilt from the default branch (15m to 24h) |
 | `adopt` | false | take over an existing project with this repository |
 | `id` | unset | pins the entry to one existing project when several share a repository |
+
+Names in `services` and `commands` are lowercase letters, digits and `-`,
+starting with a letter, at most 40 characters. Setup snapshots apply to
+Freestyle and boat sessions where AO Cloud offers them (`setup-snapshots`);
+elsewhere `setup` runs in every session as before.
+
+```yaml
+apiVersion: ao/v1
+kind: Setup
+metadata:
+  name: web
+projects:
+  web:
+    repo: github.com/acme/web
+    setup:
+      - npm ci
+      - { command: npm run build, timeout: 20m }
+    refresh: [npm install]
+    services:
+      web: npm run dev
+    commands:
+      test: npm test
+      lint: npm run lint
+    snapshot:
+      refresh_every: 1h
+```
 
 ### `images.<name>`
 

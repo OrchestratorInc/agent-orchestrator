@@ -356,6 +356,54 @@
             "$ref": "#/$defs/envName"
           }
         },
+        "refresh": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/projectStep"
+          },
+          "description": "Steps a session that boots from the project's setup snapshot runs instead of setup (AO Cloud, Freestyle and boat)."
+        },
+        "services": {
+          "type": "object",
+          "description": "Long-running commands started in the background once a session's workspace is ready, by name.",
+          "maxProperties": 10,
+          "propertyNames": {
+            "$ref": "#/$defs/commandName"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        },
+        "commands": {
+          "type": "object",
+          "description": "The project's own commands (build, test, lint) its agents are told to use, by name.",
+          "maxProperties": 20,
+          "propertyNames": {
+            "$ref": "#/$defs/commandName"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        },
+        "snapshot": {
+          "type": "object",
+          "description": "Setup snapshot: run setup once and boot new sessions already set up.",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "refresh_every": {
+              "$ref": "#/$defs/duration",
+              "description": "How often the snapshot is rebuilt from the default branch, 15m to 24h."
+            }
+          },
+          "additionalProperties": false
+        },
         "adopt": {
           "type": "boolean",
           "description": "Take over an existing resource with this name (an ownership marker only; ao export writes it on unmanaged resources)."
@@ -651,6 +699,10 @@
         "^x-": {}
       },
       "additionalProperties": false
+    },
+    "commandName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,39}$"
     }
   }
 }
