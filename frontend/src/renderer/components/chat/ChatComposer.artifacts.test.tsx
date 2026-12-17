@@ -29,6 +29,13 @@ function Providers({ children }: { children: ReactNode }) {
 
 beforeEach(() => {
 	queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	// The thumbnail waits to be on screen; jsdom has no IntersectionObserver.
+	vi.stubGlobal("IntersectionObserver", class {
+		observe() {}
+		unobserve() {}
+		disconnect() {}
+		takeRecords() { return []; }
+	});
 	window.localStorage.clear();
 	mocks.groups = [{
 		id: "p1",
@@ -40,7 +47,10 @@ beforeEach(() => {
 	vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("# hello", { headers: { "content-type": "text/markdown" } }));
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
+});
 
 describe("ChatComposer artifact picker", () => {
 	it("keeps the plain attach button without the picker", () => {
