@@ -3819,7 +3819,7 @@ export const ChatComposer = memo(function ChatComposer({
 											aria-pressed={dictating}
 											className={cn(
 												"h-7 overflow-hidden p-0 transition-[width,background-color,color] duration-moderate ease-out motion-reduce:transition-none",
-												dictating ? "w-[96px] justify-between pl-2.5 pr-1" : "w-7",
+												dictating ? "w-24 justify-between pl-2.5 pr-1" : "w-7",
 											)}
 										>
 											{dictating ? (
