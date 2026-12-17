@@ -18,7 +18,7 @@ import (
 // View leases survive a missed renderer heartbeat but expire after a crash.
 const chatViewLease = 30 * time.Second
 const chatHibernateGrace = 30 * time.Second
-const excessIdleBeforeHibernate = chatHibernateGrace
+const excessIdleBeforeHibernate = 60 * time.Second
 const warmIdleChatLimit = 1
 
 // IdleBeforeHibernate is how long a quiet provider stays parked, prompt

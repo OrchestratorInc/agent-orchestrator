@@ -151,7 +151,7 @@ func Capture(ctx context.Context, workspace string, refs ...string) error {
 		go func() {
 			defer wg.Done()
 			statusOut, statusErr = git(ctx, top, nil, nil,
-				"status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=none")
+				"status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=none", "--no-renames")
 		}()
 		go func() {
 			defer wg.Done()

@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	eventBuffer = 4096
+	eventBuffer = 512
 	// approvalWait bounds an unanswered permission request. Questions have no
 	// such bound (see requestInput).
 	approvalWait = 30 * time.Minute

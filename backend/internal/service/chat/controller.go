@@ -2310,7 +2310,11 @@ func (c *Controller) dispatch(
 		}
 	}
 
-	c.startSnapshotFiles(ctx, append([]string{turnID}, followers...))
+	if hasDeferredStart {
+		c.startSnapshotFiles(ctx, append([]string{turnID}, followers...))
+	} else {
+		c.snapshotFiles(ctx, append([]string{turnID}, followers...))
+	}
 	var baselineDone chan struct{}
 	if hasDeferredStart && c.artifactDir != "" {
 		baselineDone = make(chan struct{})
@@ -2407,6 +2411,7 @@ func (c *Controller) dispatch(
 	// projected. A successful local start does not confirm provider acceptance.
 	if hasDeferredStart {
 		waitBaseline()
+		c.waitSnapshot(ctx)
 		if err := deferred.StartDeferredTurn(ref.ProviderTurnID); err != nil {
 			c.cancelSnapshot()
 			failFollowers("batch provider start is uncertain: " + err.Error())
