@@ -111,6 +111,18 @@ func TestRoutineWithoutOnlyIfChangedAlwaysWakes(t *testing.T) {
 	}
 }
 
+func TestRoutineRunsEveryTimeByDefault(t *testing.T) {
+	f := newFlow(t)
+	f.addRoutine("rt_brief", "Morning brief", "0 9 * * *", false)
+	f.editConfig(func(c *domain.ProjectConfig) { c.Routines[0].OnlyIfChanged = nil })
+	h := f.routineLoop()
+	f.at(h, 14, 9, 0)
+	f.at(h, 15, 9, 0)
+	if len(f.routineWakes()) != 2 {
+		t.Fatalf("wakes = %+v, want a run at each scheduled time", f.delivery.sent)
+	}
+}
+
 func TestRoutineMissedWhileDownRunsOnceOnStart(t *testing.T) {
 	f := newFlow(t)
 	f.addRoutine("rt_hourly", "Hourly check", "0 * * * *", false)

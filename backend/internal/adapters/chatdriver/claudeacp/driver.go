@@ -186,10 +186,7 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 				selected = models[0].ID
 			}
 			env := claudeACPLaunchEnv(cfg.Env, claudeBinary, selected, models)
-			share := runtimeLaunch.sharedEntry != "" && cfg.SessionID != "" && cfg.DataDir != "" && cfg.SkillSessionID == cfg.SessionID &&
-				!cfg.DisableTools && !cfg.ReadOnly &&
-				env["AO_REVIEW_SESSION_ID"] == "" && env["AO_SIDE_CONVERSATION_ID"] == "" &&
-				env["CLAUDE_AGENT_LOGS"] == "" && os.Getenv("CLAUDE_AGENT_LOGS") == ""
+			share := runtimeLaunch.sharedEntry != "" && sharesClaudeHost(cfg, env)
 			if share {
 				runtimeLaunch.args = []string{runtimeLaunch.sharedEntry}
 			}
@@ -212,6 +209,13 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 		},
 		ReadOnly: claudeReadOnlySession,
 	}, log)}
+}
+
+func sharesClaudeHost(cfg acpdriver.LaunchConfig, env map[string]string) bool {
+	return cfg.SessionID != "" && cfg.DataDir != "" && cfg.SkillSessionID == cfg.SessionID &&
+		!cfg.DisableTools && !cfg.ReadOnly && !cfg.RequireHistory &&
+		env["AO_REVIEW_SESSION_ID"] == "" && env["AO_SIDE_CONVERSATION_ID"] == "" &&
+		env["CLAUDE_AGENT_LOGS"] == "" && os.Getenv("CLAUDE_AGENT_LOGS") == ""
 }
 
 // claudeReadOnlySession runs a review-owned Chat the way AO runs a reviewer

@@ -3,6 +3,8 @@ package orchestratorevent
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -42,7 +44,8 @@ func newOutcomeRig(t *testing.T) *outcomeRig {
 	// The digest tests run with the user's digest on; digest_off_test.go covers it off.
 	r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = true })
 	r.o = NewOutcomes(OutcomeDeps{
-		Store: replyStore{OutcomeStore: r.store, replies: r.replies}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
+		ArtifactDir: func(id domain.SessionID) string { return filepath.Join(r.artifacts, string(id)) },
+		Store:       replyStore{OutcomeStore: r.store, replies: r.replies}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
 		Notify: func(_ context.Context, in ports.NotificationIntent) (domain.NotificationRecord, bool, error) {
 			if err := r.notifyErr; err != nil {
 				r.notifyErr = nil
@@ -788,4 +791,86 @@ func TestReleasedHeldTellRespectsPauseAndThePingCap(t *testing.T) {
 			t.Fatalf("digest = %v, want the second left to the digest", texts)
 		}
 	})
+}
+
+func TestTellShowsTheRoutinesFullResultUnderIt(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.addWorkerRoutine("rt_brief", "Morning brief")
+	workers := &fakeRoutineWorkers{f: r.flow}
+	r.h.SetRoutineWorkers(workers)
+	r.at(r.h, 14, 9, 0)
+	result := "PR #9107 for #3687 is failing CI. " + strings.Repeat("Issue #11642 has no PR yet. ", 50)
+	pr := "https://github.com/o/r/pull/9107"
+	r.reportAs(workers.started[0], domain.ReportDone, result, domain.ReportOutput{Kind: domain.ReportOutputPRCreated, Reference: pr})
+	r.runDue()
+	if len(r.delivery.sent) != 1 {
+		t.Fatalf("wakes = %+v, want the routine's result", r.delivery.sent)
+	}
+	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "asked for every run", Message: "Brief is in: one PR is failing CI."})
+	if len(r.shown) != 1 {
+		t.Fatalf("shown = %+v, want the tell", r.shown)
+	}
+	got := r.shown[0]
+	if got.Text != "Brief is in: one PR is failing CI." || !strings.Contains(got.Detail, strings.TrimSpace(result)) || !strings.Contains(got.Detail, "- PR: "+pr) {
+		t.Fatalf("tell = %+v, want the headline with the full result under it", got)
+	}
+}
+
+func TestTellLinksTheFileARoutineHandedOver(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.addWorkerRoutine("rt_brief", "Morning brief")
+	workers := &fakeRoutineWorkers{f: r.flow}
+	r.h.SetRoutineWorkers(workers)
+	r.at(r.h, 14, 9, 0)
+	worker := workers.started[0]
+	brief := filepath.Join(r.artifacts, string(worker), "brief.md")
+	if err := os.MkdirAll(filepath.Dir(brief), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(brief, []byte("# Brief"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.reportAs(worker, domain.ReportDone, "Brief written.", domain.ReportOutput{Kind: domain.ReportOutputArtifact, Reference: brief})
+	r.runDue()
+	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "asked for every run", Message: "Brief is in."})
+	want := "- File: [brief.md](ao://sessions/proj/" + string(r.orchestratorID()) + "/artifacts/brief.md)"
+	if len(r.shown) != 1 || !strings.Contains(r.shown[0].Detail, want) {
+		t.Fatalf("tell = %+v, want the file linked as %q", r.shown, want)
+	}
+}
+
+func TestRoutineFileLinkTrustsWhereTheFileIsNotItsLabel(t *testing.T) {
+	dir := t.TempDir()
+	copied := filepath.Join(dir, "brief.md")
+	if err := os.WriteFile(copied, []byte("# Brief"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		output domain.ReportOutput
+		want   string
+	}{
+		{"handed over", domain.ReportOutput{Reference: copied, Label: "Brief"}, "[brief.md](ao://sessions/proj/orch/artifacts/brief.md)"},
+		{"labelled but not handed over", domain.ReportOutput{Reference: "/elsewhere/brief.md", Label: "Brief"}, "brief.md"},
+		{"relative", domain.ReportOutput{Reference: "Brief", Label: "Brief"}, "Brief"},
+		{"missing in the folder", domain.ReportOutput{Reference: filepath.Join(dir, "gone.md"), Label: "gone.md"}, "gone.md"},
+	} {
+		if got := routineFileLink("proj", "orch", dir, tc.output); got != tc.want {
+			t.Errorf("%s: link = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestRoutineFilesLinkToTheWorkersOrchestratorNotAReplacement(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.addWorkerRoutine("rt_brief", "Morning brief")
+	workers := &fakeRoutineWorkers{f: r.flow}
+	r.h.SetRoutineWorkers(workers)
+	r.at(r.h, 14, 9, 0)
+	if got := r.o.routineFileHolder(r.ctx, workers.started[0], "orch-replacement"); got != r.orchestratorID() {
+		t.Fatalf("holder = %q, want the worker's own orchestrator %q", got, r.orchestratorID())
+	}
+	if got := r.o.routineFileHolder(r.ctx, "gone", "orch-replacement"); got != "orch-replacement" {
+		t.Fatalf("holder of an unknown worker = %q, want the delivery target", got)
+	}
 }

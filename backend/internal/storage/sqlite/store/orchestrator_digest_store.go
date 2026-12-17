@@ -43,7 +43,7 @@ func (s *Store) ListPendingOrchestratorDigestItems(ctx context.Context) ([]domai
 	for i, r := range rows {
 		out[i] = domain.OrchestratorDigestItem{
 			ID: r.ID, ProjectID: domain.ProjectID(r.ProjectID), WakeKey: r.WakeKey, ReportID: r.ReportID,
-			FollowUpID: r.FollowUpID, Text: r.Text, CreatedAt: r.CreatedAt, DeliveredAt: timeFromNull(r.DeliveredAt), DeliveredIn: r.DeliveredIn,
+			FollowUpID: r.FollowUpID, Text: r.Text, Detail: r.Detail, CreatedAt: r.CreatedAt, DeliveredAt: timeFromNull(r.DeliveredAt), DeliveredIn: r.DeliveredIn,
 		}
 	}
 	return out, nil
@@ -122,7 +122,7 @@ func (s *Store) DeleteDeliveredReports(ctx context.Context, ids []string) (int, 
 func digestParams(item domain.OrchestratorDigestItem) gen.CreateOrchestratorDigestItemParams {
 	return gen.CreateOrchestratorDigestItemParams{
 		ID: item.ID, ProjectID: string(item.ProjectID), WakeKey: item.WakeKey, ReportID: item.ReportID,
-		FollowUpID: item.FollowUpID, Text: item.Text, CreatedAt: item.CreatedAt.UTC(),
+		FollowUpID: item.FollowUpID, Text: item.Text, Detail: item.Detail, CreatedAt: item.CreatedAt.UTC(),
 	}
 }
 

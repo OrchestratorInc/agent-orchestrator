@@ -596,6 +596,7 @@ type OrchestratorDigestItem struct {
 	CreatedAt   time.Time
 	DeliveredAt sql.NullTime
 	DeliveredIn string
+	Detail      string
 }
 
 type OrchestratorFollowUp struct {

@@ -15,7 +15,7 @@ type OrchestratorRoutine struct {
 	Name        string `json:"name"`
 	Schedule    string `json:"schedule"`
 	Instruction string `json:"instruction"`
-	// OnlyIfChanged skips a run when the project has not changed since the last one; nil means true.
+	// OnlyIfChanged skips a run when the project has not changed since the last one; nil means false, so a routine runs every time.
 	OnlyIfChanged *bool `json:"onlyIfChanged,omitempty"`
 	// RunAs says who does the work: a hidden worker the daemon starts (the default) or the orchestrator itself.
 	RunAs RoutineRunAs `json:"runAs,omitempty"`
@@ -106,7 +106,7 @@ var routineIDPattern = regexp.MustCompile(`^rt_[a-z0-9]{1,32}$`)
 
 // ChangesOnly reports whether a run is skipped when nothing changed.
 func (r OrchestratorRoutine) ChangesOnly() bool {
-	return r.OnlyIfChanged == nil || *r.OnlyIfChanged
+	return r.OnlyIfChanged != nil && *r.OnlyIfChanged
 }
 
 // Cron parses the routine's schedule.

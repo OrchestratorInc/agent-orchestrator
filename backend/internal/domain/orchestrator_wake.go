@@ -183,12 +183,14 @@ func (in WakeDoneInput) Validate() error {
 
 // OrchestratorDigestItem is one line waiting for the user's next "While you were away" message.
 type OrchestratorDigestItem struct {
-	ID          string
-	ProjectID   ProjectID
-	WakeKey     string
-	ReportID    string
-	FollowUpID  string
-	Text        string
+	ID         string
+	ProjectID  ProjectID
+	WakeKey    string
+	ReportID   string
+	FollowUpID string
+	Text       string
+	// Detail is shown under a held tell when it is sent: the routine results it carried. The digest shows only Text.
+	Detail      string
 	CreatedAt   time.Time
 	DeliveredAt time.Time
 	DeliveredIn string

@@ -778,7 +778,7 @@ func (c *conversation) handleCompactionUpdate(ctx context.Context, params json.R
 			Meta: map[string]any{"ao/compaction": map[string]any{
 				"status": status, "providerID": update.CompactionID,
 				"tokensBefore": facts["preTokens"], "tokensAfter": facts["postTokens"],
-				"error": map[string]any{"message": update.Error},
+				"trigger": facts["trigger"], "error": map[string]any{"message": update.Error},
 			}},
 		}},
 	})

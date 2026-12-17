@@ -490,6 +490,15 @@ func (b *BridgeService) accountLinkRefused(hash string) bool {
 	return hash != "" && b.refusedAccountHash == hash
 }
 
+// accountOwner is the account that holds the current account token, or ""
+// when no token is held or its issue did not name an account.
+func accountOwner(st mobilebridge.State) string {
+	if st.AccountTokenHash == "" {
+		return ""
+	}
+	return st.AccountTokenOwner
+}
+
 // ListingNudges delivers a value whenever the address publisher should
 // publish again at once, such as right after a device linked the machine.
 func (b *BridgeService) ListingNudges() <-chan struct{} {
@@ -528,6 +537,7 @@ func (b *BridgeService) Status() MobileStatusResponse {
 		Enabled:             enabled,
 		AccountLinked:       st.AccountTokenHash != "",
 		AccountLinkRefused:  b.accountLinkRefused(st.AccountTokenHash),
+		AccountOwner:        accountOwner(st),
 		LoopbackOnly:        st.LoopbackOnly,
 		NoPublicTunnel:      st.NoPublicTunnel,
 		UseTailscale:        st.UseTailscale,
