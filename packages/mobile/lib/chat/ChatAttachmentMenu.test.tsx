@@ -76,7 +76,7 @@ afterEach(() => {
 
 type Props = Parameters<typeof ChatAttachmentMenu>[0];
 function render(Menu: (props: Props) => ReactNode, props: Partial<Props> = {}) {
-	const handlers = { onChoosePhoto: vi.fn(), onChooseFile: vi.fn() };
+	const handlers = { onTakePhoto: vi.fn(), onChoosePhoto: vi.fn(), onChooseFile: vi.fn() };
 	act(() => { renderer = create(<Menu disabled={false} canAttachFile {...handlers} {...props} />); });
 	return handlers;
 }
@@ -84,6 +84,8 @@ function render(Menu: (props: Props) => ReactNode, props: Partial<Props> = {}) {
 describe("ChatAttachmentMenu on Android", () => {
 	const dropdown = () => renderer!.root.findByType("DropdownMenu" as never);
 	const rows = () => renderer!.root.findAllByType("DropdownMenuItem" as never);
+	const labels = () => renderer!.root.findAllByType("ComposeText" as never).map((text) => text.props.children);
+	const icons = () => renderer!.root.findAllByType("Icon" as never).map((icon) => icon.props.source);
 	const open = () => act(() => renderer!.root.findByProps({ accessibilityLabel: "Attach" }).props.onPress());
 
 	// A focusable popup takes the window's focus from the prompt, and Android put
@@ -105,20 +107,21 @@ describe("ChatAttachmentMenu on Android", () => {
 		expect(renderer!.root.findByProps({ accessibilityLabel: "Attach" }).props.android_ripple).toBeUndefined();
 	});
 
-	it("offers a photo and, when supported, a file", () => {
+	it("offers a new photo, a saved one and, when supported, a file", () => {
 		render(ChatAttachmentMenu);
 		open();
-		expect(rows()).toHaveLength(2);
+		expect(labels()).toEqual(["Take Photo", "Choose Photo", "Choose File"]);
+		expect(icons()).toEqual(["drawable:photo_camera", "drawable:photo", "drawable:draft"]);
 		act(() => renderer!.unmount());
 		render(ChatAttachmentMenu, { canAttachFile: false });
 		open();
-		expect(rows()).toHaveLength(1);
+		expect(labels()).toEqual(["Take Photo", "Choose Photo"]);
 	});
 
 	// Anchored to the plus, which sits inside the panel, the menu opened over
 	// the composer's top edge (keyboard down) or its field (keyboard up).
 	it("opens from the composer's panel, a gap above its top edge", () => {
-		const handlers = { onChoosePhoto: vi.fn(), onChooseFile: vi.fn() };
+		const handlers = { onTakePhoto: vi.fn(), onChoosePhoto: vi.fn(), onChooseFile: vi.fn() };
 		act(() => { renderer = create(<View><ComposerMenuAnchor><View><ChatAttachmentMenu disabled={false} canAttachFile {...handlers} /></View></ComposerMenuAnchor></View>); });
 		// One anchor: the panel's, not a second one of the plus's own.
 		expect(renderer!.root.findAllByType("DropdownMenu" as never)).toHaveLength(1);
@@ -128,14 +131,20 @@ describe("ChatAttachmentMenu on Android", () => {
 		expect(COMPOSER_MENU_GAP).toBeGreaterThan(0);
 		open();
 		expect(dropdown().props.expanded).toBe(true);
-		expect(rows()).toHaveLength(2);
+		expect(rows()).toHaveLength(3);
 	});
 
 	it("closes the menu and opens the chosen picker", () => {
-		const { onChoosePhoto, onChooseFile } = render(ChatAttachmentMenu);
+		const { onTakePhoto, onChoosePhoto, onChooseFile } = render(ChatAttachmentMenu);
 		open();
-		act(() => rows()[1].props.onClick());
+		act(() => rows()[2].props.onClick());
 		expect(onChooseFile).toHaveBeenCalledOnce();
+		expect(onChoosePhoto).not.toHaveBeenCalled();
+		expect(onTakePhoto).not.toHaveBeenCalled();
+		expect(dropdown().props.expanded).toBe(false);
+		open();
+		act(() => rows()[0].props.onClick());
+		expect(onTakePhoto).toHaveBeenCalledOnce();
 		expect(onChoosePhoto).not.toHaveBeenCalled();
 		expect(dropdown().props.expanded).toBe(false);
 	});
@@ -145,32 +154,34 @@ describe("ChatAttachmentMenu on Android", () => {
 	it("calls the latest pickers when a row is chosen", () => {
 		const first = render(ChatAttachmentMenu);
 		open();
-		const latest = { onChoosePhoto: vi.fn(), onChooseFile: vi.fn() };
+		const latest = { onTakePhoto: vi.fn(), onChoosePhoto: vi.fn(), onChooseFile: vi.fn() };
 		act(() => renderer!.update(<ChatAttachmentMenu disabled={false} canAttachFile {...latest} />));
-		act(() => rows()[0].props.onClick());
+		act(() => rows()[1].props.onClick());
 		expect(latest.onChoosePhoto).toHaveBeenCalledOnce();
 		expect(first.onChoosePhoto).not.toHaveBeenCalled();
 	});
 
 	// A reviewer that stops turns attachments off with the menu possibly up.
 	it("closes when attachments turn off, and its fading rows open nothing", () => {
-		const { onChoosePhoto, onChooseFile } = render(ChatAttachmentMenu);
+		const { onTakePhoto, onChoosePhoto, onChooseFile } = render(ChatAttachmentMenu);
 		open();
-		act(() => renderer!.update(<ChatAttachmentMenu disabled canAttachFile onChoosePhoto={onChoosePhoto} onChooseFile={onChooseFile} />));
+		act(() => renderer!.update(<ChatAttachmentMenu disabled canAttachFile onTakePhoto={onTakePhoto} onChoosePhoto={onChoosePhoto} onChooseFile={onChooseFile} />));
 		expect(dropdown().props.expanded).toBe(false);
 		act(() => rows()[0].props.onClick());
 		act(() => rows()[1].props.onClick());
+		act(() => rows()[2].props.onClick());
+		expect(onTakePhoto).not.toHaveBeenCalled();
 		expect(onChoosePhoto).not.toHaveBeenCalled();
 		expect(onChooseFile).not.toHaveBeenCalled();
 	});
 
 	// The agent's capabilities can withdraw files with the menu up.
 	it("closes when files can no longer be attached, and its fading file row opens nothing", () => {
-		const { onChoosePhoto, onChooseFile } = render(ChatAttachmentMenu);
+		const { onTakePhoto, onChoosePhoto, onChooseFile } = render(ChatAttachmentMenu);
 		open();
-		act(() => renderer!.update(<ChatAttachmentMenu disabled={false} canAttachFile={false} onChoosePhoto={onChoosePhoto} onChooseFile={onChooseFile} />));
+		act(() => renderer!.update(<ChatAttachmentMenu disabled={false} canAttachFile={false} onTakePhoto={onTakePhoto} onChoosePhoto={onChoosePhoto} onChooseFile={onChooseFile} />));
 		expect(dropdown().props.expanded).toBe(false);
-		act(() => rows()[1].props.onClick());
+		act(() => rows()[2].props.onClick());
 		expect(onChooseFile).not.toHaveBeenCalled();
 	});
 
@@ -322,20 +333,24 @@ describe("ChatAttachmentMenu on Android", () => {
 describe("ChatAttachmentMenu on iOS", () => {
 	const menu = () => renderer!.root.findByType("MenuView" as never);
 
-	it("offers only native photo and supported file actions", () => {
+	it("offers only native camera, photo and supported file actions", () => {
 		render(IOSChatAttachmentMenu);
 		expect(menu().props.actions).toEqual([
+			{ id: "camera", title: "Take Photo", image: "camera" },
 			{ id: "photo", title: "Choose Photo", image: "photo" },
 			{ id: "file", title: "Choose File", image: "doc" },
 		]);
-		act(() => renderer!.update(<IOSChatAttachmentMenu disabled={false} canAttachFile={false} onChoosePhoto={vi.fn()} onChooseFile={vi.fn()} />));
-		expect(menu().props.actions.map((action: { id: string }) => action.id)).toEqual(["photo"]);
+		act(() => renderer!.update(<IOSChatAttachmentMenu disabled={false} canAttachFile={false} onTakePhoto={vi.fn()} onChoosePhoto={vi.fn()} onChooseFile={vi.fn()} />));
+		expect(menu().props.actions.map((action: { id: string }) => action.id)).toEqual(["camera", "photo"]);
 	});
 
 	it("routes the selected native action to its picker", () => {
-		const { onChoosePhoto, onChooseFile } = render(IOSChatAttachmentMenu);
+		const { onTakePhoto, onChoosePhoto, onChooseFile } = render(IOSChatAttachmentMenu);
 		act(() => menu().props.onPressAction({ nativeEvent: { event: "file" } }));
 		expect(onChooseFile).toHaveBeenCalledOnce();
+		expect(onChoosePhoto).not.toHaveBeenCalled();
+		act(() => menu().props.onPressAction({ nativeEvent: { event: "camera" } }));
+		expect(onTakePhoto).toHaveBeenCalledOnce();
 		expect(onChoosePhoto).not.toHaveBeenCalled();
 	});
 

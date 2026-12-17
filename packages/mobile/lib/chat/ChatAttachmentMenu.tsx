@@ -90,7 +90,7 @@ export function ComposerMenuAnchor({ children }: { children: ReactNode }) {
 }
 
 /**
- * The composer's way to attach a photo or a file on Android: Compose's
+ * The composer's way to attach a new photo, a saved one or a file on Android: Compose's
  * dropdown, opened over the composer (see ComposerMenuAnchor). Like the
  * model's and the approval mode's menus, the popup does not take focus, so the
  * prompt keeps it and the keyboard stays up while the menu is open.
@@ -102,12 +102,12 @@ export function ChatAttachmentMenu(props: ChatAttachmentMenuProps) {
 	return <AttachButton {...props} />;
 }
 
-function AttachButton({ disabled, canAttachFile, onChoosePhoto, onChooseFile }: ChatAttachmentMenuProps) {
+function AttachButton({ disabled, canAttachFile, onTakePhoto, onChoosePhoto, onChooseFile }: ChatAttachmentMenuProps) {
 	const t = useTheme();
 	const anchor = useContext(AnchorContext);
 	// The rows outlive the render that opened them, and the composer's
 	// attachment key can change while they are up: they call the latest pickers.
-	const pickers = useStableFunctionProps({ onChoosePhoto, onChooseFile });
+	const pickers = useStableFunctionProps({ onTakePhoto, onChoosePhoto, onChooseFile });
 	// Attachments turning off (a reviewer that stopped), files coming or going
 	// with the agent's capabilities, or the plus going away closes the menu it
 	// opened: its rows no longer match what may be attached. A layout effect, so
@@ -138,9 +138,10 @@ function AttachButton({ disabled, canAttachFile, onChoosePhoto, onChooseFile }: 
 	if (disabled || !anchor) return <View accessible {...button} style={[styles.trigger, styles.disabled]}>{glyph}</View>;
 
 	// No haptic: choosing opens the system picker, a move to another screen.
-	const mark = (name: "photo" | "file") => <Icon source={materialDrawable(chatMenuSymbols[name].android)} size={iconSize.xl} tint={t.textSecondary} />;
+	const mark = (name: "camera" | "photo" | "file") => <Icon source={materialDrawable(chatMenuSymbols[name].android)} size={iconSize.xl} tint={t.textSecondary} />;
 	const rows = (
 		<>
+			<MenuRow label="Take Photo" leading={mark("camera")} onClick={() => anchor.choose(pickers.onTakePhoto)} />
 			<MenuRow label="Choose Photo" leading={mark("photo")} onClick={() => anchor.choose(pickers.onChoosePhoto)} />
 			{canAttachFile ? <MenuRow label="Choose File" leading={mark("file")} onClick={() => anchor.choose(pickers.onChooseFile)} /> : null}
 		</>

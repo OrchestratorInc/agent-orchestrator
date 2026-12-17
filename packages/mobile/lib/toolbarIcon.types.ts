@@ -72,6 +72,7 @@ export const materialDrawableNames = [
 	"palette",
 	"person_add",
 	"photo",
+	"photo_camera",
 	"play_arrow",
 	"power_settings_new",
 	"qr_code_scanner",

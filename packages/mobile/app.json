@@ -118,14 +118,15 @@
 			[
 				"expo-camera",
 				{
-					"cameraPermission": "Allow Orchestrator to scan the pairing QR code.",
+					"cameraPermission": "Allow Orchestrator to scan pairing QR codes and take photos to attach to conversations.",
 					"recordAudioAndroid": false
 				}
 			],
 			[
 				"expo-image-picker",
 				{
-					"photosPermission": "Allow Orchestrator to attach images to agent conversations."
+					"photosPermission": "Allow Orchestrator to attach images to agent conversations.",
+					"cameraPermission": "Allow Orchestrator to scan pairing QR codes and take photos to attach to conversations."
 				}
 			],
 			"expo-document-picker",

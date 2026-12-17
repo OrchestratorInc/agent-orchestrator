@@ -16,11 +16,12 @@ export function ComposerMenuAnchor({ children }: { children: ReactNode }) {
 	return <>{children}</>;
 }
 
-/** The composer's way to attach a photo or a file: SwiftUI's pull-down menu. */
-export function ChatAttachmentMenu({ disabled, canAttachFile, onChoosePhoto, onChooseFile }: ChatAttachmentMenuProps) {
+/** The composer's way to attach a new photo, a saved one or a file: SwiftUI's pull-down menu. */
+export function ChatAttachmentMenu({ disabled, canAttachFile, onTakePhoto, onChoosePhoto, onChooseFile }: ChatAttachmentMenuProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
 	const actions: MenuAction[] = [
+		{ id: "camera", title: "Take Photo", image: chatMenuIcon("camera") },
 		{ id: "photo", title: "Choose Photo", image: chatMenuIcon("photo") },
 		...(canAttachFile ? [{ id: "file", title: "Choose File", image: chatMenuIcon("file") } satisfies MenuAction] : []),
 	];
@@ -35,6 +36,7 @@ export function ChatAttachmentMenu({ disabled, canAttachFile, onChoosePhoto, onC
 
 	// No haptic: choosing opens the system picker, a move to another screen.
 	const choose = (event: NativeActionEvent) => {
+		if (event.nativeEvent.event === "camera") onTakePhoto();
 		if (event.nativeEvent.event === "photo") onChoosePhoto();
 		if (event.nativeEvent.event === "file") onChooseFile();
 	};
