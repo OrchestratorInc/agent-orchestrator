@@ -409,6 +409,15 @@ func TestSessionsAPI_ActivityForwardsClaudeSubagentFacts(t *testing.T) {
 		(*rec.gotSignal.RunningBackgroundTaskIDs)[0] != "shell-1" {
 		t.Fatalf("running background tasks = %+v", rec.gotSignal.RunningBackgroundTaskIDs)
 	}
+	overCapBackgroundIDs := strings.TrimSuffix(strings.Repeat(`"shell-2",`, 129), ",")
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/activity",
+		`{"state":"idle","event":"stop","launchId":"launch-1","runningSubagentIds":["child-1"],"runningBackgroundTaskIds":[`+overCapBackgroundIDs+`]}`)
+	if status != http.StatusOK {
+		t.Fatalf("activity = %d, want 200; body=%s", status, body)
+	}
+	if rec.gotSignal.RunningSubagentIDs != nil || rec.gotSignal.RunningBackgroundTaskIDs != nil {
+		t.Fatalf("over-cap background snapshot was not rejected: %+v", rec.gotSignal)
+	}
 	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/activity",
 		`{"state":"idle","event":"stop","launchId":"launch-1","runningBackgroundTaskIds":["shell-2"]}`)
 	if status != http.StatusOK || rec.gotSignal.RunningSubagentIDs != nil || rec.gotSignal.RunningBackgroundTaskIDs != nil {
