@@ -185,6 +185,11 @@ function localSteps(commands: string[] | undefined): ScriptStepDraft[] | undefin
 }
 
 const emptyStep = (): ScriptStepDraft => ({ command: "", folder: "", timeout: "" });
+const refreshDrafts = (setupSnapshot: SetupSnapshotDraft | undefined): ScriptStepDraft[] => setupSnapshot?.refresh.length ? setupSnapshot.refresh.map((step) => ({ ...step })) : [emptyStep()];
+const snapshotDraft = (setupSnapshot: SetupSnapshotDraft): Omit<SetupSnapshotDraft, "refresh"> => ({
+	enabled: setupSnapshot.enabled, refreshIntervalMinutes: setupSnapshot.refreshIntervalMinutes,
+	services: setupSnapshot.services.map((row) => ({ ...row })), commands: setupSnapshot.commands.map((row) => ({ ...row })),
+});
 /** The i18n key part of each list's step labels and buttons (settings.project.addSetupStep, ...). */
 const kindKey = { setup: "Setup", cleanup: "Cleanup", refresh: "Refresh" } as const satisfies Record<ScriptKind, string>;
 
@@ -302,12 +307,9 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 	const [drafts, setDrafts] = useState<Record<ScriptKind, ScriptStepDraft[]>>(() => ({
 		setup: postCreate?.length ? postCreate.map((step) => ({ ...step })) : [emptyStep()],
 		cleanup: preRemove?.length ? preRemove.map((step) => ({ ...step })) : [emptyStep()],
-		refresh: setupSnapshot?.refresh.length ? setupSnapshot.refresh.map((step) => ({ ...step })) : [emptyStep()],
+		refresh: refreshDrafts(setupSnapshot),
 	}));
-	const [snapshot, setSnapshot] = useState<Omit<SetupSnapshotDraft, "refresh"> | undefined>(() => setupSnapshot && {
-		enabled: setupSnapshot.enabled, refreshIntervalMinutes: setupSnapshot.refreshIntervalMinutes,
-		services: setupSnapshot.services.map((row) => ({ ...row })), commands: setupSnapshot.commands.map((row) => ({ ...row })),
-	});
+	const [snapshot, setSnapshot] = useState<Omit<SetupSnapshotDraft, "refresh"> | undefined>(() => setupSnapshot && snapshotDraft(setupSnapshot));
 	// A step keeps its folder as stored, even one that is not among the project's
 	// repositories any more (it is listed by folder name), so saving never moves
 	// a step into another repository on its own.
@@ -340,6 +342,16 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 	};
 	const showRepositoryMenu = repositories.length > 0 || [...drafts.setup, ...drafts.cleanup, ...drafts.refresh].some((step) => step.folder !== "");
 	const [saved, setSaved] = useState(() => JSON.stringify(commands));
+	// The offering that makes snapshots available can arrive after the editor
+	// mounts; its settings then join the form (and what counts as saved) once,
+	// leaving every edit made so far in place.
+	if (setupSnapshot && !snapshot) {
+		const added = snapshotDraft(setupSnapshot);
+		const refresh = refreshDrafts(setupSnapshot);
+		setSnapshot(added);
+		setDrafts((current) => ({ ...current, refresh }));
+		setSaved((current) => JSON.stringify({ ...JSON.parse(current) as ScriptSteps, setupSnapshot: { ...added, refresh: kept(refresh) } }));
+	}
 	const [savedAt, setSavedAt] = useState(false);
 	const dirty = JSON.stringify(commands) !== saved;
 	const mutation = useMutation({

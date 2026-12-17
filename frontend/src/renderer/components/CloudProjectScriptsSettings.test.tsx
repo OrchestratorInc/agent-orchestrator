@@ -349,3 +349,23 @@ it("keeps a stored rebuild interval that is not one of the offered ones until it
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(2));
 	expect(mocks.patch.mock.calls[1][2].config.setupSnapshot.refreshIntervalMinutes).toBe(120);
 });
+
+it("adds the Snapshot tab once the offering includes setup snapshots, keeping unsaved edits", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle", setupSnapshot: { refresh: ["pnpm install --prefer-offline"] } }) });
+	const states: { phase: string; dirty?: boolean }[] = [];
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	const ui = () => <QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" onSaveState={(state) => states.push(state)} /></QueryClientProvider>;
+	const { rerender } = render(ui());
+	expect(await screen.findByLabelText("Step 1")).toHaveValue("npm ci");
+	expect(screen.queryByRole("tab", { name: "Snapshot" })).toBeNull();
+	mocks.features = ["setup-snapshots"];
+	rerender(ui());
+	await waitFor(() => expect(states.at(-1)?.dirty).toBe(false));
+	fireEvent.change(screen.getByLabelText("Step 1"), { target: { value: "pnpm install" } });
+	await waitFor(() => expect(states.at(-1)?.dirty).toBe(true));
+	await userEvent.click(screen.getByRole("tab", { name: "Snapshot" }));
+	expect(screen.getByLabelText("Step 1")).toHaveValue("pnpm install --prefer-offline");
+	await userEvent.click(screen.getByRole("tab", { name: "Setup" }));
+	expect(screen.getByLabelText("Step 1")).toHaveValue("pnpm install");
+});
