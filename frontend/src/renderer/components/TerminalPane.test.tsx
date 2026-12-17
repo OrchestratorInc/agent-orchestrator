@@ -141,7 +141,6 @@ vi.mock("./XtermTerminal", () => ({
 				write: vi.fn((_data, done) => done?.()),
 				writeln: vi.fn(),
 				showLatestOutput: vi.fn(),
-				abandonReplayWrites: vi.fn(),
 				hasMeasuredGrid: true,
 				prepareForActivation: prepareForActivationMock,
 				requestActivationFocus: requestActivationFocusMock,
