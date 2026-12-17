@@ -35,12 +35,19 @@ describe("Bots Experience switch", () => {
 		expect(updateMock).not.toHaveBeenCalled();
 	});
 
-	it("reflects the daemon setting and turns bots off", async () => {
+	it("confirms before turning bots off because it cannot be re-enabled", async () => {
 		settingsMock.mockReturnValue({ botsExperience: true });
 		render(<BotsExperienceRow />);
 		const toggle = screen.getByRole("switch", { name });
 		expect(toggle).toBeChecked();
 		await userEvent.click(toggle);
+		expect(updateMock).not.toHaveBeenCalled();
+		expect(screen.getByRole("dialog")).toHaveTextContent("Turn off Bots Experience?");
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(updateMock).not.toHaveBeenCalled();
+
+		await userEvent.click(toggle);
+		await userEvent.click(screen.getByRole("button", { name: "Turn off" }));
 		expect(updateMock).toHaveBeenCalledWith(false);
 	});
 
