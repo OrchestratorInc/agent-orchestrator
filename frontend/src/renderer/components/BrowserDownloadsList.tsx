@@ -1,16 +1,9 @@
+import { formatDownloadSize } from "../lib/file-size";
 import { Ban, Folder, FolderOpen, Pause, Play, Trash2, X } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import type { BrowserDownload, BrowserDownloadAction } from "../../shared/browser-downloads";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
-
-function formatBytes(bytes: number): string {
-	if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-	const units = ["B", "KB", "MB", "GB"];
-	const exponent = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-	const value = bytes / 1024 ** exponent;
-	return `${value >= 10 || exponent === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[exponent]}`;
-}
 
 /**
  * Download rows. `compact` is the browser toolbar popover: its own scroll
@@ -28,7 +21,7 @@ export function BrowserDownloadsList({
 	onAction: (id: string, action: BrowserDownloadAction) => void;
 	compact?: boolean;
 }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const errorRow = error ? (
 		<p className={compact ? "px-3 py-2 text-xs text-destructive" : "settings-row-bar text-xs text-error"} role="alert">{error}</p>
 	) : null;
@@ -76,8 +69,8 @@ export function BrowserDownloadsList({
 										? download.status === "interrupted"
 											? t("browser.downloads.interrupted")
 											: t(download.status === "paused" ? "browser.downloads.paused" : "browser.downloads.progress", {
-											received: formatBytes(download.receivedBytes),
-											total: download.totalBytes > 0 ? formatBytes(download.totalBytes) : t("browser.downloads.unknownSize"),
+											received: formatDownloadSize(download.receivedBytes, i18n.language),
+											total: download.totalBytes > 0 ? formatDownloadSize(download.totalBytes, i18n.language) : t("browser.downloads.unknownSize"),
 										})
 										: terminalStatus}
 								</p>

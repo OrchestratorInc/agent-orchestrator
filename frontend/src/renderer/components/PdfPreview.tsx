@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask, TextLayer } from "pdfjs-dist";
 import { useArtifactZoomTarget } from "../lib/artifact-zoom";
 import { aoBridge } from "../lib/bridge";
-import { formatBytes } from "./ReadOnlyFileView";
+import { formatFileSize } from "../lib/file-size";
 import { PanelMessage } from "./WorkspaceDiffView";
 import { usePdfArtifactFind } from "../hooks/usePdfArtifactFind";
 
@@ -90,7 +90,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 	path: string;
 	src: string;
 }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const [loaded, setLoaded] = useState<{ pdf: PDFDocumentProxy; pdfjs: Pdfjs; sizes: PageSize[] } | null>(null);
 	const [width, setWidth] = useState(0);
 	const [height, setHeight] = useState(0);
@@ -185,7 +185,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 			</div>
 		);
 	}
-	if (tooLarge !== null) return <PanelMessage>{t("files.explorer.tooLarge", { size: formatBytes(tooLarge) })}</PanelMessage>;
+	if (tooLarge !== null) return <PanelMessage>{t("files.explorer.tooLarge", { size: formatFileSize(tooLarge, i18n.language) })}</PanelMessage>;
 	return (
 		<div aria-label={path} className="board-scrollbar min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-surface p-3" data-artifact-scroll="" ref={scrollRef} role="document">
 			{!loaded ? (

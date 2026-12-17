@@ -88,19 +88,20 @@ export function ComposerAttachmentTile({
 	removeDisabled?: boolean;
 	onRemove: () => void;
 }) {
+	const { i18n } = useTranslation();
 	const remove = <ComposerTileRemove label={removeLabel} disabled={removeDisabled} onRemove={onRemove} />;
 	const previewKind = attachmentPreviewKind(name);
 	const previewsLocally = Boolean(file) && !imageSrc && (previewKind === "video" || previewKind === "pdf");
 	const localUrl = useFileObjectUrl(previewsLocally ? file : undefined);
 	// The picked file wins while it is in memory, even before its object URL exists; the staged copy is for after.
 	const src = previewsLocally ? localUrl : mediaUrl;
-	const details = [attachmentTypeLabel(name), bytes === undefined ? undefined : formatAttachmentSize(bytes)].filter(Boolean).join(" · ") || undefined;
+	const details = [attachmentTypeLabel(name), bytes === undefined ? undefined : formatAttachmentSize(bytes, i18n.language)].filter(Boolean).join(" · ") || undefined;
 	if (imageSrc) return <ImageTile src={imageSrc} name={name} details={details}>{remove}</ImageTile>;
 	// A picked video is a video tile from its first frame, before its object URL exists,
 	// so the tile (and its remove control) is not swapped out for a file card and back.
 	if (previewKind === "video" && (src || previewsLocally)) return <VideoTile src={src} name={name} details={details}>{remove}</VideoTile>;
 	return (
-		<FileCard name={name} bytes={bytes}>
+		<FileCard name={name} details={details}>
 			{previewKind === "pdf" && src ? <PdfThumbnail key={src} src={src} name={name} /> : null}
 			{previewKind === "text" ? <TextThumbnail file={file} url={mediaUrl} /> : null}
 			{remove}
@@ -183,9 +184,8 @@ const THUMB_CLASS = "relative flex size-11 shrink-0 items-center justify-center 
  * A file card: its thumbnail, then the name and its type and size. The
  * thumbnail is the first child that draws one, else the file type's icon.
  */
-function FileCard({ name, bytes, children }: { name: string; bytes?: number; children: ReactNode }) {
+function FileCard({ name, details, children }: { name: string; details?: string; children: ReactNode }) {
 	const Icon = artifactFileIcon({ kind: "file", path: name });
-	const details = [attachmentTypeLabel(name), bytes === undefined ? undefined : formatAttachmentSize(bytes)].filter(Boolean).join(" · ");
 	return (
 		<li title={name} className={cn(TILE_CLASS, "flex w-50 items-center gap-2.5 p-1.5 pr-4")}>
 			{/* The icon shows until a preview paints over it, or when there is none. */}

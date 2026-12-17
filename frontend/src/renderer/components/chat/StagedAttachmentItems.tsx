@@ -49,13 +49,14 @@ export function AttachmentStrip({
 
 /** A file tile's contents: the name on top, then its type as a pill and its size when known. */
 export function AttachmentFileCard({ name, bytes }: { name: string; bytes?: number }) {
+	const { i18n } = useTranslation();
 	const type = attachmentTypeLabel(name);
 	return (
 		<>
 			<span className="line-clamp-2 text-foreground">{name}</span>
 			<span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
 				{type ? <span className={ATTACHMENT_TILE_PILL_CLASS}>{type}</span> : null}
-				{bytes === undefined ? null : <span className="whitespace-nowrap text-caption tabular-nums">{formatAttachmentSize(bytes)}</span>}
+				{bytes === undefined ? null : <span className="whitespace-nowrap text-caption tabular-nums">{formatAttachmentSize(bytes, i18n.language)}</span>}
 			</span>
 		</>
 	);

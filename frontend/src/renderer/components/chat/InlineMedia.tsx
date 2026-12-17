@@ -82,13 +82,13 @@ function photoBoxStyle(media: MediaRef): React.CSSProperties | undefined {
  * (not autoplaying) and expand into the lightbox on demand.
  */
 export function InlineMedia({ media }: { media: MediaRef }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const remote = useChatRemoteSession();
 	const localBaseUrl = useSyncExternalStore(subscribeApiBaseUrl, getApiBaseUrl, getApiBaseUrl);
 	const baseUrl = remote ? remote.baseUrl : localBaseUrl;
 	const src = baseUrl ? `${baseUrl.replace(/\/+$/, "")}${media.path}` : null;
 	const fileName = mediaFileName(media);
-	const details = media.bytes > 0 ? formatAttachmentSize(media.bytes) : undefined;
+	const details = media.bytes > 0 ? formatAttachmentSize(media.bytes, i18n.language) : undefined;
 
 	const [expanded, setExpanded] = useState(false);
 	const [saving, setSaving] = useState(false);

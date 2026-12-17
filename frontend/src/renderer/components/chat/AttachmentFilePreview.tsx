@@ -94,7 +94,7 @@ function TextViewer({ src, name, start, onOpenChange }: {
 	start?: string;
 	onOpenChange: (open: boolean) => void;
 }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const [full, setFull] = useState<{ text: string; more: boolean }>();
 	const [failed, setFailed] = useState(false);
 	const [attempt, setAttempt] = useState(0);
@@ -122,7 +122,7 @@ function TextViewer({ src, name, start, onOpenChange }: {
 					<DialogTitle className="min-w-0 flex-1 truncate text-sm">{name}</DialogTitle>
 					{full?.more ? (
 						<>
-							<span className="text-xs text-muted-foreground">{t("chat.attachment.viewerTruncated", { size: formatAttachmentSize(TEXT_VIEWER_BYTES) })}</span>
+							<span className="text-xs text-muted-foreground">{t("chat.attachment.viewerTruncated", { size: formatAttachmentSize(TEXT_VIEWER_BYTES, i18n.language) })}</span>
 							<Button
 								type="button"
 								variant="secondary"

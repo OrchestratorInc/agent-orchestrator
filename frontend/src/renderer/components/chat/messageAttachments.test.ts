@@ -24,9 +24,9 @@ describe("file chip details", () => {
 	});
 
 	it("scales a size to the unit that reads best", () => {
-		expect(formatAttachmentSize(300)).toBe("300 B");
-		expect(formatAttachmentSize(2048)).toBe("2.0 KB");
-		expect(formatAttachmentSize(3 * 1024 * 1024)).toBe("3.0 MB");
+		expect(formatAttachmentSize(300, "en")).toBe("300 B");
+		expect(formatAttachmentSize(2048, "en")).toBe("2.0 KB");
+		expect(formatAttachmentSize(3 * 1024 * 1024, "de")).toBe("3,0 MB");
 	});
 });
 

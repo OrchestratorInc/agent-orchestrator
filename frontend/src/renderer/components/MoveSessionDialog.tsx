@@ -24,7 +24,7 @@ import { moveErrorText, withMoveStateText } from "../lib/cloud-move-state";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
-import { formatBytes } from "./ReadOnlyFileView";
+import { formatFileSize } from "../lib/file-size";
 import { LAST_CLONE_DESTINATION_KEY } from "./CloneRepositoryDialog";
 import { Button } from "./ui/button";
 import {
@@ -376,7 +376,7 @@ function MoveStepList({ steps = STEPS, step, error, finished, lastFailed, label 
 
 /** Moves an AO Cloud session to a project on this computer. */
 function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSession; orgId: string; onClose: () => void }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const queryClient = useQueryClient();
 	const navigateToSession = useNavigateToSession();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
@@ -627,8 +627,8 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 										<dd className="text-settings-label">
 											{transcript && transcript.bytes > 0
 												? transcript.subagents
-													? t("move.conversationTranscriptSubagents", { count: transcript.subagents, size: formatBytes(transcript.bytes) })
-													: t("move.conversationTranscript", { size: formatBytes(transcript.bytes) })
+													? t("move.conversationTranscriptSubagents", { count: transcript.subagents, size: formatFileSize(transcript.bytes, i18n.language) })
+													: t("move.conversationTranscript", { size: formatFileSize(transcript.bytes, i18n.language) })
 												: t("move.conversationNote")}
 										</dd>
 										{ready ? (
