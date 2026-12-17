@@ -279,32 +279,3 @@ func TestRefreshOrchestratorPromptsRetriesWhenTheTurnEndsDuringARefusedRestart(t
 		t.Fatalf("restarted %v, want the orchestrator once its turn ended", got)
 	}
 }
-
-// Turning cloud offload on or off changes what an orchestrator may do, so a
-// live orchestrator chat restarts with the new instructions once idle.
-func TestRefreshOrchestratorPromptsFollowsCloudOffload(t *testing.T) {
-	restarter := &promptRestarter{recordingLauncher: &recordingLauncher{live: true}}
-	mgr, store, _ := newChatManager(t, restarter)
-	seedV2Orchestrator(store, domain.ActivityIdle)
-	mode := domain.OrchestratorModeV1
-	mgr.SetOrchestratorMode(modeSetting(&mode))
-	offload := false
-	mgr.SetCloudOffloadEnabled(func(context.Context) bool { return offload })
-	ctx := context.Background()
-	prompt, err := mgr.buildSystemPrompt(ctx, domain.KindOrchestrator, chatTestProject, "mer-orchestrator", "", true)
-	if err != nil || !strings.Contains(prompt, "Never move sessions to the cloud yourself") {
-		t.Fatalf("offload off: err=%v, prompt lacks today's cloud rule", err)
-	}
-	if err := mgr.RefreshOrchestratorPrompts(ctx, ""); err != nil || len(restarter.restarted()) != 0 {
-		t.Fatalf("unchanged setting: err=%v restarted %v", err, restarter.restarted())
-	}
-
-	offload = true
-	if err := mgr.RefreshOrchestratorPrompts(ctx, ""); err != nil || len(restarter.restarted()) != 1 {
-		t.Fatalf("offload turned on: err=%v restarted %v, want the orchestrator", err, restarter.restarted())
-	}
-	prompt, err = mgr.buildSystemPrompt(ctx, domain.KindOrchestrator, chatTestProject, "mer-orchestrator", "", true)
-	if err != nil || !strings.Contains(prompt, "The human lets you run workers in Orchestrator Cloud yourself") || strings.Contains(prompt, "Never move sessions to the cloud yourself") {
-		t.Fatalf("offload on: err=%v, prompt lacks the offload guidance or keeps the old rule", err)
-	}
-}

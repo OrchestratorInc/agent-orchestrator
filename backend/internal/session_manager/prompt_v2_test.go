@@ -25,15 +25,25 @@ func TestOrchestratorV2PromptUsesOrchestratorCommands(t *testing.T) {
 			t.Errorf("V2 prompt missing %q", want)
 		}
 	}
+	// Orchestrator Cloud keeps projects: a cloud worker can only start in a
+	// cloud project, so the cloud section names these cloud commands. Only
+	// they are set aside; a local project command still fails below.
+	local := v2
+	for _, cloud := range []string{"`ao project ls --host cloud`", "`ao project get <cloud-project-id> --host cloud`", "--host cloud --project <cloud-project-id>", "Orchestrator Cloud project", "Cloud project"} {
+		if !strings.Contains(local, cloud) {
+			t.Errorf("V2 cloud section no longer says %q; update the cloud names here", cloud)
+		}
+		local = strings.ReplaceAll(local, cloud, "")
+	}
 	for _, unwanted := range []string{"ao project", "--project", "{project-id}", "ao routine add", "Keep your objective moving"} {
-		if strings.Contains(v2, unwanted) {
+		if strings.Contains(local, unwanted) {
 			t.Errorf("V2 prompt still contains %q", unwanted)
 		}
 	}
 
 	// The only "project" left is in names the user cannot rename: MCP tools,
 	// the session env var and the app's board route.
-	rest := v2
+	rest := local
 	for _, fixed := range []string{"project_instructions_get", "project_instructions_update", "AO_PROJECT_ID", "ao://projects/"} {
 		rest = strings.ReplaceAll(rest, fixed, "")
 	}

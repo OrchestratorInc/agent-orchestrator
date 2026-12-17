@@ -362,20 +362,6 @@ func (s *Service) SetArchiveOnMerge(ctx context.Context, enabled bool) (Snapshot
 	return s.Get(ctx)
 }
 
-// CloudOffload reports the cloud offload setting; a read failure counts as off.
-func (s *Service) CloudOffload(ctx context.Context) CloudOffload {
-	snapshot, err := s.store.GetAppSettings(ctx)
-	if err != nil {
-		return CloudOffload{MaxWorkers: DefaultCloudOffloadMaxWorkers}
-	}
-	return snapshot.CloudOffload
-}
-
-// CloudOffloadEnabled reports whether orchestrators may offload to the cloud.
-func (s *Service) CloudOffloadEnabled(ctx context.Context) bool {
-	return s.CloudOffload(ctx).Enabled
-}
-
 // SetCloudOffloadObserver supplies what runs after a cloud offload change is saved.
 func (s *Service) SetCloudOffloadObserver(changed func(ctx context.Context, value CloudOffload, source string)) {
 	s.cloudOffloadChanged.Store(&changed)

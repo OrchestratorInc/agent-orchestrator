@@ -48,7 +48,7 @@ func TestCloudOffloadChangeIsSavedAndReported(t *testing.T) {
 		t.Fatal("an agent turned cloud offload on")
 	}
 	snapshot, err := svc.SetCloudOffload(ctx, settingssvc.CloudOffloadChange{Enabled: &on, MaxWorkers: &three, Source: settingssvc.CloudOffloadSourceApp})
-	if err != nil || snapshot.CloudOffload != (settingssvc.CloudOffload{Enabled: true, MaxWorkers: 3}) || !svc.CloudOffloadEnabled(ctx) {
+	if err != nil || snapshot.CloudOffload != (settingssvc.CloudOffload{Enabled: true, MaxWorkers: 3}) {
 		t.Fatalf("snapshot=%+v err=%v", snapshot.CloudOffload, err)
 	}
 	if len(sink.events) != 1 || sink.events[0].Name != "ao.orchestrators.cloud_offload_changed" {
