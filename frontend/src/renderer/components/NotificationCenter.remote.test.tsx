@@ -271,7 +271,7 @@ it("still offers older notifications from a host when every loaded row is hidden
 	await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
 
 	expect(await screen.findByRole("button", { name: "Load earlier from Host A" })).toBeInTheDocument();
-	expect(screen.queryByText("No notifications yet.")).not.toBeInTheDocument();
+	expect(screen.queryByText("No notifications yet")).not.toBeInTheDocument();
 });
 
 it("drops older pages when polling moves the first-page cursor", async () => {
