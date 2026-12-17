@@ -369,3 +369,38 @@ it("adds the Snapshot tab once the offering includes setup snapshots, keeping un
 	await userEvent.click(screen.getByRole("tab", { name: "Setup" }));
 	expect(screen.getByLabelText("Step 1")).toHaveValue("pnpm install");
 });
+
+it("keeps a multiline service command's lines", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	mocks.features = ["setup-snapshots"];
+	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle", setupSnapshot: { services: [{ name: "db", command: "echo one\necho two" }] } }) });
+	renderScripts();
+	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
+	const command = screen.getByLabelText("Command 1");
+	expect(command).toHaveValue("echo one\necho two");
+	fireEvent.change(command, { target: { value: "echo one\necho three" } });
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	expect(mocks.patch.mock.calls[0][2].config.setupSnapshot.services).toEqual([{ name: "db", command: "echo one\necho three" }]);
+});
+
+it("stays saved when the offering adds snapshots while a save is on its way", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	const config = { ...withoutCoder, sandboxProvider: "freestyle", setupSnapshot: { refresh: ["pnpm install"] } };
+	mocks.get.mockResolvedValue({ project: project(config) });
+	let answer!: () => void;
+	mocks.patch.mockImplementation(() => new Promise((resolve) => { answer = () => resolve({ project: project(config) }); }));
+	const states: { phase: string; dirty?: boolean }[] = [];
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	const ui = () => <QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" onSaveState={(state) => states.push(state)} /></QueryClientProvider>;
+	const { rerender } = render(ui());
+	fireEvent.change(await screen.findByLabelText("Step 1"), { target: { value: "pnpm install" } });
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	expect(mocks.patch.mock.calls[0][2].config).not.toHaveProperty("setupSnapshot");
+	mocks.features = ["setup-snapshots"];
+	rerender(ui());
+	await screen.findByRole("tab", { name: "Snapshot" });
+	await act(async () => answer());
+	await waitFor(() => expect(states.at(-1)).toMatchObject({ phase: "saved", dirty: false }));
+});

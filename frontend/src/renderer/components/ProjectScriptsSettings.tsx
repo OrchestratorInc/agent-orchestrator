@@ -27,6 +27,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Switch } from "./ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
+import { Textarea } from "./ui/textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 
 type Project = components["schemas"]["Project"];
@@ -359,7 +360,16 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 			await save(scripts);
 			return scripts;
 		},
-		onSuccess: (scripts) => { setSaved(JSON.stringify(scripts)); setSavedAt(true); onSaved(); },
+		onSuccess: (scripts) => {
+			// Snapshot settings that joined the form while this save was on its way
+			// stay saved: the save did not send them.
+			setSaved((current) => {
+				const before = JSON.parse(current) as ScriptSteps;
+				return JSON.stringify(!scripts.setupSnapshot && before.setupSnapshot ? { ...scripts, setupSnapshot: before.setupSnapshot } : scripts);
+			});
+			setSavedAt(true);
+			onSaved();
+		},
 	});
 	const retry = useMutation({
 		mutationFn: async () => {
@@ -423,14 +433,15 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 		<Button className="gap-1.5 self-start" disabled={locked} onClick={() => updateSteps(kind, [...drafts[kind], emptyStep()])} size="sm" type="button" variant="quiet"><Plus aria-hidden="true" />{t(`settings.project.add${kindKey[kind]}Step`)}</Button>
 	</div></TooltipProvider>;
 	const namedList = (list: "services" | "commands") => snapshot && <div className="space-y-2">
-		{snapshot[list].map((row, index) => <div key={index} className="flex items-center gap-2">
+		{snapshot[list].map((row, index) => <div key={index} className="flex items-start gap-2">
 			<Input aria-invalid={namedCommandInvalid(row) || undefined} aria-label={t("settings.project.snapshotNamedName", { number: index + 1 })} autoComplete="off" className="w-36" disabled={locked} maxLength={40}
 				placeholder={t(list === "services" ? "settings.project.snapshotServiceNamePlaceholder" : "settings.project.snapshotCommandNamePlaceholder")} spellCheck={false} value={row.name}
 				onChange={(event) => updateSnapshot({ [list]: snapshot[list].map((item, i) => i === index ? { ...item, name: event.target.value } : item) })} />
-			<Input aria-label={t("settings.project.snapshotNamedCommand", { number: index + 1 })} autoComplete="off" className="min-w-0 flex-1" disabled={locked} maxLength={4096}
+			{/* A command may span lines, so it is a field that grows with them. */}
+			<Textarea aria-label={t("settings.project.snapshotNamedCommand", { number: index + 1 })} autoComplete="off" className="field-sizing-content max-h-40 min-h-control-form flex-1 resize-none py-1.5 font-mono text-xs" disabled={locked} maxLength={4096} rows={1}
 				placeholder={t(list === "services" ? "settings.project.snapshotServiceCommandPlaceholder" : "settings.project.snapshotCommandCommandPlaceholder")} spellCheck={false} value={row.command}
 				onChange={(event) => updateSnapshot({ [list]: snapshot[list].map((item, i) => i === index ? { ...item, command: event.target.value } : item) })} />
-			<Button aria-label={t("settings.project.snapshotNamedRemove", { number: index + 1 })} disabled={locked} size="icon-xs" variant="destructive-ghost" type="button"
+			<Button aria-label={t("settings.project.snapshotNamedRemove", { number: index + 1 })} className="mt-1.5" disabled={locked} size="icon-xs" variant="destructive-ghost" type="button"
 				onClick={() => updateSnapshot({ [list]: snapshot[list].filter((_, i) => i !== index) })}><Trash2 aria-hidden="true" /></Button>
 		</div>)}
 		<Button className="self-start" disabled={locked || snapshot[list].length >= (list === "services" ? 10 : 20)} onClick={() => updateSnapshot({ [list]: [...snapshot[list], { name: "", command: "" }] })} size="sm" type="button" variant="quiet">
