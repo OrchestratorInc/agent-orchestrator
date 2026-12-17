@@ -99,6 +99,7 @@ export type SpawnComposerControlsProps = {
 	 */
 	ultracode?: FastToggle;
 	/** The attach button offers both the photo library and the file picker. */
+	onTakePhoto: () => void;
 	onChoosePhoto: () => void;
 	onChooseFile: () => void;
 	/** Takes images pasted into the prompt field; null while they can't be attached. */

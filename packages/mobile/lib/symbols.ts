@@ -117,6 +117,7 @@ export const symbols = {
 	micOff: { ios: "mic.slash", android: "mic_off" },
 	attach: { ios: "paperclip", android: "attach_file" },
 	photo: { ios: "photo", android: "photo" },
+	camera: { ios: "camera", android: "photo_camera" },
 	send: { ios: "arrow.up", android: "arrow_upward" },
 	keyboardDismiss: { ios: "keyboard.chevron.compact.down", android: "keyboard_hide" },
 	/** Opens an agent's page from its preview in the conversation. */

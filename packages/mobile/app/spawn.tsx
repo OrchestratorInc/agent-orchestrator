@@ -26,6 +26,7 @@ import { appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN
 import { handOnShare, onShareHanded, takeHandedShare, type IncomingShare } from "../lib/incomingShare";
 import { holdNewTaskPage } from "../lib/shareLink";
 import { ComposerAttachmentTray } from "../lib/chat/ComposerAttachmentTray";
+import { takeAttachmentPhoto } from "../lib/chat/takePhoto";
 import type { ComposerImageAsset, PasteOverflow } from "../lib/chat/composerImages";
 import { SpawnComposerControls } from "../lib/spawn-composer-controls";
 import { SpawnSuggestionHost, type SpawnSuggestionOverlay } from "../lib/spawn-composer";
@@ -1083,6 +1084,11 @@ function SpawnPage() {
 		if (result.canceled) return null;
 		return result.assets.map((asset, index) => photoPickerAttachment(asset, index, new File(asset.uri)));
 	}, "Couldn't open your photo library.");
+	const takePhoto = () => addAttachments(async () => {
+		if (attachmentsRef.current.length >= MAX_SPAWN_ATTACHMENTS) throw new Error(`You can attach up to ${MAX_SPAWN_ATTACHMENTS} files.`);
+		const assets = await takeAttachmentPhoto({ base64: false });
+		return assets?.map((asset, index) => photoPickerAttachment(asset, attachmentsRef.current.length + index, new File(asset.uri))) ?? null;
+	}, "Couldn't open the camera.");
 
 	// Pasting is a way to attach too, so it goes through the same gate as the
 	// menu. Native stops a paste at 8 images or 25 MB and says which.
@@ -1345,6 +1351,7 @@ function SpawnPage() {
 					settingsTemplate={settingsTemplate}
 					focused={pageFocused}
 					ultracode={ultracodeToggle}
+					onTakePhoto={edited(() => { void takePhoto(); })}
 					onChoosePhoto={edited(() => { void pickPhotos(); })}
 					onChooseFile={edited(() => { void pickFiles(); })}
 					onPasteImages={busy || !takesFiles ? null : edited(pasteImages)}

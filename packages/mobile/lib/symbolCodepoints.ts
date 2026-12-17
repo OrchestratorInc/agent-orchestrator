@@ -80,6 +80,7 @@ const codepoints: Record<RegistryAndroidSymbol, number> = {
 	close_fullscreen: 0xf1cf,
 	attach_file: 0xe226,
 	photo: 0xe410,
+	photo_camera: 0xe412,
 	arrow_upward: 0xe5d8,
 	keyboard_hide: 0xe31a,
 	account_circle: 0xe853,

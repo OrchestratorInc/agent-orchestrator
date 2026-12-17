@@ -10,6 +10,7 @@ export const chatMenuSymbols = {
 	edit: symbols.rename,
 	copy: symbols.copy,
 	photo: symbols.photo,
+	camera: symbols.camera,
 	file: symbols.file,
 	model: { ios: "square.stack.3d.up", android: "stacks" },
 	effort: { ios: "gauge.medium", android: "speed" },
