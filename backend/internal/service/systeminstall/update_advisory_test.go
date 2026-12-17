@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 func TestUpdateAdvisoryComparesKnownNPMInstallationAndCachesResult(t *testing.T) {
@@ -576,4 +578,26 @@ func TestUpdateAdvisoryKeepsExecutableWithoutReleaseChecks(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUpdateAdvisoryTimeoutRecordsWhereTheWaitGaveUp(t *testing.T) {
+	s := newTestService("darwin", "npm")
+	s.jobs[TargetCodex] = &Job{Target: TargetCodex, Status: StatusSucceeded, Method: "npm"}
+	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+		return VerifyResult{ResolvedPath: "/opt/bin/codex", Output: "codex 1.2.3"}, nil
+	})
+	s.ownsInstallation = func(context.Context, string, string, string, bool) (bool, error) { return true, nil }
+	release := make(chan struct{})
+	defer close(release)
+	s.managedVersion = func(context.Context, Plan) (string, error) {
+		<-release
+		return "1.3.0", nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	_, err := s.UpdateAdvisory(ctx, TargetCodex, false)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %v, want context.DeadlineExceeded", err)
+	}
+	errorstest.RequireOriginStack(t, err, "service/systeminstall")
 }

@@ -69,3 +69,21 @@ func TestCaptureHelperRecordRespectsConsentAndValidation(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 }
+
+func TestCaptureHelperRecordTagsTheExitCode(t *testing.T) {
+	transport := &recordingTransport{events: make(chan *sentry.Event, 1)}
+	if err := Init(Config{DSN: "https://public@example.com/1", InstallID: "ins_sampled_5", Release: "2.0.0", Environment: "stable", Transport: transport}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { finishBackgroundCaptureTest(t) })
+	SetPolicyCheck(func(context.Context) bool { return true })
+	code := 137
+	CaptureHelperRecord(context.Background(), helpererrors.Record{
+		V: 1, Process: helpererrors.ProcessChatHost, Kind: helpererrors.KindExit, ErrorType: "exec_exit", ExitCode: &code,
+		At: time.Now(), Frames: []helpererrors.Frame{{Function: "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost.Run", Line: 12}},
+	})
+	event := <-transport.events
+	if event.Tags["exit_code"] != "137" {
+		t.Fatalf("helper capture tags = %+v, want exit_code 137", event.Tags)
+	}
+}

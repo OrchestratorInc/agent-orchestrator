@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -175,7 +174,8 @@ func TestWindowsProviderJobReapsGrandchild(t *testing.T) {
 			}
 			select {
 			case err := <-done:
-				if err != nil && !(tc.providerExit && errors.Is(err, io.EOF)) {
+				// The bridge exits 0, so its exit is a clean host exit too.
+				if err != nil {
 					t.Fatal(err)
 				}
 			case <-time.After(8 * time.Second):

@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	codexagent "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/codex"
@@ -39,6 +40,8 @@ const (
 	// extension. initialize plus model/list alone cannot prove those mutating
 	// methods without creating provider state during preflight.
 	minimumCodexVersion = "0.146.0"
+	// 0.163 has async_compaction but panics when a background summary fails.
+	asyncCompactionCodexVersion = "0.164.0"
 )
 
 // handshakeTimeout bounds initialize and thread open. These are local IPC calls
@@ -107,6 +110,9 @@ type Driver struct {
 	versionProbe versionProbeFunc
 	persistent   bool
 	connectHost  persistentConnectFunc
+	// asyncCompaction reports whether the last Codex that named its version can
+	// compact in the background.
+	asyncCompaction atomic.Bool
 }
 
 // New builds a Chat driver over the existing Codex agent plugin.
@@ -632,9 +638,11 @@ const aoToolTimeoutSec = 210
 // run_steps batch, which may run the driver's full 60 s before its report and
 // closing read; the daemon allows that call two minutes.
 func (c *conversation) threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string]any {
-	// Codex then writes the compaction summary while the turn keeps running.
-	// Versions without the feature ignore the key.
-	config := map[string]any{"features.async_compaction": true}
+	config := map[string]any{}
+	if c.asyncCompaction {
+		// Codex then writes the compaction summary while the turn keeps running.
+		config["features.async_compaction"] = true
+	}
 	for key, value := range c.shellEnv {
 		config["shell_environment_policy.set."+key] = value
 	}
@@ -815,7 +823,7 @@ func (d *Driver) connectSession(
 		// A daemon stopped mid-initialize leaves a host whose app-server never
 		// was, failing every call "Not initialized". An initialized one refuses
 		// a second initialize and keeps its state.
-		fresh, err := initializeIfNeeded(ctx, conv.conn)
+		fresh, err := d.initializeIfNeeded(ctx, conv)
 		if err != nil {
 			_ = conv.Close()
 			return nil, false, err
@@ -827,7 +835,7 @@ func (d *Driver) connectSession(
 		return conv, false, nil
 	}
 	if transport.SharedCodex {
-		_, err = initializeIfNeeded(ctx, conv.conn)
+		_, err = d.initializeIfNeeded(ctx, conv)
 	} else {
 		err = d.initialize(ctx, conv)
 	}
@@ -839,13 +847,22 @@ func (d *Driver) connectSession(
 }
 
 func (d *Driver) initialize(ctx context.Context, conv *conversation) error {
-	return initializeConnection(ctx, conv.conn)
+	userAgent, err := initializeConnection(ctx, conv.conn)
+	if version, ok := parseCodexVersion(userAgent); ok {
+		oldest, _ := parseCodexVersion(asyncCompactionCodexVersion)
+		conv.asyncCompaction = !version.less(oldest)
+		d.asyncCompaction.Store(conv.asyncCompaction)
+		return err
+	}
+	// A shared app-server answers only its first chat; later ones use that answer.
+	conv.asyncCompaction = d.asyncCompaction.Load()
+	return err
 }
 
 // initializeIfNeeded initializes an app-server reached through a live host. It
 // reports whether the app-server had not been initialized before.
-func initializeIfNeeded(ctx context.Context, connection *conn) (bool, error) {
-	err := initializeConnection(ctx, connection)
+func (d *Driver) initializeIfNeeded(ctx context.Context, conv *conversation) (bool, error) {
+	err := d.initialize(ctx, conv)
 	var refused *rpcError
 	if errors.As(err, &refused) && refused.Code == -32600 && strings.EqualFold(refused.Message, "Already initialized") {
 		return false, nil
@@ -853,19 +870,24 @@ func initializeIfNeeded(ctx context.Context, connection *conn) (bool, error) {
 	return err == nil, err
 }
 
-func initializeConnection(ctx context.Context, connection *conn) error {
+// initializeConnection returns the user agent, which carries the Codex version:
+// "agent-orchestrator/0.167.2 (Mac OS 27.0.1; arm64) ...".
+func initializeConnection(ctx context.Context, connection *conn) (string, error) {
+	var reply struct {
+		UserAgent string `json:"userAgent"`
+	}
 	initCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
 	if err := connection.request(initCtx, "initialize", map[string]any{
 		"clientInfo":   map[string]any{"name": clientName, "title": clientTitle, "version": clientVersion},
 		"capabilities": map[string]any{"experimentalApi": true, "optOutNotificationMethods": nil},
-	}, nil); err != nil {
-		return errors.Errorf("%w: initialize: %w", ports.ErrChatDriverIncompatible, err)
+	}, &reply); err != nil {
+		return "", errors.Errorf("%w: initialize: %w", ports.ErrChatDriverIncompatible, err)
 	}
 	if err := connection.notify("initialized", nil); err != nil {
-		return errors.Errorf("notify initialized: %w", err)
+		return "", errors.Errorf("notify initialized: %w", err)
 	}
-	return nil
+	return reply.UserAgent, nil
 }
 
 // approvalSettings maps AO's existing per-session permission mode onto Codex's

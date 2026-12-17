@@ -126,7 +126,7 @@ func (s *Service) releaseAdvisory(ctx context.Context, target Target, refresh bo
 		return UpdateAdvisory{}, errors.Errorf("systeminstall: unknown harness %q", target)
 	}
 	if err := ctx.Err(); err != nil {
-		return UpdateAdvisory{}, err
+		return UpdateAdvisory{}, errors.WithStack(err)
 	}
 	now := time.Now().UTC()
 	if s.updateChecksDisabled {
@@ -164,7 +164,7 @@ func (s *Service) releaseAdvisory(ctx context.Context, target Target, refresh bo
 	case <-call.done:
 		return call.advisory, call.err
 	case <-ctx.Done():
-		return UpdateAdvisory{}, ctx.Err()
+		return UpdateAdvisory{}, errors.WithStack(ctx.Err())
 	}
 }
 

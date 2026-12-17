@@ -3,6 +3,8 @@ package devices
 import (
 	"context"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -377,4 +379,83 @@ func TestANameBothHeldDevicesShareNeedsAPlatform(t *testing.T) {
 	if got := len(svc.Leases("s-1")); got != 2 {
 		t.Fatalf("leases = %d, want both still held", got)
 	}
+}
+
+func TestDualNamedDeviceIgnoresUnavailableProjectPreference(t *testing.T) {
+	iosOnlyWorkspace := t.TempDir()
+	if err := os.Mkdir(filepath.Join(iosOnlyWorkspace, "App.xcodeproj"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sessions := func(context.Context, domain.SessionID) (SessionInfo, error) {
+		return SessionInfo{WorkspacePath: iosOnlyWorkspace}, nil
+	}
+	newSvc := func(t *testing.T, p *fakeProvider) *Service {
+		t.Helper()
+		svc := newAvailable(Config{DataDir: t.TempDir(), Provider: p, MemoryBudget: 4 * androidDeviceMemory, Sessions: sessions})
+		t.Cleanup(func() { _ = svc.Shutdown() })
+		if _, err := svc.Setup(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		return svc
+	}
+	androidOnlyProvider := func() *fakeProvider {
+		return &fakeProvider{
+			platforms: []ports.DevicePlatformAvailability{
+				{Platform: ports.DevicePlatformIOS, Available: false, Reason: "Xcode is missing."},
+				{Platform: ports.DevicePlatformAndroid, Available: true},
+			},
+			devices: []ports.DeviceInfo{
+				{ID: "pixel", Name: "pixel", Platform: ports.DevicePlatformAndroid},
+			},
+		}
+	}
+
+	t.Run("named_device_on_available_other_platform_without_flag", func(t *testing.T) {
+		svc := newSvc(t, androidOnlyProvider())
+		got, err := svc.Open(context.Background(), "s-1", OpenRequest{DeviceID: "pixel"})
+		if err != nil {
+			t.Fatalf("open named android device without platform flag failed: %v (apiCode=%s)", err, apiCode(err))
+		}
+		if got.Device.ID != "pixel" || got.Device.Platform != ports.DevicePlatformAndroid {
+			t.Fatalf("opened %+v, want android pixel", got.Device)
+		}
+	})
+
+	t.Run("named_device_not_found_on_available_other_platform", func(t *testing.T) {
+		svc := newSvc(t, androidOnlyProvider())
+		_, err := svc.Open(context.Background(), "s-1", OpenRequest{DeviceID: "pixl"})
+		if apiCode(err) != "DEVICE_NOT_FOUND" {
+			t.Fatalf("open unknown named device = %v (apiCode=%s), want DEVICE_NOT_FOUND", err, apiCode(err))
+		}
+		if !strings.Contains(err.Error(), "iOS: Xcode is missing.") {
+			t.Fatalf("open unknown named device error = %q, want unavailable platform reason", err.Error())
+		}
+	})
+
+	t.Run("named_phone_in_ios_only_project_with_only_adb", func(t *testing.T) {
+		var lists atomic.Int32
+		p := &fakeProvider{
+			platforms: []ports.DevicePlatformAvailability{
+				{Platform: ports.DevicePlatformIOS, Reason: "no Xcode"},
+				{Platform: ports.DevicePlatformAndroid, Reason: "missing avdmanager", Phones: true},
+			},
+			devices: []ports.DeviceInfo{
+				{ID: "69101XEA33V537", Name: "Google Pixel 10a", Platform: ports.DevicePlatformAndroid, Booted: true, Physical: true},
+			},
+		}
+		svc := newSvc(t, p)
+		p.mu.Lock()
+		p.listHook = func() { lists.Add(1) }
+		p.mu.Unlock()
+		got, err := svc.Open(context.Background(), "s-1", OpenRequest{DeviceID: "69101XEA33V537"})
+		if err != nil {
+			t.Fatalf("open named phone: %v (apiCode=%s)", err, apiCode(err))
+		}
+		if got.Device.ID != "69101XEA33V537" || !got.Device.Physical {
+			t.Fatalf("opened %+v, want the phone", got.Device)
+		}
+		if n := lists.Load(); n != 1 {
+			t.Fatalf("listed devices %d times, want 1", n)
+		}
+	})
 }
