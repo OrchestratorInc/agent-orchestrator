@@ -9,12 +9,13 @@ const mocks = vi.hoisted(() => ({
 	get: vi.fn(),
 	patch: vi.fn(),
 	defaultProvider: "coder",
+	features: [] as string[],
 	org: { id: "org-1", role: "admin" } as { id: string; role?: string },
 }));
 vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: { getProject: mocks.get, updateProjectSettings: mocks.patch }, ready: true, baseUrl: "https://cloud.test" }),
 }));
-vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ defaultProvider: mocks.defaultProvider }) }));
+vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ defaultProvider: mocks.defaultProvider, features: mocks.features }) }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: mocks.org }) }));
 
 const project = (config: Record<string, unknown>) => ({
@@ -30,6 +31,7 @@ const stored = {
 
 beforeEach(() => {
 	mocks.defaultProvider = "coder";
+	mocks.features = [];
 	mocks.org = { id: "org-1", role: "admin" };
 	mocks.get.mockReset().mockResolvedValue({ project: project(stored) });
 	mocks.patch.mockReset().mockImplementation((_org: string, _id: string, body: { config: Record<string, unknown> }) =>
@@ -288,4 +290,41 @@ it("keeps a repository step's time limit outside its folder wrapper", async () =
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
 	expect(mocks.patch.mock.calls[0][2].config.postCreate).toEqual(["# ao-timeout: 30m\n(\ncd -- '../web' || exit 1\nnpm ci --prefer-offline\n)"]);
+});
+
+it("edits a Freestyle project's setup snapshot where the control plane offers it, and saves it with the scripts", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle", setupSnapshot: { refresh: ["pnpm install --prefer-offline"], refreshIntervalMinutes: 30 } }) });
+	const { unmount } = renderScripts();
+	await screen.findByLabelText("Step 1");
+	expect(screen.queryByRole("tab", { name: "Snapshot" })).toBeNull();
+	unmount();
+	mocks.features = ["setup-snapshots"];
+	renderScripts();
+	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
+	expect(screen.getByRole("switch", { name: "Start sessions from a setup snapshot" })).toBeChecked();
+	expect(screen.getByLabelText("Step 1")).toHaveValue("pnpm install --prefer-offline");
+	await userEvent.click(screen.getByRole("button", { name: "Add service" }));
+	fireEvent.change(screen.getByLabelText("Name 1"), { target: { value: "db" } });
+	fireEvent.change(screen.getByLabelText("Command 1"), { target: { value: "docker compose up db" } });
+	await userEvent.click(screen.getByRole("button", { name: "Add command" }));
+	fireEvent.change(screen.getAllByLabelText("Name 1")[1], { target: { value: "Bad Name" } });
+	fireEvent.change(screen.getAllByLabelText("Command 1")[1], { target: { value: "pnpm test" } });
+	expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+	fireEvent.change(screen.getAllByLabelText("Name 1")[1], { target: { value: "test" } });
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	expect(mocks.patch.mock.calls[0][2]).toEqual({
+		config: {
+			postCreate: ["npm ci"],
+			preRemove: ["docker compose -p \"ao-$AO_SESSION_ID\" down"],
+			setupSnapshot: {
+				enabled: true,
+				refresh: ["pnpm install --prefer-offline"],
+				services: [{ name: "db", command: "docker compose up db" }],
+				commands: [{ name: "test", command: "pnpm test" }],
+				refreshIntervalMinutes: 30,
+			},
+		},
+	});
 });

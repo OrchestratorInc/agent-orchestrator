@@ -3719,6 +3719,51 @@ paths:
                 $ref: "#/components/schemas/SessionPinResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/keep-awake:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: keepSessionAwake
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: >-
+        Keeps the session's sandbox from its idle pause for the given
+        minutes from now (replacing any earlier keep-awake), for a dev
+        server or a long job nobody is watching. The sandbox still pauses
+        when the session is paused by hand, ends, or its plan's limits stop
+        it, and the time it stays awake is billed as usual. Offered with the
+        keep-awake feature; otherwise 404 KEEP_AWAKE_UNAVAILABLE. Anyone who
+        may send to the session may keep it awake.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KeepSessionAwakeInput"
+      responses:
+        "200":
+          description: Until when the session is kept awake.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionKeepAwakeResponse"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: stopKeepingSessionAwake
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: The session pauses when idle again, as usual.
+      responses:
+        "200":
+          description: The session is no longer kept awake.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionKeepAwakeResponse"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/agent-account:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -11978,7 +12023,12 @@ components:
             operations answer 404 CREDITS_DISABLED and a client shows no
             credits. session-fork when sessions can be forked
             (getSessionForkOptions, forkSession); without it a client offers
-            no Fork. Empty when none apply.
+            no Fork. setup-snapshots when new Freestyle and boat sessions of
+            a project with Setup steps boot from a snapshot taken after Setup
+            ran (ProjectConfig.setupSnapshot) and skip Setup; without it a
+            client shows no setup snapshot settings. keep-awake when a
+            session's sandbox can be kept from its idle pause for a while
+            (keepSessionAwake, Session.keepAwakeUntil). Empty when none apply.
           items:
             type: string
         maxAttachmentBytes:
@@ -12932,6 +12982,8 @@ components:
           $ref: "#/components/schemas/ProjectScriptCommands"
         preRemove:
           $ref: "#/components/schemas/ProjectScriptCommands"
+        setupSnapshot:
+          $ref: "#/components/schemas/ProjectSetupSnapshot"
         repos:
           $ref: "#/components/schemas/ProjectAdditionalRepositories"
         agentStartsIn:
@@ -13083,6 +13135,72 @@ components:
         repositories. A stored step whose first line is "# ao-timeout: <N>m"
         runs with a time limit of N minutes (1 to 120). Only organization
         owners and admins may set them.
+    ProjectSetupSnapshot:
+      type: object
+      additionalProperties: false
+      description: >-
+        How a project's sessions skip Setup, where the control plane offers
+        setup-snapshots (Freestyle and boat sessions only; Coder and
+        bring-your-own compute sessions run Setup as before). The control
+        plane runs the project's Setup (postCreate) once in a throwaway VM
+        on the repository's default branch, with the project's environment
+        variables, and snapshots it with the coding agents, the worker, the
+        checkout and everything Setup produced. A new session boots that
+        snapshot, moves its checkout to the latest default branch, runs
+        refresh instead of Setup, and starts services. The snapshot is
+        rebuilt when Setup changes, when the default branch is pushed (at
+        most every few minutes), when AO's worker or coding agents are
+        updated, and every refreshIntervalMinutes. Until a snapshot for the
+        current Setup exists, sessions run Setup as before. refresh holds
+        the steps run in place of Setup on a session that booted a setup
+        snapshot (quick incremental work such as "pnpm install
+        --prefer-offline"), in the same form and environment as Setup steps;
+        when one fails the session runs the full Setup instead, and empty
+        runs nothing. Only organization owners and admins may set it.
+      properties:
+        enabled:
+          type: boolean
+          description: Absent or true uses setup snapshots where the control plane offers them; false always runs Setup in each session.
+        refresh:
+          $ref: "#/components/schemas/ProjectScriptCommands"
+        services:
+          type: array
+          maxItems: 10
+          description: >-
+            Long-running processes (a database, a dev server) each session
+            starts in the background with sh -c in the main repository's
+            checkout once Setup or refresh is done, on every worker start.
+            Their output goes to a log in the sandbox; a service that exits
+            is not restarted. The agent starts without waiting for them.
+          items:
+            $ref: "#/components/schemas/ProjectNamedCommand"
+        commands:
+          type: array
+          maxItems: 20
+          description: >-
+            Named commands the project's agents are told about (build, test,
+            lint), so they run the project's own instead of guessing.
+          items:
+            $ref: "#/components/schemas/ProjectNamedCommand"
+        refreshIntervalMinutes:
+          type: integer
+          minimum: 15
+          maximum: 1440
+          description: How often a used snapshot is rebuilt from the latest default branch; absent is the control plane's default (60).
+    ProjectNamedCommand:
+      type: object
+      additionalProperties: false
+      required: [name, command]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 40
+          pattern: '^[a-z][a-z0-9-]*$'
+        command:
+          type: string
+          minLength: 1
+          maxLength: 4096
     ProjectCoderConfig:
       type: object
       additionalProperties: false
@@ -13385,6 +13503,8 @@ components:
           $ref: "#/components/schemas/ProjectScriptCommands"
         preRemove:
           $ref: "#/components/schemas/ProjectScriptCommands"
+        setupSnapshot:
+          $ref: "#/components/schemas/ProjectSetupSnapshot"
         repos:
           $ref: "#/components/schemas/ProjectAdditionalRepositories"
         agentStartsIn:
@@ -17528,6 +17648,12 @@ components:
           type: string
           format: date-time
           description: When the caller pinned the session; present only while pinned.
+        keepAwakeUntil:
+          type: string
+          format: date-time
+          description: >-
+            Until when the session's sandbox is kept from its idle pause
+            (keepSessionAwake); absent when it pauses as usual.
         agentUsageLimit:
           $ref: "#/components/schemas/SessionAgentUsageLimit"
         sideChats:
@@ -19706,6 +19832,27 @@ components:
           format: uuid
         agentUsageLimit:
           $ref: "#/components/schemas/SessionAgentUsageLimit"
+    KeepSessionAwakeInput:
+      type: object
+      additionalProperties: false
+      properties:
+        minutes:
+          type: integer
+          minimum: 5
+          maximum: 1440
+          description: How long to keep the session awake; absent is 240 (4 hours).
+    SessionKeepAwakeResponse:
+      type: object
+      additionalProperties: false
+      required: [sessionId]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        keepAwakeUntil:
+          type: string
+          format: date-time
+          description: Absent when the session is not kept awake.
     SessionPinResponse:
       type: object
       additionalProperties: false

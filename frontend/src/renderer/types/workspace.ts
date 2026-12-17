@@ -334,6 +334,8 @@ export type WorkspaceSession = {
 		automationRunId?: string;
 		/** The turn its coding agent stopped on at its own usage limit, while it is held with the queue behind it. */
 		agentUsageLimit?: CloudCpSessionAgentUsageLimit;
+		/** Until when its sandbox is kept from the idle pause; absent when it pauses as usual. */
+		keepAwakeUntil?: string;
 		/** Maximum permission mode for Cloud turns in this session. */
 		permissionMode?: "read-only" | "standard" | "trusted";
 		sandboxProvider?: string;

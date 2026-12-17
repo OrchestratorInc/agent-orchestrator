@@ -146,6 +146,9 @@ export type CreateSessionInput = Schemas["CreateSessionInput"];
 export type DeleteSessionResponse = Schemas["DeleteSessionResponse"];
 export type UpdateSessionInput = Schemas["UpdateSessionInput"];
 export type SessionPinResponse = Schemas["SessionPinResponse"];
+export type SessionKeepAwakeResponse = Schemas["SessionKeepAwakeResponse"];
+export type ProjectSetupSnapshot = Schemas["ProjectSetupSnapshot"];
+export type ProjectNamedCommand = Schemas["ProjectNamedCommand"];
 export type SessionAgentUsageLimit = Schemas["SessionAgentUsageLimit"];
 export type SessionAgentUsageLimitResponse =
   Schemas["SessionAgentUsageLimitResponse"];

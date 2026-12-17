@@ -52,6 +52,10 @@ export const AUTOMATIONS_FEATURE = "automations";
 export const AUTOMATION_CALLS_FEATURE = "automations.call";
 /** Offering feature of a control plane where members make API keys (/orgs/{orgId}/service-keys). */
 export const SERVICE_KEYS_FEATURE = "service-keys";
+/** Offering feature of a control plane whose sessions boot a snapshot taken after the project's Setup (config.setupSnapshot). */
+export const SETUP_SNAPSHOTS_FEATURE = "setup-snapshots";
+/** Offering feature of a control plane that keeps a session's sandbox from its idle pause on request (keepSessionAwake). */
+export const KEEP_AWAKE_FEATURE = "keep-awake";
 /**
  * Offering feature of a control plane that takes createSession's nameFromPrompt
  * and titles such a session from its prompt once it starts. Only then may a

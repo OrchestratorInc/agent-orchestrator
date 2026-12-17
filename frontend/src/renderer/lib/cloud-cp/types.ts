@@ -1224,6 +1224,8 @@ export interface CloudCpSession {
 	pinned?: boolean;
 	/** When the caller pinned the session; present only while pinned. */
 	pinnedAt?: string;
+	/** Until when the sandbox is kept from its idle pause (keep-awake); absent when it pauses as usual. */
+	keepAwakeUntil?: string;
 	/** Whether the caller can open side chats here. Absent from older control planes: none are offered. */
 	sideChats?: CloudCpSideChatAvailability;
 	createdAt: string;
@@ -1304,6 +1306,12 @@ export interface CloudCpSideChatEventPage {
 	events: CloudCpSideChatEvent[];
 	hasMore: boolean;
 	nextAfter: number;
+}
+
+/** POST/DELETE /orgs/{orgId}/sessions/{sessionId}/keep-awake */
+export interface CloudCpSessionKeepAwakeResponse {
+	sessionId: string;
+	keepAwakeUntil?: string;
 }
 
 /** POST/DELETE /orgs/{orgId}/sessions/{sessionId}/pin */

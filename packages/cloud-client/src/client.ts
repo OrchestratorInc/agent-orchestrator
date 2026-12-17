@@ -30,6 +30,7 @@ import type {
   CurrentAccount,
   DeleteProjectResponse,
   DeleteSessionResponse,
+  SessionKeepAwakeResponse,
   SessionPinResponse,
   SessionAgentUsageLimitResponse,
   UpdateSessionInput,
@@ -821,6 +822,27 @@ export class CloudClient {
       this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/pin`),
       { method: pinned ? "POST" : "DELETE", signal: options.signal },
     );
+  }
+
+  /**
+   * Keeps the session's sandbox from its idle pause for minutes (absent: 240),
+   * or, with null, lets it pause when idle again.
+   */
+  setSessionKeepAwake(
+    orgId: string,
+    sessionId: string,
+    minutes: number | null | undefined,
+    options: RequestOptions = {},
+  ): Promise<SessionKeepAwakeResponse> {
+    const path = this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/keep-awake`);
+    if (minutes === null) {
+      return this.request(path, { method: "DELETE", signal: options.signal });
+    }
+    return this.request(path, {
+      method: "POST",
+      body: minutes === undefined ? {} : { minutes },
+      signal: options.signal,
+    });
   }
 
   /**
