@@ -22,7 +22,7 @@ import { toReviewerHarnessId } from "../lib/reviewer-harnesses";
 import { captureRendererEvent } from "../lib/telemetry";
 import { aoBridge } from "../lib/bridge";
 import { withQueryFields } from "../lib/query-result";
-import { mergeLiveAndArchivedSessions, readSessionArchive } from "../lib/session-archive";
+import { mergeLiveAndArchivedSessions, readSessionArchive, responseSource, SessionArchiveSourceMismatchError } from "../lib/session-archive";
 import { refetchWhenOlderThan } from "../lib/refetch-when-older-than";
 import { clientForHost } from "../lib/host-clients";
 import { useConnectedHosts } from "./useHostConnection";
@@ -348,9 +348,12 @@ class DaemonNotReadyError extends Error {
 	}
 }
 
-async function readArchivedSessions(): Promise<components["schemas"]["ControllersSessionView"][]> {
-	const { data, error } = await apiClient.GET("/api/v1/sessions", { params: { query: { active: false } } });
+async function readArchivedSessions(source: string): Promise<components["schemas"]["ControllersSessionView"][]> {
+	const { data, error, response } = await apiClient.GET("/api/v1/sessions", { params: { query: { active: false } } });
 	if (error) throw error;
+	// The daemon was replaced between the two reads: its archive must not be
+	// listed beside the other daemon's live sessions.
+	if (responseSource(response) !== source) throw new SessionArchiveSourceMismatchError();
 	return data?.sessions ?? [];
 }
 
@@ -372,14 +375,15 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 	// Only live sessions are polled; the archive is cached and read again only
 	// when it changed (lib/session-archive.ts). The full list was ~950 KB on a
 	// long-lived install, nearly all of it terminated sessions.
-	const [{ data: projectsData, error: projectsError }, { data: sessionsData, error: sessionsError }] =
+	const [{ data: projectsData, error: projectsError }, { data: sessionsData, error: sessionsError, response: sessionsResponse }] =
 		await Promise.all([apiClient.GET("/api/v1/projects"), apiClient.GET("/api/v1/sessions", { params: { query: { active: true } } })]);
 
 	if (projectsError || sessionsError) {
 		throw projectsError ?? sessionsError;
 	}
 
-	const archived = await readSessionArchive(sessionsData?.archived, readArchivedSessions);
+	const source = responseSource(sessionsResponse);
+	const archived = await readSessionArchive(sessionsData?.archived, () => readArchivedSessions(source), Date.now(), source);
 	const sessions = mergeLiveAndArchivedSessions(sessionsData?.sessions ?? [], archived);
 	const botHomes = botHomeSessionIds(sessions);
 	const standaloneName = standaloneWorkspaceName();

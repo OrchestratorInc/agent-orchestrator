@@ -7,6 +7,7 @@ import {
 	mergeLiveAndArchivedSessions,
 	readSessionArchive,
 	resetSessionArchive,
+	responseSource,
 	sessionArchiveNeedsRead,
 } from "./session-archive";
 
@@ -87,8 +88,52 @@ describe("readSessionArchive", () => {
 		expect(sessionArchiveNeedsRead(summary, 2)).toBe(true);
 	});
 
-	it("rethrows when a first read fails", async () => {
-		await expect(readSessionArchive(summary, async () => { throw new Error("boom"); }, 0)).rejects.toThrow("boom");
+	it("lists no archived sessions when a first read fails, and reads again next time", async () => {
+		await expect(readSessionArchive(summary, async () => { throw new Error("boom"); }, 0)).resolves.toEqual([]);
+		expect(sessionArchiveNeedsRead(summary, 1)).toBe(true);
+	});
+
+	it("keeps an event that arrives during the first read", async () => {
+		let release!: () => void;
+		const pending = readSessionArchive(summary, () => new Promise((resolve) => { release = () => resolve([session("old", "a", "2026-01-01T00:00:00Z", true)]); }), 0);
+		markSessionArchiveStale(["old"]);
+		release();
+		await pending;
+		expect(sessionArchiveNeedsRead(summary, 1)).toBe(true);
+	});
+
+	it("keeps an event about a session the last cache did not hold while a re-read is in flight", async () => {
+		await readSessionArchive(summary, async () => [session("old", "a", "2026-01-01T00:00:00Z", true)], 0);
+		markSessionArchiveStale(["old"]);
+		let release!: () => void;
+		const newlyArchived = [session("old", "a", "2026-01-01T00:00:00Z", true), session("just-ended", "a", "2026-02-01T00:00:00Z", true)];
+		const pending = readSessionArchive(summary, () => new Promise((resolve) => { release = () => resolve(newlyArchived); }), 1);
+		markSessionArchiveStale(["just-ended"]);
+		release();
+		await pending;
+		expect(sessionArchiveNeedsRead(summary, 2)).toBe(true);
+	});
+
+	it("does not let an older read that finishes late replace a newer one", async () => {
+		const older = [session("old", "a", "2026-01-01T00:00:00Z", true)];
+		const newer = [{ ...older[0]!, displayName: "renamed" }];
+		let releaseOlder!: () => void;
+		const first = readSessionArchive(summary, () => new Promise((resolve) => { releaseOlder = () => resolve(older); }), 0);
+		markSessionArchiveStale(["old"]);
+		const second = await readSessionArchive(summary, async () => newer, 1);
+		releaseOlder();
+		await expect(first).resolves.toBe(newer);
+		expect(second).toBe(newer);
+		// Later reads keep the newer archive while it is current.
+		await expect(readSessionArchive(summary, async () => older, 2)).resolves.toBe(newer);
+	});
+
+	it("never reuses or falls back to another daemon's archive", async () => {
+		const kept = [session("old", "a", "2026-01-01T00:00:00Z", true)];
+		await readSessionArchive(summary, async () => kept, 0, "http://127.0.0.1:3001");
+		expect(sessionArchiveNeedsRead(summary, 1, "http://127.0.0.1:3001")).toBe(false);
+		expect(sessionArchiveNeedsRead(summary, 1, "http://127.0.0.1:4001")).toBe(true);
+		await expect(readSessionArchive(summary, async () => { throw new Error("boom"); }, 1, "http://127.0.0.1:4001")).resolves.toEqual([]);
 	});
 });
 
@@ -110,5 +155,13 @@ describe("mergeLiveAndArchivedSessions", () => {
 		const merged = mergeLiveAndArchivedSessions(live, archived);
 		expect(merged).toHaveLength(1);
 		expect(merged[0]?.isTerminated).toBe(false);
+	});
+});
+
+describe("responseSource", () => {
+	it("names the daemon by origin", () => {
+		expect(responseSource({ url: "http://127.0.0.1:3001/api/v1/sessions?active=true" } as Response)).toBe("http://127.0.0.1:3001");
+		expect(responseSource(undefined)).toBe("");
+		expect(responseSource({ url: "" } as Response)).toBe("");
 	});
 });

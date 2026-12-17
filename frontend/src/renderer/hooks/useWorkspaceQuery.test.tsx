@@ -53,7 +53,7 @@ vi.mock("./useCloudOrg", () => ({
 }));
 
 import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
-import { SHARED_ARTIFACT_RETRY_MS, UNKNOWN_CLOUD_PROJECT_REFETCH_DEBOUNCE_MS, cloudProjectsQueryKey, cloudSessionsQueryKey, refetchCloudProjectsForUnknownSessions, refreshCloudSessionLifecycle, seedCreatedFreestyleSession, toCloudWorkspace, sharedCloudWorkspacesQueryKey, useCloudSessionQuery, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, useWorkspaceSession, useWorkspaceTraySessions, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { SHARED_ARTIFACT_RETRY_MS, UNKNOWN_CLOUD_PROJECT_REFETCH_DEBOUNCE_MS, cloudProjectsQueryKey, cloudSessionsQueryKey, refetchCloudProjectsForUnknownSessions, refreshCloudSessionLifecycle, seedCreatedFreestyleSession, toCloudWorkspace, sharedCloudWorkspacesQueryKey, useCloudSessionQuery, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, useWorkspaceSession, useWorkspaceTraySessions, workspaceQueryKey, workspaceQueryKeyForHost, workspaceQueryOptions } from "./useWorkspaceQuery";
 import { forgetSharedSessions, sessionWasSharedWithYou } from "../lib/shared-session-memory";
 import { markSessionArchiveStale, resetSessionArchive } from "../lib/session-archive";
 
@@ -1046,6 +1046,26 @@ describe("useWorkspaceScope board presentation", () => {
 });
 
 describe("useWorkspacePolling", () => {
+	it("does not list an archive read from another daemon beside the live sessions", async () => {
+		getMock.mockImplementation(async (url: string, options?: { params?: { query?: { active?: boolean } } }) => {
+			if (url === "/api/v1/projects") return { data: { projects: [{ id: "proj-1", name: "my-app", path: "/p" }] }, error: undefined };
+			const live = options?.params?.query?.active === true;
+			return {
+				data: {
+					sessions: [live
+						? { id: "live-1", projectId: "proj-1", kind: "worker", createdAt: "2026-02-01T00:00:00Z", updatedAt: "2026-02-01T00:00:00Z" }
+						: { id: "old-1", projectId: "proj-1", kind: "worker", isTerminated: true, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" }],
+				},
+				error: undefined,
+				// The daemon was replaced between the live read and the archive read.
+				response: { url: live ? "http://127.0.0.1:3001/api/v1/sessions?active=true" : "http://127.0.0.1:4001/api/v1/sessions?active=false" },
+			};
+		});
+		const queryClient = new QueryClient();
+		const workspaces = await queryClient.fetchQuery(workspaceQueryOptions);
+		expect(workspaces[0]?.sessions.map((session) => session.id)).toEqual(["live-1"]);
+	});
+
 	it("polls only live sessions and re-reads the archive only when it changed", async () => {
 		vi.useFakeTimers();
 		try {

@@ -15,24 +15,40 @@ type ArchiveSummary = components["schemas"]["SessionArchiveSummary"];
  *   - the live list's archive summary (count per project) differs from the one
  *     seen at the last read: a session ended, was restored, or was deleted;
  *   - an event names a session the archive holds (rename, pin, a PR update);
+ *   - any event arrives while a read is in flight, since that read may already
+ *     hold a row the event changed;
  *   - a lifecycle refresh (reconnect, daemon restart), whose gap may hide anything;
+ *   - the live list came from another daemon than the cached archive;
  *   - it is older than ARCHIVE_MAX_AGE_MS, as a backstop.
  */
 export const ARCHIVE_MAX_AGE_MS = 5 * 60_000;
+
+/** Raised when the archive answer came from another daemon than the live list. */
+export class SessionArchiveSourceMismatchError extends Error {
+	constructor() {
+		super("The session archive was read from another daemon than the live list");
+	}
+}
 
 type ArchiveState = {
 	sessions: SessionView[];
 	ids: Set<string>;
 	summaryKey: string | undefined;
+	// The daemon the archive was read from (its origin). An archive is never
+	// reused or offered as a fallback for another daemon's live list.
+	source: string;
 	readAt: number;
 	stale: boolean;
+	// Which read produced it, so an older read finishing late cannot replace it.
+	seq: number;
 };
 
 let state: ArchiveState | undefined;
 // Bumped whenever the archive is marked stale, so a read that started before
 // the change does not clear the mark when it lands.
 let generation = 0;
-let inFlight: { generation: number; promise: Promise<SessionView[]> } | undefined;
+let nextSeq = 0;
+let inFlight: { generation: number; source: string; promise: Promise<SessionView[]> } | undefined;
 
 /** A stable key for an archive summary; undefined when the daemon sent none. */
 export function archiveSummaryKey(summary: ArchiveSummary | undefined | null): string | undefined {
@@ -47,19 +63,23 @@ export function archiveSummaryKey(summary: ArchiveSummary | undefined | null): s
 
 /**
  * Marks the cached archive stale. With no ids (a lifecycle refresh or an event
- * that could not be read) it always does; with ids, only when one of them is
- * an archived session, so live-session churn never re-reads the archive.
+ * that could not be read) it always does. With ids, it does when one of them
+ * is an archived session, or when a read is in flight: that read may already
+ * hold a row the event changed, including one the last cache did not have.
+ * Otherwise live-session churn leaves the archive alone. An empty id list is a
+ * project-level event (the daemon leaves sessionId empty only for those), which
+ * changes no archived row.
  */
 export function markSessionArchiveStale(sessionIds?: readonly string[]): void {
-	if (!state) return;
-	if (sessionIds && !sessionIds.some((id) => state?.ids.has(id))) return;
-	state.stale = true;
+	const named = sessionIds === undefined || sessionIds.some((id) => state?.ids.has(id));
+	if (!named && !inFlight) return;
+	if (state) state.stale = true;
 	generation++;
 }
 
 /** Whether the cached archive must be read again before it is used. */
-export function sessionArchiveNeedsRead(summary: ArchiveSummary | undefined | null, now = Date.now()): boolean {
-	if (!state || state.stale) return true;
+export function sessionArchiveNeedsRead(summary: ArchiveSummary | undefined | null, now = Date.now(), source = ""): boolean {
+	if (!state || state.stale || state.source !== source) return true;
 	const key = archiveSummaryKey(summary);
 	// A daemon that sends no summary gives no way to tell; read every time, as
 	// the single unfiltered list did.
@@ -69,39 +89,48 @@ export function sessionArchiveNeedsRead(summary: ArchiveSummary | undefined | nu
 
 /**
  * The terminated sessions, from the cache when it is still current, otherwise
- * from `read`. Concurrent callers share one read. A failed read falls back to
- * the last good archive (left stale, so the next refresh tries again); with
- * none it rethrows.
+ * from `read`. `source` names the daemon the live list came from; the cache is
+ * only reused, and only offered as a fallback, for that same daemon.
+ * Concurrent callers share one read. A failed read falls back to the last good
+ * archive from the same daemon (left stale, so the next refresh tries again).
+ * With none it returns no archived sessions and stores nothing, so the live
+ * sidebar still loads and the next refresh reads the archive again.
  */
 export async function readSessionArchive(
 	summary: ArchiveSummary | undefined | null,
 	read: () => Promise<SessionView[]>,
 	now = Date.now(),
+	source = "",
 ): Promise<SessionView[]> {
-	if (!sessionArchiveNeedsRead(summary, now)) return state!.sessions;
-	if (inFlight && inFlight.generation === generation) return inFlight.promise;
+	if (!sessionArchiveNeedsRead(summary, now, source)) return state!.sessions;
+	if (inFlight && inFlight.generation === generation && inFlight.source === source) return inFlight.promise;
 	const startedGeneration = generation;
+	const seq = ++nextSeq;
 	const summaryKey = archiveSummaryKey(summary);
 	const promise = read().then(
 		(sessions) => {
+			// A newer read already landed: keep it, and keep any staleness it carries.
+			if (state && state.seq > seq) return state.sessions;
 			state = {
 				sessions,
 				ids: new Set(sessions.map((session) => session.id)),
 				summaryKey,
+				source,
 				readAt: now,
 				stale: generation !== startedGeneration,
+				seq,
 			};
 			return sessions;
 		},
-		(error: unknown) => {
-			if (state) {
+		() => {
+			if (state && state.source === source) {
 				state.stale = true;
 				return state.sessions;
 			}
-			throw error;
+			return [];
 		},
 	);
-	inFlight = { generation: startedGeneration, promise };
+	inFlight = { generation: startedGeneration, source, promise };
 	try {
 		return await promise;
 	} finally {
@@ -141,7 +170,16 @@ function compareListPosition(a: SessionView, b: SessionView): number {
 	return (Date.parse(a.createdAt) || 0) - (Date.parse(b.createdAt) || 0);
 }
 
-/** Drops the cached archive. For tests, and for a switch to another daemon. */
+/** The daemon a response came from, by origin; "" when it cannot tell. */
+export function responseSource(response: Response | undefined): string {
+	try {
+		return response?.url ? new URL(response.url).origin : "";
+	} catch {
+		return "";
+	}
+}
+
+/** Drops the cached archive. For tests. */
 export function resetSessionArchive(): void {
 	state = undefined;
 	inFlight = undefined;
