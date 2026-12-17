@@ -1,10 +1,11 @@
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 import { useCallback, useMemo, useRef } from "react";
 import { FlatList, Platform, RefreshControl, StyleSheet, View } from "react-native";
 import { BoardHeaderItems } from "../../../lib/BoardHeaderItems";
 import { useCloud } from "../../../lib/cloud/CloudProvider";
-import { cloudAgentsOffered } from "../../../lib/cloud/plan";
+import { cloudAgentsOffered, freeHourOffer, freeHourPitch } from "../../../lib/cloud/plan";
 import { useCloudPlan } from "../../../lib/cloud/planStore";
+import { useCloudPlanWatch } from "../../../lib/cloud/useCloudPlanWatch";
 import { CLOUD_HOST_ID } from "../../../lib/cloud/mapping";
 import type { SharedProjectEntry } from "../../../lib/cloud/sharedRows";
 import { useSharedProjects } from "../../../lib/cloud/useSharedProjects";
@@ -35,6 +36,8 @@ import { reachIsLoading } from "../../../lib/machineConnection";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
 
+const projectRowKey = (row: HostedProjectRow) => hostedProjectKey(row.project);
+
 export default function ProjectsScreen() {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -55,6 +58,11 @@ export default function ProjectsScreen() {
 	// A Free organization runs no cloud agents, so a new cloud project could never run anything.
 	const cloudPlan = useCloudPlan(cloudClient, cloud ? cloudOrg?.id : undefined);
 	const canCreateCloudProject = Boolean(cloud) && cloudAgentsOffered(cloudPlan, cloudOrg?.offering) === true;
+	// A new person's free first hour, said where they start: an empty list.
+	const freeHourLead = canCreateCloudProject ? freeHourPitch(cloudPlan?.summary) : undefined;
+	// Read again while it is offered here, so an hour used elsewhere stops showing.
+	const pageFocused = useIsFocused();
+	useCloudPlanWatch(cloudClient, cloud ? cloudOrg?.id : undefined, pageFocused && Boolean(freeHourOffer(cloudPlan?.summary)));
 	const cloudReady = Boolean(cloud) && cloudProjectsLoaded;
 	const cloudPending = !cloud && (cloudStatus === "loading" || cloudStatus === "connecting");
 	// Signed in to Cloud with its first list not in yet: still loading, not
@@ -142,13 +150,24 @@ export default function ProjectsScreen() {
 				/>
 			))}
 		</View>
-	) : null;
+	) : undefined;
 
-	const openProject = (row: OrchestratorProjectRow) => {
+	const showMachine = hostStates.length + (cloud ? 1 : 0) > 1;
+	const openProject = useCallback((row: OrchestratorProjectRow) => {
 		const hostId = "hostId" in row.project && typeof row.project.hostId === "string" ? row.project.hostId : undefined;
 		if (!hostId) return;
 		router.push({ pathname: "/project/[id]", params: { id: row.project.id, hostId } });
-	};
+	}, [router]);
+	const renderProjectCard = useCallback(({ item }: { item: HostedProjectRow }) => (
+		<ProjectCard
+			row={item}
+			busy={busyProjects.has(hostedProjectKey(item.project))}
+			showMachine={showMachine}
+			freshness={showMachine ? freshness.get(item.project.hostId) : undefined}
+			onOpenProject={openProject}
+			onOrchestrator={openOrchestrator}
+		/>
+	), [busyProjects, freshness, openOrchestrator, openProject, showMachine]);
 
 	if (unpaired) {
 		return (
@@ -164,8 +183,6 @@ export default function ProjectsScreen() {
 		);
 	}
 
-	const showMachine = hostStates.length + (cloud ? 1 : 0) > 1;
-
 	return (
 		<View style={styles.screen}>
 			{(fleetLoading || cloudPending || cloudLoading) && allProjects.length === 0 && !cloudReady ? (
@@ -180,7 +197,10 @@ export default function ProjectsScreen() {
 				<FlatList
 					ref={listRef}
 					data={rows}
-					keyExtractor={(row) => hostedProjectKey(row.project)}
+					keyExtractor={projectRowKey}
+					initialNumToRender={10}
+					maxToRenderPerBatch={8}
+					windowSize={7}
 					contentInsetAdjustmentBehavior="automatic"
 					// Android's tab bar is clear and the list runs on under it.
 					contentContainerStyle={{ flexGrow: 1, paddingBottom: space.xxl + tabBar.inset }}
@@ -189,19 +209,10 @@ export default function ProjectsScreen() {
 					ListFooterComponent={sharedSection}
 					onScroll={largeTitle.onScroll}
 					scrollEventThrottle={largeTitle.onScroll ? 16 : undefined}
-					renderItem={({ item }) => (
-						<ProjectCard
-							row={item}
-							busy={busyProjects.has(hostedProjectKey(item.project))}
-							showMachine={showMachine}
-							freshness={showMachine ? freshness.get(item.project.hostId) : undefined}
-							onOpenProject={openProject}
-							onOrchestrator={openOrchestrator}
-						/>
-					)}
+					renderItem={renderProjectCard}
 					ListEmptyComponent={
 						// Only shared projects: they are the list, with no "No projects" over them.
-						sharedSection ? null : cloudFailed ? (
+						sharedSection ? undefined : cloudFailed ? (
 							<EmptyState
 								icon="cloud"
 								title="Couldn't load cloud projects"
@@ -219,7 +230,7 @@ export default function ProjectsScreen() {
 							<EmptyState
 								icon="folder"
 								title="No projects"
-								message={canCreateLocalProject ? (canCreateCloudProject ? "Add a folder from your computer, clone a repository, or start a cloud project." : "Add a folder from your computer or clone a repository.") : canCreateCloudProject ? "Create a cloud project from a GitHub repository, or add one in Orchestrator on your computer." : "Add a project in Orchestrator to get started."}
+								message={[freeHourLead, canCreateLocalProject ? (canCreateCloudProject ? "Add a folder from your computer, clone a repository, or start a cloud project." : "Add a folder from your computer or clone a repository.") : canCreateCloudProject ? "Create a cloud project from a GitHub repository, or add one in Orchestrator on your computer." : "Add a project in Orchestrator to get started."].filter(Boolean).join(" ")}
 								action={canCreateLocalProject || canCreateCloudProject ? <Button title={newProjectLabel} icon={canCreateLocalProject ? "plus" : "cloud"} onPress={newProject} /> : undefined}
 							/>
 						)

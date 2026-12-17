@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 type orchestratorListOptions struct {
@@ -21,10 +22,66 @@ type orchestratorListOutput struct {
 func newOrchestratorCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "orchestrator",
-		Short: "Manage orchestrator sessions",
+		Short: "Manage orchestrators",
+		Long: "Manage orchestrators. ls lists orchestrator sessions; the other commands are the Orchestrator V2\n" +
+			"names for `ao project` config commands and call the same daemon routes. An orchestrator's ID is its\n" +
+			"project ID, so `ao project ...` and `--project` keep working.",
 	}
 	cmd.AddCommand(newOrchestratorListCommand(ctx))
+	cmd.AddCommand(newConfigGetCommand(ctx, "orchestrator", "Fetch one orchestrator's config"))
+	cmd.AddCommand(newConfigSetCommand(ctx, "orchestrator", "Set an orchestrator's config",
+		"Update an orchestrator's config (rules, agents, done reports, silent workers, pause, ...).\n"+
+			"Same flags as `ao project set-config`.\n\n"+setConfigFlagsHelp("orchestrator")))
+	cmd.AddCommand(newOrchestratorPauseCommand(ctx, true), newOrchestratorPauseCommand(ctx, false))
+	cmd.AddCommand(newRoutineCommandFor(ctx, "ao orchestrator routine", "orchestrator", "Wake an orchestrator on a schedule",
+		"A routine wakes the orchestrator on a 5-field cron schedule in this machine's local time zone,\n"+
+			"at most once every 15 minutes. Every run happens unless --only-if-changed skips runs when nothing changed."))
 	return cmd
+}
+
+// newOrchestratorPauseCommand builds `pause <id>` / `unpause <id>`: shorthand
+// for `set-config <id> --paused true|false`.
+func newOrchestratorPauseCommand(ctx *commandContext, paused bool) *cobra.Command {
+	var asJSON bool
+	use, short, done := "pause", "Hold every wake except the user's messages until unpaused", "paused"
+	if !paused {
+		use, short, done = "unpause", "Resume wakes and deliver what was held while paused", "unpaused"
+	}
+	cmd := &cobra.Command{
+		Use:   use + " <id>",
+		Short: short,
+		Args:  configIDArg("orchestrator"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id := strings.TrimSpace(args[0])
+			res, err := ctx.editProjectConfig(cmd.Context(), id, func(cfg *projectConfig) error {
+				cfg.Paused = paused
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), res)
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s orchestrator %s\n", done, res.Project.ID)
+			return err
+		},
+	}
+	ctx.bindJSON(cmd, &asJSON)
+	return cmd
+}
+
+// aliasOrchestratorFlag makes --orchestrator an alias of a command's --project
+// flag: in Orchestrator V2 an orchestrator's ID is its project ID. It keeps any
+// normalization the flag set already has.
+func aliasOrchestratorFlag(f *pflag.FlagSet) {
+	prev := f.GetNormalizeFunc()
+	f.SetNormalizeFunc(func(fs *pflag.FlagSet, name string) pflag.NormalizedName {
+		if name == "orchestrator" {
+			name = "project"
+		}
+		return prev(fs, name)
+	})
 }
 
 func newOrchestratorListCommand(ctx *commandContext) *cobra.Command {

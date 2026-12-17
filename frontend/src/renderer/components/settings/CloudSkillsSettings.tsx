@@ -1,18 +1,16 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Trash2 } from "@/components/app-icons";
+import { ChevronRight } from "@/components/app-icons";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
-import { cloudSkillSyncQueryKey, useSyncPersonalSkillsToCloud, type SkillSyncSkip } from "../../hooks/useSyncPersonalSkillsToCloud";
+import { cloudSkillLibraryQueryKey, cloudSkillSyncQueryKey, useSyncPersonalSkillsToCloud } from "../../hooks/useSyncPersonalSkillsToCloud";
 import { apiClient } from "../../lib/api-client";
-import type { CloudCpClient, CloudCpPersonalSkill } from "../../lib/cloud-cp";
+import type { CloudCpClient } from "../../lib/cloud-cp";
 import { cn } from "../../lib/utils";
-import { Button } from "../ui/button";
+import { Pressable } from "../ui/pressable";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./SettingsRow";
-
-export const cloudSkillLibraryQueryKey = ["cloud-skill-library"] as const;
 
 /**
  * Turns Cloud skills off: removes the skills this computer uploaded, then
@@ -31,15 +29,11 @@ export async function turnOffCloudSkills(cloud: Pick<CloudCpClient, "listPersona
 	return cloud.putPersonalSkillSettings({ enabled: false });
 }
 
-function megabytes(bytes: number): string {
-	return (bytes / (1 << 20)).toFixed(1);
-}
-
 /**
  * The person's own skills in their Cloud sessions: an explicit opt-in that
- * uploads the skills on this computer, an opt-in per team organization, and
- * the library itself, where a skill added in Cloud or by another computer can
- * be removed. Shown to a signed-in Cloud user.
+ * uploads the skills on this computer, an opt-in per team organization, and a
+ * row that opens the Skills page (CloudSkillsPage) listing them. Shown to a
+ * signed-in Cloud user.
  */
 export function CloudSkillsRows() {
 	const { t } = useTranslation();
@@ -53,7 +47,6 @@ export function CloudSkillsRows() {
 	const [error, setError] = useState(false);
 	if (!ready || library.data === undefined) return null;
 	const current = library.data;
-	const device = sync.data?.device ?? "";
 	const teamOrg = org && (org.kind === "team" || org.kind === "enterprise") ? org : undefined;
 
 	const run = async (change: () => Promise<unknown>) => {
@@ -75,7 +68,6 @@ export function CloudSkillsRows() {
 		const others = current.orgIds.filter((id) => id !== teamOrg.id);
 		void run(() => client.putPersonalSkillSettings({ orgIds: on ? [...others, teamOrg.id] : others }));
 	};
-	const remove = (skill: CloudCpPersonalSkill) => void run(() => client.deletePersonalSkill(skill.folder));
 
 	return (
 		<>
@@ -99,51 +91,36 @@ export function CloudSkillsRows() {
 					/>
 				</SettingsRow>
 			) : null}
-			{current.enabled || current.skills.length > 0 ? (
-				<SettingsRow
-					label={t("settings.cloudSkills.library")}
-					description={t("settings.cloudSkills.usage", {
-						count: current.skills.length,
-						used: megabytes(current.usedBytes),
-						limit: megabytes(current.limitBytes),
-					})}
-				/>
-			) : null}
-			{current.skills.map((skill) => {
-				const mine = skill.source === "laptop" && skill.device === device && device !== "";
-				const origin = skill.source === "cloud" ? t("settings.cloudSkills.fromCloud") : mine ? t("settings.cloudSkills.fromThisComputer") : t("settings.cloudSkills.fromOtherComputer");
-				return (
-					<SettingsRow key={skill.folder} label={skill.name} description={origin}>
-						{mine ? null : (
-							<Button variant="ghost" size="icon-sm" disabled={saving} aria-label={t("settings.cloudSkills.remove", { name: skill.name })} onClick={() => remove(skill)}>
-								<Trash2 className="size-icon-sm" aria-hidden="true" />
-							</Button>
-						)}
-					</SettingsRow>
-				);
-			})}
+			<CheckAllSkillsRow count={current.skills.length} />
 			{current.enabled && sync.error ? (
 				<SettingsRow label={t("settings.cloudSkills.syncFailed")} />
-			) : null}
-			{current.enabled && (sync.data?.skipped.length ?? 0) > 0 ? (
-				<SettingsRow
-					label={t("settings.cloudSkills.skipped")}
-					description={<SkippedList skipped={sync.data?.skipped ?? []} />}
-				/>
 			) : null}
 		</>
 	);
 }
 
-function SkippedList({ skipped }: { skipped: SkillSyncSkip[] }) {
+/** Opens the Skills page from General's Cloud section; null where there is no page to open. */
+export const CloudSkillsPageContext = createContext<{ open: () => void; returning: boolean } | null>(null);
+
+function CheckAllSkillsRow({ count }: { count: number }) {
 	const { t } = useTranslation();
+	const page = useContext(CloudSkillsPageContext);
+	const rowRef = useRef<HTMLButtonElement>(null);
+	const returning = page?.returning ?? false;
+	useEffect(() => {
+		if (returning) rowRef.current?.focus();
+	}, [returning]);
+	if (!page) return null;
 	return (
-		<span className="flex flex-col">
-			{skipped.map((skip) => (
-				<span key={skip.folder}>
-					{t(`settings.cloudSkills.skip.${skip.reason}`, { folder: skip.folder })}
-				</span>
-			))}
-		</span>
+		<Pressable
+			ref={rowRef}
+			className="settings-row-bar flex w-full items-center gap-3 transition-colors duration-(--duration-fast) hover:bg-(--color-bg-settings-row-hover) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+			onClick={page.open}
+			data-cloud-skills-open=""
+		>
+			<span className="min-w-0 flex-1 truncate text-left text-sm leading-5 text-settings-label">{t("settings.cloudSkills.checkAll")}</span>
+			<span className="shrink-0 text-control tabular-nums text-settings-muted">{t("settings.cloudSkills.count", { count })}</span>
+			<ChevronRight className="size-icon-sm shrink-0 text-passive" aria-hidden="true" />
+		</Pressable>
 	);
 }

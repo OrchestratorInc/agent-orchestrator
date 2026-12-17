@@ -797,11 +797,11 @@ vi.mock("./CloudSessionNotificationReader", () => ({
 }));
 const { browserDestroy, browserViewOptions, browserViewState } = vi.hoisted(() => ({
 	browserDestroy: vi.fn(),
-	browserViewOptions: { current: undefined as { active: boolean; sessionId: string; terminated: boolean } | undefined },
+	browserViewOptions: { current: undefined as { active: boolean; sessionId: string; previewUnavailable: boolean; sessionEnded: boolean } | undefined },
 	browserViewState: { url: "", tabCount: 1, agentBrowserActive: false, agentBrowserActivity: null as ObservedBrowserAgentActivity | null },
 }));
 vi.mock("../hooks/useBrowserView", () => ({
-	useBrowserView: (options: { active: boolean; sessionId: string; terminated: boolean }) => {
+	useBrowserView: (options: { active: boolean; sessionId: string; previewUnavailable: boolean; sessionEnded: boolean }) => {
 		browserViewOptions.current = options;
 		return {
 			viewId: "browser:sess-1",
@@ -1625,6 +1625,19 @@ describe("SessionView", () => {
 			expect(controls[0].closest(".session-topbar-session-chrome")).not.toBeNull();
 		},
 	);
+
+	it.each([
+		["shows an ended Cloud terminal session's saved conversation", true],
+		["keeps a running Cloud terminal session on its terminal", undefined],
+	] as const)("%s", (_name, isTerminated) => {
+		const cloudWorker: WorkspaceSession = { ...workerSession("sess-1"), workspaceId: "cloud-project", isTerminated, cloud: { orgId: "cloud-org" } };
+		workspaceQueryState.data = [
+			...workspaces,
+			{ id: "cloud-project", name: "Cloud project", kind: "cloud", path: "", sessions: [cloudWorker] },
+		];
+		render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
+		expect(screen.queryByTestId("cloud-chat-surface") !== null).toBe(isTerminated === true);
+	});
 
 	it("shows no shared project control on a Cloud worker or a local orchestrator", () => {
 		const cloudWorker: WorkspaceSession = { ...workerSession("sess-1"), workspaceId: "cloud-project", cloud: { orgId: "cloud-org" } };
@@ -3921,7 +3934,7 @@ describe("SessionView", () => {
 		render(<SessionView sessionId="sess-1" />);
 		expect(screen.queryByTestId("cloud-interface-switch-loader-screen")).not.toBeInTheDocument();
 		expect(screen.getByTestId("terminal-center")).toHaveAttribute("data-agent-input-disabled", "false");
-		expect(screen.getByRole("button", { name: "Switch to chat UI" }).querySelector(".animate-spin")).not.toBeNull();
+		expect(screen.getByRole("button", { name: "Switch to chat UI" }).querySelector(".session-spinner")).not.toBeNull();
 	});
 
 	it("shows the full-page Cloud switch loader while the request is starting", () => {
@@ -5749,17 +5762,17 @@ describe("SessionView", () => {
 		expect(screen.getByTestId("panel-quick-details")).toHaveAttribute("data-transition", "handover");
 	});
 
-	it("treats a merged terminated session as terminated for Browser preview", () => {
+	it("suppresses stale Browser previews for a merged terminated session while keeping the session marked ended", () => {
 		const worker = workerSession("sess-1");
 		worker.status = "merged";
 		worker.isTerminated = true;
 
 		render(<SessionView sessionId="sess-1" />);
 
-		expect(browserViewOptions.current).toMatchObject({ sessionId: "sess-1", terminated: true });
+		expect(browserViewOptions.current).toMatchObject({ sessionId: "sess-1", previewUnavailable: true, sessionEnded: true });
 	});
 
-	it("keeps Browser live for a terminated session showing an opened artifact preview", () => {
+	it("keeps artifact Browser previews live for a terminated session", () => {
 		const worker = workerSession("sess-1");
 		worker.status = "merged";
 		worker.isTerminated = true;
@@ -5767,10 +5780,10 @@ describe("SessionView", () => {
 
 		render(<SessionView sessionId="sess-1" />);
 
-		expect(browserViewOptions.current).toMatchObject({ sessionId: "sess-1", terminated: false });
+		expect(browserViewOptions.current).toMatchObject({ sessionId: "sess-1", previewUnavailable: false, sessionEnded: true });
 	});
 
-	it("still tears Browser down for a terminated session with a workspace preview", () => {
+	it("suppresses workspace previews for a terminated session", () => {
 		const worker = workerSession("sess-1");
 		worker.status = "merged";
 		worker.isTerminated = true;
@@ -5778,7 +5791,7 @@ describe("SessionView", () => {
 
 		render(<SessionView sessionId="sess-1" />);
 
-		expect(browserViewOptions.current).toMatchObject({ sessionId: "sess-1", terminated: true });
+		expect(browserViewOptions.current).toMatchObject({ sessionId: "sess-1", previewUnavailable: true, sessionEnded: true });
 	});
 
 	it("mounts the inspector open when the store says open", () => {

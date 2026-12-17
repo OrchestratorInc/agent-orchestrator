@@ -2,6 +2,8 @@ package report
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,6 +91,7 @@ func TestCreateDerivesOwnershipAndFixedDeliveryDeadlines(t *testing.T) {
 
 func TestCreateDefendsValidationAndOwnership(t *testing.T) {
 	worker := &fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-2", ProjectID: "ao", Kind: domain.KindWorker}}
+	routineWorker := &fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-3", ProjectID: "ao", Kind: domain.KindWorker, RequestedOutput: domain.RequestedOutputRoutine}}
 	for _, tc := range []struct {
 		name  string
 		store *fakeStore
@@ -100,6 +103,9 @@ func TestCreateDefendsValidationAndOwnership(t *testing.T) {
 		{"bot worker", &fakeStore{ok: true, session: domain.SessionRecord{ID: "bw-1", BotID: "bot-1", Kind: domain.KindWorker}}, CreateInput{SessionID: "bw-1", State: domain.ReportDone, Note: "done"}},
 		{"bad state", worker, CreateInput{SessionID: "ao-2", State: "bad", Note: "note"}},
 		{"bad PR", worker, CreateInput{SessionID: "ao-2", Outputs: []domain.ReportOutput{{Kind: domain.ReportOutputPRCreated, Reference: "https://example.com/x"}}}},
+		{"long note", worker, CreateInput{SessionID: "ao-2", State: domain.ReportDone, Note: strings.Repeat("x", domain.MaxReportTextCharacters+1)}},
+		{"routine note over its limit", routineWorker, CreateInput{SessionID: "ao-3", State: domain.ReportDone, Note: strings.Repeat("x", domain.MaxReportNoteCharacters+1)}},
+		{"routine checkpoint over the usual limit", routineWorker, CreateInput{SessionID: "ao-3", State: domain.ReportCheckpoint, Note: strings.Repeat("x", domain.MaxReportTextCharacters+1)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := New(Deps{Store: tc.store}).Create(context.Background(), tc.input)
@@ -165,5 +171,103 @@ func TestCreateTargetsTheSessionThatStartedTheWorkerUnlessItIsAnOrchestrator(t *
 				t.Fatalf("target = %q, want %q", st.created.TargetSessionID, tt.want)
 			}
 		})
+	}
+}
+
+type insideStore struct {
+	fakeStore
+	inside   *bool
+	outsides int
+}
+
+func (s *insideStore) CreateReport(ctx context.Context, r domain.ReportRecord) (domain.ReportRecord, error) {
+	if !*s.inside {
+		s.outsides++
+	}
+	return s.fakeStore.CreateReport(ctx, r)
+}
+
+func TestCreateInsertsAndClassifiesInsideOneSerializedStep(t *testing.T) {
+	inside := false
+	st := &insideStore{fakeStore: fakeStore{session: domain.SessionRecord{ID: "w", ProjectID: "p", Kind: domain.KindWorker}, ok: true}, inside: &inside}
+	classified, classifiedOutside, serialized := 0, 0, 0
+	svc := New(Deps{
+		Store: st,
+		OnCreated: func(context.Context, domain.ReportRecord) {
+			classified++
+			if !inside {
+				classifiedOutside++
+			}
+		},
+		Serialize: func(_ context.Context, fn func()) error {
+			serialized++
+			inside = true
+			fn()
+			inside = false
+			return nil
+		},
+	})
+	if _, err := svc.Create(context.Background(), CreateInput{SessionID: "w", State: domain.ReportStuck, Note: "blocked"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.FileForSubagent(context.Background(), domain.SessionRecord{ID: "w", ProjectID: "p", Kind: domain.KindSubagent}, SubagentReport{ID: "rpt_sub", State: domain.ReportDone, Note: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	if serialized != 2 || classified != 2 || st.outsides != 0 || classifiedOutside != 0 {
+		t.Fatalf("serialized %d, classified %d; outside: inserts %d, classifications %d", serialized, classified, st.outsides, classifiedOutside)
+	}
+}
+
+type watchStore struct {
+	insideStore
+	reads, outsideReads int
+}
+
+func (s *watchStore) GetOrchestratorFollowUp(_ context.Context, id string) (domain.OrchestratorFollowUp, bool, error) {
+	s.reads++
+	if !*s.inside {
+		s.outsideReads++
+	}
+	return domain.OrchestratorFollowUp{ID: id, ProjectID: "p", TargetSessionID: "w", Kind: domain.FollowUpEventWatch,
+		MatchState: "checkpoint", Instruction: "it runs", Status: domain.FollowUpOpen}, true, nil
+}
+
+func TestWatchConfirmationIsCheckedInsideTheSerializedStep(t *testing.T) {
+	inside := false
+	st := &watchStore{insideStore: insideStore{fakeStore: fakeStore{session: domain.SessionRecord{ID: "w", ProjectID: "p", Kind: domain.KindWorker}, ok: true}, inside: &inside}}
+	svc := New(Deps{Store: st, Serialize: func(_ context.Context, fn func()) error { inside = true; fn(); inside = false; return nil }})
+	if _, err := svc.Create(context.Background(), CreateInput{SessionID: "w", State: domain.ReportCheckpoint, Note: "it runs", FollowUpID: "fu_1"}); err != nil {
+		t.Fatal(err)
+	}
+	if st.reads == 0 || st.outsideReads != 0 {
+		t.Fatalf("watch read %d times, %d outside the serialized step", st.reads, st.outsideReads)
+	}
+}
+
+func TestCreateStoresNothingWhenTheSerializedStepCannotStart(t *testing.T) {
+	st := &fakeStore{session: domain.SessionRecord{ID: "w", ProjectID: "p", Kind: domain.KindWorker}, ok: true}
+	svc := New(Deps{Store: st, Serialize: func(context.Context, func()) error { return context.Canceled }})
+	if _, err := svc.Create(context.Background(), CreateInput{SessionID: "w", State: domain.ReportStuck, Note: "blocked"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Create = %v, want context.Canceled", err)
+	}
+	if st.created.ID != "" {
+		t.Fatalf("stored %+v", st.created)
+	}
+}
+
+func TestCreateTakesARoutinesWholeResultInItsDoneNote(t *testing.T) {
+	store := &fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-3", ProjectID: "ao", Kind: domain.KindWorker, RequestedOutput: domain.RequestedOutputRoutine}}
+	note := strings.Repeat("x", domain.MaxReportNoteCharacters)
+	rec, err := New(Deps{Store: store}).Create(context.Background(), CreateInput{SessionID: "ao-3", State: domain.ReportDone, Note: note})
+	if err != nil || rec.Note != note {
+		t.Fatalf("routine done note of %d characters: %v", len(note), err)
+	}
+}
+
+func TestCreateNamesTheNoteLimitForALongNoteFromAnOrdinaryWorker(t *testing.T) {
+	store := &fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-2", ProjectID: "ao", Kind: domain.KindWorker}}
+	_, err := New(Deps{Store: store}).Create(context.Background(), CreateInput{SessionID: "ao-2", State: domain.ReportDone, Note: strings.Repeat("x", domain.MaxReportTextCharacters+1)})
+	if err == nil || !strings.Contains(err.Error(), "at most 1000 characters") {
+		t.Fatalf("long note from an ordinary worker = %v, want the limit named", err)
 	}
 }

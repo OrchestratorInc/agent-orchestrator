@@ -307,6 +307,11 @@ describe("jump to latest", () => {
 		expect(source).toContain("followsTail.current = next;\n\t\tsetFollowing(next);");
 		expect(source.match(/followsTail\.current = /g)).toHaveLength(1);
 	});
+	// iOS reports each instant step of the jump as momentum ending.
+	it("lets the jump take the list from a fling still under way", () => {
+		expect(source).toContain("const jumpToLatest = () => { releasedAt.current = undefined; setFollowsTail(true); setShowJump(false); scrollToLatest(true); };");
+		expect(source).toContain("if (!personSettles(dragging.current, released, releasedAt.current)) {\n\t\t\tdragging.current = false;");
+	});
 	it("follows again only once the person comes to rest right at the end", () => {
 		expect(source).toContain("const resting = atTail(event.nativeEvent, scrollInset.current, RESUME_SLOP);");
 	});
@@ -354,7 +359,7 @@ describe("jump to latest", () => {
 	});
 	// Each platform's own floating control (see JumpToLatest), not a bordered pill.
 	it("floats the native control over the list", () => {
-		expect(source).toContain("const jumpToLatest = () => { setFollowsTail(true); setShowJump(false); scrollToLatest(true); };");
+		expect(source).toContain("const jumpToLatest = () => { releasedAt.current = undefined; setFollowsTail(true); setShowJump(false); scrollToLatest(true); };");
 	});
 	// Android's native follow (nativeFollow, modules/chat-scroll) moves the list
 	// while it follows; every follow JS would make asks it to, so a resume within
@@ -411,7 +416,8 @@ describe("elicitation boolean input", () => {
 	// everywhere else in the flow.
 	it("hosts the universal native switch", () => {
 		expect(source).toContain("<ElicitationInputField key={name}");
-		expect(fieldSource).toContain('import { Host, Switch } from "@expo/ui";');
+		expect(fieldSource).toContain('import { Switch } from "@expo/ui";');
+		expect(fieldSource).toContain('import { InlineHost } from "../native-host";');
 		for (const file of [source, fieldSource]) expect(file).not.toMatch(/import \{[^}]*\bSwitch\b[^}]*\} from "react-native"/);
 	});
 });
@@ -681,7 +687,7 @@ describe("keyboard frames on Android", () => {
 	});
 
 	it("keeps the keyboard from Compose hosts that ignore it", () => {
-		const patch = read("../../patches/@expo+ui+57.0.26.patch");
+		const patch = read("../../patches/@expo+ui+58.1.2.patch");
 		expect(patch).toContain("+    if (previous != null && previous != insets && sameButKeyboard(previous, insets)) {");
 		expect(patch).toContain("+    return super.dispatchApplyWindowInsets(withoutKeyboard(insets))");
 		expect(patch).toContain("+    if (heldInsetsAnimations.remove(animation)) return");
@@ -707,5 +713,16 @@ describe("conversation list row motion", () => {
 		const motion = readFileSync(new URL("./TurnFoldMotion.tsx", import.meta.url), "utf8");
 		expect(motion).toContain("entering={FadeIn.duration(CROSSFADE_MS)}");
 		expect(motion).not.toContain("exiting=");
+	});
+});
+
+describe("rendered pages", () => {
+	// A cloud session's chat frames its control plane's pages; a machine's chat never does.
+	it("reads a cloud render route only inside a cloud session's chat", () => {
+		expect(source).toContain("const cloudChat = useCloudChat();");
+		expect(source).toContain('readRenderRef(item.detail, cloudChat ? "cloud" : "machine")');
+		for (const screen of ["../cloud/CloudSessionScreen.tsx", "../cloud/CloudReviewerScreen.tsx"]) {
+			expect(readFileSync(new URL(screen, import.meta.url), "utf8"), screen).toMatch(/<CloudChatScope value>\s*<ChatTimeline/);
+		}
 	});
 });

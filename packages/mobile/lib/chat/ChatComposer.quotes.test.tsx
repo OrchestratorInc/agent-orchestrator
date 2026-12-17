@@ -5,6 +5,7 @@ import { Keyboard, TextInput } from "react-native";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true, requestAnimationFrame: (cb: () => void) => { cb(); return 1; } });
 const { request, storage, paste } = vi.hoisted(() => ({ paste: { handler: null as null | ((assets: unknown[]) => void) }, request: vi.fn(), storage: { getItem: vi.fn(async (_key: string) => null as string | null), setItem: vi.fn(async (_key: string, _value: string) => {}), removeItem: vi.fn(async (_key: string) => {}) } }));
+vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
 vi.mock("react-native", () => ({
 	Platform: { OS: "ios" },
@@ -47,6 +48,7 @@ vi.mock("./ChatTurnSettingsControl", () => ({ ChatTurnSettingsControl: "ChatTurn
 vi.mock("./RequestCard", () => ({ RequestCard: "RequestCard" }));
 vi.mock("../effort-slider", () => ({ EffortSliderOverlay: "EffortSliderOverlay" }));
 vi.mock("../permission-picker", () => ({ PermissionPickerHost: "PermissionPickerHost", PermissionPickerButton: "PermissionPickerButton" }));
+vi.mock("../model-wheel", () => ({ ModelWheelHost: "ModelWheelHost" }));
 vi.mock("../pull-request-picker", () => ({ PullRequestPickerOverlay: "PullRequestPickerOverlay" }));
 vi.mock("./PRChip", () => ({ PRChipContent: "PRChipContent", prChipAccessibilityLabel: () => "Pull request" }));
 
@@ -248,6 +250,29 @@ it("sends on hardware Return and keeps the field focused for the next message", 
 	await act(async () => delivered("send-id-2"));
 	expect(Keyboard.dismiss).toHaveBeenCalledOnce();
 	expect(focus).toHaveBeenCalledOnce();
+});
+
+it("sends what was typed, not the iOS inline prediction the field drops as it blurs", async () => {
+	const p = props();
+	let focused = true;
+	const native = { focus: () => { focused = true; }, isFocused: () => focused, blur: () => {
+		if (!focused) return;
+		focused = false;
+		setTimeout(() => act(() => {
+			const field = renderer.root.findByType(TextInput).props;
+			field.onChangeText("Is there a way for it ");
+			field.onBlur();
+		}), 0);
+	} };
+	vi.mocked(Keyboard.dismiss).mockImplementation(native.blur);
+	await act(async () => { renderer = create(<ChatComposer {...p} />, { createNodeMock: (element) => element.type === "TextInput" ? native : null }); });
+	act(() => renderer.root.findByType(TextInput).props.onChangeText("Is there a way for it to"));
+	await act(async () => renderer.root.findByProps({ accessibilityLabel: "Send message" }).props.onPress());
+	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+	vi.mocked(Keyboard.dismiss).mockReset();
+	expect(p.onSend).toHaveBeenCalledOnce();
+	expect(p.onSend).toHaveBeenCalledWith("Is there a way for it", undefined, undefined, undefined);
+	expect(renderer.root.findByType(TextInput).props.value).toBe("");
 });
 
 it("turns hardware Return off while the agent is stopped", async () => {

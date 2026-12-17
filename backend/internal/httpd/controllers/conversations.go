@@ -143,6 +143,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Patch("/sessions/{sessionId}/conversation/side-chats/{sideId}/settings", c.sideSettings)
 	r.Get("/sessions/{sessionId}/conversation/side-chats/{sideId}/draft", c.getSideDraft)
 	r.Put("/sessions/{sessionId}/conversation/side-chats/{sideId}/draft", c.putSideDraft)
+	r.Put("/sessions/{sessionId}/conversation/composer-draft", c.putComposerDraft)
 	r.Post("/side-chats/launch/claim", c.claimSideLaunch)
 	r.Get("/side-chats/launch/state", c.exportSideLaunch)
 	r.Post("/side-chats/launch/state", c.recoverSideLaunch)
@@ -184,6 +185,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/conversation/mcp/sign-in/finish", c.finishMCPSignIn)
 	r.Post("/sessions/{sessionId}/conversation/mcp/enabled", c.setMCPServerEnabled)
 	r.Post("/sessions/{sessionId}/provider-switch", c.switchProvider)
+	r.Post("/sessions/{sessionId}/conversation/fresh-session", c.freshSession)
 	r.Get("/sessions/{sessionId}/history", c.sessionHistory)
 	r.Post("/sessions/{sessionId}/renders", c.publishRender)
 	r.Post("/sessions/{sessionId}/renders/check", c.checkRender)
@@ -1551,6 +1553,13 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_ROLLBACK_UNSUPPORTED", "this agent cannot discard conversation history", nil)
 
+	case errors.Is(err, chatsvc.ErrRollbackOutOfOrder):
+		// Nothing changed. The agent took queued messages in a different order than
+		// the timeline shows them, so it would forget other turns than AO hides.
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_ROLLBACK_OUT_OF_ORDER",
+			"this agent received messages here in a different order than they were sent, so it cannot roll back to this one", nil)
+
 	case errors.Is(err, chatsvc.ErrFilesNotRestorable):
 		// Nothing changed, files or conversation. The reason names what is missing,
 		// and a rollback without restoreFiles still works.
@@ -1605,6 +1614,20 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_PROVIDER_SESSION_LOST",
 			"the agent's process lost this conversation and was stopped; resume the agent to continue", nil)
+
+	// Checked before ErrProviderRefused: a prompt refused while a rollback is
+	// unsettled is a refusal too, but the way out is to roll back again.
+	case errors.Is(err, ports.ErrChatRollbackDiverged):
+		details, turn := rollbackPendingDetails(err)
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_ROLLBACK_DIVERGED",
+			"the agent's history no longer matches this chat; roll back to "+orEarlier(turn, "an earlier turn")+" to bring them back in line", details)
+
+	case errors.Is(err, ports.ErrChatRollbackUnconfirmed):
+		details, turn := rollbackPendingDetails(err)
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_ROLLBACK_UNCONFIRMED",
+			"the agent may have discarded this turn, but AO could not confirm it; roll back "+orSame(turn)+" again to finish", details)
 
 	case errors.Is(err, chatsvc.ErrProviderRefused):
 		// The provider declined and the conversation is fine. Its own explanation is
@@ -1662,9 +1685,15 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, ports.ErrChatResumeFailed):
 		// Deliberately not a silent recovery: the client must offer the user a
 		// choice rather than have AO invent a fresh conversation.
+		message := "the stored provider conversation could not be resumed"
+		if errors.Is(err, ports.ErrAgentAuthRequired) {
+			message = "the agent is not signed in, so the stored provider conversation could not be resumed"
+		}
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_RESUME_FAILED", message, nil)
+
+	case errors.Is(err, ports.ErrAgentAuthRequired):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
-			"CHAT_RESUME_FAILED",
-			"the stored provider conversation could not be resumed", nil)
+			"CHAT_AUTH_REQUIRED", "the agent is installed but not authenticated", nil)
 
 	default:
 		if fallbackCode != "" {
@@ -1760,6 +1789,7 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 			Plan:            turnPlanPayload(turn.Plan),
 			RolledBack:      turn.RolledBackAt != nil,
 			SwitchTo:        queuedSwitchTarget(turn),
+			ResetContext:    turn.State == domain.TurnStateQueued && chatsvc.QueuedSwitchResetsContext(turn.ProviderSwitchJSON),
 		})
 	}
 
@@ -2201,4 +2231,38 @@ func (c *ConversationsController) createSideChat(w http.ResponseWriter, r *http.
 		return
 	}
 	envelope.WriteJSON(w, http.StatusCreated, CreateConversationSideChatResponse{Side: side})
+}
+
+// rollbackPendingDetails names the turn a pending rollback is for: its id for
+// a client to act on, and how it begins for a person. Both are empty when AO
+// could not find it.
+func rollbackPendingDetails(err error) (map[string]any, string) {
+	var pending *chatsvc.RollbackPendingError
+	if !errors.As(err, &pending) || pending.TurnID == "" {
+		return nil, ""
+	}
+	details := map[string]any{"turnId": pending.TurnID}
+	text := strings.Join(strings.Fields(pending.Text), " ")
+	if text == "" {
+		return details, ""
+	}
+	if runes := []rune(text); len(runes) > 60 {
+		text = string(runes[:60]) + "…"
+	}
+	return details, "the turn that begins \u201c" + text + "\u201d"
+}
+
+func orSame(turn string) string {
+	if turn == "" {
+		return "the same turn"
+	}
+	return turn
+}
+
+// orEarlier names the pending turn as the latest a rollback may go back to.
+func orEarlier(turn, fallback string) string {
+	if turn == "" {
+		return fallback
+	}
+	return turn + " or an earlier one"
 }

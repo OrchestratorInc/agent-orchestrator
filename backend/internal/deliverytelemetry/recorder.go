@@ -199,6 +199,13 @@ func MergedOutsideAO(provider string) string {
 	return ""
 }
 
+// StampUsageGrouping adds rec's project and session grouping IDs to payload.
+func (r *Recorder) StampUsageGrouping(ctx context.Context, rec domain.SessionRecord, payload map[string]any) {
+	if r.enabled() {
+		r.stampUsageGrouping(ctx, rec, payload)
+	}
+}
+
 // stampUsageGrouping adds the same project and session grouping IDs the usage
 // summaries carry. A standalone session has no project grouping, so its
 // session ID is salted by the install ID instead (like project_id_hash): every

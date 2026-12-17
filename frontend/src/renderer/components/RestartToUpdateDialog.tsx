@@ -233,14 +233,13 @@ function RestartToUpdateDialogBody() {
 						{t("confirm.cancel")}
 					</Button>
 					<Button
+						loading={pending} loadingLabel={t("update.restart.preparing")}
 						type="button"
 						variant="primary"
 						onClick={hasFailed ? retry : confirm}
-						disabled={pending || (!hasFailed && !version)}
+						disabled={!hasFailed && !version}
 					>
-						{pending
-							? t("update.restart.preparing")
-							: hasFailed
+						{hasFailed
 								? t("update.restart.retry")
 								: t("update.restart.confirm")}
 					</Button>

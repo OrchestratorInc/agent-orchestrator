@@ -9,7 +9,9 @@ import {
 	AssistantMessage,
 	ChatHostId,
 	HumanMessage,
+	BubbleReplies,
 	LiveResponseStatus,
+	SteerMessage,
 	liveTaskLabel,
 	markdownPreview,
 	ProviderSwitchMarker,
@@ -89,6 +91,30 @@ function drain(from = 0, limitMs = 5000) {
 	while (frames.size && now - from < limitMs) runFrame((now += 16));
 	return now - from;
 }
+
+describe("SteerMessage in a bubbles chat", () => {
+	const steer = (createdAt: string) => ({
+		kind: "activity" as const, id: "steer-1", turnId: "t", sequence: 2, revision: 0,
+		activityKind: "system" as const, status: "completed" as const, summary: "go left", detail: { event: "steer" as const, text: "go left" }, createdAt,
+	});
+
+	it("shows no Steered mark: one just sent gets Delivered, one from history gets nothing", () => {
+		const fresh = render(<BubbleReplies.Provider value><SteerMessage activity={steer(new Date().toISOString())} sessionId="s" apiBaseUrl={null} /></BubbleReplies.Provider>);
+		expect(screen.getByText("go left")).toBeInTheDocument();
+		expect(screen.queryByText("Steered")).toBeNull();
+		expect(document.querySelector("[data-message-delivered]")).not.toBeNull();
+		fresh.unmount();
+
+		render(<BubbleReplies.Provider value><SteerMessage activity={steer("2026-01-01T00:00:00Z")} sessionId="s" apiBaseUrl={null} /></BubbleReplies.Provider>);
+		expect(screen.queryByText("Steered")).toBeNull();
+		expect(document.querySelector("[data-message-delivered]")).toBeNull();
+	});
+
+	it("keeps Steered in any other chat", () => {
+		render(<SteerMessage activity={steer(new Date().toISOString())} sessionId="s" apiBaseUrl={null} />);
+		expect(screen.getByText("Steered")).toBeInTheDocument();
+	});
+});
 
 describe("TurnOutcome", () => {
 	it("keeps a recovered historical turn distinct from success", () => {
@@ -223,13 +249,13 @@ describe("TurnOutcome", () => {
 		expect(screen.queryByRole("button")).not.toBeInTheDocument();
 	});
 
-	it.each([{ pending: true }, { disabled: true }])("keeps limited-prompt retry errors visible while recovery is unavailable: %j", (control) => {
+	it.each([["Working", { pending: true }], ["Resume", { disabled: true }]] as const)("keeps limited-prompt retry errors visible while recovery is unavailable: %s", (name, control) => {
 		const onRetry = vi.fn();
 		render(<TurnOutcome state="failed" usageLimit={{ autoResume: false }} retry={{ onRetry, error: "Stop the current turn before retrying this one", ...control }} />);
 
 		expect(screen.getByRole("alert")).toHaveTextContent("Stop the current turn before retrying this one");
-		expect(screen.getByRole("button", { name: "Resume" })).toBeDisabled();
-		fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+		expect(screen.getByRole("button", { name })).toBeDisabled();
+		fireEvent.click(screen.getByRole("button", { name }));
 		expect(onRetry).not.toHaveBeenCalled();
 	});
 
@@ -399,7 +425,7 @@ describe("LiveResponseStatus", () => {
 	it("names the current step beside the timer, and only the timer between steps", async () => {
 		const view = render(<LiveResponseStatus startedAt={new Date().toISOString()} task="Search" />);
 		expect(screen.getByTestId("live-working-task")).toHaveTextContent("Search");
-		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^\d+[smh]/);
+		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total \d+[smh]/);
 
 		view.rerender(<LiveResponseStatus startedAt={new Date().toISOString()} />);
 		// The old label fades out before it leaves.

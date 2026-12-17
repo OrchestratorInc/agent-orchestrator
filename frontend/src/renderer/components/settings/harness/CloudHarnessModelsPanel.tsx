@@ -5,6 +5,7 @@ import { cloudCatalogAsAgentCatalog, REFRESHED_CATALOG_READS_AFTER_OPEN_MS, useC
 import { agentModelDisplayLabel } from "../../../lib/agent-model-choices";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { cn } from "../../../lib/utils";
+import { modelFilterEscapeProps } from "./modelFilterEscape";
 import { Button } from "../../ui/button";
 import { HARNESS_CARD_CLASS, HARNESS_CARD_ROW_CLASS } from "./harness-ui";
 
@@ -63,7 +64,8 @@ export function CloudHarnessModelsPanel({ agentId, orgId, connected, multiAccoun
 			<Search aria-hidden="true" className="size-icon-sm shrink-0 text-settings-muted" />
 			<input type="search" aria-label={t("settings.models.searchAria", { label: t("settings.harness.models.title").toLocaleLowerCase() })}
 				className="min-w-0 flex-1 bg-transparent text-sm text-settings-label outline-none placeholder:text-settings-muted"
-				placeholder={t("settings.models.searchPlaceholder")} value={modelSearch} onChange={(event) => { setModelSearch(event.target.value); setPage(0); }} />
+				placeholder={t("settings.models.searchPlaceholder")} value={modelSearch} onChange={(event) => { setModelSearch(event.target.value); setPage(0); }}
+				{...modelFilterEscapeProps(modelSearch, () => { setModelSearch(""); setPage(0); })} />
 		</label> : null}
 		{/* A 404/501 with no error envelope ("legacy") may not be an older control
 		    plane at all, so it reads as a failure here. */}

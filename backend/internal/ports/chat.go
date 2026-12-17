@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -66,6 +67,16 @@ var (
 	// the session then reads as exited and resuming reloads the provider's
 	// saved transcript in a fresh process.
 	ErrChatProviderSessionLost = errors.New("chat provider no longer holds the conversation's session")
+	// ErrChatRollbackUnconfirmed means the provider was asked to discard history
+	// and may have, but whether it did could not be read back. AO keeps its rows,
+	// and the driver refuses new prompts until a rollback of the same turn settles
+	// it: rolling back anything else, or sending, against a history of unknown
+	// length could drop or keep the wrong turns.
+	ErrChatRollbackUnconfirmed = errors.New("the agent may have discarded this turn, but that could not be confirmed")
+	// ErrChatRollbackDiverged means a rollback left the provider holding a
+	// history that matches neither the timeline before it nor the one after it.
+	// The driver refuses prompts until a rollback brings the two back in line.
+	ErrChatRollbackDiverged = errors.New("the agent's history no longer matches this chat")
 	// ErrChatNoActiveTurn means an interrupt found nothing to cancel — either AO
 	// has no turn in flight, or the provider no longer considers the named turn
 	// active. A driver must translate its provider's refusal into this rather than
@@ -363,6 +374,14 @@ type ChatStartConfig struct {
 	// ReadOnly requires a provider-enforced sandbox that cannot modify the
 	// workspace. It is used for review-owned conversations.
 	ReadOnly bool
+	// NoFileEdits limits file edits to the session's artifacts folder while shell
+	// commands still run. Orchestrator V2 sets it for its orchestrators, which
+	// coordinate workers and write only deliverables. Claude denies its edit tools
+	// in the workspace; Codex runs in its read-only sandbox and accepts only
+	// artifact patches; ACP agents run ask-first (OpenCode asks before every edit),
+	// so AO refuses edits outside the folder and applies the user's mode to the
+	// rest. A driver that can do none of these refuses the start.
+	NoFileEdits bool
 	// DisableNetwork requests tool network isolation for read-only background
 	// conversations. Supporting drivers must not inherit reviewer network access.
 	DisableNetwork bool
@@ -419,6 +438,8 @@ type ChatResumeConfig struct {
 	Effort      string
 	Permissions PermissionMode
 	ReadOnly    bool
+	// See ChatStartConfig.NoFileEdits.
+	NoFileEdits bool
 	// SystemPrompt is recomputed by the session manager on restore and reapplied
 	// to the provider process. It is not persisted in the conversation transcript.
 	SystemPrompt string
@@ -435,6 +456,7 @@ type ChatResumeConfig struct {
 	MCPServers     []ChatMCPServerConfig
 	// See ChatStartConfig.PromptSuggestions.
 	PromptSuggestions bool
+	RequireHistory    bool
 }
 
 // ChatMCPServerConfig is the provider-neutral session-setup shape for a tool
@@ -544,6 +566,9 @@ type ChatUserMessage struct {
 	// Settings are the per-turn provider choices for this message. Zero means the
 	// conversation's own defaults.
 	Settings ChatTurnSettings
+	// Parked queues the message without starting a turn: it waits for the user's
+	// next message or Service.ReleaseQueued (see ports.WithParked).
+	Parked bool
 	// Continuation marks the user's one-click "continue" after stopping a turn,
 	// so the timeline can show a marker instead of a message bubble.
 	Continuation bool
@@ -817,6 +842,59 @@ type ChatSkill struct {
 	Source string
 }
 
+// ChatRollbackTarget names the turn a rollback discards, together with
+// everything after it.
+type ChatRollbackTarget struct {
+	ProviderTurnID string
+	// ClientMessageID is the id AO sent with the turn's user message. Empty when
+	// the turn has no user message of its own, which a message-anchored provider
+	// must refuse rather than guess at.
+	ClientMessageID string
+	// UserMessages is the text of every user message the provider was sent from
+	// the turn's opening message on, in delivery order: the turn's own first,
+	// then its steers and every later turn's. Steers are marked MaybeUndelivered:
+	// an agent may record one as its own user input or fold it into the turn. A provider that records neither
+	// AO's ids nor its own per turn finds the turn by lining this up with the
+	// end of its history. Empty when the turn has no user message.
+	UserMessages []string
+	// MaybeUndelivered marks, index for index with UserMessages, a message whose
+	// turn failed: the provider may never have recorded it (a prompt sent to a
+	// session the provider had lost) or may have (a reply that failed partway).
+	// A provider lining messages up must allow for either and refuse when that
+	// leaves more than one place the turn could start. Nil when every message
+	// was delivered.
+	MaybeUndelivered []bool
+}
+
+// ChatRollbackPending names the turn of a rollback the provider has not
+// settled, or that left its history apart from AO's, so a client that did not
+// start it can tell which turn to roll back again. It wraps
+// ErrChatRollbackUnconfirmed or ErrChatRollbackDiverged.
+type ChatRollbackPending struct {
+	Target ChatRollbackTarget
+	Err    error
+}
+
+func (e *ChatRollbackPending) Error() string { return e.Err.Error() }
+func (e *ChatRollbackPending) Unwrap() error { return e.Err }
+
+// SupportsRollback reports whether conv can discard history. A ChatRollbacker
+// can. A ChatMessageRollbacker can only while it advertises the capability: a
+// shared transport implements that interface for every agent it carries, and
+// only some of them can actually roll back.
+func SupportsRollback(conv ChatConversation) bool {
+	if conv == nil {
+		return false
+	}
+	if _, ok := conv.(ChatRollbacker); ok {
+		return true
+	}
+	if _, ok := conv.(ChatMessageRollbacker); !ok {
+		return false
+	}
+	return conv.Capabilities().Has(ChatCapabilityRollback)
+}
+
 // ChatCompactionResult reports what a compaction did.
 type ChatCompactionResult struct {
 	// TokensBefore and TokensAfter bracket the reclaim, so the UI can say what was
@@ -839,6 +917,28 @@ type (
 	// not a UI filter.
 	ChatRollbacker interface {
 		Rollback(ctx context.Context, providerTurnID string) error
+	}
+	// ChatMessageRollbacker is ChatRollbacker for a provider that names turns by
+	// the user message that opened them rather than by AO's provider turn id. AO
+	// sends its durable client message id with every prompt, so the target
+	// carries it; the provider turn id alone is a per-process handle such a
+	// provider never saw.
+	ChatMessageRollbacker interface {
+		RollbackToMessage(ctx context.Context, target ChatRollbackTarget) error
+	}
+	// ChatRollbackRecorder is told when AO has recorded a rollback the provider
+	// made. Until then a provider that keeps its own record of the rollback must
+	// keep it, so a retry after AO's write failed finishes the same rollback
+	// instead of lining its target up with a history that already lost it.
+	ChatRollbackRecorder interface {
+		RollbackRecorded(ctx context.Context, target ChatRollbackTarget)
+	}
+	// ChatSendGate refuses a send before AO records it, while the provider can
+	// take no prompt for a reason only it knows, such as a rollback it has not
+	// settled. A refusal at dispatch would come after AO had recorded the
+	// message, leaving a failed turn beside the draft the user still holds.
+	ChatSendGate interface {
+		SendBlocked() error
 	}
 	// ChatForker branches a conversation, so an alternative approach can be tried
 	// without destroying the original. A nil anchor copies the whole thread; a
@@ -1146,6 +1246,8 @@ const (
 type chatProviderFailure struct {
 	message string
 	cause   error
+	// pcs is where the adapter built the failure, for crash reports.
+	pcs []uintptr
 }
 
 // NewChatProviderFailure preserves provider prose as opaque display text. An
@@ -1166,11 +1268,14 @@ func NewChatProviderFailure(title, detail string, cause error) error {
 	if detail != "" {
 		title += "\n\n" + detail
 	}
-	return &chatProviderFailure{message: title, cause: cause}
+	pcs := make([]uintptr, 64)
+	pcs = pcs[:runtime.Callers(2, pcs)]
+	return &chatProviderFailure{message: title, cause: cause, pcs: pcs}
 }
 
-func (f *chatProviderFailure) Error() string { return f.message }
-func (f *chatProviderFailure) Unwrap() error { return f.cause }
+func (f *chatProviderFailure) Error() string         { return f.message }
+func (f *chatProviderFailure) Unwrap() error         { return f.cause }
+func (f *chatProviderFailure) StackTrace() []uintptr { return append([]uintptr(nil), f.pcs...) }
 
 // ChatEvent is one normalized observation from the provider.
 //

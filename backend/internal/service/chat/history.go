@@ -35,6 +35,10 @@ const nativeEditHandoffLimit = 45 * time.Second
 var (
 	// ErrRollbackUnsupported reports a provider that cannot discard history.
 	ErrRollbackUnsupported = errors.New("chat driver cannot roll back history")
+	// ErrRollbackOutOfOrder refuses a rollback of a turn the provider did not
+	// take in the order AO wrote it, because the queue was reordered: the agent
+	// would discard different turns than the timeline hides. Nothing was changed.
+	ErrRollbackOutOfOrder = errors.New("chat rollback crosses messages the agent received out of order")
 	// ErrForkUnsupported reports a provider that cannot branch a conversation.
 	ErrForkUnsupported = errors.New("chat driver cannot fork a conversation")
 	// ErrRenameUnsupported reports a provider whose thread carries no title.
@@ -127,7 +131,7 @@ func (s *Service) Rollback(ctx context.Context, id domain.SessionID, turnID, fil
 		return 0, err
 	}
 	defer release()
-	if _, ok := controller.conv.(ports.ChatRollbacker); !ok {
+	if !ports.SupportsRollback(controller.conv) {
 		return 0, ErrRollbackUnsupported
 	}
 	return controller.Rollback(ctx, turnID, filePlanID)
@@ -335,7 +339,7 @@ func (s *Service) EditMessage(
 						SessionID: cfg.SessionID, ProviderConversationID: providerConversationID,
 						DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: launchEnv,
 						Model: cfg.Model, Effort: cfg.Effort,
-						Permissions: cfg.Permissions, SystemPrompt: withHandoffNote(cfg.SystemPrompt, sourceBranch.HandoffNote),
+						Permissions: cfg.Permissions, NoFileEdits: cfg.NoFileEdits, SystemPrompt: withHandoffNote(cfg.SystemPrompt, sourceBranch.HandoffNote),
 						ProviderScopeID:       sourceBranch.ProviderScopeID,
 						ProviderIDsScoped:     sourceBranch.ProviderIDsScoped,
 						AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers,
@@ -452,6 +456,8 @@ func (s *Service) EditMessage(
 	replacement.artifactDir, replacement.dataDir = source.artifactDir, source.dataDir
 	replacement.workspaceDir = source.workspaceDir
 	replacement.turnsDispatched = source.turnsDispatched
+	replacement.telemetry = source.telemetry
+	replacement.onUsageLimitResetMissing = source.onUsageLimitResetMissing
 	if err := s.store.CreateAndActivateConversationBranch(
 		operationCtx, id, branch, generation, s.now(),
 	); err != nil {
@@ -958,7 +964,7 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 		SessionID: cfg.SessionID, ProviderConversationID: branch.ProviderConversationID,
 		DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: launchEnv,
 		Model: cfg.Model, Effort: cfg.Effort,
-		Permissions: cfg.Permissions, SystemPrompt: withHandoffNote(cfg.SystemPrompt, branch.HandoffNote),
+		Permissions: cfg.Permissions, NoFileEdits: cfg.NoFileEdits, SystemPrompt: withHandoffNote(cfg.SystemPrompt, branch.HandoffNote),
 		ProviderScopeID:       branch.ProviderScopeID,
 		ProviderIDsScoped:     branch.ProviderIDsScoped,
 		AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers,
@@ -981,6 +987,8 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 	replacement.artifactDir, replacement.dataDir = source.artifactDir, source.dataDir
 	replacement.workspaceDir = source.workspaceDir
 	replacement.turnsDispatched = source.turnsDispatched
+	replacement.telemetry = source.telemetry
+	replacement.onUsageLimitResetMissing = source.onUsageLimitResetMissing
 	if err := s.store.ActivateConversationBranch(operationCtx, id, conversation.ID, branch.ID,
 		branch.ProviderConversationID, generation, s.now()); err != nil {
 		_ = cleanupUnpublishedConversation(provider, true)
@@ -1080,6 +1088,7 @@ func (s *Service) restoreClosedSourceController(
 		DataDir:        cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: launchEnv,
 		Model: cmp.Or(conversation.Settings.Model, cfg.Model), Effort: conversation.Settings.ReasoningEffort,
 		Permissions:           cmp.Or(conversation.Settings.ApprovalMode, cfg.Permissions),
+		NoFileEdits:           cfg.NoFileEdits,
 		SystemPrompt:          withHandoffNote(cfg.SystemPrompt, branch.HandoffNote),
 		ProviderScopeID:       branch.ProviderScopeID,
 		ProviderIDsScoped:     branch.ProviderIDsScoped,
@@ -1106,6 +1115,8 @@ func (s *Service) restoreClosedSourceController(
 	replacement.artifactDir, replacement.dataDir = source.artifactDir, source.dataDir
 	replacement.workspaceDir = source.workspaceDir
 	replacement.turnsDispatched = source.turnsDispatched
+	replacement.telemetry = source.telemetry
+	replacement.onUsageLimitResetMissing = source.onUsageLimitResetMissing
 	if err := s.store.ActivateConversationBranch(recoveryCtx, id, conversation.ID, branch.ID,
 		providerConversationID, generation, s.now()); err != nil {
 		_ = provider.Close()
@@ -1172,6 +1183,10 @@ func (s *Service) installStartedBranchController(
 		s.startConfigs[owner] = cfg
 	}
 	s.mu.Unlock()
+	if owner.Kind == domain.ConversationOwnerSession {
+		s.watchBackgroundTasks(replacement)
+		s.publishBackgroundTasksChanged(id)
+	}
 
 	go func() {
 		replacement.Wait()
@@ -1184,6 +1199,9 @@ func (s *Service) installStartedBranchController(
 			}
 		}
 		s.mu.Unlock()
+		if owner.Kind == domain.ConversationOwnerSession {
+			s.publishBackgroundTasksChanged(id)
+		}
 	}()
 	source.completeBranchHandoff()
 	if err := source.closeForBranchHandoff(ctx); err != nil {
