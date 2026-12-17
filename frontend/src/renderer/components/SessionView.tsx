@@ -212,6 +212,7 @@ import { terminalTargetBelongsToSession, type TerminalTarget } from "../types/te
 import { useCloudSessionPresence } from "../hooks/useCloudSessionPresence";
 import { CloudSessionNotificationReader } from "./CloudSessionNotificationReader";
 import { SessionNotificationReader } from "./SessionNotificationReader";
+import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
 import { SessionPeopleControl } from "./SessionPeople";
 import { SessionAccessTag } from "./teams/SessionAccessTag";
 import { SharedProjectPanel } from "./SharedProjectPanel";
@@ -2394,6 +2395,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const reviewerInPane = Boolean(reviewerPaneKey && shownLayout?.leaves.has(reviewerPaneKey));
 	const reviewerVisible = reviewerInPane || Boolean(retainedReviewerChatId && mainReviewerChatId === retainedReviewerChatId);
 	const sessionPaneHidden = Boolean(shownLayout && !shownLayout.leaves.has(SESSION_TAB_KEY));
+	const notificationsRevamp = useNotificationsRevampEnabled();
 	const paneCreateMux = useMemo(
 		() => (remoteBase ? () => createTerminalMux(muxUrlFromApiBase(remoteBase)) : undefined),
 		[remoteBase],
@@ -3741,7 +3743,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					orgId={session.cloud.orgId}
 					sessionId={session.id}
 				/>
-			) : session && !session.cloud ? (
+			) : session && !session.cloud && notificationsRevamp ? (
 				<SessionNotificationReader conversationShown={conversationShown} hostId={hostId} sessionId={session.id} />
 			) : null}
 			<DeviceRevealWatcher enabled={deviceAvailable} onReveal={revealDevice} sessionId={sessionId} terminated={terminated} uiSessionId={uiSessionId} />
