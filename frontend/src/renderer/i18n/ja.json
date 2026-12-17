@@ -6315,6 +6315,7 @@
 	"bots.repos.title": "リポジトリ",
 	"bots.question.somethingElse": "その他",
 	"bots.question.skip": "スキップ",
+	"bots.question.history": "エージェントの質問履歴",
 	"bots.question.continue": "続ける",
 	"bots.question.cancel": "キャンセル",
 	"bots.question.send": "回答を送信",

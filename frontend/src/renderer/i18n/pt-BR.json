@@ -6513,6 +6513,7 @@
 	"bots.repos.title": "Repositórios",
 	"bots.question.somethingElse": "Outra coisa",
 	"bots.question.skip": "Pular",
+	"bots.question.history": "Histórico de perguntas do agente",
 	"bots.question.continue": "Continuar",
 	"bots.question.cancel": "Cancelar",
 	"bots.question.send": "Enviar resposta",

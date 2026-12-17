@@ -6298,6 +6298,7 @@
 	"bots.repos.title": "Repos",
 	"bots.question.somethingElse": "Something else",
 	"bots.question.skip": "Skip",
+	"bots.question.history": "Agent question history",
 	"bots.question.continue": "Continue",
 	"bots.question.cancel": "Cancel",
 	"bots.question.send": "Send answer",

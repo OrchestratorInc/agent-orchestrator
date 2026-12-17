@@ -6623,6 +6623,7 @@
 	"bots.repos.title": "Репозитории",
 	"bots.question.somethingElse": "Другое",
 	"bots.question.skip": "Пропустить",
+	"bots.question.history": "История вопросов агента",
 	"bots.question.continue": "Продолжить",
 	"bots.question.cancel": "Отмена",
 	"bots.question.send": "Отправить ответ",

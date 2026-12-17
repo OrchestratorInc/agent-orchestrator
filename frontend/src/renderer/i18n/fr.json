@@ -6513,6 +6513,7 @@
 	"bots.repos.title": "Dépôts",
 	"bots.question.somethingElse": "Autre chose",
 	"bots.question.skip": "Passer",
+	"bots.question.history": "Historique des questions de l’agent",
 	"bots.question.continue": "Continuer",
 	"bots.question.cancel": "Annuler",
 	"bots.question.send": "Envoyer la réponse",

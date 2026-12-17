@@ -2092,7 +2092,7 @@ describe("ChatWorkspace timeline", () => {
 		const question = {
 			kind: "activity" as const, id: "which-repo", turnId, sequence: 2, revision: 0,
 			activityKind: "user_input" as const, status: "pending" as const, summary: "Which repo?", requestId: "request-1", createdAt: at,
-			detail: { inputMode: "form", message: "Which repo?", schema: { type: "object", properties: { question_0: { title: "Repo", type: "string", oneOf: [{ const: "storefront-api", title: "storefront-api" }, { const: "web", title: "web" }] } } } },
+			detail: { inputMode: "form" as const, message: "Which repo?", schema: { type: "object" as const, properties: { question_0: { title: "Repo", type: "string", oneOf: [{ const: "storefront-api", title: "storefront-api" }, { const: "web", title: "web" }] } } } },
 		};
 		const draw = (bubbles: boolean) => render(
 			<BubbleReplies.Provider value={bubbles}>

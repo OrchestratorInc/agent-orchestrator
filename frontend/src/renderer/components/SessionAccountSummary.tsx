@@ -137,7 +137,7 @@ function LocalSessionAccountSummary({ session, hostId }: { session: WorkspaceSes
 
 	return <section className="mt-3 border-t border-(--color-border-settings-input) pt-3" data-testid="session-account-summary">
 		<div className="flex items-center justify-between gap-3">
-			<p className="text-xs text-muted-foreground">{t("settings.agentAccounts.sessionAccount")}</p>
+			<p className="text-xs text-muted-foreground" data-session-account-label="">{t("settings.agentAccounts.sessionAccount")}</p>
 			<div className="flex min-w-0 items-center gap-2">
 				{moving ? <LoaderCircle className="size-icon-sm animate-spin text-muted-foreground" aria-hidden="true" /> : null}
 				{choice.options.length < 2
@@ -309,7 +309,7 @@ function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) 
 	const line = status || error;
 	return <section className="mt-3 border-t border-(--color-border-settings-input) pt-3" data-testid="session-account-summary">
 		<div className="flex items-center justify-between gap-3">
-			<p className="text-xs text-muted-foreground">{t("settings.agentAccounts.sessionAccount")}</p>
+			<p className="text-xs text-muted-foreground" data-session-account-label="">{t("settings.agentAccounts.sessionAccount")}</p>
 			<div className="flex min-w-0 items-center gap-2">
 				{moving ? <LoaderCircle className="size-icon-sm animate-spin text-muted-foreground" aria-hidden="true" /> : null}
 				{choice.options.length < 2

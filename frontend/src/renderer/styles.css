@@ -4730,7 +4730,7 @@ button.chat-question-option[data-checked]:not(:disabled):hover {
 	margin-top: -2px;
 }
 
-[role="tabpanel"]:has(> [data-bot-panel]) > [data-testid="inspector-section"] > :first-child button > span {
+[role="tabpanel"]:has(> [data-bot-panel]) > [data-testid="inspector-section"] [data-inspector-section-label] {
 	font-size: var(--text-xs);
 	line-height: var(--text-xs--line-height);
 	font-weight: 500;
@@ -4740,7 +4740,7 @@ button.chat-question-option[data-checked]:not(:disabled):hover {
 	margin-top: 14px;
 }
 
-[role="tabpanel"]:has(> [data-bot-panel]) [data-testid="session-account-summary"] > :first-child > p:first-child {
+[role="tabpanel"]:has(> [data-bot-panel]) [data-session-account-label] {
 	font-weight: 500;
 }
 

@@ -280,11 +280,12 @@ export function AnsweredQuestions({ activity, harness, content, ending }: {
 	content?: Record<string, unknown>;
 	ending: string;
 }) {
+	const { t } = useTranslation();
 	const questions = cardQuestions(activity, harness);
 	if (!questions) return null;
 	const shown = content ? questions : questions.slice(0, 1);
 	return (
-		<section aria-label="Agent question history" className="flex min-w-0 flex-col gap-1">
+		<section aria-label={t("bots.question.history")} className="flex min-w-0 flex-col gap-1">
 			{shown.map((question) => (
 				<AnsweredCard key={question.name} prompt={question.prompt} options={question.options} picks={cardPicks(question, content)} ending={content ? "Skipped" : ending} />
 			))}

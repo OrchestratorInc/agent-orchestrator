@@ -6297,6 +6297,7 @@
 	"bots.repos.title": "仓库",
 	"bots.question.somethingElse": "其他",
 	"bots.question.skip": "跳过",
+	"bots.question.history": "代理提问记录",
 	"bots.question.continue": "继续",
 	"bots.question.cancel": "取消",
 	"bots.question.send": "发送回答",
