@@ -32599,14 +32599,8 @@ components:
       type: object
     DomainDigestConfig:
       properties:
-        doneMaxAge:
-          type: string
         enabled:
           type: boolean
-        maxAge:
-          type: string
-        maxItems:
-          type: integer
       type: object
     DomainRetentionConfig:
       properties:
@@ -32753,11 +32747,6 @@ components:
       - revision
       - selection
       - sourceRole
-      type: object
-    DomainTellConfig:
-      properties:
-        maxPerHour:
-          type: integer
       type: object
     EditConversationMessageRequest:
       properties:
@@ -35526,8 +35515,6 @@ components:
           items:
             type: string
           type: array
-        tell:
-          $ref: '#/components/schemas/DomainTellConfig'
         terminateOnPrMerge:
           type:
           - "null"
@@ -41716,7 +41703,6 @@ components:
         downgradedBy:
           enum:
           - none
-          - ping_cap
           - quiet_window
           - paused
           type: string

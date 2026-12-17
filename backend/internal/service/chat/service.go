@@ -99,8 +99,6 @@ type Service struct {
 	autoResumeAgent    func(context.Context, domain.SessionID) error
 	coldSwitchLaunch   ColdSwitchLauncher
 	hibernationEnabled func() bool
-	// orchestratorsCannotEdit reports Orchestrator V2, whose orchestrators get no file-edit tools.
-	orchestratorsCannotEdit func(context.Context) bool
 	// versionRefresh reports whether open sessions move to a newly installed
 	// harness release, and how long they must be quiet first.
 	versionRefresh func() (time.Duration, bool)
@@ -335,9 +333,6 @@ type Options struct {
 	// harness release moves to the installed one on its next message, and the
 	// quiet time required first. Nil never moves a session.
 	VersionRefresh func() (time.Duration, bool)
-	// OrchestratorsCannotEdit reports whether orchestrator sessions launch
-	// without file-edit tools (Orchestrator V2). Nil keeps every tool.
-	OrchestratorsCannotEdit func(context.Context) bool
 }
 
 // New builds a Chat service.
@@ -355,45 +350,44 @@ func New(opts Options) *Service {
 		media, _ = opts.Renders.(MediaFiles)
 	}
 	svc := &Service{
-		store:                   opts.Store,
-		reader:                  opts.Reader,
-		pageReader:              opts.PageReader,
-		sessions:                opts.Sessions,
-		drivers:                 opts.Drivers,
-		activity:                opts.Activity,
-		log:                     log,
-		newID:                   opts.NewID,
-		now:                     now,
-		onAccountChanged:        opts.OnAccountChanged,
-		recheckAccount:          opts.RecheckAccount,
-		prChanged:               opts.PRChanged,
-		prCreated:               opts.PRCreated,
-		turnsDispatched:         opts.TurnsDispatched,
-		onCodexCapacityChanged:  opts.OnCodexCapacityChanged,
-		onModelChanged:          opts.OnModelChanged,
-		onEffortChanged:         opts.OnEffortChanged,
-		stopProviderHost:        opts.StopProviderHost,
-		renders:                 opts.Renders,
-		media:                   media,
-		dataDir:                 opts.DataDir,
-		skillSharing:            opts.SkillSharingEnabled,
-		reconcileOutput:         opts.ReconcileOutputType,
-		hibernationEnabled:      opts.HibernationEnabled,
-		orchestratorsCannotEdit: opts.OrchestratorsCannotEdit,
-		versionRefresh:          opts.VersionRefresh,
-		controllers:             make(map[domain.SessionID]*Controller),
-		handoffInterrupted:      make(map[domain.SessionID]string),
-		ownerControllers:        make(map[domain.ConversationOwner]*Controller),
-		startConfigs:            make(map[domain.ConversationOwner]StartConfig),
-		awakeInterrupted:        make(map[domain.ConversationOwner]domain.AwakeAgentTarget),
-		gates:                   make(map[domain.ConversationOwner]controllerGate),
-		probeLocks:              make(map[domain.AgentHarness]*sync.Mutex),
-		probed:                  make(map[domain.AgentHarness]ports.ChatCapabilities),
-		waking:                  make(map[domain.SessionID]int),
-		wakeRuns:                make(map[domain.SessionID]*wakeRun),
-		backgroundWakes:         make(map[domain.SessionID]bool),
-		sleptForWake:            make(map[domain.SessionID]time.Time),
-		promptSuggestionSlots:   make(chan struct{}, 2),
+		store:                  opts.Store,
+		reader:                 opts.Reader,
+		pageReader:             opts.PageReader,
+		sessions:               opts.Sessions,
+		drivers:                opts.Drivers,
+		activity:               opts.Activity,
+		log:                    log,
+		newID:                  opts.NewID,
+		now:                    now,
+		onAccountChanged:       opts.OnAccountChanged,
+		recheckAccount:         opts.RecheckAccount,
+		prChanged:              opts.PRChanged,
+		prCreated:              opts.PRCreated,
+		turnsDispatched:        opts.TurnsDispatched,
+		onCodexCapacityChanged: opts.OnCodexCapacityChanged,
+		onModelChanged:         opts.OnModelChanged,
+		onEffortChanged:        opts.OnEffortChanged,
+		stopProviderHost:       opts.StopProviderHost,
+		renders:                opts.Renders,
+		media:                  media,
+		dataDir:                opts.DataDir,
+		skillSharing:           opts.SkillSharingEnabled,
+		reconcileOutput:        opts.ReconcileOutputType,
+		hibernationEnabled:     opts.HibernationEnabled,
+		versionRefresh:         opts.VersionRefresh,
+		controllers:            make(map[domain.SessionID]*Controller),
+		handoffInterrupted:     make(map[domain.SessionID]string),
+		ownerControllers:       make(map[domain.ConversationOwner]*Controller),
+		startConfigs:           make(map[domain.ConversationOwner]StartConfig),
+		awakeInterrupted:       make(map[domain.ConversationOwner]domain.AwakeAgentTarget),
+		gates:                  make(map[domain.ConversationOwner]controllerGate),
+		probeLocks:             make(map[domain.AgentHarness]*sync.Mutex),
+		probed:                 make(map[domain.AgentHarness]ports.ChatCapabilities),
+		waking:                 make(map[domain.SessionID]int),
+		wakeRuns:               make(map[domain.SessionID]*wakeRun),
+		backgroundWakes:        make(map[domain.SessionID]bool),
+		sleptForWake:           make(map[domain.SessionID]time.Time),
+		promptSuggestionSlots:  make(chan struct{}, 2),
 	}
 	svc.sides = newSideManager(svc, newMemorySideStore(), opts.AppRunID)
 	return svc
@@ -670,11 +664,6 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	owner := conversationOwner(cfg)
 	if owner.Kind == domain.ConversationOwnerReview {
 		cfg.ReadOnly = true
-	}
-	if cfg.Kind == domain.KindOrchestrator && owner.Kind != domain.ConversationOwnerReview &&
-		s.orchestratorsCannotEdit != nil && s.orchestratorsCannotEdit(ctx) {
-		// An Orchestrator V2 orchestrator coordinates workers; the work and its edits are theirs.
-		cfg.NoFileEdits = true
 	}
 	if target := cfg.AwakeReconnectTarget; target != nil {
 		s.mu.Lock()
