@@ -123,7 +123,8 @@ describe("PRDescriptionBody", () => {
   it("says so when details have not been observed yet, instead of claiming there are none", () => {
     renderDescription(summary());
     expect(screen.getByText("Details load on the next sync.")).toBeInTheDocument();
-    expect(screen.queryByText("No description.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No description")).not.toBeInTheDocument();
+    expect(document.querySelector("[data-ruto-scene]")).not.toBeInTheDocument();
   });
 
   it("does not promise details that only the local GitHub observer fetches", () => {
@@ -138,6 +139,7 @@ describe("PRDescriptionBody", () => {
 
   it("says a PR has no description once details are loaded", () => {
     renderDescription(loaded());
-    expect(screen.getByText("No description.")).toBeInTheDocument();
+    expect(screen.getByText("No description")).toBeInTheDocument();
+    expect(document.querySelector('[data-ruto-scene="prDescription"]')).toBeInTheDocument();
   });
 });

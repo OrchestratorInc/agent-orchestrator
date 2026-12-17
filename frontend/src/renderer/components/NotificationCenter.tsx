@@ -20,7 +20,6 @@ import {
 	MessageSquareDiff,
 	MessageSquareDot,
 	MessageSquare,
-	ShieldAlert,
 	X,
 } from "@/components/app-icons";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -77,6 +76,7 @@ import { clearRemoteNotification, clearRemoteNotifications, connectRemoteNotific
 import type { CloudCpNotification } from "../lib/cloud-cp/types";
 import { ASIDE_REPLY, MENTIONED, sessionRowMetadata } from "../lib/cloud-notifications";
 import { mentionOpenTarget } from "../lib/cloud-mention-open";
+import { EmptyState } from "./EmptyState";
 import { CloudMentionRuntime, useOpenMention } from "./CloudMentionRuntime";
 
 type SessionMeta = { projectId: string; projectName: string; sessionName: string };
@@ -1091,7 +1091,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 				) : localLoading || (remoteLoading && isEmpty) ? (
 					<NotificationEmpty icon={LoaderCircle} message={t("notify.loading")} />
 				) : isEmpty && !hasEarlier ? (
-					<NotificationEmpty icon={CheckCheck} message={t("notify.emptyAll")} />
+					<EmptyState className="px-6 py-8" scene="notifications" size="panel" title={t("notify.emptyAll")} />
 					) : (
 						<>
 						<div
@@ -1661,8 +1661,6 @@ function notificationIcon(type: string) {
 			return MessageSquare;
 		case "needs_input":
 			return MessageSquareDot;
-		case "browser_approval":
-			return ShieldAlert;
 		case "review_feedback":
 		case "review_changes_requested":
 			return MessageSquareDiff;
@@ -1698,7 +1696,6 @@ function notificationIconClass(type: string): string {
 		case "orchestrator_message":
 			return "text-status-working";
 		case "needs_input":
-		case "browser_approval":
 		case "review_feedback":
 		case "review_changes_requested":
 			return "text-warning";

@@ -7,6 +7,7 @@ import { agentMcpApi, agentMcpServersQueryKey, useAgentMcpServers, type AgentMcp
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { aoBridge } from "../../../lib/bridge";
 import { ConfirmDialog } from "../../ConfirmDialog";
+import { EmptyState } from "../../EmptyState";
 import { Button } from "../../ui/button";
 import { Dialog, DialogContent, DialogTitle, settingsDialogBodyClass, settingsDialogContentClass, settingsDialogFooterClass, settingsDialogHeaderClass } from "../../ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../ui/dropdown-menu";
@@ -153,7 +154,7 @@ export function HarnessConnectorsPanel({ agentId, hostId }: { agentId: AgentId; 
 							</Button>
 						) : undefined}
 					>
-						{group.length > 0 ? group.map(row) : <HarnessDetailRow label={<span className="text-settings-muted">{t("settings.harness.mcp.none")}</span>} />}
+						{group.length > 0 ? group.map(row) : <EmptyState className="px-6 py-8" scene="agentServers" size="panel" title={t("settings.harness.mcp.none")} />}
 					</HarnessDetailGroup>
 				);
 			})}

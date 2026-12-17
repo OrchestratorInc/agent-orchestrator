@@ -152,6 +152,7 @@ import {
 	writeChatAttachments,
 	writeChatExcerptReferences,
 	writeChatComposerText,
+	writeChatComposerResetContext,
 	type ChatDraftMutationToken,
 	type ChatComposerDelivery,
 	type ChatDraftScope,
@@ -429,9 +430,11 @@ export const ChatComposer = memo(function ChatComposer({
 	fileReferenceDelivery,
 	messageByteLimit = LOCAL_CHAT_MESSAGE_BYTES,
 	parkUnsentSends = true,
+	freshSessionEnabled = false,
 	mentions: mentionSource,
 	references,
 }: {
+	freshSessionEnabled?: boolean;
 	onSelectAnnotation?: (annotation: { text: string; messageId?: string; revision?: number }) => void;
 	/** This conversation's sent human messages, oldest first, recalled with Up and Down. */
 	sentMessages?: readonly string[];
@@ -453,6 +456,7 @@ export const ChatComposer = memo(function ChatComposer({
 		displayText?: string,
 		/** The people and teams the message mentions. */
 		mentions?: ComposerMention[],
+		resetContext?: boolean,
 	) => void | Promise<unknown>;
 	/** People and teams in the `@` menu; absent, `@` offers files only. */
 	mentions?: ComposerMentionSource;
@@ -699,6 +703,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const [hasText, setHasText] = useState(() =>
 		Boolean(draftScope && !queuedDraftScope && readChatSessionDraft(draftScope).composer.text.trim()));
 	const hasTextRef = useRef(hasText);
+	const [resetContext, setResetContext] = useState(() => Boolean(draftScope && readChatSessionDraft(draftScope).composer.resetContext));
 	const [trigger, setTrigger] = useState<ComposerTrigger>();
 	/**
 	 * The trigger position the user dismissed with Escape. Held so the menu stays
@@ -978,6 +983,7 @@ export const ChatComposer = memo(function ChatComposer({
 		const currentDraft = draftScope ? readChatSessionDraft(draftScope) : undefined;
 		composerRevision.current = currentDraft?.composer.revision ?? 0;
 		unsavedText.current = undefined;
+		setResetContext(Boolean(currentDraft?.composer.resetContext));
 		setDurableDelivery(currentDraft?.composer.delivery);
 		setUnsent(currentDraft?.unsent);
 		setRetryingUnsent(undefined);
@@ -1067,10 +1073,12 @@ export const ChatComposer = memo(function ChatComposer({
 
 	// The model menu lives in the settings row, so /model is AO's where one is shown.
 	// A queued message being edited keeps `/model` as text, as it does /compact.
+	const offersClearCommand = freshSessionEnabled && Boolean(draftScope) && !editingQueuedTurnId;
 	const offersModelCommand = Boolean(settings) && !editingQueuedTurnId;
 	const slashCommands = useMemo<ChatSkill[]>(() => {
 		const offersCompact = Boolean(onCompact) && compactUnavailable !== "This agent cannot compact its history";
 		const own: ChatSkill[] = [
+			...(offersClearCommand ? [{ name: "clear", displayName: "clear", description: "Start a fresh session with your next message", source: "AO" }] : []),
 			...(offersCompact ? [{
 				name: "compact",
 				displayName: "compact",
@@ -1086,7 +1094,7 @@ export const ChatComposer = memo(function ChatComposer({
 		];
 		if (own.length === 0) return skills;
 		return [...own, ...skills.filter((skill) => !own.some((command) => command.name === skill.name))];
-	}, [compactDescription, compactUnavailable, offersModelCommand, onCompact, skills]);
+	}, [compactDescription, compactUnavailable, offersClearCommand, offersModelCommand, onCompact, skills]);
 	// The tree lists Orchestrator's own commands on its top level and the rest under Skills.
 	const ownCommandNames = useMemo(() => new Set(slashCommands.filter((skill) => skill.source === "AO").map((skill) => skill.name)), [slashCommands]);
 
@@ -1424,7 +1432,7 @@ export const ChatComposer = memo(function ChatComposer({
 	// Steering has no excerpt payload, so attached excerpts would be cleared with
 	// the accepted draft without reaching the agent. Queue those drafts instead.
 	const canSteerDraft =
-		Boolean(canSteer && onSteer) && !savingQueuedEdit && contextReferences.length === 0;
+		Boolean(canSteer && onSteer) && !resetContext && !savingQueuedEdit && contextReferences.length === 0;
 	const sendsDirectly = useContext(SendsDirectly);
 	const defaultSteers = (sendsDirectly || chatFollowUpMode === "steer") && canSteerDraft;
 	// A chat that sends directly has no other way to send: the modifier does not turn a steer into a queue.
@@ -1620,6 +1628,7 @@ export const ChatComposer = memo(function ChatComposer({
 				return false;
 			}
 			if (!unsavedText.current) composerRevision.current = result.draft.composer.revision;
+			setResetContext(Boolean(result.draft.composer.resetContext));
 			setTextDraftPersistenceError(unsavedText.current ? "chat.draft.saveFailed" : null);
 			setDeliveryRecoveryNotice(null);
 			// A receipt from the old surface must not clear this surface's unsaved draft.
@@ -2174,6 +2183,16 @@ export const ChatComposer = memo(function ChatComposer({
 		handle.insertText(before === "" || /\s$/.test(before) ? "@" : " @");
 	}, []);
 
+	const stageReset = useCallback(() => {
+		if (!draftScope) return;
+		const saved = writeChatComposerResetContext(draftScope, true);
+		if (!saved.ok) {
+			setTextDraftPersistenceError("chat.draft.saveFailed");
+			return;
+		}
+		composerRevision.current = saved.draft.composer.revision;
+		setResetContext(true);
+	}, [draftScope]);
 	const pick = useCallback((value: string) => {
 		const currentTrigger = triggerRef.current;
 		if (!currentTrigger) return;
@@ -2192,8 +2211,9 @@ export const ChatComposer = memo(function ChatComposer({
 		if (chosen?.artifact && !acceptsFilesRef.current()) return;
 		if (currentTrigger.kind === "skill") markSlashPick();
 		else markMentionPick();
+		const clearsContext = offersClearCommand && currentTrigger.kind === "skill" && value === "clear";
 		const opensModelMenu = currentTrigger.kind === "skill" && value === MODEL_COMMAND && modelMenuUsable();
-		if (opensModelMenu || chosen?.artifact) editor.current?.removeTrigger(currentTrigger);
+		if (clearsContext || opensModelMenu || chosen?.artifact) editor.current?.removeTrigger(currentTrigger);
 		else editor.current?.insertToken(currentTrigger, chosen?.feature ?? chosen?.mention ?? chosen?.reference ?? value);
 		if (chosen?.artifact) artifactSource.current?.attach(chosen.artifact, attachArtifactsRef.current);
 		triggerRef.current = undefined;
@@ -2203,8 +2223,9 @@ export const ChatComposer = memo(function ChatComposer({
 		setHighlighted(0);
 		dismissedKeyRef.current = null;
 		setDismissedKey(null);
+		if (clearsContext) stageReset();
 		if (opensModelMenu) openModelMenu();
-	}, [goToLevel, levelFor, markMentionPick, markSlashPick, modelMenuUsable, openModelMenu, suggestionsFor]);
+	}, [goToLevel, levelFor, markMentionPick, markSlashPick, modelMenuUsable, offersClearCommand, openModelMenu, stageReset, suggestionsFor]);
 
 	useEffect(() => {
 		if (isComposing || !trigger || trigger.kind !== "skill" || trigger.key === dismissedKey) return;
@@ -2216,7 +2237,7 @@ export const ChatComposer = memo(function ChatComposer({
 		const exact = slashCommands.find((skill) => skill.name.toLowerCase() === query);
 		if (!exact) return;
 		// /model runs on Enter, like a sent command; typing its name only selects it.
-		if (offersModelCommand && exact.name === MODEL_COMMAND) return;
+		if ((offersModelCommand && exact.name === MODEL_COMMAND) || (offersClearCommand && exact.name === "clear")) return;
 
 		// Do not eagerly accept a skill whose full name is also the start of another
 		// skill. The user must still be able to type `/review-pr` when `/review`
@@ -2226,7 +2247,7 @@ export const ChatComposer = memo(function ChatComposer({
 			return name.length > query.length && name.startsWith(query);
 		});
 		if (!hasLongerPrefix) pick(exact.name);
-	}, [dismissedKey, isComposing, offersModelCommand, pick, slashCommands, trigger]);
+	}, [dismissedKey, isComposing, offersClearCommand, offersModelCommand, pick, slashCommands, trigger]);
 
 	useLayoutEffect(() => {
 		if (submitting || !restoreFocusAfterSubmission.current) return;
@@ -2264,6 +2285,12 @@ export const ChatComposer = memo(function ChatComposer({
 			triggerRef.current = currentTrigger;
 			highlightedRef.current = 0;
 			dismissedKeyRef.current = null;
+			if (offersClearCommand && currentTrigger.kind === "skill" && chosen.value === "clear") {
+				stageReset();
+				triggerRef.current = undefined;
+				setTrigger(undefined);
+				return CONSUME_TRIGGER;
+			}
 			if (currentTrigger.kind === "skill" && chosen.value === MODEL_COMMAND && modelMenuUsable()) {
 				// The editor removes the typed `/mod…`; nothing is inserted or sent.
 				triggerRef.current = undefined;
@@ -2283,7 +2310,7 @@ export const ChatComposer = memo(function ChatComposer({
 			}
 			return chosen.feature ?? chosen.mention ?? chosen.reference ?? chosen.value;
 		},
-		[goToLevel, levelFor, markMentionPick, markSlashPick, modelMenuUsable, onCompact, openModelMenu, skills, suggestionsFor],
+		[goToLevel, levelFor, markMentionPick, markSlashPick, modelMenuUsable, offersClearCommand, onCompact, openModelMenu, skills, stageReset, suggestionsFor],
 	);
 
 	function submit(event?: FormEvent, forceSteer?: boolean, input?: SendInput): Promise<void> {
@@ -2320,6 +2347,12 @@ export const ChatComposer = memo(function ChatComposer({
 			return submitInFlight.current;
 		}
 		if (typingLocked) return Promise.resolve();
+		if (offersClearCommand && textRef.current.trim() === "/clear") {
+			clearEditorView();
+			persistComposerText("");
+			stageReset();
+			return Promise.resolve();
+		}
 		// `/model` typed out with the menu dismissed still opens the model menu. With no
 		// usable menu it stays in the box: sent, the agent would only print its usage.
 		if (offersModelCommand && textRef.current.trim() === `/${MODEL_COMMAND}`) {
@@ -2411,6 +2444,7 @@ export const ChatComposer = memo(function ChatComposer({
 			savedDraft.draft.composer.delivery?.clientMessageId !== durableDelivery?.clientMessageId
 			? undefined
 			: durableDelivery;
+		const sendResetContext = recoveringDelivery?.resetContext ?? Boolean(draftScope && readChatSessionDraft(draftScope).composer.resetContext);
 		const sendNativeImages = recoveringDelivery?.nativeImages ?? Boolean(nativeImages);
 		// What the chips name now, every chip in order (so a refusal can put each
 		// back as it was); a retry keeps the mentions it was first sent with.
@@ -2548,7 +2582,7 @@ export const ChatComposer = memo(function ChatComposer({
 			const all = [...native, ...heldPayloads];
 			return all.length > 0 ? all : undefined;
 		};
-		const shouldSteer = Boolean(forceSteer && !savingQueuedEdit && contextReferences.length === 0);
+		const shouldSteer = Boolean(forceSteer && !sendResetContext && !savingQueuedEdit && contextReferences.length === 0);
 		// The bytes are still here: leave them for the sent message's tiles, which would
 		// otherwise draw empty until they read each file back from the daemon.
 		// A cloud file is kept under its reference, which its message's tile looks up.
@@ -2704,6 +2738,7 @@ export const ChatComposer = memo(function ChatComposer({
 			}
 		}
 		const prepared = prepareChatComposerDelivery(draftScope, {
+			resetContext: sendResetContext,
 			kind: recoveringDelivery?.kind ?? (shouldSteer ? "steer" : "send"),
 			optimistic: !shouldSteer,
 			nativeImages: sendNativeImages,
@@ -2733,6 +2768,10 @@ export const ChatComposer = memo(function ChatComposer({
 			return;
 		}
 		const delivery = prepared.mutation;
+		setResetContext(Boolean(prepared.draft.composer.resetContext));
+		const send: typeof onSend = delivery.resetContext
+			? (...args) => onSend(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], true)
+			: onSend;
 		// The saved delivery carries its comments' text and ids: a retry, even
 		// from a remounted composer, sends them with it and marks them sent.
 		const carriedCanvasIds = delivery.canvasCommentIds ?? [];
@@ -2783,6 +2822,7 @@ export const ChatComposer = memo(function ChatComposer({
 						delivery.clientMessageId,
 						delivery.revision,
 					);
+					setResetContext(Boolean(cleared.draft.composer.resetContext));
 					setDurableDelivery(cleared.draft.composer.delivery);
 					composerRevision.current = cleared.draft.composer.revision;
 					if (cleared.ok) {
@@ -2803,16 +2843,16 @@ export const ChatComposer = memo(function ChatComposer({
      if (fileReferenceDelivery === "text") {
       // The text carries the captures for the agent; they are passed too, so the
       // surface can show the message as typed with its captures beside it.
-      await onSend(formatCapturedFileReferences(delivery.requestText, delivery.fileReferences, delivery.fileReferenceFormat === "quoted-v1"), deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts, delivery.fileReferences, delivery.requestText, sentMentions);
+      await send(formatCapturedFileReferences(delivery.requestText, delivery.fileReferences, delivery.fileReferenceFormat === "quoted-v1"), deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts, delivery.fileReferences, delivery.requestText, sentMentions);
      } else {
-      await onSend(delivery.requestText, deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts, delivery.fileReferences, undefined, sentMentions);
+      await send(delivery.requestText, deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts, delivery.fileReferences, undefined, sentMentions);
      }
     } else if (sentMentions) {
-     await onSend(delivery.requestText, deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts?.length ? delivery.excerpts : undefined, undefined, undefined, sentMentions);
+     await send(delivery.requestText, deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts?.length ? delivery.excerpts : undefined, undefined, undefined, sentMentions);
     } else if (delivery.excerpts?.length) {
-     await onSend(delivery.requestText, deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts);
+     await send(delivery.requestText, deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts);
     } else {
-     await onSend(delivery.requestText, deliveryAttachments, delivery.clientMessageId);
+     await send(delivery.requestText, deliveryAttachments, delivery.clientMessageId);
     }
 			}
 			acceptAndClearDurableDelivery(delivery, mutationToken);
@@ -2842,6 +2882,7 @@ export const ChatComposer = memo(function ChatComposer({
 				const cleared = unsavedText.current
 					? { ok: false, draft: readChatSessionDraft(draftScope) }
 					: clearRejectedChatComposerDelivery(draftScope, delivery.clientMessageId, delivery.revision);
+				setResetContext(Boolean(cleared.draft.composer.resetContext));
 				setDurableDelivery(cleared.draft.composer.delivery);
 				if (cleared.ok && !cleared.draft.composer.delivery) {
 					composerRevision.current = cleared.draft.composer.revision;
@@ -3306,6 +3347,17 @@ export const ChatComposer = memo(function ChatComposer({
 						</div>
 					) : null}
 					<ComposerBand band={trayBand} />
+					{resetContext && offersClearCommand ? (
+						<div className="mx-4 mb-2 flex items-center justify-between gap-2 text-xs text-muted-foreground" role="status">
+							<div><p>Your next message starts a fresh session.</p><p>Earlier messages stay visible, but the agent will not receive them.</p></div>
+							<Button variant="ghost" size="sm" disabled={submitting || Boolean(durableDelivery?.resetContext && !durableDelivery.draft)} onClick={() => {
+								if (!draftScope) return;
+								const saved = writeChatComposerResetContext(draftScope, false);
+								if (saved.ok) { composerRevision.current = saved.draft.composer.revision; setResetContext(false); }
+								else setTextDraftPersistenceError("chat.draft.saveFailed");
+							}}>Keep the current session</Button>
+						</div>
+					) : null}
 					{notice}
 				</div>
 				{form}
@@ -3364,7 +3416,7 @@ export const ChatComposer = memo(function ChatComposer({
 						editor.current?.focus();
 					}
 				}}
-				className="cursor-chat-composer relative flex cursor-text flex-col gap-1.5 px-3 pt-3 pb-3"
+				className="cursor-chat-composer relative flex cursor-text flex-col gap-2 p-3"
 			>
 				<span aria-hidden="true" className="chat-composer-startup-shimmer" />
 				{menuShown && trigger ? (
@@ -3525,7 +3577,7 @@ export const ChatComposer = memo(function ChatComposer({
 					ref={editor}
 					dictating={dictating}
 					images={composerImages}
-					promptSuggestion={nextMessageQueues || starting || editingQueuedTurnId || staged ? undefined : promptSuggestion}
+					promptSuggestion={nextMessageQueues || starting || editingQueuedTurnId || staged || resetContext || durableDelivery?.resetContext ? undefined : promptSuggestion}
 					disabled={editorDisabled}
 					readOnly={typingLocked}
 					enterSends={enterSends}
@@ -3591,7 +3643,7 @@ export const ChatComposer = memo(function ChatComposer({
 				) : null}
 
 				<div className="flex h-7 items-center gap-1.5">
-					<div role="group" aria-label="Message tools" className="flex min-w-0 flex-1 items-center gap-0.5">
+					<div role="group" aria-label="Message tools" className="flex min-w-0 flex-1 items-center gap-1">
 						{canAttach ? (
 							<>
 								<input
@@ -3732,7 +3784,7 @@ export const ChatComposer = memo(function ChatComposer({
 						{settings}
 					</div>
 
-					<div role="group" aria-label="Send message controls" className="flex h-7 shrink-0 items-center">
+					<div role="group" aria-label="Send message controls" className="flex h-7 shrink-0 items-center gap-1">
 						{showSteerButton && !sendsDirectly && canSteerDraft && (hasText || staged) && !durableDelivery && !queuedEditRecovery ? (
 							<Button
 								type="button"
@@ -3753,7 +3805,7 @@ export const ChatComposer = memo(function ChatComposer({
 									event.stopPropagation();
 								}}
 								className={cn(
-									"mr-1 inline-flex h-7 shrink-0 items-center overflow-hidden rounded-full ring-1 ring-inset transition-[width,box-shadow] duration-moderate ease-out motion-reduce:transition-none",
+									"inline-flex h-7 shrink-0 items-center overflow-hidden rounded-full ring-1 ring-inset transition-[width,box-shadow] duration-moderate ease-out motion-reduce:transition-none",
 									dictating ? "w-24 justify-between pl-2.5 pr-0.5 text-foreground ring-border-strong" : "w-7 ring-transparent",
 								)}
 							>
