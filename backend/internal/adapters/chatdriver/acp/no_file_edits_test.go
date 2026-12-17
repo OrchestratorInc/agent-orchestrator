@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -206,7 +207,7 @@ func TestNoFileEditsIsPartOfTheHostIdentity(t *testing.T) {
 		}, nil)
 		return got
 	}
-	legacy, _ := json.Marshal([]string{"/work", string(domain.HarnessClaudeCode), "scope"})
+	legacy, _ := json.Marshal([]string{filepath.Clean("/work"), string(domain.HarnessClaudeCode), "scope"})
 	if worker := fingerprint(false); worker != fmt.Sprintf("%x", sha256.Sum256(legacy)) {
 		t.Fatalf("worker host identity changed: %s", worker)
 	}
