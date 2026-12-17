@@ -19,9 +19,9 @@ On every host, `session_list` with `active` true. Then `pending_list` for each s
 | reply | `pending` is empty, but the end of the newest turn (`session_read` with `limit` 1) asks the user something. Check sessions that are `waiting_input` or `blocked`. Only when the user asks what waits on them or is back from away, also check `idle` ones whose newest turn is under a week old |
 
 ## Show it
-Say which session asks, what it works on and what it needs, in one or two sentences. Then one card per session:
-- **approval**: the command or change word for word, "High risk" if ao-rules says so, and the labels of `decisions` as options.
-- **user_input**: every question in order. Options are the `oneOf` titles or `enum` values, word for word. A field whose `_meta._askUserQuestionCustomAnswer.questionId` names another field is that question's "Other" box: offer it as a typed answer there. Any other text field takes a typed answer. If `detail.inputMode` is `url`, link the session's `url` instead.
+In a message, say for each session what it works on and what it needs, in one or two sentences. Then one card (ao-rules "Write") that names the session in each question:
+- **approval**: the command or change word for word in the message, "High risk" if ao-rules says so, and the labels of `decisions` as options.
+- **user_input**: every question in order. Options are the `oneOf` titles or `enum` values, word for word. Put long explanations of options in the message. A field whose `_meta._askUserQuestionCustomAnswer.questionId` names another field is that question's "Other" box: offer it as a typed answer there. Any other text field takes a typed answer. If `detail.inputMode` is `url`, link the session's `url` instead.
 - **reply**: the question, with its options if it gives clear ones. A waiting session that asks nothing: link its `url`.
 
 ## Answer

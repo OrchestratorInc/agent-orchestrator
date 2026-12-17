@@ -57,7 +57,8 @@ A project can have one live **orchestrator**: an agent that plans the work and r
 
 ## Write
 - To the user: the answer first, short enough for a phone, times in their timezone. Say what you could not check.
-- Ask with a card when the user can pick. Always turn on the box for an own answer, also for a yes or no question: a typed answer counts as a pick. Use a separate card for each session or subject, because a card is as tall as its longest question.
+- Ask with a card when the user can pick. Always turn on the box for an own answer, also for a yes or no question: a typed answer counts as a pick.
+- Only one card can be open. Put everything that waits in one card, one page per question, 8 pages at most. All pages are as tall as the tallest one: keep questions and options short, and put the details in the message above the card. If a card is open already, send the new question as text with its options.
 - To an agent: read its last turn first. Then one short message: what is right so far, then the next step.
 - Tell each piece of news once. Files under `/workspace/ao-bot/` keep what you already told; create them when missing.
 - In memory, keep hosts, modes, preferences and the user's corrections, not activity. A promise such as "I'll tell you when it's done" needs a routine or a watch (ao-watch).
