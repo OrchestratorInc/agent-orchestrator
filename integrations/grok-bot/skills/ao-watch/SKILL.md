@@ -16,7 +16,7 @@ Read the ao-rules skill first, in every run, and follow it. For a PR, find the s
 5. Say in one line what you watch and its state now.
 
 ## Check
-For a watch routine. In away mode, stop here: the change is told after it. Compare with `/workspace/ao-bot/watch-<host>-<session>`, tell the news, then write the new state: `activity`, `isTerminated`, and `ci.state` and `review.decision` per PR.
+For a watch routine. In away mode, stop here: the change is told after it. Compare with `/workspace/ao-bot/watch-<host>-<session>`, tell the news, then write the new state: `activity`, `isTerminated`, `ci.state` and `review.decision` per PR, and the `at` of a turn you called long.
 - New finished turns: ao-event "A finished turn".
 - `waiting_input` or `blocked`: ao-answer "Waiting check" for this session.
 - It stopped or ended, or a PR's CI or review changed: one line. CI failed: offer to ask the session to fix it.
