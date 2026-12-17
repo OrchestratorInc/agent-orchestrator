@@ -4565,6 +4565,7 @@
 	"chat.render.cloudError": "Orchestrator Cloud не открыл эту страницу.",
 	"chat.render.retry": "Повторить",
 	"chat.artifact.label": "Артефакт",
+	"chat.artifact.open": "Открыть {{name}}",
 	"chat.artifact.unavailable": "Этой страницы больше нет среди артефактов сеанса.",
 	"chat.image.numbered": "Изображение {{index}}",
 	"chat.edit.cancel": "Отменить редактирование",

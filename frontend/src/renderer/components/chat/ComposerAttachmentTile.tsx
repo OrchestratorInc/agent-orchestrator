@@ -232,7 +232,7 @@ export function ComposerArtifactTile({ row, name = row.name, bytes, status, onOp
 			</ThumbnailPage>
 			{onOpen ? (
 				<Pressable
-					aria-label={`Open ${name}`}
+					aria-label={t("chat.artifact.open", { name })}
 					// Keep focus in the editor, as the remove control does.
 					onMouseDown={(event) => {
 						if (event.button === 0) event.preventDefault();

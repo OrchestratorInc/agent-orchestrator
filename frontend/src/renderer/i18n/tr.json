@@ -4437,6 +4437,7 @@
 	"chat.render.cloudError": "Orchestrator Cloud bu sayfayı açmadı.",
 	"chat.render.retry": "Yeniden dene",
 	"chat.artifact.label": "Çıktı",
+	"chat.artifact.open": "{{name}} öğesini aç",
 	"chat.artifact.unavailable": "Bu sayfa artık oturumun çıktıları arasında değil.",
 	"chat.image.numbered": "Görsel {{index}}",
 	"chat.edit.cancel": "Düzenlemeyi iptal et",

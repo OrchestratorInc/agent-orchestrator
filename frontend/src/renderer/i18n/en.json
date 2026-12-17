@@ -4437,6 +4437,7 @@
 	"chat.render.cloudError": "Orchestrator Cloud didn't open this page.",
 	"chat.render.retry": "Retry",
 	"chat.artifact.label": "Artifact",
+	"chat.artifact.open": "Open {{name}}",
 	"chat.artifact.unavailable": "This page is no longer in the session's artifacts.",
 	"chat.image.numbered": "Image {{index}}",
 	"chat.edit.cancel": "Cancel edit",

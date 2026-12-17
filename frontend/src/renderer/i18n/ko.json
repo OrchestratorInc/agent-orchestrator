@@ -4420,6 +4420,7 @@
 	"chat.render.cloudError": "Orchestrator Cloud에서 이 페이지를 열지 못했습니다.",
 	"chat.render.retry": "다시 시도",
 	"chat.artifact.label": "Artifact",
+	"chat.artifact.open": "{{name}} 열기",
 	"chat.artifact.unavailable": "이 페이지는 더 이상 세션 아티팩트에 없습니다.",
 	"chat.image.numbered": "이미지 {{index}}",
 	"chat.edit.cancel": "편집 취소",

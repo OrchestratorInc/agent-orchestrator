@@ -4402,6 +4402,7 @@
 	"chat.render.cloudError": "Orchestrator Cloud 未能打开此页面。",
 	"chat.render.retry": "重试",
 	"chat.artifact.label": "Artifact",
+	"chat.artifact.open": "打开 {{name}}",
 	"chat.artifact.unavailable": "此页面已不在该会话的工件中。",
 	"chat.image.numbered": "图片 {{index}}",
 	"chat.edit.cancel": "取消编辑",

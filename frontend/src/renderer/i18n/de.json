@@ -4420,6 +4420,7 @@
 	"chat.render.cloudError": "Orchestrator Cloud hat diese Seite nicht geöffnet.",
 	"chat.render.retry": "Erneut versuchen",
 	"chat.artifact.label": "Artifact",
+	"chat.artifact.open": "{{name}} öffnen",
 	"chat.artifact.unavailable": "Diese Seite ist nicht mehr unter den Artefakten der Sitzung.",
 	"chat.image.numbered": "Bild {{index}}",
 	"chat.edit.cancel": "Bearbeitung abbrechen",

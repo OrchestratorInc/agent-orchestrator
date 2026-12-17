@@ -4420,6 +4420,7 @@
 	"chat.render.cloudError": "Orchestrator Cloud でこのページを開けませんでした。",
 	"chat.render.retry": "再試行",
 	"chat.artifact.label": "Artifact",
+	"chat.artifact.open": "{{name}} を開く",
 	"chat.artifact.unavailable": "このページはセッションのアーティファクトにもうありません。",
 	"chat.image.numbered": "画像 {{index}}",
 	"chat.edit.cancel": "編集をキャンセル",

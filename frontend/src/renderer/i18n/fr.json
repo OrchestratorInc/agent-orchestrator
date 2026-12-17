@@ -4540,6 +4540,7 @@
 	"chat.render.cloudError": "Orchestrator Cloud n'a pas ouvert cette page.",
 	"chat.render.retry": "Réessayer",
 	"chat.artifact.label": "Artifact",
+	"chat.artifact.open": "Ouvrir {{name}}",
 	"chat.artifact.unavailable": "Cette page ne fait plus partie des artefacts de la session.",
 	"chat.image.numbered": "Image {{index}}",
 	"chat.edit.cancel": "Annuler la modification",
