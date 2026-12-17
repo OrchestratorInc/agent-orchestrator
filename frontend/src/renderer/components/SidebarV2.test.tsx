@@ -520,7 +520,6 @@ describe("Sessions view menu (group by, density)", () => {
 		useSidebarViewStore.setState({ groupBy: "none" });
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [busy, pin, empty] }, adhoc] });
 		expect(flatTitles()).toEqual(["Open pin", "Open new", "Open baby", "Open busy"]);
-
 	});
 
 	it("opens a project's board from the collapsed rail's Projects menu", async () => {
@@ -548,6 +547,30 @@ describe("Sessions view menu (group by, density)", () => {
 		// No orchestrator yet, so choosing the project starts one instead of opening the board.
 		await waitFor(() => expect(spawnMock).toHaveBeenCalledWith("proj-1", "sidebar", false, undefined));
 		expect(navigateMock).not.toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
+	});
+
+	it("names the Projects menu's create row New orchestrator in Orchestrator V2", async () => {
+		const user = userEvent.setup();
+		settingsState.orchestratorMode = "v2";
+		try {
+			renderSidebar({ workspaces: [project, adhoc], initialOpen: false });
+
+			await user.click(screen.getByRole("button", { name: "Orchestrators" }));
+			expect(await screen.findByRole("menuitem", { name: "New orchestrator" })).toBeInTheDocument();
+			expect(screen.queryByRole("menuitem", { name: "New project" })).toBeNull();
+		} finally {
+			settingsState.orchestratorMode = "v1";
+		}
+	});
+
+	it("opens Add Project from the Orchestrators ⋯ menu", async () => {
+		const user = userEvent.setup();
+		renderSidebar({ workspaces: [project, adhoc] });
+		const before = useUiStore.getState().createProjectNonce;
+
+		await user.click(screen.getByRole("button", { name: "Orchestrator options" }));
+		await user.click(await screen.findByRole("menuitem", { name: "New project" }));
+		expect(useUiStore.getState().createProjectNonce).toBe(before + 1);
 	});
 
 	it("switches the grouping and density from the ⋯ menu without closing it, and saves them", async () => {
@@ -787,7 +810,6 @@ describe("Sessions view menu (group by, density)", () => {
 		expect((await screen.findByRole("menuitemradio", { name: "Detailed" })).closest("[data-orchestrators-density]")).not.toBeNull();
 		// It opens beside the sidebar, so the rows it changes stay in view.
 		expect(document.querySelector("[data-orchestrators-menu]")).toHaveAttribute("data-side", "right");
-		expect(screen.getByRole("menuitem", { name: "New project" })).toBeInTheDocument();
 		await user.click(await screen.findByRole("menuitemradio", { name: "Detailed" }));
 		// The menu stays open for the next choice.
 		await user.click(screen.getByRole("menuitemradio", { name: "Name" }));

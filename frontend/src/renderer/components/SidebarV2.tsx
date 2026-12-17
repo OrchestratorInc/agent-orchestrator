@@ -3619,12 +3619,12 @@ function SidebarNavStrip({
 	);
 }
 
-/** The Sessions ⋯ menu: Density and Group by, mark all read, and the archive. */
 /** Radix closes a menu on select; view choices keep it open. */
 function keepMenuOpen(event: Event) {
 	event.preventDefault();
 }
 
+/** The Sessions ⋯ menu: Density and Group by, mark all read, and the archive. */
 function SessionsViewMenu({
 	archiveHosts,
 	onMarkAllRead,
