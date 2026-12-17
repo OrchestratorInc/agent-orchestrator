@@ -1406,6 +1406,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			Queuer:        prReader,
 			AdminMerge:    prReader,
 			Details:       store,
+			Editor:        prReader,
+			EditWriter:    store,
 			Lifecycle:     lcStack.LCM,
 			Logger:        log,
 		})

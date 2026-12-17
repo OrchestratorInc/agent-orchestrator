@@ -113,6 +113,10 @@ type ActionDeps struct {
 	// HeadChecks confirms that nothing checks a PR's head, for a merge that
 	// asks to treat no checks as passing. Nil means it's never confirmed.
 	HeadChecks ports.SCMHeadChecksReader
+	// Editor reads and edits a PR's title and description; EditWriter stores a
+	// confirmed edit. Nil Editor means no provider supports edits.
+	Editor     ports.SCMPREditor
+	EditWriter EditWriter
 	// Queuer adds PRs to a merge queue, the way a merge lands where the base
 	// branch requires one. Nil leaves such a PR unmergeable from AO.
 	Queuer ports.SCMMergeQueuer
@@ -147,6 +151,9 @@ type ActionService struct {
 	stackBehind   stackBehindCache
 	details       detailsStore
 	headChecks    ports.SCMHeadChecksReader
+	editor        ports.SCMPREditor
+	editWriter    EditWriter
+	editLocks     editLocks
 	queuer        ports.SCMMergeQueuer
 	queueWriter   MergeQueueWriter
 	adminMerge    ports.SCMAdminMergeChecker
@@ -202,6 +209,8 @@ func NewActionService(deps ActionDeps) *ActionService {
 		stacker:       deps.Stacker,
 		headChecks:    deps.HeadChecks,
 		details:       details,
+		editor:        deps.Editor,
+		editWriter:    deps.EditWriter,
 		queuer:        deps.Queuer,
 		queueWriter:   queueWriter,
 		adminMerge:    deps.AdminMerge,
