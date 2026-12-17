@@ -135,6 +135,9 @@ export const radius = {
 export const onCamera = {
 	backdrop: "#0c0d10",
 	reticle: "rgba(255,255,255,0.92)",
+	/** The camera panel's shutter button and the ring around it. */
+	shutter: "#ffffff",
+	shutterRing: "rgba(255,255,255,0.85)",
 } as const;
 
 /**
