@@ -126,6 +126,7 @@ describe("SecretsSection", () => {
 		await user.type(within(dialog).getByLabelText("Name"), "DEPLOY_KEY");
 		await user.click(within(dialog).getByRole("button", { name: "Where it goes" }));
 		await user.click(await screen.findByRole("menuitem", { name: "Written to the machine" }));
+		expect(within(dialog).getByText("Sessions get the value in DEPLOY_KEY, or in ~/.ao-secrets/DEPLOY_KEY as a file.")).toBeInTheDocument();
 		const key = "-----BEGIN KEY-----\nabc\ndef\n-----END KEY-----\n";
 		fireEvent.change(within(dialog).getByLabelText("Value"), { target: { value: key } });
 		await user.click(within(dialog).getByRole("button", { name: "Add" }));

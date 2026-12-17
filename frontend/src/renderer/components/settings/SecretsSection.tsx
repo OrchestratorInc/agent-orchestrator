@@ -273,7 +273,7 @@ function SecretDialog({ orgId, scope, secret, onClose, onSaved }: {
 					}}
 				>
 					{creating ? (
-						<Field label={t("settings.secrets.name")} hint={t("settings.secrets.nameHint", { name: draft.name || "NAME" })}>
+						<Field label={t("settings.secrets.name")} hint={t(draft.mode === "machine" ? "settings.secrets.nameHintMachine" : "settings.secrets.nameHint", { name: draft.name || "NAME" })}>
 							{(id) => <Input id={id} autoFocus autoComplete="off" className="font-mono" maxLength={128} spellCheck={false} value={draft.name} onChange={(event) => set("name", event.target.value.toUpperCase())} />}
 						</Field>
 					) : null}
