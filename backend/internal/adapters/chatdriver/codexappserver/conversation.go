@@ -62,6 +62,8 @@ type conversation struct {
 	shellEnv        map[string]string
 	threadID        string
 	historyParentID string
+	// goals is the thread's goal as Codex last reported it.
+	goals goalState
 	// launchIndexes are the launches read back from each parent thread after a
 	// reattach, shared by every child recovering its chain. See launchNaming.
 	launchIndexMu   sync.Mutex
@@ -267,6 +269,7 @@ func (c *conversation) pump() {
 		c.trackContext(n)
 		c.observeBackgroundNotification(n)
 		c.observeMCPSignIn(n)
+		c.observeGoal(n)
 		now := time.Now()
 		usageLimits.observe(n, c.threadID, now)
 		// Some normalized output events omit their thread ID. Read the native
