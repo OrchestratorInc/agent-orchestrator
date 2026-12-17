@@ -1868,8 +1868,8 @@ identifier, or error message is sent.
 When desktop product telemetry is enabled, Orchestrator.inc records how new
 users move through first-run onboarding, so we can see where they stop and
 why. The flow is: the startup dependency dialog (only when git, tmux or a
-coding agent is missing, before onboarding), Your tools (the GitHub CLI and
-coding agents), how agents finish their work (defaults for the projects added
+coding agent is missing, before onboarding), Your tools (coding agents and
+the default agent), how agents finish their work (defaults for the projects added
 next, beside a preview of the orchestrator chat starting its workers), the
 optional AO Cloud sign-in, then the real app with Add Project
 open: adding a project lands on its orchestrator's chat, where the person
@@ -1902,11 +1902,10 @@ so `step_index` is an order, not a dense funnel:
 - `dependencies` shows only when git, tmux or a coding agent is missing, and
   before `started`. It counts only while onboarding has not been seen yet; the
   same dialog after onboarding (a tool removed months later) sends nothing.
-- `github_auth` shows inside Your tools, or in the clone dialog opened while
-  the first project is being added, only while the GitHub CLI needs
-  installing or signing in. Your tools is always shown, so it is never
-  passed over as `already_done`. The clone dialog
-  outside onboarding sends nothing.
+- `github_auth` shows only when a step needs the GitHub CLI, such as creating
+  a GitHub repository for a folder with no remote, while it is missing or
+  signed out. Your tools no longer asks for it. Only a step shown during
+  onboarding reports it; later ones send nothing.
 - `import_chats` is not reachable today.
 
 Every step is identified by `step` and its position in the flow,
@@ -1917,8 +1916,8 @@ Every step is identified by `step` and its position in the flow,
 | 0 | `dependencies` | The startup dialog for missing git, tmux or a coding agent |
 | 1 | `welcome` | The welcome page (not sent since it was removed; older runs only) |
 | 2 | `sign_in` | The optional AO Cloud account page |
-| 3 | `tools` | Your tools: the GitHub CLI and coding agents |
-| 4 | `github_auth` | Signing the GitHub CLI in, on Your tools |
+| 3 | `tools` | Your tools: coding agents and the default agent |
+| 4 | `github_auth` | Installing or signing in the GitHub CLI, when a step needs it |
 | 5 | `import_chats` | Importing earlier chats. Not shown since the first-run prompt on Home was removed; recorded if it returns |
 | 6 | `tour_project` | A project is added (Add Project opens as onboarding closes), or an existing one opened, local or on a remote host. Skipped as `dismissed` when the Add Project that onboarding opened is closed with no project (the step can still complete later) |
 | 7 | `tour_orchestrator` | Any chat is showing, not only the orchestrator's; adding a project lands on its orchestrator's, so this usually completes at once |
@@ -2071,9 +2070,9 @@ sampling.
   in development builds only, so published builds send `first_run`). A replay
   is a separate run with its own step counts and is never counted as
   activation.
-- `missing` is a comma-separated list of `git`, `tmux`, `gh` (GitHub CLI not
-  installed), `gh_auth` (installed, signed out), `agent` (no coding agent
-  installed) and `agent_auth` (installed, none signed in).
+- `missing` is a comma-separated list of `git`, `tmux`, `agent` (no coding
+  agent installed) and `agent_auth` (installed, none signed in). Older runs
+  also listed `gh` and `gh_auth`, from when Your tools asked for the GitHub CLI.
 - `agents_ready` is the number of coding agents ready to use; `gh_ready` is
   whether the GitHub CLI is installed and signed in.
 - `chats_found_bucket` is `0`, `1`, `2_5`, `6_20` or `21_plus`. The folders
