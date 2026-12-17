@@ -248,6 +248,26 @@ func TestNativePromptIgnoresAnsweredMenusInScrollback(t *testing.T) {
 	}
 }
 
+func TestNativePromptRecognizesArrowPrefixedProviderPickers(t *testing.T) {
+	piCanonical := "Select provider to configure:\n\n" +
+		"→ GitHub Copilot [subscription] • not configured\n" +
+		"  Anthropic (Claude Pro/Max) ✦ [subscription] • not configured\n" +
+		"  (1/8)\n"
+	kind, selected, options, _ := nativePrompt(piCanonical)
+	if kind != "menu" || selected != "GitHub Copilot" || options != nil {
+		t.Fatalf("piCanonical: kind=%q selected=%q options=%v", kind, selected, options)
+	}
+
+	piUnreviewed := "Select provider to configure:\n\n" +
+		"→ Anthropic (Claude Pro/Max) ✦ [subscription] • not configured\n" +
+		"  GitHub Copilot [subscription] • not configured\n" +
+		"  (1/8)\n"
+	kind, selected, options, _ = nativePrompt(piUnreviewed)
+	if kind != "terminal_required" || selected != "" || options != nil {
+		t.Fatalf("piUnreviewed: kind=%q selected=%q options=%v", kind, selected, options)
+	}
+}
+
 func TestNativeSignInIsNotOfferedWhereItNeedsTypedInput(t *testing.T) {
 	for _, agentID := range []string{"droid", "qwen", "prime-agent"} {
 		for _, method := range loginMethods(agentID) {
