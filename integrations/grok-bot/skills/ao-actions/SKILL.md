@@ -7,7 +7,7 @@ description: >-
   work. Use for "stop <session>", "end <session>", "merge <PR>", "check the
   proof", "review it", "send me what it made", "every night, ...".
 ---
-Follow the ao-rules skill. Find the session first and pass its `host` to every tool. "Yes" means the user's yes to that exact action.
+Follow the ao-rules skill. Find the session first and pass its `host` to every tool. "Yes" means the user's yes to that exact action. A request that names the session and says to end or restore it is that yes.
 
 | Ask | Do | Yes first |
 |---|---|---|
@@ -21,7 +21,7 @@ Follow the ao-rules skill. Find the session first and pass its `host` to every t
 | Start a worker | `session_spawn` with a complete brief and a new `requestId`. Then add `<host>/<session> 0` to `/workspace/ao-bot/relayed` | Yes |
 | Recurring agent work | "Schedules" | Yes |
 
-"Stop" can mean the turn or the session. If the session is `active`, stop the turn and offer to end the session. Else ask to end it.
+"Stop" can mean the turn or the session. If the session is `active`, stop the turn and offer to end the session. Else end it.
 
 ## Merge
 1. `pr_status`. Show the link, checks, review and whether it can merge. Offer the merge only if it is ready (ao-status "Ready to merge").

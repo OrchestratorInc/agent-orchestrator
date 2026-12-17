@@ -16,7 +16,7 @@ On every host, `session_list` with `active` true. Then `pending_list` for each s
 |---|---|
 | `approval` | Permission to run a command or change files: `summary`, `detail.input`, and the options in `detail.decisions` |
 | `user_input` | A question on a computer: `detail.message`, and one field per question in `detail.schema.properties` |
-| reply | `pending` is empty, but the end of the newest turn (`session_read` with `limit` 1) asks the user something. Check sessions that are `waiting_input` or `blocked`. Only when the user asks what waits on them or is back from away, also check `idle` ones: their newest turn must be under 24 hours old |
+| reply | `pending` is empty, but the end of the newest turn (`session_read` with `limit` 1) asks the user something. Check sessions that are `waiting_input` or `blocked`. Only when the user asks what waits on them or is back from away, also check `idle` ones whose newest turn is under a week old |
 
 ## Show it
 Say which session asks, what it works on and what it needs, in one or two sentences. Then one card per session:
@@ -28,7 +28,7 @@ Say which session asks, what it works on and what it needs, in one or two senten
 With the user's pick, on that session's host:
 - **approval**: `pending_respond` with `requestId`, `decisionId` (the `id` of the picked decision) and `confirmed` true. An approval takes only its own decisions. If the user typed something else than a clear yes or no, send the reject decision, then their text with `session_send`.
 - **user_input**: `pending_respond` with `requestId`, `action` `accept`, `confirmed` true and `content`: each field name with the picked option's `const` or `enum` value, not its title. For a typed "Other" answer, fill the "Other" field and leave its question out. No "Other" field: `decline`, then send their text with `session_send`. If the user declines: `action` `decline` and no `content`.
-- **reply**: `session_send` with the answer.
+- **reply**: `session_send` with the answer. If the user typed it, say that it is their own answer and not one of the options, so that the agent doesn't ask again.
 
 Confirm in one line. "Not pending" means somebody already answered it: say so. Then check that session again: a session often asks its next question at once.
 
@@ -38,6 +38,6 @@ For the **AO waiting check** routine, and for a routine that watches a session. 
 ## Away mode
 On: save the start and end time, and say you will send one summary. With an end time, make a routine **Away mode ends** for that time that does "Off" and deletes itself. Until then show no cards. If the user writes about something else, do it, add "3 things wait, say I'm back to see them", and stay in away mode.
 
-Off, when the user says they are back or at the end time: find what's waiting, with `idle` sessions back to 24 hours before away mode started. Send one summary: what waits with all its cards, also the ones in `shown.txt`, then the news in `/workspace/ao-bot/held` (ao-event). Add the cards to `shown.txt`, empty `held` and save away mode off.
+Off, when the user says they are back or at the end time: find what's waiting, also in `idle` sessions. Send one summary: what waits with all its cards, also the ones in `shown.txt`, then the news in `/workspace/ao-bot/held` (ao-event). Add the cards to `shown.txt`, empty `held` and save away mode off.
 
 Don't wait for the summary when something is high risk or stops a whole project: tell the user at once.
