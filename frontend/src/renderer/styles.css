@@ -9626,8 +9626,8 @@ html[data-new-desktop-ui] .menu-search-input {
 /* The composer's `/` and `@` menu is a listbox in a plain panel rather than a
  * role="menu", so it opts into the overlay family by name: the panel's nested
  * corner and 5% edge, menu-row corners and the menus' 12% highlight. Its rows
- * stay 32px tall. */
-html[data-new-desktop-ui] [data-composer-suggest-menu] {
+ * stay 32px tall. The notifications panel shares the corner and edge. */
+html[data-new-desktop-ui] :is([data-composer-suggest-menu], [data-notifications-panel]) {
 	border-radius: var(--radius-overlay);
 	border-color: color-mix(in oklab, var(--foreground) 5%, transparent);
 }
