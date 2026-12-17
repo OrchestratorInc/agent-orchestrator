@@ -107,6 +107,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	}, [openView, uiKey]);
 	// The chat draws its Subagents list and side chats into their tabs' boxes once the tabs are open.
 	const [subagentContainer, setSubagentContainer] = useState<HTMLDivElement | null>(null);
+	const [connectorsContainer, setConnectorsContainer] = useState<HTMLDivElement | null>(null);
 	const [sideChatContainer, setSideChatContainer] = useState<HTMLDivElement | null>(null);
 	const sideChatsAvailable = useSideChatsAvailable(enabled ? home : undefined, hostId);
 	const { showTab: showSideChatTab, onSideChatsChange } = useSideChatTab(uiKey, sideChatsAvailable);
@@ -140,7 +141,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 			style: { "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties,
 		},
 		// For the chat: its subagents, side chats and changed files open in the rail's tabs.
-		chat: { subagentContainer, onRevealSubagents: revealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles: openFiles },
+		chat: { connectorsContainer: quickDetailsShown ? connectorsContainer : null, subagentContainer, onRevealSubagents: revealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles: openFiles },
 		quickDetails: (
 			<SessionQuickDetailsFloatingPanel
 				embedded
@@ -154,6 +155,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 				topOffset={`calc(var(--size-toolbar) + ${QUICK_DETAILS_INSET_PX}px)`}
 			>
 				<SessionQuickDetailsPanel
+					connectorsRef={setConnectorsContainer}
 					heading={identity}
 					hostId={hostId}
 					key={uiKey}

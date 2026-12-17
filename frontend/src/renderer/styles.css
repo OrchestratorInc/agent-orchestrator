@@ -412,6 +412,15 @@ html[data-diagnostics-overlay-open] #root {
 	filter: blur(var(--blur-overlay));
 }
 
+[data-slot="command-dialog-overlay"] {
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+}
+
+html[data-command-dialog-open] #root {
+	filter: blur(var(--blur-overlay));
+}
+
 /* In a translucent window, Chromium's backdrop blur cannot see content drawn
  * over the transparent window base, so text behind would show through sharp.
  * There the surface turns nearly solid instead. */
