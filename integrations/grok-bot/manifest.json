@@ -5,46 +5,46 @@
   {
    "id": "ao-actions",
    "path": "published/ao-actions/SKILL.md",
-   "bytes": 3288,
-   "sha256": "5ece1d07037699845c2c95b329c705efaea2a6b82702ab66afe3b1686516393a",
+   "bytes": 3321,
+   "sha256": "3031e8c25b8589f7a0605b4af659d87056d61893f091ce1fce378360036859b3",
    "known": [
-    "2780b3e466be3b0cb98e2f20b6c0b15677a40a5bdafc1af48b28aa40a6e10124"
+    "440955742d4e151ecfaa05f9b73f37b570ba9ece167103602f36b7cb4c71c57f"
    ]
   },
   {
    "id": "ao-answer",
    "path": "published/ao-answer/SKILL.md",
-   "bytes": 4838,
-   "sha256": "e8597cffa92947da6bd4e34e563b6fe5863f720534c5e598b742c5b6e1a3ea9e",
+   "bytes": 4871,
+   "sha256": "42d7d3cf90e8f288825c660d9c5b206226bf41d5065812991b8ae9f642310d16",
    "known": [
-    "a3d775583424708419f0ba7a5b32631a45b786cb5455b6efc5fcd244a989e4e5"
+    "fe83b40b2e411269301d3533f6584e3c907a682e7ca6f3b4bd78c2e70a037495"
    ]
   },
   {
    "id": "ao-event",
    "path": "published/ao-event/SKILL.md",
-   "bytes": 2606,
-   "sha256": "e3a5c24f2b4b4acde678818965a62a044798837ac19de935db8e10769db00b85",
+   "bytes": 2639,
+   "sha256": "c657c43bc855279caef9254673f6d1e6b3bd71a0b9cc182bc4397a9429668b52",
    "known": [
-    "27b27e31abedd1eee9c152490e998bb1d34cf77814804f8f3d7d6a59421c3216"
+    "dedceecbd5aa61370fb26dfe0b669f542cd48ebb9d7e4967198206e18782b0e3"
    ]
   },
   {
    "id": "ao-handoff",
    "path": "published/ao-handoff/SKILL.md",
-   "bytes": 1999,
-   "sha256": "358afc8d41a745b171adb90b08939d70115ce3ed58e64ed848aa7037f4754aaf",
+   "bytes": 2032,
+   "sha256": "0ac6081111e0bdcd7a9cb13eb2de9750d0a85054f60ebdee3b73a961bf0687ee",
    "known": [
-    "8f38fcacdd503d5761173a05e2bde14c870c55697660036a3c58f8942406b796"
+    "3d47033f68e4a08f8ffff0d476845971f34ecec0114e77fe3ffa4a115114296e"
    ]
   },
   {
    "id": "ao-orchestrator",
    "path": "published/ao-orchestrator/SKILL.md",
-   "bytes": 3170,
-   "sha256": "7fb7857a1672c61131a4f37f8657ea35a4148a57396fb43c5fe47157f2a90f91",
+   "bytes": 3203,
+   "sha256": "b4d1fcc838fabad6aaee8e29d3b55ff8d8a381c5de30f7e028b691e837eebac7",
    "known": [
-    "e18ebabdab20e5fa990f038f040f44ec095149373e781f66e570496dd62fe412"
+    "3f5cf86e377c3ab6549e9558e0a7313915e9a366b82588d8126cd7feb51a28c9"
    ]
   },
   {
@@ -59,37 +59,37 @@
   {
    "id": "ao-setup",
    "path": "published/ao-setup/SKILL.md",
-   "bytes": 5918,
-   "sha256": "7c1c26d0e70af47e89c5f9dca8813fc220256931280492c9f8686752c283a766",
+   "bytes": 5951,
+   "sha256": "ffa45c74422eb94066f955fa076171d0247205a35a0df429525a7f871a884b2c",
    "known": [
-    "477333cd6a0e042a1a54ccb5418159edbbf98f2ef5d4ff1646498e2463a15722"
+    "4773b900489c517df995f988027d20fc02bc7364d51749826cf8a45b3b49c0a5"
    ]
   },
   {
    "id": "ao-status",
    "path": "published/ao-status/SKILL.md",
-   "bytes": 3061,
-   "sha256": "5089a999463c49118c1bcac24835c4de61525474d634d949c6b101fb3f478e23",
+   "bytes": 3094,
+   "sha256": "63c0a351b38bb9ef1deb8b7d0ec1e809cf9637e3fa4c41087d60fb8cd00dca08",
    "known": [
-    "6ddca3516dd07b92887feb8f740f597779810c317633329cfcc37b1fa86f5944"
+    "ae5b339fb69df0261dd95fa7736a5b83b36e3abdbb8c6dee43d5eb9cc4dc7d19"
    ]
   },
   {
    "id": "ao-update",
    "path": "published/ao-update/SKILL.md",
-   "bytes": 6643,
-   "sha256": "22c0f523584d5c267bf536a73864911f6e07545a4f384c1b0b82ea045d482ee4",
+   "bytes": 6676,
+   "sha256": "8018c297a769070323b557f72e39454feb49b6e8f0b598cc31288e761f0890ac",
    "known": [
-    "7ebc223e0edf89f493efeae08b4ff7e5d9361aa68dea2b0195efb6680c8feb8a"
+    "e0e937c3648d411d9747360fd7ca0c48874fa436c6067b5edb8fbb8a4e7a3c45"
    ]
   },
   {
    "id": "ao-watch",
    "path": "published/ao-watch/SKILL.md",
-   "bytes": 2134,
-   "sha256": "dff15a31a0a7022e95b904b2b8e06ebdd12fd514c1a8d8fa9431f6be1f56e76a",
+   "bytes": 2167,
+   "sha256": "665ed27936ff82675073ce4747cfb14f8f556856e6437871062a66f806f9a120",
    "known": [
-    "2b4567dfb1d12d3213be762bc1f9716e5c2e39ce5fb189c02f7e382c696a9eb9"
+    "826736c03fbd840c07d3fdc6f552b5fc90805cb8c07afddbcd34dd9f27b79d33"
    ]
   }
  ],

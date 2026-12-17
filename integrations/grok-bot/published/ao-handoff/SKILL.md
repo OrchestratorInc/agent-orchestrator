@@ -6,7 +6,7 @@ description: >-
   in the cloud", "I'm closing my laptop, keep this going". Not for new work
   (ao-orchestrator).
 ---
-Follow the ao-rules skill.
+Read the ao-rules skill first, in every run, and follow it.
 
 1. **Find both ends.** The session (`session_get`, its last 20 turns, `pr_status`) and the Cloud project for the same repo (`project_list` without `host`). Ask the user to confirm the Cloud project. None fits: stop, and ask them to add the repo in Orchestrator Cloud.
 2. **Push.** Cloud sees only what is on the remote. Ask the user: "Ask <session> to commit and push everything first?" On yes, send that request, ask for the branch and commit it pushed, and wait for the reply (ao-orchestrator steps 2 and 3). With an open PR, the branch is its `sourceBranch` from `pr_status`: the session's own `branch` can be a different one. If the push failed, or the user says no, say what stays behind and go on only after their yes. Nothing is pushed: leave out `branch` and the brief's last paragraph up to "Do not merge".

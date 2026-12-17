@@ -5,7 +5,7 @@ description: >-
   webhook routine. Not for turning live events on (ao-setup "Live events") or
   for watching a session (ao-watch).
 ---
-Follow the ao-rules skill.
+Read the ao-rules skill first, in every run, and follow it.
 
 Orchestrator sends JSON: `id`, `type`, `title`, `body`, `sessionId`, `projectId`, `createdAt`, and for some events `requestId`, `prUrl` and `hostId`.
 

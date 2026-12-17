@@ -7,7 +7,7 @@ description: >-
   work. Use for "stop <session>", "end <session>", "merge <PR>", "check the
   proof", "review it", "send me what it made", "every night, ...".
 ---
-Follow the ao-rules skill. Find the session first and pass its `host` to every tool. "Yes" means the user's yes to that exact action. A request that names the session and says to end or restore it is that yes.
+Read the ao-rules skill first, in every run, and follow it. Find the session first and pass its `host` to every tool. "Yes" means the user's yes to that exact action. A request that names the session and says to end or restore it is that yes.
 
 | Ask | Do | Yes first |
 |---|---|---|

@@ -7,7 +7,7 @@ description: >-
   6", "I'm back", the waiting check routine, and any message from the user
   while memory says away mode is on.
 ---
-Follow the ao-rules skill. Answers go straight to the session that asked, not through the orchestrator.
+Read the ao-rules skill first, in every run, and follow it. Answers go straight to the session that asked, not through the orchestrator.
 
 ## Find what's waiting
 On every host, `session_list` with `active` true. Then `pending_list` for each session that is `waiting_input` or `blocked`, and on Cloud also for each `active` one, because a Cloud approval doesn't show in the list. Three kinds:

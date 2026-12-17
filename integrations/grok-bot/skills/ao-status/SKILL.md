@@ -8,7 +8,7 @@ description: >-
   merge", "anything stuck", "what is <session> doing", "usage", "how close
   am I to my limit". Not for "catch me up" or "why" (ao-orchestrator).
 ---
-Follow the ao-rules skill. Read-only: offer the next action, never take it here. Without an **Orchestrator hosts** note, run ao-setup first.
+Read the ao-rules skill first, in every run, and follow it. Read-only: offer the next action, never take it here. Without an **Orchestrator hosts** note, run ao-setup first.
 
 ## Status
 On every host: `session_list` with `active` true, and ao-answer "Find what's waiting" without the idle sessions.

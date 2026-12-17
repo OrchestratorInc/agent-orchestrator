@@ -8,7 +8,7 @@ description: >-
   and the Orchestrator Bot updates routine. Not for updating the Orchestrator
   app.
 ---
-Follow the ao-rules skill. This works on the bot's own cloud computer and changes only this bot's ao-* skills.
+Read the ao-rules skill first, in every run, and follow it. This works on the bot's own cloud computer and changes only this bot's ao-* skills.
 
 Published skills are in the public repository `OrchestratorInc/agent-orchestrator`.
 

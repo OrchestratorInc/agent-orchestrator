@@ -7,7 +7,7 @@ description: >-
   <project>", "why", "what next", plans, a project report, "save what we
   learned". Not for a status list (ao-status).
 ---
-Follow the ao-rules skill. Send only what the user asked for in this chat.
+Read the ao-rules skill first, in every run, and follow it. Send only what the user asked for in this chat.
 
 ## 1. Find it
 Match the user's words with the projects on every host (`project_list`). Two hosts have it: ask which one, unless memory has a default. No match: list the projects and ask.

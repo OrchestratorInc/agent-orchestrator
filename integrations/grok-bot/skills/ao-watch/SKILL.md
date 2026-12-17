@@ -6,7 +6,7 @@ description: >-
   "ping me when <session> is done", "tell me when CI passes on <PR>", "stop
   watching". Not for one look now (ao-status).
 ---
-Follow the ao-rules skill. For a PR, find the session that owns it with `pr_status` and watch that session.
+Read the ao-rules skill first, in every run, and follow it. For a PR, find the session that owns it with `pr_status` and watch that session.
 
 ## Start
 1. `session_get` and `session_read` with `limit` 1. If the session already waits, finished or stopped, say so first.

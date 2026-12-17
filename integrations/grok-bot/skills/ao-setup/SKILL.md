@@ -7,7 +7,7 @@ description: >-
   connector name, and for "set up Orchestrator", "connect Orchestrator", "add a
   computer", "check my setup", "turn on live events".
 ---
-Follow the ao-rules skill. Run only the part the user needs; on a first chat, run 1 to 5 in order.
+Read the ao-rules skill first, in every run, and follow it. Run only the part the user needs; on a first chat, run 1 to 5 in order.
 
 ## 1. Connect
 Call `host_list`. If it answers, go to 2.
