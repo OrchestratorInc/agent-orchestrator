@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect } from "react";
+import { type DragEvent, type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { botChatItems } from "../../lib/bot-chat";
 import { sessionReadKey, useSessionReadStore } from "../../stores/session-read-store";
@@ -6,6 +6,7 @@ import type { BotChatStyle } from "../../stores/ui-store";
 import type { SideChatsState } from "../../lib/side-chats";
 import type { WorkspaceSession } from "../../types/workspace";
 import { BubbleReplies, ChatBotIdentity, HideLiveStartup, LiveWorkingMarkOverride, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
+import { SendsDirectly } from "../chat/chatBubble";
 import { CloudSessionChatSurface } from "../chat/CloudSessionChatSurface";
 import { SessionChatSurface } from "../chat/SessionChatSurface";
 import { BotLookPopover } from "./BotLookPopover";
@@ -24,6 +25,7 @@ export type BotChatReaderProps = {
 	setupActive: boolean;
 	hideStartup: boolean;
 	/** The box in the rail's Subagents tab, where the chat lists its subagents. */
+	connectorsContainer?: HTMLDivElement | null;
 	subagentContainer?: HTMLDivElement | null;
 	onRevealSubagents?: () => void;
 	/** The box in the rail's Side chat tab, where the chat draws its side chats. */
@@ -39,7 +41,7 @@ export type BotChatReaderProps = {
  * (Bubbles: replies in bubbles, no "Worked for"), so switching keeps the chat,
  * its scroll and its draft where they are instead of mounting a new one.
  */
-export function BotChatReader({ style, bot, hostId, home, timelineStart, setupActive, hideStartup, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles }: BotChatReaderProps & { style: BotChatStyle }) {
+export function BotChatReader({ style, bot, hostId, home, timelineStart, setupActive, hideStartup, connectorsContainer, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	const markRead = useSessionReadStore((state) => state.markRead);
@@ -65,13 +67,17 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 	};
 	return (
 		// The bot's face stands in for the chat's loader ("Setting up session", "Thinking").
-		<LiveWorkingMarkOverride.Provider value={<BotMascot color={bot.color} size="sm" />}>
+		<LiveWorkingMarkOverride.Provider value={<BotMascot color={bot.color} className="size-6" />}>
 			{/* Named on the line where its orchestrator became a bot. */}
 			<ChatBotIdentity.Provider value={{ name: bot.name, face: <BotMascot color={bot.color} className="size-icon-md" /> }}>
 			{/* The bot's replies offer Copy only: no Roll back or Fork. */}
 			<TurnActionsCopyOnly.Provider value>
 				<BubbleReplies.Provider value={style === "bubbles"}>
 					<HideLiveStartup.Provider value={hideStartup}>
+					{/* Every message goes straight to the bot: none waits in a queue. */}
+					<SendsDirectly.Provider value>
+						{/* Text here can be selected, but nothing is picked up and dragged: not a selection, a link or a worker's card. A row made to be dragged, such as a queued message, still is. */}
+						<div className="contents" data-testid="bot-chat-no-drag" onDragStart={keepInPlace}>
 						{home.cloud ? (
 							// An orchestrator in Orchestrator Cloud: the Cloud chat, changed the same way.
 							<CloudSessionChatSurface key={home.id} session={home} {...chat} />
@@ -81,16 +87,24 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 								session={home}
 								hostId={hostId}
 								{...chat}
+								connectorsContainer={connectorsContainer}
 								subagentContainer={subagentContainer}
 								onRevealSubagents={onRevealSubagents}
 								sideChatContainer={sideChatContainer}
 								onSideChatsChange={onSideChatsChange}
 							/>
 						)}
+						</div>
+					</SendsDirectly.Provider>
 					</HideLiveStartup.Provider>
 				</BubbleReplies.Provider>
 			</TurnActionsCopyOnly.Provider>
 			</ChatBotIdentity.Provider>
 		</LiveWorkingMarkOverride.Provider>
 	);
+}
+
+function keepInPlace(event: DragEvent<HTMLDivElement>) {
+	const from = event.target instanceof Element ? event.target : (event.target as Node).parentElement;
+	if (!from?.closest('[draggable="true"]')) event.preventDefault();
 }

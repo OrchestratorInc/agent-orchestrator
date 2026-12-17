@@ -71,15 +71,15 @@ export function CloudPRGitStepButton({ git }: { git: BranchGitStep }) {
 	return (
 		<div className="flex min-w-0 flex-col items-stretch gap-1" data-testid="pr-git-step">
 			<Button
-				aria-busy={git.pending ? "true" : undefined}
+				loading={Boolean(git.pending)}
+				loadingLabel={git.pending}
 				className="min-w-0 gap-1 px-2 text-xs"
-				disabled={Boolean(git.pending)}
 				onClick={() => primary && git.run(primary.kind)}
 				size="sm"
 				type="button"
 				variant="secondary"
 			>
-				<Icon aria-hidden="true" className={cn("size-icon-sm", git.pending && "animate-spin")} />
+				<Icon aria-hidden="true" className="size-icon-sm" />
 				<span className="truncate">{label}</span>
 			</Button>
 			{git.error ? <p className="m-0 text-xs leading-normal text-error" role="status">{git.error}</p> : null}
@@ -229,13 +229,12 @@ export function usePRMerge(pr: SessionPRSummary, sessionId: string, hostId?: str
 
 /**
  * Whether the signed-in account may merge the PR past its branch's rules, as
- * an admin merge does. Asked once per PR and kept for ten minutes; it reads as
- * false until it answers, and when it can't.
+ * an admin merge does. Cache each head, review and check state for ten minutes.
  */
-export function usePRMergeAccess(pr: SessionPRSummary, hostId: string | undefined, enabled: boolean): boolean {
+export function usePRMergeAccess(pr: SessionPRSummary, hostId: string | undefined, enabled: boolean) {
 	const asked = enabled && Boolean(pr.url);
 	const access = useQuery({
-		queryKey: ["pr-merge-access", hostId ?? "", pr.url],
+		queryKey: ["pr-merge-access", hostId ?? "", pr.url, pr.headSha, pr.review?.decision, pr.ci?.state],
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/prs/{id}/merge-access", {
 				params: { path: { id: String(pr.number) }, query: { prUrl: pr.url } },
@@ -249,7 +248,10 @@ export function usePRMergeAccess(pr: SessionPRSummary, hostId: string | undefine
 	});
 	// A cached answer from when the question applied says nothing now: a PR that
 	// has since hit a conflict, or can merge normally, never offers bypass.
-	return asked && access.data?.canMergeAsAdmin === true;
+	return {
+		canBypass: asked && access.isSuccess && access.data?.canMergeAsAdmin === true,
+		loading: asked && access.isFetching,
+	};
 }
 
 /** Removes a PR from its base branch's merge queue. */
@@ -352,15 +354,11 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 		setMethod(value);
 	};
 
-	// Being behind the base doesn't hold up a merge the provider allows: merging
-	// leads then, and the update waits in the menu.
-	const updateYields = !git?.pending && git?.primary?.kind === "updateBase" && pr.state === "open" && mergeAllowed;
-	const stackPending = stackQuery.isLoading && canMerge && pr.state === "open" && git?.primary?.kind === "updateBase";
 	// The next step: the branch's work first, then what the PR is waiting for.
-	const gitPrimary = updateYields ? undefined : git?.pending
+	const gitPrimary = git?.pending
 		? { label: git.pending, aria: git.pending, icon: Loader2, run: () => {}, disabled: true, tone: "secondary" as const, spinning: true }
 		: git?.primary
-			? { label: git.primary.label, aria: git.primary.label, icon: gitIcon[git.primary.kind], run: () => git.run(git.primary!.kind), disabled: busy || stackPending, tone: "secondary" as const, spinning: false }
+			? { label: git.primary.label, aria: git.primary.label, icon: gitIcon[git.primary.kind], run: () => git.run(git.primary!.kind), disabled: busy, tone: "secondary" as const, spinning: false }
 			: undefined;
 	const prPrimary = pr.state === "draft"
 		? { label: t("pr.state.action.ready"), aria: t("pr.state.action.ready"), icon: GitPullRequest, run: () => change.mutate("ready"), disabled: busy, tone: "secondary" as const }
@@ -371,7 +369,7 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 				? { label: queuedLabel, aria: t("pr.queue.queuedFor", { number: pr.number, status: queuedLabel }), icon: ListEnd, run: () => {}, disabled: true, tone: "secondary" as const }
 				: { label: merging ? t(viaQueue && !severalLayers ? "pr.queue.adding" : "pr.merge.merging") : mergeLabel, aria: mergeAria, icon: viaQueue && !severalLayers ? ListEnd : GitMerge, run: mergeNow, disabled: busy || !mergeAllowed, tone: mergeAllowed ? "go" as const : "secondary" as const };
 	const primary = gitPrimary ?? { ...prPrimary, spinning: false };
-	const gitMenu = updateYields && git?.primary ? [git.primary, ...git.menu] : (git?.menu ?? []).filter((step) => step.kind !== git?.primary?.kind);
+	const gitMenu = (git?.menu ?? []).filter((step) => step.kind !== git?.primary?.kind);
 	// Ready for review, when branch work holds the button on a draft.
 	const stateSteps = pr.state === "draft" && gitPrimary ? [{ key: "ready" as const, label: t("pr.state.action.ready"), icon: GitPullRequest }] : [];
 	const errorText = [merge.error, dequeue.error, change.error, confirmStack ? null : mergeStack.error].find((value): value is Error => value instanceof Error && !confirmClose)?.message ?? git?.error ?? null;
@@ -380,7 +378,9 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 		<div className="flex min-w-0 flex-col items-stretch gap-1" data-testid="pr-action-button">
 			<div className="flex w-full items-stretch">
 				<Button
-					aria-label={primary.aria}
+					loading={primary.spinning || (!gitPrimary && busy && (merging || dequeue.isPending || change.variables === "ready" || change.variables === "reopen"))}
+					loadingLabel={primary.spinning || merging ? primary.label : t("settings.harness.working")}
+					aria-label={primary.spinning ? undefined : primary.aria}
 					className={cn(
 						"gap-1 rounded-r-none px-2 text-xs",
 						"min-w-0 flex-1",
@@ -399,8 +399,8 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 					type="button"
 					variant={primary.tone === "go" ? "primary" : "secondary"}
 				>
-					<span className="inline-flex min-w-0 items-center gap-1 group-disabled/button:opacity-50">
-						{primary.spinning || (!gitPrimary && busy && (merging || dequeue.isPending || change.variables === "ready" || change.variables === "reopen")) ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /> : <primary.icon aria-hidden="true" className="size-icon-sm" />}
+					<span className="inline-flex min-w-0 items-center gap-1 group-[:disabled:not([aria-busy=true])]/button:opacity-50">
+						<primary.icon aria-hidden="true" className="size-icon-sm" />
 						<span className="truncate">{primary.label}</span>
 					</span>
 				</Button>
