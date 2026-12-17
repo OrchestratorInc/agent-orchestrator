@@ -47,7 +47,7 @@ export function leadOrdered(prs: readonly DashboardPR[]): DashboardPR[] {
 }
 
 /** A merge the phone started on a pull request, if any (see prMergeTracker). */
-export type TrackedMergeOf = (pr: DashboardPR) => "merging" | "merged" | "failed" | undefined;
+export type TrackedMergeOf = (pr: DashboardPR) => "merging" | "merged" | "queued" | "failed" | undefined;
 
 const live = (pr: DashboardPR) => prLifecycle(pr) === "open" || prLifecycle(pr) === "draft";
 
@@ -120,7 +120,7 @@ const INDICATOR_WORDS: Record<Exclude<WorkerRowIndicator, null | "attention">, s
  * words. The state follows the same source as the mark (the board's display
  * status), so a red "needs you" mark is never read out as "PR open".
  */
-export function workerRowAccessibilityLabel({ title, project, indicator, displayStatus, statusLabel, pr, machine, updated, nextStep, unreachable }: {
+export function workerRowAccessibilityLabel({ title, project, indicator, displayStatus, statusLabel, pr, machine, updated, nextStep, unreachable, unread = false }: {
 	title: string;
 	project: string;
 	indicator: WorkerRowIndicator;
@@ -135,6 +135,7 @@ export function workerRowAccessibilityLabel({ title, project, indicator, display
 	/** What happens next to the worker's PR work, as the row's last line says it. */
 	nextStep?: string | null;
 	unreachable: boolean;
+	unread?: boolean;
 }): string {
 	const state = indicator === "attention"
 		? displayStatus || "Needs you"
@@ -143,7 +144,7 @@ export function workerRowAccessibilityLabel({ title, project, indicator, display
 			: indicator
 				? INDICATOR_WORDS[indicator]
 				: displayStatus || statusLabel;
-	const parts = [title, state];
+	const parts = unread ? [title, "Unread", state] : [title, state];
 	if (pr) parts.push(`Pull request ${pr.number}, ${pr.merging ? "merging" : pr.lifecycle}${pullRequestMoreWords(pr)}`);
 	// One sentence for where it runs: "web on Studio", not "web. on Studio".
 	parts.push(machine ? `${project} on ${machine}` : project);
