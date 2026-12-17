@@ -18,7 +18,7 @@ The tracker is `/workspace/ao-bot/trackers/<host>/<project id>.md`, one folder p
 ## Update
 Read the project on its host on its own, not through ao-status's live list or seen lists:
 1. `session_list` with the `projectId` and without `active`, so ended sessions are included (follow `nextCursor`).
-2. For each worker, `session_read` with `limit` 1. Its newest turn's `at` after the `Checked:` time means it did work since: use its last reply.
+2. For each worker, `session_read` with `limit` 2. Its newest ended turn's (ao-rules) `at` after the `Checked:` time means it did work since: use that reply.
 3. `pr_status` for each of those workers and for each session with a PR still `open` in Links: PRs merged, closed or newly reviewed since. Update their Links lines.
 4. Add decisions the user made in this chat ("we decided X").
 

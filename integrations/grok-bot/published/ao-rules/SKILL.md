@@ -50,6 +50,8 @@ Pass a stable `requestId` to `session_spawn`, so a retry never starts a second s
 
 `activity` values: `active` running, `waiting_input` or `blocked` waiting on the user, `idle` finished its turn, `exited` the agent stopped.
 
+A running request: on Cloud, `session_read` lists only turns that ended, so a running request isn't there yet and `unfinished` marks a turn that was interrupted or failed. On a computer, the running request is the first turn, marked `unfinished`. The **newest ended turn** is the first one listed, except on a computer when the first is `unfinished` and the session's `activity` is not `idle` or `exited`: then it is the second.
+
 `session_read` shortens long text: it keeps the start and ends it with `[cut: N more bytes]`. The more turns in one call, the shorter each text (50 turns: 200 bytes). For more, read that turn alone, `limit` 1 with its `offset`: up to 6,000 bytes. A different `at` means a newer turn moved the offsets: read the list again. Still cut: the end is missing, so never treat it as the whole request or the end of the reply. Say so and link the session's `url`.
 
 ### Errors
