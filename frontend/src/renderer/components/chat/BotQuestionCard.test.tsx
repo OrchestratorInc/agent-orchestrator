@@ -19,10 +19,10 @@ const repo = {
 };
 
 describe("BotQuestionCard", () => {
-	it("letters the options, then offers Something else", () => {
+	it("lists each option as a row, then offers Something else", () => {
 		render(<BotQuestionCard activity={asked({ question_0: repo, question_0_custom: { type: "string", title: "Other", _meta: custom("question_0") } })} onResolve={vi.fn()} />);
 		const options = screen.getAllByRole("radio");
-		expect(options.map((option) => option.textContent)).toEqual(["Aalpha" + "The alpha repo", "Bao-landing"]);
+		expect(options.map((option) => option.textContent)).toEqual(["alpha" + "The alpha repo", "ao-landing"]);
 		expect(screen.getByText("Something else")).toBeInTheDocument();
 	});
 

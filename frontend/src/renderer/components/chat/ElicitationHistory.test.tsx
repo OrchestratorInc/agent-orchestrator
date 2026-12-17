@@ -150,7 +150,7 @@ describe("ElicitationHistory", () => {
 		expect(screen.queryByText("Answer unavailable")).not.toBeInTheDocument();
 	});
 
-	it("draws a bot's answered question as one card with the pick ticked", () => {
+	it("draws a bot's answered question as one card, the pick ticked and the other options dimmed", () => {
 		const { container } = render(
 			<BubbleReplies.Provider value>
 				<ElicitationHistory harness="claude-code" activity={question({
@@ -164,7 +164,9 @@ describe("ElicitationHistory", () => {
 		expect(container.querySelectorAll("[data-testid=bot-question-answered]")).toHaveLength(1);
 		expect(container.querySelector("[data-history-question]")).toHaveTextContent("How should I proceed?");
 		expect(container.querySelector("[data-history-answer]")).toHaveTextContent("Skip the review for now");
-		expect(screen.queryByText("Fix origin")).not.toBeInTheDocument();
+		// The option not picked stays listed, dimmed, as the card showed it.
+		expect(screen.getByText("Fix origin")).toHaveClass("text-passive");
+		expect(container.querySelectorAll("[data-history-answer]")).toHaveLength(1);
 		expect(container.querySelector(".cursor-chat-human-message")).toBeNull();
 	});
 

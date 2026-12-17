@@ -2211,7 +2211,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 			<div className={bubble ? "flex items-center gap-1" : "contents"}>
 			<ArtifactLinkReport.Provider value={bubble ? reportArtifact : undefined}>
 			{bubbleParts ? (
-				// A long reply reads as several small bubbles, and a table as a box of its own.
+				// A long reply reads as several small bubbles, and a table as a bubble of its own.
 				// One body still holds them all, so find and comments read it as one message.
 				<div data-chat-message-body="" data-bubble-parts="" className="flex min-w-0 flex-1 flex-col gap-1">
 					{bubbleParts.map((part, index) => {
@@ -2228,10 +2228,11 @@ export const AssistantMessage = memo(function AssistantMessage({
 									{cards.map((line, at) => <ReplyCodeCard key={at} line={line} plain={part.kind !== "command"} />)}
 								</div>
 							) : (
-							<BubbleMenu text={part.kind === "text" ? part.text : undefined}>
+							<BubbleMenu text={part.kind === "text" || part.kind === "table" ? part.text : undefined}>
 							<div
 								data-bubble-part={part.kind}
-								className={part.kind === "text" ? REPLY_BUBBLE_CLASS : "max-w-[min(78%,560px)] min-w-0"}
+								// A table sits in a bubble like any text, so it reads as something the bot said.
+								className={part.kind === "text" || part.kind === "table" ? REPLY_BUBBLE_CLASS : "max-w-[min(78%,560px)] min-w-0"}
 							>
 								<ChatMarkdown text={part.text} sourceOffset={part.start} streaming={renderingStreaming && index === bubbleParts.length - 1} />
 							</div>

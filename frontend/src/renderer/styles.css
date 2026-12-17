@@ -4695,7 +4695,10 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 /* A bot's question in its chat: a card in the reply bubble's fill and line,
    wider than a bubble so its options read as a list. */
 .chat-question-card {
-	width: min(100%, 560px);
+	/* As wide as its question or longest option, like a bubble. */
+	width: fit-content;
+	min-width: min(78%, 260px);
+	max-width: min(78%, 560px);
 	border-radius: 16px;
 	background: var(--color-chat-reply-bubble, color-mix(in srgb, var(--foreground) 7%, var(--background)));
 	box-shadow: 0 0 0 1px var(--color-chat-reply-bubble-line);
@@ -4705,20 +4708,22 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	background: var(--color-raised);
 }
 
-/* An option's letter tile, and the tick that takes its place once picked. */
-.chat-question-mark {
-	background: color-mix(in oklch, var(--foreground) 7%, transparent);
-	color: var(--muted-foreground);
+/* An option of a question card: a quiet row inside the bot's bubble. */
+.chat-question-option {
+	background: color-mix(in oklch, var(--foreground) 5%, transparent);
 }
 
-.chat-question-mark-on {
-	background: var(--color-logo-accent);
-	color: var(--color-logo-accent-foreground);
+button.chat-question-option:not(:disabled):hover {
+	background: color-mix(in oklch, var(--foreground) 9%, transparent);
 }
 
-/* In a chat drawn as bubbles both sides follow one corner rule: a bubble on its
-   own is round at every corner; bubbles in a row from the same side tighten the
-   corners where they meet, on that side's edge. */
+/* The pick: a soft wash of the accent, no tick. */
+.chat-question-option[data-checked],
+button.chat-question-option[data-checked]:not(:disabled):hover {
+	background: color-mix(in oklch, var(--color-logo-accent) 26%, transparent);
+}
+
+/* In a chat drawn as bubbles every bubble is round at all four corners. */
 .chat-reply-bubble {
 	border-radius: 16px;
 }
@@ -4752,6 +4757,12 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	margin-top: 4px;
 }
 
+/* A turn the bot starts on its own (a routine's run, a worker's report) carries
+   on from what it said last: 4px, not the 18px between turns. */
+[data-bubble-turn] + [data-bubble-turn]:not([data-chat-scroll-anchor]) > [data-bubble-stack]:first-child {
+	margin-top: -14px;
+}
+
 /* A table that stands as its own piece of a reply keeps only the gap between
    pieces: the margin it has inside running text would double it. */
 [data-bubble-part="table"] .chat-md > :first-child {
@@ -4762,19 +4773,47 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	margin-bottom: 0;
 }
 
+/* Inside its bubble a table has no box of its own: rows on the bubble's fill,
+   text at the bubble's size, a line under the header and between rows. Scoped
+   this tightly so it outranks the chat's own table frame and header fill. */
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-part="table"] [data-no-swipe-nav] {
+	border: 0;
+	border-radius: 0;
+}
+
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-part="table"] .chat-md table {
+	font-size: inherit;
+}
+
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-part="table"] thead,
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-part="table"] .chat-md table th {
+	background: transparent;
+}
+
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-part="table"] .chat-md table th {
+	color: var(--foreground);
+	padding: 0 16px 8px 0;
+	border-bottom-color: var(--color-border-strong);
+}
+
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-part="table"] .chat-md table td {
+	padding: 10px 16px 10px 0;
+}
+
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-part="table"] .chat-md table tr:last-child td {
+	border-bottom: 0;
+	padding-bottom: 2px;
+}
+
 /* A worker the bot started, as a card in the reply column: the reply bubble's fill, every corner round. */
 .chat-agent-card {
 	border-radius: 16px;
-	background: color-mix(in srgb, var(--foreground) 7%, var(--background));
+	background: var(--color-chat-reply-bubble, color-mix(in srgb, var(--foreground) 7%, var(--background)));
 	transition: background var(--duration-fast) var(--ease-out);
 }
 
 .chat-agent-card:hover {
 	background: color-mix(in srgb, var(--foreground) 11%, var(--background));
-}
-
-.chat-agent-card-tile {
-	background: color-mix(in oklch, var(--color-text-primary) 8%, transparent);
 }
 
 :root[data-theme="light"] .chat-agent-card {

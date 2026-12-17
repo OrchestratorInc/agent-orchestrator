@@ -1,6 +1,6 @@
 import { createContext, useMemo, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUp, Check } from "@/components/app-icons";
+import { ArrowUp } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import type { ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
@@ -53,13 +53,11 @@ export function cardQuestions(activity: ConversationActivity, harness?: string):
 	return questions;
 }
 
-const letter = (index: number) => String.fromCharCode(65 + (index % 26));
-
 const blank = (value: unknown) => value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
 
 /**
- * A bot's question, asked in the chat as a card: one question at a time, its
- * options lettered, then "Something else" for an answer of the person's own.
+ * A bot's question, asked in the chat as a card in the bot's bubble: one question
+ * at a time, each option a row, then "Something else" for an answer of the person's own.
  * Picking an option answers at once; a question that takes several picks has
  * Continue. A question already answered stays above as its own card.
  */
@@ -132,24 +130,23 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 		: values[question.name] === value;
 
 	return (
-		<div className="flex min-w-0 flex-col gap-2.5" data-bot-question="">
+		<div className="flex min-w-0 flex-col gap-1" data-bot-question="">
 			{questions.slice(0, step).map((done) => (
-				<AnsweredCard key={done.name} prompt={done.prompt} picks={cardPicks(done, values)} />
+				<AnsweredCard key={done.name} prompt={done.prompt} options={done.options} picks={cardPicks(done, values)} />
 			))}
-			<div role="group" aria-label={question.prompt} className="chat-question-card flex flex-col gap-0.5 p-1" data-testid="bot-question-card">
-				<div className="flex items-start gap-2 px-2 pb-1 pt-1.5">
+			<div role="group" aria-label={question.prompt} className="chat-question-card flex flex-col gap-1 p-1.5" data-testid="bot-question-card">
+				<div className="flex items-start gap-2 px-1.5 pb-1.5 pt-1">
 					<div className="min-w-0 flex-1">
 						{questions.length > 1 ? (
 							<p className="text-caption tabular-nums text-muted-foreground">{t("bots.question.pager", { current: step + 1, total: questions.length })}</p>
 						) : null}
-						<ChatMarkdown safeOrigin text={question.prompt} className="break-words text-sm font-medium text-foreground" />
+						<ChatMarkdown safeOrigin text={question.prompt} className="break-words text-sm leading-body-md text-foreground" />
 					</div>
 					<CloseButton size="icon-xs" aria-label={t("bots.question.cancel")} title={t("bots.question.cancel")} disabled={disabled} onClick={() => void send("cancel")} />
 				</div>
-				{question.options.map((option, index) => (
+				{question.options.map((option) => (
 					<OptionRow
 						key={option.value}
-						mark={letter(index)}
 						checked={picked(option.value)}
 						disabled={disabled}
 						label={option.label}
@@ -160,8 +157,7 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 				))}
 				{question.other ? (
 					writing ? (
-						<form onSubmit={sendWritten} className="flex min-w-0 items-center gap-3 rounded-md px-2 py-1">
-							<span aria-hidden="true" className="chat-question-mark grid size-6 shrink-0 place-items-center rounded-sm text-xs font-medium">{letter(question.options.length)}</span>
+						<form onSubmit={sendWritten} className="chat-question-option flex min-w-0 items-center gap-2 rounded-md py-1 pl-3 pr-1">
 							<input
 								// oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by the person's own click on the row
 								autoFocus
@@ -180,31 +176,26 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 							</Button>
 						</form>
 					) : (
-						<OptionRow mark={letter(question.options.length)} disabled={disabled} label={t("bots.question.somethingElse")} quiet onPick={() => setWriting(true)} />
+						<OptionRow disabled={disabled} label={t("bots.question.somethingElse")} quiet onPick={() => setWriting(true)} />
 					)
 				) : null}
-				{question.multi || !question.required ? (
-					<div className="flex items-center justify-end gap-1 px-2 pb-1 pt-1">
-						{question.required ? null : (
-							<Button type="button" variant="quiet" size="sm" shape="pill" disabled={disabled} onClick={() => answer(withAnswer(undefined, undefined))}>
-								{t("bots.question.skip")}
-							</Button>
-						)}
-						{question.multi ? (
-							<Button type="button" variant="primary" size="sm" shape="pill" disabled={disabled || blank(values[question.name])} loading={sending} onClick={() => answer(values)}>
-								{t("bots.question.continue")}
-							</Button>
-						) : null}
+				{question.required ? null : (
+					<OptionRow disabled={disabled} label={t("bots.question.skip")} quiet onPick={() => answer(withAnswer(undefined, undefined))} />
+				)}
+				{question.multi ? (
+					<div className="flex items-center justify-end gap-1 px-1 pt-0.5">
+						<Button type="button" variant="primary" size="sm" shape="pill" disabled={disabled || blank(values[question.name])} loading={sending} onClick={() => answer(values)}>
+							{t("bots.question.continue")}
+						</Button>
 					</div>
 				) : null}
-				{error ? <p role="alert" className="px-2 pb-1 text-xs text-destructive">{error}</p> : null}
+				{error ? <p role="alert" className="px-1.5 pb-1 text-xs text-destructive">{error}</p> : null}
 			</div>
 		</div>
 	);
 }
 
-function OptionRow({ mark, checked, disabled, label, description, quiet, role, onPick }: {
-	mark: string;
+function OptionRow({ checked, disabled, label, description, quiet, role, onPick }: {
 	checked?: boolean;
 	disabled: boolean;
 	label: string;
@@ -220,18 +211,21 @@ function OptionRow({ mark, checked, disabled, label, description, quiet, role, o
 			aria-checked={role ? Boolean(checked) : undefined}
 			disabled={disabled}
 			onClick={onPick}
-			className="group flex min-w-0 items-start gap-3 rounded-md px-2 py-1.5 transition-colors hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/40"
+			className="chat-question-option flex min-w-0 items-center gap-3 rounded-md px-3 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring/40"
 			data-question-option=""
 			data-checked={checked ? "" : undefined}
 		>
-			<span aria-hidden="true" className={cn("chat-question-mark grid size-6 shrink-0 place-items-center rounded-sm text-xs font-medium", checked && "chat-question-mark-on")}>
-				{checked ? <Check className="size-icon-sm" /> : mark}
-			</span>
-			<span className="min-w-0 flex-1 pt-0.5">
-				<span className={cn("block text-sm", quiet ? "text-passive" : "text-foreground")}>{label}</span>
-				{description ? <span className="block text-xs text-muted-foreground">{description}</span> : null}
-			</span>
+			<OptionText label={label} description={description} tone={quiet ? "quiet" : "normal"} />
 		</Pressable>
+	);
+}
+
+function OptionText({ label, description, tone }: { label: string; description?: string; tone: "normal" | "quiet" }) {
+	return (
+		<span className="min-w-0 flex-1">
+			<span className={cn("block break-words text-sm", tone === "quiet" ? "text-passive" : "text-foreground")}>{label}</span>
+			{description ? <span className="block text-xs text-muted-foreground">{description}</span> : null}
+		</span>
 	);
 }
 
@@ -245,22 +239,31 @@ function cardPicks(question: CardQuestion, content: Record<string, unknown> | un
 }
 
 /**
- * A question once it is answered or closed: still one card, its prompt and
- * what was picked, ticked; or, with no pick, how it ended.
+ * A question once it is answered or closed: the same card, every option still
+ * listed, the pick ticked and the rest dimmed; or, with no pick, how it ended.
  */
-export function AnsweredCard({ prompt, picks, ending }: { prompt: string; picks: readonly string[]; ending?: string }) {
+export function AnsweredCard({ prompt, options, picks, ending }: { prompt: string; options: CardQuestion["options"]; picks: readonly string[]; ending?: string }) {
+	// A written answer is not one of the options: it gets a row of its own.
+	const written = picks.filter((pick) => !options.some((option) => option.label === pick));
 	return (
-		<div className="chat-question-card flex flex-col gap-0.5 p-1" data-history-question="" data-testid="bot-question-answered">
-			<ChatMarkdown safeOrigin text={prompt} className="break-words px-2 pb-1 pt-1.5 text-sm font-medium text-muted-foreground" />
-			{picks.map((pick, index) => (
-				<div key={index} className="flex min-w-0 items-start gap-3 px-2 py-1.5" data-history-answer="">
-					<span aria-hidden="true" className="chat-question-mark chat-question-mark-on grid size-6 shrink-0 place-items-center rounded-sm">
-						<Check className="size-icon-sm" />
-					</span>
-					<span className="min-w-0 flex-1 break-words pt-0.5 text-sm text-foreground">{pick}</span>
-				</div>
-			))}
-			{picks.length === 0 && ending ? <p className="px-2 pb-1.5 text-sm text-muted-foreground" data-history-ending="">{ending}</p> : null}
+		<div className="chat-question-card flex flex-col gap-1 p-1.5" data-history-question="" data-testid="bot-question-answered">
+			<ChatMarkdown safeOrigin text={prompt} className="break-words px-1.5 pb-1.5 pt-1 text-sm leading-body-md text-foreground" />
+			{picks.length === 0 && ending ? <p className="px-1.5 pb-1 text-sm text-muted-foreground" data-history-ending="">{ending}</p> : (
+				<>
+					{options.map((option) => (
+						<AnsweredRow key={option.value} label={option.label} picked={picks.includes(option.label)} />
+					))}
+					{written.map((pick, index) => <AnsweredRow key={`written-${index}`} label={pick} picked />)}
+				</>
+			)}
+		</div>
+	);
+}
+
+function AnsweredRow({ label, picked }: { label: string; picked: boolean }) {
+	return (
+		<div className="chat-question-option flex min-w-0 items-center gap-3 rounded-md px-3 py-2" data-history-answer={picked ? "" : undefined} data-checked={picked ? "" : undefined}>
+			<span className={cn("min-w-0 flex-1 break-words text-sm", picked ? "text-foreground" : "text-passive")}>{label}</span>
 		</div>
 	);
 }
@@ -281,9 +284,9 @@ export function AnsweredQuestions({ activity, harness, content, ending }: {
 	if (!questions) return null;
 	const shown = content ? questions : questions.slice(0, 1);
 	return (
-		<section aria-label="Agent question history" className="flex min-w-0 flex-col gap-2.5">
+		<section aria-label="Agent question history" className="flex min-w-0 flex-col gap-1">
 			{shown.map((question) => (
-				<AnsweredCard key={question.name} prompt={question.prompt} picks={cardPicks(question, content)} ending={content ? "Skipped" : ending} />
+				<AnsweredCard key={question.name} prompt={question.prompt} options={question.options} picks={cardPicks(question, content)} ending={content ? "Skipped" : ending} />
 			))}
 		</section>
 	);
