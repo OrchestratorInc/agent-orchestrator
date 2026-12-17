@@ -56,8 +56,8 @@ export interface Settings {
 	/** Days an archived session with a released worktree is kept before the daemon deletes it; 0 keeps it. */
 	sessionRetentionDays?: number;
 	accountHandoff?: boolean;
-	/** The agent a usage-limited Chat session switches to; "" is off. Absent on a daemon that predates it. */
-	limitAgentFallback?: string;
+	/** The agents a usage-limited Chat session switches to, in the order to try them; empty is off. Absent on a daemon that predates it. */
+	limitAgentFallbacks?: string[];
 }
 
 const settingsReadTimeoutMs = 10_000;
@@ -118,7 +118,7 @@ export function settingsQueryOptions(hostId?: string) {
 				sessionRetentionDays: data?.sessionRetentionDays,
 				accountHandoff: data?.accountHandoff ?? false,
 				// Absent on a daemon that predates the setting, which hides the row.
-				limitAgentFallback: data?.limitAgentFallback,
+				limitAgentFallbacks: data?.limitAgentFallbacks,
 			};
 		},
 	};
@@ -266,13 +266,13 @@ export function useUpdateAccountHandoff() {
 	};
 }
 
-/** Sets the agent a usage-limited Chat session switches to. An empty agent turns the switch off. */
+/** Sets the agents a usage-limited Chat session switches to, in order. An empty list turns the switch off. */
 export function useUpdateLimitAgentFallback() {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({
-		mutationFn: async (agent: string) => {
+		mutationFn: async (agents: string[]) => {
 			const { data, error } = await apiClient.PATCH("/api/v1/settings/limit-agent-fallback", {
-				body: { agent },
+				body: { agents },
 			});
 			if (error) throw error;
 			return data;
@@ -281,7 +281,7 @@ export function useUpdateLimitAgentFallback() {
 	});
 
 	return {
-		update: (agent: string) => mutation.mutate(agent),
+		update: (agents: string[]) => mutation.mutate(agents),
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};

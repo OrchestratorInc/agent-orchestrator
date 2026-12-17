@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -51,10 +52,11 @@ type AppSettings struct {
 	AccountHandoff       bool
 	// ArchiveOnMerge archives a worker session once all its pull requests merge.
 	ArchiveOnMerge bool
-	// LimitAgentFallback is the agent a usage-limited Chat session switches to
-	// when no account of its own agent has room; empty switches to none.
-	LimitAgentFallback domain.AgentHarness
-	UpdatedAt          time.Time
+	// LimitAgentFallbacks are the agents a usage-limited Chat session switches
+	// to, in the order to try them, when no account of its own agent has room.
+	// Empty switches to none.
+	LimitAgentFallbacks []domain.AgentHarness
+	UpdatedAt           time.Time
 }
 
 // GetAppSettings reads the preference row.
@@ -83,7 +85,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		SessionRetentionDays: int(row.SessionRetentionDays),
 		AccountHandoff:       row.AccountHandoff,
 		ArchiveOnMerge:       row.ArchiveOnMerge,
-		LimitAgentFallback:   domain.AgentHarness(row.LimitAgentFallback),
+		LimitAgentFallbacks:  decodeLimitAgentFallbacks(row.LimitAgentFallback),
 		UpdatedAt:            row.UpdatedAt,
 	}, nil
 }
@@ -247,12 +249,13 @@ func (s *Store) SetAccountHandoff(ctx context.Context, enabled bool, now time.Ti
 	return nil
 }
 
-// SetLimitAgentFallback stores the agent a usage-limited Chat session switches to.
-func (s *Store) SetLimitAgentFallback(ctx context.Context, harness domain.AgentHarness, now time.Time) error {
+// SetLimitAgentFallbacks stores the agents a usage-limited Chat session
+// switches to, in the order to try them.
+func (s *Store) SetLimitAgentFallbacks(ctx context.Context, agents []domain.AgentHarness, now time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.SetLimitAgentFallback(ctx, gen.SetLimitAgentFallbackParams{
-		LimitAgentFallback: string(harness),
+		LimitAgentFallback: encodeLimitAgentFallbacks(agents),
 		UpdatedAt:          now,
 	}); err != nil {
 		return errors.Errorf("set limit agent fallback: %w", err)
@@ -274,4 +277,25 @@ func (s *Store) SetHarnessDefault(ctx context.Context, agent domain.AgentHarness
 		return err
 	}
 	return s.qw.SetHarnessDefault(ctx, gen.SetHarnessDefaultParams{HarnessPath: path, Config: string(data), UpdatedAt: now})
+}
+
+// The fallback agents are kept in one column as agent ids joined by commas, in
+// the order to try them. A single id, as the setting first stored, reads as a
+// list of one.
+func encodeLimitAgentFallbacks(agents []domain.AgentHarness) string {
+	ids := make([]string, 0, len(agents))
+	for _, agent := range agents {
+		ids = append(ids, string(agent))
+	}
+	return strings.Join(ids, ",")
+}
+
+func decodeLimitAgentFallbacks(stored string) []domain.AgentHarness {
+	var agents []domain.AgentHarness
+	for _, id := range strings.Split(stored, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			agents = append(agents, domain.AgentHarness(id))
+		}
+	}
+	return agents
 }

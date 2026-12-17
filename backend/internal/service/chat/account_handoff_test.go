@@ -1060,9 +1060,9 @@ func newFallbackHarness(t *testing.T) *fallbackHarness {
 	}
 	fh.handoffHarness = handoffHarnessFor(t, h, domain.HarnessCodex)
 	fh.accounts.target = ""
-	fh.fallback.Store(domain.HarnessClaudeCode)
-	fh.svc.SetLimitAgentFallback(func(context.Context) domain.AgentHarness {
-		return fh.fallback.Load().(domain.AgentHarness)
+	fh.fallback.Store([]domain.AgentHarness{domain.HarnessClaudeCode})
+	fh.svc.SetLimitAgentFallbacks(func(context.Context) []domain.AgentHarness {
+		return fh.fallback.Load().([]domain.AgentHarness)
 	})
 	return fh
 }
@@ -1321,7 +1321,7 @@ func TestAgentFallbackClearedMidRetryArmsTheResetResume(t *testing.T) {
 		t.Fatal("a failed switch was not reported for another try")
 	}
 
-	fh.fallback.Store(domain.AgentHarness(""))
+	fh.fallback.Store([]domain.AgentHarness(nil))
 	if fh.afterBackoff() {
 		t.Fatal("the pass after the fallback was cleared failed")
 	}
@@ -1330,5 +1330,52 @@ func TestAgentFallbackClearedMidRetryArmsTheResetResume(t *testing.T) {
 	}
 	if !fh.autoResume(t, limited.ID) {
 		t.Fatal("clearing the fallback left the request with no reset resume")
+	}
+}
+
+func TestAgentFallbackTriesTheListInOrderPastAgentsThatCannotTakeTheChat(t *testing.T) {
+	fh := newFallbackHarness(t)
+	fh.enabled.Store(false)
+	// The chat's own agent first, then one with no Chat driver here: both are
+	// passed over for the next on the list.
+	fh.fallback.Store([]domain.AgentHarness{domain.HarnessCodex, domain.HarnessOpenCode, domain.HarnessClaudeCode})
+	fh.limit(t)
+
+	if fh.step() {
+		t.Fatal("the fallback switch failed")
+	}
+	if got := fh.agent(t); got != domain.HarnessClaudeCode {
+		t.Fatalf("session agent = %s, want the first agent on the list that can take the chat", got)
+	}
+	if got := fh.handedOver(t); got != 1 {
+		t.Fatalf("unfinished request delivered %d times, want once", got)
+	}
+}
+
+func TestAgentFallbackDoesNotSwitchBackToAnAgentItJustLeftForItsLimit(t *testing.T) {
+	fh := newFallbackHarness(t)
+	fh.enabled.Store(false)
+	fh.fallback.Store([]domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex})
+	fh.limit(t)
+	if fh.step() || fh.agent(t) != domain.HarnessClaudeCode {
+		t.Fatalf("the first fallback did not switch to Claude Code: %s", fh.agent(t))
+	}
+	if got := fh.handedOver(t); got != 1 {
+		t.Fatalf("unfinished request delivered %d times, want once", got)
+	}
+
+	// Claude Code refuses the handed-over request for its own limit. Codex is
+	// on the list too, but the chat just left it for its limit.
+	fh.target.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1001",
+		TurnState: domain.TurnStateFailed, Err: errors.New("You've hit your usage limit. Please try again later."),
+		UsageLimitResetsAt: fh.now().Add(time.Hour)})
+	fh.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		last := s.Turns[len(s.Turns)-1]
+		return last.State == domain.TurnStateFailed && last.UsageLimit != nil
+	})
+	fh.step()
+	fh.afterBackoff()
+	if got := fh.agent(t); got != domain.HarnessClaudeCode {
+		t.Fatalf("session agent = %s, want it left on Claude Code rather than back on the limited Codex", got)
 	}
 }

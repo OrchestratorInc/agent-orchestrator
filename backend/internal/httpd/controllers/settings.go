@@ -452,9 +452,9 @@ func (c *SettingsController) setArchiveOnMerge(w http.ResponseWriter, r *http.Re
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
 }
 
-// LimitAgentFallbackSettings sets the agent a usage-limited Chat session switches to.
+// LimitAgentFallbackSettings sets the agents a usage-limited Chat session switches to.
 type LimitAgentFallbackSettings interface {
-	SetLimitAgentFallback(ctx context.Context, harness domain.AgentHarness) (settingssvc.Snapshot, error)
+	SetLimitAgentFallbacks(ctx context.Context, agents []domain.AgentHarness) (settingssvc.Snapshot, error)
 }
 
 func (c *SettingsController) setLimitAgentFallback(w http.ResponseWriter, r *http.Request) {
@@ -467,12 +467,16 @@ func (c *SettingsController) setLimitAgentFallback(w http.ResponseWriter, r *htt
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
-	if req.Agent == nil {
+	if req.Agents == nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
-			"LIMIT_AGENT_FALLBACK_INVALID", "agent must be an agent id or an empty string", nil)
+			"LIMIT_AGENT_FALLBACK_INVALID", "agents must be a list of agent ids, empty to turn the switch off", nil)
 		return
 	}
-	snapshot, err := svc.SetLimitAgentFallback(r.Context(), domain.AgentHarness(*req.Agent))
+	agents := make([]domain.AgentHarness, 0, len(*req.Agents))
+	for _, id := range *req.Agents {
+		agents = append(agents, domain.AgentHarness(id))
+	}
+	snapshot, err := svc.SetLimitAgentFallbacks(r.Context(), agents)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -508,7 +512,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		CloudEnabled:           offering.CloudEnabled(),
 		AccountHandoff:         snapshot.AccountHandoff,
 		ArchiveOnMerge:         snapshot.ArchiveOnMerge,
-		LimitAgentFallback:     string(snapshot.LimitAgentFallback),
+		LimitAgentFallbacks:    limitAgentFallbacksToWire(snapshot.LimitAgentFallbacks),
 		CloudControlPlaneURL:   offering.CloudControlPlaneURL,
 		TrackerIntakeEnabled:   offering.TrackerIntakeEnabled,
 	}
@@ -564,4 +568,12 @@ func (c *SettingsController) setCommitAttribution(w http.ResponseWriter, r *http
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+func limitAgentFallbacksToWire(agents []domain.AgentHarness) []string {
+	ids := make([]string, 0, len(agents))
+	for _, agent := range agents {
+		ids = append(ids, string(agent))
+	}
+	return ids
 }

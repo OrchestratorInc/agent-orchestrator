@@ -42,7 +42,7 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		SessionRetentionDays: row.SessionRetentionDays,
 		AccountHandoff:       row.AccountHandoff,
 		ArchiveOnMerge:       row.ArchiveOnMerge,
-		LimitAgentFallback:   row.LimitAgentFallback,
+		LimitAgentFallbacks:  row.LimitAgentFallbacks,
 		UpdatedAt:            row.UpdatedAt,
 	}, nil
 }
@@ -108,8 +108,8 @@ func (s settingsStore) SetAccountHandoff(ctx context.Context, enabled bool, now 
 	return nil
 }
 
-func (s settingsStore) SetLimitAgentFallback(ctx context.Context, harness domain.AgentHarness, now time.Time) error {
-	if err := s.store.SetLimitAgentFallback(ctx, harness, now); err != nil {
+func (s settingsStore) SetLimitAgentFallbacks(ctx context.Context, agents []domain.AgentHarness, now time.Time) error {
+	if err := s.store.SetLimitAgentFallbacks(ctx, agents, now); err != nil {
 		return err
 	}
 	if s.accountHandoffChanged != nil {

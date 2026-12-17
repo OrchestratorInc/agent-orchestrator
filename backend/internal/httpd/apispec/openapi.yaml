@@ -23101,8 +23101,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Choose the agent a usage-limited Chat session switches to when no account
-        has room
+      summary: Choose the agents, in order, a usage-limited Chat session switches
+        to when no account has room
       tags:
       - settings
   /api/v1/settings/orchestrator-mode:
@@ -39200,12 +39200,15 @@ components:
           additionalProperties:
             $ref: '#/components/schemas/HarnessDefault'
           type: object
-        limitAgentFallback:
+        limitAgentFallbacks:
           description: When a Chat turn is refused for a usage limit and no other
-            account of its agent has room, the session switches to this agent and
-            resumes the refused request there. Empty switches to no other agent (Settings,
+            account of its agent has room, the session switches to the first of these
+            agents it is not already on and has not found at its limit, and resumes
+            the refused request there. Empty switches to no other agent (Settings,
             Agent accounts).
-          type: string
+          items:
+            type: string
+          type: array
         localEnabled:
           type: boolean
         orchestratorMode:
@@ -39241,7 +39244,7 @@ components:
       - computerUse
       - accountHandoff
       - claudeInChrome
-      - limitAgentFallback
+      - limitAgentFallbacks
       - commitAttribution
       - skillSharing
       - canvas
@@ -40996,13 +40999,15 @@ components:
       type: object
     UpdateLimitAgentFallbackRequest:
       properties:
-        agent:
-          description: Agent id to switch to at a usage limit; an empty string turns
-            the switch off.
-          maxLength: 64
-          type: string
+        agents:
+          description: Agent ids to switch to at a usage limit, in the order to try
+            them; an empty list turns the switch off.
+          items:
+            type: string
+          maxItems: 8
+          type: array
       required:
-      - agent
+      - agents
       type: object
     UpdateMemoryFileRequest:
       properties:

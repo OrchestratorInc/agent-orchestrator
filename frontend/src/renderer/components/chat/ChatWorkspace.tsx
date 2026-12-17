@@ -2883,6 +2883,9 @@ function ChatWorkspaceContent({
 										key={limitedTurn.id}
 										className="justify-end"
 										usageLimit={limitedTurn.usageLimit}
+										// With an agent picked, Resume hands the request to it whether or not the
+										// limited agent said when it resets: waiting for the reset is no longer the way on.
+										resumeOn={retryControl.resumeOnPick && agentSwitch?.pending && !agentSwitch.cloudOrgId ? agentLabel(agentSwitch.pending.harness) : undefined}
 										onResume={() => { void Promise.resolve(retryControl.resumeOnPick ? retryControl.resumeOnPick(limitedTurn.id) : retryControl.retry(limitedTurn.id)).catch(() => undefined); }}
 										onAutoResumeChange={retryControl.setAutoResume
 											? (enabled) => { void Promise.resolve(retryControl.setAutoResume?.(limitedTurn.id, enabled)).catch(() => undefined); }
@@ -2896,7 +2899,7 @@ function ChatWorkspaceContent({
 										// Until an agent is picked, say that picking one is a way on. A Cloud
 										// chat's agents are the account's, which this computer's readiness does not cover.
 										hint={agentSwitch && !agentSwitch.disabled && !agentSwitch.pending && !agentSwitch.cloudOrgId
-											? <UsageLimitSwitchHint currentHarness={snapshot.harness} hostId={agentSwitch.hostId} />
+											? <UsageLimitSwitchHint currentHarness={snapshot.harness} hostId={agentSwitch.hostId} onPick={(harness) => agentSwitch.onPendingChange({ harness })} />
 											: undefined}
 									/>
 								) : null}

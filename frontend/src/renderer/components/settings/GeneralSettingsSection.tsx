@@ -14,7 +14,9 @@ import { CliLinkSettings } from "./CliLinkSettingsRow";
 import { CliShadowSettingsRow } from "./CliShadowSettingsRow";
 import { openChromeAgentsSettings } from "./BrowserChromeSection";
 import { Button } from "../ui/button";
-import { ArrowRight } from "@/components/app-icons";
+import { ArrowDown, ArrowRight, ArrowUp, X } from "@/components/app-icons";
+import { AgentAvatar } from "../AgentAvatar";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { useTerminalShellStore } from "../../stores/terminal-shell-store";
 import { checkTerminalShellPath, useTerminalShells } from "../../hooks/useTerminalShells";
 import { DataRetentionSection } from "./DataRetentionSection";
@@ -27,7 +29,7 @@ import { Switch } from "../ui/switch";
 import { cn } from "../../lib/utils";
 import { IS_DEV } from "../../lib/is-dev";
 import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machine-sim";
-import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
+import { agentReadinessQueryKey, useAgentReadinessQuery } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
 import { BotsExperienceRow } from "./BotsExperienceRow";
 import { OrchestratorModeRow } from "./OrchestratorModeRow";
@@ -241,34 +243,81 @@ function SessionRetentionRow() {
 }
 
 /**
- * The agent a Chat session switches to when its agent hits a usage limit and no
- * other signed-in account has room. Hidden on a daemon that predates the setting.
+ * The agents a Chat session switches to, in order, when its agent hits a usage
+ * limit and no other signed-in account has room. The daemon takes the first one
+ * the chat is not on and has not just left for its own limit, passing over any
+ * that is not installed or signed in. Hidden on a daemon that predates the setting.
  */
 function LimitAgentFallbackRow() {
 	const { t } = useTranslation();
 	const { settings, isLoading } = useSettings();
 	const { update, saving, error } = useUpdateLimitAgentFallback();
-	const current = settings?.limitAgentFallback;
+	const readiness = useAgentReadinessQuery(settings?.limitAgentFallbacks !== undefined).data?.agents;
+	const current = settings?.limitAgentFallbacks;
 	if (current === undefined) return null;
-	const agents = settings?.chatHarnesses ?? [];
-	const choices = current && !agents.includes(current) ? [...agents, current] : agents;
-	const options: SettingsOption<string>[] = [
-		{ value: "", label: t("settings.limitAgentFallback.off") },
-		...choices.map((agent) => ({ value: agent, label: agentLabel(agent) })),
-	];
+	const disabled = isLoading || saving;
+	const remaining = (settings?.chatHarnesses ?? []).filter((agent) => !current.includes(agent));
+	const move = (index: number, by: number) => {
+		const next = [...current];
+		const [agent] = next.splice(index, 1);
+		next.splice(index + by, 0, agent);
+		update(next);
+	};
+	const unavailable = (agent: string) => {
+		const ready = readiness?.find((entry) => entry.id === agent);
+		if (!ready) return undefined;
+		if (ready.installation.state !== "installed") return t("settings.limitAgentFallback.notInstalled");
+		if (ready.authentication.state === "unauthorized") return t("settings.limitAgentFallback.signedOut");
+		return undefined;
+	};
 	return (
-		<SettingsRow
-			label={t("settings.limitAgentFallback.label")}
-			description={error ? <span role="alert" className="text-error">{error}</span> : t("settings.limitAgentFallback.description")}
-		>
-			<SettingsOptionMenu
-				aria-label={t("settings.limitAgentFallback.label")}
-				value={current}
-				options={options}
-				onChange={update}
-				disabled={isLoading || saving}
-			/>
-		</SettingsRow>
+		<>
+			<SettingsRow
+				label={t("settings.limitAgentFallback.label")}
+				description={error ? <span role="alert" className="text-error">{error}</span> : t("settings.limitAgentFallback.description")}
+			>
+				<SettingsOptionMenu
+					aria-label={t("settings.limitAgentFallback.add")}
+					value=""
+					placeholder={t(current.length ? "settings.limitAgentFallback.addAnother" : "settings.limitAgentFallback.add")}
+					options={remaining.map((agent) => ({ value: agent, label: agentLabel(agent) }))}
+					onChange={(agent) => { if (agent) update([...current, agent]); }}
+					emptyLabel={t("settings.limitAgentFallback.noneLeft")}
+					disabled={disabled || remaining.length === 0}
+				/>
+			</SettingsRow>
+			{current.map((agent, index) => {
+				const name = agentLabel(agent);
+				const reason = unavailable(agent);
+				return (
+					<SettingsRow
+						key={agent}
+						data-testid="limit-agent-fallback-entry"
+						leading={<AgentAvatar provider={agent} className="size-icon-md" decorative />}
+						label={t("settings.limitAgentFallback.entry", { position: index + 1, agent: name })}
+						description={reason}
+					>
+						<div className="flex items-center gap-1">
+							<Tooltip><TooltipTrigger asChild>
+								<Button type="button" size="icon-sm" variant="quiet" aria-label={t("settings.limitAgentFallback.moveUp", { agent: name })} disabled={disabled || index === 0} onClick={() => move(index, -1)}>
+									<ArrowUp aria-hidden="true" className="size-icon-sm" />
+								</Button>
+							</TooltipTrigger><TooltipContent>{t("settings.limitAgentFallback.moveUp", { agent: name })}</TooltipContent></Tooltip>
+							<Tooltip><TooltipTrigger asChild>
+								<Button type="button" size="icon-sm" variant="quiet" aria-label={t("settings.limitAgentFallback.moveDown", { agent: name })} disabled={disabled || index === current.length - 1} onClick={() => move(index, 1)}>
+									<ArrowDown aria-hidden="true" className="size-icon-sm" />
+								</Button>
+							</TooltipTrigger><TooltipContent>{t("settings.limitAgentFallback.moveDown", { agent: name })}</TooltipContent></Tooltip>
+							<Tooltip><TooltipTrigger asChild>
+								<Button type="button" size="icon-sm" variant="destructive-ghost" aria-label={t("settings.limitAgentFallback.remove", { agent: name })} disabled={disabled} onClick={() => update(current.filter((entry) => entry !== agent))}>
+									<X aria-hidden="true" className="size-icon-sm" />
+								</Button>
+							</TooltipTrigger><TooltipContent>{t("settings.limitAgentFallback.remove", { agent: name })}</TooltipContent></Tooltip>
+						</div>
+					</SettingsRow>
+				);
+			})}
+		</>
 	);
 }
 
