@@ -20,24 +20,30 @@ On every host, `session_list` with `active` true. Then `pending_list` for each s
 
 ## Show it
 In a message, say for each session what it works on and what it needs, in one or two sentences. Then one card (ao-rules "Write") that names the session in each question:
-- **approval**: the command or change word for word in the message, "High risk" if ao-rules says so, and the labels of `decisions` as options.
-- **user_input**: every question in order. Options are the `oneOf` titles or `enum` values, word for word. Put long explanations of options in the message. A field whose `_meta._askUserQuestionCustomAnswer.questionId` names another field is that question's "Other" box: offer it as a typed answer there. Any other text field takes a typed answer. If `detail.inputMode` is `url`, link the session's `url` instead.
+- **approval**: the command or change word for word in the message, "High risk" if ao-rules says so, and the labels of `decisions` as options. No `detail.input`, or a text that ends in `…`: say that you can't see all of it, and link the session's `url`.
+- **user_input**: every question in order. Options are the `oneOf` titles or `enum` values, word for word. A field with `type` `array` takes several picks: its options are in `items.anyOf` or `items.enum`. Put long explanations of options in the message. A field whose `_meta._askUserQuestionCustomAnswer.questionId` names another field is that question's "Other" box: offer it as a typed answer there. Any other text field takes a typed answer. If `detail.inputMode` is `url`, link the session's `url` instead.
 - **reply**: the question, with its options if it gives clear ones. A waiting session that asks nothing: link its `url`.
 
+Each time you show a request, in chat or in a routine, add it to `/workspace/ao-bot/shown.txt`: `<host>/<session> <requestId>`, or `<host>/<session> reply <at>`.
+
 ## Answer
-With the user's pick, on that session's host:
+A typed answer that asks you something or puts it off is no pick: reply to it, and leave the request waiting. With the user's pick, on that session's host:
 - **approval**: `pending_respond` with `requestId`, `decisionId` (the `id` of the picked decision) and `confirmed` true. An approval takes only its own decisions. If the user typed something else than a clear yes or no, send the reject decision, then their text with `session_send`.
-- **user_input**: `pending_respond` with `requestId`, `action` `accept`, `confirmed` true and `content`: each field name with the picked option's `const` or `enum` value, not its title. For a typed "Other" answer, fill the "Other" field and leave its question out. No "Other" field: `decline`, then send their text with `session_send`. If the user declines: `action` `decline` and no `content`.
+- **user_input**: `pending_respond` with `requestId`, `action` `accept`, `confirmed` true and `content`: each field name with the picked option's `const` or `enum` value, not its title, and a list of them for an `array` field. For a typed "Other" answer, fill the "Other" field and leave its question out. No "Other" field: `decline`, then send their text with `session_send`. If the user declines: `action` `decline` and no `content`.
 - **reply**: `session_send` with the answer. If the user typed it, say that it is their own answer and not one of the options, so that the agent doesn't ask again.
 
 Confirm in one line. "Not pending" means somebody already answered it: say so. Then check that session again: a session often asks its next question at once.
 
 ## Waiting check
-For the **AO waiting check** routine, and for a routine that watches a session. Show only what isn't in `/workspace/ao-bot/shown.txt`, then add it: `<host>/<session> <requestId>`, or `<host>/<session> reply <at>`. Send nothing when nothing is new. In away mode, show nothing and add nothing.
+For the **AO waiting check** routine, and for a routine that watches a session. Show only what isn't in `shown.txt`. Send nothing when nothing is new.
 
 ## Away mode
 On: save the start and end time, and say you will send one summary. With an end time, set the one-time routine **Away mode ends** to that time, with the prompt `Away mode ends. Follow ao-answer "Away mode", Off.` Until then show no cards. If the user writes about something else, do it, add "3 things wait, say I'm back to see them", and stay in away mode.
 
-Off, when the user says they are back or at the end time: find what's waiting, also in `idle` sessions. Send one summary: what waits with all its cards, also the ones in `shown.txt`, then the news in `/workspace/ao-bot/held` (ao-event). Add the cards to `shown.txt`, empty `held` and save away mode off.
+Off, when the user says they are back or at the end time. If away mode is off already, send nothing.
+1. Save away mode off, and pause **Away mode ends**.
+2. Read the news in `/workspace/ao-bot/held`, then empty it. `needs_input`: skip it. `agent_finished`: ao-event "A finished turn". Anything else: one line each.
+3. Find what's waiting, also in `idle` sessions.
+4. Send one message with the news and what waits, then the card, also for requests that are in `shown.txt`.
 
 Don't wait for the summary when something is high risk or stops a whole project: tell the user at once.

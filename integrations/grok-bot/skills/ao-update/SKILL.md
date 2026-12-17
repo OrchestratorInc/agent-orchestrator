@@ -10,7 +10,7 @@ description: >-
 ---
 Follow the ao-rules skill. This works on the bot's own cloud computer and changes only this bot's ao-* skills.
 
-Published skills are in the public repository `OrchestratorInc/agent-orchestrator`. The script below reads one commit, checks every file's sha256 and replaces a skill only if nobody edited it.
+Published skills are in the public repository `OrchestratorInc/agent-orchestrator`.
 
 ## 1. Check
 Take the script out of this skill and run it. Never retype it:
@@ -47,7 +47,7 @@ For each one, run `python3 /workspace/ao-bot/update.py diff <commit> <id>` (`-` 
 "Undo my change to <skill>" is **Take the new one**. Old copies stay in `/workspace/ao-bot/backups/`.
 
 ## Updates routine
-**Orchestrator Bot updates** runs Mondays at 10:00. Its prompt says what it may do. Never make a second one.
+**Orchestrator Bot updates** runs Mondays at 10:00. Never make a second one.
 - Automatic: `Orchestrator Bot update, automatic. Follow ao-update "Routine run".`
 - Only tell me: `Orchestrator Bot update, only tell me. Follow ao-update "Routine run".`
 
@@ -97,7 +97,7 @@ if cmd == "check":
     out["retired"] = [i for i in man["retired"] if os.path.exists(live(i))]
     print(json.dumps({"version": man["version"], "commit": commit, **out}))
 elif cmd == "install":
-    files = {i: download(skills[i]) for i in skills if i in args[1:] or groups[i] in ("new", "changed")}
+    files = {i: download(skills[i]) for i in skills if (i in args[1:] if args[1:] else groups[i] in ("new", "changed"))}
     backup = os.path.join(STATE, "backups", time.strftime("%Y%m%d-%H%M%S"))
     for i, data in files.items():
         if os.path.exists(live(i)):

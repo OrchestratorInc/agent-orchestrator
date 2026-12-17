@@ -18,6 +18,8 @@ If the bot has no Orchestrator connector, add a custom connector named **Orchest
 
 The page says "Connect Cursor to Orchestrator". That is expected: Grok's connectors sign in through Cursor. When the user says they are done, call `host_list` again.
 
+A new sign-in is a new key without events. If memory says "Live events: on", do "Live events" step 2 again, then `session_claim` for each session in `/workspace/ao-bot/relayed`.
+
 ## 2. Find computers
 Call `host_list`, and `project_list` without `host`. For each online computer, in parallel, call `project_list` with its `host`.
 

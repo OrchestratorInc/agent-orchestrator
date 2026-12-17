@@ -20,7 +20,7 @@ Then `session_list` with `host`, `projectId`, `kind` `orchestrator` and `active`
 ## 2. Send
 Write the request in the user's words, with the context it needs from this chat. Add no design choices of your own.
 
-**New orchestrator**, after the yes: `session_spawn` with `kind` `orchestrator`, the request as `prompt` and a new `requestId`. Its first turn is the request.
+**New orchestrator**, after the yes: `session_spawn` with `kind` `orchestrator`, the request as `prompt` and a new `requestId`.
 
 **Live orchestrator:**
 1. `session_read` with `limit` 1. Keep its `total`.
@@ -34,7 +34,7 @@ To change what it does right now ("stop that", "use X instead"), set `steer` tru
 - Found and finished: pass on its `agentResponse`, faithful and short enough for a phone. On Cloud, `unfinished` means it stopped early: say so.
 - It waits for the user: ao-answer for that session. Don't send the request again.
 - Its reply asks something: show it as a card, and send the pick as a new message.
-- Not there or still running after 5 minutes: say it is still working, and make a routine **Reply from <project>** every 5 minutes that does this step once, sends the reply or the question, and then pauses itself.
+- Not there or still running after 5 minutes: say it is still working, and make a routine **Reply from <project>**, every 5 minutes, with the prompt `Follow ao-orchestrator step 3 once for <host>/<session>, ref <ref>, turns after <total>. Reply or question sent: pause this routine.` Write the prompt anew each time.
 
 If it started workers, name them in one line and offer to watch them (ao-watch).
 
