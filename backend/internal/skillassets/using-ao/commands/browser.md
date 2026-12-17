@@ -142,14 +142,16 @@ Follow this workflow discipline inside `browser_run`:
    calls; `s.tree` always holds the full tree (or pass `{ full: true }`), so do
    **not** pass `{ full: true }` or log `s.tree` by default on repeated reads.
    NEVER truncate or filter snapshots with `.split()`, `.slice()`, or
-   `.substring()`, and never print both `s.tree` and `s.diff`. **NEVER add
-   `await sleep(1000)` / `sleep(2000)` / `sleep(3000)` after `openTab()`,
-   `page.goto()`, `.click()`, or `.selectOption()`**: automatic DOM and network
-   settling is built in, so manual `sleep()` only adds dead latency (use
-   `sleep()` only inside an explicit polling loop waiting for an asynchronous
-   backend condition). For async SPA content that keeps loading after initial
-   settle (e.g. `"Getting prices"`), wait with `page.waitForFunction(...)` or
-   `locator.waitFor()` before reading.
+   `.substring()`, and never print both `s.tree` and `s.diff`.
+   **Settling is built in.** After navigation or an action, take a fresh scoped
+   snapshot to see the actual state; no routine `waitFor()`,
+   `waitForFunction()` or fixed `sleep()`. An error or explicit no-results
+   message is an outcome: handle or report it now, do not wait it out. An empty
+   extraction alone is not evidence of no results. Only if the page you just
+   read shows it is still loading, wait once, briefly and read-only, for any
+   outcome (results, error or empty), e.g.
+   `page.waitForFunction(predicate, arg, { timeout: 5000 })`. Then re-read, also
+   after a timeout: never hide it with `catch(() => {})` or assume success.
 5. **Verification & safety:** Treat any action as unconfirmed until a fresh
    snapshot proves the expected state. For cookies and auth state seeding, use
    `page.cookies()` / `page.setCookies()` / `page.addCookies()` /
