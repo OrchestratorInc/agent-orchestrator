@@ -54,7 +54,7 @@ function listsModels(harness: string | undefined): harness is "claude-code" | "c
 	return harness === "claude-code" || harness === "codex" || harness === "agy";
 }
 
-export type CloudTurnSettings = { model?: string; reasoningEffort?: string; approvalMode?: CloudApprovalMode; plan?: boolean };
+export type CloudTurnSettings = { model?: string; reasoningEffort?: string; fastMode?: boolean; approvalMode?: CloudApprovalMode; plan?: boolean };
 
 /**
  * A shared session's owner-set settings, as the composer's turn settings (the
@@ -67,6 +67,7 @@ export function fromSessionChatSettings(shared: CloudSessionChatSettings | undef
 	return {
 		...(shared?.model ? { model: shared.model } : {}),
 		...(effort && effort.toLowerCase() !== "default" ? { reasoningEffort: effort } : {}),
+		...(shared?.fastMode ? { fastMode: true } : {}),
 		...(shared?.approvalMode ? { approvalMode: shared.approvalMode } : {}),
 		...(shared?.mode === "read-only" ? { plan: true } : {}),
 	};
@@ -77,6 +78,7 @@ export function toSessionChatSettings(settings: CloudTurnSettings): CloudSession
 	return {
 		...(settings.model ? { model: settings.model } : {}),
 		...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
+		...(settings.fastMode ? { fastMode: true } : {}),
 		...(settings.approvalMode ? { approvalMode: settings.approvalMode } : {}),
 		...(settings.plan ? { mode: "read-only" as const } : {}),
 	};
@@ -279,7 +281,7 @@ export function useCloudConversation(input: {
 	// The session (`org/session`) whose stored choice `ownSettings` holds, once read.
 	const [settingsRead, setSettingsRead] = useState<string>();
 	// The owner's choice the session should hold, until the server takes it.
-	const [unshared, setUnshared] = useState<{ key: string; settings: CloudSessionChatSettings }>();
+	const [unshared, setUnshared] = useState<{ key: string; settings: CloudTurnSettings }>();
 	const [settingsShareError, setSettingsShareError] = useState<string>();
 	const [live, setLive] = useState<CloudSessionLive | undefined>();
 	// The owner sets a shared session's model and settings; everyone else sees
@@ -669,7 +671,7 @@ export function useCloudConversation(input: {
 		const model = settings.model ?? cloudSessionModel(session);
 		const locked = session.harness === "agy" && models.some((item) => item.id === model && item.unavailableReason);
 		return cloudConversationSnapshot(session, events, {
-			settings: { ...(locked ? {} : { model, reasoningEffort: settings.reasoningEffort }), approvalMode: settings.approvalMode },
+			settings: { ...(locked ? {} : { model, reasoningEffort: settings.reasoningEffort, fastMode: settings.fastMode }), approvalMode: settings.approvalMode },
 			partial: Boolean(history?.hasOlder),
 			viewerUserId,
 			now: steerClock,
@@ -852,19 +854,28 @@ export function useCloudConversation(input: {
 
 	const canConfigure = live?.canConfigure === true;
 	const sessionKey = `${orgId}/${sessionId}`;
+	// An older control plane refuses fastMode and lists no model with supportsFast.
+	const shareable = useCallback((chosen: CloudTurnSettings): CloudSessionChatSettings => {
+		const fastOffered = Boolean(session && cloudTurnSettings(models, session, chosen).fastMode);
+		return toSessionChatSettings(fastOffered ? chosen : { ...chosen, fastMode: undefined });
+	}, [models, session]);
+	const shareableRef = useRef(shareable);
+	shareableRef.current = shareable;
+	const [fastLeftOut, setFastLeftOut] = useState<string>();
 	const chooseSettings = useCallback(async (next: CloudTurnSettings) => {
 		if (!orgId || lockedSettings) return;
 		const currentModel = ownSettings.model ?? (session && cloudSessionModel(session));
 		const unavailable = next.model !== currentModel && models.find((model) => model.id === next.model)?.unavailableReason;
 		if (unavailable) throw new Error(unavailable);
 		const merged = { ...ownSettings, ...next };
+		if (next.model !== undefined && next.model !== ownSettings.model && !models.find((model) => model.id === next.model)?.supportsFast) merged.fastMode = undefined;
 		choices.current++;
 		setSettings(merged);
 		const harness = settingsHarness.current ?? harnessNow;
 		if (harness) await writeSettings(settingsKey(orgId, sessionId, harness), merged).catch(() => {});
 		// The owner's choice becomes the session's, so everyone in it runs with it;
 		// not once the session moved to another agent while it was saved.
-		if (canConfigure && settingsHarness.current === harness) setUnshared({ key: `${orgId}/${sessionId}`, settings: toSessionChatSettings(merged) });
+		if (canConfigure && settingsHarness.current === harness) setUnshared({ key: `${orgId}/${sessionId}`, settings: merged });
 	}, [canConfigure, harnessNow, lockedSettings, models, orgId, ownSettings, session, sessionId]);
 
 	// Shares the owner's choice until the server takes it: a refused write
@@ -875,7 +886,9 @@ export function useCloudConversation(input: {
 		const pending = unshared;
 		let cancelled = false;
 		let retry: ReturnType<typeof setTimeout> | undefined;
-		void client.setSessionChatSettings(orgId, sessionId, pending.settings).then(() => {
+		const shared = shareableRef.current(pending.settings);
+		setFastLeftOut(pending.settings.fastMode && !shared.fastMode ? sessionKey : undefined);
+		void client.setSessionChatSettings(orgId, sessionId, shared).then(() => {
 			if (cancelled) return;
 			setSettingsShareError(undefined);
 			setUnshared((current) => (current === pending ? undefined : current));
@@ -898,9 +911,19 @@ export function useCloudConversation(input: {
 	useEffect(() => {
 		if (!orgId || !canConfigure || !liveSettingsEmpty || settingsRead !== sessionKey || seeded.current === sessionKey) return;
 		seeded.current = sessionKey;
-		const shared = toSessionChatSettings(ownSettings);
-		if (Object.keys(shared).length) setUnshared((current) => (current?.key === sessionKey ? current : { key: sessionKey, settings: shared }));
-	}, [canConfigure, liveSettingsEmpty, orgId, ownSettings, sessionKey, settingsRead]);
+		if (Object.keys(shareable(ownSettings)).length) setUnshared((current) => (current?.key === sessionKey ? current : { key: sessionKey, settings: ownSettings }));
+	}, [canConfigure, liveSettingsEmpty, orgId, ownSettings, sessionKey, settingsRead, shareable]);
+
+	const fastModel = session && fastLeftOut === sessionKey && ownSettings.fastMode && canConfigure && live?.chatSettings?.fastMode !== true
+		? cloudTurnSettings(models, session, ownSettings) : undefined;
+	const fastShareKey = fastModel?.fastMode ? `${sessionKey}:${fastModel.model ?? ""}` : undefined;
+	const fastShared = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		if (!fastShareKey || fastShared.current === fastShareKey) return;
+		fastShared.current = fastShareKey;
+		setUnshared({ key: sessionKey, settings: ownSettings });
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [fastShareKey]);
 
 	const loadOlderPage = useCallback(() => loadOlder(), [loadOlder]);
 

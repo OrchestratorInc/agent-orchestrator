@@ -769,6 +769,34 @@ describe("a shared session's owner-set settings", () => {
 		expect(client.setSessionChatSettings).toHaveBeenCalledWith("org", "s1", { model: "sonnet" });
 	});
 
+	it("shares a stored Fast mode only where the session's model lists it, and keeps the choice", async () => {
+		storage.getItem = async () => JSON.stringify({ model: "sonnet", fastMode: true });
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
+		await settle();
+		expect(client.setSessionChatSettings).toHaveBeenCalledWith("org", "s1", { model: "sonnet" });
+		await act(async () => { await chat.chooseSettings({ reasoningEffort: "high" }); });
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet", reasoningEffort: "high" });
+		expect(chat.settings).toMatchObject({ model: "sonnet", fastMode: true });
+	});
+
+	it("shares a stored Fast choice once the list says the model has it, once", async () => {
+		storage.getItem = async () => JSON.stringify({ model: "sonnet", fastMode: true });
+		let answer: (value: unknown) => void = () => {};
+		const client = Object.assign(withSettings(), { listAgentModels: vi.fn(() => new Promise((resolve) => { answer = resolve; })) });
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
+		await settle();
+		expect(client.setSessionChatSettings).toHaveBeenCalledWith("org", "s1", { model: "sonnet" });
+		await act(async () => { answer({ models: [{ id: "sonnet", displayName: "Sonnet", default: true, supportsFast: true }] }); });
+		await settle();
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet", fastMode: true });
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(2);
+	});
+
 	// The read started on open could land after the person chose, putting the
 	// old model back on their screen and in the turns they send.
 	it("keeps a choice made while the stored settings were still being read", async () => {
@@ -801,6 +829,33 @@ describe("a shared session's owner-set settings", () => {
 		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(2);
 		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet" });
 		expect(chat.settingsShareError).toBeUndefined();
+	});
+
+	it("leaves settings another device shared alone when Fast was never left out", async () => {
+		storage.getItem = async () => JSON.stringify({ model: "sonnet", fastMode: true });
+		const client = Object.assign(withSettings(), { listAgentModels: vi.fn(async () => ({ models: [{ id: "sonnet", displayName: "Sonnet", default: true, supportsFast: true }] })) });
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "haiku", reasoningEffort: "low" } })));
+		await settle();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
+	it("applies the models listed now to each attempt at sharing the owner's choice", async () => {
+		vi.useFakeTimers();
+		let answer: (value: unknown) => void = () => {};
+		const client = Object.assign(withSettings(), { listAgentModels: vi.fn(() => new Promise((resolve) => { answer = resolve; })) });
+		client.setSessionChatSettings.mockRejectedValueOnce(new Error("Network request failed"));
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "sonnet", fastMode: true } })));
+		await act(async () => { await chat.chooseSettings({ fastMode: true, reasoningEffort: "high" }); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { reasoningEffort: "high" });
+		await act(async () => { answer({ models: [{ id: "sonnet", displayName: "Sonnet", default: true, supportsFast: true }] }); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_SHARE_RETRY_MS); });
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(2);
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { reasoningEffort: "high", fastMode: true });
 	});
 
 	// A share still retrying after a switch put the old agent's model back on the session.

@@ -549,14 +549,15 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		id: PLAN_OPTION_ID,
 		name: "Plan mode",
 		description: "The agent plans first and changes nothing",
-		type: "boolean",
+		type: "boolean" as const,
 		currentBoolean: planOn,
 		choices: [],
 	}] : undefined, [conversation.planAvailable, planOn]);
 	const { chooseSettings, settings } = conversation;
 	const chooseOption = useCallback(async (id: string, value: { value: string } | { enabled: boolean }) => {
-		if (id === PLAN_OPTION_ID && "enabled" in value) await chooseSettings({ ...settings, plan: value.enabled });
-		return (configOptions ?? []).map((option) => option.id === PLAN_OPTION_ID && "enabled" in value ? { ...option, currentBoolean: value.enabled } : option);
+		if (!("enabled" in value)) return configOptions ?? [];
+		if (id === PLAN_OPTION_ID) await chooseSettings({ ...settings, plan: value.enabled });
+		return (configOptions ?? []).map((option) => option.id === id ? { ...option, currentBoolean: value.enabled } : option);
 	}, [chooseSettings, configOptions, settings]);
 	const chooseTurnSettings = useCallback((next: TurnSettings) => chooseSettings({ ...settings, ...next }), [chooseSettings, settings]);
 

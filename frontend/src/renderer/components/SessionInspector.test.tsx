@@ -1070,7 +1070,8 @@ describe("SessionInspector PR section", () => {
   // A Cloud session's PRs come from the control plane, which sends no details:
   // its tab shows that PR, and says the details aren't there instead of a
   // loading shape that never resolves.
-  it("shows a Cloud session's PR from the control plane, with no details shown as loading for good", async () => {
+  // The details and their gating are covered with a signed-in control plane in PRTabPane.cloud.test.tsx.
+  it("shows a Cloud session's PR from the control plane, never reading details from the local daemon", async () => {
     const cloudPR = prSummary(7, "open", { title: "Cloud-side title" });
     const cloudSession = session([pr(7, "open", { url: cloudPR.url })], { cloud: { orgId: "cloud-org-1" } });
     renderWithQuery(
@@ -1088,10 +1089,6 @@ describe("SessionInspector PR section", () => {
     const pane = within(await screen.findByTestId("pr-tab-pane"));
     // The control plane's summary, not the session's bare PR facts.
     expect(pane.getByRole("heading", { name: "Cloud-side title" })).toBeInTheDocument();
-    const side = within(pane.getByTestId("pr-tab-side"));
-    expect(side.queryByTestId("pr-tab-side-loading")).not.toBeInTheDocument();
-    expect(side.getAllByText("Not available for this pull request yet.")).toHaveLength(2);
-    expect(pane.queryByText("Details load on the next sync.")).not.toBeInTheDocument();
     // A Cloud session's files are read elsewhere, so its PR has no Files tab.
     expect(pane.queryByRole("tab", { name: /^Files/ })).not.toBeInTheDocument();
     // The local daemon has no details to read for a Cloud PR.

@@ -224,6 +224,7 @@ describe("session fork controls", () => {
 		});
 		renderControls(latestTurnFork(cloudSession));
 		await waitFor(() => expect(cloud.client.getSessionForkOptions).toHaveBeenCalled());
+		// The refusal lands after the request resolves, which can take more than one tick under load.
 		await waitFor(() => expect(screen.queryByRole("button", { name: "Fork" })).toBeNull());
 	});
 

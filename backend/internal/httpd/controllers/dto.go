@@ -5267,6 +5267,11 @@ type LocalSkillsResponse struct {
 	Unreadable []UnreadableLocalSkill `json:"unreadable" description:"Skill folders that exist but could not be read; keep their Cloud copies."`
 }
 
+// PackSkillRequest names a skill folder or .zip the person picked to add to Cloud.
+type PackSkillRequest struct {
+	Path string `json:"path" description:"Absolute path of the skill folder or .zip file."`
+}
+
 // UpdateSkillSharingRequest switches skill sharing.
 type UpdateSkillSharingRequest struct {
 	Enabled *bool `json:"enabled"`
