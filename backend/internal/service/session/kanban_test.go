@@ -839,3 +839,67 @@ func TestSessionKanbanAQuestionForTheOrchestratorUntilEscalated(t *testing.T) {
 		t.Fatalf("escalated session = %s %s, want the user's question mark", got.KanbanColumn, got.DisplayStatus)
 	}
 }
+
+// A session reports the PRs its open PRs wait on and the PRs waiting on
+// them, from every source the sweep and the poller track, each once, never
+// its own, and nothing for a PR that merged.
+func TestSessionBlockersReadEveryBlockingRelation(t *testing.T) {
+	prs := []domain.PRFacts{
+		{URL: "gh/r/pull/20", Number: 20, StackParent: 10, StackParentURL: "gh/r/pull/10", StackParentSession: "parent",
+			FollowUp: domain.FollowUpPlan{
+				WaitingOn:      []domain.PRDependency{{Number: 30, URL: "gh/r/pull/30", SessionID: "dep"}, {Number: 21, URL: "gh/r/pull/21", SessionID: "self"}},
+				ParentSettling: domain.ParentSettling{Number: 10, URL: "gh/r/pull/10", SessionID: "parent"},
+				Blocks:         []domain.PRRef{{Number: 50, URL: "gh/r/pull/50"}, {Number: 40, URL: "gh/r/pull/40"}},
+			}},
+		// Stacked on its sibling (no relation between sessions), with a base
+		// failure an open PR fixes and the same PR waiting on it as above.
+		{URL: "gh/r/pull/21", Number: 21, StackParent: 20, StackParentURL: "gh/r/pull/20", StackParentSession: "self",
+			FollowUp: domain.FollowUpPlan{
+				BaseFailure: domain.BaseFailure{FixPR: 5},
+				Blocks:      []domain.PRRef{{Number: 40, URL: "gh/r/pull/40"}},
+			}},
+		// A pending base failure's fix already merged; a merged PR waits on nothing.
+		{URL: "gh/r/pull/22", Number: 22, FollowUp: domain.FollowUpPlan{BaseFailure: domain.BaseFailure{FixPR: 6, Pending: true}}},
+		{URL: "gh/r/pull/23", Number: 23, Merged: true, FollowUp: domain.FollowUpPlan{
+			WaitingOn: []domain.PRDependency{{Number: 60, URL: "gh/r/pull/60"}},
+			Blocks:    []domain.PRRef{{Number: 61, URL: "gh/r/pull/61"}},
+		}},
+	}
+	blockedBy, blocks := sessionBlockers("self", prs)
+	wantBy := []domain.PRBlockLink{{Number: 5, URL: "gh/r/pull/5"}, {Number: 10, URL: "gh/r/pull/10", Session: "parent"}, {Number: 30, URL: "gh/r/pull/30", Session: "dep"}}
+	wantBlocks := []domain.PRBlockLink{{Number: 40, URL: "gh/r/pull/40"}, {Number: 50, URL: "gh/r/pull/50"}}
+	if !reflect.DeepEqual(blockedBy, wantBy) || !reflect.DeepEqual(blocks, wantBlocks) {
+		t.Fatalf("blockedBy = %+v, blocks = %+v; want %+v, %+v", blockedBy, blocks, wantBy, wantBlocks)
+	}
+}
+
+// A PR AO reminded as often as it will says so on its card instead of what
+// it waits on, and still reports the PR it waits on, so the board's graph keeps
+// it under that PR; the session owning that PR reports it as blocked.
+func TestSessionBlockersOutliveTheNextStepWords(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["immybot-530"] = domain.SessionRecord{ID: "immybot-530", ProjectID: "immybot", Activity: domain.Activity{State: domain.ActivityIdle}}
+	st.pr["immybot-530"] = domain.PRFacts{URL: "gh/r/pull/12168", Number: 12168, HeadSHA: "head1", CI: domain.CIFailing, FollowUpsExhausted: true}
+	st.sessions["immybot-527"] = domain.SessionRecord{ID: "immybot-527", ProjectID: "immybot", Activity: domain.Activity{State: domain.ActivityIdle}}
+	st.pr["immybot-527"] = domain.PRFacts{URL: "gh/r/pull/12145", Number: 12145, HeadSHA: "head2", CI: domain.CIPassing}
+	svc := &Service{store: st}
+	svc.SetFollowUpPlanner(fakeFollowUpPlanner{
+		"gh/r/pull/12168": {WaitingOn: []domain.PRDependency{{Number: 12145, URL: "gh/r/pull/12145", SessionID: "immybot-527"}}},
+		"gh/r/pull/12145": {Blocks: []domain.PRRef{{Number: 12168, URL: "gh/r/pull/12168"}}},
+	})
+	blocked, err := svc.Get(context.Background(), "immybot-530")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []domain.PRBlockLink{{Number: 12145, URL: "gh/r/pull/12145", Session: "immybot-527"}}
+	if blocked.NextStep != "Reminded 3 times, needs you" || !reflect.DeepEqual(blocked.BlockedBy, want) {
+		t.Fatalf("next step = %q, blockedBy = %+v; want the reminder and %+v", blocked.NextStep, blocked.BlockedBy, want)
+	}
+	blocker, err := svc.Get(context.Background(), "immybot-527")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []domain.PRBlockLink{{Number: 12168, URL: "gh/r/pull/12168"}}; !reflect.DeepEqual(blocker.Blocks, want) {
+		t.Fatalf("blocks = %+v, want %+v", blocker.Blocks, want)
+	}
+}

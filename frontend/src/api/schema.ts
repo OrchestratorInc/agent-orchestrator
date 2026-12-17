@@ -10394,6 +10394,10 @@ export interface components {
             autoInjectCI: boolean;
             autoInjectReview: boolean;
             autoReviewEnabled: boolean;
+            /** @description The unmerged PRs this session's open PRs wait on to merge: those they name ("Depends on #N", "waiting on #N"), the PR each is stacked on, and the open PR that fixes a check failing on their base. Each with the session that owns it when known; the session's own PRs are never listed. */
+            blockedBy?: components["schemas"]["DomainPRBlockLink"][];
+            /** @description The open PRs waiting on this session's PRs to merge. The session's own PRs are never listed. */
+            blocks?: components["schemas"]["DomainPRBlockLink"][];
             botId?: string;
             branch?: string;
             branchNaming?: boolean;
@@ -11185,6 +11189,11 @@ export interface components {
             enabled?: boolean;
             maxAge?: string;
             maxItems?: number;
+        };
+        DomainPRBlockLink: {
+            number: number;
+            session?: string;
+            url: string;
         };
         DomainRetentionConfig: {
             reportsDays?: number;
@@ -12995,6 +13004,10 @@ export interface components {
             autoInjectCI: boolean;
             autoInjectReview: boolean;
             autoReviewEnabled: boolean;
+            /** @description The unmerged PRs this session's open PRs wait on to merge: those they name ("Depends on #N", "waiting on #N"), the PR each is stacked on, and the open PR that fixes a check failing on their base. Each with the session that owns it when known; the session's own PRs are never listed. */
+            blockedBy?: components["schemas"]["DomainPRBlockLink"][];
+            /** @description The open PRs waiting on this session's PRs to merge. The session's own PRs are never listed. */
+            blocks?: components["schemas"]["DomainPRBlockLink"][];
             botId?: string;
             branchNaming?: boolean;
             branchState?: components["schemas"]["SessionBranchState"];

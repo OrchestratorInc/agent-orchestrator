@@ -1,6 +1,8 @@
 package session
 
 import (
+	"cmp"
+	"slices"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -22,6 +24,52 @@ func deriveKanbanPresentation(
 		now,
 		noSignalGrace,
 	)
+}
+
+// sessionBlockers reads, from the session's open PRs, the PRs they wait on
+// to merge and the PRs waiting on them. A merged or closed PR waits on
+// nothing and blocks nothing. Each PR is listed once, in number order, and
+// the session's own PRs never are: a PR stacked on a sibling of the same
+// session is no relation between sessions.
+func sessionBlockers(self domain.SessionID, prs []domain.PRFacts) (blockedBy, blocks []domain.PRBlockLink) {
+	own := make(map[string]bool, len(prs))
+	for _, pr := range prs {
+		own[pr.URL] = true
+	}
+	add := func(list []domain.PRBlockLink, link domain.PRBlockLink) []domain.PRBlockLink {
+		if link.Number <= 0 || link.URL == "" || own[link.URL] || link.Session == self ||
+			slices.ContainsFunc(list, func(l domain.PRBlockLink) bool { return l.URL == link.URL }) {
+			return list
+		}
+		return append(list, link)
+	}
+	for _, pr := range prs {
+		if pr.Merged || pr.Closed {
+			continue
+		}
+		for _, dep := range pr.FollowUp.WaitingOn {
+			blockedBy = add(blockedBy, domain.PRBlockLink{Number: dep.Number, URL: dep.URL, Session: dep.SessionID})
+		}
+		if pr.StackParent > 0 {
+			blockedBy = add(blockedBy, domain.PRBlockLink{Number: pr.StackParent,
+				URL: cmp.Or(pr.StackParentURL, domain.SiblingPRURL(pr.URL, pr.StackParent)), Session: pr.StackParentSession})
+		}
+		if p := pr.FollowUp.ParentSettling; p.Number > 0 {
+			blockedBy = add(blockedBy, domain.PRBlockLink{Number: p.Number, URL: cmp.Or(p.URL, domain.SiblingPRURL(pr.URL, p.Number)), Session: p.SessionID})
+		}
+		// A pending base failure's FixPR is the merged PR the base's head is,
+		// which waits on nothing.
+		if f := pr.FollowUp.BaseFailure; f.FixPR > 0 && !f.Pending {
+			blockedBy = add(blockedBy, domain.PRBlockLink{Number: f.FixPR, URL: domain.SiblingPRURL(pr.URL, f.FixPR)})
+		}
+		for _, ref := range pr.FollowUp.Blocks {
+			blocks = add(blocks, domain.PRBlockLink{Number: ref.Number, URL: ref.URL})
+		}
+	}
+	byNumber := func(a, b domain.PRBlockLink) int { return cmp.Compare(a.Number, b.Number) }
+	slices.SortStableFunc(blockedBy, byNumber)
+	slices.SortStableFunc(blocks, byNumber)
+	return blockedBy, blocks
 }
 
 // withoutOwner drops self as the owner of a PR the card waits on: a card

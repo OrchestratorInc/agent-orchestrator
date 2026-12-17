@@ -2375,6 +2375,7 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 		readiness = recovery.SessionStatusReadiness(rec)
 	}
 	status := deriveStatus(rec, prs, now, s.harnessSignals(rec.Harness))
+	blockedBy, blocks := sessionBlockers(rec.ID, prs)
 	if s.statusObserver != nil {
 		s.statusObserver(rec, status, now)
 	}
@@ -2393,6 +2394,8 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 		DisplayStatus:    presentation.DisplayStatus,
 		NextStep:         presentation.NextStep,
 		NextStepLinks:    presentation.NextStepLinks,
+		BlockedBy:        blockedBy,
+		Blocks:           blocks,
 		TerminalHandleID: rec.Metadata.RuntimeHandleID,
 		ArtifactFiles:    artifactFiles,
 		PRs:              prs,
