@@ -921,9 +921,9 @@ func (o *Outcomes) HealthTick(ctx context.Context, projects []domain.ProjectReco
 		switch {
 		case returned:
 			why = "user returned"
-		case len(items) >= project.Config.Digest.MaxItemsOrDefault():
+		case len(items) >= domain.DigestMaxItems:
 			why = "max items"
-		case now.Sub(items[0].CreatedAt) >= project.Config.Digest.MaxAgeOrDefault():
+		case now.Sub(items[0].CreatedAt) >= domain.DigestMaxAge:
 			why = "max age"
 		default:
 			continue

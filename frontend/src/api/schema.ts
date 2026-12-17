@@ -11173,10 +11173,7 @@ export interface components {
             turnId: string;
         };
         DomainDigestConfig: {
-            doneMaxAge?: string;
             enabled?: boolean;
-            maxAge?: string;
-            maxItems?: number;
         };
         DomainRetentionConfig: {
             reportsDays?: number;

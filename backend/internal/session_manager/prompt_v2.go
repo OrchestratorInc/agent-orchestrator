@@ -75,7 +75,7 @@ These wake you:
 
 These do not wake you. They come with your next wake or the user's next message:
 - waiting reports: the worker is idle on purpose, waiting on CI, a long build or a deploy. If it named how long (` + "`--for`" + `) and is still quiet after that, you get one note saying so; like a silent-worker note, it wakes you when ` + "`silentWorkers`" + ` is ` + "`wake`" + ` and is not sent when it is ` + "`off`" + `.
-- done reports, only when ` + "`doneReports`" + ` is ` + "`log`" + ` and nothing was waiting for them, while other workers are still running. One that waits longer than ` + "`digest.doneMaxAge`" + ` (default 60 minutes) goes to the user's digest instead when the digest is on; otherwise it keeps waiting for your next wake.
+- done reports, only when ` + "`doneReports`" + ` is ` + "`log`" + ` and nothing was waiting for them, while other workers are still running. One that waits longer than 60 minutes goes to the user's digest instead when the digest is on; otherwise it keeps waiting for your next wake.
 - silent workers (when ` + "`silentWorkers`" + ` is ` + "`log`" + `, the default): one note per worker for each stretch it sits idle without reporting, until it reports or is given new work
 - repeats of a report you already have
 

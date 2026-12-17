@@ -167,7 +167,7 @@ func TestDoneSatisfiesAMatchingTimerEarly(t *testing.T) {
 	}
 }
 
-func TestUnwatchedDoneRidesAlongAndReachesTheDigestWithinDoneMaxAge(t *testing.T) {
+func TestUnwatchedDoneRidesAlongAndReachesTheDigestWithinAnHour(t *testing.T) {
 	r := newOutcomeRig(t)
 	r.setDoneReports(domain.DoneReportsLog)
 	finisher, busy := r.session(domain.KindWorker), r.session(domain.KindWorker)
@@ -182,7 +182,7 @@ func TestUnwatchedDoneRidesAlongAndReachesTheDigestWithinDoneMaxAge(t *testing.T
 	r.now = r.now.Add(30 * time.Minute)
 	r.settle(r.h)
 	if len(r.delivery.sent) != 0 || len(r.pendingDigestTexts()) != 0 {
-		t.Fatalf("woke or queued before doneMaxAge: %+v %v", r.delivery.sent, r.pendingDigestTexts())
+		t.Fatalf("woke or queued before an hour: %+v %v", r.delivery.sent, r.pendingDigestTexts())
 	}
 	r.now = r.now.Add(31 * time.Minute)
 	r.tick(r.h)
@@ -442,7 +442,7 @@ func TestDigestDeliveryTriggers(t *testing.T) {
 	})
 	t.Run("max items", func(t *testing.T) {
 		r := newOutcomeRig(t)
-		queue(r, domain.DefaultDigestMaxItems-1)
+		queue(r, domain.DigestMaxItems-1)
 		r.tick(r.h)
 		if len(r.digests()) != 0 {
 			t.Fatal("delivered before max items")
@@ -457,7 +457,7 @@ func TestDigestDeliveryTriggers(t *testing.T) {
 	t.Run("max age", func(t *testing.T) {
 		r := newOutcomeRig(t)
 		queue(r, 1)
-		r.now = r.now.Add(domain.DefaultDigestMaxAge - time.Minute)
+		r.now = r.now.Add(domain.DigestMaxAge - time.Minute)
 		r.tick(r.h)
 		if len(r.digests()) != 0 {
 			t.Fatal("delivered before max age")
