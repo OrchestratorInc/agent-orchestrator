@@ -2969,11 +2969,9 @@ func TestACPDriverSetPermissionModeMovesTheLivePolicy(t *testing.T) {
 	defer opened.Close()
 	_ = nextEvent(t, opened.Events())
 	conv := opened.(*conversation)
-	// The provider already took the newer mode through the mode picker.
-	agent.mu.Lock()
-	agent.mode = "auto"
-	agent.mu.Unlock()
-	conv.SetPermissionMode(ports.PermissionModeAuto, 2)
+	if err := conv.SetPermissionMode(t.Context(), ports.PermissionModeAuto, 2); err != nil {
+		t.Fatalf("SetPermissionMode: %v", err)
+	}
 	// A turn dispatched before the pick carries the older revision; applying it
 	// must not move the live policy or the provider mode back.
 	if err := conv.applyTurnSettings(t.Context(), ports.ChatTurnSettings{
@@ -3039,7 +3037,9 @@ func TestACPDriverSetPermissionModeKeepsALaunchFixedMode(t *testing.T) {
 	defer opened.Close()
 	_ = nextEvent(t, opened.Events())
 	conv := opened.(*conversation)
-	conv.SetPermissionMode(ports.PermissionModeAcceptEdits, 1)
+	if err := conv.SetPermissionMode(t.Context(), ports.PermissionModeAcceptEdits, 1); err == nil {
+		t.Fatal("SetPermissionMode accepted a mode the binding fixes at launch")
+	}
 	conv.mu.Lock()
 	mode, revision := conv.permissionMode, conv.permissionRevision
 	conv.mu.Unlock()

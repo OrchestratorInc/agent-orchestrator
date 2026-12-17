@@ -709,8 +709,9 @@ type ChatConfigOptionController interface {
 // decides how AO answers permission requests in step with it meanwhile.
 type ChatPermissionModeSetter interface {
 	// SetPermissionMode moves the live policy to mode, the accepted choice at
-	// revision. Revisions order overlapping writes: a lower one is stale.
-	SetPermissionMode(mode PermissionMode, revision uint64)
+	// revision, and brings the provider's own mode in step. Revisions order
+	// overlapping writes: a lower one is stale and ignored.
+	SetPermissionMode(ctx context.Context, mode PermissionMode, revision uint64) error
 }
 
 // ChatUsage is token accounting for a conversation.

@@ -2188,7 +2188,9 @@ func (c *Controller) SetSettings(ctx context.Context, settings domain.Conversati
 	c.mu.Unlock()
 	if approvalChanged {
 		if setter, ok := c.conv.(ports.ChatPermissionModeSetter); ok {
-			setter.SetPermissionMode(ports.NormalizePermissionMode(settings.ApprovalMode), revision)
+			if err := setter.SetPermissionMode(ctx, ports.NormalizePermissionMode(settings.ApprovalMode), revision); err != nil {
+				c.log.Warn("apply live permission mode", "error", err)
+			}
 		}
 	}
 	return nil
@@ -2271,17 +2273,6 @@ func (c *Controller) busy() bool {
 	return c.pendingTurnID != "" || c.compactionPending
 }
 
-// sendTurn runs one provider send under the settings gate. An approval pick
-// takes the same gate, so a turn's captured settings cannot be applied in the
-// middle of a newer choice's provider mode write.
-func (c *Controller) sendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
-	if err := c.settingsGate.lock(ctx); err != nil {
-		return ports.ChatTurnRef{}, err
-	}
-	defer c.settingsGate.unlock()
-	return c.conv.SendTurn(ctx, msg)
-}
-
 // dispatch hands a recorded turn to the provider. Callers must hold sendMu.
 // clientIDs are the client message ids the turn carries, reported through
 // reportDispatched once the provider accepts it, even if a later store write
@@ -2341,7 +2332,7 @@ func (c *Controller) dispatch(
 	c.dispatchingTurnID = turnID
 	c.dispatchedApproval, c.hasDispatchedApproval = msg.Settings.Approval, true
 	c.mu.Unlock()
-	ref, err := c.sendTurn(ctx, msg)
+	ref, err := c.conv.SendTurn(ctx, msg)
 	if err != nil {
 		captureChatFault(ctx, err, c.harness, "chat_turn", "send")
 		failFollowers("batch delivery to provider is uncertain: " + err.Error())

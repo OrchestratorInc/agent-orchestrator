@@ -226,7 +226,10 @@ type conversation struct {
 	// unofferedModel is the optional model the session was opened on but the
 	// agent does not offer, so applyTurnSettings left the agent's own model in
 	// place. It is the session's model, not a switch, on later sends.
-	unofferedModel     string
+	unofferedModel string
+	// modeMu serializes provider mode writes with the live approval they
+	// carry, so an older turn snapshot cannot land after a newer pick.
+	modeMu             sync.Mutex
 	permissionMode     ports.PermissionMode
 	permissionRevision uint64
 	permissionFor      PermissionPolicy
@@ -605,33 +608,50 @@ func (c *conversation) start(
 }
 
 // SetPermissionMode moves AO's approval policy for the live session without
-// waiting for the next turn. The provider's own mode is changed by the config
-// option or turn settings that carried the choice; this policy decides how AO
-// answers the permission requests in between. A revision older than the one
-// already applied is a turn snapshot that lost the race and is ignored.
-func (c *conversation) SetPermissionMode(mode ports.PermissionMode, revision uint64) {
+// waiting for the next turn, and sends the provider mode that goes with it. A
+// revision older than the one already applied is a turn snapshot that lost the
+// race and is ignored. It takes modeMu, as applyTurnSettings does, so the
+// provider's last mode write is always the newest choice.
+func (c *conversation) SetPermissionMode(ctx context.Context, mode ports.PermissionMode, revision uint64) error {
 	c.mu.Lock()
 	initial := c.initialPermission
 	validate := c.validateSettings
-	current := c.permissionRevision
 	c.mu.Unlock()
-	if revision < current {
-		return
-	}
 	normalized := ports.NormalizePermissionMode(mode)
 	if validate != nil {
 		// A binding that fixes approval at launch must keep its live responder
 		// on the launch mode, as the next turn would refuse the change anyway.
 		if err := validate(initial, ports.ChatTurnSettings{Approval: normalized}); err != nil {
-			return
+			return err
 		}
 	}
+	c.modeMu.Lock()
+	defer c.modeMu.Unlock()
 	c.mu.Lock()
-	if revision >= c.permissionRevision {
-		c.permissionMode = normalized
-		c.permissionRevision = revision
+	if revision < c.permissionRevision {
+		c.mu.Unlock()
+		return nil
 	}
+	c.permissionMode = normalized
+	c.permissionRevision = revision
+	sessionID, modeFor := c.sessionID, c.modeFor
 	c.mu.Unlock()
+	if sessionID == "" || modeFor == nil {
+		return nil
+	}
+	providerMode := modeFor(normalized)
+	if providerMode == "" {
+		return nil
+	}
+	if _, err := c.conn.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{
+		SessionId: acpsdk.SessionId(sessionID), ModeId: acpsdk.SessionModeId(providerMode),
+	}); err != nil {
+		if isACPMethodNotFound(err) {
+			return errors.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, providerMode)
+		}
+		return errors.Errorf("set ACP session mode %q: %w", providerMode, err)
+	}
+	return nil
 }
 
 func (c *conversation) ProviderConversationID() string {
@@ -1135,13 +1155,42 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 			}
 		}
 	}
+	if err := c.applyPermissionMode(ctx, settings, modeFor); err != nil {
+		return err
+	}
+	for _, option := range options {
+		if option.ID != "model" {
+			if err := applyOption(option); err != nil {
+				return err
+			}
+		}
+	}
+	c.mu.Lock()
+	if reapply {
+		c.reapplySettings = false
+	}
+	c.mu.Unlock()
+	return nil
+}
+
+// applyPermissionMode moves the provider's session mode and AO's live policy
+// for one turn snapshot. modeMu orders it with a newer choice made while the
+// turn was in flight, so the newest write wins.
+func (c *conversation) applyPermissionMode(
+	ctx context.Context,
+	settings ports.ChatTurnSettings,
+	modeFor func(ports.PermissionMode) string,
+) error {
 	effectiveApproval := settings.Approval
+	c.modeMu.Lock()
+	defer c.modeMu.Unlock()
 	if modeFor != nil {
-		if mode := modeFor(settings.Approval); mode != "" {
-			c.mu.Lock()
-			stale := settings.Approval != "" && settings.ApprovalRevision < c.permissionRevision
-			c.mu.Unlock()
-			if !stale {
+		c.mu.Lock()
+		sessionID := c.sessionID
+		stale := settings.Approval != "" && settings.ApprovalRevision < c.permissionRevision
+		c.mu.Unlock()
+		if !stale {
+			if mode := modeFor(settings.Approval); mode != "" {
 				// Some ACP agents rebuild their permission modes after a model switch.
 				// Claude, for example, removes Auto for Haiku and clamps itself back to
 				// Default. Respect that authoritative catalog instead of immediately
@@ -1165,20 +1214,10 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 			}
 		}
 	}
-	for _, option := range options {
-		if option.ID != "model" {
-			if err := applyOption(option); err != nil {
-				return err
-			}
-		}
-	}
 	c.mu.Lock()
 	if settings.Approval != "" && settings.ApprovalRevision >= c.permissionRevision {
 		c.permissionMode = ports.NormalizePermissionMode(effectiveApproval)
 		c.permissionRevision = settings.ApprovalRevision
-	}
-	if reapply {
-		c.reapplySettings = false
 	}
 	c.mu.Unlock()
 	return nil
