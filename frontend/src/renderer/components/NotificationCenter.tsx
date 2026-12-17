@@ -498,7 +498,7 @@ const PANEL_POSITION = {
 	rail: { align: "end", side: "right" },
 } as const;
 
-export const NotificationCenter = memo(function NotificationCenter({ className, placement = "topbar", size = "icon-sm", style }: NotificationCenterProps) {
+export function NotificationCenter({ className, placement = "topbar", size = "icon-sm", style }: NotificationCenterProps) {
 	const { t } = useTranslation();
 	const revamp = useNotificationsRevampEnabled();
 	const Row = revamp ? NotificationItem : LegacyNotificationItem;
@@ -1282,7 +1282,7 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 			</PopoverContent>
 		</Popover>
 	);
-});
+}
 
 function NotificationEmpty({ icon: Icon, message }: { icon: typeof Bell; message: string }) {
 	return (
