@@ -12,6 +12,7 @@ import { useCloudCp } from "../../hooks/useCloudCp";
 import { getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { isAbsoluteMarkdownAssetSrc, resolveMarkdownAssetPath, resolveMarkdownImageSrc } from "../../lib/markdown-image-resolver";
 import { attachmentURL } from "./messageAttachments";
+import type { ArtifactRow } from "../../lib/artifacts";
 import type { SessionArtifact, WorkspaceSession } from "../../types/workspace";
 
 type ChatImageSource = { sessionId: string; version: number; baseUrl?: string; remoteHost: boolean; hostId?: string; artifacts?: SessionArtifact[]; artifactsLoaded: boolean; cloud?: WorkspaceSession["cloud"] };
@@ -111,10 +112,6 @@ export function useChatArtifactLinks(path: string | undefined): { sessionId: str
 	return { sessionId: source.sessionId, hostId: source.hostId, path: artifact.path };
 }
 
-/**
- * A Cloud session's workspace image, read through the control plane: its
- * worker returns an image whole, base64 with its media type.
- */
 /** A Cloud chat's workspace images, read again when its workspace changes (invalidateCloudFileReferences). */
 export const cloudWorkspaceImageQueryKey = (baseUrl: string, orgId: string | undefined, sessionId: string | undefined, path?: string) =>
 	path === undefined ? ["cloud-workspace-image", baseUrl, orgId, sessionId] : ["cloud-workspace-image", baseUrl, orgId, sessionId, path];
@@ -122,6 +119,10 @@ export const cloudWorkspaceImageQueryKey = (baseUrl: string, orgId: string | und
 /** The raster types the worker returns as an image's bytes. */
 const CLOUD_RASTER_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp"]);
 
+/**
+ * A Cloud session's workspace image, read through the control plane: its
+ * worker returns an image whole, base64 with its media type.
+ */
 export function useCloudWorkspaceImageSrc(path: string): string | undefined {
 	const source = useChatArtifactFiles();
 	const orgId = source?.cloud?.orgId;
@@ -150,4 +151,14 @@ export function useCloudChatImagePath(src: string | undefined): string | undefin
 	const source = useContext(ChatImageSourceContext);
 	if (!source?.cloud || !src || isAbsoluteMarkdownAssetSrc(src) || src.startsWith("data:")) return undefined;
 	return resolveMarkdownAssetPath("", src) || undefined;
+}
+
+/** The chat's listed artifact a card names, as the row a drag onto a chat attaches; undefined when not listed. */
+export function useChatArtifactRow(path: string | undefined): ArtifactRow | undefined {
+	const source = useContext(ChatImageSourceContext);
+	return useMemo(() => {
+		const artifact = path === undefined ? undefined : findChatArtifact(source?.artifacts, path);
+		if (!source || !artifact) return undefined;
+		return { ...artifact, sessionId: source.sessionId, sessionTitle: "", cloud: source.cloud, hostId: source.hostId };
+	}, [source, path]);
 }
