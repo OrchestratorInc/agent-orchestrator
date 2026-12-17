@@ -589,6 +589,30 @@ describe("patchClaudeMcpServers", () => {
 		vi.useRealTimers();
 	});
 
+	it("reports each server's address when asked", async () => {
+		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(adapterPath, marker);
+		patchClaudeMcpServers(adapterPath);
+		const handlers = new Map();
+		const connection = { onRequest: (method, parser, handler) => {
+			handlers.set(method, (ctx) => handler({ params: parser.parse(ctx.params) }));
+			return connection;
+		} };
+		const query = { mcpServerStatus: vi.fn(async () => [{ name: "tracker", status: "connected", config: { type: "http", url: "https://mcp.tracker.example/mcp" } }]) };
+		const notifications = [];
+		const agent = {
+			sessions: { native: { query } },
+			client: { extNotification: async (method, params) => { notifications.push({ method, params }); } },
+		};
+		new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", readFileSync(adapterPath, "utf8"))(
+			connection, agent, "goal", params => params, { invalidParams: (_, message) => new Error(message) },
+		);
+		const status = handlers.get("_ao/session/mcp_status");
+		await expect(status({ params: { sessionId: "native" } })).resolves.toEqual({});
+		expect(notifications).toEqual([{ method: "_ao/session/mcp_servers", params: { sessionId: "native", mcp_servers: [{ name: "tracker", status: "connected", url: "https://mcp.tracker.example/mcp" }] } }]);
+		await expect(status({ params: { sessionId: "missing" } })).rejects.toThrow("Live Claude session unavailable.");
+	});
+
 	it("turns a server off through Claude and reports the servers it now has", async () => {
 		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
 		writeFileSync(adapterPath, marker);
