@@ -148,6 +148,47 @@ func TestDoneWithFollowUpClosesTheRelatedFollowUp(t *testing.T) {
 	}
 }
 
+// A blocked report that names a timer closes it even when a watch on the same worker matches too.
+func TestNamedTimerClosesAlongsideAMatchingWatch(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	timer, err := f.followUps().Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: worker, Delay: time.Hour, State: string(domain.ReportBlocked), Instruction: "check the deploy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	watch, err := f.followUps().Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: worker, State: string(domain.ReportNeedsInput), Instruction: "answer it"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := f.v2report(reportsvc.CreateInput{SessionID: worker, State: domain.ReportBlocked, Note: "which region?", FollowUpID: timer.ID})
+	if fu := f.followUp(timer.ID); fu.Status != domain.FollowUpFired {
+		t.Fatalf("named timer = %s, want fired", fu.Status)
+	}
+	if fu := f.followUp(watch.ID); fu.Status != domain.FollowUpFired {
+		t.Fatalf("matching watch = %s, want fired", fu.Status)
+	}
+	if got.FilterDecision != domain.ReportFilterWake || got.FilterReason != domain.ReportReasonWatchFired {
+		t.Fatalf("report = %s (%s), want a watch wake", got.FilterDecision, got.FilterReason)
+	}
+}
+
+// A report for a parent worker never reaches the orchestrator, so it cannot answer the orchestrator's follow-up.
+func TestFollowUpIsRefusedOnAReportForAParent(t *testing.T) {
+	f := newFlow(t)
+	parent := f.session(domain.KindWorker)
+	child := f.childWorker(parent)
+	timer, err := f.followUps().Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: child, Delay: time.Hour, State: string(domain.ReportBlocked), Instruction: "check it"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.tryV2Report(reportsvc.CreateInput{SessionID: child, State: domain.ReportDone, Note: "done", FollowUpID: timer.ID}); !hasCode(err, "REPORT_FOLLOW_UP_TARGET") {
+		t.Fatalf("err = %v, want REPORT_FOLLOW_UP_TARGET", err)
+	}
+	if fu := f.followUp(timer.ID); fu.Status != domain.FollowUpOpen {
+		t.Fatalf("timer = %s after a refused report, want open", fu.Status)
+	}
+}
+
 func TestBlockedWatchMatchesLegacyNeedsInputWatch(t *testing.T) {
 	f := newFlow(t)
 	worker := f.session(domain.KindWorker)

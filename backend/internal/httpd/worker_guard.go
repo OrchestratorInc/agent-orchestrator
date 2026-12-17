@@ -101,7 +101,13 @@ type guardSessions interface {
 func orchestratedWorkerCheck(sessions guardSessions) func(context.Context, domain.SessionID) bool {
 	return func(ctx context.Context, id domain.SessionID) bool {
 		rec, err := sessions.Get(ctx, id)
-		if err == nil && rec.Kind == domain.KindSubagent && rec.ParentSessionID != "" {
+		// A subagent may start subagents of its own: walk up to the session they all act for.
+		seen := map[domain.SessionID]bool{id: true}
+		for err == nil && rec.Kind == domain.KindSubagent && rec.ParentSessionID != "" {
+			if seen[rec.ParentSessionID] {
+				return false
+			}
+			seen[rec.ParentSessionID] = true
 			rec, err = sessions.Get(ctx, rec.ParentSessionID)
 		}
 		if err != nil || rec.Kind != domain.KindWorker || rec.ProjectID == "" {

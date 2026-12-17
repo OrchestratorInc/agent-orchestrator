@@ -195,6 +195,12 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	if input.FollowUpID != "" && !input.State.AnswersFollowUp() {
 		return domain.ReportRecord{}, apierr.Invalid("REPORT_FOLLOW_UP_STATE", "--follow-up goes with --done or --blocked: only those close a follow-up", nil)
 	}
+	if input.FollowUpID != "" && target != "" {
+		// The report goes to the parent session, so the orchestrator's follow-up could
+		// close without the orchestrator ever seeing the answer.
+		return domain.ReportRecord{}, apierr.Invalid("REPORT_FOLLOW_UP_TARGET",
+			"--follow-up answers the orchestrator, but this report goes to your parent session; send it without --follow-up", nil)
+	}
 	// Checked in the same serialized step that fires the watch, so only one confirmation succeeds.
 	var check func() error
 	if input.FollowUpID != "" {

@@ -145,11 +145,16 @@ func TestOrchestratedWorkerCheckCoversAWorkersSubagents(t *testing.T) {
 			"orchsub":  session("orchsub", domain.KindSubagent, "p1", "orch"),
 			"solo":     session("solo", domain.KindWorker, "p2", ""),
 			"solo-sub": session("solo-sub", domain.KindSubagent, "p2", "solo"),
+			"subsub":   session("subsub", domain.KindSubagent, "p1", "sub"),
+			"orchsub2": session("orchsub2", domain.KindSubagent, "p1", "orchsub"),
+			"loop-a":   session("loop-a", domain.KindSubagent, "p1", "loop-b"),
+			"loop-b":   session("loop-b", domain.KindSubagent, "p1", "loop-a"),
 		},
 		orchestrators: map[domain.ProjectID]bool{"p1": true},
 	})
 	for id, want := range map[domain.SessionID]bool{
 		"worker": true, "sub": true, "orch": false, "orchsub": false, "solo": false, "solo-sub": false, "missing": false,
+		"subsub": true, "orchsub2": false, "loop-a": false,
 	} {
 		if got := check(context.Background(), id); got != want {
 			t.Errorf("%s: orchestrated worker = %v, want %v", id, got, want)

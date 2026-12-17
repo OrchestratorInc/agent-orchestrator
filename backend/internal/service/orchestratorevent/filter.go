@@ -286,11 +286,7 @@ func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) err
 	if err := f.disarmHeldStuck(ctx, self, earlier); err != nil {
 		return err
 	}
-	if fired, err := f.fireWatches(ctx, self, now); err != nil || fired {
-		f.waker.Wake()
-		return err
-	}
-	if satisfied, err := f.satisfyTimers(ctx, self, now); err != nil || satisfied {
+	if fired, err := f.fireFollowUps(ctx, self, now); err != nil || fired {
 		f.waker.Wake()
 		return err
 	}
@@ -406,42 +402,37 @@ func splitPending(pending []domain.ReportRecord, id string) (domain.ReportRecord
 	return self, earlier
 }
 
-func (f *Filter) fireWatches(ctx context.Context, self domain.ReportRecord, now time.Time) (bool, error) {
+// fireFollowUps fires every open follow-up a report answers in one step: the watches it
+// matches and the timers it satisfies, so a matching watch never leaves a named timer open.
+func (f *Filter) fireFollowUps(ctx context.Context, self domain.ReportRecord, now time.Time) (bool, error) {
 	watches, err := f.store.ListOpenOrchestratorWatches(ctx, self.SessionID)
 	if err != nil {
 		return false, err
 	}
 	var ids []string
+	reason := domain.ReportReasonTimerSatisfied
 	for _, watch := range watches {
 		if watch.Matches(self) {
 			ids = append(ids, watch.ID)
+			reason = domain.ReportReasonWatchFired
+		}
+	}
+	// A report for a parent session does not reach the orchestrator, so it satisfies no timer.
+	if self.TargetSessionID == "" {
+		timers, err := f.store.ListOpenOrchestratorTimers(ctx, self.SessionID)
+		if err != nil {
+			return false, err
+		}
+		for _, timer := range timers {
+			if timer.TimerMatches(self) {
+				ids = append(ids, timer.ID)
+			}
 		}
 	}
 	if len(ids) == 0 {
 		return false, nil
 	}
-	return f.store.FireReportWatches(ctx, self.ID, ids, domain.ReportReasonWatchFired, now)
-}
-
-// satisfyTimers closes early the open timers a report satisfies, and wakes now for them.
-func (f *Filter) satisfyTimers(ctx context.Context, self domain.ReportRecord, now time.Time) (bool, error) {
-	if self.TargetSessionID != "" {
-		return false, nil
-	}
-	timers, err := f.store.ListOpenOrchestratorTimers(ctx, self.SessionID)
-	if err != nil {
-		return false, err
-	}
-	var ids []string
-	for _, timer := range timers {
-		if timer.TimerMatches(self) {
-			ids = append(ids, timer.ID)
-		}
-	}
-	if len(ids) == 0 {
-		return false, nil
-	}
-	return f.store.FireReportWatches(ctx, self.ID, ids, domain.ReportReasonTimerSatisfied, now)
+	return f.store.FireReportWatches(ctx, self.ID, ids, reason, now)
 }
 
 // hold keeps a report of a paused project for the unpause wake; watches it matches fire then.
