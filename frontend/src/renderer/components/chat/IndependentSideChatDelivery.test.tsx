@@ -583,7 +583,7 @@ describe("side panel navigation and recovery", () => {
 		await act(async () => pending.get("side")!(page("side", true)));
 		expect(screen.queryByText("Old answer side")).not.toBeInTheDocument();
 		const count = get.mock.calls.filter(([, opts]) => opts?.params?.query?.before).length;
-		await userEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
+		await userEvent.click(screen.getByRole("button", { name: "Loading" }));
 		expect(get.mock.calls.filter(([, opts]) => opts?.params?.query?.before)).toHaveLength(count);
 		await act(async () => pending.get("other")!(page("other", true)));
 		expect(await screen.findByText("Old answer other")).toBeInTheDocument();

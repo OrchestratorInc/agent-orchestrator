@@ -219,8 +219,7 @@ function AddServerDialog({ agentId, hostId, onClose }: { agentId: AgentId; hostI
 					</div>
 					<div className={settingsDialogFooterClass}>
 						<Button type="button" variant="secondary" disabled={add.isPending} onClick={() => onClose(false)}>{t("confirm.cancel")}</Button>
-						<Button type="submit" variant="primary" disabled={!name.trim() || !target.trim() || add.isPending}>
-							{add.isPending ? <Loader2 className="animate-spin" aria-hidden="true" /> : null}
+						<Button loading={add.isPending} loadingLabel={t("issueArtifact.adding")} type="submit" variant="primary" disabled={!name.trim() || !target.trim()}>
 							{t("settings.harness.mcp.addConfirm")}
 						</Button>
 					</div>

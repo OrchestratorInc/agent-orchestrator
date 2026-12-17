@@ -7488,6 +7488,7 @@
 	"chat.compaction.running": "Сжатие переписки",
 	"chat.compaction.done": "Переписка сжата",
 	"chat.compaction.restarted": "Сжато: агент начинает заново с краткого изложения",
+	"chat.compaction.idle": "Сжато с помощью сводки, составленной в ваше отсутствие",
 	"cloud.chat.compactNote": "Перезапускает агента с краткого изложения переписки",
 	"cloud.chat.branchesFailed": "Не удалось загрузить версии сообщений этого чата. Повторная попытка…",
 	"chat.compaction.failed": "Не удалось сжать переписку",
