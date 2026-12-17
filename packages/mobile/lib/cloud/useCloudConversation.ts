@@ -10,6 +10,7 @@ import { CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, cloudChatKey,
 import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, mergeCloudEvents, runningCloudTurnId, showsConversation } from "./conversation";
 import { followCloudSessionEvents } from "./eventStream";
 import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
+import { FREE_HOUR_USED_CODE } from "./plan";
 import { userFacingError } from "../connectionError";
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, namedCloudModels, cloudCatalogModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
 import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
@@ -100,7 +101,8 @@ export type CloudSendOptions = {
 export type CloudWake =
 	| { phase: "idle" }
 	| { phase: "waking" }
-	| { phase: "refused"; message: string; reset?: string }
+	/** `code`: the refusal's, such as FREE_CLOUD_USED once the free hour is used. */
+	| { phase: "refused"; message: string; reset?: string; code?: string }
 	| { phase: "failed"; message: string };
 
 /** Before agent switching, one choice per session; now each agent of the session has its own. */
@@ -243,8 +245,10 @@ export function useCloudConversation(input: {
 	client: CloudClient; orgId: string | undefined; sessionId: string; initial?: CloudSession; active: boolean;
 	/** The reader's control-plane user id (GET /me), until the live stream says it. */
 	viewerUserId?: string;
+	/** The organization has a plan: a wake the used free hour refused is asked again. */
+	entitled?: boolean;
 }): CloudConversation {
-	const { client, orgId, sessionId, initial, active } = input;
+	const { client, orgId, sessionId, initial, active, entitled = false } = input;
 	const [session, setSession] = useState<CloudSession | null>(initial ?? null);
 	const chatKey = orgId ? cloudChatKey(client.baseUrl, orgId, sessionId) : undefined;
 	const [events, setEvents] = useState<CloudClientEvent[]>(() => (chatKey && retainedCloudChat(chatKey)?.events) || []);
@@ -308,6 +312,9 @@ export function useCloudConversation(input: {
 	const [foreground, setForeground] = useState(() => shouldPoll(AppState.currentState));
 	const resumed = useRef(false);
 	const nudged = useRef(false);
+	// Whether the session's agent is connected now, for a refusal that comes
+	// back after it connected (a wake or message sent while it was paused).
+	const connectedRef = useRef(false);
 	const checkedOut = useRef(false);
 	// Ends a checkout still waiting for its worker when this chat goes away or changes session.
 	const checkoutAbort = useRef(new AbortController());
@@ -552,8 +559,9 @@ export function useCloudConversation(input: {
 			askCheckout(opened);
 			return loadSession();
 		}).catch((cause) => {
-			if (cause instanceof CloudError && cause.code === "SESSION_TERMINATED") setWake({ phase: "idle" });
-			else if (isPlanRefusal(cause)) setWake({ phase: "refused", message: cause.message || "Your plan's usage limit is reached.", reset: planResetCopy(cause.resetsAt) });
+			// Connected meanwhile (the plan lifted, or a wake from elsewhere): nothing to explain.
+			if ((cause instanceof CloudError && cause.code === "SESSION_TERMINATED") || connectedRef.current) setWake({ phase: "idle" });
+			else if (isPlanRefusal(cause)) setWake({ phase: "refused", message: cause.message || "Your plan's usage limit is reached.", reset: planResetCopy(cause.resetsAt), ...(cause.code ? { code: cause.code } : {}) });
 			else setWake({ phase: "failed", message: cloudErrorMessage(cause) });
 		});
 		// wakeAttempt re-runs this after an explicit retry.
@@ -591,6 +599,7 @@ export function useCloudConversation(input: {
 
 	// A sandbox that came back (the limit lifted, or a wake from elsewhere) clears the notice.
 	const connectedNow = Boolean(session && cloudLifecycleStage(session) === "connected");
+	connectedRef.current = connectedNow;
 	useEffect(() => {
 		if (connectedNow) setWake((current) => (current.phase === "idle" ? current : { phase: "idle" }));
 	}, [connectedNow]);
@@ -599,6 +608,20 @@ export function useCloudConversation(input: {
 		resumed.current = false;
 		setWakeAttempt((attempt) => attempt + 1);
 	}, []);
+	// The organization got a plan (chosen on the desktop): a wake the used free
+	// hour refused is asked once more, so the chat takes messages. Once per
+	// plan seen: a plan read that is behind and refused again isn't looped on.
+	const retryOnPlan = useRef(true);
+	const refusedForHour = wake.phase === "refused" && wake.code === FREE_HOUR_USED_CODE;
+	useEffect(() => {
+		if (!entitled) {
+			retryOnPlan.current = true;
+			return;
+		}
+		if (!refusedForHour || !retryOnPlan.current) return;
+		retryOnPlan.current = false;
+		retryWake();
+	}, [entitled, refusedForHour, retryWake]);
 
 	const connected = Boolean(session?.runtimeConnected);
 	useEffect(() => {
@@ -718,8 +741,9 @@ export function useCloudConversation(input: {
 			});
 			await loadEvents();
 		} catch (cause) {
-			// A message to a paused session wakes it, so it meets the same plan limit.
-			if (isPlanRefusal(cause)) setWake({ phase: "refused", message: cause.message || "Your plan's usage limit is reached.", reset: planResetCopy(cause.resetsAt) });
+			// A message to a paused session wakes it, so it meets the same plan
+			// limit; one that connected meanwhile takes messages, so it is not kept.
+			if (isPlanRefusal(cause) && !connectedRef.current) setWake({ phase: "refused", message: cause.message || "Your plan's usage limit is reached.", reset: planResetCopy(cause.resetsAt), ...(cause.code ? { code: cause.code } : {}) });
 			throw cause;
 		} finally {
 			setSending(false);

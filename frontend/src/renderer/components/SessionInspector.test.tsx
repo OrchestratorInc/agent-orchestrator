@@ -6301,6 +6301,178 @@ describe("SessionInspector summary reviews", () => {
     expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(0);
   });
 
+  it("shows and updates the latest auto-review coordinator decision and distinguishes trigger failures", async () => {
+    const evaluatedAt = new Date(Date.now() - 120_000).toISOString();
+    let currentDecision: Record<string, unknown> | undefined = {
+      code: "not_idle",
+      reason: "Waiting for worker to become idle",
+      isError: false,
+      evaluatedAt,
+    };
+
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        return {
+          data: {
+            reviewerHandleId: "",
+            reviews: [reviewState(3, "needs_review", "sha-1")],
+            runs: [],
+            activeReviewers: [],
+            ...(currentDecision ? { autoReviewDecision: currentDecision } : {}),
+          },
+        };
+      }
+      if (path === "/api/v1/projects/{id}/config") {
+        return { data: { config: { reviewerHarness: "codex" } } };
+      }
+      return { data: {} };
+    });
+
+    const session = { ...sessionWithProvider([pr(3, "open")], "codex"), autoReviewEnabled: true };
+    const { queryClient } = renderWithQuery(<SessionInspector session={session} />);
+    await openReviewsSection();
+
+    // 1. Policy skip: not_idle
+    const decisionEl = await screen.findByText("Waiting for worker to become idle");
+    const statusRow = decisionEl.closest("[data-auto-review-decision]");
+    expect(statusRow).toHaveAttribute("data-auto-review-decision", "not_idle");
+    expect(statusRow).toHaveClass("text-muted-foreground");
+    expect(statusRow?.querySelector("time")).toHaveAttribute("dateTime", evaluatedAt);
+
+    // 2. Updates after review run completes: already_approved
+    currentDecision = {
+      code: "already_approved",
+      reason: "Current commit is already approved",
+      isError: false,
+      evaluatedAt,
+    };
+    await queryClient.invalidateQueries({ queryKey: ["session-reviews"] });
+    const approvedEl = await screen.findByText("Current commit is already approved");
+    expect(approvedEl.closest("[data-auto-review-decision]")).toHaveAttribute("data-auto-review-decision", "already_approved");
+    expect(approvedEl.closest("[data-auto-review-decision]")).toHaveClass("text-muted-foreground");
+
+    // 3. Trigger failure is visually distinct (text-error) and wraps instead of truncating
+    currentDecision = {
+      code: "trigger_failed",
+      reason: "Automatic review failed to start: reviewer agent binary not found",
+      isError: true,
+      evaluatedAt,
+    };
+    await queryClient.invalidateQueries({ queryKey: ["session-reviews"] });
+    const errorEl = await screen.findByText("Automatic review failed to start: reviewer agent binary not found");
+    expect(errorEl).not.toHaveClass("truncate");
+    expect(errorEl.closest("[data-auto-review-decision]")).toHaveAttribute("data-auto-review-decision", "trigger_failed");
+    expect(errorEl.closest("[data-auto-review-decision]")).toHaveClass("text-error");
+
+    // 4. Empty state renders cleanly without stale decision text
+    currentDecision = undefined;
+    await queryClient.invalidateQueries({ queryKey: ["session-reviews"] });
+    await waitFor(() => {
+      expect(document.querySelector("[data-auto-review-decision]")).toBeNull();
+    });
+  });
+
+  it("fetches and displays no_pr auto-review decision when auto-review is enabled without a PR", async () => {
+    const evaluatedAt = new Date(Date.now() - 60_000).toISOString();
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        return {
+          data: {
+            reviewerHandleId: "",
+            reviews: [],
+            runs: [],
+            activeReviewers: [],
+            autoReviewDecision: {
+              code: "no_pr",
+              reason: "No open pull request to review",
+              isError: false,
+              evaluatedAt,
+            },
+          },
+        };
+      }
+      return { data: {} };
+    });
+
+    const session = { ...sessionWithProvider([], "codex"), autoReviewEnabled: true };
+    renderWithQuery(<SessionInspector session={session} />);
+    await openReviewsSection();
+
+    const noPrEl = await screen.findByText("No open pull request to review");
+    expect(noPrEl.closest("[data-auto-review-decision]")).toHaveAttribute("data-auto-review-decision", "no_pr");
+  });
+
+  it("invalidates reviews and updates autoReviewDecision immediately when toggling Auto-review, and falls back to reason for unknown codes", async () => {
+    const evaluatedAt = new Date(Date.now() - 10_000).toISOString();
+    let enabled = false;
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        return {
+          data: {
+            reviewerHandleId: "",
+            reviews: [],
+            runs: [],
+            activeReviewers: [],
+            autoReviewDecision: enabled
+              ? { code: "not_idle", reason: "backend fallback", isError: false, evaluatedAt }
+              : { code: "disabled", reason: "Auto-review is off", isError: false, evaluatedAt },
+          },
+        };
+      }
+      return { data: {} };
+    });
+    putMock.mockImplementation(async (path: string, init?: { body?: { enabled?: boolean } }) => {
+      if (path === "/api/v1/sessions/{sessionId}/auto-review") {
+        enabled = Boolean(init?.body?.enabled);
+      }
+      return { data: {} };
+    });
+
+    const user = userEvent.setup();
+    const session = { ...sessionWithProvider([], "codex"), autoReviewEnabled: false };
+    const { rerender, queryClient } = renderWithQuery(<SessionInspector session={session} />);
+    await openReviewsSection();
+
+    expect(document.querySelector("[data-auto-review-decision]")).toBeNull();
+
+    await user.click(screen.getByRole("switch", { name: "Auto-review" }));
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <SessionInspector session={{ ...session, autoReviewEnabled: true }} />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      const el = screen.getByText("Waiting for worker to become idle");
+      expect(el.closest("[data-auto-review-decision]")).toHaveAttribute("data-auto-review-decision", "not_idle");
+    });
+
+    // Unknown decision codes fall back to the backend's reason string.
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        return {
+          data: {
+            reviewerHandleId: "",
+            reviews: [],
+            runs: [],
+            activeReviewers: [],
+            autoReviewDecision: {
+              code: "future_policy_code",
+              reason: "Custom backend reason",
+              isError: false,
+              evaluatedAt,
+            },
+          },
+        };
+      }
+      return { data: {} };
+    });
+    await queryClient.invalidateQueries({ queryKey: ["session-reviews"] });
+    expect(await screen.findByText("Custom backend reason")).toBeInTheDocument();
+  });
+
   it("keeps an explicit reviewer visible and lets it return to the resolved default", async () => {
     mockCommonGets([], "reviewer-pane", [
       reviewState(3, "needs_review", "sha-1"),
@@ -7623,7 +7795,7 @@ describe("SessionInspector branch summary", () => {
       params: { path: { sessionId: "sess-1" } },
       body: { message: "Commit all uncommitted changes with a clear message and push this branch." },
     });
-    expect(await screen.findByRole("button", { name: "Committing and pushing…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Committing and pushing", busy: true })).toBeDisabled();
     expect(screen.queryByText(/agent/i)).not.toBeInTheDocument();
   });
 
@@ -7725,7 +7897,7 @@ describe("SessionInspector branch summary", () => {
 
     await waitFor(() => expect(sendCalls()).toHaveLength(1));
     expect(sendCalls()[0][1].body.message).toBe("Push this branch.");
-    expect(await screen.findByRole("button", { name: "Pushing…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Pushing", busy: true })).toBeDisabled();
   });
 
   it("offers a plain Create PR once every commit is pushed", async () => {
@@ -7862,7 +8034,7 @@ describe("SessionInspector branch summary", () => {
     await waitFor(() => expect(sendCalls()).toHaveLength(1));
     expect(sendCalls()[0][1].body.message).toContain("This branch conflicts with `main`.");
     // Still conflicting with nothing behind locally: the request stays pending rather than reading as done.
-    expect(await screen.findByRole("button", { name: "Resolving conflicts…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Resolving conflicts", busy: true })).toBeDisabled();
   });
 
   it("hands a conflicting PR that isn't on the checked-out branch to the agent, naming its branch", async () => {
@@ -7887,7 +8059,7 @@ describe("SessionInspector branch summary", () => {
     expect(message).toContain("Switch to its branch `feat/other` without losing any uncommitted work");
     expect(message).toContain("The conflicting files are `README.md`.");
     expect(message).toContain("push the branch to update PR #8.");
-    expect(await within(screen.getByTestId("pr-card")).findByRole("button", { name: "Resolving conflicts…" })).toBeDisabled();
+    expect(await within(screen.getByTestId("pr-card")).findByRole("button", { name: "Resolving conflicts", busy: true })).toBeDisabled();
   });
 
   it("states the diff once in the PR card: the commits row has it, so the branch line leaves it off", async () => {
@@ -7979,7 +8151,7 @@ describe("SessionInspector branch summary", () => {
       expect(body.text).toContain("The conflicting files are `src/a.ts`.");
       // Never the local daemon's send route.
       expect(sendCalls()).toHaveLength(0);
-      expect(await within(card).findByRole("button", { name: "Resolving conflicts…" })).toBeDisabled();
+      expect(await within(card).findByRole("button", { name: "Resolving conflicts", busy: true })).toBeDisabled();
     } finally {
       cloudCpMockState.enabled = false;
     }
@@ -8092,7 +8264,7 @@ describe("SessionInspector branch summary", () => {
 
     await waitFor(() => expect(sendCalls()).toHaveLength(1));
     expect(sendCalls()[0][1].body.message).toBe("Commit all uncommitted changes with a clear message. Do not push.");
-    expect(await screen.findByRole("button", { name: "Committing…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Committing", busy: true })).toBeDisabled();
   });
 
   it("updates the open PR when new work is uncommitted", async () => {
@@ -8107,7 +8279,7 @@ describe("SessionInspector branch summary", () => {
 
     await waitFor(() => expect(sendCalls()).toHaveLength(1));
     expect(sendCalls()[0][1].body.message).toContain("push this branch to update PR #7");
-    expect(await screen.findByRole("button", { name: "Committing and pushing…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Committing and pushing", busy: true })).toBeDisabled();
   });
 
   it("puts the branch rows inside the PR new commits update, and says where they are from another PR", async () => {
@@ -8594,7 +8766,7 @@ describe("SessionInspector branch summary", () => {
     const { queryClient, rerender } = renderWithQuery(<SessionInspector session={session([], { branchState: pushed(2) })} />);
 
     await userEvent.click(await screen.findByRole("button", { name: "Create PR" }));
-    expect(await screen.findByRole("button", { name: "Creating PR…" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Creating PR", busy: true })).toBeInTheDocument();
 
     // The PR appears as a fact, and its provider details let the branch claim it.
     seedPRSummaries(queryClient, [branchPR()]);
@@ -8606,7 +8778,7 @@ describe("SessionInspector branch summary", () => {
       </QueryClientProvider>,
     );
 
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Creating PR…" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Creating PR", busy: true })).not.toBeInTheDocument());
     expect(useSessionGitActionStore.getState().pending).toEqual({});
   });
 
@@ -8620,7 +8792,7 @@ describe("SessionInspector branch summary", () => {
     // The push target settles once the PR's provider details load.
     await userEvent.click(await screen.findByRole("button", { name: "Push to #7" }));
     expect(screen.getByText("1 not pushed")).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "Pushing…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Pushing", busy: true })).toBeDisabled();
 
     rerender(
       <QueryClientProvider client={queryClient}>
@@ -8630,7 +8802,7 @@ describe("SessionInspector branch summary", () => {
       </QueryClientProvider>,
     );
 
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Pushing…" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Pushing", busy: true })).not.toBeInTheDocument());
     expect(screen.getByText("pushed")).toBeInTheDocument();
   });
 

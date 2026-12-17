@@ -8,6 +8,7 @@ import { formatTimeCompact } from "../lib/format-time";
 import { computerUseStep } from "../lib/mcp-tool";
 import { cn } from "../lib/utils";
 import { ChatImageDialog } from "./chat/ChatImage";
+import { EmptyState } from "./EmptyState";
 import { Pressable } from "./ui/pressable";
 
 type Screenshot = { url: string; label: string };
@@ -46,8 +47,8 @@ export function ComputerUsePanel({ entries, sessionId }: { entries: ComputerUseT
 						/>
 					</Pressable>
 				) : (
-					<div className="grid aspect-video place-items-center rounded-md bg-settings-row text-xs text-passive">
-						{t("computerUse.noScreenshot")}
+					<div className="grid aspect-video place-items-center rounded-md bg-settings-row">
+						<EmptyState scene="computerUse" size="panel" title={t("computerUse.noScreenshot")} />
 					</div>
 				)}
 				{latest ? (

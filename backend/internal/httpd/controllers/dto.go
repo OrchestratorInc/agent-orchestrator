@@ -57,11 +57,12 @@ type ConversationFindResponse chatsvc.FindResult
 // not mutate or derive authoritative session status.
 type CreateReportRequest struct {
 	SessionID  string                `json:"sessionId"`
-	State      string                `json:"state,omitempty" enum:"checkpoint,needs_input,stuck,done,waiting"`
-	Note       string                `json:"note,omitempty" maxLength:"1000"`
+	State      string                `json:"state,omitempty" enum:"checkpoint,needs_input,stuck,done,waiting,blocked"`
+	Note       string                `json:"note,omitempty" maxLength:"4000" description:"At most 1000 characters, or 4000 for a routine worker's done report."`
 	Message    string                `json:"message,omitempty" maxLength:"1000"`
 	Outputs    []ReportOutputRequest `json:"outputs,omitempty"`
-	FollowUpID string                `json:"followUpId,omitempty" description:"Id of an open watch that asked this worker to confirm a condition; the report confirms it."`
+	FollowUpID string                `json:"followUpId,omitempty" description:"Id of an open follow-up about this worker; the report closes it, or confirms a watch's condition."`
+	WaitingFor string                `json:"waitingFor,omitempty" description:"With state waiting in Orchestrator V2: how long the wait is expected to last, as a Go duration from 1m to 24h. Orchestrator flags the worker when it is still quiet after that."`
 }
 
 // ReportOutputRequest is one ordered structured output reference.
@@ -115,7 +116,7 @@ type ListReportsQuery struct {
 type CreateFollowUpRequest struct {
 	DelaySeconds   int64  `json:"delaySeconds,omitempty" minimum:"1" description:"Fire this many seconds from now (timer)."`
 	WorkerID       string `json:"workerId,omitempty" description:"Worker session the follow-up is about; required for a watch."`
-	State          string `json:"state,omitempty" enum:"checkpoint,needs_input,stuck,done,any,silent,user_replied,question_answered,user_returned" description:"Report state to watch for (silent fires when the worker stops mid-task without reporting); on a timer with workerId, the state that closes it early; with user, the user event to watch for."`
+	State          string `json:"state,omitempty" enum:"checkpoint,blocked,needs_input,stuck,done,any,silent,user_replied,question_answered,user_returned" description:"Report state to watch for (silent fires when the worker stops mid-task without reporting); on a timer with workerId, the state that closes it early; with user, the user event to watch for."`
 	Instruction    string `json:"instruction" maxLength:"1000" description:"What to do when it fires; for a checkpoint or any watch, the condition the worker is asked to confirm."`
 	TimeoutSeconds int64  `json:"timeoutSeconds,omitempty" minimum:"1" description:"Watch only: wake the orchestrator if it has not fired this many seconds from now. Checkpoint and any watches default to 2 hours."`
 	User           bool   `json:"user,omitempty" description:"A follow-up with the user rather than a worker."`
@@ -3906,6 +3907,12 @@ type MobileStatusResponse struct {
 	// machine no account holds, so it never moves one to another account or
 	// lists one again that its account removed.
 	AccountLinked bool `json:"accountLinked"`
+	// AccountOwner is the AO account ID that holds the account token, when
+	// the device that linked the machine said which account it was. A
+	// signed-in desktop compares it with its own account: one that lists
+	// this machine while another account holds the token lists a credential
+	// the machine no longer accepts, so its devices see the machine offline.
+	AccountOwner string `json:"accountOwner,omitempty"`
 	// AccountLinkRefused means AO Cloud refused the machine's last address
 	// publish under its current account token: no account lists the link, or
 	// AO Cloud does not accept its credential. Either way the account's
@@ -4492,6 +4499,7 @@ type CompactConversationResponse struct {
 
 // ConversationTurnResponse is one request and the work that followed it.
 type ConversationTurnResponse struct {
+	ResetContext   bool   `json:"resetContext,omitempty"`
 	ID             string `json:"id"`
 	State          string `json:"state" enum:"queued,running,completed,recovered,interrupted,failed,cancelled"`
 	ProviderTurnID string `json:"providerTurnId,omitempty"`
@@ -4794,7 +4802,7 @@ type ConversationSnapshotResponse struct {
 // ConversationBranchMaterializationResponse describes the fidelity of the
 // active branch's provider context without exposing provider-owned identifiers.
 type ConversationBranchMaterializationResponse struct {
-	Strategy        string `json:"strategy" enum:"native,approximate_context"`
+	Strategy        string `json:"strategy" enum:"native,approximate_context,context_reset"`
 	ReplayTruncated bool   `json:"replayTruncated"`
 }
 

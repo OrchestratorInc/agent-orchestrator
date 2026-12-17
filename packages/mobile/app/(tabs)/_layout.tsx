@@ -6,7 +6,7 @@ import { BoardTabBar } from "../../lib/BoardTabBar";
 import { reselectBoardTab } from "../../lib/boardTabReselect";
 import { boardTabs, boardTitle, workersForYou, type BoardTabName } from "../../lib/board-tabs";
 import { startNewTask } from "../../lib/newTaskAction";
-import { useApp } from "../../lib/store";
+import { useAppSelector } from "../../lib/store";
 import { symbols } from "../../lib/symbols";
 import { useTheme } from "../../lib/ThemeProvider";
 /**
@@ -24,8 +24,7 @@ import { useTheme } from "../../lib/ThemeProvider";
 export default function BoardTabsLayout() {
 	const t = useTheme();
 	const router = useRouter();
-	const { allSessions } = useApp();
-	const waiting = workersForYou(allSessions);
+	const waiting = useAppSelector((state) => workersForYou(state.allSessions));
 	// Android's tabs lay their pages out under the floating bar and keep their
 	// content clear of it themselves (`useTabBarFrost`). iOS's tabs keep the
 	// system's own insets.

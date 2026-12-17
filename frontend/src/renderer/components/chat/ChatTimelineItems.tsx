@@ -222,6 +222,7 @@ import { resolveTurnFilePath, turnFileOpenPath, turnPathHints } from "../../lib/
 import { WorkspacePathSegments } from "../ChangedFilesList";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { namedPath } from "../../lib/workspace-file-path";
+import { artifactDragProps } from "../../lib/reference-drag";
 import { parseArtifactCommentMessage } from "../../../shared/artifact-comment-batch";
 import { ArtifactCommentsLine } from "./AutomationMessage";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
@@ -581,7 +582,9 @@ export function CompactionMarker({ activity }: { activity: ConversationActivity 
 			? t("chat.compaction.failed")
 			: activity.detail?.restartsFromSummary
 				? t("chat.compaction.restarted")
-				: t("chat.compaction.done");
+				: activity.detail?.idle
+					? t("chat.compaction.idle")
+					: t("chat.compaction.done");
 	const detail = running
 		? undefined
 		: failed
@@ -653,6 +656,9 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 		return () => { cancelAnimationFrame(outer); cancelAnimationFrame(inner); };
 	}, [switching, open]);
 	const revealed = !switching && open;
+	if (activity.detail?.event === "context_reset") {
+		return <div role="separator" className="flex items-center gap-3 py-3 text-xs text-muted-foreground"><span className="h-px flex-1 bg-border" /><span>New session</span><span className="h-px flex-1 bg-border" /></div>;
+	}
 	const label = switching
 		? t("agentSwitch.switching")
 		: named
@@ -2448,11 +2454,11 @@ const LIVE_RECONNECT_CHIP =
  *
  * It sits at the end of the turn and follows the work down. It says only what the
  * reader cannot see for themselves: the orb is the liveness, the label the current
- * step (or the retry the provider is on), the timer the duration. No "Working for":
- * when the turn settles this row fades out where it is and "Worked for" opens at the
+ * step (or the retry the provider is on) and its time, the total the turn's. No
+ * "Working for": when the turn settles this row fades out where it is and "Worked for" opens at the
  * top of the turn, so nothing appears to travel between the two.
  */
-export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, replies = 0, compaction, reconnect, startupPeek, children }: {
+export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, stepStartedAt, replies = 0, compaction, reconnect, startupPeek, children }: {
 	/** Names this row across remounts (windowing), so its label's entrance plays once. */
 	entranceKey?: string;
 	startedAt?: string;
@@ -2466,13 +2472,14 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	 * row then opens onto the step's command and output, as that row would.
 	 */
 	step?: ConversationActivity;
+	stepStartedAt?: string;
 	/** How many messages the agent has written in this turn so far. A bot's typing bubble steps away as each lands. */
 	replies?: number;
 	/**
 	 * A compaction under way. The loader stays in front and the row says
 	 * "Compacting conversation" with the compaction's own time in place of the
-	 * task and the turn's timer; the compaction's row joins the turn when it
-	 * settles, and the loader carries on under it.
+	 * task; the compaction's row joins the turn when it settles, and the loader
+	 * carries on under it.
 	 */
 	compaction?: ConversationActivity;
 	/** The provider is retrying; the row says so in place of the task. */
@@ -2501,17 +2508,17 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// A finished step stays on the row for a moment before it moves up. It says what
 	// it did ("Read a.ts"), and the shimmer that means "under way" stops.
 	const stepSettled = Boolean(step && isLiveStepKind(step) && !stepInProgress(step));
-	const timedFrom = compacting ? compaction?.createdAt : startedAt;
 	const started = useMemo(() => {
-		const parsed = timedFrom ? Date.parse(timedFrom) : Date.now();
+		const parsed = startedAt ? Date.parse(startedAt) : Date.now();
 		return Number.isFinite(parsed) ? parsed : Date.now();
-	}, [timedFrom]);
+	}, [startedAt]);
+	const labelStarted = Date.parse((compacting ? compaction?.createdAt : reconnect ? undefined : stepStartedAt) ?? "");
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
 		const timer = window.setInterval(() => setNow(Date.now()), 1000);
 		return () => window.clearInterval(timer);
 	}, []);
-	const elapsedMs = Math.max(0, now - started);
+	const elapsed = (from: number) => formatDuration(Math.max(0, now - from));
 	const label = startupLabel ?? reconnect?.label ?? (compacting ? t("chat.compaction.running") : task);
 	const structuredStep = step && !startupLabel && !reconnect && !compacting ? liveStepParts(step) : undefined;
 	const hasStructuredTarget = Boolean(structuredStep && (structuredStep.site || structuredStep.target || structuredStep.fileChips?.length));
@@ -2606,18 +2613,19 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 						)}
 					</span>
 				) : null}
-				{/* "Waiting 6s · 10s": the dot keeps the step's own numbers apart from the timer's.
-				    "Compacting conversation 1m" has no numbers of its own, and the time is its own. */}
-				{label && labelKind && !startupLabel && !compacting ? (
-					<span aria-hidden="true" className="shrink-0 text-xs text-passive">
-						·
-					</span>
+				{/* "Waiting 6s · 10s": the dot keeps the step's own numbers apart from its time. */}
+				{!startupLabel && Number.isFinite(labelStarted) ? (
+					<>
+						{compacting ? null : (
+							<span aria-hidden="true" className="shrink-0 text-xs text-passive">
+								·
+							</span>
+						)}
+						<span className={cn("shrink-0 text-xs tabular-nums text-passive", expandable && "group-hover/live:text-foreground")}>
+							{elapsed(labelStarted)}
+						</span>
+					</>
 				) : null}
-				{startupLabel ? null : (
-					<span className={cn("shrink-0 text-xs tabular-nums text-passive", expandable && "group-hover/live:text-foreground")} data-testid="live-working-timer">
-						{formatDuration(elapsedMs)}
-					</span>
-				)}
 			</span>
 			{expandable ? (
 				<ChevronRight
@@ -2628,6 +2636,11 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 					)}
 				/>
 			) : null}
+			{startupLabel ? null : (
+				<span className="ml-auto shrink-0 text-xs tabular-nums text-passive" data-testid="live-working-timer">
+					{t("chat.live.total", { time: elapsed(started) })}
+				</span>
+			)}
 		</>
 	);
 	return (
@@ -3428,7 +3441,7 @@ const toolFileRead = cachedRead((activity) => {
 	// One card is one file: a read that names several paths keeps its own card.
 	if (Array.isArray(input.paths) || (Array.isArray(locations) && locations.length > 1)) return undefined;
 	const located = Array.isArray(locations) ? (locations[0] as { path?: unknown } | undefined)?.path : undefined;
-	const path = [input.file_path, input.path, input.filePath, input.absolute_path, input.absolutePath, located].find((value): value is string => typeof value === "string" && value !== "");
+	const path = [input.file_path, input.path, input.filePath, input.absolute_path, input.absolutePath, input.Path, located].find((value): value is string => typeof value === "string" && value !== "");
 	if (!path) return undefined;
 	// An image read keeps its card: there is no text to show.
 	if (Array.isArray(detail.content) && JSON.stringify(detail.content).includes('"type":"image"')) return undefined;
@@ -5765,11 +5778,12 @@ export function TurnArtifacts({
 									className={tileClass}
 									onClick={() => onOpenArtifact({ path: artifact.path })}
 									title={artifact.path}
+									{...artifactDragProps(row)}
 								>
 									{body}
 								</Pressable>
 							) : (
-								<div className={tileClass} title={artifact.path}>{body}</div>
+								<div className={tileClass} title={artifact.path} {...artifactDragProps(row)}>{body}</div>
 							)}
 						</li>
 					);
