@@ -14,6 +14,7 @@ import { probeAgentAuth } from "../../hooks/useAgentAuth";
 import { invalidateAgentModelCatalogs } from "../../hooks/useAgentModelsQuery";
 import type { AgentReadinessSnapshot } from "../../hooks/useAgentReadinessQuery";
 import { apiClient, apiErrorMessage } from "../../lib/api-client";
+import { stripAnsi } from "../../lib/ansi";
 import { aoBridge } from "../../lib/bridge";
 import { apiErrorCode, finishOnboardingAction, installJobOutcome, onboardingActionWatched, startOnboardingAction } from "../../lib/onboarding-telemetry";
 import { ManualCommand } from "../InstallDependencyDialog";
@@ -478,7 +479,7 @@ export function InstallProblem({ view, docsUrl, docsLabel, otherWays }: {
 	const command = view.job?.status === "unsupported" || view.job?.status === "failed" ? view.job.command : undefined;
 	// The error alone can be just "exit status 1"; the installer's own output
 	// usually says why (and how to recover), so it can be opened here.
-	const output = view.job?.status === "failed" ? view.job.output?.trim() : undefined;
+	const output = view.job?.status === "failed" && view.job.output ? stripAnsi(view.job.output).trim() : undefined;
 	return (
 		<div className="flex flex-col gap-1.5">
 			{view.problem ? <p className="text-xs text-destructive" role="alert">{view.problem}</p> : null}

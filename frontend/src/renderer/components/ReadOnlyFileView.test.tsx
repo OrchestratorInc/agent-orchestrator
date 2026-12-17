@@ -253,9 +253,16 @@ describe("ReadOnlyFileView", () => {
 		expect(screen.queryByRole("button", { name: /^Show in/ })).not.toBeInTheDocument();
 	});
 
-	it("shows a binary placeholder for a non-image binary file", () => {
-		render(<ReadOnlyFileView annotation={annotation()} detail={baseDetail({ binary: true, content: "" })} sessionId="sess-1" />);
-		expect(screen.getByText("Binary file preview is not available.")).toBeInTheDocument();
+	it("shows a binary placeholder with an Open in default app button for a local workspace binary file", async () => {
+		const openDefault = vi.spyOn(aoBridge.localFile, "openInDefaultApp").mockResolvedValue({ outcome: "opened" });
+		try {
+			render(<ReadOnlyFileView annotation={annotation()} detail={baseDetail({ binary: true, content: "", path: "docs/spec.docx" })} sessionId="sess-1" />);
+			expect(screen.getByText("Binary file preview is not available.")).toBeInTheDocument();
+			fireEvent.click(screen.getByRole("button", { name: "Open in default app" }));
+			await waitFor(() => expect(openDefault).toHaveBeenCalledWith({ sessionId: "sess-1", path: "docs/spec.docx" }));
+		} finally {
+			openDefault.mockRestore();
+		}
 	});
 
 	it("shows a too-large fallback instead of attempting to render truncated content", () => {

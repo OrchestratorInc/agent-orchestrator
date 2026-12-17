@@ -52,6 +52,12 @@ type remoteStatusView struct {
 	name                             string
 }
 
+type remoteStatusJSON struct {
+	remoteHostStatus
+	Name        string                 `json:"name,omitempty"`
+	PairingCode *remoteHostPairingCode `json:"pairingCode,omitempty"`
+}
+
 func newRemoteCommand(ctx *commandContext) *cobra.Command {
 	var showPassword bool
 	root := &cobra.Command{
@@ -63,6 +69,7 @@ func newRemoteCommand(ctx *commandContext) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error { return ctx.runRemoteStatus(cmd, showPassword) },
 	}
 	root.Flags().BoolVar(&showPassword, "show-password", false, "Print the pairing password")
+	markJSON(root)
 	var opts remoteOnOptions
 	on := &cobra.Command{
 		Use: "on", Args: noArgs,
@@ -102,7 +109,7 @@ func renameTree(cmd *cobra.Command) *cobra.Command {
 }
 
 func newRemoteHostAliasCommand(ctx *commandContext) *cobra.Command {
-	root := &cobra.Command{Use: "remote-host", Short: "Manage this machine's remote listener", Hidden: true}
+	root := markJSON(&cobra.Command{Use: "remote-host", Short: "Manage this machine's remote listener", Hidden: true})
 	var showPassword bool
 	status := &cobra.Command{
 		Use: "status", Args: noArgs,
@@ -166,7 +173,7 @@ func (c *commandContext) runRemoteStatus(cmd *cobra.Command, showPassword bool) 
 }
 
 func (c *commandContext) runRemoteOn(cmd *cobra.Command, opts remoteOnOptions) error {
-	ctx, out := cmd.Context(), cmd.OutOrStdout()
+	ctx, out := cmd.Context(), c.humanOut(cmd)
 	var status remoteHostStatus
 	if opts.lanOnly {
 		if err := c.doJSON(ctx, http.MethodPost, "mobile/enable-lan-only", nil, &status); err != nil {
@@ -230,6 +237,9 @@ func (c *commandContext) runRemoteOff(cmd *cobra.Command) error {
 		return remoteHostDaemonError(err)
 	}
 	out := cmd.OutOrStdout()
+	if c.json {
+		return writeJSON(out, map[string]bool{"enabled": false})
+	}
 	if _, err := fmt.Fprintln(out, "Remote access is off."); err != nil {
 		return err
 	}
@@ -242,6 +252,9 @@ func (c *commandContext) runRemoteOff(cmd *cobra.Command) error {
 
 func (c *commandContext) printRemoteStatus(cmd *cobra.Command, status remoteHostStatus, view remoteStatusView) error {
 	out := cmd.OutOrStdout()
+	if c.json {
+		return c.printRemoteStatusJSON(cmd, status, view)
+	}
 	if !status.Enabled {
 		_, err := fmt.Fprintln(out, "Remote access is off.")
 		return err
@@ -314,18 +327,12 @@ func (c *commandContext) printRemoteStatus(cmd *cobra.Command, status remoteHost
 	}
 	if view.on {
 		// Only a daemon without pairing codes prints the password.
-		var pairing remoteHostPairingCode
-		err := c.doJSON(cmd.Context(), http.MethodPost, "mobile/pairing-code", nil, &pairing)
-		var apiErr apiResponseError
-		unsupported := errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusNotImplemented)
-		switch {
-		case unsupported:
-		case err != nil:
-			return remoteHostDaemonError(err)
-		case pairing.Code == "":
-			return errors.New("the daemon returned an empty pairing code; run `ao remote pair`")
-		default:
-			return printPairingCode(cmd, pairing)
+		pairing, err := c.newPairingCode(cmd)
+		if err != nil {
+			return err
+		}
+		if pairing != nil {
+			return printPairingCode(cmd, *pairing)
 		}
 	}
 	if status.Password != "" && !view.on && !view.showPassword {
@@ -344,9 +351,42 @@ func (c *commandContext) printRemoteStatus(cmd *cobra.Command, status remoteHost
 	return nil
 }
 
+func (c *commandContext) newPairingCode(cmd *cobra.Command) (*remoteHostPairingCode, error) {
+	var pairing remoteHostPairingCode
+	err := c.doJSON(cmd.Context(), http.MethodPost, "mobile/pairing-code", nil, &pairing)
+	var apiErr apiResponseError
+	switch {
+	case errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusNotImplemented):
+		return nil, nil
+	case err != nil:
+		return nil, remoteHostDaemonError(err)
+	case pairing.Code == "":
+		return nil, errors.New("the daemon returned an empty pairing code; run `ao remote pair`")
+	}
+	return &pairing, nil
+}
+
+func (c *commandContext) printRemoteStatusJSON(cmd *cobra.Command, status remoteHostStatus, view remoteStatusView) error {
+	result := remoteStatusJSON{remoteHostStatus: status, Name: view.name}
+	if !view.showPassword {
+		result.Password = ""
+	}
+	if view.on && status.Enabled && !status.RequireDeviceCredentials {
+		pairing, err := c.newPairingCode(cmd)
+		if err != nil {
+			return err
+		}
+		result.PairingCode = pairing
+		if pairing == nil {
+			result.Password = status.Password
+		}
+	}
+	return writeJSON(cmd.OutOrStdout(), result)
+}
+
 func remoteHostDaemonError(err error) error {
 	if errors.Is(err, errDaemonNotRunning) {
-		return daemonUnavailableError{message: "Orchestrator daemon is not running — run `ao daemon` on this machine", cause: errDaemonNotRunning}
+		return daemonUnavailableError{message: "Orchestrator daemon is not running", cause: errDaemonNotRunning, hint: "run `ao daemon` on this machine"}
 	}
 	return err
 }

@@ -118,6 +118,31 @@ func TestActionServiceMerge_QueueReadiness(t *testing.T) {
 	}
 }
 
+// An admin merge goes straight to the provider: no readiness guard and no
+// queue, leaving the bypass to the provider. The head pin and an existing
+// queue entry still stop it.
+func TestActionServiceMerge_AdminSkipsTheGuardAndTheQueue(t *testing.T) {
+	pr, scm, queue := queueFixture()
+	scm.observation.CI.Summary = string(domain.CIFailing)
+	scm.observation.Mergeability = ports.SCMMergeabilityObservation{State: string(domain.MergeBlocked), Blockers: []string{"blocked_by_provider"}}
+	result, err := queueService(pr, scm, queue, nil).Merge(context.Background(), MergeRequest{PRID: "42", PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA, Admin: true})
+	if err != nil || result.State != domain.PRStateMerged || scm.mergeCalls != 1 || len(queue.enqueued) != 0 {
+		t.Fatalf("result = %#v, err = %v, merges = %d, enqueues = %d", result, err, scm.mergeCalls, len(queue.enqueued))
+	}
+
+	pr, scm, queue = queueFixture()
+	scm.observation.PR.HeadSHA = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	if _, err := queueService(pr, scm, queue, nil).Merge(context.Background(), MergeRequest{PRID: "42", PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA, Admin: true}); !errors.Is(err, ErrPRHeadChanged) || scm.mergeCalls != 0 {
+		t.Fatalf("moved head: err = %v, merges = %d", err, scm.mergeCalls)
+	}
+
+	pr, scm, queue = queueFixture()
+	scm.observation.PR.MergeQueue = &domain.MergeQueueEntry{State: domain.MergeQueueAwaitingChecks, Position: 1}
+	if _, err := queueService(pr, scm, queue, nil).Merge(context.Background(), MergeRequest{PRID: "42", PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA, Admin: true}); !errors.Is(err, ErrPRQueued) || scm.mergeCalls != 0 {
+		t.Fatalf("queued: err = %v, merges = %d", err, scm.mergeCalls)
+	}
+}
+
 // A PR on a base with no queue still merges directly, queuer or not.
 func TestActionServiceMerge_WithoutAQueueMergesDirectly(t *testing.T) {
 	pr, scm, queue := queueFixture()

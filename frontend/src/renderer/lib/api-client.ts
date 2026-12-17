@@ -6,7 +6,7 @@ import { freshMachineSimActive, simulateFreshMachine } from "./fresh-machine-sim
 import { IS_DEV } from "./is-dev";
 import { captureRendererEvent } from "./telemetry";
 import { captureApiErrorToSentry } from "./sentry";
-import { markApiError, withApiErrorOwnership } from "./reported-errors";
+import { isExpectedTimeout, markApiError, withApiErrorOwnership } from "./reported-errors";
 
 function devApiBaseUrl(): string {
 	return typeof window === "undefined" ? "http://127.0.0.1:3001" : window.location.origin;
@@ -112,6 +112,7 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/agents/{agent}/auth/operations/{operationId}/code",
 	"/api/v1/agents/{agent}/logout",
 	"/api/v1/settings/harness-defaults/{agent}",
+	"/api/v1/settings/cloud-skills/local", "/api/v1/settings/cloud-skills/local/{folder}/bundle",
 	"/api/v1/agents/{agent}/install",
 	"/api/v1/agents/codex/accounts",
 	"/api/v1/agents/codex/accounts/{accountId}",
@@ -149,12 +150,6 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/import",
 	"/api/v1/imports/prepare-git",
 	"/api/v1/imports/validate",
-	"/api/v1/approvals",
-	"/api/v1/approvals/stream",
-	"/api/v1/approvals/{id}/decision",
-	"/api/v1/approvals/audit",
-	"/api/v1/approvals/policy",
-	"/api/v1/approvals/sites",
 	"/api/v1/notifications",
 	"/api/v1/notifications/{id}",
 	"/api/v1/notifications/read-all",
@@ -175,6 +170,7 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/prs/{id}/state",
 	"/api/v1/prs/{id}/comments",
 	"/api/v1/prs/{id}/attachment-access",
+	"/api/v1/prs/{id}/merge-access",
 	"/api/v1/sessions",
 	"/api/v1/sessions/background-tasks",
 	"/api/v1/sessions/{sessionId}/background-tasks",
@@ -195,6 +191,7 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/sessions/{sessionId}/exit-agent",
 	"/api/v1/sessions/{sessionId}/interface-transition",
 	"/api/v1/sessions/{sessionId}/kill",
+	"/api/v1/sessions/{sessionId}/media/{mediaId}/artifact",
 	"/api/v1/sessions/{sessionId}/pr",
 	"/api/v1/sessions/{sessionId}/pr/claim",
 	"/api/v1/sessions/{sessionId}/preview",
@@ -227,6 +224,7 @@ const RESOURCE_SEGMENTS = new Set([
 	"notifications",
 	"workspaces",
 	"prs",
+	"media",
 	"orchestrators",
 ]);
 
@@ -466,8 +464,9 @@ async function runtimeFetch(input: Request): Promise<Response> {
 		response = await send();
 	} catch (error) {
 		markApiError(error);
-		// Caller-initiated aborts (unmounted components cancelling queries) are not failures.
-		if (!(error instanceof DOMException && error.name === "AbortError")) {
+		// Caller-initiated aborts (unmounted components cancelling queries) are not
+		// failures, nor is a deadline the caller set and shows (Try again).
+		if (!(error instanceof DOMException && error.name === "AbortError") && !isExpectedTimeout(error)) {
 			reportApiError(operation, "network_error");
 		}
 		throw error;

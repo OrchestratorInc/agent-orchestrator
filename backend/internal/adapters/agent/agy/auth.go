@@ -2,7 +2,6 @@ package agy
 
 import (
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -39,11 +39,18 @@ var (
 	authUserHomeDir    = os.UserHomeDir
 	authGOOS           = runtime.GOOS
 	keychainItemExists = keyringItemExists
+	agyLoginStatusOK   = runAgyLoginStatus
 )
 
-// AuthStatus returns the plugin's local authentication status. Agy has no
-// non-interactive status command, so the probe reads the evidence each sign-in
-// method leaves behind:
+// loginStatusProbeTimeout bounds `agy login --status`, which starts Agy's
+// runtime before it answers (about a second). It stays well under the
+// readiness check's 10s auth budget so a hung probe still leaves time for the
+// Keychain fallback (keychainProbeTimeout) on the caller's context.
+const loginStatusProbeTimeout = 5 * time.Second
+
+// AuthStatus returns the plugin's local authentication status. Before 1.5.28
+// Agy had no non-interactive status command, so the probe also reads the
+// evidence each sign-in method leaves behind:
 //
 //   - ADC (AGY_ADC_AUTH inherited by the daemon, so every Agy launch uses
 //     it): authorized when an ADC credentials file exists. Unauthorized only
@@ -52,7 +59,10 @@ var (
 //     stays unknown, because ADC can still come from the metadata server of
 //     a Google Cloud host (Compute Engine, GKE, Cloud Run, Workstations).
 //   - Google sign-in on macOS and Windows (Google account or Google Cloud
-//     project, both from Agy's own login menu): authorized when Agy's
+//     project): authorized when `agy login --status` (Agy 1.5.28+) exits 0.
+//     Agy 1.5.30 moved its Keychain entry to the OS user's name, so its own
+//     answer is asked first. Otherwise (an older Agy, or a signed-out or
+//     failed check) authorized when Agy's
 //     Keychain or Credential Manager entry exists. A missing entry stays
 //     unknown because Agy falls back to
 //     undocumented file-based token storage when the keyring is locked or
@@ -61,13 +71,14 @@ var (
 //   - Elsewhere no local sign-in evidence is known, so an installed binary
 //     counts as authorized and launch stays authoritative, as before.
 func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) {
-	if _, err := p.ResolveBinary(ctx); err != nil {
+	binary, err := p.ResolveBinary(ctx)
+	if err != nil {
 		return ports.AgentAuthStatusUnknown, err
 	}
-	return localAuthStatus(ctx)
+	return localAuthStatus(ctx, binary)
 }
 
-func localAuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) {
+func localAuthStatus(ctx context.Context, binary string) (ports.AgentAuthStatus, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.AgentAuthStatusUnknown, err
 	}
@@ -75,6 +86,9 @@ func localAuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) {
 		return adcAuthStatus(), nil
 	}
 	if authGOOS != "darwin" && authGOOS != "windows" {
+		return ports.AgentAuthStatusAuthorized, nil
+	}
+	if binary != "" && agyLoginStatusOK(ctx, binary) {
 		return ports.AgentAuthStatusAuthorized, nil
 	}
 	found, err := keychainItemExists(ctx, keychainService, keychainAccount)
@@ -125,6 +139,16 @@ func gcloudADCPath() string {
 func nonEmptyRegularFile(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular() && info.Size() > 0
+}
+
+// runAgyLoginStatus reports whether `agy login --status` says Agy is signed
+// in: it exits 0 then and 1 when signed out. An older Agy without the command
+// exits otherwise, which, like a timeout, is not proof either way.
+func runAgyLoginStatus(ctx context.Context, binary string) bool {
+	ctx, cancel := context.WithTimeout(ctx, loginStatusProbeTimeout)
+	defer cancel()
+	cmd := aoprocess.CommandContext(ctx, binary, "login", "--status") //nolint:gosec // fixed argv on the resolved Agy binary.
+	return cmd.Run() == nil
 }
 
 // keyringItemExists looks up Agy's keyring entry in the platform's store.

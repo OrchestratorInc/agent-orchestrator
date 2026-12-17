@@ -2,7 +2,7 @@ import type { AgentCatalog, AgentModelCatalog, ProjectDetail } from "../api";
 import { STANDALONE_PROJECT } from "../projectFilter";
 import type { SpawnComposerOption } from "../spawn-composer-controls.types";
 import { CLOUD_AGENT_LABELS, CLOUD_AGENTS, isAgentConnected } from "./agents";
-import { cloudModelLabel } from "./modelCatalog";
+import { cloudCatalogModels, cloudModelLabel } from "./modelCatalog";
 import type { CloudChatModels, CloudProject, CloudProviderConnection } from "./types";
 
 // The spawn sheet's machine picker offers Orchestrator Cloud beside the paired machines.
@@ -43,7 +43,8 @@ export function cloudModelCatalog(agentId: string, catalog: CloudChatModels, now
 		selectionMode: "catalog",
 		allowCustom: false,
 		// Each model's effort levels, so New task's effort control works as on a machine.
-		models: catalog.models.map((model) => ({
+		models: cloudCatalogModels(catalog).map((model) => ({
+			...(model.unavailableReason ? { unavailableReason: model.unavailableReason } : {}),
 			id: model.id,
 			// "Opus 5.5", not Claude's bare alias name "Opus", as the desktop names it.
 			label: cloudModelLabel(agentId, model),
