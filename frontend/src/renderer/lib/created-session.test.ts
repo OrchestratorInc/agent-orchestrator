@@ -1,0 +1,69 @@
+import { QueryClient } from "@tanstack/react-query";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
+import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
+import { publishCreatedSession, refreshAfterCreate } from "./created-session";
+
+const get = vi.hoisted(() => vi.fn());
+vi.mock("./api-client", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./api-client")>()),
+	apiClient: { GET: get },
+}));
+
+const session = (id: string, projectId: string) => ({
+	id,
+	projectId,
+	kind: "worker",
+	harness: "claude-code",
+	displayName: "Fix the sidebar",
+	status: "working",
+	isTerminated: false,
+	activity: { state: "active", lastActivityAt: "2026-01-01T00:00:00Z" },
+	createdAt: "2026-01-01T00:00:00Z",
+	updatedAt: "2026-01-01T00:00:00Z",
+});
+
+const project = { id: "proj", name: "Project", kind: "single_repo", path: "/repo", sessions: [] } as unknown as WorkspaceSummary;
+
+describe("publishCreatedSession", () => {
+	let queryClient: QueryClient;
+	const listed = () => queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey);
+
+	beforeEach(() => {
+		queryClient = new QueryClient();
+		get.mockReset();
+	});
+
+	it("reads the one new session into its project, once", async () => {
+		queryClient.setQueryData(workspaceQueryKey, [project]);
+		get.mockResolvedValue({ data: { session: session("proj-1", "proj") } });
+
+		await publishCreatedSession(queryClient, "proj-1");
+		await publishCreatedSession(queryClient, "proj-1");
+
+		expect(listed()?.[0].sessions.map((item) => item.id)).toEqual(["proj-1"]);
+	});
+
+	it("adds the standalone workspace for the first session with no project", async () => {
+		queryClient.setQueryData(workspaceQueryKey, [project]);
+
+		await publishCreatedSession(queryClient, "s-1", undefined, session("s-1", "") as never);
+
+		expect(get).not.toHaveBeenCalled();
+		expect(listed()?.find((item) => item.id === STANDALONE_WORKSPACE_ID)?.sessions.map((item) => item.id)).toEqual(["s-1"]);
+	});
+
+	it("leaves an unloaded list alone and survives a failed read", async () => {
+		get.mockRejectedValue(new Error("offline"));
+		await publishCreatedSession(queryClient, "proj-1");
+		expect(listed()).toBeUndefined();
+	});
+
+	it("does not wait for the list read when the session is already listed", async () => {
+		queryClient.setQueryData(workspaceQueryKey, [project]);
+		await publishCreatedSession(queryClient, "proj-1", undefined, session("proj-1", "proj") as never);
+		vi.spyOn(queryClient, "invalidateQueries").mockReturnValue(new Promise(() => undefined));
+
+		await refreshAfterCreate(queryClient, "proj-1");
+	});
+});
