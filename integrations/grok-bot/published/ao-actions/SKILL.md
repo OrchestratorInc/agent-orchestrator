@@ -31,7 +31,7 @@ Follow the ao-rules skill. Find the session first and pass its `host` to every t
 ## Proof
 Does the PR show that the thing the user asked for works?
 1. The ask: the oldest turn's `userRequest`, and later ones that change it (`session_read`).
-2. The proof: the session's files (`artifact_list`), its last reply, and for a public GitHub repo the PR description from `https://api.github.com/repos/<owner>/<repo>/pulls/<number>`. Open the images you can.
+2. The proof: the session's files (`artifact_list`), its last reply, and for a public repo the PR description (on GitHub: `https://api.github.com/repos/<owner>/<repo>/pulls/<number>`). Open the images you can.
 3. Tell the user per asked thing: shown, not shown, or could not check. "Tests pass" is no proof for something people see.
 4. Something isn't shown: offer to ask the session for exactly that, in one message.
 

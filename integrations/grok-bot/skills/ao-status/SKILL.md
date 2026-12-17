@@ -3,17 +3,17 @@ name: ao-status
 description: >-
   Show what Orchestrator is doing on every host: what runs, what waits on
   the user, what is stuck or failed, which PRs are ready to merge, what one
-  session did, and how much of each usage limit is left. Also the AO daily
+  session did, and how much of each usage limit is left. Also the daily
   digest. Read-only. Use for "status", "what's running", "what's ready to
   merge", "anything stuck", "what is <session> doing", "usage", "how close
   am I to my limit". Not for "catch me up" or "why" (ao-orchestrator).
 ---
-Follow the ao-rules skill. Read-only: offer the next action, never take it here. Without an **AO hosts** note, run ao-setup first.
+Follow the ao-rules skill. Read-only: offer the next action, never take it here. Without an **Orchestrator hosts** note, run ao-setup first.
 
 ## Status
 On every host: `session_list` with `active` true, and ao-answer "Find what's waiting" without the idle sessions.
 
-Answer in at most 6 lines: first what needs the user, then what runs, then what is wrong, then one line per host with counts ("Pro: 25 idle, 9 stopped"). Name a session only if it needs the user, runs or is wrong. Wrong means:
+Answer in at most 6 lines: first what needs the user, then what runs, then what is wrong, then one line per host with counts ("Laptop: 3 idle, 1 stopped"). Name a session only if it needs the user, runs or is wrong. Wrong means:
 - `provisionState` `failed` (say `provisionError`), or an `error`;
 - on a computer, `active` while its newest turn's `at` is over an hour old: say "long turn", not "stuck". Check this only for "anything stuck";
 - a coding agent that `capabilities` shows as signed out while the user's sessions use it. Check this only for "anything stuck".
@@ -28,7 +28,7 @@ Answer in at most 6 lines: first what needs the user, then what runs, then what 
 Only when the user asks. Computers only: `usage` with `host` and `days` (7 unless the user says otherwise). Per login, by provider and plan, never by email: how full each limit is and when it resets (`limits.windows`), and tokens with the estimated cost (`costNanos` / 1,000,000,000 dollars). Say that a subscription isn't billed per token. Point out 80% or more.
 
 ## Digest
-For the **AO daily digest** routine. Per host, what changed since the last digest:
+For the **Orchestrator daily digest** routine. Per host, what changed since the last digest:
 - sessions that finished a turn (`session_read` with `limit` 2, also for a session that runs again) or stopped, one line each;
 - PRs that became ready, merged or closed;
 - what waits on the user.

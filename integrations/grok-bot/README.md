@@ -19,7 +19,7 @@ The bot uses the **Orchestrator connector**, Orchestrator Cloud's MCP server at 
 
 ## Install
 
-Open the [Orchestrator Bot template](https://x.ai/bot/1WTqU5Ql7Ysftsg4KpWjW), choose **Add to Grok Bot** and say "set up AO".
+Open the [Orchestrator Bot template](https://x.ai/bot/1WTqU5Ql7Ysftsg4KpWjW), choose **Add to Grok Bot** and say "set up Orchestrator".
 
 All bots of one Grok user share one skill folder. Installing or changing an `ao-*` skill in one bot changes it in all of them.
 

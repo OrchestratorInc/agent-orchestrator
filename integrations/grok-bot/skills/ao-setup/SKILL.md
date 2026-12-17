@@ -3,9 +3,9 @@ name: ao-setup
 description: >-
   Connect this bot to Orchestrator and turn on its extras: the connector,
   the user's computers and Orchestrator Cloud, live events and routines. Use
-  on the first chat, when memory has no "AO hosts" note or one without a
-  connector name, and for "set up AO", "connect Orchestrator", "add a
-  computer", "check my AO setup", "turn on live events".
+  on the first chat, when memory has no "Orchestrator hosts" note or one without a
+  connector name, and for "set up Orchestrator", "connect Orchestrator", "add a
+  computer", "check my setup", "turn on live events".
 ---
 Follow the ao-rules skill. Run only the part the user needs; on a first chat, run 1 to 5 in order.
 
@@ -27,15 +27,15 @@ Call `host_list`, and `project_list` without `host`. For each online computer, i
 |---|---|
 | No computers | Ask the user to open Orchestrator on their computer, sign in with the same account and turn on remote access, then "Add a computer". No Orchestrator yet: give the [download page](https://orchestrator.inc/download/) |
 | A computer with no projects | Ask the user to add a git repository in Orchestrator on it |
-| No coding agent in `capabilities` is signed in on a computer | Ask the user to sign in to Claude Code or Codex in Orchestrator's agent settings on it |
+| No coding agent in `capabilities` is signed in on a computer | Ask the user to sign in to a coding agent, such as Claude Code or Codex, in Orchestrator's agent settings on it |
 | Projects without `host` | The user has Orchestrator Cloud: add `cloud` to the hosts |
 
 **Add a computer.** The bot may use only the computers the user ticked. In Orchestrator, open Settings › API keys (shown with Developer mode on), press Edit on the key named "... (MCP sign-in)", tick the computer and save. A computer marked "Needs a fixed address" must first be signed in with the same account and have remote access on. Then run this step again.
 
-Save the **AO hosts** note (ao-rules) and send one message in this shape, with names only:
+Save the **Orchestrator hosts** note (ao-rules) and send one message in this shape, with names only:
 
 > Connected to Orchestrator. I can work on:
-> • 3 computers, all online: MacBook Air, MacBook Pro, Mac mini
+> • 2 computers, both online: Laptop, Desktop
 > • 2 Cloud projects: api, web
 
 If some computers are offline, count only the online ones and add a line, for example "• Offline: Office PC". Then give the one next step for anything that isn't ready.
@@ -57,9 +57,9 @@ export R='<url>' T='<token>' U='<routine address>' K="$ROUTINE_WEBHOOK_SECRET_<I
 They cover the sessions this bot starts and the ones it watches (ao-watch) from now on. To turn them off, call `webhook_set` with an empty `url`, delete the routine and save "Live events: off".
 
 ## 4. Routines
-Offer these in one card, nothing picked, plus **none**. Create what the user picks, and never a second copy.
-- **AO waiting check**: every 30 minutes, 9:00 to 19:00 on weekdays. Prompt: `AO waiting check. Follow ao-answer "Waiting check".` It finds questions in sessions the user started themselves.
-- **AO daily digest**: weekdays at 9:00. Prompt: `AO daily digest. Follow ao-status "Digest".`
+Offer these in one card, nothing picked, plus **none**. The times are suggestions in the user's timezone: say so, and use the days and times the user wants. Create what the user picks, and never a second copy. An older routine with "AO" in its name is the same routine: rename it and keep its time.
+- **Orchestrator waiting check**: every 30 minutes in the user's working hours, for example 9:00 to 19:00 on weekdays. Prompt: `Orchestrator waiting check. Follow ao-answer "Waiting check".` It finds questions in sessions the user started themselves.
+- **Orchestrator daily digest**: once a day, for example at 9:00 on weekdays. Prompt: `Orchestrator daily digest. Follow ao-status "Digest".`
 - **Orchestrator Bot updates**: see ao-update "Updates routine". Ask: install updates automatically, or only tell you?
 
 ## 5. Finish

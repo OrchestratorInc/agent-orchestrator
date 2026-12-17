@@ -47,11 +47,11 @@ For each one, run `python3 /workspace/ao-bot/update.py diff <commit> <id>` (`-` 
 "Undo my change to <skill>" is **Take the new one**. Old copies stay in `/workspace/ao-bot/backups/`.
 
 ## Updates routine
-**Orchestrator Bot updates** runs Mondays at 10:00. Never make a second one.
+**Orchestrator Bot updates** runs once a week, on the day and time the user wants. Suggest Monday at 10:00 in their timezone. Never make a second one.
 - Automatic: `Orchestrator Bot update, automatic. Follow ao-update "Routine run".`
 - Only tell me: `Orchestrator Bot update, only tell me. Follow ao-update "Routine run".`
 
-"Update automatically" and "only tell me" change the prompt. "Stop checking" pauses the routine.
+"Update automatically" and "only tell me" change the prompt. A new day or time changes the schedule. "Stop checking" pauses the routine.
 
 ### Routine run
 Check. Send nothing when there is nothing to install or ask.

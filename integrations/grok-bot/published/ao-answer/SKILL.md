@@ -4,7 +4,7 @@ description: >-
   Find sessions that wait on the user, show each question or approval as
   options to tap, and send the user's pick back. Also away mode. Use for
   "what's waiting on me", "answer <session>", "approve it", "I'm away till
-  6", "I'm back", the AO waiting check routine, and any message from the user
+  6", "I'm back", the waiting check routine, and any message from the user
   while memory says away mode is on.
 ---
 Follow the ao-rules skill. Answers go straight to the session that asked, not through the orchestrator.
@@ -35,7 +35,7 @@ A typed answer that asks you something or puts it off is no pick: reply to it, a
 Confirm in one line. "Not pending" means somebody already answered it: say so. Then check that session again: a session often asks its next question at once.
 
 ## Waiting check
-For the **AO waiting check** routine, and for a routine that watches a session. Show only what isn't in `shown.txt`. Send nothing when nothing is new.
+For the **Orchestrator waiting check** routine, and for a routine that watches a session. Show only what isn't in `shown.txt`. Send nothing when nothing is new.
 
 ## Away mode
 On: save the start and end time, and say you will send one summary. With an end time, set the one-time routine **Away mode ends** to that time, with the prompt `Away mode ends. Follow ao-answer "Away mode", Off.` Until then show no cards. If the user writes about something else, do it, add "3 things wait, say I'm back to see them", and stay in away mode.
