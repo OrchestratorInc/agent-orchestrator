@@ -86,6 +86,7 @@ type Coordinator struct {
 	expiry              time.Duration
 	onBatchFailed       func(context.Context, PreparedBatch, error)
 	held                func(context.Context, domain.ProjectID) bool
+	artifactDir         func(domain.SessionID) string
 	failureSeq          map[domain.ReportLane]int
 	failureAckedSeq     map[domain.ReportLane]int
 	wake                chan struct{}
@@ -255,6 +256,8 @@ type CoordinatorDeps struct {
 	OnBatchFailed func(context.Context, PreparedBatch, error)
 	// Held reports a project whose orchestrator is paused: its reports wait and nothing wakes it.
 	Held func(context.Context, domain.ProjectID) bool
+	// ArtifactDir is a session's artifact directory. With it, a routine worker's text artifacts are read into its done report.
+	ArtifactDir func(domain.SessionID) string
 }
 
 // NewCoordinator constructs an idle report delivery coordinator.
@@ -286,6 +289,7 @@ func NewCoordinator(d CoordinatorDeps) *Coordinator {
 		expiry:              d.Expiry,
 		onBatchFailed:       d.OnBatchFailed,
 		held:                d.Held,
+		artifactDir:         d.ArtifactDir,
 		failureSeq:          make(map[domain.ReportLane]int),
 		failureAckedSeq:     make(map[domain.ReportLane]int),
 		wake:                make(chan struct{}, 1),
@@ -737,6 +741,13 @@ func (c *Coordinator) claim(ctx context.Context, lane domain.ReportLane) (Prepar
 			reports[i].SessionDisplayName = strings.TrimSpace(session.DisplayName)
 			reports[i].FromSubagent = session.Kind == domain.KindSubagent
 			reports[i].SessionHidden = session.RequestedOutput == domain.RequestedOutputRoutine
+			if reports[i].SessionHidden && reports[i].State == domain.ReportDone {
+				dirs := []string{c.sessionArtifactDir(session)}
+				if parent, ok, err := c.store.GetSession(ctx, session.ParentSessionID); err == nil && ok && parent.Kind == domain.KindOrchestrator {
+					dirs = append(dirs, c.sessionArtifactDir(parent))
+				}
+				reports[i].RoutineResult = routineResult(dirs, reports[i].Outputs)
+			}
 		}
 	}
 	batchID := ""
@@ -1090,6 +1101,9 @@ func (b PreparedBatch) Render() string {
 		for _, output := range report.Outputs {
 			fmt.Fprintf(&out, "\n%s: %s", output.Kind, output.Reference)
 		}
+		if report.RoutineResult != "" {
+			out.WriteString("\n" + routineResultLead + "\n" + report.RoutineResult)
+		}
 		for _, f := range b.FollowUps[report.ID] {
 			if f.Conditional() {
 				fmt.Fprintf(&out, "\nYou asked to be woken when: %s", f.Instruction)
@@ -1106,6 +1120,16 @@ func (b PreparedBatch) Render() string {
 		}
 	}
 	return out.String()
+}
+
+func (c *Coordinator) sessionArtifactDir(session domain.SessionRecord) string {
+	if dir := strings.TrimSpace(session.Metadata.ArtifactDir); dir != "" {
+		return dir
+	}
+	if c.artifactDir == nil {
+		return ""
+	}
+	return c.artifactDir(session.ID)
 }
 
 // RenderByWorker lists the batch's reports grouped by worker, in the order each worker first reported.
@@ -1139,6 +1163,9 @@ func (b PreparedBatch) RenderByWorker() string {
 			}
 			for _, output := range report.Outputs {
 				fmt.Fprintf(&out, "\n  %s: %s", output.Kind, output.Reference)
+			}
+			if report.RoutineResult != "" {
+				out.WriteString("\n  " + routineResultLead + "\n" + report.RoutineResult)
 			}
 			for _, f := range b.FollowUps[report.ID] {
 				if f.Conditional() {

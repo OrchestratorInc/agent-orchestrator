@@ -58,7 +58,7 @@ type ConversationFindResponse chatsvc.FindResult
 type CreateReportRequest struct {
 	SessionID  string                `json:"sessionId"`
 	State      string                `json:"state,omitempty" enum:"checkpoint,needs_input,stuck,done,waiting"`
-	Note       string                `json:"note,omitempty" maxLength:"1000"`
+	Note       string                `json:"note,omitempty" maxLength:"4000" description:"At most 1000 characters, or 4000 for a routine worker's done report."`
 	Message    string                `json:"message,omitempty" maxLength:"1000"`
 	Outputs    []ReportOutputRequest `json:"outputs,omitempty"`
 	FollowUpID string                `json:"followUpId,omitempty" description:"Id of an open watch that asked this worker to confirm a condition; the report confirms it."`

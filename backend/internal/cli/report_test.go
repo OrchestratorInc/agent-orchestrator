@@ -28,6 +28,7 @@ func TestReportValidation(t *testing.T) {
 		{"note with output only", []string{"report", "--note", "x", "--artifact", "ref"}},
 		{"free form too long", []string{"report", long}},
 		{"note too long", []string{"report", "--checkpoint", "--note", long}},
+		{"done note too long", []string{"report", "--done", "--note", strings.Repeat("x", 4001)}},
 		{"empty artifact", []string{"report", "--artifact="}},
 		{"invalid created PR", []string{"report", "--pr-created", "git://github.com/o/r/pull/1"}},
 		{"invalid reviewed PR host", []string{"report", "--pr-reviewed", "https://example.com/o/r/pull/1"}},
