@@ -68,6 +68,7 @@ const drawables: Record<MaterialDrawableName, ImageSourcePropType> = {
 	palette: require("../assets/icons/palette.xml"),
 	person_add: require("../assets/icons/person_add.xml"),
 	photo: require("../assets/icons/photo.xml"),
+	photo_camera: require("../assets/icons/photo_camera.xml"),
 	play_arrow: require("../assets/icons/play_arrow.xml"),
 	power_settings_new: require("../assets/icons/power_settings_new.xml"),
 	qr_code_scanner: require("../assets/icons/qr_code_scanner.xml"),

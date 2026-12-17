@@ -48,6 +48,7 @@ import { ComposerReferenceChips } from "./ComposerReferenceChips";
 import { mentionMenu, rankMentions, type MentionLevel } from "./mentionMenu";
 import { ComposerSuggestionPanel } from "./ComposerSuggestionPanel";
 import { ChatAttachmentMenu, ComposerMenuAnchor } from "./ChatAttachmentMenu";
+import { takeAttachmentPhoto } from "./takePhoto";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerGlass, composerGlassSupported } from "./composer-glass";
 import { ComposerStartingShimmer } from "./ComposerStartingShimmer";
@@ -877,7 +878,7 @@ function Composer({
 		latestText.current = next;
 		setText(next);
 	};
-	const addImage = async () => {
+	const addImage = async (source: "library" | "camera") => {
 		// Captured now: the pick can outlive this composer, and the stored list may
 		// have changed while the picker was open.
 		const key = attachmentKey;
@@ -885,13 +886,13 @@ function Composer({
 		setLocalError(undefined);
 		dismissAttachmentNotice();
 		try {
-			const { picked, previewed } = await pickWithPreviews({ mediaTypes: ["images"], base64: true, quality: 0.82, allowsMultipleSelection: true, selectionLimit: 4 }, (assets) => {
-				if (currentScope()) attachComposerImages(key, assets);
-			});
-			if (!picked.canceled && !previewed && currentScope()) attachComposerImages(key, picked.assets);
+			const assets = source === "camera"
+				? await takeAttachmentPhoto({ base64: true })
+				: await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], base64: true, quality: 0.82, allowsMultipleSelection: true, selectionLimit: 4 }).then((result) => result.canceled ? null : result.assets);
+			if (!assets) return;
+			attachComposerImages(key, assets);
 		} catch (cause) {
-			const notice = userFacingError(cause, "Couldn't open your photo library.");
-			if (!currentScope()) return;
+			const notice = userFacingError(cause, source === "camera" ? "Couldn't open the camera." : "Couldn't open your photo library.");
 			updateComposerAttachments(key, (current) => ({ items: current.items, notice }));
 		}
 	};
@@ -1217,7 +1218,7 @@ function Composer({
 			});
 		}}
 	/> : null;
-	const attachMenu = <ChatAttachmentMenu disabled={locked || attachOff} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
+	const attachMenu = <ChatAttachmentMenu disabled={locked || attachOff} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onTakePhoto={() => void addImage("camera")} onChoosePhoto={() => void addImage("library")} onChooseFile={() => void addFile()} />;
 	// A denied mic still dictates from here: its tap opens Settings, where the
 	// microphone can be turned back on.
 	const canDictate = voice.state !== "unavailable";

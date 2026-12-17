@@ -13,6 +13,7 @@ import { DictationField } from "../voice/DictationField";
 import { MicKey } from "../voice/MicKey";
 import { useVoiceInput } from "../voice/useVoiceInput";
 import { ChatAttachmentMenu, ComposerMenuAnchor } from "./ChatAttachmentMenu";
+import { takeAttachmentPhoto } from "./takePhoto";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerGlass } from "./composer-glass";
 import { useComposerDockRise } from "./composerDock";
@@ -82,17 +83,18 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 		setError("");
 		if (attachComposerImages(attachmentKey, assets, overflow)) haptics.tap();
 	});
-	const addPhoto = async () => {
+	const addPhoto = async (source: "library" | "camera") => {
 		// Captured now: the pick can outlive this composer (see ChatComposer).
 		const key = attachmentKey;
 		const currentScope = attachmentScope(key);
 		setError("");
 		dismissAttachmentNotice();
 		try {
-			const { picked, previewed } = await pickWithPreviews({ mediaTypes: ["images"], base64: true, quality: 0.82, allowsMultipleSelection: true, selectionLimit: 4 }, (assets) => {
-				if (currentScope()) attachComposerImages(key, assets);
-			});
-			if (!picked.canceled && !previewed && currentScope()) attachComposerImages(key, picked.assets);
+			const assets = source === "camera"
+				? await takeAttachmentPhoto({ base64: true })
+				: await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], base64: true, quality: 0.82, allowsMultipleSelection: true, selectionLimit: 4 }).then((result) => result.canceled ? null : result.assets);
+			if (!assets) return;
+			attachComposerImages(key, assets);
 		} catch (cause) {
 			const notice = cause instanceof Error ? cause.message : "Could not attach this photo.";
 			if (!currentScope()) return;
@@ -169,7 +171,7 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 			{/* What goes with the reply, inside the pill over the field, as in ChatComposer. */}
 			<ComposerAttachmentTray items={trayItems} onRemove={(id) => removeComposerAttachment(attachmentKey, id)} />
 			<View style={styles.composerRow}>
-				<ChatAttachmentMenu disabled={stopped || submitting || !attachmentsEnabled} canAttachFile onChoosePhoto={() => void addPhoto()} onChooseFile={() => void addFile()} />
+				<ChatAttachmentMenu disabled={stopped || submitting || !attachmentsEnabled} canAttachFile onTakePhoto={() => void addPhoto("camera")} onChoosePhoto={() => void addPhoto("library")} onChooseFile={() => void addFile()} />
 				{/* While the mic is open the dictation takes the field's place, as in ChatComposer. */}
 				{listening ? <DictationField state={voice.state} partial={voice.partial} subscribeLevel={voice.subscribeLevel} style={dictation} /> : null}
 				{/* Return on a hardware keyboard sends; Cmd/Ctrl have no steer to pick here.

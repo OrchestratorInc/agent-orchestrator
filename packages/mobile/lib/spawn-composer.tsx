@@ -38,6 +38,7 @@ export type SpawnComposerProps = {
 	attachments?: ReactNode;
 	/** Who runs the task and how freely: the controls row's content. */
 	settings: ReactNode;
+	onTakePhoto: () => void;
 	onChoosePhoto: () => void;
 	onChooseFile: () => void;
 	/** Takes images pasted into the field; null while they can't be attached. */
@@ -74,7 +75,7 @@ export const SpawnSuggestionHost = createContext<((overlay: SpawnSuggestionOverl
  */
 const NO_PICKERS: readonly EffortSliderSwitch[] = [];
 
-export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments, settings, onChoosePhoto, onChooseFile, onPasteImages, attachDisabled, voice, onLoadSkills, onSpawn, busy, disabled, pickers = NO_PICKERS }: SpawnComposerProps) {
+export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments, settings, onTakePhoto, onChoosePhoto, onChooseFile, onPasteImages, attachDisabled, voice, onLoadSkills, onSpawn, busy, disabled, pickers = NO_PICKERS }: SpawnComposerProps) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const sendFeedback = usePressFeedback("button", { tone: "onAccent" });
@@ -229,7 +230,7 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 					<View style={styles.settingsSlot}>{settings}</View>
 				</View>
 				<View style={[styles.corner, styles.cornerLeading]}>
-					<ChatAttachmentMenu disabled={busy || Boolean(attachDisabled)} canAttachFile onChoosePhoto={onChoosePhoto} onChooseFile={onChooseFile} />
+					<ChatAttachmentMenu disabled={busy || Boolean(attachDisabled)} canAttachFile onTakePhoto={onTakePhoto} onChoosePhoto={onChoosePhoto} onChooseFile={onChooseFile} />
 				</View>
 			</>}
 			<View style={[styles.corner, styles.cornerTrailing]}>{roundButton}</View>
