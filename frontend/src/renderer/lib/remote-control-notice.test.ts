@@ -28,7 +28,7 @@ describe("isRemoteControlNoticeOnly", () => {
 
 describe("withoutRemoteControlNotices", () => {
 	const message = (id: string, role: "user" | "assistant", text: string) =>
-		({ kind: "message", id, sequence: Number(id), revision: 1, role, origin: "agent", text, streaming: false }) as ConversationItem;
+		({ kind: "message", id, sequence: Number(id), revision: 1, role, origin: "provider", text, streaming: false, createdAt: "2026-12-17T00:00:00Z" }) as ConversationItem;
 
 	it("drops notice-only replies and keeps everything else", () => {
 		const items = [message("1", "user", notice), message("2", "assistant", "done"), message("3", "assistant", notice)];
