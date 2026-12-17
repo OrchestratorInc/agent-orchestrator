@@ -25,6 +25,8 @@ function loopbackOrigin(raw: string): string {
 const fixtureBaseUrl = loopbackOrigin(params.get("fixtureBaseUrl") ?? "http://127.0.0.1");
 const harness = params.get("harness") === "codex" ? "codex" : "claude-code";
 const delayMs = Number(params.get("delay") ?? 10_000);
+// refuseOn keeps the refusal to one agent, so the agent fallback's handoff runs.
+const refuseOn = params.get("refuseOn") ?? undefined;
 const queryClient = new QueryClient();
 
 interface FixtureMetadata {
@@ -40,7 +42,7 @@ function ConnectedRecoveryFixture({ sessionId }: { sessionId: string }) {
 	const start = useMutation({
 		mutationFn: async () => {
 			const response = await fetch(`${fixtureBaseUrl}/test/usage-limit/${encodeURIComponent(sessionId)}`, {
-				method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ delayMs }),
+				method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ delayMs, refuseOn }),
 			});
 			if (!response.ok) throw new Error(`The controlled provider could not start (${response.status}).`);
 			return response.json();
