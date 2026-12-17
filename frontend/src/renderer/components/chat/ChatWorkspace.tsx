@@ -7052,12 +7052,9 @@ export function Timeline({
 								type="button"
 								size="sm"
 								variant="quiet"
-								disabled={loadingOlder}
+								loading={loadingOlder} loadingLabel="Loading"
 								onClick={onLoadOlder}
 							>
-								{loadingOlder ? (
-									<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-								) : null}
 								Load earlier messages
 							</Button>
 						</div>

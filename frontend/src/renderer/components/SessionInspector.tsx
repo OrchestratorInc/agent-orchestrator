@@ -1589,8 +1589,8 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 		<div className="py-1">
 			<div className="flex items-center justify-between gap-3">
 				<span className="text-xs font-medium text-settings-label">{t("inspector.currentTurn")}</span>
-				<Button disabled={interrupt.isPending || stoppedTurn === turnKey} onClick={() => interrupt.mutate(turnKey)} size="sm" type="button" variant="outline">
-					{stoppedTurn === turnKey ? t("inspector.stopRequested") : interrupt.isPending ? t("inspector.stoppingTurn") : t("inspector.stopTurn")}
+				<Button loading={interrupt.isPending} loadingLabel={t("inspector.stoppingTurn")} disabled={stoppedTurn === turnKey} onClick={() => interrupt.mutate(turnKey)} size="sm" type="button" variant="outline">
+					{stoppedTurn === turnKey ? t("inspector.stopRequested") : t("inspector.stopTurn")}
 				</Button>
 			</div>
 			{interrupt.error ? <p className="mt-1 text-caption text-error" role="alert">{interrupt.error.message}</p> : null}
@@ -1769,20 +1769,17 @@ function PRViewSummaryCard({
 			mergeAction={
 				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
 					<Button
+						loading={requestMerge.isPending} loadingLabel={t("browser.sending")}
 						aria-label={t("pr.merge.requestFor", { number: pr.number })}
 						className="gap-1 px-2"
-						disabled={requestMerge.isPending || Boolean(pendingRequest)}
+						disabled={Boolean(pendingRequest)}
 						onClick={() => requestMerge.mutate({ sessionId, number: pr.number, prUrl: pr.url })}
 						size="sm"
 						type="button"
 						variant="secondary"
 						data-request-merge
 					>
-						{requestMerge.isPending ? (
-							<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
-						) : (
-							<GitMerge className="size-icon-sm" aria-hidden="true" />
-						)}
+						<GitMerge className="size-icon-sm" aria-hidden="true" />
 						{pendingRequest ? t("pr.merge.requested") : t("pr.merge.request")}
 					</Button>
 				) : !cloudOrgId && !guest ? (
@@ -1792,17 +1789,13 @@ function PRViewSummaryCard({
 					<Button
 						aria-label={t("pr.merge.actionFor", { number: pr.number })}
 						className="gap-1 px-2 text-on-foreground [--button-color:var(--color-success)]"
-						disabled={mergePr.isPending}
+						loading={mergePr.isPending} loadingLabel={t("pr.merge.merging")}
 						onClick={() => mergePr.mutate()}
 						size="sm"
 						type="button"
 					>
-						{mergePr.isPending ? (
-							<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
-						) : (
-							<GitMerge className="size-icon-sm" aria-hidden="true" />
-						)}
-						{mergePr.isPending ? t("pr.merge.merging") : t("pr.merge.action")}
+						<GitMerge className="size-icon-sm" aria-hidden="true" />
+						{t("pr.merge.action")}
 					</Button>
 				) : undefined
 			}
@@ -2008,37 +2001,30 @@ function ClassicPRSummaryCard({
 			mergeAction={
 				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
 					<Button
+						loading={requestMerge.isPending} loadingLabel={t("browser.sending")}
 						aria-label={t("pr.merge.requestFor", { number: pr.number })}
 						className="gap-1 px-2"
-						disabled={requestMerge.isPending || Boolean(pendingRequest)}
+						disabled={Boolean(pendingRequest)}
 						onClick={() => requestMerge.mutate({ sessionId, number: pr.number, prUrl: pr.url })}
 						size="sm"
 						type="button"
 						variant="secondary"
 						data-request-merge
 					>
-						{requestMerge.isPending ? (
-							<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
-						) : (
-							<GitMerge className="size-icon-sm" aria-hidden="true" />
-						)}
+						<GitMerge className="size-icon-sm" aria-hidden="true" />
 						{pendingRequest ? t("pr.merge.requested") : t("pr.merge.request")}
 					</Button>
 				) : canMerge ? (
 					<Button
 						aria-label={t("pr.merge.actionFor", { number: pr.number })}
 						className="gap-1 bg-success px-2 text-on-foreground hover:bg-success/80 active:bg-success/70"
-						disabled={mergePr.isPending}
+						loading={mergePr.isPending} loadingLabel={t("pr.merge.merging")}
 						onClick={() => mergePr.mutate()}
 						size="sm"
 						type="button"
 					>
-						{mergePr.isPending ? (
-							<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
-						) : (
-							<GitMerge className="size-icon-sm" aria-hidden="true" />
-						)}
-						{mergePr.isPending ? t("pr.merge.merging") : t("pr.merge.action")}
+						<GitMerge className="size-icon-sm" aria-hidden="true" />
+						{t("pr.merge.action")}
 					</Button>
 				) : undefined
 			}
@@ -3498,13 +3484,14 @@ function ReviewPanel({
 										(entry) => entry.harness === selectedHarness && entry.status !== "ready",
 									) ? (
 										<Button
-											disabled={isInstallingCloudHarness || reviewRunning}
+											loading={isInstallingCloudHarness} loadingLabel={t("settings.harness.installing")}
+											disabled={reviewRunning}
 											onClick={onCloudInstallHarness}
 											size="sm"
 											type="button"
 											variant="secondary"
 										>
-											{isInstallingCloudHarness ? t("settings.harness.installing") : t("settings.harness.install")}
+											{t("settings.harness.install")}
 										</Button>
 									) : null}
 								</div>
@@ -3567,18 +3554,20 @@ function ReviewPanel({
 						<div className="mt-2 flex min-w-0 items-center gap-1.5">
 							{reviewRunning ? (
 								<Button
+									loading={isCancelling} loadingLabel={t("inspector.review.cancelling")}
 									className="min-w-0 flex-1 [&_svg]:size-icon-sm"
-									disabled={isCancelling || isKilling || isSwitchingReviewer}
+									disabled={isKilling || isSwitchingReviewer}
 									onClick={onCancel}
 									size="sm"
 									type="button"
 									variant="secondary"
 								>
 									<CircleStop aria-hidden="true" />
-									{isCancelling ? t("inspector.review.cancelling") : t("inspector.review.cancel")}
+									{t("inspector.review.cancel")}
 								</Button>
 							) : (
 								<Button
+									loading={isTriggering} loadingLabel={t("inspector.review.starting")}
 									className="min-w-0 flex-1"
 									disabled={runDisabled}
 									onClick={onTrigger}
@@ -3586,9 +3575,7 @@ function ReviewPanel({
 									type="button"
 									variant="primary"
 								>
-									{isTriggering
-										? t("inspector.review.starting")
-										: reviewFailure
+									{reviewFailure
 											? t("inspector.review.retryReview")
 											: t("inspector.review.reviewNow")}
 								</Button>

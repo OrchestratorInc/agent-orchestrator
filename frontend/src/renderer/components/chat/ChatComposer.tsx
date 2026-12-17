@@ -61,7 +61,7 @@ import {
 	type ReactNode,
 	type Ref,
 } from "react";
-import { ArrowUp, AtSign, CornerUpRight, Loader2, Mic, Paperclip, Play, Plus, Square } from "@/components/app-icons";
+import { ArrowUp, AtSign, CornerUpRight, Mic, Paperclip, Play, Plus, Square } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { isMacPlatform } from "../../lib/platform";
 import { SendsDirectly } from "./chatBubble";
@@ -1415,6 +1415,7 @@ export const ChatComposer = memo(function ChatComposer({
 			!durableDelivery &&
 			!fileAttachments.preparing;
 	const sendActionEnabled = canSend || canRecoverDelivery;
+	const sendActionLoading = !sendActionEnabled && !starting && (submitting || steerPending || savingQueuedEditPending || sendPending);
 	// A plain send while a turn runs is queued, so the button says so instead of
 	// looking identical to an immediate send.
 	const queuesDraft = Boolean(willQueue && !savingQueuedEdit && !queuedEditRecovery);
@@ -3847,19 +3848,16 @@ export const ChatComposer = memo(function ChatComposer({
 										variant="primary"
 										size="icon-sm"
 										shape="pill"
-										disabled={canStopTurn ? Boolean(stopping) : canContinueTurn ? continuing : !sendActionEnabled}
+										loading={canStopTurn ? stopping : canContinueTurn ? continuing : sendActionLoading}
+										disabled={!canStopTurn && !canContinueTurn && !sendActionEnabled}
 										onClick={canStopTurn ? onInterrupt : canContinueTurn ? continueTurn : undefined}
 										aria-label={canStopTurn ? (stopping ? "Stopping turn" : "Stop turn") : canContinueTurn ? "Continue turn" : sendActionLabel}
 										data-telemetry-id={canStopTurn ? "composer.stop" : "composer.send"}
 									>
-										{canStopTurn && stopping ? (
-											<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-										) : canStopTurn ? (
+										{canStopTurn ? (
 											<Square aria-hidden="true" className="size-icon-glyph fill-current" />
-										) : canContinueTurn && !continuing ? (
+										) : canContinueTurn ? (
 											<Play aria-hidden="true" className="size-icon-xs translate-x-px fill-current" />
-										) : continuing || (!starting && (submitting || steerPending || savingQueuedEditPending || sendPending)) ? (
-											<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 										) : showsSteer ? (
 											<CornerUpRight aria-hidden="true" className="size-icon-sm" />
 										) : (

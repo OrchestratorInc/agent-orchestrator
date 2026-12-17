@@ -71,15 +71,15 @@ export function CloudPRGitStepButton({ git }: { git: BranchGitStep }) {
 	return (
 		<div className="flex min-w-0 flex-col items-stretch gap-1" data-testid="pr-git-step">
 			<Button
-				aria-busy={git.pending ? "true" : undefined}
+				loading={Boolean(git.pending)}
+				loadingLabel={git.pending}
 				className="min-w-0 gap-1 px-2 text-xs"
-				disabled={Boolean(git.pending)}
 				onClick={() => primary && git.run(primary.kind)}
 				size="sm"
 				type="button"
 				variant="secondary"
 			>
-				<Icon aria-hidden="true" className={cn("size-icon-sm", git.pending && "animate-spin")} />
+				<Icon aria-hidden="true" className="size-icon-sm" />
 				<span className="truncate">{label}</span>
 			</Button>
 			{git.error ? <p className="m-0 text-xs leading-normal text-error" role="status">{git.error}</p> : null}
@@ -378,7 +378,9 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 		<div className="flex min-w-0 flex-col items-stretch gap-1" data-testid="pr-action-button">
 			<div className="flex w-full items-stretch">
 				<Button
-					aria-label={primary.aria}
+					loading={primary.spinning || (!gitPrimary && busy && (merging || dequeue.isPending || change.variables === "ready" || change.variables === "reopen"))}
+					loadingLabel={primary.spinning || merging ? primary.label : t("settings.harness.working")}
+					aria-label={primary.spinning ? undefined : primary.aria}
 					className={cn(
 						"gap-1 rounded-r-none px-2 text-xs",
 						"min-w-0 flex-1",
@@ -397,8 +399,8 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 					type="button"
 					variant={primary.tone === "go" ? "primary" : "secondary"}
 				>
-					<span className="inline-flex min-w-0 items-center gap-1 group-disabled/button:opacity-50">
-						{primary.spinning || (!gitPrimary && busy && (merging || dequeue.isPending || change.variables === "ready" || change.variables === "reopen")) ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /> : <primary.icon aria-hidden="true" className="size-icon-sm" />}
+					<span className="inline-flex min-w-0 items-center gap-1 group-[:disabled:not([aria-busy=true])]/button:opacity-50">
+						<primary.icon aria-hidden="true" className="size-icon-sm" />
 						<span className="truncate">{primary.label}</span>
 					</span>
 				</Button>

@@ -3725,14 +3725,14 @@ describe("unavailable states", () => {
 	it("does not show a loading spinner when no queued edit is saving", () => {
 		renderComposer();
 		expect(
-			screen.getByRole("button", { name: "Send message" }).querySelector(".animate-spin"),
+			screen.getByRole("button", { name: "Send message" }).querySelector(".session-spinner"),
 		).not.toBeInTheDocument();
 	});
 
 	it("shows a loading spinner only while the queued edit being edited is saving", () => {
 		renderComposer({ editingQueuedTurnId: "turn-1", savingQueuedEditPending: true });
 		expect(
-			screen.getByRole("button", { name: "Send message" }).querySelector(".animate-spin"),
+			screen.getByRole("button", { name: "Send message" }).querySelector(".session-spinner"),
 		).toBeInTheDocument();
 	});
 
