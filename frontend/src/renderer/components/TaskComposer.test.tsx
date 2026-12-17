@@ -5147,6 +5147,23 @@ describe("Chat launch permission capability boundary", () => {
 		await act(async () => { await task.launch("explicit policy"); });
 		expect(h.post).toHaveBeenLastCalledWith(path, expect.objectContaining({ body: expect.objectContaining({ approvalMode: "bypass-permissions" }) }));
 	});
+	it.each([
+		{ permissions: undefined, shown: "bypass-permissions" },
+		{ permissions: "accept-edits", shown: "accept-edits" },
+	])("shows $shown for a project set to $permissions when the app-wide default is bypass", async ({ permissions, shown }) => {
+		h.post.mockResolvedValue({ data: {} });
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["claude-code"], harnessDefaults: { "claude-code": { permissions: "bypass-permissions" } } } };
+			if (path.includes("/models")) return { data: { models: [], allowCustom: true, selectionMode: "text" } };
+			return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "claude-code", agentConfig: { permissions } } } } } };
+		});
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() { task = useTaskLaunch({ projectId: "proj-1" }); return null; }
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		await waitFor(() => expect(task.turnSettings.approvalMode).toBe(shown));
+		expect(task.launchSnapshot().approvalMode).toBeUndefined();
+	});
 	it.each(["proj-1", "__standalone__"])("uses Kimi native permissions and preserves the chosen policy when switching back in %s", async (projectId) => {
 		h.get.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex", "kimi"], agent: "codex" } };

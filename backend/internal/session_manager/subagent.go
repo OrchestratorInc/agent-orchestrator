@@ -526,7 +526,9 @@ func (m *Manager) clampToParent(ctx context.Context, cfg ports.SpawnConfig, harn
 	if err != nil {
 		return "", err
 	}
-	usual := EffectiveSpawnAgentConfig(ports.SpawnConfig{Harness: harness, Kind: cfg.Kind}, project).Permissions
+	usual := EffectiveSpawnAgentConfig(ports.SpawnConfig{Harness: harness, Kind: cfg.Kind, AgentConfig: ports.AgentConfig{
+		Permissions: m.defaultPermissions(ctx, harness, cfg.Kind, project),
+	}}, project).Permissions
 	mode, err := clampPermission(harness, requested, usual, m.childPermissionCeiling(settings.ApprovalMode, harness, project), nil)
 	if err != nil || mode == usual {
 		return requested, err

@@ -226,9 +226,10 @@ type conversation struct {
 	// unofferedModel is the optional model the session was opened on but the
 	// agent does not offer, so applyTurnSettings left the agent's own model in
 	// place. It is the session's model, not a switch, on later sends.
-	unofferedModel string
-	permissionMode ports.PermissionMode
-	permissionFor  PermissionPolicy
+	unofferedModel  string
+	permissionMode  ports.PermissionMode
+	autoModeRefusal string
+	permissionFor   PermissionPolicy
 	// noFileEdits refuses every edit-kind tool call outside writableDir, whatever
 	// the permission mode: an Orchestrator V2 orchestrator writes only its
 	// artifacts.
@@ -1111,6 +1112,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 		}
 	}
 	effectiveApproval := settings.Approval
+	refusal := ""
 	if modeFor != nil {
 		if mode := modeFor(settings.Approval); mode != "" {
 			// Some ACP agents rebuild their permission modes after a model switch.
@@ -1125,9 +1127,20 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 					}
 				}
 			}
-			if _, err := c.conn.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{
-				SessionId: acpsdk.SessionId(sessionID), ModeId: acpsdk.SessionModeId(mode),
-			}); err != nil {
+			setMode := func(mode string) error {
+				_, err := c.conn.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{
+					SessionId: acpsdk.SessionId(sessionID), ModeId: acpsdk.SessionModeId(mode),
+				})
+				return err
+			}
+			err := setMode(mode)
+			// Claude lists Auto even when its settings turn it off, and refuses it only here.
+			if refusal = autoModeRefusal(err); refusal != "" {
+				mode = "default"
+				effectiveApproval = ports.PermissionModeDefault
+				err = setMode(mode)
+			}
+			if err != nil {
 				if isACPMethodNotFound(err) {
 					return errors.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, mode)
 				}
@@ -1145,6 +1158,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	c.mu.Lock()
 	if settings.Approval != "" {
 		c.permissionMode = ports.NormalizePermissionMode(effectiveApproval)
+		c.autoModeRefusal = refusal
 	}
 	if reapply {
 		c.reapplySettings = false

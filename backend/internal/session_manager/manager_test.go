@@ -1954,6 +1954,65 @@ func TestSpawn_InheritsChatOrchestratorPermissions(t *testing.T) {
 	}
 }
 
+type claudePermissionDefaults domain.PermissionMode
+
+func (claudePermissionDefaults) DefaultSessionMode(context.Context) domain.SessionMode {
+	return domain.SessionModeTUI
+}
+
+func (d claudePermissionDefaults) DefaultPermissions(_ context.Context, harness domain.AgentHarness) domain.PermissionMode {
+	if harness != domain.HarnessClaudeCode {
+		return ""
+	}
+	return domain.PermissionMode(d)
+}
+
+func TestSpawn_AppWidePermissionFillsInWhatNothingCloserSets(t *testing.T) {
+	const (
+		ask    = domain.PermissionModeDefault
+		edits  = domain.PermissionModeAcceptEdits
+		auto   = domain.PermissionModeAuto
+		bypass = domain.PermissionModeBypassPermissions
+	)
+	for _, tc := range []struct {
+		name                   string
+		app, project, spawn    domain.PermissionMode
+		parentKind             domain.SessionKind
+		parentPermission, want domain.PermissionMode
+	}{
+		{name: "app default", app: bypass, want: bypass},
+		{name: "project wins", app: bypass, project: edits, want: edits},
+		{name: "spawn wins", app: bypass, spawn: ask, want: ask},
+		{name: "orchestrator's own mode wins", app: bypass, parentKind: domain.KindOrchestrator, parentPermission: edits, want: edits},
+		{name: "never looser than a worker parent", app: bypass, parentKind: domain.KindWorker, parentPermission: auto, want: auto},
+		{name: "stricter than a worker parent", app: edits, parentKind: domain.KindWorker, parentPermission: bypass, want: edits},
+		{name: "is not a ceiling", app: edits, spawn: bypass, parentKind: domain.KindWorker, parentPermission: bypass, want: bypass},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			m.defaults = claudePermissionDefaults(tc.app)
+			project := st.projects["mer"]
+			project.Config.Worker.AgentConfig.Permissions = tc.project
+			st.projects["mer"] = project
+			cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, AgentConfig: ports.AgentConfig{Permissions: tc.spawn}}
+			if tc.parentKind != "" {
+				cfg.ParentSessionID = "mer-0"
+				st.sessions["mer-0"] = domain.SessionRecord{
+					ID: "mer-0", ProjectID: "mer", Kind: tc.parentKind, Harness: domain.HarnessClaudeCode,
+					Metadata: domain.SessionMetadata{Permissions: tc.parentPermission},
+				}
+			}
+			rec, _, _, err := m.Spawn(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := rt.lastCfg.Env[EnvPermissionMode]; got != string(tc.want) || rec.Metadata.Permissions != tc.want {
+				t.Fatalf("launched in %q, saved %q; want %q", got, rec.Metadata.Permissions, tc.want)
+			}
+		})
+	}
+}
+
 func TestSpawn_IgnoresNonOrchestratorParent(t *testing.T) {
 	m, st, rt, _ := newManager()
 	st.sessions["mer-0"] = domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Kind: domain.KindWorker}
