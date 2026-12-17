@@ -860,3 +860,17 @@ func TestRoutineFileLinkTrustsWhereTheFileIsNotItsLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestRoutineFilesLinkToTheWorkersOrchestratorNotAReplacement(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.addWorkerRoutine("rt_brief", "Morning brief")
+	workers := &fakeRoutineWorkers{f: r.flow}
+	r.h.SetRoutineWorkers(workers)
+	r.at(r.h, 14, 9, 0)
+	if got := r.o.routineFileHolder(r.ctx, workers.started[0], "orch-replacement"); got != r.orchestratorID() {
+		t.Fatalf("holder = %q, want the worker's own orchestrator %q", got, r.orchestratorID())
+	}
+	if got := r.o.routineFileHolder(r.ctx, "gone", "orch-replacement"); got != "orch-replacement" {
+		t.Fatalf("holder of an unknown worker = %q, want the delivery target", got)
+	}
+}

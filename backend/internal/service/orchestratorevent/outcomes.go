@@ -346,7 +346,8 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 		case domain.ReportStuck:
 			wake.Facts = append(wake.Facts, plainReportName(r)+" is stuck"+factSuffix(note))
 		case domain.ReportDone:
-			if result := routineResultText(r, target, o.artifactDir(ctx, target)); r.SessionHidden && result != "" {
+			holder := o.routineFileHolder(ctx, r.SessionID, target)
+			if result := routineResultText(r, holder, o.artifactDir(ctx, holder)); r.SessionHidden && result != "" {
 				wake.RoutineResults = append(wake.RoutineResults, result)
 			}
 		}
@@ -1144,6 +1145,15 @@ func (o *Outcomes) digestOn(ctx context.Context, projectID domain.ProjectID) (bo
 		return false, err
 	}
 	return project.Config.Digest.Enabled, nil
+}
+
+// routineFileHolder is the orchestrator holding a routine worker's handed-over files: its parent, which a
+// replacement orchestrator that the report was delivered to is not; target when the parent is not known.
+func (o *Outcomes) routineFileHolder(ctx context.Context, worker, target domain.SessionID) domain.SessionID {
+	if session, ok, err := o.d.Store.GetSession(ctx, worker); err == nil && ok && session.ParentSessionID != "" {
+		return session.ParentSessionID
+	}
+	return target
 }
 
 // artifactDir is a session's artifact directory, or "" when it is not known.
