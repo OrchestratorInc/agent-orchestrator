@@ -32686,11 +32686,6 @@ components:
       - selection
       - sourceRole
       type: object
-    DomainTellConfig:
-      properties:
-        maxPerHour:
-          type: integer
-      type: object
     EditConversationMessageRequest:
       properties:
         clientMessageId:
@@ -35458,8 +35453,6 @@ components:
           items:
             type: string
           type: array
-        tell:
-          $ref: '#/components/schemas/DomainTellConfig'
         terminateOnPrMerge:
           type:
           - "null"
@@ -41626,7 +41619,6 @@ components:
         downgradedBy:
           enum:
           - none
-          - ping_cap
           - quiet_window
           - paused
           type: string
