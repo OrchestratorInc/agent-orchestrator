@@ -326,8 +326,26 @@ it("edits a Freestyle project's setup snapshot where the control plane offers it
 				refresh: ["pnpm install --prefer-offline"],
 				services: [{ name: "db", command: "docker compose up db" }],
 				commands: [{ name: "test", command: "pnpm test" }],
-				refreshIntervalMinutes: 30,
 			},
 		},
 	});
+});
+
+it("keeps a stored rebuild interval that is not one of the offered ones until it is changed", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	mocks.features = ["setup-snapshots"];
+	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle", setupSnapshot: { refreshIntervalMinutes: 45 } }) });
+	renderScripts();
+	fireEvent.change(await screen.findByLabelText("Step 1"), { target: { value: "pnpm install" } });
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	expect(mocks.patch.mock.calls[0][2].config.setupSnapshot).not.toHaveProperty("refreshIntervalMinutes");
+	await userEvent.click(screen.getByRole("tab", { name: "Snapshot" }));
+	const rebuild = screen.getByRole("button", { name: "Rebuild" });
+	expect(rebuild).toHaveTextContent("Every 45 minutes");
+	await userEvent.click(rebuild);
+	await userEvent.click(await screen.findByRole("menuitem", { name: "Every 2 hours" }));
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(2));
+	expect(mocks.patch.mock.calls[1][2].config.setupSnapshot.refreshIntervalMinutes).toBe(120);
 });

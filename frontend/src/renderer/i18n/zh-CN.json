@@ -2550,6 +2550,7 @@
 	"settings.project.snapshotInterval120": "每 2 小时",
 	"settings.project.snapshotInterval360": "每 6 小时",
 	"settings.project.snapshotInterval1440": "每天一次",
+	"settings.project.snapshotIntervalMinutes": "每 {{count}} 分钟",
 	"settings.project.snapshotRefresh": "Refresh",
 	"settings.project.snapshotRefreshHint": "在从快照启动的会话中，检出切换到最新默认分支后代替 Setup 运行。请保持快速，例如 pnpm install --prefer-offline。如果某一步失败，会话会运行完整的 Setup。",
 	"settings.project.snapshotServices": "服务",

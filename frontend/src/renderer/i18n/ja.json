@@ -2568,6 +2568,7 @@
 	"settings.project.snapshotInterval120": "2 時間ごと",
 	"settings.project.snapshotInterval360": "6 時間ごと",
 	"settings.project.snapshotInterval1440": "1 日 1 回",
+	"settings.project.snapshotIntervalMinutes": "{{count}} 分ごと",
 	"settings.project.snapshotRefresh": "Refresh",
 	"settings.project.snapshotRefreshHint": "スナップショットから開始したセッションで、チェックアウトが最新のデフォルトブランチに移ったあと、Setup の代わりに実行されます。pnpm install --prefer-offline のように短く保ってください。ステップが失敗すると、セッションは Setup をすべて実行します。",
 	"settings.project.snapshotServices": "サービス",

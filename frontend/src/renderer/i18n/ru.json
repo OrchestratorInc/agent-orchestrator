@@ -3040,6 +3040,7 @@
 	"settings.project.snapshotInterval120": "Каждые 2 часа",
 	"settings.project.snapshotInterval360": "Каждые 6 часов",
 	"settings.project.snapshotInterval1440": "Раз в день",
+	"settings.project.snapshotIntervalMinutes": "Каждые {{count}} мин.",
 	"settings.project.snapshotRefresh": "Refresh",
 	"settings.project.snapshotRefreshHint": "Выполняется вместо Setup в сессии, запущенной из снимка, после того как её checkout перешёл на последнюю ветку по умолчанию. Делайте его быстрым, например pnpm install --prefer-offline. Если шаг завершится ошибкой, сессия выполнит полный Setup.",
 	"settings.project.snapshotServices": "Сервисы",

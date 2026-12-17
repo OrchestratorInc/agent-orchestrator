@@ -3041,6 +3041,7 @@
 	"settings.project.snapshotInterval120": "2 saatte bir",
 	"settings.project.snapshotInterval360": "6 saatte bir",
 	"settings.project.snapshotInterval1440": "Günde bir",
+	"settings.project.snapshotIntervalMinutes": "{{count}} dakikada bir",
 	"settings.project.snapshotRefresh": "Refresh",
 	"settings.project.snapshotRefreshHint": "Anlık görüntüden başlayan bir oturumda, checkout en son varsayılan dala geçtikten sonra Setup yerine çalışır. Kısa tutun, örneğin pnpm install --prefer-offline. Bir adım başarısız olursa oturum Setup'ın tamamını çalıştırır.",
 	"settings.project.snapshotServices": "Servisler",

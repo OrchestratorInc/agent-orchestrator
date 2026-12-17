@@ -112,7 +112,7 @@ export function CloudProjectScriptsSettings({ projectId, cloudOrgId, onSaveState
 		const response = await client.updateProjectSettings(project.orgId, project.id, {
 			config: {
 				postCreate: serializeScriptSteps(steps.postCreate), preRemove: serializeScriptSteps(steps.preRemove ?? []),
-				...(steps.setupSnapshot && { setupSnapshot: serializeSetupSnapshot(steps.setupSnapshot) }),
+				...(steps.setupSnapshot && { setupSnapshot: serializeSetupSnapshot(steps.setupSnapshot, project.config?.setupSnapshot) }),
 			},
 		});
 		queryClient.setQueryData(queryKey, response.project);
@@ -142,28 +142,38 @@ type SetupSnapshotDraft = { enabled: boolean; refresh: ScriptStepDraft[]; servic
 
 /** How often a used setup snapshot may be rebuilt; "" is the control plane's default (an hour). */
 const SNAPSHOT_REFRESH_INTERVALS = ["", "15", "30", "120", "360", "1440"] as const;
+/** A stored rebuild interval as the form edits it; "" is unset (the default). */
+const storedInterval = (stored: CloudSetupSnapshot) => stored?.refreshIntervalMinutes === undefined ? "" : String(stored.refreshIntervalMinutes);
+
+/** The rebuild intervals offered, with a stored one that is not among them kept as an option. */
+function snapshotIntervalOptions(current: string): string[] {
+	return (SNAPSHOT_REFRESH_INTERVALS as readonly string[]).includes(current) ? [...SNAPSHOT_REFRESH_INTERVALS] : [...SNAPSHOT_REFRESH_INTERVALS, current];
+}
 const NAMED_COMMAND_NAME = /^[a-z][a-z0-9-]*$/;
 
 function setupSnapshotDraft(stored: CloudSetupSnapshot, repositoryUrl: string): SetupSnapshotDraft {
-	const interval = stored?.refreshIntervalMinutes === undefined ? "" : String(stored.refreshIntervalMinutes);
+	const interval = storedInterval(stored);
 	return {
 		enabled: stored?.enabled !== false,
 		refresh: parseScriptSteps(stored?.refresh, repositoryUrl) ?? [],
 		services: (stored?.services ?? []).map(({ name, command }) => ({ name, command })),
 		commands: (stored?.commands ?? []).map(({ name, command }) => ({ name, command })),
-		refreshIntervalMinutes: (SNAPSHOT_REFRESH_INTERVALS as readonly string[]).includes(interval) ? interval : "",
+		refreshIntervalMinutes: interval,
 	};
 }
 
-function serializeSetupSnapshot(draft: SetupSnapshotDraft): NonNullable<CloudSetupSnapshot> {
+function serializeSetupSnapshot(draft: SetupSnapshotDraft, stored: CloudSetupSnapshot): NonNullable<CloudSetupSnapshot> {
 	const named = (rows: NamedCommandDraft[]) => rows.filter((row) => row.name.trim() && row.command.trim()).map((row) => ({ name: row.name.trim(), command: row.command }));
 	return {
 		enabled: draft.enabled,
 		refresh: serializeScriptSteps(draft.refresh),
 		services: named(draft.services),
 		commands: named(draft.commands),
-		// The settings merge this object key by key, so the default is sent as its value.
-		refreshIntervalMinutes: draft.refreshIntervalMinutes === "" ? 60 : Number(draft.refreshIntervalMinutes),
+		// The settings merge this object key by key: an unchanged interval is left
+		// as stored, and the default is sent as its value.
+		...(draft.refreshIntervalMinutes !== storedInterval(stored) && {
+			refreshIntervalMinutes: draft.refreshIntervalMinutes === "" ? 60 : Number(draft.refreshIntervalMinutes),
+		}),
 	};
 }
 
@@ -485,7 +495,11 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 							aria-label={t("settings.project.snapshotInterval")}
 							disabled={locked || !snapshot.enabled}
 							value={snapshot.refreshIntervalMinutes}
-							options={SNAPSHOT_REFRESH_INTERVALS.map((value) => ({ value, label: t(`settings.project.snapshotInterval${value === "" ? "Default" : value}`) }))}
+							options={snapshotIntervalOptions(snapshot.refreshIntervalMinutes).map((value) => ({
+									value, label: (SNAPSHOT_REFRESH_INTERVALS as readonly string[]).includes(value)
+										? t(`settings.project.snapshotInterval${value === "" ? "Default" : value as Exclude<typeof SNAPSHOT_REFRESH_INTERVALS[number], "">}`)
+										: t("settings.project.snapshotIntervalMinutes", { count: Number(value) }),
+								}))}
 							triggerClassName="w-fit"
 							onChange={(refreshIntervalMinutes) => updateSnapshot({ refreshIntervalMinutes })}
 						/>

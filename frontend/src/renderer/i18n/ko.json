@@ -2568,6 +2568,7 @@
 	"settings.project.snapshotInterval120": "2시간마다",
 	"settings.project.snapshotInterval360": "6시간마다",
 	"settings.project.snapshotInterval1440": "하루 한 번",
+	"settings.project.snapshotIntervalMinutes": "{{count}}분마다",
 	"settings.project.snapshotRefresh": "Refresh",
 	"settings.project.snapshotRefreshHint": "스냅샷에서 시작한 세션에서 체크아웃이 최신 기본 브랜치로 이동한 뒤 Setup 대신 실행됩니다. pnpm install --prefer-offline처럼 빠르게 유지하세요. 단계가 실패하면 세션은 전체 Setup을 실행합니다.",
 	"settings.project.snapshotServices": "서비스",

@@ -2568,6 +2568,7 @@
 	"settings.project.snapshotInterval120": "Alle 2 Stunden",
 	"settings.project.snapshotInterval360": "Alle 6 Stunden",
 	"settings.project.snapshotInterval1440": "Einmal am Tag",
+	"settings.project.snapshotIntervalMinutes": "Alle {{count}} Minuten",
 	"settings.project.snapshotRefresh": "Aktualisieren",
 	"settings.project.snapshotRefreshHint": "Läuft statt Setup in einer Sitzung, die aus dem Snapshot startet, nachdem ihr Checkout auf den neuesten Standard-Branch gewechselt ist. Halte es kurz, zum Beispiel pnpm install --prefer-offline. Schlägt ein Schritt fehl, führt die Sitzung das vollständige Setup aus.",
 	"settings.project.snapshotServices": "Dienste",
