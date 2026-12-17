@@ -76,7 +76,6 @@ type Outcomes struct {
 	// open holds, per orchestrator, its delivered wakes that have no outcome yet, oldest first.
 	open     map[domain.SessionID][]*openWake
 	held     []heldTell
-	tells    map[domain.ProjectID][]time.Time
 	lastUser map[domain.ProjectID]time.Time
 	away     bool
 	// repos holds, per orchestrator, the repo names it was last told; absent means not told since the daemon started.
@@ -106,8 +105,6 @@ type heldTell struct {
 	since   time.Time
 	// digestID is the digest line that stands in for the tell if the daemon restarts before it is released.
 	digestID string
-	// mustAct is a fallback tell for something that needs the user; it skips the ping cap.
-	mustAct bool
 }
 
 // NewOutcomes constructs Outcomes.
@@ -121,7 +118,7 @@ func NewOutcomes(d OutcomeDeps) *Outcomes {
 	if d.NewKey == nil {
 		d.NewKey = func() string { return "wk_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16] }
 	}
-	return &Outcomes{d: d, open: map[domain.SessionID][]*openWake{}, tells: map[domain.ProjectID][]time.Time{}, lastUser: map[domain.ProjectID]time.Time{}, repos: map[domain.SessionID][]string{}}
+	return &Outcomes{d: d, open: map[domain.SessionID][]*openWake{}, lastUser: map[domain.ProjectID]time.Time{}, repos: map[domain.SessionID][]string{}}
 }
 
 func (o *Outcomes) v2(ctx context.Context) bool {
@@ -444,7 +441,7 @@ func (o *Outcomes) Done(ctx context.Context, sessionID domain.SessionID, in doma
 		res.Actions = []string{in.Message}
 		res.DigestItemID, err = o.queue(ctx, wake.ProjectID, wake.Key, "On my own: "+in.Message)
 	case domain.WakeOutcomeTell:
-		err = o.tell(ctx, *wake, in.Message, false, &res)
+		err = o.tell(ctx, *wake, in.Message, &res)
 	}
 	undelivered := err == nil && res.Outcome != domain.WakeOutcomeSilent && res.NotificationID == "" && res.DigestItemID == "" && !res.Held
 	if err != nil {
@@ -494,7 +491,7 @@ func (o *Outcomes) take(sessionID domain.SessionID, key string) *openWake {
 }
 
 // tell messages the user, unless a guardrail turns it into a digest line or holds it.
-func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, mustAct bool, res *wakeResult) error {
+func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, res *wakeResult) error {
 	project, _, err := o.d.Store.GetProject(ctx, string(wake.ProjectID))
 	if err != nil {
 		return err
@@ -503,8 +500,6 @@ func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, must
 	switch {
 	case project.Config.Paused:
 		res.Outcome, res.DowngradedBy = domain.WakeOutcomeDigest, domain.WakeDowngradePaused
-	case !mustAct && o.tellsSince(wake.ProjectID, now.Add(-time.Hour)) >= project.Config.Tell.MaxPerHourOrDefault():
-		res.Outcome, res.DowngradedBy = domain.WakeOutcomeDigest, domain.WakeDowngradePingCap
 	case o.userActive(ctx, wake, now):
 		res.DowngradedBy, res.Held = domain.WakeDowngradeQuietWindow, true
 		// Its stand-in row is written even with the digest off, so a restart cannot lose it, nor the routine
@@ -514,7 +509,7 @@ func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, must
 			return err
 		}
 		o.mu.Lock()
-		o.held = append(o.held, heldTell{wake: wake, message: message, since: now, digestID: digestID, mustAct: mustAct})
+		o.held = append(o.held, heldTell{wake: wake, message: message, since: now, digestID: digestID})
 		o.mu.Unlock()
 		return nil
 	}
@@ -524,19 +519,6 @@ func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, must
 	}
 	res.NotificationID, err = o.sendTell(ctx, wake, message)
 	return err
-}
-
-func (o *Outcomes) tellsSince(projectID domain.ProjectID, since time.Time) int {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	kept := o.tells[projectID][:0]
-	for _, at := range o.tells[projectID] {
-		if at.After(since) {
-			kept = append(kept, at)
-		}
-	}
-	o.tells[projectID] = kept
-	return len(kept)
 }
 
 // userActive reports a user who sent the orchestrator a chat message inside the quiet window.
@@ -565,9 +547,6 @@ func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) 
 		}
 		id = rec.ID
 	}
-	o.mu.Lock()
-	o.tells[wake.ProjectID] = append(o.tells[wake.ProjectID], o.d.Now().UTC())
-	o.mu.Unlock()
 	if o.d.Record != nil {
 		if err := o.d.Record(ctx, wake.SessionID, domain.OrchestratorMessage{
 			Kind: domain.OrchestratorMessageTell, Text: text, Detail: detail, WakeKey: wake.Key, NotificationID: id,
@@ -708,9 +687,8 @@ func (o *Outcomes) sendOrphanedHeld(ctx context.Context, items []domain.Orchestr
 		if project.Config.Digest.Enabled && !tellOnly(item) {
 			continue
 		}
-		// A pause, or the hourly ping cap as on a normal release, turns it into a digest line when there is a digest.
-		if project.Config.Digest.Enabled && (project.Config.Paused ||
-			o.tellsSince(item.ProjectID, now.Add(-time.Hour)) >= project.Config.Tell.MaxPerHourOrDefault()) {
+		// A pause, as on a normal release, turns it into a digest line when there is a digest.
+		if project.Config.Digest.Enabled && project.Config.Paused {
 			errs = append(errs, o.toDigestLine(ctx, item.ProjectID, item.WakeKey, item.Text, item.ID, now))
 			continue
 		}
@@ -943,9 +921,9 @@ func (o *Outcomes) HealthTick(ctx context.Context, projects []domain.ProjectReco
 		switch {
 		case returned:
 			why = "user returned"
-		case len(items) >= project.Config.Digest.MaxItemsOrDefault():
+		case len(items) >= domain.DigestMaxItems:
 			why = "max items"
-		case now.Sub(items[0].CreatedAt) >= project.Config.Digest.MaxAgeOrDefault():
+		case now.Sub(items[0].CreatedAt) >= domain.DigestMaxAge:
 			why = "max age"
 		default:
 			continue
@@ -989,7 +967,7 @@ func (o *Outcomes) sweepWakes(ctx context.Context, sessions []domain.SessionReco
 			res.Fallback = "tell"
 			res.Message = strings.Join(w.Facts, " ")
 			tell := wakeResult{Outcome: domain.WakeOutcomeTell, DowngradedBy: domain.WakeDowngradeNone}
-			err = o.tell(ctx, w, res.Message, true, &tell)
+			err = o.tell(ctx, w, res.Message, &tell)
 			res.NotificationID, res.DigestItemID, res.DowngradedBy, res.Held = tell.NotificationID, tell.DigestItemID, tell.DowngradedBy, tell.Held
 		} else {
 			err = o.replyFallback(ctx, w, &res)
@@ -1019,7 +997,7 @@ func (o *Outcomes) replyFallback(ctx context.Context, w openWake, res *wakeResul
 	if asksUser(reply) && !domain.TellTooLong(reply) {
 		res.Fallback = "tell"
 		tell := wakeResult{Outcome: domain.WakeOutcomeTell, DowngradedBy: domain.WakeDowngradeNone}
-		err = o.tell(ctx, w, reply, false, &tell)
+		err = o.tell(ctx, w, reply, &tell)
 		res.NotificationID, res.DigestItemID, res.DowngradedBy, res.Held = tell.NotificationID, tell.DigestItemID, tell.DowngradedBy, tell.Held
 		return err
 	}
@@ -1069,16 +1047,15 @@ func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {
 		if h.digestID != "" && !pending[h.digestID] {
 			continue
 		}
-		// The guardrails apply again on release: a pause or a reached ping cap leaves it to its digest line.
+		// A pause applies again on release: it leaves the tell to its digest line.
 		project, _, err := o.d.Store.GetProject(ctx, string(h.wake.ProjectID))
 		if err != nil {
 			keep(h)
 			errs = append(errs, err)
 			continue
 		}
-		if project.Config.Paused ||
-			!h.mustAct && o.tellsSince(h.wake.ProjectID, now.Add(-time.Hour)) >= project.Config.Tell.MaxPerHourOrDefault() {
-			o.d.Logger.Info("orchestrator held tell not sent: paused or ping cap reached", "wakeKey", h.wake.Key, "paused", project.Config.Paused)
+		if project.Config.Paused {
+			o.d.Logger.Info("orchestrator held tell not sent: paused", "wakeKey", h.wake.Key)
 			// With the digest off its stand-in shows nowhere, so it is retired rather than sent later.
 			if !project.Config.Digest.Enabled {
 				if _, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, []string{h.digestID}, "digest-off", now); err != nil {

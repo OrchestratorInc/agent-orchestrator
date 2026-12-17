@@ -11246,10 +11246,7 @@ export interface components {
             turnId: string;
         };
         DomainDigestConfig: {
-            doneMaxAge?: string;
             enabled?: boolean;
-            maxAge?: string;
-            maxItems?: number;
         };
         DomainPRBlockLink: {
             number: number;
@@ -11315,9 +11312,6 @@ export interface components {
             selection: string;
             snapshot?: components["schemas"]["ChatExcerptSnapshot"];
             sourceRole: string;
-        };
-        DomainTellConfig: {
-            maxPerHour?: number;
         };
         EditConversationMessageRequest: {
             clientMessageId?: string;
@@ -12382,7 +12376,6 @@ export interface components {
             sessionPrefix?: string;
             silentWorkers?: string;
             symlinks?: string[];
-            tell?: components["schemas"]["DomainTellConfig"];
             terminateOnPrMerge?: null | boolean;
             trackerIntake?: components["schemas"]["TrackerIntakeConfig"];
             worker?: components["schemas"]["RoleOverride"];
@@ -14814,7 +14807,7 @@ export interface components {
         WakeDoneResponse: {
             digestItemId?: string;
             /** @enum {string} */
-            downgradedBy?: "none" | "ping_cap" | "quiet_window" | "paused";
+            downgradedBy?: "none" | "quiet_window" | "paused";
             /** @description The tell waits until the user stops writing. */
             held?: boolean;
             notificationId?: string;
