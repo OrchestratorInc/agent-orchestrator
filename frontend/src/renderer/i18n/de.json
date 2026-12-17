@@ -7110,6 +7110,7 @@
 	"chat.compaction.running": "Unterhaltung wird komprimiert",
 	"chat.compaction.done": "Unterhaltung komprimiert",
 	"chat.compaction.restarted": "Komprimiert: Der Agent startet neu mit einer Zusammenfassung",
+	"chat.compaction.idle": "Komprimiert mit einer Zusammenfassung, die während Ihrer Abwesenheit geschrieben wurde",
 	"cloud.chat.compactNote": "Startet den Agenten neu mit einer Zusammenfassung der Unterhaltung",
 	"cloud.chat.branchesFailed": "Die Nachrichtenversionen dieses Chats konnten nicht geladen werden. Neuer Versuch…",
 	"chat.compaction.failed": "Unterhaltung konnte nicht komprimiert werden",

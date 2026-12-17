@@ -7110,6 +7110,7 @@
 	"chat.compaction.running": "会話を圧縮中",
 	"chat.compaction.done": "会話を圧縮しました",
 	"chat.compaction.restarted": "圧縮しました: エージェントは要約から再開します",
+	"chat.compaction.idle": "不在中に作成した要約で圧縮しました",
 	"cloud.chat.compactNote": "会話の要約からエージェントを再開します",
 	"cloud.chat.branchesFailed": "このチャットのメッセージのバージョンを読み込めませんでした。再試行しています…",
 	"chat.compaction.failed": "会話を圧縮できませんでした",
