@@ -511,6 +511,8 @@ export function createNotificationsTransport(
 	getVisibleAgentSessionId: () => string | undefined = () => undefined,
 	/** Whether the person's notification preferences let this one alert. */
 	shouldAlert: (notification: NotificationDTO) => boolean = () => true,
+	/** Called once per notification that arrives live, after the OS has been told about it. */
+	onArrived?: (notification: NotificationDTO, watched: boolean) => void,
 ) {
 	return {
 		connect() {
@@ -567,6 +569,7 @@ export function createNotificationsTransport(
 							void captureRendererEvent("ao.notifications.sent", { type, channel: "desktop_os", notification_id: id, held_out: shown.heldOut });
 						}
 					}, () => undefined);
+					onArrived?.(event.notification, event.watched);
 				}
 			};
 
