@@ -8044,7 +8044,7 @@ html[data-native-browser-composition="true"]:not([data-window-translucent="true"
 	width: 0;
 	height: 0;
 	pointer-events: none;
-	box-shadow: 0 0 0 100vmax var(--color-bg-sidebar);
+	box-shadow: 0 0 0 200vmax var(--color-bg-sidebar);
 }
 
 html[data-native-browser-composition="true"]:not([data-window-translucent="true"])[data-browser-hole="true"]:is([data-browser-native-live], [data-browser-popout-open]) .app-shell-root::before {
