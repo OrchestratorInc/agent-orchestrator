@@ -980,6 +980,14 @@ func TestOACFileReadIsBounded(t *testing.T) {
 	if _, _, err := readOACFile(path); ExitCode(err) != 2 || !strings.Contains(err.Error(), "larger than") {
 		t.Fatalf("a file over the limit: exit %d %v", ExitCode(err), err)
 	}
+	f := newOACFake(t)
+	t.Chdir(filepath.Dir(path))
+	if _, _, err := f.exec(t, "export"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "--all") {
+		t.Fatalf("export beside a file over the limit: exit %d %v", ExitCode(err), err)
+	}
+	if len(f.find(http.MethodPost, "/orgs/org_team/oac/export")) != 0 {
+		t.Fatal("export beside a file over the limit exported")
+	}
 }
 
 func TestMergeRefusesToEditWhatAnAliasShares(t *testing.T) {

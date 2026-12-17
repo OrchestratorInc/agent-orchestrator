@@ -730,10 +730,11 @@ func (c *commandContext) defaultExportSet(ctx context.Context) (string, error) {
 	if path == "" {
 		return "", nil
 	}
-	var f *oacfile.File
-	if data, readErr := readBoundedOACFile(path); readErr == nil {
-		f, _ = oacfile.Parse(filepath.Base(path), data)
+	data, err := readBoundedOACFile(path)
+	if err != nil {
+		return "", usageError{fmt.Errorf("%w; pass --set NAME or --all", err)}
 	}
+	f, _ := oacfile.Parse(filepath.Base(path), data)
 	if f == nil || f.Metadata.Name == "" {
 		return "", nil
 	}
