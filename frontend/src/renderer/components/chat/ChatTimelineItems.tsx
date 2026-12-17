@@ -222,6 +222,7 @@ import { resolveTurnFilePath, turnFileOpenPath, turnPathHints } from "../../lib/
 import { WorkspacePathSegments } from "../ChangedFilesList";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { namedPath } from "../../lib/workspace-file-path";
+import { artifactDragProps } from "../../lib/reference-drag";
 import { parseArtifactCommentMessage } from "../../../shared/artifact-comment-batch";
 import { ArtifactCommentsLine } from "./AutomationMessage";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
@@ -581,7 +582,9 @@ export function CompactionMarker({ activity }: { activity: ConversationActivity 
 			? t("chat.compaction.failed")
 			: activity.detail?.restartsFromSummary
 				? t("chat.compaction.restarted")
-				: t("chat.compaction.done");
+				: activity.detail?.idle
+					? t("chat.compaction.idle")
+					: t("chat.compaction.done");
 	const detail = running
 		? undefined
 		: failed
@@ -5768,11 +5771,12 @@ export function TurnArtifacts({
 									className={tileClass}
 									onClick={() => onOpenArtifact({ path: artifact.path })}
 									title={artifact.path}
+									{...artifactDragProps(row)}
 								>
 									{body}
 								</Pressable>
 							) : (
-								<div className={tileClass} title={artifact.path}>{body}</div>
+								<div className={tileClass} title={artifact.path} {...artifactDragProps(row)}>{body}</div>
 							)}
 						</li>
 					);

@@ -13,7 +13,7 @@ import {
 	type BoardUsagePresentation,
 	type ProductUITranslator,
 } from "@aoagents/product-ui";
-import { Archive, Check, Copy, File, GitBranch, LoaderCircle, RotateCcw, Share2, Trash2 } from "@/components/app-icons";
+import { Archive, Check, Copy, File, GitBranch, RotateCcw, Share2, Trash2 } from "@/components/app-icons";
 import type { MessageKey } from "../i18n";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
@@ -349,16 +349,12 @@ function DesktopSessionCard({
 									// Always open the confirm; the modal owns its own dismissal.
 									setConfirmOpen(true);
 								}}
-								disabled={termination.isPending}
+								loading={termination.isPending}
 								size="icon-sm"
 								type="button"
 								variant="quiet"
 							>
-								{termination.isPending ? (
-									<LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />
-								) : (
-									<Archive className="size-icon-sm" aria-hidden="true" />
-								)}
+								<Archive className="size-icon-sm" aria-hidden="true" />
 							</Button>
 						</span>
 					</TooltipTrigger>
@@ -905,7 +901,8 @@ export function DeleteArchivedSessionDialog({
 		<ConfirmDialog
 			busy={deleting}
 			confirmAriaLabel={t("deleteSession.confirmAria")}
-			confirmLabel={deleting ? t("deleteSession.deleting") : t("deleteSession.confirm")}
+			busyLabel={t("deleteSession.deleting")}
+			confirmLabel={t("deleteSession.confirm")}
 			description={body}
 			destructive
 			error={error}
@@ -961,11 +958,12 @@ function ArchiveRestoreButton({
 						className="size-control-board-sm"
 						size="none"
 						variant="quiet"
+						loading={isRestoring}
 						disabled={isDisabled}
 						onClick={onClick}
 						type="button"
 					>
-						<RotateCcw className={cn("size-icon-sm", isRestoring && "animate-spin")} aria-hidden="true" />
+						<RotateCcw className="size-icon-sm" aria-hidden="true" />
 					</Button>
 				</span>
 			</TooltipTrigger>

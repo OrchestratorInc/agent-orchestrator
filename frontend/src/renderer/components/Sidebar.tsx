@@ -209,6 +209,7 @@ import { useConnectedHosts } from "../hooks/useHostConnection";
 import { labelForHost } from "../lib/host-clients";
 import { openPR } from "../lib/pr-tabs";
 import { stopOwnPointerDown } from "../lib/row-actions-events";
+import { liftSidebarSession } from "../lib/reference-drag";
 import { RemoteHostsSection } from "./RemoteHostsSection";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
@@ -3552,7 +3553,11 @@ const SessionRow = memo(function SessionRow({
 							"group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
 						isDragging && "!cursor-grabbing",
 					)}
-					onPointerDown={dragHandle?.onPointerDown}
+					onPointerDown={(event) => {
+						dragHandle?.onPointerDown(event);
+						// Pulled out past the sidebar's side, a local session goes onto a chat as its chip.
+						if (!session.hostId && !session.cloud) liftSidebarSession(event, session);
+					}}
 					onMouseEnter={() => {
 						if (!canPrefetchChat || isListDraggingRef?.current) return;
 						prefetchWhenResting();

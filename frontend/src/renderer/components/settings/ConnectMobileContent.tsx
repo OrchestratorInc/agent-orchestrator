@@ -918,6 +918,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 										{/* Span so the tooltip still opens while the button is disabled. */}
 										<span className="inline-flex">
 											<Button
+												loading={regenerate.isPending}
 												type="button"
 												variant="quiet"
 												size="icon-xs"
@@ -929,11 +930,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 													regenerate.mutate();
 												}}
 											>
-												{regenerate.isPending ? (
-													<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
-												) : (
-													<RotateCcw className="size-icon-sm" aria-hidden="true" />
-												)}
+												<RotateCcw className="size-icon-sm" aria-hidden="true" />
 											</Button>
 										</span>
 									</TooltipTrigger>
