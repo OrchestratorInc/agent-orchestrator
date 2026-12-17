@@ -168,6 +168,10 @@ import { confirmCanvasCommentsSent, holdCanvasComments as holdComments, resolveC
 import { AttachmentStrip } from "./StagedAttachmentItems";
 import { rememberAttachmentName } from "../../lib/chat-attachment-names";
 import { noteComposerDropTargetFocus, registerComposerDropTarget, type ComposerDropTarget } from "../../lib/composer-drop-targets";
+import type { DraggedReference } from "../../lib/reference-drag";
+import { parseSessionLink } from "../../lib/session-links";
+import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
+import type { WorkspaceSummary } from "../../types/workspace";
 import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
 import { isCloudAttachmentReference } from "../../lib/cloud-attachment-reference";
 import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
@@ -197,8 +201,10 @@ const loadArtifactPicker = () => import("./ComposerArtifactPicker");
 const ArtifactMenuPanel = lazy(() => loadArtifactPicker().then((module) => ({ default: module.ArtifactMenuPanel })));
 const ArtifactBrowseDialog = lazy(() => loadArtifactPicker().then((module) => ({ default: module.ArtifactBrowseDialog })));
 const ComposerArtifactSource = lazy(() => loadArtifactPicker().then((module) => ({ default: module.ComposerArtifactSource })));
+const ComposerArtifactDrop = lazy(() => loadArtifactPicker().then((module) => ({ default: module.ComposerArtifactDrop })));
 const ROOT_LEVEL: MenuLevel = [];
 const NO_ARTIFACT_CANDIDATES: readonly PickerArtifactCandidate[] = [];
+const NO_DROPPED_ARTIFACTS: readonly ArtifactRow[] = [];
 /** Artifacts a typed `@` adds after its files, sessions and pull requests. */
 const TYPED_ARTIFACT_ROWS = 3;
 /** The Files row's line when the daemon capped the worktree's file list. */
@@ -1142,6 +1148,8 @@ export const ChatComposer = memo(function ChatComposer({
 	// The artifacts `@` offers, read only while `@` is open (see ComposerArtifactSource).
 	const [artifactCandidates, setArtifactCandidates] = useState<readonly PickerArtifactCandidate[]>(NO_ARTIFACT_CANDIDATES);
 	const artifactSource = useRef<ComposerArtifactSourceHandle | null>(null);
+	// Artifacts dropped on this chat, waiting for the reader that attaches them (see ComposerArtifactDrop).
+	const [droppedArtifacts, setDroppedArtifacts] = useState<readonly ArtifactRow[]>(NO_DROPPED_ARTIFACTS);
 	// Which level of the tree a bare `/` or `@` shows, for the trigger it was opened in.
 	const [menuLevel, setMenuLevel] = useState<{ key: string; level: MenuLevel }>();
 	const menuLevelRef = useRef(menuLevel);
@@ -3228,20 +3236,57 @@ export const ChatComposer = memo(function ChatComposer({
 		if (acceptDroppedFiles(Array.from(event.dataTransfer?.files ?? []))) event.preventDefault();
 	}
 
+	/**
+	 * A session, pull request or artifact dragged onto this chat (see
+	 * reference-drag) goes in as the `@` menu puts it: a session or pull
+	 * request as its chip, an artifact as an attached file. A chat does not
+	 * mention its own session.
+	 */
+	function acceptsReference(reference: DraggedReference): boolean {
+		// An approval in the composer's place has no draft to put it in.
+		if (editorDisabled || approval) return false;
+		if (reference.kind === "artifact") return Boolean(artifactPicker) && acceptsFiles();
+		if (reference.kind === "session") return !artifactSessionId || parseSessionLink(reference.href)?.sessionId !== artifactSessionId;
+		return true;
+	}
+
+	function addReference(reference: DraggedReference): void {
+		if (!acceptsReference(reference)) return;
+		if (reference.kind === "artifact") {
+			setDroppedArtifacts((rows) => [...rows, reference.row]);
+			return;
+		}
+		editor.current?.insertChip(reference.kind === "session" ? withListedSession(reference) : reference);
+		editor.current?.focus();
+	}
+
+	// A session link dragged out of a message knows its words, not its agent:
+	// this computer's session list has both.
+	function withListedSession(reference: Extract<DraggedReference, { kind: "session" }>): Extract<DraggedReference, { kind: "session" }> {
+		if (reference.provider && reference.title && reference.title !== reference.href) return reference;
+		const target = parseSessionLink(reference.href);
+		const listed = target
+			? queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)?.find((workspace) => workspace.id === target.projectId)?.sessions.find((session) => session.id === target.sessionId)
+			: undefined;
+		if (!listed) return reference;
+		const title = !reference.title || reference.title === reference.href ? listed.title?.trim() || reference.title : reference.title;
+		return { ...reference, title, provider: reference.provider || listed.provider || "" };
+	}
+
 	// Files dropped anywhere in the window, outside any drop zone of their own,
 	// land here when this is the nearest composer (see composer-drop-targets).
-	const dropHandlersRef = useRef({ accepts: acceptsFiles, attach: acceptDroppedFiles });
-	dropHandlersRef.current = { accepts: acceptsFiles, attach: acceptDroppedFiles };
+	const dropHandlersRef = useRef({ takesFiles: canAttach, accepts: acceptsFiles, attach: acceptDroppedFiles, acceptsReference, addReference });
+	dropHandlersRef.current = { takesFiles: canAttach, accepts: acceptsFiles, attach: acceptDroppedFiles, acceptsReference, addReference };
 	const dropTarget = useMemo<ComposerDropTarget>(() => ({
 		element: () => formRef.current,
+		takesFiles: () => dropHandlersRef.current.takesFiles,
 		accepts: () => dropHandlersRef.current.accepts(),
 		attach: (files) => dropHandlersRef.current.attach(files),
 		setDragging,
+		acceptsReference: (reference) => dropHandlersRef.current.acceptsReference(reference),
+		addReference: (reference) => dropHandlersRef.current.addReference(reference),
 	}), []);
-	useEffect(() => {
-		if (!canAttach) return;
-		return registerComposerDropTarget(dropTarget);
-	}, [canAttach, dropTarget]);
+	useEffect(() => registerComposerDropTarget(dropTarget), [dropTarget]);
 
 	// Only modifier transitions re-render: React bails out when the value is unchanged.
 	useEffect(() => {
@@ -3437,6 +3482,19 @@ export const ChatComposer = memo(function ChatComposer({
 								sessionId={artifactSessionId}
 								projectId={artifactProjectId}
 								onCandidates={setArtifactCandidates}
+							/>
+						</Suspense>
+					</LazyChunkBoundary>
+				) : null}
+				{droppedArtifacts.length > 0 ? (
+					<LazyChunkBoundary>
+						<Suspense fallback={null}>
+							<ComposerArtifactDrop
+								rows={droppedArtifacts}
+								onAdd={(rows, read) => {
+									setDroppedArtifacts((current) => current.filter((row) => !rows.includes(row)));
+									attachArtifactsRef.current(rows, read);
+								}}
 							/>
 						</Suspense>
 					</LazyChunkBoundary>

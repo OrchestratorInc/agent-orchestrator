@@ -487,6 +487,29 @@ const BrowseRow = memo(function BrowseRow({ id, item, query, active, checked, so
 	);
 });
 
+/**
+ * Hands artifacts dragged onto the chat to `onAdd` with this window's reader,
+ * once the Cloud connection a Cloud artifact is read through has settled.
+ * Mounted only while a drop waits, so a chat that never takes one never sets
+ * up the reader.
+ */
+export function ComposerArtifactDrop({ rows, onAdd }: { rows: readonly ArtifactRow[]; onAdd: AddArtifacts }) {
+	const { loading } = useCloudCp();
+	const read = useArtifactFileReader();
+	const onAddRef = useRef(onAdd);
+	onAddRef.current = onAdd;
+	// A row goes to onAdd once, however often the reader changes before the composer lets it go.
+	const handed = useRef(new WeakSet<ArtifactRow>());
+	useEffect(() => {
+		if (loading) return;
+		const waiting = rows.filter((row) => !handed.current.has(row));
+		if (waiting.length === 0) return;
+		for (const row of waiting) handed.current.add(row);
+		onAddRef.current(waiting, read);
+	}, [loading, rows, read]);
+	return null;
+}
+
 /** What the composer's `@` menu calls to attach an artifact it listed. */
 export type ComposerArtifactSourceHandle = { attach: (key: string, add: AddArtifacts) => void };
 

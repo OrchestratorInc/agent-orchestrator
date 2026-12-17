@@ -8374,6 +8374,26 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 	color: var(--color-foreground);
 }
 
+/* ── Reference drag: a sidebar session lifted toward a chat ──────────────── */
+/* Set by lib/reference-drag.ts. Only the cursor shows the drag; it turns to
+ * copy over a chat that takes it, whose composer lights itself. */
+:root[data-reference-drag],
+:root[data-reference-drag] * {
+	cursor: grabbing !important;
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+:root[data-reference-drag="copy"],
+:root[data-reference-drag="copy"] * {
+	cursor: copy !important;
+}
+
+:root[data-reference-drag] iframe,
+:root[data-reference-drag] webview {
+	pointer-events: none;
+}
+
 /* ── Split panes: tab drag ghost, drop preview, divider ──────────────────── */
 /* Positioned by lib/pane-drag.ts: the ghost moves by transform only, the
  * preview box moves only when the zone under the pointer changes. */

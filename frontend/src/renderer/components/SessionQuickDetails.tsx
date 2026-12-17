@@ -47,6 +47,7 @@ import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { cn } from "../lib/utils";
+import { pullRequestDragProps } from "../lib/reference-drag";
 import { useUiStore, type InspectorView } from "../stores/ui-store";
 import {
 	sessionDeliverables,
@@ -525,6 +526,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 								title: fullTitle ? `${fullTitle} ${number}` : undefined,
 								onClick: (event) => openPR(pr.url, event, summary?.htmlUrl || pr.url),
 								testId: "quick-details-pr-row",
+								drag: pr.url ? pullRequestDragProps(pr.url) : undefined,
 							};
 							const links = prLinkEntries(pr.url, summary);
 							const copies = prCopyEntries(pr.url, summary);
@@ -1086,6 +1088,8 @@ type QuickRowProps = {
 	/** Rows of a right-click menu on the row; none, no menu. */
 	menuEntries?: MenuEntry[];
 	menuLoading?: boolean;
+	/** What the row carries when dragged onto a chat (a pull request); none, it does not drag. */
+	drag?: ReturnType<typeof pullRequestDragProps>;
 };
 
 function QuickRow({
@@ -1105,6 +1109,7 @@ function QuickRow({
 	metaEnd,
 	menuEntries,
 	menuLoading = false,
+	drag,
 }: QuickRowProps) {
 	const marquee = useTitleMarquee();
 	const [pendingMenu, setPendingMenu] = useState<{ target: HTMLElement; clientX: number; clientY: number } | null>(null);
@@ -1138,6 +1143,7 @@ function QuickRow({
 			onClick={onClick}
 			title={title}
 			type="button"
+			{...drag}
 		>
 			{stacked ? (
 				<span className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5">
