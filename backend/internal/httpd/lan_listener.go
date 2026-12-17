@@ -132,7 +132,7 @@ var computerUseRead = regexp.MustCompile(`^/api/v1/computer-use/sessions/([A-Za-
 func isLANControlBlockedRequest(method, path string) bool {
 	if isLANControlBlockedPath(path) {
 		if method == http.MethodGet {
-			if match := computerUseRead.FindStringSubmatch(path); match != nil && !strings.EqualFold(match[1], "shared") {
+			if match := computerUseRead.FindStringSubmatch(path); len(match) > 1 && !strings.EqualFold(match[1], "shared") {
 				return false
 			}
 		}
