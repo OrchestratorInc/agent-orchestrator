@@ -153,6 +153,21 @@ func TestDeviceStatus_ListsPlatformsAndLeases(t *testing.T) {
 	}
 }
 
+// adb without the emulator tools: status says phones still open, and how.
+func TestDeviceStatusSaysWhenOnlyPhonesCanBeUsed(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, _ := deviceServer(t, http.StatusOK, `{"available":true,"enabled":true,"state":"ready",
+"platforms":[{"platform":"android","available":false,"reason":"Missing avdmanager.","phones":true}],"devices":[],"leases":[]}`)
+	writeRunFileFor(t, cfg, srv)
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "device", "status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "android  connected phones only (open one with --device <serial>): Missing avdmanager."; !strings.Contains(out, want) {
+		t.Fatalf("output missing %q:\n%s", want, out)
+	}
+}
+
 // A sleeping device reads as asleep, and a stopped emulator (listed by its AVD
 // name, leased under its old serial) still names its session.
 func TestDeviceStatus_ShowsSleepingAndStoppedLeasedDevices(t *testing.T) {
@@ -263,6 +278,24 @@ func TestDeviceStatusSaysWhenDeveloperModeIsOff(t *testing.T) {
 	}
 }
 
+// A phone that cannot be used says why instead of reading as switched off.
+func TestDeviceStatusSaysWhyAPhoneCannotBeUsed(t *testing.T) {
+	var status deviceStatusDTO
+	raw := `{"available":true,"enabled":true,"state":"ready","platforms":[],"leases":[],"devices":[
+{"id":"69101XEA33V537","name":"Google Pixel 10a","platform":"android","booted":false,"physical":true,"problem":"unauthorized"},
+{"id":"Pixel_9","name":"Pixel_9","platform":"android","booted":false}]}`
+	if err := json.Unmarshal([]byte(raw), &status); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := writeDeviceStatus(&out, status, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Google Pixel 10a  [unauthorized]") || !strings.Contains(out.String(), "Pixel_9  [off]") {
+		t.Fatalf("status output:\n%s", out.String())
+	}
+}
+
 // --platform picks which of the session's devices a command means: the read
 // and the release both name it.
 func TestDeviceClose_NamesThePlatform(t *testing.T) {
@@ -313,5 +346,27 @@ func TestDeviceDTOReadsBothLeases(t *testing.T) {
 	}
 	if len(held.Leases) != 2 || held.Lease == nil || held.Lease.Device.Platform != "android" {
 		t.Fatalf("decoded %+v", held)
+	}
+}
+
+// A connected phone is the user's own: the agent is told so, and what to
+// leave alone on it.
+func TestWriteDeviceLease_SaysAPhoneIsTheUsers(t *testing.T) {
+	lease := &deviceLeaseDTO{SessionID: "aa-47", Provider: "local", Reason: "Runs on this machine",
+		Device: deviceSummaryDTO{ID: "69101XEA33V537", Name: "Google Pixel 10a", Platform: "android", Booted: true, Physical: true}}
+	var phone strings.Builder
+	if err := writeDeviceLease(&phone, sessionDeviceDTO{Lease: lease}, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(phone.String(), "the user's own phone") || !strings.Contains(phone.String(), "ANDROID_SERIAL=69101XEA33V537") {
+		t.Fatalf("phone lease output:\n%s", phone.String())
+	}
+	lease.Device = deviceSummaryDTO{ID: "emulator-5554", Name: "Pixel_9", Platform: "android", Booted: true}
+	var emulator strings.Builder
+	if err := writeDeviceLease(&emulator, sessionDeviceDTO{Lease: lease}, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(emulator.String(), "own phone") {
+		t.Fatalf("emulator lease called a phone:\n%s", emulator.String())
 	}
 }

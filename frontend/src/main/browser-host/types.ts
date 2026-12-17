@@ -34,11 +34,13 @@ import type {
   BrowserRemoteTabAction,
 } from "../browser-live-types";
 import type { BrowserScreencast } from "../browser-screencast";
+import type { NavigationUsageState } from "./navigation-usage";
 
 export type BrowserRect = Pick<Rectangle, "x" | "y" | "width" | "height">;
 
 export type BrowserNavState = {
   viewId: string;
+  instanceId?: number;
   url: string;
   title: string;
   canGoBack: boolean;
@@ -196,21 +198,6 @@ export type BrowserShortcutAction =
   | "reload"
   | "back"
   | "forward";
-
-
-export const APPROVAL_DESCRIBE_WORLD_ID = 1013;
-
-// Input actions the approval binding (tab, document, element) is checked for.
-// type is bound because a typed line break presses Enter in the field.
-// drag is bound to its drop target, which decides what the drag does.
-export const APPROVAL_BOUND_ACTIONS = new Set(["click", "dblclick", "press", "type", "drag"]);
-
-export type ApprovalBinding = { tabId: string; document: number; ref?: string; focus?: string };
-
-// The optional element crop in an approval prompt never holds up a command.
-export const APPROVAL_CAPTURE_TIMEOUT_MS = 2_000;
-
-/** The daemon's record of what the user approved, if this action was gated. */
 
 export type BrowserWebContents = Pick<
   WebContents,
@@ -372,6 +359,7 @@ export type BrowserViewHostOptions = {
   openInUserBrowser?: (url: string) => Promise<UserBrowser>;
   /** Which browser openInUserBrowser would use, to name the action. */
   describeUserBrowser?: () => Promise<UserBrowser>;
+  openSessionLink?: (url: string) => void;
   // Configures a browser partition's session before its first page exists.
   prepareBrowserPartition?: (partition: string) => void;
   routeBrowserPartition?: (partition: string, hostId: string) => Promise<void>;
@@ -412,6 +400,8 @@ export type BrowserViewHost = {
   // as the tab's toolbar Reload does. False for any other contents, which the
   // caller reloads itself.
   reloadAgentTab: (contents: Pick<WebContents, "id">) => boolean;
+  /** Marks a person's own load of this panel tab (the app menu's Reload) for usage counts. */
+  markPersonLoad: (contents: Pick<WebContents, "id">) => void;
   /** Toggle Chromium DevTools for the last focused AO browser panel. */
   toggleDevToolsForLastFocused: () => Promise<BrowserDevToolsState | null>;
   // Drop the remembered panel; call when the shell gains focus for a real reason so a stale panel stops absorbing menu actions.
@@ -514,6 +504,8 @@ export type BrowserEntry = {
   // Compared by identity: an older, aborted load of the same URL must not clear
   // a newer one.
   pendingNavigation?: { url: string };
+  /** Who started this tab's navigations, for usage counts (navigation-usage.ts). */
+  navigationUsage?: NavigationUsageState;
   findState: BrowserFindState & { requestId?: number };
   annotationEnabled: boolean;
   annotationSessions: Map<
@@ -561,6 +553,7 @@ export type BrowserEntry = {
 export type BrowserSessionEntry = {
   sessionId: string;
   viewId: string;
+  instanceId: number;
   hostId?: string;
   previewTabId?: string;
   profileId: BrowserProfileId | null;
@@ -597,6 +590,7 @@ export type BrowserSessionEntry = {
   // may still open and close tabs; profileSwitching refuses only new work.
   profileReplacing: boolean;
   profileSwitchTargetId: BrowserProfileId | null;
+  pendingAgentTabDetach?: boolean;
   // The tab agent commands act on, apart from the tab the person has in front
   // (activeTabId): selecting or opening a tab in the panel never moves it.
   // Bound to the tab in front by the agent's first command; only the agent's

@@ -758,6 +758,7 @@ func TestLoadHarnessUpdateInterval(t *testing.T) {
 }
 
 func TestScrubTelemetryEnvKeepsLoadedConfigAndClearsProcessEnv(t *testing.T) {
+	t.Setenv("AO_TELEMETRY_CI", "0")
 	t.Setenv("AO_TELEMETRY_EVENTS", "on")
 	t.Setenv("AO_TELEMETRY_REMOTE", "posthog")
 	t.Setenv("AO_TELEMETRY_POSTHOG_KEY", "phc_test")

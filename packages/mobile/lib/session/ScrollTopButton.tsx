@@ -1,4 +1,3 @@
-import { Host } from "@expo/ui";
 import { Image, ZStack } from "@expo/ui/swift-ui";
 import { accessibilityAddTraits, accessibilityElement, accessibilityLabel, frame, onTapGesture } from "@expo/ui/swift-ui/modifiers";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
@@ -10,6 +9,7 @@ import type { Theme } from "../theme";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { iconSize, space, touchTarget } from "../tokens";
 import { SCROLL_TOP_GLYPH, SCROLL_TOP_LABEL, type ScrollTopButtonProps } from "./ScrollTopButton.types";
+import { InlineHost } from "../native-host";
 
 export type { ScrollTopButtonProps } from "./ScrollTopButton.types";
 
@@ -31,7 +31,7 @@ export function ScrollTopButton({ onPress }: ScrollTopButtonProps) {
 	if (glassSupported) {
 		return (
 			<View style={s.anchor}>
-				<Host style={s.circle} colorScheme={scheme}>
+				<InlineHost style={s.circle} colorScheme={scheme}>
 					{/* The gesture sits on the glass stack, as in the header's glass
 					    buttons, so the whole circle takes the tap and the material
 					    gives its own press response. */}
@@ -51,7 +51,7 @@ export function ScrollTopButton({ onPress }: ScrollTopButtonProps) {
 					>
 						<Image systemName={SCROLL_TOP_GLYPH.ios} size={iconSize.lg} color={t.textPrimary} />
 					</ZStack>
-				</Host>
+				</InlineHost>
 			</View>
 		);
 	}

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { RemoteRegistry } from "./remote-registry";
 import type { ActiveProxy } from "./remote-proxy";

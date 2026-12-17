@@ -124,14 +124,14 @@ export function CoderTemplateOptions({
 			<div className="flex flex-col gap-1">
 				{collapsible ? (
 					<Pressable
-						className="flex w-fit items-center gap-1 font-medium text-foreground"
+						className="group flex w-fit items-center gap-1 font-medium text-foreground"
 						aria-expanded={expanded}
 						aria-describedby={collapsedDuplicates.length > 0 ? collapsedWarningId : undefined}
 						onClick={() => setOpen((value) => !value)}
 					>
 						{expanded
-							? <ChevronDown aria-hidden="true" className="size-icon-sm text-muted-foreground" />
-							: <ChevronRight aria-hidden="true" className="size-icon-sm text-muted-foreground" />}
+							? <ChevronDown aria-hidden="true" className="size-icon-sm text-muted-foreground group-hover:text-foreground" />
+							: <ChevronRight aria-hidden="true" className="size-icon-sm text-muted-foreground group-hover:text-foreground" />}
 						{t("coder.templateOptions.titleCount", { total: parameters.length })}
 					</Pressable>
 				) : (
@@ -182,7 +182,7 @@ function TemplateOptionWarning({ id, startFails, children }: { id: string; start
 	// option; the section's live status says it when it appears.
 	return (
 		<p id={id} className={cn(onboardingFieldHintClass, "flex items-start gap-1.5", startFails ? "text-warning" : "text-muted-foreground")}>
-			<TriangleAlert aria-hidden="true" className="mt-1 size-3 shrink-0 text-warning" />
+			<TriangleAlert aria-hidden="true" className="mt-1 size-icon-xs shrink-0 text-warning" />
 			<span className="min-w-0">{children}</span>
 		</p>
 	);

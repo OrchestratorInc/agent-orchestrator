@@ -21,13 +21,16 @@ import (
 )
 
 type fakeBotService struct {
-	bots     map[domain.BotID]domain.Bot
-	repos    map[domain.BotID][]domain.BotRepo
-	created  botsvc.CreateInput
-	updated  botsvc.UpdateInput
-	replaced []botsvc.RepoInput
-	deleted  []domain.BotID
-	err      error
+	bots    map[domain.BotID]domain.Bot
+	repos   map[domain.BotID][]domain.BotRepo
+	created botsvc.CreateInput
+	updated botsvc.UpdateInput
+	// objective and objectiveByAgent are the last SetObjective call.
+	objective        string
+	objectiveByAgent bool
+	replaced         []botsvc.RepoInput
+	deleted          []domain.BotID
+	err              error
 }
 
 func newFakeBotService() *fakeBotService {
@@ -89,6 +92,16 @@ func (f *fakeBotService) Update(_ context.Context, id domain.BotID, in botsvc.Up
 	if in.Name != nil {
 		bot.Name = *in.Name
 	}
+	return bot, nil
+}
+
+func (f *fakeBotService) SetObjective(_ context.Context, id domain.BotID, objective string, byAgent bool) (domain.Bot, error) {
+	f.objective, f.objectiveByAgent = objective, byAgent
+	if f.err != nil {
+		return domain.Bot{}, f.err
+	}
+	bot := f.bots[id]
+	bot.Settings.Objective = objective
 	return bot, nil
 }
 
@@ -310,5 +323,68 @@ func TestBotsAPI_RejectsObjectiveAndRules(t *testing.T) {
 				t.Fatalf("service reached: created=%+v updated=%+v", svc.created, svc.updated)
 			}
 		})
+	}
+}
+
+func TestBotsAPI_SetObjectiveTellsTheServiceWhoAsked(t *testing.T) {
+	svc := newFakeBotService()
+	srv := newBotTestServer(t, svc)
+	put := func(session string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPut, srv.URL+"/api/v1/bots/bot-1/objective", strings.NewReader(`{"objective":"Keep CI green"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if session != "" {
+			req.Header.Set("X-AO-Caller-Session", session)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, body
+	}
+
+	status, body := put("")
+	if status != http.StatusOK || svc.objective != "Keep CI green" || svc.objectiveByAgent {
+		t.Fatalf("user PUT = %d (%s); objective %q byAgent %v", status, body, svc.objective, svc.objectiveByAgent)
+	}
+	var got controllers.BotEnvelope
+	mustJSON(t, body, &got)
+	if got.Bot.Objective != "Keep CI green" {
+		t.Fatalf("response objective = %q", got.Bot.Objective)
+	}
+
+	if status, body := put("home-1"); status != http.StatusOK || !svc.objectiveByAgent {
+		t.Fatalf("session PUT = %d (%s); byAgent %v", status, body, svc.objectiveByAgent)
+	}
+
+	for _, body := range []string{`{}`, `{"objective":null}`} {
+		svc.objective = "unchanged"
+		got, status, _ := doRequest(t, srv, http.MethodPut, "/api/v1/bots/bot-1/objective", body)
+		if status != http.StatusBadRequest || !strings.Contains(string(got), "BOT_OBJECTIVE_REQUIRED") || svc.objective != "unchanged" {
+			t.Fatalf("PUT %s = %d (%s); service saw %q", body, status, got, svc.objective)
+		}
+	}
+
+	svc.err = domain.ErrBotObjectiveLocked
+	if status, body := put("home-1"); status != http.StatusForbidden || !strings.Contains(string(body), "BOT_OBJECTIVE_LOCKED") {
+		t.Fatalf("locked PUT = %d (%s), want 403 BOT_OBJECTIVE_LOCKED", status, body)
+	}
+}
+
+func TestBotsAPI_ResponseCarriesTheDefaultObjective(t *testing.T) {
+	srv := newBotTestServer(t, newFakeBotService())
+	body, status, _ := doRequest(t, srv, http.MethodGet, "/api/v1/bots/bot-1", "")
+	if status != http.StatusOK {
+		t.Fatalf("GET bot = %d; body=%s", status, body)
+	}
+	var got controllers.BotEnvelope
+	mustJSON(t, body, &got)
+	if got.Bot.Objective != domain.DefaultBotObjective || got.Bot.Settings.Objective != "" {
+		t.Fatalf("objective = %q, settings.objective = %q", got.Bot.Objective, got.Bot.Settings.Objective)
 	}
 }

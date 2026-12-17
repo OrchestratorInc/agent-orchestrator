@@ -573,14 +573,6 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 	return side, nil
 }
 
-func (s *Service) resolveSideAnchor(ctx context.Context, source *Controller, ref *ports.ChatExcerptReference) (string, string, string, error) {
-	rows, err := s.reader.LoadConversationSnapshot(ctx, source.conversation.ID)
-	if err != nil {
-		return "", "", "", err
-	}
-	return resolveSideAnchor(rows, source, ref)
-}
-
 func resolveSideAnchor(rows ConversationRows, source *Controller, ref *ports.ChatExcerptReference) (string, string, string, error) {
 	if ref != nil {
 		if ref.ConversationID != source.conversation.ID || ref.MessageID == "" || (ref.Text == "" && !isFlowchartOnlySnapshot(ref.Snapshot)) || len(ref.Text) > maxExcerptTextBytes {
@@ -666,13 +658,12 @@ func sideQuestionWithReferences(turn domain.SideTurn) string {
 }
 
 func (s *Service) validateSideReferences(ctx context.Context, session domain.SessionID, side domain.SideConversation, excerpts []ports.ChatExcerptReference) ([]domain.SideReference, error) {
-	if len(excerpts) > maxExcerptReferences {
-		return nil, errors.Errorf("%w: at most %d excerpts may be attached", ErrExcerptInvalid, maxExcerptReferences)
-	}
 	if len(excerpts) == 0 {
 		return nil, nil
 	}
 	var source *Controller
+	var rows ConversationRows
+	var transcript *excerptTranscript
 	var err error
 	result := make([]domain.SideReference, 0, len(excerpts))
 	total, rawTotal, contextBytes := 0, 0, 0
@@ -702,15 +693,20 @@ func (s *Service) validateSideReferences(ctx context.Context, session domain.Ses
 		switch ref.ConversationID {
 		case side.MainConversationID:
 			if source == nil {
-				source, err = s.Controller(session)
-				if err != nil {
+				if source, err = s.Controller(session); err != nil {
+					return nil, err
+				}
+				if rows, err = s.reader.LoadConversationSnapshot(ctx, source.conversation.ID); err != nil {
+					return nil, err
+				}
+				if transcript, err = loadExcerptTranscript(ctx, source); err != nil {
 					return nil, err
 				}
 			}
-			if _, _, _, err = s.resolveSideAnchor(ctx, source, &ref); err != nil {
+			if _, _, _, err = resolveSideAnchor(rows, source, &ref); err != nil {
 				return nil, err
 			}
-			frozen.Context, err = s.sideReferenceContext(ctx, source, ref)
+			frozen.Context, err = sideReferenceContext(ctx, transcript, ref)
 			if err != nil {
 				return nil, err
 			}
@@ -1761,6 +1757,9 @@ func (s *Service) SendSideQuestion(ctx context.Context, session domain.SessionID
 	if (strings.TrimSpace(text) == "" && len(msg.Content) == 0 && len(msg.Excerpts) == 0) || len(text) > 128*1024 || strings.TrimSpace(msg.ClientMessageID) == "" {
 		return domain.SideTurn{}, ErrSideQuestionInvalid
 	}
+	if err := s.store.RecordSessionEngaged(ctx, session, s.now()); err != nil {
+		return domain.SideTurn{}, err
+	}
 	if strings.TrimSpace(text) == "" && len(msg.Excerpts) > 0 {
 		text = fmt.Sprintf("Use the attached %d chat excerpt(s) as context", len(msg.Excerpts))
 	} else if strings.TrimSpace(text) == "" {
@@ -2264,22 +2263,14 @@ func (m *sideManager) deleteRegisteredForkOnce(ctx context.Context, side domain.
 	if side.Harness != "" && source.harness != side.Harness {
 		return
 	}
-	deleter, ok := source.conv.(ports.ChatForkDeleter)
-	if !ok {
-		_ = m.completeForkCleanup(ctx, side, id)
-		return
-	}
-	if err := deleter.DeleteFork(ctx, id); err != nil {
-		if errors.Is(err, ports.ErrChatCapabilityUnavailable) {
-			_ = m.completeForkCleanup(ctx, side, id)
-			return
+	// One attempt: a provider that answers with an error is not asked again.
+	if deleter, ok := source.conv.(ports.ChatForkDeleter); ok {
+		if err := deleter.DeleteFork(ctx, id); err != nil && !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
+			m.service.log.Warn("side provider cleanup failed", "side", side.ID, "error", err)
 		}
-		m.service.log.Warn("side provider cleanup deferred", "side", side.ID, "error", err)
-		return
 	}
-	if err := m.completeForkCleanup(ctx, side, id); err != nil {
+	if err := m.completeForkCleanup(context.WithoutCancel(ctx), side, id); err != nil {
 		m.service.log.Warn("side fork cleanup record removal failed", "side", side.ID, "error", err)
-		return
 	}
 }
 

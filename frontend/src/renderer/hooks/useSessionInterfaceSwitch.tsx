@@ -256,7 +256,11 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 	// local switch does; the terminal is covered while the worker restarts on
 	// the new agent.
 	const agentSwitchTo = activeTransition || interfaceSwitch.settling ? agentSwitchTarget(interfaceSwitch.transition) : undefined;
-	const cloudLoader = Boolean(isCloud && !cloudDrainWaiting && !(agentSwitchTo && session?.mode === "chat") && (
+	// An account move keeps the mode and the agent: the conversation or terminal
+	// stays on screen with its status in the header, as a local move does.
+	const accountMove = Boolean(interfaceSwitch.transition?.targetAccountId);
+	const accountMoveOwnsHandoff = accountMove && !interfaceSwitch.starting && (activeTransition || interfaceSwitch.settling);
+	const cloudLoader = Boolean(isCloud && !cloudDrainWaiting && !accountMoveOwnsHandoff && !(agentSwitchTo && session?.mode === "chat") && (
 		interfaceSwitch.starting || activeTransition || interfaceSwitch.settling ||
 		(interfaceSwitch.transition?.phase === "completed" && session?.mode !== interfaceSwitch.transition.targetMode)
 	));
@@ -464,10 +468,14 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 	// a Cloud session's creator may cancel its agent switch or its move to
 	// another account, both of which run on the creator's logins; anyone else
 	// sees the switch's progress without a cancel.
-	const showStatus = cloudDrainWaiting || (!isCloud && activeTransition);
+	const showStatus = cloudDrainWaiting || ((!isCloud || accountMove) && activeTransition);
 	const cancelRefused = isCloud && !cloudCreator &&
 		Boolean(agentSwitchTarget(interfaceSwitch.transition) || interfaceSwitch.transition?.targetAccountId);
-	const switchControl = session && showAction ? <span className="group inline-flex shrink-0"><SessionInterfaceSwitchButton
+	// A running account move shows its progress to everyone who sees the session,
+	// as a local one does, including a guest who may not start a switch. Starting
+	// one is still offered only by showAction, and cancel only to the creator.
+	const accountMoveProgress = Boolean(isCloud && cloudEnabled && accountMove && activeTransition);
+	const switchControl = session && (showAction || accountMoveProgress) ? <span className="group inline-flex shrink-0"><SessionInterfaceSwitchButton
 		target={target}
 		mayStartFresh={session.provider === "hermes"}
 		supported={showStatus || (Boolean(interfaceSwitch.status?.supported) && (isCloud || !chatLeaveLocked))}

@@ -737,3 +737,30 @@ func TestChatRowsLeaveReviewerNoticesAlone(t *testing.T) {
 		t.Fatalf("got %s id %d, want the reviewer notice %d passed through", got.event, got.id, seq)
 	}
 }
+
+// A turn-settings notice also tells the client to refresh the chat's options
+// picker, which no frame does. Following the chat must not swallow it.
+func TestChatRowsPassTurnSettingsNoticesThrough(t *testing.T) {
+	feed := &chatRowsTestFeed{}
+	ts := chatRowsServer(feed, newChatRowsModel())
+	defer ts.Close()
+	frames, stop := openChatRowsStream(t, ts, "after=latest&chatRows=1&chatSessions=chat-1")
+	defer stop()
+	if ready := nextChatRowsFrame(t, frames); ready.event != "chat_rows_ready" {
+		t.Fatalf("first frame %q, want chat_rows_ready", ready.event)
+	}
+	if sync := nextChatRowsFrame(t, frames); sync.event != "chat_rows" {
+		t.Fatalf("second frame %q, want the chat's sync", sync.event)
+	}
+	seq := feed.publishPayload("chat-1", `{"id":"chat-1","sessionId":"chat-1","conversationId":"conv-1","turnSettings":true}`)
+	for {
+		got := nextChatRowsFrame(t, frames)
+		if got.event == "chat_rows" {
+			continue
+		}
+		if got.event != "session_updated" || got.id != seq {
+			t.Fatalf("got %s id %d, want the turn-settings notice %d passed through", got.event, got.id, seq)
+		}
+		return
+	}
+}

@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { readShareList, withVerifiedShareLinks } from "./artifactShareLinks";
 import { daemonArtifactsBackend, type ArtifactsBackend } from "./artifactsBackend";
 import { cloudArtifactsBackend, useCloudArtifactAccess } from "./cloud/artifacts";
 import { useCloud } from "./cloud/CloudProvider";
@@ -31,7 +32,14 @@ export function useArtifactsBackend(sessionId: string): { backend: ArtifactsBack
 	const canChange = !where.shared && (!creator || creator === me?.user.id);
 	const live = useMemo(() => !cloud && config ? daemonArtifactsBackend(config) : null, [cloud, config]);
 	// Held for the machine, not its connection, so the viewer keeps its page through an app switch (see heldBackend).
-	const daemon = useHeldBackend(live, cloud ? "" : machine, holdArtifactsBackend);
+	const held = useHeldBackend(live, cloud ? "" : machine, holdArtifactsBackend);
+	// A machine's file shows a public link only when the person's own Cloud
+	// list has it: the machine's word alone could be anything written there.
+	const signedIn = status === "ready";
+	const daemon = useMemo(
+		() => held ? withVerifiedShareLinks(held, () => signedIn ? readShareList(client) : Promise.resolve(null)) : null,
+		[client, held, signedIn],
+	);
 	const { root, renew } = access;
 	const remote = useMemo(
 		() => cloud && orgId && root ? cloudArtifactsBackend({ client, orgId, sessionId, root, canChange, renew }) : null,

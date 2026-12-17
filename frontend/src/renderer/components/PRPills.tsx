@@ -5,6 +5,7 @@ import { prCanMerge, prHasNoChecks, prMergeRoute, prRepositoryFromUrl, prReposit
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { cn } from "../lib/utils";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { Pressable } from "./ui/pressable";
 
 /** A PR state's icon and colour, shared by the pills and the PR card. */
 export const prStateIcon: Record<SessionPRSummary["state"], { icon: LucideIcon; className: string }> = {
@@ -84,9 +85,10 @@ export function PRPills({ branchPR, focused, onFocus, prs, showRepository }: {
 				const fullRepository = showRepository ? pr.repo || prRepositoryFromUrl(pr.htmlUrl || pr.url) : undefined;
 				const repository = fullRepository ? repositoryLabels.get(fullRepository) ?? fullRepository : undefined;
 				return (
-					<button
+					<Pressable
 						aria-pressed={pressed}
 						className={cn(
+							"text-center",
 							"inline-flex h-6 max-w-[11rem] min-w-0 items-center gap-1.5 rounded-full border px-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
 							pressed
 								? "border-foreground/70 bg-background text-foreground"
@@ -101,22 +103,22 @@ export function PRPills({ branchPR, focused, onFocus, prs, showRepository }: {
 						{/* A long repository name gives way; the number always shows. */}
 						{repository ? <span className="min-w-0 shrink truncate font-medium">{repository}</span> : null}
 						<span className="shrink-0 font-medium">{t("pr.others.short", { number: pr.number })}</span>
-						{branch ? <GitBranch aria-hidden="true" className="size-icon-2xs shrink-0 text-passive" /> : null}
+						{branch ? <GitBranch aria-hidden="true" className="size-icon-xs shrink-0 text-passive" /> : null}
 						<span className="sr-only">{pr.title ? `, ${pr.title}` : ""}, {status}{branch ? `, ${t("pr.others.checkedOut")}` : ""}</span>
-					</button>
+					</Pressable>
 				);
 			})}
 			{folded.length > 0 ? (
 				<DropdownMenu>
 					<DropdownMenuTrigger asChild>
-						<button
-							className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-full border border-dashed border-(--color-border-settings-input) px-2 text-passive transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+						<Pressable
+							className="text-center inline-flex h-6 shrink-0 items-center gap-0.5 rounded-full border border-dashed border-(--color-border-settings-input) px-2 text-passive transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 							data-testid="pr-pills-earlier"
 							type="button"
 						>
 							{t("pr.others.earlier", { count: folded.length })}
-							<ChevronDown aria-hidden="true" className="size-icon-2xs shrink-0" />
-						</button>
+							<ChevronDown aria-hidden="true" className="size-icon-xs shrink-0" />
+						</Pressable>
 					</DropdownMenuTrigger>
 					<DropdownMenuContent align="start" className="w-72 max-w-[calc(100vw-2rem)]">
 						{folded.map((pr) => {
@@ -125,7 +127,7 @@ export function PRPills({ branchPR, focused, onFocus, prs, showRepository }: {
 								<DropdownMenuItem className="min-w-0 gap-2" key={prFocusKey(pr)} onSelect={() => onFocus(pr)}>
 									<state.icon aria-hidden="true" className={cn("size-icon-sm shrink-0", state.className)} />
 									<span className="min-w-0 flex-1 truncate"><span className="font-medium">{t("pr.others.short", { number: pr.number })}</span> <span className="text-muted-foreground">{pr.title}</span></span>
-									<span className="shrink-0 text-micro text-passive">{t(prStatusDot(pr).labelKey)}</span>
+									<span className="shrink-0 text-caption text-passive">{t(prStatusDot(pr).labelKey)}</span>
 								</DropdownMenuItem>
 							);
 						})}

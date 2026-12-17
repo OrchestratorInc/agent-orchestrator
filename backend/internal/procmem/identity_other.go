@@ -4,10 +4,11 @@ package procmem
 
 import (
 	"context"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Identities reads every live process's parent and start time from one ps
@@ -17,7 +18,7 @@ import (
 func Identities(ctx context.Context) (map[int]Identity, error) {
 	out, err := execRunner(ctx, "ps", "-ax", "-o", "pid=,ppid=,stat=,lstart=")
 	if err != nil {
-		return nil, fmt.Errorf("procmem: ps: %w", err)
+		return nil, errors.Errorf("procmem: ps: %w", err)
 	}
 	ids := map[int]Identity{}
 	for _, line := range strings.Split(string(out), "\n") {
