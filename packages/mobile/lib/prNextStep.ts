@@ -28,13 +28,17 @@ export function prNextStep({ pr, readiness, replying, guest, cloud, merging }: {
 }): PRNextStep {
 	if (replying) return { kind: "reply" };
 	if (guest) return pr.state === "merged" ? { kind: "merged" } : { kind: "request" };
-	if (pr.state === "merged" || merging) return { kind: "merged" };
+	if (pr.state === "merged") return { kind: "merged" };
+	// The merge keeps its bar while it runs, whatever a read mid-merge says of the PR.
+	if (merging) return mergeStep(pr, cloud);
 	if (pr.state === "draft") return cloud ? { kind: "none" } : { kind: "state", action: "ready" };
 	if (pr.state === "closed") return cloud ? { kind: "none" } : { kind: "state", action: "reopen" };
 	if (pr.mergeQueue) return { kind: "queued", label: readiness.label, canRemove: !cloud };
-	if (readiness.canMerge) {
-		const queue = pr.mergeQueueRequired === true;
-		return { kind: "merge", queue, methodChoice: !cloud && !queue };
-	}
+	if (readiness.canMerge) return mergeStep(pr, cloud);
 	return { kind: "blocked", label: readiness.label, reason: readiness.reason };
+}
+
+function mergeStep(pr: Pick<SessionPRSummary, "mergeQueueRequired">, cloud: boolean): PRNextStep {
+	const queue = pr.mergeQueueRequired === true;
+	return { kind: "merge", queue, methodChoice: !cloud && !queue };
 }

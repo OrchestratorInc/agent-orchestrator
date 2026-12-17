@@ -54,15 +54,17 @@ export function PRNextStepDock({ step, readiness, number, bottomInset, method, o
 	const t = useTheme();
 	let body: ReactNode;
 	switch (step.kind) {
-		case "merged":
-			body = <SwipeToMerge label={`Swipe to merge PR #${number}`} busyLabel="Merging…" merged={merged} mergedLabel={`Merged PR #${number}`} busy={merging} disabled={disabled} onMerge={onMerge} onAccessibilityActivate={onAccessibilityMerge} />;
-			break;
+		// One swipe from the drag to merged: drawn in two places it would start
+		// over as the merge lands, and skip its fade to the merged purple.
 		case "merge":
+		case "merged": {
+			const queue = step.kind === "merge" && step.queue;
 			body = <>
-				{step.methodChoice ? <MethodPicker method={method} onMethod={onMethod} disabled={disabled} /> : null}
-				<SwipeToMerge label={swipeLabel(method, step.queue)} busyLabel={step.queue ? "Adding to queue…" : "Merging…"} merged={false} busy={merging} disabled={disabled} onMerge={onMerge} onAccessibilityActivate={onAccessibilityMerge} />
+				{step.kind === "merge" && step.methodChoice ? <MethodPicker method={method} onMethod={onMethod} disabled={disabled || merging} /> : null}
+				<SwipeToMerge label={swipeLabel(method, queue)} busyLabel={queue ? "Adding to queue…" : "Merging…"} merged={merged} mergedLabel={`Merged PR #${number}`} busy={merging} disabled={disabled} onMerge={onMerge} onAccessibilityActivate={onAccessibilityMerge} />
 			</>;
 			break;
+		}
 		case "blocked":
 			body = <StatusBar glyph={blockGlyph(readiness.blockReason)} tone={readiness.tone} label={step.label} reason={step.reason} accessibilityLabel={`Can't merge PR #${number} yet: ${step.label}.`} />;
 			break;

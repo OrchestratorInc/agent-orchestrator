@@ -1,15 +1,17 @@
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { checkKeys, prReviewers, type PRReviewer } from "../../shared/pr/pr-readiness";
 import type { PRCheck, SessionPRSummary } from "./api";
 import { AppSymbol } from "./AppSymbol";
-import type { AppSymbolName } from "./symbols";
-import { ChatMarkdown } from "./chat/ChatMarkdown";
+import { GitHubComment, WorkerSessionsProvider } from "./chat/AutomationMessage";
+import { githubSegments } from "./chat/githubHtml";
 import { rowDividerWidth } from "./divider";
 import { openGitHub } from "./openGitHub";
 import type { MergeTone } from "./prMerge";
 import { prChecksView, prDetailsMessage, type PRDetailsState } from "./prPageView";
 import { usePressFeedback } from "./pressFeedback";
+import { ReviewActionButton } from "./review-action-button";
+import { symbols, type AppSymbolName } from "./symbols";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { fontScaleCap, gutter, iconSize, radius, space, touchTarget, type } from "./tokens";
@@ -20,19 +22,22 @@ import { Dot, ListSectionHeader } from "./ui";
  * the files it changes and its description. Desktop's PR tab side column and
  * Summary tab, stacked for a phone.
  */
-export const PROverview = memo(function PROverview({ pr, details, mergeLine, onOpenFiles }: {
+export const PROverview = memo(function PROverview({ pr, details, mergeLine, onOpenFiles, onRetryDetails }: {
 	pr: SessionPRSummary;
 	details: PRDetailsState;
 	/** Undefined when desktop hides it: merged, closed, draft, or not known yet. */
 	mergeLine?: { label: string; tone: MergeTone };
 	/** Opens the Files screen pinned to the PR; undefined where it can't be read (Cloud). */
 	onOpenFiles?: () => void;
+	/** Reads the details again, offered when they couldn't be. */
+	onRetryDetails?: () => void;
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const loaded = details === "loaded";
 	const reviewers = prReviewers({ ...pr, author: pr.author ?? "" });
-	const description = pr.description?.trim();
+	// Hidden markers alone (an untouched template) leave nothing to draw.
+	const description = useMemo(() => pr.description && githubSegments(pr.description).length ? pr.description : "", [pr.description]);
 	return (
 		<View>
 			<ListSectionHeader label="Status" />
@@ -43,7 +48,12 @@ export const PROverview = memo(function PROverview({ pr, details, mergeLine, onO
 				</View>
 			) : null}
 			<ChecksBlock pr={pr} loaded={loaded} />
-			{!loaded ? <Text maxFontSizeMultiplier={fontScaleCap.body} style={styles.note} testID="pr-details-state">{prDetailsMessage[details]}</Text> : null}
+			{details === "unavailable" && onRetryDetails ? (
+				<View accessibilityRole="alert" style={styles.retry}>
+					<Text maxFontSizeMultiplier={fontScaleCap.body} style={styles.retryText} testID="pr-details-state">{prDetailsMessage.unavailable}</Text>
+					<ReviewActionButton label="Retry" accessibilityLabel="Retry loading details" icon={symbols.refresh} tone="outlined" onPress={onRetryDetails} />
+				</View>
+			) : !loaded ? <Text maxFontSizeMultiplier={fontScaleCap.body} style={styles.note} testID="pr-details-state">{prDetailsMessage[details]}</Text> : null}
 
 			{loaded || reviewers.length ? <>
 				<ListSectionHeader label="Reviewers" count={reviewers.length || undefined} />
@@ -60,7 +70,9 @@ export const PROverview = memo(function PROverview({ pr, details, mergeLine, onO
 			{description ? <>
 				<ListSectionHeader label="Description" />
 				<View style={styles.description}>
-					<ChatMarkdown text={description} />
+					{/* The author's text, so drawn as the comments are: its HTML as words, no
+					    image loaded from where it points. Its links read the board's sessions. */}
+					<WorkerSessionsProvider><GitHubComment body={description} /></WorkerSessionsProvider>
 					{pr.descriptionTruncated ? <LinkRow label="Open on GitHub" icon="openExternal" onPress={() => void openGitHub(pr.htmlUrl || pr.url)} /> : null}
 				</View>
 			</> : null}
@@ -214,6 +226,8 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	reviewer: { ...type.callout, flex: 1, color: t.textPrimary },
 	quiet: { color: t.textTertiary },
 	note: { ...type.footnote, color: t.textTertiary, paddingHorizontal: gutter, paddingVertical: space.sm },
+	retry: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: gutter, paddingVertical: space.xs },
+	retryText: { ...type.footnote, flex: 1, color: t.textTertiary },
 	description: { paddingHorizontal: gutter, paddingTop: space.sm, paddingBottom: space.md },
 	link: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xxs, paddingHorizontal: gutter },
 	linkLabel: { ...type.callout, fontFamily: "DMSans_500Medium", fontWeight: "500" },

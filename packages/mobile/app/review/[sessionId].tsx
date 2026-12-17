@@ -35,6 +35,7 @@ import { PRNextStepDock } from "../../lib/PRNextStepDock";
 import { PROverview } from "../../lib/PROverview";
 import { prDetailsMessage, prDetailsState, prFileRoute, prFilesRoute, prMergeLine, prSectionLabel, type PRSection } from "../../lib/prPageView";
 import { useNoChecksClock } from "../../lib/useNoChecksClock";
+import { usePRDetails } from "../../lib/usePRDetails";
 import { latestAutoReviewFailure, previousRouteIsWorker, pullRequestSummaryForURL, reviewerControls, reviewerDestination, reviewForPullRequest, workerRouteForSession } from "../../lib/reviewView";
 import { useCloud } from "../../lib/cloud/CloudProvider";
 import { isCloudHost } from "../../lib/cloud/mapping";
@@ -211,6 +212,7 @@ function ReviewDetailContent() {
 		? prFileRoute(sessionId, { number: filesPRNumber, url: filesPRUrl, sourceBranch: filesPRBranch ?? "" }, file, routeHostId, line)
 		: fileRoute(sessionId, file, routeHostId, undefined, line)), [filesPRBranch, filesPRNumber, filesPRUrl, openPage, routeHostId, sessionId]);
 	const [section, setSection] = useState<PRSection>("overview");
+	const [detailsRead, retryDetails] = usePRDetails(observedPR, backend?.loadDetails, reload);
 	// What the PR's state was changed to here, shown at once until whoever reads the PR agrees.
 	const [shownState, setShownState] = useState<{ url: string; state: SessionPRSummary["state"] }>();
 	useEffect(() => {
@@ -451,7 +453,7 @@ function ReviewDetailContent() {
 	const step = pr && merge
 		? prNextStep({ pr, readiness: merge, replying: Boolean(replyTarget), guest, cloud: cloudHost || !backend?.changeState, merging })
 		: replyTarget ? { kind: "reply" as const } : { kind: "none" as const };
-	const details = pr ? prDetailsState(pr, { cloud: cloudHost }) : undefined;
+	const details = pr ? prDetailsState(pr, { cloud: cloudHost, failed: detailsRead === "failed" }) : undefined;
 	const openFiles = pr && !cloudHost ? () => openPage(prFilesRoute(sessionId, pr, routeHostId)) : undefined;
 	const reviewerHarness = data.reviewerSurface?.harness || data.reviewerHarness || "";
 	// The reviewer session's controls, in one menu beside Review now.
@@ -492,7 +494,7 @@ function ReviewDetailContent() {
 			{error ? <Text accessibilityRole="alert" style={[styles.note, styles.noteError]}>{error}</Text> : null}
 
 			{section === "overview" ? <>
-				{pr && details ? <PROverview pr={pr} details={details} mergeLine={merge ? prMergeLine(pr, merge) : undefined} onOpenFiles={openFiles} />
+				{pr && details ? <PROverview pr={pr} details={details} mergeLine={merge ? prMergeLine(pr, merge) : undefined} onOpenFiles={openFiles} onRetryDetails={retryDetails} />
 					: <Text style={styles.note}>{prDetailsMessage.unavailable}</Text>}
 			{worker ? <>
 				<ListSectionHeader label="Worker" />
@@ -545,8 +547,8 @@ function ReviewDetailContent() {
 			</>}
 			{/* On while the machine reconnects (backend null after an app switch), so
 			    its Open/Resolved choice and open rows survive; requests wait for it.
-			    Mounted, hidden, on the Overview too: it reads the PR's details there,
-			    and a send still going keeps its guard across a switch. */}
+			    Mounted, hidden, on the Overview too: a send still going keeps its
+			    guard across a switch. */}
 			{block ? <View testID="pr-comments" style={section === "overview" ? styles.hidden : undefined}>
 				<ReviewCommentsSection
 					block={block}
@@ -554,6 +556,8 @@ function ReviewDetailContent() {
 					sessionId={sessionId}
 					sentScope={sentScope(hostKey, sessionId)}
 					runs={runs ?? NO_RUNS}
+					details={detailsRead}
+					onRetryDetails={retryDetails}
 					onChanged={reload}
 					onReply={setReplyTarget}
 					onViewInFile={cloudHost ? undefined : viewInFile}

@@ -27,9 +27,13 @@ describe("the PR's next step", () => {
 		expect(step(pr({ state: "merged" }), { guest: true })).toEqual({ kind: "merged" });
 	});
 
-	it("shows a merged or merging PR as merged", () => {
+	it("keeps the merge while it runs, until the PR is merged", () => {
+		expect(step(pr(), { merging: true })).toEqual({ kind: "merge", queue: false, methodChoice: true });
+		expect(step(pr({ mergeQueueRequired: true }), { merging: true })).toEqual({ kind: "merge", queue: true, methodChoice: false });
+		// A read that lands mid-merge, its mergeability being worked out again, doesn't take the bar away.
+		expect(step(pr({ mergeability: { state: "unknown", reasons: [] } }), { merging: true })).toMatchObject({ kind: "merge" });
 		expect(step(pr({ state: "merged" }))).toEqual({ kind: "merged" });
-		expect(step(pr(), { merging: true })).toEqual({ kind: "merged" });
+		expect(step(pr({ state: "merged" }), { merging: true })).toEqual({ kind: "merged" });
 	});
 
 	it("marks a draft ready and reopens a closed PR", () => {

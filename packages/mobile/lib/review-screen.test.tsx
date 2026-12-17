@@ -87,10 +87,17 @@ vi.mock("./store", () => ({
 vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemeState: () => ({ scheme: "light" }), useThemedStyles: (factory: (theme: object) => object) => factory(fixtures.theme) }));
 vi.mock("./ui", () => ({ Button: "Button", Dot: "Dot", EmptyState: "EmptyState", ListSectionHeader: "ListSectionHeader" }));
 vi.mock("./AgentLogo", () => ({ AgentLogo: "AgentLogo" }));
-vi.mock("./SwipeToMerge", () => ({ SwipeToMerge: "SwipeToMerge" }));
+// Counts its mounts: the swipe must live through the whole merge to animate it.
+const swipeMounts = vi.hoisted(() => ({ count: 0 }));
+vi.mock("./SwipeToMerge", async () => {
+	const React = await import("react");
+	return { SwipeToMerge: (props: object) => {
+		React.useEffect(() => { swipeMounts.count++; }, []);
+		return React.createElement("SwipeToMerge", props);
+	} };
+});
 vi.mock("./item-actions-menu", () => ({ ItemActionsMenu: "ItemActionsMenu" }));
 vi.mock("@expo/ui/community/menu", () => ({ MenuView: "MenuView" }));
-vi.mock("./chat/ChatMarkdown", () => ({ ChatMarkdown: "ChatMarkdown" }));
 vi.mock("./files/SegmentedChoice", () => ({ SegmentedChoice: "SegmentedChoice" }));
 vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), select: vi.fn() } }));
 vi.mock("./openGitHub", () => ({ openGitHub: vi.fn() }));
@@ -646,17 +653,16 @@ describe("the PR page", () => {
 		await render();
 		expect(segments().props.value).toBe("overview");
 		expect(segments().props.options.map((option: { key: string }) => option.key)).toEqual(["overview", "comments"]);
-		expect(byType("ChatMarkdown")[0]?.props.text).toBe("Fixes **the** page.");
-		expect(byType("ReviewCommentsSection")).toHaveLength(0);
+		expect(byType("GitHubComment")[0]?.props.body).toBe("Fixes **the** page.");
 		await show("comments");
-		expect(byType("ChatMarkdown").filter((node) => node.props.text === "Fixes **the** page.")).toHaveLength(0);
+		expect(byType("GitHubComment").filter((node) => node.props.body === "Fixes **the** page.")).toHaveLength(0);
 		expect(pill("Review now").length + renderer!.root.findAll((node) => (node.type as unknown) === "ReviewActionButton" && node.props.label === "Review now").length).toBeGreaterThan(0);
 	});
 
 	it("leaves the Description out when the PR has none, and links a shortened one", async () => {
 		fixtures.getSessionPR.mockResolvedValue([daemonPR()]);
 		await render();
-		expect(byType("ChatMarkdown")).toHaveLength(0);
+		expect(byType("GitHubComment")).toHaveLength(0);
 		expect(texts()).not.toContain("Open on GitHub");
 	});
 
@@ -721,6 +727,20 @@ describe("the PR page", () => {
 		await show("comments");
 		expect(renderer!.root.find((node) => node.props.testID === "pr-comments").props.style).toBeUndefined();
 		expect(fixtures.loadPRDetails).toHaveBeenCalledTimes(1);
+	});
+
+	it("says on the Overview when the PR's details can't be read, and tries again from there", async () => {
+		fixtures.getSessionPR.mockResolvedValue([daemonPR({ detailsObservedAt: undefined })]);
+		fixtures.loadPRDetails.mockRejectedValueOnce(new Error("forge down"));
+		await render();
+		expect(texts()).toContain("Couldn't load this PR's details.");
+		fixtures.getSessionPR.mockResolvedValue([daemonPR()]);
+		const retry = byType("ReviewActionButton").find((node) => node.props.accessibilityLabel === "Retry loading details")!;
+		await act(async () => { retry.props.onPress(); });
+		await act(async () => { await Promise.resolve(); });
+		expect(fixtures.loadPRDetails).toHaveBeenCalledTimes(2);
+		expect(texts()).not.toContain("Couldn't load this PR's details.");
+		expect(byType("ReviewActionButton").filter((node) => node.props.accessibilityLabel === "Retry loading details")).toHaveLength(0);
 	});
 
 	it("sends the open comments once when Send all is tapped again after a trip to the Overview", async () => {
@@ -800,6 +820,32 @@ describe("the PR page", () => {
 			await act(async () => { await swipe.props.onMerge(); });
 			expect(fixtures.mergeSessionPR).toHaveBeenCalledWith(fixtures.config, expect.objectContaining({ number: 12, headSha: "abcdef123456" }), { method: "rebase" });
 			vi.mocked(storage.getItem).mockImplementation(async () => null);
+		});
+
+		it("keeps one swipe from the drag through to merged, its method locked while it runs", async () => {
+			let finish!: (value: { queued: boolean }) => void;
+			fixtures.mergeSessionPR.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+			fixtures.getSessionPR.mockResolvedValue([daemonPR()]);
+			await render();
+			const mounts = swipeMounts.count;
+			await act(async () => { void byType("SwipeToMerge")[0].props.onMerge(); });
+			expect(byType("SwipeToMerge")[0].props).toMatchObject({ busy: true, busyLabel: "Merging…", merged: false });
+			// Still named, but no menu to pick another from.
+			expect(renderer!.root.findAll((node) => node.props.accessibilityLabel === "Merge method: Squash and merge").length).toBeGreaterThan(0);
+			expect(byType("MenuView").filter((node) => node.props.testID === "pr-merge-method")).toHaveLength(0);
+			await act(async () => { finish({ queued: false }); await Promise.resolve(); });
+			expect(byType("SwipeToMerge")[0].props).toMatchObject({ busy: false, merged: true, mergedLabel: "Merged PR #12" });
+			expect(swipeMounts.count).toBe(mounts);
+		});
+
+		it("says it is adding to the queue while the join runs", async () => {
+			let finish!: (value: { queued: boolean }) => void;
+			fixtures.mergeSessionPR.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+			fixtures.getSessionPR.mockResolvedValue([daemonPR({ mergeQueueRequired: true })]);
+			await render();
+			await act(async () => { void byType("SwipeToMerge")[0].props.onMerge(); });
+			expect(byType("SwipeToMerge")[0].props).toMatchObject({ busy: true, busyLabel: "Adding to queue…" });
+			await act(async () => { finish({ queued: true }); await Promise.resolve(); });
 		});
 
 		it("adds the PR to the merge queue a repository requires", async () => {
