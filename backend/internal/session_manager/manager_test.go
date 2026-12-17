@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -4792,6 +4793,11 @@ type fakeShellTerminalCloser struct {
 	ended     []domain.SessionID
 	err       error
 	sharedLog *[]string
+	running   bool
+}
+
+func (f *fakeShellTerminalCloser) RunsProgram(context.Context, domain.SessionID) bool {
+	return f.running
 }
 
 func (f *fakeShellTerminalCloser) SuspendSessionShells(_ context.Context, id domain.SessionID) (func(), error) {
@@ -7804,6 +7810,7 @@ func TestSpawnOrchestrator_ProjectRulesInSystemPrompt(t *testing.T) {
 	if strings.Contains(systemPrompt, "Worker-only rule.") {
 		t.Fatalf("worker rules must not be in orchestrator system prompt:\n%s", systemPrompt)
 	}
+	// V1 keeps the objective and its live OBJECTIVE.md, as on main.
 	objectiveFile := domain.ProjectObjectivePath(dataDir, "mer")
 	if !strings.Contains(systemPrompt, "## Your Objective\n\nKeep CI green.") || !strings.Contains(systemPrompt, objectiveFile) {
 		t.Fatalf("objective missing from orchestrator system prompt:\n%s", systemPrompt)
@@ -7996,17 +8003,22 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 		t.Fatalf("system prompt missing artifact dir %q:\n%s", wantDir, sp)
 	}
 	for _, want := range []string{
-		"summaries, final answers, and validation results stay in chat or report notes",
-		"Everything produced along the way is working material and goes in the system temp directory unless the user asked for it",
+		"Create a deliverable only when the user asks for a durable output or the task needs a reviewable one",
+		"An orchestrator instruction counts as a user request only when it says the human asked",
+		"chat or terminal reply",
+		"Do not register plans, status notes or test evidence unless the user explicitly requests them as deliverables",
+		"Other working material goes in the system temp directory unless the user asked for it",
 		"the scripts that generate the deliverable",
+		"Register and attach only the entry file",
+		"Leave supporting files unregistered unless separately requested",
 		"does not authorize publishing it",
-		"`ao session get mer-7` lists its public link",
+		"it makes a private link only the user can open, and only the user makes a link public",
 		// A feedback round revises the artifact it already made.
 		"A later round on the same thread or topic is a revision, not a new deliverable",
 		"to retitle it, rename it with `mv` to an unused name",
 		// A terminal session has no thread, so a requested before/after goes on the page.
 		"When the user asks to see or keep before/after comparisons, keep one HTML page per thread, register it once, and add each round to it.",
-		"Review visuals nobody asked to see go in the system temp directory, not here.",
+		"Keep internal review visuals in the system temp directory.",
 		"neither `ao report --artifact` nor a kept render registers one",
 		"the `commands/artifact.md` guide",
 	} {
@@ -8031,7 +8043,7 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 	}
 	for _, want := range []string{
 		"When the user asks to keep before/after comparisons, keep one HTML page per thread, register it once, and add each round to it.",
-		"Other review visuals go in the thread with `html_render`, or in the system temp directory when nobody asked to see them, not here.",
+		"Show one-off feedback visuals in the thread with `html_render`.",
 	} {
 		if !strings.Contains(chatPrompt, want) {
 			t.Fatalf("chat session prompt missing %q", want)
@@ -8053,7 +8065,18 @@ func TestSystemPrompt_OrchestratorGetsArtifactGuidance(t *testing.T) {
 			t.Fatalf("buildSystemPrompt chat=%v: %v", chat, err)
 		}
 		wantDir := filepath.ToSlash(filepath.Join(m.dataDir, "artifacts", "mer-orchestrator-2"))
-		for _, want := range []string{"## Session Artifacts", wantDir, "Run `ao artifact add <path>`"} {
+		for _, want := range []string{
+			"## Session Artifacts", wantDir, "Run `ao artifact add <path>`",
+			"needs to review it to make a decision",
+			"When files outside a PR or MR are the only deliverables, spawn the worker with `--output artifact`",
+			"For a PR or MR plus a separate file, have the ordinary worker register the file separately",
+			"register one entry file per deliverable",
+			"ask the human how to transfer the file",
+			"Do not copy a worker's file into your own artifact directory",
+			"Only link a local artifact if a worker attached it to a report or `ao artifact ls <session> --json`",
+			"Link the worker's original deliverable when it exists locally",
+			"name the cloud session and file",
+		} {
 			if !strings.Contains(sp, want) {
 				t.Fatalf("orchestrator prompt (chat=%v) missing %q:\n%s", chat, want, sp)
 			}
@@ -8091,6 +8114,9 @@ func TestSystemPrompt_ArtifactRequestedOutput(t *testing.T) {
 				t.Fatalf("artifact output section present = %v, want %v:\n%s", got, tc.want, sp)
 			}
 			if tc.want {
+				if !strings.Contains(sp, "If the human neither requested a file nor needs one to make a decision, skip file creation") {
+					t.Error("artifact output bypasses the user-facing deliverable criteria")
+				}
 				if !strings.Contains(sp, "Do not push or open a PR/MR unless") ||
 					!strings.Contains(sp, "later direct human instruction or authorized orchestrator scope update") {
 					t.Errorf("artifact prompt missing conditional publishing rule:\n%s", sp)
@@ -14343,5 +14369,77 @@ func TestSessionsKeepTheProjectShapeTheyWereMadeWith(t *testing.T) {
 	nested := domain.SessionRecord{ID: "ao-2", ProjectID: "ao", WorkspaceLayout: domain.SessionWorkspaceLayoutNested}
 	if got, err := m.loadSessionProject(ctx, nested); err != nil || got.Kind != domain.ProjectKindWorkspace || got.Path != "/data/projects/ao" {
 		t.Fatalf("nested session's project = %+v, %v; want the owned root", got, err)
+	}
+}
+
+type settledChat struct {
+	ChatLauncher
+	settled map[domain.SessionID]bool
+}
+
+func (c settledChat) ChatSettled(_ context.Context, id domain.SessionID) (bool, error) {
+	return c.settled[id], nil
+}
+
+type subagentStore struct {
+	*fakeStore
+	awaits bool
+}
+
+func (s subagentStore) AwaitsSubagents(context.Context, domain.SessionID) (bool, error) {
+	return s.awaits, nil
+}
+
+type workloadRuntime struct {
+	*fakeRuntime
+	commands int
+	err      error
+}
+
+func (r workloadRuntime) RunningWorkloadCommands(context.Context, ports.RuntimeHandle, ports.SupervisedProcessRef) (int, error) {
+	return r.commands, r.err
+}
+
+func TestHoldsArchiveWhileTheSessionStillWorks(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mode                           domain.SessionMode
+		unsettled, awaits, shell, want bool
+		childUnsettled, childFailed    bool
+		commands                       int
+		probeErr                       error
+		agent                          ports.Agent
+	}{
+		"nothing left":                {},
+		"chat not settled":            {unsettled: true, want: true},
+		"subagent at work":            {awaits: true, want: true},
+		"subagent's command runs on":  {childUnsettled: true, want: true},
+		"subagent that never started": {childUnsettled: true, childFailed: true},
+		"program in a shell":          {shell: true, want: true},
+		"terminal, nothing left":      {mode: domain.SessionModeTUI},
+		"terminal, command still run": {mode: domain.SessionModeTUI, commands: 1, want: true},
+		"terminal, probe failed":      {mode: domain.SessionModeTUI, probeErr: errors.New("no process table"), want: true},
+		"agent without a supervisor":  {mode: domain.SessionModeTUI, probeErr: errors.New("exact supervisor is not running"), agent: fakeAgent{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker,
+				Mode: cmp.Or(tc.mode, domain.SessionModeChat), Activity: domain.Activity{State: domain.ActivityIdle}}
+			st.sessions["mer-2"] = domain.SessionRecord{ID: "mer-2", ProjectID: "mer", Kind: domain.KindSubagent, ParentSessionID: "mer-1", Mode: domain.SessionModeChat}
+			if tc.childFailed {
+				child := st.sessions["mer-2"]
+				child.ProvisionState = domain.SessionProvisionFailed
+				st.sessions["mer-2"] = child
+			}
+			m.chat = settledChat{settled: map[domain.SessionID]bool{"mer-1": !tc.unsettled, "mer-2": !tc.childUnsettled}}
+			m.store, m.runtime = subagentStore{st, tc.awaits}, workloadRuntime{rt, tc.commands, tc.probeErr}
+			m.agents = singleAgent{agent: tc.agent}
+			if tc.agent == nil {
+				m.agents = singleAgent{agent: supervisedLaunchAgent{}}
+			}
+			m.SetShellTerminalCloser(&fakeShellTerminalCloser{running: tc.shell})
+			if got := m.HoldsArchive(context.Background(), "mer-1"); got != tc.want {
+				t.Fatalf("held = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

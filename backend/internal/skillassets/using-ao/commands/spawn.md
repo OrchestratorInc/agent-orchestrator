@@ -37,7 +37,7 @@ The prompt may be the argument or `--prompt`, not both.
 | `--computer string` | Run on one of the organization's cloud computers (name or id from `ao hosts --kind cloud`). The project is `-p`, else the computer's project, else the organization's only project. A sleeping computer wakes first | - |
 | `--host string` | Run on a linked machine, Orchestrator Cloud (`cloud`) or a cloud computer, by name or id from `ao hosts` | This machine |
 | `--mode chat\|tui` | Initial session interface; Chat requires harness support (including Grok Build via native ACP) | Daemon default, otherwise Terminal UI |
-| `--output artifact` | Ask the worker for a file in its artifact directory instead of a PR | Ordinary task |
+| `--output artifact` | Request finished user-facing files in the worker’s artifact directory instead of a PR or MR. Omit this flag for mixed requests. | Ordinary task |
 | `--review` | Claim the PR to review it, not work on it: turn off automatic CI and review-comment fixing and native auto-review before the claim. Implies `--no-takeover` | Requires `--claim-pr` |
 | `--no-takeover` | Refuse if another active session owns the claimed PR (requires `--claim-pr`) | - |
 | `-p, --project string` | Project id to spawn the session in | Optional when `--standalone` is used; defaults to `AO_PROJECT_ID` or the current repo's registered project |

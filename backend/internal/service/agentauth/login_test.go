@@ -572,6 +572,15 @@ func TestUILoginHelper(t *testing.T) {
 	case "wait":
 		fmt.Println("https://auth.openai.com/codex/device\nABCD-EFGHI")
 		time.Sleep(time.Minute)
+	case "agy-login-help":
+		// Agy 1.5.30's `agy login --help`.
+		fmt.Println("Usage: agy login [flags]\n\nSign in to your account\n\nFlags:\n  -h            Show help\n  --help        Show help\n" +
+			"  --no-browser  Print the sign-in URL and paste the authorization code instead of opening a browser\n" +
+			"  --status      Check current authentication status and exit (0 if signed in, 1 otherwise)")
+	case "agy-old-help":
+		// An Agy without a login subcommand.
+		fmt.Println("Error: unknown command \"login\"")
+		os.Exit(2)
 	}
 	os.Exit(0)
 }

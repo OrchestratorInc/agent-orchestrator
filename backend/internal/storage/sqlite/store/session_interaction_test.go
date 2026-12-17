@@ -178,6 +178,9 @@ func TestAcceptedSteeringInteractionIsIdempotentAndTruthful(t *testing.T) {
 			if !got.Metadata.LatestUserPromptAt.IsZero() {
 				t.Fatal("steer altered human-only prompt facts")
 			}
+			if tc.human != got.Metadata.EngagedAt.Equal(at) {
+				t.Fatalf("engaged=%v", got.Metadata.EngagedAt)
+			}
 		})
 	}
 }

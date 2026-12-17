@@ -20,6 +20,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/default-interface": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Records the caller's current default worker session interface, the desktop's "Default session interface" setting. A worker an orchestrator of the caller's spawns (ao spawn) starts in it, so a change applies to later spawns of orchestrators created before it. A harness without a Chat controller starts in tui either way. The desktop sends it when the setting changes and when it connects. */
+        put: operations["putDefaultInterface"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/data-retention": {
         parameters: {
             query?: never;
@@ -229,6 +246,7 @@ export interface paths {
         delete: operations["removeAgentAccount"];
         options?: never;
         head?: never;
+        /** @description Renames the account and, when color is given, sets its color ("" clears it). 409 AGENT_ACCOUNT_COLOR_TAKEN when another account of the same agent already uses the color. */
         patch: operations["renameAgentAccount"];
         trace?: never;
     };
@@ -424,7 +442,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Starts uploading one file the page being uploaded (uploadToken, from createArtifactShareUpload) refers to by relative path, such as an image. The link serves it at path under its root, so <img src="images/a.png"> in the page loads the file whose path is images/a.png. Any file type may be included, and there is no file size limit but for video, as for a link's own file. Its parts go as the page's do (presignArtifactShareParts, PUT each, abortArtifactShareUpload to cancel); finish it with completeArtifactShareFileUpload. 400 invalid_request for a path that is absolute, has an empty, "." or ".." segment, a backslash or a control character, or is reserved (raw, or under _ao/ or a first segment starting with ~); 429 artifact_share_rate_limited past the hourly allowance. A control plane that predates included files answers 404. 415 artifact_share_type_unsupported for a video the control plane does not serve, and 413 artifact_share_video_too_large for one over its size limit, as for a link's own file: a client leaves that file out and publishes the page with the rest, naming them in finalizeArtifactShare's files (an empty list when none uploaded), since an update without files keeps the files the link served. */
+        /** @description Starts uploading one file the page being uploaded (uploadToken, from createArtifactShareUpload) refers to by relative path, such as an image. The link serves it at path under its root, so <img src="images/a.png"> in the page loads the file whose path is images/a.png. Any file type may be included, and there is no file size limit but for video, as for a link's own file. Its parts go as the page's do (presignArtifactShareParts, PUT each, abortArtifactShareUpload to cancel); finish it with completeArtifactShareFileUpload. 400 invalid_request for a path that is absolute, has an empty, "." or ".." segment, a backslash or a control character, or is reserved (raw, or under _ao/ or a first segment starting with ~, but for a CDN copy's ~lib/<host>/... path with its sourceUrl, on a control plane that says pageLibraries); 429 artifact_share_rate_limited past the hourly allowance. A control plane that predates included files answers 404. 415 artifact_share_type_unsupported for a video the control plane does not serve, and 413 artifact_share_video_too_large for one over its size limit, as for a link's own file: a client leaves that file out and publishes the page with the rest, naming them in finalizeArtifactShare's files (an empty list when none uploaded), since an update without files keeps the files the link served. */
         post: operations["createArtifactShareFileUpload"];
         delete?: never;
         options?: never;
@@ -449,6 +467,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/artifact-shares/uploads/files/attach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Attaches a batch of a page's finished files, by the fileTokens completeArtifactShareFileUpload answered, to the page's upload, to be published together when it is finalized with stagedFiles. A page may use any number of files; one request attaches at most 1,000 (400 artifact_share_too_many_files). Attaching a path again replaces the file attached there, so a batch may be sent again. 400 artifact_share_upload_invalid for an upload token that is not this user's page upload or has expired, or a fileToken that is not one of this upload's link. Present when ArtifactShareList.pageFileBatches is true; a control plane that predates it answers 404. */
+        post: operations["attachArtifactShareFiles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/artifact-shares/uploads/files/keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Attaches to a republish, as attachArtifactShareFiles does, the files the link already serves unchanged: at the same path, with the same size and SHA-256. They are not uploaded again and do not count against the hourly allowance. Answers the paths kept; the client uploads and attaches the rest. Only an update of an active link (createArtifactShareUpload with shareId) keeps anything. When another publish replaces a kept file before this one is finalized, finalizeArtifactShare answers 409 artifact_share_upload_gone and the client publishes again without keeping. At most 1,000 files per request. Present when ArtifactShareList.pageFileBatches is true. */
+        post: operations["keepArtifactShareFiles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/artifact-shares/finalize": {
         parameters: {
             query?: never;
@@ -458,7 +510,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Finishes an upload from every one of its parts, in order, and publishes it: 201 with a new link, or 200 with replaced true when it updated or restored the document's link. The link limit is checked again, so 409 artifact_share_limit_reached can still come back here. 400 artifact_share_parts_invalid when the parts do not make up the upload; 409 artifact_share_upload_gone when it was already finalized, cancelled or expired (start again); 400 artifact_share_upload_invalid for a token that is not this user's or has expired, or a fileToken that is not one of this upload's link; 400 artifact_share_too_many_files for more than 200 files; 409 artifact_share_upload_gone when an included file's upload expired. */
+        /** @description Finishes an upload from every one of its parts, in order, and publishes it: 201 with a new link, or 200 with replaced true when it updated or restored the document's link. The link limit is checked again, so 409 artifact_share_limit_reached can still come back here. 400 artifact_share_parts_invalid when the parts do not make up the upload; 409 artifact_share_upload_gone when it was already finalized, cancelled or expired (start again); 400 artifact_share_upload_invalid for a token that is not this user's or has expired, or a fileToken that is not one of this upload's link; 400 artifact_share_too_many_files for more than 1,000 files listed (attach more with attachArtifactShareFiles and finalize with stagedFiles); 409 artifact_share_upload_gone when an included file's upload expired or a kept file was replaced. */
         post: operations["finalizeArtifactShare"];
         delete?: never;
         options?: never;
@@ -2473,8 +2525,28 @@ export interface paths {
         put?: never;
         /** @description Publishes one of this session's committed artifact files as a share link, as finalizeArtifactShare publishes a local file: the same link limit (409 artifact_share_limit_reached), one link per file, and shareId to point an existing link at the file's current version. The link serves a copy of the file, so it outlives the session's file; unpublishing deletes only the copy. 404 when the caller is not a member of the organization or the session holds no file at path; 409 artifact_share_source_changed when the session's file is no longer the sha256 the caller was shown (inspect it again); 415 artifact_share_type_unsupported for a video the control plane does not serve, 413 artifact_share_video_too_large for one over its size limit, as for a local file (createArtifactShareUpload).
          *     An HTML page's files go with it when files lists them: the images and other files the page refers to by relative path, which the caller finds in the page and the session's artifact list. Each listed file's current committed version is copied beside the page, and the link then serves exactly those files at their paths. A listed file the session no longer holds, a video the control plane does not serve and one over its size limit are left out and named in pageFiles; the page is still published. Without files, an active link keeps the files it has. A control plane that predates files answers 400 invalid_request to a request that lists them.
-         *     Only a person publishes: the route accepts only a signed-in account session, the bearer token of every user route. Worker, sandbox and host credentials get 401, so a cloud session's agent cannot publish its own files. Only the person who created the session shares its files, under their own link limit: another member of the organization, who may read them, gets 403 artifact_share_not_owner, as does anyone for a session with no creator on record; a guest of a shared project gets 404. */
+         *     The route accepts only a signed-in account session, the bearer token of every user route; worker, sandbox and host credentials get 401. A cloud session's agent publishes its own files with shareWorkerArtifact, as the person who created the session. Only the person who created the session shares its files, under their own link limit: another member of the organization, who may read them, gets 403 artifact_share_not_owner, as does anyone for a session with no creator on record; a guest of a shared project gets 404. */
         post: operations["shareSessionArtifact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/share/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Copies a batch of the files the HTML page at path uses, at most 1,000, for the link the page will be shared to, as shareSessionArtifact copies a files list, and stages them. The first batch answers a stageToken naming that link (shareId, or the page's document); every later batch and shareSessionArtifact send it. A file the link already serves at the same path and version is kept, not copied. Copies count against the caller's hourly allowance (429 artifact_share_rate_limited with Retry-After); kept files and files left out do not. Errors are shareSessionArtifact's. Present when ArtifactShareList.pageFileBatches is true. */
+        post: operations["stageSessionArtifactShareFiles"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4448,6 +4520,85 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/worker/artifacts/share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Publishes a committed file of the worker's own session as a private
+         *     share link of the person who created the session, which is what ao
+         *     artifact share calls. It is the link that person gets from
+         *     shareSessionArtifact: it counts against their link limit, and sharing
+         *     the file again updates the link they already have for it, from any
+         *     client. The link opens only for that person until they make it public
+         *     or share it, in the app; once they have, sharing the file again is
+         *     refused with 409 artifact_share_user_shared and the link keeps what it
+         *     serves. files lists an HTML page's
+         *     files, as shareSessionArtifact's files do, except that each file's
+         *     sha256 is its current committed version in the session: the caller
+         *     finds them in the page and the session's committed files. A listed
+         *     file the session does not hold is named in pageFiles.missing. Without
+         *     files, an active link keeps the files it has. 404 for a file not yet
+         *     synced; 403 artifact_share_not_owner for a session with no creator on
+         *     record. Registered only while share links are on. Requires
+         *     `worker:connect`.
+         *      */
+        post: operations["shareWorkerArtifact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/artifacts/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Lists the active share links of the worker's own session's files, of
+         *     the person who created the session, with who each is shared with:
+         *     what ao artifact shares prints. Links of the person's other files are
+         *     never listed. Registered only while share links are on. Requires
+         *     `worker:connect`.
+         *      */
+        get: operations["listWorkerArtifactShares"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/artifacts/shares/{shareId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shareId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Unpublishes a link of the worker's own session's files, as
+         *     deleteArtifactShare does for its owner: what ao artifact unshare
+         *     calls. 404 for a link that is not one of the session's files' active
+         *     links. Requires `worker:connect`.
+         *      */
+        delete: operations["unpublishWorkerArtifactShare"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/worker/skills": {
         parameters: {
             query?: never;
@@ -4646,6 +4797,11 @@ export interface paths {
         put?: never;
         /** @description Completes a claimed durable command. The worker token epoch, request
          *     status, request expiry, and positive claim attempt are checked.
+         *
+         *     A large result may be sent gzip-compressed with `Content-Encoding:
+         *     gzip`; the size limit applies to the decompressed body. A body that
+         *     is not valid gzip is answered 400, and any other encoding 415, after
+         *     which a worker sends the result uncompressed.
          *      */
         post: operations["completeWorkerTransport"];
         delete?: never;
@@ -7825,9 +7981,14 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+            /** @description Set when this user-scoped connection acts with the caller's GitHub authorization and they no longer have one: its repositories return once they authorize GitHub again, which startGitHubInstallation then offers. Absent otherwise. */
+            userAuthorizationRequired?: boolean;
         };
         GitHubInstallationStart: {
-            /** Format: uri */
+            /**
+             * Format: uri
+             * @description The GitHub page to open: installing the GitHub App, or GitHub's authorization page when one of the caller's connections has userAuthorizationRequired set.
+             */
             installationUrl: string;
             /** Format: date-time */
             expiresAt: string;
@@ -8325,6 +8486,8 @@ export interface components {
         };
         ChatModelsResponse: {
             models: components["schemas"]["ChatModel"][];
+            /** @description Models this agent runs that the user's account lacks, each with a description that says what it needs. Present only beside an account's own list. Clients may show them, but cannot pick them. */
+            unavailableModels?: components["schemas"]["ChatModel"][];
             /**
              * @description Where the list came from. worker: reported by a Cloud worker running this CLI version with the user's current credential. release: the models the control plane's pinned CLI version supports.
              * @enum {string}
@@ -8898,6 +9061,9 @@ export interface components {
         };
         /** @enum {string} */
         SessionInterfaceMode: "tui" | "chat";
+        PutDefaultInterfaceInput: {
+            interfaceMode: components["schemas"]["SessionInterfaceMode"];
+        };
         /** @enum {string} */
         SessionInterfaceTransitionPolicy: "drain" | "interrupt";
         /** @enum {string} */
@@ -8999,6 +9165,13 @@ export interface components {
             interfaceMode: components["schemas"]["SessionInterfaceMode"];
             activityState: components["schemas"]["SessionActivityState"];
             status: components["schemas"]["SessionStatus"];
+            /**
+             * @description Board lane the control plane derived for the session with the shared Kanban reducer the local daemon runs, so a cloud session sits in the lane a local one with the same facts would. Clients place the session here instead of mapping `status`. Absent from older control planes and from responses that do not read the session's pull requests; a client then places the session by `status`.
+             * @enum {string}
+             */
+            kanbanColumn?: "building" | "validating" | "needs_review" | "ready" | "archive";
+            /** @description Phrase shown on the session's card inside `kanbanColumn`, such as "Fixing CI failures" or "Needs human review", ready to render as-is. Sent together with `kanbanColumn`. */
+            displayStatus?: string;
             capabilities?: components["schemas"]["AgentCapability"][];
             runtimeConnected: boolean;
             runtimeState?: string;
@@ -9272,6 +9445,8 @@ export interface components {
             grantCount?: number;
             /** @description How many files the link serves beside its own, at their paths under contentUrl (see createArtifactShareFileUpload). Absent from a control plane that predates included files. */
             fileCount?: number;
+            /** @description Where the link serves its HTML page under its root, when not at the root (see ArtifactShareFinalizeInput.entryPath). Absent, the page is served at the root. */
+            entryPath?: string;
         };
         /**
          * @description Who a link opens for. restricted: only its owner and the emails it is shared with, once they sign in with that verified email; its file needs a view token (viewArtifactShare), so share viewerUrl, never contentUrl. anyone: everyone with the link, no sign-in. Absent from a control plane that predates private links, where every link is anyone.
@@ -9358,6 +9533,12 @@ export interface components {
             used: number;
             /** @description True when links may be private here: the viewer has sign-in. Absent or false, links are public only, and publishing restricted, inviting, or switching a link to restricted returns 409 artifact_share_private_unavailable. */
             privateLinks?: boolean;
+            /** @description True when a publish may serve its HTML page at an entryPath under the link's root. Absent or false, a publish with entryPath is refused. */
+            pageEntries?: boolean;
+            /** @description True when a link serves any number of files beside its page: they are attached in batches (attachArtifactShareFiles, keepArtifactShareFiles, stageSessionArtifactShareFiles) and published with stagedFiles or stageToken. Absent or false, a publish lists at most 200 files in one request. */
+            pageFileBatches?: boolean;
+            /** @description True when a page may include copies of the libraries it loads from a CDN, uploaded with sourceUrl and served under ~lib/<host>/. Absent or false, a file upload with sourceUrl is refused. */
+            pageLibraries?: boolean;
         };
         ArtifactShareUploadInput: {
             /** @description The file name, without a directory. */
@@ -9427,6 +9608,33 @@ export interface components {
             uploadToken: string;
             parts: components["schemas"]["ArtifactShareCompletedPart"][];
         };
+        ArtifactShareAttachFilesInput: {
+            /** @description The page's upload, from createArtifactShareUpload. */
+            uploadToken: string;
+            files: {
+                /** @description From completeArtifactShareFileUpload; opaque. */
+                fileToken: string;
+            }[];
+        };
+        ArtifactShareAttachedFiles: {
+            /** @description How many files this request attached. */
+            attached: number;
+        };
+        ArtifactShareKeepFilesInput: {
+            /** @description The page's upload, from createArtifactShareUpload with shareId. */
+            uploadToken: string;
+            files: {
+                /** @description Where the link serves the file, as ArtifactShareFileUploadInput.path. */
+                path: string;
+                /** Format: int64 */
+                size: number;
+                sha256: string;
+            }[];
+        };
+        ArtifactShareKeptFiles: {
+            /** @description The paths kept and attached; the rest are uploaded. */
+            kept: string[];
+        };
         ArtifactShareFinalizeInput: {
             uploadToken: string;
             parts: components["schemas"]["ArtifactShareCompletedPart"][];
@@ -9434,21 +9642,32 @@ export interface components {
             access?: components["schemas"]["ArtifactShareAccess"];
             /** @description Emails to share the link with as it is published, as addArtifactShareGrants does. */
             emails?: string[];
+            /** @description Publish only while the link stays private: when the link it would update is public or shared with anyone, the route answers 409 artifact_share_user_shared and publishes nothing. It needs access restricted and no emails (400 invalid_request otherwise). */
+            privateOnly?: boolean;
             /** @description Every file the link serves beside its own from now on, each from completeArtifactShareFileUpload under this upload, at most one per path; an empty list leaves it none. Absent, an active link keeps the files it has and a new or restored one has none. A private link's page that has files, opened at contentUrl with its view token in the query, is redirected to /~vt/<token>/ under the same host, so the files it refers to by relative path carry the token. */
             files?: {
                 /** @description From completeArtifactShareFileUpload; opaque. */
                 fileToken: string;
             }[];
+            /** @description In place of files: the link serves exactly the files attached to this upload (attachArtifactShareFiles, keepArtifactShareFiles), any number of them, none when none were. Sent with files, 400 invalid_request. */
+            stagedFiles?: boolean;
+            /** @description With files or stagedFiles, where the link serves its HTML page under its root, when not at the root: a path as an included file's is, at most 1,024 bytes of UTF-8, naming an HTML page, at which no included file is served. A page that uses files from beside its own folder is served at its path under the folder they share, so its relative references resolve to them; contentUrl stays the root, which redirects there (under /~vt/<token>/ for a private link). It is replaced with the link's files: files or stagedFiles without it serve the page at the root again. Refused with 400 artifact_share_entry_invalid otherwise. */
+            entryPath?: string;
         };
         ArtifactShareFileUploadInput: {
             /** @description The page's upload, from createArtifactShareUpload. */
             uploadToken: string;
-            /** @description Where the link serves the file: slash-separated, relative to the page, as a browser asks for it once it resolves the page's relative URL (images/a.png, not ./images/a.png). */
+            /** @description Where the link serves the file: slash-separated, relative to the link's root, as a browser asks for it once it resolves the page's relative URL (images/a.png, not ./images/a.png). The root is the page's own folder unless the page is served at entryPath: a page at entryPath site/index.html that loads img/a.png has it at site/img/a.png. A copy of a library the page loads from a CDN names sourceUrl and is served under ~lib/<host>/: at the URL's path, with ~<hash><extension> added to the file name when the URL has a query or its path lacks a fitting extension, or at ~lib/<host>/~<hash><extension> when the path cannot be served as it is. One loaded through an import map's prefix is served at the path it was asked for under the prefix's folder, with sourceUrl the URL that request redirected to, on the same host. No other file may be under ~lib/. */
             path: string;
             /** Format: int64 */
             size: number;
             /** @description The whole file's SHA-256, as for the page. */
             sha256: string;
+            /**
+             * Format: uri
+             * @description For a copy of a library the page loads from a CDN: the https URL it was downloaded from, on the host its path names, on the default port, without a user name, password or fragment. Taken only by a control plane that says pageLibraries.
+             */
+            sourceUrl?: string;
         };
         ArtifactShareFileUploaded: {
             /** @description Lists the file in finalizeArtifactShare; opaque. */
@@ -9474,8 +9693,49 @@ export interface components {
             access?: components["schemas"]["ArtifactShareAccess"];
             /** @description Emails to share the link with as it is published, as addArtifactShareGrants does. */
             emails?: string[];
-            /** @description The files the HTML page at path uses, to serve beside it. An empty list leaves the link no files; absent, an active link keeps the files it has. */
+            /** @description Publish only while the link stays private: when the link it would update is public or shared with anyone, the route answers 409 artifact_share_user_shared and publishes nothing. It needs access restricted and no emails (400 invalid_request otherwise). */
+            privateOnly?: boolean;
+            /** @description The files the HTML page at path uses, to serve beside it. An empty list leaves the link no files; absent, an active link keeps the files it has. A page with more files stages them with stageSessionArtifactShareFiles and sends stageToken instead. */
             files?: components["schemas"]["SessionArtifactShareFile"][];
+            /** @description In place of files: the link serves exactly the files staged under this token (stageSessionArtifactShareFiles), any number of them, and is the link the token was staged for. Sent with files, 400 invalid_request; a token that is another caller's or page's, or has expired, 400 artifact_share_upload_invalid. */
+            stageToken?: string;
+            /** @description With files or stageToken, where the link serves its HTML page under its root, as ArtifactShareFinalizeInput.entryPath is, at most 1,024 bytes of UTF-8; files or stageToken without it serve the page at the root again. Refused with 400 artifact_share_entry_invalid otherwise. */
+            entryPath?: string;
+        };
+        SessionArtifactShareFilesInput: {
+            /** @description The page's path in the session's artifact directory, as SessionArtifact.path. */
+            path: string;
+            /** @description The page's SessionArtifact.sha256, as shareSessionArtifact takes it. */
+            sha256: string;
+            /**
+             * Format: uuid
+             * @description On the first batch, the active link the page will be shared to, as shareSessionArtifact takes it.
+             */
+            shareId?: string;
+            /** @description On every batch but the first, the stageToken the first answered. */
+            stageToken?: string;
+            files: components["schemas"]["SessionArtifactShareFile"][];
+        };
+        SessionArtifactShareFilesStaged: {
+            /** @description Sent with every later batch and with shareSessionArtifact; opaque. */
+            stageToken: string;
+            /**
+             * Format: date-time
+             * @description When the staged files can no longer be shared.
+             */
+            expiresAt: string;
+            pageFiles: components["schemas"]["SessionArtifactShareStagedPageFiles"];
+        };
+        /** @description What staging this batch did with the files it listed. It covers this batch only, not the files staged by earlier batches under the same token, and publishes nothing: the link's files change only when shareSessionArtifact sends the token. A caller adds the batches up. */
+        SessionArtifactShareStagedPageFiles: {
+            /** @description How many of this batch's files were staged. */
+            included: number;
+            /** @description The paths of this batch's videos left out because the control plane does not serve them. */
+            refusedVideos: string[];
+            /** @description The paths of this batch's videos left out for being over the control plane's size limit. */
+            tooLargeVideos: string[];
+            /** @description The paths of this batch's files left out because the session no longer holds them, or holds another version than the sha256 listed. */
+            missing: string[];
         };
         SessionArtifactShareFile: {
             /** @description Where the link serves the file, relative to its root, as the page's relative reference resolves: no empty, "." or ".." segment, and not raw, _ao/ or a first segment starting with ~. */
@@ -9724,6 +9984,23 @@ export interface components {
         };
         WorkerArtifactRegistrationInput: {
             paths: string[];
+        };
+        WorkerArtifactShareInput: {
+            path: string;
+            files?: {
+                /** @description Where the page's link serves the file, relative to the page. */
+                path: string;
+                /** @description The file's path in the session's artifacts. */
+                artifactPath: string;
+            }[];
+        };
+        WorkerArtifactShareList: {
+            shares: {
+                /** @description The session's file the link serves. */
+                path: string;
+                share: components["schemas"]["ArtifactShare"];
+                grants: components["schemas"]["ArtifactShareGrantList"];
+            }[];
         };
         WorkerArtifactRegistrationResult: {
             /** @description Every file the session has registered. */
@@ -11207,6 +11484,7 @@ export interface components {
             agent: components["schemas"]["CloudAgentHarness"];
             /** @description The name the user gave the account; empty when they gave none. */
             name: string;
+            color?: components["schemas"]["CloudAgentAccountColor"];
             /** @enum {string} */
             credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             /** @description New sessions of the agent run on it. */
@@ -11274,7 +11552,13 @@ export interface components {
         };
         RenameAgentAccountInput: {
             name: string;
+            color?: components["schemas"]["CloudAgentAccountColor"];
         };
+        /**
+         * @description The account's color, unique among the agent's accounts; empty when it has none. A control plane that predates account colors omits it.
+         * @enum {string}
+         */
+        CloudAgentAccountColor: "" | "red" | "orange" | "amber" | "green" | "teal" | "blue" | "violet" | "pink";
         SessionAgentAccount: {
             agent: components["schemas"]["CloudAgentHarness"];
             /**
@@ -11671,6 +11955,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CurrentAccount"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putDefaultInterface: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutDefaultInterfaceInput"];
+            };
+        };
+        responses: {
+            /** @description The recorded default. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PutDefaultInterfaceInput"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description validation_error. interfaceMode is not tui or chat. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             default: components["responses"]["Error"];
@@ -12593,6 +12920,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactShareFileUploaded"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    attachArtifactShareFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactShareAttachFilesInput"];
+            };
+        };
+        responses: {
+            /** @description The files attached. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactShareAttachedFiles"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    keepArtifactShareFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactShareKeepFilesInput"];
+            };
+        };
+        responses: {
+            /** @description The files kept. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactShareKeptFiles"];
                 };
             };
             default: components["responses"]["Error"];
@@ -14029,7 +14406,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A short-lived GitHub App installation attempt. */
+            /** @description A short-lived GitHub App installation attempt, or, when one of the caller's connections needs their GitHub authorization again, a short-lived GitHub authorization attempt. */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -15544,7 +15921,7 @@ export interface operations {
     deleteSession: {
         parameters: {
             query?: {
-                /** @description Also delete the session's artifact files. A restored session comes back without them. */
+                /** @description Also delete the session's artifact files. A restored session comes back without them. A service key needs manage for this; operate ends the session only. */
                 deleteArtifacts?: boolean;
                 /** @description Deletes the session only as the copy a move to an AO daemon left: the move/export with this moveId. Refused (409 MOVE_COPY_IN_USE) when the session was restarted or has activity after that export. */
                 moveId?: string;
@@ -16695,6 +17072,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactSharePublishResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    stageSessionArtifactShareFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionArtifactShareFilesInput"];
+            };
+        };
+        responses: {
+            /** @description The batch staged. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionArtifactShareFilesStaged"];
                 };
             };
             default: components["responses"]["Error"];
@@ -20182,6 +20587,88 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    shareWorkerArtifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerArtifactShareInput"];
+            };
+        };
+        responses: {
+            /** @description The link already served this file, or was updated with it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactSharePublishResult"];
+                };
+            };
+            /** @description A new link serves the file. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactSharePublishResult"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listWorkerArtifactShares: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's links. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerArtifactShareList"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            default: components["responses"]["Error"];
+        };
+    };
+    unpublishWorkerArtifactShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shareId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link was revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            default: components["responses"]["Error"];
+        };
+    };
     getWorkerSkills: {
         parameters: {
             query?: never;
@@ -20532,7 +21019,10 @@ export interface operations {
     completeWorkerTransport: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `gzip` for a compressed body; absent or `identity` for a plain one. */
+                "Content-Encoding"?: "gzip" | "identity";
+            };
             path: {
                 requestId: components["parameters"]["WorkerRequestId"];
             };
@@ -20558,6 +21048,10 @@ export interface operations {
             403: components["responses"]["WorkerScopeRequired"];
             /** @description The command is no longer claimed or has expired. */
             409: components["responses"]["Error"];
+            /** @description The (decompressed) result is larger than the control plane accepts; the request is failed. */
+            413: components["responses"]["Error"];
+            /** @description The body's Content-Encoding is not gzip or identity (code UNSUPPORTED_CONTENT_ENCODING). */
+            415: components["responses"]["Error"];
         };
     };
     failWorkerTransport: {

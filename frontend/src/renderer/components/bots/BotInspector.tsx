@@ -2,13 +2,13 @@ import { type CSSProperties, type ReactNode, type RefObject, useCallback, useEff
 import { useNavigate } from "@tanstack/react-router";
 import { useBrowserView } from "../../hooks/useBrowserView";
 import { useHostConnection } from "../../hooks/useHostConnection";
-import { sessionBrowserUnavailable } from "../../lib/artifact-preview";
+import { sessionPreviewUnavailable } from "../../lib/artifact-preview";
 import { nextArtifactRequestKey } from "../../lib/artifact-requests";
 import { LOCAL_HOST, sessionUiKey } from "../../lib/hosts";
 import { useModularSidebarEnabled } from "../../lib/modular-sidebar";
 import { useSideChatsAvailable, useSideChatTab } from "../../lib/side-chats";
 import { inspectorIsOpen, type InspectorView, useUiStore } from "../../stores/ui-store";
-import type { WorkspaceSession } from "../../types/workspace";
+import { sessionIsActive, type WorkspaceSession } from "../../types/workspace";
 import { useBrowserAnnotationQueue } from "../BrowserPanel";
 import type { ArtifactOpenRequest } from "../SessionArtifactsView";
 import { SessionFileExplorer } from "../SessionFileExplorer";
@@ -57,6 +57,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	// The chat reports whether it has subagents to list, as a session's chat does.
 	const subagentsAvailable = useUiStore((state) => (enabled ? Boolean(state.inspectorSessions[uiKey]?.subagentsAvailable) : false));
 	const botSessions = useBotOps().sessions.data ?? NO_SESSIONS;
+	const botRoutines = useBotOps().routines?.data;
 	const navigate = useNavigate();
 	// A worker opens on the host the orchestrator runs on, not on this machine.
 	const sessionHost = hostId ?? home?.hostId;
@@ -106,6 +107,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	}, [openView, uiKey]);
 	// The chat draws its Subagents list and side chats into their tabs' boxes once the tabs are open.
 	const [subagentContainer, setSubagentContainer] = useState<HTMLDivElement | null>(null);
+	const [connectorsContainer, setConnectorsContainer] = useState<HTMLDivElement | null>(null);
 	const [sideChatContainer, setSideChatContainer] = useState<HTMLDivElement | null>(null);
 	const sideChatsAvailable = useSideChatsAvailable(enabled ? home : undefined, hostId);
 	const { showTab: showSideChatTab, onSideChatsChange } = useSideChatTab(uiKey, sideChatsAvailable);
@@ -139,7 +141,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 			style: { "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties,
 		},
 		// For the chat: its subagents, side chats and changed files open in the rail's tabs.
-		chat: { subagentContainer, onRevealSubagents: revealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles: openFiles },
+		chat: { connectorsContainer: quickDetailsShown ? connectorsContainer : null, subagentContainer, onRevealSubagents: revealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles: openFiles },
 		quickDetails: (
 			<SessionQuickDetailsFloatingPanel
 				embedded
@@ -153,6 +155,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 				topOffset={`calc(var(--size-toolbar) + ${QUICK_DETAILS_INSET_PX}px)`}
 			>
 				<SessionQuickDetailsPanel
+					connectorsRef={setConnectorsContainer}
 					heading={identity}
 					hostId={hostId}
 					key={uiKey}
@@ -161,6 +164,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 					orchestrator
 					session={home}
 					botSessions={botSessions}
+					botRoutines={botRoutines}
 					onOpenSession={openSession}
 					subagentsAvailable={subagentsAvailable}
 				/>
@@ -210,14 +214,14 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 	const view = useUiStore((state) => state.inspectorSessions[uiKey]?.view) ?? "summary";
 	const { baseUrl: remoteBase } = useHostConnection(hostId);
 	const previewUrl = home.previewUrl?.trim() || undefined;
-	const browserUnavailable = sessionBrowserUnavailable(home, hostId);
+	const previewUnavailable = sessionPreviewUnavailable(home, hostId);
 	const browserView = useBrowserView({
 		sessionId: uiKey,
 		origin: hostId ? { hostId, sessionId: home.id, proxyBase: remoteBase ?? "" } : undefined,
 		active: panelOpen && view === "browser",
 		poppedOut: false,
-		terminated: browserUnavailable,
-		sessionEnded: home.isTerminated,
+		previewUnavailable,
+		sessionEnded: !sessionIsActive(home),
 		previewUrl,
 		previewRevision: home.previewRevision,
 	});
@@ -234,8 +238,8 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 		const was = previewBaseline.current;
 		previewBaseline.current = { key: uiKey, preview: previewKey };
 		if (was.key !== uiKey || was.preview === previewKey) return;
-		if (previewKey && !browserUnavailable) onOpenView("browser");
-	}, [browserUnavailable, onOpenView, previewKey, uiKey]);
+		if (previewKey && !previewUnavailable) onOpenView("browser");
+	}, [onOpenView, previewKey, previewUnavailable, uiKey]);
 	return (
 		<SessionInspector
 			orchestrator

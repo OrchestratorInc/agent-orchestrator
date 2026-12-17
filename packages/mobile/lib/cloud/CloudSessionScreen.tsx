@@ -1,8 +1,4 @@
-import { ApprovalOverlay } from "../approvals/ApprovalOverlay";
-import { decideCloudApproval, listCloudApprovals } from "../approvals/cloudApprovals";
-import { APPROVAL_POLL_MS } from "../approvals/localApprovals";
-import type { ApprovalCard, ApprovalDecision } from "../approvals/types";
-import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { Stack, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight, useIsFocused } from "expo-router/react-navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
@@ -63,7 +59,7 @@ import { pendingSwitchFor, requestedSwitchModel, type PendingAgentSwitch } from 
 import { cloudAgentLabel } from "./agents";
 import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, withRunningAgentSwitch } from "./agentSwitch";
 import { useCloudAgentSwitchMenu } from "./useCloudAgentSwitchMenu";
-import { agentModelCatalog } from "./modelCatalog";
+import { agentModelCatalog, cloudCatalogModels } from "./modelCatalog";
 import { cloudModelCatalog } from "./spawnSource";
 import { cloudAttachmentUri, cloudUploadDeps } from "./attachmentFiles";
 import { composerUploadSources, sessionAttachmentLimit, MAX_CLOUD_ATTACHMENTS, uploadCloudSource } from "./attachments";
@@ -431,7 +427,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	);
 	const startAgentSwitch = useCallback(async (pick: PendingAgentSwitch) => {
 		try {
-			await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, model: requestedSwitchModel(pick.model) });
+			const model = requestedSwitchModel(pick.model);
+			const catalog = model && orgId ? await agentModelCatalog(client, orgId, pick.harness).catch(() => undefined) : undefined;
+			const unavailable = catalog && cloudCatalogModels(catalog).find((item) => item.id === model)?.unavailableReason;
+			if (unavailable) throw new Error(unavailable);
+			await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, model });
 			setSwitchedTo(pick.harness);
 		} catch (error) {
 			// Nothing was sent: the composer keeps the draft and says why.
@@ -439,7 +439,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		} finally {
 			setChosenSwitch(undefined);
 		}
-	}, [interfaceSwitch]);
+	}, [client, interfaceSwitch, orgId]);
 	// A finished switch reads the session again: its agent, and that agent's models.
 	const runningSwitchId = agentSwitchRunning?.id;
 	const watchedSwitch = useRef<string | undefined>(undefined);
@@ -756,23 +756,6 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		},
 	}), [bareFiles, fileOpenStillHere, filesBackend, router, sessionId, title, workspaceLive]);
 	const changeSummary = useBackendChangeSummary(workspaceLive ? filesBackend : null, sessionId, changeSignal);
-	// Agent browser actions waiting for approval; read-only for a non-decider.
-	const { approval: openedApproval } = useLocalSearchParams<{ approval?: string }>();
-	const approvalOrgId = orgId;
-	const subscribeBrowserApprovals = useCallback((onChange: (cards: ApprovalCard[]) => void) => {
-		if (!approvalOrgId || !focused) return () => {};
-		let stopped = false;
-		let last = "";
-		const read = () => void listCloudApprovals(client, approvalOrgId, sessionId).then((cards) => {
-			const key = JSON.stringify(cards);
-			if (!stopped && key !== last) { last = key; onChange(cards); }
-		}).catch(() => {});
-		read();
-		const timer = setInterval(read, APPROVAL_POLL_MS);
-		return () => { stopped = true; clearInterval(timer); };
-	}, [client, focused, approvalOrgId, sessionId]);
-	const decideBrowserApproval = useCallback((id: string, decision: ApprovalDecision) =>
-		approvalOrgId ? decideCloudApproval(client, approvalOrgId, sessionId, id, decision) : Promise.reject(new AoError("BROWSER_APPROVAL_NO_ORG", "No organization")), [client, approvalOrgId, sessionId]);
 	const nameOfSession = useCallback((id: string) => {
 		const named = sessions.find((item) => item.id === id) ?? sharedProject?.sessions.find((item) => item.id === id);
 		return named?.displayName?.trim() || (named ? cloudAgentLabel(named.harness) : undefined);
@@ -823,7 +806,6 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 
 	const banners = (
 		<>
-			<ApprovalOverlay subscribe={subscribeBrowserApprovals} decide={decideBrowserApproval} openedFor={openedApproval} />
 			{sessionNotice?.kind === "archived" && isShared ? (
 				// Only the sharer's organization can restore it, as the composer says.
 				<InlineBanner tone="muted" icon="archive" title="This session is archived" />

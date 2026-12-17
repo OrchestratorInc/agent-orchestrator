@@ -1,4 +1,4 @@
-import { Host, Switch } from "@expo/ui";
+import { Switch } from "@expo/ui";
 import { useContext, useRef } from "react";
 import { StyleSheet, Text, View, type ViewInstance } from "react-native";
 import type { Theme } from "../theme";
@@ -8,6 +8,7 @@ import { ElicitationChoiceList, ElicitationTextField } from "./elicitation-nativ
 import { humanizeInputName, inputOptions, toggleInputValue } from "./elicitationModel";
 import { RevealFocusedField } from "./fieldReveal";
 import type { InputProperty } from "./types";
+import { InlineHost } from "../native-host";
 
 /**
  * One field of an agent's request for input, in the control its schema calls
@@ -37,9 +38,9 @@ export function ElicitationInputField({ name, property, required, value, onChang
 			<Text style={[styles.inputLabel, styles.switchLabel]}>{label}</Text>
 			<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
 				{/* No tint: the switch keeps the system's colours, as Settings' does. */}
-				<Host style={styles.switchHost} colorScheme={scheme}>
+				<InlineHost style={styles.switchHost} colorScheme={scheme}>
 					<Switch value={checked} onValueChange={onChange} />
-				</Host>
+				</InlineHost>
 			</View>
 		</View>;
 	}

@@ -52,7 +52,7 @@ func newOACFake(t *testing.T) *oacFake {
 		_, _ = io.WriteString(w, `{"$schema":"https://json-schema.org/draft/2020-12/schema","title":"served"}`)
 		return true
 	}
-	f.extra = f.serve
+	f.orgExtra = f.serve
 	return f
 }
 
