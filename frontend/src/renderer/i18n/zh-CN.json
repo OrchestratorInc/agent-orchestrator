@@ -5161,6 +5161,8 @@
 	"remote.updateAO": "更新 Orchestrator",
 	"remote.autoUpdateHosts": "自动更新远程主机",
 	"remote.autoUpdateHostsDescription": "已保存的主机版本比这台电脑旧时会自动更新。",
+	"remote.syncHarnessUpdates": "同步 harness 更新",
+	"remote.syncHarnessUpdatesDescription": "从更新通知更新某个 harness 时，安装了同一 harness 的已连接主机也会更新它。Orchestrator Cloud 保持不变。",
 	"remote.updateUnconfirmed": "无法确认更新已开始。请重试。",
 	"remote.updateAppTitle": "要将 {{label}} 上的 Orchestrator 更新到 v{{version}} 吗？",
 	"remote.thisComputerVersion": "这台电脑 v{{version}}",

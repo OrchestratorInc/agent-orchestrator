@@ -5179,6 +5179,8 @@
 	"remote.updateAO": "Orchestrator を更新",
 	"remote.autoUpdateHosts": "リモートホストを自動更新",
 	"remote.autoUpdateHostsDescription": "保存済みホストがこのコンピューターより古いバージョンの場合、自動で更新されます。",
+	"remote.syncHarnessUpdates": "ハーネスの更新を同期",
+	"remote.syncHarnessUpdatesDescription": "更新通知からハーネスを更新すると、同じハーネスがインストールされている接続中のホストでも更新されます。Orchestrator Cloud は変更されません。",
 	"remote.updateUnconfirmed": "アップデートの開始を確認できませんでした。もう一度お試しください。",
 	"remote.updateAppTitle": "{{label}} の Orchestrator を v{{version}} にアップデートしますか？",
 	"remote.thisComputerVersion": "このコンピューター v{{version}}",

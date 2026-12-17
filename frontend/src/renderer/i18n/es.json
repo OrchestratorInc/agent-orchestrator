@@ -5321,6 +5321,8 @@
 	"remote.updateAO": "Actualizar Orchestrator",
 	"remote.autoUpdateHosts": "Actualizar hosts remotos automáticamente",
 	"remote.autoUpdateHostsDescription": "Los hosts guardados se actualizan solos cuando usan una versión anterior a la de este equipo.",
+	"remote.syncHarnessUpdates": "Sincronizar actualizaciones de harness",
+	"remote.syncHarnessUpdatesDescription": "Cuando actualizas un harness desde el aviso de actualización, los hosts conectados que tienen el mismo harness instalado también lo actualizan. Orchestrator Cloud no cambia.",
 	"remote.updateUnconfirmed": "No se pudo confirmar que la actualización comenzó. Inténtalo de nuevo.",
 	"remote.updateAppTitle": "¿Actualizar Orchestrator en {{label}} a v{{version}}?",
 	"remote.thisComputerVersion": "este equipo v{{version}}",

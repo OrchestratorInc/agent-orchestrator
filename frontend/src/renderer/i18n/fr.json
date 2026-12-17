@@ -5321,6 +5321,8 @@
 	"remote.updateAO": "Mettre Orchestrator à jour",
 	"remote.autoUpdateHosts": "Mettre à jour automatiquement les hôtes distants",
 	"remote.autoUpdateHostsDescription": "Les hôtes enregistrés se mettent à jour d’eux-mêmes lorsqu’ils exécutent une version plus ancienne que cet ordinateur.",
+	"remote.syncHarnessUpdates": "Synchroniser les mises à jour des harness",
+	"remote.syncHarnessUpdatesDescription": "Quand vous mettez à jour un harness depuis la notification de mise à jour, les hôtes connectés où ce même harness est installé le mettent aussi à jour. Orchestrator Cloud reste inchangé.",
 	"remote.updateUnconfirmed": "Impossible de confirmer le démarrage de la mise à jour. Réessayez.",
 	"remote.updateAppTitle": "Mettre à jour Orchestrator sur {{label}} vers v{{version}} ?",
 	"remote.thisComputerVersion": "cet ordinateur v{{version}}",

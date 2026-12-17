@@ -5121,6 +5121,8 @@
 	"remote.hostIncompatible": "Orchestrator sürümleri uyumsuz. Bu bilgisayarda ve uzak makinede Orchestrator uygulamasını güncelleyin.",
 	"remote.updateAO": "Orchestrator uygulamasını güncelle",
 	"remote.autoUpdateHostsDescription": "Kayıtlı makineler, bu bilgisayardan daha eski bir sürüm çalıştırdığında kendilerini günceller.",
+	"remote.syncHarnessUpdates": "Harness güncellemelerini eşitle",
+	"remote.syncHarnessUpdatesDescription": "Güncelleme bildiriminden bir harness'ı güncellediğinde, aynı harness'ın kurulu olduğu bağlı makineler de onu günceller. Orchestrator Cloud olduğu gibi kalır.",
 	"remote.updateUnconfirmed": "Güncellemenin başladığı doğrulanamadı. Tekrar deneyin.",
 	"remote.updateAppTitle": "{{label}} üzerindeki Orchestrator v{{version}} sürümüne güncellensin mi?",
 	"remote.thisComputerVersion": "bu bilgisayar v{{version}}",

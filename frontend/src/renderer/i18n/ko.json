@@ -5179,6 +5179,8 @@
 	"remote.updateAO": "Orchestrator 업데이트",
 	"remote.autoUpdateHosts": "원격 호스트 자동 업데이트",
 	"remote.autoUpdateHostsDescription": "저장된 호스트가 이 컴퓨터보다 이전 버전이면 자동으로 업데이트됩니다.",
+	"remote.syncHarnessUpdates": "하네스 업데이트 동기화",
+	"remote.syncHarnessUpdatesDescription": "업데이트 알림에서 하네스를 업데이트하면, 같은 하네스가 설치된 연결된 호스트에서도 업데이트됩니다. Orchestrator Cloud는 그대로 유지됩니다.",
 	"remote.updateUnconfirmed": "업데이트 시작을 확인하지 못했습니다. 다시 시도하세요.",
 	"remote.updateAppTitle": "{{label}}의 Orchestrator를 v{{version}}(으)로 업데이트할까요?",
 	"remote.thisComputerVersion": "이 컴퓨터 v{{version}}",

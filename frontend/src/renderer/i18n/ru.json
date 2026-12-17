@@ -5328,6 +5328,8 @@
 	"remote.updateAO": "Обновить Orchestrator",
 	"remote.autoUpdateHosts": "Автоматически обновлять удалённые хосты",
 	"remote.autoUpdateHostsDescription": "Сохранённые хосты обновляются сами, если работают на более старой версии, чем этот компьютер.",
+	"remote.syncHarnessUpdates": "Синхронизировать обновления харнессов",
+	"remote.syncHarnessUpdatesDescription": "Когда вы обновляете харнесс из уведомления об обновлении, подключённые хосты, где установлен тот же харнесс, тоже его обновляют. Orchestrator Cloud не меняется.",
 	"remote.updateUnconfirmed": "Не удалось подтвердить запуск обновления. Попробуйте ещё раз.",
 	"remote.updateAppTitle": "Обновить Orchestrator на {{label}} до v{{version}}?",
 	"remote.thisComputerVersion": "этот компьютер v{{version}}",

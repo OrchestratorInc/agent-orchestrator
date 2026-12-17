@@ -1,5 +1,19 @@
-import { describe, expect, it } from "vitest";
-import { hasConfirmedHarnessUpdate, maintenanceMethodId, harnessUpdateNoticeKey, isActiveInstallJob, isFailedInstallJob, needsHarnessLogin, updateAdvisoryRefreshInterval } from "./useHarnessUpdates";
+import { QueryClient } from "@tanstack/react-query";
+import { describe, expect, it, vi } from "vitest";
+import { hasConfirmedHarnessUpdate, maintenanceMethodId, harnessUpdateNoticeKey, installJobsQueryKeyForHost, isActiveInstallJob, isFailedInstallJob, needsHarnessLogin, syncHarnessUpdateToHosts, updateAdvisoryRefreshInterval } from "./useHarnessUpdates";
+
+const hostAdvisories = vi.hoisted(() => new Map<string, unknown>());
+const hostInstalls = vi.hoisted(() => [] as Array<{ hostId: string; body: unknown }>);
+vi.mock("../lib/host-clients", () => ({
+	connectedHosts: () => [...hostAdvisories.keys()],
+	clientForSessionHost: (hostId: string) => ({
+		GET: async () => hostAdvisories.get(hostId) ? { data: hostAdvisories.get(hostId) } : { error: { error: { code: "AGENT_NOT_INSTALLED", message: "not installed" } } },
+		POST: async (_path: string, options: { body: unknown }) => {
+			hostInstalls.push({ hostId, body: options.body });
+			return { data: { target: "codex", status: "running" } };
+		},
+	}),
+}));
 
 describe("harness update evidence", () => {
 	it("never offers an update without both observed versions and a confirmed verdict", () => {
@@ -48,5 +62,19 @@ describe("harness job and login helpers", () => {
 		expect(needsHarnessLogin({ action: "instructions" }, "unauthorized")).toBe(false);
 		expect(needsHarnessLogin({ action: "login" }, "authorized")).toBe(false);
 		expect(needsHarnessLogin(undefined, "unauthorized")).toBe(false);
+	});
+});
+
+describe("syncHarnessUpdateToHosts", () => {
+	it("updates the harness only on connected hosts that have it behind", async () => {
+		const advisory = { agentId: "codex", status: "behind_latest", currentVersion: "0.160.0", latestVersion: "0.167.0", maintenanceMethod: "npm", checkedAt: "2026-12-17T00:00:00Z" };
+		hostAdvisories.set("behind", advisory);
+		hostAdvisories.set("current", { ...advisory, status: "current", currentVersion: "0.167.0" });
+		hostAdvisories.set("unowned", { ...advisory, maintenanceMethod: undefined, source: "official-release" });
+		hostAdvisories.set("missing", undefined);
+		const queryClient = new QueryClient();
+		await syncHarnessUpdateToHosts(queryClient, "codex");
+		expect(hostInstalls).toEqual([{ hostId: "behind", body: { method: "npm", operation: "update", expectedVersion: "0.167.0" } }]);
+		expect(queryClient.getQueryData(installJobsQueryKeyForHost("behind"))).toEqual([{ target: "codex", status: "running" }]);
 	});
 });

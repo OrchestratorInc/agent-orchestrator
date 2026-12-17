@@ -6,7 +6,7 @@ import type { components } from "../../api/schema";
 import { appI18n } from "../i18n";
 import { AGENT_OPTIONS, agentLabel, type AgentId } from "../lib/agent-options";
 import { apiErrorCode, apiErrorDetails, apiErrorMessage } from "../lib/api-client";
-import { clientForSessionHost } from "../lib/host-clients";
+import { clientForSessionHost, connectedHosts } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 import type { AgentAuthPlan } from "./useAgentAuth";
 import type { AgentReadiness } from "./useAgentReadinessQuery";
@@ -216,6 +216,28 @@ export function useStartHarnessUpdate(hostId?: string) {
 			return { error: error instanceof Error ? error.message : t("settings.harness.updateFailed") };
 		}
 	}, [hostId, queryClient, t]);
+}
+
+/**
+ * Starts the same harness's update on each connected remote host that has it
+ * installed and behind, through that host's own update method. A host that
+ * refuses or fails keeps its update for its own notice. AO Cloud is not a
+ * connected host and is never changed here.
+ */
+export async function syncHarnessUpdateToHosts(queryClient: QueryClient, agentId: AgentId, hostIds: readonly string[] = connectedHosts()): Promise<void> {
+	await Promise.all(hostIds.filter((hostId) => hostId !== LOCAL_HOST).map(async (hostId) => {
+		try {
+			const advisory = await fetchUpdateAdvisory(agentId, hostId, true);
+			queryClient.setQueryData(updateAdvisoryQueryKey(agentId, hostId), advisory);
+			const methodId = maintenanceMethodId(advisory);
+			if (!methodId || !hasConfirmedHarnessUpdate(advisory)) return;
+			const { data } = await clientForSessionHost(hostId).POST("/api/v1/agents/{agent}/install", {
+				params: { path: { agent: agentId } },
+				body: { method: methodId, operation: "update", expectedVersion: advisory.latestVersion },
+			});
+			if (data) queryClient.setQueryData<InstallJob[]>(installJobsQueryKeyForHost(hostId), (current) => upsertInstallJob(current, data));
+		} catch { /* Not installed there, offline, or refused: that host is left as it is. */ }
+	}));
 }
 
 export function maintenanceMethodId(advisory?: AgentUpdateAdvisory): string {
