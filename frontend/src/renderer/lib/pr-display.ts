@@ -212,8 +212,8 @@ export type PRDetailsStatus = "pending" | "unavailable" | "unsupported";
 
 export function prDetailsStatus(pr: SessionPRSummary, options: { cloud: boolean; failed?: boolean }): PRDetailsStatus | undefined {
 	if (pr.detailsObservedAt) return undefined;
-	if (options.failed) return "unavailable";
-	return pr.provider === "github" && !options.cloud ? "pending" : "unsupported";
+	if (pr.provider !== "github" || options.cloud) return "unsupported";
+	return options.failed ? "unavailable" : "pending";
 }
 
 /** The sentence a view shows for details that aren't there, keyed by prDetailsStatus. */
