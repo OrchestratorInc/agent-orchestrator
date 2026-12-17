@@ -27,7 +27,6 @@ func orchestratorV2Scope(project promptProject) orchestratorScope {
 	scope.linkOwner = "{orchestrator-id}"
 	scope.noProjectLinks = true
 	scope.workersStopThemselves = true
-	scope.writesOnlyArtifacts = true
 	scope.linkIDs = "- `{orchestrator-id}` is your ID (Where You Work, or `AO_PROJECT_ID`). Take session IDs from `ao session ls` or `AO_SESSION_ID`; never substitute display names."
 	scope.sessionsOwner = "your"
 	scope.talk = orchestratorV2TalkSection
