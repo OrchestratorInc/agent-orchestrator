@@ -14,7 +14,6 @@ const (
 	DefaultDigestMaxItems   = 8
 	DefaultDigestMaxAge     = 4 * time.Hour
 	DefaultDigestDoneMaxAge = time.Hour
-	DefaultTellMaxPerHour   = 3
 	DefaultReportsDays      = 60
 	MinReportsDays          = 30
 	MaxReportsDays          = 90
@@ -33,11 +32,6 @@ type DigestConfig struct {
 	MaxItems   int    `json:"maxItems,omitempty"`
 	MaxAge     string `json:"maxAge,omitempty"`
 	DoneMaxAge string `json:"doneMaxAge,omitempty"`
-}
-
-// TellConfig tunes how often a V2 orchestrator may message the user.
-type TellConfig struct {
-	MaxPerHour int `json:"maxPerHour,omitempty"`
 }
 
 // RetentionConfig is how long delivered V2 reports are kept.
@@ -61,14 +55,6 @@ func (c DigestConfig) MaxAgeOrDefault() time.Duration {
 // DoneMaxAgeOrDefault is how long a ride-along done report waits for a wake before it goes to the digest.
 func (c DigestConfig) DoneMaxAgeOrDefault() time.Duration {
 	return durationOr(c.DoneMaxAge, DefaultDigestDoneMaxAge)
-}
-
-// MaxPerHourOrDefault is the tell ping cap.
-func (c TellConfig) MaxPerHourOrDefault() int {
-	if c.MaxPerHour > 0 {
-		return c.MaxPerHour
-	}
-	return DefaultTellMaxPerHour
 }
 
 // ReportsDaysOrDefault is the retention window, clamped to its allowed range.
@@ -98,9 +84,6 @@ func (c ProjectConfig) validateWakeOutcomes() error {
 	}
 	if c.Digest.MaxItems < 0 || c.Digest.MaxItems > 100 {
 		return errors.Errorf("digest.maxItems: must be from 1 to 100, not %d", c.Digest.MaxItems)
-	}
-	if c.Tell.MaxPerHour < 0 || c.Tell.MaxPerHour > 60 {
-		return errors.Errorf("tell.maxPerHour: must be from 1 to 60, not %d", c.Tell.MaxPerHour)
 	}
 	if d := c.Retention.ReportsDays; d != 0 && (d < MinReportsDays || d > MaxReportsDays) {
 		return errors.Errorf("retention.reportsDays: must be from %d to %d, not %d", MinReportsDays, MaxReportsDays, d)
@@ -141,7 +124,6 @@ type WakeDowngrade string
 // Guardrails.
 const (
 	WakeDowngradeNone        WakeDowngrade = "none"
-	WakeDowngradePingCap     WakeDowngrade = "ping_cap"
 	WakeDowngradeQuietWindow WakeDowngrade = "quiet_window"
 	WakeDowngradePaused      WakeDowngrade = "paused"
 )

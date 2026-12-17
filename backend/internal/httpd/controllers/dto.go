@@ -157,7 +157,7 @@ type WakeDoneRequest struct {
 type WakeDoneResponse struct {
 	WakeKey        string `json:"wakeKey"`
 	Outcome        string `json:"outcome" enum:"silent,digest,tell,act"`
-	DowngradedBy   string `json:"downgradedBy,omitempty" enum:"none,ping_cap,quiet_window,paused"`
+	DowngradedBy   string `json:"downgradedBy,omitempty" enum:"none,quiet_window,paused"`
 	NotificationID string `json:"notificationId,omitempty"`
 	DigestItemID   string `json:"digestItemId,omitempty"`
 	Held           bool   `json:"held,omitempty" description:"The tell waits until the user stops writing."`
