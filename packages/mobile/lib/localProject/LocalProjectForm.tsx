@@ -1,4 +1,3 @@
-import { Host } from "@expo/ui";
 import { Button, Form, HStack, Image, Label, Picker, ProgressView, Spacer, Text, TextField, useNativeState, VStack } from "@expo/ui/swift-ui";
 import {
 	accessibilityHidden,
@@ -56,6 +55,7 @@ import { PlacementPicker } from "./PlacementPicker";
 import { baseName, clonePathPreview, displayPath, LOCAL_PROJECT_NAME_MAX, newProjectPathPreview, placeTitle, repositoryNameFromUrl } from "./newLocalProject";
 import type { BrowseTarget, NewLocalProject } from "./useNewLocalProject";
 import { FormFocusContext, useTrackedField } from "../formFocus";
+import { ScreenHost } from "../native-host";
 
 // iOS: a SwiftUI Form under the sheet's native bar, as the cloud project's.
 // The machine's folders are browsed in place, in their own section: a
@@ -80,7 +80,7 @@ export function LocalProjectForm({ project, placement, focus }: LocalProjectForm
 		<View style={[styles.screen, { backgroundColor: t.bgBase }]}>
 			{project.error ? <View style={{ paddingTop: barInset }}><InlineBanner tone="danger" icon="error" title={project.error} accessibilityRole="alert" onDismiss={project.dismissError} /></View> : null}
 			<FormFocusContext value={focus ?? null}>
-				<Host style={styles.form} colorScheme={scheme}>
+				<ScreenHost style={styles.form} colorScheme={scheme}>
 					<Form modifiers={[...formModifiers(t), appFont("body")]}>
 						{placement ? <PlacementPicker placement={placement} /> : null}
 						<MachineSection project={project} />
@@ -132,7 +132,7 @@ export function LocalProjectForm({ project, placement, focus }: LocalProjectForm
 							</>
 						)}
 					</Form>
-				</Host>
+				</ScreenHost>
 			</FormFocusContext>
 		</View>
 	);

@@ -17,7 +17,7 @@ for (const { harness, providerLabel } of [
 			await expect(recoveryNotice).toBeVisible();
 			await expect(page.getByRole("button", { name: "Resume", exact: true })).toHaveCount(0);
 			await page.getByRole("button", { name: "Auto-resume at reset" }).click();
-			await expect(page.getByText(/Auto-resume is scheduled/)).toBeVisible();
+			await expect(page.getByText(/Auto-resume (is scheduled|at \d)/)).toBeVisible();
 			await expect(page.getByRole("button", { name: "Resume", exact: true })).toHaveCount(0);
 			await page.getByRole("button", { name: "Cancel auto-resume" }).click();
 			await expect(page.getByRole("button", { name: "Resume", exact: true })).toHaveCount(0);
@@ -49,7 +49,7 @@ for (const { harness, providerLabel } of [
 			await expect(cancel).toBeEnabled();
 			await expect(cancel).toBeInViewport({ ratio: 1 });
 			await expect(page.getByRole("button", { name: "Auto-resume at reset" })).toHaveCount(0);
-			await expect(page.getByText(/Auto-resume is scheduled/)).toHaveCount(0);
+			await expect(page.getByText(/Auto-resume (is scheduled|at \d)/)).toHaveCount(0);
 			await expect(page.getByText("Auto-resume is waiting to retry.", { exact: true })).toBeVisible();
 			await expect(page.getByRole("button", { name: "Resume", exact: true })).toHaveCount(0);
 			expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

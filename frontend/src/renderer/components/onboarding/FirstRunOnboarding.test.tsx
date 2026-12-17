@@ -104,46 +104,44 @@ describe("ImportChatsRow", () => {
 		mocks.offerShown.mockClear();
 	});
 
-	it("is not shown while the scan reads", async () => {
-		mocks.scan = () => new Promise(() => undefined);
-		const { container } = renderRow();
-		await Promise.resolve();
-		expect(container).toBeEmptyDOMElement();
+	const generic = async (setup: () => void) => {
+		setup();
+		renderRow();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(screen.getByTestId("onboarding-import-chats")).toHaveTextContent("From Claude Code, Codex and other agents");
 		expect(mocks.offerShown).not.toHaveBeenCalledWith("onboarding", true);
-	});
+	};
 
-	it("is not shown when the scan fails", async () => {
-		const failed = Promise.reject(new Error("scan failed"));
-		failed.catch(() => undefined);
-		mocks.scan = () => failed;
-		const { container } = renderRow();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(container).toBeEmptyDOMElement();
-	});
-
-	it("is not shown when nothing can be imported", async () => {
+	it.each([
+		["while the scan reads", () => { mocks.scan = () => new Promise(() => undefined); }],
+		["when the scan fails", () => {
+			const failed = Promise.reject(new Error("scan failed"));
+			failed.catch(() => undefined);
+			mocks.scan = () => failed;
+		}],
 		// Already imported, or not tied to a folder.
-		mocks.scan = () => Promise.resolve({ candidates: [chat("a", "codex", { sessionId: "s1" }), chat("b", "codex", { folder: undefined })] });
-		const { container } = renderRow();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(container).toBeEmptyDOMElement();
+		["when nothing can be imported", () => { mocks.scan = () => Promise.resolve({ candidates: [chat("a", "codex", { sessionId: "s1" }), chat("b", "codex", { folder: undefined })] }); }],
+		["when only an agent that can't import has chats", () => {
+			mocks.importable = ["claude-code"];
+			mocks.scan = () => Promise.resolve({ candidates: [chat("b", "codex")] });
+		}],
+	])("is offered without a count %s", async (_case, setup) => {
+		await generic(setup);
 	});
 
-	it("is not shown, and never scans, without an agent to import from", async () => {
-		mocks.importable = [];
+	it("is offered without scanning when no agent can import", async () => {
 		const scan = vi.fn(() => Promise.resolve({ candidates: [chat("a", "codex")] }));
-		mocks.scan = scan;
-		const { container } = renderRow();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(container).toBeEmptyDOMElement();
+		await generic(() => {
+			mocks.importable = [];
+			mocks.scan = scan;
+		});
 		expect(scan).not.toHaveBeenCalled();
 	});
 
 	it("names up to two agents, the one with the most chats first, and opens the picker", async () => {
 		mocks.scan = () => Promise.resolve({ candidates: [chat("a", "claude-code"), chat("b", "codex"), chat("c", "codex")] });
 		const { onImport } = renderRow();
-		const row = await screen.findByTestId("onboarding-import-chats");
-		expect(row).toHaveTextContent("3 chats · Codex and Claude Code");
+		await waitFor(() => expect(screen.getByTestId("onboarding-import-chats")).toHaveTextContent("3 chats · Codex and Claude Code"));
 		expect(mocks.offerShown).toHaveBeenCalledWith("onboarding", true);
 		fireEvent.click(screen.getByRole("button"));
 		expect(onImport).toHaveBeenCalledOnce();
@@ -154,21 +152,13 @@ describe("ImportChatsRow", () => {
 		mocks.importable = ["claude-code"];
 		mocks.scan = () => Promise.resolve({ candidates: [chat("a", "claude-code"), chat("b", "codex"), chat("c", "codex")] });
 		renderRow();
-		expect(await screen.findByTestId("onboarding-import-chats")).toHaveTextContent("1 chat · Claude Code");
-	});
-
-	it("is not shown when only an agent that can't import has chats", async () => {
-		mocks.importable = ["claude-code"];
-		mocks.scan = () => Promise.resolve({ candidates: [chat("b", "codex")] });
-		const { container } = renderRow();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(container).toBeEmptyDOMElement();
+		await waitFor(() => expect(screen.getByTestId("onboarding-import-chats")).toHaveTextContent("1 chat · Claude Code"));
 	});
 
 	it("counts the agents past two", async () => {
 		mocks.importable = ["claude-code", "codex", "opencode"];
 		mocks.scan = () => Promise.resolve({ candidates: [chat("a", "claude-code"), chat("b", "codex"), chat("c", "opencode")] });
 		renderRow();
-		expect(await screen.findByTestId("onboarding-import-chats")).toHaveTextContent("3 chats · 3 agents");
+		await waitFor(() => expect(screen.getByTestId("onboarding-import-chats")).toHaveTextContent("3 chats · 3 agents"));
 	});
 });

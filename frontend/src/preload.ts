@@ -285,6 +285,16 @@ function isRendererQueuePurgeRequest(value: unknown): value is RendererTelemetry
 // Binary control-plane requests this page has running, by requestId.
 const binaryRequestsInFlight = new Set<string>();
 
+// Synchronous so the renderer's first frame can be the onboarding rather than
+// the startup screen; main answers from a value it read at its own launch.
+const firstRunLaunch = (() => {
+	try {
+		return ipcRenderer.sendSync("appState:firstRunLaunch") === true;
+	} catch {
+		return false;
+	}
+})();
+
 const api = {
 	triage: {
 		launch: () => ipcRenderer.invoke("triage.launch") as Promise<TriageResult>,
@@ -722,6 +732,7 @@ const api = {
 		takeResourceSummary: () => ipcRenderer.invoke("telemetry:takeResourceSummary") as Promise<ResourceSummary | null>,
 		launchSteps: () => ipcRenderer.invoke("telemetry:launchSteps") as Promise<LaunchSteps | null>,
 		claimFirstOpen: () => ipcRenderer.invoke("telemetry:claimFirstOpen") as Promise<"claimed" | "ineligible" | "unknown">,
+		claimWebDownload: () => ipcRenderer.invoke("telemetry:claimWebDownload") as Promise<{ websiteDistinctId: string; minutesSinceDownload: number } | null>,
 		// A finished exit feedback event, posted by main so it survives the quit.
 		sendExitFeedbackEvent: (event: Record<string, unknown>) => ipcRenderer.send(EXIT_FEEDBACK_EVENT_CHANNEL, event),
 		getPolicy: async () => {
@@ -794,6 +805,8 @@ const api = {
 			ipcRenderer.invoke("browser:selectTab", input) as Promise<BrowserTabsState>,
 		closeTab: (input: { viewId: string; tabId: string }) =>
 			ipcRenderer.invoke("browser:closeTab", input) as Promise<BrowserTabsState>,
+		detachAgentTabs: (viewId: string) =>
+			ipcRenderer.invoke("browser:detachAgentTabs", viewId) as Promise<BrowserTabsState>,
 		muteTab: (input: { viewId: string; tabId: string; muted: boolean }) =>
 			ipcRenderer.invoke("browser:muteTab", input) as Promise<BrowserTabsState>,
 		openTab: (input: { viewId: string; url?: string; preview?: boolean }) =>
@@ -984,6 +997,7 @@ const api = {
 		usage: (id: string) => ipcRenderer.invoke("browserProfiles:usage", { id }) as Promise<BrowserProfileUsageResult>,
 		delete: (id: string, confirmedViewIds: string[]) => ipcRenderer.invoke("browserProfiles:delete", { id, confirmedViewIds }) as Promise<BrowserProfileDeleteResult>,
 		setDefault: (id: string | null) => ipcRenderer.invoke("browserProfiles:setDefault", { id }) as Promise<void>,
+		hasSiteData: (id: string) => ipcRenderer.invoke("browserProfiles:hasSiteData", { id }) as Promise<boolean>,
 		discoverImportSources: (input?: BrowserImportDiscoveryRequest) =>
 			(input === undefined
 				? ipcRenderer.invoke("browserProfiles:import:discover")
@@ -1046,6 +1060,8 @@ const api = {
 		},
 	},
 	appState: {
+		/** Whether this launch opens straight onto first-run onboarding (read once, at load). */
+		firstRunLaunch: () => firstRunLaunch,
 		getMigration: () => ipcRenderer.invoke("appState:getMigration") as Promise<MigrationState>,
 		setMigration: (migration: MigrationState) =>
 			ipcRenderer.invoke("appState:setMigration", migration) as Promise<void>,
@@ -1156,12 +1172,21 @@ const api = {
 		startHostUpdate: (url: string, version?: string) => ipcRenderer.invoke("remotes:startHostUpdate", url, version) as Promise<HostUpdateView | null>,
 		// The name this machine is listed under on the account's other devices.
 		computerName: () => ipcRenderer.invoke("remotes:computerName") as Promise<string>,
-		// Runs this computer's agents' computer use on a saved host. Main hands
-		// the daemon the host's credential; the renderer never sees it.
-		// A session ID names the chat it was chosen from, which moves with it.
-		setComputerUseTarget: (hostId: string, sessionId?: string) => ipcRenderer.invoke("remotes:setComputerUseTarget", hostId, sessionId) as Promise<unknown>,
+		setLend: (hostId: string, kind: "browser" | "screen", on: boolean) => ipcRenderer.invoke("remotes:setLend", hostId, kind, on) as Promise<void>,
+		startMove: (hostId: string, sessionId: string, input: { projectId: string; transferId?: string; stopTurn?: boolean }) =>
+			ipcRenderer.invoke("remotes:startMove", hostId, sessionId, input) as Promise<{ ok: boolean; status: number; body: unknown }>,
+		onLendChanged: (listener: () => void) => {
+			const handler = () => listener();
+			ipcRenderer.on("remotes:lendChanged", handler);
+			return () => {
+				ipcRenderer.removeListener("remotes:lendChanged", handler);
+			};
+		},
 		previewUrl: (hostId: string, sessionId: string, sourceUrl: string) =>
 			ipcRenderer.invoke("remotes:previewUrl", hostId, sessionId, sourceUrl) as Promise<string>,
+		// previewUrl for many addresses at once, answered in the same order.
+		previewUrls: (hostId: string, requests: Array<{ sessionId: string; sourceUrl: string }>) =>
+			ipcRenderer.invoke("remotes:previewUrls", hostId, requests) as Promise<string[]>,
 		resolvePreviewUrl: (hostId: string, sessionId: string, viewedUrl: string) =>
 			ipcRenderer.invoke("remotes:resolvePreviewUrl", hostId, sessionId, viewedUrl) as Promise<string>,
 		// The host's agent browser for the session's agent tab ("" when none).

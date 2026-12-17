@@ -92,7 +92,7 @@ func newStartCommand(ctx *commandContext) *cobra.Command {
 			return ctx.runStart(cmd.Context(), cmd, opts)
 		},
 	}
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output start result as JSON (still waits up to 30s for the daemon; add --no-wait to return at once)")
+	ctx.bindJSON(cmd, &opts.json)
 	cmd.Flags().BoolVar(&opts.noWait, "no-wait", false, "Exit right after opening the app instead of waiting for its daemon to be ready")
 	return cmd
 }

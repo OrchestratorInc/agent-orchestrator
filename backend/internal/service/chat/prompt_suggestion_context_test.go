@@ -16,19 +16,24 @@ func TestPromptSuggestionContextIncludesOnlyEightRecentTextMessages(t *testing.T
 	messages = append(messages, domain.ConversationMessage{Role: domain.MessageRole("system"), Text: "system context"})
 	transcript := promptSuggestionContext(messages, nil)
 	if strings.Contains(transcript, "old context") || strings.Contains(transcript, "system context") ||
-		strings.Count(transcript, "assistant: ") != 8 || !utf8.ValidString(transcript) || utf8.RuneCountInString(transcript) > 8*(2048+15) {
+		strings.Count(transcript, "assistant: ") != 8 || !utf8.ValidString(transcript) || utf8.RuneCountInString(transcript) > 7*(2048+15)+4000+15 {
 		t.Fatalf("context was not bounded: runes=%d", utf8.RuneCountInString(transcript))
 	}
 }
 
-func TestPromptSuggestionContextKeepsHumanInstructionsAndAssistantEnding(t *testing.T) {
+func TestPromptSuggestionContextCutsOlderMessagesAndKeepsLatestWhole(t *testing.T) {
 	transcript := promptSuggestionContext([]domain.ConversationMessage{
 		{Role: domain.MessageRoleUser, Text: "Implement autocomplete. " + strings.Repeat("x", 4000) + " old ending"},
 		{Role: domain.MessageRoleAssistant, Text: "old beginning " + strings.Repeat("x", 4000) + " Add a regression test next."},
+		{Role: domain.MessageRoleUser, Text: "List the bugs."},
+		{Role: domain.MessageRoleAssistant, Text: "Bug 1 is in the parser. " + strings.Repeat("x", 4000) + " Bug 2 is in the cache."},
 	}, nil)
 	if !strings.Contains(transcript, "Implement autocomplete.") || !strings.Contains(transcript, "Add a regression test next.") ||
 		strings.Contains(transcript, "old ending") || strings.Contains(transcript, "old beginning") {
 		t.Fatal("bounded context lost the human instructions or assistant conclusion")
+	}
+	if !strings.Contains(transcript, "Bug 1 is in the parser.") || !strings.Contains(transcript, "Bug 2 is in the cache.") {
+		t.Fatal("the latest reply was cut")
 	}
 }
 

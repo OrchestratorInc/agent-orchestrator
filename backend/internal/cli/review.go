@@ -125,6 +125,7 @@ type reviewSubmitOptions struct {
 	runID    string
 	verdict  string
 	body     string
+	bodyJSON string
 	reviewID string
 	reviews  string
 }
@@ -289,7 +290,7 @@ func newReviewListCommand(ctx *commandContext) *cobra.Command {
 			return writeReviewList(cmd, session, res)
 		},
 	}
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output reviews as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -312,9 +313,10 @@ func newReviewSubmitCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&opts.runID, "run", "", "Review run id (required)")
 	cmd.Flags().StringVar(&opts.verdict, "verdict", "", "Review verdict: approved or changes_requested (required)")
 	cmd.Flags().StringVar(&opts.body, "body", "", "Review body: a path to a Markdown file, or - to read from stdin (so nothing is written into the worktree)")
+	cmd.Flags().StringVar(&opts.bodyJSON, "body-json", "", "Review body as one JSON string (a path, or - to read from stdin), so a shell-restricted reviewer can escape any character")
 	cmd.Flags().StringVar(&opts.reviewID, "review-id", "", "Id of the GitHub PR review just posted (the .id from the gh api POST that created the review)")
 	cmd.Flags().StringVar(&opts.reviews, "reviews", "", "JSON review results array or object: a path, or - to read from stdin")
-	return cmd
+	return markJSON(cmd)
 }
 
 func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts reviewSubmitOptions) error {
@@ -336,8 +338,12 @@ func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts re
 	if verdict == "" {
 		return usageError{errors.New("usage: --verdict is required (approved or changes_requested)")}
 	}
+	bodyPath, bodyJSONPath := strings.TrimSpace(opts.body), strings.TrimSpace(opts.bodyJSON)
+	if bodyPath != "" && bodyJSONPath != "" {
+		return usageError{errors.New("usage: use either --body or --body-json, not both")}
+	}
 	var body string
-	if path := strings.TrimSpace(opts.body); path != "" {
+	if path := bodyPath + bodyJSONPath; path != "" {
 		var raw []byte
 		var err error
 		if path == "-" {
@@ -351,6 +357,20 @@ func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts re
 			return usageError{fmt.Errorf("read review body: %w", err)}
 		}
 		body = string(raw)
+		// A JSON string lets a reviewer whose shell rejects characters such as
+		// $ or | spell them as \u escapes inside a single-quoted printf.
+		if bodyJSONPath != "" {
+			// Unmarshal leaves a string unchanged for a bare null, so decode
+			// through a pointer to tell null apart from the string "null".
+			var decoded *string
+			if err := json.Unmarshal(raw, &decoded); err != nil {
+				return usageError{fmt.Errorf("read review body: --body-json expects one JSON string: %w", err)}
+			}
+			if decoded == nil {
+				return usageError{errors.New("read review body: --body-json expects one JSON string, got null")}
+			}
+			body = *decoded
+		}
 	}
 	reviewID := strings.TrimSpace(opts.reviewID)
 	path := "sessions/" + url.PathEscape(session) + "/reviews/submit"
@@ -364,13 +384,12 @@ func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts re
 	if strings.TrimSpace(res.Review.ID) == "" || strings.TrimSpace(res.Review.Verdict) == "" {
 		return fmt.Errorf("daemon returned empty review result for %s", session)
 	}
-	_, err := fmt.Fprintf(cmd.OutOrStdout(), "recorded %s review for %s\n", res.Review.Verdict, session)
-	return err
+	return c.printResult(cmd.OutOrStdout(), res, fmt.Sprintf("recorded %s review for %s", res.Review.Verdict, session))
 }
 
 func (c *commandContext) submitReviewBatch(cmd *cobra.Command, session string, opts reviewSubmitOptions) error {
-	if strings.TrimSpace(opts.runID) != "" || strings.TrimSpace(opts.verdict) != "" || strings.TrimSpace(opts.body) != "" || strings.TrimSpace(opts.reviewID) != "" {
-		return usageError{errors.New("usage: --reviews cannot be combined with --run, --verdict, --body, or --review-id")}
+	if strings.TrimSpace(opts.runID) != "" || strings.TrimSpace(opts.verdict) != "" || strings.TrimSpace(opts.body) != "" || strings.TrimSpace(opts.bodyJSON) != "" || strings.TrimSpace(opts.reviewID) != "" {
+		return usageError{errors.New("usage: --reviews cannot be combined with --run, --verdict, --body, --body-json, or --review-id")}
 	}
 	reviews, err := readReviewItems(cmd, strings.TrimSpace(opts.reviews))
 	if err != nil {
@@ -398,8 +417,7 @@ func (c *commandContext) submitReviewBatch(cmd *cobra.Command, session string, o
 	if count == 0 {
 		count = len(reviews)
 	}
-	_, err = fmt.Fprintf(cmd.OutOrStdout(), "recorded %d review(s) for %s\n", count, session)
-	return err
+	return c.printResult(cmd.OutOrStdout(), res, fmt.Sprintf("recorded %d review(s) for %s", count, session))
 }
 
 // postReviewJSON retries only transport-level daemon unavailability. The
@@ -451,7 +469,7 @@ func newReviewCancelCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&opts.session, "session", "", "Worker session id (or pass it as the positional argument)")
-	return cmd
+	return markJSON(cmd)
 }
 
 func newReviewTriggerCommand(ctx *commandContext) *cobra.Command {
@@ -500,7 +518,7 @@ GitHub approval and does not authorize merging.`,
 	f.StringVar(&opts.effort, "effort", "", "Reviewer reasoning effort for this pass only")
 	f.BoolVar(&opts.rerun, "rerun", false, "Review heads that already have a review again, or add another reviewer alongside a running one")
 	f.BoolVar(&opts.noInject, "no-inject", false, "Leave the session's review auto-inject setting unchanged")
-	f.BoolVar(&opts.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -600,8 +618,7 @@ func (c *commandContext) stopReview(cmd *cobra.Command, args []string, opts revi
 	if err := c.postJSON(cmd.Context(), path, struct{}{}, nil); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintf(cmd.OutOrStdout(), "cancelled review for %s\n", session)
-	return err
+	return c.printResult(cmd.OutOrStdout(), map[string]any{"sessionId": session, "cancelled": true}, "cancelled review for "+session)
 }
 
 func writeReviewList(cmd *cobra.Command, session string, res listReviewsResponse) error {
