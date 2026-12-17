@@ -31,46 +31,25 @@ function formatPercent(value: number, locale: string, digits = 0): string {
 type PoolStat = { key: string; label: string; value: string; tone?: string };
 
 /**
- * The answers beside a provider's pool, in display order. Add, drop or reorder
- * one here; the summary lays out whatever this returns.
+ * What a provider's accounts add up to, in display order. Each answer comes
+ * straight from the accounts' reported windows; add, drop or reorder one here.
  */
 function poolStats(pool: ProviderPool, peers: readonly AgentAccount[], now: Date, t: TFunction, locale: string): PoolStat[] {
 	const countdown = (at: Date) => formatCountdown(at.toISOString(), now);
-	const notReported = t("usage.limits.notReported");
-	const { poolEmpty, firstEmpty, nextReset, burnPerHour } = pool;
-	const emptyIn = poolEmpty && typeof poolEmpty === "object" ? countdown(poolEmpty.at) : null;
+	const { firstEmpty, nextReset } = pool;
 	const firstIn = firstEmpty?.at ? countdown(firstEmpty.at) : null;
 	const resetIn = nextReset ? countdown(nextReset.at) : null;
-	return [
-		{
-			key: "poolEmpty",
-			label: t("usage.limits.poolEmpty"),
-			...(poolEmpty === null ? { value: notReported }
-				: poolEmpty === "afterReset" ? { value: t("usage.limits.notBeforeReset") }
-				: poolEmpty === "notAtPace" ? { value: t("usage.limits.notAtPace") }
-				: emptyIn ? { value: t("usage.limits.inTime", { value: emptyIn }), tone: "text-warning" }
-				: { value: t("usage.limits.emptyNow"), tone: "text-error" }),
-		},
-		{
-			key: "firstEmpty",
-			label: t("usage.limits.firstEmpty"),
-			...(!firstEmpty ? { value: t("usage.limits.noneBeforeReset") }
-				: firstIn ? { value: t("usage.limits.accountEmptyIn", { account: agentAccountLabel(firstEmpty.account, peers, t), value: firstIn }), tone: "text-warning" }
-				: { value: t("usage.limits.accountEmptyNow", { account: agentAccountLabel(firstEmpty.account, peers, t) }), tone: "text-error" }),
-		},
-		{
-			key: "nextReset",
-			label: t("usage.limits.nextReset"),
-			value: !nextReset || !resetIn ? notReported
-				: nextReset.refill > 0 ? t("usage.limits.refill", { value: formatPercent(nextReset.refill, locale), time: resetIn })
-				: t("usage.limits.resetsIn", { value: resetIn }),
-		},
-		{
-			key: "burn",
-			label: t("usage.limits.burn"),
-			value: burnPerHour === null ? notReported : t("usage.limits.burnValue", { value: formatPercent(burnPerHour, locale, 1) }),
-		},
-	];
+	const stats: PoolStat[] = [{
+		key: "firstEmpty",
+		label: t("usage.limits.firstEmpty"),
+		...(!firstEmpty ? { value: t("usage.limits.noneBeforeReset") }
+			: firstIn ? { value: t("usage.limits.accountEmptyIn", { account: agentAccountLabel(firstEmpty.account, peers, t), window: firstEmpty.label, value: firstIn }), tone: "text-warning" }
+			: { value: t("usage.limits.accountEmptyNow", { account: agentAccountLabel(firstEmpty.account, peers, t), window: firstEmpty.label }), tone: "text-error" }),
+	}];
+	if (nextReset && resetIn) {
+		stats.push({ key: "nextReset", label: t("usage.limits.nextReset"), value: t("usage.limits.refill", { window: nextReset.label, value: formatPercent(nextReset.refill, locale), time: resetIn }) });
+	}
+	return stats;
 }
 
 /** The bar Cloud Limits draws per window: share used, with the pace marker. */
@@ -133,7 +112,8 @@ export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount
 		<div className="flex flex-col gap-8">
 			{providers.map((entry) => {
 				const harness = agentAccountProviderHarness[entry.provider];
-				const pool = providerPool(entry.accounts, now);
+				// A pool of one account is that account, so it only shows with two or more.
+				const pooled = entry.accounts.length > 1 ? providerPool(entry.accounts, now) : null;
 				// One column per window name, in the order the accounts report them.
 				const columns = [...new Set(entry.accounts.flatMap((account) => (account.limits?.windows ?? []).map((window) => window.label)))];
 				return (
@@ -149,8 +129,8 @@ export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount
 							) : null}
 						</div>
 						<div className="flex flex-col rounded-lg bg-card">
-							{pool ? <PoolSummary pool={pool} peers={entry.accounts} harness={harness} now={now} /> : null}
-							<div className={cn("px-2", pool && "border-t border-border")}>
+							{pooled ? <PoolAnswers pool={pooled} peers={entry.accounts} now={now} /> : null}
+							<div className={cn("px-2", pooled && "border-t border-border")}>
 								<Table className="table-fixed">
 									<TableHeader>
 										<TableRow className="border-border hover:bg-transparent">
@@ -159,6 +139,7 @@ export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount
 										</TableRow>
 									</TableHeader>
 									<TableBody>
+										{pooled ? <PoolRow pool={pooled} columns={columns} harness={harness} /> : null}
 										{entry.accounts.map((account) => (
 											<AccountRow key={account.id} account={account} peers={entry.accounts} columns={columns} harness={harness} now={now} />
 										))}
@@ -173,31 +154,47 @@ export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount
 	);
 }
 
-/** A provider's headline: the pool's room left, and the answers beside it. */
-function PoolSummary({ pool, peers, harness, now }: { pool: ProviderPool; peers: readonly AgentAccount[]; harness: string; now: Date }) {
+/** What the accounts add up to: who runs out first, and what the next reset gives back. */
+function PoolAnswers({ pool, peers, now }: { pool: ProviderPool; peers: readonly AgentAccount[]; now: Date }) {
 	const { t, i18n } = useTranslation();
-	const share = (pool.left / pool.total) * 100;
-	const fill = usedTone(100 - share);
 	return (
-		<div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3 px-4 py-3.5" data-usage-pool>
-			<div className="flex flex-col gap-2">
-				<p className="flex items-baseline gap-1.5">
-					<span className={cn("text-heading font-semibold tabular-nums", leftTone(share))}>{formatPercent(pool.left, i18n.language)}</span>
-					<span className="text-xs text-muted-foreground">{t("usage.limits.poolOf", { value: formatPercent(pool.total, i18n.language) })}</span>
-				</p>
-				<div aria-hidden="true" className="h-1.5 w-56 overflow-hidden rounded-full bg-muted">
-					<div className={cn("h-full rounded-full", fill)} style={{ width: `${share}%`, backgroundColor: fill ? undefined : agentTone(harness) }} />
+		<dl className="flex flex-wrap gap-x-10 gap-y-2 px-4 py-3" data-usage-pool>
+			{poolStats(pool, peers, now, t, i18n.language).map((stat) => (
+				<div key={stat.key} className="flex min-w-0 flex-col gap-0.5" data-usage-pool-stat={stat.key}>
+					<dt className="text-xs text-muted-foreground">{stat.label}</dt>
+					<dd className={cn("break-words text-control tabular-nums", stat.tone ?? "text-foreground")}>{stat.value}</dd>
 				</div>
-			</div>
-			<dl className="grid grid-cols-2 gap-x-8 gap-y-2 sm:grid-cols-4">
-				{poolStats(pool, peers, now, t, i18n.language).map((stat) => (
-					<div key={stat.key} className="flex min-w-0 flex-col gap-0.5" data-usage-pool-stat={stat.key}>
-						<dt className="text-xs text-muted-foreground">{stat.label}</dt>
-						<dd className={cn("max-w-64 break-words text-control tabular-nums", stat.tone ?? "text-foreground")}>{stat.value}</dd>
-					</div>
-				))}
-			</dl>
-		</div>
+			))}
+		</dl>
+	);
+}
+
+/** The accounts added up per window, each worth 100%, aligned with the window columns. */
+function PoolRow({ pool, columns, harness }: { pool: ProviderPool; columns: readonly string[]; harness: string }) {
+	const { t, i18n } = useTranslation();
+	return (
+		<TableRow className="border-border hover:bg-transparent" data-usage-pool-row>
+			<TableCell className="py-2.5 align-top text-control font-medium text-foreground">{t("usage.limits.allAccounts")}</TableCell>
+			{columns.map((label) => {
+				const window = pool.windows.find((candidate) => candidate.label === label);
+				if (!window) return <TableCell key={label} />;
+				const share = (window.left / window.total) * 100;
+				const fill = usedTone(100 - share);
+				return (
+					<TableCell key={label} className="py-2.5 align-top whitespace-normal">
+						<div className="flex min-w-0 flex-col gap-1.5">
+							<p className="flex items-baseline gap-1.5">
+								<span className={cn("text-control font-medium tabular-nums", leftTone(share))}>{formatPercent(window.left, i18n.language)}</span>
+								<span className="text-xs text-muted-foreground">{t("usage.limits.poolOf", { value: formatPercent(window.total, i18n.language) })}</span>
+							</p>
+							<div aria-hidden="true" className="h-1.5 min-w-0 overflow-hidden rounded-full bg-muted">
+								<div className={cn("h-full rounded-full", fill)} style={{ width: `${share}%`, backgroundColor: fill ? undefined : agentTone(harness) }} />
+							</div>
+						</div>
+					</TableCell>
+				);
+			})}
+		</TableRow>
 	);
 }
 
