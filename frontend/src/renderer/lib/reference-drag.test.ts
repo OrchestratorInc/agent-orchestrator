@@ -120,6 +120,18 @@ describe("startReferenceDrag", () => {
 		fireEvent.dragEnd(row, { dataTransfer });
 	});
 
+	it("routes only the newest drag when an earlier one never ended", () => {
+		const { messages, target } = chat();
+		const other: DraggedReference = { kind: "link", href: "https://github.com/o/r/pull/8" };
+		const dataTransfer = transfer();
+		// The first source went away mid-drag, so its dragend never reached the window.
+		fireEvent.dragStart(source(pr), { dataTransfer });
+		fireEvent.dragStart(source(other), { dataTransfer });
+		fireEvent.drop(messages, { dataTransfer });
+		expect(target.addReference).toHaveBeenCalledTimes(1);
+		expect(target.addReference).toHaveBeenCalledWith(other);
+	});
+
 	it("stops routing once the drag ends", () => {
 		const { messages, target } = chat();
 		const row = source(pr);

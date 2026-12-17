@@ -501,8 +501,9 @@ export function ComposerArtifactDrop({ rows, onAdd }: { rows: readonly ArtifactR
 	// A row goes to onAdd once, however often the reader changes before the composer lets it go.
 	const handed = useRef(new WeakSet<ArtifactRow>());
 	useEffect(() => {
-		if (loading) return;
-		const waiting = rows.filter((row) => !handed.current.has(row));
+		// Only a Cloud artifact is read through the Cloud session; any other goes at once,
+		// even while that session is still being looked up.
+		const waiting = rows.filter((row) => !handed.current.has(row) && !(loading && row.cloud));
 		if (waiting.length === 0) return;
 		for (const row of waiting) handed.current.add(row);
 		onAddRef.current(waiting, read);

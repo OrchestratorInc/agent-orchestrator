@@ -74,7 +74,12 @@ export function startReferenceDrag(event: DragEvent | ReactDragEvent, reference:
 	routeNativeDrag(reference);
 }
 
+// The drag being routed now. A source removed mid-drag (a card that closed) never
+// gets its dragend to the window, so a drop, or the next drag, ends it instead.
+let endRoutedDrag: (() => void) | undefined;
+
 function routeNativeDrag(reference: DraggedReference): void {
+	endRoutedDrag?.();
 	const isReference = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes(REFERENCE_DRAG_TYPE);
 	// Capture on the window, ahead of every other drag listener: the composer's
 	// own editor would otherwise paste the link as text, and the shell's file
@@ -98,12 +103,13 @@ function routeNativeDrag(reference: DraggedReference): void {
 		if (!isReference(event)) return;
 		event.stopPropagation();
 		const target = composerReferenceTargetFor(event.target, reference);
-		highlight(undefined);
+		end();
 		if (!target) return;
 		event.preventDefault();
 		target.addReference?.(reference);
 	};
 	const end = () => {
+		if (endRoutedDrag === end) endRoutedDrag = undefined;
 		highlight(undefined);
 		window.removeEventListener("dragenter", over, true);
 		window.removeEventListener("dragover", over, true);
@@ -116,6 +122,7 @@ function routeNativeDrag(reference: DraggedReference): void {
 	window.addEventListener("dragleave", leave, true);
 	window.addEventListener("drop", drop, true);
 	window.addEventListener("dragend", end, true);
+	endRoutedDrag = end;
 }
 
 /** What makes a card or row drag its artifact onto a chat; nothing while it is not known. */

@@ -47,7 +47,7 @@ import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { cn } from "../lib/utils";
-import { pullRequestDragProps } from "../lib/reference-drag";
+import { artifactDragProps, pullRequestDragProps } from "../lib/reference-drag";
 import { useUiStore, type InspectorView } from "../stores/ui-store";
 import {
 	sessionDeliverables,
@@ -758,6 +758,7 @@ function QuickArtifactPreviewTile({
 			onClick={onOpen}
 			title={artifact.path}
 			type="button"
+			{...artifactDragProps(row)}
 		>
 			<span className="relative block aspect-[16/10] w-full overflow-hidden rounded-md bg-background ring-1 ring-border group-hover:ring-foreground/25" data-quick-details-preview="">
 				{/* A local page shows its cached snapshot, like the gallery's cards: a live
