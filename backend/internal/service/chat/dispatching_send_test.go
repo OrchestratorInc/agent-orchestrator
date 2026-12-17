@@ -34,6 +34,11 @@ func (s *probeStore) AppendUserMessage(ctx context.Context, conversationID strin
 // what a client would be told at a precise moment of a send.
 func newProbeHarness(t *testing.T) (*harness, *probeStore) {
 	t.Helper()
+	return newProbeHarnessWithLog(t, slog.New(slog.DiscardHandler))
+}
+
+func newProbeHarnessWithLog(t *testing.T, log *slog.Logger) (*harness, *probeStore) {
+	t.Helper()
 	st := openStore(t)
 	base := newFakeConversation()
 	h := &harness{
@@ -54,7 +59,7 @@ func newProbeHarness(t *testing.T) (*harness, *probeStore) {
 		StopProviderHost: func(context.Context, domain.SessionID) error { return nil },
 		Drivers:          fakeRegistry{driver: fakeDriver{conv: base}},
 		Activity:         h.activity,
-		Log:              slog.New(slog.DiscardHandler),
+		Log:              log,
 		NewID: func() string {
 			idMu.Lock()
 			defer idMu.Unlock()

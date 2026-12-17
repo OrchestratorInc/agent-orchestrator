@@ -358,6 +358,10 @@ type Controller struct {
 	// this controller's end must not settle them as work it left behind. Edits and
 	// branch activation never set it: they refuse a chat with queued messages.
 	keepQueuedThroughHandoff bool
+	// fileSnapshotsPausedUntil is when turn snapshots resume after one ran out of
+	// its budget (see fileSnapshotCooldown). Zero when none has.
+	fileSnapshotsPausedUntil time.Time
+
 	// queuedSwitchAsked is set when the last drain asked for the switch the head of
 	// the queue waits for. A child turn that ends later asks again.
 	queuedSwitchAsked bool
@@ -2273,6 +2277,17 @@ func (c *Controller) dispatch(
 	// the user's behalf: a queued message draining, or a relay from `ao send`. A
 	// setting that only applied when the user pressed send would silently stop
 	// applying exactly when they were not watching.
+	// One slow-dispatch warning per dispatch, at its exit: the caller waits for all
+	// of it, including a preparation error or binding the provider's turn after the
+	// send, and for what the service did before it. A stage not reached stays zero
+	// and is left out of the warning.
+	dispatchStarted := time.Now()
+	received := sendReceivedAt(ctx, dispatchStarted)
+	var prepared, snapshotted, sent time.Time
+	var sendErr error
+	defer func() {
+		c.logSlowDispatch(turnID, received, dispatchStarted, prepared, snapshotted, sent, time.Now(), sendErr)
+	}()
 	msg.Settings = c.turnSettings()
 	msg = excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, msg))
 	deferred, hasDeferredStart := c.conv.(ports.ChatDeferredTurnStarter)
@@ -2308,14 +2323,17 @@ func (c *Controller) dispatch(
 		}
 	}
 
+	prepared = time.Now()
 	c.snapshotFiles(ctx, append([]string{turnID}, followers...))
 	// Before the provider has the prompt, so nothing the turn writes predates it.
 	c.captureArtifactBaseline(ctx, true)
+	snapshotted = time.Now()
 	c.mu.Lock()
 	c.dispatchingTurnID = turnID
 	c.dispatchedApproval, c.hasDispatchedApproval = msg.Settings.Approval, true
 	c.mu.Unlock()
 	ref, err := c.conv.SendTurn(ctx, msg)
+	sent, sendErr = time.Now(), err
 	if err != nil {
 		captureChatFault(ctx, err, c.harness, "chat_turn", "send")
 		failFollowers("batch delivery to provider is uncertain: " + err.Error())

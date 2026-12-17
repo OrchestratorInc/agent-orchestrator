@@ -81,7 +81,12 @@ func (c *Controller) captureArtifactBaseline(ctx context.Context, replace bool) 
 	if taken && !replace {
 		return
 	}
-	stamps, ok := snapshotArtifacts(ctx, c.artifactDir)
+	// The turn waits for this listing before it reaches the agent; a listing that
+	// can't finish in time leaves no baseline, so the turn records no artifacts
+	// rather than holding the send (#9795).
+	listCtx, cancel := context.WithTimeout(ctx, artifactBaselineBudget)
+	defer cancel()
+	stamps, ok := snapshotArtifacts(listCtx, c.artifactDir)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !ok {
@@ -90,6 +95,10 @@ func (c *Controller) captureArtifactBaseline(ctx context.Context, replace bool) 
 	}
 	c.artifactBaseline = stamps
 }
+
+// artifactBaselineBudget bounds the artifact listing a turn takes before it is
+// sent, as turnArtifactSnapshotBudget bounds the fork artifact snapshot.
+const artifactBaselineBudget = 3 * time.Second
 
 // recordTurnArtifacts stores, on the turn that just ended, the artifact files
 // it created or edited. A turn with no baseline (one AO did not see start, or a
