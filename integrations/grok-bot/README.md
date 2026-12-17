@@ -2,7 +2,7 @@
 
 Skills that let a Grok Bot run Orchestrator from chat: see what every session is doing, answer agents' questions, talk to each project's orchestrator, act on sessions and PRs, get events the moment they happen, and update itself.
 
-The bot uses the **Orchestrator connector** (Orchestrator Cloud's MCP server at `https://api.aoagents.dev/mcp`). When the user connects it, they sign in on Orchestrator's own page and tick the computers the bot may use. The connector gets an operate-level Orchestrator Cloud key for those computers and Cloud: it can read, start, message and answer sessions, but not merge a PR itself or delete anything for good. Nothing is installed on the user's computers or on the bot's box: each computer only needs Orchestrator with remote access on.
+The bot uses the **Orchestrator connector** (Orchestrator Cloud's MCP server at `https://api.aoagents.dev/mcp`). When the user connects it, they sign in on Orchestrator's own page and tick the computers the bot may use. The connector gets an operate-level Orchestrator Cloud key for those computers and Cloud: it can read, start, message, answer and end sessions, but not merge a PR itself or delete anything for good. Nothing is installed on the user's computers or on the bot's box: each computer only needs Orchestrator with remote access on.
 
 | Skill | What it does |
 |---|---|
@@ -26,11 +26,11 @@ The bot uses the **Orchestrator connector** (Orchestrator Cloud's MCP server at 
 
 ## Needs
 
-- An Orchestrator Cloud whose connector has the tools in `ao-rules`. Staging has them; production doesn't yet.
+- An Orchestrator Cloud whose connector has the tools in `ao-rules`. Production has them.
 - Remote access on each computer the bot should reach, signed in to the same account.
 - For events: the Grok Bot routine webhook (setup connects it).
 
-What the operate key can't do, and the skills say so instead: end a session (`session_stop` needs manage until Orchestrator Cloud lets an operate key end one), merge (the bot asks the project's orchestrator), add a project, resume an exited agent, clean up workspaces, delete an automation. Answers always carry the user's own pick (`pending_respond` takes `confirmed` only for that), so away mode collects requests instead of answering them. The connector's webhook sends events only for sessions the bot started or took over; the waiting check routine covers the rest.
+What the operate key can't do, and the skills say so instead: merge (the bot asks the project's orchestrator), add a project, resume an exited agent, clean up workspaces, delete an automation. Answers always carry the user's own pick (`pending_respond` takes `confirmed` only for that), so away mode collects requests instead of answering them. The connector's webhook sends events only for sessions the bot started or took over; the waiting check routine covers the rest.
 
 ## Install
 
@@ -40,13 +40,17 @@ To build the bot yourself instead, create a bot and save each `skills/<id>/SKILL
 
 ## Publishing and updates
 
-After changing any skill, run `python3 make-manifest.py <version>` to rewrite `manifest.json` (version plus sha256 per skill). Installed bots run `ao-update`: it reads the newest commit on `main`, downloads the manifest and the changed skills from that exact commit, checks every sha256, and rewrites the skills only if all match. A skill the user edited is offered as a merge or kept, never overwritten silently. A skill the release no longer has is deleted only after the user's yes. The one exception is the first update from the 7-skill version: it still runs that version's updater, which replaces every changed skill, as each of its updates does today, so edits to those 7 skills are lost on that update. Save a copy of any you edited first.
+Edit skills in `skills/`. Installed bots never read that folder, so an edit there reaches no one until you publish it.
 
-The first version published from `skills/` is 2026.12.15.1. It replaced the earlier 7-skill version, whose files stay in git history at the commits that list them in `manifest.json`; `ao-update` reads them from there when it merges a user's edits.
+To publish, run `python3 make-manifest.py <version>` and merge the result. It copies `skills/` to `published/` and writes `manifest.json` (version plus sha256 per skill, with paths in `published/`). Merging it to `main` updates every installed bot. Never edit or delete `published/` by hand: a file there that doesn't match the manifest stops every bot's update with `HASH_MISMATCH`. CI checks that they match.
 
-### The published 7-skill version
+Installed bots run `ao-update`: it reads the newest commit on `main`, downloads the manifest and the changed skills from that exact commit, checks every sha256, and rewrites the skills only if all match. A skill the user edited is offered as a merge or kept, never overwritten silently. A skill the release no longer has is deleted only after the user's yes. The one exception is the first update from the 7-skill version: it still runs that version's updater, which replaces every changed skill, as each of its updates does today, so edits to those 7 skills are lost on that update. Save a copy of any you edited first.
 
-The 7-skill version (2026.12.05.1, formerly in `published/`, now in git history) doesn't use the connector or a key. It runs shell commands on the user's own computer through the Grok Bot desktop app and calls that computer's Orchestrator API on loopback, which acts as the user with no limit; for a remote computer it sends the remote-access password from `~/.ao-grok/<name>.header`. Its files can't move to an operate key: publishing this version moves it. Its `ao-update` installs this version and stops. The next update check finds no "checks done" note for the new version, so it runs this version's "After an update", which finds the old **AO hosts** note and runs ao-setup "Connect". The old access stays until the user removes it: `~/.ao-grok` on each computer (ao-setup names it), the computer's remote-access password (change it in Orchestrator), and the Grok Bot desktop app's access to the computer.
+`published/` holds only the newest version. Earlier ones stay in git history at the commits that list them in `manifest.json`, and `ao-update` reads them from there when it merges a user's edits.
+
+### The earlier 7-skill version
+
+The 7-skill version (2026.12.05.1, now in git history) doesn't use the connector or a key. It runs shell commands on the user's own computer through the Grok Bot desktop app and calls that computer's Orchestrator API on loopback, which acts as the user with no limit; for a remote computer it sends the remote-access password from `~/.ao-grok/<name>.header`. Its files can't move to an operate key: publishing this version moves it. Its `ao-update` installs this version and stops. The next update check finds no "checks done" note for the new version, so it runs this version's "After an update", which finds the old **AO hosts** note and runs ao-setup "Connect". The old access stays until the user removes it: `~/.ao-grok` on each computer (ao-setup names it), the computer's remote-access password (change it in Orchestrator), and the Grok Bot desktop app's access to the computer.
 
 ## Tested
 

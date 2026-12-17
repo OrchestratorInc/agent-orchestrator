@@ -87,6 +87,10 @@ test('files backend tests and Go CI read from outside backend/ run the Go lane',
   assert.ok(pickLanes(pr(['frontend/scripts/prepare-cloudflared.mjs'])).lanes.includes('go'));
 });
 
+test('a Grok Bot skill or manifest change runs the manifest hash check', () => {
+  assert.deepEqual(pickLanes(pr(['integrations/grok-bot/manifest.json', 'integrations/grok-bot/published/ao-event/SKILL.md'])).lanes, ['config']);
+});
+
 test('packages/shared reaches the frontend and mobile, with all vitest files', () => {
   const pick = pickLanes(pr(['packages/shared/theme/palette.ts']));
   assert.deepEqual(pick.lanes, ['frontend', 'boundary', 'mobile']);

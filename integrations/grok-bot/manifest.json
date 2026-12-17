@@ -1,106 +1,106 @@
 {
  "name": "ao-grok-bot",
- "version": "2026.12.15.1",
+ "version": "2026.12.17.1",
  "skills": [
   {
    "id": "ao-actions",
-   "path": "skills/ao-actions/SKILL.md",
+   "path": "published/ao-actions/SKILL.md",
    "bytes": 3435,
    "sha256": "0f77989fe2f6c221e036563d04ccd71f85e5a6326762ca0f77ce196eb62a4de4"
   },
   {
    "id": "ao-answer",
-   "path": "skills/ao-answer/SKILL.md",
+   "path": "published/ao-answer/SKILL.md",
    "bytes": 4661,
    "sha256": "accb414b901f1e98b007ca9b836d55e917fd09d0dcfcf8f947dfbdfc468276b6"
   },
   {
    "id": "ao-checkup",
-   "path": "skills/ao-checkup/SKILL.md",
+   "path": "published/ao-checkup/SKILL.md",
    "bytes": 1747,
    "sha256": "8b205da65562e946cb93bdb019dbc6333978416d44357218039ebf390e69ae07"
   },
   {
    "id": "ao-event",
-   "path": "skills/ao-event/SKILL.md",
-   "bytes": 3245,
-   "sha256": "17c5c12c7956d5af5bfa2bb2b24e3ee97419db0cec1c5b31e248b3eabc5627a7"
+   "path": "published/ao-event/SKILL.md",
+   "bytes": 3302,
+   "sha256": "5997f0a0fa5f73f6514994276a8be3a3b2542161301354e3318715b03831869f"
   },
   {
    "id": "ao-handoff",
-   "path": "skills/ao-handoff/SKILL.md",
+   "path": "published/ao-handoff/SKILL.md",
    "bytes": 3153,
    "sha256": "c4984f81d901d148922672f57601fa5b63a78d860f0838d2a926eea0175852c4"
   },
   {
    "id": "ao-learnings",
-   "path": "skills/ao-learnings/SKILL.md",
+   "path": "published/ao-learnings/SKILL.md",
    "bytes": 1267,
    "sha256": "7ec3e6b3aa940cfac4bfa16e8699c78e50d9efb0dd80bd3225b5a895a6306b95"
   },
   {
    "id": "ao-orchestrator",
-   "path": "skills/ao-orchestrator/SKILL.md",
+   "path": "published/ao-orchestrator/SKILL.md",
    "bytes": 4363,
    "sha256": "d7466a8f5f29bb6cedfacbd6e3a6bb9ee7f1efbd221d0d9f99aa035d8635a6f7"
   },
   {
    "id": "ao-proof",
-   "path": "skills/ao-proof/SKILL.md",
+   "path": "published/ao-proof/SKILL.md",
    "bytes": 4072,
    "sha256": "37790d50dd4b97e80e3b8a0561f85772c9074b2fd543be8ba519a856a8e5adcc"
   },
   {
    "id": "ao-report",
-   "path": "skills/ao-report/SKILL.md",
+   "path": "published/ao-report/SKILL.md",
    "bytes": 2427,
    "sha256": "b5624cc4166a45599fac596cf4b58f6ed655f0db1f96e555d96e5da255cf7f7e"
   },
   {
    "id": "ao-rules",
-   "path": "skills/ao-rules/SKILL.md",
+   "path": "published/ao-rules/SKILL.md",
    "bytes": 9434,
    "sha256": "dc78320c94ff98e5dff09e440daab9f2407837a481f58b851594f348400873e6"
   },
   {
    "id": "ao-setup",
-   "path": "skills/ao-setup/SKILL.md",
+   "path": "published/ao-setup/SKILL.md",
    "bytes": 8029,
    "sha256": "090d95a7aee5111bffb0ae08c2c9af22af86f28a08654a5c7e599bceb968d216"
   },
   {
    "id": "ao-status",
-   "path": "skills/ao-status/SKILL.md",
+   "path": "published/ao-status/SKILL.md",
    "bytes": 3108,
    "sha256": "937f0fb84f58f2bdba5243f55f3d51ae36564455c6eb247543197f83a728f1f1"
   },
   {
    "id": "ao-templates",
-   "path": "skills/ao-templates/SKILL.md",
+   "path": "published/ao-templates/SKILL.md",
    "bytes": 1396,
    "sha256": "eb7ab066cfeda1d7c717259a2478ecee117fcc7d34979b8ed0bd27c3d7fb5985"
   },
   {
    "id": "ao-tracker",
-   "path": "skills/ao-tracker/SKILL.md",
+   "path": "published/ao-tracker/SKILL.md",
    "bytes": 1570,
    "sha256": "049c45e05a25d8d62337748d6be62701c4445a62dd9d2f15140433a89baf8bfc"
   },
   {
    "id": "ao-update",
-   "path": "skills/ao-update/SKILL.md",
+   "path": "published/ao-update/SKILL.md",
    "bytes": 19431,
    "sha256": "eedc1db89c6c4f12311af0e21ba07ef98512517d280c289788639d8df73fa4b7"
   },
   {
    "id": "ao-usage",
-   "path": "skills/ao-usage/SKILL.md",
+   "path": "published/ao-usage/SKILL.md",
    "bytes": 1286,
    "sha256": "cc6eb0f8dd9daf23aa8f6e2efd54209b88cfbfbe0023073d3a713b8b25a3929b"
   },
   {
    "id": "ao-watch",
-   "path": "skills/ao-watch/SKILL.md",
+   "path": "published/ao-watch/SKILL.md",
    "bytes": 3327,
    "sha256": "2c6fa731f51f9ac154f0ddb546083447d4459283da7e63e54cfe3396125dd7ae"
   }
