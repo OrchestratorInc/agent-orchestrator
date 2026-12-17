@@ -2,8 +2,10 @@ package report
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
@@ -126,10 +128,8 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	if !ok {
 		return domain.ReportRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
-	if session.RequestedOutput != domain.RequestedOutputRoutine {
-		if err := domain.ValidateReportContent(input.State, input.Note, input.Message, input.Outputs); err != nil {
-			return domain.ReportRecord{}, apierr.Invalid("INVALID_REPORT", "Report state, note, message, or outputs are invalid", nil)
-		}
+	if session.RequestedOutput != domain.RequestedOutputRoutine && utf8.RuneCountInString(input.Note) > domain.MaxReportTextCharacters {
+		return domain.ReportRecord{}, apierr.Invalid("REPORT_NOTE_TOO_LONG", fmt.Sprintf("A note is at most %d characters; only a routine worker's done note can be longer. Shorten it and report again.", domain.MaxReportTextCharacters), nil)
 	}
 	if session.Kind != domain.KindWorker {
 		return domain.ReportRecord{}, apierr.Invalid("REPORT_WORKER_REQUIRED", "Reports can only be created by worker sessions", nil)
@@ -157,8 +157,12 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	if err != nil {
 		return domain.ReportRecord{}, err
 	}
-	if s.routine != nil && input.State == domain.ReportDone && session.RequestedOutput == domain.RequestedOutputRoutine && target != "" {
-		input.Outputs = s.routine.AdoptRoutineOutputs(ctx, session, target, input.Outputs)
+	if s.routine != nil && input.State == domain.ReportDone && session.RequestedOutput == domain.RequestedOutputRoutine {
+		if orchestrator, err := s.routineOrchestrator(ctx, session); err != nil {
+			return domain.ReportRecord{}, err
+		} else if orchestrator != "" {
+			input.Outputs = s.routine.AdoptRoutineOutputs(ctx, session, orchestrator, input.Outputs)
+		}
 	}
 	rec := domain.ReportRecord{
 		ID: s.newID(), SessionID: session.ID, ProjectID: session.ProjectID, TargetSessionID: target,
@@ -251,6 +255,19 @@ func (s *Service) reportTarget(ctx context.Context, worker domain.SessionRecord)
 	}
 	parent, found, err := s.store.GetSession(ctx, worker.ParentSessionID)
 	if err != nil || !found || (parent.Kind == domain.KindOrchestrator && worker.Kind != domain.KindSubagent) {
+		return "", err
+	}
+	return parent.ID, nil
+}
+
+// routineOrchestrator is the orchestrator a routine worker runs for: its parent. A worker reporting to an orchestrator has
+// no report target, since its reports go on the orchestrator's lane, so the parent is read directly.
+func (s *Service) routineOrchestrator(ctx context.Context, worker domain.SessionRecord) (domain.SessionID, error) {
+	if worker.ParentSessionID == "" {
+		return "", nil
+	}
+	parent, found, err := s.store.GetSession(ctx, worker.ParentSessionID)
+	if err != nil || !found || parent.Kind != domain.KindOrchestrator {
 		return "", err
 	}
 	return parent.ID, nil

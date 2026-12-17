@@ -17,7 +17,7 @@ import (
 
 // AdoptRoutineOutputs hands a routine worker's outputs to its orchestrator, since the worker is hidden and later removed.
 // Its deliverables are copied into the orchestrator's artifact directory and registered there, and each artifact output
-// then points at the orchestrator's copy. A PR the worker owns but did not report is added as a pr_created output, so
+// then points at the orchestrator's copy, labelled with its path there. A PR the worker owns but did not report is added as a pr_created output, so
 // the orchestrator gets its link. It is best effort: what it cannot hand over stays as reported.
 func (s *Service) AdoptRoutineOutputs(ctx context.Context, worker domain.SessionRecord, orchestrator domain.SessionID, outputs []domain.ReportOutput) []domain.ReportOutput {
 	if worker.RequestedOutput != domain.RequestedOutputRoutine || orchestrator == "" {
@@ -62,6 +62,7 @@ func (s *Service) adoptRoutineArtifacts(ctx context.Context, worker domain.Sessi
 		}
 		if rel, ok := sessionartifacts.RelPath(src, output.Reference); ok && slices.Contains(copied, rel) {
 			outputs[i].Reference = filepath.Join(dst, filepath.FromSlash(rel))
+			outputs[i].Label = rel
 		}
 	}
 	return outputs

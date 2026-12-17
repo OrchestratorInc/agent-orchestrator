@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
@@ -72,7 +73,9 @@ func newFlow(t *testing.T) *flow {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	f := &flow{t: t, ctx: ctx, mode: domain.OrchestratorModeV2, now: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC), store: store, delivery: &fakeDelivery{}, artifacts: t.TempDir()}
+	f := &flow{t: t, ctx: ctx, mode: domain.OrchestratorModeV2, now: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC), store: store, delivery: &fakeDelivery{}}
+	dataDir := t.TempDir()
+	f.artifacts = filepath.Join(dataDir, "artifacts")
 	clock := func() time.Time { return f.now }
 	mode := func(context.Context) domain.OrchestratorMode { return f.mode }
 	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "proj", Path: t.TempDir(), RegisteredAt: f.now}); err != nil {
@@ -89,7 +92,8 @@ func newFlow(t *testing.T) *flow {
 		Sink:     f.filter.Handle,
 		V1Report: func(context.Context, domain.ReportRecord) { f.coordinator.Wake() },
 	})
-	f.reports = reportsvc.New(reportsvc.Deps{Store: store, Now: clock, OnCreated: router.ReportCreated, Serialize: f.coordinator.Exclusive})
+	sessions := sessionsvc.NewWithDeps(sessionsvc.Deps{Store: store, DataDir: dataDir, Clock: clock})
+	f.reports = reportsvc.New(reportsvc.Deps{Store: store, Now: clock, OnCreated: router.ReportCreated, Serialize: f.coordinator.Exclusive, RoutineOutputs: sessions})
 	return f
 }
 

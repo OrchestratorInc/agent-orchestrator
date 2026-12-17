@@ -342,7 +342,7 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 		case domain.ReportStuck:
 			wake.Facts = append(wake.Facts, plainReportName(r)+" is stuck"+factSuffix(note))
 		case domain.ReportDone:
-			if result := routineResultText(r); r.SessionHidden && result != "" {
+			if result := routineResultText(r, target); r.SessionHidden && result != "" {
 				wake.RoutineResults = append(wake.RoutineResults, result)
 			}
 		}
@@ -1138,15 +1138,29 @@ func (o *Outcomes) digestOn(ctx context.Context, projectID domain.ProjectID) (bo
 }
 
 // routineResultText is a routine worker's result as the user reads it under a tell: its note and the links of what it made.
-func routineResultText(r domain.ReportRecord) string {
+// A file handed to the orchestrator links to the orchestrator's copy; one that was not is named only.
+func routineResultText(r domain.ReportRecord, orchestrator domain.SessionID) string {
 	parts := []string{strings.TrimSpace(cmp.Or(r.Note, r.Message))}
 	for _, output := range r.Outputs {
 		switch output.Kind {
 		case domain.ReportOutputPRCreated, domain.ReportOutputPRReviewed:
 			parts = append(parts, "- PR: "+output.Reference)
 		case domain.ReportOutputArtifact:
-			parts = append(parts, "- File: "+filepath.Base(output.Reference))
+			parts = append(parts, "- File: "+routineFileLink(r.ProjectID, orchestrator, output))
 		}
 	}
 	return strings.TrimSpace(strings.Join(parts, "\n"))
+}
+
+func routineFileLink(project domain.ProjectID, orchestrator domain.SessionID, output domain.ReportOutput) string {
+	rel := strings.Trim(output.Label, "/")
+	if rel == "" || project == "" || orchestrator == "" {
+		return filepath.Base(output.Reference)
+	}
+	segments := strings.Split(rel, "/")
+	for i, segment := range segments {
+		segments[i] = url.PathEscape(segment)
+	}
+	label := strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]").Replace(rel)
+	return "[" + label + "](ao://sessions/" + url.PathEscape(string(project)) + "/" + url.PathEscape(string(orchestrator)) + "/artifacts/" + strings.Join(segments, "/") + ")"
 }

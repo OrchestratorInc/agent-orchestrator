@@ -743,8 +743,8 @@ func (c *Coordinator) claim(ctx context.Context, lane domain.ReportLane) (Prepar
 			reports[i].SessionHidden = session.RequestedOutput == domain.RequestedOutputRoutine
 			if reports[i].SessionHidden && reports[i].State == domain.ReportDone {
 				dirs := []string{c.sessionArtifactDir(session)}
-				if target, ok, err := c.store.GetSession(ctx, reports[i].TargetSessionID); err == nil && ok {
-					dirs = append(dirs, c.sessionArtifactDir(target))
+				if parent, ok, err := c.store.GetSession(ctx, session.ParentSessionID); err == nil && ok && parent.Kind == domain.KindOrchestrator {
+					dirs = append(dirs, c.sessionArtifactDir(parent))
 				}
 				reports[i].RoutineResult = routineResult(dirs, reports[i].Outputs)
 			}

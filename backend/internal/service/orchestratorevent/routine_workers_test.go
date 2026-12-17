@@ -112,7 +112,7 @@ func TestRoutineWorkerResultWakesTheOrchestrator(t *testing.T) {
 	}
 }
 
-func TestRoutineWorkerResultCarriesItsReportedBrief(t *testing.T) {
+func TestRoutineWorkerHandsItsBriefToTheOrchestrator(t *testing.T) {
 	f := newFlow(t)
 	f.addWorkerRoutine("rt_brief", "Morning brief")
 	h, workers := f.workerRoutineLoop()
@@ -126,7 +126,19 @@ func TestRoutineWorkerResultCarriesItsReportedBrief(t *testing.T) {
 	if err := os.WriteFile(brief, []byte("# Brief\n\nPR #9107 for #3687 is failing CI.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f.reportAs(worker, domain.ReportDone, "1 PR failing CI", domain.ReportOutput{Kind: domain.ReportOutputArtifact, Reference: brief})
+	done := f.reportAs(worker, domain.ReportDone, "1 PR failing CI", domain.ReportOutput{Kind: domain.ReportOutputArtifact, Reference: brief})
+	orchestrator := f.orchestratorID()
+	copied := filepath.Join(f.artifacts, string(orchestrator), "brief.md")
+	if len(done.Outputs) != 1 || done.Outputs[0].Reference != copied || done.Outputs[0].Label != "brief.md" {
+		t.Fatalf("stored outputs = %+v, want the orchestrator's copy at %s", done.Outputs, copied)
+	}
+	if data, err := os.ReadFile(copied); err != nil || !strings.Contains(string(data), "PR #9107") {
+		t.Fatalf("orchestrator's copy = %q, %v", data, err)
+	}
+	registered, err := f.store.ListSessionArtifacts(f.ctx, orchestrator)
+	if err != nil || len(registered) != 1 || registered[0].Path != "brief.md" || registered[0].RegisteredAt == nil {
+		t.Fatalf("orchestrator artifacts = %+v, %v; want brief.md registered", registered, err)
+	}
 	f.runDue()
 	if len(f.delivery.sent) != 1 {
 		t.Fatalf("wakes = %+v, want 1", f.delivery.sent)

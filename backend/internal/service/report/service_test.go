@@ -263,3 +263,11 @@ func TestCreateTakesARoutinesWholeResultInItsDoneNote(t *testing.T) {
 		t.Fatalf("routine done note of %d characters: %v", len(note), err)
 	}
 }
+
+func TestCreateNamesTheNoteLimitForALongNoteFromAnOrdinaryWorker(t *testing.T) {
+	store := &fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-2", ProjectID: "ao", Kind: domain.KindWorker}}
+	_, err := New(Deps{Store: store}).Create(context.Background(), CreateInput{SessionID: "ao-2", State: domain.ReportDone, Note: strings.Repeat("x", domain.MaxReportTextCharacters+1)})
+	if err == nil || !strings.Contains(err.Error(), "at most 1000 characters") {
+		t.Fatalf("long note from an ordinary worker = %v, want the limit named", err)
+	}
+}

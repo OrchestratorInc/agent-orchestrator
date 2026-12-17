@@ -3,6 +3,8 @@ package orchestratorevent
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -810,5 +812,28 @@ func TestTellShowsTheRoutinesFullResultUnderIt(t *testing.T) {
 	got := r.shown[0]
 	if got.Text != "Brief is in: one PR is failing CI." || !strings.Contains(got.Detail, strings.TrimSpace(result)) || !strings.Contains(got.Detail, "- PR: "+pr) {
 		t.Fatalf("tell = %+v, want the headline with the full result under it", got)
+	}
+}
+
+func TestTellLinksTheFileARoutineHandedOver(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.addWorkerRoutine("rt_brief", "Morning brief")
+	workers := &fakeRoutineWorkers{f: r.flow}
+	r.h.SetRoutineWorkers(workers)
+	r.at(r.h, 14, 9, 0)
+	worker := workers.started[0]
+	brief := filepath.Join(r.artifacts, string(worker), "brief.md")
+	if err := os.MkdirAll(filepath.Dir(brief), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(brief, []byte("# Brief"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.reportAs(worker, domain.ReportDone, "Brief written.", domain.ReportOutput{Kind: domain.ReportOutputArtifact, Reference: brief})
+	r.runDue()
+	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "asked for every run", Message: "Brief is in."})
+	want := "- File: [brief.md](ao://sessions/proj/" + string(r.orchestratorID()) + "/artifacts/brief.md)"
+	if len(r.shown) != 1 || !strings.Contains(r.shown[0].Detail, want) {
+		t.Fatalf("tell = %+v, want the file linked as %q", r.shown, want)
 	}
 }
