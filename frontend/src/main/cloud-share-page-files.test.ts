@@ -20,6 +20,7 @@ import {
 	pageImportMap,
 	readLocalPageFile,
 	resolveImport,
+	MAX_SCRIPT_BUILT_PATHS,
 	scriptBuiltReferences,
 	scriptReferences,
 	servedPath,
@@ -1332,6 +1333,11 @@ describe("scriptBuiltReferences", () => {
 	it("guesses no name with a query or fragment, nor a built path too long to be one", () => {
 		expect(scriptBuiltReferences(`const a = ["notes.md?x.png", "data.json#a.svg"];`)).toEqual([]);
 		expect(scriptBuiltReferences(`const n = "a.png"; img.src = \`${"d".repeat(201)}/\${n}\`;`)).toEqual([{ url: "a.png", fromDocument: true, guessed: true }]);
+	});
+	it("shares one budget among a page's inline scripts", () => {
+		const html = `<script>${"`${x}`;".repeat(MAX_SCRIPT_BUILT_PATHS)}</script><script>const n = "a.png"; img.src = \`icons/\${n}\`;</script>`;
+		expect(pageFileReferences(html).filter((reference) => reference.patterns)).toEqual([]);
+		expect(scriptBuiltReferences(`const n = "a.png"; img.src = \`icons/\${n}\`;`).filter((reference) => reference.patterns)).not.toEqual([]);
 	});
 	it("names a built path only where the page loads it", () => {
 		const js = `const route = \`users/\${id}\`; const cls = \`chip-\${kind}\`;`;

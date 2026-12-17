@@ -700,6 +700,17 @@ function closingBrace(js: string, from: number): number {
 	return -1;
 }
 
+/** What is left of a page's guessing: its inline scripts share it (scriptBuiltReferences). */
+export interface ScriptGuessBudget {
+	builtPaths: number;
+	tries: number;
+}
+
+/** A fresh budget for one page's scripts' guessing. */
+export function scriptGuessBudget(): ScriptGuessBudget {
+	return { builtPaths: MAX_SCRIPT_BUILT_PATHS, tries: MAX_SCRIPT_GUESS_TRIES };
+}
+
 /**
  * The files a script may put on the page by a path it builds at run time,
  * guessed from its own strings: `<img src="icons/${p.logo}">` with
@@ -707,13 +718,14 @@ function closingBrace(js: string, from: number): number {
  * img.src = "icons/" + name. A string that is itself an image's or other
  * media file's name ("hero.png") is a guess too. Only images, video, audio
  * and fonts are guessed, in the page's own folder, at most
- * MAX_SCRIPT_GUESSES, from at most MAX_SCRIPT_GUESS_TRIES tries of at most
- * MAX_SCRIPT_BUILT_PATHS built paths. Each guess is resolved from the page, as the
+ * MAX_SCRIPT_GUESSES, from what is left of the page's budget: at most
+ * MAX_SCRIPT_GUESS_TRIES tries and MAX_SCRIPT_BUILT_PATHS built paths for
+ * all its scripts. Each guess is resolved from the page, as the
  * browser resolves a path a script sets, and goes only when the file is
  * there. Each built path a page loads (src="…${…}", img.src = …) is named
  * too, with an empty url, so one that no file fills in can be reported.
  */
-export function scriptBuiltReferences(js: string): PageReference[] {
+export function scriptBuiltReferences(js: string, budget: ScriptGuessBudget = scriptGuessBudget()): PageReference[] {
 	const names = new Set<string>();
 	for (const match of js.matchAll(NAME_LITERAL)) names.add(match[2]);
 	const patterns = new Map<string, { prefix: string; suffix: string; loads: boolean }>();
@@ -725,8 +737,7 @@ export function scriptBuiltReferences(js: string): PageReference[] {
 		if (earlier) earlier.loads ||= loads;
 		else patterns.set(shown, { prefix, suffix, loads });
 	};
-	let read = 0;
-	for (let at = js.indexOf("${"); at !== -1 && read < MAX_SCRIPT_BUILT_PATHS; at = js.indexOf("${", at + 2), read += 1) {
+	for (let at = js.indexOf("${"); at !== -1 && budget.builtPaths > 0; at = js.indexOf("${", at + 2), budget.builtPaths -= 1) {
 		// Each walk stops one past MAX_PATH_PART, so addPattern refuses what is longer.
 		let start = at;
 		while (start > 0 && at - start <= MAX_PATH_PART && PATH_CHAR.test(js[start - 1])) start -= 1;
@@ -748,10 +759,10 @@ export function scriptBuiltReferences(js: string): PageReference[] {
 		guesses.set(url, { url, fromDocument: true, guessed: true, ...(pattern ? { patterns: [pattern] } : {}) });
 	};
 	for (const name of names) add(name);
-	let tries = 0;
 	fill: for (const [shown, { prefix, suffix }] of patterns) {
 		for (const name of names) {
-			if (++tries > MAX_SCRIPT_GUESS_TRIES) break fill;
+			if (budget.tries <= 0) break fill;
+			budget.tries -= 1;
 			if (NAME.test(name)) add(`${prefix}${name}${suffix}`, shown);
 		}
 	}
@@ -843,6 +854,8 @@ export function pageFileReferences(html: string): PageReference[] {
 	const scripts: PageReference[] = [];
 	const found: PageReference[] = [];
 	const guesses: PageReference[] = [];
+	// One budget for all the page's inline scripts, so many scripts make no more guessing work than one.
+	const budget = scriptGuessBudget();
 	const push = (url: string) => {
 		found.push({ url });
 	};
@@ -861,7 +874,7 @@ export function pageFileReferences(html: string): PageReference[] {
 			// A block the browser doesn't run (a template, JSON data, text/plain) names no file it loads.
 			else if (runsAsScript(attrs)) {
 				for (const reference of scriptReferences(text)) scripts.push(reference);
-				for (const reference of scriptBuiltReferences(text)) guesses.push(reference);
+				for (const reference of scriptBuiltReferences(text, budget)) guesses.push(reference);
 			}
 			continue;
 		}
@@ -1420,7 +1433,8 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	/** The file served at parent names it; a script's, only where a page the shared page loads runs it (runIn). */
 	type Namer = { parent: string; runIn?: string };
 	/** One way a file is named: by its namer, as reference, climbing to climbed (climbedFolder); runsIn: the page it runs the file in, a script, if it does. */
-	type Writing = Namer & { reference: string; climbed: string; runsIn?: string };
+	/** guessed: a script's guess, not a path the file writes. */
+	type Writing = Namer & { reference: string; climbed: string; runsIn?: string; guessed?: true };
 	/** documentServed: the page the file was found from, which a script it is would run in; runs: some reference runs it, not only fetches it. */
 	/** guessed: only scripts' guesses name it, so it goes only when it is there, and is never reported; patterns: the script-built paths it fills in. */
 	type Lookup = { reference: string; served: string; relative: string; documentServed: string; writings: Writing[]; runs: boolean; guessed: boolean; patterns: Set<string> };
@@ -1565,7 +1579,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			if (runsScript) scriptUses.push({ served: result.path, documentServed: scanned.documentServed });
 			// A file the page names by another file's path says which file, so the person can find it.
 			const reference = named;
-			const writing: Writing = { ...namer, reference, climbed: climbedFolder(path, base), ...(runsScript && scanned.kind !== "css" ? { runsIn: scanned.documentServed } : {}) };
+			const writing: Writing = { ...namer, reference, climbed: climbedFolder(path, base), ...(runsScript && scanned.kind !== "css" ? { runsIn: scanned.documentServed } : {}), ...(guessed ? { guessed: true as const } : {}) };
 			const key = "path" in result ? `${svgUse ? "use" : "path"}:${result.path}` : `ref:${reference}`;
 			const earlier = byKey.get(key);
 			// Every way a file is written counts: the link's root must hold the highest folder each climbs to.
@@ -1881,17 +1895,20 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 		const reference = writings[0].reference;
 		const result = reference === entry.reference ? verdicts.get(entry) : verdict(entry, reference);
 		if (!result) continue;
+		// Only guesses ask for it in the shared page, whatever else named it: it goes as a guess does, or not at all, unreported.
+		const guessOnly = entry.guessed || writings.every((writing) => writing.guessed);
+		if (guessOnly && !("skip" in result) && !keeps({ ...entry, guessed: true }, result.file)) continue;
 		// A guess left out, most often a file that isn't there, is no file the page asked for.
 		if ("skip" in result) {
-			if (!entry.guessed) skipped.push(result.skip);
+			if (!guessOnly) skipped.push(result.skip);
 			continue;
 		}
 		if (writings.every(broken)) {
-			if (!entry.guessed) skipped.push({ reference, reason: brokenReason });
+			if (!guessOnly) skipped.push({ reference, reason: brokenReason });
 			continue;
 		}
 		if (files.length >= limits.files) {
-			if (!entry.guessed) skipped.push({ reference, reason: "limit" });
+			if (!guessOnly) skipped.push({ reference, reason: "limit" });
 			continue;
 		}
 		for (const pattern of entry.patterns) filled.add(pattern);
@@ -1906,7 +1923,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			...(scannedSha256 === undefined ? {} : { scannedSha256 }),
 		});
 		if (!inFolder(relative) || !inFolder(result.file.relativePath)) outside.push({ referencedPath: relative, relativePath: result.file.relativePath });
-		if (!entry.guessed) for (const failed of new Set(writings.filter(broken).map((writing) => writing.reference))) skipped.push({ reference: failed, reason: brokenReason });
+		if (!guessOnly) for (const failed of new Set(writings.filter(broken).map((writing) => writing.reference))) skipped.push({ reference: failed, reason: brokenReason });
 	}
 	// A path a script builds that no included file fills in: the shared page may miss what it loads there.
 	for (const [key, { reference, namers }] of builtPaths) if (!filled.has(key) && namers.some(live)) skipped.push({ reference, reason: "script_path" });

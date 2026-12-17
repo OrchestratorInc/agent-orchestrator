@@ -304,6 +304,9 @@ func (s *Store) fillPageFiles(ctx context.Context, snap *snapshot, realRoot, pag
 		}
 		relative, source, info, err := resolve(realRoot, lookup.Relative)
 		switch {
+		// A guess that changes while it is resolved is left out: the page and what it names still go.
+		case lookup.Guessed && errors.Is(err, ErrChanged):
+			continue
 		case errors.Is(err, ErrNotFound):
 			leave(lookup, sharepage.SkipMissing)
 			if !lookup.Guessed {
