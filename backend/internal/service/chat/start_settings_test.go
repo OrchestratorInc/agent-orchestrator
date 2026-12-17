@@ -141,6 +141,38 @@ func TestApprovalChangeReachesTheLiveConversation(t *testing.T) {
 	}
 }
 
+// A pick cannot land between the turn's captured settings and the provider
+// apply step: the send holds the same gate a settings write takes.
+func TestSettingsWaitForTheTurnBeingDispatched(t *testing.T) {
+	ctx := context.Background()
+	conv := newBlockingDispatchConversation()
+	h := newHarnessWithConversation(t, conv)
+
+	sent := make(chan error, 1)
+	go func() {
+		_, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "turn"})
+		sent <- err
+	}()
+	<-conv.sendStarted
+	saved := make(chan error, 1)
+	go func() {
+		_, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{ApprovalMode: domain.PermissionModeAuto})
+		saved <- err
+	}()
+	select {
+	case err := <-saved:
+		t.Fatalf("settings finished while the turn was applying them: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(conv.releaseSend)
+	if err := <-sent; err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if err := <-saved; err != nil {
+		t.Fatalf("SetTurnSettings: %v", err)
+	}
+}
+
 func TestSetTurnSettingsRefusesAChoiceTheAgentCannotTake(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
