@@ -100,6 +100,7 @@ import {
 	activateChatDraftScope,
 	chatDraftScopeKey,
 	chatQueuedAttachmentScopeKey,
+	clearChatElicitationDraft,
 	readChatSessionDraft,
 	getChatComposerMutation,
 	subscribeChatDraftRuntime,
@@ -2141,6 +2142,48 @@ function ChatWorkspaceContent({
 	const stableModelReroute = useStableValue(currentModelReroute);
 	const stablePendingApproval = useStableValue(pendingApproval);
 	const stablePendingUserInput = useStableValue(pendingUserInput);
+	const hasSavedElicitationDraftsRef = useRef<boolean | null>(null);
+	useEffect(() => {
+		hasSavedElicitationDraftsRef.current = null;
+	}, [draftPersistenceAvailable, draftScopeKey]);
+	useEffect(() => {
+		if (!draftPersistenceAvailable || savedCopy) return;
+		if (stablePendingUserInput) {
+			hasSavedElicitationDraftsRef.current = true;
+		} else if (hasSavedElicitationDraftsRef.current === false) {
+			return;
+		}
+		const savedIds = Object.keys(readChatSessionDraft(draftScope).elicitations ?? {});
+		if (savedIds.length === 0) {
+			hasSavedElicitationDraftsRef.current = false;
+			return;
+		}
+		const turnRunning = turn?.state === "running";
+		const authoritativeHistory = !loadingQuietly && !hasOlder && settingsReady && snapshot.turns.length > 0;
+		let remaining = savedIds.length;
+		for (const savedRequestId of savedIds) {
+			const resolved = snapshot.items.some(
+				(item) =>
+					item.kind === "activity" &&
+					item.requestId === savedRequestId &&
+					item.status !== "running" &&
+					item.status !== "pending",
+			);
+			const stillPending = snapshot.items.some(
+				(item) =>
+					item.kind === "activity" &&
+					item.activityKind === "user_input" &&
+					item.status === "pending" &&
+					item.requestId === savedRequestId,
+			);
+			if (resolved || (authoritativeHistory && !stillPending && !turnRunning)) {
+				if (clearChatElicitationDraft(draftScope, savedRequestId).cleared) {
+					remaining -= 1;
+				}
+			}
+		}
+		hasSavedElicitationDraftsRef.current = remaining > 0;
+	}, [draftPersistenceAvailable, draftScope, hasOlder, loadingQuietly, savedCopy, settingsReady, snapshot.items, snapshot.turns.length, stablePendingUserInput, turn?.state]);
 	const hasVisibleItems = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item));
 	const composerSettings = useMemo(
 		() =>
@@ -2261,9 +2304,15 @@ function ChatWorkspaceContent({
 	const composerElicitation = useMemo(
 		() =>
 			stablePendingUserInput ? (
-				<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} onResolve={onResolveInput} />
+				<ElicitationDock
+					key={`${draftScopeKey}:${draftPersistenceAvailable ? "saved" : "memory"}:${stablePendingUserInput.id}`}
+					activity={stablePendingUserInput}
+					harness={snapshot.harness}
+					draftScope={draftPersistenceAvailable ? draftScope : undefined}
+					onResolve={onResolveInput}
+				/>
 			) : undefined,
-		[onResolveInput, snapshot.harness, stablePendingUserInput],
+		[draftPersistenceAvailable, draftScope, onResolveInput, snapshot.harness, stablePendingUserInput],
 	);
 	const canSteerQueuedMessage =
 		Boolean(onSteer) && Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && turn?.state === "running";

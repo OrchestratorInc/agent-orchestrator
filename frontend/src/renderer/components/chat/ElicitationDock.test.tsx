@@ -737,4 +737,202 @@ describe("ElicitationDock", () => {
 		expect(screen.getByTestId("elicitation-scroll-body")).not.toContainElement(error);
 		expect(onResolve).not.toHaveBeenCalled();
 	});
+
+	it("persists predefined selection, Other text, and multi-question step across session switches and clears on resolution", async () => {
+		localStorage.clear();
+		const user = userEvent.setup();
+		const sessionA = { sessionId: "session-a", incarnation: "inc-a" };
+		const sessionB = { sessionId: "session-b", incarnation: "inc-b" };
+		const reqA = { ...activity({ inputMode: "form", schema: claudeQuestions }), id: "act-a", requestId: "req-a" };
+		const reqB = { ...activity({ inputMode: "form", schema: claudeQuestions }), id: "act-b", requestId: "req-b" };
+
+		const firstMount = render(
+			<ElicitationDock key="a" activity={reqA} harness="claude-code" draftScope={sessionA} onResolve={vi.fn()} />,
+		);
+
+		// Pick a predefined option on question 1 and advance to question 2.
+		await user.click(screen.getByRole("radio", { name: "Bridge" }));
+		await user.click(screen.getByRole("button", { name: "Next" }));
+		expect(screen.getByTestId("elicitation-question")).toHaveTextContent("Language");
+
+		// Type custom Other text on question 2 without submitting.
+		const otherInput = screen.getByLabelText("Other language");
+		await user.type(otherInput, "Rust");
+		expect(otherInput).toHaveValue("Rust");
+
+		// Switch to session B: session B must not see session A's answers or step.
+		firstMount.unmount();
+		const sessionBMount = render(
+			<ElicitationDock key="b" activity={reqB} harness="claude-code" draftScope={sessionB} onResolve={vi.fn()} />,
+		);
+		expect(screen.getByTestId("elicitation-question")).toHaveTextContent("Approach");
+		expect(screen.getByRole("radio", { name: "Bridge" })).not.toBeChecked();
+		sessionBMount.unmount();
+
+		// Switch back to session A: question 2 and Other text are restored, and Back preserves question 1's choice.
+		const onResolveA = vi.fn().mockResolvedValue(undefined);
+		const returnedMount = render(
+			<ElicitationDock key="a-return" activity={reqA} harness="claude-code" draftScope={sessionA} onResolve={onResolveA} />,
+		);
+		expect(screen.getByTestId("elicitation-question")).toHaveTextContent("Language");
+		expect(screen.getByLabelText("Other language")).toHaveValue("Rust");
+
+		await user.click(screen.getByRole("button", { name: "Back" }));
+		expect(screen.getByRole("radio", { name: "Bridge" })).toBeChecked();
+
+		// Resolve the request: draft must be cleared so a subsequent mount starts clean.
+		await user.click(screen.getByRole("button", { name: "Next" }));
+		await user.click(screen.getByRole("button", { name: "Continue" }));
+		expect(onResolveA).toHaveBeenCalledWith("req-a", "accept", {
+			question_0: "Bridge",
+			question_1_custom: "Rust",
+		});
+		returnedMount.unmount();
+
+		render(
+			<ElicitationDock key="a-after-resolve" activity={reqA} harness="claude-code" draftScope={sessionA} onResolve={vi.fn()} />,
+		);
+		expect(screen.getByTestId("elicitation-question")).toHaveTextContent("Approach");
+		expect(screen.getByRole("radio", { name: "Bridge" })).not.toBeChecked();
+	});
+
+	it("preserves elicitation draft when resolution fails and clears on cancel", async () => {
+		localStorage.clear();
+		const user = userEvent.setup();
+		const scope = { sessionId: "session-fail", incarnation: "inc-fail" };
+		const req = {
+			...activity({
+				inputMode: "form",
+				schema: {
+					type: "object",
+					properties: {
+						note: { type: "string", title: "Other" },
+					},
+				},
+			}),
+			id: "act-fail",
+			requestId: "req-fail",
+		};
+
+		const failingResolve = vi.fn().mockRejectedValue(new Error("network down"));
+		const mount = render(
+			<ElicitationDock activity={req} harness="claude-code" draftScope={scope} onResolve={failingResolve} />,
+		);
+		await user.type(screen.getByLabelText("Other"), "keep me");
+		await user.click(screen.getByRole("button", { name: "Continue" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("network down");
+		mount.unmount();
+
+		const cancelResolve = vi.fn().mockResolvedValue(undefined);
+		const remount = render(
+			<ElicitationDock activity={req} harness="claude-code" draftScope={scope} onResolve={cancelResolve} />,
+		);
+		expect(screen.getByLabelText("Other")).toHaveValue("keep me");
+
+		await user.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(cancelResolve).toHaveBeenCalledWith("req-fail", "cancel", undefined);
+		remount.unmount();
+
+		render(<ElicitationDock activity={req} harness="claude-code" draftScope={scope} onResolve={vi.fn()} />);
+		expect(screen.getByLabelText("Other")).toHaveValue("");
+	});
+
+	it("keeps concurrent request drafts isolated (A -> B -> resolve B -> return to A) and preserves schema defaults", async () => {
+		localStorage.clear();
+		const user = userEvent.setup();
+		const scope = { sessionId: "session-concurrent", incarnation: "inc-concurrent" };
+		const schemaWithDefault = {
+			...claudeQuestions,
+			properties: {
+				...claudeQuestions.properties,
+				question_0: {
+					...claudeQuestions.properties.question_0,
+					default: "Native",
+				},
+			},
+		};
+		const reqA = { ...activity({ inputMode: "form", schema: schemaWithDefault }), id: "act-a", requestId: "req-a" };
+		const reqB = { ...activity({ inputMode: "form", schema: claudeQuestions }), id: "act-b", requestId: "req-b" };
+
+		const mountA = render(
+			<ElicitationDock key="a" activity={reqA} harness="claude-code" draftScope={scope} onResolve={vi.fn()} />,
+		);
+		await user.click(screen.getByRole("button", { name: "Next" }));
+		await user.type(screen.getByLabelText("Other language"), "Zig");
+		mountA.unmount();
+
+		const resolveB = vi.fn().mockResolvedValue(undefined);
+		const mountB = render(
+			<ElicitationDock key="b" activity={reqB} harness="claude-code" draftScope={scope} onResolve={resolveB} />,
+		);
+		await user.click(screen.getByRole("radio", { name: "Bridge" }));
+		await user.click(screen.getByRole("button", { name: "Next" }));
+		await user.click(screen.getByRole("radio", { name: /Go/ }));
+		await user.click(screen.getByRole("button", { name: "Continue" }));
+		expect(resolveB).toHaveBeenCalledWith("req-b", "accept", { question_0: "Bridge", question_1: "Go" });
+		mountB.unmount();
+
+		// Returning to A restores its step and Other text, and keeps question_0's schema default ("Native").
+		const resolveA = vi.fn().mockResolvedValue(undefined);
+		render(<ElicitationDock key="a-back" activity={reqA} harness="claude-code" draftScope={scope} onResolve={resolveA} />);
+		expect(screen.getByLabelText("Other language")).toHaveValue("Zig");
+		await user.click(screen.getByRole("button", { name: "Continue" }));
+		expect(resolveA).toHaveBeenCalledWith("req-a", "accept", {
+			question_0: "Native",
+			question_1_custom: "Zig",
+		});
+	});
+
+	it("shows a local-save warning when draft persistence fails", async () => {
+		localStorage.clear();
+		const user = userEvent.setup();
+		const scope = { sessionId: "session-storage-err", incarnation: "inc-storage-err" };
+		const req = {
+			...activity({
+				inputMode: "form",
+				schema: { type: "object", properties: { note: { type: "string", title: "Other" } } },
+			}),
+			id: "act-err",
+			requestId: "req-err",
+		};
+		const setItemSpy = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+			throw new Error("quota exceeded");
+		});
+		try {
+			render(<ElicitationDock activity={req} harness="claude-code" draftScope={scope} onResolve={vi.fn()} />);
+			await user.type(screen.getByLabelText("Other"), "unsaved");
+			expect(await screen.findByRole("alert")).toHaveTextContent(
+				"Could not save draft locally. Your answers stay here until storage recovers.",
+			);
+		} finally {
+			setItemSpy.mockRestore();
+		}
+	});
+
+	it("keeps an intentionally skipped defaulted question cleared across remount", async () => {
+		localStorage.clear();
+		const user = userEvent.setup();
+		const scope = { sessionId: "session-skip-default", incarnation: "inc-skip-default" };
+		const schemaWithDefault = {
+			...optionalClaudeQuestions,
+			properties: {
+				...optionalClaudeQuestions.properties,
+				question_0: {
+					...optionalClaudeQuestions.properties.question_0,
+					default: "Native",
+				},
+			},
+		};
+		const req = { ...activity({ inputMode: "form", schema: schemaWithDefault }), id: "act-skip", requestId: "req-skip" };
+
+		const first = render(<ElicitationDock activity={req} harness="claude-code" draftScope={scope} onResolve={vi.fn()} />);
+		await user.click(screen.getByRole("button", { name: "Skip" }));
+		first.unmount();
+
+		const onResolve = vi.fn().mockResolvedValue(undefined);
+		render(<ElicitationDock activity={req} harness="claude-code" draftScope={scope} onResolve={onResolve} />);
+		await user.click(screen.getByRole("radio", { name: /Go/ }));
+		await user.click(screen.getByRole("button", { name: "Continue" }));
+		expect(onResolve).toHaveBeenCalledWith("req-skip", "accept", { question_1: "Go" });
+	});
 });

@@ -36,7 +36,9 @@ import {
 	getChatComposerMutation,
 	getChatInlineEditMutation,
 	prepareChatInlineEditDelivery,
+	readChatElicitationDraft,
 	readChatSessionDraft,
+	writeChatElicitationDraft,
 	writeChatInlineEdit,
 	writeChatComposerText,
 	writeChatExcerptReferences,
@@ -9550,5 +9552,156 @@ describe("activityRevealScrollDelta", () => {
 	});
 	it("leaves a row whose header is already in the upper half", () => {
 		expect(activityRevealScrollDelta({ top: 150, bottom: 174, height: 24 }, view, false)).toBe(0);
+	});
+});
+
+describe("ChatWorkspace elicitation draft lifecycle", () => {
+	const userInputActivity = (status: "pending" | "resolved"): ConversationActivity => ({
+		kind: "activity",
+		id: "input-1",
+		sequence: 100,
+		revision: 1,
+		turnId: "turn-1",
+		activityKind: "user_input",
+		status,
+		summary: "Choose a direction",
+		requestId: "input-1",
+		inputResponse: status === "resolved" ? { action: "accept", content: { question_0: "acp" } } : undefined,
+		detail: {
+			inputMode: "form",
+			message: "Choose a direction",
+			schema: {
+				type: "object",
+				properties: {
+					question_0: {
+						type: "string",
+						title: "Which harness?",
+						oneOf: [{ const: "acp", title: "ACP" }],
+					},
+				},
+			},
+		},
+		createdAt: "2026-08-24T00:00:00Z",
+	});
+
+	it("clears the saved draft when the request is resolved elsewhere", async () => {
+		const sessionId = "elicitation-clear-resolved";
+		writeChatElicitationDraft(sessionId, {
+			requestId: "input-1",
+			values: { question_0: "acp" },
+			activeQuestion: 0,
+		});
+		const running = structuredClone(chatFixture);
+		running.sessionId = sessionId;
+		running.turns = [{ ...running.turns[0]!, id: "turn-1", state: "running" }];
+		running.items = [...running.items, userInputActivity("pending")];
+
+		const view = render(<ChatWorkspace snapshot={running} settingsReady onResolveInput={vi.fn()} />);
+		expect(readChatElicitationDraft(sessionId, "input-1")).toBeDefined();
+
+		const resolved = structuredClone(running);
+		resolved.items = resolved.items.map((item) =>
+			item.kind === "activity" && item.requestId === "input-1" ? userInputActivity("resolved") : item,
+		);
+		view.rerender(<ChatWorkspace snapshot={resolved} settingsReady onResolveInput={vi.fn()} />);
+
+		await waitFor(() => {
+			expect(readChatElicitationDraft(sessionId, "input-1")).toBeUndefined();
+		});
+	});
+
+	it("preserves a live elicitation draft while a saved snapshot is shown, then clears once live settled history arrives", async () => {
+		const sessionId = "elicitation-preserve-saved-copy";
+		writeChatElicitationDraft(sessionId, {
+			requestId: "input-1",
+			values: { question_0: "acp" },
+			activeQuestion: 0,
+		});
+		const settledWithoutPending = idleSnapshot({ ...chatFixtureSettled, sessionId });
+
+		const view = render(
+			<ChatWorkspace snapshot={settledWithoutPending} savedCopy settingsReady onResolveInput={vi.fn()} />,
+		);
+		expect(readChatElicitationDraft(sessionId, "input-1")).toBeDefined();
+
+		view.rerender(
+			<ChatWorkspace snapshot={settledWithoutPending} savedCopy={false} settingsReady onResolveInput={vi.fn()} />,
+		);
+		await waitFor(() => {
+			expect(readChatElicitationDraft(sessionId, "input-1")).toBeUndefined();
+		});
+	});
+
+	it("preserves a live elicitation draft while older history is still paginated", async () => {
+		const sessionId = "elicitation-preserve-has-older";
+		writeChatElicitationDraft(sessionId, {
+			requestId: "input-1",
+			values: { question_0: "acp" },
+			activeQuestion: 0,
+		});
+		const settledWithoutPending = idleSnapshot({ ...chatFixtureSettled, sessionId });
+
+		const view = render(
+			<ChatWorkspace snapshot={settledWithoutPending} hasOlder settingsReady onResolveInput={vi.fn()} />,
+		);
+		expect(readChatElicitationDraft(sessionId, "input-1")).toBeDefined();
+
+		view.rerender(
+			<ChatWorkspace snapshot={settledWithoutPending} hasOlder={false} settingsReady onResolveInput={vi.fn()} />,
+		);
+		await waitFor(() => {
+			expect(readChatElicitationDraft(sessionId, "input-1")).toBeUndefined();
+		});
+	});
+
+	it("preserves a live elicitation draft while a turn is running", () => {
+		const sessionId = "elicitation-preserve-running-turn";
+		writeChatElicitationDraft(sessionId, {
+			requestId: "input-1",
+			values: { question_0: "acp" },
+			activeQuestion: 0,
+		});
+		const runningWithoutPending = structuredClone(chatFixture);
+		runningWithoutPending.sessionId = sessionId;
+		runningWithoutPending.turns = [{ ...runningWithoutPending.turns[0]!, id: "turn-1", state: "running" }];
+
+		render(<ChatWorkspace snapshot={runningWithoutPending} settingsReady onResolveInput={vi.fn()} />);
+		expect(readChatElicitationDraft(sessionId, "input-1")).toBeDefined();
+	});
+
+	it("restores the saved elicitation draft after retrying failed draft persistence", async () => {
+		const sessionId = "elicitation-retry-persistence";
+		const draftOwner = { sessionId, incarnation: "inc-1" };
+		writeChatElicitationDraft(draftOwner, {
+			requestId: "input-1",
+			values: { question_0: "acp" },
+			activeQuestion: 0,
+		});
+		const pending = structuredClone(chatFixture);
+		pending.sessionId = sessionId;
+		pending.turns = [{ ...pending.turns[0]!, id: "turn-1", state: "running" }];
+		pending.items = [...pending.items, userInputActivity("pending")];
+
+		const originalGetItem = window.localStorage.getItem.bind(window.localStorage);
+		const getItemSpy = vi.spyOn(window.localStorage, "getItem").mockImplementation((key: string) => {
+			if (key.startsWith("ao.chat.draft")) {
+				throw new DOMException("SecurityError", "SecurityError");
+			}
+			return originalGetItem(key);
+		});
+		try {
+			render(<ChatWorkspace snapshot={pending} draftOwner={draftOwner} settingsReady onResolveInput={vi.fn()} />);
+			const radio = screen.getByRole("radio", { name: "ACP" }) as HTMLInputElement;
+			expect(radio.checked).toBe(false);
+		} finally {
+			getItemSpy.mockRestore();
+		}
+
+		act(() => {
+			window.dispatchEvent(new Event("focus"));
+		});
+		await waitFor(() => {
+			expect((screen.getByRole("radio", { name: "ACP" }) as HTMLInputElement).checked).toBe(true);
+		});
 	});
 });
