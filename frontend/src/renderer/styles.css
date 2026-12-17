@@ -4723,6 +4723,27 @@ button.chat-question-option[data-checked]:not(:disabled):hover {
 	background: color-mix(in oklch, var(--color-logo-accent) 26%, transparent);
 }
 
+/* Under a bot's panel, the Summary sections that follow it (Artifacts, the
+   account) read like the panel's own: the same small heading, and the same
+   30px from one list to the next heading. Session Summaries are unchanged. */
+[role="tabpanel"]:has(> [data-bot-panel]) > [data-testid="inspector-section"] {
+	margin-top: -2px;
+}
+
+[role="tabpanel"]:has(> [data-bot-panel]) > [data-testid="inspector-section"] > :first-child button > span {
+	font-size: var(--text-xs);
+	line-height: var(--text-xs--line-height);
+	font-weight: 500;
+}
+
+[role="tabpanel"]:has(> [data-bot-panel]) > [data-inspector-footer] {
+	margin-top: 14px;
+}
+
+[role="tabpanel"]:has(> [data-bot-panel]) [data-testid="session-account-summary"] > :first-child > p:first-child {
+	font-weight: 500;
+}
+
 /* In a chat drawn as bubbles every bubble is round at all four corners. */
 .chat-reply-bubble {
 	border-radius: 16px;
