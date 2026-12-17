@@ -852,10 +852,14 @@ func (d *Driver) initialize(ctx context.Context, conv *conversation) error {
 		oldest, _ := parseCodexVersion(asyncCompactionCodexVersion)
 		conv.asyncCompaction = !version.less(oldest)
 		d.asyncCompaction.Store(conv.asyncCompaction)
-		return err
+	} else {
+		// A shared app-server answers only its first chat; later ones use that answer.
+		conv.asyncCompaction = d.asyncCompaction.Load()
 	}
-	// A shared app-server answers only its first chat; later ones use that answer.
-	conv.asyncCompaction = d.asyncCompaction.Load()
+	if conv.asyncCompaction && (err == nil || alreadyInitialized(err)) {
+		// Thread config overrides the user's Codex config, so a value set there stays.
+		conv.asyncCompaction = !conv.configSets(ctx, "features.async_compaction")
+	}
 	return err
 }
 
@@ -863,11 +867,15 @@ func (d *Driver) initialize(ctx context.Context, conv *conversation) error {
 // reports whether the app-server had not been initialized before.
 func (d *Driver) initializeIfNeeded(ctx context.Context, conv *conversation) (bool, error) {
 	err := d.initialize(ctx, conv)
-	var refused *rpcError
-	if errors.As(err, &refused) && refused.Code == -32600 && strings.EqualFold(refused.Message, "Already initialized") {
+	if alreadyInitialized(err) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+func alreadyInitialized(err error) bool {
+	var refused *rpcError
+	return errors.As(err, &refused) && refused.Code == -32600 && strings.EqualFold(refused.Message, "Already initialized")
 }
 
 // initializeConnection returns the user agent, which carries the Codex version:

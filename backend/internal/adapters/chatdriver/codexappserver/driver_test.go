@@ -1013,6 +1013,20 @@ func TestAsyncCompactionIsOnOnlyWhereCodexSurvivesAFailedSummary(t *testing.T) {
 	}
 }
 
+func TestAsyncCompactionIsLeftToTheUsersCodexConfigWhenItSetsIt(t *testing.T) {
+	d, srv := newTestDriver(t)
+	srv.respondTo("config/read", `{"config":{"features":{"async_compaction":false}},"origins":{"features.async_compaction":{"name":{"type":"user"},"version":"1"}}}`)
+	resumed, err := d.Resume(context.Background(), ports.ChatResumeConfig{SessionID: "ao-1", WorkspacePath: "/tmp/ws", ProviderConversationID: "thread-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resumed.Close() }()
+	resume := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
+	if strings.Contains(string(resume.Params), "async_compaction") {
+		t.Fatalf("thread config overrides the user's async_compaction: %s", resume.Params)
+	}
+}
+
 func TestInstalledCodexVersionAugmentsNodePATHForNPMLauncher(t *testing.T) {
 	launcher, _ := npmCodexLauncherWithNodeOutsidePATH(t)
 
