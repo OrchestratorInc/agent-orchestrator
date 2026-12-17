@@ -69,11 +69,6 @@ function poolStats(pool: ProviderPool, peers: readonly AgentAccount[], now: Date
 	if (nextReset && resetIn) {
 		stats.push({ key: "nextReset", label: t("usage.limits.nextReset"), value: t("usage.limits.refill", { window: nextReset.label, value: formatPercent(nextReset.refill, locale), time: resetIn }) });
 	}
-	stats.push({
-		key: "burn",
-		label: t("usage.limits.burn"),
-		value: perWindow((window) => (window.perHour === null ? null : { text: t("usage.limits.burnValue", { value: formatPercent(window.perHour, locale, 1) }) })),
-	});
 	return stats;
 }
 
@@ -179,7 +174,7 @@ export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount
 	);
 }
 
-/** What the accounts add up to: when each pool runs dry, who runs out first, the next reset, and the pace. */
+/** What the accounts add up to: when each pool runs dry, who runs out first, and the next reset. */
 function PoolAnswers({ pool, peers, now }: { pool: ProviderPool; peers: readonly AgentAccount[]; now: Date }) {
 	const { t, i18n } = useTranslation();
 	return (

@@ -5604,8 +5604,6 @@
 	"usage.limits.poolOf": "/ {{value}}",
 	"usage.limits.allAccounts": "Tüm hesaplar",
 	"usage.limits.poolEmpty": "Havuz biter",
-	"usage.limits.burn": "Tüketim hızı",
-	"usage.limits.burnValue": "{{value}}/sa",
 	"usage.limits.windowValue": "{{window}} {{value}}",
 	"usage.limits.inTime": "{{value}} içinde",
 	"usage.limits.emptyNow": "bitti",

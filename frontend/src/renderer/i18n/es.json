@@ -5778,8 +5778,6 @@
 	"usage.limits.poolOf": "de {{value}}",
 	"usage.limits.allAccounts": "Todas las cuentas",
 	"usage.limits.poolEmpty": "Fondo agotado",
-	"usage.limits.burn": "Ritmo de consumo",
-	"usage.limits.burnValue": "{{value}}/h",
 	"usage.limits.windowValue": "{{window}} {{value}}",
 	"usage.limits.inTime": "en {{value}}",
 	"usage.limits.emptyNow": "agotado",

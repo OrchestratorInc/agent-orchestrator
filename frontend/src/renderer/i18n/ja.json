@@ -5621,8 +5621,6 @@
 	"usage.limits.poolOf": "/ {{value}}",
 	"usage.limits.allAccounts": "すべてのアカウント",
 	"usage.limits.poolEmpty": "プールが尽きる時刻",
-	"usage.limits.burn": "消費ペース",
-	"usage.limits.burnValue": "{{value}}/時",
 	"usage.limits.windowValue": "{{window}} {{value}}",
 	"usage.limits.inTime": "{{value}}後",
 	"usage.limits.emptyNow": "上限到達",

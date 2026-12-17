@@ -6034,8 +6034,6 @@
 	"usage.limits.poolOf": "из {{value}}",
 	"usage.limits.allAccounts": "Все аккаунты",
 	"usage.limits.poolEmpty": "Пул закончится",
-	"usage.limits.burn": "Скорость расхода",
-	"usage.limits.burnValue": "{{value}}/ч",
 	"usage.limits.windowValue": "{{window}} {{value}}",
 	"usage.limits.inTime": "через {{value}}",
 	"usage.limits.emptyNow": "исчерпан",

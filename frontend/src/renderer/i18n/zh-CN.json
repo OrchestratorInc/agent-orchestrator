@@ -5603,8 +5603,6 @@
 	"usage.limits.poolOf": "/ {{value}}",
 	"usage.limits.allAccounts": "所有账号",
 	"usage.limits.poolEmpty": "额度池耗尽",
-	"usage.limits.burn": "消耗速度",
-	"usage.limits.burnValue": "{{value}}/小时",
 	"usage.limits.windowValue": "{{window}} {{value}}",
 	"usage.limits.inTime": "{{value}}后",
 	"usage.limits.emptyNow": "已耗尽",

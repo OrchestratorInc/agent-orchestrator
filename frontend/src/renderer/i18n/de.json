@@ -5621,8 +5621,6 @@
 	"usage.limits.poolOf": "von {{value}}",
 	"usage.limits.allAccounts": "Alle Konten",
 	"usage.limits.poolEmpty": "Pool leer",
-	"usage.limits.burn": "Verbrauchsrate",
-	"usage.limits.burnValue": "{{value}}/h",
 	"usage.limits.windowValue": "{{window}} {{value}}",
 	"usage.limits.inTime": "in {{value}}",
 	"usage.limits.emptyNow": "leer",

@@ -5778,8 +5778,6 @@
 	"usage.limits.poolOf": "sur {{value}}",
 	"usage.limits.allAccounts": "Tous les comptes",
 	"usage.limits.poolEmpty": "Réserve épuisée",
-	"usage.limits.burn": "Rythme de consommation",
-	"usage.limits.burnValue": "{{value}}/h",
 	"usage.limits.windowValue": "{{window}} {{value}}",
 	"usage.limits.inTime": "dans {{value}}",
 	"usage.limits.emptyNow": "épuisé",

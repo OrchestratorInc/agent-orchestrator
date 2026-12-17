@@ -5621,8 +5621,6 @@
 	"usage.limits.poolOf": "/ {{value}}",
 	"usage.limits.allAccounts": "모든 계정",
 	"usage.limits.poolEmpty": "풀 소진",
-	"usage.limits.burn": "소모 속도",
-	"usage.limits.burnValue": "{{value}}/시간",
 	"usage.limits.windowValue": "{{window}} {{value}}",
 	"usage.limits.inTime": "{{value}} 후",
 	"usage.limits.emptyNow": "소진됨",

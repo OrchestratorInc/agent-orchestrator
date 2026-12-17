@@ -5604,8 +5604,6 @@
 	"usage.limits.poolOf": "of {{value}}",
 	"usage.limits.allAccounts": "All accounts",
 	"usage.limits.poolEmpty": "Pool empty",
-	"usage.limits.burn": "Burn rate",
-	"usage.limits.burnValue": "{{value}}/h",
 	"usage.limits.windowValue": "{{window}} {{value}}",
 	"usage.limits.inTime": "in {{value}}",
 	"usage.limits.emptyNow": "empty",
