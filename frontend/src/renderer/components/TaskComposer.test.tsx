@@ -4831,6 +4831,22 @@ describe("useTaskLaunch Cloud start on send", () => {
 			expect.objectContaining({ environment: { API_TOKEN: "abc" } }), { idempotencyKey: "req-e4" });
 	});
 
+	// A control plane that stopped taking an environment cannot be given one:
+	// the saved send is retried without it rather than left pinned.
+	it("retries a saved environment send without it once the control plane stops taking one", async () => {
+		const queryClient = freestyleFixture();
+		h.cloudCreateStandaloneAgent.mockResolvedValue({ project: { id: "agent-e5", standaloneAgent: true }, session: { id: "s-e5", harness: "codex" } });
+		let standalone!: ReturnType<typeof useTaskLaunch>;
+		function StandaloneLauncher() {
+			standalone = useTaskLaunch({ projectId: CLOUD_STANDALONE_WORKSPACE_ID });
+			return <p>{standalone.canSubmit ? "ready" : "loading"}</p>;
+		}
+		render(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
+		await screen.findByText("ready");
+		await act(async () => { await standalone.launch("Do it", { clientRequestId: "req-e5", replay: { ...standalone.launchSnapshot(), withEnvironment: true } }); });
+		expect(h.cloudCreateStandaloneAgent).toHaveBeenCalledWith("org-1", expect.not.objectContaining({ environment: expect.anything() }), { idempotencyKey: "req-e5" });
+	});
+
 	// A project's create never takes an environment: its sessions read the project's.
 	it("never sends an environment with a Cloud project's task", async () => {
 		const queryClient = freestyleFixture();

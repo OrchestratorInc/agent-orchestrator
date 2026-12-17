@@ -1426,7 +1426,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 				: undefined;
 			// A retry of a send that carried an environment, after a reload lost it,
 			// waits for it to be entered again; it keeps its request id meanwhile.
-			if (replay?.withEnvironment && !environment) {
+			// A control plane that no longer takes one gets the retry without it.
+			if (offersEnvironment && replay?.withEnvironment && !environment) {
 				throw new TaskCreateError(t("newTask.environmentReenter"), "ENVIRONMENT_REQUIRED");
 			}
 			const request: CreateTaskInput = {

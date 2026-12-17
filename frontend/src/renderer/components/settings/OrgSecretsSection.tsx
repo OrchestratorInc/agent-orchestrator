@@ -1,5 +1,5 @@
 import { Plus, Trash2 } from "@/components/app-icons";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
@@ -51,8 +51,6 @@ export function OrgSecretsSection({ titleHidden }: { titleHidden?: boolean }) {
 	const [errorState, setErrorState] = useState<{ identity: string; message: string } | null>(null);
 	const busy = busyFor === identity;
 	const error = errorState?.identity === identity ? errorState.message : "";
-	const currentIdentity = useRef(identity);
-	useEffect(() => { currentIdentity.current = identity; }, [identity]);
 	const editable = secrets.data?.editable === true;
 	const refresh = () => queryClient.invalidateQueries({ queryKey: orgSecretsQueryKey });
 	const open = (secret: string) => { if (busyFor) return; setEditing({ name: secret, identity }); setName(secret); setValue(""); setErrorState(null); };
@@ -64,11 +62,11 @@ export function OrgSecretsSection({ titleHidden }: { titleHidden?: boolean }) {
 		try {
 			await action();
 			await refresh();
-			if (currentIdentity.current === scope) {
-				setEditing(null);
-				setRemoving(null);
-				setValue("");
-			}
+			// Its own dialog closes even if another org is active now; no newer
+			// dialog exists, since none opens while an operation runs.
+			setEditing((current) => current?.identity === scope ? null : current);
+			setRemoving((current) => current?.identity === scope ? null : current);
+			setValue("");
 		} catch (caught) {
 			setErrorState({ identity: scope, message: caught instanceof Error ? caught.message : t("settings.orgSecrets.saveFailed") });
 		} finally {

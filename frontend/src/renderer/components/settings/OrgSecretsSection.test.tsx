@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -142,6 +142,25 @@ describe("OrgSecretsSection", () => {
 		await user.click(await screen.findByRole("button", { name: "Replace API_TOKEN" }));
 		expect(screen.getByLabelText("Value")).toBeTruthy();
 		expect(screen.queryByText("org-1 refused")).toBeNull();
+	});
+
+	it("closes a completed save's dialog even when it finished in another org", async () => {
+		const user = userEvent.setup();
+		mocks.listOrgSecrets.mockResolvedValue({ secrets: [{ name: "API_TOKEN" }], editable: true });
+		let done!: (value: unknown) => void;
+		mocks.setOrgSecret.mockReturnValue(new Promise((resolve) => { done = resolve; }));
+		const { rerender } = renderSection();
+		await user.click(await screen.findByRole("button", { name: "Replace API_TOKEN" }));
+		await user.type(screen.getByLabelText("Value"), "rotated");
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(mocks.setOrgSecret).toHaveBeenCalled());
+		mocks.orgId = "org-2";
+		rerender();
+		await act(async () => { done({ name: "API_TOKEN" }); });
+		mocks.orgId = "org-1";
+		rerender();
+		expect(await screen.findByRole("button", { name: "Replace API_TOKEN" })).toBeTruthy();
+		expect(screen.queryByLabelText("Value")).toBeNull();
 	});
 
 	it("takes shell names that are not the app's own", () => {
