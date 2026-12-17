@@ -1,5 +1,6 @@
+import { Image } from "expo-image";
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View, useWindowDimensions, type AccessibilityActionEvent } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions, type AccessibilityActionEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { Easing, FadeIn, scrollTo, useAnimatedRef, useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle, useDerivedValue, useFrameCallback, useReducedMotion, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
@@ -139,7 +140,6 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	busyProjects,
 	selectedProjectKey,
 	scope,
-	minRows = 2,
 	onOpen,
 }: {
 	rows: readonly HostedProjectRow[];
@@ -147,8 +147,6 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	selectedProjectKey?: string;
 	/** What the rows are filtered to (a machine's chip); a new one draws without animating. */
 	scope?: string;
-	/** How many squares make a strip: one when the board is filtered to a project. */
-	minRows?: number;
 	onOpen: (row: OrchestratorProjectRow) => void;
 }) {
 	const styles = useThemedStyles(makeStyles);
@@ -312,7 +310,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 			</SortableSquare>
 		);
 	});
-	const shown = loaded && rows.length >= minRows;
+	const shown = loaded && rows.length > 0;
 	useEffect(() => {
 		drawn.current = shown;
 		shownScope.current = scope;
@@ -614,6 +612,9 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 						{logo && !busy ? (
 							<Image
 								source={{ uri: logo }}
+								contentFit="cover"
+								cachePolicy="memory"
+								recyclingKey={logo}
 								onLoad={() => {
 									drawnPictures.add(logo);
 									setLoadedUri(logo);

@@ -224,6 +224,7 @@ vi.mock("../lib/bridge", async (importOriginal) => {
 });
 
 vi.mock("../hooks/useSettings", () => ({
+	settingsQueryKey: ["settings"],
 	useSettings: () => ({ settings: { trackerIntakeEnabled: true }, isLoading: false, error: undefined }),
 }));
 
@@ -683,6 +684,19 @@ describe("Sidebar", () => {
 			expect(conversationReads()).toBe(1);
 		} finally {
 			vi.useRealTimers();
+		}
+	});
+
+	it("reads a session's Quick Details on press, before the click opens it", () => {
+		trustedApi.current = true;
+		const developerMode = useUiStore.getState().developerMode;
+		useUiStore.setState({ developerMode: true });
+		try {
+			renderSidebar({ workspaces: [{ ...workspace, sessions: [{ ...session, mode: "chat" }] }] });
+			fireEvent.pointerDown(screen.getByLabelText("Open fix login"));
+			expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/connectors", { params: { path: { sessionId: session.id } } });
+		} finally {
+			useUiStore.setState({ developerMode });
 		}
 	});
 
@@ -3110,6 +3124,22 @@ describe("Sidebar", () => {
 		expect(await screen.findByRole("dialog", { name: "Remove project" })).toHaveTextContent(
 			"2 open pull requests belong to this project. Removing it will hide those pull requests from Orchestrator, but will not close them.",
 		);
+	});
+
+	it("nests a stacked session under the session whose PR it is based on", () => {
+		renderSidebar({
+			workspaces: [{
+				...workspace,
+				sessions: [
+					{ ...session, id: "proj-1-top", title: "settings page", prs: [sidebarPR({ number: 8, stackParent: 7 })] },
+					{ ...session, id: "proj-1-base", title: "fix login", prs: [sidebarPR({ number: 7 })] },
+				],
+			}],
+		});
+		const rows = within(screen.getByTestId("session-list-proj-1")).getAllByRole("button", { name: /^Open / });
+		expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["Open fix login · Bottom of a PR stack", "Open settings page · Stacked on #7"]);
+		expect(screen.getByRole("button", { name: "Open settings page · Stacked on #7" })).toBeInTheDocument();
+		expect(screen.getAllByTestId("sidebar-stack-elbow")).toHaveLength(1);
 	});
 
 	it("renames a session inline by double-clicking its name", async () => {

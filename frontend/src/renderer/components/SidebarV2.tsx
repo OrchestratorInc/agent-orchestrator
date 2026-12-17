@@ -44,11 +44,8 @@ import {
 	User,
 	ArrowLeft,
 	MessagesSquare,
-	Folder,
-	FolderOpen,
 	FolderPlus,
 	MoreHorizontal,
-	Pencil,
 } from "@/components/app-icons";
 import {
 	createContext,
@@ -104,6 +101,7 @@ import { cloudSessionsQueryKey, workspaceQueryKey, workspaceQueryKeyForHost } fr
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
 import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
+import { prefetchSessionCard } from "../lib/prefetch-session-card";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { spawnCloudOrchestrator } from "../lib/cloud-orchestrator";
 import { resumeOrchestrator, spawnOrchestrator } from "../lib/spawn-orchestrator";
@@ -184,7 +182,7 @@ import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
-import { useSidebarViewStore, type SidebarDensity, type SidebarFolder, type SidebarGroupBy, type SidebarOrchestratorSort } from "../stores/sidebar-view-store";
+import { recentOrchestratorProjectIds, useSidebarViewStore, type SidebarDensity, type SidebarGroupBy, type SidebarOrchestratorSort } from "../stores/sidebar-view-store";
 import { isUrgentMarker, useSidebarGroup } from "../hooks/useSidebarGroup";
 import { applyOrder, FLAT_SESSION_ORDER_KEY, isPinnedWorker, pinnedFirst, splitGroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
@@ -207,6 +205,7 @@ import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { sessionUiKey } from "../lib/hosts";
 import { openPR } from "../lib/pr-tabs";
 import { stopOwnPointerDown } from "../lib/row-actions-events";
+import { liftSidebarSession } from "../lib/reference-drag";
 import { RemoteHostsSection } from "./RemoteHostsSection";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
@@ -888,21 +887,7 @@ export const SidebarV2 = memo(function SidebarV2({
 				row.scrollIntoView?.({ block: "nearest" });
 				return;
 			}
-			// Not rendered yet: its folder may be collapsed. Open what
-			// holds it, once, then retry. An orchestrator has no row (its button
-			// sits on the project row), so it opens nothing here.
-			if (attempts === 0) {
-				const activeSession = [...workspaces, ...remoteWorkspaces]
-					.flatMap((workspace) => workspace.sessions)
-					// Two computers can each have a session with this id: match the host too.
-					.find((session) => session.id === activeSessionKey && (session.hostId ?? "") === (selection.activeRemoteHostId ?? ""));
-				if (activeSession && !isOrchestratorSession(activeSession)) {
-					const view = useSidebarViewStore.getState();
-					const key = sessionUiKey(activeSession.id, activeSession.hostId);
-					const folder = view.folders.find((candidate) => candidate.sessionKeys.includes(key));
-					if (view.groupBy === "folders" && folder) view.setFolderCollapsed(folder.id, false);
-				}
-			}
+			// Not rendered yet: retry over the next few frames.
 			if (attempts++ < 3) frame = requestAnimationFrame(reveal);
 		};
 		frame = requestAnimationFrame(() => requestAnimationFrame(reveal));
@@ -1120,7 +1105,7 @@ export const SidebarV2 = memo(function SidebarV2({
 		[killingSessionId, pinSessionMutate, terminateSessionMutate, unpinSessionMutate],
 	);
 
-	// Group by None and Folders list every listed worker in one recency-ordered
+	// Group by None lists every listed worker in one recency-ordered
 	// list: projectless agents, each project's, and remote hosts'. Pins lead.
 	const listEntries = useMemo((): SidebarListEntry[] => {
 		if (groupBy === "projects") return [];
@@ -1155,33 +1140,12 @@ export const SidebarV2 = memo(function SidebarV2({
 		for (const workspace of remoteWorkspaces) add(workspace, () => workspace.id);
 		return entries.sort(compareListEntries);
 	}, [groupBy, remoteHosts, remoteWorkspaces, workspaces]);
-	const folders = useSidebarViewStore((state) => state.folders);
-	const collapsedFolderIds = useSidebarViewStore((state) => state.collapsedFolderIds);
-	const folderView = useMemo((): { unfiled: SidebarListEntry[]; groups: { folder: SidebarFolder; entries: SidebarListEntry[] }[] } => {
-		if (groupBy !== "folders") return { unfiled: listEntries, groups: [] };
-		const folderOf = new Map<string, string>();
-		for (const folder of folders) for (const key of folder.sessionKeys) folderOf.set(key, folder.id);
-		const byFolder = new Map(folders.map((folder) => [folder.id, [] as SidebarListEntry[]]));
-		const unfiled: SidebarListEntry[] = [];
-		for (const entry of listEntries) {
-			const folderId = folderOf.get(entry.key);
-			const bucket = folderId ? byFolder.get(folderId) : undefined;
-			if (bucket) bucket.push(entry);
-			else unfiled.push(entry);
-		}
-		return { unfiled, groups: folders.map((folder) => ({ folder, entries: byFolder.get(folder.id) ?? [] })) };
-	}, [folders, groupBy, listEntries]);
 	// Publish the order shown so keyboard navigation walks the rows on screen.
 	useEffect(() => {
 		if (groupBy === "projects") return;
-		const collapsed = new Set(collapsedFolderIds);
-		const keys = [
-			...folderView.unfiled,
-			...folderView.groups.flatMap(({ folder, entries }) => (collapsed.has(folder.id) ? [] : entries)),
-		].map((entry) => entry.key);
-		useSidebarOrderStore.getState().setSessionOrder(FLAT_SESSION_ORDER_KEY, keys);
+		useSidebarOrderStore.getState().setSessionOrder(FLAT_SESSION_ORDER_KEY, listEntries.map((entry) => entry.key));
 		return () => useSidebarOrderStore.getState().clearSessionOrder(FLAT_SESSION_ORDER_KEY);
-	}, [collapsedFolderIds, folderView, groupBy]);
+	}, [groupBy, listEntries]);
 	const activeListKey = selection.activeRemoteHostId && selection.activeRemoteSessionId
 		? sessionUiKey(selection.activeRemoteSessionId, selection.activeRemoteHostId)
 		: selection.activeSessionId;
@@ -1222,11 +1186,10 @@ export const SidebarV2 = memo(function SidebarV2({
 	const projectLookup = groupBy === "projects" ? null : projectByKey;
 	const rowDisplay = useMemo((): SessionRowDisplay => ({
 		detailed: density === "detailed",
-		folderDrag: groupBy === "folders",
 		projectOf: projectLookup
 			? (session) => projectLookup.get(sessionUiKey(session.workspaceId, session.hostId))
 			: undefined,
-	}), [density, groupBy, projectLookup]);
+	}), [density, projectLookup]);
 	const remoteProjects = useMemo(() => {
 		const hostLabels = new Map(remoteHosts.map((host) => [host.hostId, host.label]));
 		// A computer that went offline keeps its cached projects in the list.
@@ -1492,11 +1455,9 @@ export const SidebarV2 = memo(function SidebarV2({
 								>
 									<SessionListView
 										activeKey={activeListKey}
-										groups={folderView.groups}
 										onKilled={handleListEntryKilled}
 										onOpenEntry={openListEntry}
-										showFolders={groupBy === "folders"}
-										unfiled={folderView.unfiled}
+										entries={listEntries}
 									/>
 								</SidebarSectionScroller>
 							</SectionBody>
@@ -2766,9 +2727,9 @@ function OrchestratorStarterRow({
 /**
  * The Orchestrators list at the top of the sidebar: the project orchestrators
  * the person is working with, so a few of many projects stay one click away.
- * It starts empty; "+" picks a project, which opens its orchestrator (starting
- * one when it has none) and adds it here. Removing a row only takes it off the
- * list. The list is kept in this app only.
+ * It starts with the recently used ones; "+" picks a project, which opens its
+ * orchestrator (starting one when it has none) and adds it here. Removing a row
+ * only takes it off the list. The list is kept in this app only.
  */
 function OrchestratorsSection({
 	projects,
@@ -2783,8 +2744,10 @@ function OrchestratorsSection({
 	activeSessionId?: string;
 }) {
 	const { t } = useTranslation();
-	const projectIds = useSidebarViewStore((state) => state.orchestratorProjectIds);
+	const savedProjectIds = useSidebarViewStore((state) => state.orchestratorProjectIds);
+	const projectIds = useMemo(() => savedProjectIds ?? recentOrchestratorProjectIds(projects), [savedProjectIds, projects]);
 	const addOrchestrator = useSidebarViewStore((state) => state.addOrchestrator);
+	const removeOrchestrator = useSidebarViewStore((state) => state.removeOrchestrator);
 	const density = useSidebarViewStore((state) => state.orchestratorDensity);
 	const sort = useSidebarViewStore((state) => state.orchestratorSort);
 	const setDensity = useSidebarViewStore((state) => state.setOrchestratorDensity);
@@ -2872,7 +2835,7 @@ function OrchestratorsSection({
 							<DropdownMenuItem
 								key={project.id}
 								onSelect={() => {
-									addOrchestrator(project.id);
+									addOrchestrator(project.id, projectIds);
 									setOpenOnMount(project.id);
 								}}
 							>
@@ -2902,6 +2865,12 @@ function OrchestratorsSection({
 						<TooltipContent>{t("shell.orchestratorsOptions")}</TooltipContent>
 					</Tooltip>
 					<DropdownMenuContent align="start" side="right" className="min-w-56" data-orchestrators-menu="">
+						{v2 ? null : (
+							<>
+								<DropdownMenuItem onSelect={() => requestCreateProject()}>{t("shell.newProject")}</DropdownMenuItem>
+								<DropdownMenuSeparator />
+							</>
+						)}
 						<DropdownMenuSegmentedRow data-orchestrators-density="" label={t("shell.density")} onValueChange={(value) => setDensity(value as SidebarDensity)} value={density}>
 							{(["compact", "detailed"] as const).map((value) => (
 								<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
@@ -2925,7 +2894,7 @@ function OrchestratorsSection({
 					<OrchestratorStarterRow
 						detailed={density === "detailed"}
 						onCreate={() => {
-							addOrchestrator(starter.id);
+							addOrchestrator(starter.id, projectIds);
 							setOpenOnMount(starter.id);
 						}}
 						project={starter}
@@ -2938,6 +2907,7 @@ function OrchestratorsSection({
 						detailed={density === "detailed"}
 						key={project.id}
 						onOpened={() => setOpenOnMount((current) => (current === project.id ? null : current))}
+						onRemove={() => removeOrchestrator(project.id, projectIds)}
 						openOnMount={openOnMount === project.id}
 						project={project}
 					/>
@@ -3053,7 +3023,7 @@ function SidebarSectionHeader({ label, children, ...props }: { label: string; ch
 	);
 }
 
-/** The Sessions header: a new session, and the ⋯ menu of folders, grouping, density and the archive. */
+/** The Sessions header: a new session, and the ⋯ menu of grouping, density and the archive. */
 function SessionsSectionHeader({
 	projects,
 	remoteProjects,
@@ -3079,8 +3049,6 @@ function SessionsSectionHeader({
 	// A project shared with this person belongs to its organization, and a Cloud
 	// standalone agent is one session, so neither takes a new one.
 	const takesNewSession = (project: WorkspaceSummary) => !project.shared && !project.standaloneAgent;
-	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
-	const createFolder = useSidebarViewStore((state) => state.createFolder);
 	return (
 		<SidebarSectionHeader data-sessions-header="" label={t("shell.sessions")}>
 			{/* A new chat in the project last worked in (Projectless when there is
@@ -3105,8 +3073,6 @@ function SessionsSectionHeader({
 			<SessionsViewMenu
 				archiveHosts={archiveHosts}
 				onMarkAllRead={onMarkAllRead}
-				onNewFolder={() => createFolder(t("shell.untitledFolder"))}
-				onNewProject={requestCreateProject}
 				onOpenArchive={onOpenArchive}
 			/>
 		</SidebarSectionHeader>
@@ -3126,6 +3092,7 @@ function OrchestratorListRow({
 	activeSessionId,
 	openOnMount,
 	onOpened,
+	onRemove,
 }: {
 	project: WorkspaceSummary;
 	avatarUrl?: string;
@@ -3134,9 +3101,9 @@ function OrchestratorListRow({
 	activeSessionId?: string;
 	openOnMount: boolean;
 	onOpened: () => void;
+	onRemove: () => void;
 }) {
 	const { t } = useTranslation();
-	const removeOrchestrator = useSidebarViewStore((state) => state.removeOrchestrator);
 	const orchestrator = newestActiveOrchestrator(project.sessions);
 	const action = useProjectOrchestratorAction({
 		projectId: project.id,
@@ -3273,7 +3240,7 @@ function OrchestratorListRow({
 							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end" className="min-w-40">
-							<DropdownMenuItem onSelect={() => removeOrchestrator(project.id)}>{t("shell.removeFromList")}</DropdownMenuItem>
+							<DropdownMenuItem onSelect={onRemove}>{t("shell.removeFromList")}</DropdownMenuItem>
 						</DropdownMenuContent>
 					</DropdownMenu>
 					)}
@@ -3529,9 +3496,9 @@ function ScratchpadSection({
 	);
 }
 
-/** One row of the flat and folder views: a listed worker and where opening it goes. */
+/** One row of the flat list: a listed worker and where opening it goes. */
 type SidebarListEntry = {
-	/** The session's `sessionUiKey`: folder membership and keyboard order use it. */
+	/** The session's `sessionUiKey`: keyboard order uses it. */
 	key: string;
 	session: WorkspaceSession;
 	/** The project route that opens it; a Cloud standalone agent opens on its own project's. */
@@ -3561,59 +3528,10 @@ type SessionRowProject = { name: string; seed: string; avatarUrl?: string };
 /** How the Sessions list draws its rows, set from the ⋯ menu. */
 type SessionRowDisplay = {
 	detailed: boolean;
-	/** Rows can be dragged onto a folder (the folder view). */
-	folderDrag: boolean;
 	/** The row's project, where the list does not already group by it. */
 	projectOf?: (session: WorkspaceSession) => SessionRowProject | undefined;
 };
-const SessionRowDisplayContext = createContext<SessionRowDisplay>({ detailed: false, folderDrag: false });
-
-/** A menu that just made a folder leaves focus alone as it closes: returning
- *  it to the trigger would blur the new folder's name field and end the edit. */
-function keepFocusWhileNamingFolder(event: Event) {
-	if (useSidebarViewStore.getState().editingFolderId) event.preventDefault();
-}
-
-/** Drag payload type: a session's `sessionUiKey`, dropped onto a folder. */
-const SESSION_DRAG_TYPE = "application/x-ao-sidebar-session";
-
-/** A folder (or the unfiled list, `folderId` null) that takes a dragged session. */
-function useSessionDropTarget(folderId: string | null, enabled: boolean) {
-	const moveSessionToFolder = useSidebarViewStore((state) => state.moveSessionToFolder);
-	const [over, setOver] = useState(false);
-	// dragenter/dragleave fire for every child crossed, so count the depth.
-	const depth = useRef(0);
-	const carriesSession = (event: ReactDragEvent<HTMLElement>) => event.dataTransfer.types.includes(SESSION_DRAG_TYPE);
-	if (!enabled) return { over: false, dropProps: {} };
-	return {
-		over,
-		dropProps: {
-			onDragEnter: (event: ReactDragEvent<HTMLElement>) => {
-				if (!carriesSession(event)) return;
-				depth.current += 1;
-				setOver(true);
-			},
-			onDragOver: (event: ReactDragEvent<HTMLElement>) => {
-				if (!carriesSession(event)) return;
-				event.preventDefault();
-				event.dataTransfer.dropEffect = "move";
-			},
-			onDragLeave: (event: ReactDragEvent<HTMLElement>) => {
-				if (!carriesSession(event)) return;
-				depth.current = Math.max(0, depth.current - 1);
-				if (depth.current === 0) setOver(false);
-			},
-			onDrop: (event: ReactDragEvent<HTMLElement>) => {
-				depth.current = 0;
-				setOver(false);
-				const key = event.dataTransfer.getData(SESSION_DRAG_TYPE);
-				if (!key) return;
-				event.preventDefault();
-				moveSessionToFolder(key, folderId);
-			},
-		},
-	};
-}
+const SessionRowDisplayContext = createContext<SessionRowDisplay>({ detailed: false });
 
 /** One strip of icons for the sidebar's destinations, ending in the Sessions ⋯ menu. */
 function SidebarStripButton({
@@ -3711,23 +3629,19 @@ function SidebarNavStrip({
 	);
 }
 
-/** The Sessions ⋯ menu: folders, Group by and Density, search, and the archive. */
 /** Radix closes a menu on select; view choices keep it open. */
 function keepMenuOpen(event: Event) {
 	event.preventDefault();
 }
 
+/** The Sessions ⋯ menu: Density and Group by, mark all read, and the archive. */
 function SessionsViewMenu({
 	archiveHosts,
-	onNewFolder,
-	onNewProject,
 	onMarkAllRead,
 	onOpenArchive,
 }: {
 	/** Connected computers, each with its own archive beside this computer's. */
 	archiveHosts: readonly { hostId: string; label: string }[];
-	onNewFolder: () => void;
-	onNewProject: () => void;
 	onMarkAllRead: () => void;
 	onOpenArchive: (hostId?: string) => void;
 }) {
@@ -3739,7 +3653,6 @@ function SessionsViewMenu({
 	const groupByLabel: Record<SidebarGroupBy, string> = {
 		none: t("shell.groupByNone"),
 		projects: t("shell.groupByProjects"),
-		folders: t("shell.groupByFolders"),
 	};
 	const densityLabel: Record<SidebarDensity, string> = {
 		compact: t("shell.densityCompact"),
@@ -3764,10 +3677,7 @@ function SessionsViewMenu({
 				</TooltipTrigger>
 				<TooltipContent>{t("shell.sessionsOptions")}</TooltipContent>
 			</Tooltip>
-			<DropdownMenuContent align="start" side="right" className="min-w-56" data-sessions-view-menu="" onCloseAutoFocus={keepFocusWhileNamingFolder}>
-				<DropdownMenuItem onSelect={onNewFolder}>{t("shell.newFolder")}</DropdownMenuItem>
-				<DropdownMenuItem onSelect={onNewProject}>{t("shell.newProject")}</DropdownMenuItem>
-				<DropdownMenuSeparator />
+			<DropdownMenuContent align="start" side="right" className="min-w-56" data-sessions-view-menu="">
 				{/* Each view choice is a label over a segmented track, and choosing keeps
 				    the menu open, so the list can be tried both ways without reopening it. */}
 				<DropdownMenuSegmentedRow data-sessions-density="" label={t("shell.density")} onValueChange={(value) => setDensity(value as SidebarDensity)} value={density}>
@@ -3778,7 +3688,7 @@ function SessionsViewMenu({
 					))}
 				</DropdownMenuSegmentedRow>
 				<DropdownMenuSegmentedRow data-sessions-group-by="" label={t("shell.groupBy")} onValueChange={(value) => setGroupBy(value as SidebarGroupBy)} value={groupBy}>
-					{(["none", "projects", "folders"] as const).map((value) => (
+					{(["none", "projects"] as const).map((value) => (
 						<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
 							{groupByLabel[value]}
 						</DropdownMenuSegment>
@@ -3822,7 +3732,8 @@ function ProjectsNavMenu({
 }) {
 	const { t } = useTranslation();
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
-	const sectionLabel = useOrchestratorMode() === "v2" ? t("shell.orchestrators") : t("shell.projects");
+	const v2 = useOrchestratorMode() === "v2";
+	const sectionLabel = v2 ? t("shell.orchestrators") : t("shell.projects");
 	const count = projects.length + remoteProjects.length;
 	const [opening, setOpening] = useState<{ workspace: WorkspaceSummary; nonce: number } | null>(null);
 	const openOrchestrator = (workspace: WorkspaceSummary) =>
@@ -3862,7 +3773,7 @@ function ProjectsNavMenu({
 				{count > 0 ? <DropdownMenuSeparator /> : null}
 				<DropdownMenuItem onSelect={requestCreateProject}>
 					<Plus aria-hidden="true" />
-					{t("shell.newProject")}
+					{v2 ? t("projectBots.create.title") : t("shell.newProject")}
 				</DropdownMenuItem>
 			</DropdownMenuContent>
 		</DropdownMenu>
@@ -3932,57 +3843,30 @@ function ProjectOrchestratorOpener({ workspace }: { workspace: WorkspaceSummary 
 
 const FLAT_LIST_CLASS = "mx-0 ml-0 translate-x-0 gap-0.5 border-l-0 px-0 py-0.5";
 
-/** Group by None and Folders: every listed worker by recency, unfiled first, then folders. */
+/** Group by None: every listed worker by recency. */
 function SessionListView({
-	unfiled,
-	groups,
-	showFolders,
+	entries,
 	activeKey,
 	onOpenEntry,
 	onKilled,
 }: {
-	unfiled: readonly SidebarListEntry[];
-	groups: readonly { folder: SidebarFolder; entries: readonly SidebarListEntry[] }[];
-	showFolders: boolean;
+	entries: readonly SidebarListEntry[];
 	activeKey?: string;
 	onOpenEntry: (entry: SidebarListEntry) => void;
 	onKilled: (session: WorkspaceSession) => void;
 }) {
 	const { t } = useTranslation();
-	const collapsedFolderIds = useSidebarViewStore((state) => state.collapsedFolderIds);
-	const unfiledDrop = useSessionDropTarget(null, showFolders);
-	const hasFolders = showFolders && groups.length > 0;
 	return (
 		<div className="flex flex-col pb-1" data-sidebar-session-list="">
-			{unfiled.length === 0 && !hasFolders ? (
+			{entries.length === 0 ? (
 				<p className="px-2.5 py-1.5 text-sm text-passive" data-sidebar-sessions-empty="">{t("shell.noSessions")}</p>
-			) : null}
-			<div
-				className={cn("rounded-lg", hasFolders && "min-h-2", unfiledDrop.over && "bg-interactive-hover")}
-				data-sidebar-unfiled=""
-				{...unfiledDrop.dropProps}
-			>
-				{unfiled.length > 0 ? (
-					<SidebarMenuSub className={FLAT_LIST_CLASS} data-testid="session-list-flat">
-						{unfiled.map((entry) => (
-							<ListSessionRow active={entry.key === activeKey} entry={entry} key={entry.key} onKilled={onKilled} onOpenEntry={onOpenEntry} />
-						))}
-					</SidebarMenuSub>
-				) : null}
-			</div>
-			{showFolders
-				? groups.map(({ folder, entries }) => (
-					<FolderGroup
-						activeKey={activeKey}
-						collapsed={collapsedFolderIds.includes(folder.id)}
-						entries={entries}
-						folder={folder}
-						key={folder.id}
-						onKilled={onKilled}
-						onOpenEntry={onOpenEntry}
-					/>
-				))
-				: null}
+			) : (
+				<SidebarMenuSub className={FLAT_LIST_CLASS} data-testid="session-list-flat">
+					{entries.map((entry) => (
+						<ListSessionRow active={entry.key === activeKey} entry={entry} key={entry.key} onKilled={onKilled} onOpenEntry={onOpenEntry} />
+					))}
+				</SidebarMenuSub>
+			)}
 		</div>
 	);
 }
@@ -3990,13 +3874,11 @@ function SessionListView({
 const ListSessionRow = memo(function ListSessionRow({
 	entry,
 	active,
-	indented = false,
 	onOpenEntry,
 	onKilled,
 }: {
 	entry: SidebarListEntry;
 	active: boolean;
-	indented?: boolean;
 	onOpenEntry: (entry: SidebarListEntry) => void;
 	onKilled: (session: WorkspaceSession) => void;
 }) {
@@ -4006,213 +3888,13 @@ const ListSessionRow = memo(function ListSessionRow({
 			active={active}
 			cloud={entry.cloud}
 			hostLabel={entry.hostLabel}
-			indented={indented}
+			indented={false}
 			onKilled={onKilled}
 			onOpen={open}
 			session={entry.session}
 		/>
 	);
 });
-
-function FolderGroup({
-	folder,
-	entries,
-	collapsed,
-	activeKey,
-	onOpenEntry,
-	onKilled,
-}: {
-	folder: SidebarFolder;
-	entries: readonly SidebarListEntry[];
-	collapsed: boolean;
-	activeKey?: string;
-	onOpenEntry: (entry: SidebarListEntry) => void;
-	onKilled: (session: WorkspaceSession) => void;
-}) {
-	const drop = useSessionDropTarget(folder.id, true);
-	return (
-		<div
-			className={cn("flex flex-col rounded-lg", drop.over && "bg-interactive-hover")}
-			data-drop-over={drop.over ? "" : undefined}
-			data-sidebar-folder={folder.id}
-			{...drop.dropProps}
-		>
-			<FolderHeader collapsed={collapsed} count={entries.length} folder={folder} />
-			{!collapsed && entries.length > 0 ? (
-				<SidebarMenuSub className="mx-0 ml-3.5 translate-x-0 gap-px border-l-0 px-0 pb-1 pt-px" data-testid={`session-list-folder-${folder.id}`}>
-					{entries.map((entry) => (
-						<ListSessionRow active={entry.key === activeKey} entry={entry} indented key={entry.key} onKilled={onKilled} onOpenEntry={onOpenEntry} />
-					))}
-				</SidebarMenuSub>
-			) : null}
-		</div>
-	);
-}
-
-/** A folder's row: click to open or close it, double-click or Rename to edit its name. */
-function FolderHeader({ folder, collapsed, count }: { folder: SidebarFolder; collapsed: boolean; count: number }) {
-	const { t } = useTranslation();
-	const editing = useSidebarViewStore((state) => state.editingFolderId === folder.id);
-	const setEditingFolderId = useSidebarViewStore((state) => state.setEditingFolderId);
-	const renameFolder = useSidebarViewStore((state) => state.renameFolder);
-	const deleteFolder = useSidebarViewStore((state) => state.deleteFolder);
-	const setFolderCollapsed = useSidebarViewStore((state) => state.setFolderCollapsed);
-	const [draft, setDraft] = useState(folder.name);
-	useEffect(() => {
-		if (editing) setDraft(folder.name);
-	}, [editing, folder.name]);
-	const entries: MenuEntry[] = [
-		{ kind: "item", id: "folder-rename", icon: <Pencil aria-hidden="true" />, label: t("shell.renameFolder"), onSelect: () => setEditingFolderId(folder.id) },
-		{ kind: "separator", id: "folder-delete-sep" },
-		{ kind: "item", id: "folder-delete", icon: <Trash2 aria-hidden="true" />, label: t("shell.deleteFolder"), destructive: true, onSelect: () => deleteFolder(folder.id) },
-	];
-
-	if (editing) {
-		return (
-			<div className={cn(SECTION_ROW_CLASS, "rounded-lg text-foreground")} data-folder-header="">
-				<FolderOpen aria-hidden="true" />
-				<input
-					aria-label={t("shell.folderName")}
-					autoFocus
-					className="h-full min-w-0 flex-1 appearance-none border-0 bg-transparent! p-0 text-sm font-medium text-foreground outline-none ring-0 focus:outline-none focus:ring-0"
-					data-folder-name-input=""
-					maxLength={64}
-					onBlur={() => {
-						renameFolder(folder.id, draft);
-						setEditingFolderId(null);
-					}}
-					onChange={(event) => setDraft(event.target.value)}
-					onFocus={(event) => event.currentTarget.select()}
-					onKeyDown={(event) => {
-						if (event.key === "Enter") {
-							event.preventDefault();
-							event.currentTarget.blur();
-						} else if (event.key === "Escape") {
-							event.preventDefault();
-							setDraft(folder.name);
-							setEditingFolderId(null);
-						}
-					}}
-					value={draft}
-				/>
-			</div>
-		);
-	}
-
-	const Icon = collapsed ? Folder : FolderOpen;
-	return (
-		<ContextMenu>
-			<ContextMenuTrigger asChild>
-				<div
-					className={cn(SECTION_ROW_CLASS, NAV_ROW_HIGHLIGHT_HOST_CLASS, "group/folder relative gap-0 rounded-lg pl-0 pr-1")}
-					data-folder-header=""
-				>
-					<NavRowHighlight />
-					<Pressable
-						aria-expanded={!collapsed}
-						aria-label={folder.name}
-						className="relative z-[1] flex min-w-0 flex-1 items-center gap-2 self-stretch pl-2.5 pr-2 text-left"
-						data-telemetry-id="sidebar.folder_toggle"
-						onClick={(event) => {
-							if (event.detail > 1) return;
-							setFolderCollapsed(folder.id, !collapsed);
-						}}
-						onDoubleClick={(event) => {
-							event.preventDefault();
-							setEditingFolderId(folder.id);
-						}}
-						onKeyDown={(event) => {
-							if (event.key !== "F2") return;
-							event.preventDefault();
-							setEditingFolderId(folder.id);
-						}}
-						type="button"
-					>
-						<Icon aria-hidden="true" />
-						<span className="min-w-0 flex-1 truncate">{folder.name}</span>
-						{collapsed && count > 0 ? <span className="shrink-0 text-caption tabular-nums text-passive group-hover/folder:hidden">{count}</span> : null}
-					</Pressable>
-					<span className="relative z-[1] inline-flex shrink-0 opacity-0 group-hover/folder:opacity-100 has-[:focus-visible]:opacity-100 has-[[data-state=open]]:opacity-100">
-						<DropdownMenu>
-							<DropdownMenuTrigger asChild>
-								<Button
-									size="icon-xs"
-									variant="quiet"
-									data-telemetry-id="sidebar.folder_menu"
-									aria-label={t("shell.folderActions", { name: folder.name })}
-									className={HOVER_ACTION_CLASS}
-									type="button"
-								>
-									<MoreHorizontal aria-hidden="true" />
-								</Button>
-							</DropdownMenuTrigger>
-							<DropdownMenuContent align="start" side="right" className="min-w-40">
-								<MenuKitContext.Provider value={dropdownMenuKit}>
-									<MenuEntries entries={entries} />
-								</MenuKitContext.Provider>
-							</DropdownMenuContent>
-						</DropdownMenu>
-					</span>
-				</div>
-			</ContextMenuTrigger>
-			<ContextMenuContent className="min-w-40">
-				<MenuEntries entries={entries} />
-			</ContextMenuContent>
-		</ContextMenu>
-	);
-}
-
-/** A session row's folder entries: Move to folder (with New folder) and Remove from folder. */
-function useSessionFolderEntries(session: WorkspaceSession): MenuEntry[] {
-	const { t } = useTranslation();
-	const folders = useSidebarViewStore((state) => state.folders);
-	const createFolder = useSidebarViewStore((state) => state.createFolder);
-	const moveSessionToFolder = useSidebarViewStore((state) => state.moveSessionToFolder);
-	const key = sessionUiKey(session.id, session.hostId);
-	const current = folders.find((folder) => folder.sessionKeys.includes(key));
-	const entries: MenuEntry[] = [
-		{ kind: "separator", id: "session-folder-sep" },
-		{
-			kind: "submenu",
-			id: "session-move-to-folder",
-			icon: <Folder aria-hidden="true" />,
-			label: t("shell.moveToFolder"),
-			items: [
-				...folders.map((folder): MenuEntry => ({
-					kind: "item",
-					id: `session-folder-${folder.id}`,
-					icon: <Folder aria-hidden="true" />,
-					label: folder.name,
-					disabled: folder.id === current?.id,
-					onSelect: () => moveSessionToFolder(key, folder.id),
-				})),
-				...(folders.length > 0 ? [{ kind: "separator", id: "session-folder-new-sep" } as const] : []),
-				{
-					kind: "item",
-					id: "session-folder-new",
-					icon: <FolderPlus aria-hidden="true" />,
-					label: t("shell.newFolder"),
-					onSelect: () => createFolder(t("shell.untitledFolder"), [key]),
-				},
-			],
-		},
-	];
-	if (current) {
-		entries.push({
-			kind: "item",
-			id: "session-remove-from-folder",
-			icon: <FolderOpen aria-hidden="true" />,
-			label: t("shell.removeFromFolder"),
-			onSelect: () => moveSessionToFolder(key, null),
-		});
-	}
-	return entries;
-}
-
-/** The sidebar row's menu: the session's own entries, with its folder rows above Archive. */
-function SessionRowMenuItems({ session, onArchive, onRename }: { session: WorkspaceSession; onArchive?: () => void; onRename: () => void }) {
-	return <SessionContextMenuItems beforeArchive={useSessionFolderEntries(session)} onArchive={onArchive} onRename={onRename} session={session} />;
-}
 
 /** The dashed tile that stands in for a project's icon on a session without one. */
 function ProjectlessMark({ className }: { className?: string }) {
@@ -4611,7 +4293,8 @@ const SessionRow = memo(function SessionRow({
 	const hoverTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const marqueeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	// A remote chat prefetches its page too; only a local agent can be woken from here.
-	const canPrefetchChat = session.mode === "chat" && !session.cloud && !active && !listIsDragging && !reorder?.isDragging;
+	const canPreload = !session.cloud && !active && !listIsDragging && !reorder?.isDragging;
+	const canPrefetchChat = session.mode === "chat" && canPreload;
 	const canPrefetch = canPrefetchChat && !session.hostId;
 	useEffect(() => () => clearTimeout(hoverTimerRef.current), [canPrefetch]);
 	const resumeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -4629,7 +4312,9 @@ const SessionRow = memo(function SessionRow({
 		if (!active) warmSessionArtifactPreviews(session, queryClient, session.hostId, { speculative: true });
 	};
 	const prefetchConversation = () => {
-		if (!canPrefetchChat || (!session.hostId && !hasTrustedApiBaseUrl())) return;
+		if (!canPreload || (!session.hostId && !hasTrustedApiBaseUrl())) return;
+		prefetchSessionCard(queryClient, session);
+		if (!canPrefetchChat) return;
 		const cached = queryClient.getQueryState(conversationQueryKey(session.id, session.hostId));
 		if (cached?.data !== undefined) {
 			if (session.hostId) refreshRemoteConversationOnce(queryClient, session.id, session.hostId);
@@ -4638,8 +4323,8 @@ const SessionRow = memo(function SessionRow({
 		}
 		void queryClient.prefetchInfiniteQuery(conversationQueryOptions(session.id, session.hostId));
 	};
-	// Reads the chat once the pointer rests on the row, not as it passes over: every
-	// move restarts the wait, so sweeping down the list, however slowly, reads nothing.
+	// Reads the chat and its Quick Details once the pointer rests on the row, not as it
+	// passes over: every move restarts the wait, so a slow sweep down the list reads nothing.
 	const prefetchWhenResting = () => {
 		clearTimeout(hoverTimerRef.current);
 		hoverTimerRef.current = setTimeout(prefetchConversation, CHAT_PREFETCH_REST_MS);
@@ -4757,13 +4442,6 @@ const SessionRow = memo(function SessionRow({
 					data-dragging={reorder?.isDragging ? "true" : undefined}
 					ref={rowNodeRef}
 					style={reorder ? sortableRowStyle(reorder) : undefined}
-					// The folder view files a session by dragging its row onto a folder.
-					draggable={display.folderDrag || undefined}
-					onDragStart={display.folderDrag ? (event) => {
-						event.dataTransfer.setData(SESSION_DRAG_TYPE, sessionUiKey(session.id, session.hostId));
-						event.dataTransfer.effectAllowed = "move";
-						preview.hide();
-					} : undefined}
 					{...preview.triggerProps}
 				>
 				{/* No layout animation: a new or resorted session takes its final slot in
@@ -4826,12 +4504,19 @@ const SessionRow = memo(function SessionRow({
 								reorder?.isDragging && "!cursor-grabbing",
 							)}
 							{...(reorder?.listeners ?? {})}
+							onPointerDown={(event) => {
+								reorder?.listeners?.onPointerDown?.(event);
+								// A press comes before the click, so even a quick one opens on a card already read.
+								prefetchConversation();
+								// Pulled out past the sidebar's side, a local session goes onto a chat as its chip.
+								if (!session.hostId && !session.cloud) liftSidebarSession(event, session);
+							}}
 							onMouseEnter={() => {
-								if (!canPrefetchChat) return;
+								if (!canPreload) return;
 								prefetchWhenResting();
 								if (canPrefetch) resumeTimerRef.current = setTimeout(warmUpAgent, AGENT_WARM_UP_HOVER_MS);
 							}}
-							onMouseMove={canPrefetchChat ? prefetchWhenResting : undefined}
+							onMouseMove={canPreload ? prefetchWhenResting : undefined}
 							onMouseLeave={() => {
 								clearTimeout(hoverTimerRef.current);
 								clearTimeout(resumeTimerRef.current);
@@ -4935,9 +4620,9 @@ const SessionRow = memo(function SessionRow({
 			) : null}
 			</HoverCard>
 			{contextMenuOpen ? (
-				<ContextMenuContent className="w-48" onCloseAutoFocus={keepFocusWhileNamingFolder}>
+				<ContextMenuContent className="w-48">
 					{/* Archiving is the owner workspace's; a guest's archive would always be refused. */}
-					<SessionRowMenuItems onArchive={session.cloud?.shared ? undefined : () => setArchiveOpen(true)} onRename={beginRename} session={session} />
+					<SessionContextMenuItems onArchive={session.cloud?.shared ? undefined : () => setArchiveOpen(true)} onRename={beginRename} session={session} />
 				</ContextMenuContent>
 			) : null}
 		</ContextMenu>
@@ -5071,8 +4756,8 @@ const SessionActions = memo(function SessionActions({
 						}
 					/>
 				)}
-				{/* A detailed row's last slot is the row menu (pin, rename, folders
-				    and the rest), the same entries as right-clicking it. */}
+				{/* A detailed row's last slot is the row menu (pin, rename and the
+				    rest), the same entries as right-clicking it. */}
 				{detailed && onRename ? (
 					<DropdownMenu modal={false} onOpenChange={setMenuOpen} open={menuOpen}>
 						<DropdownMenuTrigger asChild>
@@ -5091,7 +4776,7 @@ const SessionActions = memo(function SessionActions({
 						{menuOpen ? (
 							<DropdownMenuContent align="end" className="w-48" onClick={(event) => event.stopPropagation()}>
 								<MenuKitContext.Provider value={dropdownMenuKit}>
-									<SessionRowMenuItems onArchive={session.cloud?.shared ? undefined : () => onArchiveOpenChange(true)} onRename={onRename} session={session} />
+									<SessionContextMenuItems onArchive={session.cloud?.shared ? undefined : () => onArchiveOpenChange(true)} onRename={onRename} session={session} />
 								</MenuKitContext.Provider>
 							</DropdownMenuContent>
 						) : null}
@@ -5809,6 +5494,8 @@ function CreateProjectButton({
 function CreateProjectListItem() {
 	const { t } = useTranslation();
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
+	// In V2 the same request opens New orchestrator.
+	const label = useOrchestratorMode() === "v2" ? t("projectBots.create.title") : t("shell.newProject");
 	return (
 		<SidebarMenuItem className="mb-px group-data-[collapsible=icon]:mb-0">
 			<Tooltip>
@@ -5816,7 +5503,7 @@ function CreateProjectListItem() {
 					<Button
 						data-telemetry-id="sidebar.new_project"
 								data-ao-target="add-project"
-						aria-label={t("shell.newProject")}
+						aria-label={label}
 						className="h-control-board w-full rounded-lg"
 						onClick={() => requestCreateProject()}
 						size="none"
@@ -5826,7 +5513,7 @@ function CreateProjectListItem() {
 						<Plus className="size-icon-sm" aria-hidden="true" />
 					</Button>
 				</TooltipTrigger>
-				<TooltipContent side="right">{t("shell.newProject")}</TooltipContent>
+				<TooltipContent side="right">{label}</TooltipContent>
 			</Tooltip>
 		</SidebarMenuItem>
 	);
