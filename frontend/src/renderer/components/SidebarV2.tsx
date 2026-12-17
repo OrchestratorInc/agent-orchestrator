@@ -206,6 +206,7 @@ import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { sessionUiKey } from "../lib/hosts";
 import { openPR } from "../lib/pr-tabs";
 import { stopOwnPointerDown } from "../lib/row-actions-events";
+import { liftSidebarSession } from "../lib/reference-drag";
 import { RemoteHostsSection } from "./RemoteHostsSection";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
@@ -4820,6 +4821,11 @@ const SessionRow = memo(function SessionRow({
 								reorder?.isDragging && "!cursor-grabbing",
 							)}
 							{...(reorder?.listeners ?? {})}
+							onPointerDown={(event) => {
+								reorder?.listeners?.onPointerDown?.(event);
+								// Pulled out past the sidebar's side, a local session goes onto a chat as its chip.
+								if (!session.hostId && !session.cloud) liftSidebarSession(event, session);
+							}}
 							onMouseEnter={() => {
 								if (!canPrefetchChat) return;
 								prefetchWhenResting();
