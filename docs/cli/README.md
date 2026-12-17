@@ -148,6 +148,11 @@ this machine.
 - Inside an Orchestrator session the CLI does not send `AO_TOKEN`, so a token
   in a shell profile cannot limit the app's own sessions. `ao whoami` warns
   when it is set there.
+- Commands that would run as your signed-in Orchestrator Cloud account are
+  refused with exit `5` while `AO_TOKEN` is set: `--host`, `spawn --computer`,
+  `plan`, `apply`, `export`, `adopt`, `validate` (except `--offline`), and the
+  `hosts` and `images` commands that change or read cloud computers and images.
+  `ao schema` and listing machines with `ao hosts` still work.
 - With remote access on, the same token also works as
   `Authorization: Bearer aoa_...` on this machine's remote address, held to the
   same grant.

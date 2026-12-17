@@ -3,6 +3,7 @@ package oacfile
 import (
 	"encoding/json"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -710,4 +711,50 @@ func TestPlanAndApplyMatchTheContract(t *testing.T) {
 		Steps:     []ApplyStep{{ChangeID: "chg_1", Address: Address{Type: TypeImage, Name: "api-dev"}, Action: ActionUpdate, Status: StepRunning, Progress: "building (large)", StartedAt: &started}}})
 	validateAgainstContract(t, "OacApply", &Apply{ID: "apl_2", PlanID: "pln_2", Set: "oac:platform", Status: ApplySucceeded, StartedAt: started, FinishedAt: &started})
 	validateAgainstContract(t, "OacProblemList", map[string]any{"problems": Problems{{Severity: SeverityWarning, Code: CodeUnknownImage, Path: "computers.c.image", Message: "m", Hint: "h"}}})
+}
+
+func TestCheckFollowsALongImageChainOnce(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(head + "images:\n  i0: {desktop: true}\n")
+	const n = 2000
+	for i := 1; i < n; i++ {
+		fmt.Fprintf(&b, "  i%d: {from: \"image:i%d\"}\n", i, i-1)
+	}
+	fmt.Fprintf(&b, "  c1: {from: \"image:c2\"}\n  c2: {from: \"image:c3\"}\n  c3: {from: \"image:c1\"}\n  lead: {from: \"image:c1\"}\n")
+	fmt.Fprintf(&b, "computers:\n  box: {image: i%d, owner: a@b.co, desktop: true}\n  loop: {image: lead, owner: a@b.co, desktop: true}\n", n-1)
+	start := time.Now()
+	_, problems := Validate("f", []byte(b.String()))
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("validating a %d-image chain took %s", n, took)
+	}
+	messages := map[string]string{}
+	for _, p := range problems {
+		if p.Severity == SeverityError {
+			messages[p.Path] = p.Message
+		}
+	}
+	want := map[string]string{
+		"images.c1.from": "images layer in a circle: c1 -> c2 -> c3 -> c1",
+		"images.c2.from": "images layer in a circle: c2 -> c3 -> c1 -> c2",
+		"images.c3.from": "images layer in a circle: c3 -> c1 -> c2 -> c3",
+	}
+	if !reflect.DeepEqual(messages, want) {
+		t.Fatalf("errors = %v\nwant %v", messages, want)
+	}
+}
+
+func TestSchedulesKeepAWeekStartThatChangesTheWeeks(t *testing.T) {
+	sunday := "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;BYHOUR=2;BYMINUTE=0;WKST=SU"
+	if got, err := ScheduleToRRule(sunday); err != nil || got != "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,SU;BYHOUR=2;BYMINUTE=0;WKST=SU" {
+		t.Fatalf("ScheduleToRRule(%q) = %q, %v", sunday, got, err)
+	}
+	if SameSchedule(sunday, "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;BYHOUR=2;BYMINUTE=0") {
+		t.Fatal("a Sunday week start is not the same schedule as the Monday default")
+	}
+	if !SameSchedule("FREQ=WEEKLY;BYDAY=SU;BYHOUR=2;BYMINUTE=0;WKST=SU", "0 2 * * 0") {
+		t.Fatal("a weekly rule without an interval does not depend on the week start")
+	}
+	if !SameSchedule(sunday[:len(sunday)-len("SU")]+"MO", "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;BYHOUR=2;BYMINUTE=0") {
+		t.Fatal("WKST=MO is the default")
+	}
 }

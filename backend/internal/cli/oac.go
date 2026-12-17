@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,10 @@ import (
 
 const cloudOnlyAnnotation = "ao.cloudOnly"
 
+// accountAnnotation marks a command that calls AO Cloud as the signed-in
+// account (or AO_API_KEY): refused while AO_TOKEN is set, as --host is.
+const accountAnnotation = "ao.account"
+
 var oacPollInterval = 2 * time.Second
 
 var oacNeedsPerson = map[string]bool{
@@ -43,8 +48,22 @@ func (c *commandContext) cloudCommand(cmd *cobra.Command) *cobra.Command {
 		cmd.Annotations = map[string]string{}
 	}
 	cmd.Annotations[cloudOnlyAnnotation] = "true"
+	cmd.Annotations[accountAnnotation] = "true"
 	cmd.Flags().StringVar(&c.org, "org", "", "The Orchestrator Cloud organization to use, by ID, slug or name (default: the desktop's active organization)")
 	return cmd
+}
+
+// cloudResult is cloudCall for an endpoint that answers with a body: an empty
+// or null answer is an error, never a result.
+func (c *commandContext) cloudResult(ctx context.Context, method, rel string, body any, idempotencyKey string, out any) error {
+	var raw json.RawMessage
+	if err := c.cloudCall(ctx, method, rel, body, idempotencyKey, &raw); err != nil {
+		return err
+	}
+	if trimmed := strings.TrimSpace(string(raw)); trimmed == "" || trimmed == "null" {
+		return fmt.Errorf("AO Cloud answered %s %s with no result; try again", method, strings.SplitN(rel, "?", 2)[0])
+	}
+	return json.Unmarshal(raw, out)
 }
 
 func oacError(err error) error {
@@ -151,12 +170,15 @@ func newValidateCommand(ctx *commandContext) *cobra.Command {
 				return ctx.reportValidation(cmd, path, problems, asJSON)
 			}
 			var res struct {
-				Problems oacfile.Problems `json:"problems"`
+				Problems *oacfile.Problems `json:"problems"`
 			}
-			if err := ctx.cloudCall(cmd.Context(), http.MethodPost, "/oac/validate", map[string]string{"file": string(data), "fileName": filepath.Base(path)}, "", &res); err != nil {
+			if err := ctx.cloudResult(cmd.Context(), http.MethodPost, "/oac/validate", map[string]string{"file": string(data), "fileName": filepath.Base(path)}, "", &res); err != nil {
 				return oacError(err)
 			}
-			return ctx.reportValidation(cmd, path, res.Problems, asJSON)
+			if res.Problems == nil {
+				return errors.New("AO Cloud answered the validation without its problems; try again")
+			}
+			return ctx.reportValidation(cmd, path, *res.Problems, asJSON)
 		},
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", "", "The orchestrator file (default: orchestrator.yaml found from here up to the repository root)")
@@ -213,7 +235,10 @@ func newSchemaCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&remote, "remote", false, "Fetch the schema AO Cloud serves instead of the embedded one")
 	ctx.bindJSON(cmd, &asJSON)
-	return ctx.cloudCommand(cmd)
+	ctx.cloudCommand(cmd)
+	// The schema is public: no account is used to read it.
+	delete(cmd.Annotations, accountAnnotation)
+	return cmd
 }
 
 type oacPlanFlags struct {
@@ -233,7 +258,7 @@ func (c *commandContext) createOACPlan(ctx context.Context, path string, data []
 		rel += "?verbose=true"
 	}
 	var plan oacfile.Plan
-	if err := c.cloudCall(ctx, http.MethodPost, rel, body, "", &plan); err != nil {
+	if err := c.cloudResult(ctx, http.MethodPost, rel, body, "", &plan); err != nil {
 		return nil, err
 	}
 	return &plan, nil
@@ -253,6 +278,10 @@ func fileInvalidProblems(err error) (oacfile.Problems, bool) {
 
 func (c *commandContext) planFailure(cmd *cobra.Command, path string, err error, asJSON bool) error {
 	if problems, invalid := fileInvalidProblems(err); invalid {
+		if problems.Errors() == 0 {
+			// AO Cloud said the file is invalid without saying where: its own message is all there is.
+			return exitError{code: 2, err: err}
+		}
 		return c.reportValidation(cmd, path, problems, asJSON)
 	}
 	return oacError(err)
@@ -315,19 +344,20 @@ func oacLastPlanPath() (string, error) {
 	return filepath.Join(cfg.DataDir, "oac-last-plan.json"), nil
 }
 
-func saveLastPlan(path string, p *oacfile.Plan) {
+func saveLastPlan(path string, p *oacfile.Plan) error {
 	target, err := oacLastPlanPath()
 	if err != nil {
-		return
+		return err
 	}
 	abs, _ := filepath.Abs(path)
 	data, err := json.Marshal(oacLastPlan{PlanID: p.ID, Set: p.Set, OrgID: p.OrgID, File: abs, FileHash: p.FileHash, CreatedAt: p.CreatedAt})
 	if err != nil {
-		return
+		return err
 	}
-	if os.MkdirAll(filepath.Dir(target), 0o700) == nil {
-		_ = writeFileAtomic(target, data)
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return err
 	}
+	return writeFileAtomic(target, data)
 }
 
 func loadLastPlan() (oacLastPlan, error) {
@@ -364,7 +394,11 @@ func newPlanCommand(ctx *commandContext) *cobra.Command {
 				return ctx.planFailure(cmd, path, err, f.asJSON)
 			}
 			if plan.Applicable() {
-				saveLastPlan(path, plan)
+				if err := saveLastPlan(path, plan); err != nil {
+					if _, werr := fmt.Fprintf(cmd.ErrOrStderr(), "Warning: could not save plan %s for `ao apply --last` (%v); apply it by id with `ao apply %s`.\n", plan.ID, err, plan.ID); werr != nil {
+						return werr
+					}
+				}
 			}
 			out := cmd.OutOrStdout()
 			if f.asJSON {
@@ -439,6 +473,12 @@ func (c *commandContext) followApply(cmd *cobra.Command, apply oacfile.Apply, ti
 	progress := c.humanOut(cmd)
 	seen := map[string]string{}
 	deadline := c.deps.Now().Add(timeout)
+	timedOut := func() error {
+		if asJSON {
+			_ = writeJSON(cmd.OutOrStdout(), apply)
+		}
+		return exitError{code: exitTimedOut, err: fmt.Errorf("apply %s is still running after %s; AO Cloud keeps applying it. Run `ao plan` later to see what is left", apply.ID, timeout)}
+	}
 	for {
 		for _, step := range apply.Steps {
 			state := string(step.Status)
@@ -460,16 +500,27 @@ func (c *commandContext) followApply(cmd *cobra.Command, apply oacfile.Apply, ti
 		if apply.Done() {
 			break
 		}
-		if c.deps.Now().After(deadline) {
-			if asJSON {
-				_ = writeJSON(cmd.OutOrStdout(), apply)
-			}
-			return exitError{code: exitTimedOut, err: fmt.Errorf("apply %s is still running after %s; AO Cloud keeps applying it. Run `ao plan` later to see what is left", apply.ID, timeout)}
+		remaining := deadline.Sub(c.deps.Now())
+		if remaining <= 0 {
+			return timedOut()
 		}
-		c.deps.Sleep(oacPollInterval)
-		if err := c.cloudCall(cmd.Context(), http.MethodGet, "/oac/applies/"+url.PathEscape(apply.ID), nil, "", &apply); err != nil {
+		c.deps.Sleep(min(oacPollInterval, remaining))
+		if remaining = deadline.Sub(c.deps.Now()); remaining <= 0 {
+			return timedOut()
+		}
+		// The status read ends with the wait; the apply itself goes on in AO Cloud.
+		readCtx, cancel := context.WithTimeout(cmd.Context(), remaining)
+		var next oacfile.Apply
+		err := c.cloudResult(readCtx, http.MethodGet, "/oac/applies/"+url.PathEscape(apply.ID), nil, "", &next)
+		expired := readCtx.Err() != nil && cmd.Context().Err() == nil
+		cancel()
+		if err != nil {
+			if expired {
+				return timedOut()
+			}
 			return err
 		}
+		apply = next
 	}
 	if asJSON {
 		if err := writeJSON(cmd.OutOrStdout(), apply); err != nil {
@@ -575,8 +626,11 @@ func newApplyCommand(ctx *commandContext) *cobra.Command {
 				body["expectFileHash"] = expectHash
 			}
 			var apply oacfile.Apply
-			if err := ctx.cloudCall(cmd.Context(), http.MethodPost, "/oac/applies", body, "ao-apply-"+planID, &apply); err != nil {
+			if err := ctx.cloudResult(cmd.Context(), http.MethodPost, "/oac/applies", body, "ao-apply-"+planID, &apply); err != nil {
 				return staleRefusal(planID, err)
+			}
+			if apply.ID == "" {
+				return fmt.Errorf("AO Cloud accepted plan %s without naming the apply; run `ao plan` to see what is left", planID)
 			}
 			if !f.wait {
 				if f.plan.asJSON {
@@ -619,8 +673,11 @@ type oacExport struct {
 
 func (c *commandContext) exportOAC(ctx context.Context, body map[string]any) (oacExport, error) {
 	var res oacExport
-	if err := c.cloudCall(ctx, http.MethodPost, "/oac/export", body, "", &res); err != nil {
+	if err := c.cloudResult(ctx, http.MethodPost, "/oac/export", body, "", &res); err != nil {
 		return res, oacError(err)
+	}
+	if strings.TrimSpace(res.File) == "" {
+		return res, errors.New("AO Cloud exported an empty file; nothing was written")
 	}
 	res.Warnings = problemsOrEmpty(res.Warnings)
 	return res, nil
@@ -647,7 +704,7 @@ func (c *commandContext) defaultExportSet(ctx context.Context) (string, error) {
 			Name string `json:"name"`
 		} `json:"sets"`
 	}
-	if err := c.cloudCall(ctx, http.MethodGet, "/oac/sets", nil, "", &res); err != nil {
+	if err := c.cloudResult(ctx, http.MethodGet, "/oac/sets", nil, "", &res); err != nil {
 		return "", oacError(err)
 	}
 	for _, s := range res.Sets {
@@ -658,12 +715,71 @@ func (c *commandContext) defaultExportSet(ctx context.Context) (string, error) {
 	return "", nil
 }
 
-func writeOACFile(path string, data []byte) error {
+// replaceOACFile writes data beside path and then puts it in path's place, so
+// a write that fails leaves the file as it was. It keeps the file's mode.
+func replaceOACFile(path string, data []byte) error {
 	mode := os.FileMode(0o644)
 	if info, err := os.Stat(path); err == nil {
 		mode = info.Mode().Perm()
 	}
-	return os.WriteFile(path, data, mode) // #nosec G306 -- keeps the file's own mode; it holds no secrets.
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer func() { _ = os.Remove(name) }() // a no-op once renamed
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(name, mode); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
+}
+
+// createOACFile writes a new file at path and refuses one that exists, even
+// one made after the caller looked.
+func createOACFile(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) // #nosec G302 G304 -- a new orchestrator file the user names; it holds no secrets.
+	if errors.Is(err, os.ErrExist) {
+		return usageError{fmt.Errorf("%s exists; pass --force to overwrite it or --merge to write into it", path)}
+	}
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(path)
+	}
+	return err
+}
+
+// editOACFile merges exported into the file at path as it is now, and writes
+// the result only if nobody changed the file while it was merged.
+func editOACFile(path string, merge func(existing []byte) ([]byte, error)) error {
+	before, err := os.ReadFile(path) // #nosec G304 -- the orchestrator file the user names.
+	if err != nil {
+		return usageError{fmt.Errorf("read the orchestrator file: %w", err)}
+	}
+	merged, err := merge(before)
+	if err != nil {
+		return err
+	}
+	now, err := os.ReadFile(path) // #nosec G304 -- the same file, read again.
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(before, now) {
+		return exitError{code: exitNeedsInput, err: fmt.Errorf("%s changed while it was being updated; nothing was written. Run the command again", path)}
+	}
+	return replaceOACFile(path, merged)
 }
 
 func newExportCommand(ctx *commandContext) *cobra.Command {
@@ -736,22 +852,21 @@ func newExportCommand(ctx *commandContext) *cobra.Command {
 				if strings.HasSuffix(target, ".json") {
 					return usageError{errors.New("--merge writes YAML files; export to a new file with --out, or edit the JSON file by hand")}
 				}
-				existing, err := os.ReadFile(target) // #nosec G304 -- the orchestrator file the user names.
-				if err != nil {
+				if _, err := os.Stat(target); err != nil {
 					return usageError{fmt.Errorf("--merge: %w", err)}
 				}
-				merged, _, err := mergeOACFile(existing, []byte(res.File), nil)
-				if err != nil {
-					return err
-				}
-				if err := writeOACFile(target, merged); err != nil {
+				if err := editOACFile(target, func(existing []byte) ([]byte, error) {
+					merged, _, err := mergeOACFile(existing, []byte(res.File), nil)
+					return merged, err
+				}); err != nil {
 					return err
 				}
 			} else if target != "" {
-				if _, err := os.Stat(target); err == nil && !force {
-					return usageError{fmt.Errorf("%s exists; pass --force to overwrite it or --merge to write into it", target)}
+				write := createOACFile
+				if force {
+					write = replaceOACFile
 				}
-				if err := writeOACFile(target, []byte(res.File)); err != nil {
+				if err := write(target, []byte(res.File)); err != nil {
 					return err
 				}
 			}
@@ -797,7 +912,7 @@ func newAdoptCommand(ctx *commandContext) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			path, data, err := readOACFile(file)
+			path, _, err := readOACFile(file)
 			if err != nil {
 				return err
 			}
@@ -808,14 +923,17 @@ func newAdoptCommand(ctx *commandContext) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			merged, added, err := mergeOACFile(data, []byte(res.File), &addr)
-			if err != nil {
-				return err
-			}
-			if !slices.Contains(added, addr) {
-				return fmt.Errorf("AO Cloud exported no %s %s; list what exists with `ao export --all`", addr.Type, addr.Name)
-			}
-			if err := writeOACFile(path, merged); err != nil {
+			// The file is read after AO Cloud answers, so an edit saved meanwhile is kept.
+			if err := editOACFile(path, func(existing []byte) ([]byte, error) {
+				merged, added, err := mergeOACFile(existing, []byte(res.File), &addr)
+				if err != nil {
+					return nil, err
+				}
+				if !slices.Contains(added, addr) {
+					return nil, fmt.Errorf("AO Cloud exported no %s %s; list what exists with `ao export --all`", addr.Type, addr.Name)
+				}
+				return merged, nil
+			}); err != nil {
 				return err
 			}
 			if asJSON {

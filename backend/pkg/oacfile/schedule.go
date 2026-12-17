@@ -213,6 +213,7 @@ func parseRRule(s string) (rule, error) {
 		return rule{}, fmt.Errorf("not a valid RRULE: %w", err)
 	}
 	r := rule{interval: 1}
+	wkst := ""
 	for _, part := range strings.Split(body, ";") {
 		key, value, ok := strings.Cut(strings.TrimSpace(part), "=")
 		if !ok {
@@ -241,9 +242,15 @@ func parseRRule(s string) (rule, error) {
 		case "COUNT", "UNTIL":
 			return rule{}, fmt.Errorf("%s is not allowed: an automation runs until it is turned off", key)
 		case "WKST":
+			wkst = value
 		default:
 			r.other = append(r.other, key+"="+value)
 		}
+	}
+	// The week start changes which weeks an every-other-week rule (or a BYWEEKNO
+	// one) runs in; Monday is the default, so only another day is kept.
+	if wkst != "" && wkst != "MO" && (r.freq == "WEEKLY" && r.interval > 1 || slices.ContainsFunc(r.other, func(o string) bool { return strings.HasPrefix(o, "BYWEEKNO=") })) {
+		r.other = append(r.other, "WKST="+wkst)
 	}
 	sort.Strings(r.other)
 	if !slices.Contains(slowEnough, r.freq) {

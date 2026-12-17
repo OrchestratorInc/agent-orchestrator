@@ -101,6 +101,16 @@ func (c *commandContext) spawnPlacement(ctx context.Context, computerFlag string
 	}
 	linked = linked && !strings.HasPrefix(c.host, "c_")
 	computer, _ := c.findCloudComputer(ctx, c.host)
+	if computer != nil && computer.ID != c.host && !linked {
+		// The saved list of linked machines may predate a machine linked since;
+		// a name is only taken for a cloud computer once the list is current.
+		if login, _, err := c.refreshAccountHostsSession(ctx); err == nil && login != nil {
+			if slices.ContainsFunc(login.Hosts, func(h accountHost) bool { return h.HostID == c.host }) {
+				return nil, false, nil
+			}
+			linked = slices.ContainsFunc(login.Hosts, func(h accountHost) bool { return strings.EqualFold(h.Label, c.host) })
+		}
+	}
 	switch {
 	case linked && computer != nil:
 		return nil, false, usageError{apiResponseError{StatusCode: http.StatusConflict, ErrorBody: apiError{Code: "HOST_AMBIGUOUS",

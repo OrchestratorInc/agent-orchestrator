@@ -363,6 +363,9 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 			if ctx.host != "" && os.Getenv(agentTokenEnv) != "" {
 				return exitError{code: exitRefused, err: errors.New("--host is refused while " + agentTokenEnv + " is set: it would run as your signed-in account, not as the token")}
 			}
+			if cmd.Annotations[accountAnnotation] == "true" && os.Getenv(agentTokenEnv) != "" && !offlineValidate(cmd) {
+				return exitError{code: exitRefused, err: errors.New("`" + cmd.CommandPath() + "` is refused while " + agentTokenEnv + " is set: it would run as your signed-in account, not as the token")}
+			}
 			if ctx.dryRun && ctx.onCloud() {
 				return usageError{errors.New("--dry-run is not available on Orchestrator Cloud")}
 			}
@@ -604,4 +607,10 @@ func newDaemonCommand() *cobra.Command {
 			return daemon.Run(Version, daemonTaskStatus)
 		},
 	}
+}
+
+// offlineValidate is `ao validate --offline`, which reads only the file.
+func offlineValidate(cmd *cobra.Command) bool {
+	offline, err := cmd.Flags().GetBool("offline")
+	return err == nil && offline && cmd.Name() == "validate"
 }

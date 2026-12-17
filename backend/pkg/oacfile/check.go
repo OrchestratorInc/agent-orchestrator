@@ -2,6 +2,7 @@ package oacfile
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -70,11 +71,17 @@ func (f *File) Check() Problems {
 		}
 		problems = append(problems, p)
 	}
+	index := make(map[Address]Resource, len(f.Resources))
+	for _, r := range f.Resources {
+		if _, dup := index[r.Address]; !dup {
+			index[r.Address] = r
+		}
+	}
 	for _, ref := range f.Refs() {
-		if _, ok := f.Resource(ref.To); ok {
+		if _, ok := index[ref.To]; ok {
 			continue
 		}
-		from, _ := f.Resource(ref.From)
+		from := index[ref.From]
 		code := CodeUnknownProject
 		if ref.To.Type == TypeImage {
 			code = CodeUnknownImage
@@ -85,18 +92,20 @@ func (f *File) Check() Problems {
 		}
 		add(SeverityWarning, code, from, ref.Path, "names %s, which this file does not declare; AO Cloud must already have it", ref.To)
 	}
+	cycles := imageCycles(index)
 	for _, r := range f.OfType(TypeImage) {
-		if cycle := f.imageCycle(r.Address.Name); cycle != "" {
+		if cycle := cycles[r.Address.Name]; cycle != "" {
 			add(SeverityError, CodeImageCycle, r, "from", "images layer in a circle: %s", cycle)
 		}
 	}
+	desktops := imageDesktops{index: index, done: map[string][2]bool{}, visiting: map[string]bool{}}
 	for _, r := range f.OfType(TypeComputer) {
 		desktop, set := r.Spec["desktop"].(bool)
 		image, _ := r.Spec["image"].(string)
 		if !set || !desktop {
 			continue
 		}
-		if has, known := f.imageDesktop(image, map[string]bool{}); known && !has {
+		if has, known := desktops.of(image); known && !has {
 			add(SeverityError, CodeImageHasNoDesktop, r, "desktop", "image %s has no desktop; set desktop: true on the image", image)
 		}
 	}
@@ -115,49 +124,83 @@ func (f *File) Check() Problems {
 	return problems.Sort()
 }
 
-func (f *File) imageCycle(start string) string {
-	seen := map[string]bool{}
-	chain := []string{start}
-	name := start
-	for {
-		r, ok := f.Resource(Address{Type: TypeImage, Name: name})
-		if !ok {
-			return ""
-		}
-		from, _ := r.Spec["from"].(string)
-		next, layered := strings.CutPrefix(from, "image:")
-		if !layered {
-			return ""
-		}
-		chain = append(chain, next)
-		if next == start {
-			return strings.Join(chain, " -> ")
-		}
-		if seen[next] {
-			return ""
-		}
-		seen[next] = true
-		name = next
-	}
-}
-
-// imageDesktop reports whether an image in the file has a desktop, itself or
-// through the image it layers on. known is false for an image the file does
-// not declare.
-func (f *File) imageDesktop(name string, seen map[string]bool) (has, known bool) {
-	r, ok := f.Resource(Address{Type: TypeImage, Name: name})
-	if !ok || seen[name] {
-		return false, false
-	}
-	seen[name] = true
-	if desktop, _ := r.Spec["desktop"].(bool); desktop {
-		return true, true
+// imageParent is the file image that name layers on (from: image:<parent>).
+func imageParent(index map[Address]Resource, name string) (string, bool) {
+	r, ok := index[Address{Type: TypeImage, Name: name}]
+	if !ok {
+		return "", false
 	}
 	from, _ := r.Spec["from"].(string)
-	if parent, layered := strings.CutPrefix(from, "image:"); layered {
-		return f.imageDesktop(parent, seen)
+	return strings.CutPrefix(from, "image:")
+}
+
+// imageCycles maps each image on a circle of layers to the circle, from it
+// back to it ("a -> b -> a"). Each image is followed once.
+func imageCycles(index map[Address]Resource) map[string]string {
+	cycles := map[string]string{}
+	done := map[string]bool{}
+	for addr := range index {
+		if addr.Type != TypeImage || done[addr.Name] {
+			continue
+		}
+		var path []string
+		at := map[string]int{}
+		name := addr.Name
+		for !done[name] {
+			if i, onPath := at[name]; onPath {
+				circle := path[i:]
+				for j, member := range circle {
+					chain := append(append(slices.Clone(circle[j:]), circle[:j]...), member)
+					cycles[member] = strings.Join(chain, " -> ")
+				}
+				break
+			}
+			if _, declared := index[Address{Type: TypeImage, Name: name}]; !declared {
+				break
+			}
+			at[name] = len(path)
+			path = append(path, name)
+			next, layered := imageParent(index, name)
+			if !layered {
+				break
+			}
+			name = next
+		}
+		for _, n := range path {
+			done[n] = true
+		}
 	}
-	return false, true
+	return cycles
+}
+
+// imageDesktops answers whether an image in the file has a desktop, itself or
+// through the image it layers on, remembering each answer. known is false for
+// an image the file does not declare (or one on a circle without a desktop).
+type imageDesktops struct {
+	index    map[Address]Resource
+	done     map[string][2]bool
+	visiting map[string]bool
+}
+
+func (d imageDesktops) of(name string) (has, known bool) {
+	if answer, ok := d.done[name]; ok {
+		return answer[0], answer[1]
+	}
+	r, ok := d.index[Address{Type: TypeImage, Name: name}]
+	if !ok || d.visiting[name] {
+		return false, false
+	}
+	d.visiting[name] = true
+	defer delete(d.visiting, name)
+	if desktop, _ := r.Spec["desktop"].(bool); desktop {
+		has, known = true, true
+	} else if parent, layered := imageParent(d.index, name); layered {
+		has, known = d.of(parent)
+	} else {
+		has, known = false, true
+	}
+	d.done[name] = [2]bool{has, known}
+	return has, known
 }
 
 // Validate parses a file and runs Check: everything that can be checked

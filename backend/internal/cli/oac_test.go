@@ -42,6 +42,8 @@ type oacFake struct {
 	managedRm   bool
 	plans       []map[string]any
 	applyBodies []cloudFakeRequest
+	empty       map[string]bool
+	onExport    func()
 }
 
 func newOACFake(t *testing.T) *oacFake {
@@ -67,6 +69,9 @@ func (f *oacFake) serve(w http.ResponseWriter, r *http.Request, orgPath string, 
 	write := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 	byKey := r.Header.Get("Authorization") == "Bearer aok_test"
 	route := r.Method + " " + orgPath
+	if f.empty[route] {
+		return true
+	}
 	switch {
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/api/cloud/v1/me/hosts"):
 		_, _ = io.WriteString(w, `{"hosts":`+f.linked+`}`)
@@ -99,6 +104,9 @@ func (f *oacFake) serve(w http.ResponseWriter, r *http.Request, orgPath string, 
 	case route == "GET /oac/sets":
 		write(map[string]any{"sets": []map[string]any{{"name": "oac:platform", "revision": 3, "resources": 1}}})
 	case route == "POST /oac/export":
+		if f.onExport != nil {
+			f.onExport()
+		}
 		write(map[string]any{"file": f.export, "warnings": []any{}})
 	case route == "GET /computers":
 		var out []map[string]any
@@ -614,6 +622,17 @@ func TestSpawnResolvesCloudComputers(t *testing.T) {
 	if _, _, err := f.exec(t, "spawn", "--host", "c_qa-box", "--prompt", "x"); err != nil {
 		t.Fatalf("a computer id is never ambiguous: %v", err)
 	}
+	if login, err = readCLILogin(); err != nil {
+		t.Fatal(err)
+	}
+	login.Hosts = nil
+	if err := writeCLILogin(login); err != nil {
+		t.Fatal(err)
+	}
+	f.linked = `[{"hostId":"h_q","label":"QA-Box","url":"https://example.invalid"}]`
+	if _, _, err = f.exec(t, "spawn", "--host", "qa-box", "--prompt", "x"); !errors.As(err, &apiErr) || apiErr.ErrorBody.Code != "HOST_AMBIGUOUS" {
+		t.Fatalf("a machine linked since the last listing: %v", err)
+	}
 	if _, _, err := f.exec(t, "spawn", "--computer", "gone", "--prompt", "x"); ExitCode(err) != 1 || !errors.As(err, &apiErr) || apiErr.ErrorBody.Code != "COMPUTER_NOT_FOUND" {
 		t.Fatalf("unknown computer: exit %d %v", ExitCode(err), err)
 	}
@@ -771,5 +790,112 @@ computers:
 	}
 	if f, problems := oacfile.Validate("orchestrator.yaml", merged); f == nil || problems.Errors() != 0 {
 		t.Fatalf("merged file is invalid: %+v\n%s", problems, got)
+	}
+}
+
+func TestOACRefusesMissingResults(t *testing.T) {
+	f := newOACFake(t)
+	path := writeOACTestFile(t, oacTestFile)
+	f.export = oacExported
+	f.empty = map[string]bool{"POST /oac/validate": true, "POST /oac/export": true, "POST /oac/applies": true}
+	if out, _, err := f.exec(t, "validate"); err == nil || strings.Contains(out, "valid") {
+		t.Fatalf("validate with no answer: %q %v", out, err)
+	}
+	if _, _, err := f.exec(t, "export", "--out", path, "--force"); err == nil {
+		t.Fatal("export with no answer succeeded")
+	}
+	if data, _ := os.ReadFile(path); string(data) != oacTestFile {
+		t.Fatalf("export with no answer changed the file:\n%s", data)
+	}
+	if _, _, err := f.exec(t, "apply", "pln_A", "--wait=false"); err == nil {
+		t.Fatal("apply with no answer succeeded")
+	}
+	f.empty = nil
+
+	f.planErr = `{"code":"OAC_FILE_INVALID","message":"The file is invalid."}`
+	if out, _, err := f.exec(t, "plan"); ExitCode(err) != 2 || strings.Contains(out, "valid") || !strings.Contains(err.Error(), "The file is invalid.") {
+		t.Fatalf("invalid without details: exit %d %q %v", ExitCode(err), out, err)
+	}
+}
+
+func TestOACApplyTimeoutBoundsTheWait(t *testing.T) {
+	f := newOACFake(t)
+	writeOACTestFile(t, oacTestFile)
+	f.applies = appliesFor(oacfile.ApplyRunning, oacfile.ApplySucceeded)
+	if _, _, err := f.exec(t, "apply", "pln_A", "--timeout", "1s"); ExitCode(err) != exitTimedOut {
+		t.Fatalf("timeout exit = %d (%v)", ExitCode(err), err)
+	}
+	if f.polls != 0 {
+		t.Fatalf("read the apply %d times after its time was up", f.polls)
+	}
+}
+
+func TestOACPlanSaysWhenLastIsNotSaved(t *testing.T) {
+	f := newOACFake(t)
+	writeOACTestFile(t, oacTestFile)
+	target, err := oacLastPlanPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.plan = readyPlan(createComputerChange())
+	_, errOut, err := f.exec(t, "plan")
+	if ExitCode(err) != exitPendingChanges || !strings.Contains(errOut, "could not save plan pln_A for `ao apply --last`") {
+		t.Fatalf("plan: exit %d %q %v", ExitCode(err), errOut, err)
+	}
+}
+
+func TestOACFileWritesKeepTheFile(t *testing.T) {
+	f := newOACFake(t)
+	path := writeOACTestFile(t, oacTestFile)
+	f.export = oacExported
+	if _, _, err := f.exec(t, "export", "--out", path); ExitCode(err) != 2 {
+		t.Fatalf("export over an existing file without --force: exit %d %v", ExitCode(err), err)
+	}
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.exec(t, "export", "--out", path, "--force"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o640 {
+		t.Fatalf("--force changed the mode: %v %v", info.Mode(), err)
+	}
+
+	if err := os.WriteFile(path, []byte(oacTestFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(oacTestFile, "metadata:", "# saved meanwhile\nmetadata:", 1)
+	f.onExport = func() { _ = os.WriteFile(path, []byte(edited), 0o600) }
+	if _, _, err := f.exec(t, "adopt", "computer", "scratch"); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); !strings.Contains(string(data), "# saved meanwhile") || !strings.Contains(string(data), "scratch:") {
+		t.Fatalf("adopt lost an edit saved while AO Cloud answered:\n%s", data)
+	}
+}
+
+func TestOACAccountCommandsRefuseAnAgentToken(t *testing.T) {
+	f := newOACFake(t)
+	writeOACTestFile(t, oacTestFile)
+	t.Setenv(agentTokenEnv, "aoa_test")
+	for _, args := range [][]string{
+		{"plan"}, {"apply", "pln_A"}, {"export"}, {"adopt", "computer", "qa-box"}, {"validate"},
+		{"hosts", "rm", "qa-box", "--force"}, {"hosts", "create", "box"}, {"images"}, {"images", "build", "api-dev"},
+	} {
+		if _, _, err := f.exec(t, args...); ExitCode(err) != exitRefused || !strings.Contains(err.Error(), agentTokenEnv) {
+			t.Fatalf("%v under %s: exit %d %v", args, agentTokenEnv, ExitCode(err), err)
+		}
+	}
+	if len(f.requests) != 0 {
+		t.Fatalf("refused commands called AO Cloud: %v", f.requests)
+	}
+	if _, _, err := f.exec(t, "validate", "--offline"); err != nil {
+		t.Fatalf("validate --offline: %v", err)
+	}
+	if _, _, err := f.exec(t, "schema"); err != nil {
+		t.Fatalf("schema: %v", err)
 	}
 }

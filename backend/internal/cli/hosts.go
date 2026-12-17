@@ -125,6 +125,8 @@ func newHostsCommand(ctx *commandContext) *cobra.Command {
 	})
 	cmd.Flags().StringVar(&kind, "kind", "", "Only linked machines or only cloud computers")
 	ctx.cloudCommand(cmd)
+	// Listing machines is not refused under AO_TOKEN; changing a computer is.
+	delete(cmd.Annotations, accountAnnotation)
 	cmd.AddCommand(newHostsCreateCommand(ctx), newHostsSetCommand(ctx), newHostsSleepCommand(ctx), newHostsWakeCommand(ctx), newHostsRebuildCommand(ctx), newHostsRemoveCommand(ctx))
 	return cmd
 }
