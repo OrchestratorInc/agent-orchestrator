@@ -1222,7 +1222,6 @@
 	"createProject.opening": "正在打开...",
 	"createProject.openLocal": "打开本地仓库",
 	"createProject.openLocalDesc": "继续处理这里已有的项目",
-	"createProject.githubNotch": "代理使用 GitHub CLI 创建拉取请求。",
 	"createProject.originRemoteUrl": "Origin 远程 URL",
 	"createProject.originRemoteUrlPlaceholder": "https://github.com/org/repository.git",
 	"createProject.workspaceRequiresInitializedChildRepo": "导入工作区至少需要一个已有提交和 origin 远程的直接子 Git 仓库。你也可以将此文件夹作为项目导入。",

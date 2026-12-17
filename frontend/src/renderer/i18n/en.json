@@ -1244,7 +1244,6 @@
 	"createProject.opening": "Opening...",
 	"createProject.openLocal": "Open a local folder",
 	"createProject.openLocalDesc": "Pick up a project you already have here",
-	"createProject.githubNotch": "Agents use the GitHub CLI to open pull requests.",
 	"createProject.orchestratorAgent": "Orchestrator agent",
 	"createProject.pickerProjectHint": "Opens your system file picker — select one repo folder",
 	"createProject.pickerWorkspaceHint": "Opens your system file picker — pick the folder that holds your repos",

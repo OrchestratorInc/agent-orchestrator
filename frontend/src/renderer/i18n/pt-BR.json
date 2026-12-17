@@ -1249,7 +1249,6 @@
 	"createProject.opening": "Abrindo...",
 	"createProject.openLocal": "Abrir repositório local",
 	"createProject.openLocalDesc": "Retome um projeto que você já tem aqui",
-	"createProject.githubNotch": "Os agentes usam a GitHub CLI para abrir pull requests.",
 	"createProject.originRemoteUrl": "URL remota de origin",
 	"createProject.originRemoteUrlPlaceholder": "https://github.com/org/repository.git",
 	"createProject.workspaceRequiresInitializedChildRepo": "Importar um workspace exige pelo menos um repositório Git filho direto com um commit e um remote origin. Você pode importar esta pasta como um projeto.",

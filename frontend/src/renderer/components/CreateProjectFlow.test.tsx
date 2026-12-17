@@ -13,14 +13,13 @@ import { resetTileCopyBucketForTest } from "../lib/cloud-tile-bucket";
 
 // Import preparation assumes GitHub is ready. The setup panel's real auth and
 // terminal lifecycle are covered in the board empty states integration suite.
-const githubMocks = vi.hoisted(() => ({ signedIn: true }));
 vi.mock("../hooks/useSystemRequirementsGate", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../hooks/useSystemRequirementsGate")>()),
 	useSystemRequirementsGate: () => ({
 		query: { isSuccess: true, isError: false },
 		requirements: [{ id: "gh", satisfied: true }],
 	}),
-	useGitHubAuthRequirement: () => ({ isSuccess: true, isError: false, data: { satisfied: githubMocks.signedIn }, refetch: vi.fn() }),
+	useGitHubAuthRequirement: () => ({ isSuccess: true, isError: false, data: { satisfied: true } }),
 }));
 
 const bridgeMocks = vi.hoisted(() => ({
@@ -479,40 +478,8 @@ beforeEach(() => {
 	githubDaemonMocks.saveGitHubPAT.mockReset().mockResolvedValue(undefined);
 	cloudMocks.signIn.mockReset();
 	window.localStorage.clear();
-	githubMocks.signedIn = true;
 	useUiStore.setState({ globalToast: null, globalToasts: [], projectCreationPending: false, autoStartOrchestratorProjectIds: new Set() });
 });
-
-describe("GitHub CLI strip in New project", () => {
-	const openPicker = async () => {
-		const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
-		render(
-			<QueryClientProvider client={client}>
-				<CreateProjectFlow mode="choose" {...noop}>
-					{({ choosePath }) => <button onClick={choosePath}>New project</button>}
-				</CreateProjectFlow>
-			</QueryClientProvider>,
-		);
-		await userEvent.setup().click(screen.getByRole("button", { name: "New project" }));
-		await screen.findByRole("button", { name: "Open a local folder" });
-	};
-
-	it("is hidden while the GitHub CLI is signed in", async () => {
-		await openPicker();
-		expect(screen.queryByTestId("github-cli-notch")).not.toBeInTheDocument();
-	});
-
-	it("offers sign-in while it is signed out, without blocking the sources", async () => {
-		githubMocks.signedIn = false;
-		await openPicker();
-		const notch = await screen.findByTestId("github-cli-notch");
-		expect(screen.getByRole("button", { name: "Open a local folder" })).toBeEnabled();
-		fireEvent.click(within(notch).getByRole("button", { name: "Sign in" }));
-		expect(await screen.findByTestId("github-cli-setup")).toHaveTextContent("Sign in to GitHub");
-	});
-});
-
-
 
 describe("first run project actions", () => {
 	it("keeps the first run modal behind the native picker and after cancellation", async () => {

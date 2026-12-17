@@ -27,7 +27,6 @@ import { createPortal } from "react-dom";
 import type { components } from "../../api/schema";
 import type { ImportFolderScan } from "../../preload";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { SearchablePicker } from "./SearchablePicker";
 import { CloudAdditionalReposEditor } from "./CloudAdditionalReposEditor";
@@ -77,7 +76,7 @@ import { cn } from "../lib/utils";
 import type { ProjectKind } from "../types/workspace";
 import { CreateProjectAgentSheet, type CreateProjectSetup } from "./CreateProjectAgentSheet";
 import { RemoteDirectoryPicker } from "./RemoteDirectoryPicker";
-import { FirstRunGitHubStep, GitHubSetupPanel, WithGitHubState } from "./FirstRunSteps";
+import { GitHubSetupPanel, WithGitHubState } from "./FirstRunSteps";
 import { GitHubIcon } from "./GitHubIcon";
 import CloneRepositoryDialog, { type CloneRepositoryDetails, type CloneRepositorySelection } from "./CloneRepositoryDialog";
 import { PathRow } from "./PathRow";
@@ -129,7 +128,6 @@ type GitHubRepositoryAvailability = { state: "idle" | "checking" | "available" |
 
 type CreateProjectFlowMode = ProjectKind | "choose";
 type ProjectSource = "clone" | "local" | "workspace";
-
 
 /** Where the new project should live: on this machine or in AO Cloud. */
 type ProjectOffering = "local" | "cloud";
@@ -2025,7 +2023,6 @@ function ImportSourcePicker({
 							? tile("standalone", <MessageSquarePlus className="size-icon-display" aria-hidden="true" />, t("home.newStandaloneAgent"), t("createProject.standaloneDesc"), createStandaloneAgent)
 							: null}
 					</div>
-					{hostId ? null : <GitHubCliNotch disabled={disabled} />}
 				</motion.div>
 			)}
 			</AnimatePresence>
@@ -2754,28 +2751,4 @@ function ImportRepositoryAvatar({ owner, url }: { owner: string; url: string }) 
 
 function displayImportPath(value: string) {
 	return value.replace(/^\/Users\/[^/]+/, "~");
-}
-
-/** A strip under the New project tiles while the GitHub CLI is missing or signed out; opens its setup on request. */
-function GitHubCliNotch({ disabled }: { disabled: boolean }) {
-	return <WithGitHubState>{(gh) => (gh.known && gh.needsSetup ? <GitHubCliNotchRow disabled={disabled} /> : null)}</WithGitHubState>;
-}
-
-function GitHubCliNotchRow({ disabled }: { disabled: boolean }) {
-	const { t } = useTranslation();
-	const { requirements } = useSystemRequirementsGate();
-	const cliMissing = requirements.find((requirement) => requirement.id === "gh")?.satisfied === false;
-	const [open, setOpen] = useState(false);
-	return (
-		<div className="mx-4 mb-4 flex items-center gap-3 rounded-lg border border-border py-2 pl-3 pr-2" data-testid="github-cli-notch">
-			<GitHubIcon className="size-icon-sm shrink-0 text-muted-foreground" />
-			<span className="min-w-0 flex-1 text-label text-muted-foreground">{t("createProject.githubNotch")}</span>
-			<Button type="button" variant="secondary" size="sm" disabled={disabled} onClick={() => setOpen(true)}>{t(cliMissing ? "firstRun.install" : "firstRun.signIn")}</Button>
-			<Dialog open={open} onOpenChange={setOpen}>
-				<DialogContent showCloseButton={false} className="gap-0 overflow-hidden p-0" data-testid="github-cli-setup">
-					{open ? <FirstRunGitHubStep onDone={() => setOpen(false)} onBack={() => setOpen(false)} onClose={() => setOpen(false)} /> : null}
-				</DialogContent>
-			</Dialog>
-		</div>
-	);
 }

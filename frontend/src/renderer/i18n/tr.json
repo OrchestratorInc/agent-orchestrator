@@ -1244,7 +1244,6 @@
 	"createProject.opening": "Açılıyor...",
 	"createProject.openLocal": "Yerel klasör aç",
 	"createProject.openLocalDesc": "Bu bilgisayardaki mevcut bir projeyle devam edin",
-	"createProject.githubNotch": "Ajanlar pull request açmak için GitHub CLI kullanır.",
 	"createProject.orchestratorAgent": "Orchestrator aracısı",
 	"createProject.pickerProjectHint": "Sistem dosya seçicinizi açar — tek bir depo klasörü seçin",
 	"createProject.pickerWorkspaceHint": "Sistem dosya seçicinizi açar — depolarınızı barındıran klasörü seçin",

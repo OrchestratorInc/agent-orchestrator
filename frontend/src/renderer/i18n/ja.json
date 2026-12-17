@@ -1222,7 +1222,6 @@
 	"createProject.opening": "開いています...",
 	"createProject.openLocal": "ローカルリポジトリを開く",
 	"createProject.openLocalDesc": "ここにあるプロジェクトの続きから",
-	"createProject.githubNotch": "エージェントは GitHub CLI でプルリクエストを作成します。",
 	"createProject.originRemoteUrl": "Origin リモート URL",
 	"createProject.originRemoteUrlPlaceholder": "https://github.com/org/repository.git",
 	"createProject.workspaceRequiresInitializedChildRepo": "ワークスペースをインポートするには、コミットと origin リモートを持つ直接の子 Git リポジトリが少なくとも1つ必要です。代わりに、このフォルダーをプロジェクトとしてインポートできます。",

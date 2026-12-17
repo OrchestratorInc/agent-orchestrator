@@ -1292,7 +1292,6 @@
 	"createProject.opening": "Открытие...",
 	"createProject.openLocal": "Открыть локальную папку",
 	"createProject.openLocalDesc": "Продолжите проект, который уже есть здесь",
-	"createProject.githubNotch": "Агенты открывают пул-реквесты через GitHub CLI.",
 	"createProject.orchestratorAgent": "Агент-оркестратор",
 	"createProject.pickerProjectHint": "Откроется системный выбор файлов — выберите папку одного репозитория",
 	"createProject.pickerWorkspaceHint": "Откроется системный выбор файлов — выберите папку, содержащую ваши репозитории",
