@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Maximize2, ZoomIn, ZoomOut } from "@/components/app-icons";
 import type { WorkspaceSession } from "../types/workspace";
 import { steppedZoom, wheelZoomFactor } from "../lib/artifact-zoom";
-import { sessionForest, type SessionTreeNode } from "../lib/session-graph";
+import { blockerGraph, type BlockerEdge } from "../lib/session-graph";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -15,17 +15,20 @@ const MAX_ZOOM = 2;
 const clampZoom = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
 
 /**
- * The board's graph view: each session's board card above the sessions it
- * started. Cmd/Ctrl + scroll or a pinch zooms around the pointer, and the
- * controls step, reset or fit the whole graph. CSS zoom changes layout, so the
- * scroll area follows the zoomed size. A search passes its matches as
- * `sessions` and every session as `context`: the ancestors that keep a match
- * in its tree are dimmed.
+ * The board's graph view: each session's board card below every session whose
+ * PR it waits on to merge, with a line from each blocker to each session it
+ * holds up. Pointing at a card lights the chain it is part of. Cmd/Ctrl +
+ * scroll or a pinch zooms around the pointer, and the controls step, reset or
+ * fit the whole graph. CSS zoom changes layout, so the scroll area follows the
+ * zoomed size. A search passes its matches as `sessions` and every session as
+ * `context`: the blockers that keep a match in its group are dimmed.
  */
 export function SessionsGraph({ sessions, context = sessions, renderSessionCard }: { sessions: WorkspaceSession[]; context?: WorkspaceSession[]; renderSessionCard: RenderCard }) {
 	const { t } = useTranslation();
-	const { roots, links } = sessionForest(sessions, context);
-	const listed = new Set(sessions.map((session) => session.id));
+	const graph = useMemo(() => blockerGraph(sessions, context), [sessions, context]);
+	const listed = useMemo(() => new Set(sessions.map((session) => session.id)), [sessions]);
+	const [pointed, setPointed] = useState<string | null>(null);
+	const lit = useMemo(() => (pointed ? chainThrough(graph.edges, pointed) : null), [graph, pointed]);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const contentRef = useRef<HTMLUListElement>(null);
 	const [zoom, setZoom] = useState(1);
@@ -76,11 +79,26 @@ export function SessionsGraph({ sessions, context = sessions, renderSessionCard 
 		return () => scroller.removeEventListener("wheel", onWheel);
 	}, [zoomTo]);
 	// Shrinks until everything shows, never past 100%. One pass: a narrower
-	// graph only wraps its roots into fewer, shorter rows, so it still fits.
+	// graph only wraps its groups into fewer, shorter rows, so it still fits.
+	// Measures the groups, not scrollWidth: a group wider than the view spills
+	// out of the list, and scrollWidth then leaves out the view's end padding.
 	const fit = () => {
 		const scroller = scrollRef.current;
-		if (!scroller || scroller.scrollWidth === 0 || scroller.scrollHeight === 0) return;
-		const scale = Math.min(scroller.clientWidth / scroller.scrollWidth, scroller.clientHeight / scroller.scrollHeight);
+		const content = contentRef.current;
+		if (!scroller || !content) return;
+		const origin = content.getBoundingClientRect();
+		let width = 0;
+		let height = 0;
+		for (const group of content.children) {
+			const box = group.getBoundingClientRect();
+			width = Math.max(width, box.right - origin.left);
+			height = Math.max(height, box.bottom - origin.top);
+		}
+		if (width === 0 || height === 0) return;
+		const view = scroller.getBoundingClientRect();
+		const padX = 2 * (origin.left + scroller.scrollLeft - view.left - scroller.clientLeft);
+		const padY = 2 * (origin.top + scroller.scrollTop - view.top - scroller.clientTop);
+		const scale = Math.min((scroller.clientWidth - padX) / width, (scroller.clientHeight - padY) / height);
 		zoomTo((current) => Math.min(1, current * scale));
 	};
 	const control = (label: string, icon: ReactNode, onClick: () => void, disabled = false) => (
@@ -96,9 +114,19 @@ export function SessionsGraph({ sessions, context = sessions, renderSessionCard 
 	return (
 		<div className="relative h-full min-h-0" data-testid="session-graph">
 			<div className="h-full overflow-auto p-4" ref={scrollRef}>
-				{links === 0 && context === sessions ? <p className="mb-3 text-xs text-muted-foreground" role="status">{t("board.graph.noLinks")}</p> : null}
-				<ul aria-label={t("board.view.graph")} className="session-graph-zoom flex flex-wrap items-start gap-8" ref={contentRef} style={{ "--graph-zoom": zoom } as CSSProperties}>
-					{roots.map((node) => <GraphBranch key={node.session.id} listed={listed} node={node} renderSessionCard={renderSessionCard} />)}
+				{graph.edges.length === 0 && context === sessions ? <p className="mb-3 text-xs text-muted-foreground" role="status">{t("board.graph.noLinks")}</p> : null}
+				<ul aria-label={t("board.view.graph")} className="session-graph-zoom flex flex-wrap items-start gap-12" ref={contentRef} style={{ "--graph-zoom": zoom } as CSSProperties}>
+					{graph.groups.map((layers) => (
+						<GraphGroup
+							edges={graph.edges}
+							key={layers[0][0].id}
+							layers={layers}
+							listed={listed}
+							lit={lit}
+							onPoint={setPointed}
+							renderSessionCard={renderSessionCard}
+						/>
+					))}
 				</ul>
 			</div>
 			<div
@@ -122,27 +150,124 @@ export function SessionsGraph({ sessions, context = sessions, renderSessionCard 
 	);
 }
 
-// Top down, as an org chart. The lines are borders on pseudo-elements: the
-// children's list draws the stem down from its parent, and each child draws
-// its half of the bar across their tops plus its own drop to its card. Each
-// card is centred over its children, so the stem meets the bar whatever the
-// cards' heights.
-function GraphBranch({ node, listed, renderSessionCard, child = false }: { node: SessionTreeNode; listed: ReadonlySet<string>; renderSessionCard: RenderCard; child?: boolean }) {
-	const context = !listed.has(node.session.id);
+/** The links on a path through `id`: from everything it waits on, and to everything waiting on it. */
+function chainThrough(edges: BlockerEdge[], id: string): ReadonlySet<BlockerEdge> {
+	const reach = (forward: boolean) => {
+		const seen = new Set([id]);
+		for (let grew = true; grew; ) {
+			grew = false;
+			for (const edge of edges) {
+				const [near, far] = forward ? [edge.from, edge.to] : [edge.to, edge.from];
+				if (seen.has(near) && !seen.has(far)) {
+					seen.add(far);
+					grew = true;
+				}
+			}
+		}
+		return seen;
+	};
+	const above = reach(false);
+	const below = reach(true);
+	return new Set(edges.filter((edge) => (above.has(edge.from) && above.has(edge.to)) || (below.has(edge.from) && below.has(edge.to))));
+}
+
+type Box = { x: number; y: number; width: number; height: number };
+
+// One group of linked sessions, a row per layer. The links are drawn under the
+// cards from where each card actually lays out, measured in the group's own
+// (zoomed) coordinates, and again whenever a card changes size.
+function GraphGroup({ edges, layers, listed, lit, onPoint, renderSessionCard }: {
+	edges: BlockerEdge[];
+	layers: WorkspaceSession[][];
+	listed: ReadonlySet<string>;
+	lit: ReadonlySet<BlockerEdge> | null;
+	onPoint: (id: string | null) => void;
+	renderSessionCard: RenderCard;
+}) {
+	const ref = useRef<HTMLLIElement>(null);
+	const [boxes, setBoxes] = useState<ReadonlyMap<string, Box>>(new Map());
+	const members = new Set(layers.flat().map((session) => session.id));
+	const links = edges.filter((edge) => members.has(edge.from) && members.has(edge.to));
+	const shape = layers.map((row) => row.map((session) => session.id).join(" ")).join("\n");
+	useLayoutEffect(() => {
+		const group = ref.current;
+		if (!group || links.length === 0) return;
+		const measure = () => {
+			const next = new Map<string, Box>();
+			for (const node of group.querySelectorAll<HTMLElement>("[data-graph-node]")) {
+				next.set(node.dataset.graphNode!, { x: node.offsetLeft, y: node.offsetTop, width: node.offsetWidth, height: node.offsetHeight });
+			}
+			setBoxes((current) => (sameBoxes(current, next) ? current : next));
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(group);
+		for (const node of group.querySelectorAll("[data-graph-node]")) observer.observe(node);
+		return () => observer.disconnect();
+	}, [shape, links.length]);
 	return (
-		<li
-			className={cn(
-				"flex flex-col items-center",
-				child &&
-					"relative px-2 pt-6 before:absolute before:top-0 before:right-1/2 before:h-6 before:w-1/2 before:border-t before:border-passive after:absolute after:top-0 after:left-1/2 after:h-6 after:w-1/2 after:border-s after:border-t after:border-passive first:before:border-t-0 last:after:border-t-0",
-			)}
-		>
-			<div className={cn("w-72 shrink-0", context && "opacity-60")} data-search-context={context ? "" : undefined}>{renderSessionCard(node.session)}</div>
-			{node.children.length > 0 ? (
-				<ul className="relative flex items-start pt-6 before:absolute before:top-0 before:left-1/2 before:h-6 before:border-s before:border-passive">
-					{node.children.map((kid) => <GraphBranch child key={kid.session.id} listed={listed} node={kid} renderSessionCard={renderSessionCard} />)}
-				</ul>
+		<li className="relative flex flex-col items-center gap-12" ref={ref}>
+			{links.length > 0 ? (
+				<svg aria-hidden="true" className="pointer-events-none absolute inset-0 size-full overflow-visible">
+					{links.map((edge) => (
+						<BlockerLink from={boxes.get(edge.from)} key={`${edge.from} ${edge.to}`} lit={lit?.has(edge) ?? false} link={edge} to={boxes.get(edge.to)} />
+					))}
+				</svg>
 			) : null}
+			{layers.map((row, depth) => (
+				<div className="flex items-start justify-center gap-6" key={depth}>
+					{row.map((session) => {
+						const context = !listed.has(session.id);
+						return (
+							<div
+								className={cn("w-72 shrink-0", context && "opacity-60")}
+								data-graph-node={session.id}
+								data-search-context={context ? "" : undefined}
+								key={session.id}
+								onBlur={() => onPoint(null)}
+								onFocus={() => onPoint(session.id)}
+								onPointerEnter={() => onPoint(session.id)}
+								onPointerLeave={() => onPoint(null)}
+							>
+								{renderSessionCard(session)}
+							</div>
+						);
+					})}
+				</div>
+			))}
 		</li>
+	);
+}
+
+function sameBoxes(a: ReadonlyMap<string, Box>, b: ReadonlyMap<string, Box>) {
+	if (a.size !== b.size) return false;
+	for (const [id, box] of b) {
+		const other = a.get(id);
+		if (!other || other.x !== box.x || other.y !== box.y || other.width !== box.width || other.height !== box.height) return false;
+	}
+	return true;
+}
+
+// A curve from the bottom of the blocker's card to the top of the card it holds
+// up, ending in an arrow. A link that closes a loop points up instead.
+function BlockerLink({ from, link, lit, to }: { from?: Box; link: BlockerEdge; lit: boolean; to?: Box }) {
+	if (!from || !to) return null;
+	const down = to.y > from.y;
+	const x1 = from.x + from.width / 2;
+	const x2 = to.x + to.width / 2;
+	const y1 = down ? from.y + from.height : from.y;
+	const y2 = down ? to.y : to.y + to.height;
+	const bend = (down ? 1 : -1) * Math.max(16, Math.abs(y2 - y1) / 2);
+	const back = down ? -7 : 7;
+	return (
+		<g
+			className={cn("transition-colors duration-fast ease-out", lit ? "text-muted-foreground" : "text-passive")}
+			data-blocker-link={`${link.from} ${link.to}`}
+			data-lit={lit || undefined}
+		>
+			<path d={`M ${x1} ${y1} C ${x1} ${y1 + bend}, ${x2} ${y2 - bend}, ${x2} ${y2}`} fill="none" stroke="currentColor" strokeWidth={lit ? 2 : 1.5} />
+			<path d={`M ${x2 - 4} ${y2 + back} L ${x2} ${y2} L ${x2 + 4} ${y2 + back} Z`} fill="currentColor" />
+		</g>
 	);
 }
