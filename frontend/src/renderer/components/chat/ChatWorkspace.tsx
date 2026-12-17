@@ -7392,11 +7392,12 @@ function useLiveRowStep(group: TimelineGroup, paused: boolean): {
 	const now = Date.now();
 	const waiting = new Set<string>();
 	for (const [index, step] of steps.entries()) {
-		if (step.status !== "pending") continue;
-		if (index > 0 && stepInProgress(steps[index - 1]!)) {
+		if (!stepInProgress(step)) continue;
+		const behind = index > 0 && stepInProgress(steps[index - 1]!);
+		if (behind && step.status === "pending") {
 			waiting.add(step.id);
 			memory.current.waited.add(step.id);
-		} else if (memory.current.waited.delete(step.id)) {
+		} else if (memory.current.waited.delete(step.id) && !behind) {
 			memory.current.startedAt.set(step.id, new Date(now).toISOString());
 		}
 	}
