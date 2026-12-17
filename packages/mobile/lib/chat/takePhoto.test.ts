@@ -1,77 +1,75 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixtures = vi.hoisted(() => ({
-	platform: { OS: "ios" as "ios" | "android" },
-	device: { isDevice: true },
 	requestCameraPermissionsAsync: vi.fn(),
-	launchCameraAsync: vi.fn(),
 }));
-vi.mock("react-native", () => ({ Platform: fixtures.platform }));
-vi.mock("expo-device", () => fixtures.device);
 vi.mock("expo-image-picker", () => ({
 	requestCameraPermissionsAsync: fixtures.requestCameraPermissionsAsync,
-	launchCameraAsync: fixtures.launchCameraAsync,
 }));
 
-import { CAMERA_DENIED, CAMERA_UNAVAILABLE, takeAttachmentPhoto } from "./takePhoto";
+import { currentCameraPanel, subscribeCameraPanel } from "./cameraPanelStore";
+import { CAMERA_CAPTURE_FAILED, CAMERA_DENIED, CAMERA_UNAVAILABLE, takeAttachmentPhoto } from "./takePhoto";
 
-const photo = { uri: "file:///photo.jpg", width: 4032, height: 3024, mimeType: "image/jpeg", base64: "aGVsbG8=" };
+const photo = { uri: "file:///photo.jpg", width: 3024, height: 4032, mimeType: "image/jpeg", base64: "aGVsbG8=" };
+
+/** Stands in for the mounted CameraPanelHost. */
+let unsubscribeHost: (() => void) | undefined;
+
+/** Waits for the panel request the permission prompt leads to. */
+async function openedPanel() {
+	await vi.waitFor(() => expect(currentCameraPanel()).not.toBeNull());
+	return currentCameraPanel()!;
+}
 
 beforeEach(() => {
-	fixtures.platform.OS = "ios";
-	fixtures.device.isDevice = true;
 	fixtures.requestCameraPermissionsAsync.mockReset().mockResolvedValue({ granted: true });
-	fixtures.launchCameraAsync.mockReset().mockResolvedValue({ canceled: false, assets: [photo] });
+	unsubscribeHost = subscribeCameraPanel(() => {});
+});
+afterEach(() => {
+	currentCameraPanel()?.resolve(null);
+	unsubscribeHost?.();
 });
 
 describe("takeAttachmentPhoto", () => {
-	it("asks for the camera, then opens it for one still photo in the composers' quality", async () => {
-		await expect(takeAttachmentPhoto({ base64: true })).resolves.toEqual([photo]);
+	it("asks for the camera, then opens the app's camera panel and returns the photo taken", async () => {
+		const taken = takeAttachmentPhoto({ base64: true });
+		const panel = await openedPanel();
 		expect(fixtures.requestCameraPermissionsAsync).toHaveBeenCalledOnce();
-		expect(fixtures.launchCameraAsync).toHaveBeenCalledWith({ mediaTypes: ["images"], quality: 0.82, base64: true });
+		expect(panel.base64).toBe(true);
+		panel.resolve(photo);
+		await expect(taken).resolves.toEqual([photo]);
+		expect(currentCameraPanel()).toBeNull();
 	});
 
 	it("leaves the photo's data unread when the caller reads the file itself", async () => {
-		await takeAttachmentPhoto({ base64: false });
-		expect(fixtures.launchCameraAsync).toHaveBeenCalledWith({ mediaTypes: ["images"], quality: 0.82, base64: false });
+		const taken = takeAttachmentPhoto({ base64: false });
+		const panel = await openedPanel();
+		expect(panel.base64).toBe(false);
+		panel.resolve({ ...photo, base64: null });
+		await taken;
 	});
 
-	it("resolves to null when the camera is closed without a photo", async () => {
-		fixtures.launchCameraAsync.mockResolvedValue({ canceled: true, assets: null });
-		await expect(takeAttachmentPhoto({ base64: true })).resolves.toBeNull();
+	it("resolves to null when the panel is closed without a photo", async () => {
+		const taken = takeAttachmentPhoto({ base64: true });
+		(await openedPanel()).resolve(null);
+		await expect(taken).resolves.toBeNull();
 	});
 
-	// UIImagePickerController raises an Objective-C exception, which crashes the
-	// app, when it is opened on a camera a simulator does not have.
-	it("never opens the camera on an iOS simulator", async () => {
-		fixtures.device.isDevice = false;
+	it("says camera access is off, without opening the panel, when access is refused", async () => {
+		fixtures.requestCameraPermissionsAsync.mockResolvedValue({ granted: false });
+		await expect(takeAttachmentPhoto({ base64: true })).rejects.toThrow(CAMERA_DENIED);
+		expect(currentCameraPanel()).toBeNull();
+	});
+
+	it("passes on why the panel couldn't take a photo", async () => {
+		const taken = takeAttachmentPhoto({ base64: true });
+		(await openedPanel()).reject(new Error(CAMERA_CAPTURE_FAILED));
+		await expect(taken).rejects.toThrow(CAMERA_CAPTURE_FAILED);
+	});
+
+	it("says there is no camera, without asking for access, when no panel is mounted to open", async () => {
+		unsubscribeHost?.();
 		await expect(takeAttachmentPhoto({ base64: true })).rejects.toThrow(CAMERA_UNAVAILABLE);
 		expect(fixtures.requestCameraPermissionsAsync).not.toHaveBeenCalled();
-		expect(fixtures.launchCameraAsync).not.toHaveBeenCalled();
-	});
-
-	// The emulator's camera app answers the intent; a missing one is reported, not a crash.
-	it("tries the camera on an Android emulator", async () => {
-		fixtures.platform.OS = "android";
-		fixtures.device.isDevice = false;
-		await expect(takeAttachmentPhoto({ base64: true })).resolves.toEqual([photo]);
-	});
-
-	it("says camera access is off when it is refused, without opening the camera", async () => {
-		fixtures.requestCameraPermissionsAsync.mockResolvedValue({ granted: false, canAskAgain: false });
-		await expect(takeAttachmentPhoto({ base64: true })).rejects.toThrow(CAMERA_DENIED);
-		expect(fixtures.launchCameraAsync).not.toHaveBeenCalled();
-	});
-
-	it("says there is no camera when Android has no app to take the photo", async () => {
-		fixtures.platform.OS = "android";
-		fixtures.launchCameraAsync.mockRejectedValue(Object.assign(new Error("Failed to resolve activity to handle the intent of type 'image/*'"), { code: "ERR_MISSING_ACTIVITY_TO_HANDLE_INTENT" }));
-		await expect(takeAttachmentPhoto({ base64: true })).rejects.toThrow(CAMERA_UNAVAILABLE);
-	});
-
-	it("passes any other camera failure through", async () => {
-		const failure = new Error("Failed to write the photo");
-		fixtures.launchCameraAsync.mockRejectedValue(failure);
-		await expect(takeAttachmentPhoto({ base64: true })).rejects.toBe(failure);
 	});
 });
