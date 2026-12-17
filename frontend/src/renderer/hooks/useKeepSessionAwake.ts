@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { CloudCpSession } from "../lib/cloud-cp";
 import { createRendererCloudCpClient } from "../lib/cloud-cp/renderer-client";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
@@ -27,7 +28,7 @@ export function useKeepSessionAwake() {
 		mutationKey: ["keep-session-awake"],
 		mutationFn: async ({ session, minutes }: { session: WorkspaceSession; minutes: number | null }) => {
 			const baseUrl = queryClient.getQueryData<Settings>(settingsQueryKey)?.cloudControlPlaneUrl ?? "";
-			if (!session.cloud || baseUrl === "") throw new Error("The cloud control plane is not configured.");
+			if (!session.cloud || baseUrl === "") throw new AoError("CLOUD_CONTROL_PLANE_NOT_CONFIGURED", "The cloud control plane is not configured.");
 			return createRendererCloudCpClient(baseUrl).setSessionKeepAwake(session.cloud.orgId, session.id, minutes);
 		},
 		// The menu reads the session from its own list, from its direct lookup
