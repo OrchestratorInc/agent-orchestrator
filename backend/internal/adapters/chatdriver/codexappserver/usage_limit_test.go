@@ -102,6 +102,37 @@ func TestCodexUsageLimitResetWindows(t *testing.T) {
 	}
 }
 
+// Codex sends sparse rolling updates: a value it does not include is unchanged,
+// not cleared. Merging them within the turn keeps a reset reported earlier.
+func TestCodexUsageLimitSparseUpdatesMergeWithinTurn(t *testing.T) {
+	now := time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC)
+	const firstReset = int64(1785664860)
+	const secondReset = int64(1785664920)
+	const complete = `{"limitId":"codex","primary":{"usedPercent":100,"resetsAt":1785664860},"secondary":{"usedPercent":10,"resetsAt":1785660000}}`
+	for _, tc := range []struct {
+		name   string
+		bucket []string
+		reset  int64
+	}{
+		{"a sparse window update keeps the earlier window", []string{complete, `{"primary":{"usedPercent":100}}`}, firstReset},
+		{"a sparse update without a reset keeps the earlier one", []string{complete, `{"primary":{"usedPercent":100,"windowDurationMins":300}}`}, firstReset},
+		{"another saturated window waits for its reset", []string{complete, `{"secondary":{"usedPercent":100,"resetsAt":1785664920}}`}, secondReset},
+		{"a recovered window stops counting as saturated", []string{complete, `{"primary":{"usedPercent":20}}`}, 0},
+		{"a sparse update without an earlier snapshot stays unknown", []string{`{"primary":{"usedPercent":100,"resetsAt":1785664860}}`}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var tracker usageLimitTracker
+			tracker.observe(usageLimitNotification("turn/started", `{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}}`), "thread-1", now)
+			for _, bucket := range tc.bucket {
+				tracker.observe(usageLimitNotification("account/rateLimits/updated", `{"rateLimits":`+bucket+`}`), "thread-1", now)
+			}
+			ev := normalizeOne(t, "turn/completed", `{"threadId":"thread-1","turn":{"id":"turn-1","status":"failed","error":{"message":"`+codexQuotaCopy+`","codexErrorInfo":"usageLimitExceeded"}}}`)
+			ev = tracker.decorate(ev, now)
+			assertCodexQuotaReset(t, ev, tc.reset)
+		})
+	}
+}
+
 func TestCodexUsageLimitNotificationOrdering(t *testing.T) {
 	const reset = int64(4102444800) // 2100-01-01T00:00:00Z, safely future for pump's real clock.
 	const start = `{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}}}`
@@ -127,7 +158,7 @@ func TestCodexUsageLimitNotificationOrdering(t *testing.T) {
 		{"child failure cannot borrow root deadline", []string{start, window, childFailure, failure, completed}, []int64{0, reset, reset}},
 		{"other bucket invalidates earlier codex observation", []string{start, window, otherBucket, failure, completed}, []int64{0, 0}},
 		{"later codex update cannot resolve bucket ambiguity", []string{start, otherBucket, window, failure, completed}, []int64{0, 0}},
-		{"partial update invalidates earlier complete observation", []string{start, window, sparse, failure, completed}, []int64{0, 0}},
+		{"partial update keeps earlier complete observation", []string{start, window, sparse, failure, completed}, []int64{reset, reset}},
 		{"malformed update invalidates earlier complete observation", []string{start, window, `{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":"invalid"}}}`, failure, completed}, []int64{0, 0}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
