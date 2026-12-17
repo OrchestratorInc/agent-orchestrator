@@ -2846,7 +2846,7 @@ describe("HarnessSettingsSection", () => {
 			params: { path: { agent: "cursor" } },
 			body: { method: "official-installer", operation: "install" },
 		}));
-		expect(row).toHaveTextContent("Installing…");
+		expect(row).toHaveTextContent("Installing");
 	});
 
 	it("shows the official Goose installer", async () => {
@@ -3068,7 +3068,7 @@ describe("HarnessSettingsSection", () => {
 		await user.dblClick(button);
 		expect(installCalls).toBe(1);
 		resolveInstall({ data: { target: "codex", status: "installing", method: "homebrew" } });
-		await waitFor(() => expect(row).toHaveTextContent("Installing…"));
+		await waitFor(() => expect(row).toHaveTextContent("Installing"));
 	});
 
 	it("keeps concurrent installs independent with only one spinner status per row", async () => {
@@ -3163,7 +3163,7 @@ describe("HarnessSettingsSection", () => {
 		await waitFor(() => expect(row).toHaveTextContent("Interrupted"));
 		await user.click(within(row).getByRole("button", { name: "Verify again" }));
 		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/verify", { params: { path: { agent: "codex" } } });
-		await waitFor(() => expect(row).toHaveTextContent("Verifying…"));
+		await waitFor(() => expect(row).toHaveTextContent("Verifying"));
 	});
 
 	it("does not show Done when readiness cannot be refreshed after a job succeeds", async () => {
