@@ -20,6 +20,7 @@ import { chromeForScreen, deviceChromeRoutes } from "../lib/device-chrome";
 import { useDeviceChrome } from "../hooks/useDeviceChrome";
 import { DevicePairDialog } from "./DevicePairDialog";
 import { AOMascot } from "./AOMascot";
+import { EmptyState } from "./EmptyState";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 import { useDocumentVisible } from "../lib/document-visibility";
@@ -635,12 +636,16 @@ function DevicePicker({
 	// The same page header as the guide one step away: Back, the platform, a hint.
 	return (
 		<DevicePage back={{ label: t("device.back"), onClick: onBack }} description={t("device.pickHint")} fill title={t(name)}>
-			<div className="flex flex-col gap-3">
+			<div className={cn("flex flex-col gap-3", devices.length === 0 && platform === "ios" && !phonesOnly && !status.error ? "flex-1" : null)}>
 				{error ? <p className="text-xs text-destructive">{error}</p> : null}
 				{/* Devices that could not be listed are not an empty machine: say why. */}
 				{status.error ? <p className="text-xs text-destructive [overflow-wrap:anywhere]">{shortHomePaths(status.error)}</p> : null}
 				{devices.length === 0 ? (
-					status.error ? null : <PanelMessage compact>{t(phonesOnly ? "device.noPhones" : platform === "ios" ? "device.noIosDevices" : "device.noAndroidDevices")}</PanelMessage>
+					status.error ? null : phonesOnly ? (
+						<PanelMessage compact>{t("device.noPhones")}</PanelMessage>
+					) : platform === "ios" ? (
+						<EmptyState className="flex-1 justify-center py-6" scene="iosSimulators" size="panel" title={t("device.noIosDevices")} description={t("device.noIosDevicesHint")} />
+					) : <PanelMessage compact>{t("device.noAndroidDevices")}</PanelMessage>
 				) : phones.length === 0 ? (
 					rows(devices)
 				) : (
