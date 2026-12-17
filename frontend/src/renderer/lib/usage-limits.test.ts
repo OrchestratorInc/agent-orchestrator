@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentAccount } from "../hooks/useAgentAccounts";
-import { formatCountdown, formatResetTime, groupAccounts, limitWindowPace, usedPercent } from "./usage-limits";
+import { formatCountdown, formatResetTime, groupAccounts, headroomPercent, limitWindowPace, providerPool, tightestWindow, windowBurnPerHour, usedPercent } from "./usage-limits";
 
 function account(overrides: Partial<AgentAccount>): AgentAccount {
 	return { id: "a", provider: "codex", kind: "subscription", default: false, device: false, signedIn: true, loggedIn: true, ...overrides };
@@ -107,5 +107,52 @@ describe("formatResetTime", () => {
 		expect(formatResetTime("2026-11-30T11:00:00Z", now, "en-US")).toBeNull();
 		expect(formatResetTime(undefined, now, "en-US")).toBeNull();
 		expect(formatResetTime("not a time", now, "en-US")).toBeNull();
+	});
+});
+
+describe("headroom", () => {
+	it("is the share left and picks the window closest to its limit", () => {
+		expect(headroomPercent(30)).toBe(70);
+		expect(headroomPercent(130)).toBe(0);
+		expect(tightestWindow([])).toBeNull();
+		const windows = [{ id: "a", label: "A", usedPercent: 10 }, { id: "b", label: "B", usedPercent: 90 }];
+		expect(tightestWindow(windows)?.id).toBe("b");
+	});
+});
+
+describe("providerPool", () => {
+	const now = new Date("2026-11-30T12:00:00Z");
+	const account = (id: string, windows: NonNullable<AgentAccount["limits"]>["windows"]): AgentAccount => ({
+		id, provider: "codex", device: false, kind: "subscription", default: false, signedIn: true, loggedIn: true,
+		limits: { fetchedAt: now.toISOString(), windows },
+	});
+
+	it("counts each account as 100 and sums the room left on its tightest window", () => {
+		const pool = providerPool([
+			account("a", [{ id: "5h", label: "5h", usedPercent: 30, durationMinutes: 300, resetsAt: "2026-11-30T15:00:00Z" }, { id: "w", label: "W", usedPercent: 20, durationMinutes: 10080, resetsAt: "2026-12-04T12:00:00Z" }]),
+			account("b", [{ id: "5h", label: "5h", usedPercent: 10, durationMinutes: 300, resetsAt: "2026-11-30T16:00:00Z" }]),
+			account("c", []),
+		], now);
+		expect(pool?.left).toBe(160);
+		expect(pool?.total).toBe(200);
+		expect(pool?.nextReset).toEqual({ at: new Date("2026-11-30T15:00:00Z"), refill: 30 });
+		expect(pool?.firstEmpty).toBeNull();
+		expect(pool?.poolEmpty).toBe("afterReset");
+	});
+
+	it("names an empty account first and says when the pool runs dry at this pace", () => {
+		const pool = providerPool([
+			account("a", [{ id: "5h", label: "5h", usedPercent: 40, durationMinutes: 300, resetsAt: "2026-11-30T15:00:00Z" }]),
+			account("b", [{ id: "5h", label: "5h", usedPercent: 100, durationMinutes: 300, resetsAt: "2026-11-30T13:00:00Z" }]),
+		], now);
+		expect(pool?.firstEmpty?.account.id).toBe("b");
+		expect(pool?.firstEmpty?.at).toBeNull();
+		expect(pool?.burnPerHour).toBeCloseTo(45);
+		expect(pool?.nextReset).toEqual({ at: new Date("2026-11-30T13:00:00Z"), refill: 100 });
+	});
+
+	it("is null when no account reports a window, and burn waits for enough of the window", () => {
+		expect(providerPool([account("a", [])], now)).toBeNull();
+		expect(windowBurnPerHour({ id: "5h", label: "5h", usedPercent: 10, durationMinutes: 300, resetsAt: "2026-11-30T16:58:00Z" }, now.toISOString())).toBeNull();
 	});
 });

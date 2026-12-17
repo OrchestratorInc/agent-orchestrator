@@ -35,7 +35,7 @@ describe("UsageLimits", () => {
 		expect(screen.getByText("Gemini · Session (5h)")).toBeInTheDocument();
 		expect(screen.getByText("Gemini · Weekly")).toBeInTheDocument();
 		expect(screen.getByText("Claude and GPT · Session (5h)")).toBeInTheDocument();
-		expect(screen.getByRole("progressbar", { name: "Gemini · Session (5h): 12% used" })).toHaveAttribute("aria-valuenow", "12");
+		expect(screen.getByRole("progressbar", { name: "Gemini · Session (5h): 88% left" })).toHaveAttribute("aria-valuenow", "88");
 	});
 
 	it("explains non-subscription API-key logins without marking them signed out", () => {
@@ -54,5 +54,39 @@ describe("UsageLimits", () => {
 		render(<TooltipProvider><UsageLimits accounts={accounts} now={now} /></TooltipProvider>);
 		expect(screen.getByText("Logged in without a subscription")).toBeInTheDocument();
 		expect(screen.queryByText("Signed out")).not.toBeInTheDocument();
+	});
+
+	it("pools a provider's accounts with the four answers and a line per account", () => {
+		const now = new Date("2026-11-30T12:00:00Z");
+		const claude = (id: string, email: string, windows: AgentAccount["limits"] extends infer L ? L extends { windows: infer W } ? W : never : never): AgentAccount => ({
+			id, provider: "claude", device: false, email, kind: "subscription", default: id === "a", signedIn: true, loggedIn: true,
+			limits: { fetchedAt: "2026-11-30T12:00:00Z", windows },
+		});
+		const accounts: AgentAccount[] = [
+			// Two hours into a five-hour window at 60%: 30%/h, so it runs out in 1h 20m.
+			claude("a", "a@example.com", [
+				{ id: "5h", label: "5-hour", usedPercent: 60, durationMinutes: 300, resetsAt: "2026-11-30T15:00:00Z" },
+				{ id: "weekly", label: "Weekly", usedPercent: 20, durationMinutes: 10080, resetsAt: "2026-12-04T12:00:00Z" },
+			]),
+			claude("b", "b@example.com", [
+				{ id: "5h", label: "5-hour", usedPercent: 100, durationMinutes: 300, resetsAt: "2026-11-30T13:00:00Z" },
+			]),
+		];
+		render(<TooltipProvider><UsageLimits accounts={accounts} now={now} /></TooltipProvider>);
+		const pool = document.querySelector("[data-usage-pool]");
+		expect(pool).toHaveTextContent("40%");
+		expect(pool).toHaveTextContent("of 200%");
+		expect(document.querySelector('[data-usage-pool-stat="firstEmpty"]')).toHaveTextContent("b@example.com · empty now");
+		expect(document.querySelector('[data-usage-pool-stat="nextReset"]')).toHaveTextContent("+100% in 1h 0m");
+		expect(document.querySelector('[data-usage-pool-stat="burn"]')).toHaveTextContent("55%/h");
+		expect(screen.getByRole("columnheader", { name: "Account" })).toBeInTheDocument();
+		expect(screen.getByRole("columnheader", { name: "Weekly" })).toBeInTheDocument();
+		expect(screen.getByRole("progressbar", { name: "5-hour: 40% left" })).toHaveAttribute("aria-valuenow", "40");
+		expect(screen.getByText("At this pace it runs out in 1h 20m")).toBeInTheDocument();
+	});
+
+	it("shows the empty state without accounts", () => {
+		render(<TooltipProvider><UsageLimits accounts={[]} now={new Date()} /></TooltipProvider>);
+		expect(screen.getByText("No accounts report limits yet")).toBeInTheDocument();
 	});
 });

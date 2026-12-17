@@ -74,3 +74,95 @@ export function limitWindowPace(window: Pick<AgentAccountLimitWindow, "resetsAt"
 	const reset = Date.parse(window.resetsAt);
 	return paceToReset(reset - window.durationMinutes * 60_000, reset, Date.parse(fetchedAt), window.usedPercent);
 }
+
+/** Share of a limit window still available, clamped to 0-100. */
+export function headroomPercent(value: number): number {
+	return 100 - usedPercent(value);
+}
+
+/** The window with the least room left: what stops an account first. Null when it reports none. */
+export function tightestWindow(windows: readonly AgentAccountLimitWindow[]): AgentAccountLimitWindow | null {
+	let tightest: AgentAccountLimitWindow | null = null;
+	for (const window of windows) {
+		if (!tightest || window.usedPercent > tightest.usedPercent) tightest = window;
+	}
+	return tightest;
+}
+
+/**
+ * Average burn of a window since it opened, in percentage points per hour.
+ * Null until enough of the window has passed to say (the same floor as the pace).
+ */
+export function windowBurnPerHour(window: AgentAccountLimitWindow, fetchedAt: string): number | null {
+	if (!window.resetsAt || !window.durationMinutes) return null;
+	const reset = Date.parse(window.resetsAt);
+	const start = reset - window.durationMinutes * 60_000;
+	const elapsed = Date.parse(fetchedAt) - start;
+	if (!(elapsed >= Math.min(HOUR_MS, (reset - start) / 10)) || !(reset > Date.parse(fetchedAt))) return null;
+	return (usedPercent(window.usedPercent) / elapsed) * HOUR_MS;
+}
+
+/** When a provider's pool runs dry: a time, after its next reset, or never at this pace. */
+export type PoolEmpty = { at: Date } | "afterReset" | "notAtPace" | null;
+
+export type ProviderPool = {
+	/** Room left across the accounts, each counting its tightest window as up to 100. */
+	left: number;
+	/** 100 for every account that reports limits. */
+	total: number;
+	/** The soonest reset among those tightest windows, and the room it gives back. */
+	nextReset: { at: Date; refill: number } | null;
+	/** The account that runs out first: already empty (at null), or at the pace it is on. */
+	firstEmpty: { account: AgentAccount; at: Date | null } | null;
+	/** Summed burn of the tightest windows; null when no account can say yet. */
+	burnPerHour: number | null;
+	poolEmpty: PoolEmpty;
+};
+
+/**
+ * Pools a provider's accounts the way a person reads them: each account is worth
+ * 100%, so an empty account is never averaged away. Each account counts the window
+ * that stops it first. Null when no account reports a window.
+ */
+export function providerPool(accounts: readonly AgentAccount[], now: Date): ProviderPool | null {
+	const reporting = accounts.flatMap((account) => {
+		const window = tightestWindow(account.limits?.windows ?? []);
+		return window ? [{ account, window, fetchedAt: account.limits?.fetchedAt }] : [];
+	});
+	if (reporting.length === 0) return null;
+	const left = reporting.reduce((sum, entry) => sum + headroomPercent(entry.window.usedPercent), 0);
+
+	const resets = reporting
+		.map((entry) => ({ entry, at: entry.window.resetsAt ? Date.parse(entry.window.resetsAt) : NaN }))
+		.filter(({ at }) => Number.isFinite(at) && at > now.getTime())
+		.sort((a, b) => a.at - b.at);
+	const soonest = resets[0];
+	// Windows that reset within the same minute give their room back together.
+	const nextReset = soonest
+		? { at: new Date(soonest.at), refill: resets.filter(({ at }) => at - soonest.at < 60_000).reduce((sum, { entry }) => sum + usedPercent(entry.window.usedPercent), 0) }
+		: null;
+
+	const empty = reporting.find((entry) => headroomPercent(entry.window.usedPercent) <= 0);
+	let firstEmpty: ProviderPool["firstEmpty"] = empty ? { account: empty.account, at: null } : null;
+	if (!firstEmpty) {
+		for (const { account } of reporting) {
+			const fetchedAt = account.limits?.fetchedAt;
+			for (const window of fetchedAt ? account.limits?.windows ?? [] : []) {
+				const runsOutAt = limitWindowPace(window, fetchedAt!)?.runsOutAt;
+				if (runsOutAt && (!firstEmpty?.at || runsOutAt < firstEmpty.at)) firstEmpty = { account, at: runsOutAt };
+			}
+		}
+	}
+
+	const burns = reporting.map((entry) => (entry.fetchedAt ? windowBurnPerHour(entry.window, entry.fetchedAt) : null)).filter((value): value is number => value !== null);
+	const burnPerHour = burns.length > 0 ? burns.reduce((sum, value) => sum + value, 0) : null;
+	let poolEmpty: PoolEmpty = null;
+	if (burnPerHour !== null) {
+		if (burnPerHour <= 0 || left <= 0) poolEmpty = left <= 0 ? { at: now } : "notAtPace";
+		else {
+			const at = new Date(now.getTime() + (left / burnPerHour) * HOUR_MS);
+			poolEmpty = nextReset && at >= nextReset.at ? "afterReset" : { at };
+		}
+	}
+	return { left, total: reporting.length * 100, nextReset, firstEmpty, burnPerHour, poolEmpty };
+}

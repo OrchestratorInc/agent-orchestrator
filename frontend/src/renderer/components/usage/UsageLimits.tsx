@@ -1,15 +1,17 @@
 import { TriangleAlert } from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { agentAccountLabel, agentAccountProviderHarness, agentAccountProviderNames, describeAccountProblem, type AgentAccount, type AgentAccountLimitWindow } from "../../hooks/useAgentAccounts";
 import { agentTone } from "../../lib/agent-tone";
-import { formatCountdown, groupAccounts, limitWindowPace, usedPercent, type LimitPace } from "../../lib/usage-limits";
+import { formatCountdown, groupAccounts, headroomPercent, limitWindowPace, providerPool, type LimitPace, type ProviderPool } from "../../lib/usage-limits";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { AgentAvatar } from "../AgentAvatar";
 import { formatPlanName } from "../settings/AgentAccountsSection";
 import { Button } from "../ui/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Pressable } from "../ui/pressable";
 
@@ -17,82 +19,61 @@ export function usedTone(used: number): string | null {
 	return used >= 100 ? "bg-error" : used >= 75 ? "bg-warning" : null;
 }
 
-export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount[]; now: Date }) {
-	const { t, i18n } = useTranslation();
-	const providers = useMemo(() => groupAccounts(accounts), [accounts]);
-	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
-
-	if (providers.length === 0) {
-		return (
-			<div className="flex flex-col items-center gap-2 py-16 text-center">
-				<p className="text-control font-medium text-foreground">{t("usage.limits.empty")}</p>
-				<p className="max-w-sm text-xs text-muted-foreground">{t("usage.limits.emptyBody")}</p>
-				<Button variant="ghost" size="sm" onClick={() => openGlobalSettings("harness")}>{t("usage.limits.openSettings")}</Button>
-			</div>
-		);
-	}
-
-	return (
-		<div className="flex flex-col gap-10">
-			{providers.map((entry) => (
-				<section key={entry.provider} aria-labelledby={`usage-limits-${entry.provider}`} className="flex flex-col gap-4">
-					<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-						<h2 id={`usage-limits-${entry.provider}`} className="inline-flex items-center gap-2 text-control font-medium text-foreground">
-							<AgentAvatar provider={agentAccountProviderHarness[entry.provider]} decorative className="size-4" />
-							{agentAccountProviderNames[entry.provider]}
-						</h2>
-						<span className="text-xs text-muted-foreground">{t("usage.limits.accounts", { count: entry.accounts.length })}</span>
-						{entry.checkedAt ? (
-							<span className="ms-auto text-xs text-muted-foreground">{t("usage.limits.checked", { value: formatRelativeTime(entry.checkedAt, now, i18n.language) })}</span>
-						) : null}
-					</div>
-					<div className="grid grid-cols-[minmax(7rem,auto)_5.5rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3">
-						{entry.accounts.map((account, index) => (
-							<AccountLimitRows key={account.id} account={account} peers={entry.accounts} harness={agentAccountProviderHarness[entry.provider]} first={index === 0} now={now} />
-						))}
-					</div>
-				</section>
-			))}
-		</div>
-	);
+/** Text tone for the room left: red once empty, amber at a quarter or less. */
+function leftTone(left: number): string {
+	return left <= 0 ? "text-error" : left <= 25 ? "text-warning" : "text-foreground";
 }
 
-function AccountLimitRows({ account, peers, harness, first, now }: { account: AgentAccount; peers: readonly AgentAccount[]; harness: string; first: boolean; now: Date }) {
-	const { t, i18n } = useTranslation();
-	const windows = account.limits?.windows ?? [];
-	const plan = formatPlanName(account.plan);
-	const resetCredits = account.limits?.resetCredits ?? 0;
-	const meta = [
-		account.device ? t("usage.limits.thisComputer") : null,
-		plan ? t("settings.codexAccounts.planLabel", { name: plan }) : null,
-		account.default ? t("settings.agentAccounts.default") : null,
-		resetCredits > 0 ? t("usage.limits.resetCredits", { value: resetCredits }) : null,
-	].filter(Boolean).join(" · ");
-	const problem = describeAccountProblem(account, t);
-	const issue = problem?.text ?? (account.signedIn ? null : account.loggedIn ? t("settings.agentAccounts.noSubscription") : t("usage.limits.signedOut"));
-	// A check that failed on its own clears by itself, and an API-key login has no limits to fix.
-	const needsUser = problem ? problem.actionable : Boolean(issue) && !account.loggedIn;
-	const fetchedAt = account.limits?.fetchedAt;
-	const staleFrom = issue && windows.length > 0 && fetchedAt ? t("usage.limits.staleFrom", { value: formatRelativeTime(fetchedAt, now, i18n.language) }) : null;
-	return (
-		<>
-			<div className={cn("col-span-full flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5", !first && "mt-4")} data-usage-account={account.id}>
-				<span className="truncate text-control font-medium text-foreground">{agentAccountLabel(account, peers, t)}</span>
-				{meta ? <span className="text-xs text-muted-foreground">{meta}</span> : null}
-				{issue ? (
-					<span className="inline-flex items-center gap-1 text-xs text-muted-foreground" data-account-problem={problem ? account.problemKind ?? "unavailable" : undefined}>
-						{needsUser ? <TriangleAlert aria-hidden="true" className="size-icon-sm self-center text-warning" /> : null}
-						{staleFrom ? `${issue} · ${staleFrom}` : issue}
-						{problem?.detail ? <Tooltip><TooltipTrigger asChild><Pressable type="button" className="text-center underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:text-foreground">{t("settings.agentAccounts.problemDetails")}</Pressable></TooltipTrigger><TooltipContent className="max-w-sm break-words font-mono">{problem.detail}</TooltipContent></Tooltip> : null}
-					</span>
-				) : null}
-			</div>
-			{windows.map((window) => <LimitWindowRow key={window.id} window={window} fetchedAt={account.limits?.fetchedAt} harness={harness} now={now} />)}
-			{windows.length === 0 && !issue ? <p className="col-span-full text-xs text-muted-foreground">{t("usage.limits.noWindows")}</p> : null}
-		</>
-	);
+function formatPercent(value: number, locale: string, digits = 0): string {
+	return new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: digits }).format(value / 100);
 }
 
+type PoolStat = { key: string; label: string; value: string; tone?: string };
+
+/**
+ * The answers beside a provider's pool, in display order. Add, drop or reorder
+ * one here; the summary lays out whatever this returns.
+ */
+function poolStats(pool: ProviderPool, peers: readonly AgentAccount[], now: Date, t: TFunction, locale: string): PoolStat[] {
+	const countdown = (at: Date) => formatCountdown(at.toISOString(), now);
+	const notReported = t("usage.limits.notReported");
+	const { poolEmpty, firstEmpty, nextReset, burnPerHour } = pool;
+	const emptyIn = poolEmpty && typeof poolEmpty === "object" ? countdown(poolEmpty.at) : null;
+	const firstIn = firstEmpty?.at ? countdown(firstEmpty.at) : null;
+	const resetIn = nextReset ? countdown(nextReset.at) : null;
+	return [
+		{
+			key: "poolEmpty",
+			label: t("usage.limits.poolEmpty"),
+			...(poolEmpty === null ? { value: notReported }
+				: poolEmpty === "afterReset" ? { value: t("usage.limits.notBeforeReset") }
+				: poolEmpty === "notAtPace" ? { value: t("usage.limits.notAtPace") }
+				: emptyIn ? { value: t("usage.limits.inTime", { value: emptyIn }), tone: "text-warning" }
+				: { value: t("usage.limits.emptyNow"), tone: "text-error" }),
+		},
+		{
+			key: "firstEmpty",
+			label: t("usage.limits.firstEmpty"),
+			...(!firstEmpty ? { value: t("usage.limits.noneBeforeReset") }
+				: firstIn ? { value: t("usage.limits.accountEmptyIn", { account: agentAccountLabel(firstEmpty.account, peers, t), value: firstIn }), tone: "text-warning" }
+				: { value: t("usage.limits.accountEmptyNow", { account: agentAccountLabel(firstEmpty.account, peers, t) }), tone: "text-error" }),
+		},
+		{
+			key: "nextReset",
+			label: t("usage.limits.nextReset"),
+			value: !nextReset || !resetIn ? notReported
+				: nextReset.refill > 0 ? t("usage.limits.refill", { value: formatPercent(nextReset.refill, locale), time: resetIn })
+				: t("usage.limits.resetsIn", { value: resetIn }),
+		},
+		{
+			key: "burn",
+			label: t("usage.limits.burn"),
+			value: burnPerHour === null ? notReported : t("usage.limits.burnValue", { value: formatPercent(burnPerHour, locale, 1) }),
+		},
+	];
+}
+
+/** The bar Cloud Limits draws per window: share used, with the pace marker. */
 export function LimitWindowBar({ label, percent, used, usedAtReset, harness }: {
 	label: string;
 	percent: string;
@@ -133,25 +114,166 @@ export function LimitWindowPace({ pace, usedAtReset, now }: { pace: LimitPace; u
 	);
 }
 
-function LimitWindowRow({ window, fetchedAt, harness, now }: { window: AgentAccountLimitWindow; fetchedAt?: string; harness: string; now: Date }) {
+export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount[]; now: Date }) {
 	const { t, i18n } = useTranslation();
-	const used = Math.round(usedPercent(window.usedPercent));
-	const pace = fetchedAt ? limitWindowPace(window, fetchedAt) : null;
-	const usedAtReset = pace ? Math.min(100, pace.atReset) : null;
-	const countdown = formatCountdown(window.resetsAt, now);
-	const percent = new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 0 }).format(used / 100);
+	const providers = useMemo(() => groupAccounts(accounts), [accounts]);
+	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
+
+	if (providers.length === 0) {
+		return (
+			<div className="flex flex-col items-center gap-2 py-16 text-center">
+				<p className="text-control font-medium text-foreground">{t("usage.limits.empty")}</p>
+				<p className="max-w-sm text-xs text-muted-foreground">{t("usage.limits.emptyBody")}</p>
+				<Button variant="ghost" size="sm" onClick={() => openGlobalSettings("harness")}>{t("usage.limits.openSettings")}</Button>
+			</div>
+		);
+	}
+
 	return (
-		<>
-			<span className="truncate text-control text-foreground">{window.label}</span>
-			<span className="text-end">
-				<span className="text-heading-sm tabular-nums text-foreground">{percent}</span>
-				<span className="ms-1 text-xs text-muted-foreground">{t("usage.limits.used")}</span>
-			</span>
-			<LimitWindowBar label={window.label} percent={percent} used={used} usedAtReset={usedAtReset} harness={harness} />
-			<span className="whitespace-nowrap text-end text-xs tabular-nums text-muted-foreground">
-				{countdown ? t("usage.limits.resetsIn", { value: countdown }) : ""}
-			</span>
-			{pace ? <LimitWindowPace pace={pace} usedAtReset={usedAtReset} now={now} /> : null}
-		</>
+		<div className="flex flex-col gap-8">
+			{providers.map((entry) => {
+				const harness = agentAccountProviderHarness[entry.provider];
+				const pool = providerPool(entry.accounts, now);
+				// One column per window name, in the order the accounts report them.
+				const columns = [...new Set(entry.accounts.flatMap((account) => (account.limits?.windows ?? []).map((window) => window.label)))];
+				return (
+					<section key={entry.provider} aria-labelledby={`usage-limits-${entry.provider}`} className="flex flex-col gap-2">
+						<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+							<h2 id={`usage-limits-${entry.provider}`} className="inline-flex items-center gap-2 text-control font-medium text-foreground">
+								<AgentAvatar provider={harness} decorative className="size-4" />
+								{agentAccountProviderNames[entry.provider]}
+							</h2>
+							<span className="text-xs text-muted-foreground">{t("usage.limits.accounts", { count: entry.accounts.length })}</span>
+							{entry.checkedAt ? (
+								<span className="ms-auto text-xs text-muted-foreground">{t("usage.limits.checked", { value: formatRelativeTime(entry.checkedAt, now, i18n.language) })}</span>
+							) : null}
+						</div>
+						<div className="flex flex-col rounded-lg bg-card">
+							{pool ? <PoolSummary pool={pool} peers={entry.accounts} harness={harness} now={now} /> : null}
+							<div className={cn("px-2", pool && "border-t border-border")}>
+								<Table className="table-fixed">
+									<TableHeader>
+										<TableRow className="border-border hover:bg-transparent">
+											<TableHead className="w-[32%] text-xs font-normal text-muted-foreground">{t("usage.limits.column.account")}</TableHead>
+											{columns.map((label) => <TableHead key={label} className="truncate text-xs font-normal text-muted-foreground" title={label}>{label}</TableHead>)}
+										</TableRow>
+									</TableHeader>
+									<TableBody>
+										{entry.accounts.map((account) => (
+											<AccountRow key={account.id} account={account} peers={entry.accounts} columns={columns} harness={harness} now={now} />
+										))}
+									</TableBody>
+								</Table>
+							</div>
+						</div>
+					</section>
+				);
+			})}
+		</div>
+	);
+}
+
+/** A provider's headline: the pool's room left, and the answers beside it. */
+function PoolSummary({ pool, peers, harness, now }: { pool: ProviderPool; peers: readonly AgentAccount[]; harness: string; now: Date }) {
+	const { t, i18n } = useTranslation();
+	const share = (pool.left / pool.total) * 100;
+	const fill = usedTone(100 - share);
+	return (
+		<div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3 px-4 py-3.5" data-usage-pool>
+			<div className="flex flex-col gap-2">
+				<p className="flex items-baseline gap-1.5">
+					<span className={cn("text-heading font-semibold tabular-nums", leftTone(share))}>{formatPercent(pool.left, i18n.language)}</span>
+					<span className="text-xs text-muted-foreground">{t("usage.limits.poolOf", { value: formatPercent(pool.total, i18n.language) })}</span>
+				</p>
+				<div aria-hidden="true" className="h-1.5 w-56 overflow-hidden rounded-full bg-muted">
+					<div className={cn("h-full rounded-full", fill)} style={{ width: `${share}%`, backgroundColor: fill ? undefined : agentTone(harness) }} />
+				</div>
+			</div>
+			<dl className="grid grid-cols-2 gap-x-8 gap-y-2 sm:grid-cols-4">
+				{poolStats(pool, peers, now, t, i18n.language).map((stat) => (
+					<div key={stat.key} className="flex min-w-0 flex-col gap-0.5" data-usage-pool-stat={stat.key}>
+						<dt className="text-xs text-muted-foreground">{stat.label}</dt>
+						<dd className={cn("max-w-64 break-words text-control tabular-nums", stat.tone ?? "text-foreground")}>{stat.value}</dd>
+					</div>
+				))}
+			</dl>
+		</div>
+	);
+}
+
+function AccountRow({ account, peers, columns, harness, now }: { account: AgentAccount; peers: readonly AgentAccount[]; columns: readonly string[]; harness: string; now: Date }) {
+	const { t, i18n } = useTranslation();
+	const windows = account.limits?.windows ?? [];
+	const plan = formatPlanName(account.plan);
+	const resetCredits = account.limits?.resetCredits ?? 0;
+	const meta = [
+		account.device ? t("usage.limits.thisComputer") : null,
+		plan ? t("settings.codexAccounts.planLabel", { name: plan }) : null,
+		account.default ? t("settings.agentAccounts.default") : null,
+		resetCredits > 0 ? t("usage.limits.resetCredits", { value: resetCredits }) : null,
+	].filter(Boolean).join(" · ");
+	const problem = describeAccountProblem(account, t);
+	const issue = problem?.text ?? (account.signedIn ? null : account.loggedIn ? t("settings.agentAccounts.noSubscription") : t("usage.limits.signedOut"));
+	// A check that failed on its own clears by itself, and an API-key login has no limits to fix.
+	const needsUser = problem ? problem.actionable : Boolean(issue) && !account.loggedIn;
+	const fetchedAt = account.limits?.fetchedAt;
+	const staleFrom = issue && windows.length > 0 && fetchedAt ? t("usage.limits.staleFrom", { value: formatRelativeTime(fetchedAt, now, i18n.language) }) : null;
+	return (
+		<TableRow className="border-border hover:bg-transparent" data-usage-account={account.id}>
+			<TableCell className="py-2.5 align-top">
+				<div className="flex min-w-0 flex-col gap-0.5">
+					<span className="truncate text-control font-medium text-foreground">{agentAccountLabel(account, peers, t)}</span>
+					{meta ? <span className="truncate text-xs text-muted-foreground">{meta}</span> : null}
+					{issue ? (
+						<span className="inline-flex flex-wrap items-center gap-1 text-xs text-muted-foreground" data-account-problem={problem ? account.problemKind ?? "unavailable" : undefined}>
+							{needsUser ? <TriangleAlert aria-hidden="true" className="size-icon-sm self-center text-warning" /> : null}
+							{staleFrom ? `${issue} · ${staleFrom}` : issue}
+							{problem?.detail ? <Tooltip><TooltipTrigger asChild><Pressable type="button" className="text-center underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:text-foreground">{t("settings.agentAccounts.problemDetails")}</Pressable></TooltipTrigger><TooltipContent className="max-w-sm break-words font-mono">{problem.detail}</TooltipContent></Tooltip> : null}
+						</span>
+					) : null}
+				</div>
+			</TableCell>
+			{windows.length === 0 ? (
+				<TableCell colSpan={Math.max(1, columns.length)} className="py-2.5 align-top text-xs text-muted-foreground">{issue ? null : t("usage.limits.noWindows")}</TableCell>
+			) : columns.map((label) => {
+				const window = windows.find((candidate) => candidate.label === label);
+				return <TableCell key={label} className="py-2.5 align-top whitespace-normal">{window ? <WindowCell window={window} fetchedAt={fetchedAt} harness={harness} now={now} /> : null}</TableCell>;
+			})}
+		</TableRow>
+	);
+}
+
+function WindowCell({ window, fetchedAt, harness, now }: { window: AgentAccountLimitWindow; fetchedAt?: string; harness: string; now: Date }) {
+	const { t, i18n } = useTranslation();
+	const left = Math.round(headroomPercent(window.usedPercent));
+	const fill = usedTone(100 - left);
+	const pace = fetchedAt ? limitWindowPace(window, fetchedAt) : null;
+	const countdown = formatCountdown(window.resetsAt, now);
+	const runsOutIn = pace?.runsOutAt ? formatCountdown(pace.runsOutAt.toISOString(), now) : null;
+	const percent = formatPercent(left, i18n.language);
+	return (
+		<div className="flex min-w-0 flex-col gap-1">
+			<div className="flex items-center gap-2">
+				<div
+					role="progressbar"
+					aria-label={t("usage.limits.barLabelLeft", { window: window.label, value: percent })}
+					aria-valuemin={0}
+					aria-valuemax={100}
+					aria-valuenow={left}
+					className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted"
+				>
+					<div className={cn("h-full rounded-full", fill)} style={{ width: `${left}%`, backgroundColor: fill ? undefined : agentTone(harness) }} />
+				</div>
+				<span className={cn("w-10 shrink-0 text-end text-xs tabular-nums", left <= 25 ? leftTone(left) : "text-muted-foreground")}>{percent}</span>
+			</div>
+			{pace?.runsOutAt ? (
+				<span className="flex items-start gap-1 text-xs tabular-nums text-warning">
+					<TriangleAlert aria-hidden="true" className="mt-0.5 size-icon-sm shrink-0" />
+					{runsOutIn ? t("usage.limits.paceRunsOut", { value: runsOutIn }) : t("usage.limits.paceRanOut")}
+				</span>
+			) : countdown ? (
+				<span className="truncate text-xs tabular-nums text-passive">{t("usage.limits.resetsIn", { value: countdown })}</span>
+			) : null}
+		</div>
 	);
 }
