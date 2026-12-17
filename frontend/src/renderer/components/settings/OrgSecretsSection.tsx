@@ -1,0 +1,157 @@
+import { Plus, Trash2 } from "@/components/app-icons";
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import { useCloudCp } from "../../hooks/useCloudCp";
+import { useCloudOrg } from "../../hooks/useCloudOrg";
+import { formatRelativeTime } from "../../lib/usage-format";
+import { ConfirmDialog } from "../ConfirmDialog";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Label } from "../ui/label";
+import { SettingsRow } from "./SettingsRow";
+import { SettingsSection } from "./SettingsSection";
+
+const orgSecretsQueryKey = ["cloud-org-secrets"] as const;
+
+/** A name a project's Environment would take: a shell name, not an AO_ one. */
+export function validSecretName(name: string): boolean {
+	return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !name.toUpperCase().startsWith("AO_");
+}
+
+/**
+ * The organization's secrets, every new cloud session's environment. Values
+ * are write-only: the control plane returns names alone, so a secret is
+ * replaced, never shown. Only owners and admins (editable) change them.
+ */
+export function OrgSecretsSection({ titleHidden }: { titleHidden?: boolean }) {
+	const { t, i18n } = useTranslation();
+	const { client, ready, baseUrl, userId } = useCloudCp();
+	const orgId = useCloudOrg().org?.id ?? "";
+	const queryClient = useQueryClient();
+	const queryKey = [...orgSecretsQueryKey, baseUrl, userId, orgId];
+	const secrets = useQuery({
+		queryKey,
+		enabled: ready && orgId !== "",
+		queryFn: ({ signal }) => client.listOrgSecrets(orgId, { signal }),
+	});
+	// "" names a new secret; any other name replaces that one.
+	const [editing, setEditing] = useState<string | null>(null);
+	const [name, setName] = useState("");
+	const [value, setValue] = useState("");
+	const [removing, setRemoving] = useState<string | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState("");
+	const editable = secrets.data?.editable === true;
+	const refresh = () => queryClient.invalidateQueries({ queryKey: orgSecretsQueryKey });
+	const open = (secret: string) => { setEditing(secret); setName(secret); setValue(""); setError(""); };
+	const close = () => { if (!busy) { setEditing(null); setRemoving(null); setValue(""); setError(""); } };
+	const run = async (action: () => Promise<unknown>) => {
+		setBusy(true);
+		setError("");
+		try {
+			await action();
+			await refresh();
+			setBusy(false);
+			setEditing(null);
+			setRemoving(null);
+			setValue("");
+		} catch (caught) {
+			setBusy(false);
+			setError(caught instanceof Error ? caught.message : t("settings.orgSecrets.saveFailed"));
+		}
+	};
+	const trimmed = name.trim();
+	const nameError = trimmed !== "" && !validSecretName(trimmed) ? t("settings.orgSecrets.invalidName") : "";
+	const now = new Date();
+
+	return (
+		<>
+			<SettingsSection
+				title={t("settings.orgSecrets.title")}
+				sectionId="orgSecrets"
+				titleHidden={titleHidden}
+				description={`${t("settings.orgSecrets.description")} ${editable ? t("settings.orgSecrets.writeOnly") : t("settings.orgSecrets.readOnly")}`}
+				grouped
+				action={editable ? (
+					<Button onClick={() => open("")} size="sm" type="button" variant="quiet">
+						<Plus aria-hidden="true" className="size-icon-md" />
+						{t("settings.orgSecrets.add")}
+					</Button>
+				) : undefined}
+			>
+				{secrets.isError ? (
+					<div className="settings-row-bar text-xs text-error" role="alert">
+						{secrets.error instanceof Error ? secrets.error.message : t("settings.orgSecrets.loadFailed")}
+					</div>
+				) : secrets.isPending ? (
+					<div className="settings-row-bar text-sm text-settings-muted">{t("common.loading")}</div>
+				) : secrets.data.secrets.length === 0 ? (
+					<div className="settings-row-bar text-sm text-settings-muted">{t("settings.orgSecrets.empty")}</div>
+				) : (
+					secrets.data.secrets.map((secret) => (
+						<SettingsRow
+							key={secret.name}
+							data-testid="org-secret"
+							label={<span className="font-mono">{secret.name}</span>}
+							description={secret.updatedAt ? t("settings.orgSecrets.updated", { when: formatRelativeTime(secret.updatedAt, now, i18n.language) }) : undefined}
+						>
+							{editable ? (
+								<>
+									<Button aria-label={t("settings.orgSecrets.replaceLabel", { name: secret.name })} onClick={() => open(secret.name)} size="sm" type="button" variant="quiet">
+										{t("settings.orgSecrets.replace")}
+									</Button>
+									<Button
+										aria-label={t("settings.orgSecrets.removeLabel", { name: secret.name })}
+										className="size-control-sm"
+										onClick={() => { setRemoving(secret.name); setError(""); }}
+										size="none"
+										type="button"
+										variant="quiet"
+									>
+										<Trash2 aria-hidden="true" className="size-icon-md" />
+									</Button>
+								</>
+							) : null}
+						</SettingsRow>
+					))
+				)}
+			</SettingsSection>
+			<ConfirmDialog
+				open={editing !== null}
+				onOpenChange={(next) => { if (!next) close(); }}
+				title={editing ? t("settings.orgSecrets.replaceTitle", { name: editing }) : t("settings.orgSecrets.addTitle")}
+				description={t("settings.orgSecrets.dialogDescription")}
+				confirmLabel={t("settings.orgSecrets.save")}
+				busy={busy}
+				error={error || nameError || null}
+				confirmDisabled={!validSecretName(trimmed) || value === ""}
+				onConfirm={() => void run(() => client.setOrgSecret(orgId, trimmed, value))}
+			>
+				<div className="flex flex-col gap-3">
+					{editing === "" ? (
+						<div className="flex flex-col gap-1.5">
+							<Label htmlFor="org-secret-name">{t("settings.orgSecrets.name")}</Label>
+							<Input id="org-secret-name" autoComplete="off" spellCheck={false} value={name} onChange={(event) => setName(event.target.value)} />
+						</div>
+					) : null}
+					<div className="flex flex-col gap-1.5">
+						<Label htmlFor="org-secret-value">{t("settings.orgSecrets.value")}</Label>
+						<Input id="org-secret-value" autoComplete="off" type="password" value={value} onChange={(event) => setValue(event.target.value)} />
+					</div>
+				</div>
+			</ConfirmDialog>
+			<ConfirmDialog
+				open={removing !== null}
+				onOpenChange={(next) => { if (!next) close(); }}
+				title={removing ? t("settings.orgSecrets.removeTitle", { name: removing }) : ""}
+				description={t("settings.orgSecrets.removeDescription")}
+				confirmLabel={t("settings.orgSecrets.remove")}
+				destructive
+				busy={busy}
+				error={error || null}
+				onConfirm={() => { if (removing) void run(() => client.deleteOrgSecret(orgId, removing)); }}
+			/>
+		</>
+	);
+}

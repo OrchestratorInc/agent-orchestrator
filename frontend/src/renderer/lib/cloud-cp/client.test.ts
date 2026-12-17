@@ -65,6 +65,20 @@ describe("Cloud control-plane interface transitions", () => {
 		expect(new Headers(calls[3][1].headers).get("Idempotency-Key")).toBe("run-1");
 		expect(calls[4]).toEqual([expect.stringContaining("/orgs/org/automations/a1/subscription"), expect.objectContaining({ method: "DELETE" })]);
 	});
+	it("routes org secrets to their organization routes, a value only ever sent", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async (_url: string, init: RequestInit) => init.method === "DELETE"
+			? new Response(null, { status: 204 })
+			: new Response(JSON.stringify({ secrets: [{ name: "API_TOKEN" }], editable: true, name: "API_TOKEN" }), { status: 200, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.listOrgSecrets("org");
+		await client.setOrgSecret("org", "API_TOKEN", "s3cret");
+		await client.deleteOrgSecret("org", "API_TOKEN");
+		const calls = fetchImpl.mock.calls as Array<[string, RequestInit]>;
+		expect(calls[0]).toEqual(["https://cloud.example.test/api/cloud/v1/orgs/org/secrets", expect.objectContaining({ method: "GET" })]);
+		expect(calls[1]).toEqual(["https://cloud.example.test/api/cloud/v1/orgs/org/secrets/API_TOKEN", expect.objectContaining({ method: "PUT" })]);
+		expect(JSON.parse(calls[1][1].body as string)).toEqual({ value: "s3cret" });
+		expect(calls[2]).toEqual(["https://cloud.example.test/api/cloud/v1/orgs/org/secrets/API_TOKEN", expect.objectContaining({ method: "DELETE" })]);
+	});
 	it("gives a run now an Idempotency-Key when the caller names none", async () => {
 		const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({ run: {} }), { status: 202, headers: { "Content-Type": "application/json" } }));
 		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });

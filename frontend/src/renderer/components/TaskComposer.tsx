@@ -74,7 +74,8 @@ import { sessionNameFromBrief } from "../lib/report-problem";
 import { useUiStore } from "../stores/ui-store";
 import { CloudAgentLoginNotice, ModelCatalogNotice } from "./ModelCatalogNotice";
 import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID, toAgentProvider } from "../types/workspace";
-import { CODER_PROVIDER, NAME_FROM_PROMPT_FEATURE, cloudBillingQueryKey, projectSandboxProvider } from "../lib/cloud-offering";
+import { CODER_PROVIDER, NAME_FROM_PROMPT_FEATURE, STANDALONE_ENVIRONMENT_FEATURE, cloudBillingQueryKey, projectSandboxProvider } from "../lib/cloud-offering";
+import { parsePastedEnv } from "./ProjectEnvironmentSettings";
 import { FREE_CLOUD_USED_CODE, freeCloudTrialOffer } from "../lib/cloud-free";
 import { reportFreeCloudCardShown } from "../lib/cloud-telemetry";
 import { openCloudUpgrade } from "../lib/cloud-upgrade";
@@ -113,6 +114,8 @@ type CreateTaskInput = {
 	/** A local Chat task's starting Fast mode and auto-compaction. */
 	fastMode?: boolean;
 	autoCompactWindow?: TurnSettings["autoCompactWindow"];
+	/** A Cloud standalone agent's environment, sealed on its hidden project before it starts. */
+	environment?: Record<string, string>;
 };
 
 const CHAT_PREFLIGHT_CODES = new Set([
@@ -338,6 +341,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// Coder projects keep their own New Task dialog and start-up untouched.
 	const isCoderCloudProject = isCloudProject && !isCloudStandalone && projectSandboxProvider(cloudProject?.config, cloudOffering) === CODER_PROVIDER;
 	const isStandalone = projectId === STANDALONE_WORKSPACE_ID;
+	// A Cloud standalone agent can start with environment variables when the
+	// control plane takes them: its hidden project has no reachable Environment.
+	const offersEnvironment = isCloudStandalone && cloudOffering.features.includes(STANDALONE_ENVIRONMENT_FEATURE);
+	const [environmentText, setEnvironmentText] = useState("");
+	const parsedEnvironment = useMemo(() => parsePastedEnv(environmentText), [environmentText]);
 	// The org's own compute (its default cloud sandbox) is fixed in Settings >
 	// Compute, by owners and admins; a role the renderer does not know may try.
 	const computeAdmin = cloudOffering.org?.role === undefined || cloudOffering.canManageBilling;
@@ -405,6 +413,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 					// one the worker derives it from the session's mode.
 					...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
 				};
+				// Only a standalone agent's create takes an environment.
+				const standaloneBody = input.environment ? { ...body, environment: input.environment } : body;
 				const createOptions = input.clientRequestId ? { idempotencyKey: input.clientRequestId } : undefined;
 				// The name above is cut from the brief; a control plane that offers it
 				// titles the session from the brief instead, as a local task is named.
@@ -419,10 +429,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 					// the list now so the Scratchpad shows the agent at once.
 					reportCloudSessionCreateRequested({ kind: "worker", projectId: "" });
 					const created = files.length > 0
-						? await createCloudChatAgentWithFiles(cloudClient, orgId, { ...body, interfaceMode: "chat" }, files,
+						? await createCloudChatAgentWithFiles(cloudClient, orgId, { ...standaloneBody, interfaceMode: "chat" }, files,
 							(sessionId, file, signal) => uploadCloudAttachment(cloudBaseUrl, orgId, sessionId, { name: file.name || "attachment", data: file.data }, { signal }),
 							{ idempotencyKey: input.clientRequestId })
-						: await cloudClient.createStandaloneAgent(orgId, body, createOptions);
+						: await cloudClient.createStandaloneAgent(orgId, standaloneBody, createOptions);
 					seedCreatedStandaloneAgent(queryClient, cloudBaseUrl, orgId, created.project);
 					rememberStandaloneAgent(created.session.id, created.project.id);
 					session = created.session;
@@ -1398,9 +1408,16 @@ export function useTaskLaunch({ projectId, hostId }: {
 			// One that resolved while the checks above ran is claimed too.
 			submittedPreparation = heldPreparation || taskPreparationRef.current;
 			launchingPreparationRef.current = submittedPreparation;
+			if (offersEnvironment && parsedEnvironment.invalidLine) {
+				throw new TaskCreateError(t("newTask.environmentInvalid", { line: parsedEnvironment.invalidLine }), "ENVIRONMENT_INVALID");
+			}
+			const environment = offersEnvironment && parsedEnvironment.rows.length > 0
+				? Object.fromEntries(parsedEnvironment.rows.map((row) => [row.name, row.value]))
+				: undefined;
 			const request: CreateTaskInput = {
 				projectId,
 				brief,
+				...(environment ? { environment } : {}),
 				...(branchOverride && !isCloudProject && !isStandalone ? { branch: branchOverride } : {}),
 				...(replay ? {
 					agent: replay.agent as CreateTaskInput["agent"],
@@ -1461,6 +1478,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 					);
 				}
 			}
+			// The values went with this task alone; the next one starts without them.
+			if (environment) setEnvironmentText("");
 			const preparationAfterSubmit = taskPreparationRef.current;
 			taskPreparationRef.current = "";
 			// DELETE is intentionally idempotent after a successful claim. It also
@@ -1697,6 +1716,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 	return {
 		launch,
 		launchFallback,
+		/** A Cloud standalone agent's optional environment (NAME=value lines); undefined where the create takes none. */
+		environment: offersEnvironment ? {
+			text: environmentText,
+			onChange: setEnvironmentText,
+			count: parsedEnvironment.rows.length,
+			invalidLine: parsedEnvironment.invalidLine,
+		} : undefined,
 		// What a plain send would request right now, to save alongside a send.
 		launchSnapshot: (): LaunchReplay => ({
 			agent: selectedAgent || undefined,

@@ -29,6 +29,13 @@ export function startsInPlace(provider: string | undefined): boolean {
 export const SHARE_FEATURE = "share";
 /** Offering feature of a control plane that starts Cloud standalone agents (POST /orgs/{orgId}/standalone-agents). */
 export const STANDALONE_AGENTS_FEATURE = "standalone_agents";
+/**
+ * Offering feature of a control plane whose standalone agent create takes an
+ * environment map (CloudCpCreateStandaloneAgentRequest.environment). Proposed.
+ */
+export const STANDALONE_ENVIRONMENT_FEATURE = "standalone_agents.environment";
+/** Offering feature of a control plane that keeps org secrets (/orgs/{orgId}/secrets). Proposed. */
+export const ORG_SECRETS_FEATURE = "org-secrets";
 /** Offering feature of a control plane that offers Orchestrator V2's cloud orchestrators (POST /orgs/{orgId}/orchestrators). */
 export const ORCHESTRATORS_FEATURE = "orchestrators";
 /** Offering feature the control plane sends while its session attachment routes are on. */

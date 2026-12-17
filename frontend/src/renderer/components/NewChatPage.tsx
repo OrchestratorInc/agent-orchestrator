@@ -2,7 +2,7 @@ import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { Cloud, Folder, Monitor, Plus, Smartphone, StickyNote } from "@/components/app-icons";
+import { Cloud, Folder, KeyRound, Monitor, Plus, Smartphone, StickyNote } from "@/components/app-icons";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -53,6 +53,8 @@ import { agentAccountChoiceOption, agentAccountUsable, oneRowPerLogin, useAgentA
 import { switchEffort, type AccountChoice } from "./chat/AgentSwitchPicker";
 import { accountLetters } from "../lib/account-identity";
 import { Button } from "./ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
+import { Textarea } from "./ui/textarea";
 import { cn } from "../lib/utils";
 import { useSessionLinkNavigation } from "../lib/use-session-link-navigation";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
@@ -699,6 +701,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 					<>
 						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
 						{developerMode ? <NewChatHostPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={switchHost} /> : null}
+						{task.environment ? <NewChatEnvironment {...task.environment} disabled={frozen || report} /> : null}
 						{hostId ? null : <MobileConnected />}
 					</>
 				}
@@ -1061,6 +1064,48 @@ function NewChatProjectIcon({ project, projectId, avatarUrl, size, className }: 
 		<span aria-hidden="true" className={cn("inline-flex shrink-0 [&>svg]:size-full", size, className)}>
 			<ProjectIcon avatarUrl={avatarUrl} expanded={false} name={project.name} seed={project.path || project.id} />
 		</span>
+	);
+}
+
+/**
+ * A Cloud standalone agent's environment variables, as NAME=value lines. Its
+ * hidden project has no Settings to reach, so they are given here, at creation.
+ */
+export function NewChatEnvironment({ text, onChange, count, invalidLine, disabled }: {
+	text: string;
+	onChange: (text: string) => void;
+	count: number;
+	invalidLine?: number;
+	disabled?: boolean;
+}) {
+	const { t } = useTranslation();
+	return (
+		<Popover>
+			<PopoverTrigger asChild>
+				<Button type="button" variant="quiet" size="sm" className="w-fit" disabled={disabled}>
+					<KeyRound aria-hidden="true" className="size-icon-sm shrink-0" />
+					{count > 0 ? t("newTask.environmentCount", { count }) : t("newTask.environment")}
+				</Button>
+			</PopoverTrigger>
+			<PopoverContent align="start" className="w-96">
+				<div className="flex flex-col gap-2 p-3">
+					<Textarea
+						aria-label={t("newTask.environmentLabel")}
+						autoComplete="off"
+						className="min-h-(--size-textarea-min) resize-none"
+						placeholder={t("newTask.environmentPlaceholder")}
+						spellCheck={false}
+						value={text}
+						onChange={(event) => onChange(event.target.value)}
+					/>
+					{invalidLine ? (
+						<p role="alert" className="text-xs text-error">{t("newTask.environmentInvalid", { line: invalidLine })}</p>
+					) : (
+						<p className="text-xs text-muted-foreground">{t("newTask.environmentHint")}</p>
+					)}
+				</div>
+			</PopoverContent>
+		</Popover>
 	);
 }
 

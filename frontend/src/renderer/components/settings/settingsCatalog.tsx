@@ -13,6 +13,7 @@ import { OtherComputersSection } from "./OtherComputersSection";
 import { CoderSettingsSection } from "./CoderSettingsSection";
 import { DictationSection } from "./DictationSection";
 import { ComputeSettingsSection } from "./ComputeSettingsSection";
+import { OrgSecretsSection } from "./OrgSecretsSection";
 import { ComputerUseSection } from "./ComputerUseSection";
 import { ConnectMobileContent } from "./ConnectMobileContent";
 import { ConnectorsSection } from "./ConnectorsSection";
@@ -73,6 +74,8 @@ type CatalogContext = {
 	 * the Compute page (bring-your-own compute connections).
 	 */
 	byoCompute?: boolean;
+	/** The offering lists org-secrets and the person owns or administers the org: gates Secrets. */
+	orgSecrets?: boolean;
 	/** The org is on self-serve billing: gates the Upgrade (plans and usage) page. */
 	selfServeBilling: boolean;
 	/** Not signed in to AO Cloud: Upgrade shows the plans to sign in for. */
@@ -196,6 +199,13 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		visible: ({ cloudEnabled, byoCompute }) => cloudEnabled && byoCompute === true,
 		// Its section heading (Connections) is not the page title, so it shows on its own page too.
 		render: (_t, titleHidden) => <ComputeSettingsSection titleHidden={titleHidden} />,
+	},
+	{
+		id: "orgSecrets",
+		icon: KeyRound,
+		label: (t) => t("settings.orgSecrets.navLabel"),
+		visible: ({ cloudEnabled, orgSecrets }) => cloudEnabled && orgSecrets === true,
+		render: (_t, titleHidden) => <OrgSecretsSection titleHidden={titleHidden} />,
 	},
 	{
 		id: "remoteHosts",

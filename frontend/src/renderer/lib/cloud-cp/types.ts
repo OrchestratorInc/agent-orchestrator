@@ -783,7 +783,39 @@ export type CloudCpEnsureChatResult = Omit<EnsureChatOrchestratorResult, "sessio
  * control plane makes the agent its own project and starts its one worker
  * session there. Offered when offering.features lists "standalone_agents".
  */
-export type CloudCpCreateStandaloneAgentRequest = Omit<CloudCpCreateSessionRequest, "projectId" | "kind">;
+export type CloudCpCreateStandaloneAgentRequest = Omit<CloudCpCreateSessionRequest, "projectId" | "kind"> & {
+	/**
+	 * Proposed (ao-control-plane, not yet served): environment variables the
+	 * control plane seals onto the agent's hidden project before its session
+	 * starts, validated as a project's Environment. They win over org secrets
+	 * of the same name. Send only when offering.features lists
+	 * "standalone_agents.environment": an older control plane refuses it.
+	 */
+	environment?: Record<string, string>;
+};
+
+/**
+ * Proposed org secrets API (ao-control-plane, not yet served), offered when
+ * offering.features lists "org-secrets":
+ * - GET /orgs/{orgId}/secrets: every member; names only, values never return.
+ * - PUT /orgs/{orgId}/secrets/{name} {value}: owners and admins (else 403);
+ *   creates or replaces one secret, validated as a project Environment name
+ *   and value, sealed at rest; answers the secret without its value.
+ * - DELETE /orgs/{orgId}/secrets/{name}: owners and admins; 204.
+ * Every new cloud session in the org receives them, standalone agents
+ * included. Precedence: values given at creation, then project Environment,
+ * then org secrets.
+ */
+export interface CloudCpOrgSecret {
+	name: string;
+	updatedAt?: string;
+}
+
+export interface CloudCpOrgSecretList {
+	secrets: CloudCpOrgSecret[];
+	/** The caller owns or administers the org, so may add, replace and remove secrets. */
+	editable: boolean;
+}
 
 export interface CloudCpStandaloneAgentResponse {
 	project: CloudCpProject;
