@@ -117,11 +117,11 @@ export function SessionRestoreComposerRow({
 						variant="secondary"
 						className="shrink-0"
 						aria-label={label}
-						loading={isRestoring}
+						loading={isRestoring} loadingLabel={t("shell.restoringSession")}
 						onClick={() => restore.mutate()}
 					>
 						<RotateCcw className="size-icon-xs shrink-0" aria-hidden="true" />
-						{label}
+						{t("shell.restoreSession")}
 					</Button>
 				</div>
 			</section>
