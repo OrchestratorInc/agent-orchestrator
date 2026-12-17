@@ -98,12 +98,18 @@ export function useLinkThisComputerOnSignIn(): void {
 			return;
 		}
 		let cancelled = false;
+		// Aborted with the sign-in, so a link under way lists nothing for it.
+		const controller = new AbortController();
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let retryDelayMs = LINK_RETRY_INIT_MS;
 		let attempts = 0;
 		// Set once this sign-in starts linking. A token issued by a failed attempt
 		// makes accountLinked true before the directory entry exists.
 		let linkBegun = false;
+		// Set once a take-back starts. Its token issue already moves the token
+		// here, so a retry after a failed save must still save it, at the same
+		// address, rather than read the computer as held by this account.
+		let reclaimBegun = false;
 		const finish = () => {
 			if (cancelled) return;
 			done.current = key;
@@ -138,7 +144,7 @@ export function useLinkThisComputerOnSignIn(): void {
 			// account's listing then holds a token the computer no longer accepts,
 			// so its devices see the computer offline. Signing in here takes it
 			// back, but only under a listing this account already has.
-			const reclaim = heldByAnotherAccount(status, accountId);
+			const reclaim = reclaimBegun || heldByAnotherAccount(status, accountId);
 			// An account holds this computer already, or removed it: neither is
 			// ours to undo here. Allow access links or relists it.
 			if (status.accountLinked && !reclaim && !linkBegun) {
@@ -155,11 +161,12 @@ export function useLinkThisComputerOnSignIn(): void {
 				return;
 			}
 			const link = (url?: string) =>
-				linkThisComputer(cloudBaseUrl, accountId, status.hostId ?? "", status.password, reclaim ? { ifListed: true, url } : { ifUnlisted: true, url });
+				linkThisComputer(cloudBaseUrl, accountId, status.hostId ?? "", status.password, reclaim ? { ifListed: true, url, signal: controller.signal } : { ifUnlisted: true, url, signal: controller.signal });
 			// An AO Cloud without fixed addresses lists it at the tunnel's address instead, as Allow access does.
 			const url = tunnelUrl(status);
 			try {
 				linkBegun = true;
+				if (reclaim) reclaimBegun = true;
 				// An account that uses all of its fixed addresses lists it at the tunnel's address too.
 				let { hostId, added } = await link(tailnet ?? undefined).catch((cause: unknown) => {
 					if (cause instanceof AccountHostSyncError && cause.status === 409) return { hostId: "", added: false };
@@ -194,6 +201,7 @@ export function useLinkThisComputerOnSignIn(): void {
 		void run();
 		return () => {
 			cancelled = true;
+			controller.abort();
 			if (timer) clearTimeout(timer);
 		};
 	}, [accountId, cloudBaseUrl, queryClient]);
