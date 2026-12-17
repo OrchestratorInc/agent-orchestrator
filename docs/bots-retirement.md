@@ -47,13 +47,18 @@ To recreate a bot as a project:
      child repos.
    - If the project stays single-repo, restore the root repo's setup and default
      branch in Project Settings (or in the merged config in step 4).
-4. Restore the bot's settings (such as `autoReview`, reviewer settings, and
-   worker agent overrides, which default to off/empty on a new project) in
-   Project Settings or with `PUT /api/v1/projects/{id}/config`. Because
+4. Restore the bot's matching project config settings (`worker`,
+   `orchestrator`, `reviewers`, `autoReview`, `autoInjectCI`,
+   `autoInjectReview`, `terminateOnPrMerge`, and `workersRequestReview`, which
+   otherwise start at project defaults on a new project) in Project Settings or
+   with `PUT /api/v1/projects/{id}/config`. Because
    `PUT /api/v1/projects/{id}/config` replaces the entire project configuration
-   and clears omitted fields, read the current project from
-   `GET /api/v1/projects/{id}`, merge your changes into its `config`, and send
-   the complete `config` along with `baseRevision` set to `configRevision`.
+   and rejects unknown keys with `400 INVALID_JSON`, read the current project
+   from `GET /api/v1/projects/{id}`, merge those fields (and, for a single-repo
+   project, its root setup and `defaultBranch`) into its `config`, and send the
+   complete `config` along with `baseRevision` set to `configRevision`. The bot-only settings `askBeforeSessions` and
+   `objectiveEditable` (as well as `version` and `role`) have no project config
+   equivalents and cannot be restored; omit them from the request body.
 5. Set the bot's name, colour and objective with
    `PATCH /api/v1/projects/{id}/identity`.
 
