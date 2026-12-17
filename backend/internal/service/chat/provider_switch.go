@@ -648,15 +648,15 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	if source.harness == request.TargetHarness && !request.ResetContext {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalAlreadyActive, Detail: "target provider is already active", Cause: domain.ErrProviderAlreadyActive}
 	}
-	if request.ResetContext {
-		settingsCtx, cancel := context.WithTimeout(ctx, nativeEditHandoffLimit)
-		err := source.settingsGate.lock(settingsCtx)
-		cancel()
-		if err != nil {
-			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalBusy, Detail: "the agent's settings are still changing"}
-		}
-		defer source.settingsGate.unlock()
+	// A switch reads the chat's settings to choose the target's mode, so an
+	// admitted save must not land between that read and the target's start.
+	settingsCtx, cancel := context.WithTimeout(ctx, nativeEditHandoffLimit)
+	err = source.settingsGate.lock(settingsCtx)
+	cancel()
+	if err != nil {
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalBusy, Detail: "the agent's settings are still changing"}
 	}
+	defer source.settingsGate.unlock()
 	if request.ResetContext && source.harness == request.TargetHarness {
 		settings := source.Settings()
 		preserveResetSettings(&request, settings)
@@ -865,14 +865,14 @@ func (s *Service) switchPermissionsFrom(
 	chat = mode
 	if request.PermissionMode != "" {
 		chat = ports.NormalizePermissionMode(request.PermissionMode)
-	}
-	start = chat
-	if request.PermissionMode == "" && request.TargetHarness != sourceHarness {
+	} else if request.TargetHarness != sourceHarness {
 		// An agent's own baseline is not another agent's: Codex's default already
 		// means full access, so carry its portable meaning instead of handing
-		// "default" to a target that reads it as ask before everything.
-		start = domain.PortablePermissionMode(sourceHarness, chat)
+		// "default" to a target that reads it as ask before everything. The chat
+		// keeps that meaning too, for a later switch and the picker's preview.
+		chat = domain.PortablePermissionMode(sourceHarness, chat)
 	}
+	start = chat
 	modes, err := s.PermissionModes(ctx, request.TargetHarness)
 	if err != nil || len(modes) == 0 || slices.Contains(modes, start) {
 		// An agent that cannot run at all is refused by the preflight after this.

@@ -1919,7 +1919,7 @@ func TestProviderSwitchStartsATargetThatRunsOnlyBypassedWithPermissionsBypassed(
 	completeTurn(t, h, "prior turn", "provider-turn-1")
 	awaitIdleWithMessages(t, h, 2)
 	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
-		ApprovalMode: domain.PermissionModeDefault,
+		ApprovalMode: domain.PermissionModeAcceptEdits,
 	}); err != nil {
 		t.Fatalf("SetTurnSettings: %v", err)
 	}
@@ -1950,8 +1950,47 @@ func TestProviderSwitchStartsATargetThatRunsOnlyBypassedWithPermissionsBypassed(
 	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode}); err != nil {
 		t.Fatalf("switch back: %v", err)
 	}
-	if got := lastStart(driver).Permissions; got != ports.PermissionModeDefault {
-		t.Fatalf("permissions after leaving Pi = %q, want the chat's default", got)
+	if got := lastStart(driver).Permissions; got != ports.PermissionModeAcceptEdits {
+		t.Fatalf("permissions after leaving Pi = %q, want the chat's accept-edits", got)
+	}
+}
+
+// Codex's default is full access, and that meaning has to survive later
+// switches: the chat mode the first marker records must be portable, not
+// Codex's native "default".
+func TestCodexDefaultFullAccessSurvivesLaterSwitches(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		via     domain.AgentHarness
+		refused ports.PermissionMode
+	}{
+		{"through a permissive target", domain.HarnessClaudeCode, ""},
+		{"through a clamped target", domain.HarnessKimi, ports.PermissionModeBypassPermissions},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h, _, driver := newEditHarness(t, false)
+			ctx := context.Background()
+			if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
+				ApprovalMode: domain.PermissionModeDefault,
+			}); err != nil {
+				t.Fatalf("SetTurnSettings: %v", err)
+			}
+			driver.mu.Lock()
+			driver.refusedMode = tt.refused
+			driver.mu.Unlock()
+			if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: tt.via}); err != nil {
+				t.Fatalf("switch to %s: %v", tt.via, err)
+			}
+			driver.mu.Lock()
+			driver.refusedMode = ""
+			driver.mu.Unlock()
+			if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessAgy}); err != nil {
+				t.Fatalf("switch to agy: %v", err)
+			}
+			if got := lastStart(driver).Permissions; got != ports.PermissionModeBypassPermissions {
+				t.Fatalf("permissions after two switches = %q, want full access carried from Codex", got)
+			}
+		})
 	}
 }
 

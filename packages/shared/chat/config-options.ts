@@ -55,6 +55,15 @@ export function isModeOption(option: ConfigOption): boolean {
 	return option.category === "mode" || option.id === "mode";
 }
 
+/**
+ * The approval mode an agent's own mode means in AO's shared vocabulary.
+ * Codex's default already grants full access, so another agent must not read
+ * it as its own ask-before-everything baseline.
+ */
+export function portableApprovalMode<M extends string>(harness: string | undefined, mode: M): M | "bypass-permissions" {
+	return harness === "codex" && mode === "default" ? "bypass-permissions" : mode;
+}
+
 export function isFastOption(option: ConfigOption): boolean {
 	return /(?:^|[\s_-])fast(?:[\s_-]|$)/i.test(`${option.id} ${option.name}`);
 }

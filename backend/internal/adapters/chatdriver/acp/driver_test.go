@@ -3016,6 +3016,38 @@ func TestACPDriverSetPermissionModeMovesTheLivePolicy(t *testing.T) {
 	}
 }
 
+// A binding that fixes approval at launch must keep its live responder on the
+// launch mode: the next turn would refuse the change, so the running turn must
+// not start auto-approving under it.
+func TestACPDriverSetPermissionModeKeepsALaunchFixedMode(t *testing.T) {
+	driver := New(Config{
+		Harness:              domain.HarnessGemini,
+		Capabilities:         ports.ChatCapabilities{ports.ChatCapabilityApprovals: true},
+		Probe:                func(context.Context) error { return nil },
+		Launch:               func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		ValidateTurnSettings: ApprovalFixedAtLaunch("Gemini CLI approval mode", nil),
+		PermissionPolicy:     StandardPermissionPolicy(),
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(&fakeAgent{}))
+
+	opened, err := driver.Start(t.Context(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeDefault,
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer opened.Close()
+	_ = nextEvent(t, opened.Events())
+	conv := opened.(*conversation)
+	conv.SetPermissionMode(ports.PermissionModeAcceptEdits, 1)
+	conv.mu.Lock()
+	mode, revision := conv.permissionMode, conv.permissionRevision
+	conv.mu.Unlock()
+	if mode != ports.PermissionModeDefault || revision != 0 {
+		t.Fatalf("live mode = %q at revision %d, want the launch default at 0", mode, revision)
+	}
+}
+
 // Model a provider that stops requesting approval after allow_always. A local
 // mode change cannot undo that cache, so automatic grants must remain per-call.
 func TestACPDriverPermissionDowngradePromptsAfterAutomaticGrant(t *testing.T) {

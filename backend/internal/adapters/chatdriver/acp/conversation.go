@@ -611,8 +611,24 @@ func (c *conversation) start(
 // already applied is a turn snapshot that lost the race and is ignored.
 func (c *conversation) SetPermissionMode(mode ports.PermissionMode, revision uint64) {
 	c.mu.Lock()
+	initial := c.initialPermission
+	validate := c.validateSettings
+	current := c.permissionRevision
+	c.mu.Unlock()
+	if revision < current {
+		return
+	}
+	normalized := ports.NormalizePermissionMode(mode)
+	if validate != nil {
+		// A binding that fixes approval at launch must keep its live responder
+		// on the launch mode, as the next turn would refuse the change anyway.
+		if err := validate(initial, ports.ChatTurnSettings{Approval: normalized}); err != nil {
+			return
+		}
+	}
+	c.mu.Lock()
 	if revision >= c.permissionRevision {
-		c.permissionMode = ports.NormalizePermissionMode(mode)
+		c.permissionMode = normalized
 		c.permissionRevision = revision
 	}
 	c.mu.Unlock()
