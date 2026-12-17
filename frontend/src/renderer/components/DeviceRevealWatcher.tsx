@@ -24,23 +24,23 @@ export function DeviceRevealWatcher({
 	const lease = useSessionDevice(sessionId, enabled && !terminated);
 	const key = lease.data ? `${lease.data.device.id}:${lease.data.openedAt}` : "";
 	const baselineRef = useRef<DeviceBaseline | null>(null);
-	// When this session was entered: a lease answer older than that is the
-	// cache from an earlier visit, not what the session holds now.
-	const enteredRef = useRef({ sessionId: "", at: 0 });
+	const updatedAt = lease.dataUpdatedAt;
+	// The lease answer already cached when this session was entered: it is from
+	// an earlier visit, not what the session holds now.
+	const enteredRef = useRef({ sessionId: "", cachedAt: 0 });
 	// Entering a session starts over: the baseline kept from another session,
 	// or from an earlier visit here, would make a lease opened while away read
 	// as news when this session's (possibly stale) answer arrives.
 	if (enteredRef.current.sessionId !== uiSessionId) {
-		enteredRef.current = { sessionId: uiSessionId, at: Date.now() };
+		enteredRef.current = { sessionId: uiSessionId, cachedAt: updatedAt };
 		baselineRef.current = null;
 	}
 	const onRevealRef = useRef(onReveal);
 	onRevealRef.current = onReveal;
-	const updatedAt = lease.dataUpdatedAt;
 	const pending = lease.isPending;
 	useEffect(() => {
 		if (!enabled || pending) return;
-		const step = deviceRevealStep(baselineRef.current, { sessionId: uiSessionId, key, dataUpdatedAt: updatedAt, enteredAt: enteredRef.current.at });
+		const step = deviceRevealStep(baselineRef.current, { sessionId: uiSessionId, key, dataUpdatedAt: updatedAt, cachedAt: enteredRef.current.cachedAt });
 		baselineRef.current = step.baseline;
 		if (step.reveal && !terminated) onRevealRef.current();
 	}, [enabled, key, pending, terminated, uiSessionId, updatedAt]);

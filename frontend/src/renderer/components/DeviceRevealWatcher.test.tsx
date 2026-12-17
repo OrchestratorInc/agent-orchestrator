@@ -39,10 +39,21 @@ function renderWatcher(onReveal: () => void, { terminated = false } = {}) {
 
 const leaseCalls = () => getMock.mock.calls.filter(([path]) => path === "/api/v1/sessions/{sessionId}/device").length;
 
-describe("DeviceRevealWatcher", () => {
-	afterEach(() => getMock.mockReset());
+// Frozen, the clock puts every read and session switch in the same millisecond.
+const clocks = [
+	{ clock: "running", freeze: false },
+	{ clock: "frozen", freeze: true },
+];
+const freezeClock = () => vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
 
-	it("reveals a device an agent opens while the session is on screen", async () => {
+describe("DeviceRevealWatcher", () => {
+	afterEach(() => {
+		getMock.mockReset();
+		vi.restoreAllMocks();
+	});
+
+	it.each(clocks)("reveals a device an agent opens while the session is on screen ($clock clock)", async ({ freeze }) => {
+		if (freeze) freezeClock();
 		const state = { supportOn: true, lease: null as unknown };
 		mockApi(state);
 		const onReveal = vi.fn();
@@ -91,7 +102,8 @@ describe("DeviceRevealWatcher", () => {
 		expect(getMock).not.toHaveBeenCalled();
 	});
 
-	it("does not reveal, on returning to a session, a device it acquired while away", async () => {
+	it.each(clocks)("does not reveal, on returning to a session, a device it acquired while away ($clock clock)", async ({ freeze }) => {
+		if (freeze) freezeClock();
 		const leases: Record<string, unknown> = { "ao-a": null, "ao-b": null };
 		getMock.mockImplementation(async (path: string, init?: { params?: { path?: { sessionId?: string } } }) =>
 			path === "/api/v1/devices"
