@@ -84,7 +84,7 @@ describe("ChatComposer artifact picker", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Add" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /Artifacts/ }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /notes\.md/ }));
-		expect(await screen.findByRole("status")).toHaveTextContent("Adding artifacts (1)");
+		expect(await screen.findByRole("status", { name: "Attaching notes.md" })).toBeInTheDocument();
 
 		await typeInLexicalEditor(screen.getByLabelText("Message the agent"), "summarise");
 		await userEvent.click(screen.getByLabelText("Message the agent"));
@@ -168,7 +168,7 @@ describe("ChatComposer artifact picker", () => {
 		await act(async () => finish());
 		view.rerender(ui("visible"));
 		await screen.findByLabelText("Remove notes.md");
-		expect(screen.queryByText(/Adding artifacts/)).toBeNull();
+		expect(screen.queryByRole("status", { name: "Attaching notes.md" })).toBeNull();
 	});
 
 	it("stops a waiting send when its read lands while the chat is hidden, and says why on return", async () => {

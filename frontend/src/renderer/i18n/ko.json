@@ -4643,7 +4643,6 @@
 	"artifactPicker.addCount": "{{count}}개 추가",
 	"artifactPicker.hint": "↑↓ 이동 · Enter 선택 · {{mod}}+Enter 추가",
 	"artifactPicker.tooMany": "이 메시지에 남은 파일 수: {{count}}",
-	"artifactPicker.reading": "아티팩트 추가 중 ({{count}})…",
 	"artifactPicker.readFailed": "{{name}}을(를) 추가하지 못했습니다: {{error}}",
 	"artifacts.locationRemote": "원격 컴퓨터",
 	"artifacts.hostLoadFailed": "{{host}}의 아티팩트를 불러오지 못했습니다.",

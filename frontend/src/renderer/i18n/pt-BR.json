@@ -4772,7 +4772,6 @@
 	"artifactPicker.addCount": "Adicionar {{count}}",
 	"artifactPicker.hint": "↑↓ para mover · Enter para selecionar · {{mod}}+Enter para adicionar",
 	"artifactPicker.tooMany": "Arquivos restantes para esta mensagem: {{count}}",
-	"artifactPicker.reading": "Adicionando artefatos ({{count}})…",
 	"artifactPicker.readFailed": "Não foi possível adicionar {{name}}: {{error}}",
 	"artifacts.locationRemote": "Máquina remota",
 	"artifacts.hostLoadFailed": "Não foi possível carregar os artefatos de {{host}}.",

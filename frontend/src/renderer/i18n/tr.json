@@ -4547,7 +4547,6 @@
 	"artifactPicker.addCount": "{{count}} ekle",
 	"artifactPicker.hint": "↑↓ gezin · Enter seç · {{mod}}+Enter ekle",
 	"artifactPicker.tooMany": "Bu mesaj için kalan dosya: {{count}}",
-	"artifactPicker.reading": "Çıktılar ekleniyor ({{count}})…",
 	"artifactPicker.readFailed": "{{name}} eklenemedi: {{error}}",
 	"artifacts.locationRemote": "Uzak makine",
 	"artifacts.hostLoadFailed": "{{host}} üzerindeki çıktılar yüklenemedi.",

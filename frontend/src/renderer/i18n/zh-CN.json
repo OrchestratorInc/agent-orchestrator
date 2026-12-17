@@ -4625,7 +4625,6 @@
 	"artifactPicker.addCount": "添加 {{count}} 个",
 	"artifactPicker.hint": "↑↓ 移动 · Enter 选择 · {{mod}}+Enter 添加",
 	"artifactPicker.tooMany": "此消息还可添加的文件数：{{count}}",
-	"artifactPicker.reading": "正在添加产物（{{count}}）…",
 	"artifactPicker.readFailed": "无法添加 {{name}}：{{error}}",
 	"artifacts.locationRemote": "远程机器",
 	"artifacts.hostLoadFailed": "无法加载 {{host}} 的产物。",

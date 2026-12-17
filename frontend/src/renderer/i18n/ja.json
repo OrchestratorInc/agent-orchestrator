@@ -4643,7 +4643,6 @@
 	"artifactPicker.addCount": "{{count}} 件を追加",
 	"artifactPicker.hint": "↑↓ で移動 · Enter で選択 · {{mod}}+Enter で追加",
 	"artifactPicker.tooMany": "このメッセージに追加できる残りのファイル数: {{count}}",
-	"artifactPicker.reading": "アーティファクトを追加中 ({{count}})…",
 	"artifactPicker.readFailed": "{{name}} を追加できませんでした: {{error}}",
 	"artifacts.locationRemote": "リモートマシン",
 	"artifacts.hostLoadFailed": "{{host}} のアーティファクトを読み込めませんでした。",

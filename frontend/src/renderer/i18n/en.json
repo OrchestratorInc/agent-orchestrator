@@ -4547,7 +4547,6 @@
 	"artifactPicker.addCount": "Add {{count}}",
 	"artifactPicker.hint": "↑↓ to move · Enter to select · {{mod}}+Enter to add",
 	"artifactPicker.tooMany": "Files left for this message: {{count}}",
-	"artifactPicker.reading": "Adding artifacts ({{count}})…",
 	"artifactPicker.readFailed": "Couldn't add {{name}}: {{error}}",
 	"artifacts.locationRemote": "Remote machine",
 	"artifacts.hostLoadFailed": "Couldn't load artifacts from {{host}}.",

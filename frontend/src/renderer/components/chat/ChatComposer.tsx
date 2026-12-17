@@ -1380,7 +1380,10 @@ export const ChatComposer = memo(function ChatComposer({
 		return { file, path, preview, mediaUrl };
 	});
 	// Dropped or picked artifacts still being read, then the one held over the chat in a drag.
-	const artifactPreviews = [...droppedArtifacts, ...readingArtifacts, ...(previewedArtifact ? [previewedArtifact] : [])];
+	// One whose attachment has its own tile already is left out, so the strip never holds
+	// both for a render, which would grow it and scroll it on.
+	const landedArtifacts = new Set([...pendingAttachments, ...stripAttachments.map(({ file }) => file)].flatMap((file) => artifactAttachmentRows.get(file.id) ?? []));
+	const artifactPreviews = [...droppedArtifacts, ...readingArtifacts, ...(previewedArtifact ? [previewedArtifact] : [])].filter((row) => !landedArtifacts.has(row));
 	const composerImages: ComposerImage[] = stripAttachments.flatMap(({ file, path, preview }) =>
 		path && IMAGE_ATTACHMENT_PATH.test(path) ? [{ path, name: file.name, src: preview }] : []);
 	const controlsDisabled = Boolean(disabled || submitting);
@@ -3168,7 +3171,7 @@ export const ChatComposer = memo(function ChatComposer({
 		setReadingArtifacts((current) => [...current, ...rows]);
 		const owner = artifactOwnerKey.current;
 		const landed = Promise.allSettled(rows.map((row) => read(row))).then(async (results) => {
-			// Settled whatever happens next, so "Adding artifacts" never stays up.
+			// Settled whatever happens next, so an artifact's tile never stays "Attaching".
 			setArtifactReads((count) => Math.max(0, count - rows.length));
 			setReadingArtifacts((current) => current.filter((row) => !rows.includes(row)));
 			if (artifactOwnerKey.current !== owner) return true;
@@ -3719,11 +3722,6 @@ export const ChatComposer = memo(function ChatComposer({
 				{/* One alert at a time: commandError is the last fallback of attachmentError,
 				    and its raw details fold under it only while it is the one shown. */}
 				{commandError && attachmentError === commandError ? <CloudErrorDetails className="px-1.5" detail={commandErrorDetail} /> : null}
-				{artifactReads > 0 ? (
-					<p role="status" className="px-1.5 text-xs leading-snug text-muted-foreground">
-						{t("artifactPicker.reading", { count: artifactReads })}
-					</p>
-				) : null}
 				{canAbandonUncertainSteer ? (
 					<div className="px-1.5">
 						<Button
