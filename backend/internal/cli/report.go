@@ -49,7 +49,7 @@ func newReportCommand(ctx *commandContext) *cobra.Command {
 		return ctx.report(cmd.Context(), args, o)
 	}}
 	f := cmd.Flags()
-	f.StringVar(&o.note, "note", "", "Structured state note (maximum 1000 characters)")
+	f.StringVar(&o.note, "note", "", "Structured state note (maximum 1000 characters; a routine worker's done note up to 4000)")
 	f.StringArrayVar(&o.artifacts, "artifact", nil, "Attach an opaque artifact reference (repeatable)")
 	f.StringArrayVar(&o.prsCreated, "pr-created", nil, "Attach a created GitHub PR or GitLab MR (repeatable)")
 	f.StringArrayVar(&o.prsReviewed, "pr-reviewed", nil, "Attach a reviewed GitHub PR or GitLab MR (repeatable)")
@@ -120,8 +120,13 @@ func (c *commandContext) report(ctx context.Context, args []string, o reportOpti
 	if strings.TrimSpace(message) == "" && selected == "" && len(outputs) == 0 {
 		return usageError{errors.New("usage: free-form text, a state flag, or at least one output option is required")}
 	}
-	if utf8.RuneCountInString(message) > domain.MaxReportTextCharacters || utf8.RuneCountInString(o.note) > domain.MaxReportTextCharacters {
-		return usageError{errors.New("usage: report text must be at most 1000 characters")}
+	// A routine worker's done note carries its whole result; the daemon holds every other note to the usual limit.
+	maxNote := domain.MaxReportTextCharacters
+	if selected == domain.ReportDone {
+		maxNote = domain.MaxReportNoteCharacters
+	}
+	if utf8.RuneCountInString(message) > domain.MaxReportTextCharacters || utf8.RuneCountInString(o.note) > maxNote {
+		return usageError{errors.New("usage: report text must be at most 1000 characters (a routine's done note up to 4000)")}
 	}
 	for _, output := range outputs {
 		if strings.TrimSpace(output.Reference) == "" {

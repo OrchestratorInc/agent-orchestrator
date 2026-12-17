@@ -1168,9 +1168,14 @@ project name, raw error message, or the people a link is shared with.
 - `content_category` comes from the file's extension: `markdown`, `html`,
   `image`, `video`, `audio`, `pdf`, `document` (doc, docx, odt), `spreadsheet`
   (xls, xlsx, ods), `presentation` (ppt, pptx, odp), `text` (txt, rtf), `log`,
-  `csv` (csv, tsv), `json` (json, jsonl), `yaml` (yaml, yml), `xml`, `toml`, or
-  `other` (a bundle directory is `other`). App versions before these categories
-  count Office files as `other` and every text format as `text`.
+  `csv` (csv, tsv), `json` (json, jsonl), `yaml` (yaml, yml), `xml`, `toml`,
+  `code` (source code, scripts, styles, diffs and patches), `notebook` (ipynb),
+  `archive` (zip, tar, gz, 7z and the like), `bundle` (a bundle directory),
+  `no_extension` (a file with no extension, such as `Makefile` or `.env`), or
+  `other` (an extension none of these list). App versions before these
+  categories count Office files as `other` and every text format as `text`, and
+  before `code` they count code, notebooks, archives, bundle directories and
+  files with no extension as `other`.
 - `size_bucket` is `xs` (under 10 KB), `s` (under 100 KB), `m` (under 1 MB),
   `l` (under 10 MB), or `xl`. A bundle directory's size is that of the files in
   it. It is omitted when the daemon could not list the files.

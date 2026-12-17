@@ -14,7 +14,7 @@ ao report --done --note <text> [output flags]
 ao report --waiting --note <text>
 ```
 
-`--note` and free-form text are each limited to 1000 characters.
+`--note` and free-form text are each limited to 1000 characters; a routine worker's `--done` note may use up to 4000.
 
 Output flags are repeatable:
 
