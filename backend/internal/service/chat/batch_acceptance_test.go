@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -100,6 +101,42 @@ func TestBatchFollowerRetainsProviderAcceptance(t *testing.T) {
 				t.Fatalf("follower: state=%s started=%v, want failed started=%v; found=%v err=%v", state, started, want, found, err)
 			}
 		})
+	}
+}
+
+type timedOutSendConversation struct {
+	*deferredConversation
+	timeOut atomic.Bool
+}
+
+func (c *timedOutSendConversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	if c.timeOut.CompareAndSwap(true, false) {
+		<-ctx.Done()
+		return ports.ChatTurnRef{}, ctx.Err()
+	}
+	return c.deferredConversation.SendTurn(ctx, msg)
+}
+
+func TestTimedOutSendDoesNotFailTheNextMessage(t *testing.T) {
+	provider := newFakeConversation()
+	conv := &timedOutSendConversation{deferredConversation: &deferredConversation{
+		fakeConversation: provider, start: func(string) error { return nil },
+	}}
+	conv.timeOut.Store(true)
+	h := newHarnessWithConversation(t, conv)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "first", ClientMessageID: "first"}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("first send = %v, want deadline exceeded", err)
+	}
+	if _, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{Text: "second", ClientMessageID: "second"}); err != nil {
+		t.Fatalf("second send = %v", err)
+	}
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["second"] == domain.TurnStateRunning
+	})
+	if state := turnStateByText(t, snapshot)["first"]; state != domain.TurnStateFailed {
+		t.Fatalf("timed-out turn = %s, want failed", state)
 	}
 }
 
