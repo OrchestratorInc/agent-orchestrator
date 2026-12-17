@@ -108,13 +108,13 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 	const rise = useSharedValue(0);
 
 	const [query, setQuery] = useState("");
-	const [searchFocused, setSearchFocused] = useState(false);
+	const [searching, setSearching] = useState(false);
 	const searchField = useRef<TextInputInstance>(null);
-	const searching = searchFocused || query.length > 0;
 	useEffect(() => {
 		rise.value = withSpring(searching ? 1 : 0, MORPH);
 	}, [rise, searching]);
 	const endSearch = useCallback(() => {
+		setSearching(false);
 		setQuery("");
 		searchField.current?.blur();
 		Keyboard.dismiss();
@@ -211,11 +211,11 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 	const startCompose = useCallback((target: ShareTarget, key: string) => {
 		if (picked || closing.current) return;
 		haptics.select();
-		const sheetTopAtPick = screenH - (pickH + (fullH - pickH) * rise.value);
 		setPicked(target);
 		setError(null);
-		const begin = (rowY: number) => {
-			fromY.value = rowY - sheetTopAtPick - HEADER_TOP;
+		const begin = (rowY?: number) => {
+			const sheetTop = screenH - (pickH + (fullH - pickH) * Math.max(morph.value, rise.value));
+			fromY.value = rowY === undefined ? 0 : rowY - sheetTop - HEADER_TOP;
 			setComposing(true);
 			morph.value = withSpring(1, MORPH);
 			setTimeout(() => inputRef.current?.focus(), FOCUS_AFTER_MS);
@@ -224,7 +224,7 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 		// The check shows on the row for a beat before it lifts away.
 		setTimeout(() => {
 			if (row) row.measureInWindow((_x, y) => begin(y));
-			else begin(sheetTopAtPick + HEADER_TOP);
+			else begin();
 		}, 110);
 		const contextKey = `${target.hostId}:${targetSessionId(target)}`;
 		const generation = ++pickGeneration.current;
@@ -396,8 +396,7 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 								ref={searchField}
 								value={query}
 								onChangeText={setQuery}
-								onFocus={() => setSearchFocused(true)}
-								onBlur={() => setSearchFocused(false)}
+								onFocus={() => setSearching(true)}
 								placeholder="Search"
 								placeholderTextColor={t.textFaint}
 								{...textSelectionColors(t)}
