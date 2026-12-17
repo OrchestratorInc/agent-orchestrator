@@ -2820,7 +2820,8 @@ function ChatWorkspaceContent({
 									focusMessage={focusMessage}
 									onFocusMessageDone={onFocusMessageDone}
 									historyPending={historyPending}
-									excerptsEnabled={excerptsEnabled}
+									// A bot's chat offers no Add comment on selected text.
+									excerptsEnabled={excerptsEnabled && !bubbleChat}
 									canAskAgent={canAskAgent}
 									onDecide={onDecide}
 									busy={busy}
