@@ -15,7 +15,9 @@ func TestNotificationKind(t *testing.T) {
 		NotificationPRClosedUnmerged:       "pr_closed",
 		NotificationReviewCompleted:        "review_completed",
 		NotificationReviewChangesRequested: "review_changes",
-		"added_later":                      "other",
+		// No kind of its own in the apps, so "Everything else" mutes it.
+		NotificationOrchestratorMessage: "other",
+		"added_later":                   "other",
 	}
 	for typ, want := range cases {
 		if got := typ.Kind(); got != want {
@@ -45,10 +47,7 @@ func TestNotificationKindMatchesTheApps(t *testing.T) {
 	if !kinds[NotificationKindOther] {
 		t.Fatalf("no kinds read from kinds.ts: %v", kinds)
 	}
-	for _, typ := range []NotificationType{
-		NotificationNeedsInput, NotificationReadyToMerge, NotificationPRMerged, NotificationPRClosedUnmerged,
-		NotificationReviewCompleted, NotificationReviewChangesRequested,
-	} {
+	for _, typ := range notificationTypes {
 		want, ok := appKind[string(typ)]
 		if !ok {
 			want = NotificationKindOther
