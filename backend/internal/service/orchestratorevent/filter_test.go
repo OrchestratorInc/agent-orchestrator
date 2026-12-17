@@ -38,14 +38,16 @@ func (d *fakeDelivery) Submit(_ context.Context, id domain.SessionID, message, k
 func (d *fakeDelivery) Interrupt(context.Context, domain.SessionID) error { return nil }
 
 type flow struct {
-	t           *testing.T
-	ctx         context.Context
-	mode        domain.OrchestratorMode
-	now         time.Time
-	store       *sqlite.Store
-	delivery    *fakeDelivery
-	coordinator *reportsvc.Coordinator
-	reports     *reportsvc.Service
+	t    *testing.T
+	ctx  context.Context
+	mode domain.OrchestratorMode
+	// noOrchestrator makes the project look like it has no live orchestrator, for standalone workers.
+	noOrchestrator bool
+	now            time.Time
+	store          *sqlite.Store
+	delivery       *fakeDelivery
+	coordinator    *reportsvc.Coordinator
+	reports        *reportsvc.Service
 	// v2reports applies V2's report states (done, blocked, waiting); reports keeps V1's so older tests can send checkpoints.
 	v2reports *reportsvc.Service
 	filter    *Filter
@@ -96,7 +98,8 @@ func newFlow(t *testing.T) *flow {
 	})
 	sessions := sessionsvc.NewWithDeps(sessionsvc.Deps{Store: store, DataDir: dataDir, Clock: clock})
 	f.reports = reportsvc.New(reportsvc.Deps{Store: store, Now: clock, OnCreated: router.ReportCreated, Serialize: f.coordinator.Exclusive, RoutineOutputs: sessions})
-	f.v2reports = reportsvc.New(reportsvc.Deps{Store: store, Now: clock, OnCreated: router.ReportCreated, Serialize: f.coordinator.Exclusive, Mode: mode, RoutineOutputs: sessions})
+	f.v2reports = reportsvc.New(reportsvc.Deps{Store: store, Now: clock, OnCreated: router.ReportCreated, Serialize: f.coordinator.Exclusive, Mode: mode, RoutineOutputs: sessions,
+		Orchestrated: func(context.Context, domain.ProjectID) bool { return !f.noOrchestrator }})
 	return f
 }
 

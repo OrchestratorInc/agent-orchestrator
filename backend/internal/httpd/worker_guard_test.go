@@ -2,6 +2,7 @@ package httpd
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 )
 
 // guardedRouter serves every orchestrator-only route behind the worker guard
@@ -95,5 +97,51 @@ func TestWorkerGuardLetsEverythingElseThrough(t *testing.T) {
 				t.Fatalf("%s %s = %d %q, want 200 with the body intact", tc.method, tc.path, rec.Code, rec.Body.String())
 			}
 		})
+	}
+}
+
+type guardSessionsFake struct {
+	sessions      map[domain.SessionID]domain.Session
+	orchestrators map[domain.ProjectID]bool
+}
+
+func (f guardSessionsFake) Get(_ context.Context, id domain.SessionID) (domain.Session, error) {
+	s, ok := f.sessions[id]
+	if !ok {
+		return domain.Session{}, errors.New("not found")
+	}
+	return s, nil
+}
+
+func (f guardSessionsFake) List(_ context.Context, filter sessionsvc.ListFilter) ([]domain.Session, error) {
+	if f.orchestrators[filter.ProjectID] && filter.OrchestratorOnly && filter.Active != nil && *filter.Active {
+		return []domain.Session{{}}, nil
+	}
+	return nil, nil
+}
+
+func TestOrchestratedWorkerCheckCoversAWorkersSubagents(t *testing.T) {
+	session := func(id domain.SessionID, kind domain.SessionKind, project domain.ProjectID, parent domain.SessionID) domain.Session {
+		var s domain.Session
+		s.ID, s.Kind, s.ProjectID, s.ParentSessionID = id, kind, project, parent
+		return s
+	}
+	check := orchestratedWorkerCheck(guardSessionsFake{
+		sessions: map[domain.SessionID]domain.Session{
+			"orch":     session("orch", domain.KindOrchestrator, "p1", ""),
+			"worker":   session("worker", domain.KindWorker, "p1", "orch"),
+			"sub":      session("sub", domain.KindSubagent, "p1", "worker"),
+			"orchsub":  session("orchsub", domain.KindSubagent, "p1", "orch"),
+			"solo":     session("solo", domain.KindWorker, "p2", ""),
+			"solo-sub": session("solo-sub", domain.KindSubagent, "p2", "solo"),
+		},
+		orchestrators: map[domain.ProjectID]bool{"p1": true},
+	})
+	for id, want := range map[domain.SessionID]bool{
+		"worker": true, "sub": true, "orch": false, "orchsub": false, "solo": false, "solo-sub": false, "missing": false,
+	} {
+		if got := check(context.Background(), id); got != want {
+			t.Errorf("%s: orchestrated worker = %v, want %v", id, got, want)
+		}
 	}
 }

@@ -19,7 +19,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemonmeta"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -27,7 +26,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
-	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
 )
@@ -76,15 +74,7 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	r.Use(gate.middleware)
 	guard := &workerGuard{routes: r, mode: deps.OrchestratorMode}
 	if deps.Sessions != nil {
-		guard.orchestratedWorker = func(ctx context.Context, id domain.SessionID) bool {
-			rec, err := deps.Sessions.Get(ctx, id)
-			if err != nil || rec.Kind != domain.KindWorker || rec.ProjectID == "" {
-				return false
-			}
-			active := true
-			orchestrators, err := deps.Sessions.List(ctx, sessionsvc.ListFilter{ProjectID: rec.ProjectID, Active: &active, OrchestratorOnly: true})
-			return err == nil && len(orchestrators) > 0
-		}
+		guard.orchestratedWorker = orchestratedWorkerCheck(deps.Sessions)
 	}
 	r.Use(guard.middleware)
 	// Account-management and computer-use routes retain their exact

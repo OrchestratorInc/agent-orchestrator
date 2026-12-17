@@ -55,14 +55,15 @@ type RoutineOutputs interface {
 
 // Service validates and creates durable worker reports.
 type Service struct {
-	store     Store
-	now       func() time.Time
-	newID     func() string
-	onCreated func(context.Context, domain.ReportRecord)
-	artifacts ArtifactRecorder
-	serialize func(context.Context, func()) error
-	routine   RoutineOutputs
-	mode      func(context.Context) domain.OrchestratorMode
+	store        Store
+	now          func() time.Time
+	newID        func() string
+	onCreated    func(context.Context, domain.ReportRecord)
+	artifacts    ArtifactRecorder
+	serialize    func(context.Context, func()) error
+	routine      RoutineOutputs
+	mode         func(context.Context) domain.OrchestratorMode
+	orchestrated func(context.Context, domain.ProjectID) bool
 }
 
 // Deps configures a Service. Artifacts is optional.
@@ -78,6 +79,9 @@ type Deps struct {
 	RoutineOutputs RoutineOutputs
 	// Mode is the orchestrator mode; V2 takes only done, blocked and waiting reports. Nil means V1.
 	Mode func(context.Context) domain.OrchestratorMode
+	// Orchestrated reports a project with a live orchestrator. V2 report rules cover only the workers
+	// of one, as the worker guard and the worker prompt do; nil means none is.
+	Orchestrated func(context.Context, domain.ProjectID) bool
 }
 
 // New constructs a report Service.
@@ -88,7 +92,7 @@ func New(d Deps) *Service {
 	if d.NewID == nil {
 		d.NewID = func() string { return "rpt_" + uuid.NewString() }
 	}
-	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts, serialize: d.Serialize, routine: d.RoutineOutputs, mode: d.Mode}
+	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts, serialize: d.Serialize, routine: d.RoutineOutputs, mode: d.Mode, orchestrated: d.Orchestrated}
 }
 
 // ListProject returns persisted report facts ordered by created_at then id,
@@ -153,7 +157,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	if err != nil {
 		return domain.ReportRecord{}, err
 	}
-	if input, err = s.stateForMode(ctx, input, target); err != nil {
+	if input, err = s.stateForMode(ctx, input, session, target); err != nil {
 		return domain.ReportRecord{}, err
 	}
 	if err := domain.ValidateRoutineReportContent(input.State, input.Note, input.Message, input.Outputs); err != nil {
@@ -187,6 +191,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 		State: input.State, Note: input.Note, Message: input.Message, Outputs: input.Outputs,
 		CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: availableAt,
 		SettlementDeadline: settlementDeadline, RepeatCount: 1, FollowUpID: input.FollowUpID,
+	}
+	if input.FollowUpID != "" && !input.State.AnswersFollowUp() {
+		return domain.ReportRecord{}, apierr.Invalid("REPORT_FOLLOW_UP_STATE", "--follow-up goes with --done or --blocked: only those close a follow-up", nil)
 	}
 	// Checked in the same serialized step that fires the watch, so only one confirmation succeeds.
 	var check func() error
@@ -291,10 +298,13 @@ func (s *Service) routineOrchestrator(ctx context.Context, worker domain.Session
 	return parent.ID, nil
 }
 
-// stateForMode applies the mode's report states. V2 reports to the orchestrator are done, blocked or waiting:
-// needs_input and stuck become blocked, and free-form text and checkpoints are refused. V1 reads blocked as needs_input.
-func (s *Service) stateForMode(ctx context.Context, input CreateInput, target domain.SessionID) (CreateInput, error) {
-	v2 := target == "" && s.mode != nil && s.mode(ctx).WithDefault() == domain.OrchestratorModeV2
+// stateForMode applies the mode's report states. A V2 orchestrator's workers report done, blocked or waiting:
+// needs_input and stuck become blocked, and free-form text and checkpoints are refused. Everyone else, V1 included,
+// keeps every state and has blocked read as needs_input. The scope matches the worker prompt and the worker guard:
+// a worker reporting to no other worker, in a project with a live orchestrator.
+func (s *Service) stateForMode(ctx context.Context, input CreateInput, worker domain.SessionRecord, target domain.SessionID) (CreateInput, error) {
+	v2 := target == "" && s.mode != nil && s.mode(ctx).WithDefault() == domain.OrchestratorModeV2 &&
+		worker.ProjectID != "" && s.orchestrated != nil && s.orchestrated(ctx, worker.ProjectID)
 	if input.WaitingFor != 0 {
 		if !v2 || input.State != domain.ReportWaiting {
 			return input, apierr.Invalid("REPORT_WAITING_FOR_INVALID", "--for goes only with --waiting, in Orchestrator V2", nil)

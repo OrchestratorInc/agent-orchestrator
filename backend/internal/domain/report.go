@@ -102,6 +102,16 @@ func (s ReportState) Blocking() bool {
 	return s == ReportBlocked || s == ReportNeedsInput || s == ReportStuck
 }
 
+// AnswersFollowUp reports a state whose report, naming a follow-up with --follow-up, closes it:
+// done or blocked (and V1's checkpoint, needs_input and stuck). A waiting report is not an answer.
+func (s ReportState) AnswersFollowUp() bool {
+	switch s {
+	case ReportDone, ReportBlocked, ReportCheckpoint, ReportNeedsInput, ReportStuck:
+		return true
+	}
+	return false
+}
+
 // ReportOutputKind identifies a durable output reference attached to a report.
 type ReportOutputKind string
 

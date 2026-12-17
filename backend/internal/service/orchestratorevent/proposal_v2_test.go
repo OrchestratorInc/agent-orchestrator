@@ -76,6 +76,30 @@ func TestV1KeepsItsReportsAndReadsBlockedAsNeedsInput(t *testing.T) {
 	}
 }
 
+// V2 report rules cover only an orchestrator's workers, as the worker prompt and guard do: a standalone
+// worker in a V2 install, or a worker started by another worker, keeps every report it is taught.
+func TestV2ReportRulesCoverOnlyAnOrchestratorsWorkers(t *testing.T) {
+	f := newFlow(t)
+	f.noOrchestrator = true
+	standalone := f.session(domain.KindWorker)
+	if _, err := f.tryV2Report(reportsvc.CreateInput{SessionID: standalone, State: domain.ReportCheckpoint, Note: "tests pass"}); err != nil {
+		t.Fatalf("standalone checkpoint: %v", err)
+	}
+	if _, err := f.tryV2Report(reportsvc.CreateInput{SessionID: standalone, Message: "free-form"}); err != nil {
+		t.Fatalf("standalone free-form: %v", err)
+	}
+	if got := f.v2report(reportsvc.CreateInput{SessionID: standalone, State: domain.ReportNeedsInput, Note: "which region?"}); got.State != domain.ReportNeedsInput {
+		t.Fatalf("standalone needs_input stored as %s", got.State)
+	}
+	if _, err := f.tryV2Report(reportsvc.CreateInput{SessionID: standalone, State: domain.ReportWaiting, Note: "CI", WaitingFor: time.Hour}); !hasCode(err, "REPORT_WAITING_FOR_INVALID") {
+		t.Fatalf("standalone --for: err = %v, want REPORT_WAITING_FOR_INVALID", err)
+	}
+	f.noOrchestrator = false
+	if _, err := f.tryV2Report(reportsvc.CreateInput{SessionID: standalone, State: domain.ReportCheckpoint, Note: "tests pass"}); !hasCode(err, "REPORT_CHECKPOINT_REMOVED") {
+		t.Fatalf("orchestrated checkpoint: err = %v, want REPORT_CHECKPOINT_REMOVED", err)
+	}
+}
+
 func TestWaitingForIsStoredAndBounded(t *testing.T) {
 	f := newFlow(t)
 	worker := f.session(domain.KindWorker)
@@ -231,5 +255,28 @@ func TestShortDurationNeverPrintsNothing(t *testing.T) {
 		if got := shortDuration(d); got != want {
 			t.Errorf("shortDuration(%v) = %q, want %q", d, got, want)
 		}
+	}
+}
+
+// Only an answer closes a follow-up: a waiting report naming one is refused and fires nothing.
+func TestWaitingDoesNotCloseAFollowUp(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	watch, err := f.followUps().Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: worker, State: string(domain.ReportDone), Instruction: "review it"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.tryV2Report(reportsvc.CreateInput{SessionID: worker, State: domain.ReportWaiting, Note: "CI", FollowUpID: watch.ID}); !hasCode(err, "REPORT_FOLLOW_UP_STATE") {
+		t.Fatalf("waiting --follow-up: err = %v, want REPORT_FOLLOW_UP_STATE", err)
+	}
+	if fu := f.followUp(watch.ID); fu.Status != domain.FollowUpOpen {
+		t.Fatalf("done watch = %s after a refused waiting report, want open", fu.Status)
+	}
+	if f.followUp(watch.ID).Matches(domain.ReportRecord{SessionID: worker, State: domain.ReportWaiting, FollowUpID: watch.ID}) {
+		t.Fatal("a waiting report naming the watch matched it")
+	}
+	f.v2report(reportsvc.CreateInput{SessionID: worker, State: domain.ReportBlocked, Note: "which region?", FollowUpID: watch.ID})
+	if fu := f.followUp(watch.ID); fu.Status != domain.FollowUpFired {
+		t.Fatalf("done watch = %s after a blocked answer naming it, want fired", fu.Status)
 	}
 }

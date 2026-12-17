@@ -18,7 +18,7 @@ Under Orchestrator V2 a worker of an orchestrator has three reports:
 
 ```text
 ao report --done --note <text> [--follow-up <id>] [output flags]
-ao report --blocked --note <text> [output flags]
+ao report --blocked --note <text> [--follow-up <id>] [output flags]
 ao report --waiting [--for <duration>] --note <text>
 ```
 
@@ -94,8 +94,9 @@ ao report --waiting --for 20m --note "CI running on PR #42"
 ```
 
 When the orchestrator sets a follow-up about you, it sends you its id. Once
-that work is finished or the condition is true, report it with that id; the
-report closes the follow-up. Use the id only for that report:
+that work is finished or the condition is true, report it with that id on a
+`--done` (or `--blocked`) report; that report closes the follow-up. A
+`--waiting` report can't carry it. Use the id only for that report:
 
 ```bash
 ao report --done --follow-up fu_3f9a2c1d7e4b --note "CI passed on PR #42"

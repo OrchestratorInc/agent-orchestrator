@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 )
 
 // orchestratorOnlyRoutes are the commands only an Orchestrator V2 orchestrator runs:
@@ -33,7 +34,8 @@ var orchestratorOnlyRoutes = map[string]string{
 type workerGuard struct {
 	routes chi.Routes
 	mode   func(context.Context) domain.OrchestratorMode
-	// orchestratedWorker reports a worker session in a project with a live orchestrator.
+	// orchestratedWorker reports a worker session in a project with a live orchestrator, or a
+	// subagent of one: a subagent acts for its worker and may start subagents but not workers.
 	orchestratedWorker func(context.Context, domain.SessionID) bool
 }
 
@@ -80,4 +82,27 @@ func subagentSpawn(r *http.Request) bool {
 		Kind domain.SessionKind `json:"kind"`
 	}
 	return json.Unmarshal(body, &req) == nil && req.Kind == domain.KindSubagent
+}
+
+// guardSessions is what the worker guard reads about sessions.
+type guardSessions interface {
+	Get(ctx context.Context, id domain.SessionID) (domain.Session, error)
+	List(ctx context.Context, filter sessionsvc.ListFilter) ([]domain.Session, error)
+}
+
+// orchestratedWorkerCheck reports a worker in a project with a live orchestrator, or a subagent of
+// one: a worker's subagent acts for that worker, so it may not start workers either.
+func orchestratedWorkerCheck(sessions guardSessions) func(context.Context, domain.SessionID) bool {
+	return func(ctx context.Context, id domain.SessionID) bool {
+		rec, err := sessions.Get(ctx, id)
+		if err == nil && rec.Kind == domain.KindSubagent && rec.ParentSessionID != "" {
+			rec, err = sessions.Get(ctx, rec.ParentSessionID)
+		}
+		if err != nil || rec.Kind != domain.KindWorker || rec.ProjectID == "" {
+			return false
+		}
+		active := true
+		orchestrators, err := sessions.List(ctx, sessionsvc.ListFilter{ProjectID: rec.ProjectID, Active: &active, OrchestratorOnly: true})
+		return err == nil && len(orchestrators) > 0
+	}
 }

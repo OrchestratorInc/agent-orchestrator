@@ -1218,6 +1218,10 @@ func (b PreparedBatch) fromSubagent() bool {
 	return slices.ContainsFunc(b.Reports, func(report domain.ReportRecord) bool { return report.FromSubagent })
 }
 
+// stuckWorkers are the workers whose stuck report interrupts a chat orchestrator. An Orchestrator V2
+// worker's stuck is stored as blocked, which never interrupts: it wakes the orchestrator after the gather
+// window, and the V2 filter already collapses its repeats (cooledState), so coalesceReports and the
+// needs_input deferral below have nothing of it to handle either.
 func (b PreparedBatch) stuckWorkers() []domain.SessionID {
 	seen := map[domain.SessionID]bool{}
 	var out []domain.SessionID

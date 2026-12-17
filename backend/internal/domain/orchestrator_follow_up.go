@@ -196,7 +196,7 @@ func (f OrchestratorFollowUp) TimerMatches(rec ReportRecord) bool {
 		return false
 	}
 	if rec.FollowUpID == f.ID {
-		return true
+		return rec.State.AnswersFollowUp()
 	}
 	if f.MatchState == "" {
 		return rec.State == ReportDone
@@ -208,7 +208,7 @@ func (f OrchestratorFollowUp) TimerMatches(rec ReportRecord) bool {
 // watch only for a report that names it, any other watch for its state.
 func (f OrchestratorFollowUp) Matches(rec ReportRecord) bool {
 	if f.Conditional() || rec.FollowUpID == f.ID {
-		return rec.FollowUpID == f.ID
+		return rec.FollowUpID == f.ID && rec.State.AnswersFollowUp()
 	}
 	return stateMatches(f.MatchState, rec.State)
 }
