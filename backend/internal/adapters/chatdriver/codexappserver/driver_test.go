@@ -1279,7 +1279,7 @@ func TestApprovalSettingsMirrorTUIPosture(t *testing.T) {
 		{false, ports.PermissionMode("nonsense"), "never", "danger-full-access", "user"},
 		{true, ports.PermissionModeAuto, "never", "read-only", "user"},
 	} {
-		policy, sandbox, reviewer := launchApprovalSettings(tc.mode, tc.readOnly)
+		policy, sandbox, reviewer := launchApprovalSettings(tc.mode, tc.readOnly, false)
 		if policy != tc.policy || sandbox != tc.sandbox || reviewer != tc.reviewer {
 			t.Errorf("approval settings(%q, readOnly=%t) = %q/%q/%q, want %q/%q/%q", tc.mode, tc.readOnly, policy, sandbox, reviewer, tc.policy, tc.sandbox, tc.reviewer)
 		}
@@ -1288,7 +1288,7 @@ func TestApprovalSettingsMirrorTUIPosture(t *testing.T) {
 
 func TestReadOnlyTurnCannotOverrideSandbox(t *testing.T) {
 	params := map[string]any{}
-	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}, true, false)
+	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}, true, false, false)
 	if params["approvalPolicy"] != "never" || params["approvalsReviewer"] != "user" ||
 		!reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "readOnly", "networkAccess": true}) {
 		t.Fatalf("read-only turn settings = %#v", params)
@@ -1323,6 +1323,69 @@ func TestBackgroundReadOnlySandboxPersistsAcrossTurnOverrides(t *testing.T) {
 	}
 	if turnParams["approvalPolicy"] != "never" || turnParams["approvalsReviewer"] != "user" || !reflect.DeepEqual(turnParams["sandboxPolicy"], map[string]any{"type": "readOnly", "networkAccess": false}) {
 		t.Fatalf("background turn settings = %#v", turnParams)
+	}
+}
+
+// A V2 orchestrator may not edit files: whatever the user's mode, its thread and
+// every turn stay in the read-only sandbox (network on for ao and gh), while the
+// mode's approval policy still decides whether anything else asks.
+func TestNoFileEditsKeepsTheReadOnlySandbox(t *testing.T) {
+	for _, tc := range []struct {
+		mode   ports.PermissionMode
+		policy string
+	}{
+		{ports.PermissionModeBypassPermissions, "never"},
+		{ports.PermissionModeAcceptEdits, "on-request"},
+		{ports.PermissionModeAuto, "on-request"},
+	} {
+		policy, sandbox, _ := launchApprovalSettings(tc.mode, false, true)
+		if policy != tc.policy || sandbox != "read-only" {
+			t.Errorf("launch settings(%q, noFileEdits) = %q/%q, want %q/read-only", tc.mode, policy, sandbox, tc.policy)
+		}
+		params := map[string]any{}
+		applyTurnSettings(params, ports.ChatTurnSettings{Approval: tc.mode}, false, true, false)
+		if params["approvalPolicy"] != tc.policy ||
+			!reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "readOnly", "networkAccess": true}) {
+			t.Errorf("turn settings(%q, noFileEdits) = %#v", tc.mode, params)
+		}
+	}
+	params := map[string]any{}
+	applyTurnSettings(params, ports.ChatTurnSettings{Model: "gpt"}, false, true, false)
+	if !reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "readOnly", "networkAccess": true}) {
+		t.Fatalf("a turn without an approval choice must still restate the sandbox: %#v", params)
+	}
+	if conv := (&conversation{noFileEdits: true, launchMode: ports.PermissionModeAcceptEdits}); !conv.SandboxAllowsNetwork("") {
+		t.Fatal("the no-edit sandbox keeps network for ao and gh")
+	}
+}
+
+func TestNoFileEditsThreadStartsReadOnly(t *testing.T) {
+	d, srv := newTestDriver(t)
+	conv, err := d.Start(context.Background(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeBypassPermissions, NoFileEdits: true, Ephemeral: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conv.Close() }()
+	start := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/start" })
+	var startParams map[string]any
+	if err := json.Unmarshal(start.Params, &startParams); err != nil {
+		t.Fatal(err)
+	}
+	if startParams["sandbox"] != "read-only" || startParams["approvalPolicy"] != "never" {
+		t.Fatalf("no-edit thread settings = %#v", startParams)
+	}
+}
+
+func TestNoFileEditsDeclinesFileChanges(t *testing.T) {
+	conv := &conversation{noFileEdits: true, pending: map[string]*parkedRequest{}}
+	result, err := conv.handleServerRequest(context.Background(), serverRequest{
+		Method: "item/fileChange/requestApproval", ID: json.RawMessage(`7`),
+		Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","availableDecisions":["accept","decline"]}`),
+	})
+	if err != nil || !reflect.DeepEqual(result, map[string]any{"decision": "decline"}) || len(conv.pending) != 0 {
+		t.Fatalf("file change = %#v, %v, pending = %#v", result, err, conv.pending)
 	}
 }
 

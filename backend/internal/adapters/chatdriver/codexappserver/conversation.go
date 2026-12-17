@@ -73,6 +73,9 @@ type conversation struct {
 	asyncCompaction bool
 	readOnly        bool
 	disableNetwork  bool
+	// noFileEdits pins the read-only sandbox for an orchestrator that may not
+	// edit files; unlike readOnly the user's approval policy still applies.
+	noFileEdits bool
 	// launchMode is the permission mode the thread started or resumed with;
 	// a turn without its own approval setting runs under it.
 	launchMode ports.PermissionMode
@@ -557,7 +560,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		// must not produce a second turn.
 		params["clientUserMessageId"] = msg.ClientMessageID
 	}
-	applyTurnSettings(params, msg.Settings, c.readOnly, c.disableNetwork)
+	applyTurnSettings(params, msg.Settings, c.readOnly, c.noFileEdits, c.disableNetwork)
 	// A service tier sticks to the thread once set, so leaving the fast tier
 	// has to be said: an explicit null returns the thread to its default.
 	if msg.Settings.Fast {
@@ -613,7 +616,9 @@ func (c *conversation) recordTurnReply(id string) {
 // Only fields the caller actually chose are sent. An omitted field lets the
 // provider fall back to what the thread was started with, which is why a caller
 // that chooses nothing behaves exactly as it did before per-turn settings existed.
-func applyTurnSettings(params map[string]any, settings ports.ChatTurnSettings, readOnly, disableNetwork bool) {
+func applyTurnSettings(
+	params map[string]any, settings ports.ChatTurnSettings, readOnly, noFileEdits, disableNetwork bool,
+) {
 	if settings.Model != "" {
 		params["model"] = settings.Model
 	}
@@ -631,6 +636,11 @@ func applyTurnSettings(params map[string]any, settings ports.ChatTurnSettings, r
 		params["approvalPolicy"] = policy
 		params["approvalsReviewer"] = approvalReviewer(settings.Approval)
 		params["sandboxPolicy"] = turnSandboxPolicy(sandbox)
+	}
+	if noFileEdits && !readOnly {
+		// Every turn restates the read-only sandbox, so no approval mode can
+		// reopen workspace writes; network stays on for ao and gh.
+		params["sandboxPolicy"] = map[string]any{"type": "readOnly", "networkAccess": !disableNetwork}
 	}
 	if readOnly {
 		// Reviewers need gh and ao review submit; text-only background calls
@@ -1085,6 +1095,10 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 	requestID := rawID(req.ID)
 	if requestID == "" {
 		return nil, errors.New("server request carried no id")
+	}
+	if req.Method == "item/fileChange/requestApproval" && c.noFileEdits {
+		// An orchestrator that may not edit files never gets a patch applied.
+		return map[string]any{"decision": "decline"}, nil
 	}
 
 	decisions, summary, detail, turnID := parseApproval(req.Method, req.Params)

@@ -64,6 +64,7 @@ func TestWorkerGuardRefusesOrchestratorOnlyCommandsFromV2Workers(t *testing.T) {
 		"/api/v1/sessions/ao-1/follow-ups/fu-1/cancel",
 		"/api/v1/sessions/ao-1/wake/done",
 		"/api/v1/projects/p1/routines/r1/pause",
+		"/api/v1/projects/p1/orchestrator/ensure-chat",
 	} {
 		rec := guardedCall(t, h, http.MethodPost, path, "ao-2", `{"kind":"worker"}`)
 		if rec.Code != http.StatusForbidden {
@@ -97,6 +98,16 @@ func TestWorkerGuardLetsEverythingElseThrough(t *testing.T) {
 				t.Fatalf("%s %s = %d %q, want 200 with the body intact", tc.method, tc.path, rec.Code, rec.Body.String())
 			}
 		})
+	}
+}
+
+// A subagent start the session controller accepts reaches it whole, even past the
+// gate's usual 16 MiB body peek.
+func TestWorkerGuardKeepsALargeSubagentBodyIntact(t *testing.T) {
+	body := `{"kind":"subagent","prompt":"` + strings.Repeat("x", maxGatedBodyBytes+1024) + `"}`
+	rec := guardedCall(t, guardedRouter(domain.OrchestratorModeV2, true), http.MethodPost, "/api/v1/sessions", "ao-2", body)
+	if rec.Code != http.StatusOK || rec.Body.Len() != len(body) {
+		t.Fatalf("large subagent start = %d with %d bytes, want 200 with %d", rec.Code, rec.Body.Len(), len(body))
 	}
 }
 

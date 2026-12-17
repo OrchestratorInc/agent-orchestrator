@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 )
@@ -26,6 +27,7 @@ var orchestratorOnlyRoutes = map[string]string{
 	"POST /api/v1/sessions/{sessionId}/follow-ups/{followUpId}/cancel": "ao follow-up cancel",
 	"POST /api/v1/sessions/{sessionId}/wake/done":                      "ao wake done",
 	"POST /api/v1/projects/{id}/routines/{routineId}/pause":            "ao orchestrator routine pause",
+	"POST /api/v1/projects/{id}/orchestrator/ensure-chat":              "starting the orchestrator chat",
 }
 
 // workerGuard refuses orchestrator-only commands from an orchestrator's worker in Orchestrator V2:
@@ -70,11 +72,15 @@ func (g *workerGuard) middleware(next http.Handler) http.Handler {
 	})
 }
 
-// subagentSpawn reports a session start for a subagent, which a worker may make; the body is restored for the handler.
+// subagentSpawn reports a session start for a subagent, which a worker may make. It reads as much
+// as the session controller accepts and hands the handler the whole body: what it read, then the rest.
 func subagentSpawn(r *http.Request) bool {
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxGatedBodyBytes))
-	_ = r.Body.Close()
-	r.Body = io.NopCloser(bytes.NewReader(body))
+	original := r.Body
+	body, err := io.ReadAll(io.LimitReader(original, controllers.MaxSpawnBodyBytes))
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(body), original), original}
 	if err != nil {
 		return false
 	}

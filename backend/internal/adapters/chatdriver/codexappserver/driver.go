@@ -427,8 +427,9 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	}
 
 	d.addSkillRoots(ctx, conv, cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
-	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly)
+	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits)
 	conv.readOnly = cfg.ReadOnly
+	conv.noFileEdits = cfg.NoFileEdits
 	conv.disableNetwork = cfg.DisableNetwork
 	conv.launchMode = cfg.Permissions
 	params := map[string]any{
@@ -525,6 +526,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		// loaded thread. Host replay bridges output and unresolved server requests
 		// across the daemon detach without waiting for the active turn to settle.
 		conv.readOnly = cfg.ReadOnly
+		conv.noFileEdits = cfg.NoFileEdits
 		conv.launchMode = cfg.Permissions
 		// Neither the tier nor the collaboration mode the thread was left on is
 		// known; the next turn states both.
@@ -535,8 +537,9 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	}
 
 	d.addSkillRoots(ctx, conv, cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
-	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly)
+	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits)
 	conv.readOnly = cfg.ReadOnly
+	conv.noFileEdits = cfg.NoFileEdits
 	conv.launchMode = cfg.Permissions
 	params := map[string]any{
 		"threadId":          cfg.ProviderConversationID,
@@ -937,7 +940,7 @@ func (c *conversation) SandboxAllowsNetwork(turnMode ports.PermissionMode) bool 
 	if c.disableNetwork {
 		return false
 	}
-	if c.readOnly {
+	if c.readOnly || c.noFileEdits {
 		return true
 	}
 	if turnMode == "" {
@@ -947,11 +950,18 @@ func (c *conversation) SandboxAllowsNetwork(turnMode ports.PermissionMode) bool 
 	return sandbox == "danger-full-access"
 }
 
-func launchApprovalSettings(mode ports.PermissionMode, readOnly bool) (policy, sandbox, reviewer string) {
+// launchApprovalSettings maps a launch onto Codex's thread settings. A reviewer
+// (readOnly) never asks; a launch that may not edit files keeps the user's
+// approval policy inside the read-only sandbox, so apply_patch cannot write and
+// any escalation still reaches the user.
+func launchApprovalSettings(mode ports.PermissionMode, readOnly, noFileEdits bool) (policy, sandbox, reviewer string) {
 	if readOnly {
 		return "never", "read-only", "user"
 	}
 	policy, sandbox = approvalSettings(mode)
+	if noFileEdits {
+		sandbox = "read-only"
+	}
 	return policy, sandbox, approvalReviewer(mode)
 }
 
@@ -1083,8 +1093,9 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 		return nil, errors.New("side provider host already owns a conversation")
 	}
 	d.addSkillRoots(ctx, conv, cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
-	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly)
+	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits)
 	conv.readOnly = cfg.ReadOnly
+	conv.noFileEdits = cfg.NoFileEdits
 	conv.disableNetwork = cfg.DisableNetwork
 	conv.launchMode = cfg.Permissions
 	params := map[string]any{

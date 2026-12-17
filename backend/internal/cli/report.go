@@ -111,8 +111,9 @@ func (c *commandContext) report(ctx context.Context, args []string, o reportOpti
 		if selected != domain.ReportWaiting {
 			return usageError{errors.New("usage: --for goes only with --waiting")}
 		}
-		if d, err := time.ParseDuration(strings.TrimSpace(o.waitingFor)); err != nil || d <= 0 {
-			return usageError{errors.New("usage: --for takes a duration such as 30m or 2h")}
+		d, err := time.ParseDuration(strings.TrimSpace(o.waitingFor))
+		if err != nil || d < domain.MinReportWaitingFor || d > domain.MaxReportWaitingFor {
+			return usageError{errors.New("usage: --for takes a duration from 1m to 24h, such as 30m or 2h")}
 		}
 	}
 	if selected == "" && o.noteSet {

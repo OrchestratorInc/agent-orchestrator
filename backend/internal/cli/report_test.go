@@ -33,6 +33,8 @@ func TestReportValidation(t *testing.T) {
 		{"blocked with done", []string{"report", "--blocked", "--done", "--note", "x"}},
 		{"for without waiting", []string{"report", "--done", "--for", "10m", "--note", "x"}},
 		{"for not a duration", []string{"report", "--waiting", "--for", "soon", "--note", "x"}},
+		{"for under a minute", []string{"report", "--waiting", "--for", "30s", "--note", "x"}},
+		{"for over a day", []string{"report", "--waiting", "--for", "25h", "--note", "x"}},
 		{"invalid created PR", []string{"report", "--pr-created", "git://github.com/o/r/pull/1"}},
 		{"invalid reviewed PR host", []string{"report", "--pr-reviewed", "https://example.com/o/r/pull/1"}},
 		{"invalid PR path", []string{"report", "--pr-created", "https://github.com/o/r/issues/1"}},

@@ -207,7 +207,8 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 		ValidateModel: func(ctx context.Context, _ acpdriver.LaunchConfig, model string) error {
 			return claudeValidateModel(ctx, plugin, model)
 		},
-		ReadOnly: claudeReadOnlySession,
+		ReadOnly:            claudeReadOnlySession,
+		EnforcesNoFileEdits: true,
 	}, log)}
 }
 

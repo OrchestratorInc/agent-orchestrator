@@ -466,6 +466,11 @@ func (c *Coordinator) nextEarlyFlush(ctx context.Context, now time.Time) (domain
 		if hold := c.earlyHold[lane]; hold.After(flushAt) {
 			flushAt = hold
 		}
+		// A V2 gather window is a promise to the orchestrator: an early flush
+		// never wakes it before the window closes.
+		if gather := gatherDeadline(byLane[lane]); gather.After(flushAt) {
+			flushAt = gather
+		}
 		// Only the original done settlement deadline may be shortened. An
 		// attempted batch's earlier urgent row can hold a longer retry time.
 		if first.DeliveryBatchID != "" && (first.State != domain.ReportDone || first.AvailableAt.After(first.SettlementDeadline)) && first.AvailableAt.After(flushAt) {
@@ -516,6 +521,17 @@ func claimsDone(pending []domain.ReportRecord) bool {
 		}
 	}
 	return false
+}
+
+// gatherDeadline is the latest V2 gather window among a lane's pending reports.
+func gatherDeadline(pending []domain.ReportRecord) time.Time {
+	var deadline time.Time
+	for _, report := range pending {
+		if report.FilterReason == domain.ReportReasonGather && report.AvailableAt.After(deadline) {
+			deadline = report.AvailableAt
+		}
+	}
+	return deadline
 }
 
 // settlesDone excludes a done the V2 filter set to ride along.

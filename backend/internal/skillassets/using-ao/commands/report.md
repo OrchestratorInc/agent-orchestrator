@@ -80,14 +80,20 @@ After provisioning, idle, waiting, or exited workers do not hold the batch.
 Killed workers do not hold it. Reports stay pending without an active orchestrator.
 Under Orchestrator V2, `--blocked` (a question, or you cannot proceed) and
 `--done` wake the orchestrator after a gather window of up to 20 seconds, so
-reports arriving together come in one wake. A done report is never dropped.
+reports arriving together come in one wake. When the orchestrator's
+`doneReports` setting is `log`, a done report that nothing is waiting for does
+not wake it and rides along with its next wake instead. A done report is never
+dropped.
 
 If your turn ends mid-task without any report, the orchestrator gets one note
 that you stopped without reporting, once per idle stretch, until you report or
-are given new work. If you are deliberately waiting, such as for CI, say so
+are given new work. Whether that note wakes it depends on its `silentWorkers`
+setting: `wake` wakes it, `log` (the default) brings it along with the next
+wake, and `off` sends no note at all. If you are deliberately waiting, such as for CI, say so
 with `--waiting`; it covers the current turn only and does not wake the
 orchestrator. Add `--for` with how long you expect to wait (1m to 24h); if you
-are still quiet after that, the orchestrator gets one note saying so:
+are still quiet after that, the orchestrator gets one note saying so, under the
+same `silentWorkers` setting (none when it is `off`):
 
 ```bash
 ao report --waiting --for 20m --note "CI running on PR #42"

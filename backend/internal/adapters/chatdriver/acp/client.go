@@ -87,6 +87,13 @@ func (c *conversation) RequestPermission(
 				"provider permission policy selected unoffered option %q", selected)
 		}
 	}
+	if noFileEdits && ports.NormalizePermissionMode(mode) == ports.PermissionModeBypassPermissions {
+		// The provider runs ask-first for a session that may not edit files (see
+		// askingPermission); AO keeps the user's bypass for everything but edits.
+		if allow, ok := allowOnceOption(params); ok {
+			return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
+		}
+	}
 	decisions := make([]ports.ChatDecisionOption, 0, len(params.Options))
 	for _, option := range params.Options {
 		id := string(option.OptionId)
@@ -121,6 +128,15 @@ func refuseFileEdit(params acpsdk.RequestPermissionRequest) acpsdk.RequestPermis
 		}
 	}
 	return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}
+}
+
+func allowOnceOption(params acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
+	for _, option := range params.Options {
+		if option.Kind == acpsdk.PermissionOptionKindAllowOnce {
+			return option.OptionId, true
+		}
+	}
+	return "", false
 }
 
 // RequestApproval parks a provider extension on AO's durable approval flow.

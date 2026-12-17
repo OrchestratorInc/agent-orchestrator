@@ -186,6 +186,11 @@ type Config struct {
 	// PermissionPolicy for them; the binding's SessionMeta restricts the tools.
 	// Without it a read-only launch that has tools is refused.
 	ReadOnly func(LaunchConfig) ReadOnlySession
+	// EnforcesNoFileEdits says the binding denies its file-edit tools itself for a
+	// LaunchConfig.NoFileEdits launch (Claude's disallowedTools). Other bindings run
+	// such a launch in the provider's ask-first mode, so every edit reaches
+	// RequestPermission and is refused there.
+	EnforcesNoFileEdits bool
 	// ClientExtension handles provider-defined agent-to-client JSON-RPC methods.
 	ClientExtension ClientExtensionHandler
 	// ClientExtensionAliases maps explicitly supported legacy wire methods onto
@@ -573,12 +578,56 @@ func (d *Driver) Harness() domain.AgentHarness { return d.cfg.Harness }
 func (d *Driver) sessionPolicy(
 	cfg LaunchConfig,
 	init acpsdk.InitializeResponse,
-) (func(ports.PermissionMode) string, PermissionPolicy) {
-	if !cfg.ReadOnly || d.cfg.ReadOnly == nil {
-		return d.sessionMode(init), d.cfg.PermissionPolicy
+) (func(ports.PermissionMode) string, func(ports.ChatTurnSettings) []SessionOption, PermissionPolicy) {
+	if cfg.ReadOnly && d.cfg.ReadOnly != nil {
+		session := d.cfg.ReadOnly(cfg)
+		return func(ports.PermissionMode) string { return session.Mode }, d.cfg.SessionOptions, session.PermissionPolicy
 	}
-	session := d.cfg.ReadOnly(cfg)
-	return func(ports.PermissionMode) string { return session.Mode }, session.PermissionPolicy
+	modeFor, optionsFor := d.sessionMode(init), d.cfg.SessionOptions
+	if !d.asksForEdits(cfg) {
+		return modeFor, optionsFor, d.cfg.PermissionPolicy
+	}
+	// The provider never auto-approves an edit; AO keeps the user's mode for everything else.
+	var askingMode func(ports.PermissionMode) string
+	if modeFor != nil {
+		askingMode = func(mode ports.PermissionMode) string { return modeFor(askingPermission(mode)) }
+	}
+	var askingOptions func(ports.ChatTurnSettings) []SessionOption
+	if optionsFor != nil {
+		askingOptions = func(settings ports.ChatTurnSettings) []SessionOption {
+			settings.Approval = askingPermission(settings.Approval)
+			return optionsFor(settings)
+		}
+	}
+	return askingMode, askingOptions, d.cfg.PermissionPolicy
+}
+
+// launch builds the provider command. A launch that may not edit files on a
+// binding that cannot deny edits itself gets no bypass or auto-edit flag, so
+// the provider asks before every edit.
+func (d *Driver) launch(ctx context.Context, cfg LaunchConfig) (Launch, error) {
+	if d.asksForEdits(cfg) {
+		cfg.Permissions = askingPermission(cfg.Permissions)
+	}
+	return d.cfg.Launch(ctx, cfg)
+}
+
+// asksForEdits reports a launch that may not edit files on a binding that cannot deny
+// its edit tools itself: the provider then runs in its ask-first mode.
+func (d *Driver) asksForEdits(cfg LaunchConfig) bool {
+	return cfg.NoFileEdits && !cfg.ReadOnly && !d.cfg.EnforcesNoFileEdits
+}
+
+// askingPermission is the provider-side mode for a launch that may not edit files:
+// a mode in which the provider approves edits itself (bypass, accept edits, auto)
+// becomes default, so it asks AO, which refuses edits and applies the user's mode
+// to the rest. Default and ask are kept.
+func askingPermission(mode ports.PermissionMode) ports.PermissionMode {
+	switch ports.NormalizePermissionMode(mode) {
+	case ports.PermissionModeBypassPermissions, ports.PermissionModeAcceptEdits, ports.PermissionModeAuto:
+		return ports.PermissionModeDefault
+	}
+	return mode
 }
 
 // checkReadOnly refuses a read-only launch the binding cannot honor. A launch
@@ -727,10 +776,10 @@ func (d *Driver) openNewSession(
 	if resp.SessionId == "" {
 		return errors.New("ACP session/new returned no session id")
 	}
-	modeFor, permissionFor := d.sessionPolicy(launchCfg, init)
+	modeFor, optionsFor, permissionFor := d.sessionPolicy(launchCfg, init)
 	conv.start(
 		string(resp.SessionId), d.sessionCapabilities(init),
-		modeFor, d.cfg.SessionOptions, permissionFor,
+		modeFor, optionsFor, permissionFor,
 		settings.Approval, d.cfg.ValidateTurnSettings, d.suppressedModeOptions(resp.ConfigOptions),
 		conv.legacyWire.modelState(), d.sessionModes(resp.Modes),
 	)
@@ -891,10 +940,10 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		// frames still file under their launches. Restored before the reader
 		// gate opens, ahead of any frame.
 		conv.restoreAnnouncedSubagents(live.ClientState)
-		modeFor, permissionFor := d.sessionPolicy(launchCfg, init)
+		modeFor, optionsFor, permissionFor := d.sessionPolicy(launchCfg, init)
 		conv.start(
 			cfg.ProviderConversationID, d.sessionCapabilities(init),
-			modeFor, d.cfg.SessionOptions, permissionFor,
+			modeFor, optionsFor, permissionFor,
 			cfg.Permissions, d.cfg.ValidateTurnSettings, d.suppressedModeOptions(setup.ConfigOptions),
 			setup.Models, d.sessionModes(setup.Modes),
 		)
@@ -1022,10 +1071,10 @@ func (d *Driver) resumeSession(
 		}
 	}
 	conv.hasDurableTurns = cfg.HasPriorTurns
-	modeFor, permissionFor := d.sessionPolicy(launchCfg, init)
+	modeFor, optionsFor, permissionFor := d.sessionPolicy(launchCfg, init)
 	conv.start(
 		cfg.ProviderConversationID, d.sessionCapabilities(init),
-		modeFor, d.cfg.SessionOptions, permissionFor,
+		modeFor, optionsFor, permissionFor,
 		cfg.Permissions, d.cfg.ValidateTurnSettings, d.suppressedModeOptions(configOptions),
 		conv.legacyWire.modelState(), d.sessionModes(modes),
 	)
@@ -1349,7 +1398,7 @@ func (d *Driver) connectProcess(
 			}
 			// Binary resolution, generated provider files, and credential rotation
 			// are launch-only effects. None run when reconnecting to a live host.
-			launch, err := d.cfg.Launch(prepareCtx, cfg)
+			launch, err := d.launch(prepareCtx, cfg)
 			if err != nil {
 				return persistenthost.PreparedProvider{}, err
 			}

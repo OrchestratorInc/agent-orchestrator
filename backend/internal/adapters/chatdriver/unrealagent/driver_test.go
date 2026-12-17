@@ -38,11 +38,14 @@ func TestDriverRequiresExplicitBypassPermissions(t *testing.T) {
 	if missing := ports.MissingCapabilitiesForPermissions(caps, ports.PermissionModeBypassPermissions); len(missing) != 0 {
 		t.Fatalf("bypass production capabilities missing %v", missing)
 	}
-	if err := validateStart(t.TempDir(), ports.PermissionModeBypassPermissions, false, nil); err != nil {
+	if err := validateStart(t.TempDir(), ports.PermissionModeBypassPermissions, false, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateStart(t.TempDir(), ports.PermissionModeDefault, false, nil); err == nil {
+	if err := validateStart(t.TempDir(), ports.PermissionModeDefault, false, false, nil); err == nil {
 		t.Fatal("default permissions unexpectedly accepted without an approval channel")
+	}
+	if err := validateStart(t.TempDir(), ports.PermissionModeBypassPermissions, false, true, nil); err == nil {
+		t.Fatal("a no-edit orchestrator unexpectedly accepted without a way to refuse edits")
 	}
 }
 
@@ -113,6 +116,6 @@ func TestReplayFailureTerminatesFreshHost(t *testing.T) {
 }
 
 func TestFailureOriginStack(t *testing.T) {
-	err := validateStart("relative", ports.PermissionModeBypassPermissions, false, nil)
+	err := validateStart("relative", ports.PermissionModeBypassPermissions, false, false, nil)
 	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/unrealagent")
 }

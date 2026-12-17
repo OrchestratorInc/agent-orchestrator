@@ -37,8 +37,8 @@ type CreateInput struct {
 
 // Bounds of ao report --waiting --for.
 const (
-	MinWaitingFor = time.Minute
-	MaxWaitingFor = 24 * time.Hour
+	MinWaitingFor = domain.MinReportWaitingFor
+	MaxWaitingFor = domain.MaxReportWaitingFor
 )
 
 // ArtifactRecorder shows a reported artifact in the worker's chat thread. It

@@ -233,6 +233,59 @@ func TestWaitingPastItsDurationIsFlaggedOnce(t *testing.T) {
 	}
 }
 
+// A short wait runs on its own clock, not after the ten-minute silent-stop grace.
+func TestShortWaitIsFlaggedBeforeTheSilentGrace(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	h := f.healthLoop(domain.OrchestratorModeV2)
+	start := f.now
+	f.v2report(reportsvc.CreateInput{SessionID: worker, State: domain.ReportWaiting, Note: "a deploy", WaitingFor: 2 * time.Minute})
+	f.turn(worker, start, f.now.Add(time.Second))
+	f.now = start.Add(time.Minute)
+	f.tick(h)
+	if got := f.silentReports(worker); len(got) != 0 {
+		t.Fatalf("flagged before the wait was over: %+v", got)
+	}
+	f.now = start.Add(3 * time.Minute)
+	f.tick(h)
+	if got := f.silentReports(worker); len(got) != 1 || !strings.Contains(got[0].Note, "for about 2m") {
+		t.Fatalf("overdue notes three minutes in = %+v, want one", got)
+	}
+}
+
+// New work from the orchestrator starts a new idle stretch, like a message from the user.
+func TestOrchestratorAssignmentStartsANewIdleStretch(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	h := f.healthLoop(domain.OrchestratorModeV2)
+	f.turn(worker, f.now, f.now.Add(time.Minute))
+	f.now = f.now.Add(12 * time.Minute)
+	f.tick(h)
+	if got := f.silentReports(worker); len(got) != 1 {
+		t.Fatalf("silent reports = %d, want 1", len(got))
+	}
+	sessions, err := f.store.ListSessions(f.ctx, "proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var orchestrator domain.SessionID
+	for _, rec := range sessions {
+		if rec.Kind == domain.KindOrchestrator {
+			orchestrator = rec.ID
+		}
+	}
+	f.now = f.now.Add(time.Second)
+	if err := f.store.RecordSessionInteraction(f.ctx, worker, string(orchestrator), f.now); err != nil {
+		t.Fatal(err)
+	}
+	f.turn(worker, f.now.Add(time.Second), f.now.Add(time.Minute))
+	f.now = f.now.Add(12 * time.Minute)
+	f.tick(h)
+	if got := f.silentReports(worker); len(got) != 2 {
+		t.Fatalf("silent reports = %d after the orchestrator sent new work, want 2", len(got))
+	}
+}
+
 func TestWaitingWithoutDurationIsNeverFlagged(t *testing.T) {
 	f := newFlow(t)
 	worker := f.session(domain.KindWorker)
