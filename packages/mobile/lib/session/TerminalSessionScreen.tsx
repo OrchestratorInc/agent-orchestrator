@@ -1,6 +1,6 @@
 import { deliverableArtifacts } from "../../../shared/artifacts/deliverables";
 import { XtermJsWebView, type XtermWebViewHandle } from "@fressh/react-native-xtermjs-webview";
-import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { Stack, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Keyboard, LayoutAnimation, Platform, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -24,6 +24,7 @@ import {
 	type SendTarget,
 } from "./sendRoute";
 import { useApp } from "../store";
+import { useMarkChatRead } from "../chat/useMarkChatRead";
 import { useVoiceInput } from "../voice/useVoiceInput";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { closeShellTerminal } from "../chat/api";
@@ -173,7 +174,10 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		setPaintEpoch((epoch) => epoch + 1);
 	}, []);
 
-	const { sessions, orchestrators, restore, refresh, config: activeConfig } = useApp();
+	const { sessions, orchestrators, restore, refresh, setWorkerRead, config: activeConfig } = useApp();
+	const focused = useIsFocused();
+	const markRead = useCallback((readId: string, replyAt: string) => setWorkerRead(readId, true, replyAt), [setWorkerRead]);
+	useMarkChatRead(focused && !shellOnly && status === "open", shellOnly ? undefined : sessions.find((s) => s.id === sessionId), markRead);
 	const known =
 		sessions.find((s) => s.id === sessionId) ??
 		orchestrators.find((o) => o.id === sessionId) ??

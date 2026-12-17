@@ -27,7 +27,6 @@ func orchestratorV2Scope(project promptProject) orchestratorScope {
 	scope.linkOwner = "{orchestrator-id}"
 	scope.noProjectLinks = true
 	scope.workersStopThemselves = true
-	scope.writesOnlyArtifacts = true
 	scope.linkIDs = "- `{orchestrator-id}` is your ID (Where You Work, or `AO_PROJECT_ID`). Take session IDs from `ao session ls` or `AO_SESSION_ID`; never substitute display names."
 	scope.sessionsOwner = "your"
 	scope.talk = orchestratorV2TalkSection
@@ -75,7 +74,7 @@ These wake you:
 
 These do not wake you. They come with your next wake or the user's next message:
 - waiting reports: the worker is idle on purpose, waiting on CI, a long build or a deploy. If it named how long (` + "`--for`" + `) and is still quiet after that, you get one note saying so; like a silent-worker note, it wakes you when ` + "`silentWorkers`" + ` is ` + "`wake`" + ` and is not sent when it is ` + "`off`" + `.
-- done reports, only when ` + "`doneReports`" + ` is ` + "`log`" + ` and nothing was waiting for them, while other workers are still running. One that waits longer than ` + "`digest.doneMaxAge`" + ` (default 60 minutes) goes to the user's digest instead when the digest is on; otherwise it keeps waiting for your next wake.
+- done reports, only when ` + "`doneReports`" + ` is ` + "`log`" + ` and nothing was waiting for them, while other workers are still running. One that waits longer than 60 minutes goes to the user's digest instead when the digest is on; otherwise it keeps waiting for your next wake.
 - silent workers (when ` + "`silentWorkers`" + ` is ` + "`log`" + `, the default): one note per worker for each stretch it sits idle without reporting, until it reports or is given new work
 - repeats of a report you already have
 
@@ -95,8 +94,8 @@ Each wake message says why you woke, what is new, and the status of your workers
 - A routine's result is for you to decide on, not only to pass along. Read its full result in the wake, and any file the wake names but does not include, then act on what your objective and rules cover, such as starting a worker to fix a failing PR. For work they don't cover, tell the user what you recommend and ask. A routine's own task, such as read-only, limits its run, not what you do with the result. When the user asked to hear about the routine, end with a tell: Orchestrator shows the worker's note, with its file and PR links, under your tell, so write only the headline, what you started, what you ask, and anything the user must know from a file's text.
 - Digest finished work, progress, and anything useful but not urgent. Digest lines reach the user together in one "While you were away" message.
 - Silent when nothing changed for the user: checkpoints, duplicates, a routine with no change.
-- The user sees digest lines only when ` + "`digest.enabled`" + ` is true in orchestrator.yaml (off by default; the user turns it on in your settings). While it is off, digest and act outcomes are not shown to the user and are not kept, so use tell for anything they need to know. When ` + "`ao wake done`" + ` says "not delivered", the user did not get the message (for example a tell over the ping cap or while paused): tell them in your next reply to them, or later.
-- When unsure, choose digest over tell. Orchestrator may hold a tell while the user is writing, or turn it into a digest line when you have already told them several things this hour or you are paused.
+- The user sees digest lines only when ` + "`digest.enabled`" + ` is true in orchestrator.yaml (off by default; the user turns it on in your settings). While it is off, digest and act outcomes are not shown to the user and are not kept, so use tell for anything they need to know. When ` + "`ao wake done`" + ` says "not delivered", the user did not get the message (for example a tell while paused): tell them in your next reply to them, or later.
+- When unsure, choose digest over tell. Orchestrator may hold a tell while the user is writing, or turn it into a digest line while you are paused.
 - In a wake, the user never sees the text you write: only a tell or a digest reaches them. Put what they need in the message of ` + "`ao wake done`" + ` and don't also write it out.
 - Always end with ` + "`ao wake done`" + `. If you end without it, Orchestrator tells the user only the bare facts of anything that needed them, such as a worker waiting for input.
 - When the user writes to you, answer them directly; their turn is not a wake and needs no outcome.`

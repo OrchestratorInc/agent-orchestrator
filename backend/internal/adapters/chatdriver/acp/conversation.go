@@ -163,26 +163,28 @@ type conversation struct {
 	sessionID         string
 	reportedSessionID string
 	reportedServers   map[string]ports.ChatMCPServer
-	capabilities      ports.ChatCapabilities
-	prepared          *preparedTurn
-	activeTurn        string
-	settlingTurn      string
-	turnCancel        context.CancelFunc
-	interrupt         *interruptAttempt
-	pending           map[string]*parkedPermission
-	pendingInputs     map[string]*parkedInput
-	accepted          map[string]persistentInteractionCommand
-	messages          map[string]string
-	thoughts          map[string]string
-	thoughtParents    map[string]string // launch of each child's reasoning, kept when it settles
-	nestedMessages    map[string]nestedMessageState
-	tools             map[string]*toolState
-	turnDiffs         *turnDiffAccumulator
-	turnDiffTurnID    string
-	providerFailure   *ports.ChatEvent
-	configOptions     []ports.ChatConfigOption
-	skills            []ports.ChatSkill
-	skillsKnown       bool
+	// askedServerOrigins stops askServerOrigins repeating a call that worked.
+	askedServerOrigins bool
+	capabilities       ports.ChatCapabilities
+	prepared           *preparedTurn
+	activeTurn         string
+	settlingTurn       string
+	turnCancel         context.CancelFunc
+	interrupt          *interruptAttempt
+	pending            map[string]*parkedPermission
+	pendingInputs      map[string]*parkedInput
+	accepted           map[string]persistentInteractionCommand
+	messages           map[string]string
+	thoughts           map[string]string
+	thoughtParents     map[string]string // launch of each child's reasoning, kept when it settles
+	nestedMessages     map[string]nestedMessageState
+	tools              map[string]*toolState
+	turnDiffs          *turnDiffAccumulator
+	turnDiffTurnID     string
+	providerFailure    *ports.ChatEvent
+	configOptions      []ports.ChatConfigOption
+	skills             []ports.ChatSkill
+	skillsKnown        bool
 	// childSessions follows subagents that run as sessions of their own, with
 	// the launch environment and workspace their sessions load with; children
 	// is what is known of them. See child_sessions.go.
