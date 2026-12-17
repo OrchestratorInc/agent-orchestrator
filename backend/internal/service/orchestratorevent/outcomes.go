@@ -704,7 +704,9 @@ func (o *Outcomes) sendOrphanedHeld(ctx context.Context, items []domain.Orchestr
 		if project.Config.Digest.Enabled && !tellOnly(item) {
 			continue
 		}
-		if project.Config.Paused && project.Config.Digest.Enabled {
+		// A pause, or the hourly ping cap as on a normal release, turns it into a digest line when there is a digest.
+		if project.Config.Digest.Enabled && (project.Config.Paused ||
+			o.tellsSince(item.ProjectID, now.Add(-time.Hour)) >= project.Config.Tell.MaxPerHourOrDefault()) {
 			errs = append(errs, o.toDigestLine(ctx, item.ProjectID, item.WakeKey, item.Text, item.ID, now))
 			continue
 		}
