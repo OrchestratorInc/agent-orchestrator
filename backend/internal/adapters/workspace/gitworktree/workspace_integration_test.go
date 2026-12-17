@@ -113,6 +113,50 @@ func TestWorkspaceIntegrationRestoreUsesLastCheckedOutBranch(t *testing.T) {
 	}
 }
 
+func TestWorkspaceIntegrationRestoreAfterFastForwardMerge(t *testing.T) {
+	git := requireGit(t)
+	const sessionBranch, topicBranch = "ao/sess/root", "feature/root"
+	for name, tc := range map[string]struct{ branch, base, want string }{
+		"session branch":        {sessionBranch, "", sessionBranch + "-2"},
+		"branch the agent made": {topicBranch, "", sessionBranch + "-2"},
+		"base branch is gone":   {sessionBranch, "release", sessionBranch},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tmp := t.TempDir()
+			repo := setupOriginClone(t, git, tmp)
+			ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: sessionBranch}
+			info, err := ws.Create(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.branch != sessionBranch {
+				runGit(t, git, info.Path, "switch", "-c", tc.branch)
+			}
+			runGit(t, git, info.Path, "commit", "--allow-empty", "-m", "agent work")
+			runGit(t, git, info.Path, "push", "origin", "HEAD:main", "HEAD:"+tc.branch)
+			head := gitOutput(t, git, info.Path, "rev-parse", "HEAD")
+			if err := ws.Destroy(ctx, info); err != nil {
+				t.Fatal(err)
+			}
+
+			cfg.Path, cfg.LastBranch, cfg.BaseBranch = info.Path, tc.branch, tc.base
+			cfg.MergedHeads = map[string]string{head: head}
+			restored, err := ws.Restore(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := gitOutput(t, git, restored.Path, "branch", "--show-current"); got != tc.want {
+				t.Fatalf("restored on %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestWorkspaceIntegrationExplicitNewBranchRejectsExistingName(t *testing.T) {
 	git := requireGit(t)
 	tmp := t.TempDir()

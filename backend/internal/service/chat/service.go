@@ -240,7 +240,7 @@ func (g controllerGate) lock(ctx context.Context) error {
 	case g <- struct{}{}:
 		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		return errors.WithStack(ctx.Err())
 	}
 }
 
@@ -1333,8 +1333,11 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		}
 		if cfg.ProviderSwitch != nil {
 			providerBoundary.Strategy = domain.ConversationBranchStrategyApproximateContext
+			if cfg.ProviderSwitch.ResetContext {
+				providerBoundary.Strategy = domain.ConversationBranchStrategyContextReset
+			}
 			providerBoundary.ReplayCutoffSequence = cfg.ProviderSwitch.SourceSequence
-			providerBoundary.ReplayTruncated = true
+			providerBoundary.ReplayTruncated = !cfg.ProviderSwitch.ResetContext
 			// Stored with the branch, so a later restart of its provider reads it back.
 			providerBoundary.HandoffNote = cfg.ProviderSwitch.Bootstrap
 		}
@@ -1363,9 +1366,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		// reports them as failed, so they must not stay open.
 		s.failOrphanedRequests(ctx, cfg.SessionID, conversation.ID, s.now())
 	}
-	// Unlike orphaned work, rows stranded on settled turns are never a live
-	// controller's, so a live reconnect cleans them too. The whole conversation:
-	// a handoff keeps turns another session handled in this timeline.
+	// A live reconnect restores neither settled-turn notices nor open compactions.
 	s.settleStrandedActivities(ctx, cfg.SessionID, conversation.ID)
 	// A fresh generation per launch, so events from the controller this one
 	// replaced can be told apart from the current one's.
@@ -2131,6 +2132,9 @@ func (s *Service) Resolve(
 	if err != nil {
 		return err
 	}
+	if err := s.store.RecordSessionEngaged(ctx, id, s.now()); err != nil {
+		return err
+	}
 	return controller.Resolve(ctx, requestID, decision)
 }
 
@@ -2157,6 +2161,9 @@ func (s *Service) ResolveInput(
 	}
 	controller, err := s.Controller(id)
 	if err != nil {
+		return err
+	}
+	if err := s.store.RecordSessionEngaged(ctx, id, s.now()); err != nil {
 		return err
 	}
 	return controller.ResolveInput(ctx, requestID, response)
@@ -3256,11 +3263,12 @@ func (s *Service) SetConfigOption(
 	if err != nil {
 		return nil, err
 	}
-	controller, release, err := s.workingController(ctx, id)
+	controller, release, err := s.admitController(ctx, id, wakeForSettings)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
+	defer controller.settingsGate.unlock()
 	configurer, ok := controller.conv.(ports.ChatConfigOptionController)
 	if !ok {
 		return nil, ErrConfigOptionsUnsupported
@@ -3270,8 +3278,6 @@ func (s *Service) SetConfigOption(
 			return nil, err
 		}
 	}
-	controller.configMu.Lock()
-	defer controller.configMu.Unlock()
 	previous := controller.Settings()
 	aoAutoApprove := record.Harness == domain.HarnessAgy && configID == "mode" && value.Select == agyAOApprovalChoice
 	var options []ports.ChatConfigOption
@@ -3511,12 +3517,13 @@ func (s *Service) SetTurnSettings(
 	if _, err := s.requireChatSession(ctx, id); err != nil {
 		return domain.ConversationSettings{}, err
 	}
-	controller, release, err := s.workingController(ctx, id)
+	controller, release, err := s.admitController(ctx, id, wakeForSettings)
 	if err != nil {
 		return domain.ConversationSettings{}, err
 	}
 	defer release()
-	return s.setTurnSettings(ctx, controller, domain.SessionConversationOwner(id), settings)
+	defer controller.settingsGate.unlock()
+	return s.setTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(id), settings)
 }
 
 // ErrReviewerPermissionsFixed rejects changes to unattended reviewer approval policy.
@@ -3532,8 +3539,14 @@ func (s *Service) SetTurnSettingsForOwner(ctx context.Context, owner domain.Conv
 }
 
 func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
-	controller.configMu.Lock()
-	defer controller.configMu.Unlock()
+	if err := controller.settingsGate.lock(ctx); err != nil {
+		return domain.ConversationSettings{}, err
+	}
+	defer controller.settingsGate.unlock()
+	return s.setTurnSettingsLocked(ctx, controller, owner, settings)
+}
+
+func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
 	// The turn-settings endpoint does not own provider session mode choices.
 	previous := controller.Settings()
 	if owner.Kind == domain.ConversationOwnerReview && settings.ApprovalMode != previous.ApprovalMode {
@@ -3673,7 +3686,7 @@ func (s *Service) relayChatTurn(
 			// The store refused a stale queue append: the session woke after the
 			// read, so its controller takes the message.
 		}
-		controller, release, err := s.admitController(ctx, id, false)
+		controller, release, err := s.admitController(ctx, id, queueIfAsleep)
 		if errors.Is(err, errAsleep) {
 			// Hibernation finished after the read: queue it after all.
 			continue

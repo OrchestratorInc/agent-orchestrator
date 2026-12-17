@@ -174,6 +174,7 @@ type Store interface {
 	ReconcileSpanningPlans(ctx context.Context, conversationID string, now time.Time) error
 	MarkCompacted(ctx context.Context, conversationID string, at time.Time) error
 	ResolveApproval(ctx context.Context, conversationID, requestID, detailJSON string, now time.Time) error
+	RecordSessionEngaged(ctx context.Context, id domain.SessionID, at time.Time) error
 	HasPendingConversationInteractions(ctx context.Context, conversationID string) (bool, error)
 	FailPendingApprovals(ctx context.Context, conversationID string, now time.Time) error
 	FailPendingInputs(ctx context.Context, conversationID string, now time.Time) error
@@ -279,10 +280,8 @@ type Controller struct {
 	forkCancel context.CancelFunc
 	forkDone   chan struct{}
 	interrupts int
-	// configMu serializes live provider setting changes. Each response replaces
-	// the complete option catalog and updates durable next-turn settings, so
-	// concurrent writes could otherwise persist an older catalog last.
-	configMu sync.Mutex
+	// Each settings write replaces the full catalog and the settings for the next turn.
+	settingsGate controllerGate
 
 	mu sync.Mutex
 	// nativeSuggestions: the provider writes its own next-message suggestion
@@ -486,6 +485,7 @@ func newController(
 	reader SnapshotReader,
 ) *Controller {
 	c := &Controller{
+		settingsGate:           make(controllerGate, 1),
 		sessionID:              sessionID,
 		reviewID:               reviewOwnerID(owner),
 		conversation:           conversation,

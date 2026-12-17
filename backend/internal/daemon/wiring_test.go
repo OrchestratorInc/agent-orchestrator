@@ -993,6 +993,8 @@ func TestSessionLifecycleMessengerCarriesClientMessageID(t *testing.T) {
 	}
 }
 
+func (f *fakeSessionLifecycle) HoldsArchive(context.Context, domain.SessionID) bool { return false }
+
 func (f *fakeSessionLifecycle) Kill(_ context.Context, _ domain.SessionID) (bool, error) {
 	return false, nil
 }
