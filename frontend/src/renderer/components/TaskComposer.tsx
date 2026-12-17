@@ -1426,9 +1426,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 				: undefined;
 			// A retry of a send that carried an environment, after a reload lost it,
 			// waits for it to be entered again; it keeps its request id meanwhile.
-			// A control plane that no longer takes one gets the retry without it.
-			if (offersEnvironment && replay?.withEnvironment && !environment) {
-				throw new TaskCreateError(t("newTask.environmentReenter"), "ENVIRONMENT_REQUIRED");
+			// A control plane confirmed (its offering loaded) to no longer take one
+			// gets the retry without it; while that is unknown, the retry waits.
+			if (replay?.withEnvironment && !environment) {
+				if (offersEnvironment) throw new TaskCreateError(t("newTask.environmentReenter"), "ENVIRONMENT_REQUIRED");
+				if (!cloudOffering.loaded) throw new TaskCreateError(t("newTask.unableToStart"), "CLOUD_OFFERING_UNKNOWN");
 			}
 			const request: CreateTaskInput = {
 				projectId,

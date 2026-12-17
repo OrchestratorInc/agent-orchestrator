@@ -4841,8 +4841,16 @@ describe("useTaskLaunch Cloud start on send", () => {
 			standalone = useTaskLaunch({ projectId: CLOUD_STANDALONE_WORKSPACE_ID });
 			return <p>{standalone.canSubmit ? "ready" : "loading"}</p>;
 		}
-		render(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
+		h.cloudOfferingLoaded = false;
+		const { rerender } = render(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
 		await screen.findByText("ready");
+		// Not known yet: the retry waits rather than dropping the values.
+		let refused: unknown;
+		await act(async () => { refused = await standalone.launch("Do it", { clientRequestId: "req-e5", replay: { ...standalone.launchSnapshot(), withEnvironment: true } }).catch((error: unknown) => error); });
+		expect(refused).toMatchObject({ code: "CLOUD_OFFERING_UNKNOWN" });
+		expect(h.cloudCreateStandaloneAgent).not.toHaveBeenCalled();
+		h.cloudOfferingLoaded = true;
+		rerender(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
 		await act(async () => { await standalone.launch("Do it", { clientRequestId: "req-e5", replay: { ...standalone.launchSnapshot(), withEnvironment: true } }); });
 		expect(h.cloudCreateStandaloneAgent).toHaveBeenCalledWith("org-1", expect.not.objectContaining({ environment: expect.anything() }), { idempotencyKey: "req-e5" });
 	});
