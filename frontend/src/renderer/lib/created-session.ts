@@ -12,6 +12,8 @@ import { clientForHost } from "./host-clients";
 
 type SessionView = components["schemas"]["ControllersSessionView"];
 
+const SINGLE_READ_DEADLINE_MS = 1_000;
+
 const remoteSessionsKey = (hostId: string) => [...workspaceQueryKeyForHost(hostId), "sessions"];
 
 export async function publishCreatedSession(
@@ -23,6 +25,7 @@ export async function publishCreatedSession(
 	try {
 		const created = session ?? (await (hostId ? clientForHost(hostId) : apiClient).GET("/api/v1/sessions/{sessionId}", {
 			params: { path: { sessionId } },
+			signal: AbortSignal.timeout(SINGLE_READ_DEADLINE_MS),
 		})).data?.session;
 		if (!created) return;
 		const queryKey = hostId ? remoteSessionsKey(hostId) : workspaceQueryKeyForHost();
@@ -55,10 +58,12 @@ export async function publishCreatedSession(
 }
 
 export async function refreshAfterCreate(queryClient: QueryClient, sessionId: string, hostId?: string): Promise<void> {
+	const viewList = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId));
+	const viewListed = viewList?.some((workspace) => workspace.sessions.some((session) => session.id === sessionId));
 	const listed = hostId
-		? queryClient.getQueryData<SessionView[]>(remoteSessionsKey(hostId))?.some((session) => session.id === sessionId)
-		: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost())
-			?.some((workspace) => workspace.sessions.some((session) => session.id === sessionId));
+		? queryClient.getQueryData<SessionView[]>(remoteSessionsKey(hostId))?.some((session) => session.id === sessionId) &&
+			(!viewList || viewListed)
+		: viewListed;
 	const refreshed = queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 	if (!listed) await refreshed;
 }

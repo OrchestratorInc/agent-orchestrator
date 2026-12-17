@@ -1,6 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
+import { remoteSessionsQueryKey, remoteWorkspaceQueryKey, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { publishCreatedSession, refreshAfterCreate } from "./created-session";
 
@@ -65,5 +65,19 @@ describe("publishCreatedSession", () => {
 		vi.spyOn(queryClient, "invalidateQueries").mockReturnValue(new Promise(() => undefined));
 
 		await refreshAfterCreate(queryClient, "proj-1");
+	});
+
+	it("waits for the list read while a remote session view's list is stale", async () => {
+		queryClient.setQueryData(remoteSessionsQueryKey("h"), [session("proj-1", "proj")]);
+		queryClient.setQueryData(remoteWorkspaceQueryKey("h"), [project]);
+		let finishRead = () => {};
+		vi.spyOn(queryClient, "invalidateQueries").mockReturnValue(new Promise<void>((resolve) => (finishRead = resolve)));
+		let done = false;
+
+		const waiting = refreshAfterCreate(queryClient, "proj-1", "h").then(() => (done = true));
+		await Promise.resolve();
+		expect(done).toBe(false);
+		finishRead();
+		await waiting;
 	});
 });
