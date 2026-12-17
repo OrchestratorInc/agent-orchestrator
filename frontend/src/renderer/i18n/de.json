@@ -7108,6 +7108,7 @@
 	"backgroundTasks.kind.other": "Hintergrundaufgabe",
 	"backgroundTasks.state.failed": "Fehlgeschlagen",
 	"chat.compaction.running": "Unterhaltung wird komprimiert",
+	"chat.live.total": "Gesamt {{time}}",
 	"chat.compaction.done": "Unterhaltung komprimiert",
 	"chat.compaction.restarted": "Komprimiert: Der Agent startet neu mit einer Zusammenfassung",
 	"chat.compaction.idle": "Komprimiert mit einer Zusammenfassung, die während Ihrer Abwesenheit geschrieben wurde",
