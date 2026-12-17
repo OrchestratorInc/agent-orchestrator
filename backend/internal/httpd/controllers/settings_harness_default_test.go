@@ -23,15 +23,25 @@ func (s *harnessDefaultSettingsService) Get(context.Context) (settingssvc.Snapsh
 	return settingssvc.Snapshot{HarnessDefaults: s.defaults}, nil
 }
 
-func (s *harnessDefaultSettingsService) SetHarnessDefault(_ context.Context, agent domain.AgentHarness, value domain.HarnessDefault) (settingssvc.Snapshot, error) {
+func (s *harnessDefaultSettingsService) SetHarnessDefault(_ context.Context, agent domain.AgentHarness, patch settingssvc.HarnessDefaultPatch) (settingssvc.Snapshot, error) {
 	if agent != domain.HarnessCodex {
 		return settingssvc.Snapshot{}, settingssvc.ErrUnknownHarness
+	}
+	value := s.defaults[string(agent)]
+	if patch.DisabledModels != nil {
+		value.DisabledModels = *patch.DisabledModels
+	}
+	if patch.DefaultModel != nil {
+		value.DefaultModel = *patch.DefaultModel
+	}
+	if patch.DefaultEffort != nil {
+		value.DefaultEffort = *patch.DefaultEffort
 	}
 	s.defaults[string(agent)] = value
 	return settingssvc.Snapshot{HarnessDefaults: s.defaults}, nil
 }
 
-func TestSettingsHarnessDefaultPatchRequiresDisabledModels(t *testing.T) {
+func TestSettingsHarnessDefaultPatchRequiresAField(t *testing.T) {
 	svc := &harnessDefaultSettingsService{defaults: map[string]domain.HarnessDefault{}}
 	c := &SettingsController{Svc: svc}
 	patch := func(agent, body string) int {
@@ -55,5 +65,12 @@ func TestSettingsHarnessDefaultPatchRequiresDisabledModels(t *testing.T) {
 	want := domain.HarnessDefault{DisabledModels: []string{"gpt-5", "gpt-5-mini"}}
 	if got := svc.defaults["codex"]; !reflect.DeepEqual(got, want) {
 		t.Fatalf("after disabled models = %+v", got)
+	}
+	if code := patch("codex", `{"defaultModel":"gpt-5","defaultEffort":"high"}`); code != http.StatusOK {
+		t.Fatalf("default model status=%d", code)
+	}
+	want = domain.HarnessDefault{DisabledModels: []string{"gpt-5", "gpt-5-mini"}, DefaultModel: "gpt-5", DefaultEffort: "high"}
+	if got := svc.defaults["codex"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("a default model patch must keep disabled models: %+v", got)
 	}
 }
