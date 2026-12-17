@@ -962,7 +962,6 @@ export function formatTurnFailure(error: string | undefined): FormattedTurnFailu
  */
 /** How a turn ended, as the bot says it in a bubbles chat. A state not listed keeps the row's own words. */
 const BUBBLE_OUTCOME_COPY: Partial<Record<keyof typeof TURN_OUTCOME_COPY, string>> = {
-	interrupted: "You stopped me before I finished.",
 	failed: "I ran into a problem and could not finish.",
 };
 
@@ -994,6 +993,8 @@ export function TurnOutcome({
 	usageLimit?: ConversationUsageLimit;
 } & TurnActionsProps) {
 	const bubble = useContext(BubbleReplies);
+	// A bot's chat has no Stop, so it never says a turn was stopped.
+	if (bubble && state === "interrupted") return null;
 	// A usage limit has its own notice, whose resume action stands in for Retry. The
 	// turn still closes on the shared row, so copy and undo stay where they always are.
 	if (state === "failed" && usageLimit) {

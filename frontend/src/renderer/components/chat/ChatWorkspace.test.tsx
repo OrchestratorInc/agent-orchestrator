@@ -1803,7 +1803,18 @@ describe("ChatWorkspace timeline", () => {
 		for (const row of turns) expect(row.textContent).not.toBe("");
 	});
 
-	it("draws a bubbles chat's failed or stopped turn as a bubble of the bot's, with no rows", () => {
+	it("gives a bubbles chat no Stop while a turn runs; the button stays Send", () => {
+		const snapshot = structuredClone(chatFixture);
+		snapshot.items = snapshot.items.filter((item) => !(item.kind === "activity" && item.activityKind === "approval" && item.status === "pending"));
+		render(
+			<BubbleReplies.Provider value>
+				<ChatWorkspace snapshot={snapshot} onInterrupt={vi.fn()} />
+			</BubbleReplies.Provider>,
+		);
+		expect(screen.queryByRole("button", { name: "Stop turn" })).not.toBeInTheDocument();
+	});
+
+	it("draws a bubbles chat's failed turn as a bubble of the bot's, with no rows, and says nothing for a stopped one", () => {
 		const turnId = "turn-ended";
 		const snapshot = (turn: Partial<ConversationSnapshot["turns"][number]>): ConversationSnapshot => ({
 			...chatFixtureEmpty,
@@ -1828,7 +1839,8 @@ describe("ChatWorkspace timeline", () => {
 		bubbles(snapshot({ state: "interrupted" }));
 		expect(screen.queryByText(/Worked for/)).toBeNull();
 		expect(screen.queryByText("The agent was interrupted by you")).toBeNull();
-		expect(screen.getByText("You stopped me before I finished.")).toHaveClass("chat-bubble");
+		expect(screen.queryByText("You stopped me before I finished.")).toBeNull();
+		expect(document.querySelector("[data-turn-outcome]")).toBeNull();
 	});
 
 	it("numbers a split reply's later bubbles from where they start in the message, so a comment quotes them", () => {
