@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -108,9 +109,18 @@ func (c *ReportsController) create(w http.ResponseWriter, r *http.Request) {
 	for i, output := range req.Outputs {
 		outputs[i] = domain.ReportOutput{Kind: domain.ReportOutputKind(output.Kind), Reference: output.Reference, Label: output.Label}
 	}
+	var waitingFor time.Duration
+	if req.WaitingFor != "" {
+		d, err := time.ParseDuration(req.WaitingFor)
+		if err != nil || d <= 0 {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "REPORT_WAITING_FOR_INVALID", "waitingFor must be a duration such as 30m", nil)
+			return
+		}
+		waitingFor = d
+	}
 	rec, err := c.Svc.Create(r.Context(), reportsvc.CreateInput{
 		SessionID: domain.SessionID(req.SessionID), State: domain.ReportState(req.State),
-		Note: req.Note, Message: req.Message, Outputs: outputs, For: domain.ReportAudience(req.For), FollowUpID: req.FollowUpID,
+		Note: req.Note, Message: req.Message, Outputs: outputs, FollowUpID: req.FollowUpID, WaitingFor: waitingFor, For: domain.ReportAudience(req.For),
 	})
 	if err != nil {
 		envelope.WriteErrorWithCode(w, r, err, "REPORT_CREATE_FAILED", "Unable to create report")

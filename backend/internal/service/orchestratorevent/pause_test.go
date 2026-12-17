@@ -235,6 +235,7 @@ func TestRepeatWhilePausedKeepsTheHoldSoUnpauseFiresTheWatch(t *testing.T) {
 	f := newFlow(t)
 	worker := f.session(domain.KindWorker)
 	h := f.healthLoop(domain.OrchestratorModeV2)
+	f.setDoneReports(domain.DoneReportsLog)
 	first := f.report(worker, domain.ReportDone, "ready")
 	if first.FilterDecision != domain.ReportFilterRideAlong {
 		t.Fatalf("first done = %s, want ride_along", first.FilterDecision)

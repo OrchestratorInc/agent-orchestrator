@@ -10,9 +10,20 @@ ao report <free-form-text>
 ao report --checkpoint --note <text> [--follow-up <id>] [output flags]
 ao report --needs-input --note <question> [--for user|orchestrator] [output flags]
 ao report --stuck --note <text> [--for user|orchestrator] [output flags]
-ao report --done --note <text> [output flags]
+ao report --done --note <text> [--follow-up <id>] [output flags]
 ao report --waiting --note <text>
 ```
+
+Under Orchestrator V2 a worker of an orchestrator has three reports:
+
+```text
+ao report --done --note <text> [--follow-up <id>] [output flags]
+ao report --blocked --note <text> [--for user|orchestrator] [--follow-up <id>] [output flags]
+ao report --waiting [--for <duration>] --note <text>
+```
+
+There free-form text and `--checkpoint` are refused, and `--needs-input` and
+`--stuck` are recorded as `--blocked`.
 
 `--note` and free-form text are each limited to 1000 characters; a routine worker's `--done` note may use up to 4000.
 
@@ -72,7 +83,7 @@ user's question mark, until that session answers it with `ao send` to the worker
 it to the user with [`ao session escalate <worker-id>`](session.md).
 Unanswered for 30 minutes, it becomes the user's question mark.
 
-Add `--for user` when only the user can answer. A note that addresses the user
+Add `--for user` (to `--needs-input`, `--stuck`, or V2's `--blocked`) when only the user can answer; with `--waiting`, `--for` is instead how long the wait should take. A note that addresses the user
 by name asks the user too: their first name (from git `user.name`) opening the
 note or a sentence ("Will, A or B?"), closing it ("Ship it, Will?"), as
 `@Will`, or their full name anywhere. A first name used as a word ("Will the
@@ -94,36 +105,45 @@ working, and at the latest when the window closes. Provisioning counts as work.
 After provisioning, idle, waiting, or exited workers do not hold the batch.
 Killed workers do not hold it. Reports stay pending without an active orchestrator, and do not hold up other
 projects' reports meanwhile. An orchestrator whose chat has no running agent is
-woken to take them, and its reports stay pending until it is. An exact repeat of
-a report it has not received yet is counted on that report instead of sent again.
-Under Orchestrator V2 a checkpoint never wakes the orchestrator by itself: your
-latest one reaches it with its next wake. A done report wakes it only when it
-set up a watch or a timer on you, or no other worker is still running;
-otherwise it reaches the orchestrator with its next wake, and if none comes
-within an hour the user hears of it in their digest. A done report is never
+woken to take them, and its reports stay pending until it is.
+Under Orchestrator V2, `--blocked` (a question, or you cannot proceed) and
+`--done` wake the orchestrator after a gather window of up to 20 seconds, so
+reports arriving together come in one wake. When the orchestrator's
+`doneReports` setting is `log`, a done report that nothing is waiting for does
+not wake it and rides along with its next wake instead. A done report is never
 dropped.
 
-Under Orchestrator V2, if your turn ends mid-task without any report, the
-orchestrator is told you stopped without reporting. If you are deliberately
-waiting, such as for CI, say so with `--waiting`; it covers the current turn
-only:
+If your turn ends mid-task without any report, the orchestrator gets one note
+that you stopped without reporting, once per idle stretch, until you report or
+are given new work. Whether that note wakes it depends on its `silentWorkers`
+setting: `wake` wakes it, `log` (the default) brings it along with the next
+wake, and `off` sends no note at all. If you are deliberately waiting, such as for CI, say so
+with `--waiting`; it covers the current turn only and does not wake the
+orchestrator. Add `--for` with how long you expect to wait (1m to 24h); if you
+are still quiet after that, the orchestrator gets one note saying so, under the
+same `silentWorkers` setting (none when it is `off`):
 
 ```bash
-ao report --waiting --note "CI running on PR #42"
+ao report --waiting --for 20m --note "CI running on PR #42"
 ```
 
-When the orchestrator asks you to confirm a condition, it sends you a follow-up
-id. Once the condition is true, report it with that id, and use the id only for
-that report:
+When the orchestrator sets a follow-up about you, it sends you its id. Once
+that work is finished or the condition is true, report it with that id on a
+`--done` (or `--blocked`) report; that report closes the follow-up. A
+`--waiting` report can't carry it, and neither can a report that goes to a
+parent session instead of the orchestrator. Use the id only for that report:
 
 ```bash
-ao report --checkpoint --follow-up fu_3f9a2c1d7e4b --note "CI passed on PR #42"
+ao report --done --follow-up fu_3f9a2c1d7e4b --note "CI passed on PR #42"
 ```
+
+An exact repeat of a report the orchestrator has not received yet is counted
+on that report instead of sent again.
 
 **Examples:**
 
 ```bash
-ao report "The focused tests pass; I am checking the generated diff."
+ao report --blocked --note "Need the staging API key to run the e2e suite."
 ao report --done --note "Ready for review." \
   --pr-created https://github.com/owner/repo/pull/88
 ```
