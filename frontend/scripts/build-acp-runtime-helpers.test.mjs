@@ -18,6 +18,7 @@ import {
 	createWorkDirectory,
 	npmInvocation,
 	patchClaudeHibernationCheck,
+	patchClaudeHistoryReplay,
 	patchClaudePermissionFallback,
 	patchClaudeMcpServers,
 	patchClaudeBackgroundTasks,
@@ -698,6 +699,55 @@ describe("patchClaudeHibernationCheck", () => {
 		for (const missing of anchors.keys()) {
 			writeFileSync(adapterPath, anchors.filter((_, i) => i !== missing).join("\n"));
 			expect(() => patchClaudeHibernationCheck(adapterPath)).toThrow("native-task hibernation check");
+		}
+	});
+});
+
+describe("patchClaudeHistoryReplay", () => {
+	const source = `import { isReplayHiddenMetaMessage, isSyntheticLoginMessage, stripLocalCommandMetadata, } from "../message-filters.js";
+function isTaskNotificationRecord(message) { return message.origin?.kind === "task-notification"; }
+async function replay(current, detached) {
+        const messages = detached
+            ? current
+            : await readHistoryAcrossCompactions(sessionId, current, this.logger);
+        return messages;
+}`;
+	const prompt = { type: "user", uuid: "prompt", message: { content: "fix the build" } };
+	const toolResult = { type: "user", uuid: "tool", message: { content: [{ type: "tool_result" }] } };
+	const notice = { type: "user", uuid: "notice", origin: { kind: "task-notification" }, message: { content: "task done" } };
+	const summary = { type: "user", uuid: "summary", isCompactSummary: true, message: { content: "summary" } };
+	const answer = { type: "assistant", uuid: "answer", message: { content: [{ type: "text", text: "done" }] } };
+	const older = [{ ...prompt, uuid: "older" }, { ...answer, uuid: "older-answer" }];
+
+	it("replays the latest turn on the shared host and every message elsewhere", async () => {
+		const path = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(path, source);
+		patchClaudeHistoryReplay(path);
+		const readFull = vi.fn();
+		const replay = new Function("readHistoryAcrossCompactions", "isReplayHiddenMetaMessage", "stripLocalCommandMetadata", "sessionId",
+			`${readFileSync(path, "utf8").replace(/^import .*$/m, "")}\nreturn replay;`)(readFull, () => false, content => content, "s");
+		const shared = { aoTransport: {} };
+
+		const promptKept = [summary, prompt, toolResult, answer];
+		expect(await replay.call(shared, promptKept)).toBe(promptKept);
+		expect(readFull).not.toHaveBeenCalled();
+
+		readFull.mockResolvedValue([...older, prompt, toolResult, summary, notice, answer]);
+		expect(await replay.call(shared, [summary, notice, answer])).toEqual([prompt, toolResult, summary, notice, answer]);
+
+		readFull.mockResolvedValue([summary, answer]);
+		expect(await replay.call(shared, [summary, answer])).toEqual([summary, answer]);
+
+		readFull.mockResolvedValue([...older, ...promptKept]);
+		expect(await replay.call({}, promptKept)).toEqual([...older, ...promptKept]);
+	});
+
+	it("fails packaging when the upstream replay changes", () => {
+		const path = join(temporaryDirectory(), "acp-agent.js");
+		for (const changed of [source.replace("await readHistoryAcrossCompactions", "await readHistory"), source.replace("isTaskNotificationRecord", "isTaskNotice"), source + source]) {
+			writeFileSync(path, changed);
+			expect(() => patchClaudeHistoryReplay(path)).toThrow("history replay patch");
+			expect(readFileSync(path, "utf8")).toBe(changed);
 		}
 	});
 });

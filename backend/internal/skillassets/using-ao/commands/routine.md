@@ -6,7 +6,7 @@ brief. Add, change or remove routines only when the user asks.
 ## Syntax
 
 ```text
-ao routine add <project> --name <name> --schedule "<cron>" [--run-as worker|orchestrator] [--catch-up 2h|next] [--only-if-changed=false] <instruction>
+ao routine add <project> --name <name> --schedule "<cron>" [--run-as worker|orchestrator] [--catch-up 2h|next] [--only-if-changed] <instruction>
 ao routine list [project] [--json]
 ao routine remove <id> [--project <project>]
 ao routine pause <id> [--project <project>]
@@ -30,7 +30,19 @@ characters.
 - `--run-as worker` (the default): Orchestrator starts a hidden worker in a
   fresh checkout of the project's repositories, with the instruction as its
   task. The user never sees it. Its `ao report --done` note wakes the
-  orchestrator with the result; read the rest of its conversation with
+  orchestrator with the result: the whole note (up to 4000 characters), the
+  text of the text files (Markdown, plain text, JSON, CSV, YAML, logs) it
+  reported with `--artifact`, and the links of PRs it opened. All its files
+  share 32 KB of text; a file that is not text, or past that limit, is named
+  with its path instead, so read it there before deciding. A reported file
+  also becomes the orchestrator's own artifact, under a new name when one by
+  that name is already there. The worker makes a file or a PR only when the
+  instruction asks for one, so ask for them only when the user did. The
+  orchestrator decides what to do with the result: act on what its objective
+  and rules cover, otherwise recommend and ask. A tell about it shows the
+  worker's note under the tell, with a link to each file and PR, but not the
+  files' text: put what the user must read from a file in the tell.
+  Read the rest of its conversation with
   `session_read` before it is removed, about an hour after the result is
   delivered. If it asks for an approval or an answer, the orchestrator is woken
   to give one with `pending_list` and `pending_respond`. A worker that has not
@@ -41,8 +53,8 @@ characters.
 
 ## When it runs
 
-- With `--only-if-changed` (the default) a run is skipped when nothing changed
-  since the last run: no new report, no worker's latest report changed, and
+- A routine runs at every scheduled time. With `--only-if-changed` a run is
+  skipped when nothing changed since the last run: no new report, no worker's latest report changed, and
   the open follow-ups are the same.
 - Runs missed while Orchestrator was off collapse into one catch-up run, not
   one per missed time, and only inside `--catch-up`: a duration such as `2h`,
