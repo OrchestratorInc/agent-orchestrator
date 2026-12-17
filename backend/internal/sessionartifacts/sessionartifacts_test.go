@@ -408,3 +408,17 @@ func TestHasFiles_CountsAWalkCutShortAsHavingFiles(t *testing.T) {
 		t.Fatalf("walk past MaxVisited: has=%v err=%v", has, err)
 	}
 }
+
+func TestBundleCompleteStopsPastTheFileCap(t *testing.T) {
+	dir := t.TempDir()
+	for i := range MaxFiles {
+		writeArtifact(t, dir, fmt.Sprintf("z.icon/%05d.svg", i))
+	}
+	if complete, err := BundleComplete(context.Background(), dir, "z.icon"); err != nil || !complete {
+		t.Fatalf("a bundle of exactly MaxFiles files: complete = %v, %v", complete, err)
+	}
+	writeArtifact(t, dir, "z.icon/zz.svg")
+	if complete, err := BundleComplete(context.Background(), dir, "z.icon"); err != nil || complete {
+		t.Fatalf("a bundle past MaxFiles files: complete = %v, %v", complete, err)
+	}
+}

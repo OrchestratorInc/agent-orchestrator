@@ -149,3 +149,17 @@ func TestSnapshotTurnRecordsNoListWithoutARegisteredFile(t *testing.T) {
 		t.Fatalf("turn artifacts = %v, %v; want none", found, err)
 	}
 }
+
+func TestSnapshotTurnRecordsNoListForABundlePastTheFileCap(t *testing.T) {
+	h := newHarness(t)
+	for i := range sessionartifacts.MaxFiles + 1 {
+		h.write(fmt.Sprintf("z.icon/%05d.svg", i), fmt.Sprint(i))
+	}
+	h.register("z.icon")
+	if err := h.cap.SnapshotTurn(h.ctx, h.sess, []string{"turn-b"}); err == nil {
+		t.Fatal("SnapshotTurn kept a cut-short registered bundle")
+	}
+	if _, found, err := sessionartifacts.TurnArtifacts(h.dir, "turn-b"); err != nil || found {
+		t.Fatalf("turn artifacts = %v, %v; want none", found, err)
+	}
+}

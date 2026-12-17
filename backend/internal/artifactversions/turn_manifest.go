@@ -25,15 +25,29 @@ const MaxKeptTurns = 50
 // about to start, whose artifacts these are before they run. Registered
 // deliverables are kept first, including those past the listing cap. Another
 // file too large to version, or not reached in time, is left out of the list;
-// a registered one that can't be kept leaves no list at all, so a fork goes by
-// the version store rather than silently dropping it.
+// a registered file, or a registered bundle with more files than List
+// reaches, that can't be kept leaves no list at all, so a fork goes by the
+// version store rather than silently dropping it.
 func (c *Capturer) SnapshotTurn(ctx context.Context, sess domain.SessionRecord, turnIDs []string) error {
 	dir := cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID))
 	rows, err := c.store.ListSessionArtifacts(ctx, sess.ID)
 	if err != nil {
 		return err
 	}
-	files, err := sessionartifacts.ListRegistered(ctx, dir, sessionartifacts.RegisteredPaths(rows))
+	registered := sessionartifacts.RegisteredPaths(rows)
+	for _, rel := range registered {
+		if !sessionartifacts.IsBundleDir(filepath.Base(rel)) {
+			continue
+		}
+		complete, err := sessionartifacts.BundleComplete(ctx, dir, rel)
+		if err != nil {
+			return errors.Errorf("list registered %s: %w", rel, err)
+		}
+		if !complete {
+			return errors.Errorf("registered bundle %s has more files than can be kept", rel)
+		}
+	}
+	files, err := sessionartifacts.ListRegistered(ctx, dir, registered)
 	if err != nil {
 		return err
 	}
