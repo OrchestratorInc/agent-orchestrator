@@ -76,6 +76,7 @@ import { clearRemoteNotification, clearRemoteNotifications, connectRemoteNotific
 import type { CloudCpNotification } from "../lib/cloud-cp/types";
 import { ASIDE_REPLY, MENTIONED, sessionRowMetadata } from "../lib/cloud-notifications";
 import { mentionOpenTarget } from "../lib/cloud-mention-open";
+import { EmptyState } from "./EmptyState";
 import { CloudMentionRuntime, useOpenMention } from "./CloudMentionRuntime";
 
 type SessionMeta = { projectId: string; projectName: string; sessionName: string };
@@ -1090,7 +1091,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 				) : localLoading || (remoteLoading && isEmpty) ? (
 					<NotificationEmpty icon={LoaderCircle} message={t("notify.loading")} />
 				) : isEmpty && !hasEarlier ? (
-					<NotificationEmpty icon={CheckCheck} message={t("notify.emptyAll")} />
+					<EmptyState className="px-6 py-8" scene="notifications" size="panel" title={t("notify.emptyAll")} />
 					) : (
 						<>
 						<div
