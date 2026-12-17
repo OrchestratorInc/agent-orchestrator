@@ -15908,9 +15908,11 @@ components:
             default account for the harness. Naming an account picks the
             harness's own login: the worker inherits neither the
             orchestrator's custom model connection nor the creator's custom
-            default for the harness (setCustomModelHarnessDefault). An
-            account that is not the creator's, is another harness's or is
-            not signed in is refused with 422 AGENT_ACCOUNT_UNUSABLE; a
+            default for the harness (setCustomModelHarnessDefault). Sent
+            with modelConnectionId it is refused with 400 invalid_request,
+            as on a session create. An account that is not the creator's, is
+            another harness's or is not signed in is refused with 422
+            AGENT_ACCOUNT_UNUSABLE; a
             value that is not a UUID, or a control plane without agent
             accounts, is refused with 400 invalid_request. No capability
             advertises this field to a worker (CurrentAccount.agentAccounts
