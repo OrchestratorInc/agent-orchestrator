@@ -66,6 +66,10 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 	const { addAt, comments, key, sendAt, status } = queue;
 	const threads = useMemo(() => comments.flatMap((comment) => asThread(comment) ?? []), [comments]);
 	const [picked, setPicked] = useState<ArtifactCommentAnchor | null>(null);
+	const pickedRef = useRef(picked);
+	useLayoutEffect(() => {
+		pickedRef.current = picked;
+	}, [picked]);
 	const [selection, setSelection] = useState<CommentsSelectionRect | null>(null);
 	const setShown = useArtifactCommentsStore((state) => state.setShown);
 	const picking = useArtifactCommentsStore((state) => state.pickingFor === key);
@@ -124,8 +128,12 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 				crossOrigin={crossOrigin}
 				kind={kind}
 				onError={onError}
-				// A fresh link remounts this view, which would drop an unsent comment.
-				onStale={picked ? undefined : onStale}
+				// A fresh link remounts this view, which would drop an unsent comment: checked when the action fails.
+				onStale={onStale ? () => {
+					if (pickedRef.current) return false;
+					onStale();
+					return true;
+				} : undefined}
 				// Only in comment mode does a click or drag open a new comment.
 				onPick={picking ? (anchor) => {
 					setPicked(anchor);

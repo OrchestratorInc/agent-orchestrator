@@ -89,7 +89,7 @@ export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, onSta
 	active?: boolean;
 	crossOrigin?: "anonymous" | "use-credentials";
 	onError?: () => void;
-	onStale?: () => void;
+	onStale?: () => boolean | void;
 	positionKey?: string;
 	src: string;
 	title: string;
@@ -140,7 +140,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	/** The file failed to load (after a fresh view token, when it has a source). */
 	onError?: () => void;
 	/** Asks for a fresh link after a failed right-click action; without it, a source's own refresh does. */
-	onStale?: () => void;
+	onStale?: () => boolean | void;
 	/** A video: where it was is kept under this key, and it opens there. */
 	positionKey?: string;
 	/**

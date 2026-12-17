@@ -16,8 +16,8 @@ export function MediaContextMenu({ canSave = true, children, cors, disabled = fa
 	disabled?: boolean;
 	kind: "image" | "video";
 	label: string;
-	/** A link that can expire: a failed action asks for a fresh one, so trying again can work. */
-	onStale?: () => void;
+	/** A link that can expire: a failed action asks for a fresh one, so trying again can work; false when it declined. */
+	onStale?: () => boolean | void;
 	src: string;
 }) {
 	const { t } = useTranslation();
@@ -25,8 +25,8 @@ export function MediaContextMenu({ canSave = true, children, cors, disabled = fa
 	if (kind === "video" && !canSave) return children;
 	const run = (action: (url: string) => Promise<unknown>, failedTitle: string) => {
 		void action(src).catch((error: unknown) => {
-			onStale?.();
-			showGlobalToast(failedTitle, onStale ? t("artifacts.media.tryAgain") : error instanceof Error ? error.message : undefined, "error");
+			const renewed = onStale ? onStale() !== false : false;
+			showGlobalToast(failedTitle, renewed ? t("artifacts.media.tryAgain") : error instanceof Error ? error.message : undefined, "error");
 		});
 	};
 	return (
