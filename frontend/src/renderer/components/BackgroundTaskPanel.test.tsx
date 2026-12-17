@@ -130,6 +130,14 @@ describe("background task panel", () => {
 		expect(screen.getByRole("status")).toHaveTextContent("Couldn't load the output");
 	});
 
+	it("leaves the drawing out when a refresh of empty output fails", () => {
+		outputMock.mockReturnValue({ ...outputOf(""), isError: true });
+		render(<Panel isVisible sessionId="s" tab={{ task: task() }} />);
+		expect(screen.getByText("No output yet")).toBeVisible();
+		expect(screen.getByRole("status")).toHaveTextContent("Couldn't load the output");
+		expect(document.querySelector("[data-ruto-scene]")).toBeNull();
+	});
+
 	it("says why a log outside the workspace isn't shown", () => {
 		outputMock.mockReturnValue(outputOf("", { logOutsideWorkspace: true }));
 		render(<Panel isVisible sessionId="s" tab={{ task: task({ command: "npm run dev > /tmp/dev.log 2>&1" }) }} />);

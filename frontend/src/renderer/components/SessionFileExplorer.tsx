@@ -678,7 +678,7 @@ function SessionFileExplorerContent({
 				{/* No file at all: one empty state over the whole view instead of an empty
 				    preview beside an empty tree. It covers the split rather than replacing
 				    it, so the tree that reports being empty stays mounted. */}
-				{treeShown && treeEmpty ? (
+				{treeShown && treeEmpty && selectedPath === null ? (
 					<EmptyState className="absolute inset-0 justify-center bg-background p-6 pb-empty-offset-y" scene="emptyFolder" size="panel" title={t("files.explorer.empty")} />
 				) : null}
 				</div>

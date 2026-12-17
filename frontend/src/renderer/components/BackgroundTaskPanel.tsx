@@ -336,6 +336,9 @@ export function BackgroundTaskPanel({ sessionId, hostId, tab, isVisible, onBack,
 						{shown.output === "" ? (
 							shown.logOutsideWorkspace ? (
 								<p className="px-3 py-2.5 text-xs text-muted-foreground">{t("backgroundTasks.output.outsideWorkspace")}</p>
+							) : output.isError ? (
+								// A failed refresh is a failed state: plain line, no drawing.
+								<p className="px-3 py-2.5 text-xs text-muted-foreground">{t("backgroundTasks.output.empty")}</p>
 							) : (
 								<EmptyState className="flex-1 justify-center px-3 py-8" scene="taskOutput" size="panel" title={t("backgroundTasks.output.empty")} />
 							)
