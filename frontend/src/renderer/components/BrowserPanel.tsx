@@ -2,6 +2,7 @@ import { sessionPreviewUnavailable } from "../lib/artifact-preview";
 import { BrowserIcon } from "./icons";
 import { BrowserSiteBlockRow, continueLabel, useUserBrowser } from "./BrowserContinueElsewhere";
 import { BrowserImportStart } from "./BrowserImportStart";
+import { RutoIllustration } from "./illustrations/RutoIllustration";
 import { canOpenInUserBrowser } from "../../shared/browser-site-block";
 import {
 	memo,
@@ -1928,7 +1929,8 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					<BrowserImportStart
 						blank={navState.url === ""}
 						fallback={
-							<div className="pointer-events-none absolute inset-0 grid place-items-center p-5 text-center text-xs text-muted-foreground">
+							<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-5 text-center text-xs text-muted-foreground">
+								{navState.error ? null : <RutoIllustration className="mb-3" scene="browser" size="panel" />}
 								<p>{t("browser.emptyUrl")}</p>
 							</div>
 						}

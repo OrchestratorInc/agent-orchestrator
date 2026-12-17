@@ -240,7 +240,7 @@ func (g controllerGate) lock(ctx context.Context) error {
 	case g <- struct{}{}:
 		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		return errors.WithStack(ctx.Err())
 	}
 }
 
@@ -1152,12 +1152,14 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			Effort:                 cfg.Effort,
 			Permissions:            cfg.Permissions,
 			ReadOnly:               cfg.ReadOnly,
+			NoFileEdits:            cfg.NoFileEdits,
 			SystemPrompt:           providerSystemPrompt,
 			ProviderScopeID:        providerScopeID,
 			ProviderIDsScoped:      providerBoundaryID != "" || activeBranch.ProviderIDsScoped,
 			AdditionalDirectories:  cfg.AdditionalDirectories,
 			MCPServers:             cfg.MCPServers,
 			PromptSuggestions:      nativeSuggestions,
+			RequireHistory:         cfg.HistoryMode == ports.ChatHistoryRequired,
 		})
 	} else {
 		conv, err = driver.Start(ctx, ports.ChatStartConfig{
@@ -1171,6 +1173,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			Effort:                cfg.Effort,
 			Permissions:           cfg.Permissions,
 			ReadOnly:              cfg.ReadOnly,
+			NoFileEdits:           cfg.NoFileEdits,
 			SystemPrompt:          providerSystemPrompt,
 			ProviderScopeID:       providerScopeID,
 			AdditionalDirectories: cfg.AdditionalDirectories,

@@ -65,7 +65,7 @@ import {
 	type WheelEvent as ReactWheelEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, Bug, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Pause, Presentation, Route, ScanSearch, ShieldCheck, TriangleAlert, Undo2, WandSparkles, Wrench } from "@/components/app-icons";
+import { ArrowDown, Bug, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Pause, Presentation, ShieldCheck, TriangleAlert, Undo2, Wrench } from "@/components/app-icons";
 import { AnimatePresence, motion, Reorder, usePresence, useReducedMotion } from "motion/react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -2385,16 +2385,6 @@ function ChatWorkspaceContent({
 	const arrivingWithHistory = arrivingInChat && (historyPending || Boolean(session?.lastUserMessageAt));
 	// A chat started from the new chat page holds the start-up shimmer from the
 	// send until the agent picks the brief up, on that page and on the session's.
-	// Arriving from the new chat page, whose header strip is empty, the session's
-	// header slides into that strip. Only on that arrival, not on a later visit.
-	const [headerSlideIn] = useState(() => {
-		const slideKey = uiSessionId ?? snapshot.sessionId;
-		if (!openingStartedAt || Date.now() - Date.parse(openingStartedAt) > 15_000 || headerSlidSessions.has(slideKey)) return false;
-		headerSlidSessions.add(slideKey);
-		// Past the arrival window the start time alone rules out a replay.
-		setTimeout(() => headerSlidSessions.delete(slideKey), 15_000);
-		return true;
-	});
 	const openingStarting = Boolean(openingStartedAt) && startupState !== "failed" && !openingTurnSettled(snapshot, controllerStopped) &&
 		!(turn?.state === "running" && snapshot.controller.state !== "connecting");
 	const stoppedLocksComposer = snapshot.controller.state === "stopped" && !suppressStopped && !accountMoveQueues &&
@@ -2674,7 +2664,6 @@ function ChatWorkspaceContent({
 				orderedAuxiliaryTabs={orderedAuxiliaryTabs}
 				onReorderAuxiliaryTabs={reorderAuxiliaryTabs}
 				inline={isFullscreen || inlineHeader}
-				slideIn={headerSlideIn}
 				fullscreen={isFullscreen}
 			/>}
 			<div className="relative flex min-h-0 flex-1 flex-col">
@@ -3544,7 +3533,6 @@ function ChatHeader({
 	orderedAuxiliaryTabs,
 	onReorderAuxiliaryTabs,
 	inline,
-	slideIn = false,
 	fullscreen,
 	session,
 	onSessionRenamed,
@@ -3575,7 +3563,6 @@ function ChatHeader({
 	onSessionRenamed?: () => void | Promise<void>;
 	/** Fullscreen content cannot see the normal topbar portal outside its subtree. */
 	inline?: boolean;
-	slideIn?: boolean;
 	fullscreen?: boolean;
 }) {
 	const { t } = useTranslation();
@@ -3617,7 +3604,6 @@ function ChatHeader({
 	const header = (
 		<SessionTabsTopbar
 			leading={<BotSessionCrumb botId={session?.botId} ownerName={session?.ownerName} session={session} />}
-			className={slideIn ? "chat-header-slide-in" : undefined}
 			fullscreen={fullscreen}
 			actions={headerActions}
 			clearanceClassName={cn(
@@ -4011,6 +3997,12 @@ const FOCUS_OLDER_WAIT_MS = 1000;
 /** How far above the end still counts as a pause rather than reading back. */
 const relatchBand = (node: HTMLElement) => Math.min(320, Math.round(node.clientHeight * 0.4));
 const CHAT_ESTIMATED_TURN_HEIGHT = 600;
+/**
+ * A bot's turn is a few small bubbles, about a third of a session turn. Guessed at 600px,
+ * history that has not been measured mounts too few turns to fill the view, and each one
+ * measured on the way up shrinks the chat by hundreds of pixels under the reader.
+ */
+const CHAT_ESTIMATED_BUBBLE_TURN_HEIGHT = 200;
 const CHAT_TURN_GAP = 18;
 const CHAT_INITIAL_VIEWPORT_HEIGHT = 800;
 /**
@@ -5528,6 +5520,7 @@ export function Timeline({
 		}
 		viewportSize.current = next;
 	}, []);
+	const estimatedTurnHeight = collapseEmptyTurns ? CHAT_ESTIMATED_BUBBLE_TURN_HEIGHT : CHAT_ESTIMATED_TURN_HEIGHT;
 	const virtualizer = useVirtualizer({
 		// Scroll anchoring may notify during a layout effect; defer the React
 		// update rather than attempting a synchronous flush inside that effect.
@@ -5538,14 +5531,14 @@ export function Timeline({
 		count: groups.length,
 		getScrollElement: () => scroller.current,
 		getItemKey: virtualItemKey,
-		estimateSize: () => CHAT_ESTIMATED_TURN_HEIGHT,
+		estimateSize: () => estimatedTurnHeight,
 		onChange: () => followVirtualHeight.current(),
 		gap: CHAT_TURN_GAP,
 		overscan: 2,
 		scrollMargin: virtualScrollMargin,
 		initialRect: { width: 768, height: CHAT_INITIAL_VIEWPORT_HEIGHT },
 		initialOffset: () => virtualized
-			? Math.max(0, groups.length * (CHAT_ESTIMATED_TURN_HEIGHT + CHAT_TURN_GAP) - CHAT_INITIAL_VIEWPORT_HEIGHT)
+			? Math.max(0, groups.length * (estimatedTurnHeight + CHAT_TURN_GAP) - CHAT_INITIAL_VIEWPORT_HEIGHT)
 			: 0,
 		anchorTo: virtualized ? "end" : "start",
 		// The virtualizer's distance-from-end excludes the trailing prompt spacer.
@@ -7045,12 +7038,9 @@ export function Timeline({
 								type="button"
 								size="sm"
 								variant="quiet"
-								disabled={loadingOlder}
+								loading={loadingOlder} loadingLabel="Loading"
 								onClick={onLoadOlder}
 							>
-								{loadingOlder ? (
-									<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-								) : null}
 								Load earlier messages
 							</Button>
 						</div>
@@ -7346,9 +7336,10 @@ const LIVE_STEP_MIN_MS = 900;
 
 /**
  * The step the live row names in place of its own row: the newest step that is
- * running, or pending while nothing waits on the reader. Once no step is in
- * progress, the newest one stays on the row until it has been there for
- * LIVE_STEP_MIN_MS, so each step shows beside the loader before it moves up into
+ * running, or pending while nothing waits on the reader. A pending step right
+ * behind an unfinished one may not have started, so it is `waiting` and stays
+ * hidden. Once no step is in progress, the newest one stays on the row until it
+ * has been there for LIVE_STEP_MIN_MS, so each step shows beside the loader before it moves up into
  * the list. Only a step that completed stays: one that failed or was stopped goes
  * straight to its row, which says so. A step that was already done when the turn
  * mounted (a session reopened mid-turn) never comes back to the row. A step in a
@@ -7358,9 +7349,17 @@ const LIVE_STEP_MIN_MS = 900;
  * While the row shows a retry or the setup checklist (`paused`), it cannot show a
  * step, so every step keeps its own row.
  */
-function useLiveRowStep(group: TimelineGroup, paused: boolean): ConversationActivity | undefined {
+function useLiveRowStep(group: TimelineGroup, paused: boolean): {
+	step?: ConversationActivity;
+	stepStartedAt?: string;
+	waiting: Set<string>;
+} {
 	const [, setTick] = useState(0);
-	const memory = useRef<{ shownAt: Map<string, number>; doneAtMount?: Set<string> }>({ shownAt: new Map() });
+	const memory = useRef<{ shownAt: Map<string, number>; waited: Set<string>; startedAt: Map<string, string>; doneAtMount?: Set<string> }>({
+		shownAt: new Map(),
+		waited: new Set(),
+		startedAt: new Map(),
+	});
 	const parents = new Set<string>();
 	for (const item of group.items) {
 		if (item.kind === "activity" && item.detail?.parentProviderItemId) parents.add(item.detail.parentProviderItemId);
@@ -7377,11 +7376,25 @@ function useLiveRowStep(group: TimelineGroup, paused: boolean): ConversationActi
 	memory.current.doneAtMount ??= new Set(steps.filter((step) => !stepInProgress(step)).map((step) => step.id));
 
 	const now = Date.now();
+	const waiting = new Set<string>();
+	for (const [index, step] of steps.entries()) {
+		if (!stepInProgress(step)) continue;
+		const behind = index > 0 && stepInProgress(steps[index - 1]!);
+		if (behind && step.status === "pending") {
+			waiting.add(step.id);
+			memory.current.waited.add(step.id);
+		} else if (memory.current.waited.delete(step.id) && !behind) {
+			memory.current.startedAt.set(step.id, new Date(now).toISOString());
+		}
+	}
 	let step = paused
 		? undefined
 		: [...steps]
 				.reverse()
-				.find((candidate) => candidate.status === "running" || (candidate.status === "pending" && !group.blocked));
+				.find(
+					(candidate) =>
+						candidate.status === "running" || (candidate.status === "pending" && !group.blocked && !waiting.has(candidate.id)),
+				);
 	const latest = steps.at(-1);
 	if (!paused && !step && latest?.status === "completed" && !memory.current.doneAtMount.has(latest.id)) {
 		const shownAt = memory.current.shownAt.get(latest.id);
@@ -7400,7 +7413,7 @@ function useLiveRowStep(group: TimelineGroup, paused: boolean): ConversationActi
 		);
 		return () => window.clearTimeout(timer);
 	}, [holding]);
-	return step;
+	return { step, stepStartedAt: step && (memory.current.startedAt.get(step.id) ?? step.createdAt), waiting };
 }
 
 /**
@@ -7702,7 +7715,7 @@ const TurnGroup = memo(function TurnGroup({
 	// opens onto its command and output; its own row joins the steps above when it
 	// is done and has had its moment on the live row. While a compaction holds the
 	// live row, the step keeps its own row.
-	const liveStep = useLiveRowStep(group, liveRowTaken || Boolean(liveCompaction));
+	const { step: liveStep, stepStartedAt, waiting: waitingSteps } = useLiveRowStep(group, liveRowTaken || Boolean(liveCompaction));
 	// An agent can compact many times in one long turn. The turn keeps one row for
 	// them, where the first happened, and its figures follow the newest one the live
 	// row is not already showing, so a new compaction changes the numbers in place.
@@ -7739,7 +7752,7 @@ const TurnGroup = memo(function TurnGroup({
 		if (run.kind === "single" && liveCompaction && run.items[0]?.id === liveCompaction.id) return null;
 		if (run.kind !== "activities") return renderSingleRun(run);
 		const activities = run.items.filter(
-			(item): item is ConversationActivity => item.kind === "activity" && item.id !== liveStep?.id,
+			(item): item is ConversationActivity => item.kind === "activity" && item.id !== liveStep?.id && !waitingSteps.has(item.id),
 		);
 		if (activities.length === 0) return null;
 		return (
@@ -7895,6 +7908,7 @@ const TurnGroup = memo(function TurnGroup({
 				// writing, so both keep the timer alone.
 				task={liveTask ? liveTaskLabel(liveTask) : group.live && !group.blocked && !tailIsReply ? "Thinking" : undefined}
 				step={liveStep}
+				stepStartedAt={stepStartedAt}
 				replies={runs.reduce((count, run) => count + run.items.filter((item) => item.kind === "message" && item.role === "assistant").length, 0)}
 				compaction={liveCompaction}
 				reconnect={group.liveProviderFailure ? reconnectCopy(group.liveProviderFailure) : undefined}
@@ -9295,9 +9309,6 @@ function previewText(value: string, limit: number): string {
 	return plain.length > limit ? `${plain.slice(0, limit - 1).trimEnd()}…` : plain;
 }
 
-/** Sessions whose header already slid in on arrival from the new chat page. */
-const headerSlidSessions = new Set<string>();
-
 /** The first turn has an outcome, so the opening brief no longer reads as pending. */
 function firstTurnSettled(snapshot: ConversationSnapshot): boolean {
 	const first = snapshot.turns[0];
@@ -10012,13 +10023,6 @@ const ARTIFACT_PROMPTS = [
 	{ prompt: "chat.welcome.artifactPrompt.slides", chip: "chat.welcome.chip.slides", icon: Presentation },
 ] as const;
 
-const CHAT_PROMPTS = [
-	{ prompt: "chat.welcome.prompt.review", chip: "chat.welcome.chip.review", icon: ScanSearch },
-	{ prompt: "chat.welcome.prompt.tests", chip: "chat.welcome.chip.tests", icon: FlaskConical },
-	{ prompt: "chat.welcome.prompt.trace", chip: "chat.welcome.chip.trace", icon: Route },
-	{ prompt: "chat.welcome.prompt.simplify", chip: "chat.welcome.chip.simplify", icon: WandSparkles },
-] as const;
-
 /** An orchestrator's: each one fans out into workers, so the first task shows what it does. */
 const ORCHESTRATOR_PROMPTS = [
 	{ prompt: "chat.welcome.orchestratorPrompt.refine", chip: "chat.welcome.chip.refine", icon: Wrench },
@@ -10027,12 +10031,12 @@ const ORCHESTRATOR_PROMPTS = [
 	{ prompt: "chat.welcome.orchestratorPrompt.audit", chip: "chat.welcome.chip.audit", icon: ShieldCheck },
 ] as const;
 
+// A plain chat has no sample requests.
 const WELCOME_PROMPTS = {
-	chat: { label: "chat.welcome.prompts", prompts: CHAT_PROMPTS },
 	artifact: { label: "chat.welcome.artifactPrompts", prompts: ARTIFACT_PROMPTS },
 	orchestrator: { label: "chat.welcome.orchestratorPrompts", prompts: ORCHESTRATOR_PROMPTS },
 } as const;
-type WelcomeKind = keyof typeof WELCOME_PROMPTS;
+type WelcomeKind = keyof typeof WELCOME_PROMPTS | "chat";
 
 /** The heading settling into the space the sample prompts leave: a soft deceleration. */
 const WELCOME_SETTLE = { duration: MOTION_S.panel, ease: EASE_DRAWER } as const;
@@ -10047,14 +10051,15 @@ const WELCOME_SETTLE = { duration: MOTION_S.panel, ease: EASE_DRAWER } as const;
  * an opacity, so the animation that starts on the first keystroke never relays out
  * the page while the user types.
  */
-function WelcomeStack({ heading, pageHeading, lead, showPrompts = true, promptsOpen: promptsWanted, kind, unavailable = false, onPick, onRoom }: { heading: string; pageHeading: boolean; lead?: ReactNode; showPrompts?: boolean; promptsOpen: boolean; kind: WelcomeKind; unavailable?: boolean; onPick: (text: string) => void; onRoom: (height: number) => void }) {
+function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed = true, promptsOpen: promptsWanted, kind, unavailable = false, onPick, onRoom }: { heading: string; pageHeading: boolean; lead?: ReactNode; showPrompts?: boolean; promptsOpen: boolean; kind: WelcomeKind; unavailable?: boolean; onPick: (text: string) => void; onRoom: (height: number) => void }) {
+	const promptSet = kind === "chat" ? undefined : WELCOME_PROMPTS[kind];
+	const showPrompts = promptsAllowed && promptSet !== undefined;
 	const promptsOpen = showPrompts && promptsWanted;
 	const hasLead = Boolean(lead);
 	const { t } = useTranslation();
 	// A side or reviewer chat beside the main one must not add a second level-one heading.
 	const Heading = pageHeading ? motion.h1 : motion.h2;
 	const reducedMotion = useReducedMotion();
-	const { label, prompts } = WELCOME_PROMPTS[kind];
 	// The prompts sit out of the flow, pinned to the composer's top edge, and this
 	// spacer holds their room. When they leave, the spacer closes at once and the
 	// prompts travel down with the heading, tucking behind the composer's top edge
@@ -10087,7 +10092,7 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts = true, promptsO
 			observer.disconnect();
 		};
 	}, [hasLead, onRoom, showPrompts]);
-	const chips = (onClick?: (text: string) => void) => prompts.map(({ prompt, chip, icon: Icon }) => (
+	const chips = (onClick?: (text: string) => void) => (promptSet?.prompts ?? []).map(({ prompt, chip, icon: Icon }) => (
 		<li key={prompt}>
 			<Button
 				type="button"
@@ -10139,7 +10144,7 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts = true, promptsO
 						// Sink with the heading; the fade finishes before they reach the composer.
 						exit={{ opacity: 0, y: promptsHeight, transition: reducedMotion ? { duration: 0 } : { y: WELCOME_SETTLE, opacity: { duration: MOTION_S.moderate, ease: EASE_OUT } } }}
 					>
-						<ul aria-label={t(label)} className="flex flex-wrap justify-center gap-2 pb-4">
+						<ul aria-label={promptSet ? t(promptSet.label) : undefined} className="flex flex-wrap justify-center gap-2 pb-4">
 							{chips(onPick)}
 						</ul>
 					</motion.div>

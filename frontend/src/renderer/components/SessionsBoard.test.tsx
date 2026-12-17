@@ -1425,7 +1425,7 @@ describe("SessionsBoard", () => {
 
 		const restoringButton = screen.getByRole("button", { name: "Restore dead worker" });
 		const otherButton = screen.getByRole("button", { name: "Restore other worker" });
-		expect(restoringButton.querySelector("[data-spinning-icon]")).toHaveClass("animate-spin");
+		expect(restoringButton.querySelector(".session-spinner")).toBeInTheDocument();
 		expect(otherButton).toBeDisabled();
 		// A disabled button takes no pointer events, so its click lands on the wrapper.
 		fireEvent.click(otherButton.parentElement!);

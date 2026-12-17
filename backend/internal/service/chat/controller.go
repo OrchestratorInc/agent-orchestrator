@@ -2333,9 +2333,9 @@ func (c *Controller) dispatch(
 		completedAt := c.now()
 		var settleErr error
 		if holds, ok := c.store.(queueHoldStore); ok {
-			settleErr = holds.SettleRefusedBatchLead(ctx, turnID, followers, err.Error(), completedAt)
+			settleErr = holds.SettleRefusedBatchLead(context.WithoutCancel(ctx), turnID, followers, err.Error(), completedAt)
 		} else {
-			settleErr = c.store.SettleTurnByID(ctx, turnID, domain.TurnStateFailed, err.Error(), completedAt)
+			settleErr = c.store.SettleTurnByID(context.WithoutCancel(ctx), turnID, domain.TurnStateFailed, err.Error(), completedAt)
 		}
 		if settleErr != nil {
 			c.log.Error("failed to settle turn after send error", "error", settleErr)
@@ -2392,7 +2392,7 @@ func (c *Controller) dispatch(
 			c.pendingTurnID = ""
 			c.mu.Unlock()
 			if settleErr := c.store.SettleTurnByID(
-				ctx, turnID, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
+				context.WithoutCancel(ctx), turnID, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
 				c.log.Error("failed to settle turn after deferred start error", "error", settleErr)
 			}
 			return domain.ConversationTurn{}, errors.Errorf("start turn: %w", err)
@@ -5070,6 +5070,7 @@ func (c *Controller) applyMCPServers(ctx context.Context, updates []ports.ChatMC
 			Status:        update.Status,
 			Error:         update.Error,
 			FailureReason: update.FailureReason,
+			Origin:        update.Origin,
 		}
 		c.mcpServerRevision++
 		c.mcpServerSeenRevision[update.Name] = c.mcpServerRevision
@@ -5170,6 +5171,7 @@ func (c *Controller) ReloadMCPServers(ctx context.Context) ([]domain.Conversatio
 			Status:        server.Status,
 			Error:         server.Error,
 			FailureReason: server.FailureReason,
+			Origin:        server.Origin,
 		}
 	}
 	c.mcpServers = fresh

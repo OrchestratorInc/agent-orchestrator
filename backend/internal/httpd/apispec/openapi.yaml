@@ -19881,6 +19881,57 @@ paths:
       summary: Switch an idle Chat session to another provider
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/read:
+    post:
+      operationId: markSessionRead
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MarkSessionReadRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Mark a session read up to a reply, or its last reply unread
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/renders:
     post:
       operationId: publishSessionRender
@@ -22932,6 +22983,50 @@ paths:
           description: Not Implemented
       summary: Pack one of the user's own skills as a gzipped tar for AO Cloud, leaving
         out files that look like secrets
+      tags:
+      - settings
+  /api/v1/settings/cloud-skills/pack:
+    post:
+      operationId: packChosenSkill
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PackSkillRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/gzip:
+              schema:
+                type: string
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Pack a skill folder or .zip the person picked as a gzipped tar for
+        AO Cloud, with the same rules as their own skills
       tags:
       - settings
   /api/v1/settings/commit-attribution:
@@ -30460,6 +30555,16 @@ components:
           items:
             $ref: '#/components/schemas/SessionPRFacts'
           type: array
+        readAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        replyAt:
+          format: date-time
+          type:
+          - "null"
+          - string
         requestedOutput:
           enum:
           - artifact
@@ -30540,6 +30645,8 @@ components:
           type: string
         terminateOnPrMerge:
           type: boolean
+        unread:
+          type: boolean
         updatedAt:
           format: date-time
           type: string
@@ -30582,6 +30689,7 @@ components:
       - status
       - kanbanColumn
       - displayStatus
+      - unread
       - lastEventAt
       - prs
       type: object
@@ -31158,6 +31266,9 @@ components:
         failureReason:
           type: string
         name:
+          type: string
+        origin:
+          description: Scheme and host of a remote server.
           type: string
         status:
           type: string
@@ -31902,6 +32013,7 @@ components:
             closes it early; with user, the user event to watch for.
           enum:
           - checkpoint
+          - blocked
           - needs_input
           - stuck
           - done
@@ -31937,14 +32049,16 @@ components:
     CreateReportRequest:
       properties:
         followUpId:
-          description: Id of an open watch that asked this worker to confirm a condition;
-            the report confirms it.
+          description: Id of an open follow-up about this worker; the report closes
+            it, or confirms a watch's condition.
           type: string
         message:
           maxLength: 1000
           type: string
         note:
-          maxLength: 1000
+          description: At most 1000 characters, or 4000 for a routine worker's done
+            report.
+          maxLength: 4000
           type: string
         outputs:
           items:
@@ -31959,6 +32073,12 @@ components:
           - stuck
           - done
           - waiting
+          - blocked
+          type: string
+        waitingFor:
+          description: 'With state waiting in Orchestrator V2: how long the wait is
+            expected to last, as a Go duration from 1m to 24h. Orchestrator flags
+            the worker when it is still quiet after that.'
           type: string
       required:
       - sessionId
@@ -32418,14 +32538,8 @@ components:
       type: object
     DomainDigestConfig:
       properties:
-        doneMaxAge:
-          type: string
         enabled:
           type: boolean
-        maxAge:
-          type: string
-        maxItems:
-          type: integer
       type: object
     DomainRetentionConfig:
       properties:
@@ -32572,11 +32686,6 @@ components:
       - revision
       - selection
       - sourceRole
-      type: object
-    DomainTellConfig:
-      properties:
-        maxPerHour:
-          type: integer
       type: object
     EditConversationMessageRequest:
       properties:
@@ -34122,6 +34231,16 @@ components:
       required:
       - status
       type: object
+    MarkSessionReadRequest:
+      properties:
+        unread:
+          type: boolean
+        upTo:
+          format: date-time
+          type:
+          - "null"
+          - string
+      type: object
     MemoryPressureResponse:
       properties:
         pressureRaw:
@@ -34314,6 +34433,8 @@ components:
           type: boolean
         accountLinked:
           type: boolean
+        accountOwner:
+          type: string
         browserRemoteAccess:
           type: boolean
         enabled:
@@ -34656,8 +34777,9 @@ components:
         sessionId:
           type: string
         status:
-          description: Seen state. unread means the user has not opened the notification
-            panel since it arrived.
+          description: 'Seen state. unread means the user has not seen it yet: opening
+            the notification panel, viewing its session, or AO resolving it reads
+            it.'
           enum:
           - unread
           - read
@@ -35036,6 +35158,14 @@ components:
       - open
       - layers
       type: object
+    PackSkillRequest:
+      properties:
+        path:
+          description: Absolute path of the skill folder or .zip file.
+          type: string
+      required:
+      - path
+      type: object
     PostPRCommentRequest:
       properties:
         attachments:
@@ -35325,8 +35455,6 @@ components:
           items:
             type: string
           type: array
-        tell:
-          $ref: '#/components/schemas/DomainTellConfig'
         terminateOnPrMerge:
           type:
           - "null"
@@ -37427,6 +37555,9 @@ components:
         lastTool:
           type: string
         name:
+          type: string
+        origin:
+          description: Scheme and host of a server URL connector.
           type: string
         status:
           enum:
@@ -41497,7 +41628,6 @@ components:
         downgradedBy:
           enum:
           - none
-          - ping_cap
           - quiet_window
           - paused
           type: string

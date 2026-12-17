@@ -9,6 +9,7 @@ import {
 } from "@aoagents/product-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "./ui/button";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import type { ApprovalMode, ChatModel, TurnSettings } from "../types/conversation";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
@@ -22,6 +23,7 @@ import { useResetStaleProjectTuning } from "../hooks/useResetStaleProjectTuning"
 import { captureRendererEvent } from "../lib/telemetry";
 import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
 import { seedCloudOpening } from "../lib/cloud-opening";
+import { publishCreatedSession } from "../lib/created-session";
 import {
 	cacheAgentReadiness,
 	ensureAgentReadiness,
@@ -501,6 +503,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				}
 				if (!data?.workerId) throw new Error(t("newTask.noSession"));
 				void captureRendererEvent("ao.tasks.created", { project_id: input.projectId });
+				await publishCreatedSession(queryClient, data.workerId, hostId);
 				return data.workerId;
 			} catch (err) {
 				void captureRendererEvent("ao.tasks.create_failed", { project_id: input.projectId });
@@ -551,13 +554,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 			if (!data?.session.id) throw new Error(t("newTask.noSession"));
 			void captureRendererEvent("ao.tasks.created", { scope: "standalone" });
+			await publishCreatedSession(queryClient, data.session.id, hostId, data.session);
 			return data.session.id;
 			} catch (err) {
 				void captureRendererEvent("ao.tasks.create_failed", { scope: "standalone" });
 				throw err instanceof Error ? err : new Error(t("newTask.unableToStart"));
 			}
 		},
-		[hostId, t],
+		[hostId, queryClient, t],
 	);
 
 	const createTask = useCallback(
@@ -1925,7 +1929,6 @@ export function TaskComposer({
 				removeFile: (name) => t("newTask.removeFile", { name }),
 				runsWith: t("newTask.runsWith"),
 				start: createLabel ?? t("newTask.start"),
-				starting: t("newTask.starting"),
 				task: t("newTask.task"),
 				taskPlaceholder,
 			}}
@@ -1946,6 +1949,11 @@ export function TaskComposer({
 			renderAgentControl={task.renderAgentControl}
 			renderEffortControl={task.renderEffortControl}
 			renderModelControl={task.renderModelControl}
+			renderSubmitControl={({ disabled, loading, label }) => (
+				<Button type="submit" data-telemetry-id="task.start" disabled={disabled} loading={loading} loadingLabel={t("newTask.starting")}>
+					{label}
+				</Button>
+			)}
 			showEffort={task.showEffort}
 		/>
 	);

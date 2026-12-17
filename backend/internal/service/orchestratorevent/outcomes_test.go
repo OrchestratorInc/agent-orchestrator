@@ -3,6 +3,8 @@ package orchestratorevent
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -42,7 +44,8 @@ func newOutcomeRig(t *testing.T) *outcomeRig {
 	// The digest tests run with the user's digest on; digest_off_test.go covers it off.
 	r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = true })
 	r.o = NewOutcomes(OutcomeDeps{
-		Store: replyStore{OutcomeStore: r.store, replies: r.replies}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
+		ArtifactDir: func(id domain.SessionID) string { return filepath.Join(r.artifacts, string(id)) },
+		Store:       replyStore{OutcomeStore: r.store, replies: r.replies}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
 		Notify: func(_ context.Context, in ports.NotificationIntent) (domain.NotificationRecord, bool, error) {
 			if err := r.notifyErr; err != nil {
 				r.notifyErr = nil
@@ -164,8 +167,9 @@ func TestDoneSatisfiesAMatchingTimerEarly(t *testing.T) {
 	}
 }
 
-func TestUnwatchedDoneRidesAlongAndReachesTheDigestWithinDoneMaxAge(t *testing.T) {
+func TestUnwatchedDoneRidesAlongAndReachesTheDigestWithinAnHour(t *testing.T) {
 	r := newOutcomeRig(t)
+	r.setDoneReports(domain.DoneReportsLog)
 	finisher, busy := r.session(domain.KindWorker), r.session(domain.KindWorker)
 	r.setActivity(busy, domain.ActivityActive)
 	if _, err := r.followUps().Create(r.ctx, CreateFollowUpInput{SessionID: r.orchestratorID(), Delay: 3 * time.Hour, Instruction: "unrelated check"}); err != nil {
@@ -178,7 +182,7 @@ func TestUnwatchedDoneRidesAlongAndReachesTheDigestWithinDoneMaxAge(t *testing.T
 	r.now = r.now.Add(30 * time.Minute)
 	r.settle(r.h)
 	if len(r.delivery.sent) != 0 || len(r.pendingDigestTexts()) != 0 {
-		t.Fatalf("woke or queued before doneMaxAge: %+v %v", r.delivery.sent, r.pendingDigestTexts())
+		t.Fatalf("woke or queued before an hour: %+v %v", r.delivery.sent, r.pendingDigestTexts())
 	}
 	r.now = r.now.Add(31 * time.Minute)
 	r.tick(r.h)
@@ -210,6 +214,7 @@ func TestUnwatchedDoneRidesAlongAndReachesTheDigestWithinDoneMaxAge(t *testing.T
 
 func TestHeldDoneReachesTheDigestOnceAcrossARestart(t *testing.T) {
 	r := newOutcomeRig(t)
+	r.setDoneReports(domain.DoneReportsLog)
 	finisher, busy := r.session(domain.KindWorker), r.session(domain.KindWorker)
 	r.setActivity(busy, domain.ActivityActive)
 	rec := r.report(finisher, domain.ReportDone, "shipped")
@@ -367,18 +372,16 @@ func TestWakeWithoutOutcomeStillSendsWhatTheOrchestratorWrote(t *testing.T) {
 }
 
 func TestTellGuardrails(t *testing.T) {
-	t.Run("ping cap", func(t *testing.T) {
+	t.Run("no hourly cap", func(t *testing.T) {
 		r := newOutcomeRig(t)
-		for range domain.DefaultTellMaxPerHour {
-			r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "ping"})
+		for i := range 10 {
+			res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "ping"})
+			if res.Outcome != domain.WakeOutcomeTell || res.DowngradedBy != "" && res.DowngradedBy != string(domain.WakeDowngradeNone) {
+				t.Fatalf("tell %d in the same hour = %+v", i+1, res)
+			}
 		}
-		res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "one more"})
-		if res.Outcome != domain.WakeOutcomeDigest || res.DowngradedBy != string(domain.WakeDowngradePingCap) || len(r.notes) != domain.DefaultTellMaxPerHour {
-			t.Fatalf("fourth tell = %+v, notes %d", res, len(r.notes))
-		}
-		r.now = r.now.Add(time.Hour + time.Minute)
-		if res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "an hour later"}); res.Outcome != domain.WakeOutcomeTell {
-			t.Fatalf("tell after the hour = %+v", res)
+		if len(r.notes) != 10 {
+			t.Fatalf("notes = %d, want every tell sent", len(r.notes))
 		}
 	})
 	t.Run("quiet window", func(t *testing.T) {
@@ -439,7 +442,7 @@ func TestDigestDeliveryTriggers(t *testing.T) {
 	})
 	t.Run("max items", func(t *testing.T) {
 		r := newOutcomeRig(t)
-		queue(r, domain.DefaultDigestMaxItems-1)
+		queue(r, domain.DigestMaxItems-1)
 		r.tick(r.h)
 		if len(r.digests()) != 0 {
 			t.Fatal("delivered before max items")
@@ -454,7 +457,7 @@ func TestDigestDeliveryTriggers(t *testing.T) {
 	t.Run("max age", func(t *testing.T) {
 		r := newOutcomeRig(t)
 		queue(r, 1)
-		r.now = r.now.Add(domain.DefaultDigestMaxAge - time.Minute)
+		r.now = r.now.Add(domain.DigestMaxAge - time.Minute)
 		r.tick(r.h)
 		if len(r.digests()) != 0 {
 			t.Fatal("delivered before max age")
@@ -773,19 +776,100 @@ func TestReleasedHeldTellRespectsPauseAndThePingCap(t *testing.T) {
 			t.Fatalf("digest = %v, want the tell left as its digest line", texts)
 		}
 	})
-	t.Run("cap reached by earlier releases", func(t *testing.T) {
+	t.Run("every held tell is released", func(t *testing.T) {
 		r := newOutcomeRig(t)
-		r.editConfig(func(c *domain.ProjectConfig) { c.Tell.MaxPerHour = 1 })
 		r.userWrites()
 		r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Message: "First is ready.", Reason: "x"})
 		r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Message: "Second is ready.", Reason: "x"})
 		r.now = r.now.Add(domain.TellQuietWindow + time.Minute)
 		r.tick(r.h)
-		if len(r.notes) != 1 || r.notes[0].Title != "First is ready." {
-			t.Fatalf("notes = %+v, want only the first past the cap", r.notes)
+		if len(r.notes) != 2 || r.notes[0].Title != "First is ready." || r.notes[1].Title != "Second is ready." {
+			t.Fatalf("notes = %+v, want both tells sent", r.notes)
 		}
-		if texts := r.pendingDigestTexts(); len(texts) != 1 || texts[0] != "Second is ready." {
-			t.Fatalf("digest = %v, want the second left to the digest", texts)
+		if texts := r.pendingDigestTexts(); len(texts) != 0 {
+			t.Fatalf("digest = %v, want nothing left to the digest", texts)
 		}
 	})
+}
+
+func TestTellShowsTheRoutinesFullResultUnderIt(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.addWorkerRoutine("rt_brief", "Morning brief")
+	workers := &fakeRoutineWorkers{f: r.flow}
+	r.h.SetRoutineWorkers(workers)
+	r.at(r.h, 14, 9, 0)
+	result := "PR #9107 for #3687 is failing CI. " + strings.Repeat("Issue #11642 has no PR yet. ", 50)
+	pr := "https://github.com/o/r/pull/9107"
+	r.reportAs(workers.started[0], domain.ReportDone, result, domain.ReportOutput{Kind: domain.ReportOutputPRCreated, Reference: pr})
+	r.runDue()
+	if len(r.delivery.sent) != 1 {
+		t.Fatalf("wakes = %+v, want the routine's result", r.delivery.sent)
+	}
+	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "asked for every run", Message: "Brief is in: one PR is failing CI."})
+	if len(r.shown) != 1 {
+		t.Fatalf("shown = %+v, want the tell", r.shown)
+	}
+	got := r.shown[0]
+	if got.Text != "Brief is in: one PR is failing CI." || !strings.Contains(got.Detail, strings.TrimSpace(result)) || !strings.Contains(got.Detail, "- PR: "+pr) {
+		t.Fatalf("tell = %+v, want the headline with the full result under it", got)
+	}
+}
+
+func TestTellLinksTheFileARoutineHandedOver(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.addWorkerRoutine("rt_brief", "Morning brief")
+	workers := &fakeRoutineWorkers{f: r.flow}
+	r.h.SetRoutineWorkers(workers)
+	r.at(r.h, 14, 9, 0)
+	worker := workers.started[0]
+	brief := filepath.Join(r.artifacts, string(worker), "brief.md")
+	if err := os.MkdirAll(filepath.Dir(brief), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(brief, []byte("# Brief"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.reportAs(worker, domain.ReportDone, "Brief written.", domain.ReportOutput{Kind: domain.ReportOutputArtifact, Reference: brief})
+	r.runDue()
+	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "asked for every run", Message: "Brief is in."})
+	want := "- File: [brief.md](ao://sessions/proj/" + string(r.orchestratorID()) + "/artifacts/brief.md)"
+	if len(r.shown) != 1 || !strings.Contains(r.shown[0].Detail, want) {
+		t.Fatalf("tell = %+v, want the file linked as %q", r.shown, want)
+	}
+}
+
+func TestRoutineFileLinkTrustsWhereTheFileIsNotItsLabel(t *testing.T) {
+	dir := t.TempDir()
+	copied := filepath.Join(dir, "brief.md")
+	if err := os.WriteFile(copied, []byte("# Brief"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		output domain.ReportOutput
+		want   string
+	}{
+		{"handed over", domain.ReportOutput{Reference: copied, Label: "Brief"}, "[brief.md](ao://sessions/proj/orch/artifacts/brief.md)"},
+		{"labelled but not handed over", domain.ReportOutput{Reference: "/elsewhere/brief.md", Label: "Brief"}, "brief.md"},
+		{"relative", domain.ReportOutput{Reference: "Brief", Label: "Brief"}, "Brief"},
+		{"missing in the folder", domain.ReportOutput{Reference: filepath.Join(dir, "gone.md"), Label: "gone.md"}, "gone.md"},
+	} {
+		if got := routineFileLink("proj", "orch", dir, tc.output); got != tc.want {
+			t.Errorf("%s: link = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestRoutineFilesLinkToTheWorkersOrchestratorNotAReplacement(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.addWorkerRoutine("rt_brief", "Morning brief")
+	workers := &fakeRoutineWorkers{f: r.flow}
+	r.h.SetRoutineWorkers(workers)
+	r.at(r.h, 14, 9, 0)
+	if got := r.o.routineFileHolder(r.ctx, workers.started[0], "orch-replacement"); got != r.orchestratorID() {
+		t.Fatalf("holder = %q, want the worker's own orchestrator %q", got, r.orchestratorID())
+	}
+	if got := r.o.routineFileHolder(r.ctx, "gone", "orch-replacement"); got != "orch-replacement" {
+		t.Fatalf("holder of an unknown worker = %q, want the delivery target", got)
+	}
 }

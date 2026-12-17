@@ -219,7 +219,7 @@ func (h *HealthLoop) Tick(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// pushStaleDone sends each ride-along done report no wake picked up within the project's doneMaxAge to the digest, so it is never lost.
+// pushStaleDone sends each ride-along done report no wake picked up within domain.DigestDoneMaxAge to the digest, so it is never lost.
 func (h *HealthLoop) pushStaleDone(ctx context.Context, t *tickState) error {
 	waiting, err := h.store.ListWaitingDoneReports(ctx)
 	if err != nil {
@@ -234,8 +234,7 @@ func (h *HealthLoop) pushStaleDone(ctx context.Context, t *tickState) error {
 		if !project.Config.Digest.Enabled {
 			continue
 		}
-		maxAge := project.Config.Digest.DoneMaxAgeOrDefault()
-		if t.now.Sub(rec.CreatedAt) < maxAge {
+		if t.now.Sub(rec.CreatedAt) < domain.DigestDoneMaxAge {
 			continue
 		}
 		item := domain.OrchestratorDigestItem{
@@ -249,7 +248,7 @@ func (h *HealthLoop) pushStaleDone(ctx context.Context, t *tickState) error {
 			continue
 		}
 		if pushed {
-			h.logger.Warn("orchestrator done report waited past doneMaxAge; sent to the digest", "reportID", rec.ID, "projectID", rec.ProjectID, "age", t.now.Sub(rec.CreatedAt).Round(time.Second).String())
+			h.logger.Warn("orchestrator done report waited past the digest age; sent to the digest", "reportID", rec.ID, "projectID", rec.ProjectID, "age", t.now.Sub(rec.CreatedAt).Round(time.Second).String())
 		}
 	}
 	return errors.Join(errs...)
@@ -340,7 +339,7 @@ func (h *HealthLoop) checkSilentStops(ctx context.Context, t *tickState) error {
 	var errs []error
 	for _, rec := range t.sessions {
 		turn, ok := turns[rec.ID]
-		if !ok || !h.stoppedSilently(rec, turn, t.orchestrated, t.now) {
+		if !ok || !idleAfterTurn(rec, turn, t.orchestrated) {
 			continue
 		}
 		latest, found, err := h.store.GetLatestReportBySession(ctx, rec.ID)
@@ -348,20 +347,29 @@ func (h *HealthLoop) checkSilentStops(ctx context.Context, t *tickState) error {
 			errs = append(errs, err)
 			continue
 		}
-		if found && !latest.CreatedAt.Before(turn.StartedAt) {
-			// A silent report the filter never decided on failed to filter: replay it.
-			if latest.State == domain.ReportSilent && latest.DeliveryState == domain.ReportPending && latest.FilterDecision == "" {
-				if err := h.handleReport(ctx, latest); err != nil {
-					errs = append(errs, errors.Errorf("worker %s silent stop: %w", rec.ID, err))
-				}
-			}
-			continue
-		}
 		mode := domain.SilentWorkersLog
 		if project, found := t.project(rec.ProjectID); found {
 			mode = project.Config.SilentWorkers.WithDefault()
 		}
-		if mode == domain.SilentWorkersOff {
+		// A silent report the filter never decided on failed to filter: replay it, even
+		// after a later background turn, before anything else is judged.
+		if found && latest.State == domain.ReportSilent && latest.DeliveryState == domain.ReportPending && latest.FilterDecision == "" {
+			if err := h.handleReport(ctx, latest); err != nil {
+				errs = append(errs, errors.Errorf("worker %s silent stop: %w", rec.ID, err))
+			}
+			continue
+		}
+		if found && !latest.CreatedAt.Before(turn.StartedAt) {
+			// A wait that named its length and is still quiet past it gets one note,
+			// on its own clock rather than after the silent-stop grace.
+			if until := latest.WaitingUntil(); mode != domain.SilentWorkersOff && !until.IsZero() && !t.now.Before(until) {
+				if err := h.reportOverdueWait(ctx, rec, latest, t.now); err != nil {
+					errs = append(errs, errors.Errorf("worker %s overdue wait: %w", rec.ID, err))
+				}
+			}
+			continue
+		}
+		if !pastSilentGrace(rec, turn, t.now) || mode == domain.SilentWorkersOff || sameIdleStretch(rec, latest, found) {
 			continue
 		}
 		if err := h.reportSilentStop(ctx, rec, turn, t.now); err != nil {
@@ -371,12 +379,53 @@ func (h *HealthLoop) checkSilentStops(ctx context.Context, t *tickState) error {
 	return errors.Join(errs...)
 }
 
-func (h *HealthLoop) stoppedSilently(rec domain.SessionRecord, turn domain.WorkerTurn, orchestrated map[domain.ProjectID]bool, now time.Time) bool {
-	if rec.Kind != domain.KindWorker || rec.IsTerminated || rec.IsTaskPreparation || rec.ProvisionState.IsProvisioning() ||
-		!orchestrated[rec.ProjectID] || rec.Activity.State != domain.ActivityIdle {
+// sameIdleStretch reports a worker whose latest report is already a silent note, with no new direction since:
+// it is still in the idle stretch that note covers, so a later turn ending without a report writes no new one.
+// The stretch ends when the worker reports, the user writes to it, or its orchestrator sends it new work;
+// a background turn with no new direction stays in the stretch.
+func sameIdleStretch(rec domain.SessionRecord, latest domain.ReportRecord, found bool) bool {
+	if !found || latest.State != domain.ReportSilent {
 		return false
 	}
-	if turn.StartedAt.IsZero() || turn.EndedAt.IsZero() || now.Sub(turn.EndedAt) < SilentStopAfter {
+	direction := latestDirection(rec)
+	return direction.IsZero() || !direction.After(latest.CreatedAt)
+}
+
+// latestDirection is the newest message that gave the worker work: from the user or its orchestrator.
+func latestDirection(rec domain.SessionRecord) time.Time {
+	if rec.Metadata.LatestInteractionAt.After(rec.Metadata.LatestUserPromptAt) {
+		return rec.Metadata.LatestInteractionAt
+	}
+	return rec.Metadata.LatestUserPromptAt
+}
+
+// reportOverdueWait notes a worker still quiet after the time its waiting report named, once per wait.
+func (h *HealthLoop) reportOverdueWait(ctx context.Context, rec domain.SessionRecord, waiting domain.ReportRecord, now time.Time) error {
+	note := "Said it was waiting"
+	if text := strings.TrimSpace(waiting.Note); text != "" {
+		note += " on " + strings.TrimSuffix(text, ".")
+	}
+	note += " for about " + shortDuration(waiting.WaitingUntil().Sub(waiting.CreatedAt)) + "; still quiet " + shortDuration(now.Sub(waiting.WaitingUntil())) + " past that."
+	created, err := h.store.CreateReport(ctx, domain.ReportRecord{
+		ID: "rpt_" + uuid.NewString(), SessionID: rec.ID, ProjectID: rec.ProjectID, State: domain.ReportSilent,
+		Note: note, CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: now.Add(RideAlongLimit + time.Hour), RepeatCount: 1,
+	})
+	if err != nil {
+		return err
+	}
+	return h.handleReport(ctx, created)
+}
+
+// idleAfterTurn reports a live, orchestrated worker that is idle after a finished turn.
+func idleAfterTurn(rec domain.SessionRecord, turn domain.WorkerTurn, orchestrated map[domain.ProjectID]bool) bool {
+	return rec.Kind == domain.KindWorker && !rec.IsTerminated && !rec.IsTaskPreparation && !rec.ProvisionState.IsProvisioning() &&
+		orchestrated[rec.ProjectID] && rec.Activity.State == domain.ActivityIdle &&
+		!turn.StartedAt.IsZero() && !turn.EndedAt.IsZero()
+}
+
+// pastSilentGrace reports a turn that ended, and a user prompt that came, long enough ago to call the stop silent.
+func pastSilentGrace(rec domain.SessionRecord, turn domain.WorkerTurn, now time.Time) bool {
+	if now.Sub(turn.EndedAt) < SilentStopAfter {
 		return false
 	}
 	prompt := rec.Metadata.LatestUserPromptAt
