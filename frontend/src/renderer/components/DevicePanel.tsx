@@ -11,11 +11,13 @@ import { apiClient, getApiBaseUrl } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useWorkspaceSession } from "../hooks/useWorkspaceQuery";
 import { playH264, playMjpeg } from "../lib/device-stream";
-import { deviceStreamRoutes, encodeButton, encodeTouch, normalizedPoint, type DeviceButton, type TouchPhase } from "../lib/device-input";
+import { deviceHubUrl, deviceStreamRoutes, encodeButton, encodeTouch, normalizedPoint, type DeviceButton, type TouchPhase } from "../lib/device-input";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { DeviceFrame, deviceFrameKind } from "./DeviceFrame";
+import { chromeForScreen, deviceChromeRoutes } from "../lib/device-chrome";
+import { useDeviceChrome } from "../hooks/useDeviceChrome";
 import { DevicePairDialog } from "./DevicePairDialog";
 import { AOMascot } from "./AOMascot";
 import { EmptyState } from "./EmptyState";
@@ -858,6 +860,16 @@ function DeviceScreen({
 	const [hasFrame, setHasFrame] = useState(false);
 	// The screen's shape, from the stream, so the frame around it fits.
 	const [screenAspect, setScreenAspect] = useState<number>();
+	// A simulator wears Xcode's own frame for its model, the one for the display
+	// it shows; anything else, or a simulator without one, the drawn frame.
+	const hubUrl = deviceHubUrl(getApiBaseUrl(), sessionId);
+	const chromes = useDeviceChrome(hubUrl, sessionId, device.id, platform === "ios" && device.physical !== true, lease.suspended === true);
+	// Art that will not load (the hub lost Xcode's files) gives way for good.
+	const [brokenArt, setBrokenArt] = useState<string>();
+	const chrome = chromes && brokenArt !== device.id ? chromeForScreen(chromes, screenAspect) : undefined;
+	// The stream waits for the frame to be known: a change between the two
+	// frames puts the screen in a new canvas, and the stream starts again in it.
+	const frameLook = chromes === undefined ? undefined : chrome ? "apple" : "drawn";
 	const [state, setState] = useState<StreamState>("connecting");
 	const socketRef = useRef<WebSocket | null>(null);
 	const screenRef = useRef<HTMLCanvasElement | null>(null);
@@ -909,7 +921,7 @@ function DeviceScreen({
 	// Nothing loads while hidden.
 	useEffect(() => {
 		const canvas = screenRef.current;
-		if (!watching || !canvas) return;
+		if (!watching || !canvas || !frameLook) return;
 		const shown = () => {
 			setHasFrame(true);
 			if (canvas.width > 0 && canvas.height > 0) setScreenAspect(canvas.width / canvas.height);
@@ -944,7 +956,7 @@ function DeviceScreen({
 			if (timer) clearTimeout(timer);
 			setHasFrame(false);
 		};
-	}, [watching, routes.frames, routes.video]);
+	}, [watching, routes.frames, routes.video, frameLook]);
 
 	// Input socket, reconnecting while the tab is open and the device is on.
 	useEffect(() => {
@@ -1024,7 +1036,11 @@ function DeviceScreen({
 				{/* The frame stays whatever the device is doing: AO starting it, asleep,
 				    or live. Starting and connecting show Ruto at work on the dark screen,
 				    never a line of text. */}
-				<DeviceFrame kind={deviceFrameKind(platform, device.name, screenAspect)} screenAspect={screenAspect}>
+				<DeviceFrame
+					apple={chrome ? { chrome, image: deviceChromeRoutes(hubUrl).image, onBroken: () => setBrokenArt(device.id) } : undefined}
+					kind={deviceFrameKind(platform, device.name, screenAspect)}
+					screenAspect={screenAspect}
+				>
 					<canvas
 						aria-label={t("device.screenAlt", { name: device.name })}
 						className={cn("block size-full touch-none select-none", (!hasFrame || !device.booted) && "invisible")}

@@ -22,7 +22,7 @@ import { SessionArchiveModal } from "./SessionArchiveModal";
 export function ArchiveModalHost() {
 	const request = useUiStore((state) => state.archiveModal);
 	// The last request outlives the close, so the closing animation keeps its
-	// cards. Nothing mounts until the first open.
+	// rows. Nothing mounts until the first open.
 	const [shown, setShown] = useState(request);
 	if (request && request !== shown) setShown(request);
 	if (!shown) return null;
