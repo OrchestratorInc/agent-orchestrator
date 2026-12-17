@@ -189,9 +189,9 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 							<Button type="button" variant="secondary" onClick={close} disabled={running}>
 								{finished ? t("cloudSuggest.batch.close") : t("confirm.cancel")}
 							</Button>
-							<Button type="button" variant="primary" onClick={() => void start()} disabled={running || checking || ready.length === 0} data-testid="move-sessions-submit">
+							<Button loading={running} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => void start()} disabled={checking || ready.length === 0} data-testid="move-sessions-submit">
 								{/* The title says how many; the button says what it does, as the single move does. */}
-								{running ? t("move.moving") : failedCount > 0 ? t("move.retry") : t("move.submit")}
+								{failedCount > 0 ? t("move.retry") : t("move.submit")}
 							</Button>
 						</>
 					)}

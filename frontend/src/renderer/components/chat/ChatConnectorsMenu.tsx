@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Plug, Settings2 } from "@/components/app-icons";
 import { cn } from "@/lib/utils";
+import { MCP_SERVER_SOURCES, useAgentMcpServers } from "../../hooks/useAgentMcpServers";
 import { connectorsApi, sessionConnectorsQueryKey, type SessionConnector } from "../../hooks/useConnectors";
 import { GitHubIcon } from "../GitHubIcon";
 import { ConnectorIcon } from "../settings/ConnectorIcon";
@@ -24,7 +25,7 @@ import { Switch } from "../ui/switch";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { aoBridge } from "../../lib/bridge";
 
-type RowState = "off" | "needsSignIn" | "failed" | "starting" | "loaded" | "added";
+type RowState = "off" | "needsSignIn" | "failed" | "starting" | "loaded" | "connected" | "added";
 
 export function connectorRowState(connector: Pick<SessionConnector, "enabled" | "status">, reported?: Pick<McpServer, "status">): RowState {
 	if (!connector.enabled) return "off";
@@ -40,14 +41,21 @@ const stateKeys = {
 	failed: "devices.notConnected",
 	starting: "chat.connectors.starting",
 	loaded: "chat.connectors.loaded",
+	connected: "settings.connectors.status.connected",
 	added: "chat.connectors.added",
 } as const;
 
-function ownServerState(server: McpServer) {
-	return connectorRowState({
+function ownServerState(server: McpServer): RowState {
+	const state = connectorRowState({
 		enabled: server.status !== "disabled",
 		status: server.status === "needs-auth" ? "needs_signin" : "connected",
 	}, server);
+	return state === "loaded" ? "connected" : state;
+}
+
+function serverSource(name: string) {
+	if (name.startsWith("plugin:")) return "plugin";
+	return name.startsWith("claude.ai ") ? "claude.ai" : "user";
 }
 
 const canSignInOwn = (server: McpServer) => server.status === "needs-auth" && server.failureReason !== "signInElsewhere";
@@ -121,12 +129,13 @@ function RowStateLabel({ state, server, fullscreenSurface }: { state: RowState; 
 	);
 }
 
-export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsContainer, sessionId, hostId, agentName, servers, ownSignIn, ownToggle, onSignedIn }: {
+export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsContainer, sessionId, hostId, agentId, agentName, servers, ownSignIn, ownToggle, onSignedIn }: {
 	fullscreenSurface?: HTMLElement | null;
 	blocked?: boolean;
 	quickDetailsContainer?: HTMLDivElement | null;
 	sessionId: string;
 	hostId?: string;
+	agentId?: string;
 	agentName: string;
 	servers: readonly McpServer[];
 	ownSignIn?: boolean;
@@ -143,6 +152,9 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 		refetchInterval: open ? 3000 : false,
 		staleTime: 30_000,
 	});
+	const isCodex = agentId === "codex";
+	const inventory = useAgentMcpServers("codex", hostId, { enabled: isCodex, retry: false });
+	const inventoryLoading = isCodex && inventory.isLoading;
 	const serverCount = servers.length;
 	const { refetch } = query;
 	useEffect(() => {
@@ -152,6 +164,7 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 	const connectors = query.data;
 	const keys = new Set(connectors.map((connector) => connector.key));
 	const own = servers.filter((server) => !keys.has(server.name) && !ORCHESTRATOR_SERVERS.has(server.name) && (ownToggle || server.status !== "disabled"));
+	const inventorySource = new Map(isCodex ? inventory.data?.map((server) => [server.name, server.source]) : []);
 	const toggleOwn = (name: string, enabled: boolean) => {
 		setToggling((pending) => new Set(pending).add(name));
 		connectorsApi.setOwnEnabled(sessionId, name, enabled, hostId)
@@ -184,13 +197,19 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 	const summary = servers.length > 0 ? t("chat.connectors.connectedCount", { count: connected.length }) : label;
 	const sidebarLabel = [...new Set([label, summary]), ...connected.map(({ name }) => name), sidebarAttention && t("shell.activityAttention")].filter(Boolean).join(" · ");
 	const fromOrchestrator = t("chat.connectors.fromOrchestrator");
-	const fromAgent = t("chat.connectors.fromAgent", { agent: agentName });
+	const ownGroups = MCP_SERVER_SOURCES
+		.map(({ source, title }) => ({
+			text: `${agentName} · ${t(title)}`,
+			group: own.filter((server) => (inventorySource.get(server.name) ?? serverSource(server.name)) === source),
+		}))
+		.filter(({ group }) => group.length > 0);
+	const ownHeadings = rows.length > 0 || ownGroups.length > 1;
 
 	return (
 		<>
 		<Popover open={open} onOpenChange={setOpen}>
 			{quickDetailsContainer ? createPortal(
-				<PopoverTrigger asChild>
+				<PopoverTrigger asChild disabled={inventoryLoading}>
 					<Pressable
 						aria-label={sidebarLabel}
 						title={sidebarLabel}
@@ -214,7 +233,7 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 				quickDetailsContainer,
 			) : (
 				<PageTopbarActions>
-					<PopoverTrigger asChild>
+					<PopoverTrigger asChild disabled={inventoryLoading}>
 						<Button type="button" variant="quiet" size="sm" aria-label={label} title={label} data-chat-connectors>
 							<Plug className={cn("size-icon-md", headerAttention && "text-warning")} aria-hidden="true" />
 							<span className="tabular-nums">{total}</span>
@@ -265,16 +284,12 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 								</div>
 							</>
 						) : null}
-						{own.length > 0 ? (
-							<>
-								{rows.length > 0 ? (
-									<>
-										<Separator className="my-1" />
-										<GroupLabel text={agentName} count={own.length} />
-									</>
-								) : null}
-								<div role="list" aria-label={fromAgent} className="flex flex-col">
-									{own.map((server) => {
+						{rows.length > 0 && own.length > 0 ? <Separator className="my-1" /> : null}
+						{ownGroups.map(({ text, group }) => (
+							<Fragment key={text}>
+								{ownHeadings ? <GroupLabel text={text} count={group.length} /> : null}
+								<div role="list" aria-label={text} className="flex flex-col">
+									{group.map((server) => {
 										const name = ownServerName(server, own);
 										const state = ownServerState(server);
 										return (
@@ -314,7 +329,7 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 													>
 														{t("settings.connectors.signIn")}
 													</Button>
-												) : ownToggle && (state === "loaded" || state === "off" || state === "starting") ? (
+												) : ownToggle && (state === "connected" || state === "off" || state === "starting") ? (
 													<>
 														<span className="sr-only">{t(stateKeys[state])}</span>
 														<Switch
@@ -331,8 +346,8 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 										);
 									})}
 								</div>
-							</>
-						) : null}
+							</Fragment>
+						))}
 					</div>
 					{hostId ? null : (
 						<>
