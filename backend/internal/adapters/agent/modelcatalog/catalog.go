@@ -840,11 +840,13 @@ func discoverACPOptionCatalog(
 		return base, errors.Errorf("%s ACP model discovery: %w", request.AgentID, err)
 	}
 	var models []ports.AgentModelInfo
+	var selected string
 	for _, option := range options {
 		if option.Type != ports.ChatConfigOptionSelect ||
 			(option.Category != "model" && option.ID != "model") {
 			continue
 		}
+		selected = strings.TrimSpace(option.Current.Select)
 		for _, choice := range option.Choices {
 			id := strings.TrimSpace(choice.Value)
 			if id == "" {
@@ -865,6 +867,37 @@ func discoverACPOptionCatalog(
 				ID: id, Label: label, Provider: provider,
 				IsDefault: id == strings.TrimSpace(option.Current.Select),
 			})
+		}
+	}
+	// ACP advertises effort levels for the selected model only, so they stay on it.
+	var efforts []string
+	var defaultEffort string
+	for _, option := range options {
+		if option.Type != ports.ChatConfigOptionSelect ||
+			(option.Category != "thought_level" && option.ID != "effort") {
+			continue
+		}
+		for _, choice := range option.Choices {
+			level := strings.TrimSpace(choice.Value)
+			if level == "" || strings.EqualFold(level, "default") {
+				continue
+			}
+			efforts = append(efforts, level)
+		}
+		if current := strings.TrimSpace(option.Current.Select); !strings.EqualFold(current, "default") {
+			for _, level := range efforts {
+				if level == current {
+					defaultEffort = current
+				}
+			}
+		}
+	}
+	if selected != "" && len(efforts) > 0 {
+		for index := range models {
+			if models[index].ID == selected {
+				models[index].Efforts = efforts
+				models[index].DefaultEffort = defaultEffort
+			}
 		}
 	}
 	// OpenCode reports the selected model explicitly. Choice names are display
@@ -1042,8 +1075,8 @@ var catalogSchemaVersions = map[string]string{
 	"crush":       "path-labels-v1",
 	"kilocode":    "path-labels-v1",
 	"mimo-code":   "path-labels-v1",
-	"opencode":    "acp-model-options-v1",
-	"opencode-v2": "acp-model-options-v1",
+	"opencode":    "acp-model-options-v2",
+	"opencode-v2": "acp-model-options-v2",
 }
 
 // CatalogFingerprint hashes every stable discovery input for an agent: the

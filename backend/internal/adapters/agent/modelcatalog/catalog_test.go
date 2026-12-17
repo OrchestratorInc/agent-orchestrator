@@ -1143,6 +1143,45 @@ func TestDevinDiscoveryUsesACPModelOptions(t *testing.T) {
 	}
 }
 
+// TestACPOptionCatalogKeepsTheSelectedModelsEfforts guards the OpenCode 2 task
+// setup: session/new advertises the effort levels of the current model beside
+// the model list, and dropping them hides the reasoning control until the chat
+// has started.
+func TestACPOptionCatalogKeepsTheSelectedModelsEfforts(t *testing.T) {
+	list := func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+		return []ports.ChatConfigOption{
+			{
+				ID: "model", Name: "Model", Category: "model", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "anthropic/claude-sonnet-4-6"},
+				Choices: []ports.ChatConfigOptionChoice{
+					{Value: "anthropic/claude-sonnet-4-6", Name: "Claude Sonnet 4.6", Group: "anthropic"},
+					{Value: "openai/gpt-5.4", Name: "GPT-5.4", Group: "openai"},
+				},
+			},
+			{
+				ID: "effort", Name: "Effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "high"},
+				Choices: []ports.ChatConfigOptionChoice{
+					{Value: "default", Name: "Default"},
+					{Value: "low", Name: "Low"},
+					{Value: "high", Name: "High"},
+				},
+			},
+		}, nil
+	}
+	got, err := discoverACPOptionCatalog(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "opencode-v2"}, list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ports.AgentModelInfo{
+		{ID: "anthropic/claude-sonnet-4-6", Label: "Claude Sonnet 4.6", Provider: "anthropic", IsDefault: true, Efforts: []string{"low", "high"}, DefaultEffort: "high"},
+		{ID: "openai/gpt-5.4", Label: "GPT-5.4", Provider: "openai"},
+	}
+	if !reflect.DeepEqual(got.Models, want) {
+		t.Fatalf("models = %#v, want %#v", got.Models, want)
+	}
+}
+
 func TestParseIDLinesAcceptsOnlyWholeModelIDs(t *testing.T) {
 	got := parseIDLines([]byte("\x1b[32mModels\x1b[0m\nanthropic/claude-sonnet\nopenai/gpt-5.4\nTip: use --model <id>\nopenai/gpt-5.4 duplicate\n"))
 	if len(got) != 2 || got[0].ID != "anthropic/claude-sonnet" || got[1].ID != "openai/gpt-5.4" {
