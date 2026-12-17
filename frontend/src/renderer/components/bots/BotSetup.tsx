@@ -902,7 +902,7 @@ function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string
 				id: "other",
 				label: t("bots.setup.clone.otherFolder"),
 				onChoose: () => {
-					void aoBridge.app.chooseDirectory({ title: t("bots.repos.chooseFolder") }).then((chosen) => {
+					void aoBridge.app.chooseDirectory({ title: t("orchestratorView.chooseRepoFolder") }).then((chosen) => {
 						if (chosen) void cloneInto(url, name, chosen);
 					});
 				},

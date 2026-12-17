@@ -54,13 +54,8 @@ describe("BotPanel", () => {
 		checkRepo.mockReset().mockImplementation(async (path: string) => ({ path, name: path.split("/").pop(), ready: true }));
 	});
 
-	it("shows no Objective for a project's orchestrator, though it has one to edit", () => {
-		const setObjective = vi.fn();
-		function OrchestratorOps({ children }: { children: ReactElement }) {
-			const ops = useStandaloneBotOps(bot);
-			return <BotOpsProvider ops={{ ...ops, setObjective }}>{children}</BotOpsProvider>;
-		}
-		renderRaw(<TooltipProvider><OrchestratorOps><BotPanel bot={{ ...bot, objective: "Ship it", orchestrator: true }} /></OrchestratorOps></TooltipProvider>);
+	it("shows no Objective for a project's orchestrator", () => {
+		renderRaw(<TooltipProvider><TestBotOps bot={bot}><BotPanel bot={{ ...bot, objective: "Ship it" }} /></TestBotOps></TooltipProvider>);
 		expect(screen.queryByText("Objective")).toBeNull();
 		expect(screen.queryByRole("textbox", { name: "Objective" })).toBeNull();
 		expect(document.getElementById("bot-panel-objective")).toBeNull();

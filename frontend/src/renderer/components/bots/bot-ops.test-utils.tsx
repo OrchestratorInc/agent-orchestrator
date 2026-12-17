@@ -9,13 +9,14 @@ type TestBot = { id: string; repos: { name: string; path: string }[] };
  * the bot's id and the whole list (each kept repo by its name, a new one by
  * path), and `update` with the bot's id and the change.
  */
-export function TestBotOps({ bot, saveRepos = async () => undefined, update = () => undefined, sessions, failed, recentRepos = [], children }: {
+export function TestBotOps({ bot, saveRepos = async () => undefined, update = () => undefined, sessions, failed, recentRepos = [], host, children }: {
 	bot: TestBot;
 	saveRepos?: (input: { botId: string; repos: { name?: string; path: string }[] }) => Promise<unknown>;
 	update?: (input: { botId: string; name?: string; color?: string }) => void;
 	sessions?: WorkspaceSession[];
 	failed?: boolean;
 	recentRepos?: BotRecentRepo[];
+	host?: BotOps["host"];
 	children: ReactNode;
 }) {
 	const ops: BotOps = {
@@ -32,6 +33,7 @@ export function TestBotOps({ bot, saveRepos = async () => undefined, update = ()
 		updating: false,
 		updateError: null,
 		recentRepos,
+		host,
 		sessions: { data: sessions, isLoading: false, failed: Boolean(failed) },
 	};
 	return <BotOpsProvider ops={ops}>{children}</BotOpsProvider>;
