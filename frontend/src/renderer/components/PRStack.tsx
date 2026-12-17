@@ -71,7 +71,7 @@ function LayerRow({ current, hostId, layer, session }: { current: boolean; hostI
 		if (owner !== session.id) navigateToSession(session.workspaceId, owner, hostId);
 	};
 	return (
-		<li aria-current={current ? "true" : undefined} className={rowClass} title={title} {...pullRequestDragProps(layer.url)}>
+		<li aria-current={current ? "true" : undefined} className={rowClass} title={title} {...(layer.url ? pullRequestDragProps(layer.url) : {})}>
 			<state.icon aria-hidden="true" className={cn(markClass, state.className)} />
 			<span className="sr-only">{t(`pr.tab.state.${layer.state}`)}</span>
 			{current ? (

@@ -70,7 +70,7 @@ import { useComposerDraftSignal } from "./useComposerDraftSignal";
 import { DictationMeter } from "./DictationMeter";
 import { OptionMenu, OptionMenuContent, OptionMenuLabel, OptionMenuTrigger } from "../ui/option-menu";
 import { ComposerMenuRow } from "./TurnSettingsBar";
-import { ArtifactMenuEntry, ArtifactMenuLoading, type AddArtifacts, type ArtifactFileReader } from "./ComposerArtifactEntry";
+import { ArtifactMenuEntry, ArtifactMenuLoading, type ArtifactFileReader } from "./ComposerArtifactEntry";
 import { LazyChunkBoundary } from "../LazyChunkBoundary";
 import type { ArtifactRow } from "../../lib/artifacts";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
@@ -799,7 +799,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const [artifactReadError, setArtifactReadError] = useState<string | null>(null);
 	const artifactSessionId = assetSessionId ?? draftSessionId;
 	// The `@` menu attaches an artifact with the same handler as the + menu.
-	const attachArtifactsRef = useRef<AddArtifacts>(() => undefined);
+	const attachArtifactsRef = useRef<(rows: ArtifactRow[], read: ArtifactFileReader) => Promise<boolean> | undefined>(() => undefined);
 	// Whether an attachment can start now; the + menu's artifact entry is disabled when not.
 	const acceptsFilesRef = useRef<() => boolean>(() => false);
 	useLayoutEffect(() => {
@@ -809,6 +809,8 @@ export const ChatComposer = memo(function ChatComposer({
 	// Reads of picked artifacts a send waits for, and the draft they were picked for.
 	// Each resolves true once its files are attached, false when one could not be read.
 	const pendingArtifactReads = useRef(new Set<Promise<boolean>>());
+	// Dropped artifacts waiting for their reader, each with what hands its read to a send waiting on it.
+	const queuedArtifactDrops = useRef(new Map<ArtifactRow, (landed: Promise<boolean>) => void>());
 	// Reads that landed while React Activity hid this composer (another session
 	// shown): attached when it shows again, never by a composer that is gone.
 	const deferredArtifactFiles = useRef<{ owner: string; files: File[]; ids?: ReadonlyMap<File, string>; error?: string }[]>([]);
@@ -3173,8 +3175,9 @@ export const ChatComposer = memo(function ChatComposer({
 	 * composer moved to another session, or a queued edit opened or closed) is
 	 * dropped, so it never lands in, or overwrites, another draft's files.
 	 */
-	function attachArtifacts(rows: ArtifactRow[], read: ArtifactFileReader) {
-		if (rows.length === 0 || disabled || !acceptsFiles()) return;
+	function attachArtifacts(rows: ArtifactRow[], read: ArtifactFileReader): Promise<boolean> | undefined {
+		if (rows.length === 0) return undefined;
+		if (disabled || !acceptsFiles()) return Promise.resolve(false);
 		uiUsage.attachmentAdded("picker");
 		setArtifactReadError(null);
 		setArtifactReads((count) => count + rows.length);
@@ -3216,6 +3219,7 @@ export const ChatComposer = memo(function ChatComposer({
 		});
 		pendingArtifactReads.current.add(landed);
 		void landed.finally(() => pendingArtifactReads.current.delete(landed));
+		return landed;
 	}
 
 	function onPaste(event: ClipboardEvent<HTMLDivElement>) {
@@ -3283,6 +3287,15 @@ export const ChatComposer = memo(function ChatComposer({
 	function addReference(reference: DraggedReference): void {
 		if (!acceptsReference(reference)) return;
 		if (reference.kind === "artifact") {
+			// A send waits on the drop from now, not only once its reader has loaded and
+			// started the read: it settles as that read does, or false if it never starts.
+			let hand!: (landed: Promise<boolean>) => void;
+			const queued = new Promise<boolean>((resolve) => {
+				hand = resolve;
+			});
+			queuedArtifactDrops.current.set(reference.row, hand);
+			pendingArtifactReads.current.add(queued);
+			void queued.finally(() => pendingArtifactReads.current.delete(queued));
 			setDroppedArtifacts((rows) => [...rows, reference.row]);
 			return;
 		}
@@ -3524,7 +3537,11 @@ export const ChatComposer = memo(function ChatComposer({
 								rows={droppedArtifacts}
 								onAdd={(rows, read) => {
 									setDroppedArtifacts((current) => current.filter((row) => !rows.includes(row)));
-									attachArtifactsRef.current(rows, read);
+									const landed = attachArtifactsRef.current(rows, read) ?? Promise.resolve(false);
+									for (const row of rows) {
+										queuedArtifactDrops.current.get(row)?.(landed);
+										queuedArtifactDrops.current.delete(row);
+									}
 								}}
 							/>
 						</Suspense>

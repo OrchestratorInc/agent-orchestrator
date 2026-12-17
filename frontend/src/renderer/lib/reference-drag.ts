@@ -127,7 +127,8 @@ function routeNativeDrag(reference: DraggedReference): void {
 
 /** What makes a card or row drag its artifact onto a chat; nothing while it is not known. */
 export function artifactDragProps(row: ArtifactRow | undefined): { draggable?: true; onDragStart?: (event: ReactDragEvent) => void } {
-	if (!row) return {};
+	// A bundle reads as its entry file alone, so it is left out, as the attach picker leaves it out.
+	if (!row || row.bundle) return {};
 	return { draggable: true, onDragStart: (event) => startReferenceDrag(event, { kind: "artifact", row }) };
 }
 
