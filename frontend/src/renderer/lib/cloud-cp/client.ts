@@ -96,6 +96,12 @@ import type { CloudCpCreditLedger,
 	CloudCpSessionReviewState,
 	CloudCpProjectSettingsRequest,
 	CloudCpProjectEnvironment,
+	CloudCpSecret,
+	CloudCpSecretList,
+	CloudCpSecretScope,
+	CloudCpCreateSecretRequest,
+	CloudCpUpdateSecretRequest,
+	CloudCpSecretUseList,
 	CloudCpProjectIntakeStatus,
 	CloudCpAutomation,
 	CloudCpAutomationList,
@@ -322,6 +328,12 @@ export interface CloudCpClient {
 	getProjectEnvironment(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectEnvironment>;
 	/** PUT /orgs/{orgId}/projects/{projectId}/environment: replaces them as a whole; owners and admins only. */
 	putProjectEnvironment(orgId: string, projectId: string, variables: Record<string, string>, options?: CloudCpRequestOptions): Promise<CloudCpProjectEnvironment>;
+	/** Write-only secrets (offered when offering.features lists secrets): no route returns a value. */
+	listSecrets(orgId: string, scope: CloudCpSecretScope, options?: CloudCpRequestOptions): Promise<CloudCpSecretList>;
+	createSecret(orgId: string, scope: CloudCpSecretScope, body: CloudCpCreateSecretRequest, options?: CloudCpRequestOptions): Promise<CloudCpSecret>;
+	updateSecret(orgId: string, scope: CloudCpSecretScope, name: string, body: CloudCpUpdateSecretRequest, options?: CloudCpRequestOptions): Promise<CloudCpSecret>;
+	deleteSecret(orgId: string, scope: CloudCpSecretScope, name: string, options?: CloudCpRequestOptions): Promise<void>;
+	listSecretUses(orgId: string, scope: CloudCpSecretScope, name: string, options?: CloudCpRequestOptions): Promise<CloudCpSecretUseList>;
 	getProjectIntakeStatus(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectIntakeStatus>;
 	/** The organization's automations, newest first (offered when offering.features lists automations). */
 	listAutomations(orgId: string, query?: { projectId?: string; limit?: number; cursor?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAutomationList>;
@@ -1345,6 +1357,16 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/environment`, { signal: o?.signal }),
 		putProjectEnvironment: (orgId, projectId, variables, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/environment`, { body: { variables }, signal: o?.signal }),
+		listSecrets: (orgId, scope, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}${secretsPath(scope)}`, { signal: o?.signal }),
+		createSecret: (orgId, scope, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}${secretsPath(scope)}`, { body, signal: o?.signal }),
+		updateSecret: (orgId, scope, name, body, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}${secretsPath(scope)}/${seg(name)}`, { body, signal: o?.signal }),
+		deleteSecret: (orgId, scope, name, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}${secretsPath(scope)}/${seg(name)}`, { signal: o?.signal }),
+		listSecretUses: (orgId, scope, name, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}${secretsPath(scope)}/${seg(name)}/uses`, { signal: o?.signal }),
 		getProjectIntakeStatus: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/intake`, { signal: o?.signal }),
 		listAutomations: (orgId, query, o) =>
@@ -2031,4 +2053,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		ensureChatOrchestrator: (orgId, projectId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/orchestrator/ensure-chat`, { body: body ?? {}, signal: o?.signal }),
 	};
+}
+
+function secretsPath(scope: CloudCpSecretScope): string {
+	return scope === "me" ? "/me/secrets" : `/projects/${encodeURIComponent(scope.projectId)}/secrets`;
 }
