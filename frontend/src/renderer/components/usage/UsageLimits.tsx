@@ -1,10 +1,9 @@
 import { TriangleAlert } from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import { agentAccountLabel, agentAccountProviderHarness, agentAccountProviderNames, describeAccountProblem, type AgentAccount, type AgentAccountLimitWindow } from "../../hooks/useAgentAccounts";
 import { agentTone } from "../../lib/agent-tone";
-import { formatCountdown, groupAccounts, headroomPercent, limitWindowPace, providerPool, type LimitPace, type ProviderPool } from "../../lib/usage-limits";
+import { formatCountdown, groupAccounts, headroomPercent, limitWindowPace, providerPool, type LimitPace, type WindowPool } from "../../lib/usage-limits";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
@@ -26,50 +25,6 @@ function leftTone(left: number): string {
 
 function formatPercent(value: number, locale: string, digits = 0): string {
 	return new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: digits }).format(value / 100);
-}
-
-/** One answer: a single value, or one part per window, each with its own tone. */
-type StatPart = { text: string; tone?: string };
-type PoolStat = { key: string; label: string; value: string | StatPart[]; tone?: string };
-
-/**
- * What a provider's accounts add up to, in display order. Each answer comes from
- * the accounts' reported windows and the pace they are on; add, drop or reorder one here.
- */
-function poolStats(pool: ProviderPool, peers: readonly AgentAccount[], now: Date, t: TFunction, locale: string): PoolStat[] {
-	const countdown = (at: Date) => formatCountdown(at.toISOString(), now);
-	const { firstEmpty, nextReset } = pool;
-	const firstIn = firstEmpty?.at ? countdown(firstEmpty.at) : null;
-	const resetIn = nextReset ? countdown(nextReset.at) : null;
-	const notReported = t("usage.limits.notReported");
-	const perWindow = (part: (window: ProviderPool["windows"][number]) => StatPart | null): string | StatPart[] => {
-		const parts = pool.windows.flatMap((window) => {
-			const value = part(window);
-			return value ? [{ ...value, text: t("usage.limits.windowValue", { window: window.label, value: value.text }) }] : [];
-		});
-		return parts.length > 0 ? parts : notReported;
-	};
-	const emptyPart = (window: ProviderPool["windows"][number]): StatPart | null => {
-		if (window.left <= 0) return { text: t("usage.limits.emptyNow"), tone: "text-error" };
-		if (window.emptyAt === null) return null;
-		if (window.emptyAt === "afterReset") return { text: t("usage.limits.notBeforeReset") };
-		const left = countdown(window.emptyAt);
-		return left ? { text: t("usage.limits.inTime", { value: left }), tone: "text-warning" } : { text: t("usage.limits.emptyNow"), tone: "text-error" };
-	};
-	const stats: PoolStat[] = [
-		{ key: "poolEmpty", label: t("usage.limits.poolEmpty"), value: perWindow(emptyPart) },
-		{
-			key: "firstEmpty",
-			label: t("usage.limits.firstEmpty"),
-			...(!firstEmpty ? { value: t("usage.limits.noneBeforeReset") }
-				: firstIn ? { value: t("usage.limits.accountEmptyIn", { account: agentAccountLabel(firstEmpty.account, peers, t), window: firstEmpty.label, value: firstIn }), tone: "text-warning" }
-				: { value: t("usage.limits.accountEmptyNow", { account: agentAccountLabel(firstEmpty.account, peers, t), window: firstEmpty.label }), tone: "text-error" }),
-		},
-	];
-	if (nextReset && resetIn) {
-		stats.push({ key: "nextReset", label: t("usage.limits.nextReset"), value: t("usage.limits.refill", { window: nextReset.label, value: formatPercent(nextReset.refill, locale), time: resetIn }) });
-	}
-	return stats;
 }
 
 /** The bar Cloud Limits draws per window: share used, with the pace marker. */
@@ -133,7 +88,7 @@ export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount
 			{providers.map((entry) => {
 				const harness = agentAccountProviderHarness[entry.provider];
 				// A pool of one account is that account, so it only shows with two or more.
-				const pooled = entry.accounts.length > 1 ? providerPool(entry.accounts, now) : null;
+				const pooled = entry.accounts.length > 1 ? providerPool(entry.accounts) : null;
 				// One column per window name, in the order the accounts report them.
 				const columns = [...new Set(entry.accounts.flatMap((account) => (account.limits?.windows ?? []).map((window) => window.label)))];
 				return (
@@ -149,8 +104,7 @@ export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount
 							) : null}
 						</div>
 						<div className="flex flex-col rounded-lg bg-card">
-							{pooled ? <PoolAnswers pool={pooled} peers={entry.accounts} now={now} /> : null}
-							<div className={cn("px-2", pooled && "border-t border-border")}>
+							<div className="px-2">
 								<Table className="table-fixed">
 									<TableHeader>
 										<TableRow className="border-border hover:bg-transparent">
@@ -159,7 +113,7 @@ export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount
 										</TableRow>
 									</TableHeader>
 									<TableBody>
-										{pooled ? <PoolRow pool={pooled} columns={columns} harness={harness} /> : null}
+										{pooled && pooled.length > 0 ? <PoolRow pools={pooled} columns={columns} harness={harness} /> : null}
 										{entry.accounts.map((account) => (
 											<AccountRow key={account.id} account={account} peers={entry.accounts} columns={columns} harness={harness} now={now} />
 										))}
@@ -174,36 +128,14 @@ export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount
 	);
 }
 
-/** What the accounts add up to: when each pool runs dry, who runs out first, and the next reset. */
-function PoolAnswers({ pool, peers, now }: { pool: ProviderPool; peers: readonly AgentAccount[]; now: Date }) {
-	const { t, i18n } = useTranslation();
-	return (
-		<dl className="grid grid-cols-1 gap-x-10 gap-y-3 px-4 py-3 sm:grid-cols-2" data-usage-pool>
-			{poolStats(pool, peers, now, t, i18n.language).map((stat) => (
-				<div key={stat.key} className="flex min-w-0 flex-col gap-0.5" data-usage-pool-stat={stat.key}>
-					<dt className="text-xs text-muted-foreground">{stat.label}</dt>
-					<dd className={cn("break-words text-control tabular-nums", stat.tone ?? "text-foreground")}>
-						{typeof stat.value === "string" ? stat.value : stat.value.map((part, index) => (
-							<span key={part.text}>
-								{index > 0 ? " · " : null}
-								<span className={part.tone}>{part.text}</span>
-							</span>
-						))}
-					</dd>
-				</div>
-			))}
-		</dl>
-	);
-}
-
 /** The accounts added up per window, each worth 100%, aligned with the window columns. */
-function PoolRow({ pool, columns, harness }: { pool: ProviderPool; columns: readonly string[]; harness: string }) {
+function PoolRow({ pools, columns, harness }: { pools: readonly WindowPool[]; columns: readonly string[]; harness: string }) {
 	const { t, i18n } = useTranslation();
 	return (
 		<TableRow className="border-border hover:bg-transparent" data-usage-pool-row>
 			<TableCell className="py-2.5 align-top text-control font-medium text-foreground">{t("usage.limits.allAccounts")}</TableCell>
 			{columns.map((label) => {
-				const window = pool.windows.find((candidate) => candidate.label === label);
+				const window = pools.find((candidate) => candidate.label === label);
 				if (!window) return <TableCell key={label} />;
 				const share = (window.left / window.total) * 100;
 				const fill = usedTone(100 - share);

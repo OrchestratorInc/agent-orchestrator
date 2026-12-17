@@ -56,7 +56,7 @@ describe("UsageLimits", () => {
 		expect(screen.queryByText("Signed out")).not.toBeInTheDocument();
 	});
 
-	it("pools a provider's accounts per window, with who runs out first and the next reset", () => {
+	it("pools a provider's accounts per window in an All accounts row", () => {
 		const now = new Date("2026-11-30T12:00:00Z");
 		const claude = (id: string, email: string, windows: AgentAccount["limits"] extends infer L ? L extends { windows: infer W } ? W : never : never): AgentAccount => ({
 			id, provider: "claude", device: false, email, kind: "subscription", default: id === "a", signedIn: true, loggedIn: true,
@@ -77,25 +77,10 @@ describe("UsageLimits", () => {
 		expect(poolRow).toHaveTextContent("All accounts");
 		expect(poolRow).toHaveTextContent("40%of 200%");
 		expect(poolRow).toHaveTextContent("80%of 100%");
-		expect(document.querySelector('[data-usage-pool-stat="firstEmpty"]')).toHaveTextContent("b@example.com · 5-hour is empty");
-		expect(document.querySelector('[data-usage-pool-stat="nextReset"]')).toHaveTextContent("5-hour: +100% in 1h 0m");
-		// a burns 30/h on the 5-hour window, but b's reset at 13:00 comes first.
-		expect(document.querySelector('[data-usage-pool-stat="poolEmpty"]')).toHaveTextContent("5-hour not before reset · Weekly not before reset");
-		expect(document.querySelector('[data-usage-pool-stat="burn"]')).toBeNull();
 		expect(screen.getByRole("columnheader", { name: "Account" })).toBeInTheDocument();
 		expect(screen.getByRole("columnheader", { name: "Weekly" })).toBeInTheDocument();
 		expect(screen.getByRole("progressbar", { name: "5-hour: 40% left" })).toHaveAttribute("aria-valuenow", "40");
 		expect(screen.getByText("At this pace it runs out in 1h 20m")).toBeInTheDocument();
-	});
-
-	it("says pool empty is not reported until the pace cut-off", () => {
-		const now = new Date("2026-11-30T12:00:00Z");
-		const fresh = (id: string): AgentAccount => ({
-			id, provider: "codex", device: false, email: `${id}@example.com`, kind: "subscription", default: id === "a", signedIn: true, loggedIn: true,
-			limits: { fetchedAt: "2026-11-30T12:00:00Z", windows: [{ id: "5h", label: "5-hour", usedPercent: 5, durationMinutes: 300, resetsAt: "2026-11-30T16:58:00Z" }] },
-		});
-		render(<TooltipProvider><UsageLimits accounts={[fresh("a"), fresh("b")]} now={now} /></TooltipProvider>);
-		expect(document.querySelector('[data-usage-pool-stat="poolEmpty"]')).toHaveTextContent("Not reported yet");
 	});
 
 	it("shows no pool for a single account", () => {
@@ -105,7 +90,6 @@ describe("UsageLimits", () => {
 			limits: { fetchedAt: "2026-11-30T12:00:00Z", windows: [{ id: "5h", label: "5-hour", usedPercent: 10, durationMinutes: 300, resetsAt: "2026-11-30T15:00:00Z" }] },
 		}];
 		render(<TooltipProvider><UsageLimits accounts={accounts} now={now} /></TooltipProvider>);
-		expect(document.querySelector("[data-usage-pool]")).toBeNull();
 		expect(document.querySelector("[data-usage-pool-row]")).toBeNull();
 		expect(screen.getByRole("progressbar", { name: "5-hour: 90% left" })).toBeInTheDocument();
 	});

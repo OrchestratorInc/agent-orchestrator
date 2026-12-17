@@ -56,8 +56,6 @@ export function formatCountdown(resetsAt: string | null | undefined, now: Date):
 export type LimitPace = {
 	atReset: number;
 	runsOutAt: Date | null;
-	/** Points used per hour so far in the window: the rate the projection runs at. */
-	perHour: number;
 };
 
 const HOUR_MS = 3_600_000;
@@ -68,7 +66,7 @@ export function paceToReset(startMs: number, resetMs: number, atMs: number, used
 	const perMs = used / elapsed;
 	const atReset = Math.min(100, used + perMs * (resetMs - atMs));
 	const runsOut = atMs + (100 - used) / perMs;
-	return { atReset, runsOutAt: runsOut < resetMs ? new Date(runsOut) : null, perHour: perMs * HOUR_MS };
+	return { atReset, runsOutAt: runsOut < resetMs ? new Date(runsOut) : null };
 }
 
 export function limitWindowPace(window: Pick<AgentAccountLimitWindow, "resetsAt" | "durationMinutes" | "usedPercent">, fetchedAt: string): LimitPace | null {
@@ -89,77 +87,20 @@ export type WindowPool = {
 	left: number;
 	/** 100 for each of those accounts. */
 	total: number;
-	/** Summed pace of the accounts far enough into this window to have one; null until one is. */
-	perHour: number | null;
-	/**
-	 * When the pool runs dry at that pace: a time, "afterReset" when room comes back
-	 * first, or null while there is no pace yet.
-	 */
-	emptyAt: Date | "afterReset" | null;
-};
-
-export type ProviderPool = {
-	/** One pool per window name, in the order the accounts report them. */
-	windows: WindowPool[];
-	/** The soonest reset across every account, and the room it gives back. */
-	nextReset: { label: string; at: Date; refill: number } | null;
-	/** The account that runs out first: already empty (at null), or by its pace before the reset. */
-	firstEmpty: { account: AgentAccount; label: string; at: Date | null } | null;
 };
 
 /**
- * Pools a provider's accounts per window, each account worth 100%, so an empty
- * account is never averaged away. Built only from what the accounts report.
- * Null when no account reports a window.
+ * Pools a provider's accounts per window name, each account worth 100%, so an
+ * empty account is never averaged away and 5-hour and weekly room never mix.
+ * In the order the accounts report them; empty when no account reports a window.
  */
-export function providerPool(accounts: readonly AgentAccount[], now: Date): ProviderPool | null {
-	const entries = accounts.flatMap((account) => (account.limits?.windows ?? []).map((window) => ({ account, window })));
-	if (entries.length === 0) return null;
-
-	const windows: WindowPool[] = [];
-	const soonestReset = new Map<string, number>();
-	for (const { account, window } of entries) {
-		let pool = windows.find((candidate) => candidate.label === window.label);
-		if (!pool) windows.push((pool = { label: window.label, left: 0, total: 0, perHour: null, emptyAt: null }));
+export function providerPool(accounts: readonly AgentAccount[]): WindowPool[] {
+	const pools: WindowPool[] = [];
+	for (const window of accounts.flatMap((account) => account.limits?.windows ?? [])) {
+		let pool = pools.find((candidate) => candidate.label === window.label);
+		if (!pool) pools.push((pool = { label: window.label, left: 0, total: 0 }));
 		pool.left += 100 - usedPercent(window.usedPercent);
 		pool.total += 100;
-		const fetchedAt = account.limits?.fetchedAt;
-		const pace = fetchedAt ? limitWindowPace(window, fetchedAt) : null;
-		if (pace) pool.perHour = (pool.perHour ?? 0) + pace.perHour;
-		const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
-		// Only a window with something used gives room back when it resets.
-		if (Number.isFinite(resetsAt) && resetsAt > now.getTime() && usedPercent(window.usedPercent) > 0) {
-			soonestReset.set(window.label, Math.min(soonestReset.get(window.label) ?? Infinity, resetsAt));
-		}
 	}
-	for (const pool of windows) {
-		if (pool.perHour === null || pool.perHour <= 0) continue;
-		const at = now.getTime() + (pool.left / pool.perHour) * HOUR_MS;
-		pool.emptyAt = at >= (soonestReset.get(pool.label) ?? Infinity) ? "afterReset" : new Date(at);
-	}
-
-	const resets = entries
-		.map((entry) => ({ ...entry, at: entry.window.resetsAt ? Date.parse(entry.window.resetsAt) : NaN }))
-		.filter(({ at, window }) => Number.isFinite(at) && at > now.getTime() && usedPercent(window.usedPercent) > 0)
-		.sort((a, b) => a.at - b.at);
-	const soonest = resets[0];
-	// Windows of the same name that reset within the same minute give their room back together.
-	const nextReset = soonest
-		? {
-			label: soonest.window.label,
-			at: new Date(soonest.at),
-			refill: resets.filter(({ at, window }) => window.label === soonest.window.label && at - soonest.at < 60_000).reduce((sum, { window }) => sum + usedPercent(window.usedPercent), 0),
-		}
-		: null;
-
-	const empty = entries.find(({ window }) => usedPercent(window.usedPercent) >= 100);
-	let firstEmpty: ProviderPool["firstEmpty"] = empty ? { account: empty.account, label: empty.window.label, at: null } : null;
-	if (!firstEmpty) {
-		for (const { account, window } of entries) {
-			const fetchedAt = account.limits?.fetchedAt;
-			const runsOutAt = fetchedAt ? limitWindowPace(window, fetchedAt)?.runsOutAt : null;
-			if (runsOutAt && (!firstEmpty?.at || runsOutAt < firstEmpty.at)) firstEmpty = { account, label: window.label, at: runsOutAt };
-		}
-	}
-	return { windows, nextReset, firstEmpty };
+	return pools;
 }

@@ -79,7 +79,6 @@ describe("limitWindowPace", () => {
 	it("projects a live reading from when its window opened", () => {
 		const pace = limitWindowPace(window, "2026-10-30T09:00:00Z");
 		expect(pace?.atReset).toBeCloseTo(75);
-		expect(pace?.perHour).toBeGreaterThan(0);
 		expect(pace?.runsOutAt).toBeNull();
 		const runsOut = limitWindowPace({ ...window, usedPercent: 50 }, "2026-10-30T09:00:00Z")?.runsOutAt?.getTime() ?? 0;
 		expect(Math.abs(runsOut - Date.parse("2026-10-30T11:00:00Z"))).toBeLessThan(1000);
@@ -119,53 +118,20 @@ describe("headroom", () => {
 });
 
 describe("providerPool", () => {
-	const now = new Date("2026-11-30T12:00:00Z");
 	const account = (id: string, windows: NonNullable<AgentAccount["limits"]>["windows"]): AgentAccount => ({
 		id, provider: "codex", device: false, kind: "subscription", default: false, signedIn: true, loggedIn: true,
-		limits: { fetchedAt: now.toISOString(), windows },
+		limits: { fetchedAt: "2026-11-30T12:00:00Z", windows },
 	});
 
 	it("pools each window name separately, every account worth 100", () => {
-		const pool = providerPool([
-			account("a", [{ id: "5h", label: "5-hour", usedPercent: 30, durationMinutes: 300, resetsAt: "2026-11-30T15:00:00Z" }, { id: "w", label: "Weekly", usedPercent: 20, durationMinutes: 10080, resetsAt: "2026-12-04T12:00:00Z" }]),
-			account("b", [{ id: "5h", label: "5-hour", usedPercent: 10, durationMinutes: 300, resetsAt: "2026-11-30T16:00:00Z" }]),
+		expect(providerPool([
+			account("a", [{ id: "5h", label: "5-hour", usedPercent: 30 }, { id: "w", label: "Weekly", usedPercent: 20 }]),
+			account("b", [{ id: "5h", label: "5-hour", usedPercent: 100 }]),
 			account("c", []),
-		], now);
-		// 5-hour: a burns 15/h (30 in 2h), b 10/h (10 in 1h); 160 left lasts past the 15:00 reset.
-		expect(pool?.windows[0]).toMatchObject({ label: "5-hour", left: 160, total: 200, emptyAt: "afterReset" });
-		expect(pool?.windows[0].perHour).toBeCloseTo(25);
-		// Weekly: 20 in three days, so 80 left outlasts the reset.
-		expect(pool?.windows[1]).toMatchObject({ label: "Weekly", left: 80, total: 100, emptyAt: "afterReset" });
-		expect(pool?.windows[1].perHour).toBeCloseTo(20 / 72);
-		expect(pool?.nextReset).toEqual({ label: "5-hour", at: new Date("2026-11-30T15:00:00Z"), refill: 30 });
-		expect(pool?.firstEmpty).toBeNull();
+		])).toEqual([{ label: "5-hour", left: 70, total: 200 }, { label: "Weekly", left: 80, total: 100 }]);
 	});
 
-	it("names an empty window first, before any projection", () => {
-		const pool = providerPool([
-			account("a", [{ id: "5h", label: "5-hour", usedPercent: 60, durationMinutes: 300, resetsAt: "2026-11-30T15:00:00Z" }]),
-			account("b", [{ id: "5h", label: "5-hour", usedPercent: 100, durationMinutes: 300, resetsAt: "2026-11-30T13:00:00Z" }]),
-		], now);
-		expect(pool?.firstEmpty).toMatchObject({ label: "5-hour", at: null });
-		expect(pool?.firstEmpty?.account.id).toBe("b");
-		expect(pool?.nextReset).toEqual({ label: "5-hour", at: new Date("2026-11-30T13:00:00Z"), refill: 100 });
-	});
-
-	it("otherwise names the window whose pace runs out soonest", () => {
-		// Two hours into five at 60%: 30 points an hour, so it is out in 1h 20m.
-		const pool = providerPool([account("a", [{ id: "5h", label: "5-hour", usedPercent: 60, durationMinutes: 300, resetsAt: "2026-11-30T15:00:00Z" }])], now);
-		expect(pool?.firstEmpty?.at).toEqual(new Date("2026-11-30T13:20:00Z"));
-		expect(pool?.windows[0].perHour).toBeCloseTo(30);
-		expect(pool?.windows[0].emptyAt).toEqual(new Date("2026-11-30T13:20:00Z"));
-	});
-
-	it("has no pace or empty time until enough of the window has passed", () => {
-		// Opened two minutes ago: under the pace cut-off.
-		const pool = providerPool([account("a", [{ id: "5h", label: "5-hour", usedPercent: 10, durationMinutes: 300, resetsAt: "2026-11-30T16:58:00Z" }])], now);
-		expect(pool?.windows[0]).toMatchObject({ perHour: null, emptyAt: null });
-	});
-
-	it("is null when no account reports a window", () => {
-		expect(providerPool([account("a", [])], now)).toBeNull();
+	it("is empty when no account reports a window", () => {
+		expect(providerPool([account("a", [])])).toEqual([]);
 	});
 });
