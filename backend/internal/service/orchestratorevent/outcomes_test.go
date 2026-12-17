@@ -169,6 +169,7 @@ func TestDoneSatisfiesAMatchingTimerEarly(t *testing.T) {
 
 func TestUnwatchedDoneRidesAlongAndReachesTheDigestWithinDoneMaxAge(t *testing.T) {
 	r := newOutcomeRig(t)
+	r.setDoneReports(domain.DoneReportsLog)
 	finisher, busy := r.session(domain.KindWorker), r.session(domain.KindWorker)
 	r.setActivity(busy, domain.ActivityActive)
 	if _, err := r.followUps().Create(r.ctx, CreateFollowUpInput{SessionID: r.orchestratorID(), Delay: 3 * time.Hour, Instruction: "unrelated check"}); err != nil {
@@ -213,6 +214,7 @@ func TestUnwatchedDoneRidesAlongAndReachesTheDigestWithinDoneMaxAge(t *testing.T
 
 func TestHeldDoneReachesTheDigestOnceAcrossARestart(t *testing.T) {
 	r := newOutcomeRig(t)
+	r.setDoneReports(domain.DoneReportsLog)
 	finisher, busy := r.session(domain.KindWorker), r.session(domain.KindWorker)
 	r.setActivity(busy, domain.ActivityActive)
 	rec := r.report(finisher, domain.ReportDone, "shipped")

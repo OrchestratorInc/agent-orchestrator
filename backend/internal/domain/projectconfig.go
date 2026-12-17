@@ -127,7 +127,7 @@ type ProjectConfig struct {
 	// Read at spawn.
 	Attribution AttributionConfig `json:"attribution,omitempty"`
 
-	// DoneReports says whether a done report wakes a V2 orchestrator; empty means log.
+	// DoneReports says whether a done report wakes a V2 orchestrator; empty means wake.
 	DoneReports DoneReportsMode `json:"doneReports,omitempty"`
 	// SilentWorkers says what a V2 worker's silent stop does; empty means log.
 	SilentWorkers SilentWorkersMode `json:"silentWorkers,omitempty"`
@@ -170,14 +170,14 @@ type DoneReportsMode string
 const (
 	// DoneReportsLog waits for the next turn unless watched or no worker is running.
 	DoneReportsLog DoneReportsMode = "log"
-	// DoneReportsWake wakes on done reports, grouped over the settle window as in V1.
+	// DoneReportsWake wakes on done reports after the gather window, like blocked reports.
 	DoneReportsWake DoneReportsMode = "wake"
 )
 
-// WithDefault resolves an empty mode to DoneReportsLog.
+// WithDefault resolves an empty mode to DoneReportsWake: in V2 done and blocked both wake.
 func (m DoneReportsMode) WithDefault() DoneReportsMode {
 	if m == "" {
-		return DoneReportsLog
+		return DoneReportsWake
 	}
 	return m
 }
