@@ -33,7 +33,7 @@ export function ComposerTileRemove({ label, disabled, onRemove }: { label: strin
 				if (event.button === 0) event.preventDefault();
 			}}
 			onClick={onRemove}
-			className="composer-tile-remove absolute -right-1.5 -top-1.5 z-10 flex size-5 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
+			className="composer-tile-remove absolute -right-1 -top-1 z-10 flex size-4 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
 		>
 			<X aria-hidden="true" className="size-icon-xs" strokeWidth={2.25} />
 		</Pressable>
@@ -178,8 +178,13 @@ function VideoTile({ src, name, details, children }: { src?: string; name: strin
 	);
 }
 
-/** The inset square a file card shows its preview in: a small page with rounded corners. */
-const THUMB_CLASS = "relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-md";
+/**
+ * The inset square a file card shows its preview in: a small page with rounded corners.
+ * The card's 54 px inside its border leaves 5 px around the 44 px square on every
+ * side (CARD_CLASS), and its corners follow the card's: 9 px inside the border less that gap.
+ */
+const THUMB_CLASS = "relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-xs";
+const CARD_CLASS = "flex items-center gap-2.5 p-1.25 pr-4";
 
 /**
  * A file card: its thumbnail, then the name and its type and size. The
@@ -189,7 +194,7 @@ function FileCard({ name, bytes, label, status, children }: { name: string; byte
 	const Icon = artifactFileIcon({ kind: "file", path: name });
 	const details = [label, attachmentTypeLabel(name), bytes === undefined ? undefined : formatAttachmentSize(bytes)].filter(Boolean).join(" · ");
 	return (
-		<li title={name} role={status ? "status" : undefined} aria-label={status} className={cn(TILE_CLASS, "flex items-center gap-2.5 p-1.5 pr-4", label ? "w-60" : "w-50")}>
+		<li title={name} role={status ? "status" : undefined} aria-label={status} className={cn(TILE_CLASS, CARD_CLASS, label ? "w-60" : "w-50")}>
 			{/* The icon shows until a preview paints over it, or when there is none. */}
 			<span aria-hidden="true" className={cn(THUMB_CLASS, "bg-interactive-hover")}>
 				<Icon className="size-5 text-muted-foreground" />
@@ -210,13 +215,32 @@ function FileCard({ name, bytes, label, status, children }: { name: string; byte
  * nothing changes shape when it lands. `status` names it while it is not
  * attached yet.
  */
-export function ComposerArtifactTile({ row, name = row.name, bytes, status, children }: { row: ArtifactRow; name?: string; bytes?: number; status?: string; children?: ReactNode }) {
+export function ComposerArtifactTile({ row, name = row.name, bytes, status, onOpen, children }: {
+	row: ArtifactRow;
+	name?: string;
+	bytes?: number;
+	status?: string;
+	/** Opens the artifact; the whole card is its button, under the remove control. */
+	onOpen?: () => void;
+	children?: ReactNode;
+}) {
 	const { t } = useTranslation();
 	return (
 		<FileCard name={name} bytes={bytes} label={t("chat.artifact.label")} status={status}>
 			<ThumbnailPage>
 				<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={false} row={row} />
 			</ThumbnailPage>
+			{onOpen ? (
+				<Pressable
+					aria-label={`Open ${name}`}
+					// Keep focus in the editor, as the remove control does.
+					onMouseDown={(event) => {
+						if (event.button === 0) event.preventDefault();
+					}}
+					onClick={onOpen}
+					className="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+				/>
+			) : null}
 			{children}
 		</FileCard>
 	);
@@ -225,7 +249,7 @@ export function ComposerArtifactTile({ row, name = row.name, bytes, status, chil
 /** Lays a preview over the card's icon square. */
 function ThumbnailPage({ children }: { children: ReactNode }) {
 	return (
-		<span aria-hidden="true" inert className={cn(THUMB_CLASS, "pointer-events-none absolute left-1.5 top-1.5 block bg-white")}>
+		<span aria-hidden="true" inert className={cn(THUMB_CLASS, "pointer-events-none absolute left-1.25 top-1.25 block bg-white")}>
 			{children}
 		</span>
 	);
@@ -292,7 +316,7 @@ export function ComposerPendingTile({ name, mimeType, statusLabel, cancelLabel, 
 		);
 	}
 	return (
-		<li role="status" aria-label={statusLabel} className={cn(TILE_CLASS, "flex w-50 items-center gap-2.5 p-1.5 pr-4")}>
+		<li role="status" aria-label={statusLabel} className={cn(TILE_CLASS, CARD_CLASS, "w-50")}>
 			<span aria-hidden="true" className={cn(THUMB_CLASS, "bg-surface motion-safe:animate-pulse")} />
 			<span aria-hidden="true" className="flex min-w-0 flex-1 flex-col gap-1.5">
 				<span className="relative truncate text-sm motion-safe:animate-pulse">
@@ -326,7 +350,7 @@ export function CanvasCommentTile({
 }) {
 	const where = target ? `${target} · ${frame}` : frame;
 	return (
-		<li className={cn(TILE_CLASS, "flex w-56 items-center gap-2.5 p-1.5 pr-4")} title={`${text}\n${where}`}>
+		<li className={cn(TILE_CLASS, CARD_CLASS, "w-56")} title={`${text}\n${where}`}>
 			<span aria-hidden="true" className={cn(THUMB_CLASS, "bg-surface text-(--color-brand-logo-text)")}>
 				<MessageSquarePlus className="size-icon-md" />
 			</span>

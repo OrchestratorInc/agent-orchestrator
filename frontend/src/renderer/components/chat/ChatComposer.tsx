@@ -169,7 +169,8 @@ import { AttachmentStrip } from "./StagedAttachmentItems";
 import { rememberAttachmentName } from "../../lib/chat-attachment-names";
 import { noteComposerDropTargetFocus, registerComposerDropTarget, type ComposerDropTarget } from "../../lib/composer-drop-targets";
 import type { DraggedReference } from "../../lib/reference-drag";
-import { parseSessionLink } from "../../lib/session-links";
+import { artifactLink, parseSessionLink } from "../../lib/session-links";
+import { ComposerChipSourcesContext } from "./ComposerChip";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import type { WorkspaceSummary } from "../../types/workspace";
 import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
@@ -1379,6 +1380,15 @@ export const ChatComposer = memo(function ChatComposer({
 			? attachmentURL(assetOrigin, previewSessionId, path) : undefined;
 		return { file, path, preview, mediaUrl };
 	});
+	// An attached artifact opens where the chat opens its own: in this session's panel,
+	// or, from another session, by its link, as an artifact link in a message does.
+	const chipSources = useContext(ComposerChipSourcesContext);
+	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
+	const artifactOpener = (row: ArtifactRow): (() => void) | undefined => {
+		if (row.sessionId === artifactSessionId) return () => requestWorkspaceFileOpen(row.sessionId, row.path, row.hostId, "artifact");
+		const open = chipSources.openSession;
+		return row.projectId && open ? () => open(artifactLink(row.projectId!, row.sessionId, row.path)) : undefined;
+	};
 	// Dropped or picked artifacts still being read, then the one held over the chat in a drag.
 	// One whose attachment has its own tile already is left out, so the strip never holds
 	// both for a render, which would grow it and scroll it on.
@@ -3570,7 +3580,7 @@ export const ChatComposer = memo(function ChatComposer({
 									const artifact = artifactAttachmentRows.get(file.id);
 									if (artifact) {
 										return (
-											<ComposerArtifactTile key={file.id} row={artifact} name={file.name} bytes={bytes}>
+											<ComposerArtifactTile key={file.id} row={artifact} name={file.name} bytes={bytes} onOpen={artifactOpener(artifact)}>
 												<ComposerTileRemove label={removeLabel} disabled={removeDisabled} onRemove={onRemove} />
 											</ComposerArtifactTile>
 										);
