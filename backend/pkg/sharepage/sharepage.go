@@ -218,6 +218,13 @@ type File struct {
 
 // Files lists the files the page at pageRelative uses that may go with it, and those that cannot.
 func Files(pageRelative, page string) (files []File, skipped []Skip) {
+	files, skipped, _ = Scan(pageRelative, page)
+	return files, skipped
+}
+
+// Scan is Files, with the paths the page's scripts build and load
+// (ScriptPaths) from the same reading of its scripts.
+func Scan(pageRelative, page string) (files []File, skipped []Skip, scriptPaths []string) {
 	folder := path.Dir(pageRelative)
 	seen := map[string]bool{}
 	// Where each file is in files, by served path: a later guess for it adds its patterns there.
@@ -260,7 +267,7 @@ func Files(pageRelative, page string) (files []File, skipped []Skip) {
 		files = append(files, File{Reference: ref.url, Served: served, Relative: relative})
 	}
 	// Guesses last, so what the page writes is looked up first.
-	guesses, _ := pageScriptGuesses(page)
+	guesses, scriptPaths := pageScriptGuesses(page)
 	for _, guess := range guesses {
 		served, skip, ok := servedPath(guess.url)
 		// Its type is the path looked up's, as the guess's was.
@@ -286,7 +293,12 @@ func Files(pageRelative, page string) (files []File, skipped []Skip) {
 		listed[served] = len(files)
 		files = append(files, File{Reference: guess.url, Served: served, Relative: relative, Guessed: true, Patterns: guess.patterns})
 	}
-	return files, skipped
+	return files, skipped, scriptPaths
+}
+
+// GuessedType reports whether a file at name may go as a guess: an image, video, audio or font.
+func GuessedType(name string) bool {
+	return guessedTypes.MatchString(name)
 }
 
 // ScriptPaths lists the paths the page's inline scripts build at run time

@@ -1439,8 +1439,9 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	let outsideAllowed = typeof options.outside === "function" ? undefined : options.outside === true;
 	let asking: Promise<boolean> | undefined;
 	const allowed = (relative: string, file: T) => outsideAllowed === true || (inFolder(relative) && inFolder(file.relativePath));
-	// A guess goes only from the page's own folder, where it is and where it resolves, whatever other files may.
-	const keeps = (lookup: Lookup, file: T) => (lookup.guessed ? inFolder(lookup.relative) && inFolder(file.relativePath) : allowed(lookup.relative, file));
+	// A guess goes only from the page's own folder, where it is and where it resolves, whatever other files may,
+	// and only as media, however its name reads, as the file it resolves to too.
+	const keeps = (lookup: Lookup, file: T) => (lookup.guessed ? inFolder(lookup.relative) && inFolder(file.relativePath) && GUESSED_TYPES.test(file.relativePath) : allowed(lookup.relative, file));
 	// Whether the link could serve a file under any root it may have: the page's folder or one above it holding the file.
 	const servableSomewhere = (relative: string) => {
 		for (let root = folder; ; root = path.posix.dirname(root)) {
@@ -1689,6 +1690,11 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 					if (!lookup.guessed && allowed(relative, file) && (inFolder(relative) ? validServedPath(underRoot(folder, relative)) : servableSomewhere(relative))) includable += 1;
 				} catch (error) {
 					const reason = error instanceof CloudShareError ? FILE_ERRORS[error.code] : undefined;
+					// A guess the host could not answer for is left out, unreported: only stopping ends the scan.
+					if (!reason && lookup.guessed && !stopped()) {
+						resolved.set(relative, "missing");
+						return;
+					}
 					if (!reason) throw error;
 					resolved.set(relative, reason);
 				}

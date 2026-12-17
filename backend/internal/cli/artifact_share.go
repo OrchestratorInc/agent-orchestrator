@@ -655,7 +655,7 @@ func (c *commandContext) shareCloudArtifact(ctx context.Context, scope shareScop
 			return shareResult{}, err
 		}
 		files := []map[string]string{}
-		found, skipped := sharepage.Files(file, html)
+		found, skipped, scriptPaths := sharepage.Scan(file, html)
 		for _, skip := range skipped {
 			leftOut = append(leftOut, skip.Reference+" ("+skip.Reason+")")
 		}
@@ -678,7 +678,7 @@ func (c *commandContext) shareCloudArtifact(ctx context.Context, scope shareScop
 				included = append(included, used)
 			}
 		}
-		for _, skip := range sharepage.UnfilledScriptPaths(sharepage.ScriptPaths(html), included) {
+		for _, skip := range sharepage.UnfilledScriptPaths(scriptPaths, included) {
 			leftOut = append(leftOut, skip.Reference+" ("+skip.Reason+")")
 		}
 		body["files"] = files

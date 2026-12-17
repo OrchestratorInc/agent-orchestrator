@@ -131,3 +131,11 @@ func TestFilesMergesTheBuiltPathsOfAGuessSpelledTwice(t *testing.T) {
 		t.Fatalf("icons/logo.png = %+v", logo)
 	}
 }
+
+func TestPageGuessingSharesOneBudget(t *testing.T) {
+	page := "<script>" + strings.Repeat("`${x}`;", MaxScriptBuiltPaths) + "</script>" +
+		"<script>const n = 'a.png'; img.src = `icons/${n}`;</script>"
+	if paths := ScriptPaths(page); len(paths) != 0 {
+		t.Fatalf("ScriptPaths = %v", paths)
+	}
+}

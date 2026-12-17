@@ -283,7 +283,7 @@ func (s *Store) fill(ctx context.Context, snap *snapshot, artifactDir, relPath s
 }
 
 func (s *Store) fillPageFiles(ctx context.Context, snap *snapshot, realRoot, page string) error {
-	lookups, skipped := sharepage.Files(snap.path, page)
+	lookups, skipped, scriptPaths := sharepage.Scan(snap.path, page)
 	snap.versions = map[string]string{}
 	total := snap.main.size
 	// A guess from a script's strings that is left out, most often a file
@@ -317,7 +317,8 @@ func (s *Store) fillPageFiles(ctx context.Context, snap *snapshot, realRoot, pag
 			return err
 		}
 		// A symlink in the page's folder may lead out of it: only what is in it goes.
-		if !sharepage.InFolder(snap.path, relative) {
+		// A guess goes only as media, however its name reads, as the file it resolves to too.
+		if !sharepage.InFolder(snap.path, relative) || (lookup.Guessed && !sharepage.GuessedType(relative)) {
 			_ = source.Close()
 			leave(lookup, sharepage.SkipOutside)
 			continue
@@ -327,7 +328,13 @@ func (s *Store) fillPageFiles(ctx context.Context, snap *snapshot, realRoot, pag
 			leave(lookup, sharepage.SkipLimit)
 			continue
 		}
-		copied, err := copyInto(ctx, source, info, filepath.Join(snap.dir, fmt.Sprint(len(snap.pageFiles)+1)))
+		target := filepath.Join(snap.dir, fmt.Sprint(len(snap.pageFiles)+1))
+		copied, err := copyInto(ctx, source, info, target)
+		// A guess that changes while it is copied is left out: the page and what it names still go.
+		if lookup.Guessed && errors.Is(err, ErrChanged) {
+			_ = os.Remove(target)
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -338,7 +345,7 @@ func (s *Store) fillPageFiles(ctx context.Context, snap *snapshot, realRoot, pag
 		snap.pageFiles = append(snap.pageFiles, copied)
 		included = append(included, lookup)
 	}
-	skipped = append(skipped, sharepage.UnfilledScriptPaths(sharepage.ScriptPaths(page), included)...)
+	skipped = append(skipped, sharepage.UnfilledScriptPaths(scriptPaths, included)...)
 	snap.skipped = skipped
 	return nil
 }

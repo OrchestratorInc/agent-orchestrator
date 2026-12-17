@@ -1276,6 +1276,27 @@ const icon = new Image(); icon.src = "icons/" + kind;
 		expect(outside).toHaveBeenCalledTimes(1);
 	});
 
+	it("leaves out a guess that resolves to a file that isn't media", async () => {
+		// A media-named symlink in the page's folder to a note beside it.
+		const aliased = async (relative: string) => {
+			if (relative !== "proto/a.png") throw new CloudShareError("file_missing", "gone");
+			return { relativePath: "proto/notes.md", size: 3 };
+		};
+		const { files, skipped } = await findPageFiles("proto/index.html", `<script>const a = "a.png";</script>`, aliased);
+		expect(files).toEqual([]);
+		expect(skipped).toEqual([]);
+	});
+
+	it("shares the page when a guess's lookup fails", async () => {
+		const failing = async (relative: string) => {
+			if (relative === "proto/hero.png") return { relativePath: relative, size: 3 };
+			throw new Error("host timed out");
+		};
+		const { files, skipped } = await findPageFiles("proto/index.html", `<img src="hero.png"><script>const a = "other.png";</script>`, failing);
+		expect(files.map((file) => file.path)).toEqual(["hero.png"]);
+		expect(skipped).toEqual([]);
+	});
+
 	it("fills in a built path only from the page its script runs in", async () => {
 		const frame = `<script>const n = "star.svg"; icon.src = "icons/" + n;</script>`;
 		const html = `<iframe src="sub/frame.html"></iframe>${frame}`;

@@ -9,10 +9,11 @@ import (
 const (
 	// MaxScriptGuesses is the most paths one script's strings are guessed into: each is looked up.
 	MaxScriptGuesses = 300
-	// MaxScriptGuessTries is the most built path and name pairs one script's
-	// guessing tries, so a script with many of both stays quick to scan.
+	// MaxScriptGuessTries is the most built path and name pairs a page's
+	// guessing tries, all its scripts together, so a page with many of both
+	// stays quick to scan.
 	MaxScriptGuessTries = 20000
-	// MaxScriptBuiltPaths is the most "${" one script's guessing reads.
+	// MaxScriptBuiltPaths is the most "${" a page's guessing reads, all its scripts together.
 	MaxScriptBuiltPaths = 2000
 	// maxPathPart is the longest folder or ending a built path may have: a
 	// longer one is no path a page writes, and each guess stays short to build.
@@ -32,6 +33,15 @@ var (
 	loadsBefore       = regexp.MustCompile("(?i)(?:\\b(?:src|href|poster|srcset)\\s*=\\s*|\\.(?:src|href|poster)\\s*=\\s*|url\\(\\s*|setAttribute\\(\\s*[\"'](?:src|href|poster)[\"']\\s*,\\s*)[\"'`]?$")
 	scriptOpenPattern = regexp.MustCompile(`(?is)^<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>`)
 )
+
+// guessBudget is what is left of a page's guessing: its scripts share it.
+type guessBudget struct {
+	tries, builtPaths int
+}
+
+func newGuessBudget() *guessBudget {
+	return &guessBudget{tries: MaxScriptGuessTries, builtPaths: MaxScriptBuiltPaths}
+}
 
 type scriptGuess struct {
 	url      string
@@ -93,6 +103,11 @@ func before(js string, at int) string {
 // returns the guesses, and the built paths the page loads, which
 // UnfilledScriptPaths reports when no file fills them in.
 func scriptGuesses(js string) ([]scriptGuess, []string) {
+	return scriptGuessesWithin(js, newGuessBudget())
+}
+
+// scriptGuessesWithin is scriptGuesses spending budget, which it leaves with what is left.
+func scriptGuessesWithin(js string, budget *guessBudget) ([]scriptGuess, []string) {
 	var names []string
 	seenName := map[string]bool{}
 	for _, match := range nameLiteral.FindAllStringSubmatch(js, -1) {
@@ -122,7 +137,7 @@ func scriptGuesses(js string) ([]scriptGuess, []string) {
 		byShown[shown] = p
 		patterns = append(patterns, p)
 	}
-	for offset, read := 0, 0; read < MaxScriptBuiltPaths; read++ {
+	for offset := 0; budget.builtPaths > 0; budget.builtPaths-- {
 		found := strings.Index(js[offset:], "${")
 		if found < 0 {
 			break
@@ -180,14 +195,13 @@ func scriptGuesses(js string) ([]scriptGuess, []string) {
 	for _, name := range names {
 		add(name, "")
 	}
-	tries := 0
 fill:
 	for _, p := range patterns {
 		for _, name := range names {
-			tries++
-			if tries > MaxScriptGuessTries {
+			if budget.tries <= 0 {
 				break fill
 			}
+			budget.tries--
 			if fillName.MatchString(name) {
 				add(p.prefix+name+p.suffix, p.shown)
 			}
@@ -218,6 +232,7 @@ func pageScriptGuesses(page string) ([]scriptGuess, []string) {
 	index := map[string]int{}
 	var paths []string
 	seenPath := map[string]bool{}
+	budget := newGuessBudget()
 	for _, script := range scriptPattern.FindAllString(commentPattern.ReplaceAllString(page, ""), -1) {
 		open := scriptOpenPattern.FindStringSubmatch(script)
 		if len(open) < 2 || !runsAsScript(attributes(open[1])) {
@@ -227,7 +242,7 @@ func pageScriptGuesses(page string) ([]scriptGuess, []string) {
 		if end := strings.LastIndex(strings.ToLower(body), "</script"); end >= 0 {
 			body = body[:end]
 		}
-		found, loaded := scriptGuesses(body)
+		found, loaded := scriptGuessesWithin(body, budget)
 		for _, guess := range found {
 			if at, ok := index[guess.url]; ok {
 				guesses[at].patterns = append(guesses[at].patterns, guess.patterns...)
