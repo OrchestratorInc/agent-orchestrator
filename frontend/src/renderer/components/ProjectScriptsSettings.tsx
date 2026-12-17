@@ -83,7 +83,7 @@ export function CloudProjectScriptsSettings({ projectId, cloudOrgId, onSaveState
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const { client, ready, baseUrl } = useCloudCp();
-	const offering = useCloudOffering();
+	const offering = useCloudOffering(true, cloudOrgId);
 	const { org } = useCloudOrg();
 	// Setup and Cleanup run in every member's later sessions, so only owners and
 	// admins change them (the control plane enforces it too). A role the

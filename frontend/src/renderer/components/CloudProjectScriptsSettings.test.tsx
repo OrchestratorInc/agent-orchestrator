@@ -10,12 +10,13 @@ const mocks = vi.hoisted(() => ({
 	patch: vi.fn(),
 	defaultProvider: "coder",
 	features: [] as string[],
+	offering: vi.fn(),
 	org: { id: "org-1", role: "admin" } as { id: string; role?: string },
 }));
 vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: { getProject: mocks.get, updateProjectSettings: mocks.patch }, ready: true, baseUrl: "https://cloud.test" }),
 }));
-vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ defaultProvider: mocks.defaultProvider, features: mocks.features }) }));
+vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: (...args: unknown[]) => { mocks.offering(...args); return { defaultProvider: mocks.defaultProvider, features: mocks.features }; } }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: mocks.org }) }));
 
 const project = (config: Record<string, unknown>) => ({
@@ -32,6 +33,7 @@ const stored = {
 beforeEach(() => {
 	mocks.defaultProvider = "coder";
 	mocks.features = [];
+	mocks.offering.mockReset();
 	mocks.org = { id: "org-1", role: "admin" };
 	mocks.get.mockReset().mockResolvedValue({ project: project(stored) });
 	mocks.patch.mockReset().mockImplementation((_org: string, _id: string, body: { config: Record<string, unknown> }) =>
@@ -302,6 +304,7 @@ it("edits a Freestyle project's setup snapshot where the control plane offers it
 	mocks.features = ["setup-snapshots"];
 	renderScripts();
 	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
+	expect(mocks.offering).toHaveBeenCalledWith(true, "org-1");
 	expect(screen.getByRole("switch", { name: "Start sessions from a setup snapshot" })).toBeChecked();
 	expect(screen.getByLabelText("Step 1")).toHaveValue("pnpm install --prefer-offline");
 	await userEvent.click(screen.getByRole("button", { name: "Add service" }));
