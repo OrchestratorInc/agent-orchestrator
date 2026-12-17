@@ -67,7 +67,6 @@ import {
 } from "react";
 import { ArrowUp, AtSign, CornerUpRight, Mic, Paperclip, Play, Plus, Square } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { isMacPlatform } from "../../lib/platform";
 import { SendsDirectly } from "./chatBubble";
 import { useDictation } from "./useDictation";
 import { useComposerDraftSignal } from "./useComposerDraftSignal";
