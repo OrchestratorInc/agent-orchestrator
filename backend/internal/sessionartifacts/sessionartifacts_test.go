@@ -335,6 +335,14 @@ func TestListRegisteredKeepsADeliverablePastTheFileCap(t *testing.T) {
 	if !sort.SliceIsSorted(files, func(i, j int) bool { return files[i].Path < files[j].Path }) {
 		t.Fatal("files are not sorted by path")
 	}
+
+	both, err := ListRegistered(context.Background(), dir, []string{"z.icon", "z.icon/icon.json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(both) != len(plain)+1 {
+		t.Fatalf("a bundle and its registered member listed %d files, want %d", len(both), len(plain)+1)
+	}
 }
 
 // HasFiles counts what List lists: a missing or empty directory, OS metadata

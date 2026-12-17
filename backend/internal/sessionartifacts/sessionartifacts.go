@@ -460,6 +460,9 @@ func listRegistered(ctx context.Context, dir string, registered []string, quick 
 		if err != nil {
 			return nil, err
 		}
+		for _, file := range missing {
+			seen[file.Path] = true
+		}
 		files = append(files, missing...)
 	}
 	names := make(map[string]bool, len(registered))

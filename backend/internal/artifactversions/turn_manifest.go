@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
@@ -21,14 +22,30 @@ const MaxKeptTurns = 50
 
 // SnapshotTurn keeps every artifact file of sess as it is now, like
 // SnapshotSession, and records the list under each of turnIDs: the turns
-// about to start, whose artifacts these are before they run. A file too large
-// to version is left out of the list.
+// about to start, whose artifacts these are before they run. Registered
+// deliverables are kept first, including those past the listing cap. Another
+// file too large to version, or not reached in time, is left out of the list;
+// a registered one that can't be kept leaves no list at all, so a fork goes by
+// the version store rather than silently dropping it.
 func (c *Capturer) SnapshotTurn(ctx context.Context, sess domain.SessionRecord, turnIDs []string) error {
 	dir := cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID))
-	files, err := sessionartifacts.List(ctx, dir)
+	rows, err := c.store.ListSessionArtifacts(ctx, sess.ID)
 	if err != nil {
 		return err
 	}
+	files, err := sessionartifacts.ListRegistered(ctx, dir, sessionartifacts.RegisteredPaths(rows))
+	if err != nil {
+		return err
+	}
+	slices.SortStableFunc(files, func(a, b domain.SessionArtifactFile) int {
+		switch {
+		case a.Registered == b.Registered:
+			return 0
+		case a.Registered:
+			return -1
+		}
+		return 1
+	})
 	latest := map[string]string{}
 	if versions, err := c.store.ListLatestSessionArtifactVersions(ctx, sess.ID); err == nil {
 		for _, v := range versions {
@@ -38,6 +55,13 @@ func (c *Capturer) SnapshotTurn(ctx context.Context, sess domain.SessionRecord, 
 	manifest := map[string]string{}
 	var errs []error
 	for _, f := range files {
+		if err := ctx.Err(); err != nil {
+			if f.Registered {
+				return errors.Errorf("%s: %w", f.Path, err)
+			}
+			errs = append(errs, err)
+			break
+		}
 		sum, err := c.Snapshot(ctx, sess, f.Path)
 		switch {
 		case err == nil && sum != "":
@@ -45,6 +69,8 @@ func (c *Capturer) SnapshotTurn(ctx context.Context, sess domain.SessionRecord, 
 		case errors.Is(err, ErrUnsettled) && latest[f.Path] != "":
 			// Being written right now: the turn starts with its last version.
 			manifest[f.Path] = latest[f.Path]
+		case f.Registered:
+			return errors.Errorf("keep registered %s: %w", f.Path, cmp.Or(err, ErrUnsettled))
 		case err != nil && !errors.Is(err, ErrTooLarge) && !errors.Is(err, ErrUnsettled):
 			errs = append(errs, errors.Errorf("%s: %w", f.Path, err))
 		}
