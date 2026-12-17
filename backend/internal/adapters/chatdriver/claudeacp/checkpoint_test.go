@@ -228,6 +228,20 @@ func TestNativeCheckpointNotificationCycleBelongsToPreviousTurn(t *testing.T) {
 	}
 }
 
+func TestClaudeRemoteControlNotice(t *testing.T) {
+	for text, want := range map[string]bool{
+		"\n\n> **Remote Control connected:** Continue this session from claude.ai/code or the Claude mobile app: https://claude.ai/code/session_01\n> Run /remote-control off to disconnect.\n\n": true,
+		"\n\n> **Could not start Remote Control:** Remote Control is disabled by policy\n\n":                                                                                                      true,
+		"Remote Control connected: is that on?":  false,
+		"> **Note:** Remote Control connected":   false,
+		"> **Remote Control connected:** quoted": false,
+	} {
+		if claudeRemoteControlNotice(text) != want {
+			t.Errorf("claudeRemoteControlNotice(%q) = %v", text, !want)
+		}
+	}
+}
+
 func TestNativeCheckpointRejectsUnprovenAncestry(t *testing.T) {
 	source := checkpointFixture(t, []string{"A", "B"}, []string{"answer A", "answer B"})
 	evidence := checkpointEvidence(domain.NativeCheckpointObservation{PromptID: "prompt-1", Text: "answer B"})
