@@ -1435,7 +1435,7 @@ func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker d
 	}
 	checkout, checkoutRunID, err := e.restoreWorkspaceReviewer(ctx, worker, review, previousRuns)
 	if err != nil {
-		return RestoreReviewerResult{}, err
+		return err
 	}
 	if review.InterfaceMode == domain.ReviewerInterfaceChat && e.launcher.InterfaceMode(review.Harness) != domain.ReviewerInterfaceChat {
 		if err := e.stopReviewChatWork(ctx, review); err != nil {
