@@ -69,7 +69,7 @@ import { sharedAccessLabel } from "./shared";
 import { CloudSignIn } from "./components";
 import { CloudTerminalView } from "./CloudTerminalView";
 import { cloudErrorMessage } from "./errors";
-import { FREE_HOUR_PAUSED_BODY, FREE_HOUR_PAUSED_REASON, FREE_HOUR_USED_CODE, freeHourRunning, freeHourShortLabel } from "./plan";
+import { cloudSessionBilled, FREE_HOUR_PAUSED_BODY, FREE_HOUR_PAUSED_REASON, FREE_HOUR_USED_CODE, freeHourRunning, freeHourShortLabel } from "./plan";
 import { useCloudPlan } from "./planStore";
 import { useCloudPlanWatch } from "./useCloudPlanWatch";
 import { cloudInterfaceTransitionBackend, cloudSwitchCovers, cloudSwitchNoticeShown, cloudTerminalBusy, useCloudSwitchHandoff } from "./interfaceTransition";
@@ -145,7 +145,14 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		() => sessions.find((item) => item.id === sessionId) ?? sharedProject?.sessions.find((item) => item.id === sessionId),
 		[sessionId, sessions, sharedProject],
 	);
-	const conversation = useCloudConversation({ client, orgId, sessionId, initial: listed, active: focused && status === "ready", viewerUserId: cloud.me?.user.id });
+	// The free first hour, for a session of the organization the phone works
+	// in (a shared one runs on its owner's plan).
+	const ownOrgId = !isShared && orgId && orgId === org?.id ? orgId : undefined;
+	const ownPlan = useCloudPlan(client, ownOrgId);
+	const conversation = useCloudConversation({
+		client, orgId, sessionId, initial: listed, active: focused && status === "ready", viewerUserId: cloud.me?.user.id,
+		entitled: ownPlan?.summary?.entitled === true,
+	});
 	// The session's live state: who else has it open, who holds its composer,
 	// and the role the control plane gives this person in it right now.
 	const live = conversation.live;
@@ -185,12 +192,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		content: <SessionPeopleStack people={others} list={present} me={me} size={CHIP_PERSON_SIZE} interactive={false} />,
 	} : undefined, [me, others, present]);
 	const session = conversation.session ?? listed ?? null;
-	// The free first hour, for a session of the organization the phone works
-	// in (a shared one runs on its owner's plan): the minutes left in the bar
-	// while it runs, and why the session is paused once it is used.
-	const ownOrgId = !isShared && orgId && orgId === org?.id ? orgId : undefined;
-	const ownPlan = useCloudPlan(client, ownOrgId);
-	const freeHour = ownOrgId && session && !session.isTerminated ? freeHourRunning(ownPlan?.summary) : undefined;
+	// The minutes left in the bar while the hour runs, on a sandbox the plan
+	// bills (not the organization's own Coder), and why the session is paused
+	// once the hour is used.
+	const billed = Boolean(session) && cloudSessionBilled(projects.find((item) => item.id === session?.projectId)?.config.sandboxProvider, org?.offering);
+	const freeHour = ownOrgId && session && !session.isTerminated && billed ? freeHourRunning(ownPlan?.summary) : undefined;
 	const freeHourPaused = Boolean(ownOrgId && session && !session.isTerminated && (
 		session.pausedReason === FREE_HOUR_PAUSED_REASON
 		|| (conversation.wake.phase === "refused" && conversation.wake.code === FREE_HOUR_USED_CODE)
@@ -200,14 +206,6 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// reads the plan too, so a plan chosen on the desktop wakes it.
 	const watchPlan = focused && Boolean(ownOrgId) && (Boolean(freeHour) || freeHourPaused);
 	useCloudPlanWatch(client, ownOrgId, watchPlan);
-	// The organization got a plan: the control plane resumes what the hour
-	// paused, and a wake it refused is asked again so the chat takes messages.
-	const entitledNow = ownPlan?.summary?.entitled === true;
-	const { retryWake } = conversation;
-	const wakeRefusedForHour = conversation.wake.phase === "refused" && conversation.wake.code === FREE_HOUR_USED_CODE;
-	useEffect(() => {
-		if (entitledNow && wakeRefusedForHour) retryWake();
-	}, [entitledNow, retryWake, wakeRefusedForHour]);
 	const snapshot = conversation.snapshot;
 	const startup = useCloudStartup(session, snapshot);
 	// Which message runs (the only one Stop acts on) and which the worker takes next, from the control plane's record.
@@ -851,7 +849,10 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 				// The free hour ran out: the work is kept, and it resumes once the
 				// organization has a plan. A failed wake, or another
 				// refusal, shows above it with its Retry. Facts only, no way to buy here (see plan.ts).
-				<InlineBanner tone="warning" icon="timer" title="Your free hour is used" body={FREE_HOUR_PAUSED_BODY} />
+				// A wake it refused can be asked again (a plan chosen on the desktop
+				// that this phone hasn't read yet).
+				<InlineBanner tone="warning" icon="timer" title="Your free hour is used" body={FREE_HOUR_PAUSED_BODY}
+					{...(wake.phase === "refused" && wake.code === FREE_HOUR_USED_CODE ? { action: "Try again", onPress: conversation.retryWake } : {})} />
 			) : sessionNotice?.kind === "waking" && !composerShown ? (
 				<InlineBanner tone="muted" icon="busy" title="Waking up" body="Starting its sandbox so the agent can continue." />
 			) : sessionNotice?.kind === "paused" ? (

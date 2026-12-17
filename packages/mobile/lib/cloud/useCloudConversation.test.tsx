@@ -382,6 +382,25 @@ describe("opening a session whose agent is not connected", () => {
 		expect(chat.wake.phase).toBe("idle");
 	});
 
+	// A plan chosen on the desktop: the refused wake is asked once more. A plan
+	// read that is behind and refused again is not retried in a loop.
+	it("asks a wake the used free hour refused once more when a plan arrives", async () => {
+		const { client, resumeSession } = withSession(PAUSED);
+		resumeSession.mockImplementation(async () => { throw new CloudError("Your free hour is used.", { status: 402, code: "FREE_CLOUD_USED" }); });
+		function Planned({ entitled }: { entitled: boolean }) {
+			chat = useCloudConversation({ client, orgId: "org", sessionId: "s1", initial: PAUSED, active: true, entitled });
+			return null;
+		}
+		act(() => { renderer = create(<Planned entitled={false} />); });
+		await settle();
+		expect(chat.wake).toMatchObject({ phase: "refused", code: "FREE_CLOUD_USED" });
+		act(() => { renderer?.update(<Planned entitled />); });
+		await settle();
+		await settle();
+		expect(resumeSession).toHaveBeenCalledTimes(2);
+		expect(chat.wake).toMatchObject({ phase: "refused", code: "FREE_CLOUD_USED" });
+	});
+
 	it("leaves a connected session alone", async () => {
 		const { client, resumeSession } = withSession(SESSION);
 		act(() => { renderer = create(<Opened client={client} initial={SESSION} />); });

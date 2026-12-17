@@ -10,6 +10,7 @@ import { CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, cloudChatKey,
 import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, mergeCloudEvents, runningCloudTurnId, showsConversation } from "./conversation";
 import { followCloudSessionEvents } from "./eventStream";
 import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
+import { FREE_HOUR_USED_CODE } from "./plan";
 import { userFacingError } from "../connectionError";
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, namedCloudModels, cloudCatalogModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
 import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
@@ -244,8 +245,10 @@ export function useCloudConversation(input: {
 	client: CloudClient; orgId: string | undefined; sessionId: string; initial?: CloudSession; active: boolean;
 	/** The reader's control-plane user id (GET /me), until the live stream says it. */
 	viewerUserId?: string;
+	/** The organization has a plan: a wake the used free hour refused is asked again. */
+	entitled?: boolean;
 }): CloudConversation {
-	const { client, orgId, sessionId, initial, active } = input;
+	const { client, orgId, sessionId, initial, active, entitled = false } = input;
 	const [session, setSession] = useState<CloudSession | null>(initial ?? null);
 	const chatKey = orgId ? cloudChatKey(client.baseUrl, orgId, sessionId) : undefined;
 	const [events, setEvents] = useState<CloudClientEvent[]>(() => (chatKey && retainedCloudChat(chatKey)?.events) || []);
@@ -605,6 +608,20 @@ export function useCloudConversation(input: {
 		resumed.current = false;
 		setWakeAttempt((attempt) => attempt + 1);
 	}, []);
+	// The organization got a plan (chosen on the desktop): a wake the used free
+	// hour refused is asked once more, so the chat takes messages. Once per
+	// plan seen: a plan read that is behind and refused again isn't looped on.
+	const retryOnPlan = useRef(true);
+	const refusedForHour = wake.phase === "refused" && wake.code === FREE_HOUR_USED_CODE;
+	useEffect(() => {
+		if (!entitled) {
+			retryOnPlan.current = true;
+			return;
+		}
+		if (!refusedForHour || !retryOnPlan.current) return;
+		retryOnPlan.current = false;
+		retryWake();
+	}, [entitled, refusedForHour, retryWake]);
 
 	const connected = Boolean(session?.runtimeConnected);
 	useEffect(() => {
