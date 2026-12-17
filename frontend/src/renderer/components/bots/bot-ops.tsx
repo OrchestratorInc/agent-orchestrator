@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, type ReactNode, useContext, useMemo } from "react";
+import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../../api/schema";
 import { type Bot, botRepoInputs, useBots, useBotSessions, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
@@ -78,8 +78,8 @@ export type BotOps = {
 		failed: boolean;
 		/** Pauses or resumes one routine; absent where routines can't be changed from here. */
 		setPaused?: (routineId: string, paused: boolean) => void;
-		/** The routine whose pause is being saved. */
-		pausing?: string;
+		/** The routines whose pause is being saved. */
+		pausing?: readonly string[];
 	};
 };
 
@@ -197,7 +197,11 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 		enabled: !cloudOrgId,
 	});
 	const routinesKey = ["project-routines", hostId ?? "local", projectId];
+	// Every routine with a pause still saving: the mutation itself only names the latest.
+	const [pausing, setPausing] = useState<readonly string[]>([]);
+	const pauseKey = ["project-routine-pause", hostId ?? "local", projectId];
 	const pauseRoutine = useMutation({
+		mutationKey: pauseKey,
 		mutationFn: async ({ routineId, paused }: { routineId: string; paused: boolean }) => {
 			const { error } = await clientForSessionHost(hostId).POST("/api/v1/projects/{id}/routines/{routineId}/pause", {
 				params: { path: { id: projectId, routineId } },
@@ -207,15 +211,24 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 		},
 		// The switch moves at once; a refused change puts it back.
 		onMutate: async ({ routineId, paused }) => {
+			setPausing((ids) => [...ids, routineId]);
 			await queryClient.cancelQueries({ queryKey: routinesKey });
-			const before = queryClient.getQueryData<ProjectRoutine[]>(routinesKey);
+			const before = queryClient.getQueryData<ProjectRoutine[]>(routinesKey)?.find((r) => r.id === routineId)?.paused;
 			queryClient.setQueryData<ProjectRoutine[]>(routinesKey, (list) => list?.map((r) => (r.id === routineId ? { ...r, paused } : r)));
 			return { before };
 		},
-		onError: (_error, _vars, context) => {
-			if (context?.before) queryClient.setQueryData(routinesKey, context.before);
+		// Only the refused routine goes back: another routine's pause may still be saving.
+		onError: (_error, { routineId }, context) => {
+			const before = context?.before;
+			if (before === undefined) return;
+			queryClient.setQueryData<ProjectRoutine[]>(routinesKey, (list) => list?.map((r) => (r.id === routineId ? { ...r, paused: before } : r)));
 		},
-		onSettled: () => queryClient.invalidateQueries({ queryKey: routinesKey }),
+		onSettled: (_data, _error, { routineId }) => {
+			setPausing((ids) => ids.filter((id) => id !== routineId));
+			// A re-read while another pause is saving would undo that switch; the last one to settle re-reads.
+			if (queryClient.isMutating({ mutationKey: pauseKey }) > 1) return;
+			return queryClient.invalidateQueries({ queryKey: routinesKey });
+		},
 	});
 	const save = useMutation({
 		mutationFn: async (paths: string[]) => {
@@ -294,8 +307,8 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 				data: routines.data,
 				failed: routines.isError,
 				setPaused: (routineId: string, paused: boolean) => pauseRoutine.mutate({ routineId, paused }),
-				pausing: pauseRoutine.isPending ? pauseRoutine.variables?.routineId : undefined,
+				pausing,
 			},
 		};
-	}, [cloudOrgId, homeSessionId, hostId, hostLabel, pauseRoutine, routines.data, routines.isError, save, setBot, workspace.sessions]);
+	}, [cloudOrgId, homeSessionId, hostId, hostLabel, pauseRoutine, pausing, routines.data, routines.isError, save, setBot, workspace.sessions]);
 }

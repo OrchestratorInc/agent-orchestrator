@@ -14,6 +14,7 @@ import { constants as fsConstants, promises as fs } from "node:fs";
 import path from "node:path";
 import type { CloudShareAccess, CloudShareGrant, CloudShareGrants, CloudShareInvite, CloudShareLink, CloudShareLinks, CloudShareSubjectGrant } from "../shared/cloud-share";
 import { parseCloudBaseUrl } from "./cloud-cp-proxy";
+import { withAppOrigin } from "./fetch-origin";
 
 const API_PREFIX = "/api/cloud/v1";
 /** The folder in a session's artifacts that holds version history; never shared. */
@@ -643,7 +644,7 @@ async function fetchWithin<T>(
 		if (timeout.aborted && !signal?.aborted) {
 			throw new CloudShareError("timeout", "Orchestrator Cloud didn't answer in time. Check your connection and try again.");
 		}
-		throw error;
+		throw withAppOrigin(error);
 	}
 }
 

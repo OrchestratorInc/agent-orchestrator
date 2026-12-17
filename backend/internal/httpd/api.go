@@ -13,13 +13,13 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
-	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 	"github.com/aoagents/agent-orchestrator/backend/internal/artifactsnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -34,6 +34,8 @@ import (
 
 // APIDeps bundles every service the API layer's controllers depend on.
 type APIDeps struct {
+	// OrchestratorMode is the app's orchestrator mode; in V2 worker sessions cannot run orchestrator-only commands. Nil means V1.
+	OrchestratorMode func(context.Context) domain.OrchestratorMode
 	// SessionForks serves the experimental fork routes. Nil refuses them.
 	SessionForks controllers.SessionForkService
 	UsageFlush   func(context.Context)
@@ -72,6 +74,7 @@ type APIDeps struct {
 	LatestMessages     controllers.SessionLatestMessageReader // chat rows' latest transcript line; optional
 	PRs                prsvc.ActionManager
 	Reviews            reviewsvc.Manager
+	AutoReview         controllers.AutoReviewInspector
 	Notifications      controllers.NotificationService
 	Reports            controllers.ReportService
 	Goals              controllers.GoalService
@@ -119,8 +122,6 @@ type APIDeps struct {
 	BrowserLive   *BrowserLiveHub
 	Browser       controllers.BrowserService
 	BrowserChrome controllers.BrowserChromeService
-	// Approvals is the gate that holds consequential agent actions for the user.
-	Approvals controllers.ApprovalService
 	// Panes relays split-pane requests from agents to the desktop window.
 	Panes controllers.PaneService
 	// CloudSuggestions relays cloud suggestions between agents and the desktop app.
@@ -254,7 +255,6 @@ type API struct {
 	telemetryID   *controllers.TelemetryIdentityController
 	systemInstall *controllers.SystemInstallController
 	computerUse   *controllers.ComputerUseController
-	approvals     *controllers.ApprovalsController
 	agentAuth     *controllers.AgentAuthController
 	agentMCP      *controllers.AgentMCPController
 	linkPreview   *controllers.LinkPreviewController
@@ -315,7 +315,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		desktop:       &controllers.DesktopWorkspaceController{Svc: deps.DesktopWorkspaces},
 		usage:         &controllers.UsageController{Svc: deps.UsageSummary, Log: loggerOrDefault(log), Memory: deps.SessionMemory, Steps: deps.SessionSteps, Pressure: memoryPressure(deps.SessionMemory), Report: deps.UsageReport, LimitHistory: deps.UsageLimitHistory, LimitHistorySetting: deps.UsageLimitSetting, Prices: deps.UsagePrices},
 		prs:           &controllers.PRsController{Svc: deps.PRs},
-		reviews:       &controllers.ReviewsController{Svc: deps.Reviews},
+		reviews:       &controllers.ReviewsController{Svc: deps.Reviews, AutoReview: deps.AutoReview},
 		notifications: &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		goals:         &controllers.GoalsController{Svc: deps.Goals},
@@ -349,7 +349,6 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		telemetryID:   &controllers.TelemetryIdentityController{Source: deps.TelemetryIdentity, LifetimeSessions: deps.LifetimeSessions, LifetimeWork: deps.LifetimeWork, DaemonVersion: deps.DaemonVersion},
 		systemInstall: &controllers.SystemInstallController{Installer: deps.Installer},
 		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse, DeviceName: accessDeviceName(deps.AccessDevices)},
-		approvals:     &controllers.ApprovalsController{Svc: deps.Approvals},
 		agentAuth:     &controllers.AgentAuthController{Svc: deps.AgentAuth},
 		agentMCP:      &controllers.AgentMCPController{Svc: deps.AgentMCP},
 		linkPreview:   &controllers.LinkPreviewController{Svc: deps.LinkPreview},
@@ -362,9 +361,8 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 
 const attachmentUploadHeader = "X-AO-Attachment-Upload"
 
-// browserCommandBudget covers a command's own run plus the time it may wait
-// for the user to approve it.
-const browserCommandBudget = approval.BrowserCommandBudget
+// Covers Chrome mode's 120s first-use session consent prompt plus command execution.
+const browserCommandBudget = 3 * time.Minute
 
 // moveCaptureRoute reports a move route that reads a session's whole worktree
 // or fetches origin, either of which can outlast the default request budget.
@@ -477,8 +475,6 @@ func (a *API) Register(root chi.Router) {
 					// A stack merge waits up to two minutes for the provider to land
 					// it (stackMergeWait in the GitHub adapter), after the layers'
 					// own readiness reads.
-					// A consequential browser action waits for the user's approval
-					// (browsersvc.DefaultApprovalTimeout) before it runs.
 					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/browser/commands" || pattern == "/api/v1/browser/remote-commands" {
 						browserCommand.ServeHTTP(w, req)
 						return
@@ -584,7 +580,6 @@ func (a *API) Register(root chi.Router) {
 			a.telemetryID.Register(r)
 			a.systemInstall.Register(r)
 			a.computerUse.Register(r)
-			a.approvals.Register(r)
 			a.agentAuth.Register(r)
 			a.agentMCP.Register(r)
 			a.linkPreview.Register(r)
@@ -596,7 +591,6 @@ func (a *API) Register(root chi.Router) {
 		})
 		// Long-lived streams intentionally bypass the REST timeout middleware.
 		a.notifications.RegisterStream(r)
-		a.approvals.RegisterStream(r)
 		a.codexAccounts.RegisterStreams(r)
 		a.sessions.RegisterStreams(r)
 		a.events.Register(r)
@@ -640,6 +634,7 @@ func attachmentUploadRoute(req *http.Request) bool {
 		"/api/v1/sessions/{sessionId}/send",
 		"/api/v1/sessions/{sessionId}/conversation/messages",
 		"/api/v1/sessions/{sessionId}/provider-switch",
+		"/api/v1/sessions/{sessionId}/conversation/fresh-session",
 		"/api/v1/sessions/{sessionId}/conversation/steer",
 		"/api/v1/sessions/{sessionId}/conversation/steer-or-send",
 		"/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/queue/edit",

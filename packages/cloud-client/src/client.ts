@@ -13,6 +13,7 @@ import type {
   UpdateComputeConnectionInput,
   ChatMessageInput,
   ChatApprovalDecisionInput,
+  ChatInputResolveInput,
   ChatModelsResponse,
   CreateWorkerChildInput,
   CreateGitHubProjectInput,
@@ -1130,6 +1131,22 @@ export class CloudClient {
         body: typeof decision === "string" ? { decisionId: decision } : decision,
         signal: options.signal,
       },
+    );
+  }
+
+  resolveChatInput(
+    orgId: string,
+    sessionId: string,
+    requestId: string,
+    answer: ChatInputResolveInput,
+    options: RequestOptions = {},
+  ): Promise<WorkerOKResponse> {
+    return this.request(
+      this.orgPath(
+        orgId,
+        `/sessions/${encodeURIComponent(sessionId)}/inputs/${encodeURIComponent(requestId)}/resolve`,
+      ),
+      { method: "POST", body: answer, signal: options.signal },
     );
   }
 

@@ -253,6 +253,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateSkillSharingRequest":                 "UpdateSkillSharingRequest",
 	"ControllersLocalSkillResponse":                        "LocalSkillResponse",
 	"ControllersLocalSkillsResponse":                       "LocalSkillsResponse",
+	"ControllersPackSkillRequest":                          "PackSkillRequest",
 	"ControllersUnreadableLocalSkill":                      "UnreadableLocalSkill",
 	"ControllersUpdateCanvasRequest":                       "UpdateCanvasRequest",
 	"ControllersUpdateBotsExperienceRequest":               "UpdateBotsExperienceRequest",
@@ -454,19 +455,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersStartPreviewServerRequest":                "StartPreviewServerRequest",
 	"ControllersPreviewServerStatusResponse":              "PreviewServerStatusResponse",
 	"ControllersBrowserStatusQuery":                       "BrowserStatusQuery",
-	"ControllersApprovalPendingResponse":                  "ApprovalPendingResponse",
-	"ControllersApprovalListResponse":                     "ApprovalListResponse",
-	"ControllersApprovalIDParam":                          "ApprovalIDParam",
-	"ControllersApprovalDecisionRequest":                  "ApprovalDecisionRequest",
-	"ControllersApprovalDecisionResponse":                 "ApprovalDecisionResponse",
-	"ControllersApprovalAuditQuery":                       "ApprovalAuditQuery",
-	"ControllersApprovalAuditEntryResponse":               "ApprovalAuditEntryResponse",
-	"ControllersApprovalAuditResponse":                    "ApprovalAuditResponse",
-	"ControllersApprovalPolicyQuery":                      "ApprovalPolicyQuery",
-	"ControllersApprovalSiteRuleResponse":                 "ApprovalSiteRuleResponse",
-	"ControllersApprovalPolicyResponse":                   "ApprovalPolicyResponse",
-	"ControllersApprovalPolicyRequest":                    "ApprovalPolicyRequest",
-	"ControllersApprovalSiteRuleQuery":                    "ApprovalSiteRuleQuery",
 	"ControllersBrowserRemoteCommandRequest":              "BrowserRemoteCommandRequest",
 	"ControllersBrowserRemoteCommandResponse":             "BrowserRemoteCommandResponse",
 	"ControllersBrowserStatusResponse":                    "BrowserStatusResponse",
@@ -918,6 +906,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersPRAttachmentAccessResponse": "PRAttachmentAccessResponse",
 	"ControllersPRMergeAccessResponse":      "PRMergeAccessResponse",
 	// httpd/controllers — review wire envelopes
+	"ControllersAutoReviewDecision":    "AutoReviewDecision",
 	"ControllersListReviewsResponse":   "ListReviewsResponse",
 	"ControllersReviewRunResponse":     "ReviewRunResponse",
 	"ControllersTriggerReviewResponse": "TriggerReviewResponse",
@@ -1185,7 +1174,6 @@ func operations() []operation {
 	ops = append(ops, awakeOperations()...)
 	ops = append(ops, mobileDeviceOperations()...)
 	ops = append(ops, browserOperations()...)
-	ops = append(ops, approvalOperations()...)
 	ops = append(ops, deviceOperations()...)
 	ops = append(ops, paneOperations()...)
 	ops = append(ops, cloudSuggestionOperations()...)
@@ -2071,7 +2059,7 @@ func browserOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/browser/remote-commands", id: "executeRemoteBrowserCommand", tag: "browser",
-			summary:    "Run an agent-browser command on this host's self-hosted agent browser, after the approval gate",
+			summary:    "Run an agent-browser command on this host's self-hosted agent browser",
 			pathParams: []any{controllers.BrowserCapabilityHeader{}},
 			reqBody:    controllers.BrowserRemoteCommandRequest{},
 			resps: []respUnit{
@@ -2098,88 +2086,6 @@ func browserOperations() []operation {
 				{http.StatusUnprocessableEntity, envelope.APIError{}},
 				{http.StatusServiceUnavailable, envelope.APIError{}},
 				{http.StatusGatewayTimeout, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-	}
-}
-
-// approvalOperations declares the /approvals operations: the prompt that holds
-// consequential agent actions for the user, its policy, and the audit log.
-func approvalOperations() []operation {
-	return []operation{
-		{
-			method: http.MethodGet, path: "/api/v1/approvals", id: "listApprovals", tag: "approvals",
-			summary: "List agent actions waiting for the user's approval",
-			resps: []respUnit{
-				{http.StatusOK, controllers.ApprovalListResponse{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/approvals/stream", id: "streamApprovals", tag: "approvals",
-			summary: "Stream approval requests as they arrive and end",
-			resps: []respUnit{
-				{http.StatusOK, ""},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-			contentTypes: map[int]string{http.StatusOK: "text/event-stream"},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/approvals/{id}/decision", id: "decideApproval", tag: "approvals",
-			summary:    "Allow once, always allow on this site, or deny a pending agent action",
-			pathParams: []any{controllers.ApprovalIDParam{}},
-			reqBody:    controllers.ApprovalDecisionRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.ApprovalDecisionResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusForbidden, envelope.APIError{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/approvals/audit", id: "listApprovalAudit", tag: "approvals",
-			summary:    "Read the log of gated agent actions and how each was decided",
-			pathParams: []any{controllers.ApprovalAuditQuery{}},
-			resps: []respUnit{
-				{http.StatusOK, controllers.ApprovalAuditResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/approvals/policy", id: "getApprovalPolicy", tag: "approvals",
-			summary:    "Read a session's approval mode and the sites always allowed",
-			pathParams: []any{controllers.ApprovalPolicyQuery{}},
-			resps: []respUnit{
-				{http.StatusOK, controllers.ApprovalPolicyResponse{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPut, path: "/api/v1/approvals/policy", id: "setApprovalPolicy", tag: "approvals",
-			summary: "Change when a session asks before acting: off, risky actions, or every form submission",
-			reqBody: controllers.ApprovalPolicyRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.ApprovalPolicyResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusForbidden, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodDelete, path: "/api/v1/approvals/sites", id: "removeApprovalSiteRule", tag: "approvals",
-			summary:    "Forget an always-allow choice for a site and category",
-			pathParams: []any{controllers.ApprovalSiteRuleQuery{}},
-			resps: []respUnit{
-				{http.StatusOK, controllers.ApprovalPolicyResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusForbidden, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
@@ -2436,6 +2342,19 @@ func shellTerminalOperations() []operation {
 			contentTypes: map[int]string{http.StatusOK: "application/gzip"},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/settings/cloud-skills/pack", id: "packChosenSkill", tag: "settings",
+			summary: "Pack a skill folder or .zip the person picked as a gzipped tar for AO Cloud, with the same rules as their own skills",
+			reqBody: controllers.PackSkillRequest{},
+			resps: []respUnit{
+				{http.StatusOK, ""},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusUnprocessableEntity, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+			contentTypes: map[int]string{http.StatusOK: "application/gzip"},
+		},
+		{
 			method: http.MethodPatch, path: "/api/v1/settings/bots-experience", id: "updateBotsExperience", tag: "settings",
 			summary: "Show or hide bots in the app",
 			reqBody: controllers.UpdateBotsExperienceRequest{},
@@ -2607,6 +2526,20 @@ func shellTerminalOperations() []operation {
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/provider-switch", id: "switchSessionProvider", tag: "conversations",
 			summary:    "Switch an idle Chat session to another provider",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.ProviderSwitchRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ProviderSwitchResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/fresh-session", id: "startFreshSession", tag: "conversations",
+			summary:    "Start a fresh provider session and deliver its first message",
 			pathParams: []any{controllers.SessionIDParam{}},
 			reqBody:    controllers.ProviderSwitchRequest{},
 			resps: []respUnit{
