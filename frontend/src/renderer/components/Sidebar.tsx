@@ -24,7 +24,9 @@ import {
 	Archive,
 	ArrowRightLeft,
 	CalendarClock,
+	ChartGantt,
 	ChevronRight,
+	Columns2,
 	Copy,
 	GitFork,
 	LayoutGrid,
@@ -177,7 +179,7 @@ import { Input } from "./ui/input";
 import { useUiStore } from "../stores/ui-store";
 import { useLeaveShareSupported } from "../lib/leave-share";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
-import { useViewPreferencesStore } from "../stores/view-preferences-store";
+import { useViewPreferencesStore, type BoardView } from "../stores/view-preferences-store";
 import { nestInOrder } from "../lib/session-graph";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
@@ -2108,12 +2110,31 @@ const ProjectItem = memo(function ProjectItem({
 			selection.goProject(workspace.id);
 		}
 	};
-	// The row's graph button opens the board on its Graph view.
-	const graphActive = useViewPreferencesStore((state) => state.boardView === "graph") && dashboardActive;
-	const openGraph = () => {
-		useViewPreferencesStore.getState().setBoardView("graph");
+	// The row's graph button opens the board on its Graph view, and the buttons
+	// either side of it the lanes and the Gantt.
+	const boardView = useViewPreferencesStore((state) => state.boardView);
+	const graphActive = boardView === "graph" && dashboardActive;
+	const openBoardView = (view: BoardView) => {
+		useViewPreferencesStore.getState().setBoardView(view);
 		selection.goProject(workspace.id);
 	};
+	const boardViewButton = (view: "lanes" | "gantt", Icon: typeof Columns2, label: string, tooltip: string) => (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<span className="inline-flex">
+					<ProjectRowViewAction
+						active={dashboardActive && boardView === view}
+						data-telemetry-id={`sidebar.project_${view}`}
+						aria-label={label}
+						onClick={() => openBoardView(view)}
+					>
+						<Icon aria-hidden="true" />
+					</ProjectRowViewAction>
+				</span>
+			</TooltipTrigger>
+			<TooltipContent>{tooltip}</TooltipContent>
+		</Tooltip>
+	);
 
 	// Folder icon always toggles disclosure, even when another project is
 	// selected — without this, collapsing a non-active project required a
@@ -2293,15 +2314,13 @@ const ProjectItem = memo(function ProjectItem({
 		Number(showPinAction) +
 		Number(showNewAgentAction) +
 		Number(showOrchestratorAction) +
+		// The graph button brings the lanes and Gantt buttons.
+		2 * Number(clickOpensOrchestrator) +
 		Number(showMenuAction);
-	const projectActionsPaddingClass =
-		actionCount >= 3
-			? "pr-sidebar-project-actions-pinned"
-			: actionCount === 2
-				? "pr-sidebar-project-actions"
-				: actionCount === 1
-					? "pr-sidebar-project-actions-single"
-					: undefined;
+	// At most five: pin, lanes, graph, Gantt and the menu. The row reserves
+	// their width through data-project-action-count (styles.css), so the button
+	// keeps one padding class whatever the count.
+	const projectActions = actionCount > 0 ? Math.min(actionCount, 5) : undefined;
 
 	return (
 		<ContextMenu>
@@ -2350,13 +2369,14 @@ const ProjectItem = memo(function ProjectItem({
 									isActive={projectActive}
 									tooltip={nameWithHost}
 									onClick={onProjectClick}
+									data-project-action-count={projectActions}
 									className={cn(
 										NAV_ROW_CLASS,
 										NAV_ROW_HIGHLIGHT_HOST_CLASS,
 										// Same 32px row, gap, and icon size as Search/Automations and the
 										// Projects header so icons and labels share one left edge.
 										SIDEBAR_ROW_CLASS,
-										projectActionsPaddingClass,
+										projectActions && "pr-(--sidebar-project-actions)",
 										"transition-none",
 										"group-data-[collapsible=icon]:size-control-board! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:rounded-lg group-data-[collapsible=icon]:p-0! group-data-[collapsible=icon]:font-semibold",
 									)}
@@ -2514,6 +2534,8 @@ const ProjectItem = memo(function ProjectItem({
 									    Otherwise it stays the Orchestrator button (for guests, only when an
 									    orchestrator already exists). */}
 									{clickOpensOrchestrator ? (
+										<>
+										{boardViewButton("lanes", Columns2, t("shell.openProjectLanes", { name: nameWithHost }), t("board.view.lanes"))}
 										<Tooltip>
 											<TooltipTrigger asChild>
 												<span className="inline-flex">
@@ -2521,7 +2543,7 @@ const ProjectItem = memo(function ProjectItem({
 														active={graphActive}
 														data-telemetry-id="sidebar.project_graph"
 														aria-label={t("shell.openProjectGraph", { name: nameWithHost })}
-														onClick={openGraph}
+														onClick={() => openBoardView("graph")}
 													>
 														<GitFork
 															aria-hidden="true"
@@ -2532,6 +2554,8 @@ const ProjectItem = memo(function ProjectItem({
 											</TooltipTrigger>
 											<TooltipContent>{t("board.view.graph")}</TooltipContent>
 										</Tooltip>
+										{boardViewButton("gantt", ChartGantt, t("shell.openProjectGantt", { name: nameWithHost }), t("board.view.gantt"))}
+										</>
 									) : showOrchestratorAction ? (
 										<>
 											<Tooltip>
