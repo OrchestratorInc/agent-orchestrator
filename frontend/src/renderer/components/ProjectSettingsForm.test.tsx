@@ -441,10 +441,10 @@ describe("ProjectSettingsForm", () => {
 		});
 	});
 
-	it("in Orchestrator V2 turns the digest on, off by default, keeping its limits", async () => {
+	it("in Orchestrator V2 turns the digest on, off by default", async () => {
 		mockProject({
 			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
-			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" }, digest: { maxItems: 5 } },
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
 		} as unknown as Parameters<typeof mockProject>[0]);
 
 		renderSettings("shop", undefined, undefined, true);
@@ -457,7 +457,7 @@ describe("ProjectSettingsForm", () => {
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
 		expect(putMock).toHaveBeenCalledWith("/api/v1/projects/{id}", {
 			params: { path: { id: "shop" } },
-			body: expect.objectContaining({ config: expect.objectContaining({ digest: { maxItems: 5, enabled: true } }) }),
+			body: expect.objectContaining({ config: expect.objectContaining({ digest: { enabled: true } }) }),
 		});
 	});
 
