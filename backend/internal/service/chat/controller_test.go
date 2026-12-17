@@ -3298,6 +3298,25 @@ func newHarnessInWorkspace(
 	startOptions ...func(*chatsvc.StartConfig),
 ) *harness {
 	t.Helper()
+	return newHarnessWithDrivers(t, conv, wrapStore, agentHarness, workspace,
+		func(conv ports.ChatConversation) ports.ChatDriverRegistry {
+			return fakeRegistry{driver: fakeDriver{conv: conv}}
+		}, startOptions...)
+}
+
+// newHarnessWithDrivers is newHarnessInWorkspace with the drivers built by
+// newDrivers from the session's conversation, for tests where another agent
+// answers differently from the one the session starts on.
+func newHarnessWithDrivers(
+	t *testing.T,
+	conv ports.ChatConversation,
+	wrapStore func(*sqlite.Store) chatsvc.Store,
+	agentHarness domain.AgentHarness,
+	workspace string,
+	newDrivers func(ports.ChatConversation) ports.ChatDriverRegistry,
+	startOptions ...func(*chatsvc.StartConfig),
+) *harness {
+	t.Helper()
 	st := openStore(t)
 	if agentHarness != domain.HarnessCodex {
 		record, found, err := st.GetSession(context.Background(), testSession)
@@ -3347,7 +3366,7 @@ func newHarnessInWorkspace(
 			h.hostStops.Add(1)
 			return nil
 		},
-		Drivers:  fakeRegistry{driver: fakeDriver{conv: conv}},
+		Drivers:  newDrivers(conv),
 		Activity: h.activity,
 		Log:      slog.New(slog.DiscardHandler),
 		OnAccountChanged: func(domain.SessionID, string, domain.AgentHarness) {
