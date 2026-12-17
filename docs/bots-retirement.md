@@ -22,8 +22,8 @@ bot tables, but not their rows.
 
 If you use bots, write down each bot's name, colour, objective, settings (such
 as `autoReview`, reviewer settings, and worker agent overrides), repos, and each
-repo's setup commands (`postCreate`, `preRemove`, `symlinks`) and default
-branch. Use `GET /api/v1/bots` and `GET /api/v1/bots/{botId}` on the old build.
+repo's setup (`env`, `symlinks`, `postCreate`, `preRemove`) and default branch.
+Use `GET /api/v1/bots` and `GET /api/v1/bots/{botId}` on the old build.
 
 ## After you upgrade
 
@@ -34,7 +34,8 @@ To recreate a bot as a project:
 2. Add any of the bot's repos that the project does not already include with
    `ao project repo add` or `POST /api/v1/projects/{id}/repos` (skip the
    project's own root repo, which is already represented).
-3. Restore each repo's saved setup (`postCreate`, `preRemove`, `symlinks`):
+3. Restore each repo's saved setup (`env`, `symlinks`, `postCreate`,
+   `preRemove`):
    - If the project has multiple repos (including when adding a repo converts
      the original project root into a child repo — check
      `GET /api/v1/projects/{id}/repos`), restore setup on every repo — including
@@ -55,8 +56,13 @@ To recreate a bot as a project:
    `PUT /api/v1/projects/{id}/config` replaces the entire project configuration
    and rejects unknown keys with `400 INVALID_JSON`, read the current project
    from `GET /api/v1/projects/{id}`, merge those fields (and, for a single-repo
-   project, its root setup and `defaultBranch`) into its `config`, and send the
-   complete `config` along with `baseRevision` set to `configRevision`. The bot-only settings `askBeforeSessions` and
+   project, its root setup — `env`, `symlinks`, `postCreate`, `preRemove` — and
+   `defaultBranch`) into its `config`, and send the complete `config` along with
+   `baseRevision` set to `configRevision`. If you are reusing an existing
+   project, remember that the old bot API omits `autoReview` and
+   `workersRequestReview` when `false` and omits other settings when the bot
+   used defaults — explicitly set omitted booleans to `false` and clear omitted
+   fields so the existing project's prior values do not carry over. The bot-only settings `askBeforeSessions` and
    `objectiveEditable` (as well as `version` and `role`) have no project config
    equivalents and cannot be restored; omit them from the request body.
 5. Set the bot's name, colour and objective with
