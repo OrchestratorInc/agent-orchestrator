@@ -282,13 +282,13 @@ describe("applyConversationRows for a local chat", () => {
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: key }, { cancelRefetch: false });
 	});
 
-	it("rereads a running row an older page holds, without an output cap", async () => {
+	it("rereads a running row an older page holds, with the page's output cap", async () => {
 		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [livePage, olderRunning], pageParams: [undefined, 11] });
 		getMock.mockResolvedValue({ data: { ...envelope, latestSequence: 6, afterSequence: 5, messages: [], activities: [wireTool("a0", "t0", 6, "completed", 2)], turns: [wireTurn("t0", "completed", 1)] } });
 		applyConversationRows(client, undefined, sync(), vi.fn());
 		await vi.waitFor(() => expect(pages()[1].items.find((item) => item.id === "a0")).toMatchObject({ status: "completed", revision: 2 }));
 		expect(getMock).toHaveBeenCalledOnce();
-		expect(getMock.mock.calls[0]![1].params.query).toEqual({ beforeSequence: 7, afterSequence: 5, limit: 1 });
+		expect(getMock.mock.calls[0]![1].params.query).toEqual({ beforeSequence: 7, afterSequence: 5, limit: 1, outputLimit: 512 });
 	});
 
 	it("keeps a settings pick on screen while its write is pending", () => {

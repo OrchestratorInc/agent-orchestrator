@@ -116,7 +116,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 	const selectionColor = textSelectionColors(t).selectionColor;
 	// While a reply streams, an unfinished `**bold` reads as bold rather than as asterisks.
 	const shown = streaming ? repairStreamingInline(text) : text;
-	const blocks = useStableBlocks(parseBlocks(shown, { relativeImages: Boolean(resolveImage) }));
+	const blocks = useStableBlocks(parseBlocks(shown, { relativeImages: Boolean(resolveImage), cache: !streaming }));
 	const openFiles = Boolean(useFilesNavigation());
 	const selectCode = useResponseSelection(selectionSource, onAddSelection);
 	if (continuousSelection) {

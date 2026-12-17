@@ -166,16 +166,18 @@ export function canvasFrameUrl(sessionId: string, frame: Pick<CanvasFrame, "id" 
 /**
  * A local session's design canvas, kept current while the agent draws: the
  * daemon's canvas stream sends invalidation edges and each rereads the canvas.
+ * With live false it only reads the shared query, for a view shown beside one
+ * that keeps it current (the inspector's).
  */
-export function useSessionCanvas(sessionId: string | undefined, enabled: boolean) {
+export function useSessionCanvas(sessionId: string | undefined, enabled: boolean, live = true) {
 	const queryClient = useQueryClient();
 	const active = enabled && Boolean(sessionId);
 	useEffect(() => {
-		if (!active || !sessionId) return;
+		if (!active || !live || !sessionId) return;
 		return openCanvasStream(sessionId, () => {
 			void queryClient.invalidateQueries({ queryKey: sessionCanvasQueryKey(sessionId) });
 		});
-	}, [active, queryClient, sessionId]);
+	}, [active, live, queryClient, sessionId]);
 	return useQuery({
 		queryKey: sessionCanvasQueryKey(sessionId ?? ""),
 		queryFn: ({ signal }) => fetchCanvas(sessionId ?? "", signal),

@@ -233,7 +233,10 @@ func (p *chatRowsPusher) ready() chatRowsReady {
 // the chat; a notice that names the conversation exists only to make a client
 // re-read the chat, so the frame replaces it. A reviewer chat's notices ride
 // on the reviewed session with a reviewId: they speak for the reviewer's
-// conversation, not the followed chat, so they pass through untouched.
+// conversation, not the followed chat, so they pass through untouched. A
+// notice that the chat's turn settings or options changed also feeds the
+// client's options picker, which no frame refreshes, so it marks the chat and
+// still goes out.
 func (p *chatRowsPusher) observe(e cdc.Event) bool {
 	chat, ok := p.chats[domain.SessionID(e.SessionID)]
 	if !ok || chat.failed || e.SessionID == "" {
@@ -242,13 +245,14 @@ func (p *chatRowsPusher) observe(e cdc.Event) bool {
 	var payload struct {
 		ConversationID *string `json:"conversationId"`
 		ReviewID       *string `json:"reviewId"`
+		TurnSettings   bool    `json:"turnSettings"`
 	}
 	decoded := e.Type == cdc.EventSessionUpdated && json.Unmarshal(e.Payload, &payload) == nil
 	if decoded && payload.ReviewID != nil {
 		return false
 	}
 	p.dirty[domain.SessionID(e.SessionID)] = true
-	if !decoded || payload.ConversationID == nil {
+	if !decoded || payload.ConversationID == nil || payload.TurnSettings {
 		return false
 	}
 	p.covered = max(p.covered, e.Seq)

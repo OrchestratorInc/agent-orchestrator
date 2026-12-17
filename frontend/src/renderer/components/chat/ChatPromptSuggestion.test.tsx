@@ -31,7 +31,7 @@ describe("next-message suggestion", () => {
 		expect(ghost).toHaveClass("px-[7px]");
 		expect(field).toHaveClass("px-[7px]", "overflow-visible");
 		// The wrapper scrolls the suggestion, so it reserves the scrollbar gutter for both.
-		expect(field.parentElement).toHaveClass("overflow-y-auto", "chat-composer-scrollbar", "[scrollbar-gutter:stable_both-edges]");
+		expect(field.parentElement).toHaveClass("overflow-y-auto", "chat-composer-scrollbar", "[scrollbar-gutter:stable]");
 	});
 
 	it("shows ghost text outside the saved draft and inserts it with Tab before sending", async () => {

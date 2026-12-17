@@ -1,16 +1,15 @@
 "use client";
 
+import { hideActiveSessionPreview } from "../../hooks/useSessionPreviewHover";
 import { useSidebarChromeGeometry } from "../../hooks/useSidebarChromeGeometry";
 
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { PanelLeftIcon } from "@/components/app-icons";
-import { motion, useReducedMotion } from "motion/react";
 import { Slot } from "radix-ui";
 import { useTranslation } from "react-i18next";
 
 import { useIsMobile } from "@/hooks/use-mobile";
-import { shellPanelTransition } from "@/lib/motion-spring";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -141,7 +140,7 @@ function SidebarProvider({
 						...style,
 					} as React.CSSProperties
 				}
-				className={cn("group/sidebar-wrapper flex min-h-svh w-full has-data-[variant=inset]:bg-sidebar", className)}
+				className={cn("group/sidebar-wrapper flex min-h-svh w-full", className)}
 				{...props}
 			>
 				{children}
@@ -155,6 +154,7 @@ function Sidebar({
 	variant = "sidebar",
 	collapsible = "offcanvas",
 	className,
+	style,
 	children,
 	resizeScopeRef,
 	...props
@@ -165,41 +165,58 @@ function Sidebar({
 	resizeScopeRef?: React.RefObject<HTMLDivElement | null>;
 }) {
 	const { t } = useTranslation();
-	const prefersReducedMotion = useReducedMotion();
-	const { isMobile, state, openMobile, setOpenMobile, isReady } = useSidebar();
+	const { isMobile, state, openMobile, setOpenMobile } = useSidebar();
 	const gapRef = React.useRef<HTMLDivElement>(null);
 	const containerRef = React.useRef<HTMLDivElement>(null);
-	useSidebarChromeGeometry(!isMobile && side === "left" && collapsible !== "none", gapRef, containerRef, collapsible === "rail");
-	// A rail's clip rides the gap's spring in the same frame, so a toggle that
-	// reverses mid-flight turns both together; a CSS clip transition would
-	// replay its reversal in a fraction of its duration and snap ahead.
-	const followRailClip = React.useCallback((latest: { width?: string | number }) => {
-		const container = containerRef.current;
-		if (!container) return;
-		let width = Number.parseFloat(String(latest.width));
-		if (!Number.isFinite(width)) width = gapRef.current?.getBoundingClientRect().width ?? Number.NaN;
-		if (!Number.isFinite(width)) return;
-		const covered = container.offsetWidth - width;
-		if (covered > 0.5) container.style.clipPath = `inset(0 ${covered}px 0 0)`;
-		else container.style.removeProperty("clip-path");
-	}, []);
-	const releaseRailClip = React.useCallback(() => {
-		containerRef.current?.style.removeProperty("clip-path");
-	}, []);
-	const animatesToggle = isReady && !prefersReducedMotion;
-	// Only a spring needs the clip to follow the gap. An instant toggle reports
-	// the gap's old width, which pinned an open sidebar to the rail's clip, so
-	// it leaves the settled clip to styles.css and drops any inline one.
-	const followsRailClip = collapsible === "rail" && animatesToggle;
+	const sidebarRootRef = React.useRef<HTMLDivElement>(null);
+	const setRootRef = React.useCallback((node: HTMLDivElement | null) => {
+		sidebarRootRef.current = node;
+		if (resizeScopeRef) resizeScopeRef.current = node;
+	}, [resizeScopeRef]);
+	const isRail = collapsible === "rail";
+	const chromeGeometryActive = !isMobile && side === "left" && collapsible !== "none";
+	useSidebarChromeGeometry(chromeGeometryActive, gapRef, containerRef, isRail);
+
+	const isOffcanvasCollapsed = state === "collapsed" && collapsible === "offcanvas";
+	const isIconCollapsed = state === "collapsed" && collapsible === "icon";
+	// A rail keeps the container's full width and layout and clips it to the
+	// rail (styles.css), so nothing inside reflows or moves while it narrows.
+	const isRailCollapsed = state === "collapsed" && collapsible === "rail";
+
+	const gapTargetWidth =
+		isOffcanvasCollapsed
+			? "0px"
+			: isRailCollapsed
+				? "var(--sidebar-width-rail)"
+			: isIconCollapsed
+				? variant === "floating" || variant === "inset"
+					? "calc(var(--sidebar-width-icon) + 1rem)"
+					: "var(--sidebar-width-icon)"
+				: "var(--ao-sidebar-w, var(--sidebar-width))";
+	const gapStyle = React.useMemo(() => ({ width: gapTargetWidth }), [gapTargetWidth]);
+	const containerStyle = React.useMemo(
+		() =>
+			isOffcanvasCollapsed
+				? { ...style, transform: side === "left" ? "translate3d(-100%, 0, 0)" : "translate3d(100%, 0, 0)" }
+				: style,
+		[isOffcanvasCollapsed, side, style],
+	);
+
+	// Dismiss any open row preview immediately when the sidebar toggles so a
+	// collapsed rail or offcanvas panel never leaves a floating preview behind.
+	const prevStateRef = React.useRef(state);
 	React.useLayoutEffect(() => {
-		if (!animatesToggle) releaseRailClip();
-	}, [animatesToggle, state, releaseRailClip]);
+		if (prevStateRef.current === state) return;
+		prevStateRef.current = state;
+		hideActiveSessionPreview();
+	}, [state]);
 
 	if (collapsible === "none") {
 		return (
 			<div
 				data-slot="sidebar"
 				className={cn("flex h-full w-(--sidebar-width) flex-col bg-sidebar text-sidebar-foreground", className)}
+				style={style}
 				{...props}
 			>
 				{children}
@@ -232,34 +249,6 @@ function Sidebar({
 		);
 	}
 
-	const isOffcanvasCollapsed = state === "collapsed" && collapsible === "offcanvas";
-	const isIconCollapsed = state === "collapsed" && collapsible === "icon";
-	// A rail keeps the container's full width and layout and clips it to the
-	// rail (styles.css), so nothing inside reflows or moves while it narrows.
-	const isRailCollapsed = state === "collapsed" && collapsible === "rail";
-	const containerX = isOffcanvasCollapsed ? (side === "left" ? "-100%" : "100%") : "0%";
-	// Only Interface v2 collapses to a rail, so the rail takes v2's drawer ease.
-	const activeTransition: ReturnType<typeof shellPanelTransition> | { duration: number } = animatesToggle
-		? shellPanelTransition(collapsible === "rail")
-		: { duration: 0 };
-
-	// Target width for the gap placeholder. Animating the actual width lets the
-	// flex sibling <main> follow in real time instead of snapping separately.
-	const gapTargetWidth =
-		isOffcanvasCollapsed
-			? 0
-			: isRailCollapsed
-				? "var(--sidebar-width-rail)"
-			: isIconCollapsed
-				? variant === "floating" || variant === "inset"
-					? "calc(var(--sidebar-width-icon) + 1rem)"
-					: "var(--sidebar-width-icon)"
-				: "var(--ao-sidebar-w, var(--sidebar-width))";
-
-	// Several React HTML event types conflict with Motion's overloaded versions.
-	// Cast once so callers can keep passing through plain div props.
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	const motionSafeProps = props as any;
 	const childList = React.Children.toArray(children);
 	const rail = childList.filter((child) => React.isValidElement(child) && child.type === SidebarRail);
 	const rest = childList.filter((child) => !rail.includes(child));
@@ -268,32 +257,23 @@ function Sidebar({
 		<div
 			className="group peer hidden text-sidebar-foreground md:block"
 			data-state={state}
-			data-collapsible={state === "collapsed" ? collapsible : ""}
+			data-collapsible={state === "collapsed" && !isRail ? collapsible : ""}
+			data-rail-collapsed={isRailCollapsed ? "true" : undefined}
 			data-variant={variant}
 			data-side={side}
 			data-slot="sidebar"
-			ref={resizeScopeRef}
+			ref={setRootRef}
 		>
-			{/* Layout gap follows the sidebar width so <main> expands and contracts
-			    smoothly with the shell instead of snapping on a separate CSS timer. */}
-			<motion.div
+			<div
 				data-slot="sidebar-gap"
 				ref={gapRef}
-				initial={false}
-				animate={{ width: gapTargetWidth }}
-				transition={activeTransition}
-				onUpdate={followsRailClip ? followRailClip : undefined}
-				onAnimationComplete={followsRailClip ? releaseRailClip : undefined}
+				style={gapStyle}
 				className="relative shrink-0 bg-transparent"
 			/>
-			{/* Offcanvas open/close rides a Motion x-transform so the whole shell
-			    uses the same curve as the section animations. */}
-			<motion.div
+			<div
 				data-slot="sidebar-container"
 				ref={containerRef}
-				initial={false}
-				animate={{ x: containerX }}
-				transition={activeTransition}
+				style={containerStyle}
 				className={cn(
 					// Prefer top/bottom over inset-y so callers can clear titlebar chrome
 					// with `top-(--sidebar-chrome-offset)` without fighting inset-y-0.
@@ -307,7 +287,7 @@ function Sidebar({
 						: "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
 					className,
 				)}
-				{...motionSafeProps}
+				{...props}
 			>
 				<div
 					data-sidebar="sidebar"
@@ -322,7 +302,7 @@ function Sidebar({
 						{rest}
 					</div>
 				</div>
-			</motion.div>
+			</div>
 		</div>
 	);
 }
@@ -470,7 +450,7 @@ function SidebarGroupLabel({
 			data-slot="sidebar-group-label"
 			data-sidebar="group-label"
 			className={cn(
-				"flex h-control-form shrink-0 items-center rounded-md px-2 text-xs font-medium text-sidebar-foreground/70 outline-hidden transition-[margin,opacity] duration-moderate ease-linear [&>svg]:size-icon-base [&>svg]:shrink-0",
+				"flex h-control-form shrink-0 items-center rounded-md px-2 text-xs font-medium text-muted-foreground outline-hidden transition-[margin,opacity] duration-moderate ease-linear [&>svg]:size-icon-md [&>svg]:shrink-0",
 				"group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0",
 				className,
 			)}
@@ -491,7 +471,7 @@ function SidebarGroupAction({
 			data-slot="sidebar-group-action"
 			data-sidebar="group-action"
 			className={cn(
-				"absolute top-4 right-3 flex aspect-square w-5 items-center justify-center rounded-md p-0 text-sidebar-foreground outline-hidden transition-transform hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [&>svg]:size-icon-base [&>svg]:shrink-0",
+				"absolute top-4 right-3 flex aspect-square w-5 items-center justify-center rounded-md p-0 text-sidebar-foreground outline-hidden transition-transform hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [&>svg]:size-icon-md [&>svg]:shrink-0",
 				// Increases the hit area of the button on mobile.
 				"after:absolute after:-inset-2 md:after:hidden",
 				"group-data-[collapsible=icon]:hidden",
@@ -536,7 +516,7 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
 }
 
 const sidebarMenuButtonVariants = cva(
-	"peer/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm outline-hidden transition-[width,height,padding] [[data-sidebar=menu-item]:has(>[data-sidebar=menu-action])>&]:pr-8 group-data-[collapsible=icon]:size-control-form! group-data-[collapsible=icon]:p-2! hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground data-[state=open]:hover:bg-sidebar-accent data-[state=open]:hover:text-sidebar-accent-foreground [&>span:last-child]:truncate [&>svg]:size-icon-base [&>svg]:shrink-0",
+	"peer/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm outline-hidden transition-[width,height,padding] [[data-sidebar=menu-item]:has(>[data-sidebar=menu-action])>&]:pr-8 group-data-[collapsible=icon]:size-control-form! group-data-[collapsible=icon]:p-2! hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground data-[state=open]:hover:bg-sidebar-accent data-[state=open]:hover:text-sidebar-accent-foreground [&>span:last-child]:truncate [&>svg]:size-icon-md [&>svg]:shrink-0",
 	{
 		variants: {
 			variant: {
@@ -625,7 +605,7 @@ function SidebarMenuAction({
 			data-slot="sidebar-menu-action"
 			data-sidebar="menu-action"
 			className={cn(
-				"absolute top-1.5 right-1 flex aspect-square w-5 items-center justify-center rounded-md p-0 text-sidebar-foreground outline-hidden transition-transform peer-hover/menu-button:text-sidebar-accent-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [&>svg]:size-icon-base [&>svg]:shrink-0",
+				"absolute top-1.5 right-1 flex aspect-square w-5 items-center justify-center rounded-md p-0 text-sidebar-foreground outline-hidden transition-transform peer-hover/menu-button:text-sidebar-accent-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [&>svg]:size-icon-md [&>svg]:shrink-0",
 				// Increases the hit area of the button on mobile.
 				"after:absolute after:-inset-2 md:after:hidden",
 				"peer-data-[size=sm]/menu-button:top-1",
@@ -679,7 +659,7 @@ function SidebarMenuSkeleton({
 			className={cn("flex h-control-form items-center gap-2 rounded-md px-2", className)}
 			{...props}
 		>
-			{showIcon && <Skeleton className="size-icon-base rounded-md" data-sidebar="menu-skeleton-icon" />}
+			{showIcon && <Skeleton className="size-icon-md rounded-md" data-sidebar="menu-skeleton-icon" />}
 			<Skeleton
 				className="h-4 max-w-(--skeleton-width) flex-1"
 				data-sidebar="menu-skeleton-text"
@@ -739,7 +719,7 @@ function SidebarMenuSubButton({
 			data-size={size}
 			data-active={isActive}
 			className={cn(
-				"flex h-control-md min-w-0 -translate-x-px items-center gap-2 overflow-hidden rounded-md px-2 text-sidebar-foreground outline-hidden hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&>span:last-child]:truncate [&>svg]:size-icon-base [&>svg]:shrink-0 [&>svg]:text-sidebar-accent-foreground",
+				"flex h-control-md min-w-0 -translate-x-px items-center gap-2 overflow-hidden rounded-md px-2 text-sidebar-foreground outline-hidden hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&>span:last-child]:truncate [&>svg]:size-icon-md [&>svg]:shrink-0 [&>svg]:text-sidebar-accent-foreground",
 				"data-[active=true]:bg-sidebar-accent data-[active=true]:text-sidebar-accent-foreground",
 				size === "sm" && "text-xs",
 				size === "md" && "text-sm",

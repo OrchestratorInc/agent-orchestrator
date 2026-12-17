@@ -7,6 +7,7 @@ import { artifactContentUrl } from "../lib/artifact-content-url";
 import { useArtifactZoomTarget } from "../lib/artifact-zoom";
 import { mediaCrossOrigin, type FileMediaKind } from "../lib/file-media";
 import { mediaPlaybackKey, rememberMediaSource } from "../lib/media-playback";
+import { cn } from "../lib/utils";
 import { ArtifactVideoPlayer } from "./artifact-comments/ArtifactCommentsMedia";
 import { LocalArtifactMediaComments, LocalMediaCommentsContext } from "./artifact-comments/LocalArtifactMediaComments";
 import { PdfPreview } from "./PdfPreview";
@@ -14,12 +15,14 @@ import { VideoPlayer } from "./VideoPlayer";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 import { ZoomableImage } from "./ZoomableImage";
 
-export function FileMediaPreview({ active = true, hostId, kind, path, sessionId, source, version, side = "after" }: {
+export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, sessionId, source, version, side = "after" }: {
 	/** False while the pane is mounted but hidden, such as an inactive file tab: a video pauses then. */
 	active?: boolean;
 	side?: "before" | "after";
  hostId?: string;
 	kind: FileMediaKind;
+	/** Main-process token URL when source.kind === "local". */
+	mediaUrl?: string;
 	path: string;
 	sessionId: string;
 	source: FilesSource;
@@ -35,10 +38,10 @@ export function FileMediaPreview({ active = true, hostId, kind, path, sessionId,
 	const base = hostId ? remoteBaseUrl : getApiBaseUrl();
 	// Use the streamed preview route: the image-diff blob route buffers whole
 	// revisions and caps them at 16 MiB, which is too small for recordings.
-	const rawUrl = source.kind === "snapshot" ? base === undefined ? undefined : snapshotBlobUrl(base,sessionId,path,source,side) : source.kind === "artifact" ? artifactContentUrl(sessionId, path, source.rawUrl, source.savedVersion) : base === undefined ? undefined
+	const rawUrl = source.kind === "local" ? mediaUrl : source.kind === "snapshot" ? base === undefined ? undefined : snapshotBlobUrl(base,sessionId,path,source,side) : source.kind === "artifact" ? artifactContentUrl(sessionId, path, source.rawUrl, source.savedVersion) : base === undefined ? undefined
 		: `${base}/api/v1/sessions/${encodeURIComponent(sessionId)}/preview/files/${path.split("/").map(encodeURIComponent).join("/")}?raw=true&v=${encodeURIComponent(version)}`;
 	// A cloud file's URL already carries its version.
-	const src = source.kind === "artifact" && rawUrl && !source.cloud ? `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}v=${encodeURIComponent(version)}` : rawUrl;
+	const src = (source.kind === "local" || (source.kind === "artifact" && !source.cloud)) && rawUrl ? `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}v=${encodeURIComponent(version)}` : rawUrl;
 	// Only the daemon needs the renderer Origin; the control plane sends no CORS headers, so a cross-origin request to it would fail on a localhost control plane.
 	const crossOrigin = src === undefined || (source.kind === "artifact" && source.cloud) ? undefined : mediaCrossOrigin(src);
 	// An artifact's current image or video: its comment workspace shows this same file, where it was.
@@ -73,13 +76,14 @@ export function FileMediaPreview({ active = true, hostId, kind, path, sessionId,
 	if (kind === "pdf") return <PdfPreview cloud={source.kind === "artifact" && source.cloud} key={src} onError={onError} path={path} src={src} />;
 	if (commentQueue && takesComments && (kind === "image" || kind === "video")) {
 		return (
-			<div className="grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden p-3">
+			// A video's player keeps its own inset, so the line above its controls runs edge to edge.
+			<div className={cn("grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden", kind !== "video" && "p-3")}>
 				<LocalArtifactMediaComments active={active} crossOrigin={crossOrigin} key={src} kind={kind} onError={onError} positionKey={positionKey} queue={commentQueue} src={src} title={path} />
 			</div>
 		);
 	}
 	return (
-		<div className="grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] place-items-center overflow-hidden p-3">
+		<div className={cn("grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] place-items-center overflow-hidden", !(kind === "video" && source.kind === "artifact") && "p-3")}>
 			{kind === "image" && imageZoom.controller ? (
 				<ZoomableImage controller={imageZoom.controller} crossOrigin={crossOrigin} alt={path} aria-label={path} key={src} onError={onError} src={src} />
 			) : kind === "image" ? (
@@ -90,7 +94,8 @@ export function FileMediaPreview({ active = true, hostId, kind, path, sessionId,
 					<ArtifactVideoPlayer active={active} crossOrigin={crossOrigin} key={src} onError={onError} positionKey={positionKey} src={src} title={path} />
 				</div>
 			) : kind === "video" ? (
-				<VideoPlayer active={active} crossOrigin={crossOrigin} label={path} onError={onError} src={src} />
+				// A workspace or snapshot file comes from this machine or the daemon: load it whole, so it plays and seeks without waiting.
+				<VideoPlayer active={active} crossOrigin={crossOrigin} label={path} onError={onError} preload="auto" src={src} />
 			) : (
 				<audio crossOrigin={crossOrigin} aria-label={path} className="w-full max-w-lg" controls key={src} onError={onError} preload="metadata" src={src} />
 			)}

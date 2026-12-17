@@ -4,11 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -21,7 +20,7 @@ func (s *Store) GetDisplayPRFactsForSession(ctx context.Context, id domain.Sessi
 		return domain.PRFacts{}, false, nil
 	}
 	if err != nil {
-		return domain.PRFacts{}, false, fmt.Errorf("display pr facts for %s: %w", id, err)
+		return domain.PRFacts{}, false, errors.Errorf("display pr facts for %s: %w", id, err)
 	}
 	return prFactsFromGen(r), true, nil
 }
@@ -32,7 +31,7 @@ func (s *Store) GetDisplayPRFactsForSession(ctx context.Context, id domain.Sessi
 func (s *Store) ListPRFactsForSession(ctx context.Context, id domain.SessionID) ([]domain.PRFacts, error) {
 	rows, err := s.qr.ListPRFactsBySession(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("list pr facts for %s: %w", id, err)
+		return nil, errors.Errorf("list pr facts for %s: %w", id, err)
 	}
 	out := make([]domain.PRFacts, 0, len(rows))
 	for _, r := range rows {
@@ -51,11 +50,11 @@ func (s *Store) ListPRFactsForSessions(ctx context.Context, ids []domain.Session
 	}
 	encoded, err := json.Marshal(ids)
 	if err != nil {
-		return nil, fmt.Errorf("marshal session ids: %w", err)
+		return nil, errors.Errorf("marshal session ids: %w", err)
 	}
 	rows, err := s.qr.ListPRFactsBySessions(ctx, string(encoded))
 	if err != nil {
-		return nil, fmt.Errorf("list pr facts for sessions: %w", err)
+		return nil, errors.Errorf("list pr facts for sessions: %w", err)
 	}
 	for _, r := range rows {
 		out[r.SessionID] = append(out[r.SessionID], prFactsFromListRow(gen.ListPRFactsBySessionRow(r)))
@@ -74,7 +73,7 @@ func (s *Store) ListPRFactsForSessions(ctx context.Context, ids []domain.Session
 func (s *Store) ListPRStateTimes(ctx context.Context, state domain.PRState) (map[domain.SessionID]time.Time, error) {
 	rows, err := s.qr.ListPRStateTimes(ctx, state)
 	if err != nil {
-		return nil, fmt.Errorf("list pr state times: %w", err)
+		return nil, errors.Errorf("list pr state times: %w", err)
 	}
 	out := make(map[domain.SessionID]time.Time, len(rows))
 	for _, r := range rows {

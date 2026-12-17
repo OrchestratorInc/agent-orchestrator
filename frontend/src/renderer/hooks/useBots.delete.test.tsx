@@ -35,7 +35,7 @@ describe("useDeleteBotInBackground", () => {
 		window.localStorage.clear();
 		resetBotSetupCache();
 		writeBotSetup("b1", record);
-		useBotPendingStore.setState({ creating: [], deleting: {} });
+		useBotPendingStore.setState({ deleting: {} });
 	});
 
 	it("marks the bot Deleting… at once and drops it from the list when the API is done", async () => {

@@ -1,9 +1,11 @@
 import { useDocumentVisible } from "../lib/document-visibility";
 import { uiUsage, useTelemetrySurface } from "../lib/ui-usage-telemetry";
-import { useEffect, useState } from "react";
-import { AlertTriangle, Check } from "@/components/app-icons";
+import { useEffect, useState, type ReactNode } from "react";
+import { AlertTriangle, Check, LoaderCircle } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
+import { cancelWaitingMove, useMoveStore, type MoveState } from "../lib/move-runner";
 import { type GlobalToast as Toast, useUiStore } from "../stores/ui-store";
+import { useMoveStepText } from "./MoveBanner";
 import { CloseButton } from "./ui/close-button";
 import { Button } from "./ui/button";
 
@@ -12,20 +14,27 @@ const ERROR_TOAST_DISMISS_MS = 8_000;
 
 export function GlobalToast() {
 	const toasts = useUiStore((state) => state.globalToasts);
+	// Moves no open session shows: their progress lives here instead.
+	const { moves, shown } = useMoveStore();
+	const background = Object.entries(moves).filter(([key, move]) => (move.phase === "waiting" || move.phase === "moving") && !(shown[key] > 0));
 
-	if (toasts.length === 0) return null;
+	if (toasts.length === 0 && background.length === 0) return null;
 
 	return (
 		<>
 			<GlobalToastStack placement="top-center" toasts={toasts.filter((toast) => toast.placement === "top-center")} />
 			<GlobalToastStack placement="bottom-center" toasts={toasts.filter((toast) => toast.placement === "bottom-center")} />
-			<GlobalToastStack placement="bottom-right" toasts={toasts.filter((toast) => !toast.placement || toast.placement === "bottom-right")} />
+			<GlobalToastStack
+				placement="bottom-right"
+				toasts={toasts.filter((toast) => !toast.placement || toast.placement === "bottom-right")}
+				leading={background.map(([key, move]) => <MoveToast key={key} moveKey={key} move={move} />)}
+			/>
 		</>
 	);
 }
 
-function GlobalToastStack({ placement, toasts }: { placement: NonNullable<Toast["placement"]>; toasts: Toast[] }) {
-	if (toasts.length === 0) return null;
+function GlobalToastStack({ placement, toasts, leading = [] }: { placement: NonNullable<Toast["placement"]>; toasts: Toast[]; leading?: ReactNode[] }) {
+	if (toasts.length === 0 && leading.length === 0) return null;
 	return (
 		<div
 			className={`pointer-events-none fixed z-[calc(var(--z-overlay)+1)] flex max-w-[calc(100vw-24px)] gap-2 ${
@@ -34,8 +43,35 @@ function GlobalToastStack({ placement, toasts }: { placement: NonNullable<Toast[
 			data-browser-native-overlay="true"
 			data-state="open"
 		>
+			{leading}
 			{toasts.slice().reverse().map((toast) => <GlobalToastItem key={toast.nonce} toast={toast} />)}
 		</div>
+	);
+}
+
+/** A move running while its session is not on screen: which session, where to, and the step it is on. */
+function MoveToast({ moveKey: key, move }: { moveKey: string; move: MoveState }) {
+	const { t } = useTranslation();
+	const step = useMoveStepText(move);
+	const moving = t("moveSession.moving", { host: move.targetLabel });
+	return (
+		<section
+			role="status"
+			aria-live="polite"
+			className="toast-enter pointer-events-auto flex items-start gap-3 rounded-welcome-panel border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)] px-3.5 py-3 text-xs shadow-[var(--shadow-import-modal)]"
+			data-move-toast=""
+		>
+			<LoaderCircle aria-hidden="true" className="mt-0.5 size-icon-sm shrink-0 animate-spin text-[var(--color-status-working)]" />
+			<div className="min-w-0 flex-1">
+				<p className="truncate font-medium text-(--color-text-import-title)">{move.title ?? moving}</p>
+				<p className="mt-0.5 truncate text-[var(--color-text-import-muted)]">{move.title ? `${moving} · ${step}` : step}</p>
+			</div>
+			{move.phase === "waiting" ? (
+				<Button type="button" variant="ghost" size="xs" className="-my-1 font-medium" onClick={() => cancelWaitingMove(key)}>
+					{t("moveSession.cancelMove")}
+				</Button>
+			) : null}
+		</section>
 	);
 }
 
@@ -81,7 +117,7 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 				onFocus={() => setPaused(true)}
 				onBlur={() => setPaused(false)}
 			>
-				{isError ? <AlertTriangle aria-hidden="true" className="mt-0.5 size-icon-base shrink-0 text-error" /> : null}
+				{isError ? <AlertTriangle aria-hidden="true" className="mt-0.5 size-icon-md shrink-0 text-error" /> : null}
 				<div className="min-w-0 flex-1 py-0.5">
 					<p className="truncate font-medium text-(--color-text-import-title) group-focus-within:whitespace-normal group-hover:whitespace-normal">{toast.title}</p>
 					{toast.body ? (
@@ -115,7 +151,7 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 			onFocus={() => setPaused(true)}
 			onBlur={() => setPaused(false)}
 		>
-			{isSuccess && <Check aria-hidden="true" className="size-4 shrink-0 text-green-500" />}
+			{isSuccess && <Check aria-hidden="true" className="size-icon-md shrink-0 text-success" />}
 			<div className="min-w-0 flex-1">
 				<p className={`wrap-break-word font-medium ${isError ? "text-destructive" : "text-(--color-text-import-title)"}`}>{toast.title}</p>
 				{toast.body ? <p className="mt-0.5 wrap-break-word text-pretty text-[var(--color-text-import-muted)]">{toast.body}</p> : null}

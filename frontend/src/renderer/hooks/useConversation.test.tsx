@@ -2343,12 +2343,12 @@ it("loads a small initial page and keeps older history through refreshes and rev
 	});
 	const first = renderHook(() => useConversation("ao-1"), { wrapper: local });
 	await waitFor(() => expect(first.result.current.snapshot?.items).toHaveLength(2));
-	expect(getMock.mock.calls[0][1].params.query).toEqual({ limit: 30, beforeSequence: undefined });
+	expect(getMock.mock.calls[0][1].params.query).toEqual({ limit: 30, beforeSequence: undefined, outputLimit: 512 });
 	expect(first.result.current.hasOlder).toBe(true);
 
 	act(() => first.result.current.loadOlder());
 	await waitFor(() => expect(first.result.current.snapshot?.items.map((item) => item.id)).toEqual(["m1", "m2", "m31", "m32"]));
-	expect(getMock.mock.calls[1][1].params.query).toEqual({ limit: 200, beforeSequence: 31 });
+	expect(getMock.mock.calls[1][1].params.query).toEqual({ limit: 200, beforeSequence: 31, outputLimit: 512 });
 	expect(first.result.current.hasOlder).toBe(false);
 
 	latest = [message(31), message(32, "Updated answer", 2)];

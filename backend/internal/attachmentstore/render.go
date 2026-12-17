@@ -2,10 +2,10 @@ package attachmentstore
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io/fs"
 	"os"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -20,7 +20,7 @@ func renderName(renderID string) string { return "render-" + renderID + ".html" 
 
 func validateRenderID(renderID string) error {
 	if len(renderID) > 200 || !validNamePart(renderID, false) {
-		return fmt.Errorf("invalid render id %q", renderID)
+		return errors.Errorf("invalid render id %q", renderID)
 	}
 	return nil
 }

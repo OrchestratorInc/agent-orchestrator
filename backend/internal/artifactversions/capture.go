@@ -7,8 +7,6 @@ package artifactversions
 import (
 	"cmp"
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"mime"
 	"os"
@@ -17,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -320,7 +320,7 @@ func (c *Capturer) capture(ctx context.Context, id domain.SessionID, dir string,
 	}, MaxVersionsPerFile)
 	if err != nil {
 		c.removeUnreferenced(ctx, id, blobs, staged.sum)
-		return "", false, fmt.Errorf("record version: %w", err)
+		return "", false, errors.Errorf("record version: %w", err)
 	}
 	for _, sum := range pruned {
 		c.removeUnreferenced(ctx, id, blobs, sum)
@@ -397,7 +397,7 @@ func (c *Capturer) SnapshotSession(ctx context.Context, sess domain.SessionRecor
 	var errs []error
 	for _, f := range files {
 		if _, err := c.Snapshot(ctx, sess, f.Path); err != nil && !errors.Is(err, ErrTooLarge) && !errors.Is(err, ErrUnsettled) {
-			errs = append(errs, fmt.Errorf("%s: %w", f.Path, err))
+			errs = append(errs, errors.Errorf("%s: %w", f.Path, err))
 		}
 	}
 	return errors.Join(errs...)

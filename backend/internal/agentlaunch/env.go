@@ -2,8 +2,6 @@ package agentlaunch
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const aoBinaryName = "ao"
@@ -99,14 +99,14 @@ func (e redactedCausedError) FailureCause() string { return e.failureCause }
 func PinnedPATH(executable func() (string, error), getenv func(string) string, configured map[string]string, dataDir string) (string, error) {
 	exe, err := executable()
 	if err != nil {
-		return "", fmt.Errorf("resolve daemon executable: %w", err)
+		return "", errors.Errorf("resolve daemon executable: %w", err)
 	}
 	dir, err := pinDirectory(exe, dataDir)
 	if err != nil {
 		return "", err
 	}
 	if dir == "" {
-		return "", fmt.Errorf("daemon executable %s is not named %q", exe, aoBinaryName)
+		return "", errors.Errorf("daemon executable %s is not named %q", exe, aoBinaryName)
 	}
 	base := configuredPATH(configured, runtime.GOOS == "windows")
 	if base == "" {
