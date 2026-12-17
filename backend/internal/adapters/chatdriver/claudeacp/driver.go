@@ -583,7 +583,9 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	// running/idle report is the only sign that the agent is working.
 	rawMessages := []map[string]string{{"type": "system", "subtype": "session_state_changed"}, {"type": "system", "subtype": "init"}}
 	// Also per session, so a choice made after the adapter started still applies.
-	options := map[string]any{}
+	// Remote Control stays off in AO chats: the flag settings layer outranks the
+	// user's settings and /config, so claude-agent-acp never starts it on a wake.
+	options := map[string]any{"settings": map[string]any{"remoteControlAtStartup": false}}
 	if cfg.PromptSuggestions && !cfg.DisableTools {
 		// Claude Code writes the suggestion after each turn but the first, on the turn's prompt cache;
 		// the adapter drops it unless it is forwarded raw.
