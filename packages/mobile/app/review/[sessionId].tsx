@@ -4,8 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { isAppActive } from "../../lib/appStatePoll";
 import { buildReviewBlocks } from "../../../shared/review/review-comments";
-import { sessionTitle, type DashboardSession, type PRStateAction, type SessionPRSummary, type SessionReviews } from "../../lib/api";
-import { canRestore } from "../../lib/sessionStatus";
+import { type DashboardSession, type PRStateAction, type SessionPRSummary, type SessionReviews } from "../../lib/api";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { RECONNECTING_ACTION_COPY, userFacingError } from "../../lib/connectionError";
 import { AppSymbol } from "../../lib/AppSymbol";
@@ -33,6 +32,7 @@ import { useMergeMethod } from "../../lib/prMergeMethod";
 import { prNextStep } from "../../lib/prNextStep";
 import { PRNextStepDock } from "../../lib/PRNextStepDock";
 import { PROverview } from "../../lib/PROverview";
+import { PRWorkerRow } from "../../lib/PRWorkerRow";
 import { prDetailsMessage, prDetailsState, prFileRoute, prFilesRoute, prMergeLine, prSectionLabel, type PRSection } from "../../lib/prPageView";
 import { useNoChecksClock } from "../../lib/useNoChecksClock";
 import { usePRDetails } from "../../lib/usePRDetails";
@@ -40,7 +40,7 @@ import { latestAutoReviewFailure, previousRouteIsWorker, pullRequestSummaryForUR
 import { useCloud } from "../../lib/cloud/CloudProvider";
 import { isCloudHost } from "../../lib/cloud/mapping";
 import { HostScope, useApp } from "../../lib/store";
-import { statusVisual, type Theme } from "../../lib/theme";
+import { type Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
 import { AgentLogo } from "../../lib/AgentLogo";
 import { rowDividerWidth } from "../../lib/divider";
@@ -496,7 +496,7 @@ function ReviewDetailContent() {
 			{section === "overview" ? <>
 				{worker ? <>
 					<ListSectionHeader label="Worker" />
-					<WorkerRow worker={worker} restorable={!guest} restoring={mutation === "restoreWorker"} disabled={Boolean(mutation)} onOpen={openWorker} onRestore={() => void restoreWorker()} />
+					<PRWorkerRow worker={worker} hostId={routeHostId ?? currentHostId ?? undefined} restorable={!guest} restoring={mutation === "restoreWorker"} disabled={Boolean(mutation)} onOpen={openWorker} onRestore={() => void restoreWorker()} />
 					{workerError ? <Text accessibilityRole="alert" style={[styles.note, styles.noteError]}>{workerError}</Text> : null}
 				</> : null}
 				{pr && details ? <PROverview pr={pr} details={details} mergeLine={merge ? prMergeLine(pr, merge) : undefined} onOpenFiles={openFiles} onRetryDetails={retryDetails} />
@@ -591,48 +591,6 @@ function ReviewDetailContent() {
 	);
 }
 
-/**
- * The worker that owns this pull request, so the PR page leads back to its chat
- * the way the chat leads to the PR page. Tapped to open, as on the board; only
- * Restore, which opening the chat doesn't do, gets a button.
- */
-function WorkerRow({ worker, restorable, restoring, disabled, onOpen, onRestore }: { worker: DashboardSession; restorable: boolean; restoring: boolean; disabled: boolean; onOpen: () => void; onRestore: () => void }) {
-	const t = useTheme();
-	const styles = useThemedStyles(makeStyles);
-	const rowFeedback = usePressFeedback("row");
-	// The row keeps clear of Restore, laid over its end.
-	const [trailingWidth, setTrailingWidth] = useState<number>();
-	const title = sessionTitle(worker);
-	// A worker whose spawn failed before it had a workspace cannot be restored: it only opens.
-	const terminated = restorable && canRestore(worker);
-	const visual = statusVisual(t, worker.status);
-	// The daemon's phrase ("Fixing CI failures") when it says more than the status.
-	const phrase = worker.displayStatus?.trim();
-	const detail = phrase && phrase.toLowerCase() !== visual.label.toLowerCase() ? ` · ${phrase}` : "";
-	return <View>
-		<Pressable accessibilityRole="button" accessibilityLabel={`Open worker ${title}. ${visual.label}.`} disabled={disabled} onPress={onOpen} android_ripple={rowFeedback.android_ripple} style={({ pressed }) => [styles.row, terminated && { paddingRight: trailingWidth === undefined ? WORKER_RESERVE : trailingWidth + OVERLAY_INSET + space.md }, pressed && rowFeedback.pressed]}>
-			<View style={styles.main}>
-				<View style={styles.eyebrow}>
-					{worker.harness ? <AgentLogo harness={worker.harness} size={iconSize.sm} /> : <AppSymbol name="account" size={iconSize.sm} />}
-					<Text style={styles.eyebrowText} numberOfLines={1}>{worker.harness ? reviewerName(worker.harness) : "Worker"}</Text>
-				</View>
-				<Text style={styles.title} numberOfLines={1}>{title}</Text>
-				<View style={styles.statusLine}>
-					<Dot color={visual.color} size={6} breathing={visual.breathing} />
-					<Text style={[styles.statusStrong, { color: visual.color }]}>{visual.label}</Text>
-					<Text style={styles.statusDetail} numberOfLines={1}>{detail}</Text>
-				</View>
-			</View>
-		</Pressable>
-		{/* Laid over the row, like the reviewer's, so the button is its own target. */}
-		{terminated ? <View style={styles.overlaySlot} pointerEvents="box-none">
-			<View onLayout={(event) => setTrailingWidth(event.nativeEvent.layout.width)}>
-				<ReviewActionButton label="Restore" accessibilityLabel="Restore worker" icon={symbols.refresh} tone="outlined" busy={restoring} disabled={disabled} onPress={onRestore} />
-			</View>
-		</View> : null}
-	</View>;
-}
-
 /** How often a guest's "Merge requested" is read again while the page is open, as the desktop does. */
 const MERGE_REQUESTS_REFRESH_MS = 60_000;
 
@@ -702,8 +660,6 @@ const NO_RUNS: SessionReviews["runs"] = [];
 /** The status dot's size; the facts line under the label is indented past it. */
 const STATUS_DOT = 6;
 const OVERLAY_RESERVE = 150;
-// The worker row has Restore only, no menu.
-const WORKER_RESERVE = 110;
 
 function reviewerName(harness: string): string {
 	if (!harness) return "Not selected";
@@ -720,7 +676,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	content: { paddingBottom: space.huge },
 	hidden: { display: "none" },
 	center: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: t.bgBase },
-	// A worker row's metrics: eyebrow, title, status line, divider underneath.
+	// Eyebrow, title, status line, divider underneath.
 	row: { minHeight: 76, flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.sm, borderBottomWidth: rowDividerWidth, borderBottomColor: t.borderSubtle, backgroundColor: t.bgBase },
 	requestFooter: { alignItems: "center", gap: space.sm },
 	segments: { paddingHorizontal: space.lg, paddingBottom: space.sm },
@@ -735,7 +691,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	statusStrong: { fontFamily: "DMSans_600SemiBold", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
 	statusWrap: { flexShrink: 1 },
 	statusFacts: { paddingLeft: STATUS_DOT + space.xs },
-	statusDetail: { fontFamily: "DMSans_400Regular", flexShrink: 1, marginLeft: -space.xs, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	detail: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	mono: { fontFamily: t.fontMono },
 	note: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: space.lg, paddingVertical: space.sm },

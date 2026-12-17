@@ -23,6 +23,7 @@ const fixtures = vi.hoisted(() => ({
 	openPage: vi.fn(),
 	requestSessionRereview: vi.fn(async () => {}),
 	runs: [] as object[],
+	hostStates: [] as object[],
 	// The machine's verified connection; false while it is being re-raced (after an app switch).
 	connected: true,
 }));
@@ -45,6 +46,8 @@ vi.mock("./AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: vi.fn(async () => null), setItem: vi.fn(async () => {}), removeItem: vi.fn(async () => {}) } }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
 vi.mock("./AccountAvatar", () => ({ AccountAvatar: "AccountAvatar" }));
+// The board's own row body, which has its tests; here only what it is given.
+vi.mock("./worker-list-row", () => ({ WorkerRowBody: "WorkerRowBody", workerRowLabel: (_theme: object, session: { displayName: string }) => `${session.displayName}.` }));
 vi.mock("./PRDescription", () => ({ PRDescription: "PRDescription", useDescription: (body?: string) => body }));
 vi.mock("./chat/AutomationMessage", () => ({ GitHubComment: "GitHubComment", WorkerSessionsProvider: ({ children }: { children: unknown }) => children }));
 vi.mock("./review-comment-filter", () => ({ ReviewCommentFilter: "ReviewCommentFilter" }));
@@ -83,7 +86,8 @@ vi.mock("./api", () => ({
 }));
 vi.mock("./store", () => ({
 	HostScope: ({ children }: { children: unknown }) => children,
-	useApp: () => ({ config: fixtures.hostId === "dev" && fixtures.connected ? fixtures.config : null, sessions: fixtures.sessions, currentHostId: fixtures.hostId, restore: fixtures.restore, refresh: fixtures.refresh }),
+	useApp: () => ({ config: fixtures.hostId === "dev" && fixtures.connected ? fixtures.config : null, sessions: fixtures.sessions, currentHostId: fixtures.hostId, restore: fixtures.restore, refresh: fixtures.refresh,
+		hostStates: fixtures.hostStates, allProjects: [{ id: "repo", hostId: "other", name: "Wrong" }, { id: "repo", hostId: "dev", name: "Northwind" }], cloud: null }),
 }));
 vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemeState: () => ({ scheme: "light" }), useThemedStyles: (factory: (theme: object) => object) => factory(fixtures.theme) }));
 vi.mock("./ui", () => ({ Button: "Button", Dot: "Dot", EmptyState: "EmptyState", ListSectionHeader: "ListSectionHeader" }));
@@ -134,6 +138,7 @@ beforeEach(() => {
 	fixtures.openPage.mockReset();
 	fixtures.requestSessionRereview.mockReset().mockResolvedValue(undefined);
 	fixtures.runs = [];
+	fixtures.hostStates = [{ hostId: "dev", name: "Studio Mac" }];
 	fixtures.connected = true;
 	cloudState.client = {};
 	cloudState.org = null;
@@ -159,7 +164,7 @@ async function render(section?: "comments") {
 	if (section) await act(async () => { renderer!.root.find((node) => (node.type as unknown) === "SegmentedChoice").props.onChange(section); });
 }
 const pill = (label: string) => renderer!.root.findAll((node) => (node.type as unknown) === "ReviewActionButton" && node.props.accessibilityLabel === label);
-const workerRow = () => renderer!.root.findAll((node) => (node.type as unknown) === "Pressable" && String(node.props.accessibilityLabel).startsWith("Open worker "));
+const workerRow = () => renderer!.root.findAll((node) => (node.type as unknown) === "Pressable" && node.props.testID === "pr-worker-row");
 const alerts = () => renderer!.root.findAll((node) => (node.type as unknown) === "Text" && node.props.accessibilityRole === "alert").map((node) => node.props.children);
 const outlined = (node: { props: { tone?: string } }) => node.props.tone === "outlined";
 
@@ -185,6 +190,18 @@ it("uses the board's copy of a live worker without reading it again", async () =
 	expect(pill("Open worker")).toHaveLength(0);
 	await act(async () => { workerRow()[0].props.onPress(); });
 	expect(fixtures.openPage).toHaveBeenCalledOnce();
+});
+
+it("draws the worker as the board does, naming its machine only where there are several", async () => {
+	fixtures.sessions = [worker({ status: "working" })];
+	await render();
+	const body = () => renderer!.root.find((node) => (node.type as unknown) === "WorkerRowBody").props;
+	expect(body()).toMatchObject({ session: fixtures.sessions[0], projectName: "Northwind" });
+	expect(body().machine).toBeUndefined();
+
+	fixtures.hostStates = [{ hostId: "dev", name: "Studio Mac" }, { hostId: "other", name: "Mini" }];
+	await act(async () => { renderer!.update(<ReviewDetailScreen />); });
+	expect(body().machine.name).toBe("Studio Mac");
 });
 
 it("leaves the Worker section out when the worker cannot be read", async () => {
