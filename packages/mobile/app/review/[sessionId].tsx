@@ -494,14 +494,13 @@ function ReviewDetailContent() {
 			{error ? <Text accessibilityRole="alert" style={[styles.note, styles.noteError]}>{error}</Text> : null}
 
 			{section === "overview" ? <>
+				{worker ? <>
+					<ListSectionHeader label="Worker" />
+					<WorkerRow worker={worker} restorable={!guest} restoring={mutation === "restoreWorker"} disabled={Boolean(mutation)} onOpen={openWorker} onRestore={() => void restoreWorker()} />
+					{workerError ? <Text accessibilityRole="alert" style={[styles.note, styles.noteError]}>{workerError}</Text> : null}
+				</> : null}
 				{pr && details ? <PROverview pr={pr} details={details} mergeLine={merge ? prMergeLine(pr, merge) : undefined} onOpenFiles={openFiles} onRetryDetails={retryDetails} />
 					: <Text style={styles.note}>{prDetailsMessage.unavailable}</Text>}
-			{worker ? <>
-				<ListSectionHeader label="Worker" />
-				<WorkerRow worker={worker} restorable={!guest} restoring={mutation === "restoreWorker"} disabled={Boolean(mutation)} onOpen={openWorker} onRestore={() => void restoreWorker()} />
-				{workerError ? <Text accessibilityRole="alert" style={[styles.note, styles.noteError]}>{workerError}</Text> : null}
-			</> : null}
-
 			</> : <>
 				<ListSectionHeader label="Reviewer" />
 				{/* The row opens the reviewer; Review now and the menu are laid over its

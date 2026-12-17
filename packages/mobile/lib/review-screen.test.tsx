@@ -45,6 +45,7 @@ vi.mock("./AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: vi.fn(async () => null), setItem: vi.fn(async () => {}), removeItem: vi.fn(async () => {}) } }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
 vi.mock("./AccountAvatar", () => ({ AccountAvatar: "AccountAvatar" }));
+vi.mock("./PRDescription", () => ({ PRDescription: "PRDescription", useDescription: (body?: string) => body }));
 vi.mock("./chat/AutomationMessage", () => ({ GitHubComment: "GitHubComment", WorkerSessionsProvider: ({ children }: { children: unknown }) => children }));
 vi.mock("./review-comment-filter", () => ({ ReviewCommentFilter: "ReviewCommentFilter" }));
 vi.mock("./ReviewReplyDock", () => ({ ReviewReplyDock: "ReviewReplyDock" }));
@@ -648,12 +649,20 @@ describe("the PR page", () => {
 		expect(texts()).toContain("Merged");
 	});
 
+	it("puts the worker that raised the PR above its Status", async () => {
+		fixtures.sessions = [worker({ status: "working" })];
+		fixtures.getSessionPR.mockResolvedValue([daemonPR()]);
+		await render();
+		const sections = byType("ListSectionHeader").map((node) => node.props.label);
+		expect(sections.slice(sections.indexOf("Worker"), sections.indexOf("Worker") + 2)).toEqual(["Worker", "Status"]);
+	});
+
 	it("opens on the Overview, with the comments a segment away", async () => {
 		fixtures.getSessionPR.mockResolvedValue([daemonPR({ description: "Fixes **the** page." })]);
 		await render();
 		expect(segments().props.value).toBe("overview");
 		expect(segments().props.options.map((option: { key: string }) => option.key)).toEqual(["overview", "comments"]);
-		expect(byType("GitHubComment")[0]?.props.body).toBe("Fixes **the** page.");
+		expect(byType("PRDescription")[0]?.props.segments).toBe("Fixes **the** page.");
 		await show("comments");
 		expect(byType("GitHubComment").filter((node) => node.props.body === "Fixes **the** page.")).toHaveLength(0);
 		expect(pill("Review now").length + renderer!.root.findAll((node) => (node.type as unknown) === "ReviewActionButton" && node.props.label === "Review now").length).toBeGreaterThan(0);

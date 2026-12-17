@@ -672,7 +672,7 @@ export function reportBlocks(text: string): ReportBlock[] {
 	return blocks;
 }
 
-const CODE_SPAN = /`[^`\n]*`/g;
+export const CODE_SPAN = /`[^`\n]*`/g;
 // Innermost first: `[![a](x)](y)` loses its image before its link is read.
 const IMAGE = /!\[([^\[\]\n]*)\]\(([^()\s]*)\)/g;
 // Links, autolinks, and the bare web URLs ChatMarkdown would otherwise link.
@@ -709,8 +709,11 @@ function safeInline(text: string): string {
  * where the text points. Code is left as written.
  */
 export function safeMarkdown(text: string): string {
+	return splitFences(text).map((part, index) => index % 2 === 1 ? part : safeInline(part)).join("");
+}
+
+/** Markdown around its code fences: the odd parts are fences, drawn as written. */
+export function splitFences(text: string): string[] {
 	// A fence runs to its closing fence, or to the end of the text when it has none.
-	return text.split(/(^ {0,3}(?:`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n {0,3}(?:`{3,}|~{3,})[ \t]*(?=\n|(?![\s\S]))|(?![\s\S])))/m)
-		.map((part, index) => index % 2 === 1 ? part : safeInline(part))
-		.join("");
+	return text.split(/(^ {0,3}(?:`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n {0,3}(?:`{3,}|~{3,})[ \t]*(?=\n|(?![\s\S]))|(?![\s\S])))/m);
 }

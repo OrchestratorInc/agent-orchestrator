@@ -19,7 +19,11 @@ vi.mock("react-native", () => ({
 	StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
 	Text: "Text",
 	View: "View",
+	useWindowDimensions: () => ({ width: 400, height: 800 }),
 }));
+vi.mock("expo-image", () => ({ Image: "ExpoImage" }));
+vi.mock("./ImageViewer", () => ({ ImageGallery: "ImageGallery" }));
+vi.mock("./useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("@bsky.app/react-native-uitextview", () => ({ UITextView: "UITextView" }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
 vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
@@ -37,6 +41,7 @@ vi.mock("./ui", () => ({ Dot: "Dot", ListSectionHeader: "ListSectionHeader" }));
 vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedStyles: (factory: (theme: object) => unknown) => factory(fixtures.theme) }));
 
 import type { SessionPRSummary } from "./api";
+import { openGitHub } from "./openGitHub";
 import { PROverview } from "./PROverview";
 
 const pr = (description: string, descriptionTruncated = false) => ({
@@ -67,12 +72,20 @@ function draw(description: string, truncated = false) {
 	act(() => { renderer = create(<PROverview pr={pr(description, truncated)} details="loaded" />); });
 	return {
 		text: textOf(renderer!.root),
-		images: renderer!.root.findAll((node) => (node.type as unknown) === "Image"),
+		images: renderer!.root.findAll((node) => ["Image", "ExpoImage"].includes(node.type as unknown as string)),
 		headings: renderer!.root.findAll((node) => (node.type as unknown) === "ListSectionHeader").map((node) => node.props.label),
 	};
 }
 
-it("draws a description's HTML as its words, and loads no image from where it points", () => {
+const RAW = "https://raw.githubusercontent.com/acme/shots/abc";
+const all = (type: string) => renderer!.root.findAll((node) => (node.type as unknown) === type);
+const loading = () => all("ExpoImage").map((node) => node.props.source.uri);
+const gallery = () => all("ImageGallery")[0].props as { images: Array<{ uri: string; title: string }>; index?: number; onClose(): void };
+const button = (label: string) => renderer!.root.find((node) => node.props.accessibilityLabel === label && typeof node.props.onPress === "function");
+const press = (label: string) => act(() => button(label).props.onPress());
+const load = (uri: string) => act(() => all("ExpoImage").find((node) => node.props.source.uri === uri)!.props.onLoad({ source: { width: 600, height: 1200 } }));
+
+it("draws a description's HTML as its words, and loads no image from another host until asked", () => {
 	const { text, images } = draw([
 		"Fixes the page.",
 		"",
@@ -83,8 +96,41 @@ it("draws a description's HTML as its words, and loads no image from where it po
 	].join("\n"));
 	expect(text).toContain("Fixes the page.");
 	expect(text).toContain("Before shot");
-	expect(text).not.toMatch(/<!--|coderabbit|<img|<table|evil\.example/);
+	// The card names the host, never the address.
+	expect(text).toContain("evil.example");
+	expect(text).not.toMatch(/<!--|coderabbit|<img|<table|before\.png/);
 	expect(images).toEqual([]);
+
+	press("Show Before shot from evil.example");
+	expect(loading()).toEqual(["https://evil.example/before.png"]);
+});
+
+it("shows GitHub's screenshots in place under their columns, and swipes only through drawn ones", () => {
+	draw(`| Before | After |\n| --- | --- |\n| <img src="${RAW}/b.png" alt="Old" width="260"> | ![](${RAW}/a.png) |\n\n![Diagram](https://img.example/d.png)`);
+	expect(loading()).toEqual([`${RAW}/b.png`, `${RAW}/a.png`]);
+	expect(textOf(renderer!.root)).toMatch(/Before.*After.*Diagram.*img\.example/);
+	load(`${RAW}/b.png`);
+	load(`${RAW}/a.png`);
+	press("Open After");
+	expect(gallery().index).toBe(1);
+	expect(gallery().images).toMatchObject([{ uri: `${RAW}/b.png`, title: "Before" }, { uri: `${RAW}/a.png`, title: "After" }]);
+	act(() => gallery().onClose());
+	expect(gallery().index).toBeUndefined();
+});
+
+it("turns a screenshot that can't load into a link to the PR", () => {
+	draw("![Settings page](https://github.com/user-attachments/assets/0a1b)");
+	act(() => all("ExpoImage")[0].props.onError());
+	expect(loading()).toEqual([]);
+	press("Settings page couldn't load. Open on GitHub");
+	expect(openGitHub).toHaveBeenCalledWith("https://github.com/acme/repo/pull/12");
+});
+
+it("loads a folded section's screenshots only once it is opened", () => {
+	draw(`Intro\n\n<details><summary>Screens</summary>\n\n![](${RAW}/a.png)\n\n</details>`);
+	expect(loading()).toEqual([]);
+	press("Screens");
+	expect(loading()).toEqual([`${RAW}/a.png`]);
 });
 
 it("folds a description's <details> section under its summary", () => {

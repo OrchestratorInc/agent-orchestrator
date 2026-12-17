@@ -1,13 +1,12 @@
-import { memo, useMemo } from "react";
+import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { checkKeys, prReviewers, type PRReviewer } from "../../shared/pr/pr-readiness";
 import type { PRCheck, SessionPRSummary } from "./api";
 import { AppSymbol } from "./AppSymbol";
-import { GitHubComment, WorkerSessionsProvider } from "./chat/AutomationMessage";
-import { githubSegments } from "./chat/githubHtml";
 import { rowDividerWidth } from "./divider";
 import { openGitHub } from "./openGitHub";
 import type { MergeTone } from "./prMerge";
+import { PRDescription, useDescription } from "./PRDescription";
 import { prChecksView, prDetailsMessage, type PRDetailsState } from "./prPageView";
 import { usePressFeedback } from "./pressFeedback";
 import { ReviewActionButton } from "./review-action-button";
@@ -37,7 +36,7 @@ export const PROverview = memo(function PROverview({ pr, details, mergeLine, onO
 	const loaded = details === "loaded";
 	const reviewers = prReviewers({ ...pr, author: pr.author ?? "" });
 	// Hidden markers alone (an untouched template) leave nothing to draw.
-	const description = useMemo(() => pr.description && githubSegments(pr.description).length ? pr.description : "", [pr.description]);
+	const description = useDescription(pr.description);
 	return (
 		<View>
 			<ListSectionHeader label="Status" />
@@ -71,9 +70,7 @@ export const PROverview = memo(function PROverview({ pr, details, mergeLine, onO
 			{description || pr.descriptionTruncated ? <>
 				<ListSectionHeader label="Description" />
 				<View style={styles.description}>
-					{/* The author's text, so drawn as the comments are: its HTML as words, no
-					    image loaded from where it points. Its links read the board's sessions. */}
-					{description ? <WorkerSessionsProvider><GitHubComment body={description} /></WorkerSessionsProvider> : null}
+					{description ? <PRDescription segments={description} prUrl={pr.htmlUrl || pr.url} /> : null}
 					{pr.descriptionTruncated ? <LinkRow label="Open on GitHub" icon="openExternal" onPress={() => void openGitHub(pr.htmlUrl || pr.url)} /> : null}
 				</View>
 			</> : null}
