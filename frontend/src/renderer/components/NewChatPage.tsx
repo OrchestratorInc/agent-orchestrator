@@ -701,7 +701,8 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 					<>
 						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
 						{developerMode ? <NewChatHostPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={switchHost} /> : null}
-						{task.environment ? <NewChatEnvironment {...task.environment} disabled={frozen || report} /> : null}
+						{/* A saved send that carried an environment stays open to it: its retry after a reload needs the values again. */}
+						{task.environment ? <NewChatEnvironment {...task.environment} disabled={pending || report || (frozen && !pendingLaunch?.replay.withEnvironment)} /> : null}
 						{hostId ? null : <MobileConnected />}
 					</>
 				}

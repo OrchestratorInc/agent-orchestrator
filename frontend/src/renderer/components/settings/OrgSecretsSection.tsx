@@ -1,5 +1,5 @@
 import { Plus, Trash2 } from "@/components/app-icons";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
@@ -45,25 +45,34 @@ export function OrgSecretsSection({ titleHidden }: { titleHidden?: boolean }) {
 	const removing = removingState?.identity === identity ? removingState.name : null;
 	const [name, setName] = useState("");
 	const [value, setValue] = useState("");
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState("");
+	// A save or removal belongs to the org it started in: its busy state, error
+	// and cleanup never touch a dialog opened since in another org.
+	const [busyFor, setBusyFor] = useState<string | null>(null);
+	const [errorState, setErrorState] = useState<{ identity: string; message: string } | null>(null);
+	const busy = busyFor === identity;
+	const error = errorState?.identity === identity ? errorState.message : "";
+	const currentIdentity = useRef(identity);
+	useEffect(() => { currentIdentity.current = identity; }, [identity]);
 	const editable = secrets.data?.editable === true;
 	const refresh = () => queryClient.invalidateQueries({ queryKey: orgSecretsQueryKey });
-	const open = (secret: string) => { setEditing({ name: secret, identity }); setName(secret); setValue(""); setError(""); };
-	const close = () => { if (!busy) { setEditing(null); setRemoving(null); setValue(""); setError(""); } };
+	const open = (secret: string) => { if (busyFor) return; setEditing({ name: secret, identity }); setName(secret); setValue(""); setErrorState(null); };
+	const close = () => { if (!busy) { setEditing(null); setRemoving(null); setValue(""); setErrorState(null); } };
 	const run = async (action: () => Promise<unknown>) => {
-		setBusy(true);
-		setError("");
+		const scope = identity;
+		setBusyFor(scope);
+		setErrorState(null);
 		try {
 			await action();
 			await refresh();
-			setBusy(false);
-			setEditing(null);
-			setRemoving(null);
-			setValue("");
+			if (currentIdentity.current === scope) {
+				setEditing(null);
+				setRemoving(null);
+				setValue("");
+			}
 		} catch (caught) {
-			setBusy(false);
-			setError(caught instanceof Error ? caught.message : t("settings.orgSecrets.saveFailed"));
+			setErrorState({ identity: scope, message: caught instanceof Error ? caught.message : t("settings.orgSecrets.saveFailed") });
+		} finally {
+			setBusyFor(null);
 		}
 	};
 	const trimmed = name.trim();
@@ -109,7 +118,7 @@ export function OrgSecretsSection({ titleHidden }: { titleHidden?: boolean }) {
 									<Button
 										aria-label={t("settings.orgSecrets.removeLabel", { name: secret.name })}
 										className="size-control-sm"
-										onClick={() => { setRemoving({ name: secret.name, identity }); setError(""); }}
+										onClick={() => { if (!busyFor) { setRemoving({ name: secret.name, identity }); setErrorState(null); } }}
 										size="none"
 										type="button"
 										variant="quiet"

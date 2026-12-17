@@ -126,6 +126,24 @@ describe("OrgSecretsSection", () => {
 		expect(mocks.setOrgSecret).not.toHaveBeenCalled();
 	});
 
+	it("keeps a save's outcome to the org it started in", async () => {
+		const user = userEvent.setup();
+		mocks.listOrgSecrets.mockResolvedValue({ secrets: [{ name: "API_TOKEN" }], editable: true });
+		let fail!: (error: Error) => void;
+		mocks.setOrgSecret.mockReturnValue(new Promise((_resolve, reject) => { fail = reject; }));
+		const { rerender } = renderSection();
+		await user.click(await screen.findByRole("button", { name: "Replace API_TOKEN" }));
+		await user.type(screen.getByLabelText("Value"), "rotated");
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(mocks.setOrgSecret).toHaveBeenCalledWith("org-1", "API_TOKEN", "rotated"));
+		mocks.orgId = "org-2";
+		rerender();
+		fail(new Error("org-1 refused"));
+		await user.click(await screen.findByRole("button", { name: "Replace API_TOKEN" }));
+		expect(screen.getByLabelText("Value")).toBeTruthy();
+		expect(screen.queryByText("org-1 refused")).toBeNull();
+	});
+
 	it("takes shell names that are not the app's own", () => {
 		expect(validSecretName("API_TOKEN")).toBe(true);
 		expect(validSecretName("_x1")).toBe(true);
