@@ -148,6 +148,7 @@ const shellMocks = vi.hoisted(() => {
 		remoteDelete: vi.fn(),
 		listRemoteHosts: vi.fn(async () => []),
 		cloudSignIn: vi.fn(async () => undefined),
+		seedProject: vi.fn(),
 		state,
 	};
 });
@@ -235,6 +236,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceScope: () => ({ data: undefined }),
 	useCloudProjectsQuery: () => ({ data: undefined }),
 	useCloudSessionsQuery: () => ({ data: undefined }),
+	seedCreatedStandaloneAgent: shellMocks.seedProject,
 	useSharedCloudWorkspacesQuery: () => {
 		useShellMockState();
 		return { isLoading: shellMocks.state.sharedCloudLoading };
@@ -2089,6 +2091,8 @@ describe("shell session deep links", () => {
 		await renderShellWithReadyDaemon();
 		emitSessionDeepLink("ao-app://projects/proj-new");
 		await waitFor(() => expect(shellMocks.navigate).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-new" } }));
+		// Kept in the projects list, so its board has it before the list is read again.
+		expect(shellMocks.seedProject).toHaveBeenCalledWith(expect.anything(), "", "org-1", { id: "proj-new" });
 		emitSessionDeepLink("ao-app://projects/proj-private");
 		const dialog = await screen.findByRole("dialog", { name: "You don't have access to this project" });
 		expect(getProject).toHaveBeenCalledWith("org-1", "proj-private");
@@ -2096,6 +2100,12 @@ describe("shell session deep links", () => {
 		expect(shellMocks.navigate).toHaveBeenCalledTimes(1);
 		await userEvent.click(within(dialog).getByRole("button", { name: "OK" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		// A newer link that opens takes the place of an earlier refusal.
+		emitSessionDeepLink("ao-app://projects/proj-private");
+		await screen.findByRole("dialog", { name: "You don't have access to this project" });
+		emitSessionDeepLink("ao-app://projects/proj-1");
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(shellMocks.navigate).toHaveBeenLastCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
 	});
 
 	it("asks someone signed out of Cloud to sign in before a plain link can open", async () => {

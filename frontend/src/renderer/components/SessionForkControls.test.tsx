@@ -224,8 +224,7 @@ describe("session fork controls", () => {
 		});
 		renderControls(latestTurnFork(cloudSession));
 		await waitFor(() => expect(cloud.client.getSessionForkOptions).toHaveBeenCalled());
-		await act(async () => {});
-		expect(screen.queryByRole("button", { name: "Fork" })).toBeNull();
+		await waitFor(() => expect(screen.queryByRole("button", { name: "Fork" })).toBeNull());
 	});
 
 	it("asks a Cloud session's fork options again once a newer turn finishes", async () => {

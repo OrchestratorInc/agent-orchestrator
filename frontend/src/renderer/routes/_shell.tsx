@@ -69,7 +69,7 @@ import { useDaemonStatus } from "../hooks/useDaemonStatus";
 import { useOpenShellTerminal } from "../hooks/useShellTerminals";
 import { useDocumentFlag } from "../hooks/useElementFlag";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
-import { useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
+import { seedCreatedStandaloneAgent, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
@@ -1617,6 +1617,11 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const pendingSessionDeepLinkRef = useRef<string | null>(null);
 	const sessionDeepLinkRequestRef = useRef(0);
 	const [linkNoAccess, setLinkNoAccess] = useState<LinkNoAccess | null>(null);
+	// Another account's lookup must not answer for this one.
+	useEffect(() => {
+		sessionDeepLinkRequestRef.current += 1;
+		setLinkNoAccess(null);
+	}, [cloudScopeKey]);
 	// A plain project link: it opens a project this person owns or was given, and says so to anyone else.
 	const handleProjectDeepLink = useCallback(
 		(rawUrl: string, projectId: string, request: number) => {
@@ -1634,20 +1639,24 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			const showMiss = () => useUiStore.getState().showGlobalToast(t("deepLink.projectUnavailable"));
 			if (!cloudReady) return cloudEnabled ? setLinkNoAccess({ kind: "project", signedOut: true }) : showMiss();
 			if (!cloudOrg) return showMiss();
-			void cloudClient.getProject(cloudOrg.id, projectId).then(() => {
-				if (request === sessionDeepLinkRequestRef.current) open();
+			const orgId = cloudOrg.id;
+			void cloudClient.getProject(orgId, projectId).then(({ project }) => {
+				if (request !== sessionDeepLinkRequestRef.current) return;
+				seedCreatedStandaloneAgent(queryClient, cloudBaseUrl, orgId, project);
+				open();
 			}, (error: unknown) => {
 				if (request !== sessionDeepLinkRequestRef.current) return;
 				if (isNoAccess(error)) setLinkNoAccess({ kind: "project", signedOut: false, email: cloudAccount?.user.email });
 				else showMiss();
 			});
 		},
-		[cloudAccount, cloudClient, cloudEnabled, cloudLookupPending, cloudOrg, cloudReady, navigate, t],
+		[cloudAccount, cloudBaseUrl, cloudClient, cloudEnabled, cloudLookupPending, cloudOrg, cloudReady, navigate, queryClient, t],
 	);
 	const handleSessionDeepLink = useCallback(
 		(rawUrl: string) => {
 			const request = ++sessionDeepLinkRequestRef.current;
 			pendingSessionDeepLinkRef.current = null;
+			setLinkNoAccess(null);
 			// Main hands over ao-app://sessions/… (ao:// links arrive in that form too).
 			const link = rawUrl.replace(/^ao(?:-app)?:\/\//i, "ao://");
 			const place = parseAppLink(link);
@@ -1714,6 +1723,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		return aoBridge.app.onOpenSessionDeepLink((rawUrl) => {
 			if (!sessionDeepLinksReady) {
 				sessionDeepLinkRequestRef.current += 1;
+				setLinkNoAccess(null);
 				pendingSessionDeepLinkRef.current = rawUrl;
 				return;
 			}
